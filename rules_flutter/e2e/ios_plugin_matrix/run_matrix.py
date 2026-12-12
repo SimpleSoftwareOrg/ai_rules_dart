@@ -19,15 +19,22 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 ROOT = Path(__file__).resolve().parent
 EXPECTED_PATH = ROOT / "expected.json"
+# The matrix is two apps (README.md): SwiftPM cannot resolve every plugin in one. Each is a Bazel
+# workspace with its own `expected.json`, pubspec, model and hub; the report covers both.
+APP_DIRS = (".", "google_sign_in_app")
 BUILD_EXPECTED_PATH = ROOT / "build_expected.json"
 BAZEL = ("bazel", "--max_idle_secs=60")
 BUILD_TARGET = "@deps__{plugin}//:{plugin}_apple_ios"
@@ -43,6 +50,10 @@ class Outcome:
 
     returncode: int
     output: str
+    # The repositories this build fetched, from its own output base's `external/`; None when the
+    # build ran in a shared output base, where a repository fetched earlier is not fetched again.
+    fetched: tuple[str, ...] | None = None
+    swiftpm_fetched: int | None = None
 
 
 @dataclass(frozen=True)
@@ -57,12 +68,12 @@ class Result:
 Runner = Callable[[list[str]], Outcome]
 
 
-def run_bazel(args: list[str]) -> Outcome:
-    """Run one Bazel command in this workspace and return its combined output."""
+def run_bazel(args: list[str], app_dir: str = ".") -> Outcome:
+    """Run one Bazel command in the workspace of one app and return its combined output."""
     try:
         completed = subprocess.run(
             [*BAZEL, *args],
-            cwd=ROOT,
+            cwd=ROOT / app_dir,
             capture_output=True,
             text=True,
             check=False,
@@ -70,6 +81,50 @@ def run_bazel(args: list[str]) -> Outcome:
     except FileNotFoundError as error:
         raise SystemExit(f"run_matrix: cannot run bazel: {error}") from error
     return Outcome(completed.returncode, (completed.stdout or "") + (completed.stderr or ""))
+
+
+def _force_remove(function: Callable[[str], object], path: str, _error: object) -> None:
+    """`shutil.rmtree` handler: Bazel writes read-only files into its output base."""
+    os.chmod(path, stat.S_IRWXU)
+    function(path)
+
+
+def run_bazel_cold(args: list[str], app_dir: str = ".") -> Outcome:
+    """Run one Bazel command in an output base of its own, so it fetches everything it needs.
+
+    The report's repository and action counts then measure one plugin alone, not what an earlier
+    build left behind. The output base is removed afterwards; `--repository_cache` is shared, so
+    nothing is downloaded twice.
+    """
+    base = tempfile.mkdtemp(prefix="matrix_output_base_")
+    try:
+        command = [BAZEL[0], f"--output_base={base}", *BAZEL[1:], *args]
+        try:
+            completed = subprocess.run(
+                command, cwd=ROOT / app_dir, capture_output=True, text=True, check=False
+            )
+        except FileNotFoundError as error:
+            raise SystemExit(f"run_matrix: cannot run bazel: {error}") from error
+        external = Path(base) / "external"
+        names = sorted(
+            entry.name
+            for entry in (external.iterdir() if external.is_dir() else [])
+            if entry.is_dir() and not entry.name.startswith("@") and entry.name != "_main"
+        )
+        subprocess.run(
+            [BAZEL[0], f"--output_base={base}", "shutdown"],
+            cwd=ROOT / app_dir,
+            capture_output=True,
+            check=False,
+        )
+        return Outcome(
+            completed.returncode,
+            (completed.stdout or "") + (completed.stderr or ""),
+            tuple(names),
+            sum(1 for name in names if "+swift_" in name),
+        )
+    finally:
+        shutil.rmtree(base, onerror=_force_remove)
 
 
 def load_json(path: Path, what: str) -> dict[str, str]:
@@ -125,6 +180,7 @@ class Measurement:
 
     repositories: int | None
     actions: int | None
+    swiftpm_repositories: int | None = None
 
 
 def measure(outcome: Outcome) -> Measurement:
@@ -136,6 +192,8 @@ def measure(outcome: Outcome) -> Measurement:
     summary = _ACTIONS_LINE.search(outcome.output)
     if outcome.returncode != 0 or summary is None:
         return Measurement(None, None)
+    if outcome.fetched is not None:
+        return Measurement(len(outcome.fetched), int(summary.group(1)), outcome.swiftpm_fetched)
     fetched = {match.group(1) for match in _FETCH_LINE.finditer(outcome.output)}
     return Measurement(len(fetched), int(summary.group(1)))
 
@@ -144,7 +202,10 @@ def format_measurement(measurement: Measurement) -> str:
     """The report text of one measurement; a number that cannot be measured is `unmeasured`."""
     repositories = UNMEASURED if measurement.repositories is None else str(measurement.repositories)
     actions = UNMEASURED if measurement.actions is None else str(measurement.actions)
-    return f"repositories={repositories} actions={actions}"
+    text = f"repositories={repositories} actions={actions}"
+    if measurement.swiftpm_repositories is not None:
+        text += f" swiftpm_repositories={measurement.swiftpm_repositories}"
+    return text
 
 
 def print_build_failure(args: list[str], outcome: Outcome) -> None:
@@ -159,8 +220,17 @@ def print_build_failure(args: list[str], outcome: Outcome) -> None:
         print(line)
 
 
-def run_build(expected: dict[str, str], gated: dict[str, str], runner: Runner) -> list[Result]:
-    """Build every expected-ok plugin for iOS, gating only the entries build_expected.json names."""
+def run_build(
+    expected: dict[str, str],
+    gated: dict[str, str],
+    runner: Runner,
+    check_gated: bool = True,
+) -> list[Result]:
+    """Build every expected-ok plugin for iOS, gating only the entries build_expected.json names.
+
+    `check_gated` also fails a gated plugin that is not expected ok; with several apps the caller
+    checks the gated plugins against all of them (`unknown_gated`) and passes False.
+    """
     plugins = [name for name, value in expected.items() if value == "ok"]
     results = []
     for plugin in plugins:
@@ -175,10 +245,18 @@ def run_build(expected: dict[str, str], gated: dict[str, str], runner: Runner) -
             continue
         ok, detail = compare(gated[plugin], outcome)
         results.append(Result(plugin, "PASS" if ok else "FAIL", detail))
-    for plugin in gated:
-        if plugin not in plugins:
-            results.append(Result(plugin, "FAIL", "gated build plugin is not an expected-ok plugin"))
+    if check_gated:
+        results.extend(unknown_gated(plugins, gated))
     return results
+
+
+def unknown_gated(ok_plugins: list[str], gated: dict[str, str]) -> list[Result]:
+    """A FAIL for each gated build whose plugin no app expects ok."""
+    return [
+        Result(plugin, "FAIL", "gated build plugin is not an expected-ok plugin")
+        for plugin in gated
+        if plugin not in ok_plugins
+    ]
 
 
 def report(results: list[Result], mode: str) -> int:
@@ -285,9 +363,41 @@ def _self_test_measure_cases() -> tuple[list[str], int]:
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
         run_build({"alpha_plugin": "ok"}, {}, lambda _args: built)
+    cold = Outcome(0, "INFO: Build completed successfully, 291 total actions\n", ("a", "b+swift_c", "d+swift_e"), 2)
+    if format_measurement(measure(cold)) != "repositories=3 actions=291 swiftpm_repositories=2":
+        errors.append(f"measure: a build with its own output base: {format_measurement(measure(cold))!r}")
+    failed_cold = Outcome(1, "ERROR", ("a",), 0)
+    if format_measurement(measure(failed_cold)) != "repositories=unmeasured actions=unmeasured":
+        errors.append("measure: a failed build in its own output base must be unmeasured")
     if "REPORT alpha_plugin: repositories=2 actions=17" not in buffer.getvalue():
         errors.append(f"run_build did not print the per-plugin report: {buffer.getvalue()!r}")
-    return errors, len(table) + 1
+    return errors, len(table) + 3
+
+
+def _self_test_apps_cases() -> tuple[list[str], int]:
+    """The build covers every app, and a gated plugin only needs to be ok in one of them."""
+    errors: list[str] = []
+    seen: list[str] = []
+
+    def runner(args: list[str]) -> Outcome:
+        seen.append(args[-1])
+        return Outcome(0, "INFO: Build completed successfully, 3 total actions\n")
+
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        first = run_build({"alpha_plugin": "ok"}, {"beta_plugin": "ok"}, runner, check_gated=False)
+        second = run_build({"beta_plugin": "ok"}, {"beta_plugin": "ok"}, runner, check_gated=False)
+    if [r.status for r in first + second] != ["RECORD", "PASS"]:
+        errors.append(f"apps: unexpected results {first + second}")
+    if unknown_gated(["alpha_plugin", "beta_plugin"], {"beta_plugin": "ok"}):
+        errors.append("apps: a gated plugin ok in the second app was reported unknown")
+    if not unknown_gated(["alpha_plugin"], {"beta_plugin": "ok"}):
+        errors.append("apps: a gated plugin no app expects ok was not reported")
+    if "REPORT alpha_plugin:" not in buffer.getvalue() or "REPORT beta_plugin:" not in buffer.getvalue():
+        errors.append(f"apps: the report lacks a plugin of one app: {buffer.getvalue()!r}")
+    if not (ROOT / APP_DIRS[0]).is_dir() or len(set(APP_DIRS)) != len(APP_DIRS):
+        errors.append(f"apps: bad app directories {APP_DIRS}")
+    return errors, 5
 
 
 def self_test() -> int:
@@ -310,6 +420,9 @@ def self_test() -> int:
     measure_failures, measure_case_count = _self_test_measure_cases()
     failures.extend(measure_failures)
     build_case_count += measure_case_count
+    app_failures, app_case_count = _self_test_apps_cases()
+    failures.extend(app_failures)
+    build_case_count += app_case_count
     if failures:
         for failure in failures:
             print(f"SELF-TEST FAIL {failure}")
@@ -322,6 +435,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     """Parse the offline self-test flag."""
     parser = argparse.ArgumentParser(description="Build the iOS plugin matrix (macOS)")
     parser.add_argument("--self-test", action="store_true", dest="self_test")
+    parser.add_argument(
+        "--shared-output-base",
+        action="store_true",
+        dest="shared",
+        help="build every plugin in the one output base (faster; the report then counts only what "
+        "an earlier build did not already fetch and run)",
+    )
     return parser.parse_args(argv)
 
 
@@ -330,9 +450,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     if args.self_test:
         return self_test()
-    expected = load_json(EXPECTED_PATH, "expected.json")
     gated = load_json(BUILD_EXPECTED_PATH, "build_expected.json")
-    return report(run_build(expected, gated, run_bazel), "build")
+    bazel = run_bazel if args.shared else run_bazel_cold
+    results: list[Result] = []
+    ok_plugins: list[str] = []
+    for app_dir in APP_DIRS:
+        expected = load_json(ROOT / app_dir / "expected.json", f"{app_dir}/expected.json")
+        ok_plugins.extend(name for name, value in expected.items() if value == "ok")
+        results.extend(
+            run_build(expected, gated, lambda build, app=app_dir: bazel(build, app), check_gated=False)
+        )
+    results.extend(unknown_gated(ok_plugins, gated))
+    return report(results, "build")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,39 @@
+"E2e test: the matrix's second app, google_sign_in_ios alone, from `swiftpm_model.json`"
+
+module(name = "rules_flutter_ios_plugin_matrix_google_sign_in")
+
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "0.44.0", repo_name = "rules_dart")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "apple_support", version = "2.9.1")
+bazel_dep(name = "rules_apple", version = "5.2.0")
+bazel_dep(name = "rules_cc", version = "0.2.26")
+bazel_dep(name = "rules_swift", version = "4.1.2")
+bazel_dep(name = "rules_shell", version = "0.8.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+
+local_path_override(
+    module_name = "ai_rules_flutter",
+    path = "../../..",
+)
+
+local_path_override(
+    module_name = "ai_rules_dart",
+    path = "../../../../rules_dart",
+)
+
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+    swiftpm_model = "//:swiftpm_model.json",
+)
+use_repo(
+    flutter,
+    "deps",
+    "deps__google_sign_in_ios",
+    "flutter_ios_engine",
+    "flutter_toolchains",
+)
+
+register_toolchains("@flutter_toolchains//:all")

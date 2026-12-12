@@ -459,7 +459,8 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
   products the primary links (the reader resolves products for the primary target only), and the plugin's
   Objective-C libraries get the module maps of those packages (`dep_modules`). The `cSettings` defines of the
   primary target are not read: `e2e/ios_spm_model` gives them as `ios_plugin_defines` until the hub reads
-  the model (slice 7).
+  the model (slice 7: `flutter.pub(swiftpm_model = ...)` reads it and derives the product labels; the
+  defines are still given by hand).
 - **Resource bundles did not reach the app.** The plugin aggregator hands the runner `CcInfo` and `SwiftInfo`,
   and the plugin libraries are not its `deps`, so rules_apple's resource aspect never saw the
   `<package>_<target>.bundle` of a library's `data`. `flutter_plugin` now runs the aspect over its

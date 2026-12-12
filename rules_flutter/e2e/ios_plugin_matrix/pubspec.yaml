@@ -15,7 +15,6 @@ dependencies:
   cloud_firestore: 7.1.0
   firebase_messaging: 17.0.1
   google_maps_flutter_ios: 2.18.7
-  google_sign_in_ios: 6.3.8
   sentry_flutter: 10.2.0
   image_picker_ios: 0.8.13+14
   webview_flutter_wkwebview: 3.27.2
