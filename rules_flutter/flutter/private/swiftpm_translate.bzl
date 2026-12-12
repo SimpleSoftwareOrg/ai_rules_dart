@@ -684,7 +684,7 @@ def swiftpm_emit_build(identity, model, names, edges, files_by_target):
         rule_load = _swiftpm_clang_load_for(emitted.rule)
         if rule_load and rule_load not in loads:
             loads.append(rule_load)
-        if emitted.rule and _SWIFTPM_MODULE_MAPS_LOAD not in loads:
+        if emitted.rule and getattr(files_by_target[name], "enable_modules", False) and edges.get(name) and _SWIFTPM_MODULE_MAPS_LOAD not in loads:
             loads.append(_SWIFTPM_MODULE_MAPS_LOAD)
         if emitted.needs_hint and not "swift_interop_hint" in loads[0]:
             loads[0] = "load(\"@rules_swift//swift:swift.bzl\", \"swift_interop_hint\", \"swift_library\", \"swift_library_group\")"

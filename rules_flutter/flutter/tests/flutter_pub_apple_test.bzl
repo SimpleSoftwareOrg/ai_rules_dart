@@ -786,8 +786,8 @@ def _apply_apple_native_deps_byname_product_test_impl(ctx):
     base = apple_plugin_targets("spm_bigint_plugin", srcs, [], "ios")
     rendered = apply_apple_native_deps(fake, "spm_bigint_plugin", apple, base)
 
-    # The device and xtool primaries link it, and so does the sibling `Helper`.
-    asserts.equals(env, 3, len(rendered.split("@deps__swiftpm-bigint//:BigInt")) - 1)
+    # The device and xtool primaries link it; the sibling `Helper` renders as on main.
+    asserts.equals(env, 2, len(rendered.split("@deps__swiftpm-bigint//:BigInt")) - 1)
 
     # A pinned package is not a model target: no module maps, so an app without a model has the
     # same actions as before.
@@ -918,8 +918,8 @@ def _linked_sibling_product_renders_as_base_test_impl(ctx):
         rendered = _helper_spoke(primary, '"BigInt"')
         asserts.equals(env, _helper_spoke(primary, ""), rendered)
 
-        # The primary of each platform links it, and so does the sibling `Helper` (it gets the plugin's products).
-        asserts.equals(env, 3, len(rendered.split("@deps__swiftpm-bigint//:BigInt")) - 1)
+        # The primary of each platform links it; the pinned sibling `Helper` renders as on main.
+        asserts.equals(env, 2, len(rendered.split("@deps__swiftpm-bigint//:BigInt")) - 1)
         asserts.true(env, '":spm_bigint_plugin_apple_ios__Helper",' in rendered)
     return unittest.end(env)
 

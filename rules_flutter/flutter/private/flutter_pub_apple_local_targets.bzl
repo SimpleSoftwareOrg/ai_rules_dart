@@ -229,6 +229,8 @@ def _local_deps(target, product_labels):
     its own, which the reader resolves only for the primary target. A sibling gets the primary's
     products: a superset of what it links, which is harmless (a product of a package builds no more
     than it is reached by) and keeps its `@import`s and `#import <Package/Header.h>` resolvable.
+    Only the labels of a `swiftpm_model.json` package are added: a pinned `swift_package_*` label
+    renders as it did before the model existed, so an app without a model gets the same BUILD text.
 
     Args:
         target: The local target struct from `plugin_local_targets`.
@@ -237,7 +239,7 @@ def _local_deps(target, product_labels):
     Returns:
         The `struct(text, platforms)` entries.
     """
-    return target.edges + [struct(text = label, platforms = None) for label in product_labels]
+    return target.edges + [struct(text = label, platforms = None) for label in product_labels if swiftpm_is_model_label(label)]
 
 def _render_plugin_defines(plugin_defines):
     """Render the `plugin_defines = [...]` attribute, or "" when it is empty.

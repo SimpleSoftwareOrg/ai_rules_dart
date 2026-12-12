@@ -67,6 +67,7 @@ load(":native_assets_test.bzl", "native_assets_test_suite")
 load(":native_sources_test.bzl", "native_sources_test_suite")
 load(":objc_drift_test.bzl", "objc_drift_test_suite")
 load(":path_package_test.bzl", "path_package_test_suite")
+load(":pinned_build_golden_test.bzl", "pinned_build_golden_test")
 load(":platform_bundle_test.bzl", "platform_bundle_test_suite")
 load(":plist_merge_test.bzl", "plist_merge_test_suite")
 load(":plugin_federation_test.bzl", "plugin_federation_test_suite")
@@ -232,6 +233,8 @@ flutter_prebuilt_test_suite(name = "flutter_prebuilt_test")
 test_assets_flag_test_suite(name = "test_assets_flag_test")
 
 flutter_pub_apple_test_suite(name = "flutter_pub_apple_test")
+
+pinned_build_golden_test(name = "pinned_build_golden_test")
 
 flutter_pub_apple_pods_test_suite(name = "flutter_pub_apple_pods_test")
 
