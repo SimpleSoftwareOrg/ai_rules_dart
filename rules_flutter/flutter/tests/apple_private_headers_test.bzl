@@ -286,7 +286,8 @@ def apple_private_headers_test_suite(name):
 
     # A plugin whose sources `@import` the modules of the packages it links (`dep_modules`): the
     # header-only module its Swift half imports sees the same dependencies, and the ObjC compile is
-    # given their module maps; without `dep_modules` nothing of that is added.
+    # given their module maps; without `dep_modules` nothing of that is added (the module keeps its
+    # engine-framework dep alone, as on main).
     dsrc = name + "_dep"
     dep = _files(dsrc, ["a.m", "include/D.h", "s.swift"])
     cc_library(name = name + "_dep_lib", tags = ["manual"])
@@ -326,7 +327,7 @@ def _dep_modules_test_impl(ctx):
     asserts.equals(env, ctx.attr.expect_maps, ctx.attr.has_maps_rule, "the module maps target")
     asserts.equals(env, ctx.attr.expect_maps, maps in ctx.attr.impl_deps, "the maps are inputs of the compile")
     asserts.equals(env, ctx.attr.expect_maps, "@$(execpath %s)" % maps in ctx.attr.copts, "the response file is on the command line")
-    asserts.true(env, [d for d in ctx.attr.module_deps if d.endswith("_dep_lib")] != [], "the header-only module sees the deps: %s" % ctx.attr.module_deps)
+    asserts.equals(env, ctx.attr.expect_maps, [d for d in ctx.attr.module_deps if d.endswith("_dep_lib")] != [], "the header-only module sees the deps only with dep_modules: %s" % ctx.attr.module_deps)
     return unittest.end(env)
 
 _dep_modules_test = unittest.make(
