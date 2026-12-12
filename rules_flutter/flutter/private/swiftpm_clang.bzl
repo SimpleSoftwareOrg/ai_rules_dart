@@ -233,6 +233,7 @@ def swiftpm_render_clang_library(lib):
         lines.append("    enable_modules = True,")
         if lib.module_name:
             lines.append("    module_name = {name},".format(name = repr(lib.module_name)))
+
     # Only the model-built libraries (`enable_modules`) get the module maps of their deps; a pinned
     # `swift_package_*` library renders as it always did.
     with_maps = bool(lib.deps) and getattr(lib, "enable_modules", False)
