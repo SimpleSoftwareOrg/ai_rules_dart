@@ -826,6 +826,9 @@ def _summary_file_key(entry):
 def _summary_dep_file_map(dep):
     """Groups one dependency's own files by package key.
 
+    Args:
+      dep: a dependency carrying `DartAnalyzerSummaryInfo`.
+
     Returns:
       `{package_key: {"package_key|short_path": defining label}}`.
     """
