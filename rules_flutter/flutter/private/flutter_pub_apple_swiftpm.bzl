@@ -117,6 +117,25 @@ def swiftpm_model_reached_packages(model):
                     stack.append((dep["package"], dep["product"], True))
     return {identity: sorted(targets.keys()) for identity, targets in reached.items()}
 
+def swiftpm_model_product_deps(model):
+    """The hub's `swift_package_product_deps` a model implies: one entry per product its plugins name.
+
+    Args:
+        model: The decoded and validated `swiftpm_model.json`.
+
+    Returns:
+        A dict of `<identity>:<product>` to the label `@swift_<identity>_<sha256>//:<product>` of
+        the product in the repository of its package, as the extension declares it.
+    """
+    packages = model["packages"]
+    deps = {}
+    for plugin in model["plugins"].values():
+        for product in plugin["products"]:
+            identity = product["package"]
+            repo = swiftpm_model_repo_name(identity, packages[identity]["source"]["sha256"])
+            deps[identity + ":" + product["name"]] = "@{}//:{}".format(repo, product["name"])
+    return deps
+
 def swiftpm_model_dep_packages(package):
     """The identities of the other packages one package's targets depend on.
 
