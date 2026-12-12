@@ -286,6 +286,7 @@ bzl_library(
         ":flutter_apple_plugin_library_helpers",
         ":flutter_apple_plugins_aggregator",
         ":flutter_xtool_bundle",
+        ":swiftpm_module_maps",
         "//flutter:providers",
         "@bazel_skylib//rules:write_file",
         "@rules_apple//apple",

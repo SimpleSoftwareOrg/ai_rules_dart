@@ -54,6 +54,10 @@ Your runner has 4 CPUs, 16 GB and no display. CI runs everything else.
   `cd rules_dart/tools && bazel run @multitool//tools/prek -- -C "$(git rev-parse --show-toplevel)" run --from-ref origin/main --to-ref HEAD`.
   Commit what it fixes. A formatting failure found by CI costs a whole CI round, about 30
   minutes.
+- Before every push, `bazel build --nobuild //...` in each module you changed (`rules_dart`,
+  `rules_flutter`): it analyses every target in seconds and builds nothing. `bazel test` of the
+  packages you touched does not load the ones that depend on them, `//docs` above all, where a
+  `load` without its `bzl_library` in `deps` fails.
 - Before every push, the ban-list lint: `cd rules_dart/tools && bazel run //inventory:lint`
   (20 s cold, 3 s warm; it reads the whole repository, `rules_flutter` too). Fix a new violation
   in the code; a new debt entry needs its reason in the PR.
