@@ -141,9 +141,3 @@ dart_test(
         "@tool_deps//:test",
     ],
 )
-
-# The design page, read by e2e/ios_spm/compare (the reasons of its allow-list point into it).
-exports_files(
-    ["swiftpm-model.md"],
-    visibility = ["//visibility:public"],
-)
