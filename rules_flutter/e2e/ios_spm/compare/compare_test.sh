@@ -4,11 +4,12 @@
 # is named; an allow-listed difference passes; a stale entry, an entry without a reason or with a reason
 # that is no heading of docs/ fails. Needs no Mac and no Flutter.
 #
-#   compare_test.sh <compare.sh> <stock description> <rules description> <allow-list> <a file of the docs directory>
+#   compare_test.sh <compare.sh> <stock description> <rules description> <allow-list> <docs directory | ->
 set -o errexit -o nounset -o pipefail
-compare="$1" stock="$2" rules="$3" allow="$4" docs="$(dirname "$5")"
+compare="$1" stock="$2" rules="$3" allow="$4" docs="$5"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+page="docs/swiftpm-model"".md"
 tab="$(printf '\t')"
 fails=0
 bad() { echo "FAIL $*"; fails=$((fails + 1)); }
@@ -50,22 +51,24 @@ fails_with added "$work/added.txt" "$allow" 'not allowed: +extra.bundle'
 
 # An allow-listed difference passes: the pair above is that; one more entry for a removed
 # bundle makes a removed bundle pass.
-{ cat "$allow"; printf 'bundles\t-\tFirebase_FirebaseCore\\.bundle\tdocs/swiftpm-model.md#the-simulator-architectures\n'; } > "$work/allow_core.tsv"
+{ cat "$allow"; printf 'bundles\t-\tFirebase_FirebaseCore\\.bundle\t%s#the-simulator-architectures\n' "$page"; } > "$work/allow_core.tsv"
 run allowed "$work/bundle.txt" "$work/allow_core.tsv"
 [ "$rc" = 0 ] || bad "an allow-listed difference fails: $(cat "$work/allowed.err")"
 
 # Stale: the entry of a difference that is not there; the same entry against the checked-in pair.
 fails_with stale "$rules" "$work/allow_core.tsv" 'stale'
 # Reasons.
-{ cat "$allow"; printf 'bundles\t-\tFirebase_FirebaseCore\\.bundle\n'; } > "$work/allow_noreason.tsv"
+{ cat "$allow"; printf 'bundles\t-\tFirebase_FirebaseCore\\.bundle\n' "$page"; } > "$work/allow_noreason.tsv"
 fails_with noreason "$work/bundle.txt" "$work/allow_noreason.tsv" 'no reason'
-{ cat "$allow"; printf 'bundles\t-\tFirebase_FirebaseCore\\.bundle\tbecause\n'; } > "$work/allow_prose.tsv"
+{ cat "$allow"; printf 'bundles\t-\tFirebase_FirebaseCore\\.bundle\tbecause\n' "$page"; } > "$work/allow_prose.tsv"
 fails_with prose "$work/bundle.txt" "$work/allow_prose.tsv" 'must be <file>.md#<heading>'
-{ cat "$allow"; printf 'bundles\t-\tFirebase_FirebaseCore\\.bundle\tdocs/swiftpm-model.md#no-such-heading\n'; } > "$work/allow_anchor.tsv"
+if [ "$docs" != - ]; then
+{ cat "$allow"; printf 'bundles\t-\tFirebase_FirebaseCore\\.bundle\t%s#no-such-heading\n' "$page"; } > "$work/allow_anchor.tsv"
 fails_with anchor "$work/bundle.txt" "$work/allow_anchor.tsv" 'not a heading'
-{ cat "$allow"; printf 'bundles\t-\tFirebase_FirebaseCore\\.bundle\tdocs/no-such-page.md#a\n'; } > "$work/allow_page.tsv"
+{ cat "$allow"; printf 'bundles\t-\tFirebase_FirebaseCore\\.bundle\tdocs/no-such-page.md#a\n' "$page"; } > "$work/allow_page.tsv"
 fails_with page "$work/bundle.txt" "$work/allow_page.tsv" 'not a heading'
-{ cat "$allow"; printf 'nothing\t-\tx\tdocs/swiftpm-model.md#the-simulator-architectures\n'; } > "$work/allow_section.tsv"
+fi
+{ cat "$allow"; printf 'nothing\t-\tx\t%s#the-simulator-architectures\n' "$page"; } > "$work/allow_section.tsv"
 fails_with section "$rules" "$work/allow_section.tsv" 'unknown section'
 
 # Usage errors are not a mismatch.

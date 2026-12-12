@@ -5,7 +5,10 @@
 # is in one and not in the other must be on the allow-list, and every entry of the allow-list must name a
 # difference that exists and give its reason as a section of a page under docs/.
 #
-#   compare.sh <stock description> <rules description> <allow-list> <docs directory>
+#   compare.sh <stock description> <rules description> <allow-list> <docs directory | ->
+#
+# With `-` for the docs directory the form of each reason is checked but not that the heading exists (the
+# Bazel test cannot read a Markdown file: CI treats Markdown as inert). Run it with the directory to check them.
 #
 # Allow-list: lines of `section<TAB>side<TAB>pattern<TAB>reason`; `#` starts a comment line.
 #   section  frameworks | classes | bundles | manifests
@@ -24,7 +27,7 @@ stock="$1" rules="$2" allow="$3" docs="$4"
 for f in "$stock" "$rules" "$allow"; do
   [ -f "$f" ] || { echo "compare: no such file: $f" >&2; exit 2; }
 done
-[ -d "$docs" ] || { echo "compare: no such directory: $docs" >&2; exit 2; }
+[ "$docs" = - ] || [ -d "$docs" ] || { echo "compare: no such directory: $docs" >&2; exit 2; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 tab="$(printf '\t')"
@@ -61,7 +64,7 @@ while IFS="$tab" read -r sec side pattern reason extra; do
   [ -z "${extra:-}" ] || bad "$where: more than four fields"
   [ -n "${reason:-}" ] || { bad "$where: no reason"; continue; }
   case "$reason" in
-    *.md#?*) has_anchor "$reason" || bad "$where: the reason $reason is not a heading of a file in docs/" ;;
+    *.md#?*) [ "$docs" = - ] || has_anchor "$reason" || bad "$where: the reason $reason is not a heading of a file in docs/" ;;
     *) bad "$where: the reason must be <file>.md#<heading> in docs/, not '$reason'" ;;
   esac
 done < "$work/allow.tsv"
