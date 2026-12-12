@@ -827,8 +827,15 @@ def _summary_dep_file_map(dep):
             d_by_pkg.setdefault(pkg_k, {})[entry] = True
     return d_by_pkg
 
-def _summary_sibling_conflicts(deps):
-    """Conflict markers for packages two dependencies define differently."""
+def _summary_sibling_conflicts(deps, allow_nested = False):
+    """Conflict markers for packages two dependencies define differently.
+
+    `own_files` is cumulative, so a sibling that depends on another carries
+    its files too: `{a}` and `{a, b}` do not define the package differently.
+    With `allow_nested` (`//dart:analyzer_split_summaries`), two sets agree
+    when one holds the other, and the larger one stands for both. Any other
+    difference, a diamond `{a, x}` and `{a, y}` included, keeps the marker.
+    """
     sibling_conflicts = []
     seen_pkg_files = {}
     for d in deps:
@@ -836,7 +843,10 @@ def _summary_sibling_conflicts(deps):
             continue
         for pkg_k, file_map in _summary_dep_file_map(d).items():
             if pkg_k in seen_pkg_files:
-                if seen_pkg_files[pkg_k] != file_map and (CONFLICT_PREFIX + pkg_k) not in sibling_conflicts:
+                seen = seen_pkg_files[pkg_k]
+                if allow_nested and all([k in file_map for k in seen]):
+                    seen_pkg_files[pkg_k] = file_map
+                elif seen != file_map and not (allow_nested and all([k in seen for k in file_map])) and (CONFLICT_PREFIX + pkg_k) not in sibling_conflicts:
                     sibling_conflicts.append(CONFLICT_PREFIX + pkg_k)
             else:
                 seen_pkg_files[pkg_k] = file_map
@@ -1337,8 +1347,9 @@ def _dart_analyzer_summary_impl(target, ctx):
         split, redundant = False, False
     else:
         inherited = _summary_inherited_keys(deps)
-        sibling_conflicts = _summary_sibling_conflicts(deps)
-        split, redundant = _summary_split_state(deps, srcs, own_keys, lib_keys, inherited, ctx.attr._split_summaries[BuildSettingInfo].value)
+        add_libraries = ctx.attr._split_summaries[BuildSettingInfo].value
+        sibling_conflicts = _summary_sibling_conflicts(deps, add_libraries)
+        split, redundant = _summary_split_state(deps, srcs, own_keys, lib_keys, inherited, add_libraries)
     covered = bool(srcs) or not _has_own_sources(files)
     own = _summary_own_names(own_keys, embedder, split, sibling_conflicts, redundant, covered)
     packages = depset(own, transitive = _dep_summary_packages(deps))
