@@ -439,8 +439,8 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
 - **Module maps of dependencies.** An Objective-C source that `@import`s a module of another package or of a
   Swift target (`@import FirebaseCore;`) did not find it: clang loads the `module.modulemap` of an `-I`
   directory only when a header of that directory is included, and nothing passed `-fmodule-map-file`.
-  `flutter/private/swiftpm_module_maps.bzl` is the one rule that does it for every library: it reads the
-  module maps of the modules its `deps` reach from `SwiftInfo` (the pod model's
+  `flutter/private/swiftpm_module_maps.bzl` is the one rule that does it for every library: an aspect collects the
+  module maps of the modules its `deps` reach from `SwiftInfo` as depsets, never flattened (the pod model's
   `flutter_apple_framework_modulemap.bzl` does the same for one framework), writes one
   `-fmodule-map-file=<path>` per map to a response file, and the library takes the file and the maps as
   inputs (`implementation_deps` carries them, `copts` names the file with `$(execpath)`). Paths are
