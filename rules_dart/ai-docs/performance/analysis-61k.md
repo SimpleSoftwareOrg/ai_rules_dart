@@ -358,13 +358,36 @@ And of the others:
 
 - An edit of the hub reads and checks the requirements of its 18,000 users (0.5 s; loading them first took 1.2 s), and
   the analyzer forgets what it had of them (0.2 s). The hash is the whole library's, so it cannot tell more.
-- After an edit that broke them is undone, those 18,000 have findings with no requirements that hold, so the next
-  dependency edit resolves them again (5 s, once).
+- An edit that breaks them resolves all 18,000 again (5 s): they are other findings.
 
 Random edits of a dependency's and a project's libraries, compared with an uncached run after each, also found an
 older error, with fine-grained dependencies and without: a library that includes a file that is no part of it kept
 the message for what that file was before it changed from another library's part to a library, or back. No key of the
 analyzer tells the two apart; the store's now does.
+
+### Breaking edits undone
+
+The analyzer keys a linked cycle and a library's diagnostics by the files they are of, not by what those use. So an
+edit that breaks the hub's users replaces their findings, and undoing it did not bring them back: it gave the hub's
+declarations new IDs, the findings came from the entries kept by content, which carry no requirements, and the next
+dependency edit resolved all 18,000 again. The session now keeps the last three entries each key had, in memory and
+within the store's budget. When the analyzer asks for one whose digest does not hold, it is given an older one whose
+requirements do, which it then checks like any other. A link is exchanged only for the cycle the session is loading:
+a part without a library the analyzer loads twice, and the second time it must find the link it just made.
+
+`core_big`, M6, `main` before this and after, one run each in this order:
+
+| Edit                                         | Before | After      |
+| -------------------------------------------- | ------ | ---------- |
+| Change the hub's return type                 | 5.14 s | 5.30 s     |
+| Rename it instead                            | 5.19 s | 5.45 s     |
+| Undo both                                    | 1.44 s | 1.49 s     |
+| Add a method to `api_models`                 | 5.12 s | **1.04 s** |
+| Change the return type and `api_models`      | 6.14 s | **2.38 s** |
+| Undo both, then add a method to `api_models` | 5.20 s | **1.09 s** |
+
+With one entry kept instead of three, two breaking edits in a row lose the good one, and the first edit of
+`api_models` takes 5.4 s again.
 
 ### Summary replay
 
