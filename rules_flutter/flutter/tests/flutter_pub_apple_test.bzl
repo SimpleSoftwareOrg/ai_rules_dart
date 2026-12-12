@@ -5,8 +5,8 @@ load(
     "//flutter/private:flutter_pub_apple.bzl",
     "apple_plugin_targets",
     "apple_swiftpm_pins",
-    "plugin_apple_libs_arg",
     "detect_apple_swiftpm_deps",
+    "plugin_apple_libs_arg",
     "select_apple_swiftpm_deps",
     "with_apple_swiftpm_deps",
 )
