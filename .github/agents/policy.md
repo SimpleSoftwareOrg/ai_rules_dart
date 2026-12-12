@@ -58,6 +58,9 @@ Your runner has 4 CPUs, 16 GB and no display. CI runs everything else.
   `rules_flutter`): it analyses every target in seconds and builds nothing. `bazel test` of the
   packages you touched does not load the ones that depend on them, `//docs` above all, where a
   `load` without its `bzl_library` in `deps` fails.
+- On a Mac, also analyse a change of `rules_flutter` for a Linux host, in `rules_flutter`:
+  `bazel build --nobuild --host_platform=//flutter/platforms:linux_x64 --platforms=//flutter/platforms:linux_x64 //flutter/tests/...`
+  (20 s). It finds a rule that came to need an Apple toolchain, which no test on a Mac shows.
 - Before every push, the ban-list lint: `cd rules_dart/tools && bazel run //inventory:lint`
   (20 s cold, 3 s warm; it reads the whole repository, `rules_flutter` too). Fix a new violation
   in the code; a new debt entry needs its reason in the PR.
