@@ -355,6 +355,22 @@ void main() {
         ],
       }),
     );
+    File(p.join(data.path, 'other_plugin.describe.json')).writeAsStringSync(
+      jsonEncode({
+        'name': 'other-plugin',
+        'tools_version': '5.9',
+        'path': '@CHECKOUT@',
+        'targets': [
+          {
+            'name': 'other_plugin',
+            'c99name': 'other_plugin',
+            'module_type': 'SwiftTarget',
+            'path': '@CHECKOUT@/Sources/other_plugin',
+            'sources': ['OtherPlugin.swift'],
+          },
+        ],
+      }),
+    );
     final String other = p.join(f.root.path, 'app/other/ios/other_plugin');
     Directory(other).createSync(recursive: true);
     File(p.join(other, 'Package.swift')).writeAsStringSync(
