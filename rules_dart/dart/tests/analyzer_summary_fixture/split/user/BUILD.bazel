@@ -52,3 +52,25 @@ dart_analysis_test(
     size = "small",
     targets = [":uses_split_c"],
 )
+
+# Sees `kit_xy`, which depends on the two arms of a diamond.
+dart_library(
+    name = "uses_split_xy",
+    package_name = "split_user_xy",
+    srcs = ["lib/use_xy.dart"],
+    language_version = "3.11",
+    deps = ["//dart/tests/analyzer_summary_fixture/split:kit_xy"],
+)
+
+split_summaries_mode_test(
+    name = "uses_split_xy_mode_test",
+    size = "small",
+    expect_summaries = True,
+    target_under_test = ":uses_split_xy",
+)
+
+dart_analysis_test(
+    name = "uses_split_xy_analysis_test",
+    size = "small",
+    targets = [":uses_split_xy"],
+)

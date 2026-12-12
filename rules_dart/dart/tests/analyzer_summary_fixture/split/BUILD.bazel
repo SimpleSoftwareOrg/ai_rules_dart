@@ -69,8 +69,8 @@ summary_file_test(
 )
 
 # A diamond: `kit_x` carries `{a, x}` and `kit_y` `{a, y}`. Neither holds the
-# other, so `kit_xy` keeps the `conflict:` marker and builds no summary, with
-# the flag on or off.
+# other, but `a` comes from `kit_a` in both, so with the flag on `kit_xy` gets a
+# summary. With the flag off it keeps the `conflict:` marker.
 [
     dart_library(
         name = "kit_" + n,
@@ -90,6 +90,7 @@ dart_library(
     package_name = "split_kit",
     srcs = ["lib/xy.dart"],
     language_version = "3.11",
+    visibility = ["//dart/tests/analyzer_summary_fixture/split/user:__pkg__"],
     deps = [
         ":kit_x",
         ":kit_y",
@@ -99,7 +100,7 @@ dart_library(
 split_summary_file_test(
     name = "kit_xy_summary_file_test",
     size = "small",
-    expect_summary = False,
+    expect_summary = True,
     target_under_test = ":kit_xy",
 )
 
@@ -108,4 +109,46 @@ summary_file_test(
     size = "small",
     expect_summary = False,
     target_under_test = ":kit_xy",
+)
+
+# A real duplicate: `kit_p` and `kit_q` both list `lib/p.dart`. They are
+# different targets defining the same file, so `kit_pq` keeps the `conflict:`
+# marker and builds no summary, with the flag on or off.
+[
+    dart_library(
+        name = "kit_" + n,
+        package_name = "split_kit",
+        srcs = ["lib/p.dart"],
+        language_version = "3.11",
+        deps = [":kit_a"],
+    )
+    for n in [
+        "p",
+        "q",
+    ]
+]
+
+dart_library(
+    name = "kit_pq",
+    package_name = "split_kit",
+    srcs = ["lib/pq.dart"],
+    language_version = "3.11",
+    deps = [
+        ":kit_p",
+        ":kit_q",
+    ],
+)
+
+split_summary_file_test(
+    name = "kit_pq_summary_file_test",
+    size = "small",
+    expect_summary = False,
+    target_under_test = ":kit_pq",
+)
+
+summary_file_test(
+    name = "kit_pq_default_no_summary_test",
+    size = "small",
+    expect_summary = False,
+    target_under_test = ":kit_pq",
 )
