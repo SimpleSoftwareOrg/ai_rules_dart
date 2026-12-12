@@ -44,10 +44,12 @@ run "$a" query 'deps(//:plain)' || fail "//:plain cannot be queried"
 ! grep -q 'swift_pkg' "$tmp/out" || fail "//:plain depends on a package of the model"
 [ "$(fetched "$a")" = 0 ] || fail "building //:plain fetched a package of the model"
 
-# The check below would prove nothing if the fetch worked without the cache.
-! run "$b" fetch "@$package//:Native" || fail "the archive was fetched with an empty cache and no --distdir"
-run "$a" fetch "@$package//:Native" --distdir=. || fail "the package cannot be fetched from --distdir"
+# `--repo` fetches without analysing, so it needs no Apple toolchain and Linux can run it.
+# The last check would prove nothing if the fetch worked without the cache, or failed for another reason.
+! run "$b" fetch --repo="@$package" || fail "the archive was fetched with an empty cache and no --distdir"
+grep -q 'example\.invalid' "$tmp/out" || fail "the fetch with an empty cache failed, but not at the download"
+run "$a" fetch --repo="@$package" --distdir=. || fail "the package cannot be fetched from --distdir"
 [ "$(fetched "$a")" = 1 ] || fail "expected one fetched package, found $(fetched "$a")"
-run "$b" fetch "@$package//:Native" || fail "a second workspace did not find the archive in the shared cache"
+run "$b" fetch --repo="@$package" || fail "a second workspace did not find the archive in the shared cache"
 [ ! -s "$log" ] || fail "a fetch ran swift: $(cat "$log")"
 echo "check_fetches: ok"
