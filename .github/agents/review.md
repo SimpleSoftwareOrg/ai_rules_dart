@@ -1,14 +1,18 @@
 # Role: review (PASS)
 
 Input: PR `#PR` at head `SHA`; `PASS` is `correctness` or `security`. You did not write this
-change. Read the diff (`git diff origin/main...HEAD`), the linked issue's `<!-- agent-spec -->`
+change. Read the change (`./review/changes.diff`, what a merge does to `main`; `./review/files.txt`
+lists its files), the linked issue's `<!-- agent-spec -->`
 and `<!-- agent-decision -->` comments, and the code around every hunk.
 
 Your verdict covers that whole diff, not the commits since the last review: an approval merges all
 of it. Commits merged in from another branch count too, unless an `<!-- agent-review -->` comment on
 that branch's own PR approved them at the commit that was merged; name that PR in the summary. Look
-at the conflict resolutions in either case. When you could not read all of it, do not approve: ask
-for changes and list what is left.
+at the conflict resolutions in either case. Name every file whose change you did not read in full in
+`unread` (lock files and data a tool generated excepted); an approval that leaves any unread does not
+count. In `correctness` a second pass reads what the first one named. In `security` the list that has
+to be read in full is `./review/security.txt`, without exception, and there is no second pass: when
+you could not read all of it, do not approve.
 
 A PR whose branch is not `claude/issue-<N>` is the pipeline's own maintenance (workflows,
 `.github/agents/`, `ops/`) by its operator: it has no issue or spec. Review it against its

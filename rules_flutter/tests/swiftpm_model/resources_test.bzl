@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_package_build")
+load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_own_build", "swiftpm_model_package_build")
 load("//flutter/private:swiftpm_resources.bzl", "swiftpm_bundle_name", "swiftpm_resource_plan")
 
 _SHA = "a" * 64
@@ -229,6 +229,36 @@ def _separate_actions_impl(ctx):
 
 _separate_actions_test = unittest.make(_separate_actions_impl)
 
+def _own_bundle_impl(ctx):
+    env = unittest.begin(ctx)
+    own = {
+        "name": "firebase_messaging",
+        "products": {},
+        "targets": {"firebase_messaging": _target("swift", [{"path": "Resources/PrivacyInfo.xcprivacy", "rule": "process"}]), "plain": _target("swift", [])},
+        "traits": [],
+    }
+    built = swiftpm_model_own_build("firebase_messaging", own, {"firebase_messaging": {"Resources/PrivacyInfo.xcprivacy": ["Resources/PrivacyInfo.xcprivacy"]}})
+    asserts.true(env, built.ok, built.error)
+
+    # The bundle is `<Package>_<Target>.bundle` with the manifest inside it, and only a target with resources has one.
+    asserts.equals(env, {"firebase_messaging": "firebase_messaging_firebase_messaging.bundle"}, built.bundles)
+    asserts.true(env, "bundle = \"firebase_messaging_firebase_messaging.bundle\"" in built.text, built.text)
+    asserts.true(env, "dests = ['PrivacyInfo.xcprivacy']" in built.text.replace("\"", "'"), built.text)
+    asserts.true(env, "name = \"firebase_messaging_bundle\"" in built.text, built.text)
+    asserts.false(env, "plain" in built.text, built.text)
+    asserts.false(env, "accessor" in built.text, built.text)
+
+    # No resources, no BUILD text; embedded resources are code and refused by name.
+    none = swiftpm_model_own_build("p", {"name": "P", "products": {}, "targets": {"plain": _target("swift", [])}, "traits": []})
+    asserts.equals(env, struct(ok = True, error = "", text = "", bundles = {}), none)
+    own["targets"]["firebase_messaging"]["resources"] = [{"path": "blob.bin", "rule": "embed_in_code"}]
+    refused = swiftpm_model_own_build("firebase_messaging", own, {"firebase_messaging": {"blob.bin": ["blob.bin"]}})
+    asserts.false(env, refused.ok)
+    asserts.true(env, "firebase_messaging" in refused.error and "embed_in_code" in refused.error, refused.error)
+    return unittest.end(env)
+
+_own_bundle_test = unittest.make(_own_bundle_impl)
+
 def swiftpm_resources_test_suite(name):
     unittest.suite(
         name,
@@ -243,4 +273,5 @@ def swiftpm_resources_test_suite(name):
         partial.make(_localization_test, size = "small"),
         partial.make(_none_test, size = "small"),
         partial.make(_separate_actions_test, size = "small"),
+        partial.make(_own_bundle_test, size = "small"),
     )

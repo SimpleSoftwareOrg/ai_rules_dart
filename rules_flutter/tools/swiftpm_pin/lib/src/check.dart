@@ -18,7 +18,8 @@ String? schemaProblem(Object? decoded) {
   final Object? schema = decoded['schema'];
   if (schema is! int) return 'has no schema number';
   if (schema != modelSchema) {
-    return 'has schema $schema and this tool reads schema $modelSchema';
+    return 'has schema $schema and this tool reads schema $modelSchema'
+        '${schema < modelSchema ? ': schema $schema has no plugin own targets, pin again with `bazel run //:swiftpm_pin`' : ''}';
   }
   return null;
 }

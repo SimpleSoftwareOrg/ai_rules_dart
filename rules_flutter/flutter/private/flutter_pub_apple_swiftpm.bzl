@@ -365,3 +365,41 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
     if needs_unsupported:
         text = _UNSUPPORTED_LOAD + "\n" + text
     return struct(ok = True, error = "", text = text, files = generated)
+
+def swiftpm_model_own_build(plugin, own, resource_files = {}):
+    """The BUILD text of a plugin's own resource bundles (schema 2, `plugins.<name>.own`).
+
+    The plugin's code stays on the Apple (pods) model, so only what a target's resources add is built:
+    for each target with resources, a `<target>_resources` rule that makes `<Package>_<Target>.bundle`
+    (the privacy manifest goes inside it) and the `<target>_bundle` import that carries it into an app.
+    No accessor is written: that is a source of the code, which this does not build.
+
+    Args:
+        plugin: The plugin's name (its key in the model), for messages.
+        own: The plugin's `own` entry of the model.
+        resource_files: A dict of target name to what `swiftpm_list_resource_files` listed for it.
+
+    Returns:
+        `struct(ok, error, text, bundles)`: `bundles` is a dict of target name to the bundle's name; on a
+        refusal `ok` is False and `error` names it.
+    """
+    blocks = []
+    loads = []
+    bundles = {}
+    for name in sorted(own["targets"].keys()):
+        target = own["targets"][name]
+        if not target.get("resources"):
+            continue
+        root = swiftpm_normalize_relative_path(target["path"]).path
+        plan = swiftpm_resource_plan(own["name"], name, root, target["resources"], resource_files.get(name, {}), own.get("default_localization", ""))
+        if not plan.ok:
+            return struct(ok = False, error = "plugin {plugin}: target {name} has {error}".format(plugin = repr(plugin), name = repr(name), error = plan.error), text = "", bundles = {})
+        if plan.embeds:
+            return struct(ok = False, error = "plugin {plugin}: target {name} has an `embed_in_code` resource, which is code and stays on the Apple model: no bundle can hold it".format(plugin = repr(plugin), name = repr(name)), text = "", bundles = {})
+        contribution = swiftpm_resource_contribution(name, target["kind"], root, plan)
+        blocks += contribution.blocks
+        loads += [text for text in contribution.loads if text not in loads]
+        if plan.bundle:
+            bundles[name] = plan.bundle
+    text = "\n".join(loads) + "\n\n" + "\n\n".join(blocks) + "\n" if blocks else ""
+    return struct(ok = True, error = "", text = text, bundles = bundles)

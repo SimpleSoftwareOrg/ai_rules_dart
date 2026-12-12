@@ -96,6 +96,28 @@ void main() {
     });
   });
 
+  test(
+    'the own target of a plugin with resources is its `own` package',
+    () async {
+      expect((await f.run([])).code, 0);
+      final model =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      final plugin =
+          (model['plugins']! as Map<String, Object?>)['fake_plugin']!
+              as Map<String, Object?>;
+      final own = plugin['own']! as Map<String, Object?>;
+      expect(own['name'], 'fake-plugin');
+      final target =
+          (own['targets']! as Map<String, Object?>)['fake_plugin']!
+              as Map<String, Object?>;
+      expect(target['resources'], [
+        {'path': 'Resources/PrivacyInfo.xcprivacy', 'rule': 'process'},
+      ]);
+      // The plugin's code stays on the Apple model: no dependencies in `own`.
+      expect(target['deps'], isEmpty);
+    },
+  );
+
   test('packages are evaluated in parallel', () async {
     expect((await f.run(['--jobs', '4'])).code, 0);
     final List<String> par = [
