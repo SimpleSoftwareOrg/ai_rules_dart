@@ -474,6 +474,33 @@ Parser-first alternative, not taken: if the Starlark parser were extended with `
 `sentry-cocoa` or `app-check@97f7`: `firebase_core` would still not build. It is a fallback only for
 packages whose manifest is plain.
 
+### What the matrix found (`cloud_firestore`, `sentry_flutter`; #279)
+
+Both plugins passed analysis and failed in the compiler of the model build (`e2e/ios_plugin_matrix`, now `ok` in
+`build_expected.json`). Reproduced on macOS/ARM64; two different causes.
+
+- **`cloud_firestore`: the Swift module's map did not re-export.** The plugin's header does `@import FirebaseFirestore;`
+  and uses `FIRFirestore`, which `FirebaseFirestore-Swift.h` brings in with `@import FirebaseFirestoreInternal;`. rules_swift
+  writes the map of that header as `module FirebaseFirestore { header "...-Swift.h" use ... }`, with no `export *`, so
+  the declaration was reachable and "must be imported from module `FirebaseFirestoreInternal.Headers.FIRFirestore`".
+  SwiftPM and Xcode write `module <M> { header "<M>-Swift.h" export * }`. (Not checked against a stock build's
+  `GeneratedModuleMaps-*` on disk: this run had no Flutter SDK for a stock build.)
+  Checked in rules_swift: the feature `swift.no_generated_module_map` turns its map off, and the Swift module still
+  reaches importers through `SwiftInfo`, but then no importer has a Clang module at all. So the option "tell the
+  `swift_library` not to write one" is half of the fix; the other half is option 2, a C-family target that
+  carries the module. For each Swift target of a model, the repository rule now emits `<T>_swift` (the `swift_library`,
+  with that feature, `generates_header`), `<T>_swift_header` (`flutter/private/swiftpm_swift_header.bzl`: writes
+  the map with `export *`), a `swift_interop_hint` that names it, and a `cc_library` `<T>_lib` over both. `<T>_lib` is the label
+  dependents already used, so no edge, alias or product changed. An app without a model has no such targets. Each Swift target gains the
+  `swiftpm_swift_header` write action and loses rules_swift's own map write; the `ios_plugin_matrix` runs report their
+  counts, but with one shared output base they are not comparable to `main`'s, so no per-target delta is claimed.
+- **`sentry_flutter`: `SWIFT_PACKAGE` was not defined in the plugin's Swift target.** `SentryFlutterPlugin.swift` has
+  `#if SWIFT_PACKAGE import sentry_flutter_objc #endif`; SwiftPM defines it in every target, the plugin's primary
+  library (rendered by `apple_plugin_targets`, not from the model) had no such define, so the import was skipped and
+  `SentryFlutterReplayBreadcrumbConverter` was "not in scope". A plugin that gets a model package as dependency now has
+  `copts = ["-DSWIFT_PACKAGE"]` next to `dep_modules = True`. The siblings of the primary (`..._objc`) and an app
+  without a model are unchanged.
+
 ### Exact assertions per slice (performance)
 
 - **Loading** (3): on a non-Apple target (`android_app`, a web target, `dart_test`) `bazel query

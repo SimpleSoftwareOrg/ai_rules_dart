@@ -7,6 +7,6 @@
   "url_launcher_ios": "ok",
   "permission_handler_apple": "ok",
   "google_sign_in_ios": "ok",
-  "cloud_firestore": "error: declaration of 'FIRFirestore' must be imported from module",
-  "sentry_flutter": "error: cannot find 'SentryFlutterReplayBreadcrumbConverter' in scope"
+  "cloud_firestore": "ok",
+  "sentry_flutter": "ok"
 }

@@ -792,6 +792,7 @@ def _apply_apple_native_deps_byname_product_test_impl(ctx):
     # A pinned package is not a model target: no module maps, so an app without a model has the
     # same actions as before.
     asserts.equals(env, 0, rendered.count("dep_modules = True,"), rendered)
+    asserts.equals(env, 0, rendered.count("-DSWIFT_PACKAGE"), rendered)
     asserts.true(env, '":spm_bigint_plugin_apple_ios__Helper",' in rendered)
     asserts.true(env, '"ios/spm_bigint_plugin/Sources/Helper/Helper.swift",' in rendered)
     return unittest.end(env)
@@ -812,6 +813,10 @@ def _model_label_gets_module_maps_test_impl(ctx):
         rendered = apply_apple_native_deps(fake, "spm_bigint_plugin", apple, base)
         asserts.true(env, label in rendered, rendered)
         asserts.equals(env, expected, rendered.count("dep_modules = True,"), rendered)
+
+        # SwiftPM defines `SWIFT_PACKAGE` in the plugin's target, and `sentry_flutter` imports its
+        # Objective-C target only under it (#279): the same libraries, the same count.
+        asserts.equals(env, expected, rendered.count("copts = [\"-DSWIFT_PACKAGE\"],"), rendered)
     return unittest.end(env)
 
 def _helper_inputs(primary_deps, helper_deps, extra_targets = "", written = None):
