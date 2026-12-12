@@ -16,6 +16,7 @@ build still matches that description.
 | `expected_description.txt` | The description of the stock simulator debug build on Flutter 3.47.7. |
 | `check_description.sh` | Compares a new description with the checked-in one; prints a diff and exits 1 when they differ. |
 | `check_test.sh` | Tests the check over fixtures (a plugin, a bundle, a framework or a privacy manifest removed). Runs anywhere. |
+| `compare/` | Slice 10: compares this description with the one of the app the rules build (`../ios_spm_model`), section by section, with an allow-list whose reasons are in `docs/swiftpm-model.md`. `bazel test //compare:compare_test` here runs anywhere. |
 
 `../../tools/ios_bundle/listing.sh` holds `listing` (a line per file, Mach-O files by architectures and
 links) and `plist_keys`; leg E of `ios_pods` in `flutter-full.yaml` and `describe_app.sh` both source it.

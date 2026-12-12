@@ -1,0 +1,18 @@
+"""Stock's iOS app in SwiftPM mode, and the test that compares the rules-built app's description with it."""
+
+module(name = "rules_flutter_ios_spm")
+
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "rules_shell", version = "0.8.0")
+
+local_path_override(
+    module_name = "ai_rules_flutter",
+    path = "../..",
+)
+
+bazel_dep(name = "ai_rules_dart", version = "0.44.0", repo_name = "rules_dart")
+
+local_path_override(
+    module_name = "ai_rules_dart",
+    path = "../../../rules_dart",
+)

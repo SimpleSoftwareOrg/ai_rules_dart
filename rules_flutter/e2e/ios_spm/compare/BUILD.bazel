@@ -1,0 +1,22 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# Stock's app against the rules-built one, section by section (docs/swiftpm-model.md, slice 10). Runs
+# anywhere: it reads two checked-in descriptions, no Mac and no Flutter.
+sh_test(
+    name = "compare_test",
+    srcs = ["compare_test.sh"],
+    args = [
+        "$(rootpath :compare.sh)",
+        "$(rootpath //:expected_description.txt)",
+        "$(rootpath :rules_description.txt)",
+        "$(rootpath :allowlist.tsv)",
+        "$(rootpath @rules_flutter//docs:swiftpm-model.md)",
+    ],
+    data = [
+        "allowlist.tsv",
+        "compare.sh",
+        "rules_description.txt",
+        "//:expected_description.txt",
+        "@rules_flutter//docs:swiftpm-model.md",
+    ],
+)

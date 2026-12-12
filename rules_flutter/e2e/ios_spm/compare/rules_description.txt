@@ -1,0 +1,136 @@
+## embedded frameworks (Mach-O files under Frameworks/)
+./Frameworks/App.framework/App	macho archs=arm64 links=
+./Frameworks/Flutter.framework/Flutter	macho archs=arm64 links=
+## images (every other Mach-O file)
+./app	macho archs=arm64 links=@rpath/Flutter.framework/Flutter
+## registered classes (the image that defines each class GeneratedPluginRegistrant.m registers)
+FLTFirebaseCorePlugin	app
+FLTFirebaseMessagingPlugin	app
+## resource bundles (.bundle directories)
+Firebase_FirebaseCore.bundle
+Firebase_FirebaseCoreInternal.bundle
+Firebase_FirebaseInstallations.bundle
+Firebase_FirebaseMessaging.bundle
+GoogleDataTransport_GoogleDataTransport.bundle
+GoogleUtilities_GoogleUtilities-AppDelegateSwizzler.bundle
+GoogleUtilities_GoogleUtilities-Environment.bundle
+GoogleUtilities_GoogleUtilities-Logger.bundle
+GoogleUtilities_GoogleUtilities-NSData.bundle
+GoogleUtilities_GoogleUtilities-Network.bundle
+GoogleUtilities_GoogleUtilities-Reachability.bundle
+GoogleUtilities_GoogleUtilities-UserDefaults.bundle
+Promises_FBLPromises.bundle
+nanopb_nanopb.bundle
+## privacy manifests (path, sha256 of the file)
+Firebase_FirebaseCore.bundle/PrivacyInfo.xcprivacy	11e31f5f6b60e80ebd5901549fce5043f9af3e683f874022945000b405306c3f
+Firebase_FirebaseCoreInternal.bundle/PrivacyInfo.xcprivacy	5b7fe979423dede3e08afc29a42f00f6086275dc548a84c29774235863eed3ef
+Firebase_FirebaseInstallations.bundle/PrivacyInfo.xcprivacy	cfbb3c4f76a66d53698bae91f7110c00f2148e6e6f13ad7d32592909bc010e51
+Firebase_FirebaseMessaging.bundle/PrivacyInfo.xcprivacy	98762096372ac27f5e888c7372d512f0d3f5cf3283c64006070f4cde1a72a071
+Frameworks/Flutter.framework/PrivacyInfo.xcprivacy	9f95d7e7862a4b56b66ed926bd6d622d2a6545a827d19847278b438d571d4212
+GoogleDataTransport_GoogleDataTransport.bundle/PrivacyInfo.xcprivacy	cfbb3c4f76a66d53698bae91f7110c00f2148e6e6f13ad7d32592909bc010e51
+GoogleUtilities_GoogleUtilities-AppDelegateSwizzler.bundle/PrivacyInfo.xcprivacy	1377eccedff8f8320f78040e9c9d3e17ecc0ea569594b56af0ef17be44197c7a
+GoogleUtilities_GoogleUtilities-Environment.bundle/PrivacyInfo.xcprivacy	b08273d687379394792f71c94c1083616a04af8afaa396d8058980f444cfb3d4
+GoogleUtilities_GoogleUtilities-Logger.bundle/PrivacyInfo.xcprivacy	1377eccedff8f8320f78040e9c9d3e17ecc0ea569594b56af0ef17be44197c7a
+GoogleUtilities_GoogleUtilities-NSData.bundle/PrivacyInfo.xcprivacy	1377eccedff8f8320f78040e9c9d3e17ecc0ea569594b56af0ef17be44197c7a
+GoogleUtilities_GoogleUtilities-Network.bundle/PrivacyInfo.xcprivacy	0ac00a0b7eff0079dce252e29ab41d71cf58c6c94fe4e44ea110cef5c62970e1
+GoogleUtilities_GoogleUtilities-Reachability.bundle/PrivacyInfo.xcprivacy	1377eccedff8f8320f78040e9c9d3e17ecc0ea569594b56af0ef17be44197c7a
+GoogleUtilities_GoogleUtilities-UserDefaults.bundle/PrivacyInfo.xcprivacy	fac507c510aba7884e805fb5feff1a8a8d0c7f42c01d174f927a2bdfaa7130b4
+Promises_FBLPromises.bundle/PrivacyInfo.xcprivacy	74b0cd72fc23c1ef302f22ee2753f61817cdc5af0ff7a7f2d0632b524fb8acea
+nanopb_nanopb.bundle/PrivacyInfo.xcprivacy	729ba3cbd0f458c78cd61edf17350edafe0e34ca86e314ec64c8cb22ccd21b54
+## every other file (path)
+AppFrameworkInfo.plist
+AppIcon60x60@2x.png
+AppIcon76x76@2x~ipad.png
+Assets.car
+Base.lproj/LaunchScreen.storyboardc/01J-lp-oVM-view-Ze5-6b-2t3.nib
+Base.lproj/LaunchScreen.storyboardc/Info.plist
+Base.lproj/LaunchScreen.storyboardc/UIViewController-01J-lp-oVM.nib
+Base.lproj/Main.storyboardc/BYZ-38-t0r-view-8bC-Xf-vdC.nib
+Base.lproj/Main.storyboardc/Info.plist
+Base.lproj/Main.storyboardc/UIViewController-BYZ-38-t0r.nib
+Frameworks/App.framework/Info.plist
+Frameworks/Flutter.framework/Info.plist
+Frameworks/Flutter.framework/icudtl.dat
+Info.plist
+PkgInfo
+__app_privacy_manifests___ai_rules_flutter++flutter+deps__firebase_messaging_ios_firebase_messaging_Sources_firebase_messaging_Resources_PrivacyInfo.xcprivacy
+flutter_assets/AssetManifest.bin
+flutter_assets/FontManifest.json
+flutter_assets/NOTICES.Z
+flutter_assets/NativeAssetsManifest.json
+flutter_assets/fonts/MaterialIcons-Regular.otf
+flutter_assets/isolate_snapshot_data
+flutter_assets/kernel_blob.bin
+flutter_assets/shaders/ink_sparkle.frag
+flutter_assets/shaders/stretch_effect.frag
+flutter_assets/vm_snapshot_data
+## Info.plist (plutil -p, less the keys of the machine and Xcode that built it)
+{
+  "CADisableMinimumFrameDurationOnPhone" => true
+  "CFBundleDevelopmentRegion" => "en"
+  "CFBundleDisplayName" => "Ios Spm"
+  "CFBundleExecutable" => "app"
+  "CFBundleIcons" => {
+    "CFBundlePrimaryIcon" => {
+      "CFBundleIconFiles" => [
+        0 => "AppIcon60x60"
+      ]
+      "CFBundleIconName" => "AppIcon"
+    }
+  }
+  "CFBundleIcons~ipad" => {
+    "CFBundlePrimaryIcon" => {
+      "CFBundleIconFiles" => [
+        0 => "AppIcon60x60"
+        1 => "AppIcon76x76"
+      ]
+      "CFBundleIconName" => "AppIcon"
+    }
+  }
+  "CFBundleIdentifier" => "dev.rdf.iosSpmModel"
+  "CFBundleInfoDictionaryVersion" => "6.0"
+  "CFBundleName" => "ios_spm"
+  "CFBundlePackageType" => "APPL"
+  "CFBundleShortVersionString" => "1.0"
+  "CFBundleSignature" => "????"
+  "CFBundleSupportedPlatforms" => [
+    0 => "iPhoneSimulator"
+  ]
+  "CFBundleVersion" => "1.0"
+  "LSRequiresIPhoneOS" => true
+  "MinimumOSVersion" => "15.0"
+  "NSBonjourServices" => [
+    0 => "_dartVmService._tcp"
+  ]
+  "NSLocalNetworkUsageDescription" => "Allow Flutter tools to find and connect to the Dart VM service."
+  "UIApplicationSceneManifest" => {
+    "UIApplicationSupportsMultipleScenes" => false
+    "UISceneConfigurations" => {
+      "UIWindowSceneSessionRoleApplication" => [
+        0 => {
+          "UISceneClassName" => "UIWindowScene"
+          "UISceneConfigurationName" => "flutter"
+          "UISceneDelegateClassName" => "appRunner.SceneDelegate"
+          "UISceneStoryboardFile" => "Main"
+        }
+      ]
+    }
+  }
+  "UIApplicationSupportsIndirectInputEvents" => true
+  "UIDeviceFamily" => [
+    0 => 1
+  ]
+  "UILaunchStoryboardName" => "LaunchScreen"
+  "UIMainStoryboardFile" => "Main"
+  "UISupportedInterfaceOrientations" => [
+    0 => "UIInterfaceOrientationPortrait"
+    1 => "UIInterfaceOrientationLandscapeLeft"
+    2 => "UIInterfaceOrientationLandscapeRight"
+  ]
+  "UISupportedInterfaceOrientations~ipad" => [
+    0 => "UIInterfaceOrientationPortrait"
+    1 => "UIInterfaceOrientationPortraitUpsideDown"
+    2 => "UIInterfaceOrientationLandscapeLeft"
+    3 => "UIInterfaceOrientationLandscapeRight"
+  ]
+}

@@ -493,3 +493,50 @@ packages whose manifest is plain.
 - **Remote cache** (8): the same workspace built from `/tmp/a` and `/tmp/b` has equal action digests
   after normalising only the checkout's own label root; the checkout path, home directory and host
   name occur in no command line or environment.
+
+## Slice 10: the rules-built app against stock's
+
+`e2e/ios_spm/compare/compare.sh` reads two descriptions made by `e2e/ios_spm/describe_app.sh`: stock's
+(`e2e/ios_spm/expected_description.txt`, from `flutter build ios`) and the rules-built app's
+(`e2e/ios_spm/compare/rules_description.txt`, from `//e2e/ios_spm_model:app` built with
+`-c dbg --ios_multi_cpus=sim_arm64`). Per section (embedded frameworks, registered classes, resource
+bundles, privacy manifests) a line in one and not the other fails unless `allowlist.tsv` lists it, with a
+reason that is one of the headings below. An entry that matches no difference fails the test (stale), so
+the list cannot outlive its difference. Every expected value is stock's; none comes from the model.
+
+Regenerate the rules description on a Mac, in `e2e/ios_spm_model`:
+`bazel build //:app -c dbg --ios_multi_cpus=sim_arm64`, unpack `bazel-bin/app.ipa`, then
+`../ios_spm/describe_app.sh Payload/app.app ios/Runner/GeneratedPluginRegistrant.m > ../ios_spm/compare/rules_description.txt`.
+
+### The app has two of the six plugins
+
+`ios_spm` has `url_launcher_ios`, `image_picker_ios`, `sentry_flutter` (with `package_info_plus`),
+`firebase_core` and `firebase_messaging`. `ios_spm_model` has the two Firebase plugins, the pair slice 6
+builds. So the other four plugins' classes, bundles, privacy manifests and `Sentry.framework` are absent.
+Not a defect of the rules. Slice 7 grows the app; each entry then goes stale and is removed.
+
+### The simulator architectures
+
+Stock's simulator build is `x86_64,arm64`; the rules build one architecture, `--ios_multi_cpus=sim_arm64`.
+
+### Where the plugins' code is
+
+Stock's debug build links every plugin into `Runner.debug.dylib` (a stub `Runner` loads it). The rules
+link the plugins into the app's executable, `app`. Which image holds a class changes nothing a user sees.
+
+### A plugin's own resource bundle is missing
+
+**A difference that is a bug, not fixed in this slice.** Stock builds the plugin's own SwiftPM target
+`firebase_messaging` (`.process("Resources")`) into `firebase_messaging_firebase_messaging.bundle` with its
+`PrivacyInfo.xcprivacy`. The rules-built app has neither: the manifest is a loose file at the top of the
+`.app` (`__app_privacy_manifests_..._PrivacyInfo.xcprivacy`). The model holds the plugins' dependencies
+(`firebase-ios-sdk` and the rest), not the plugin's own package; the plugin's own native code and
+resources still come through the apple model, which has no resource bundle. The fix is the plugin's own
+package in the model, a design change of its own; it is tracked in #282 and its entries leave the
+allow-list with it.
+
+### Not in either description: a manifest that reads the host
+
+`permission_handler_apple`'s manifest is evaluated at pin time, not per build (see "A manifest that reads
+the host" above). No app here has that plugin, so no line of a description shows it; the difference is
+stated here so that the slice that adds such a plugin lists it.
