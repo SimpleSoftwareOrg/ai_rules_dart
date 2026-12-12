@@ -43,7 +43,7 @@ def _model(products = None):
         }},
         "plugins": {"sentry_flutter": {"products": [{"package": "sentry-cocoa", "name": products or "Sentry"}]}},
         "roots": {},
-        "schema": 1,
+        "schema": 2,
         "sdk_aliases": {},
         "toolchain": {"manifest_choice": {}, "swift": "6.4.2"},
     }
