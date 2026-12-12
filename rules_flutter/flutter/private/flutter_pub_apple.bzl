@@ -1196,4 +1196,8 @@ def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels):
         content = _with_apple_swiftpm_platform_deps(content, package_name, "macos", macos_labels)
     if ios_labels:
         content = _with_apple_swiftpm_platform_deps(content, package_name, "ios", ios_labels)
+
+        # A plugin built from its SwiftPM packages keeps its own library (and privacy manifest) in an app
+        # that takes its CocoaPods plugins from a model: only the pods' plugins give theirs up.
+        content = content.replace(_MODEL_BRANCH, "")
     return content

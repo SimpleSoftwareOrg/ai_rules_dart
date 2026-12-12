@@ -5,6 +5,7 @@ load(
     "//flutter/private:flutter_pub_apple.bzl",
     "apple_plugin_targets",
     "apple_swiftpm_pins",
+    "plugin_apple_libs_arg",
     "detect_apple_swiftpm_deps",
     "select_apple_swiftpm_deps",
     "with_apple_swiftpm_deps",
@@ -506,6 +507,19 @@ def _deps_render_on_both_backends_test_impl(ctx):
     asserts.equals(env, 2, len(patched.split("    deps = [\n")) - 1)
     asserts.equals(env, 2, len(patched.split("    visibility = [")) - 1)
     return unittest.end(env)
+
+def _swiftpm_plugin_keeps_its_library_in_a_model_app_test_impl(ctx):
+    env = unittest.begin(ctx)
+    branch = "plugins_from_model_on"
+    libs = plugin_apple_libs_arg("p", [], ["ios/p/Sources/p"]) + apple_plugin_targets("p", ["ios/p/Sources/p"], [], "ios")
+    asserts.true(env, branch in libs, "a plugin gives up its library to the pods of a model by default")
+
+    # A plugin whose SwiftPM products resolved is built from its packages in a model app, beside the pods'.
+    asserts.false(env, branch in with_apple_swiftpm_deps(libs, "p", [], ["@deps__x//:X"]))
+    asserts.true(env, branch in with_apple_swiftpm_deps(libs, "p", [], []))
+    return unittest.end(env)
+
+_swiftpm_plugin_keeps_its_library_in_a_model_app_test = unittest.make(_swiftpm_plugin_keeps_its_library_in_a_model_app_test_impl)
 
 def _plugin_defines_render_on_both_backends_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -1009,6 +1023,7 @@ def flutter_pub_apple_test_suite(name):
         _manifests_without_links_resolve_empty_test,
         _deps_render_on_both_backends_test,
         _plugin_defines_render_on_both_backends_test,
+        _swiftpm_plugin_keeps_its_library_in_a_model_app_test,
         _apply_apple_native_deps_byname_product_test,
         _model_label_gets_module_maps_test,
         _linked_sibling_product_renders_as_base_test,

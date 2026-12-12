@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
+load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_errors")
 load("//flutter/private/swiftpm_model:overlap.bzl", "find_overlaps", "source_key")
 load("//flutter/private/swiftpm_model:split.bzl", "CHECKED_LINES", "check_split", "pinned_flutter_versions", "plugin_model", "stock_uses_cocoapods")
 load("//flutter/private/swiftpm_model:validate.bzl", "validate_model")
@@ -225,6 +226,37 @@ def _split_impl(ctx):
 _split_test = unittest.make(_split_impl)
 
 # ---------------------------------------------------------------------------------------------
+# Both models on one hub (what `apple_model.pin(swiftpm_model = ...)` runs)
+
+def _mixed_impl(ctx):
+    env = unittest.begin(ctx)
+    swiftpm = _firebase()
+    swiftpm_file = "//:swiftpm_model.json"
+    apple_file = "//:apple_model.json"
+
+    # Disjoint models: nothing to report.
+    apple = {"pods": {"GoogleMaps": _pod_git("https://github.com/googlemaps/ios-maps-sdk"), "google_maps_flutter_ios": {"source": {"path": "pub:google_maps_flutter_ios"}}}, "pub_packages": {"google_maps_flutter_ios": {}}, "schema": 1}
+    asserts.equals(env, [], mixed_model_errors(swiftpm, apple, swiftpm_file, apple_file))
+
+    # One SDK through both: the error of slice 1, naming the pod, the package and both files.
+    apple["pods"]["GoogleUtilities"] = _pod_git("https://github.com/google/GoogleUtilities")
+    swiftpm["packages"]["googleutilities"]["source"]["url"] = "https://github.com/google/GoogleUtilities.git"
+    error = _only(env, mixed_model_errors(swiftpm, apple, swiftpm_file, apple_file))
+    _has(env, error, "one SDK is linked through both models", "pod `GoogleUtilities`", "package `googleutilities`", swiftpm_file, apple_file)
+    apple["pods"].pop("GoogleUtilities")
+
+    # A plugin in the wrong model: the plugin, the file, the command that fixes it.
+    # `pub_packages` lists every plugin with an iOS side: firebase_core, which has a pod of no model, is fine.
+    apple["pub_packages"]["firebase_core"] = {}
+    asserts.equals(env, [], mixed_model_errors(swiftpm, apple, swiftpm_file, apple_file))
+    apple["pods"]["firebase_core"] = _pod_git("https://github.com/firebase/flutterfire")
+    error = _only(env, mixed_model_errors(swiftpm, apple, swiftpm_file, apple_file))
+    _has(env, error, "plugin `firebase_core`", apple_file, "belongs in " + swiftpm_file, "bazel run //:swiftpm_pin", "bazel run //:apple_pin")
+    return unittest.end(env)
+
+_mixed_test = unittest.make(_mixed_impl)
+
+# ---------------------------------------------------------------------------------------------
 # Performance
 
 def _big_model(packages, targets_per_package):
@@ -287,6 +319,7 @@ def swiftpm_model_test_suite(name):
             _overlap_clean_test,
             _source_key_test,
             _split_test,
+            _mixed_test,
             _performance_test,
         ]]
     )
