@@ -39,3 +39,73 @@ summary_file_test(
     expect_summary = False,
     target_under_test = ":kit_b",
 )
+
+# Depends on both siblings: `kit_a` carries `{a}` and `kit_b` `{a, b}`, nested
+# sets that agree on the package. With the flag on it gets a summary.
+dart_library(
+    name = "kit_c",
+    package_name = "split_kit",
+    srcs = ["lib/c.dart"],
+    language_version = "3.11",
+    visibility = ["//dart/tests/analyzer_summary_fixture/split/user:__pkg__"],
+    deps = [
+        ":kit_a",
+        ":kit_b",
+    ],
+)
+
+split_summary_file_test(
+    name = "kit_c_summary_file_test",
+    size = "small",
+    expect_summary = True,
+    target_under_test = ":kit_c",
+)
+
+summary_file_test(
+    name = "kit_c_default_no_summary_test",
+    size = "small",
+    expect_summary = False,
+    target_under_test = ":kit_c",
+)
+
+# A diamond: `kit_x` carries `{a, x}` and `kit_y` `{a, y}`. Neither holds the
+# other, so `kit_xy` keeps the `conflict:` marker and builds no summary, with
+# the flag on or off.
+[
+    dart_library(
+        name = "kit_" + n,
+        package_name = "split_kit",
+        srcs = ["lib/%s.dart" % n],
+        language_version = "3.11",
+        deps = [":kit_a"],
+    )
+    for n in [
+        "x",
+        "y",
+    ]
+]
+
+dart_library(
+    name = "kit_xy",
+    package_name = "split_kit",
+    srcs = ["lib/xy.dart"],
+    language_version = "3.11",
+    deps = [
+        ":kit_x",
+        ":kit_y",
+    ],
+)
+
+split_summary_file_test(
+    name = "kit_xy_summary_file_test",
+    size = "small",
+    expect_summary = False,
+    target_under_test = ":kit_xy",
+)
+
+summary_file_test(
+    name = "kit_xy_default_no_summary_test",
+    size = "small",
+    expect_summary = False,
+    target_under_test = ":kit_xy",
+)
