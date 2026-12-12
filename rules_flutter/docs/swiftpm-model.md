@@ -170,7 +170,7 @@ See the ADR. In short: B (pin step, checked-in model) built from `dump-package` 
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "toolchain": {"swift": "6.4.2", "manifest_choice": {"sentry-cocoa": "Package@swift-6.2.swift"}},
   "inputs": {
     "Package.resolved": "sha256:...",
@@ -222,6 +222,14 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   both empty for a manifest that reads nothing outside its package. `--check` hashes the files.
 - **Package:** `source` (`url`, `version`, `revision`, `archive`, `sha256`, all strings), `traits` (the
   resolved set), `targets`, `products` (product to target names).
+- **Plugin:** `products` (the products it asks of packages) and, from schema 2, an optional `own`: the
+  plugin's own SwiftPM package in a package's shape (`name`, `traits`, `targets`, `products`,
+  `default_localization`) without `source`: it is the plugin's directory, not an archive. The pin
+  writes it from the `dump-package` and `describe` it runs on the plugin's `Package.swift`, and only for
+  the targets that have resources, with empty `deps` and `settings`: the plugin's code stays on the
+  Apple (pods) model. The reader builds `<Package>_<Target>.bundle` of each (the privacy manifest goes
+  inside it, as in stock) with `swiftpm_model_own_build`. A plugin whose own targets have no resources has no `own`.
+  Schema 1 models are refused with the re-pin message. See ADR 0008, "Addendum: schema 2".
 - **Target, all kinds:** `kind` (`clang`, `swift` or `binary`). A `binary` target has `url` and
   `checksum` and nothing else. A `clang` or `swift` target has `c99name`, `path` (relative to the
   package root), `sources` (relative to `path`), `settings`, `deps`, `resources`.
@@ -321,8 +329,8 @@ table above says; targets, products and packages the plugins do not reach are le
 - **Refused, not guessed:** a build-configuration condition (`.when(configuration:)`), a setting kind or
   target kind schema 1 cannot hold when a plugin reaches it, a package pinned from a local path, an
   absolute path or the checkout/cache/plugin directory anywhere in the output.
-- **Limits.** The plugins' own targets are not in the model (only the products they ask of packages);
-  `describe` of a checkout can resolve that package's own dependencies once, on a cold cache.
+- **Limits.** The plugins' own targets are in the model only for their resources (`own`, schema 2);
+  their code is not (only the products they ask of packages). `describe` of a checkout can resolve that package's own dependencies once, on a cold cache.
   A target with a resource that `process` compiles in stock (asset catalogs, storyboards, `.xcstrings`, Core Data
   models, `.metal`) is refused by name, not built without it. The cache key does not hold the Swift
   toolchain's other state (SDK, Xcode build); a pin on another Xcode with the same Swift version reuses the record.

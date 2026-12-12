@@ -229,6 +229,7 @@ class Pin {
 
     // The plugins: dump-package of the manifest, cached by its bytes.
     final wanted = <String, List<({String package, String product})>>{};
+    final ownPackages = <String, Map<String, Object?>>{};
     final manifests = <String, Object?>{};
     final roots = <String, Object?>{};
     final choices = <String, Object?>{
@@ -248,28 +249,40 @@ class Pin {
       final key = sha256
           .convert(
             utf8.encode(
-              'plugin|v2|$toolVersion|$name|${files.map((f) => '$f=${fileSha(p.join(dir, f))}').join(',')}|$hostKey',
+              'plugin|v3|$toolVersion|$name|${files.map((f) => '$f=${fileSha(p.join(dir, f))}').join(',')}|$hostKey',
             ),
           )
           .toString();
       final cache = File(p.join(evalDir.path, '$key.json'));
       Map<String, Object?> dump;
+      Map<String, Object?>? own;
       if (cache.existsSync()) {
-        dump = jsonDecode(cache.readAsStringSync()) as Map<String, Object?>;
+        final cached =
+            jsonDecode(cache.readAsStringSync()) as Map<String, Object?>;
+        dump = cached['dump']! as Map<String, Object?>;
+        own = cached['own'] as Map<String, Object?>?;
         cachedCount++;
       } else {
+        final String scratchDir = p.join(scratch, 'plugins', name);
         dump = jsonDecode(
-          await swift.package(dir, p.join(scratch, 'plugins', name), [
-            'dump-package',
-          ]),
+          await swift.package(dir, scratchDir, ['dump-package']),
         ) as Map<String, Object?>;
-        cache.writeAsStringSync(jsonEncode(dump));
+        final describe = jsonDecode(
+          await swift.package(dir, scratchDir, ['describe', '--type', 'json']),
+        ) as Map<String, Object?>;
+        own = ownPackage(dump: dump, describe: describe, packageDir: dir);
+        cache.writeAsStringSync(jsonEncode({'dump': dump, 'own': own}));
         evaluatedCount++;
       }
       wanted[name] = _pluginProducts(dump);
+      if (own != null) ownPackages[name] = own;
     }
 
-    final Assembled assembled = assemble(results.values.toList(), wanted);
+    final Assembled assembled = assemble(
+      results.values.toList(),
+      wanted,
+      ownPackages,
+    );
     final hostFiles = <String, Object?>{};
     for (final String entry in hostInputs.toSet().toList()..sort()) {
       final String file = app.hostFile(entry, pluginDirs);
