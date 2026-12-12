@@ -154,7 +154,7 @@ Measured on a Mac (arm64, Xcode 27.2, Swift 6.4.2), 4 min 20 s for the 12 builds
 | firebase_auth | 112 | 296 | 5 |
 | firebase_messaging | 112 | 295 | 5 |
 | image_picker_ios, webview_flutter_wkwebview, url_launcher_ios, permission_handler_apple | 105 | 287 to 289 | 0 |
-| google_sign_in_ios (second app) | 113 | 290 | 7 |
+| google_sign_in_ios (second app) | 115 | 290 | 7 |
 
 `cloud_firestore` and `sentry_flutter` are `ok` in `expected.json` (nothing refuses them) and their builds fail
 in the compiler, which `build_expected.json` gates by the diagnostic: `cloud_firestore`, `declaration of
