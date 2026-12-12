@@ -1,0 +1,12 @@
+# The most actions of each mnemonic the app's own configuration (`-c dbg --ios_multi_cpus=sim_arm64`)
+# may have, from `bash check_app.sh actions`: the build of 2026-12 plus a margin of about 10%. A count over
+# its budget fails the check; lower the number when the build gets smaller.
+# What the packages bring is what firebase_core reaches (3 packages, 10 targets); the pods are
+# google_maps_flutter_ios's (GoogleMaps, Google-Maps-iOS-Utils). Measured by `aquery`, not guessed.
+ObjcCompile 125
+ObjcLink 1
+SwiftCompile 5
+SwiftCompileModuleInterface 27
+SwiftPrecompileCModule 650
+SwiftDumpAST 5
+Symlink 20

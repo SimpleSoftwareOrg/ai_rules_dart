@@ -1,0 +1,55 @@
+schema: mivr-e2e-spec/1
+# Needs macOS (the simulator build and start). Not run by a workflow yet: wiring it is a change under
+# `.github/workflows/`, which an agent cannot push. See README.md for what each command shows.
+# Run `flutter pub get` in this directory first: the runner starts only bazel, and `check_app.sh symbols`
+# reads the gitignored `.flutter-plugins-dependencies` that it writes.
+commands:
+  - name: swiftpm_pin --check passes on the committed model (no Swift needed)
+    run: bazel run //:swiftpm_pin -- --check
+    expect:
+      exit_code: 0
+  - name: the app builds for the simulator, both models on one hub
+    os: [macos]
+    run: bazel build //:app -c dbg --ios_multi_cpus=sim_arm64
+    expect:
+      exit_code: 0
+  - name: the binary has both plugins' code and the registrant names both
+    os: [macos]
+    run: bash check_app.sh symbols
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'symbol +[FIRApp configure]'
+        - 'symbol +[FGMGoogleMapsPlugin registerWithRegistrar:]'
+        - 'registrant names FLTFirebaseCorePlugin'
+        - 'registrant names FGMGoogleMapsPlugin'
+  - name: the app starts on the simulator and stays up
+    os: [macos]
+    run: bash check_app.sh start
+    expect:
+      exit_code: 0
+      output_contains: 'started and running'
+  - name: no action belongs to a target outside the closure of firebase_core
+    os: [macos]
+    run: bash check_app.sh closure
+    expect:
+      exit_code: 0
+      output_contains: 'all reached by firebase_core'
+  - name: the action count of each mnemonic is within actions_budget.txt
+    os: [macos]
+    run: bash check_app.sh actions
+    expect:
+      exit_code: 0
+      output_contains: 'within actions_budget.txt'
+  # A plugin in the wrong model fails through the extension: the plugin, the file, the fix.
+  - name: a plugin of apple_model.json that swiftpm_model.json also holds is refused
+    replace_in_files:
+      - path: swiftpm_model.json
+        from: '"plugins": {'
+        to: '"plugins": {"google_maps_flutter_ios": {"products": []}, '
+    run: bazel build //:app -c dbg --ios_multi_cpus=sim_arm64
+    expect:
+      non_zero: true
+      output_contains:
+        - 'plugin `google_maps_flutter_ios`'
+        - 'bazel run //:swiftpm_pin'

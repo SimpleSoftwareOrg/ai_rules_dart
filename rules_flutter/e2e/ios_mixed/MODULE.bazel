@@ -1,0 +1,55 @@
+"""E2e test: an iOS app with firebase_core from `swiftpm_model.json` and google_maps_flutter_ios from `apple_model.json`, one hub.
+
+Stock Flutter builds this app in SwiftPM mode with CocoaPods for the one plugin that has no `Package.swift`
+(docs/swiftpm-model.md, "Mixed mode")."""
+
+module(name = "rules_flutter_ios_mixed")
+
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "0.44.0", repo_name = "rules_dart")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "apple_support", version = "2.9.1")
+bazel_dep(name = "rules_apple", version = "5.2.0")
+bazel_dep(name = "rules_cc", version = "0.2.26")
+bazel_dep(name = "rules_shell", version = "0.8.0")
+bazel_dep(name = "rules_swift", version = "4.1.2")
+bazel_dep(name = "platforms", version = "1.1.0")
+
+local_path_override(
+    module_name = "ai_rules_flutter",
+    path = "../..",
+)
+
+local_path_override(
+    module_name = "ai_rules_dart",
+    path = "../../../rules_dart",
+)
+
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+    # The hub reads the SwiftPM model: its packages' repositories, and the product labels of the plugins.
+    swiftpm_model = "//:swiftpm_model.json",
+)
+flutter.toolchain(flutter_version = "3.47.7")
+use_repo(
+    flutter,
+    "deps",
+    "deps__firebase_core",
+    "deps__google_maps_flutter_ios",
+    "flutter_ios_engine",
+    "flutter_toolchains",
+)
+
+register_toolchains("@flutter_toolchains//:all")
+
+# The pods-only plugin: `google_maps_flutter_ios` has no Package.swift. `swiftpm_model` lets the
+# extension check the two models against each other (an SDK in both, a plugin in the wrong one).
+apple_model = use_extension("@rules_flutter//flutter:ios.bzl", "apple_model")
+apple_model.pin(
+    lock = "//:pubspec.lock",
+    model = "//:apple_model.json",
+    swiftpm_model = "//:swiftpm_model.json",
+)
+use_repo(apple_model, "apple_model")
