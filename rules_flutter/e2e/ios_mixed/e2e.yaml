@@ -1,7 +1,7 @@
 schema: mivr-e2e-spec/1
 # Needs macOS (the simulator build and start). Not run by a workflow yet: wiring it is a change under
 # `.github/workflows/`, which an agent cannot push. See README.md for what each command shows.
-# Run `flutter pub get` in this directory first: the runner starts only bazel, and `check_app.sh symbols`
+# Run `flutter pub get` in this directory first: the runner starts only bazel, and `bazel run //:check_app -- symbols`
 # reads the gitignored `.flutter-plugins-dependencies` that it writes.
 commands:
   - name: swiftpm_pin --check passes on the committed model (no Swift needed)
@@ -15,7 +15,7 @@ commands:
       exit_code: 0
   - name: the binary has both plugins' code and the registrant names both
     os: [macos]
-    run: bash check_app.sh symbols
+    run: bazel run //:check_app -- symbols
     expect:
       exit_code: 0
       output_contains:
@@ -25,19 +25,19 @@ commands:
         - 'registrant names FGMGoogleMapsPlugin'
   - name: the app starts on the simulator and stays up
     os: [macos]
-    run: bash check_app.sh start
+    run: bazel run //:check_app -- start
     expect:
       exit_code: 0
       output_contains: 'started and running'
   - name: no action belongs to a target outside the closure of firebase_core
     os: [macos]
-    run: bash check_app.sh closure
+    run: bazel run //:check_app -- closure
     expect:
       exit_code: 0
       output_contains: 'all reached by firebase_core'
   - name: the action count of each mnemonic is within actions_budget.txt
     os: [macos]
-    run: bash check_app.sh actions
+    run: bazel run //:check_app -- actions
     expect:
       exit_code: 0
       output_contains: 'within actions_budget.txt'

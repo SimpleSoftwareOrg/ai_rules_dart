@@ -10,5 +10,5 @@ models on one hub, as stock Flutter builds this app (`../../docs/swiftpm-model.m
 - `pubspec.yaml` sets no `enable-swift-package-manager: false`: this is stock's SwiftPM mode. Run
   `flutter pub get`, then `bazel run //:swiftpm_pin` and `bazel run //:apple_pin` (the latter needs
   `flutter precache --ios`).
-- `e2e.yaml`: build, `check_app.sh symbols|start|closure|actions`, and the refusal of a plugin in the wrong model.
+- `e2e.yaml`: build, `bazel run //:check_app -- symbols|start|closure|actions`, and the refusal of a plugin in the wrong model.
   The action counts in `actions_budget.txt` were measured with `aquery` on a macOS runner.

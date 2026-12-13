@@ -7,8 +7,12 @@
 #   actions   the count of actions of the app's configuration, per mnemonic, is within actions_budget.txt
 #   start     the app starts on the simulator and stays up (the registrant runs both plugins' registration first)
 set -o errexit -o nounset -o pipefail
+# Run as `bazel run //:check_app -- <check>`: the workspace is BUILD_WORKSPACE_DIRECTORY, and the nested `bazel aquery`
+# uses the output base of the bazel that runs this (the script is in its execroot; `e2e_runner` sets one of its own).
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$here"
+cd "${BUILD_WORKSPACE_DIRECTORY:-$here}"
+output_base="${here%%/execroot/*}"
+[ "$output_base" != "$here" ] || output_base="$(bazel info output_base 2> /dev/null)"
 flags=(-c dbg --ios_multi_cpus=sim_arm64)
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -16,9 +20,12 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 unpack() {
   # Unpacked into a directory of its own: it is data, not code.
-  # `bazel-bin` is the output directory of the build before it, which built the app with `flags`.
-  [ -f bazel-bin/app.ipa ] || fail "bazel-bin/app.ipa does not exist: build //:app with ${flags[*]} first"
-  mkdir "$work/ipa" && unzip -q bazel-bin/app.ipa -d "$work/ipa"
+  # The app of the build before it, which built it with `flags` (the `bazel-bin` link follows the last invocation,
+  # which is this script's own `bazel run`; `bazel cquery` would run the analysis aspects, which this app has no config for).
+  local ipa
+  ipa="$(ls -t "$output_base"/execroot/_main/bazel-out/ios_sim_arm64-dbg*/bin/app.ipa 2> /dev/null | head -1 || true)"
+  [ -n "$ipa" ] && [ -f "$ipa" ] || fail "no app.ipa of the simulator build in $output_base: build //:app with ${flags[*]} first"
+  mkdir "$work/ipa" && unzip -q "$ipa" -d "$work/ipa"
   app="$work/ipa/Payload/app.app"
 }
 
@@ -47,7 +54,7 @@ PY
 }
 
 aquery_app() {
-  bazel aquery 'deps(//:app)' "${flags[@]}" --output=text 2> /dev/null > "$work/aquery.txt"
+  bazel --output_base="$output_base" aquery 'deps(//:app)' "${flags[@]}" --output=text 2> /dev/null > "$work/aquery.txt"
   # One line per action of the app's own configuration: `<mnemonic> <target>`.
   awk 'BEGIN { RS = "\n\n" } /Configuration: ios_sim_arm64/ {
     target = ""; mnemonic = ""
@@ -109,4 +116,4 @@ start() {
   echo "started and running 10 seconds after its launch, with both plugins registered"
 }
 
-"${1:?usage: check_app.sh symbols|closure|actions|start}"
+"${1:?usage: bazel run //:check_app -- symbols|closure|actions|start}"

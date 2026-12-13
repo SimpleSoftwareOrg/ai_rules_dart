@@ -1,3 +1,4 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@apple_model//:defs.bzl", "flutter_ios_app")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin", "flutter_swiftpm_pin")
@@ -34,4 +35,11 @@ flutter_ios_app(
     application = ":app_flutter",
     bundle_id = "dev.rdf.iosMixed",
     resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+)
+
+# The checks of the built app (`bazel run //:check_app -- symbols|closure|actions|start`), run by e2e.yaml.
+sh_binary(
+    name = "check_app",
+    srcs = ["check_app.sh"],
+    data = ["actions_budget.txt"],
 )
