@@ -1693,11 +1693,13 @@ jobs:
         working-directory: rules_flutter/e2e/oldest_line
         run: bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
       # Main only: this leg's downloads are what setup-bazel saves for both legs.
+      # `build` with the aspect of `test` in .bazelrc: `test --nobuild` fetches the
+      # same and always exits 1.
       - name: Fetch what e2e/hello_world needs (for the saved repository cache)
         if: ${{ !cancelled() && matrix.leg == 'lines' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
         continue-on-error: true
         working-directory: rules_flutter/e2e/hello_world
-        run: bazel --output_user_root=C:/b test --nobuild //... --build_tag_filters=-no-windows-ci --test_tag_filters=-no-windows-ci
+        run: bazel --output_user_root=C:/b build --nobuild //... --build_tag_filters=-no-windows-ci '--aspects=@rules_dart//dart:analyze.bzl%dart_analyze'
       - name: Report cache sizes
         if: always()
         shell: bash
