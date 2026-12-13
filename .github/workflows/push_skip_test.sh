@@ -25,13 +25,25 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 # Fake gh. `run list --event E [--commit C]` applies the --jq filter to data/list.E[.C] (default
 # []); `run view ID` prints data/jobs.ID (exit 1 when absent); data/fail makes every call fail.
+# `api .../git/trees/T` lists the tree T of the test repository (data/truncated, data/fail-trees).
 cat >"$work/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 set -o errexit -o nounset -o pipefail
 d="$FAKE_DATA"
 [ ! -f "$d/fail" ] || { echo "gh: boom" >&2; exit 1; }
 echo "$*" >>"$d/calls"
-if [ "$1" = api ]; then cat "$d/from" 2>/dev/null || echo o/r; exit 0; fi
+if [ "$1" = api ]; then
+  case "$2" in
+    */git/trees/*)
+      [ ! -f "$d/fail-trees" ] || { echo "gh: boom" >&2; exit 1; }
+      t="${2##*/git/trees/}"
+      git -C "$FAKE_REPO" -c core.quotePath=false ls-tree -r "${t%%\?*}" | jq -R --argjson cut "$([ -f "$d/truncated" ] && echo true || echo false)" -n \
+        '{truncated: $cut, tree: [inputs | split("\t") as [$m, $p] | ($m | split(" ")) as [$mode, $type, $sha] | {mode: $mode, type: $type, sha: $sha, path: $p}]}'
+      ;;
+    *) cat "$d/from" 2>/dev/null || echo o/r ;;
+  esac
+  exit 0
+fi
 commit="" jq_expr="" id="" event=""
 [ "$1 $2" = "run list" ] || [ "$1 $2" = "run view" ] || { echo "fake gh: $*" >&2; exit 2; }
 verb="$2"
@@ -56,6 +68,7 @@ echo '[]' >"$work/data/empty"
 export PATH="$work/bin:$PATH" FAKE_DATA="$work/data"
 
 repo="$work/repo"
+export FAKE_REPO="$repo"
 git init -q "$repo"
 git -C "$repo" config user.email t@example.invalid
 git -C "$repo" config user.name t
@@ -113,7 +126,7 @@ case_() {
 want_out() { # want_out <name> <line>
   if grep -qx -- "$2" "$out"; then ok; else bad "$1: output lacks '$2': $(tr '\n' ' ' <"$out")"; fi
 }
-reset() { rm -f "$work"/data/list.* "$work"/data/jobs.* "$work/data/fail" "$work/data/from"; }
+reset() { rm -f "$work"/data/list.* "$work"/data/jobs.* "$work/data/fail" "$work/data/from" "$work/data/truncated" "$work/data/fail-trees"; }
 
 # 1. Inert since green: skip, the proof commit in the summary and the output.
 reset
@@ -259,6 +272,91 @@ reset
 case_ run_all_lint false "no ancestor" "$c11" push PUSH_SKIP_LINT=1 OPS_RE='^x' PUSH_SKIP_ANCESTORS=1
 want_out run_all_lint_out "lint=true"
 want_out run_all_ops_out "ops=true"
+
+# 12. Rule 3: a pull request run tested a tree that differs from main's in inert files only.
+# merge_pr <path> <content> [<path on main between the run and the merge>]: a branch with one commit,
+# tested on main as it was, then merged. Sets $tested (the tree of the run), $head2 and $merge.
+merge_pr() {
+  local base
+  base="$(git -C "$repo" rev-parse HEAD)"
+  git -C "$repo" checkout -q -b pr
+  head2="$(commit_at "$1" "$2")"
+  tested="$(git -C "$repo" merge-tree --write-tree "$base" "$head2")"
+  git -C "$repo" checkout -q -
+  [ -z "${3:-}" ] || commit_at "$3" "between $2" >/dev/null
+  git -C "$repo" merge -q --no-ff -m "merge $2" pr
+  git -C "$repo" branch -q -D pr
+  merge="$(git -C "$repo" rev-parse HEAD)"
+}
+# tested_run <run id> [test conclusion]: the run of $head2 on the tree $tested.
+tested_run() {
+  pr_run "$tested" "$@"
+  mv "$work/data/list.pull_request" "$work/data/list.pull_request.$head2"
+}
+no3="differs in inert files only"
+commit_at "rules_dart/dart/fixtures/übersicht neu.json" x >/dev/null # git quotes this name by default
+merge_pr rules_dart/dart/a.bzl a1 README.md
+m1="$merge"
+reset
+tested_run 50
+case_ tested_tree_plus_inert true "actions/runs/50 (merged as ${m1:0:12})" "$m1" push PUSH_SKIP_LINT=1 OPS_RE='^ops/ci-runner/'
+want_out tested_tree_output "proof-run=https://github.com/o/r/actions/runs/50"
+want_out tested_tree_no_sweep_proof "inert-since-green=false"
+want_out tested_tree_lint "lint=false"
+# The same run when its jobs were skipped, when it is a fork's, and when the trees cannot be compared.
+reset
+tested_run 51 skipped
+case_ tested_tree_skipped_job false "$no3" "$m1" push
+reset
+tested_run 52
+echo fork/r >"$work/data/from"
+case_ tested_tree_from_a_fork false "$no3" "$m1" push
+for doubt in truncated fail-trees; do
+  reset
+  tested_run 53
+  touch "$work/data/$doubt"
+  case_ "tested_tree_$doubt" false "comparing with tree" "$m1" push
+done
+# The same tree, for a merge commit.
+merge_pr rules_dart/dart/a2.bzl a2
+reset
+tested_run 59
+case_ tested_tree_same true "the 0 files that differ" "$merge" push
+merge_pr rules_dart/dart/a.bzl a3 README.md
+m1="$merge"
+# The chain: an inert commit after a commit that was itself skipped for its pull request's run.
+m2="$(commit_at README.md after)"
+reset
+tested_run 54
+green_skipped "$m1" 55
+case_ chain_past_tested_tree true "(merged as ${m1:0:12})" "$m2" push
+# A difference the lint reads is linted.
+m3="$(commit_at rules_flutter/flutter/y.bzl y)"
+case_ tested_tree_lint_relevant true "actions/runs/54" "$m3" push PUSH_SKIP_LINT=1 OPS_RE='^ops/ci-runner/'
+want_out tested_tree_lint_relevant_output "lint=true"
+# A relevant commit after it, and the bound.
+case_ tested_tree_bound false "$no3" "$m3" push PUSH_SKIP_PR_ANCESTORS=2
+m4="$(commit_at rules_dart/dart/b.bzl b1)"
+case_ relevant_after_tested_tree false "$no3" "$m4" push
+# Two relevant pull requests merged one after the other: neither run saw the other's change.
+merge_pr rules_dart/dart/c.bzl c1 rules_dart/dart/d.bzl
+reset
+tested_run 56
+case_ relevant_between_run_and_merge false "$no3" "$merge" push
+# A cache key changed by the pull request, or between its run and the merge.
+merge_pr rules_dart/MODULE.bazel k1 README.md
+reset
+tested_run 57
+case_ tested_tree_cache_key false "hashed into a cache key" "$merge" push PUSH_SKIP_CACHE_KEYS="$CK"
+# The classifier changed between the run and the merge, to one that calls everything inert.
+merge_pr rules_dart/dart/e.bzl e1
+git -C "$repo" reset -q --hard "$merge^1"
+printf '#!/usr/bin/env bash\necho inert\nexit 0\n' >"$repo/.github/ci_scope.sh"
+commit_at rules_dart/dart/f.bzl f1 >/dev/null
+git -C "$repo" merge -q --no-ff -m "merge e1" "$head2"
+reset
+tested_run 58
+case_ tested_tree_other_classifier false "$no3" "$(git -C "$repo" rev-parse HEAD)" push
 
 # The cache-key lists in the workflows are exactly the files their `hashFiles` calls name.
 repo_root="$(cd "$here/../.." && pwd)"
