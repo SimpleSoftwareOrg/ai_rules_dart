@@ -406,12 +406,20 @@ and so it is here:
 - **Split:** a plugin with a `Package.swift` for the platform goes to `swiftpm_model.json`, also when
   it has a podspec; every other plugin with a podspec goes to `apple_model.json`. A unit test of slice 1
   compares this rule with each pinned Flutter line.
-- **Both files on one hub is allowed.**
+- **Both files on one hub is allowed, and built** (`e2e/ios_mixed`: `firebase_core` from the packages beside
+  `google_maps_flutter_ios` from pods). `flutter.pub(swiftpm_model = ...)` gives the hub the packages;
+  `apple_model.pin(swiftpm_model = ...)` (opt-in) gives the pods extension the same file. That extension
+  reads both models and fetches no package and no pod, and it fails the hub before anything is built.
+  A plugin the SwiftPM model holds keeps its own library and needs no pod.
 - **One native library through both** (a pod and a package for the same SDK): see the ADR (detection by
-  source identity; `sdk_aliases`; `overlap_unchecked`; an error naming both).
+  source identity; `sdk_aliases`; `overlap_unchecked`; an error naming both). The extension raises it.
 - **A plugin in the wrong model** (its `Package.swift` exists but `apple_model.json` holds it, or the
-  reverse): an error naming the plugin, the model file that holds it, the model that should and the fix
-  (`bazel run //:swiftpm_pin` or `//:apple_pin`).
+  reverse): an error from the extension naming the plugin, the model file that holds it, the model that
+  should and the fix (`bazel run //:swiftpm_pin` or `//:apple_pin`). Limit: a plugin counts as "in pods"
+  when a pod of its own name exists (`pub_packages` also lists the plugins CocoaPods skips); a plugin whose
+  pod has another name is not caught.
+- **Without `swiftpm_model` on `apple_model.pin`** nothing is compared: a hub with one model derives
+  nothing from the other, as before.
 
 ## Performance, point by point
 

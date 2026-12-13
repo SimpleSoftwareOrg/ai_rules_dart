@@ -684,7 +684,7 @@ def unbuildable_apple_content(content, plugin, errors):
         platform: [":{plugin}_apple_{platform}_unbuildable".format(plugin = plugin, platform = platform)]
         for platform in errors
     }
-    content = with_apple_swiftpm_deps(content, plugin, labels.get("macos", []), labels.get("ios", []))
+    content = with_apple_swiftpm_deps(content, plugin, labels.get("macos", []), labels.get("ios", []), own_library = False)
     targets = []
     for platform in sorted(errors):
         message = (

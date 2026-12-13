@@ -82,9 +82,12 @@ current, and built (32 actions re-run: the packages that changed, and what depen
 
 A plugin with a `Package.swift` for iOS goes to `swiftpm_model.json`; one that has only a podspec goes to
 `apple_model.json` ([ios-pods-from-model.md](ios-pods-from-model.md)); an app can have both files, as a
-stock app can have both. A plugin in the wrong file, or one native library reached through both, is an
-error that names the plugin and the fix: [swiftpm-model.md, "Mixed mode"](swiftpm-model.md#mixed-mode-both-models-in-one-app).
-This page did not build a mixed app.
+stock app can have both. Give the same `swiftpm_model` to `flutter.pub(...)` and to `apple_model.pin(...)`:
+a plugin in the wrong file, or one native library reached through both, then fails the build, through the
+pods extension, with the plugin and the fix: [swiftpm-model.md, "Mixed mode"](swiftpm-model.md#mixed-mode-both-models-in-one-app).
+`e2e/ios_mixed` builds such an app (`firebase_core` from packages, `google_maps_flutter_ios` from pods), starts it
+on the simulator and refuses a plugin put in the wrong file. A plugin whose pod has another name than the
+plugin is not caught by that comparison.
 
 ## What is refused, and what is not built
 
