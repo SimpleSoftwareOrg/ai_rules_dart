@@ -146,6 +146,29 @@ PIN_GOLDEN_JSON = r"""
  },
  "plugins": {
   "fake_plugin": {
+   "own": {
+    "name": "fake-plugin",
+    "products": {},
+    "targets": {
+     "fake_plugin": {
+      "c99name": "fake_plugin",
+      "deps": [],
+      "kind": "swift",
+      "path": "Sources/fake_plugin",
+      "resources": [
+       {
+        "path": "Resources/PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "FakePlugin.swift"
+      ]
+     }
+    },
+    "traits": []
+   },
    "products": [
     {
      "name": "LibA",
@@ -157,7 +180,7 @@ PIN_GOLDEN_JSON = r"""
  "roots": {
   "flutter_pub:fake_plugin": "ios/fake_plugin"
  },
- "schema": 1,
+ "schema": 2,
  "sdk_aliases": {},
  "toolchain": {
   "manifest_choice": {

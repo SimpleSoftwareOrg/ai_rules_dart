@@ -55,7 +55,7 @@ def _model(plugins = None):
         },
         "plugins": plugins,
         "roots": {},
-        "schema": 1,
+        "schema": 2,
         "sdk_aliases": {},
         "toolchain": {"manifest_choice": {}, "swift": "6.4.2"},
     }

@@ -953,6 +953,17 @@ jobs:
           "--command=a plugin from git is refused"
           "--command=a plugin outside the workspace is refused"
           "--command=the pin tool still builds while the model is refused"
+      # Swift packages built from `swiftpm_model.json` (docs/swiftpm-model.md): the plugin's graph
+      # analyses, a target that reaches no Apple target names and fetches no Swift package, a fetch
+      # runs no `swift`, and two workspaces download an archive once. The build is Flutter Full's.
+      - name: Run e2e/swiftpm_model_reader (its Linux commands)
+        timeout-minutes: 15
+        if: matrix.leg == 'apple'
+        run: |
+          e2e/swiftpm_model_reader/check_fetches.sh bazel
+          .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/swiftpm_model_reader --bazel=bazel \
+            "--command=the plugin and the packages it reaches analyse on Linux" \
+            "--command=a target no Apple target reaches loads without any swift repository"
       # The pin step in its container (docs/apple-model.md): the committed model is current, the
       # pin gives it and Podfile.lock again byte for byte, a model one byte off is not reproduced,
       # and `--check` sees a changed Podfile and plugin. The Podfile reads what `flutter pub get`
@@ -1410,7 +1421,11 @@ jobs:
   # failed `changes` fails it.
   changes:
     name: Changes (Windows relevance)
-    runs-on: ubuntu-latest
+    # ubuntu-slim (1 CPU) for the jobs that only decide or sum up, in all workflows: GitHub serves the
+    # labels' queues side by side, and behind the heavy jobs on ubuntu-latest these waited 12 to 25
+    # minutes at the start and again at the end of a run (2026-12-12). A cancelled run's conclusion
+    # waited there too, and kept its successor from starting.
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       windows: ${{ steps.diff.outputs.windows }}
@@ -1832,7 +1847,7 @@ jobs:
     name: Flutter CI conclusion
     needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
       - name: Fail if any job failed

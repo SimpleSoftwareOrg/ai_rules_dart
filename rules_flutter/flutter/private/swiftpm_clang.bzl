@@ -233,7 +233,11 @@ def swiftpm_render_clang_library(lib):
         lines.append("    enable_modules = True,")
         if lib.module_name:
             lines.append("    module_name = {name},".format(name = repr(lib.module_name)))
-    maps_copt = ["@$(execpath :{name}_module_maps)".format(name = lib.library_name)] if lib.deps else []
+
+    # Only the model-built libraries (`enable_modules`) get the module maps of their deps; a pinned
+    # `swift_package_*` library renders as it always did.
+    with_maps = bool(lib.deps) and getattr(lib, "enable_modules", False)
+    maps_copt = ["@$(execpath :{name}_module_maps)".format(name = lib.library_name)] if with_maps else []
     if getattr(lib, "enable_modules", False) and lib.rule == "objc_library":
         # SwiftPM compiles with modules, whose `link` lines autolink what a source imports
         # (`#import <sqlite3.h>` links `-lsqlite3`); Apple's toolchain passes `-fno-autolink` for
@@ -259,7 +263,7 @@ def swiftpm_render_clang_library(lib):
     # The module maps of the dependencies, for `@import` of their modules (`swiftpm_module_maps.bzl`):
     # the target's headers are inputs of the compile, and `copts` names its response file.
     implementation_deps = ([":{name}_private_headers".format(name = lib.library_name)] if lib.private_includes else []) + (
-        [":{name}_module_maps".format(name = lib.library_name)] if lib.deps else []
+        [":{name}_module_maps".format(name = lib.library_name)] if with_maps else []
     )
     if implementation_deps:
         lines.append("    implementation_deps = [{items}],".format(items = ", ".join([repr(item) for item in implementation_deps])))
@@ -268,7 +272,7 @@ def swiftpm_render_clang_library(lib):
         lines.append(deps)
     lines.append("    tags = [{tags}],".format(tags = ", ".join([repr(tag) for tag in lib.tags])))
     lines.append(")")
-    if deps:
+    if deps and with_maps:
         lines.append("")
         lines.append("swiftpm_module_maps(")
         lines.append("    name = \"{name}_module_maps\",".format(name = lib.library_name))

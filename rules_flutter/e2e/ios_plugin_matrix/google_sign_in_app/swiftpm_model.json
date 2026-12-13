@@ -926,6 +926,33 @@
   },
   "plugins": {
     "google_sign_in_ios": {
+      "own": {
+        "name": "google_sign_in_ios",
+        "products": {},
+        "targets": {
+          "google_sign_in_ios": {
+            "c99name": "google_sign_in_ios",
+            "deps": [],
+            "kind": "swift",
+            "path": "Sources/google_sign_in_ios",
+            "resources": [
+              {
+                "path": "Resources/PrivacyInfo.xcprivacy",
+                "rule": "process"
+              }
+            ],
+            "settings": [],
+            "sources": [
+              "GoogleSignInPlugin.swift",
+              "GoogleSignInProtocols.swift",
+              "GoogleSignInWrappers.swift",
+              "ViewProvider.swift",
+              "messages.g.swift"
+            ]
+          }
+        },
+        "traits": []
+      },
       "products": [
         {
           "name": "GoogleSignIn",
@@ -937,7 +964,7 @@
   "roots": {
     "flutter_pub:google_sign_in_ios": "darwin/google_sign_in_ios"
   },
-  "schema": 1,
+  "schema": 2,
   "sdk_aliases": {},
   "toolchain": {
     "manifest_choice": {},

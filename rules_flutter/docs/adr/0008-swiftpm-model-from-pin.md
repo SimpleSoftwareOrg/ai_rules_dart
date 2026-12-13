@@ -76,3 +76,21 @@ alias map, empty by default. 3.5: names follow `apple_pin` and `apple_model`.
   macOS only (design page, "Linux against macOS for writing the model").
 - A manifest that reads the host without a declared input (see the design page) is not detected.
 - Performance against stock is not measured here: it is slice 11.
+
+## Addendum: schema 2, a plugin's own resources (#282)
+
+Schema 1 recorded only the products a plugin asks of packages, so a plugin's own SwiftPM target with
+`.process("Resources")` had no `<Package>_<Target>.bundle` and its `PrivacyInfo.xcprivacy` ended up
+loose in the app: a silent wrong result (policy 3.1).
+
+Decision: `plugins.<name>.own` holds the plugin's own package in a model package's shape (no
+`source`), restricted to the targets that have resources, with no settings or dependencies. The pin
+writes it, `validate.bzl` checks it with the rules of a package, and `swiftpm_model_own_build` builds
+the bundle through the same `swiftpm_resources.bzl` path packages use. `SCHEMA` goes from 1 to 2, so an
+old pin fails at analysis naming the re-pin command (policy 3.2) and nothing changes silently.
+Rejected: a separate resources-only section (a second shape and a second place for the bundle name),
+and moving the plugin's code in the same change (larger; a follow-up).
+
+Not done yet: the plugin's code is still built from the Apple model, and the app does not consume the
+`own` bundles until the e2e comparison of #284 is on `main`. Until then the reader function and the
+validator are covered by analysis tests only.
