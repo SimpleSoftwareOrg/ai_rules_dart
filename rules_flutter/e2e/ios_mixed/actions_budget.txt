@@ -1,0 +1,14 @@
+# The most actions of each mnemonic the app's own configuration (`-c dbg --ios_multi_cpus=sim_arm64`)
+# may have, from `bazel run //:check_app -- actions`: the build of 2026-12 plus a margin of about 10%. A count over
+# its budget fails the check; lower the number when the build gets smaller.
+# What the packages bring is what firebase_core reaches (3 packages, 10 targets); the pods are
+# google_maps_flutter_ios's (GoogleMaps, Google-Maps-iOS-Utils). Measured by `aquery`, not guessed.
+# The modules of the Xcode SDK (`system_sdk`) are not counted: their number follows the host's Xcode. None of the app's own
+# targets compiles a module interface or precompiles a C module, so those two budgets are 0.
+ObjcCompile 125
+ObjcLink 1
+SwiftCompile 5
+SwiftCompileModuleInterface 0
+SwiftPrecompileCModule 0
+SwiftDumpAST 5
+Symlink 20

@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:swiftpm_pin/src/util.dart';
+import 'package:yaml/yaml.dart';
 
 /// The prefix of the root a pub package's directory is named by.
 const String pubRootPrefix = 'flutter_pub:';
@@ -55,6 +56,44 @@ class App {
         '$pluginsFile does not exist: run `flutter pub get` in $dir first',
       );
     }
+  }
+
+  /// `pubspec.lock` of the app.
+  String get lockFile => p.join(dir, 'pubspec.lock');
+
+  /// The version each package of `pubspec.lock` has, for the packages the build can compare: the locked
+  /// `version` of a `hosted` package and the `resolved-ref` of a `git` one. A `path` or `sdk` package
+  /// has none (`--check` hashes its manifest instead).
+  Map<String, String> lockedVersions() {
+    final file = File(lockFile);
+    if (!file.existsSync()) {
+      throw PinException(
+        '$lockFile does not exist: run `flutter pub get` in $dir first',
+      );
+    }
+    final Object? doc;
+    try {
+      doc = loadYaml(file.readAsStringSync());
+    } on YamlException catch (e) {
+      throw PinException('$lockFile is not YAML (${e.message})');
+    }
+    final Object? packages = doc is Map ? doc['packages'] : null;
+    final result = <String, String>{};
+    if (packages is Map) {
+      for (final MapEntry<Object?, Object?> e in packages.entries) {
+        final Object? entry = e.value;
+        if (e.key is! String || entry is! Map) continue;
+        final Object? description = entry['description'];
+        if (entry['source'] == 'hosted' && entry['version'] is String) {
+          result[e.key! as String] = entry['version'] as String;
+        } else if (entry['source'] == 'git' &&
+            description is Map &&
+            description['resolved-ref'] is String) {
+          result[e.key! as String] = description['resolved-ref'] as String;
+        }
+      }
+    }
+    return result;
   }
 
   /// The iOS plugins by name with their directory (the pub package's root), from `pluginsFile`.

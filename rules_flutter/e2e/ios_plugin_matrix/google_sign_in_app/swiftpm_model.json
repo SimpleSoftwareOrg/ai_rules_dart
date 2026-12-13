@@ -958,7 +958,8 @@
           "name": "GoogleSignIn",
           "package": "googlesignin-ios"
         }
-      ]
+      ],
+      "version": "6.3.8"
     }
   },
   "roots": {

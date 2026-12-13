@@ -237,10 +237,28 @@ String _relative(String path, String base, String package, String target) {
   if (!p.isAbsolute(path)) return path;
   if (p.isWithin(base, path)) return p.relative(path, from: base);
   if (p.equals(base, path)) return '.';
+  // macOS reports a path under `/private/var` for a package that was given under `/var`.
+  final String realBase = _real(base);
+  final String realPath = _real(path);
+  if (p.isWithin(realBase, realPath)) {
+    return p.relative(realPath, from: realBase);
+  }
+  if (p.equals(realBase, realPath)) return '.';
   throw PinException(
     'package $package, target $target: `describe` reports $path, which is outside the package; '
     'the model keeps no absolute path',
   );
+}
+
+String _real(String path) {
+  try {
+    if (Directory(path).existsSync()) {
+      return Directory(path).resolveSymbolicLinksSync();
+    }
+    return File(path).resolveSymbolicLinksSync();
+  } on FileSystemException {
+    return path;
+  }
 }
 
 Map<String, Object?> _condition(
@@ -484,6 +502,7 @@ Assembled assemble(
   List<Evaluated> evaluated,
   Map<String, List<({String package, String product})>> wanted, [
   Map<String, Map<String, Object?>> own = const {},
+  Map<String, String> versions = const {},
 ]) {
   final Map<String, Evaluated> byIdentity = {
     for (final Evaluated e in evaluated) e.identity: e,
@@ -553,6 +572,7 @@ Assembled assemble(
     );
     plugins[w.key] = {
       'products': refs,
+      if (versions[w.key] != null) 'version': versions[w.key],
       if (own[w.key] != null) 'own': own[w.key],
     };
   }

@@ -1210,7 +1210,7 @@ def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
         content = head + sep + vis_head + "\n" + deps_block + vis_sep + vis_tail
     return content
 
-def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels):
+def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels, own_library = True):
     """Splice SwiftPM product labels into the rendered Apple library targets.
 
     `make_flutter_plugin_build_content`'s signature is frozen, so the
@@ -1223,6 +1223,9 @@ def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels):
         package_name: The pub plugin name.
         macos_labels: The macOS SwiftPM spoke dep labels.
         ios_labels: The iOS SwiftPM spoke dep labels.
+        own_library: Whether the iOS labels are real packages, so the plugin keeps its own library (and
+            privacy manifest) under `plugins_from_model`. False for the stand-in of a refused side, which
+            a pod-built plugin must not reach.
 
     Returns:
         The patched BUILD content.
@@ -1231,4 +1234,9 @@ def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels):
         content = _with_apple_swiftpm_platform_deps(content, package_name, "macos", macos_labels)
     if ios_labels:
         content = _with_apple_swiftpm_platform_deps(content, package_name, "ios", ios_labels)
+
+        # A plugin built from its SwiftPM packages keeps its own library (and privacy manifest) in an app
+        # that takes its CocoaPods plugins from a model: only the pods' plugins give theirs up.
+        if own_library:
+            content = content.replace(_MODEL_BRANCH, "")
     return content

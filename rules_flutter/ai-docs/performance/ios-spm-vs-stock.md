@@ -137,6 +137,9 @@ the spawns whose outputs are in an exec configuration (`-exec` in the output pat
 cache and a new output base; only the app's actions are cold. (The harness does not build "only the tool targets": a
 wrapper rule cannot reproduce the three exec configurations the tools sit in, so their cache keys would not match.)
 
+The cache that avoids the Swift worker compile is described in
+[docs/ios-build-cache.md](../../docs/ios-build-cache.md); the numbers below measure what it saves.
+
 | Case | stock | rules | rules, critical path (median run) |
 |---|---|---|---|
 | Clean, downloads present (again, this run) | 26.6 | 35.3 | 25.2 s: module compiler 4.9, its snapshot 8.3, `flutter.app_debug` kernel 10.2 |

@@ -223,7 +223,7 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   both empty for a manifest that reads nothing outside its package. `--check` hashes the files.
 - **Package:** `source` (`url`, `version`, `revision`, `archive`, `sha256`, all strings), `traits` (the
   resolved set), `targets`, `products` (product to target names).
-- **Plugin:** `products` (the products it asks of packages) and, from schema 2, an optional `own`: the
+- **Plugin:** `products` (the products it asks of packages), an optional `version` and, from schema 2, an optional `own`: the
   plugin's own SwiftPM package in a package's shape (`name`, `traits`, `targets`, `products`,
   `default_localization`) without `source`: it is the plugin's directory, not an archive. The pin
   writes it from the `dump-package` and `describe` it runs on the plugin's `Package.swift`, and only for
@@ -231,6 +231,10 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   Apple (pods) model. The reader builds `<Package>_<Target>.bundle` of each (the privacy manifest goes
   inside it, as in stock) with `swiftpm_model_own_build`. A plugin whose own targets have no resources has no `own`.
   Schema 1 models are refused with the re-pin message. See ADR 0008, "Addendum: schema 2".
+  `version` is the plugin's version in `pubspec.lock` when the model was pinned: the locked `version` of a
+  `hosted` plugin, the `resolved-ref` of a `git` one, nothing for a `path:` plugin. It is an optional string
+  within schema 2 (a model without it is valid and not compared for that plugin). The build compares it
+  with the lock (see "Staleness check on Linux").
 - **Target, all kinds:** `kind` (`clang`, `swift` or `binary`). A `binary` target has `url` and
   `checksum` and nothing else. A `clang` or `swift` target has `c99name`, `path` (relative to the
   package root), `sources` (relative to `path`), `settings`, `deps`, `resources`.
@@ -351,6 +355,16 @@ the `schema` is unknown. It runs wherever `bazel test` runs. **Not covered**: a 
 toolchain that would pick a different `Package@swift-*.swift`: the check reports the toolchain it
 cannot evaluate; the writer does.
 
+The build makes one of these checks itself, without Swift or a process: while the `flutter` extension
+loads, a plugin whose `plugins.<name>.version` is not its version in the `pubspec.lock` fails the build,
+naming the plugin, both versions and the fix (`<model> was pinned with firebase_core 5.1.0, pubspec.lock
+has 5.2.0. Run: bazel run //:swiftpm_pin`). Every stale plugin is in one message. The lock is the `lock` of
+the `flutter.swiftpm_model` tag, else the lock of each `flutter.pub` tag of the same module; `--check`
+reports the same difference. A plugin with no `version` in the model (a `path:` plugin, or a model
+pinned before the field) or not in the lock is not compared. **A `path:` plugin is left to `--check`**: it
+has no version in the lock, and the digest of its manifest is in `inputs.manifests`, which the build does
+not hash (that would be an action or a load-time read per plugin).
+
 ### Linux against macOS for writing the model
 
 **Measured** (slice 0b, 2026-12-12; `swiftpm-model-data/linux/`, results in `RESULTS.md`,
@@ -392,12 +406,20 @@ and so it is here:
 - **Split:** a plugin with a `Package.swift` for the platform goes to `swiftpm_model.json`, also when
   it has a podspec; every other plugin with a podspec goes to `apple_model.json`. A unit test of slice 1
   compares this rule with each pinned Flutter line.
-- **Both files on one hub is allowed.**
+- **Both files on one hub is allowed, and built** (`e2e/ios_mixed`: `firebase_core` from the packages beside
+  `google_maps_flutter_ios` from pods). `flutter.pub(swiftpm_model = ...)` gives the hub the packages;
+  `apple_model.pin(swiftpm_model = ...)` (opt-in) gives the pods extension the same file. That extension
+  reads both models and fetches no package and no pod, and it fails the hub before anything is built.
+  A plugin the SwiftPM model holds keeps its own library and needs no pod.
 - **One native library through both** (a pod and a package for the same SDK): see the ADR (detection by
-  source identity; `sdk_aliases`; `overlap_unchecked`; an error naming both).
+  source identity; `sdk_aliases`; `overlap_unchecked`; an error naming both). The extension raises it.
 - **A plugin in the wrong model** (its `Package.swift` exists but `apple_model.json` holds it, or the
-  reverse): an error naming the plugin, the model file that holds it, the model that should and the fix
-  (`bazel run //:swiftpm_pin` or `//:apple_pin`).
+  reverse): an error from the extension naming the plugin, the model file that holds it, the model that
+  should and the fix (`bazel run //:swiftpm_pin` or `//:apple_pin`). Limit: a plugin counts as "in pods"
+  when a pod of its own name exists (`pub_packages` also lists the plugins CocoaPods skips); a plugin whose
+  pod has another name is not caught.
+- **Without `swiftpm_model` on `apple_model.pin`** nothing is compared: a hub with one model derives
+  nothing from the other, as before.
 
 ## Performance, point by point
 
