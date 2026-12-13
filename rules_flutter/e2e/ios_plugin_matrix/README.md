@@ -65,12 +65,13 @@ sees the exact build command; `.bazelrc` and the workflow pass none.
 a plugin to `ok` to require exit 0; any other value is a case-sensitive
 substring of a compiler diagnostic such as `<file>:<line>:<col>: error:`,
 which requires a non-zero exit and rejects a Bazel `ERROR:` analysis refusal.
-The single entry, `image_picker_ios`, maps to `ok`: it requires exit 0 now
-that POD-1 builds its `image_picker_ios_objc` target alongside its Swift
-target. A failing build prints its command and the last 30 lines of its output.
-The other expected-ok plugins are printed as `RECORD` without gating yet; a
-later item adds them to `build_expected.json` when their expected result is
-known.
+Ten entries map to `ok` and require exit 0: `image_picker_ios` (POD-1 builds its
+`image_picker_ios_objc` target alongside its Swift target), `firebase_core`,
+`firebase_auth`, `firebase_messaging`, `webview_flutter_wkwebview`, `url_launcher_ios`,
+`permission_handler_apple`, `google_sign_in_ios` (second app), `cloud_firestore` and `sentry_flutter`.
+A failing build prints its command and the last 30 lines of its output.
+The other expected-ok plugins, `google_maps_flutter_ios` and `google_mlkit_commons`, have no
+`Package.swift` and are printed as `RECORD` without gating.
 
 ### CocoaPods mode (`run_pods_matrix.py`)
 
@@ -160,9 +161,6 @@ Measured on a Mac (arm64, Xcode 27.2, Swift 6.4.2), 4 min 20 s for the 12 builds
 `stripe_ios` is `ok` and gated by `build_expected.json`: `REPORT stripe_ios: repositories=107 actions=318
 swiftpm_repositories=1` and `PASS stripe_ios` (Xcode 27.2, Swift 6.4.2, `run_matrix.py` with only that plugin, 1 min).
 
-`cloud_firestore` and `sentry_flutter` are `ok` in `expected.json` (nothing refuses them) and their builds fail
-in the compiler, which `build_expected.json` gates by the diagnostic: `cloud_firestore`, `declaration of
-'FIRFirestore' must be imported from module` (a Clang module of `FirebaseFirestoreInternal` that its header
-does not import); `sentry_flutter`, `cannot find 'SentryFlutterReplayBreadcrumbConverter' in scope` (an
-Objective-C class of the plugin's own target that its Swift does not see). `google_maps_flutter_ios` and
+`cloud_firestore` and `sentry_flutter` are `ok` in `expected.json` and in `build_expected.json` (#279): both
+build, and so does `stripe_ios` (above): no plugin is refused for a SwiftPM reason. `google_maps_flutter_ios` and
 `google_mlkit_commons` have no `Package.swift`, so no SwiftPM build.

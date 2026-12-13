@@ -14,7 +14,7 @@
     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_analyze_aspect.bzl","key":"for pkg in info.transitive_packages.to_list():","count":1},
     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_analyze_aspect.bzl","key":"package_srcs = getattr(target[DartAnalyzableInfo], \"package_srcs\", depset()).to_list()","count":1},
     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_analyzer_summary.bzl","key":"all_pkgs = info.transitive_packages.to_list()","count":1},
-    {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_analyzer_summary.bzl","key":"defined = {k: True for k in depset(transitive = _dep_summary_own_files(deps)).to_list()}","count":1},
+    {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_analyzer_summary.bzl","key":"defined = {_summary_file_key(k): True for k in depset(transitive = _dep_summary_own_files(deps)).to_list()}","count":1},
     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_analyzer_summary.bzl","key":"embedder_sdk_list = inherited_embedder_sdks.to_list()","count":1},
     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_analyzer_summary.bzl","key":"files = target[DefaultInfo].files.to_list()","count":2},
     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_analyzer_summary.bzl","key":"for entry in dep[DartAnalyzerSummaryInfo].own_files.to_list():","count":1},
