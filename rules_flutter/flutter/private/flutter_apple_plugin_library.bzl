@@ -45,6 +45,7 @@ load(
     _plugin_defines_xtool_refusal = "plugin_defines_xtool_refusal",
     _weak_sdk_frameworks_xtool_refusal = "weak_sdk_frameworks_xtool_refusal",
 )
+load(":flutter_apple_plugin_resources.bzl", "flutter_apple_plugin_resources")
 load(":flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugin_bundle = "flutter_apple_plugin_bundle")
 load(":flutter_xtool_bundle.bzl", "flutter_darwin_xcframework_import")
 load(":swiftpm_module_maps.bzl", "swiftpm_module_maps")
@@ -706,3 +707,13 @@ def flutter_apple_plugin_library(
         _emit_xtool_plugin_branch(spec)
     else:
         _emit_rules_apple_plugin(spec, kwargs)
+        if dep_modules:
+            # The resource bundles of the model packages the library links: the spoke lists this target
+            # in the plugin's `macos_libs`/`ios_libs`, so `flutter_plugin` itself needs no Apple toolchain.
+            flutter_apple_plugin_resources(
+                name = "_%s__apple_resources" % name,
+                lib = ":" + name,
+                tags = internal_tags,
+                target_compatible_with = target_compatible_with,
+                visibility = ["//visibility:private"],
+            )
