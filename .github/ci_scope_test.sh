@@ -45,6 +45,7 @@ expect "dart: the classifier itself" dart 1 "relevant .github/ci_scope.sh" ".git
 expect "dart: the classifier test" dart 1 "relevant .github/ci_scope_test.sh" ".github/ci_scope_test.sh"
 expect "dart: shared CI scripts" dart 1 "relevant .github/scripts/ci_remote_cache.sh" ".github/scripts/ci_remote_cache.sh"
 expect "dart: a new top-level directory" dart 1 "relevant newdir/file" "newdir/file"
+expect "dart: the large-blob check" dart 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
 expect "dart: pre-commit config" dart 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 expect "dart: nested README is not a top-level note" dart 1 "relevant rules_dart/dart/README.md" "rules_dart/dart/README.md"
 
@@ -68,6 +69,7 @@ expect "flutter: its own workflow" flutter 1 "relevant .github/workflows/flutter
 expect "flutter: the classifier itself" flutter 1 "relevant .github/ci_scope.sh" $'rules_dart/docs/a.md\n.github/ci_scope.sh'
 expect "flutter: shared CI scripts" flutter 1 "relevant .github/scripts/ci_cache_report.sh" ".github/scripts/ci_cache_report.sh"
 expect "flutter: a new top-level directory" flutter 1 "relevant newdir/file" "newdir/file"
+expect "flutter: the large-blob check" flutter 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
 expect "flutter: pre-commit config" flutter 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 
 # --- flutter-others: what only Apple jobs can see is inert for the Android, example, web and Windows legs ---

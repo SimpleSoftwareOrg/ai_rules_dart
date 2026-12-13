@@ -10,7 +10,8 @@ An app in stock Flutter's default SwiftPM mode cannot build most real iOS plugin
 `Package.swift` reader (`flutter/private/swiftpm_*.bzl`, 5,209 lines). The reader is fail-closed. It
 needs a sha256 per pin written by hand (`flutter.pub(swift_package_sha256 = ...)`). CocoaPods trunk is
 closing, so the pods path (`apple_model.json`, [apple-model.md](apple-model.md)) can only age.
-`e2e/ios_plugin_matrix/expected.json` records 8 of 14 real plugins as `refused` in SwiftPM mode.
+Before the model, `e2e/ios_plugin_matrix/expected.json` recorded 8 of 14 real plugins as `refused` in SwiftPM
+mode; with the model only `flutter_inappwebview_ios` (no `Package.swift`, podspec resources) is.
 
 ## Measurements
 
@@ -301,9 +302,14 @@ included with `-include`, and an `.m`) is written by the repository rule from na
 of the library. `embed_in_code` files are not in the bundle: a `genrule` writes them as a source
 (`PackageResources`), so a change to one recompiles, by design.
 
-Refused (the target fails at analysis, naming the file): a `process`ed `.xcassets`, `.storyboard`,
-`.xib`, `.xcstrings`, Core Data models, `.metal` and similar, which stock SwiftPM compiles and this does
-not do yet; a resource that does not exist; two resources that go to the same place. The files SwiftPM
+A target with a `process`ed `.xcassets`, `.storyboard`, `.xib`, `.xcstrings`, Core Data model,
+`.xcmappingmodel`, `.intentdefinition`, `.metal` or Core ML model gets its bundle from rules_apple's
+`apple_resource_bundle` (actool, ibtool, momc and the others), with `Assets.car`, `.storyboardc`, `.nib`,
+`.momd` and `<lang>.lproj/*.strings` in it. That bundle flattens its files, so such a target is refused
+if it also has a `copy` resource or a localized file outside an `<lang>.lproj` directory; the message says
+why. A target without such a file keeps `swiftpm_resource_bundle` and its actions.
+
+Refused (the target fails at analysis, naming the file): a resource that does not exist; two resources that go to the same place. The files SwiftPM
 finds without a `resources:` entry are in the model, because the pin writes `describe`'s list.
 
 ### The pin step (slice 2)
@@ -406,8 +412,12 @@ and so it is here:
 | Remote cache: no absolute path or host name in an action | named roots; the model has no leading `/`; `describe`'s absolute paths are rewritten by the pin | 2 (model), 8 (command lines) |
 | Against stock `flutter build ios` | clean, no-op and one-file-edit wall times of the #230 reference app | 11 |
 
-Wall times against stock **cannot be measured in this PR**: the #230 reference app does not exist yet
-and nothing builds from the model. They are slice 11; this PR records no number for them.
+Wall times against stock are in [`ai-docs/performance/ios-spm-vs-stock.md`](../ai-docs/performance/ios-spm-vs-stock.md)
+(slice 11), measured on the two-plugin app, not the #230 reference app. With a warm disk cache, nothing
+changed and one Dart edit the rules are faster; a clean build with only the downloads present is slower.
+One Swift edit in a path plugin takes the rules 2.5 s (a comment) and 3.6 s (a public signature) against stock's
+10.3 s and 10.4 s. One plugin added takes 9.1 s (pin 5.5 s, build 3.8 s) against stock's 12.6 s, and one of the five
+rules runs took 22.0 s.
 
 ## Slices
 
@@ -519,13 +529,78 @@ Both plugins passed analysis and failed in the compiler of the model build (`e2e
 - **Fetching** (3, 4): each repository name contains its sha256; two workspaces sharing
   `--repository_cache` fetch once; a package whose reached targets are all binary downloads no source archive (its repository
   rule is created with `source_unused`; `e2e/swiftpm_model_reader` points its source archive at an unserved URL and builds).
-- **Incremental** (8): touching one Swift file of the workspace plugin changes the action keys of that
-  module and its importers only (compare key sets before and after), and none with mnemonic
-  `SwiftCompile` of an `@swift_*` label; changing one package's version in the model changes that
-  package's and its dependents' actions.
+- **Incremental** (8): the content of a source file is not part of Bazel's action key (a digest of
+  the command line, environment and requirements), so `aquery` cannot show an edit; the tests read the
+  execution log of the build after the edit (`actions_check edit`, `package`). Editing one Swift file of
+  a plugin (`firebase_core`, by `--override_repository` to an edited copy) ran 1 action (the plugin's
+  `SwiftCompile`) for an edit that does not change the module's interface, because the compile produces
+  the same module and nothing after it runs (the toolchain can do it); an edit of its public interface
+  ran 8: the plugin's and `firebase_messaging`'s `SwiftCompile`, the runner's, the plugin archive, the link,
+  the bundle and signing. No action of an `@swift_*` label ran in either. New sources and header of one
+  package (`promises`) ran that package and, of the others, `firebase-ios-sdk` and `googledatatransport`,
+  which depend on it in the model; `googleutilities` and `nanopb` did not; the two plugins' and the runner's `SwiftCompile` ran as well (32 actions in all). A second build ran 0 actions, also from an empty output base (`actions_check fresh`).
 - **Shape** (8): `aquery` of the `firebase_core`+`firebase_messaging` app counts actions per mnemonic;
-  the first measurement is the budget (later changes: at most +5 %); the actions cover only targets in
-  `deps` of reached products.
-- **Remote cache** (8): the same workspace built from `/tmp/a` and `/tmp/b` has equal action digests
-  after normalising only the checkout's own label root; the checkout path, home directory and host
-  name occur in no command line or environment.
+  the first measurement is the budget (`tests/swiftpm_actions/lib/shape_budget.dart`, 682 actions of the
+  app's configuration, 147 `ObjcCompile`, 4 `SwiftCompile`, 9 `CppCompile`, 21 `CppArchive`); a count
+  more than 5 % from it, up or down, fails. `e2e/ios_spm_model/actions_budget.txt` is the looser upper
+  bound on seven mnemonics. The first measurement was 691 actions (the budget sums to 682: `SwiftPrecompileCModule` was measured at 304 and the budget keeps 295, within 5 %). The budget was lowered by 20 when `flutter_plugin` stopped
+  running rules_apple's resource aspect (`FileWrite` 68 to 58, `SwiftCompileModuleInterface` 22 to 12), and
+  raised back when main's #285 (SwiftPM `process` resources compiled with rules_apple) made the build run
+  those actions again: measured after the merge, `FileWrite` 68 and `SwiftCompileModuleInterface` 22. The
+  budget in `shape_budget.dart` is 68 and 22 for those two; `SwiftPrecompileCModule` is 304, inside 5 % of
+  its 295, and unchanged. The actions cover only targets in `deps` of reached products.
+- **Remote cache** (8): the same workspace built from two directories has equal action keys, and the
+  checkout path, home directory and host name occur in no command line or environment (`actions_check
+  cache`, on `aquery` from two copies with their own output bases). The one exception is Bazel's own
+  `SymlinkTree` and `SourceSymlinkManifest` of `//:app`, which link the runfiles to the checkout's
+  files: they run on no executor and are never cached, and their key holds the checkout's path. No compile
+  of an `@swift_*` package has `no-cache`, `local` or `no-remote` (`actions_check requirements`); no
+  mnemonic has a reason written down, because none needs one. An app without `swiftpm_model.json`
+  (`e2e/ios_path_plugin`) has the same action count, 495, as at `origin/main` (`actions_check no-model`).
+
+## Slice 10: the rules-built app against stock's
+
+`e2e/ios_spm/compare/compare.sh` reads two descriptions made by `e2e/ios_spm/describe_app.sh`: stock's
+(`e2e/ios_spm/expected_description.txt`, from `flutter build ios`) and the rules-built app's
+(`e2e/ios_spm/compare/rules_description.txt`, from `//e2e/ios_spm_model:app` built with
+`-c dbg --ios_multi_cpus=sim_arm64`). Per section (embedded frameworks, registered classes, resource
+bundles, privacy manifests) a line in one and not the other fails unless `allowlist.tsv` lists it, with a
+reason that is one of the headings below. An entry that matches no difference fails the test (stale), so
+the list cannot outlive its difference. Every expected value is stock's; none comes from the model.
+
+Regenerate the rules description on a Mac, in `e2e/ios_spm_model`:
+`bazel build //:app -c dbg --ios_multi_cpus=sim_arm64`, unpack `bazel-bin/app.ipa`, then
+`../ios_spm/describe_app.sh Payload/app.app ios/Runner/GeneratedPluginRegistrant.m > ../ios_spm/compare/rules_description.txt`.
+
+### The app has two of the six plugins
+
+`ios_spm` has `url_launcher_ios`, `image_picker_ios`, `sentry_flutter` (with `package_info_plus`),
+`firebase_core` and `firebase_messaging`. `ios_spm_model` has the two Firebase plugins, the pair slice 6
+builds. So the other four plugins' classes, bundles, privacy manifests and `Sentry.framework` are absent.
+Not a defect of the rules. Slice 7 grows the app; each entry then goes stale and is removed.
+
+### The simulator architectures
+
+Stock's simulator build is `x86_64,arm64`; the rules build one architecture, `--ios_multi_cpus=sim_arm64`.
+
+### Where the plugins' code is
+
+Stock's debug build links every plugin into `Runner.debug.dylib` (a stub `Runner` loads it). The rules
+link the plugins into the app's executable, `app`. Which image holds a class changes nothing a user sees.
+
+### A plugin's own resource bundle is missing
+
+**A difference that is a bug, not fixed in this slice.** Stock builds the plugin's own SwiftPM target
+`firebase_messaging` (`.process("Resources")`) into `firebase_messaging_firebase_messaging.bundle` with its
+`PrivacyInfo.xcprivacy`. The rules-built app has neither: the manifest is a loose file at the top of the
+`.app` (`__app_privacy_manifests_..._PrivacyInfo.xcprivacy`). The model holds the plugins' dependencies
+(`firebase-ios-sdk` and the rest), not the plugin's own package; the plugin's own native code and
+resources still come through the apple model, which has no resource bundle. The fix is the plugin's own
+package in the model, a design change of its own; it is tracked in #282 and its entries leave the
+allow-list with it.
+
+### Not in either description: a manifest that reads the host
+
+`permission_handler_apple`'s manifest is evaluated at pin time, not per build (see "A manifest that reads
+the host" above). No app here has that plugin, so no line of a description shows it; the difference is
+stated here so that the slice that adds such a plugin lists it.

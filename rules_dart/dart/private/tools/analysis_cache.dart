@@ -141,6 +141,16 @@ final class AnalysisByteCache {
     disk?.put(key, value);
   }
 
+  /// The entry of [key] if it is in memory, without looking on disk.
+  Uint8List? getKept(String key) {
+    final Uint8List? value = _entries.remove(key);
+    if (value != null) _entries[key] = value;
+    return value;
+  }
+
+  /// Stores [value] in memory only.
+  void keep(String key, Uint8List value) => _keep(key, value);
+
   void _keep(String key, Uint8List value) {
     final Uint8List? old = _entries.remove(key);
     if (old != null) _bytes -= old.length;
@@ -342,6 +352,23 @@ final class SaltedByteStore implements ByteStore {
   /// stores.
   void Function(String key, Uint8List bytes)? sawRequirements;
 
+  /// Whether the analyzer should be given the entry that [StoredEntry] `was`
+  /// is, which another replaced, instead of that one, `now`.
+  ///
+  /// The analyzer keys a linked cycle and a library's diagnostics by the
+  /// files they are of, not by what those use, so an edit elsewhere replaces
+  /// them. Once it is undone those it replaced hold again, and an entry the
+  /// analyzer is given it checks like any other.
+  ///
+  /// While this is set, the entries [putGet] replaces are kept in memory,
+  /// the last few of each key.
+  bool Function(
+    String key, {
+    required StoredEntry was,
+    required StoredEntry now,
+  })?
+  takesReplaced;
+
   /// What [get] may return; may change during the request.
   CacheReads reads;
 
@@ -378,6 +405,12 @@ final class SaltedByteStore implements ByteStore {
       misses++;
       return null;
     }
+    _chooseEntry(key);
+    return getChosen(key);
+  }
+
+  /// The entry of [key] as [get] gives it, but never the one it replaced.
+  Uint8List? getChosen(String key) {
     final Map<String, Uint8List>? own = requirementEntries;
     final Uint8List? value = own != null && checksRequirements(key)
         ? own[key]
@@ -394,6 +427,16 @@ final class SaltedByteStore implements ByteStore {
   @override
   Uint8List putGet(String key, Uint8List bytes) {
     puts++;
+    if (takesReplaced != null && _replaceable(key)) {
+      final StoredEntry? was = _kept(_key(key), _key('$key.digest'));
+      if (was != null) {
+        for (int back = _replacedKept; back > 1; back--) {
+          final StoredEntry? older = _keptReplaced(key, back - 1);
+          if (older != null) _keepReplaced(key, back, older);
+        }
+        _keepReplaced(key, 1, was);
+      }
+    }
     if (checksRequirements(key)) sawRequirements?.call(key, bytes);
     final Map<String, Uint8List>? own = requirementEntries;
     if (own != null && checksRequirements(key)) {
@@ -404,9 +447,60 @@ final class SaltedByteStore implements ByteStore {
     return bytes;
   }
 
+  static bool _replaceable(String key) =>
+      key.endsWith('.linked') || key.endsWith(_diagnosticsSuffix);
+
+  StoredEntry? _kept(String entryKey, String digestKey) {
+    final Uint8List? entry = _cache.getKept(entryKey);
+    final Uint8List? digest = entry == null ? null : _cache.getKept(digestKey);
+    return digest == null ? null : (entry: entry!, digest: digest);
+  }
+
+  /// The entry of [key] that [back] others replaced since, the last one 1.
+  StoredEntry? _keptReplaced(String key, int back) =>
+      _kept('${_key(key)}~$back', '${_key('$key.digest')}~$back');
+
+  void _keepReplaced(String key, int back, StoredEntry was) => _cache
+    ..keep('${_key(key)}~$back', was.entry)
+    ..keep('${_key('$key.digest')}~$back', was.digest);
+
+  /// Exchanges the entry of [key] and one it replaced, when
+  /// [takesReplaced] says so.
+  void _chooseEntry(String key) {
+    final bool Function(
+      String, {
+      required StoredEntry was,
+      required StoredEntry now,
+    })?
+    takes = takesReplaced;
+    if (takes == null || !_replaceable(key)) return;
+    final String entryKey = _key(key);
+    final String digestKey = _key('$key.digest');
+    StoredEntry? now;
+    for (var back = 1; back <= _replacedKept; back++) {
+      final StoredEntry? was = _keptReplaced(key, back);
+      if (was == null) return;
+      now ??= _kept(entryKey, digestKey);
+      if (now == null) return;
+      if (!takes(key, was: was, now: now)) continue;
+      _keepReplaced(key, back, now);
+      _cache
+        ..put(entryKey, was.entry)
+        ..put(digestKey, was.digest);
+      return;
+    }
+  }
+
   @override
   void release(Iterable<String> keys) {}
 }
+
+/// What the analyzer stored under a key, and its digest.
+typedef StoredEntry = ({Uint8List entry, Uint8List digest});
+
+/// How many of the entries a key had are kept once replaced: an edit that
+/// breaks its users is often followed by others before it is undone.
+const int _replacedKept = 3;
 
 const String _resolvedSuffix = '.resolved';
 
