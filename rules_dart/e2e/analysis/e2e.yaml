@@ -42,6 +42,21 @@ commands:
     expect:
       output_contains:
         - "Summarizing Dart library //cutoff/app:app"
+  - name: an edit of a body, a comment and positions in a dependency analyzes nothing that uses it
+    run: bazel test --subcommands //cutoff/top:top_analysis_test
+    replace_in_files:
+      cutoff/base/lib/base.dart:
+        - find: "/// The count the app builds on."
+          replace: "// Moves what follows.\n\n/// The count."
+        - find: "int count() => 1;"
+          replace: "int count() => 2;"
+    expect:
+      output_contains:
+        - "Summarizing Dart library //cutoff/base:base"
+      output_not_contains:
+        - "Summarizing Dart library //cutoff/app:app"
+        - "Analyzing Dart sources of //cutoff/app:app"
+        - "Analyzing Dart sources of //cutoff/top:top"
   # `//split` is one package in two targets. Under the opt-in flag `kit_b` reads
   # `kit_a` from its summary, so it is analyzed again for an API edit of `a` and
   # not for a body edit.

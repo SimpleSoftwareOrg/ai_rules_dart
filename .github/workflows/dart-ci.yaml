@@ -163,7 +163,7 @@ jobs:
       legs: ${{ inputs.full }}
   # The e2e workspaces (plus `.`, `dev`, `tools` and `.github/workflows`) used
   # to run as one CI job per (OS, folder): ~90 jobs whose macOS third queued
-  # behind the account's 5 shared macOS slots. Linux and Windows now run as 6
+  # behind the 5 macOS slots the account had then. Linux and Windows now run as 6
   # shard jobs sharing one Bazel disk cache per shard: one cache restore and
   # one Bazelisk install per job instead of one per folder. Push CI runs a
   # single macOS smoke job (`mac-smoke`); the macOS coverage that Linux and

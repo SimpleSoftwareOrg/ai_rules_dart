@@ -2042,10 +2042,6 @@ class Compiler {
       // What the last compile wrote and found of each library the seed
       // keeps, by its new node.
       final _Written written = _Written(component);
-      final position = <Library, int>{
-        for (final (int i, Library library) in component.libraries.indexed)
-          library: i,
-      };
       final uses = Map<Library, _LibraryUses>.identity();
       final byUri = {
         for (final Library library in own) library.importUri: library,
@@ -2068,12 +2064,15 @@ class Compiler {
         }
       }
       for (final _Kept kept in last.groups.values) {
+        // In the order the kernel holds them, by file: [_makeStable] puts
+        // the module's libraries in that order before each write, and
+        // [_write] looks a group up by the first and compares the order. The
+        // seed's component is not sorted yet, so its order is no guide.
         final List<Library> now = [
           for (final Library library in kept.libraries)
             byUri[library.importUri]!,
         ];
         if (!now.every(unaffected.contains)) continue;
-        now.sort((a, b) => position[a]!.compareTo(position[b]!));
         written.groups[now.first] = _Kept(now, const [], bytes: kept.bytes);
       }
       final Set<Uri?> needed = {
