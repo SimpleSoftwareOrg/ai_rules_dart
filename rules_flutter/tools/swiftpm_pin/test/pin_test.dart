@@ -296,6 +296,38 @@ void main() {
     expect(File(f.model).existsSync(), isFalse);
   });
 
+  test(
+    'a resource in the package but outside its target keeps a relative path',
+    () async {
+      // `sentry-cocoa`'s test targets read `Tests/Resources`: not under the target, still the package.
+      final describe = File(p.join(f.root.path, 'data/liba.describe.json'));
+      Directory(describe.parent.path).createSync(recursive: true);
+      for (final File e in Directory(testdata()).listSync().whereType<File>()) {
+        e.copySync(p.join(describe.parent.path, p.basename(e.path)));
+      }
+      final String text = describe.readAsStringSync();
+      const anchor =
+          '"path": "@CHECKOUT@/Sources/LibA/Resources/PrivacyInfo.xcprivacy"';
+      expect(text, contains(anchor));
+      describe.writeAsStringSync(
+        text.replaceFirst(
+          anchor,
+          '"path": "@CHECKOUT@/Tests/Shared/data.json"',
+        ),
+      );
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final Map<String, String> env = f.environment()
+        ..['STUB_DATA'] = describe.parent.path;
+      final int code = await runWith(f, env, out, err);
+      expect(code, 0, reason: '$err');
+      expect(
+        File(f.model).readAsStringSync(),
+        contains('"path": "../../Tests/Shared/data.json"'),
+      );
+    },
+  );
+
   test('a public header that is a symlink to a file is listed', () async {
     // `nanopb` publishes `spm_headers/nanopb/pb.h` as a link to the real header.
     Link(

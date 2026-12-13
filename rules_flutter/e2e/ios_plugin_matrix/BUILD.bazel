@@ -5,12 +5,17 @@
 # here. The lock is exported so `flutter.pub` can read it, and the build test
 # keeps `bazel test //...` meaningful in this workspace.
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_flutter//flutter:ios.bzl", "flutter_swiftpm_pin")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 exports_files([
     "Podfile.lock",
     "pubspec.lock",
+    "swiftpm_model.json",
 ])
+
+# `bazel run //:swiftpm_pin` writes swiftpm_model.json; `-- --check` says whether it is stale.
+flutter_swiftpm_pin(name = "swiftpm_pin")
 
 filegroup(
     name = "mapped_apple_deps",

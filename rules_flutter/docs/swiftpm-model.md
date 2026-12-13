@@ -10,7 +10,8 @@ An app in stock Flutter's default SwiftPM mode cannot build most real iOS plugin
 `Package.swift` reader (`flutter/private/swiftpm_*.bzl`, 5,209 lines). The reader is fail-closed. It
 needs a sha256 per pin written by hand (`flutter.pub(swift_package_sha256 = ...)`). CocoaPods trunk is
 closing, so the pods path (`apple_model.json`, [apple-model.md](apple-model.md)) can only age.
-`e2e/ios_plugin_matrix/expected.json` records 8 of 14 real plugins as `refused` in SwiftPM mode.
+Before the model, `e2e/ios_plugin_matrix/expected.json` recorded 8 of 14 real plugins as `refused` in SwiftPM
+mode; with the model only `flutter_inappwebview_ios` (no `Package.swift`, podspec resources) is.
 
 ## Measurements
 
@@ -305,9 +306,14 @@ included with `-include`, and an `.m`) is written by the repository rule from na
 of the library. `embed_in_code` files are not in the bundle: a `genrule` writes them as a source
 (`PackageResources`), so a change to one recompiles, by design.
 
-Refused (the target fails at analysis, naming the file): a `process`ed `.xcassets`, `.storyboard`,
-`.xib`, `.xcstrings`, Core Data models, `.metal` and similar, which stock SwiftPM compiles and this does
-not do yet; a resource that does not exist; two resources that go to the same place. The files SwiftPM
+A target with a `process`ed `.xcassets`, `.storyboard`, `.xib`, `.xcstrings`, Core Data model,
+`.xcmappingmodel`, `.intentdefinition`, `.metal` or Core ML model gets its bundle from rules_apple's
+`apple_resource_bundle` (actool, ibtool, momc and the others), with `Assets.car`, `.storyboardc`, `.nib`,
+`.momd` and `<lang>.lproj/*.strings` in it. That bundle flattens its files, so such a target is refused
+if it also has a `copy` resource or a localized file outside an `<lang>.lproj` directory; the message says
+why. A target without such a file keeps `swiftpm_resource_bundle` and its actions.
+
+Refused (the target fails at analysis, naming the file): a resource that does not exist; two resources that go to the same place. The files SwiftPM
 finds without a `resources:` entry are in the model, because the pin writes `describe`'s list.
 
 ### The pin step (slice 2)
@@ -481,7 +487,8 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
   products the primary links (the reader resolves products for the primary target only), and the plugin's
   Objective-C libraries get the module maps of those packages (`dep_modules`). The `cSettings` defines of the
   primary target are not read: `e2e/ios_spm_model` gives them as `ios_plugin_defines` until the hub reads
-  the model (slice 7).
+  the model (slice 7: `flutter.pub(swiftpm_model = ...)` reads it and derives the product labels; the
+  defines are still given by hand).
 - **Resource bundles did not reach the app.** The plugin aggregator hands the runner `CcInfo` and `SwiftInfo`,
   and the plugin libraries are not its `deps`, so rules_apple's resource aspect never saw the
   `<package>_<target>.bundle` of a library's `data`. A library that links model packages now gets a
@@ -495,6 +502,33 @@ Parser-first alternative, not taken: if the Starlark parser were extended with `
 `defaultLocalization` it would accept at most 17 of the 20 package manifests (the first refusal of the other 3 is not translatable), but not `firebase-ios-sdk`,
 `sentry-cocoa` or `app-check@97f7`: `firebase_core` would still not build. It is a fallback only for
 packages whose manifest is plain.
+
+### What the matrix found (`cloud_firestore`, `sentry_flutter`; #279)
+
+Both plugins passed analysis and failed in the compiler of the model build (`e2e/ios_plugin_matrix`, now `ok` in
+`build_expected.json`). Reproduced on macOS/ARM64; two different causes.
+
+- **`cloud_firestore`: the Swift module's map did not re-export.** The plugin's header does `@import FirebaseFirestore;`
+  and uses `FIRFirestore`, which `FirebaseFirestore-Swift.h` brings in with `@import FirebaseFirestoreInternal;`. rules_swift
+  writes the map of that header as `module FirebaseFirestore { header "...-Swift.h" use ... }`, with no `export *`, so
+  the declaration was reachable and "must be imported from module `FirebaseFirestoreInternal.Headers.FIRFirestore`".
+  SwiftPM and Xcode write `module <M> { header "<M>-Swift.h" export * }`. (Not checked against a stock build's
+  `GeneratedModuleMaps-*` on disk: this run had no Flutter SDK for a stock build.)
+  Checked in rules_swift: the feature `swift.no_generated_module_map` turns its map off, and the Swift module still
+  reaches importers through `SwiftInfo`, but then no importer has a Clang module at all. So the option "tell the
+  `swift_library` not to write one" is half of the fix; the other half is option 2, a C-family target that
+  carries the module. For each Swift target of a model, the repository rule now emits `<T>_swift` (the `swift_library`,
+  with that feature, `generates_header`), `<T>_swift_header` (`flutter/private/swiftpm_swift_header.bzl`: writes
+  the map with `export *`), a `swift_interop_hint` that names it, and a `cc_library` `<T>_lib` over both. `<T>_lib` is the label
+  dependents already used, so no edge, alias or product changed. An app without a model has no such targets. Each Swift target gains the
+  `swiftpm_swift_header` write action and loses rules_swift's own map write; the `ios_plugin_matrix` runs report their
+  counts, but with one shared output base they are not comparable to `main`'s, so no per-target delta is claimed.
+- **`sentry_flutter`: `SWIFT_PACKAGE` was not defined in the plugin's Swift target.** `SentryFlutterPlugin.swift` has
+  `#if SWIFT_PACKAGE import sentry_flutter_objc #endif`; SwiftPM defines it in every target, the plugin's primary
+  library (rendered by `apple_plugin_targets`, not from the model) had no such define, so the import was skipped and
+  `SentryFlutterReplayBreadcrumbConverter` was "not in scope". A plugin that gets a model package as dependency now has
+  `copts = ["-DSWIFT_PACKAGE"]` next to `dep_modules = True`. The siblings of the primary (`..._objc`) and an app
+  without a model are unchanged.
 
 ### Exact assertions per slice (performance)
 
@@ -515,3 +549,50 @@ packages whose manifest is plain.
 - **Remote cache** (8): the same workspace built from `/tmp/a` and `/tmp/b` has equal action digests
   after normalising only the checkout's own label root; the checkout path, home directory and host
   name occur in no command line or environment.
+
+## Slice 10: the rules-built app against stock's
+
+`e2e/ios_spm/compare/compare.sh` reads two descriptions made by `e2e/ios_spm/describe_app.sh`: stock's
+(`e2e/ios_spm/expected_description.txt`, from `flutter build ios`) and the rules-built app's
+(`e2e/ios_spm/compare/rules_description.txt`, from `//e2e/ios_spm_model:app` built with
+`-c dbg --ios_multi_cpus=sim_arm64`). Per section (embedded frameworks, registered classes, resource
+bundles, privacy manifests) a line in one and not the other fails unless `allowlist.tsv` lists it, with a
+reason that is one of the headings below. An entry that matches no difference fails the test (stale), so
+the list cannot outlive its difference. Every expected value is stock's; none comes from the model.
+
+Regenerate the rules description on a Mac, in `e2e/ios_spm_model`:
+`bazel build //:app -c dbg --ios_multi_cpus=sim_arm64`, unpack `bazel-bin/app.ipa`, then
+`../ios_spm/describe_app.sh Payload/app.app ios/Runner/GeneratedPluginRegistrant.m > ../ios_spm/compare/rules_description.txt`.
+
+### The app has two of the six plugins
+
+`ios_spm` has `url_launcher_ios`, `image_picker_ios`, `sentry_flutter` (with `package_info_plus`),
+`firebase_core` and `firebase_messaging`. `ios_spm_model` has the two Firebase plugins, the pair slice 6
+builds. So the other four plugins' classes, bundles, privacy manifests and `Sentry.framework` are absent.
+Not a defect of the rules. Slice 7 grows the app; each entry then goes stale and is removed.
+
+### The simulator architectures
+
+Stock's simulator build is `x86_64,arm64`; the rules build one architecture, `--ios_multi_cpus=sim_arm64`.
+
+### Where the plugins' code is
+
+Stock's debug build links every plugin into `Runner.debug.dylib` (a stub `Runner` loads it). The rules
+link the plugins into the app's executable, `app`. Which image holds a class changes nothing a user sees.
+
+### A plugin's own resource bundle is missing
+
+**A difference that is a bug, not fixed in this slice.** Stock builds the plugin's own SwiftPM target
+`firebase_messaging` (`.process("Resources")`) into `firebase_messaging_firebase_messaging.bundle` with its
+`PrivacyInfo.xcprivacy`. The rules-built app has neither: the manifest is a loose file at the top of the
+`.app` (`__app_privacy_manifests_..._PrivacyInfo.xcprivacy`). The model holds the plugins' dependencies
+(`firebase-ios-sdk` and the rest), not the plugin's own package; the plugin's own native code and
+resources still come through the apple model, which has no resource bundle. The fix is the plugin's own
+package in the model, a design change of its own; it is tracked in #282 and its entries leave the
+allow-list with it.
+
+### Not in either description: a manifest that reads the host
+
+`permission_handler_apple`'s manifest is evaluated at pin time, not per build (see "A manifest that reads
+the host" above). No app here has that plugin, so no line of a description shows it; the difference is
+stated here so that the slice that adds such a plugin lists it.

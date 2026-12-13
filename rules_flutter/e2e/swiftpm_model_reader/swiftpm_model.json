@@ -48,6 +48,142 @@
       },
       "traits": []
     },
+    "cmpkg": {
+      "default_localization": "en",
+      "name": "Compiled",
+      "products": {
+        "Catalog": ["Catalog"],
+        "DataModel": ["DataModel"],
+        "MLModel": ["MLModel"],
+        "Mapping": ["Mapping"],
+        "Metal": ["Metal"],
+        "Story": ["Story"],
+        "Strings": ["Strings"],
+        "Xib": ["Xib"]
+      },
+      "source": {
+        "archive": "https://example.invalid/compiled-1.0.tar.gz",
+        "revision": "r1",
+        "sha256": "d26101fba5507cb481c25a86b5f182cf288178d3774696670b09aa2c706997cf",
+        "url": "https://example.invalid/cmpkg",
+        "version": "1.0"
+      },
+      "targets": {
+        "Catalog": {
+          "c99name": "Catalog",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Catalog",
+          "resources": [
+            {
+              "path": "Assets.xcassets",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Catalog.swift"]
+        },
+        "DataModel": {
+          "c99name": "DataModel",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/DataModel",
+          "resources": [
+            {
+              "path": "Model.xcdatamodeld",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["DataModel.swift"]
+        },
+        "MLModel": {
+          "c99name": "MLModel",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/MLModel",
+          "resources": [
+            {
+              "path": "Tiny.mlmodel",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["MLModel.swift"]
+        },
+        "Mapping": {
+          "c99name": "Mapping",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Mapping",
+          "resources": [
+            {
+              "path": "Map.xcmappingmodel",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Mapping.swift"]
+        },
+        "Metal": {
+          "c99name": "Metal",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Metal",
+          "resources": [
+            {
+              "path": "Shader.metal",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Metal.swift"]
+        },
+        "Story": {
+          "c99name": "Story",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Story",
+          "resources": [
+            {
+              "path": "Main.storyboard",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Story.swift"]
+        },
+        "Strings": {
+          "c99name": "Strings",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Strings",
+          "resources": [
+            {
+              "path": "Localizable.xcstrings",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Strings.swift"]
+        },
+        "Xib": {
+          "c99name": "Xib",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Xib",
+          "resources": [
+            {
+              "path": "View.xib",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Xib.swift"]
+        }
+      },
+      "traits": []
+    },
     "embpkg": {
       "default_localization": "en",
       "name": "EmbedPkg",
@@ -289,6 +425,42 @@
         {
           "name": "TinyStatic",
           "package": "binpkg"
+        }
+      ]
+    },
+    "compiled_plugin": {
+      "products": [
+        {
+          "name": "Catalog",
+          "package": "cmpkg"
+        },
+        {
+          "name": "DataModel",
+          "package": "cmpkg"
+        },
+        {
+          "name": "MLModel",
+          "package": "cmpkg"
+        },
+        {
+          "name": "Mapping",
+          "package": "cmpkg"
+        },
+        {
+          "name": "Metal",
+          "package": "cmpkg"
+        },
+        {
+          "name": "Story",
+          "package": "cmpkg"
+        },
+        {
+          "name": "Strings",
+          "package": "cmpkg"
+        },
+        {
+          "name": "Xib",
+          "package": "cmpkg"
         }
       ]
     },

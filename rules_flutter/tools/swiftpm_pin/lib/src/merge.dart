@@ -183,7 +183,7 @@ Map<String, Object?> _target(
     // leaves out what `exclude` names, and gives each file its localization.
     'resources': [
       for (final Object? r in d['resources'] as List? ?? const [])
-        _resource(package, name, r, p.join(packageDir, path)),
+        _resource(package, name, r, p.join(packageDir, path), packageDir),
     ]..sort((a, b) => '${a['path']}'.compareTo('${b['path']}')),
   };
   if (kind == 'clang') {
@@ -373,6 +373,7 @@ Map<String, Object?> _resource(
   String target,
   Object? raw,
   String targetDir,
+  String packageDir,
 ) {
   if (raw is! Map || raw['rule'] is! Map || (raw['rule'] as Map).length != 1) {
     throw PinException(
@@ -387,11 +388,31 @@ Map<String, Object?> _resource(
   final Object? body = rule.values.single;
   final Object? localization = body is Map ? body['localization'] : null;
   return {
-    'path': _relative('${raw['path']}', targetDir, package, target),
+    'path': _resourcePath(
+      '${raw['path']}',
+      targetDir,
+      packageDir,
+      package,
+      target,
+    ),
     'rule': kind,
     if (kind == 'process' && localization != null)
       'localization': '$localization',
   };
+}
+
+/// A resource's path relative to its target; one that lies in the package but outside the target's
+/// directory (`sentry-cocoa`'s test targets read `Tests/Resources`) keeps `..`, still no absolute path.
+String _resourcePath(
+  String path,
+  String targetDir,
+  String packageDir,
+  String package,
+  String target,
+) {
+  if (!p.isAbsolute(path)) return path;
+  final String inPackage = _relative(path, packageDir, package, target);
+  return p.relative(p.join(packageDir, inPackage), from: targetDir);
 }
 
 /// A package of the model under construction.

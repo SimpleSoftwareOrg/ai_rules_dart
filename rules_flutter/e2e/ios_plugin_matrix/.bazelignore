@@ -1,0 +1,5 @@
+# The second app of the matrix is a workspace of its own (README.md).
+google_sign_in_app
+# What xcodebuild and flutter write when the models are pinned.
+build
+ios/Flutter/ephemeral

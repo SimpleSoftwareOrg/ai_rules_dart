@@ -1,0 +1,17 @@
+# Differences between stock's app (../expected_description.txt) and the rules-built app (rules_description.txt).
+# section<TAB>side<TAB>pattern<TAB>reason; see compare.sh. Every reason is a heading of docs/swiftpm-model.md.
+frameworks	-	\./Frameworks/Sentry\.framework/Sentry.*	docs/swiftpm-model.md#the-app-has-two-of-the-six-plugins
+frameworks	-	\./Frameworks/App\.framework/App[[:space:]]macho archs=x86_64,arm64 links=	docs/swiftpm-model.md#the-simulator-architectures
+frameworks	-	\./Frameworks/Flutter\.framework/Flutter[[:space:]]macho archs=x86_64,arm64 links=	docs/swiftpm-model.md#the-simulator-architectures
+frameworks	+	\./Frameworks/App\.framework/App[[:space:]]macho archs=arm64 links=	docs/swiftpm-model.md#the-simulator-architectures
+frameworks	+	\./Frameworks/Flutter\.framework/Flutter[[:space:]]macho archs=arm64 links=	docs/swiftpm-model.md#the-simulator-architectures
+classes	-	(FPPPackageInfoPlusPlugin|ImagePickerPlugin|SentryFlutterPlugin|URLLauncherPlugin)[[:space:]].*	docs/swiftpm-model.md#the-app-has-two-of-the-six-plugins
+classes	-	FLTFirebaseCorePlugin[[:space:]]Runner\.debug\.dylib	docs/swiftpm-model.md#where-the-plugins-code-is
+classes	-	FLTFirebaseMessagingPlugin[[:space:]]Runner\.debug\.dylib	docs/swiftpm-model.md#where-the-plugins-code-is
+classes	+	FLTFirebaseCorePlugin[[:space:]]app	docs/swiftpm-model.md#where-the-plugins-code-is
+classes	+	FLTFirebaseMessagingPlugin[[:space:]]app	docs/swiftpm-model.md#where-the-plugins-code-is
+bundles	-	(image_picker_ios_image_picker_ios|package_info_plus_package_info_plus|url_launcher_ios_url_launcher_ios)\.bundle	docs/swiftpm-model.md#the-app-has-two-of-the-six-plugins
+bundles	-	firebase_messaging_firebase_messaging\.bundle	docs/swiftpm-model.md#a-plugins-own-resource-bundle-is-missing
+manifests	-	Frameworks/Sentry\.framework/PrivacyInfo\.xcprivacy[[:space:]].*	docs/swiftpm-model.md#the-app-has-two-of-the-six-plugins
+manifests	-	(image_picker_ios_image_picker_ios|package_info_plus_package_info_plus|url_launcher_ios_url_launcher_ios)\.bundle/PrivacyInfo\.xcprivacy[[:space:]].*	docs/swiftpm-model.md#the-app-has-two-of-the-six-plugins
+manifests	-	firebase_messaging_firebase_messaging\.bundle/PrivacyInfo\.xcprivacy[[:space:]].*	docs/swiftpm-model.md#a-plugins-own-resource-bundle-is-missing

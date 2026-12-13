@@ -1,3 +1,5 @@
+load("@rules_apple//apple:ios.bzl", "ios_application")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 
 exports_files(["swiftpm_model.json"])
@@ -81,3 +83,85 @@ swift_library(
     tags = ["manual"],
     deps = ["@swift_binpkg_1111111111111111111111111111111111111111111111111111111111111111//:TinyMismatch"],
 )
+
+# The package of one target per kind `process` compiles. `oracle.sh` makes `oracle/<Target>.txt`: what
+# `xcodebuild` puts in the bundle of the same package. A case in `e2e.yaml` builds each target's bundle
+# with rules_apple and compares.
+swift_library(
+    name = "compiled_lib",
+    srcs = ["ReachesCompiled.swift"],
+    module_name = "ReachesCompiled",
+    tags = ["manual"],
+    deps = [
+        "@swift_cmpkg_d26101fba5507cb481c25a86b5f182cf288178d3774696670b09aa2c706997cf//:" + target
+        for target in [
+            "Catalog",
+            "Story",
+            "Xib",
+            "DataModel",
+            "Mapping",
+            "Strings",
+            "Metal",
+            "MLModel",
+        ]
+    ],
+)
+
+# An application over them: its bundle holds each target's `Compiled_<Target>.bundle`, which the cases
+# compare with the lists of `oracle/`.
+ios_application(
+    name = "compiled_app",
+    bundle_id = "example.compiled",
+    families = ["iphone"],
+    infoplists = ["CompiledApp-Info.plist"],
+    minimum_os_version = "15.0",
+    tags = ["manual"],
+    deps = [":compiled_lib"],
+)
+
+# The .ipa of `compiled_app` (the executable of an application is its simulator runner, not the archive).
+filegroup(
+    name = "compiled_ipa",
+    srcs = [":compiled_app"],
+    tags = ["manual"],
+)
+
+# What `xcodebuild` puts in each bundle (`oracle.sh` writes the files).
+filegroup(
+    name = "oracle",
+    srcs = glob(["oracle/*.txt"]),
+)
+
+# One test per kind: the bundle of `compiled_app` against the list of `oracle/<Target>.txt`. Run them
+# with `bazel test //:all --ios_multi_cpus=sim_arm64`. A Linux host has no
+# application to compare, so it skips them.
+[
+    sh_test(
+        name = "compare_" + target,
+        srcs = ["compare_bundle.sh"],
+        args = [
+            "oracle",
+            target,
+            "$(rootpath :compiled_ipa)",
+        ],
+        data = [
+            ":compiled_ipa",
+            ":oracle",
+        ],
+        tags = ["manual"],
+        target_compatible_with = select({
+            "@platforms//os:linux": ["@platforms//:incompatible"],
+            "//conditions:default": [],
+        }),
+    )
+    for target in [
+        "Catalog",
+        "Story",
+        "Xib",
+        "DataModel",
+        "Mapping",
+        "Strings",
+        "Metal",
+        "MLModel",
+    ]
+]

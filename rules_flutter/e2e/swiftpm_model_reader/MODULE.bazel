@@ -13,9 +13,11 @@ module(name = "rules_flutter_swiftpm_model_reader")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
 bazel_dep(name = "ai_rules_dart", version = "0.44.0", repo_name = "rules_dart")
+bazel_dep(name = "rules_apple", version = "5.2.0")
 bazel_dep(name = "rules_swift", version = "3.5.0")
 bazel_dep(name = "apple_support", version = "2.2.0")
 bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "rules_shell", version = "0.8.0")
 
 local_path_override(
     module_name = "ai_rules_flutter",
@@ -43,10 +45,19 @@ flutter.swiftpm_model(
     lock = "@plugin_lock//:pubspec.lock",
     model = "//:swiftpm_model.json",
 )
+
+# A hub with no `swiftpm_model` attribute (and no packages): it derives no product deps and declares
+# no `swift_*` repository of its own (e2e.yaml, "a hub without swiftpm_model ...").
+flutter.pub(
+    name = "no_model_deps",
+    lock = "//:pubspec.lock",
+)
 use_repo(
     flutter,
     "flutter_toolchains",
+    "no_model_deps",
     "swift_binpkg_1111111111111111111111111111111111111111111111111111111111111111",
+    "swift_cmpkg_d26101fba5507cb481c25a86b5f182cf288178d3774696670b09aa2c706997cf",
     "swift_embpkg_18239d9bb527e469003d51de3a14e6ee873be512fb1a3a5c44b1e0cdbaa12520",
     "swift_importer_ddc2820307aab04eef6eafafa5982b060492048af67ace320a5bfd3602a5aed1",
     "swift_pkg_f4f2c6dca1b9fafdb4a9479b7e05da2d232e3df0e5d0c8eefdfaf951bab3983a",

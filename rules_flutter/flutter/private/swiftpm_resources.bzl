@@ -17,9 +17,34 @@ load(":swiftpm_paths.bzl", "swiftpm_join_path", "swiftpm_normalize_relative_path
 
 visibility(["//flutter/...", "//tests/..."])
 
-# Files `process` compiles or converts for a platform in stock SwiftPM. Nothing here does that, so a
-# target with one is refused instead of getting the raw file in its bundle.
-_PROCESSED_SUFFIXES = [".xcassets", ".storyboard", ".xib", ".xcdatamodeld", ".xcdatamodel", ".xcmappingmodel", ".intentdefinition", ".xcstrings", ".metal", ".mlmodel", ".mlpackage"]
+# Files `process` compiles or converts for a platform in stock SwiftPM, and what rules_apple does with
+# each. A target with one gets its bundle from `apple_resource_bundle`, which sorts a resource by its
+# path into a bucket (`apple/internal/resources.bzl`, `_bucketize_data`, the same lines in 4.5.3, the oldest
+# this module supports, and 5.2.0, the newest it is tested with) and processes each bucket
+# (`apple/internal/partials/support/resources_support.bzl`, `PROVIDER_TO_FIELD_ACTION`):
+#
+# - `.xcassets`: bucket `asset_catalogs` (`".xcassets/" in path`, resources.bzl:262-265), actool.
+# - `.storyboard`, `.xib`: buckets `storyboards` (:255) and `xibs` (:258), ibtool.
+# - `.xcdatamodeld`, `.xcdatamodel`, `.xcmappingmodel`: bucket `datamodels` (:267), momc and mapc
+#   (`_datamodels`, `_compile_datamodels`).
+# - `.xcstrings`: bucket `xcstrings` (:253), `_xcstrings`, which runs xcstringstool (`xcstrings.bzl`).
+# - `.metal`: bucket `metals` (:279), `_metals`, into `default.metallib`.
+# - `.mlmodel`: bucket `mlmodels` (:285), `_mlmodels`, coremlc, into `<name>.mlmodelc`.
+#
+# The bundle then holds `Assets.car`, `.storyboardc`, `.nib`, `.momd`, `.mom`, `.cdm`, `<lang>.lproj/*.strings`,
+# `default.metallib` and `.mlmodelc`, as stock puts there (`e2e/swiftpm_model_reader/oracle`).
+_PROCESSED_SUFFIXES = [".xcassets", ".storyboard", ".xib", ".xcdatamodeld", ".xcdatamodel", ".xcmappingmodel", ".xcstrings", ".metal", ".mlmodel"]
+
+# Kinds `process` compiles in stock SwiftPM for which rules_apple's bundle has no action (the same in
+# 4.5.3 and 5.2.0), each with the reason the plan gives. They stay refused: a build must not copy raw or
+# drop what stock compiles.
+_REFUSED_SUFFIXES = {
+    ".intentdefinition": "rules_apple has no bucket for `.intentdefinition` (resources.bzl `_bucketize_data` lists none, and `intent.bzl` only generates sources), so the bundle would hold the file uncompiled",
+    ".mlpackage": "rules_apple's `mlmodels` bucket takes a path that ends in `.mlpackage` (resources.bzl:285), and the files inside the package directory do not, so the bundle would hold them uncompiled",
+}
+
+# rules_apple sends every `.h` of a bundle to the Metal compiler (resources.bzl:279) instead of the bundle.
+_METAL_HEADER_SUFFIX = ".h"
 
 _C99_OK = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
 
@@ -106,7 +131,7 @@ def swiftpm_resource_plan(package_name, target_name, root, resources, listing, d
         default_localization: The package's `defaultLocalization`, or "".
 
     Returns:
-        `struct(ok, error, bundle, entries, embeds, info)`. `entries` is a list of
+        `struct(ok, error, bundle, entries, embeds, info, compiled)`. `compiled` lists the files of a bundle that rules_apple builds (the plan has a compiled kind), or is empty. `entries` is a list of
         `struct(src, dest)`, `src` relative to the package root and `dest` relative to the bundle;
         `embeds` a list of `struct(src, name)`; `info` the text of the bundle's `Info.plist`. `bundle`
         is "" when nothing goes in a bundle (a target with only `embedInCode` resources).
@@ -114,6 +139,8 @@ def swiftpm_resource_plan(package_name, target_name, root, resources, listing, d
     entries = {}
     embeds = []
     dests = {}
+    compiles = False
+    plain_only = ""
     for resource in resources:
         files = listing.get(resource["path"])
         if not files:
@@ -123,33 +150,57 @@ def swiftpm_resource_plan(package_name, target_name, root, resources, listing, d
         for file in files:
             src = swiftpm_join_path(root, file)
             parts = file.split("/")
+            unit = ""
             if rule == "embed_in_code":
                 embeds.append(struct(src = src, name = _c99(_basename(file))))
                 continue
             if rule == "process":
-                for part in parts:
+                for index, part in enumerate(parts):
+                    for suffix, why in _REFUSED_SUFFIXES.items():
+                        if part.endswith(suffix):
+                            return _refuse("resource {path} is {part}, which `process` compiles in stock SwiftPM, and {why}".format(path = repr(resource["path"]), part = repr(part), why = why))
                     for suffix in _PROCESSED_SUFFIXES:
                         if part.endswith(suffix):
-                            return _refuse("resource {path} has {part}, which `process` compiles in stock SwiftPM and this build does not (slice 5 of docs/swiftpm-model.md); use `copy` or leave it out".format(path = repr(resource["path"]), part = repr(part)))
+                            compiles = True
+                            if not unit:
+                                unit = "/".join(parts[:index + 1])
 
                 # A file outside an `<lang>.lproj` directory that the manifest localizes goes in one.
                 localization = resource.get("localization", "")
                 dest = _lproj_suffix(parts) or (localization + ".lproj/" + parts[-1] if localization else parts[-1])
+                if localization and not _lproj_suffix(parts) and not plain_only:
+                    plain_only = "resource {path} is localized to {lang}, which rules_apple's bundle cannot place for a file outside an `<lang>.lproj` directory".format(path = repr(resource["path"]), lang = repr(localization))
             else:
+                if not plain_only:
+                    plain_only = "resource {path} is `copy`, which keeps its directory layout, and rules_apple's bundle flattens it".format(path = repr(resource["path"]))
+
                 # `copy`: a directory keeps its name, a file is put at the root.
                 below = file[len(top) + 1:] if file != top else ""
                 dest = _basename(top) + "/" + below if below else _basename(top)
             if dest == "Info.plist":
                 return _refuse("resource {path} would replace the bundle's Info.plist".format(path = repr(resource["path"])))
-            if dest in dests:
-                return _refuse("resources {a} and {b} both go to {dest} in the bundle".format(a = repr(dests[dest]), b = repr(src), dest = repr(dest)))
+
+            # The files inside one catalog or model directory are one unit and name its single place.
+            key = dest
+            owner = src
+            if unit:
+                key = parts[len(unit.split("/")) - 1]
+                owner = swiftpm_join_path(root, unit)
+            if key in dests and dests[key] != owner:
+                return _refuse("resources {a} and {b} both go to {dest} in the bundle".format(a = repr(dests[key]), b = repr(owner), dest = repr(key)))
             if src in entries:
                 return _refuse("resource file {src} is named by two resources".format(src = repr(src)))
-            dests[dest] = src
+            dests[key] = owner
             entries[src] = dest
     sorted_entries = [struct(src = src, dest = entries[src]) for src in sorted(entries.keys())]
     if not sorted_entries:
-        return struct(ok = True, error = "", bundle = "", entries = [], embeds = embeds, info = "")
+        return struct(ok = True, error = "", bundle = "", entries = [], embeds = embeds, info = "", compiled = [])
+    if compiles:
+        for entry in sorted_entries:
+            if entry.src.endswith(_METAL_HEADER_SUFFIX):
+                return _refuse("target {target} has resource file {src} next to a resource that `process` compiles, and rules_apple's bundle hands every `.h` to the Metal compiler instead of copying it".format(target = repr(target_name), src = repr(entry.src)))
+    if compiles and plain_only:
+        return _refuse("target {target} has a resource that `process` compiles in stock SwiftPM, and {why}; make every resource of the target `process` or move the `copy` and localized ones to another target".format(target = repr(target_name), why = plain_only))
     region = ""
     if default_localization:
         region = "\n    <key>CFBundleDevelopmentRegion</key>\n    <string>{region}</string>".format(region = default_localization)
@@ -175,10 +226,11 @@ def swiftpm_resource_plan(package_name, target_name, root, resources, listing, d
         entries = sorted_entries,
         embeds = embeds,
         info = info,
+        compiled = [e.src for e in sorted_entries] if compiles else [],
     )
 
 def _refuse(message):
-    return struct(ok = False, error = message, bundle = "", entries = [], embeds = [], info = "")
+    return struct(ok = False, error = message, bundle = "", entries = [], embeds = [], info = "", compiled = [])
 
 def _swift_accessor(bundle):
     return "\n".join([
@@ -307,22 +359,35 @@ def swiftpm_resource_contribution(target_name, kind, root, plan):
             hdrs.append(swiftpm_join_path(private, header))
             includes.append(private)
             copts += ["-include", header]
-        blocks.append("swiftpm_resource_bundle(\n    name = {name},\n    bundle = {bundle},\n    files = [{files}],\n    dests = [{dests}],\n    info = {info},\n    tags = [\"manual\"],\n)".format(
-            name = repr(target_name + "_resources"),
-            bundle = repr(bundle),
-            files = ", ".join([repr(e.src) for e in plan.entries]),
-            dests = ", ".join([repr(e.dest) for e in plan.entries]),
-            info = repr(plan.info),
-        ))
-        blocks.append("apple_bundle_import(\n    name = {name},\n    bundle_imports = [{resources}],\n    tags = [\"manual\"],\n)".format(
-            name = repr(target_name + "_bundle"),
-            resources = repr(":" + target_name + "_resources"),
-        ))
-        data.append(":" + target_name + "_bundle")
-        loads += [
-            "load(\"@rules_apple//apple:resources.bzl\", \"apple_bundle_import\")",
-            "load(\"@rules_flutter//flutter/private:swiftpm_resource_bundle.bzl\", \"swiftpm_resource_bundle\")",
-        ]
+        if plan.compiled:
+            plist = swiftpm_join_path(root, target_name + "_resource_bundle_Info.plist")
+            files[plist] = plan.info
+            blocks.append("apple_resource_bundle(\n    name = {name},\n    bundle_id = {identifier},\n    bundle_name = {bundle},\n    infoplists = [{plist}],\n    resources = [{files}],\n    tags = [\"manual\"],\n)".format(
+                name = repr(target_name + "_bundle"),
+                identifier = repr("swiftpm." + _c99(bundle[:-len(".bundle")]).replace("_", "-")),
+                bundle = repr(bundle[:-len(".bundle")]),
+                plist = repr(plist),
+                files = ", ".join([repr(e.src) for e in plan.entries]),
+            ))
+            data.append(":" + target_name + "_bundle")
+            loads.append("load(\"@rules_apple//apple:resources.bzl\", \"apple_resource_bundle\")")
+        else:
+            blocks.append("swiftpm_resource_bundle(\n    name = {name},\n    bundle = {bundle},\n    files = [{files}],\n    dests = [{dests}],\n    info = {info},\n    tags = [\"manual\"],\n)".format(
+                name = repr(target_name + "_resources"),
+                bundle = repr(bundle),
+                files = ", ".join([repr(e.src) for e in plan.entries]),
+                dests = ", ".join([repr(e.dest) for e in plan.entries]),
+                info = repr(plan.info),
+            ))
+            blocks.append("apple_bundle_import(\n    name = {name},\n    bundle_imports = [{resources}],\n    tags = [\"manual\"],\n)".format(
+                name = repr(target_name + "_bundle"),
+                resources = repr(":" + target_name + "_resources"),
+            ))
+            data.append(":" + target_name + "_bundle")
+            loads += [
+                "load(\"@rules_apple//apple:resources.bzl\", \"apple_bundle_import\")",
+                "load(\"@rules_flutter//flutter/private:swiftpm_resource_bundle.bzl\", \"swiftpm_resource_bundle\")",
+            ]
     if plan.embeds:
         out = target_name + "_embedded_resources." + ("swift" if kind == "swift" else "c")
         blocks.append("genrule(\n    name = {name},\n    srcs = [{srcs}],\n    outs = [{out}],\n    cmd = {cmd},\n    tags = [\"manual\"],\n)".format(
