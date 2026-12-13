@@ -144,6 +144,16 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
           cache-save: false
+      # GitHub ends the Claude App's token 60 minutes after the session got it, and nothing renews it:
+      # #282 worked 153 minutes, then 69 more in a second session, and could push in neither.
+      - name: When this session's token ends
+        id: clock
+        if: steps.wanted.outputs.skip != 'true'
+        run: |
+          echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
+          end=$(( $(date +%s) + 3300 ))
+          # BSD date, then GNU date.
+          echo "end=$(date -u -r "$end" +%H:%M 2>/dev/null || date -u -d "@$end" +%H:%M) UTC" >> "$GITHUB_OUTPUT"
       - id: claude
         if: steps.wanted.outputs.skip != 'true'
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
@@ -167,6 +177,7 @@ jobs:
             TRUSTED=${{ inputs.trusted }}
             RUNNER=${{ runner.os }}/${{ runner.arch }}
             RUN_URL=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            TOKEN_ENDS=${{ steps.clock.outputs.end }}
 
             Put RUN_URL at the end of every comment you write, so the run can be found.
           claude_args: >-
@@ -176,21 +187,41 @@ jobs:
       # put in the background still ran (#248: 15 minutes of work and no pull request, as a green
       # run). A new session goes on from the workspace, once (a resumed one answered for the old
       # background command first, and the action stopped it there after 0 turns: #275). Not when a commit touches
-      # .github/workflows/: the Claude App cannot push that, and the next step keeps it.
+      # .github/workflows/: the Claude App cannot push that, and the next step keeps it. Also when the
+      # session outlived its token and left the issue's pull request a draft: it could push, and later
+      # not mark it ready.
       - name: Did the agent end before it pushed
         id: ended
         if: steps.wanted.outputs.skip != 'true' && (env.ROLE == 'implement' || env.ROLE == 'fix')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STARTED: ${{ steps.clock.outputs.start }}
+          ISSUE: ${{ inputs.issue }}
         run: |
           git fetch -q --prune origin || exit 0
           n="$(git rev-list --count HEAD --not --remotes=origin)"
           dirty="$(git status --porcelain --untracked-files=no | wc -l | tr -d ' ')"
           echo "$n commit(s) not pushed, $dirty file(s) changed and not committed"
-          [ "$n" -gt 0 ] || [ "$dirty" -gt 0 ] || exit 0
+          draft=0
+          if [ "$ROLE" = implement ] && [ $(( $(date +%s) - STARTED )) -gt 3300 ]; then
+            draft="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json headRefName,isDraft \
+              --jq "[.[] | select(.isDraft and (.headRefName | test(\"^claude/issue-$ISSUE(-|\$)\")))] | length" || echo 0)"
+            echo "the session outlived its token; $draft draft pull request(s) of the issue"
+          fi
+          [ "$n" -gt 0 ] || [ "$dirty" -gt 0 ] || [ "$draft" -gt 0 ] || exit 0
           if [ -n "$(git log --format= --name-only HEAD --not --remotes=origin -- .github/workflows)" ]; then
             echo "a commit touches .github/workflows: left to policy.md section 6"
             exit 0
           fi
           echo "resume=true" >> "$GITHUB_OUTPUT"
+      - name: When this session's token ends
+        id: clock2
+        if: steps.ended.outputs.resume == 'true'
+        run: |
+          echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
+          end=$(( $(date +%s) + 3300 ))
+          # BSD date, then GNU date.
+          echo "end=$(date -u -r "$end" +%H:%M 2>/dev/null || date -u -d "@$end" +%H:%M) UTC" >> "$GITHUB_OUTPUT"
       - name: Let it finish
         if: steps.ended.outputs.resume == 'true'
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
@@ -203,10 +234,14 @@ jobs:
             You are the `${{ env.ROLE }}` agent of ${{ github.repository }}, which AI agents develop
             with no person in the loop. A session of this role before you did part of the work in this
             workspace and ended before it pushed: `git status`, `git diff` and
-            `git log HEAD --not --remotes=origin` show it. Read .github/agents/policy.md, then
-            .github/agents/${{ env.ROLE }}.md, look at what is there, and finish the role: what the
-            reason still asks for, the checks, the push, and the pull request or its comment. If the
-            work must not be pushed, say why in a comment on the issue or pull request.
+            `git log HEAD --not --remotes=origin` show it. Most often its GitHub token had ended. Read
+            .github/agents/policy.md, then .github/agents/${{ env.ROLE }}.md, and look at what is there.
+            PUSH FIRST: commit what is sound, push the branch, and for an issue open its pull request
+            as a draft, before you run any check that takes more than a minute. Then finish the role:
+            what the reason still asks for, the checks that were not run yet (do not repeat one that
+            passed), the description, and `gh pr ready`, all before TOKEN_ENDS. Leave to CI what does
+            not fit, and say so in the description. If the work must not be pushed, say why in a
+            comment on the issue or pull request.
 
             REPO=${{ github.repository }}
             ISSUE=${{ inputs.issue }}
@@ -217,6 +252,7 @@ jobs:
             TRUSTED=${{ inputs.trusted }}
             RUNNER=${{ runner.os }}/${{ runner.arch }}
             RUN_URL=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            TOKEN_ENDS=${{ steps.clock2.outputs.end }}
           claude_args: >-
             --max-turns 120
             --allowedTools Bash,Read,Edit,Write,Glob,Grep,TodoWrite,WebFetch

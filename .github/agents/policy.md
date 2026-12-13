@@ -108,6 +108,13 @@ changes how a release is built or published. A PR that touches them needs both r
   checked it. The run keeps unpushed commits as its artifact `unpushed-<role>-<N>`; label the
   issue `agent:stuck`, and the session that controls the pipeline pushes them.
 - Read GitHub with `gh api` (GraphQL calls may be refused); write with `gh` as yourself.
+- **Your GitHub token ends at `TOKEN_ENDS`, 55 minutes after you started, and nothing renews it.** After
+  that every push, comment and `gh` call fails with 401, and the work is lost with the runner. So push
+  each commit when you make it. When the work may take more than half an hour, open the pull request
+  as a draft after the first push: a draft of `claude/issue-*` starts no heavy CI job. Before a command
+  that may run longer than ten minutes, push. By `TOKEN_ENDS` the description is complete and the pull
+  request is ready, or it says what is missing. On a 401, do not look for another token: commit and end
+  your turn, a new session goes on from the workspace.
 
 ## 7. Cost
 
