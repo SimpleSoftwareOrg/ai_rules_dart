@@ -94,6 +94,8 @@ jobs:
           git diff "${change[@]}" > "$GITHUB_WORKSPACE/review/changes.diff"
           git diff --numstat --no-renames "${change[@]}" > "$GITHUB_WORKSPACE/review/files.txt"
           echo "$(wc -l < "$GITHUB_WORKSPACE/review/files.txt") files in the change"
+          # A maintenance PR is reviewed against its description; the reviewer of #300 had none.
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"# " + .title + "\n\n" + (.body // "")' > "$GITHUB_WORKSPACE/review/description.md"
           protected=$(git diff --name-only --no-renames "${change[@]}" \
             | grep -E '^(\.github/|ops/|renovate\.json$|rules_[a-z]+/tools/release|rules_[a-z]+/MODULE\.bazel$)' || true)
           branch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.ref)
@@ -130,7 +132,7 @@ jobs:
           claude_args: &review_args >-
             --max-turns 120
             --allowedTools Bash,Read,Glob,Grep,TodoWrite
-            --json-schema '{"type":"object","required":["verdict","summary","findings","unread"],"properties":{"verdict":{"type":"string","enum":["approve","request_changes"]},"summary":{"type":"string"},"unread":{"type":"array","items":{"type":"string"},"description":"every path of ./review/files.txt whose change you did not read in full; leave out only lock files and data a tool generated; empty when you read all the rest"},"findings":{"type":"array","items":{"type":"object","required":["file","problem"],"properties":{"file":{"type":"string"},"line":{"type":"integer"},"problem":{"type":"string"},"fix":{"type":"string"}}}}}}'
+            --json-schema '{"type":"object","required":["verdict","summary","findings","unread"],"properties":{"verdict":{"type":"string","enum":["approve","request_changes"]},"summary":{"type":"string"},"unread":{"type":"array","items":{"type":"string"},"description":"every path of ./review/files.txt whose change you did not read in full; leave out only lock files; empty when you read all the rest"},"findings":{"type":"array","items":{"type":"object","required":["file","problem"],"properties":{"file":{"type":"string"},"line":{"type":"integer"},"problem":{"type":"string"},"fix":{"type":"string"}}}}}}'
       # An approval covers the whole change or it is none. What the first pass left unread goes to a
       # second one; what that one leaves unread fails the review (#273 and #274 were approved half read).
       - name: Files left unread
@@ -157,6 +159,7 @@ jobs:
             A first pass approved this pull request without reading the files that ./review/unread.txt
             lists. Your verdict is on those files: read the change of every one of them in full, with the
             code around it. `unread` is what you, in turn, did not read; the review fails if it is not empty.
+            Data a tool generated is among them: read it as review.md says, do not leave it out.
             Do not post comments or push; return the structured verdict only.
             PR=${{ inputs.pr }} SHA=${{ inputs.sha }} PASS=correctness
           claude_args: *review_args
