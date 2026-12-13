@@ -567,11 +567,17 @@ deletes only rules with the tag and without a `# keep` above them.
 - A `dart_binary` or `dart_test` that is already there for a file of `bin/` or `test/`
   keeps its name and attributes; Gazelle updates its `srcs` and `deps` and adds
   no tag.
-- A `dart_package_metadata` that is already there is used as it is, its
-  `language_version` too.
+- A `dart_package_metadata` that is already there and declares this package is used
+  as it is, its `language_version` too. One that declares another package is not
+  used, and Gazelle says so.
 - Any other `dart_library` with files of `lib/`, and a module with `# keep` above
   it, stays as it is. The modules get those files as well, so they compile twice,
   and Gazelle names the library.
+- When a rule of another kind has the package's name, Gazelle writes no library of
+  that name and says so.
+
+This also holds for the kinds you give Gazelle with `# gazelle:map_kind` and
+`# gazelle:alias_kind`.
 
 Other packages that import the split package depend on the module that owns each
 library they import (`package:core/a.dart` resolves to the module holding
@@ -598,7 +604,9 @@ emptied is removed, and one that outgrew `N` is cut again, the first part
 keeping its name. Names come from the module's directory (`<pkg>_models_user`) and
 are kept, except when more than a quarter of the libraries are new: such a run
 cuts the package afresh and replaces the modules, with any names and attributes
-edited by hand. Gazelle prints the attributes that go with a module it removes.
+edited by hand. A binary or test the split created goes when its file is gone.
+Gazelle prints the attributes set by hand that go with a rule it removes, and
+names the rules of yours that still refer to it.
 Run `gazelle -mode=diff` in CI to catch a stale split.
 
 The split does not combine with code generation (`dart_build_runner`): a package

@@ -283,13 +283,13 @@ func (p *splitPackage) addEdges(lib map[string]scannedFile) {
 // existingModules returns the modules an earlier run wrote: name and files, by
 // name. A library without sources that an earlier package name left behind counts
 // as an empty one, so it goes.
-func existingModules(f *rule.File, pkgName string) (names []string, srcs map[string][]string) {
+func existingModules(c *config.Config, f *rule.File, pkgName string) (names []string, srcs map[string][]string) {
 	srcs = map[string][]string{}
 	if f == nil {
 		return nil, srcs
 	}
 	for _, r := range f.Rules {
-		if r.Kind() == "dart_library" && splitOwns(r) && r.Name() != pkgName {
+		if hasKind(c, r, "dart_library") && splitOwns(r) && r.Name() != pkgName {
 			names = append(names, r.Name())
 			srcs[r.Name()] = r.AttrStrings("srcs")
 		}
@@ -378,7 +378,7 @@ func pubspecLanguageVersion(dir string) string {
 
 // splitRules writes the rules of a package in split mode.
 func splitRules(args language.GenerateArgs, limit int, pkgName string, files []scannedFile) language.GenerateResult {
-	if umbrellaBlocked(args.File, pkgName) {
+	if umbrellaBlocked(args.Config, args.File, pkgName) {
 		log.Printf("dart: %s: the package is not split and its rules stay as they are: :%s has `srcs` that Gazelle "+
 			"cannot take out (a glob or another expression, or `# keep`), so the whole package would compile in it "+
 			"next to the modules. Remove its `srcs` and run Gazelle again.", rootLabel(args.Rel), pkgName)
@@ -386,7 +386,7 @@ func splitRules(args language.GenerateArgs, limit int, pkgName string, files []s
 	}
 	p := newSplitPackage(pkgName, files)
 	warnSharedSources(args, p)
-	names, srcs := existingModules(args.File, pkgName)
+	names, srcs := existingModules(args.Config, args.File, pkgName)
 	plan, err := planModules(p.units, p.priorOf(names, srcs), limit)
 	if err != nil {
 		log.Fatalf("dart: %s: cannot split package %s: %v", rootLabel(args.Rel), pkgName, err)
@@ -397,7 +397,7 @@ func splitRules(args language.GenerateArgs, limit int, pkgName string, files []s
 		res.Gen = append(res.Gen, metaRule)
 		res.Imports = append(res.Imports, nil)
 	}
-	mains := p.mainRules(args.File)
+	mains, gone := p.mainRules(args)
 	modFiles := make([][]string, len(plan.Inherits))
 	for i, ms := range p.members {
 		modFiles[plan.Module[i]] = append(modFiles[plan.Module[i]], ms...)
@@ -411,7 +411,7 @@ func splitRules(args language.GenerateArgs, limit int, pkgName string, files []s
 		}
 	}
 	// A name is taken by any other rule of the file, and by a module that
-	// stays. A module that goes (res.Empty below) frees its name, so a package
+	// stays. A module that goes (gone, below) frees its name, so a package
 	// cut afresh does not get `_2` names that stick.
 	taken := map[string]bool{pkgName: true, strings.TrimPrefix(meta, ":"): true}
 	for _, m := range mains {
@@ -453,15 +453,21 @@ func splitRules(args language.GenerateArgs, limit int, pkgName string, files []s
 		res.Imports = append(res.Imports, imports)
 		all = append(all, ":"+modName[m])
 	}
-	umbrella := rule.NewRule("dart_library", pkgName)
-	umbrella.SetAttr("visibility", []string{"//visibility:public"})
-	if r := ruleNamed(args.File, pkgName); r == nil || hasTag(r, splitTag) {
-		umbrella.SetAttr("tags", []string{splitTag})
+	if old := ruleNamed(args.File, pkgName); old != nil && !hasKind(args.Config, old, "dart_library") {
+		log.Printf("dart: %s: the split writes no dart_library :%s, because a %s has that name. Imports of this package "+
+			"that Gazelle cannot place in a module do not resolve; rename the %s to get the library.",
+			rootLabel(args.Rel), pkgName, old.Kind(), old.Kind())
+	} else {
+		umbrella := rule.NewRule("dart_library", pkgName)
+		umbrella.SetAttr("visibility", []string{"//visibility:public"})
+		if old == nil || hasTag(old, splitTag) {
+			umbrella.SetAttr("tags", []string{splitTag})
+		}
+		u := newImportSet(pkgName)
+		u.local = all
+		res.Gen = append(res.Gen, umbrella)
+		res.Imports = append(res.Imports, u)
 	}
-	u := newImportSet(pkgName)
-	u.local = all
-	res.Gen = append(res.Gen, umbrella)
-	res.Imports = append(res.Imports, u)
 	for _, m := range mains {
 		for _, f := range m.reached {
 			m.imports.local = append(m.imports.local, p.localDeps(f, modLabel, "")...)
@@ -474,18 +480,27 @@ func splitRules(args language.GenerateArgs, limit int, pkgName string, files []s
 	for _, n := range modName {
 		used[n] = true
 	}
-	var gone []*rule.Rule
 	for _, n := range names {
 		if !used[n] {
-			res.Empty = append(res.Empty, rule.NewRule("dart_library", n))
 			gone = append(gone, ruleNamed(args.File, n))
 		}
 	}
 	if stale := staleMetadata(args, meta); stale != nil {
-		res.Empty = append(res.Empty, rule.NewRule(stale.Kind(), stale.Name()))
 		gone = append(gone, stale)
 	}
-	logLostEdits(args.Rel, gone)
+	if args.File != nil {
+		goneNames := deleteRules(args, gone)
+		written := map[string]bool{}
+		for _, r := range res.Gen {
+			written[r.Name()] = true
+			delete(goneNames, r.Name())
+		}
+		for _, r := range args.File.Rules {
+			if len(goneNames) > 0 && (!written[r.Name()] || r.ShouldKeep()) {
+				logDangling(args, r, goneNames)
+			}
+		}
+	}
 	insertNew(args.File, res.Gen)
 	return res
 }
@@ -529,30 +544,34 @@ func (p *splitPackage) localDeps(f string, modLabel func(string) string, self st
 }
 
 // metadata returns the label rules refer to the package by, and the
-// `dart_package_metadata` to write: none when a person declared the package in
+// `dart_package_metadata` to write: none when a person declared this package in
 // the file, whatever the rule's name. That declaration says what the package's
-// language version is, not the pubspec.
+// language version is, not the pubspec. One that declares another package is not
+// about these files.
 func (p *splitPackage) metadata(args language.GenerateArgs) (string, *rule.Rule) {
-	var own, hand *rule.Rule
+	var own, other *rule.Rule
 	if args.File != nil {
 		for _, r := range args.File.Rules {
 			switch {
-			case r.Kind() != "dart_package_metadata":
+			case !hasKind(args.Config, r, "dart_package_metadata"):
 			case splitOwns(r):
 				own = r
-			case hand == nil || hand.AttrString("package_name") != p.pkg && r.AttrString("package_name") == p.pkg:
-				hand = r
+			case r.AttrString("package_name") == p.pkg:
+				return ":" + r.Name(), nil
+			default:
+				other = r
 			}
 		}
-	}
-	if hand != nil {
-		return ":" + hand.Name(), nil
 	}
 	name := ""
 	if own != nil {
 		name = own.Name()
 	} else {
 		name = uniqueName(p.pkg+"_package", ruleNames(args.File))
+	}
+	if other != nil {
+		log.Printf("dart: %s: :%s declares the package %q and this one is %q (pubspec.yaml or `# gazelle:dart_package_name`), "+
+			"so the modules use :%s.", rootLabel(args.Rel), other.Name(), other.AttrString("package_name"), p.pkg, name)
 	}
 	r := rule.NewRule("dart_package_metadata", name)
 	r.SetAttr("package_name", p.pkg)
@@ -570,19 +589,26 @@ type splitMain struct {
 }
 
 // mainRules returns the `dart_binary` of each file of bin/ and the `dart_test`
-// of each `_test.dart` of test/, as in a package with code generation. A rule of
-// the file that has the same main keeps its name, and stays a person's when it has
-// no tag.
-func (p *splitPackage) mainRules(file *rule.File) []splitMain {
-	old := map[string][]*rule.Rule{}
-	taken := map[string]*rule.Rule{}
-	if file != nil {
-		for _, r := range file.Rules {
-			taken[r.Name()] = r
-			if isMainKind(r.Kind()) {
-				k := r.Kind() + " " + strings.TrimPrefix(r.AttrString("main"), ":")
-				old[k] = append(old[k], r)
+// of each `_test.dart` of test/, as in a package with code generation. The rules
+// of the file that have the same main keep their names, and stay a person's when
+// they have no tag. stale are the split's rules whose main is gone, or has moved
+// behind a BUILD file of its own.
+func (p *splitPackage) mainRules(args language.GenerateArgs) (out []splitMain, stale []*rule.Rule) {
+	byMain := map[string][]*rule.Rule{}
+	taken := map[string]bool{}
+	if args.File != nil {
+		claimed := claimedOutputs(args.File)
+		for _, r := range args.File.Rules {
+			if isMainRule(args.Config, r) {
+				main := mainPath(r)
+				sf, onDisk := p.byPath[main]
+				if splitOwns(r) && inMainDirs(main) && !claimed[main] && (!onDisk || sf.Split) {
+					stale = append(stale, r)
+					continue
+				}
+				byMain[main] = append(byMain[main], r)
 			}
+			taken[r.Name()] = true
 		}
 	}
 	var paths []string
@@ -592,58 +618,65 @@ func (p *splitPackage) mainRules(file *rule.File) []splitMain {
 		}
 	}
 	sort.Strings(paths)
-	var out []splitMain
 	for _, f := range paths {
 		kind, name, scope := "dart_binary", strings.TrimSuffix(path.Base(f), ".dart"), "bin/"
 		if strings.HasPrefix(f, "test/") {
 			kind, name, scope = "dart_test", strings.TrimSuffix(strings.TrimPrefix(f, "test/"), ".dart"), "test/"
 		}
+		suffix := "_" + strings.TrimSuffix(scope, "/")
 		if name == p.pkg {
-			name += "_" + strings.TrimSuffix(scope, "/")
+			name += suffix
 		}
 		srcs, imports := reach(p.byPath[f], scope, p.pkg, p.byPath, map[string]bool{})
 		imports.self = p.pkg
-		own := true
-		same := old[kind+" "+f]
-		var is *rule.Rule
-		for _, r := range same {
-			if len(same) == 1 || is == nil && r.Name() == name || splitOwns(r) {
-				is = r
+		add := func(name string, own bool) {
+			r := rule.NewRule(kind, name)
+			r.SetAttr("main", f)
+			if own {
+				r.SetAttr("tags", []string{splitTag})
+			}
+			if len(srcs) > 0 {
+				r.SetAttr("srcs", srcs)
+			}
+			is := *imports
+			out = append(out, splitMain{rule: r, imports: &is, reached: append([]string{f}, srcs...)})
+		}
+		found := false
+		for _, r := range byMain[f] {
+			if hasKind(args.Config, r, kind) {
+				add(r.Name(), hasTag(r, splitTag))
+				found = true
 			}
 		}
-		if is != nil {
-			name, own = is.Name(), hasTag(is, splitTag)
-		} else if len(same) > 0 {
-			continue // several rules of a person have this main: Gazelle does not choose one
-		} else if r := taken[name]; r != nil && r.Kind() == kind {
-			// The name is that of another main.
-			name += "_" + strings.TrimSuffix(scope, "/")
+		if found {
+			continue
 		}
-		r := rule.NewRule(kind, name)
-		r.SetAttr("main", f)
-		if own {
-			r.SetAttr("tags", []string{splitTag})
+		if taken[name] {
+			// The rule of that name may be a person's own for this file, of a
+			// kind Gazelle does not know. Otherwise the name is just taken.
+			if r := ruleNamed(args.File, name); r != nil && localRefs(args, r)[f] {
+				continue
+			}
+			name = uniqueName(name+suffix, taken)
 		}
-		if len(srcs) > 0 {
-			r.SetAttr("srcs", srcs)
-		}
-		out = append(out, splitMain{rule: r, imports: imports, reached: append([]string{f}, srcs...)})
+		taken[name] = true
+		add(name, true)
 	}
-	return out
+	return out, stale
 }
 
 // moduleSpecs indexes the libraries of a split module: `<pkg>/<path under
 // lib/>` is the import spec of each file, so a `package:` import in another
 // package resolves to the module that owns the file. The package name is the
 // one the module's `dart_package_metadata` states.
-func moduleSpecs(r *rule.Rule, f *rule.File) []resolve.ImportSpec {
-	if f == nil || !isModule(r) {
+func moduleSpecs(c *config.Config, r *rule.Rule, f *rule.File) []resolve.ImportSpec {
+	if f == nil || !isModule(c, r) {
 		return nil
 	}
 	label := r.AttrString("package")
 	pkg := ""
 	for _, m := range f.Rules {
-		if m.Kind() == "dart_package_metadata" && ":"+m.Name() == label {
+		if hasKind(c, m, "dart_package_metadata") && ":"+m.Name() == label {
 			pkg = m.AttrString("package_name")
 		}
 	}

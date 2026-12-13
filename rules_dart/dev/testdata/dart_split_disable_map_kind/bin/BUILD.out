@@ -1,0 +1,7 @@
+load("//:defs.bzl", "my_binary")
+
+my_binary(
+    name = "main",
+    main = "main.dart",
+    deps = ["//lib:app"],
+)

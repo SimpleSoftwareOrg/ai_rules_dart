@@ -15,14 +15,16 @@ package dart
 
 import (
 	"log"
+	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/bazelbuild/bazel-gazelle/config"
 	"github.com/bazelbuild/bazel-gazelle/language"
-	"github.com/bazelbuild/bazel-gazelle/merger"
 	"github.com/bazelbuild/bazel-gazelle/rule"
 )
 
@@ -31,13 +33,37 @@ func splitOwns(r *rule.Rule) bool {
 	return hasTag(r, splitTag) && !r.ShouldKeep()
 }
 
-// isModule reports whether r is a module of the split: an owned library that
-// points at the package's metadata (the library without sources does not).
-func isModule(r *rule.Rule) bool {
-	return r.Kind() == "dart_library" && splitOwns(r) && r.Attr("package") != nil
+// hasKind reports whether r is a rule of one of this extension's kinds, under
+// whatever name the BUILD file has for it: `# gazelle:map_kind` replaces the
+// kind of every rule in the file, and `# gazelle:alias_kind` names a macro that
+// wraps a kind. It says yes to the rules Gazelle merges a generated rule of kind
+// into, so an alias of a mapped kind has to name the mapped one.
+func hasKind(c *config.Config, r *rule.Rule, kind string) bool {
+	have := r.Kind()
+	if have == kind || c == nil {
+		return have == kind
+	}
+	// A mapped kind may be mapped again; Gazelle refuses a loop later.
+	for range len(c.KindMap) {
+		m, ok := c.KindMap[kind]
+		if !ok {
+			break
+		}
+		kind = m.KindName
+	}
+	return have == kind || c.AliasMap[have] == kind
 }
 
-func isMainKind(kind string) bool { return kind == "dart_binary" || kind == "dart_test" }
+// isMainRule reports whether r is a dart_binary or a dart_test.
+func isMainRule(c *config.Config, r *rule.Rule) bool {
+	return hasKind(c, r, "dart_binary") || hasKind(c, r, "dart_test")
+}
+
+// isModule reports whether r is a module of the split: an owned library that
+// points at the package's metadata (the library without sources does not).
+func isModule(c *config.Config, r *rule.Rule) bool {
+	return hasKind(c, r, "dart_library") && splitOwns(r) && r.Attr("package") != nil
+}
 
 // splitAttrs are the attributes the split writes, per kind.
 var splitAttrs = map[string]map[string]bool{
@@ -48,12 +74,20 @@ var splitAttrs = map[string]map[string]bool{
 }
 
 // handEdits returns the attributes a person added to or changed on an owned rule.
-func handEdits(r *rule.Rule) []string {
+func handEdits(c *config.Config, r *rule.Rule) []string {
+	writes := map[string]bool{}
+	for kind, attrs := range splitAttrs {
+		if hasKind(c, r, kind) {
+			for k := range attrs {
+				writes[k] = true
+			}
+		}
+	}
 	var out []string
 	for _, k := range r.AttrKeys() {
 		v := r.AttrStrings(k)
 		switch {
-		case !splitAttrs[r.Kind()][k], hasKeep(r, k),
+		case !writes[k], hasKeep(r, k),
 			k == "tags" && len(v) != 1,
 			k == "visibility" && (len(v) != 1 || v[0] != "//visibility:public"):
 			out = append(out, k)
@@ -82,11 +116,11 @@ func hasKeep(r *rule.Rule, k string) bool {
 }
 
 // logLostEdits names what a person had set on owned rules that are deleted.
-func logLostEdits(rel string, gone []*rule.Rule) {
+func logLostEdits(args language.GenerateArgs, gone []*rule.Rule) {
 	for _, r := range gone {
-		if e := handEdits(r); len(e) > 0 {
+		if e := handEdits(args.Config, r); len(e) > 0 {
 			log.Printf("dart: %s: :%s is removed, and with it what was set on it by hand: %s.",
-				rootLabel(rel), r.Name(), strings.Join(e, ", "))
+				rootLabel(args.Rel), r.Name(), strings.Join(e, ", "))
 		}
 	}
 }
@@ -117,9 +151,9 @@ func ruleNames(f *rule.File) map[string]bool {
 // umbrellaBlocked reports whether the BUILD file has a library with the
 // package's name whose sources Gazelle cannot take out of it. The split
 // cannot write its library without sources then.
-func umbrellaBlocked(f *rule.File, pkgName string) bool {
+func umbrellaBlocked(c *config.Config, f *rule.File, pkgName string) bool {
 	r := ruleNamed(f, pkgName)
-	return r != nil && r.Kind() == "dart_library" && r.Attr("srcs") != nil &&
+	return r != nil && hasKind(c, r, "dart_library") && r.Attr("srcs") != nil &&
 		(r.AttrStrings("srcs") == nil || r.ShouldKeep() || hasKeep(r, "srcs"))
 }
 
@@ -130,7 +164,7 @@ func warnSharedSources(args language.GenerateArgs, p *splitPackage) {
 		return
 	}
 	for _, r := range args.File.Rules {
-		if r.Kind() != "dart_library" || splitOwns(r) || r.Name() == p.pkg {
+		if !hasKind(args.Config, r, "dart_library") || splitOwns(r) || r.Name() == p.pkg {
 			continue
 		}
 		var shared []string
@@ -161,6 +195,21 @@ func listSome(s []string) string {
 	return strings.Join(s, ", ")
 }
 
+// deleteRules takes owned rules out of the file and returns their names. What a
+// person had set on them is logged.
+func deleteRules(args language.GenerateArgs, gone []*rule.Rule) map[string]bool {
+	logLostEdits(args, gone)
+	names := map[string]bool{}
+	for _, r := range gone {
+		names[r.Name()] = true
+		r.Delete()
+	}
+	if len(gone) > 0 {
+		args.File.Sync() // takes them out of File.Rules
+	}
+	return names
+}
+
 // insertNew puts the split's rules that the BUILD file does not have into it.
 // Gazelle would do so too, but it first looks for a library with the same `srcs`
 // and would merge a module into a person's library, under that library's name.
@@ -178,22 +227,37 @@ func insertNew(f *rule.File, gen []*rule.Rule) {
 
 var quotedRe = regexp.MustCompile(`"([^"\n]*)"|'([^'\n]*)'`)
 
+// bareLabelAttrs are the attributes in which a string without `:` or `//` is a
+// target or a file. In any other (`package_name`, `args`) it is just a string.
+var bareLabelAttrs = map[string]bool{
+	"actual": true, "data": true, "deps": true, "exports": true, "main": true, "package": true, "srcs": true, "tests": true,
+}
+
 // localRefs returns the targets and files of its own package that a rule of the
-// file names, in any attribute, without the leading colon. It reads the strings
-// in the file's text, so it also finds those in a `select` or a `glob`.
+// file names, without the leading colon. It reads the strings in the file's
+// text, so it also finds those in a `select` or a `glob`.
 func localRefs(args language.GenerateArgs, r *rule.Rule) map[string]bool {
 	refs := map[string]bool{}
-	add := func(s string) {
-		refs[strings.TrimPrefix(strings.TrimPrefix(s, "//"+args.Rel), ":")] = true
-	}
 	for _, k := range r.AttrKeys() {
 		if k == "name" || k == "tags" {
 			continue
 		}
 		start, end := r.Attr(k).Span()
-		if start.Byte < end.Byte && end.Byte <= len(args.File.Content) {
-			for _, m := range quotedRe.FindAllSubmatch(args.File.Content[start.Byte:end.Byte], -1) {
-				add(string(m[1]) + string(m[2]))
+		if start.Byte >= end.Byte || end.Byte > len(args.File.Content) {
+			continue
+		}
+		for _, m := range quotedRe.FindAllSubmatch(args.File.Content[start.Byte:end.Byte], -1) {
+			s := strings.TrimPrefix(string(m[1])+string(m[2]), "@")
+			own := "//" + args.Rel
+			switch {
+			case strings.HasPrefix(s, ":"):
+				refs[s[1:]] = true
+			case strings.HasPrefix(s, own+":"):
+				refs[s[len(own)+1:]] = true
+			case s == own && args.Rel != "":
+				refs[path.Base(args.Rel)] = true
+			case bareLabelAttrs[k] && !strings.Contains(s, "//"):
+				refs[s] = true
 			}
 		}
 	}
@@ -208,7 +272,7 @@ func staleMetadata(args language.GenerateArgs, current string) *rule.Rule {
 	}
 	var stale *rule.Rule
 	for _, r := range args.File.Rules {
-		if r.Kind() == "dart_package_metadata" && splitOwns(r) && ":"+r.Name() != current {
+		if hasKind(args.Config, r, "dart_package_metadata") && splitOwns(r) && ":"+r.Name() != current {
 			stale = r
 		}
 	}
@@ -221,6 +285,21 @@ func staleMetadata(args language.GenerateArgs, current string) *rule.Rule {
 		}
 	}
 	return stale
+}
+
+// logDangling names the rules Gazelle does not write that refer to a rule that is
+// gone.
+func logDangling(args language.GenerateArgs, r *rule.Rule, gone map[string]bool) {
+	var dangling []string
+	for _, s := range sortedKeys(localRefs(args, r)) {
+		if gone[s] {
+			dangling = append(dangling, ":"+s)
+		}
+	}
+	if len(dangling) > 0 {
+		log.Printf("dart: %s: :%s is not the split's, so it stays as it is, but it names %s, which no longer exists. Correct it by hand.",
+			rootLabel(args.Rel), r.Name(), listSome(dangling))
+	}
 }
 
 // retireSplit takes the split's rules out of a BUILD file that it no longer
@@ -248,11 +327,18 @@ func retireSplit(args language.GenerateArgs, codegen bool, replaced []*rule.Rule
 	pkgName := libraryName(args.Rel, args.Dir, args.Config)
 	merged := map[*rule.Rule]bool{}
 	for _, g := range replaced {
-		if isMainKind(g.Kind()) || g.Name() == pkgName {
-			if r, err := merger.Match(f.Rules, g, dartKinds[g.Kind()], args.Config.AliasMap); err == nil && r != nil {
-				merged[r] = true
-			}
+		if r := mergeTarget(args.Config, f, g); r != nil {
+			merged[r] = true
 		}
+	}
+	claimed := claimedOutputs(f)
+	mainGone := func(r *rule.Rule) bool {
+		main := mainPath(r)
+		if !inMainDirs(main) || claimed[main] {
+			return false
+		}
+		_, err := os.Stat(filepath.Join(args.Dir, filepath.FromSlash(main)))
+		return err != nil
 	}
 
 	var gone, stay, metas []*rule.Rule
@@ -261,15 +347,16 @@ func retireSplit(args language.GenerateArgs, codegen bool, replaced []*rule.Rule
 		switch {
 		case !splitOwns(r):
 			stay = append(stay, r)
-		case r.Kind() == "dart_package_metadata":
+		case hasKind(args.Config, r, "dart_package_metadata"):
 			metas = append(metas, r)
-		case merged[r] && !isModule(r), isMainKind(r.Kind()) && len(handEdits(r)) > 0:
+		case merged[r] && !isModule(args.Config, r),
+			isMainRule(args.Config, r) && len(handEdits(args.Config, r)) > 0 && !mainGone(r):
 			removeTag(r, splitTag)
 			stay = append(stay, r)
 		default:
 			gone = append(gone, r)
 			switch {
-			case isMainKind(r.Kind()):
+			case isMainRule(args.Config, r):
 				mains++
 			case r.Name() == pkgName:
 				umbrella = true
@@ -312,44 +399,35 @@ func retireSplit(args language.GenerateArgs, codegen bool, replaced []*rule.Rule
 		log.Printf("dart: %s: this is not the directory of a split package any more, so %s are removed.",
 			rootLabel(args.Rel), joinAnd(what))
 	}
-	logLostEdits(args.Rel, gone)
-
-	goneNames := map[string]bool{}
-	for _, r := range gone {
-		goneNames[r.Name()] = true
-		r.Delete()
-	}
+	goneNames := deleteRules(args, gone)
 	var moved []string // rules that stay, with files of lib/, bin/ or test/
 	for _, r := range stay {
 		if merged[r] {
 			continue
 		}
-		refs := localRefs(args, r)
-		var dangling []string
-		inPackageDirs := false
-		for _, s := range sortedKeys(refs) {
-			if goneNames[s] {
-				dangling = append(dangling, ":"+s)
-			}
+		names, filesMoved := false, false
+		for s := range localRefs(args, r) {
+			names = names || goneNames[s]
 			if _, inside := codegenScope("", s); inside && strings.Contains(s, "/") {
-				inPackageDirs = true
+				filesMoved = true
 			}
 		}
-		if g, imports := refreshDeps(args, pkgName, r); g != nil && len(dangling) > 0 {
-			res.Gen = append(res.Gen, g)
-			res.Imports = append(res.Imports, imports)
-			dangling = nil
-			if r.Kind() == "dart_library" {
-				log.Printf("dart: %s: :%s is not the split's, so it stays, but it has no sources and no modules to "+
-					"depend on any more. Remove it, or write its `deps`.", rootLabel(args.Rel), r.Name())
-			}
-		}
-		if len(dangling) > 0 {
-			log.Printf("dart: %s: :%s is not the split's, so it stays as it is, but it names %s, which no longer exists. Correct it by hand.",
-				rootLabel(args.Rel), r.Name(), listSome(dangling))
-		}
-		if inPackageDirs {
+		if filesMoved {
 			moved = append(moved, ":"+r.Name())
+		}
+		if !names {
+			continue
+		}
+		g, imports := refreshDeps(args, pkgName, r)
+		if g == nil {
+			logDangling(args, r, goneNames)
+			continue
+		}
+		res.Gen = append(res.Gen, g)
+		res.Imports = append(res.Imports, imports)
+		if g.Kind() == "dart_library" {
+			log.Printf("dart: %s: :%s is not the split's, so it stays, but it has no sources and no modules to "+
+				"depend on any more. Remove it, or write its `deps`.", rootLabel(args.Rel), r.Name())
 		}
 	}
 	if !codegen && len(moved) > 0 {
@@ -359,20 +437,57 @@ func retireSplit(args language.GenerateArgs, codegen bool, replaced []*rule.Rule
 	return res
 }
 
+// mergeTarget returns the rule of the file that Gazelle will merge g into: the
+// one with its name, else the only one with its main.
+func mergeTarget(c *config.Config, f *rule.File, g *rule.Rule) *rule.Rule {
+	if r := ruleNamed(f, g.Name()); r != nil {
+		if hasKind(c, r, g.Kind()) {
+			return r
+		}
+		return nil
+	}
+	var same *rule.Rule
+	for _, r := range f.Rules {
+		if g.AttrString("main") != "" && r.AttrString("main") == g.AttrString("main") && hasKind(c, r, g.Kind()) {
+			if same != nil {
+				return nil
+			}
+			same = r
+		}
+	}
+	return same
+}
+
+// mainPath returns the file a binary or test starts from.
+func mainPath(r *rule.Rule) string { return strings.TrimPrefix(r.AttrString("main"), ":") }
+
+// inMainDirs reports whether a file is in bin/ or test/, whose binaries and
+// tests the split writes.
+func inMainDirs(f string) bool { return strings.HasPrefix(f, "bin/") || strings.HasPrefix(f, "test/") }
+
 // refreshDeps returns a rule to merge into r so that Gazelle resolves its
 // `deps` again, for a rule of a person whose `deps` the split kept up to date: the
 // binary or test of a file of bin/ or test/, and the package's library without
 // sources (which then has none). It returns nil for any other.
 func refreshDeps(args language.GenerateArgs, pkgName string, r *rule.Rule) (*rule.Rule, *importSet) {
-	main := strings.TrimPrefix(r.AttrString("main"), ":")
-	isPkgMain := isMainKind(r.Kind()) && isMain(main)
-	isUmbrella := r.Kind() == "dart_library" && r.Name() == pkgName && r.Attr("srcs") == nil
-	if r.ShouldKeep() || !isPkgMain && !isUmbrella || r.Attr("srcs") != nil && r.AttrStrings("srcs") == nil {
+	main := mainPath(r)
+	kind := ""
+	switch {
+	case r.ShouldKeep() || r.Attr("srcs") != nil && r.AttrStrings("srcs") == nil:
+	case isMain(main) && strings.HasPrefix(main, "test/") && hasKind(args.Config, r, "dart_test"):
+		kind = "dart_test"
+	case isMain(main) && strings.HasPrefix(main, "bin/") && hasKind(args.Config, r, "dart_binary"):
+		kind = "dart_binary"
+	case hasKind(args.Config, r, "dart_library") && r.Name() == pkgName && r.Attr("srcs") == nil:
+		kind = "dart_library"
+	}
+	if kind == "" {
 		return nil, nil
 	}
-	g := rule.NewRule(r.Kind(), r.Name())
+	// Gazelle maps the kind of the rule it gets here, as it does for any other.
+	g := rule.NewRule(kind, r.Name())
 	imports := newImportSet("")
-	if isUmbrella {
+	if kind == "dart_library" {
 		return g, imports
 	}
 	g.SetAttr("main", main)

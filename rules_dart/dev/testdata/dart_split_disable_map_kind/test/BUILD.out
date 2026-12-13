@@ -1,0 +1,7 @@
+load("//:defs.bzl", "my_test")
+
+my_test(
+    name = "b_test",
+    main = "b_test.dart",
+    deps = ["//lib:app"],
+)

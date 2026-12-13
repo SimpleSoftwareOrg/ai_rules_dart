@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/bazelbuild/bazel-gazelle/config"
 	"github.com/bazelbuild/bazel-gazelle/language"
 	"github.com/bazelbuild/bazel-gazelle/rule"
 )
@@ -175,14 +176,14 @@ func TestModuleSpecsFollowTheModulesSources(t *testing.T) {
 	m.SetAttr("tags", []string{splitTag})
 	m.Insert(f)
 	var got []string
-	for _, s := range moduleSpecs(m, f) {
+	for _, s := range moduleSpecs(nil, m, f) {
 		got = append(got, s.Imp)
 	}
 	if want := []string{"core/a.dart", "core/src/b.dart"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("specs %v, want %v", got, want)
 	}
 	m.SetAttr("tags", []string{"other"})
-	if len(moduleSpecs(m, f)) != 0 {
+	if len(moduleSpecs(nil, m, f)) != 0 {
 		t.Error("a library that is not a split module has no module specs")
 	}
 }
@@ -212,6 +213,10 @@ func TestMetadataOfAPersonIsNotWritten(t *testing.T) {
 		"hand-written for two packages": {"name: app\n",
 			`dart_package_metadata(name = "x", package_name = "x")
 dart_package_metadata(name = "y", package_name = "app")`, ":y", "none"},
+		"hand-written for another package": {"name: app\nenvironment:\n  sdk: ^3.4.0\n",
+			`dart_package_metadata(name = "other", package_name = "other", language_version = "3.9")`, ":app_package", "3.4"},
+		"the split's next to one for another package": {"name: app\nenvironment:\n  sdk: ^3.4.0\n",
+			tagged + `dart_package_metadata(name = "other", package_name = "other")`, ":meta", "3.4"},
 		"the split's": {"name: app\nenvironment:\n  sdk: ^3.4.0\n", tagged, ":meta", "3.4"},
 		"none":        {"name: app\nenvironment:\n  sdk: ^3.4.0\n", "", ":app_package", "3.4"},
 		"the name is taken": {"name: app\nenvironment:\n  sdk: ^3.4.0\n",
@@ -261,10 +266,10 @@ dart_library(
 			t.Errorf("splitOwns(%s) = %v", name, got)
 		}
 	}
-	if got := handEdits(ruleNamed(f, "module")); got != nil {
+	if got := handEdits(nil, ruleNamed(f, "module")); got != nil {
 		t.Errorf("edits of module: %v", got)
 	}
-	if got, want := handEdits(ruleNamed(f, "edited")), []string{"data", "srcs", "tags", "visibility"}; !reflect.DeepEqual(got, want) {
+	if got, want := handEdits(nil, ruleNamed(f, "edited")), []string{"data", "srcs", "tags", "visibility"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("edits of edited: %v, want %v", got, want)
 	}
 }
@@ -282,8 +287,54 @@ func TestUmbrellaBlocked(t *testing.T) {
 		"dart_library(\n    name = \"app\",\n    srcs = [\n        \"a\",  # keep\n    ],\n)": true,
 		`filegroup(name = "app", srcs = glob(["lib/**"]))`:                                    false,
 	} {
-		if got := umbrellaBlocked(buildFile(t, build), "app"); got != want {
+		if got := umbrellaBlocked(nil, buildFile(t, build), "app"); got != want {
 			t.Errorf("umbrellaBlocked(%s) = %v", build, got)
 		}
+	}
+}
+
+func TestHasKind(t *testing.T) {
+	c := config.New()
+	c.KindMap = map[string]config.MappedKind{
+		"dart_library": {FromKind: "dart_library", KindName: "my_library"},
+		"dart_binary":  {FromKind: "dart_binary", KindName: "first"},
+		"first":        {FromKind: "first", KindName: "second"},
+		"dart_test":    {FromKind: "dart_test", KindName: "dart_test"},
+	}
+	c.AliasMap = map[string]string{"big_library": "my_library", "meta": "dart_package_metadata"}
+	for _, k := range []struct {
+		have, kind string
+		want       bool
+	}{
+		{"dart_library", "dart_library", true}, // Gazelle maps it in this run
+		{"my_library", "dart_library", true},
+		{"big_library", "dart_library", true},
+		{"second", "dart_binary", true},
+		{"dart_test", "dart_test", true},
+		{"meta", "dart_package_metadata", true},
+		{"my_library", "dart_binary", false},
+		{"other", "dart_library", false},
+	} {
+		if got := hasKind(c, rule.NewRule(k.have, "x"), k.kind); got != k.want {
+			t.Errorf("hasKind(%s, %s) = %v", k.have, k.kind, got)
+		}
+	}
+}
+
+func TestLocalRefs(t *testing.T) {
+	f := buildFile(t, `x(
+    name = "x",
+    args = ["plain"],
+    data = select({"//c:d": [":in_select"], "//conditions:default": ["bare"]}),
+    main = "bin/main.dart",
+    other = ["//a/pkg:full", "@//a/pkg:at", "//a/pkg", "//b:no", "@repo//:no", ":colon"],
+    package_name = "app",
+    srcs = glob(["lib/**"]),
+    tags = [":no"],
+)`)
+	got := sortedKeys(localRefs(language.GenerateArgs{Rel: "a/pkg", File: f}, f.Rules[0]))
+	want := []string{"at", "bare", "bin/main.dart", "colon", "full", "in_select", "lib/**", "pkg"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
