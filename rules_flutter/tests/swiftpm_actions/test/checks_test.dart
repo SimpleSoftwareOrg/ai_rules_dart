@@ -181,23 +181,21 @@ void main() {
     final Map<String, int> budget = parseBudget(
       '# c\nObjcCompile 100\nSwiftCompile 6\n',
     );
-    test('within 5 %, both ways', () {
+    test('within 5 % above, and any count below, passes', () {
       expect(
         checkShape({'ObjcCompile': 105, 'SwiftCompile': 6}, budget),
         isEmpty,
       );
       expect(
-        checkShape({'ObjcCompile': 95, 'SwiftCompile': 6}, budget),
+        checkShape({'ObjcCompile': 58, 'SwiftCompile': 6}, budget),
         isEmpty,
       );
+      expect(checkShape({'ObjcCompile': 100}, budget), isEmpty);
+      expect(checkShape({}, budget), isEmpty);
     });
-    test('fails above, below, and for a new mnemonic', () {
+    test('fails above, and for a mnemonic the budget has no line for', () {
       expect(
         checkShape({'ObjcCompile': 106, 'SwiftCompile': 6}, budget),
-        hasLength(1),
-      );
-      expect(
-        checkShape({'ObjcCompile': 94, 'SwiftCompile': 6}, budget),
         hasLength(1),
       );
       expect(
@@ -208,7 +206,36 @@ void main() {
         }, budget),
         hasLength(1),
       );
-      expect(checkShape({'ObjcCompile': 100}, budget), hasLength(1));
+    });
+    test('belowBudget lists what is under the budget', () {
+      expect(
+        belowBudget({'ObjcCompile': 58, 'SwiftCompile': 6}, budget),
+        hasLength(1),
+      );
+      expect(belowBudget({'ObjcCompile': 100}, budget), hasLength(1));
+      expect(
+        belowBudget({'ObjcCompile': 100, 'SwiftCompile': 6}, budget),
+        isEmpty,
+      );
+    });
+    test('ranSpawns keeps the misses and drops the hits', () {
+      final List<Spawn> ran = ranSpawns([
+        Spawn(
+          label: '//a',
+          mnemonic: 'X',
+          cacheHit: true,
+          remotable: true,
+          cacheable: true,
+        ),
+        Spawn(
+          label: '//b',
+          mnemonic: 'Y',
+          cacheHit: false,
+          remotable: true,
+          cacheable: true,
+        ),
+      ]);
+      expect(ran.map((s) => s.label), ['//b']);
     });
     test('a malformed budget line is refused', () {
       expect(() => parseBudget('ObjcCompile many'), throwsFormatException);

@@ -542,13 +542,13 @@ Both plugins passed analysis and failed in the compiler of the model build (`e2e
 - **Shape** (8): `aquery` of the `firebase_core`+`firebase_messaging` app counts actions per mnemonic;
   the first measurement is the budget (`tests/swiftpm_actions/lib/shape_budget.dart`, 682 actions of the
   app's configuration, 147 `ObjcCompile`, 4 `SwiftCompile`, 9 `CppCompile`, 21 `CppArchive`); a count
-  more than 5 % from it, up or down, fails. `e2e/ios_spm_model/actions_budget.txt` is the looser upper
+  more than 5 % above it fails; a lower count passes and is printed (the budget is an upper bound: a build that does less work is not a change to catch). `e2e/ios_spm_model/actions_budget.txt` is the looser upper
   bound on seven mnemonics. The first measurement was 691 actions (the budget sums to 682: `SwiftPrecompileCModule` was measured at 304 and the budget keeps 295, within 5 %). The budget was lowered by 20 when `flutter_plugin` stopped
   running rules_apple's resource aspect (`FileWrite` 68 to 58, `SwiftCompileModuleInterface` 22 to 12), and
   raised back when main's #285 (SwiftPM `process` resources compiled with rules_apple) made the build run
   those actions again: measured after the merge, `FileWrite` 68 and `SwiftCompileModuleInterface` 22. The
   budget in `shape_budget.dart` is 68 and 22 for those two; `SwiftPrecompileCModule` is 304, inside 5 % of
-  its 295, and unchanged. The actions cover only targets in `deps` of reached products.
+  its 295, and unchanged. The counts depend on the Xcode: 691 actions with Xcode 27.2, 662 with 26.6 (`FileWrite` 58 and `SwiftCompileModuleInterface` 12 there); the budget is the 27.2 measurement. The 662 (Xcode 26.6) was measured on the hosted runner (#314); the 691 (27.2) is the Mac mini's earlier measurement and was not re-run with this change. The actions cover only targets in `deps` of reached products.
 - **Remote cache** (8): the same workspace built from two directories has equal action keys, and the
   checkout path, home directory and host name occur in no command line or environment (`actions_check
   cache`, on `aquery` from two copies with their own output bases). The one exception is Bazel's own

@@ -1,6 +1,8 @@
 /// The first measurement of the actions of `e2e/ios_spm_model`'s `//:app` (`-c dbg --ios_multi_cpus=sim_arm64`,
-/// the app's configuration only), per mnemonic, from `actions_check shape --write=true`. A count more than 5 %
-/// from it, up or down, fails `actions_check shape`; change the number in the commit that changes the build.
+/// the app's configuration only), per mnemonic, from `actions_check shape --write=true`, measured with Xcode
+/// 27.2. It is an upper bound: a count more than 5 % above it fails `actions_check shape`, a lower count passes
+/// (the count depends on the Xcode: 26.6 has fewer `FileWrite` and `SwiftCompileModuleInterface`). Raise a
+/// number in the commit that makes the build do more.
 /// `e2e/ios_spm_model/actions_budget.txt` is a different, looser bound (an upper one for seven mnemonics).
 library;
 
