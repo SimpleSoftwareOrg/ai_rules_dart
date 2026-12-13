@@ -802,7 +802,11 @@ Both run as persistent workers that keep state between requests:
   30,000 files per worker (`--analysis-session-files=N`, about 25 KB each,
   and 1,600 more per package), and writes a package's summary again only
   when an edit changed its API; the summary worker keeps such a package
-  open the same way. With
+  open the same way. The analyze worker does not keep a package open that has
+  files of its own in a directory an `analyzer: exclude:` names without `/**`
+  (`lib/gen`, `**/gen`), as an edit can change which of them are reported:
+  write `lib/gen/**`, which also leaves out a part there whose library is
+  elsewhere. With
   `--analysis-cache-dir=/absolute/dir` (and `--analysis-cache-dir-mb=N`, 4096
   by default) it also keeps its entries on disk, so a new worker, after
   `bazel shutdown` or a changed flag, starts from them.
