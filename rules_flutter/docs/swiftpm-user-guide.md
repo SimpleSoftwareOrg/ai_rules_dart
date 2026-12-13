@@ -101,8 +101,6 @@ storyboards, `.xcstrings`, Core Data models, `.metal`).
 - The app of `e2e/ios_spm_model` builds two of the six plugins of `e2e/ios_spm`
   ([the list](swiftpm-model.md#the-app-has-two-of-the-six-plugins)).
 - The pin needs a Mac with Xcode; `--check` needs no Swift toolchain.
-- A plugin's own resource bundle is not built
-  ([why](swiftpm-model.md#a-plugins-own-resource-bundle-is-missing)).
 - A simulator build is one architecture (`--ios_multi_cpus=sim_arm64`); stock's is `x86_64,arm64`.
 - Times against stock, and where the rules are slower, are in
   [ai-docs/performance/ios-spm-vs-stock.md](../ai-docs/performance/ios-spm-vs-stock.md).

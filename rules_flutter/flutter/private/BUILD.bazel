@@ -1177,6 +1177,7 @@ bzl_library(
         ":flutter_pub_package_helpers",
         ":flutter_pub_plugin_defines",
         ":flutter_pub_plugin_deps",
+        ":flutter_pub_swiftpm_own",
         ":flutter_pub_walk",
         ":flutter_pubspec",
         ":starlark_literal",
@@ -1945,9 +1946,24 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_pub_swiftpm_own",
+    srcs = ["flutter_pub_swiftpm_own.bzl"],
+    visibility = [
+        "//flutter:__subpackages__",
+        "//tests/swiftpm_model:__pkg__",
+    ],
+    deps = [
+        ":flutter_pub_apple_swiftpm",
+        ":starlark_literal",
+        ":swiftpm_paths",
+        ":swiftpm_resources",
+    ],
+)
+
+bzl_library(
     name = "flutter_apple_plugin_resources",
     srcs = ["flutter_apple_plugin_resources.bzl"],
-    visibility = ["//flutter:__subpackages__"],
+    visibility = ["//visibility:public"],
     deps = [
         "@rules_apple//apple:providers",
         "@rules_cc//cc/common",

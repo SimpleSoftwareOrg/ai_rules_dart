@@ -759,7 +759,19 @@ def _plan_hub_graph(module_ctx, hub, plans):
     sccs = plan_scope_sccs(sorted(raw.keys()), {}, [hub.hub_name], hub.hub_name, kept)
     return struct(raw = raw, kept = kept, sccs = sccs)
 
-def _flutter_spoke_attrs(hub, name, graph, hook_settings):
+def _hub_swiftpm_own(module_ctx, pub_tag):
+    """The hub's plugin to JSON of the plugin's `own` package and the directory it lies in, from its `swiftpm_model`."""
+    if not pub_tag.swiftpm_model:
+        return {}
+    model = json.decode(module_ctx.read(pub_tag.swiftpm_model))
+    check_model(model, str(pub_tag.swiftpm_model))
+    found = {}
+    for name, plugin in model["plugins"].items():
+        if "own" in plugin:
+            found[name] = json.encode({"own": plugin["own"], "root": model["roots"]["flutter_pub:" + name]})
+    return found
+
+def _flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
     """The attributes every Flutter package repository of the hub shares, plus its own native, cycle and hook ones."""
     pub_tag = hub.pub_tag
     swiftpm_attrs = pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = True, plugin_name = name)
@@ -775,6 +787,7 @@ def _flutter_spoke_attrs(hub, name, graph, hook_settings):
         plugin_native_deps = swiftpm_attrs.plugin_deps,
         podfile_lock = swiftpm_attrs.podfile_lock,
         ios_pods = hub.pods.spoke_ios_pods.get(name, ""),
+        swiftpm_own = swiftpm_own.get(name, ""),
         pubspec_lock = pub_tag.lock,
         **hook_repo_attrs(hook_settings.get(name))
     )
@@ -811,12 +824,15 @@ def _scc_member_spec(hub, member, plans, graph):
         "planned_deps": graph.raw[member],
     }
 
-def _emit_scc_spokes(hub, plans, graph, labels):
+def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
     """Creates one `flutter_pub_scc_package` per dependency cycle of the hub."""
     pub_tag = hub.pub_tag
     swiftpm_attrs = pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = True)
     for repo in sorted(graph.sccs.merged.keys()):
         members = graph.sccs.merged[repo]
+        for m in members:
+            if m in swiftpm_own:
+                fail('flutter.pub(name = "{}"): plugin {} is in a dependency cycle ({}) and its swiftpm_model has an `own` entry for it, which a cycle spoke does not build; break the cycle with `cycle_breaks`.'.format(pub_tag.name, repr(m), ", ".join(members)))
         in_cycle = {m: True for m in members}
         outside = {}
         for m in members:
@@ -859,6 +875,7 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings):
     pub_tag = hub.pub_tag
     graph = _plan_hub_graph(module_ctx, hub, plans)
     labels = {name: "@%s//:%s" % (hub_name, name) for name in hub.all_package_names}
+    swiftpm_own = _hub_swiftpm_own(module_ctx, pub_tag)
 
     for name in sorted(hub.hosted.keys()):
         pkg = hub.hosted[name]
@@ -871,7 +888,7 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings):
                 url = plans[name]["archive_url"],
                 planned_deps = graph.raw[name],
                 deps = own_dep_labels(name, graph.kept[name], labels),
-                **_flutter_spoke_attrs(hub, name, graph, hook_settings)
+                **_flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own)
             )
 
     for name in sorted(hub.git.keys()):
@@ -897,10 +914,10 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings):
                 version = path_info.version,
                 planned_deps = graph.raw[name],
                 deps = own_dep_labels(name, graph.kept[name], labels),
-                **_flutter_spoke_attrs(hub, name, graph, hook_settings)
+                **_flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own)
             )
 
-    _emit_scc_spokes(hub, plans, graph, labels)
+    _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own)
 
     # A downloaded version's SDK spokes all link into the toolchain's one
     # shared source extraction; a local SDK's symlink the package out of the
