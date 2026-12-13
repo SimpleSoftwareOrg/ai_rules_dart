@@ -1,527 +1,487 @@
 {
- "inputs": {
-  "Package.resolved": "sha256:6dcb428413d5399745cda1494c0177c8c08d8ae1ea8cd5e8a37726c092ca8e8d",
-  "host_inputs": {
-   "env": [],
-   "files": {}
+  "inputs": {
+    "Package.resolved": "sha256:6dcb428413d5399745cda1494c0177c8c08d8ae1ea8cd5e8a37726c092ca8e8d",
+    "host_inputs": {
+      "env": [],
+      "files": {}
+    },
+    "manifests": {
+      "flutter_pub:firebase_core/ios/firebase_core/Package.swift": "sha256:3be02e6ca48265a861643b59d6f45cf33ec54241f1a60e2a43b10ba882f482ad"
+    }
   },
-  "manifests": {
-   "flutter_pub:firebase_core/ios/firebase_core/Package.swift": "sha256:3be02e6ca48265a861643b59d6f45cf33ec54241f1a60e2a43b10ba882f482ad"
-  }
- },
- "overlap_unchecked": [],
- "packages": {
-  "firebase-ios-sdk": {
-   "name": "Firebase",
-   "products": {
-    "FirebaseCore": [
-     "FirebaseCore"
-    ],
-    "FirebaseInstallations": [
-     "FirebaseInstallations"
-    ]
-   },
-   "source": {
-    "archive": "https://github.com/firebase/firebase-ios-sdk/archive/dc6dfd442b1f3ec215ed62b8beb2623ffab010d6.tar.gz",
-    "revision": "dc6dfd442b1f3ec215ed62b8beb2623ffab010d6",
-    "sha256": "a80d06fb907c97a3525c53255f4fc2f7f2cdf57b97fb136f64b7d23982e1dc01",
-    "url": "https://github.com/firebase/firebase-ios-sdk",
-    "version": "13.1.1"
-   },
-   "targets": {
-    "Firebase": {
-     "c99name": "Firebase",
-     "deps": [],
-     "kind": "clang",
-     "module_map": {
-      "path": "module.modulemap"
-     },
-     "path": "CoreOnly/Sources",
-     "public_header_files": [
-      "Firebase.h"
-     ],
-     "public_headers": "./",
-     "resources": [],
-     "settings": [],
-     "sources": [
-      "dummy.m"
-     ]
+  "overlap_unchecked": [],
+  "packages": {
+    "firebase-ios-sdk": {
+      "name": "Firebase",
+      "products": {
+        "FirebaseCore": ["FirebaseCore"],
+        "FirebaseInstallations": ["FirebaseInstallations"]
+      },
+      "source": {
+        "archive": "https://github.com/firebase/firebase-ios-sdk/archive/dc6dfd442b1f3ec215ed62b8beb2623ffab010d6.tar.gz",
+        "revision": "dc6dfd442b1f3ec215ed62b8beb2623ffab010d6",
+        "sha256": "a80d06fb907c97a3525c53255f4fc2f7f2cdf57b97fb136f64b7d23982e1dc01",
+        "url": "https://github.com/firebase/firebase-ios-sdk",
+        "version": "13.1.1"
+      },
+      "targets": {
+        "Firebase": {
+          "c99name": "Firebase",
+          "deps": [],
+          "kind": "clang",
+          "module_map": {
+            "path": "module.modulemap"
+          },
+          "path": "CoreOnly/Sources",
+          "public_header_files": ["Firebase.h"],
+          "public_headers": "./",
+          "resources": [],
+          "settings": [],
+          "sources": ["dummy.m"]
+        },
+        "FirebaseCore": {
+          "c99name": "FirebaseCore",
+          "deps": [
+            {
+              "target": "Firebase"
+            },
+            {
+              "target": "FirebaseCoreInternal"
+            },
+            {
+              "package": "googleutilities",
+              "product": "GULEnvironment"
+            },
+            {
+              "package": "googleutilities",
+              "product": "GULLogger"
+            }
+          ],
+          "kind": "clang",
+          "module_map": {
+            "umbrella": "Public/FirebaseCore/FirebaseCore.h"
+          },
+          "path": "FirebaseCore/Sources",
+          "public_header_files": [
+            "FirebaseCore/FIRApp.h",
+            "FirebaseCore/FIRConfiguration.h",
+            "FirebaseCore/FIRLoggerLevel.h",
+            "FirebaseCore/FIROptions.h",
+            "FirebaseCore/FIRTimestamp.h",
+            "FirebaseCore/FIRVersion.h",
+            "FirebaseCore/FirebaseCore.h"
+          ],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../..",
+              "tool": "c"
+            },
+            {
+              "kind": "define",
+              "name": "Firebase_VERSION",
+              "tool": "c",
+              "value": "13.1.1"
+            },
+            {
+              "kind": "linked_framework",
+              "name": "UIKit",
+              "tool": "linker",
+              "when": {
+                "platforms": ["ios", "maccatalyst", "tvos"]
+              }
+            },
+            {
+              "kind": "linked_framework",
+              "name": "AppKit",
+              "tool": "linker",
+              "when": {
+                "platforms": ["macos"]
+              }
+            }
+          ],
+          "sources": [
+            "FIRAnalyticsConfiguration.m",
+            "FIRApp.m",
+            "FIRBundleUtil.m",
+            "FIRComponent.m",
+            "FIRComponentContainer.m",
+            "FIRComponentType.m",
+            "FIRConfiguration.m",
+            "FIRFirebaseUserAgent.m",
+            "FIRHeartbeatLogger.m",
+            "FIRLogger.m",
+            "FIROptions.m",
+            "FIRSceneFinder.m",
+            "FIRTimestamp.m",
+            "FIRVersion.m"
+          ]
+        },
+        "FirebaseCoreInternal": {
+          "c99name": "FirebaseCoreInternal",
+          "deps": [
+            {
+              "package": "googleutilities",
+              "product": "GULNSData"
+            }
+          ],
+          "kind": "swift",
+          "path": "FirebaseCore/Internal/Sources",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": [
+            "HeartbeatLogging/Heartbeat.swift",
+            "HeartbeatLogging/HeartbeatController.swift",
+            "HeartbeatLogging/HeartbeatLoggingTestUtils.swift",
+            "HeartbeatLogging/HeartbeatStorage.swift",
+            "HeartbeatLogging/HeartbeatsBundle.swift",
+            "HeartbeatLogging/HeartbeatsPayload.swift",
+            "HeartbeatLogging/RingBuffer.swift",
+            "HeartbeatLogging/Storage.swift",
+            "HeartbeatLogging/StorageFactory.swift",
+            "HeartbeatLogging/WeakContainer.swift",
+            "HeartbeatLogging/_ObjC_HeartbeatController.swift",
+            "HeartbeatLogging/_ObjC_HeartbeatsPayload.swift",
+            "Utilities/UnfairLock.swift"
+          ]
+        },
+        "FirebaseInstallations": {
+          "c99name": "FirebaseInstallations",
+          "deps": [
+            {
+              "target": "FirebaseCore"
+            },
+            {
+              "package": "promises",
+              "product": "FBLPromises"
+            },
+            {
+              "package": "googleutilities",
+              "product": "GULEnvironment"
+            },
+            {
+              "package": "googleutilities",
+              "product": "GULUserDefaults"
+            }
+          ],
+          "kind": "clang",
+          "module_map": {
+            "umbrella": "Public/FirebaseInstallations/FirebaseInstallations.h"
+          },
+          "path": "FirebaseInstallations/Source/Library",
+          "public_header_files": [
+            "FirebaseInstallations/FIRInstallations.h",
+            "FirebaseInstallations/FIRInstallationsAuthTokenResult.h",
+            "FirebaseInstallations/FIRInstallationsErrors.h",
+            "FirebaseInstallations/FirebaseInstallations.h"
+          ],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../../../",
+              "tool": "c"
+            },
+            {
+              "kind": "linked_framework",
+              "name": "Security",
+              "tool": "linker"
+            }
+          ],
+          "sources": [
+            "Errors/FIRInstallationsErrorUtil.m",
+            "Errors/FIRInstallationsHTTPError.m",
+            "FIRInstallations.m",
+            "FIRInstallationsAuthTokenResult.m",
+            "FIRInstallationsItem.m",
+            "FIRInstallationsLogger.m",
+            "IIDMigration/FIRInstallationsIIDStore.m",
+            "IIDMigration/FIRInstallationsIIDTokenStore.m",
+            "InstallationsAPI/FIRInstallationsAPIService.m",
+            "InstallationsAPI/FIRInstallationsItem+RegisterInstallationAPI.m",
+            "InstallationsIDController/FIRCurrentDateProvider.m",
+            "InstallationsIDController/FIRInstallationsBackoffController.m",
+            "InstallationsIDController/FIRInstallationsIDController.m",
+            "InstallationsIDController/FIRInstallationsSingleOperationPromiseCache.m",
+            "InstallationsStore/FIRInstallationsStore.m",
+            "InstallationsStore/FIRInstallationsStoredAuthToken.m",
+            "InstallationsStore/FIRInstallationsStoredItem.m"
+          ]
+        }
+      },
+      "traits": ["Firestore"]
     },
-    "FirebaseCore": {
-     "c99name": "FirebaseCore",
-     "deps": [
-      {
-       "target": "Firebase"
+    "googleutilities": {
+      "name": "GoogleUtilities",
+      "products": {
+        "GULEnvironment": ["GoogleUtilities-Environment"],
+        "GULLogger": ["GoogleUtilities-Logger"],
+        "GULNSData": ["GoogleUtilities-NSData"],
+        "GULUserDefaults": ["GoogleUtilities-UserDefaults"]
       },
-      {
-       "target": "FirebaseCoreInternal"
+      "source": {
+        "archive": "https://github.com/google/GoogleUtilities/archive/99383563de9881dab42b7e49b684f3a17eff7a8c.tar.gz",
+        "revision": "99383563de9881dab42b7e49b684f3a17eff7a8c",
+        "sha256": "da3093113899c005ae8d871042379ad21e770221c40ce9808524fe27590a0ec1",
+        "url": "https://github.com/google/GoogleUtilities.git",
+        "version": "8.1.6"
       },
-      {
-       "package": "googleutilities",
-       "product": "GULEnvironment"
+      "targets": {
+        "GoogleUtilities-Environment": {
+          "c99name": "GoogleUtilities_Environment",
+          "deps": [
+            {
+              "target": "third-party-IsAppEncrypted"
+            }
+          ],
+          "kind": "clang",
+          "path": "GoogleUtilities/Environment",
+          "public_header_files": [
+            "GoogleUtilities/GULAppEnvironmentUtil.h",
+            "GoogleUtilities/GULKeychainStorage.h",
+            "GoogleUtilities/GULKeychainUtils.h",
+            "GoogleUtilities/GULNetworkInfo.h"
+          ],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../../",
+              "tool": "c"
+            }
+          ],
+          "sources": [
+            "GULAppEnvironmentUtil.m",
+            "NetworkInfo/GULNetworkInfo.m",
+            "SecureStorage/GULKeychainStorage.m",
+            "SecureStorage/GULKeychainUtils.m"
+          ]
+        },
+        "GoogleUtilities-Logger": {
+          "c99name": "GoogleUtilities_Logger",
+          "deps": [
+            {
+              "target": "GoogleUtilities-Environment"
+            }
+          ],
+          "kind": "clang",
+          "path": "GoogleUtilities/Logger",
+          "public_header_files": [
+            "GoogleUtilities/GULLogger.h",
+            "GoogleUtilities/GULLoggerLevel.h"
+          ],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../../",
+              "tool": "c"
+            }
+          ],
+          "sources": ["GULLogger.m"]
+        },
+        "GoogleUtilities-NSData": {
+          "c99name": "GoogleUtilities_NSData",
+          "deps": [],
+          "kind": "clang",
+          "path": "GoogleUtilities/NSData+zlib",
+          "public_header_files": ["GoogleUtilities/GULNSData+zlib.h"],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../..",
+              "tool": "c"
+            },
+            {
+              "kind": "linked_library",
+              "name": "z",
+              "tool": "linker"
+            }
+          ],
+          "sources": ["GULNSData+zlib.m"]
+        },
+        "GoogleUtilities-UserDefaults": {
+          "c99name": "GoogleUtilities_UserDefaults",
+          "deps": [
+            {
+              "target": "GoogleUtilities-Logger"
+            }
+          ],
+          "kind": "clang",
+          "path": "GoogleUtilities/UserDefaults",
+          "public_header_files": ["GoogleUtilities/GULUserDefaults.h"],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../../",
+              "tool": "c"
+            }
+          ],
+          "sources": ["GULUserDefaults.m"]
+        },
+        "third-party-IsAppEncrypted": {
+          "c99name": "third_party_IsAppEncrypted",
+          "deps": [],
+          "kind": "clang",
+          "path": "third_party/IsAppEncrypted",
+          "public_header_files": ["IsAppEncrypted.h"],
+          "public_headers": "Public",
+          "resources": [],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../../",
+              "tool": "c"
+            }
+          ],
+          "sources": ["IsAppEncrypted.m"]
+        }
       },
-      {
-       "package": "googleutilities",
-       "product": "GULLogger"
-      }
-     ],
-     "kind": "clang",
-     "module_map": {
-      "umbrella": "Public/FirebaseCore/FirebaseCore.h"
-     },
-     "path": "FirebaseCore/Sources",
-     "public_header_files": [
-      "FirebaseCore/FIRApp.h",
-      "FirebaseCore/FIRConfiguration.h",
-      "FirebaseCore/FIRLoggerLevel.h",
-      "FirebaseCore/FIROptions.h",
-      "FirebaseCore/FIRTimestamp.h",
-      "FirebaseCore/FIRVersion.h",
-      "FirebaseCore/FirebaseCore.h"
-     ],
-     "public_headers": "Public",
-     "resources": [
-      {
-       "path": "Resources/PrivacyInfo.xcprivacy",
-       "rule": "process"
-      }
-     ],
-     "settings": [
-      {
-       "kind": "header_search_path",
-       "path": "../..",
-       "tool": "c"
-      },
-      {
-       "kind": "define",
-       "name": "Firebase_VERSION",
-       "tool": "c",
-       "value": "13.1.1"
-      },
-      {
-       "kind": "linked_framework",
-       "name": "UIKit",
-       "tool": "linker",
-       "when": {
-        "platforms": [
-         "ios",
-         "maccatalyst",
-         "tvos"
-        ]
-       }
-      },
-      {
-       "kind": "linked_framework",
-       "name": "AppKit",
-       "tool": "linker",
-       "when": {
-        "platforms": [
-         "macos"
-        ]
-       }
-      }
-     ],
-     "sources": [
-      "FIRAnalyticsConfiguration.m",
-      "FIRApp.m",
-      "FIRBundleUtil.m",
-      "FIRComponent.m",
-      "FIRComponentContainer.m",
-      "FIRComponentType.m",
-      "FIRConfiguration.m",
-      "FIRFirebaseUserAgent.m",
-      "FIRHeartbeatLogger.m",
-      "FIRLogger.m",
-      "FIROptions.m",
-      "FIRSceneFinder.m",
-      "FIRTimestamp.m",
-      "FIRVersion.m"
-     ]
+      "traits": []
     },
-    "FirebaseCoreInternal": {
-     "c99name": "FirebaseCoreInternal",
-     "deps": [
-      {
-       "package": "googleutilities",
-       "product": "GULNSData"
-      }
-     ],
-     "kind": "swift",
-     "path": "FirebaseCore/Internal/Sources",
-     "resources": [
-      {
-       "path": "Resources/PrivacyInfo.xcprivacy",
-       "rule": "process"
-      }
-     ],
-     "settings": [],
-     "sources": [
-      "HeartbeatLogging/Heartbeat.swift",
-      "HeartbeatLogging/HeartbeatController.swift",
-      "HeartbeatLogging/HeartbeatLoggingTestUtils.swift",
-      "HeartbeatLogging/HeartbeatStorage.swift",
-      "HeartbeatLogging/HeartbeatsBundle.swift",
-      "HeartbeatLogging/HeartbeatsPayload.swift",
-      "HeartbeatLogging/RingBuffer.swift",
-      "HeartbeatLogging/Storage.swift",
-      "HeartbeatLogging/StorageFactory.swift",
-      "HeartbeatLogging/WeakContainer.swift",
-      "HeartbeatLogging/_ObjC_HeartbeatController.swift",
-      "HeartbeatLogging/_ObjC_HeartbeatsPayload.swift",
-      "Utilities/UnfairLock.swift"
-     ]
-    },
-    "FirebaseInstallations": {
-     "c99name": "FirebaseInstallations",
-     "deps": [
-      {
-       "target": "FirebaseCore"
+    "promises": {
+      "name": "Promises",
+      "products": {
+        "FBLPromises": ["FBLPromises"]
       },
-      {
-       "package": "promises",
-       "product": "FBLPromises"
+      "source": {
+        "archive": "https://github.com/google/promises/archive/f4a19a3c313dc2616c70bb49d29a799fb16be837.tar.gz",
+        "revision": "f4a19a3c313dc2616c70bb49d29a799fb16be837",
+        "sha256": "fa6a2e610cb29b6c75529b183635d2f7d27e9f51a7554b2d3a368efa6ac3cdb4",
+        "url": "https://github.com/google/promises.git",
+        "version": "2.4.1"
       },
-      {
-       "package": "googleutilities",
-       "product": "GULEnvironment"
+      "targets": {
+        "FBLPromises": {
+          "c99name": "FBLPromises",
+          "deps": [],
+          "kind": "clang",
+          "module_map": {
+            "path": "include/module.modulemap"
+          },
+          "path": "Sources/FBLPromises",
+          "public_header_files": [
+            "FBLPromise+All.h",
+            "FBLPromise+Always.h",
+            "FBLPromise+Any.h",
+            "FBLPromise+Async.h",
+            "FBLPromise+Await.h",
+            "FBLPromise+Catch.h",
+            "FBLPromise+Delay.h",
+            "FBLPromise+Do.h",
+            "FBLPromise+Race.h",
+            "FBLPromise+Recover.h",
+            "FBLPromise+Reduce.h",
+            "FBLPromise+Retry.h",
+            "FBLPromise+Testing.h",
+            "FBLPromise+Then.h",
+            "FBLPromise+Timeout.h",
+            "FBLPromise+Validate.h",
+            "FBLPromise+Wrap.h",
+            "FBLPromise.h",
+            "FBLPromiseError.h",
+            "FBLPromisePrivate.h",
+            "FBLPromises.h"
+          ],
+          "public_headers": "include",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": [
+            "FBLPromise+All.m",
+            "FBLPromise+Always.m",
+            "FBLPromise+Any.m",
+            "FBLPromise+Async.m",
+            "FBLPromise+Await.m",
+            "FBLPromise+Catch.m",
+            "FBLPromise+Delay.m",
+            "FBLPromise+Do.m",
+            "FBLPromise+Race.m",
+            "FBLPromise+Recover.m",
+            "FBLPromise+Reduce.m",
+            "FBLPromise+Retry.m",
+            "FBLPromise+Testing.m",
+            "FBLPromise+Then.m",
+            "FBLPromise+Timeout.m",
+            "FBLPromise+Validate.m",
+            "FBLPromise+Wrap.m",
+            "FBLPromise.m",
+            "FBLPromiseError.m"
+          ]
+        }
       },
-      {
-       "package": "googleutilities",
-       "product": "GULUserDefaults"
-      }
-     ],
-     "kind": "clang",
-     "module_map": {
-      "umbrella": "Public/FirebaseInstallations/FirebaseInstallations.h"
-     },
-     "path": "FirebaseInstallations/Source/Library",
-     "public_header_files": [
-      "FirebaseInstallations/FIRInstallations.h",
-      "FirebaseInstallations/FIRInstallationsAuthTokenResult.h",
-      "FirebaseInstallations/FIRInstallationsErrors.h",
-      "FirebaseInstallations/FirebaseInstallations.h"
-     ],
-     "public_headers": "Public",
-     "resources": [
-      {
-       "path": "Resources/PrivacyInfo.xcprivacy",
-       "rule": "process"
-      }
-     ],
-     "settings": [
-      {
-       "kind": "header_search_path",
-       "path": "../../../",
-       "tool": "c"
-      },
-      {
-       "kind": "linked_framework",
-       "name": "Security",
-       "tool": "linker"
-      }
-     ],
-     "sources": [
-      "Errors/FIRInstallationsErrorUtil.m",
-      "Errors/FIRInstallationsHTTPError.m",
-      "FIRInstallations.m",
-      "FIRInstallationsAuthTokenResult.m",
-      "FIRInstallationsItem.m",
-      "FIRInstallationsLogger.m",
-      "IIDMigration/FIRInstallationsIIDStore.m",
-      "IIDMigration/FIRInstallationsIIDTokenStore.m",
-      "InstallationsAPI/FIRInstallationsAPIService.m",
-      "InstallationsAPI/FIRInstallationsItem+RegisterInstallationAPI.m",
-      "InstallationsIDController/FIRCurrentDateProvider.m",
-      "InstallationsIDController/FIRInstallationsBackoffController.m",
-      "InstallationsIDController/FIRInstallationsIDController.m",
-      "InstallationsIDController/FIRInstallationsSingleOperationPromiseCache.m",
-      "InstallationsStore/FIRInstallationsStore.m",
-      "InstallationsStore/FIRInstallationsStoredAuthToken.m",
-      "InstallationsStore/FIRInstallationsStoredItem.m"
-     ]
+      "traits": []
     }
-   },
-   "traits": [
-    "Firestore"
-   ]
   },
-  "googleutilities": {
-   "name": "GoogleUtilities",
-   "products": {
-    "GULEnvironment": [
-     "GoogleUtilities-Environment"
-    ],
-    "GULLogger": [
-     "GoogleUtilities-Logger"
-    ],
-    "GULNSData": [
-     "GoogleUtilities-NSData"
-    ],
-    "GULUserDefaults": [
-     "GoogleUtilities-UserDefaults"
-    ]
-   },
-   "source": {
-    "archive": "https://github.com/google/GoogleUtilities/archive/99383563de9881dab42b7e49b684f3a17eff7a8c.tar.gz",
-    "revision": "99383563de9881dab42b7e49b684f3a17eff7a8c",
-    "sha256": "da3093113899c005ae8d871042379ad21e770221c40ce9808524fe27590a0ec1",
-    "url": "https://github.com/google/GoogleUtilities.git",
-    "version": "8.1.6"
-   },
-   "targets": {
-    "GoogleUtilities-Environment": {
-     "c99name": "GoogleUtilities_Environment",
-     "deps": [
-      {
-       "target": "third-party-IsAppEncrypted"
-      }
-     ],
-     "kind": "clang",
-     "path": "GoogleUtilities/Environment",
-     "public_header_files": [
-      "GoogleUtilities/GULAppEnvironmentUtil.h",
-      "GoogleUtilities/GULKeychainStorage.h",
-      "GoogleUtilities/GULKeychainUtils.h",
-      "GoogleUtilities/GULNetworkInfo.h"
-     ],
-     "public_headers": "Public",
-     "resources": [
-      {
-       "path": "Resources/PrivacyInfo.xcprivacy",
-       "rule": "process"
-      }
-     ],
-     "settings": [
-      {
-       "kind": "header_search_path",
-       "path": "../../",
-       "tool": "c"
-      }
-     ],
-     "sources": [
-      "GULAppEnvironmentUtil.m",
-      "NetworkInfo/GULNetworkInfo.m",
-      "SecureStorage/GULKeychainStorage.m",
-      "SecureStorage/GULKeychainUtils.m"
-     ]
-    },
-    "GoogleUtilities-Logger": {
-     "c99name": "GoogleUtilities_Logger",
-     "deps": [
-      {
-       "target": "GoogleUtilities-Environment"
-      }
-     ],
-     "kind": "clang",
-     "path": "GoogleUtilities/Logger",
-     "public_header_files": [
-      "GoogleUtilities/GULLogger.h",
-      "GoogleUtilities/GULLoggerLevel.h"
-     ],
-     "public_headers": "Public",
-     "resources": [
-      {
-       "path": "Resources/PrivacyInfo.xcprivacy",
-       "rule": "process"
-      }
-     ],
-     "settings": [
-      {
-       "kind": "header_search_path",
-       "path": "../../",
-       "tool": "c"
-      }
-     ],
-     "sources": [
-      "GULLogger.m"
-     ]
-    },
-    "GoogleUtilities-NSData": {
-     "c99name": "GoogleUtilities_NSData",
-     "deps": [],
-     "kind": "clang",
-     "path": "GoogleUtilities/NSData+zlib",
-     "public_header_files": [
-      "GoogleUtilities/GULNSData+zlib.h"
-     ],
-     "public_headers": "Public",
-     "resources": [
-      {
-       "path": "Resources/PrivacyInfo.xcprivacy",
-       "rule": "process"
-      }
-     ],
-     "settings": [
-      {
-       "kind": "header_search_path",
-       "path": "../..",
-       "tool": "c"
-      },
-      {
-       "kind": "linked_library",
-       "name": "z",
-       "tool": "linker"
-      }
-     ],
-     "sources": [
-      "GULNSData+zlib.m"
-     ]
-    },
-    "GoogleUtilities-UserDefaults": {
-     "c99name": "GoogleUtilities_UserDefaults",
-     "deps": [
-      {
-       "target": "GoogleUtilities-Logger"
-      }
-     ],
-     "kind": "clang",
-     "path": "GoogleUtilities/UserDefaults",
-     "public_header_files": [
-      "GoogleUtilities/GULUserDefaults.h"
-     ],
-     "public_headers": "Public",
-     "resources": [
-      {
-       "path": "Resources/PrivacyInfo.xcprivacy",
-       "rule": "process"
-      }
-     ],
-     "settings": [
-      {
-       "kind": "header_search_path",
-       "path": "../../",
-       "tool": "c"
-      }
-     ],
-     "sources": [
-      "GULUserDefaults.m"
-     ]
-    },
-    "third-party-IsAppEncrypted": {
-     "c99name": "third_party_IsAppEncrypted",
-     "deps": [],
-     "kind": "clang",
-     "path": "third_party/IsAppEncrypted",
-     "public_header_files": [
-      "IsAppEncrypted.h"
-     ],
-     "public_headers": "Public",
-     "resources": [],
-     "settings": [
-      {
-       "kind": "header_search_path",
-       "path": "../../",
-       "tool": "c"
-      }
-     ],
-     "sources": [
-      "IsAppEncrypted.m"
-     ]
+  "plugins": {
+    "firebase_core": {
+      "products": [
+        {
+          "name": "FirebaseCore",
+          "package": "firebase-ios-sdk"
+        },
+        {
+          "name": "FirebaseInstallations",
+          "package": "firebase-ios-sdk"
+        }
+      ]
     }
-   },
-   "traits": []
   },
-  "promises": {
-   "name": "Promises",
-   "products": {
-    "FBLPromises": [
-     "FBLPromises"
-    ]
-   },
-   "source": {
-    "archive": "https://github.com/google/promises/archive/f4a19a3c313dc2616c70bb49d29a799fb16be837.tar.gz",
-    "revision": "f4a19a3c313dc2616c70bb49d29a799fb16be837",
-    "sha256": "fa6a2e610cb29b6c75529b183635d2f7d27e9f51a7554b2d3a368efa6ac3cdb4",
-    "url": "https://github.com/google/promises.git",
-    "version": "2.4.1"
-   },
-   "targets": {
-    "FBLPromises": {
-     "c99name": "FBLPromises",
-     "deps": [],
-     "kind": "clang",
-     "module_map": {
-      "path": "include/module.modulemap"
-     },
-     "path": "Sources/FBLPromises",
-     "public_header_files": [
-      "FBLPromise+All.h",
-      "FBLPromise+Always.h",
-      "FBLPromise+Any.h",
-      "FBLPromise+Async.h",
-      "FBLPromise+Await.h",
-      "FBLPromise+Catch.h",
-      "FBLPromise+Delay.h",
-      "FBLPromise+Do.h",
-      "FBLPromise+Race.h",
-      "FBLPromise+Recover.h",
-      "FBLPromise+Reduce.h",
-      "FBLPromise+Retry.h",
-      "FBLPromise+Testing.h",
-      "FBLPromise+Then.h",
-      "FBLPromise+Timeout.h",
-      "FBLPromise+Validate.h",
-      "FBLPromise+Wrap.h",
-      "FBLPromise.h",
-      "FBLPromiseError.h",
-      "FBLPromisePrivate.h",
-      "FBLPromises.h"
-     ],
-     "public_headers": "include",
-     "resources": [
-      {
-       "path": "Resources/PrivacyInfo.xcprivacy",
-       "rule": "process"
-      }
-     ],
-     "settings": [],
-     "sources": [
-      "FBLPromise+All.m",
-      "FBLPromise+Always.m",
-      "FBLPromise+Any.m",
-      "FBLPromise+Async.m",
-      "FBLPromise+Await.m",
-      "FBLPromise+Catch.m",
-      "FBLPromise+Delay.m",
-      "FBLPromise+Do.m",
-      "FBLPromise+Race.m",
-      "FBLPromise+Recover.m",
-      "FBLPromise+Reduce.m",
-      "FBLPromise+Retry.m",
-      "FBLPromise+Testing.m",
-      "FBLPromise+Then.m",
-      "FBLPromise+Timeout.m",
-      "FBLPromise+Validate.m",
-      "FBLPromise+Wrap.m",
-      "FBLPromise.m",
-      "FBLPromiseError.m"
-     ]
-    }
-   },
-   "traits": []
+  "roots": {
+    "flutter_pub:firebase_core": "ios/firebase_core"
+  },
+  "schema": 2,
+  "sdk_aliases": {},
+  "toolchain": {
+    "manifest_choice": {},
+    "swift": "6.3.3"
   }
- },
- "plugins": {
-  "firebase_core": {
-   "products": [
-    {
-     "name": "FirebaseCore",
-     "package": "firebase-ios-sdk"
-    },
-    {
-     "name": "FirebaseInstallations",
-     "package": "firebase-ios-sdk"
-    }
-   ]
-  }
- },
- "roots": {
-  "flutter_pub:firebase_core": "ios/firebase_core"
- },
- "schema": 2,
- "sdk_aliases": {},
- "toolchain": {
-  "manifest_choice": {},
-  "swift": "6.3.3"
- }
 }

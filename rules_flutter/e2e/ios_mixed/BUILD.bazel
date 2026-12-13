@@ -1,7 +1,7 @@
-load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@apple_model//:defs.bzl", "flutter_ios_app")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin", "flutter_swiftpm_pin")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
 exports_files([
     "apple_model.json",
