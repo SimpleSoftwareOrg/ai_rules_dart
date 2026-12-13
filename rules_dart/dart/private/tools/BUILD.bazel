@@ -1069,6 +1069,8 @@ dart_test(
         "@dart_toolchains//sdk/default:runtime_files",
     ],
     main = "analyzer_summary_excludes_test.dart",
+    # One process took up to 190 s of its 300 s limit on a busy Windows runner.
+    shard_count = 4,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
