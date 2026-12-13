@@ -103,3 +103,5 @@ storyboards, `.xcstrings`, Core Data models, `.metal`).
 - A simulator build is one architecture (`--ios_multi_cpus=sim_arm64`); stock's is `x86_64,arm64`.
 - Times against stock, and where the rules are slower, are in
   [ai-docs/performance/ios-spm-vs-stock.md](../ai-docs/performance/ios-spm-vs-stock.md).
+- The first clean build compiles the Swift worker from source; a disk or remote cache avoids it:
+  [ios-build-cache.md](ios-build-cache.md).
