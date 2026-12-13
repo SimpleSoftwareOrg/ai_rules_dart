@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `ready_for_review`: an agent's draft gets no jobs (`changes` below), so this event starts them.
+    types: [opened, synchronize, reopened, ready_for_review]
   # Nightly run to catch upstream breakage (new Dart SDK, Bazel, deps).
   # A `schedule` run never restores or saves any Bazel cache (see the
   # `schedule` branches on every cache input below), so this is the cold,
@@ -843,6 +845,9 @@ jobs:
       ops: ${{ steps.classify.outputs.ops }}
       # The flake sweep has no pull request run to prove it: only an inert diff since green skips it.
       sweep: ${{ steps.classify.outputs.sweep }}
+    env:
+      # An agent's draft gets no jobs (see flutter-ci.yaml).
+      DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -856,11 +861,11 @@ jobs:
       # The tree this pull request run tests, for the push run of the merge commit to find
       # (push_skip.sh reads it from the name of this step).
       - id: tree
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && env.DRAFT != 'true'
         shell: bash
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - name: tested-tree ${{ steps.tree.outputs.tree }}
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && env.DRAFT != 'true'
         run: echo "this run tests tree ${{ steps.tree.outputs.tree }}"
       - id: classify
         env:
@@ -880,6 +885,11 @@ jobs:
           lint=true
           ops=true
           sweep=true
+          if [ "$DRAFT" = true ]; then
+            echo "::notice::an agent's draft: nothing runs until it is ready for review"
+            for o in dart lint ops sweep; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
           # The ops pattern, shared by a pull request and a push that skips on an inert diff.
           OPS_RE='^(ops/ci-runner/|\.github/(scripts/|workflows/)|rules_flutter/\.github/actions/)'
           if [ "$EVENT" = push ]; then
@@ -2880,8 +2890,9 @@ jobs:
   # For branch protection settings, this job provides a "stable" name that can be used to gate PR merges
   # on "all matrix jobs were successful".
   conclusion:
-    # A required check of main by this name (.github/agents/README.md).
-    name: Dart CI conclusion
+    # A required check of main by this name (.github/agents/README.md). Another name for an agent's
+    # draft: nothing ran, so the required check must stay missing, not pass.
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Dart CI (draft, nothing ran)' || 'Dart CI conclusion' }}
     needs:
       - full
       - changes

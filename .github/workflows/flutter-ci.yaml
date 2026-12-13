@@ -101,6 +101,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `ready_for_review`: an agent's draft gets no jobs (`changes` below), so this event starts them.
+    types: [opened, synchronize, reopened, ready_for_review]
   # Nightly uncached run: every job rebuilds and re-executes everything with
   # no disk-cache restore and no save, so a green push run cannot be warm
   # cache replay alone. The repository cache (content-addressed downloads
@@ -1437,6 +1439,10 @@ jobs:
       # 'false' on a pull request that changes only what Apple jobs can see (ci_scope.sh
       # flutter-others): the Android, example, integration and Windows legs skip. A push runs them.
       others: ${{ steps.diff.outputs.others }}
+    env:
+      # An agent's draft waits for the pull requests below it and changes again before it can merge:
+      # on 2026-12-13 two of them held 35 jobs while a pull request that was ready waited.
+      DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -1462,6 +1468,11 @@ jobs:
             rules_flutter/flutter/private/versions.bzl
         run: |
           set -eu
+          if [ "$DRAFT" = true ]; then
+            echo "::notice::an agent's draft: nothing runs until it is ready for review"
+            for o in flutter windows caches others; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
           if [ "$EVENT_NAME" = push ]; then
             # Skips only on a proof (see the header of push_skip.sh); every doubt runs everything.
             out="$RUNNER_TEMP/push_skip.out"
@@ -1843,8 +1854,9 @@ jobs:
       - name: bazel test --config=strict //... --test_output=errors
         run: bazel test --config=strict //... --test_output=errors
   conclusion:
-    # A required check of main by this name (.github/agents/README.md).
-    name: Flutter CI conclusion
+    # A required check of main by this name (.github/agents/README.md). Another name for an agent's
+    # draft: nothing ran, so the required check must stay missing, not pass.
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Flutter CI (draft, nothing ran)' || 'Flutter CI conclusion' }}
     needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick]
     if: always()
     runs-on: ubuntu-slim

@@ -1,0 +1,31 @@
+# Resources of every kind `process` compiles, for `swiftpm_resource_actions_test.bzl`. Copies of the
+# files of `e2e/swiftpm_model_reader/compiled_pkg`; `Second.xcdatamodeld` is a second model.
+package(default_visibility = ["//flutter/tests:__pkg__"])
+
+filegroup(
+    name = "catalog",
+    srcs = glob(["Assets.xcassets/**"]),
+)
+
+filegroup(
+    name = "model",
+    srcs = glob(["Model.xcdatamodeld/**"]),
+)
+
+filegroup(
+    name = "second_model",
+    srcs = glob(["Second.xcdatamodeld/**"]),
+)
+
+filegroup(
+    name = "mapping",
+    srcs = glob(["Map.xcmappingmodel/**"]),
+)
+
+exports_files([
+    "Main.storyboard",
+    "View.xib",
+    "Localizable.xcstrings",
+    "Shader.metal",
+    "Tiny.mlmodel",
+])

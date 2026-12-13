@@ -34,5 +34,8 @@ check "no workflow ref" "" 1 kept
 echo refs/heads/ci/try > "$t/hooks/allow-refs"
 check "an allowed branch" "$wf/flutter-full.yaml@refs/heads/ci/try" 0 gone
 check "a branch extending an allowed one" "$wf/flutter-full.yaml@refs/heads/ci/try-2" 1 kept
+env -i PATH="$t/bin:/usr/bin:/bin" HOME="$t/home" TMPDIR="$t/tmp" GITHUB_REPOSITORY=Mivr/ai_rules_dart GITHUB_ENV="$t/env" \
+  GITHUB_WORKFLOW_REF="$wf/agent-run.yaml@refs/heads/main" bash -e "$t/hooks/job_started.sh" >/dev/null 2>&1
+grep -qx GIT_CONFIG_NOSYSTEM=1 "$t/env" || { echo "FAIL the job's git reads the system config (the keychain helper)"; fails=$((fails + 1)); }
 [ "$fails" = 0 ] && echo "job_started_test: ok"
 exit "$((fails > 0))"

@@ -8,5 +8,6 @@
   "permission_handler_apple": "ok",
   "google_sign_in_ios": "ok",
   "cloud_firestore": "ok",
-  "sentry_flutter": "ok"
+  "sentry_flutter": "ok",
+  "stripe_ios": "ok"
 }
