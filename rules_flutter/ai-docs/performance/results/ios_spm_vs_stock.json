@@ -587,9 +587,7 @@
                 "seconds": 10.8,
                 "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 3.58 6.25 5.32",
                 "uptime_after": "4:26  up 5 days, 13:41, 1 user, load averages: 3.34 6.11 5.28",
-                "foreign_heavy": [
-                  "Runner.Worker 61%"
-                ],
+                "foreign_heavy": ["Runner.Worker 61%"],
                 "attempt": 1,
                 "log": "runs/dart_edit_stock_2_try1.log"
               },
