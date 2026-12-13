@@ -32,9 +32,17 @@ local_path_override(
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
 flutter.toolchain(flutter_version = "3.47.7")
 flutter.swiftpm_model(model = "//:swiftpm_model.json")
+
+# A hub with no `swiftpm_model` attribute (and no packages): it derives no product deps and declares
+# no `swift_*` repository of its own (e2e.yaml, "a hub without swiftpm_model ...").
+flutter.pub(
+    name = "no_model_deps",
+    lock = "//:pubspec.lock",
+)
 use_repo(
     flutter,
     "flutter_toolchains",
+    "no_model_deps",
     "swift_binpkg_1111111111111111111111111111111111111111111111111111111111111111",
     "swift_cmpkg_d26101fba5507cb481c25a86b5f182cf288178d3774696670b09aa2c706997cf",
     "swift_embpkg_18239d9bb527e469003d51de3a14e6ee873be512fb1a3a5c44b1e0cdbaa12520",
