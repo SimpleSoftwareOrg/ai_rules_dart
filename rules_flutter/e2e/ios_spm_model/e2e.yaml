@@ -58,10 +58,13 @@ commands:
   # every action (only the downloads were cached). The same build again changes nothing.
   - name: the same build again runs one action
     os: [macos]
-    run: bazel build //:app -c dbg --ios_multi_cpus=sim_arm64
+    # `check_app -- again` repeats the first build with its flags (`--disk_cache` too: without it Bazel runs every
+    # action again) and reads the count from that build's own output; a plain `bazel run` prints "1 total action"
+    # for the check itself, so only the line the check prints proves it.
+    run: bazel run //:check_app -- again
     expect:
       exit_code: 0
-      output_contains: 'Build completed successfully, 1 total action'
+      output_contains: 'the same build again: 1 action ran'
   # A new, empty output base: nothing analysed before, only the downloads (the repository cache) and the
   # actions of the disk cache. The second build changes nothing (this is also the check that a second build
   # runs no action).

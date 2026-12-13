@@ -33,6 +33,11 @@ or a remote cache that CI and developers share:
 build --remote_cache=https://cache.example.com
 ```
 
+Add the line to a workspace that already has a build and the next build runs every action once more:
+measured on `e2e/ios_spm_model`, a build with `--disk_cache` after one without it ran all 719 actions
+(and the reverse, a build without the flag after one with it, ran all 719 again). Set the flag from the first
+build on, in the `.bazelrc`, and use the same flags in every command of a workflow.
+
 Both are opt-in. They change no build output; a user who sets neither sees no change. Bazel does not
 prune a disk cache by itself: delete old entries or use `--experimental_disk_cache_gc_max_size`
 (Bazel 8 and later) to bound it.
