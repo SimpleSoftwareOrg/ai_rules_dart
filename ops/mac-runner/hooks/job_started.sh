@@ -29,6 +29,12 @@ fi
 [ "$trusted" = true ] || { echo "job_started: refusing ${wf:-a job with no GITHUB_WORKFLOW_REF} (event ${GITHUB_EVENT_NAME:-?}): only main's workflows run on this runner"; exit 1; }
 # Everything a job writes lives on the SSD; without it mounted, run no job.
 [ -d "$HOME" ] || { echo "job_started: $HOME is missing (is the SSD mounted?)"; exit 1; }
+# Homebrew's system git config names the macOS keychain as a credential helper, before the job's own.
+# Nobody answers its dialog here, so an agent's `git push` hung for 33 minutes (run 49039559306).
+# Without the system config git asks only the helpers the job sets; it never prompts either.
+if [ -n "${GITHUB_ENV:-}" ]; then
+  printf '%s\n' GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 >> "$GITHUB_ENV"
+fi
 # setup-bazel rewrites ~/.bazelrc; start every job from an empty one anyway.
 : > "$HOME/.bazelrc"
 mkdir -p "$TMPDIR"
