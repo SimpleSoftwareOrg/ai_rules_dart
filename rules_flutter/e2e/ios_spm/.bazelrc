@@ -1,0 +1,2 @@
+# No Dart in this module: only a shell test.
+try-import %workspace%/.bazelrc.user
