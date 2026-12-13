@@ -27,6 +27,7 @@ Future<_Result> _run(
   required int failures,
   String running = 'UIKitApplication:dev.test.app',
   bool bootedBefore = false,
+  String logLine = 'launch',
 }) async {
   final Directory dir = Directory.systemTemp.createTempSync('simctl_launch');
   final bootedState = bootedBefore ? 'Booted' : 'Shutdown';
@@ -39,8 +40,18 @@ case "\$2" in
   launch)
     n=\$(cat "${dir.path}/launches" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > "${dir.path}/launches"
     if [ $failures -lt 0 ] || [ \$n -le $failures ]; then echo "No such process (try \$n)" >&2; exit 3; fi
+    date '+%Y-%m-%d %H:%M:%S' > "${dir.path}/launched"
     echo "dev.test.app: 123" ;;
-  spawn) echo "$running" ;;
+  spawn)
+    if [ "\$4" = log ]; then
+      # `log show --start T`: the Firebase line, stamped at the launch ('launch') or long before it ('old'),
+      # shown only when T is at or before its stamp.
+      start=""; while [ \$# -gt 0 ]; do [ "\$1" = --start ] && start="\$2"; shift; done
+      ts="2000-01-01 00:00:00"; [ "$logLine" = launch ] && ts=\$(cat "${dir.path}/launched")
+      [ -n "\$start" ] && ! [[ "\$start" > "\$ts" ]] && echo "\$ts app[1:2] [FirebaseCore] configured"
+      exit 0
+    fi
+    echo "$running" ;;
   list) echo "    iPhone (dev) ($bootedState)" ;;
   shutdown) echo "\$3" >> "${dir.path}/shutdowns" ;;
   boot | bootstatus | install | terminate) ;;
@@ -65,6 +76,7 @@ esac
         'PATH': '${dir.path}/bin:${Platform.environment['PATH']}',
         'SIMCTL_LAUNCH_DELAY': '0',
         'SIMCTL_SETTLE': '0',
+        'SIMCTL_LOG_DELAY': '0',
       },
     );
     final count = File('${dir.path}/launches');
@@ -86,6 +98,12 @@ const String _start =
     'simctl_launch dev dev.test.app "\$work/launch.txt"\n'
     'simctl_check_running dev dev.test.app\n'
     'echo STARTED';
+
+const String _log =
+    'simctl_boot dev\n'
+    'simctl_launch dev dev.test.app "\$work/launch.txt"\n'
+    'simctl_log_since_launch dev app "[FirebaseCore]" "\$work/log.txt" || fail "no line since the launch"\n'
+    'echo FOUND';
 
 void main() {
   test(
@@ -152,5 +170,23 @@ void main() {
     final _Result bad = await _run(_start, failures: -1, bootedBefore: true);
     expect(bad.code, isNot(0));
     expect(bad.shutdowns, isEmpty);
+  });
+
+  test(
+    'the log is read from the launch, also when the launch is retried',
+    () async {
+      final _Result r = await _run(_log, failures: 2);
+      expect(r.code, 0, reason: r.out);
+      expect(r.out, contains('FOUND'));
+      expect(r.out, contains('log query 1 of 4 (since '));
+    },
+  );
+
+  test('a line from before the launch does not count', () async {
+    final _Result r = await _run(_log, failures: 0, logLine: 'old');
+    expect(r.code, isNot(0));
+    expect(r.out, contains('log query 4 of 4'));
+    expect(r.out, contains('FAIL: no line since the launch'));
+    expect(r.out, isNot(contains('FOUND')));
   });
 }
