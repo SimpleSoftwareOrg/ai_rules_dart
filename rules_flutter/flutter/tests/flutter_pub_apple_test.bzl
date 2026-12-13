@@ -507,6 +507,20 @@ def _deps_render_on_both_backends_test_impl(ctx):
     asserts.equals(env, 2, len(patched.split("    visibility = [")) - 1)
     return unittest.end(env)
 
+def _model_label_lists_resource_target_test_impl(ctx):
+    env = unittest.begin(ctx)
+    plugin = 'flutter_plugin(\n    name = "spm_bigint_plugin",\n    visibility = ["//visibility:public"],\n)\n'
+    content = apple_plugin_targets("spm_bigint_plugin", ["ios/spm_bigint_plugin/Sources/spm_bigint_plugin"], [], "ios") + plugin
+    pinned = with_apple_swiftpm_deps(content, "spm_bigint_plugin", [], ["@deps__swiftpm-bigint//:BigInt"])
+    asserts.false(env, "ios_libs" in pinned)
+    model = with_apple_swiftpm_deps(content, "spm_bigint_plugin", [], ["@swift_bigint_" + "0" * 64 + "//:BigInt"])
+    asserts.equals(env, 1, model.count("    ios_libs = select({"))
+    asserts.equals(env, 1, model.count(":_spm_bigint_plugin_apple_ios__apple_resources"))
+    asserts.false(env, "macos_libs" in model)
+    return unittest.end(env)
+
+_model_label_lists_resource_target_test = unittest.make(_model_label_lists_resource_target_test_impl)
+
 def _plugin_defines_render_on_both_backends_test_impl(ctx):
     env = unittest.begin(ctx)
     srcs_dirs = ["ios/spm_bigint_plugin/Sources/spm_bigint_plugin"]
@@ -1008,6 +1022,7 @@ def flutter_pub_apple_test_suite(name):
         _spaced_package_declaration_is_refused_when_unreadable_test,
         _manifests_without_links_resolve_empty_test,
         _deps_render_on_both_backends_test,
+        _model_label_lists_resource_target_test,
         _plugin_defines_render_on_both_backends_test,
         _apply_apple_native_deps_byname_product_test,
         _model_label_gets_module_maps_test,

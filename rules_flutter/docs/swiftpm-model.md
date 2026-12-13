@@ -470,10 +470,11 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
   the model (slice 7).
 - **Resource bundles did not reach the app.** The plugin aggregator hands the runner `CcInfo` and `SwiftInfo`,
   and the plugin libraries are not its `deps`, so rules_apple's resource aspect never saw the
-  `<package>_<target>.bundle` of a library's `data`. `flutter_plugin` now runs the aspect over its
-  `apple_libs`/`macos_libs`/`ios_libs` and the aggregator returns the merged `AppleResourceInfo`; the app holds
-  the 14 bundles of the targets with resources. This applies to every Apple plugin library, not only the
-  model's. For a plugin with SwiftPM dependencies it adds one `FileWrite` (the response file) to the build;
+  `<package>_<target>.bundle` of a library's `data`. A library that links model packages now gets a
+  `flutter_apple_plugin_resources` target that runs the aspect, which the spoke lists in the plugin's
+  `macos_libs`/`ios_libs` under the Apple platform's condition (`flutter_plugin` itself needs no Apple
+  toolchain, so it analyzes on Linux); the aggregator returns the merged `AppleResourceInfo`; the app holds
+  the 14 bundles of the targets with resources. Only libraries from a model are covered. For a plugin with SwiftPM dependencies it adds one `FileWrite` (the response file) to the build;
   `e2e/integration_ios` `//:plugin_spm_test` has 1,696 actions where `main` has 1,695.
 
 Parser-first alternative, not taken: if the Starlark parser were extended with `resources` and

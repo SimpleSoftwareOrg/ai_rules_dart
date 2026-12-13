@@ -1134,6 +1134,35 @@ def detect_apple_swiftpm_deps(ctx, package_name, apple, errors = None):
         ),
     )
 
+def _with_apple_resource_libs(content, package_name, platform):
+    """Name the resource target of a model library in the plugin's `<platform>_libs`.
+
+    The device library emits `_<name>__apple_resources` when it has model packages; it carries their
+    resource bundles. It is listed under the Apple platform's condition, with the branches that leave
+    the device library out (xtool, a model's pods) empty, so `flutter_plugin` on Linux needs no Apple
+    toolchain. Content without a `flutter_plugin` call is left as it is.
+
+    Args:
+        content: The rendered spoke BUILD content.
+        package_name: The pub plugin name.
+        platform: `"ios"` or `"macos"`.
+
+    Returns:
+        The patched BUILD content.
+    """
+    marker = 'flutter_plugin(\n    name = "{name}",\n'.format(name = package_name)
+    head, sep, tail = content.partition(marker)
+    if not sep:
+        return content
+    # The iOS branch is refined by the model's setting, as in `apple_libs`.
+    attr = """    {platform}_libs = select({{
+        "@rules_flutter//flutter/settings:{platform}_xtool_backend": [],
+        "@platforms//os:{platform}": [":_{name}_apple_{platform}__apple_resources"],
+{model_branch}        "//conditions:default": [],
+    }}),
+""".format(platform = platform, name = package_name, model_branch = _MODEL_BRANCH if platform == "ios" else "")
+    return head + sep + attr + tail
+
 def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
     """Splice one platform's labels into its device and xtool blocks.
 
@@ -1160,6 +1189,8 @@ def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
     # model; an app without a model has no module map to hand over, and so no extra action.
     if [label for label in labels if swiftpm_is_model_label(label)]:
         deps_block += "    dep_modules = True,\n"
+    if [label for label in labels if swiftpm_is_model_label(label)]:
+        content = _with_apple_resource_libs(content, package_name, platform)
     for suffix in ["", "_xtool"]:
         target = "{name}_apple_{platform}{suffix}".format(name = package_name, platform = platform, suffix = suffix)
         marker = '    name = "{target}",\n'.format(target = target)

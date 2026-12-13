@@ -24,10 +24,11 @@ line), build `//flutter/tests:pinned_build_golden_test_actual` and copy `bazel-b
 # - `private/flutter_pub_apple.bzl` (`dep_modules`): emitted only for a model label.
 # - `private/flutter_apple_plugin_library.bzl`: `dep_modules` defaults to False, which skips the
 #   module-maps target, the copt, the implementation dep and the extra `deps` of the module target.
-# - `private/flutter_plugin.bzl`, `flutter_apple_plugins_aggregator.bzl` (`apple_resource_aspect`,
-#   `resource_info`): the aspect yields an `AppleResourceInfo` only for a library with resources, and
-#   only the model reader fills `data`/`resource_copts` (`swiftpm_resources.bzl`); a pinned library has
-#   none, so nothing is merged or bundled.
+# - `private/flutter_apple_plugin_library.bzl`, `flutter_apple_plugin_resources.bzl`,
+#   `flutter_apple_plugins_aggregator.bzl` (`resource_info`): `flutter_plugin` runs no aspect and needs no
+#   Apple toolchain; the resource target is emitted for a library with `dep_modules`, and the spoke lists
+#   it in `macos_libs`/`ios_libs` only for a model label (`_with_apple_resource_libs`). A pinned library
+#   has none, so nothing is merged or bundled.
 # - `private/flutter_pub_apple_swiftpm_repo.bzl`, `swiftpm_header_reach.bzl`, `swiftpm_module_maps.bzl`,
 #   `flutter_pub_apple_swiftpm.bzl`: repository rules and rules of the model's package repositories.
 # - `private/BUILD.bazel`, `tests/`: `bzl_library` targets and tests, no BUILD text of an app.
