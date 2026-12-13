@@ -186,14 +186,19 @@ start() {
   xcrun simctl install "$device" "$app"
   simctl_launch "$device" "$bundle_id" "$work/launch.txt"
   simctl_check_running "$device" "$bundle_id"
-  # The unified log of a device that has just booted may not hold the line yet: ask up to four times.
-  for _ in 1 2 3 4; do
-    xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "app"' > "$work/log.txt" 2> "$work/log_err.txt" || true
-    grep -q -F '[FirebaseCore]' "$work/log.txt" && break
-    sleep 5
-  done
+  # The line is written once, at launch: look from the launch, not from the last two minutes.
+  local found=1
+  simctl_log_since_launch "$device" app '[FirebaseCore]' "$work/log.txt" || found=0
   xcrun simctl terminate "$device" "$bundle_id" || true
-  grep -q -F '[FirebaseCore]' "$work/log.txt" || { tail -n 5 "$work/log.txt" "$work/log_err.txt" >&2; fail "FirebaseCore wrote no log line: its plugin did not start"; }
+  if [ "$found" = 0 ]; then
+    # Everything the app logged since its launch, to tell "Firebase did not run" from "the log is slow".
+    xcrun simctl spawn "$device" log show --start "$simctl_launch_time" --style compact --predicate 'process == "app"' > "$work/log_all.txt" 2>&1 || true
+    echo "first lines of the log since the launch ($simctl_launch_time):" >&2
+    head -n 20 "$work/log_all.txt" >&2
+    echo "last lines:" >&2
+    tail -n 5 "$work/log_all.txt" "$work/log.txt.err" >&2
+    fail "FirebaseCore wrote no log line since the launch at $simctl_launch_time: its plugin did not start"
+  fi
   echo "started and running; FirebaseCore answered:"
   grep -F '[FirebaseCore]' "$work/log.txt" | head -2 | cut -c1-200
 }
