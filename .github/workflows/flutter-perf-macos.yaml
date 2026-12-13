@@ -8,9 +8,7 @@ name: Flutter Perf macOS
 # is no first-frame flow. The .tree flows add rules_apple's tree-artifact outputs. The rows and the plan's table, with the three largest
 # critical-path mnemonics of each flow, are uploaded and put in the step summary.
 #
-# The macOS runners are the scarce ones (at most 5 at once for the account, shared
-# with Flutter Full and Dart CI), so this workflow takes one, runs one job at a
-# time (the concurrency group) and keeps the job short: two runs on a hosted
+# This workflow runs one job at a time (the concurrency group) and keeps it short: two runs on a hosted
 # macos-latest (3 cores, 7 GB) took 15.5 and 14.2 minutes in all (the clean build
 # of the 500-library app and 15 edit builds), with a peak of 4.7 GB of the 7 GB in
 # use, so the timeout is 45.
