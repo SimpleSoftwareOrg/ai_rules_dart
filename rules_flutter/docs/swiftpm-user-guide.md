@@ -56,9 +56,12 @@ Pin again and commit the result:
   bazel run //:swiftpm_pin
 ```
 
-**The build does not run this check.** Built in that state, `bazel build //:app` succeeded and built the
-packages of the old model. Run `--check` where you run your tests, so a model older than the lock is a red
-check and not a silent build of old packages.
+**The build runs part of this check.** The `flutter` extension compares the `version` the model records for each
+hosted plugin (the `resolved-ref` for a git one) with `pubspec.lock` while it loads, and fails the build when a
+plugin was pinned with another version: `<model label> was pinned with firebase_core 5.1.0, pubspec.lock has 5.2.0.
+Run: bazel run //:swiftpm_pin`. It does not read `Package.swift` or `Package.resolved`, and it skips `path:` plugins,
+so a change of those, or of a plugin that keeps its version, is still found only by `--check`. Run `--check` where
+you run your tests.
 
 ## Updating a package
 
