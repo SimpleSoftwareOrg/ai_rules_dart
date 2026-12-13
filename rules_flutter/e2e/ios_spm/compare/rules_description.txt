@@ -20,6 +20,7 @@ GoogleUtilities_GoogleUtilities-Network.bundle
 GoogleUtilities_GoogleUtilities-Reachability.bundle
 GoogleUtilities_GoogleUtilities-UserDefaults.bundle
 Promises_FBLPromises.bundle
+firebase_messaging_firebase_messaging.bundle
 nanopb_nanopb.bundle
 ## privacy manifests (path, sha256 of the file)
 Firebase_FirebaseCore.bundle/PrivacyInfo.xcprivacy	11e31f5f6b60e80ebd5901549fce5043f9af3e683f874022945000b405306c3f
@@ -36,6 +37,7 @@ GoogleUtilities_GoogleUtilities-Network.bundle/PrivacyInfo.xcprivacy	0ac00a0b7ef
 GoogleUtilities_GoogleUtilities-Reachability.bundle/PrivacyInfo.xcprivacy	1377eccedff8f8320f78040e9c9d3e17ecc0ea569594b56af0ef17be44197c7a
 GoogleUtilities_GoogleUtilities-UserDefaults.bundle/PrivacyInfo.xcprivacy	fac507c510aba7884e805fb5feff1a8a8d0c7f42c01d174f927a2bdfaa7130b4
 Promises_FBLPromises.bundle/PrivacyInfo.xcprivacy	74b0cd72fc23c1ef302f22ee2753f61817cdc5af0ff7a7f2d0632b524fb8acea
+firebase_messaging_firebase_messaging.bundle/PrivacyInfo.xcprivacy	a0adcd321efe21cebe0f0f8538018335089bb56451c882a737a08df7234fc6bb
 nanopb_nanopb.bundle/PrivacyInfo.xcprivacy	729ba3cbd0f458c78cd61edf17350edafe0e34ca86e314ec64c8cb22ccd21b54
 ## every other file (path)
 AppFrameworkInfo.plist
@@ -53,7 +55,6 @@ Frameworks/Flutter.framework/Info.plist
 Frameworks/Flutter.framework/icudtl.dat
 Info.plist
 PkgInfo
-__app_privacy_manifests___ai_rules_flutter++flutter+deps__firebase_messaging_ios_firebase_messaging_Sources_firebase_messaging_Resources_PrivacyInfo.xcprivacy
 flutter_assets/AssetManifest.bin
 flutter_assets/FontManifest.json
 flutter_assets/NOTICES.Z

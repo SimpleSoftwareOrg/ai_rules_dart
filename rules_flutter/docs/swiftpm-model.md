@@ -229,7 +229,12 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   writes it from the `dump-package` and `describe` it runs on the plugin's `Package.swift`, and only for
   the targets that have resources, with empty `deps` and `settings`: the plugin's code stays on the
   Apple (pods) model. The reader builds `<Package>_<Target>.bundle` of each (the privacy manifest goes
-  inside it, as in stock) with `swiftpm_model_own_build`. A plugin whose own targets have no resources has no `own`.
+  inside it, as in stock) with `swiftpm_model_own_build`, in the plugin's spoke (`flutter_pub_swiftpm_own.bzl`): the spoke takes `own` and
+  the plugin's SwiftPM directory (`roots`) from the extension, adds the bundle targets and a `flutter_apple_plugin_resources` target per
+  bundle to the plugin's `ios_libs`, and leaves the privacy manifests the bundles hold out of its loose `apple_privacy_files`, so no
+  manifest is in the app twice. No accessor is written (the code stays on the Apple model, and none of the six plugins reads its bundle at run
+  time: `Bundle.module` and `SWIFTPM_MODULE_BUNDLE` occur in none of their sources). A plugin in a dependency cycle with an `own` entry is
+  refused by the extension. A plugin whose own targets have no resources has no `own`.
   Schema 1 models are refused with the re-pin message. See ADR 0008, "Addendum: schema 2".
   `version` is the plugin's version in `pubspec.lock` when the model was pinned: the locked `version` of a
   `hosted` plugin, the `resolved-ref` of a `git` one, nothing for a `path:` plugin. It is an optional string
@@ -569,8 +574,10 @@ Both plugins passed analysis and failed in the compiler of the model build (`e2e
   running rules_apple's resource aspect (`FileWrite` 68 to 58, `SwiftCompileModuleInterface` 22 to 12), and
   raised back when main's #285 (SwiftPM `process` resources compiled with rules_apple) made the build run
   those actions again: measured after the merge, `FileWrite` 68 and `SwiftCompileModuleInterface` 22. The
-  budget in `shape_budget.dart` is 68 and 22 for those two; `SwiftPrecompileCModule` is 304, inside 5 % of
-  its 295, and unchanged. The counts depend on the Xcode: 691 actions with Xcode 27.2, 662 with 26.6 (`FileWrite` 58 and `SwiftCompileModuleInterface` 12 there); the budget is the 27.2 measurement. The 662 (Xcode 26.6) was measured on the hosted runner (#314); the 691 (27.2) is the Mac mini's earlier measurement and was not re-run with this change. The actions cover only targets in `deps` of reached products.
+  budget in `shape_budget.dart` is 69 and 22 for those two: main's 68 and 22 (the Xcode 27.2 measurement) plus one `FileWrite`,
+  the `Info.plist` of `firebase_messaging_firebase_messaging.bundle` (#282; `swiftpm_resource_bundle`; no Swift or clang compile is added).
+  On the hosted runner (Xcode 26.6) the build measures 59 and 12. `SwiftPrecompileCModule` is 304, inside 5 % of
+  its 295, and unchanged. The counts depend on the Xcode: 691 actions with Xcode 27.2, 662 with 26.6; the budget is an upper bound. The actions cover only targets in `deps` of reached products.
 - **Remote cache** (8): the same workspace built from two directories has equal action keys, and the
   checkout path, home directory and host name occur in no command line or environment (`actions_check
   cache`, on `aquery` from two copies with their own output bases). The one exception is Bazel's own
@@ -609,17 +616,6 @@ Stock's simulator build is `x86_64,arm64`; the rules build one architecture, `--
 
 Stock's debug build links every plugin into `Runner.debug.dylib` (a stub `Runner` loads it). The rules
 link the plugins into the app's executable, `app`. Which image holds a class changes nothing a user sees.
-
-### A plugin's own resource bundle is missing
-
-**A difference that is a bug, not fixed in this slice.** Stock builds the plugin's own SwiftPM target
-`firebase_messaging` (`.process("Resources")`) into `firebase_messaging_firebase_messaging.bundle` with its
-`PrivacyInfo.xcprivacy`. The rules-built app has neither: the manifest is a loose file at the top of the
-`.app` (`__app_privacy_manifests_..._PrivacyInfo.xcprivacy`). The model holds the plugins' dependencies
-(`firebase-ios-sdk` and the rest), not the plugin's own package; the plugin's own native code and
-resources still come through the apple model, which has no resource bundle. The fix is the plugin's own
-package in the model, a design change of its own; it is tracked in #282 and its entries leave the
-allow-list with it.
 
 ### Not in either description: a manifest that reads the host
 

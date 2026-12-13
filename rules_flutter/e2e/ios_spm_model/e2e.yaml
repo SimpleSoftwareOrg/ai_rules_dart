@@ -31,6 +31,8 @@ commands:
       exit_code: 0
       output_contains:
         - 'bundle Firebase_FirebaseCore.bundle'
+        - 'bundle firebase_messaging_firebase_messaging.bundle'
+        - 'bundle files: 15 privacy manifests'
         - 'bundle nanopb_nanopb.bundle'
         - 'bundle Promises_FBLPromises.bundle'
   - name: the app starts on the simulator, stays up, and FirebaseCore answers

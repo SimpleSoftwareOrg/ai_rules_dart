@@ -14,7 +14,7 @@ load("@rules_apple//apple:providers.bzl", "AppleResourceInfo")
 load("@rules_apple//apple/internal/aspects:resource_aspect.bzl", "apple_resource_aspect")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 
-visibility(["//flutter/..."])
+visibility("public")
 
 def _flutter_apple_plugin_resources_impl(ctx):
     providers = [CcInfo()]

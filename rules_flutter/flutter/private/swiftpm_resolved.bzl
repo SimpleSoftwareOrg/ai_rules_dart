@@ -828,6 +828,15 @@ pub_spoke_ios_pods_attr = attr.string(
     default = "",
 )
 
+pub_spoke_swiftpm_own_attr = attr.string(
+    doc = "From a `swiftpm_model.json` with `plugins.<name>.own` (schema 2): JSON " +
+          "`{\"own\": <the plugin's own package>, \"root\": <the plugin's SwiftPM directory>}`. " +
+          "The spoke builds the `<Package>_<Target>.bundle` of each own target with resources, and " +
+          "the privacy manifests those bundles hold leave the plugin's loose `apple_privacy_files`. " +
+          "Empty (the default) for a plugin without `own`: the spoke does not change.",
+    default = "",
+)
+
 def pub_spoke_swiftpm_rule_attrs(attrs):
     """Add the SwiftPM file labels every pub-spoke repository rule declares.
 
@@ -848,6 +857,7 @@ def pub_spoke_swiftpm_rule_attrs(attrs):
     attrs["plugin_native_deps"] = pub_spoke_plugin_native_deps_attr
     attrs["podfile_lock"] = pub_spoke_podfile_lock_attr
     attrs["ios_pods"] = pub_spoke_ios_pods_attr
+    attrs["swiftpm_own"] = pub_spoke_swiftpm_own_attr
     return attrs
 
 def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_name = ""):

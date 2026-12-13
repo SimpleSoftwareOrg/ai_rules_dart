@@ -11,7 +11,5 @@ classes	-	FLTFirebaseMessagingPlugin[[:space:]]Runner\.debug\.dylib	docs/swiftpm
 classes	+	FLTFirebaseCorePlugin[[:space:]]app	docs/swiftpm-model.md#where-the-plugins-code-is
 classes	+	FLTFirebaseMessagingPlugin[[:space:]]app	docs/swiftpm-model.md#where-the-plugins-code-is
 bundles	-	(image_picker_ios_image_picker_ios|package_info_plus_package_info_plus|url_launcher_ios_url_launcher_ios)\.bundle	docs/swiftpm-model.md#the-app-has-two-of-the-six-plugins
-bundles	-	firebase_messaging_firebase_messaging\.bundle	docs/swiftpm-model.md#a-plugins-own-resource-bundle-is-missing
 manifests	-	Frameworks/Sentry\.framework/PrivacyInfo\.xcprivacy[[:space:]].*	docs/swiftpm-model.md#the-app-has-two-of-the-six-plugins
 manifests	-	(image_picker_ios_image_picker_ios|package_info_plus_package_info_plus|url_launcher_ios_url_launcher_ios)\.bundle/PrivacyInfo\.xcprivacy[[:space:]].*	docs/swiftpm-model.md#the-app-has-two-of-the-six-plugins
-manifests	-	firebase_messaging_firebase_messaging\.bundle/PrivacyInfo\.xcprivacy[[:space:]].*	docs/swiftpm-model.md#a-plugins-own-resource-bundle-is-missing

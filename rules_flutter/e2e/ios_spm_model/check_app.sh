@@ -85,13 +85,18 @@ bundles() {
   # The oracle is stock's app, not our model: `../ios_spm/expected_description.txt` describes the build of
   # the same two plugins by Xcode (`flutter build ios`), which names a bundle `<package name>_<target>.bundle`,
   # the package's manifest name (`Firebase`, not the identity `firebase-ios-sdk`). Both apps have the same
-  # packages of SwiftPM; the plugins' own bundles and the other plugins of the stock app are left out: only the
-  # bundles of a package of this model are compared, those of the description and those of this app.
+  # packages of SwiftPM and the same two plugins; the other plugins of the stock app are left out: only the
+  # bundles of a package of this model, and of a plugin's own package (`plugins.<name>.own`), are compared,
+  # those of the description and those of this app.
   [ -f "$description" ] || fail "no $description"
   python3 -I - swiftpm_model.json > "$work/names.txt" << 'PY'
 import json, sys
-for package in json.load(open(sys.argv[1]))["packages"].values():
+model = json.load(open(sys.argv[1]))
+for package in model["packages"].values():
     print(package["name"])
+for plugin in model["plugins"].values():
+    if "own" in plugin:
+        print(plugin["own"]["name"])
 PY
   [ -s "$work/names.txt" ] || fail "the model has no package"
   # `restrict <name file>`: the lines (a bundle name, or a path of a file in one, first) of stdin that begin

@@ -2,6 +2,7 @@ load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load(":binary_test.bzl", "swiftpm_binary_test_suite")
 load(":header_reach_test.bzl", "swiftpm_header_reach_test_suite")
 load(":model_test.bzl", "swiftpm_model_test_suite")
+load(":own_spoke_test.bzl", "swiftpm_own_spoke_test_suite")
 load(":pin_reader_test.bzl", "swiftpm_pin_reader_test_suite")
 load(":reader_test.bzl", "swiftpm_reader_test_suite")
 load(":resources_test.bzl", "swiftpm_resources_test_suite")
@@ -18,6 +19,8 @@ swiftpm_binary_test_suite(name = "swiftpm_binary_test")
 swiftpm_resources_test_suite(name = "swiftpm_resources_test")
 
 swiftpm_header_reach_test_suite(name = "swiftpm_header_reach_test")
+
+swiftpm_own_spoke_test_suite(name = "swiftpm_own_spoke_test")
 
 swiftpm_pin_reader_test_suite(name = "swiftpm_pin_reader_test")
 

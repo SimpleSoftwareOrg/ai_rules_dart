@@ -64,6 +64,7 @@ load(
     _spoke_data_patterns = "spoke_data_patterns",
 )
 load(":flutter_pub_path.bzl", "path_package_root")
+load(":flutter_pub_swiftpm_own.bzl", "swiftpm_own_content", "swiftpm_own_plan")
 load(":flutter_pub_walk.bzl", "PUB_WALK_BOUND", "heredoc_blocks_bound_error")
 load(":starlark_literal.bzl", "decode_starlark_escapes", "starlark_string_literal")
 load(":swiftpm_resolved.bzl", "pub_spoke_swiftpm_rule_attrs")
@@ -875,6 +876,10 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
     package_name = ctx.attr.package_name
     apple = _detect_apple_plugin_sources(ctx, package_name, pubspec.plugin_block)
     desktop = _detect_desktop_plugin_sources(ctx, package_name, pubspec.plugin_block)
+
+    # A plugin with `own` in its model gets its resource bundles from it, so the manifests those hold are not also loose.
+    own = swiftpm_own_plan(ctx, package_name)
+    ios_manifests = [m for m in apple.ios_manifests if not own or m not in own.owned]
     build_content = make_flutter_plugin_build_content(
         name = package_name,
         deps = dep_labels,
@@ -887,13 +892,15 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         apple_macos_include_dirs = apple.macos_includes,
         apple_ios_include_dirs = apple.ios_includes,
         apple_macos_privacy_manifests = apple.macos_manifests,
-        apple_ios_privacy_manifests = apple.ios_manifests,
+        apple_ios_privacy_manifests = ios_manifests,
         linux_src_dir = desktop.linux,
         windows_src_dir = desktop.windows,
         data_patterns = assets.data_patterns,
         plugin_defines = ctx.attr.plugin_defines,
     )
     build_content = apply_apple_native_deps(ctx, package_name, apple, build_content)
+    if own:
+        build_content = swiftpm_own_content(build_content, package_name, own)
     return struct(build_content = build_content)
 
 def _build_library_spoke_content(ctx, pubspec, dep_labels, assets):
