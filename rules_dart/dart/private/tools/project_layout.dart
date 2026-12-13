@@ -582,8 +582,11 @@ void layOutProject(LayoutManifest manifest, String project) {
   );
 
   // Everything under `src/` is there to resolve against and excluded, but
-  // for the files being checked and the options files above one of them.
+  // for the files being checked and the options files above one of them. A
+  // directory input stands for its files, unless one being checked is staged
+  // beside them: `dart analyze` does not look into an excluded directory.
   final Set<String> ownPaths = {for (final f in manifest.own) f.path};
+  final Set<String> ownShortPaths = {for (final f in manifest.own) f.shortPath};
   final Set<String> governing = {
     for (final o in manifest.options)
       if (manifest.own.any((f) => _isUnderDir(f.shortPath, o.shortPath)))
@@ -594,7 +597,13 @@ void layOutProject(LayoutManifest manifest, String project) {
       if (!f.shortPath.startsWith('../') &&
           !ownPaths.contains(f.path) &&
           !governing.contains(f.path))
-        'src/${f.shortPath}',
+        if (!f.isDirectory ||
+            !ownShortPaths.any((o) => o.startsWith('${f.shortPath}/')))
+          'src/${f.shortPath}'
+        else
+          for (final (String rel, _) in _filesBelow(f))
+            if (!ownShortPaths.contains('${f.shortPath}/$rel'))
+              'src/${f.shortPath}/$rel',
   };
   _write(
     '$proj/analysis_options.yaml',
@@ -670,17 +679,28 @@ bool _sameBytes(String a, String b) {
 /// from several inputs merge rather than write through a linked directory.
 void _linkDirectory(LayoutFile dir, String dest, _Placed placed) {
   Directory(dest).createSync(recursive: true);
+  for (final (String rel, String path) in _filesBelow(dir)) {
+    placed.link('$dest/$rel', path, '${dir.shortPath}/$rel');
+  }
+}
+
+/// Every file below the input directory [dir], sorted: its path below [dir]
+/// and its absolute path.
+List<(String, String)> _filesBelow(LayoutFile dir) {
   final String root = Directory(dir.path).absolute.path;
   final List<FileSystemEntity> entries = Directory(
     root,
   ).listSync(recursive: true)..sort((a, b) => a.path.compareTo(b.path));
-  for (final e in entries) {
-    if (e is! File) continue;
-    // A staged path is `/`-separated whatever the host, as a short path is: a
-    // file listed beside this directory names the same destination.
-    final String rel = e.path
-        .substring(root.length + 1)
-        .replaceAll(Platform.pathSeparator, '/');
-    placed.link('$dest/$rel', e.path, '${dir.shortPath}/$rel');
-  }
+  return [
+    for (final e in entries)
+      if (e is File)
+        // A staged path is `/`-separated whatever the host, as a short path
+        // is: a file listed beside this directory names the same destination.
+        (
+          e.path
+              .substring(root.length + 1)
+              .replaceAll(Platform.pathSeparator, '/'),
+          e.path,
+        ),
+  ];
 }

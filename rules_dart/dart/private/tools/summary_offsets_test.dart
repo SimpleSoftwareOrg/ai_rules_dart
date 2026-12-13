@@ -123,15 +123,18 @@ void main() {
   }
 
   /// Analyzes a package `app` of [files] whose dependencies are the
-  /// [summaries], or the packages whose roots are in [sources].
+  /// [summaries], or the packages whose roots are in [sources]. [options] are
+  /// those of its `lib`.
   Future<({int code, String printed, bool stamped})> analyze(
     Directory dir,
     Map<String, String> files, {
     List<String> summaries = const [],
     Map<String, String> sources = const {},
+    String? options,
   }) async {
     final String root = dir.createTempSync('app').path;
     write(root, files);
+    if (options != null) write(root, {'analysis_options.yaml': options});
     writeConfig(root, {'app': root, ...sources});
     File(p.join(root, 'analysis_options.yaml')).writeAsStringSync('');
     final stamp = File(p.join(root, 'stamp'));
@@ -375,6 +378,99 @@ N? n;
       );
       expect(got.printed, contains('error - lib/d.dart:1:15 - '));
       expect(got.printed, contains('1 issue found.'));
+    });
+
+    // `dart analyze` does not open a library that is excluded, unless one it
+    // analyzes needs it.
+    group('an excluded library', () {
+      const unresolvable =
+          'int h(ArgumentError e) => e.name == null ? 0 : e.name.length;\n';
+      String excluding(String pattern) =>
+          'analyzer:\n  exclude:\n    - "$pattern"\n';
+
+      for (final pattern in ['gen', 'gen/**', '**/*.g.dart']) {
+        for (final (how, throwing) in [
+          ('analyzes', unresolvable),
+          ('links', unlinkable),
+        ]) {
+          test('that it $how fails nothing: $pattern', () async {
+            final files = {
+              'a.dart': 'int f() => 1;\n',
+              'gen/b.g.dart': '$throwing$warned',
+            };
+            final ({int code, String printed, bool stamped}) got =
+                await analyze(fresh(), files, options: excluding(pattern));
+            expect(got.printed, isNot(contains('failed on')));
+            expect(got.code, 0, reason: got.printed);
+            expect(got.stamped, isTrue);
+
+            // It does throw.
+            final ({int code, String printed, bool stamped}) all =
+                await analyze(fresh(), files);
+            expect(all.code, 1);
+            expect(all.printed, contains('failed on lib/gen/b.g.dart: '));
+          });
+        }
+      }
+
+      test('that an analyzed one imports fails nothing as its bodies are not '
+          'analyzed', () async {
+        final ({int code, String printed, bool stamped}) got = await analyze(
+          fresh(),
+          {
+            'a.dart': 'import "gen/b.dart";\nint f() => h(ArgumentError());\n',
+            'gen/b.dart': unresolvable,
+          },
+          options: excluding('gen/**'),
+        );
+        expect(got.code, 0, reason: got.printed);
+        expect(got.stamped, isTrue);
+      });
+
+      test('that an analyzed one needs and it cannot link is named', () async {
+        final ({int code, String printed, bool stamped}) got = await analyze(
+          fresh(),
+          {
+            'a.dart': 'import "gen/b.dart";\n$warned',
+            'c.dart': warned,
+            'gen/b.dart': '$unlinkable$warned',
+            // Excluded as well: not counted.
+            'gen/d.dart': 'import "b.dart";\n',
+          },
+          options: excluding('gen/**'),
+        );
+        expect(got.code, 1);
+        expect(got.stamped, isFalse);
+        expect(got.printed, contains('failed on lib/gen/b.dart: '));
+        expect(got.printed, contains('depend on it: 1 other files\n'));
+        expect(got.printed, contains('error - lib/c.dart:1:15 - '));
+        expect(got.printed, contains('1 issue found.'));
+      });
+
+      test('is named when a part of it is analyzed, and the other way '
+          'round', () async {
+        for (final (library, part) in [
+          ('gen/b.dart', 'p.dart'),
+          ('p.dart', 'gen/b.dart'),
+        ]) {
+          String to(String target, String from) =>
+              p.posix.relative(target, from: p.posix.dirname(from));
+          final ({int code, String printed, bool stamped}) got = await analyze(
+            fresh(),
+            {
+              'c.dart': warned,
+              library: 'part "${to(part, library)}";\n$unresolvable',
+              part: 'part of "${to(library, part)}";\n',
+            },
+            options: excluding('gen/**'),
+          );
+          expect(got.code, 1);
+          expect(got.stamped, isFalse);
+          expect(got.printed, contains('failed on lib/$library: '));
+          expect(got.printed, contains('error - lib/c.dart:1:15 - '));
+          expect(got.printed, contains('1 issue found.'));
+        }
+      });
     });
 
     test('a library to summarize is named', () async {

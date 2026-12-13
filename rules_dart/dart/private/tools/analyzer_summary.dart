@@ -16,7 +16,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:analyzer/dart/analysis/analysis_context.dart';
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
 import 'package:analyzer/dart/analysis/analysis_options.dart';
 import 'package:analyzer/dart/analysis/features.dart';
@@ -87,6 +86,7 @@ import 'package:rules_dart_worker/worker_tool_fs.dart';
 import 'analysis_baseline.dart';
 import 'analysis_cache.dart';
 import 'analysis_model.dart';
+import 'analyzed_files.dart';
 import 'analyzer_summary_lints.dart';
 import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
@@ -2091,13 +2091,16 @@ Future<int> _analyze(
   var kept = false;
   try {
     final DriverBasedAnalysisContext context = collection.contexts.single;
-    final List<String> analyzed =
+    final files = AnalyzedFiles(project, context);
+    final List<String> candidates =
         knownAnalyzed ??
-        _analyzedPaths(project, context, allowedSrcPaths: allowedSrcPaths);
+        _stagedPaths(project, allowedSrcPaths: allowedSrcPaths);
+    files.readOptions(candidates);
+    final List<String> analyzed = knownAnalyzed ?? files.among(candidates);
     if (knownAnalyzed == null &&
         !_checkExpectedSources((
           project: project,
-          context: context,
+          files: files,
           analyzed: analyzed,
           explicitSources: explicitSources,
           allowedSrcPaths: allowedSrcPaths,
@@ -2143,7 +2146,12 @@ Future<int> _analyze(
         ..fact('puts', store.puts);
     }
     if (findings == null) return _failed;
-    if (keep != null && store != null && findings.complete) {
+    // A session answers edits of Dart files for the files it opened with, and
+    // a new analysis context reports what the analyzer threw.
+    if (keep != null &&
+        store != null &&
+        findings.complete &&
+        !files.dependsOnLibraries) {
       keep((
         collection: collection,
         context: context,
@@ -3343,7 +3351,7 @@ _BaselineRead _readBaseline(AnalyzerArgs args, {required StringSink errSink}) {
 /// The staged sources one analyze request expects to find analyzed.
 typedef _ExpectedSources = ({
   String project,
-  DriverBasedAnalysisContext context,
+  AnalyzedFiles files,
   List<String> analyzed,
   List<String> explicitSources,
   Set<String>? allowedSrcPaths,
@@ -3382,15 +3390,17 @@ bool _checkExpectedSources(
       return false;
     }
     if (!p.isWithin(sources.project, expected) ||
-        (sources.context.contextRoot.isAnalyzed(expected) &&
-            !analyzedSet.contains(expected))) {
+        (sources.files.finds(expected) && !analyzedSet.contains(expected))) {
       errSink.writeln(
         'analyzer_summary: expected source was not analyzed: $expected',
       );
       return false;
     }
   }
-  if (!sources.analyzed.any((path) => path.endsWith('.dart'))) {
+  // A source that gets here without being analyzed is excluded by the user's
+  // options. `dart analyze` passes when that leaves nothing to check.
+  if (expectedDartFiles.isEmpty &&
+      !sources.analyzed.any((path) => path.endsWith('.dart'))) {
     errSink.writeln(
       'analyzer_summary: no Dart files were analyzed in ${sources.project}',
     );
@@ -3665,14 +3675,9 @@ bool _findingsFail(
   return fatalInfos && shown.any((f) => f.level == Severity.info);
 }
 
-/// Every Dart file and options file under the project that the analyzer
-/// analyzes, sorted. The staged tree's excludes apply, as they do to
-/// `dart analyze`.
-List<String> _analyzedPaths(
-  String project,
-  AnalysisContext context, {
-  Set<String>? allowedSrcPaths,
-}) {
+/// Every Dart file and options file under the project, but for those below
+/// `src` that [allowedSrcPaths] leaves out.
+List<String> _stagedPaths(String project, {Set<String>? allowedSrcPaths}) {
   final String srcDir = p.normalize(p.join(project, 'src'));
   final paths = <String>[];
   for (final FileSystemEntity entity in listTreeSync(
@@ -3690,10 +3695,8 @@ List<String> _analyzedPaths(
         continue;
       }
     }
-    if (!context.contextRoot.isAnalyzed(path)) continue;
     paths.add(path);
   }
-  paths.sort();
   return paths;
 }
 
