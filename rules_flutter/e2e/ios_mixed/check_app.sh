@@ -63,7 +63,9 @@ aquery_app() {
       if (lines[i] ~ /^  Target: /) target = substr(lines[i], 11)
       if (lines[i] ~ /^  Mnemonic: /) mnemonic = substr(lines[i], 13)
     }
-    print mnemonic, target
+    # The modules of the Xcode SDK (the system_sdk repository of rules_swift) compile once per host Xcode: 24 module interface
+    # actions with one Xcode, 44 with the next, whatever the app. They do not belong to the app, so they are not counted.
+    if (target !~ /system_sdk/) print mnemonic, target
   }' "$work/aquery.txt" > "$work/actions.txt"
 }
 

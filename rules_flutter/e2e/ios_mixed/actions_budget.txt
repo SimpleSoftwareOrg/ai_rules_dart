@@ -3,10 +3,12 @@
 # its budget fails the check; lower the number when the build gets smaller.
 # What the packages bring is what firebase_core reaches (3 packages, 10 targets); the pods are
 # google_maps_flutter_ios's (GoogleMaps, Google-Maps-iOS-Utils). Measured by `aquery`, not guessed.
+# The modules of the Xcode SDK (`system_sdk`) are not counted: their number follows the host's Xcode. None of the app's own
+# targets compiles a module interface or precompiles a C module, so those two budgets are 0.
 ObjcCompile 125
 ObjcLink 1
 SwiftCompile 5
-SwiftCompileModuleInterface 27
-SwiftPrecompileCModule 650
+SwiftCompileModuleInterface 0
+SwiftPrecompileCModule 0
 SwiftDumpAST 5
 Symlink 20
