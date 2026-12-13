@@ -1,0 +1,3 @@
+gazelle: dart: .: :old is removed, and with it what was set on it by hand: compile_mode.
+gazelle: dart: .: :old_cli is not the split's, so it stays as it is, but it names :app_z, which no longer exists. Correct it by hand.
+gazelle: dart: .: :suite is not the split's, so it stays as it is, but it names :a_test, which no longer exists. Correct it by hand.

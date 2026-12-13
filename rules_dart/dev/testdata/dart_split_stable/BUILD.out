@@ -6,6 +6,7 @@ dart_package_metadata(
     name = "layered_package",
     package_name = "layered",
     language_version = "3.4",
+    tags = ["dart_split_module"],
 )
 
 dart_library(
@@ -51,6 +52,7 @@ dart_library(
 
 dart_library(
     name = "layered",
+    tags = ["dart_split_module"],
     visibility = ["//visibility:public"],
     deps = [
         ":layered_api",

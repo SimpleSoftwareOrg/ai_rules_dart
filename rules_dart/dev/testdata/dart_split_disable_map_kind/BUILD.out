@@ -1,0 +1,13 @@
+load("//:defs.bzl", "my_binary", "my_library", "my_test")
+
+# gazelle:map_kind dart_library my_library //:defs.bzl
+# gazelle:map_kind dart_binary my_binary //:defs.bzl
+# gazelle:map_kind dart_test my_test //:defs.bzl
+# gazelle:dart_split_limit off
+
+my_binary(
+    name = "cli",
+    compile_mode = "exe",
+    main = "bin/main.dart",
+    deps = ["//lib:app"],
+)

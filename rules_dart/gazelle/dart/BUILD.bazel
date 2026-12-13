@@ -13,6 +13,7 @@ go_library(
         "resolve.go",
         "split.go",
         "split_graph.go",
+        "split_ownership.go",
     ],
     importpath = "github.com/aran/rules_dart/gazelle/dart",
     visibility = ["//visibility:public"],

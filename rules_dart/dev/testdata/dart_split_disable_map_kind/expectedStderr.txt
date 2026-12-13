@@ -1,0 +1,2 @@
+gazelle: dart: .: dart_split_limit is off, so the 2 split modules, their binaries and tests, the app target and app_package are removed; the per-directory rules replace them.
+gazelle: dart: .: rules that are not the split's stay, but their files are in directories that have BUILD files of their own now: :cli. Move the rules there.

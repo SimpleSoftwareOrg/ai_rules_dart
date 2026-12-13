@@ -1,0 +1,1 @@
+Names of other rules. `other` declares another Dart package, so the modules use metadata of their own. A `dart_binary` has the name of the package, so there is no library `app`, and Gazelle says so. `main` is a script, so `bin/main.dart` has only the rule `app`; `b_test` is a script that has nothing to do with `test/b_test.dart`, whose rule gets another name.

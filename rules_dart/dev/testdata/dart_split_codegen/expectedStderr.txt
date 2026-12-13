@@ -1,0 +1,2 @@
+gazelle: dart: .: # gazelle:dart_split_limit is ignored, because the package has code generation (dart_build_runner), which writes its rules as one library. Add `# gazelle:dart_build_runner off` to split it.
+gazelle: dart: .: the package has code generation, so the 2 split modules and app_package are removed; its one library replaces them.

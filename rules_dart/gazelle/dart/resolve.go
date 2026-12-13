@@ -22,8 +22,8 @@ func (d *dartLang) Imports(c *config.Config, r *rule.Rule, f *rule.File) []resol
 	}
 	// A split module is found by the libraries it owns, not by its own name,
 	// which could be a pub package's.
-	if hasTag(r, splitTag) {
-		return moduleSpecs(r, f)
+	if isModule(c, r) {
+		return moduleSpecs(c, r, f)
 	}
 	specs := []resolve.ImportSpec{
 		{Lang: dartName, Imp: r.Name()},

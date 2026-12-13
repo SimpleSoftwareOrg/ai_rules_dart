@@ -7,6 +7,7 @@ dart_package_metadata(
     name = "split_pkg_package",
     package_name = "split_pkg",
     language_version = "3.11",
+    tags = ["dart_split_module"],
 )
 
 dart_library(
@@ -47,6 +48,7 @@ dart_library(
 
 dart_library(
     name = "split_pkg",
+    tags = ["dart_split_module"],
     visibility = ["//visibility:public"],
     deps = [
         ":split_pkg_core",

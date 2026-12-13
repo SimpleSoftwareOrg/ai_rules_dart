@@ -6,6 +6,7 @@ dart_package_metadata(
     name = "offpkg_package",
     package_name = "offpkg",
     language_version = "3.4",
+    tags = ["dart_split_module"],
 )
 
 dart_library(
@@ -21,6 +22,7 @@ dart_library(
 
 dart_library(
     name = "offpkg",
+    tags = ["dart_split_module"],
     visibility = ["//visibility:public"],
     deps = [":offpkg_lib"],
 )
