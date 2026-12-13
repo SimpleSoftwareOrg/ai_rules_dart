@@ -95,6 +95,12 @@ jobs:
       id-token: write
     env:
       ROLE: ${{ inputs.role || 'supervisor' }}
+      # No command in the background: the action ends the session at its first result message, so an
+      # agent that ended its turn to wait for one was cut off there (#248, #275). Commands run in the
+      # foreground, 10 minutes by default and up to 90 when the agent asks for it.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+      BASH_DEFAULT_TIMEOUT_MS: "600000"
+      BASH_MAX_TIMEOUT_MS: "5400000"
     steps:
       # A label event and a sweep can start the same role for the same issue seconds apart, before
       # either sees the other's run. The second waits in the concurrency group above and would then
@@ -168,7 +174,8 @@ jobs:
             --allowedTools Bash,Read,Edit,Write,Glob,Grep,TodoWrite,WebFetch
       # An agent can end its turn with its work committed and not pushed, for example while a check it
       # put in the background still ran (#248: 15 minutes of work and no pull request, as a green
-      # run). The same session is told so and goes on, once. Not when a commit touches
+      # run). A new session goes on from the workspace, once (a resumed one answered for the old
+      # background command first, and the action stopped it there after 0 turns: #275). Not when a commit touches
       # .github/workflows/: the Claude App cannot push that, and the next step keeps it.
       - name: Did the agent end before it pushed
         id: ended
@@ -185,7 +192,7 @@ jobs:
           fi
           echo "resume=true" >> "$GITHUB_OUTPUT"
       - name: Let it finish
-        if: steps.ended.outputs.resume == 'true' && steps.claude.outputs.session_id != ''
+        if: steps.ended.outputs.resume == 'true'
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -193,13 +200,24 @@ jobs:
           additional_permissions: |
             actions: read
           prompt: |
-            You ended your turn with work that is not pushed: `git status` and
-            `git log HEAD --not --remotes=origin` show it. Nothing you left in the background is
-            running for you any more. Finish the role as .github/agents/${{ env.ROLE }}.md says, in the
-            foreground: the checks that are still open, the push, and the pull request or its comment.
-            If the work must not be pushed, say why in a comment on the issue or pull request.
+            You are the `${{ env.ROLE }}` agent of ${{ github.repository }}, which AI agents develop
+            with no person in the loop. A session of this role before you did part of the work in this
+            workspace and ended before it pushed: `git status`, `git diff` and
+            `git log HEAD --not --remotes=origin` show it. Read .github/agents/policy.md, then
+            .github/agents/${{ env.ROLE }}.md, look at what is there, and finish the role: what the
+            reason still asks for, the checks, the push, and the pull request or its comment. If the
+            work must not be pushed, say why in a comment on the issue or pull request.
+
+            REPO=${{ github.repository }}
+            ISSUE=${{ inputs.issue }}
+            PR=${{ inputs.pr }}
+            REASON=${{ inputs.reason }}
+            ATTEMPT=${{ inputs.attempt }}
+            MAX_FIXES=${{ vars.AGENT_MAX_FIXES || '5' }}
+            TRUSTED=${{ inputs.trusted }}
+            RUNNER=${{ runner.os }}/${{ runner.arch }}
+            RUN_URL=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           claude_args: >-
-            --resume ${{ steps.claude.outputs.session_id }}
             --max-turns 120
             --allowedTools Bash,Read,Edit,Write,Glob,Grep,TodoWrite,WebFetch
       # The Claude App may not push a change under .github/workflows/, and a run that stops early
