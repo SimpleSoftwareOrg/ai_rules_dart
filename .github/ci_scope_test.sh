@@ -29,7 +29,7 @@ expect "dart: flutter-only PR" dart 0 inert $'rules_flutter/flutter/defs.bzl\nru
 expect "dart: release workflows" dart 0 inert $'.github/workflows/dart-release.yaml\n.github/workflows/dart-floor-pr.yaml\n.github/workflows/floor_pr.sh\n.github/workflows/floor_pr_test.sh'
 expect "dart: macos classifiers incl. legs" dart 0 inert $'.github/macos_relevance_legs.sh\n.github/macos_relevance_legs.txt\n.github/macos_relevance_legs_test.sh\n.github/macos_inert_paths.txt'
 expect "dart: ops and root notes" dart 0 inert $'ops/ci-runner/Dockerfile\nRELEASING.md\nREADME.md\n.bcr/metadata.json'
-expect "dart: the agent pipeline" dart 0 inert $'.github/agents/policy.md\n.github/agents/review.md\n.github/workflows/agent-dispatch.yaml\n.github/workflows/agent-run.yaml\n.github/workflows/agent-review.yaml\n.github/workflows/runner-route.yaml'
+expect "dart: the agent pipeline" dart 0 inert $'.github/agents/policy.md\n.github/agents/review.md\n.github/workflows/agent-dispatch.yaml\n.github/agents/pipeline.py\n.github/workflows/runner-route.yaml'
 expect "flutter: the agent pipeline" flutter 0 inert $'.github/agents/implement.md\n.github/workflows/agent-dispatch.yaml\n.github/workflows/runner-route.yaml'
 expect "dart: another .github/agents neighbour stays relevant" dart 1 "relevant .github/agentsx/a.sh" ".github/agentsx/a.sh"
 expect "dart: rules_dart source" dart 1 "relevant rules_dart/dart/defs.bzl" $'rules_flutter/flutter/defs.bzl\nrules_dart/dart/defs.bzl'
@@ -207,7 +207,7 @@ $(git -C "$r" ls-files "$mod/*BUILD" "$mod/*BUILD.bazel" "$mod/*e2e.yaml" "$mod/
   hits="$hits
 $(git -C "$r" ls-files '*.bzl' ':!:rules_dart/third_party' ':!:rules_flutter/flutter/tests/swiftpm_package_test.bzl' | (cd "$r" && xargs grep -nHF -f "$quoted" 2>/dev/null) | grep -vE "$nocomment" || true)"
   hits="$hits
-$(git -C "$r" ls-files 'rules_*/*.dart' 'rules_*/*.py' '.github/*.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_flutter/ai-docs/performance/harness/*' | (cd "$r" && xargs grep -nHE "ai-docs|\.md['\"\`]|\*\.md|closed_outlines_survey" 2>/dev/null; cd "$r" && git ls-files 'rules_*/*.dart' 'rules_*/*.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_flutter/ai-docs/performance/harness/*' | xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
+$(git -C "$r" ls-files 'rules_*/*.dart' 'rules_*/*.py' '.github/*.py' ':!:.github/agents/*' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_flutter/ai-docs/performance/harness/*' | (cd "$r" && xargs grep -nHE "ai-docs|\.md['\"\`]|\*\.md|closed_outlines_survey" 2>/dev/null; cd "$r" && git ls-files 'rules_*/*.dart' 'rules_*/*.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_flutter/ai-docs/performance/harness/*' | xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
   # a glob in the BUILD file of a directory that holds an inert path, or contains one
   git -C "$r" ls-files | grep -v '^\.github/ci_scope_fixtures/' | while IFS= read -r f; do
     case "$f" in *.md | */ai-docs/* | */docs/*.md | rules_dart/tools/closed_outlines_survey.sh) ;; *) continue ;; esac

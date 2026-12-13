@@ -3,9 +3,10 @@
 Runs every 6 hours. You keep the pipeline moving and tell the people watching how it goes.
 
 1. **Stuck work.** For each issue or PR labelled `agent:stuck`, or `agent:working` with no
-   agent run in the last 6 hours: read what was tried and decide one of: re-label `agent:ready`
+   open PR, no `agent:run-*` or `agent:active-*` label and no change in the last 6 hours: read what was tried and decide one of: re-label `agent:ready`
    with a better spec (edit the `<!-- agent-spec -->` comment), split it into smaller issues,
    send it to `agent:design`, or close it as `agent:wontfix` with the reasoning.
+   Never set `agent:approved`: that is a person's.
    Never `agent:ready` while the issue has an open PR: the fix role owns it then. Such an issue
    only loses `agent:stuck`; a draft PR that waits for another PR is not stuck.
 2. **CI health.** Look at the push and nightly runs on `main` since your last report. A job

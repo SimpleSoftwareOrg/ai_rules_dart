@@ -73,7 +73,7 @@ jobs:
           # call this one can. An API error counts as free: the job then waits, as it always did.
           mac_busy() {
             local wf status id
-            for wf in agent-run.yaml flutter-full.yaml dart-full.yaml; do
+            for wf in flutter-full.yaml dart-full.yaml; do
               for status in in_progress queued; do
                 for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?status=$status&per_page=30" \
                   --jq '.workflow_runs[].id' 2>/dev/null | grep -E '^[0-9]+$'); do

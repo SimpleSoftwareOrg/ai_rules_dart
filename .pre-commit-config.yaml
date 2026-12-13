@@ -168,6 +168,15 @@ repos:
         language: system
         files: ^\.github/(macos_relevance_legs(_test)?\.(sh|txt)|macos_relevance\.sh|macos_inert_paths\.txt|workflows/flutter-full\.yaml)$
         pass_filenames: false
+  # The agent pipeline's rules (who can start a session, what an approval takes): no network, under a second.
+  - repo: local
+    hooks:
+      - id: agent-pipeline-test
+        name: agent pipeline tests
+        entry: python3 .github/agents/pipeline_test.py
+        language: system
+        files: ^\.github/agents/pipeline(_test)?\.py$
+        pass_filenames: false
   # A job that calls a reusable workflow must grant what that workflow's jobs ask for, or the run dies with
   # `startup_failure` (rules_flutter v0.48.0): .github/workflow_permissions_test.py reads every workflow.
   - repo: local

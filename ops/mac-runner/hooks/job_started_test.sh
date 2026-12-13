@@ -22,7 +22,7 @@ check() {
     echo "FAIL $1: exit $rc, cache $cache (want $3, $4)"; fails=$((fails + 1))
   fi
 }
-check "second instance, an agent run" "$wf/agent-run.yaml@refs/heads/main" 0 kept
+check "second instance, another job" "$wf/dart-full.yaml@refs/heads/main" 0 kept
 check "second instance, a sweep" "$wf/agent-dispatch.yaml@refs/heads/main" 0 kept
 touch "$t/hooks/owns-xcode"
 check "Xcode instance, an Xcode job" "$wf/flutter-full.yaml@refs/heads/main" 0 gone
@@ -35,7 +35,7 @@ echo refs/heads/ci/try > "$t/hooks/allow-refs"
 check "an allowed branch" "$wf/flutter-full.yaml@refs/heads/ci/try" 0 gone
 check "a branch extending an allowed one" "$wf/flutter-full.yaml@refs/heads/ci/try-2" 1 kept
 env -i PATH="$t/bin:/usr/bin:/bin" HOME="$t/home" TMPDIR="$t/tmp" GITHUB_REPOSITORY=Mivr/ai_rules_dart GITHUB_ENV="$t/env" \
-  GITHUB_WORKFLOW_REF="$wf/agent-run.yaml@refs/heads/main" bash -e "$t/hooks/job_started.sh" >/dev/null 2>&1
+  GITHUB_WORKFLOW_REF="$wf/dart-full.yaml@refs/heads/main" bash -e "$t/hooks/job_started.sh" >/dev/null 2>&1
 grep -qx GIT_CONFIG_NOSYSTEM=1 "$t/env" || { echo "FAIL the job's git reads the system config (the keychain helper)"; fails=$((fails + 1)); }
 [ "$fails" = 0 ] && echo "job_started_test: ok"
 exit "$((fails > 0))"

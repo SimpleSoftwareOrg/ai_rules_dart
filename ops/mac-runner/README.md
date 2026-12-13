@@ -68,10 +68,10 @@ Bazel servers and, only while the SSD has under 100 GB free, deletes caches olde
 
 ## Runner labels
 
-- `ai-rules-mac`: the first instance only. Jobs that need the Mac itself (Full's macOS legs,
-  `agent:macos` agent runs) through `.github/workflows/runner-route.yaml`.
-- `ai-rules-agent`: both instances. The light agent roles (triage, design, design-review) of
-  trusted issues, which `agent-run.yaml` accepts only for those roles with `trusted=true`.
+- `ai-rules-mac`: the first instance only. Jobs that need the Mac itself (Full's macOS legs)
+  through `.github/workflows/runner-route.yaml`.
+- `ai-rules-agent`: both instances. The dispatcher's sweeps (`agent-dispatch.yaml`), a few seconds each.
+  No agent runs on a runner: they are Claude cloud sessions (`ops/claude-cloud/`).
 
 Add a label with `gh api -X POST repos/Mivr/ai_rules_dart/actions/runners/<id>/labels -f 'labels[]=<label>'`
 or at registration (`config.sh --labels`).
