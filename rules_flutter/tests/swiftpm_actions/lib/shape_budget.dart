@@ -20,7 +20,7 @@ DartKernel 9
 DartKernelLink 1
 DartOutlineStable 8
 DartPatchSnapshot 2
-FileWrite 68
+FileWrite 58
 FlutterAssets 1
 FlutterIOSDebugAssets 1
 FlutterIOSStubDylib 1
@@ -41,9 +41,9 @@ SourceSymlinkManifest 1
 StoryboardCompile 2
 StoryboardLink 2
 SwiftCompile 4
-SwiftCompileModuleInterface 22
+SwiftCompileModuleInterface 12
 SwiftDumpAST 4
-SwiftPrecompileCModule 304
+SwiftPrecompileCModule 295
 SwiftStdlibCopy 1
 Symlink 20
 SymlinkTree 1
