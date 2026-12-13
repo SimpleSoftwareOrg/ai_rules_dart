@@ -15,8 +15,9 @@ Measured on `e2e/ios_spm_model` in [ai-docs/performance/ios-spm-vs-stock.md](../
 | Clean, empty `--disk_cache` | 34.6 |
 | Clean, `--disk_cache` filled by an earlier build of the same sources | 5.8 |
 
-The share of the 34.6 s that is the Swift worker is not measured on a setup that uses the released
-tools (tracked in #304).
+The share of the clean build that is the Swift worker, measured with the tool groups cached apart
+(same document, issue #311): all tools cached 23.1 s, only the Swift worker cached 28.6 s, only the
+Dart tools cached 34.2 s (the setup of a released user), none 35.3 s; stock 25.5 to 26.6 s.
 
 ## Set it up
 
