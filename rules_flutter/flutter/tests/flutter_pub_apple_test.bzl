@@ -517,6 +517,9 @@ def _swiftpm_plugin_keeps_its_library_in_a_model_app_test_impl(ctx):
     # A plugin whose SwiftPM products resolved is built from its packages in a model app, beside the pods'.
     asserts.false(env, branch in with_apple_swiftpm_deps(libs, "p", [], ["@deps__x//:X"]))
     asserts.true(env, branch in with_apple_swiftpm_deps(libs, "p", [], []))
+
+    # The stand-in of a refused side is no package: a pod-built plugin must not reach it in a model app.
+    asserts.true(env, branch in with_apple_swiftpm_deps(libs, "p", [], [":p_apple_ios_unbuildable"], own_library = False))
     return unittest.end(env)
 
 _swiftpm_plugin_keeps_its_library_in_a_model_app_test = unittest.make(_swiftpm_plugin_keeps_its_library_in_a_model_app_test_impl)
