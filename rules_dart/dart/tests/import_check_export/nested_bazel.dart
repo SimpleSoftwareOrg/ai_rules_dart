@@ -11,6 +11,24 @@ const _grace = Duration(seconds: 3);
 /// How long a killed server gets to end.
 const _killWait = Duration(seconds: 15);
 
+/// [limit], or what is left until [end] if that is less.
+///
+/// Throws a [StateError] if too little is left to run a command at all.
+Duration limitBefore(
+  Duration end,
+  Duration limit, {
+  required Duration elapsed,
+}) {
+  final Duration left = end - elapsed;
+  if (left < const Duration(seconds: 10)) {
+    throw StateError(
+      'No time left for a nested Bazel command: '
+      'the ones before it took ${elapsed.inSeconds} s.',
+    );
+  }
+  return left < limit ? left : limit;
+}
+
 /// Flags that make the Bazel server write thread dumps of itself while a
 /// command runs under [limit]: two of them before the limit passes.
 ///

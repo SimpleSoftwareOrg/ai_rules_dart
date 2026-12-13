@@ -72,6 +72,17 @@ void main() {
     fail('$args ended');
   }
 
+  test('a limit ends in time for the report', () {
+    Duration limit(int elapsed) => limitBefore(
+      const Duration(seconds: 780),
+      const Duration(seconds: 600),
+      elapsed: Duration(seconds: elapsed),
+    );
+    expect(limit(100), const Duration(seconds: 600));
+    expect(limit(490), const Duration(seconds: 290));
+    expect(() => limit(775), throwsStateError);
+  });
+
   test('a command that ends gives its exit code and output', () async {
     final ProcessResult result = await run(['ok'], const Duration(minutes: 1));
     expect(result.exitCode, 7);

@@ -6,10 +6,17 @@ import 'package:test/test.dart';
 
 import 'nested_bazel.dart';
 
-/// The limit of one nested Bazel command. The slowest one, the first build with
-/// its fetches, takes up to 100 s on a Windows runner; Bazel ends this test
-/// after 900 s, without saying what the nested command was doing.
-const _limit = Duration(minutes: 5);
+/// The limit of one nested Bazel command: the first build takes up to 100 s on
+/// a Windows runner, and a runner can be 5 times slower than usual.
+const _limit = Duration(minutes: 10);
+
+/// When the commands of the tests, and then the cleanup, have to be done, so
+/// that a hang is reported before Bazel ends this test after 900 s. Killing a
+/// hung server takes about 20 s more.
+const _testsEnd = Duration(seconds: 780);
+const _cleanupEnd = Duration(seconds: 850);
+
+final _clock = Stopwatch();
 
 typedef _Build = Future<ProcessResult> Function(List<String> targets);
 
@@ -56,6 +63,7 @@ final RegExp _msysDrive = RegExp(r'^/([A-Za-z])(/.*)?$');
 /// nested Bazel uses its own short output base, so it never waits on the outer
 /// server.
 void main(List<String> args) {
+  _clock.start();
   final String root = _workspaceRoot(args.first);
   late final Directory scratch;
   late final _BazelConfig bazel;
@@ -169,7 +177,8 @@ void _registerExeMirrorsTest(_Build build) {
 
 /// Hangs a real server by loading a package that never ends, for what
 /// `nested_bazel_test` cannot show with a stand-in: that the report has a
-/// thread dump on every platform, and that no server is left.
+/// thread dump on every platform, and that the server is killed. The stand-in
+/// is a child of its client and dies with it; a real server is not.
 void _registerHangTest(
   _BazelConfig Function() bazel,
   Directory Function() scratch,
@@ -227,20 +236,24 @@ Future<ProcessResult> _spawnBazel(
   _BazelConfig config,
   List<String> commandArgs, {
   Duration limit = _limit,
-}) => runNestedBazel(
-  config.executable,
-  [
-    ...config.startupArgs,
-    commandArgs.first,
-    ...threadDumpFlags(limit),
-    ...commandArgs.skip(1),
-  ],
-  outputBase: config.outputBase,
-  limit: limit,
-  workingDirectory: config.workingDirectory,
-  environment: config.environment,
-  runInShell: config.runInShell,
-);
+  Duration end = _testsEnd,
+}) {
+  final Duration granted = limitBefore(end, limit, elapsed: _clock.elapsed);
+  return runNestedBazel(
+    config.executable,
+    [
+      ...config.startupArgs,
+      commandArgs.first,
+      ...threadDumpFlags(granted),
+      ...commandArgs.skip(1),
+    ],
+    outputBase: config.outputBase,
+    limit: granted,
+    workingDirectory: config.workingDirectory,
+    environment: config.environment,
+    runInShell: config.runInShell,
+  );
+}
 
 Future<void> _cleanup(_BazelConfig config, Directory scratch) async {
   try {
@@ -248,8 +261,10 @@ Future<void> _cleanup(_BazelConfig config, Directory scratch) async {
       final ProcessResult expunge = await _spawnBazel(config, [
         'clean',
         '--expunge',
-      ]);
-      if (expunge.exitCode != 0) await _spawnBazel(config, ['shutdown']);
+      ], end: _cleanupEnd);
+      if (expunge.exitCode != 0) {
+        await _spawnBazel(config, ['shutdown'], end: _cleanupEnd);
+      }
     }
   } on ProcessException catch (e) {
     stderr.writeln('nested bazel shutdown failed: ${e.message}');
