@@ -433,6 +433,8 @@ These are true of the tree and are not yet fixed. Do not describe them as done.
   own code from the pubspec, and the migration from the attribute-based rules.
 - [`swiftpm-model.md`](swiftpm-model.md): the SwiftPM model design and the measurements behind
   [ADR 0008](adr/0008-swiftpm-model-from-pin.md).
+- [`swiftpm-user-guide.md`](swiftpm-user-guide.md): building an iOS app whose plugins use Swift Package
+  Manager: pin, what to commit, updating, what is refused, the limits.
 - [`dependencies.md`](dependencies.md): dependency floors and the Maven lock
   file.
 - [`flutter-sdk-versions.md`](flutter-sdk-versions.md): SDK pins, version

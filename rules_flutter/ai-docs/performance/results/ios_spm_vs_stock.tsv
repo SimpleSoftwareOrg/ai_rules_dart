@@ -1,0 +1,13 @@
+case	side	median_s	min_s	max_s	runs
+clean_downloads	stock	25.6	25.1	27.1	5
+clean_downloads	rules	34.6	33.5	34.9	5
+clean_warm_cache	stock	24.6	24.2	25.6	5
+clean_warm_cache	rules	5.8	5.8	6.5	5
+nothing_changed	stock	9.8	9.6	10.1	5
+nothing_changed	rules	0.1	0.1	0.3	5
+dart_edit	stock	10.7	10.5	10.8	5
+dart_edit	rules	0.6	0.6	0.6	5
+swift_edit	stock	10.2	10.0	10.3	5
+swift_edit	rules	unmeasured	-	-	0
+plugin_added	stock	12.2	11.9	14.6	5
+plugin_added	rules	unmeasured	-	-	0

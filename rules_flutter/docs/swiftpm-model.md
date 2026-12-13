@@ -406,8 +406,10 @@ and so it is here:
 | Remote cache: no absolute path or host name in an action | named roots; the model has no leading `/`; `describe`'s absolute paths are rewritten by the pin | 2 (model), 8 (command lines) |
 | Against stock `flutter build ios` | clean, no-op and one-file-edit wall times of the #230 reference app | 11 |
 
-Wall times against stock **cannot be measured in this PR**: the #230 reference app does not exist yet
-and nothing builds from the model. They are slice 11; this PR records no number for them.
+Wall times against stock are in [`ai-docs/performance/ios-spm-vs-stock.md`](../ai-docs/performance/ios-spm-vs-stock.md)
+(slice 11), measured on the two-plugin app, not the #230 reference app. With a warm disk cache, nothing
+changed and one Dart edit the rules are faster; a clean build with only the downloads present is slower.
+The one-Swift-edit and plugin-added cases are measured for stock only.
 
 ## Slices
 

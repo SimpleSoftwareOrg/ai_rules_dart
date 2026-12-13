@@ -1,0 +1,102 @@
+# iOS plugins with Swift Package Manager: from an app to a build
+
+Stock Flutter builds an iOS app's plugins with Swift Package Manager (SwiftPM) by default. The rules
+build the same plugins without running SwiftPM at build time: `bazel run //:swiftpm_pin` lets SwiftPM
+evaluate the packages once and writes the result to `swiftpm_model.json`, which you check in, and a build
+reads that file. The design is [swiftpm-model.md](swiftpm-model.md) and
+[ADR 0008](adr/0008-swiftpm-model-from-pin.md). This page is the way through, for an app that has plugins.
+Every command below was run, on macOS with Xcode 27.2 and Flutter 3.47.7, on `e2e/ios_spm_model`
+(`firebase_core` and `firebase_messaging`); the outputs quoted are what it printed.
+
+## Set it up
+
+1. Have the stock project: `ios/` as `flutter create --platforms=ios .` writes it, and the plugins in
+   `pubspec.yaml`. Then `flutter pub get`, which writes `.flutter-plugins-dependencies` and
+   `ios/Flutter/ephemeral/Packages/...` (the pin reads both).
+2. In `BUILD.bazel` declare the pin next to the app:
+
+   ```starlark
+   load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app", "flutter_swiftpm_pin")
+
+   flutter_swiftpm_pin(name = "swiftpm_pin")
+   ```
+
+3. In `MODULE.bazel` give the hub the file: `flutter.pub(name = "deps", lock = "//:pubspec.lock",
+   swiftpm_model = "//:swiftpm_model.json")`, and `use_repo` the repositories it names (one per package
+   source and one per plugin; `e2e/ios_spm_model/MODULE.bazel` is the example).
+4. Pin: `bazel run //:swiftpm_pin`. It needs a Swift toolchain (Xcode). It printed
+   `swiftpm_pin: evaluated 15, from cache 0 (6.4s)` and wrote `swiftpm_model.json`.
+5. Build: `bazel build //:app -c dbg --ios_multi_cpus=sim_arm64`.
+
+## What to commit
+
+`swiftpm_model.json`, `pubspec.lock`, and the app's `Package.resolved`
+(`ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved`) with `MODULE.bazel` and `BUILD.bazel`.
+The model records the hash of `Package.resolved` and of each plugin's `Package.swift`, so `--check` finds a stale model without a Mac.
+The checked-in model is canonical JSON: the pin writes it with one-space indentation, and a formatter may
+re-indent it. The pin then writes equal data (read as JSON, the checked-in file and a fresh pin of
+the same app were equal), and the check reads data, not bytes.
+
+## Is the model current?
+
+`bazel run //:swiftpm_pin -- --check` evaluates nothing and needs no Swift toolchain, so CI on Linux can
+run it. For the current model it printed:
+
+```
+swiftpm_pin: swiftpm_model.json is current. It was pinned with Swift 6.4.2; --check does not run Swift, ...
+```
+
+After `firebase_core` went from 5.1.0 to 5.2.0 in `pubspec.yaml` and `flutter pub get`, it printed, and
+failed:
+
+```
+swiftpm_pin: swiftpm_model.json is stale:
+  flutter_pub:firebase_core/ios/firebase_core/Package.swift has changed (sha256 is now c688..., the model was pinned from 3be0...)
+Pin again and commit the result:
+  bazel run //:swiftpm_pin
+```
+
+**The build does not run this check.** Built in that state, `bazel build //:app` succeeded and built the
+packages of the old model. Run `--check` where you run your tests, so a model older than the lock is a red
+check and not a silent build of old packages.
+
+## Updating a package
+
+Change the plugin in `pubspec.yaml`, `flutter pub get`, `bazel run //:swiftpm_pin`, check in the model and
+the lock, build. Moving `firebase_core` to 5.2.0 alone was refused by SwiftPM, and the pin said so and
+wrote nothing:
+
+```
+error: Dependencies could not be resolved because 'firebase_core-5.2.0' depends on 'firebase-ios-sdk' 13.2.0
+and 'firebase_messaging-17.0.1' depends on 'firebase-ios-sdk' 13.1.1.
+```
+
+Moving both plugins (`firebase_messaging` 17.1.0) pinned
+(`evaluated 5, from cache 10`: a package whose manifests are unchanged is not evaluated again), checked as
+current, and built (32 actions re-run: the packages that changed, and what depends on them).
+
+## Mixed pods and packages
+
+A plugin with a `Package.swift` for iOS goes to `swiftpm_model.json`; one that has only a podspec goes to
+`apple_model.json` ([ios-pods-from-model.md](ios-pods-from-model.md)); an app can have both files, as a
+stock app can have both. A plugin in the wrong file, or one native library reached through both, is an
+error that names the plugin and the fix: [swiftpm-model.md, "Mixed mode"](swiftpm-model.md#mixed-mode-both-models-in-one-app).
+This page did not build a mixed app.
+
+## What is refused, and what is not built
+
+The pin refuses rather than guesses (the list is in [swiftpm-model.md](swiftpm-model.md#the-pin-step-slice-2)):
+a build-configuration condition, a target or setting kind the model cannot hold, a package from a local
+path, an absolute path in the output, and a target with a resource that stock compiles (asset catalogs,
+storyboards, `.xcstrings`, Core Data models, `.metal`).
+
+## Limits
+
+- The app of `e2e/ios_spm_model` builds two of the six plugins of `e2e/ios_spm`
+  ([the list](swiftpm-model.md#the-app-has-two-of-the-six-plugins)).
+- The pin needs a Mac with Xcode; `--check` needs no Swift toolchain.
+- A plugin's own resource bundle is not built
+  ([why](swiftpm-model.md#a-plugins-own-resource-bundle-is-missing)).
+- A simulator build is one architecture (`--ios_multi_cpus=sim_arm64`); stock's is `x86_64,arm64`.
+- Times against stock, and where the rules are slower, are in
+  [ai-docs/performance/ios-spm-vs-stock.md](../ai-docs/performance/ios-spm-vs-stock.md).
