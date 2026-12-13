@@ -2100,7 +2100,9 @@ Future<int> _analyze(
     for (final path in analyzed) {
       if (path.endsWith('.dart')) await context.driver.getUnitElement(path);
     }
-    requirements?.keepHashes(context.driver);
+    requirements
+      ?..keepHashes(context.driver)
+      ..useReplaced(context.driver);
     cache.timing?.lap('load');
     final byFile = <String, List<AnalysisFinding>>{};
     final List<AnalysisFinding>? findings = await _collectAnalyzeFindings(

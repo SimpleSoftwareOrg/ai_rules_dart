@@ -22,7 +22,7 @@ import 'package:analyzer/src/summary2/linked_element_factory.dart'
 import 'package:analyzer/src/util/performance/operation_performance.dart'
     show OperationPerformanceImpl;
 
-import 'analysis_cache.dart' show SaltedByteStore;
+import 'analysis_cache.dart' show SaltedByteStore, StoredEntry;
 
 /// What the linked cycles and the diagnostics of a session's libraries
 /// require of other libraries.
@@ -57,6 +57,12 @@ final class LibraryRequirements {
 
   _Digest? _diagnostics;
 
+  /// The cycle [reachedBy] is loading, the only one whose link may be one
+  /// that was replaced. A part without a library the analyzer loads as a
+  /// library of its own, twice over, and must find the link it just stored:
+  /// it cannot link a library it has.
+  LibraryCycle? _loading;
+
   /// The cycles the last [reachedBy] loaded.
   int lastLoaded = 0;
 
@@ -71,6 +77,43 @@ final class LibraryRequirements {
     } else if (key.endsWith(_diagnosticsDigest)) {
       _diagnostics = _Digest(key, _store.library, bytes);
     }
+  }
+
+  /// Has the store give [driver] an entry that was replaced once that holds
+  /// again and the one that replaced it does not.
+  void useReplaced(AnalysisDriver driver) {
+    _store.takesReplaced =
+        (String key, {required StoredEntry was, required StoredEntry now}) {
+          // The driver makes another for a new library context.
+          final LinkedElementFactory factory =
+              driver.libraryContext.elementFactory;
+          final _Entry Function(Uint8List) read = key.endsWith('.linked')
+              ? _readCycle
+              : _readDiagnostics;
+          final LibraryCycle? cycle = _loading;
+          if (key.endsWith('.linked') && key != cycle?.linkedKey) return false;
+          bool ofFiles(_Entry entry) =>
+              entry.signature == null ||
+              entry.signature == cycle!.nonTransitiveApiSignature;
+          bool digestHolds(StoredEntry stored, _Entry entry) {
+            final RequirementsManifestDigest digest =
+                RequirementsManifestDigest.fromBytes(stored.digest);
+            return digest.bundleId == entry.id && digest.isSatisfied(factory);
+          }
+
+          final _Entry newer = read(now.entry);
+          if (ofFiles(newer) && digestHolds(now, newer)) return false;
+          final _Entry older = read(was.entry);
+          return ofFiles(older) &&
+              (digestHolds(was, older) ||
+                  RequirementsManifest.fromBytes(
+                        older.requirements,
+                      ).isSatisfied(
+                        elementFactory: factory,
+                        performance: OperationPerformanceImpl('requirements'),
+                      ) ==
+                      null);
+        };
   }
 
   /// Asks [driver] for the diagnostics of the library file at [path] with
@@ -148,7 +191,9 @@ final class LibraryRequirements {
         }
         loaded.add(cycle);
         _signatures[_digestKey(cycle)] = cycle.nonTransitiveApiSignature;
+        _loading = cycle;
         await driver.getUnitElement(cycle.libraries.first.file.path);
+        _loading = null;
         final LinkedElementFactory factory =
             driver.libraryContext.elementFactory;
         for (final LibraryFileKind library in cycle.libraries) {
@@ -196,8 +241,9 @@ final class LibraryRequirements {
     final String library = _store.library;
     _store.library = digest.library;
     try {
-      final Uint8List? entryBytes = _store.get(digest.entryKey);
-      final Uint8List? digestBytes = _store.get(digest.key);
+      // Not one it replaced: [digest] says nothing of that.
+      final Uint8List? entryBytes = _store.getChosen(digest.entryKey);
+      final Uint8List? digestBytes = _store.getChosen(digest.key);
       if (entryBytes == null || digestBytes == null) return false;
       final _Entry entry = read(entryBytes);
       final RequirementsManifestDigest was =
@@ -250,10 +296,9 @@ final class LibraryRequirements {
   /// Reads a stored cycle up to its requirements: the API signature of its
   /// files, its ID, then they.
   static _Entry _readCycle(Uint8List bytes) {
-    final reader = BinaryReader(bytes)
-      ..initFromTableTrailer()
-      ..readStringUtf8();
+    final reader = BinaryReader(bytes)..initFromTableTrailer();
     return (
+      signature: reader.readStringUtf8(),
       id: ManifestItemId.read(reader),
       requirements: reader.readUint8List(),
     );
@@ -261,7 +306,11 @@ final class LibraryRequirements {
 
   static _Entry _readDiagnostics(Uint8List bytes) {
     final bundle = LibraryDiagnosticsBundle.fromBytes(bytes);
-    return (id: bundle.id, requirements: bundle.requirementsBytes);
+    return (
+      signature: null,
+      id: bundle.id,
+      requirements: bundle.requirementsBytes,
+    );
   }
 
   static String _digestKey(LibraryCycle cycle) => '${cycle.linkedKey}.digest';
@@ -272,8 +321,13 @@ final class LibraryRequirements {
   ];
 }
 
-/// What was stored with its requirements, by the ID its digest names.
-typedef _Entry = ({ManifestItemId id, Uint8List requirements});
+/// What was stored with its requirements, by the ID its digest names, and
+/// for a linked cycle the API signature of its files.
+typedef _Entry = ({
+  String? signature,
+  ManifestItemId id,
+  Uint8List requirements,
+});
 
 const String _cycleDigest = '.linked.digest';
 const String _diagnosticsDigest = '.resolved2.digest';

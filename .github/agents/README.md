@@ -22,6 +22,8 @@ this directory plus [`policy.md`](policy.md), which every role reads first.
 
 Merging is GitHub auto-merge: the reviewer turns it on, and GitHub merges once the required
 checks pass (`Dart CI conclusion`, `Flutter CI conclusion`, `PR commit messages`, `Agent review`).
+A draft on `claude/issue-N` (one that waits for the pull requests it builds on) gets no review and
+no heavy CI jobs; its required checks stay missing. Marking it ready for review starts both.
 Releasing is the existing auto-release (`*-auto-release.yaml`, behind `AUTO_RELEASE_ENABLED`),
 and the rules_dart floor PR it opens is reviewed and merged like any other PR.
 

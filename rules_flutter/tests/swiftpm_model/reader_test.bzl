@@ -201,7 +201,7 @@ def _in_package_search_path_impl(ctx):
     # Modules on, so a source can `@import` the module of a Swift target; `SWIFT_PACKAGE` as in SwiftPM.
     asserts.true(env, "enable_modules = True," in core and "module_name = \"Core\"," in core, core)
     asserts.true(env, "\"-DSWIFT_PACKAGE=1\"" in core, core)
-    asserts.true(env, "\"-DSWIFT_PACKAGE\"" in text[text.index("name = \"Swifty_lib\""):], text)
+    asserts.true(env, "\"-DSWIFT_PACKAGE\"" in text[text.index("name = \"Swifty_swift\""):], text)
 
     # The model's umbrella header is written relative to the public headers.
     asserts.true(env, "umbrella header \"Core/Core.h\"" in built.files["Core/Sources/Public/module.modulemap"], built.files)
@@ -212,11 +212,24 @@ _in_package_search_path_test = unittest.make(_in_package_search_path_impl)
 def _swift_header_impl(ctx):
     env = unittest.begin(ctx)
     text = _build(_model()).text
-    start = text.index("name = \"Swifty_lib\"")
+    start = text.index("name = \"Swifty_swift\"")
     swifty = text[start:text.index(")\n", start)]
 
     # An Objective-C source imports a Swift target's module through the generated header and its map.
     asserts.true(env, "generates_header = True," in swifty and "generated_header_name = \"Swifty-Swift.h\"," in swifty, swifty)
+
+    # rules_swift's own map has no `export *`, so an `@import Swifty;` would not see what the header imports
+    # (#279): the swift_library writes none, and a `cc_library` named as dependents name the target carries
+    # the map Xcode writes.
+    asserts.true(env, "features = [\"swift.no_generated_module_map\"]," in swifty, swifty)
+    for part in [
+        "swiftpm_swift_header(\n    name = \"Swifty_swift_header\",\n    dep = \":Swifty_swift\",\n    header_name = \"Swifty-Swift.h\",\n    module_name = \"Swifty\",",
+        "swift_interop_hint(\n    name = \"Swifty_swift_hint\",\n    module_map = \":Swifty_swift_header\",\n    module_name = \"Swifty\",",
+        "cc_library(\n    name = \"Swifty_lib\",\n    aspect_hints = [\":Swifty_swift_hint\"],\n    deps = [\":Swifty_swift\", \":Swifty_swift_header\"],",
+        "load(\"@rules_flutter//flutter/private:swiftpm_swift_header.bzl\", \"swiftpm_swift_header\")",
+        "load(\"@rules_cc//cc:cc_library.bzl\", \"cc_library\")",
+    ]:
+        asserts.true(env, part in text, "%r is not in\n%s" % (part, text))
     return unittest.end(env)
 
 _swift_header_test = unittest.make(_swift_header_impl)
