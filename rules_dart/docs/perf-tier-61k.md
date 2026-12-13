@@ -183,10 +183,19 @@ starts over (the first request of a fresh worker, 28.6-30.8 s): `seedload` 7-10 
 4-6 s of that, write 6-7 s (outline again from the libraries), compile 0.4-0.5 s. The cost left is the load and the
 write, not the front end.
 
-### `--verify-dep-edit`: 27 groups differ (stop; not for default-on)
+### `--verify-dep-edit`: 27 groups differed (fixed)
+
+The cause was found and fixed: the write did not find the last kernel of some import cycles and serialized them again,
+see "A kernel of an import cycle" in [`dep-edit-seed.md`](../ai-docs/performance/dep-edit-seed.md#a-kernel-of-an-import-cycle).
+The author of the fix ran the two flows again with `--verify-dep-edit` on the same structure
+([#185](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/185), at bf698875): `models_api` and `models_name`
+both succeed with 0 differing groups, 3 seeded `core_big` requests each, `kernels=0/10665` (165/10665 before). The fix
+was then simplified; the 61k run was not repeated on the simplified form. The flag stays off by default.
+
+What the run before the fix found:
 
 `--worker_extra_flag=DartKernelBig=--dep-edit-seed` with `--worker_extra_flag=DartKernelBig=--verify-dep-edit`, the
-`models_api` and `models_name` flows, 1 run each: **both actions fail at the first seeded `core_big` request**
+`models_api` and `models_name` flows, 1 run each: **both actions failed at the first seeded `core_big` request**
 (`exit=1`, seed `used`, A = 0, closure 0 of 19,513, `seedchanged` 1 and 2). The report lists `index.json` and
 `k*.bin` of `core_big` as different (seeded 14,441,320 bytes in `k0.bin`, from scratch 14,448,304). The index has
 27 of 10,665 SCC groups of different length (from scratch 56 or 64 bytes longer); the other 10,638 have the same
@@ -197,12 +206,9 @@ named mixin application (classes only; `core_big` has none), so this is not the 
 It is the seed's output that differs, not a nondeterminism of the compile: three compiles from scratch of
 `core_big` on an unedited, an `api_models`-edited and an edit-reverted tree (seed off, one server) write 10,665
 identical groups each (0 differences between any two). Not found by the randomized series in
-`module_compiler_test.dart`, whose 36-library modules have few cycles. A reproducer: generate as above, then
+`module_compiler_test.dart`, whose modules had few cycles then. A reproducer: generate as above, then
 `bench run --flows=app61k.models_api.rules --runs=1` with `--bazelrc-line="common --worker_extra_flag=DartKernelBig=--dep-edit-seed"`
 and a second line with `--verify-dep-edit`; the report names the files.
-
-Until this is understood and the verify run is clean on this tree, the flag stays off and is not recommended even
-as an opt-in on a tree with cycles in a kept module: a wrong kernel byte is a wrong build.
 
 Reproduce the timings: `bench run --flows=app61k.models_api.rules,... --runs=3 --scratch=S --repo=R` once per block,
 with the lines above as `--bazelrc-line` (and the (b) line in the b blocks), `bazel shutdown` between blocks.
