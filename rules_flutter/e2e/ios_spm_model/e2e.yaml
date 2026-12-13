@@ -9,7 +9,9 @@ commands:
       exit_code: 0
   - name: the app builds for the simulator
     os: [macos]
-    run: bazel build //:app -c dbg --ios_multi_cpus=sim_arm64
+    # The one build from nothing of this spec: it fills the disk cache (`<tmp>/swiftpm_disk_cache`) that every
+    # later build from a new output base takes its actions from.
+    run: bazel run //:check_app -- build
     expect:
       exit_code: 0
   - name: the linked binary has FirebaseCore's symbols and both plugins, and the runner registers them
@@ -60,8 +62,9 @@ commands:
     expect:
       exit_code: 0
       output_contains: 'Build completed successfully, 1 total action'
-  # A new, empty output base: nothing analysed or executed before, only the downloads (the repository
-  # cache). The second build changes nothing.
+  # A new, empty output base: nothing analysed before, only the downloads (the repository cache) and the
+  # actions of the disk cache. The second build changes nothing (this is also the check that a second build
+  # runs no action).
   - name: a build from nothing runs its actions, and the same build again runs none
     os: [macos]
     run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- fresh
@@ -71,12 +74,6 @@ commands:
   # The action tests of the model's build (docs/swiftpm-model.md, slice 8), `tests/swiftpm_actions`:
   # each is a measurement of this app, and `tests/swiftpm_actions/test` shows each assertion fail when
   # its property is broken.
-  - name: a second build runs no action
-    os: [macos]
-    run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- nochange
-    expect:
-      exit_code: 0
-      output_contains: 'nothing changed: 0 actions ran'
   - name: an edit of one Swift file of a plugin recompiles that module, importers only if its interface changed, no package
     os: [macos]
     run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- edit
@@ -91,7 +88,7 @@ commands:
     expect:
       exit_code: 0
       output_contains: 'ok: package'
-  - name: the action count of each mnemonic is within 5 % of the first measurement (tests/swiftpm_actions/lib/shape_budget.dart)
+  - name: the action count of each mnemonic is at most 5 % above the first measurement (tests/swiftpm_actions/lib/shape_budget.dart)
     os: [macos]
     run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- shape
     expect:

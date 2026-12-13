@@ -6,6 +6,7 @@
 #             holds, for the packages both have: `e2e/ios_spm/expected_description.txt` is the oracle
 #   closure   no compile, archive or link action belongs to a target outside the closure of the two plugins
 #   actions   the count of actions of the app's configuration, per mnemonic, is within actions_budget.txt
+#   build     builds the app into the shared disk cache (the one build of the spec from nothing)
 #   start     the app starts on the simulator and stays up, and FirebaseCore answers
 # Run it as `bazel run //:check_app -- <check>` (what e2e.yaml does: the e2e runner stages this directory in a
 # temporary folder and starts only bazel) or by hand, `bash check_app.sh <check>`, from a checkout.
@@ -31,6 +32,10 @@ if [ -L bazel-bin ]; then
     */execroot/*) startup=("--output_base=${target%%/execroot/*}") ;;
   esac
 fi
+# Every build of the spec shares one disk cache in the run's temporary folder (`actions_check` uses the same),
+# so only the first build runs every action.
+disk_cache="${TMPDIR:-/tmp}"
+disk_cache="${disk_cache%/}/swiftpm_disk_cache"
 bzl() { bazel ${startup[@]+"${startup[@]}"} "$@"; }
 flags=(-c dbg --ios_multi_cpus=sim_arm64)
 work="$(mktemp -d)"
@@ -41,7 +46,7 @@ unpack() {
   # Unpacked into a directory of its own: it is data, not code.
   # `bazel run` moved `bazel-bin` to its own configuration, so the build of `//:app` before it (nothing to do
   # but one action) puts `bazel-bin` back to the app's.
-  bzl build //:app "${flags[@]}" > /dev/null 2>&1 || fail "bazel build //:app ${flags[*]} failed"
+  bzl build //:app "${flags[@]}" --disk_cache="$disk_cache" > /dev/null 2>&1 || fail "bazel build //:app ${flags[*]} failed"
   local ipa=bazel-bin/app.ipa
   [ -f "$ipa" ] || fail "$ipa does not exist: build //:app with ${flags[*]} first"
   mkdir "$work/ipa" && unzip -q "$ipa" -d "$work/ipa"
@@ -143,6 +148,10 @@ actions() {
   echo "every counted mnemonic is within actions_budget.txt"
 }
 
+build() {
+  bzl build //:app "${flags[@]}" --disk_cache="$disk_cache" || fail "bazel build //:app ${flags[*]} failed"
+}
+
 start() {
   unpack
   local device bundle_id
@@ -167,8 +176,8 @@ start() {
   grep -F '[FirebaseCore]' "$work/log.txt" | head -2 | cut -c1-200
 }
 
-check="${1:?usage: check_app.sh symbols|bundles|closure|actions|start}"
+check="${1:?usage: check_app.sh symbols|bundles|closure|actions|build|start}"
 case "$check" in
-  symbols | bundles | closure | actions | start) "$check" ;;
-  *) fail "unknown check $check (symbols|bundles|closure|actions|start)" ;;
+  symbols | bundles | closure | actions | build | start) "$check" ;;
+  *) fail "unknown check $check (symbols|bundles|closure|actions|build|start)" ;;
 esac

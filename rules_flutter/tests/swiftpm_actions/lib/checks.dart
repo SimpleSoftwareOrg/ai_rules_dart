@@ -119,27 +119,42 @@ Map<String, int> parseBudget(String text) {
   return budget;
 }
 
-/// The counts are within [tolerance] (a fraction) of the first measurement in [budget], both ways, and
-/// no mnemonic is missing from either. A smaller build is a change too: it moves the budget on purpose.
+/// The counts do not exceed the budget by more than [tolerance] (a fraction), and no mnemonic is missing
+/// from the budget. The budget is an upper bound: a build that does less work passes, because the count of
+/// actions depends on the Xcode (more with 27.2 than with 26.6) and a budget exists to catch more work.
+/// Use [belowBudget] to list the mnemonics under it.
 List<String> checkShape(
   Map<String, int> counts,
   Map<String, int> budget, {
   double tolerance = 0.05,
 }) {
   final problems = <String>[];
-  for (final String m in {...counts.keys, ...budget.keys}.toList()..sort()) {
+  for (final String m in counts.keys.toList()..sort()) {
     final int? want = budget[m];
-    final int have = counts[m] ?? 0;
+    final int have = counts[m]!;
     if (want == null) {
       problems.add('$m has $have actions and the budget has no line for it');
-    } else if ((have - want).abs() > want * tolerance) {
+    } else if (have > want * (1 + tolerance)) {
       problems.add(
-        '$m has $have actions, the budget is $want with ${(tolerance * 100).round()} % tolerance',
+        '$m has $have actions, more than the budget of $want plus ${(tolerance * 100).round()} %',
       );
     }
   }
   return problems;
 }
+
+/// Lines for the mnemonics whose count is below the budget (a budget line with no action counts 0).
+List<String> belowBudget(Map<String, int> counts, Map<String, int> budget) => [
+  for (final String m in budget.keys.toList()..sort())
+    if ((counts[m] ?? 0) < budget[m]!)
+      '$m has ${counts[m] ?? 0} actions, below the budget of ${budget[m]}',
+];
+
+/// The spawns that really ran: those a cache did not serve.
+List<Spawn> ranSpawns(Iterable<Spawn> spawns) => [
+  for (final s in spawns)
+    if (!s.cacheHit) s,
+];
 
 /// No command line or environment value of any action holds one of [forbidden] (the checkout's path,
 /// the home directory, the host name): an action that does cannot be a hit from another machine.

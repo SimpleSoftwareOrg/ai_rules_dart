@@ -2,8 +2,8 @@
 /// (`e2e/ios_spm_model`). Run from the app's directory:
 /// `bazel run //tests/swiftpm_actions:actions_check -- <command>`.
 ///
-///   nochange     a second build runs no action
 ///   fresh        a build from an empty output base runs its actions, the same build again none
+///                (every build takes its actions from the shared disk cache, `<tmp>/swiftpm_disk_cache`)
 ///   edit         an edit of one Swift file of a plugin (its body, then its interface)
 ///   package      an edit of the sources of one package of the model
 ///   shape        the count of actions per mnemonic, against `--budget`
@@ -29,6 +29,11 @@ late final Directory _app;
 final List<String> _problems = [];
 late Map<String, String> _args;
 
+/// The disk cache every build of the spec shares, in the run's temporary folder (`check_app.sh` uses the
+/// same): the first build of the spec fills it, so a later build from a new output base takes its actions
+/// from it instead of running them.
+String get _diskCache => '${Directory.systemTemp.path}/swiftpm_disk_cache';
+
 Future<int> main(List<String> argv) async {
   if (argv.isEmpty) return _usage();
   _args = {
@@ -40,8 +45,6 @@ Future<int> main(List<String> argv) async {
     Platform.environment['BUILD_WORKSPACE_DIRECTORY'] ?? Directory.current.path,
   );
   switch (argv.first) {
-    case 'nochange':
-      await _nochange();
     case 'fresh':
       await _fresh();
     case 'edit':
@@ -71,7 +74,7 @@ Future<int> main(List<String> argv) async {
 
 int _usage() {
   stderr.writeln(
-    'usage: actions_check nochange|fresh|edit|package|shape|cache|requirements|no-model [--budget=FILE] [--app=DIR --base=REF]',
+    'usage: actions_check fresh|edit|package|shape|cache|requirements|no-model [--budget=FILE] [--app=DIR --base=REF]',
   );
   return 2;
 }
@@ -126,6 +129,7 @@ Future<List<Spawn>> _build(List<String> extra) async {
     'build',
     '//:app',
     ..._flags,
+    '--disk_cache=$_diskCache',
     ...extra,
     '--execution_log_json_file=${log.path}',
   ]);
@@ -133,7 +137,8 @@ Future<List<Spawn>> _build(List<String> extra) async {
     log.existsSync() ? log.readAsStringSync() : '',
   );
   dir.deleteSync(recursive: true);
-  return spawns;
+  // What ran, not what a cache served.
+  return ranSpawns(spawns);
 }
 
 void _report(String what, List<Spawn> spawns) {
@@ -150,16 +155,13 @@ void _report(String what, List<Spawn> spawns) {
   }
 }
 
-Future<void> _nochange() async {
-  await _build(const []);
-  final List<Spawn> spawns = await _build(const []);
-  _report('nothing changed', spawns);
-  _problems.addAll(checkNothingRan(spawns));
-}
-
 Future<void> _fresh() async {
   final Directory tmp = Directory.systemTemp.createTempSync('swiftpm_fresh');
   final startup = <String>['--output_base=${tmp.path}/base'];
+  // With a disk cache that already holds actions (the spec's first build filled it), the first round's
+  // actions are hits; with an empty one it must run them.
+  final cache = Directory(_diskCache);
+  final bool cold = !cache.existsSync() || cache.listSync().isEmpty;
   try {
     for (final round in [
       'a build from nothing',
@@ -171,12 +173,24 @@ Future<void> _fresh() async {
         'build',
         '//:app',
         ..._flags,
+        '--disk_cache=$_diskCache',
         '--execution_log_json_file=${file.path}',
       ], startup: startup);
-      final List<Spawn> spawns = parseExecutionLog(file.readAsStringSync());
+      final List<Spawn> all = parseExecutionLog(file.readAsStringSync());
+      final List<Spawn> spawns = ranSpawns(all);
       _report(round, spawns);
-      if (round.startsWith('a build') && spawns.isEmpty) {
-        _problems.add('a build from an empty output base ran no action');
+      if (round.startsWith('a build')) {
+        stdout.writeln(
+          '  ${all.length - spawns.length} of ${all.length} actions came from the disk cache',
+        );
+        if (all.isEmpty) {
+          _problems.add('a build from an empty output base had no action');
+        }
+        if (cold && spawns.isEmpty) {
+          _problems.add(
+            'a build from an empty output base and an empty disk cache ran no action',
+          );
+        }
       }
       if (round.startsWith('the same')) {
         _problems.addAll(checkNothingRan(spawns));
@@ -203,6 +217,9 @@ Future<Directory> _copyRepo(String name, Directory into) async {
   return dest;
 }
 
+/// Differs on every run, so an edit is never an action the shared disk cache already holds.
+final String _nonce = DateTime.now().microsecondsSinceEpoch.toString();
+
 void _append(String path, String text) {
   final f = File(path);
   if (!f.existsSync()) throw StateError('$path does not exist');
@@ -219,14 +236,14 @@ Future<void> _edit() async {
         '${copy.path}/ios/firebase_core/Sources/firebase_core/Constants.swift';
     await _build([override]);
     // A comment: the module compiles again, and its output is the same, so nothing after it runs.
-    _append(file, '\n// edited without changing the interface\n');
+    _append(file, '\n// edited without changing the interface $_nonce\n');
     List<Spawn> spawns = await _build([override]);
     _report('edit of a body', spawns);
     _problems.addAll(
       checkEdit(spawns, module: 'deps__firebase_core', interfaceChanged: false),
     );
     // A public declaration: the module's interface changes, and what imports it is built again.
-    _append(file, '\npublic let swiftpmActionsProbe = 1\n');
+    _append(file, '\npublic let swiftpmActionsProbe = $_nonce\n');
     spawns = await _build([override]);
     _report('edit of the interface', spawns);
     _problems.addAll(
@@ -276,8 +293,8 @@ Future<void> _package() async {
           f.path.endsWith('/include/FBLPromise.h') ||
           f.path.endsWith('/FBLPromise.h'),
     );
-    _append(source.path, '\n// a new version\n');
-    _append(header.path, '\n// a new version\n');
+    _append(source.path, '\n// a new version $_nonce\n');
+    _append(header.path, '\n// a new version $_nonce\n');
     final List<Spawn> spawns = await _build([override]);
     _report('new version of $package', spawns);
     _problems.addAll(
@@ -305,6 +322,9 @@ Future<void> _shape() async {
     stdout.writeln('${e.key} ${e.value}');
   }
   if (_args['write'] == 'true') return;
+  for (final String line in belowBudget(counts, budget)) {
+    stdout.writeln('note: $line');
+  }
   _problems.addAll(checkShape(counts, budget));
 }
 
