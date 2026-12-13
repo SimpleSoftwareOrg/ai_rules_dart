@@ -1,0 +1,1 @@
+A module with `# keep` is a person's: Gazelle neither changes it nor puts files in it, so `lib/a.dart` gets a module the split can keep up to date, `lib/new.dart` is not lost, and Gazelle says that `app_a` has the file too.

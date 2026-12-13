@@ -1,0 +1,29 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_package_metadata")
+
+# gazelle:dart_split_limit 1
+
+dart_package_metadata(
+    name = "app_package",
+    package_name = "app",
+    language_version = "3.9",
+)
+
+dart_library(
+    name = "mine",
+    srcs = ["lib/a.dart"],
+    data = ["x.txt"],
+    package = ":app_package",
+)
+
+dart_binary(
+    name = "cli",
+    compile_mode = "exe",
+    main = "bin/main.dart",
+)
+
+dart_binary(
+    name = "serve",
+    compile_mode = "exe",
+    main = "serve.dart",
+    deps = [":mine"],
+)

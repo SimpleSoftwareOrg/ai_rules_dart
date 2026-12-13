@@ -22,7 +22,7 @@ func (d *dartLang) Imports(c *config.Config, r *rule.Rule, f *rule.File) []resol
 	}
 	// A split module is found by the libraries it owns, not by its own name,
 	// which could be a pub package's.
-	if hasTag(r, splitTag) {
+	if isModule(r) {
 		return moduleSpecs(r, f)
 	}
 	specs := []resolve.ImportSpec{

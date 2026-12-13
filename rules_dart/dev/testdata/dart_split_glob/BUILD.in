@@ -1,0 +1,10 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+# gazelle:dart_split_limit 1
+
+dart_library(
+    name = "app",
+    srcs = glob(["lib/**/*.dart"]),
+    package_name = "app",
+    visibility = ["//visibility:public"],
+)

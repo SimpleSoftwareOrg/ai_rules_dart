@@ -6,6 +6,7 @@ dart_package_metadata(
     name = "cyc_package",
     package_name = "cyc",
     language_version = "3.4",
+    tags = ["dart_split_module"],
 )
 
 dart_library(
@@ -34,6 +35,7 @@ dart_library(
 
 dart_library(
     name = "cyc",
+    tags = ["dart_split_module"],
     visibility = ["//visibility:public"],
     deps = [
         ":cyc_a",

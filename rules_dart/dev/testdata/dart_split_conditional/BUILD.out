@@ -6,6 +6,7 @@ dart_package_metadata(
     name = "cond_package",
     package_name = "cond",
     language_version = "3.4",
+    tags = ["dart_split_module"],
 )
 
 dart_library(
@@ -49,6 +50,7 @@ dart_library(
 
 dart_library(
     name = "cond",
+    tags = ["dart_split_module"],
     visibility = ["//visibility:public"],
     deps = [
         ":cond_client",

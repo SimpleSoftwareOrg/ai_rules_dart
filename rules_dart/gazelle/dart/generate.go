@@ -28,14 +28,26 @@ func (d *dartLang) GenerateRules(args language.GenerateArgs) language.GenerateRe
 }
 
 func (d *dartLang) generateDartRules(args language.GenerateArgs) language.GenerateResult {
-	removeSplitRules(args)
 	if res, ok := d.generateCodegenPackage(args); ok {
 		warnSplitIgnored(args)
-		return res
+		return withRules(res, retireSplit(args, true, res.Gen))
 	}
 	if res, ok := generateSplitPackage(args); ok {
 		return res
 	}
+	retired := retireSplit(args, false, nil)
+	return withRules(generateDirectoryRules(args), retired)
+}
+
+// withRules adds the rules of b to a.
+func withRules(a, b language.GenerateResult) language.GenerateResult {
+	a.Gen = append(a.Gen, b.Gen...)
+	a.Imports = append(a.Imports, b.Imports...)
+	return a
+}
+
+// generateDirectoryRules generates the rules of one directory's own files.
+func generateDirectoryRules(args language.GenerateArgs) language.GenerateResult {
 	dartFiles, err := ParseDartDir(args.Dir, args.RegularFiles)
 	if err != nil || len(dartFiles) == 0 {
 		return language.GenerateResult{}
