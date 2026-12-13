@@ -71,7 +71,7 @@ SwiftPM model; I did not measure a Flutter app without plugins to say how much o
 slice. With a warm disk cache (the usual state of a CI worker or a second checkout) the same clean build is
 5.8 s against stock's 24.6 s.
 
-Issue: see the pull request (it carries these numbers).
+Issue: #304, with these numbers.
 
 ## Not measured
 
