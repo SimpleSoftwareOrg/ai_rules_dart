@@ -1,0 +1,24 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_package_metadata")
+
+# gazelle:dart_split_limit 1
+
+dart_package_metadata(
+    name = "other",
+    package_name = "other",
+    language_version = "3.9",
+)
+
+dart_binary(
+    name = "app",
+    main = "bin/main.dart",
+)
+
+sh_binary(
+    name = "main",
+    srcs = ["main.sh"],
+)
+
+sh_test(
+    name = "b_test",
+    srcs = ["b_test.sh"],
+)

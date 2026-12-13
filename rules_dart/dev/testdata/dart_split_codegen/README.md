@@ -1,0 +1,1 @@
+A split package that gains code generation: `BUILD.in` is a split run's output, and since then `lib/a.dart` has `part 'a.g.dart'` and the hub has its builder. The modules and the metadata go, `app` becomes the whole library, and `main` depends on it.

@@ -1,0 +1,1 @@
+gazelle: dart: .: dart_split_limit is off, so the 2 split modules, their binaries and tests and the app target are removed; the per-directory rules replace them.

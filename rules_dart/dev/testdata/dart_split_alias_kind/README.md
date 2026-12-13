@@ -1,0 +1,1 @@
+Macros with `# gazelle:alias_kind`: `app_b` was a module the split wrote, and somebody made it a `big_library`; `cli` is a `tool_binary`. Both wrap a kind Gazelle knows, so `app_b` is still the module of `lib/b.dart` (which imports `lib/a.dart` since the last run) and `cli` gets its `deps`. Nothing is written a second time.

@@ -1,0 +1,1 @@
+Mapped kinds: `# gazelle:map_kind` for the library, the binary, the test and the metadata. `BUILD.in` is a split run's output, and a run finds its own rules under the mapped names and changes nothing. `user/`, another package, still depends on the module that owns the library it imports.

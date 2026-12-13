@@ -1,0 +1,1 @@
+The package's own library has a glob as `srcs`, which Gazelle cannot take out of it. The split needs that name for the library without sources, so the package stays as it is and Gazelle says what to remove.

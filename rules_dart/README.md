@@ -519,9 +519,106 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
   `dart_pub_deps_repo` hub, else `pub_deps`. `off` writes no code generation
   for the directory and below.
 
+- **`# gazelle:dart_split_limit 2000`** — opt-in: writes the Dart package
+  (the directory of a `pubspec.yaml`) as several `dart_library` modules of at
+  most that many files, instead of one library per directory. `off` or `0` is
+  the default and changes nothing. See [Splitting a big package](#splitting-a-big-package).
+
 - **`# gazelle:resolve dart foo //third_party:foo`** — overrides
   automatic dependency resolution for a Dart package (the `foo` of
   `package:foo/...` imports), mapping it to an explicit Bazel target.
+
+#### Splitting a big package
+
+> **Before you switch it on:**
+>
+> - A directory below the package that already has a BUILD file of its own (the
+>   per-directory rules Gazelle writes without the split) is left out of the
+>   split, and its files stay owned by that BUILD file. Delete those BUILD files
+>   (`lib/**/BUILD.bazel`, `bin/`, `test/`) first, then run Gazelle. Gazelle logs
+>   each directory it skips.
+> - If the package's own BUILD file has a `dart_library` with the package's name
+>   and `srcs = glob(...)`, remove its `srcs`: the split uses that name for the
+>   library without sources. Gazelle takes the files of a plain list out itself,
+>   but not a `glob`, another expression or `# keep`; then it names the target and
+>   leaves the package as it is.
+
+A package of tens of thousands of files compiles, and rewrites its kernels, as
+one module, so every edit pays for the whole package. With
+`# gazelle:dart_split_limit N` in the BUILD file of the package's directory
+(next to `pubspec.yaml`), Gazelle reads every file's `import`, `export`, `part`
+and `part of` (and every alternate of a conditional import), and writes the
+package's rules in that one BUILD file:
+
+- one `dart_package_metadata` (`<pkg>_package`), which every module points at
+  with `package`, so the name and language version (the pubspec's
+  `environment: sdk:` lower bound) are stated once;
+- one `dart_library` per module, with an explicit `srcs`, the `deps` on the
+  modules it imports and the external packages;
+- an empty `dart_library` named after the package that depends on every module,
+  for imports Gazelle cannot place in a module;
+- the `dart_binary` and `dart_test` rules of `bin/` and `test/`, with `deps` on
+  the modules they import.
+
+Every rule the split creates has the tag `dart_split_module`. The tag is how the
+next run finds the modules, and it says whose a rule is: Gazelle replaces and
+deletes only rules with the tag and without a `# keep` above them.
+
+- A `dart_binary` or `dart_test` that is already there for a file of `bin/` or `test/`
+  keeps its name and attributes; Gazelle updates its `srcs` and `deps` and adds
+  no tag.
+- A `dart_package_metadata` that is already there and declares this package is used
+  as it is, its `language_version` too. One that declares another package is not
+  used, and Gazelle says so.
+- Any other `dart_library` with files of `lib/`, and a module with `# keep` above
+  it, stays as it is. The modules get those files as well, so they compile twice,
+  and Gazelle names the library.
+- When a rule of another kind has the package's name, Gazelle writes no library of
+  that name and says so.
+
+This also holds for the kinds you give Gazelle with `# gazelle:map_kind` and
+`# gazelle:alias_kind`.
+
+Other packages that import the split package depend on the module that owns each
+library they import (`package:core/a.dart` resolves to the module holding
+`lib/a.dart`), not on the whole package, so an edit that changes one module's API
+recompiles only its importers. An import of a barrel file that re-exports
+everything resolves to the barrel's module, and a barrel depends on every module
+it re-exports: that pulls them all in, which is inherent to how Dart exports
+work, so keep barrels narrow. The index follows the committed `srcs`, so after a
+merge or a move the importers' `deps` are corrected by the next run.
+
+A module is a union of whole library cycles (a library with its `part` files is
+one unit; libraries that import each other, directly or through others, stay
+together), filled in dependency order up to `N` files, so the module graph has
+no cycle. Files of one directory stay together when the cut allows it. A cycle
+bigger than `N` is one module over the limit: the biggest cycle sets how small
+a module can get.
+
+The split is committed, and **sticky**: a later run keeps each library in the
+module it was in, unless that would break the limit or close a cycle between
+modules. New files go to a module of their directory or their dependencies
+that has room, else to a new one. A new import that closes a cycle between two
+modules merges them (Gazelle never writes a Bazel cycle), a module that is
+emptied is removed, and one that outgrew `N` is cut again, the first part
+keeping its name. Names come from the module's directory (`<pkg>_models_user`) and
+are kept, except when more than a quarter of the libraries are new: such a run
+cuts the package afresh and replaces the modules, with any names and attributes
+edited by hand. A binary or test the split created goes when its file is gone.
+Gazelle prints the attributes set by hand that go with a rule it removes, and
+names the rules of yours that still refer to it.
+Run `gazelle -mode=diff` in CI to catch a stale split.
+
+The split does not combine with code generation (`dart_build_runner`): a package
+that has it gets its one-library form and Gazelle says so; `# gazelle:dart_build_runner off`
+in the package's BUILD file lets the split apply.
+
+With `# gazelle:dart_split_limit off`, or when a split package gains code
+generation, Gazelle removes the rules the split created. What a person wrote
+stays: rules without the tag, rules with `# keep`, and a binary or test with an
+attribute the split does not write, which loses the tag. Gazelle points the `deps`
+of such a binary or test at the library that replaces the modules, and names the
+rules you have to correct or move yourself.
 
 #### pubspec.yaml auto-detection
 
