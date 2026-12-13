@@ -128,7 +128,8 @@ const String _splitOptions =
     'linter:\n  rules:\n    prefer_relative_imports: true\n'
     '    deprecated_member_use_from_same_package: true\n';
 
-/// What `_splitSource` gets, whichever way `a.dart` reaches the analyzer.
+/// The codes of what `_splitSource` gets, whichever way `a.dart` reaches the
+/// analyzer.
 const List<String> _splitCodes = [
   'deprecated_member_use_from_same_package',
   'invalid_assignment',
@@ -136,6 +137,52 @@ const List<String> _splitCodes = [
   'non_exhaustive_switch_expression',
   'prefer_relative_imports',
   'unused_local_variable',
+];
+
+/// A sibling's declarations the analyzer reports on by their name's offset,
+/// which a summary does not hold (`summary_offsets.dart`).
+const String _offsetsSibling = '''
+base class Base {}
+
+base mixin Mixin {}
+
+class Box {
+  final String? value = null;
+}
+
+class Declaring(final String? value);
+
+extension type Wrapper(String? value) {}
+''';
+
+const String _offsetsSource = '''
+import 'a.dart';
+
+class Extends extends Base {}
+
+class Implements implements Base {}
+
+mixin On on Base {}
+
+class With with Mixin {}
+
+int box(Box b) => b.value == null ? 0 : b.value.length;
+
+int declaring(Declaring d) => d.value == null ? 0 : d.value.length;
+
+int wrapper(Wrapper w) => w.value == null ? 0 : w.value.length;
+''';
+
+/// What `_offsetsSource` gets, by line.
+const List<String> _offsetsFindings = [
+  '3 subtype_of_base_or_final_is_not_base_final_or_sealed',
+  '5 invalid_use_of_type_outside_library',
+  '5 subtype_of_base_or_final_is_not_base_final_or_sealed',
+  '7 subtype_of_base_or_final_is_not_base_final_or_sealed',
+  '9 subtype_of_base_or_final_is_not_base_final_or_sealed',
+  '11 unchecked_use_of_nullable_value',
+  '13 unchecked_use_of_nullable_value',
+  '15 unchecked_use_of_nullable_value',
 ];
 
 /// Writes a project of the package `split_kit` holding [sources] under `lib/`.
@@ -146,11 +193,11 @@ Directory _splitProject(
 ) {
   final dir = Directory(p.join(root.path, name));
   for (final MapEntry<String, String> file in {
-    'pubspec.yaml': 'name: split_kit\nenvironment:\n  sdk: ^3.7.0\n',
+    'pubspec.yaml': 'name: split_kit\nenvironment:\n  sdk: ^3.14.0\n',
     'analysis_options.yaml': _splitOptions,
     '.dart_tool/package_config.json':
         '{"configVersion": 2, "packages": [{"name": "split_kit", '
-        '"rootUri": "../", "packageUri": "lib/", "languageVersion": "3.7"}]}',
+        '"rootUri": "../", "packageUri": "lib/", "languageVersion": "3.14"}]}',
     for (final MapEntry(:key, :value) in sources.entries) 'lib/$key': value,
   }.entries) {
     File(p.join(dir.path, file.key))
@@ -290,12 +337,10 @@ void main(List<String> args) {
     expect(_diagnostics(summary), _diagnostics(source));
   });
 
-  test("a split package gets the same findings from a sibling target's summary and from its sources", () {
-    const Map<String, String> sibling = {
-      'a.dart': _siblingSource,
-      'a_part.dart': _siblingPart,
-    };
-    const Map<String, String> own = {'b.dart': _splitSource};
+  /// Analyzes `lib/b.dart`, [source], with the libraries of [sibling] staged
+  /// and with their summary, and returns its findings, which must be the same.
+  List<String> bothModes(Map<String, String> sibling, String source) {
+    final own = {'b.dart': source};
     final Directory sourceProject = _splitProject(tmp, 'source', {
       ...sibling,
       ...own,
@@ -307,23 +352,45 @@ void main(List<String> args) {
         'package:split_kit/$name': p.join(sourceProject.path, 'lib', name),
     }, siblingSum);
 
-    final ProcessResult source = tool.analyze(
+    final ProcessResult staged = tool.analyze(
       sourceProject,
       'lib/b.dart',
       const [],
     );
-    final ProcessResult summary = tool.analyze(summaryProject, 'lib/b.dart', [
-      siblingSum,
-    ]);
-
-    final List<String> expected = _splitFindings(source);
-    expect(
-      [for (final String line in expected) line.split(' - ').last]..sort(),
-      _splitCodes,
-      reason: '${source.stdout}${source.stderr}',
+    final ProcessResult summarized = tool.analyze(
+      summaryProject,
+      'lib/b.dart',
+      [siblingSum],
     );
-    expect(summary.exitCode, isNot(0));
-    expect(_splitFindings(summary), expected);
+    expect(staged.exitCode, isNot(0));
+    expect(summarized.exitCode, isNot(0));
+    expect(summarized.stderr, staged.stderr);
+    final List<String> findings = _splitFindings(staged);
+    expect(_splitFindings(summarized), findings);
+    return findings;
+  }
+
+  test("a split package gets the same findings from a sibling target's summary and from its sources", () {
+    final List<String> findings = bothModes(const {
+      'a.dart': _siblingSource,
+      'a_part.dart': _siblingPart,
+    }, _splitSource);
+    expect(
+      [for (final String line in findings) line.split(' - ').last]..sort(),
+      _splitCodes,
+    );
+  });
+
+  test("a split package gets the same findings that need the offset of a sibling's declaration", () {
+    final List<String> findings = bothModes(const {
+      'a.dart': _offsetsSibling,
+    }, _offsetsSource);
+    final lineAndCode = RegExp(r'b\.dart:(\d+):.* - (\w+)$');
+    expect([
+      for (final String finding in findings)
+        if (lineAndCode.firstMatch(finding) case final RegExpMatch m)
+          '${m[1]} ${m[2]}',
+    ], unorderedEquals(_offsetsFindings));
   });
 
   test(

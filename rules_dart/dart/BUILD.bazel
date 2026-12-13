@@ -186,10 +186,11 @@ bool_flag(
 # targets) gets a summary of its own files, so its dependents stay in summary
 # mode instead of falling back to source. The target itself is analyzed against
 # the summaries of the package's other targets, not from the source of its
-# closure. Off by default because a `part` listed in a different target than its
-# library cannot be told from such a library in Starlark: it is in neither
-# summary, so its own target, its library's target and a dependent that uses
-# what it declares get errors that source analysis would not give.
+# closure, with the same findings. Off by default because a `part` listed in a
+# different target than its library cannot be told from such a library in
+# Starlark: it is in neither summary, so its own target, its library's target
+# and a dependent that uses what it declares get errors that source analysis
+# would not give.
 #   common --@rules_dart//dart:analyzer_split_summaries=true
 bool_flag(
     name = "analyzer_split_summaries",
