@@ -30,3 +30,16 @@ bzl_library(
     ],
     deps = ["//flutter/private:versions"],
 )
+
+bzl_library(
+    name = "mixed",
+    srcs = ["mixed.bzl"],
+    visibility = [
+        "//flutter:__subpackages__",
+        "//tests/swiftpm_model:__pkg__",
+    ],
+    deps = [
+        ":overlap",
+        ":split",
+    ],
+)
