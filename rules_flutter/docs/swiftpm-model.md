@@ -11,7 +11,7 @@ An app in stock Flutter's default SwiftPM mode cannot build most real iOS plugin
 needs a sha256 per pin written by hand (`flutter.pub(swift_package_sha256 = ...)`). CocoaPods trunk is
 closing, so the pods path (`apple_model.json`, [apple-model.md](apple-model.md)) can only age.
 Before the model, `e2e/ios_plugin_matrix/expected.json` recorded 8 of 14 real plugins as `refused` in SwiftPM
-mode; with the model only `stripe_ios` (#285) and `flutter_inappwebview_ios` (no `Package.swift`, podspec resources) are.
+mode; with the model only `flutter_inappwebview_ios` (no `Package.swift`, podspec resources) is.
 
 ## Measurements
 
@@ -302,9 +302,14 @@ included with `-include`, and an `.m`) is written by the repository rule from na
 of the library. `embed_in_code` files are not in the bundle: a `genrule` writes them as a source
 (`PackageResources`), so a change to one recompiles, by design.
 
-Refused (the target fails at analysis, naming the file): a `process`ed `.xcassets`, `.storyboard`,
-`.xib`, `.xcstrings`, Core Data models, `.metal` and similar, which stock SwiftPM compiles and this does
-not do yet; a resource that does not exist; two resources that go to the same place. The files SwiftPM
+A target with a `process`ed `.xcassets`, `.storyboard`, `.xib`, `.xcstrings`, Core Data model,
+`.xcmappingmodel`, `.intentdefinition`, `.metal` or Core ML model gets its bundle from rules_apple's
+`apple_resource_bundle` (actool, ibtool, momc and the others), with `Assets.car`, `.storyboardc`, `.nib`,
+`.momd` and `<lang>.lproj/*.strings` in it. That bundle flattens its files, so such a target is refused
+if it also has a `copy` resource or a localized file outside an `<lang>.lproj` directory; the message says
+why. A target without such a file keeps `swiftpm_resource_bundle` and its actions.
+
+Refused (the target fails at analysis, naming the file): a resource that does not exist; two resources that go to the same place. The files SwiftPM
 finds without a `resources:` entry are in the model, because the pin writes `describe`'s list.
 
 ### The pin step (slice 2)

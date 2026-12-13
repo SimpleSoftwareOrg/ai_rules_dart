@@ -139,3 +139,59 @@ commands:
     run: bazel build //:importer --platforms=@apple_support//platforms:ios_sim_arm64 --distdir=.
     expect:
       exit_code: 0
+  # Resources `process` compiles (slice 13): an application over one target per kind, built with rules_apple.
+  # `oracle/<Target>.txt` is what `xcodebuild` puts in the bundle of the same package (`oracle.sh` makes
+  # it from `compiled_pkg/`, which is also the source of `compiled-1.0.tar.gz`).
+  - name: an application over one target per compiled kind of resource builds
+    os: [macos]
+    run: bazel build //:compiled_app --platforms=@apple_support//platforms:ios_sim_arm64 --distdir=.
+    expect:
+      exit_code: 0
+  - name: the bundle of an asset catalog (Assets.car) holds what xcodebuild puts in it
+    os: [macos]
+    run: bazel test //:compare_Catalog --ios_multi_cpus=sim_arm64 --distdir=. --test_output=all
+    expect:
+      exit_code: 0
+      output_contains: 'Catalog: same as xcodebuild'
+  - name: the bundle of a storyboard (.storyboardc) holds what xcodebuild puts in it
+    os: [macos]
+    run: bazel test //:compare_Story --ios_multi_cpus=sim_arm64 --distdir=. --test_output=all
+    expect:
+      exit_code: 0
+      output_contains: 'Story: same as xcodebuild'
+  - name: the bundle of a xib (.nib) holds what xcodebuild puts in it
+    os: [macos]
+    run: bazel test //:compare_Xib --ios_multi_cpus=sim_arm64 --distdir=. --test_output=all
+    expect:
+      exit_code: 0
+      output_contains: 'Xib: same as xcodebuild'
+  - name: the bundle of a Core Data model (.momd) holds what xcodebuild puts in it
+    os: [macos]
+    run: bazel test //:compare_DataModel --ios_multi_cpus=sim_arm64 --distdir=. --test_output=all
+    expect:
+      exit_code: 0
+      output_contains: 'DataModel: same as xcodebuild'
+  - name: the bundle of a mapping model (.cdm) holds what xcodebuild puts in it
+    os: [macos]
+    run: bazel test //:compare_Mapping --ios_multi_cpus=sim_arm64 --distdir=. --test_output=all
+    expect:
+      exit_code: 0
+      output_contains: 'Mapping: same as xcodebuild'
+  - name: the bundle of an .xcstrings file (<lang>.lproj/*.strings) holds what xcodebuild puts in it
+    os: [macos]
+    run: bazel test //:compare_Strings --ios_multi_cpus=sim_arm64 --distdir=. --test_output=all
+    expect:
+      exit_code: 0
+      output_contains: 'Strings: same as xcodebuild'
+  - name: the bundle of a Metal source (default.metallib) holds what xcodebuild puts in it
+    os: [macos]
+    run: bazel test //:compare_Metal --ios_multi_cpus=sim_arm64 --distdir=. --test_output=all
+    expect:
+      exit_code: 0
+      output_contains: 'Metal: same as xcodebuild'
+  - name: the bundle of a Core ML model (.mlmodelc) holds what xcodebuild puts in it
+    os: [macos]
+    run: bazel test //:compare_MLModel --ios_multi_cpus=sim_arm64 --distdir=. --test_output=all
+    expect:
+      exit_code: 0
+      output_contains: 'MLModel: same as xcodebuild'
