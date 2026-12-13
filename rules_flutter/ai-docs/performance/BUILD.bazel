@@ -1,0 +1,15 @@
+load("@rules_dart//dart:defs.bzl", "dart_test")
+
+# Reads the checked-in numbers of harness/ios_spm_vs_stock.py; it measures nothing, so it runs anywhere.
+dart_test(
+    name = "ios_spm_vs_stock_test",
+    size = "small",
+    srcs = ["ios_spm_vs_stock_test.dart"],
+    data = ["results/ios_spm_vs_stock.tsv"],
+    env = {"IOS_SPM_VS_STOCK_TSV": "$(rlocationpath results/ios_spm_vs_stock.tsv)"},
+    main = "ios_spm_vs_stock_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
