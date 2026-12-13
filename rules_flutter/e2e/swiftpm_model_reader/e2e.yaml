@@ -122,3 +122,7 @@ commands:
         - 'EmbedPkg_EmbS.bundle/data.json'
         - 'EmbedPkg_EmbS.bundle/Info.plist'
       output_not_contains: 'embpkg_EmbS.bundle'
+  - name: an Objective-C target of one package @imports an Objective-C module and a Swift module of another
+    run: bazel build //:importer --platforms=@apple_support//platforms:ios_sim_arm64 --distdir=.
+    expect:
+      exit_code: 0

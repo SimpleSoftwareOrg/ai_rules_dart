@@ -52,6 +52,14 @@ swift_library(
     deps = ["@swift_binpkg_1111111111111111111111111111111111111111111111111111111111111111//:TinyWrong"],
 )
 
+# An Objective-C target of one package that `@import`s an Objective-C module and a Swift module of
+# another: the compile needs a module map of each, which no `-I` finds.
+alias(
+    name = "importer",
+    actual = "@swift_importer_ddc2820307aab04eef6eafafa5982b060492048af67ace320a5bfd3602a5aed1//:Importer",
+    tags = ["manual"],
+)
+
 # Targets with `embedInCode` resources, a Swift one (that also has a bundle, named after the manifest's
 # `EmbedPkg`, not the identity `embpkg`) and a C one.
 swift_library(

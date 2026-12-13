@@ -284,8 +284,10 @@ bzl_library(
         ":flutter_apple_plugin_defines",
         ":flutter_apple_plugin_headers",
         ":flutter_apple_plugin_library_helpers",
+        ":flutter_apple_plugin_resources",
         ":flutter_apple_plugins_aggregator",
         ":flutter_xtool_bundle",
+        ":swiftpm_module_maps",
         "//flutter:providers",
         "@bazel_skylib//rules:write_file",
         "@rules_apple//apple",
@@ -903,6 +905,7 @@ bzl_library(
         ":flutter_library",
         ":native_sources",
         "//flutter:providers",
+        "@rules_apple//apple:providers",
         "@rules_cc//cc/common",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
@@ -1942,9 +1945,35 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_apple_plugin_resources",
+    srcs = ["flutter_apple_plugin_resources.bzl"],
+    visibility = ["//flutter:__subpackages__"],
+    deps = [
+        "@rules_apple//apple:providers",
+        "@rules_cc//cc/common",
+    ],
+)
+
+bzl_library(
+    name = "swiftpm_module_maps",
+    srcs = ["swiftpm_module_maps.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
     name = "swiftpm_resource_bundle",
     srcs = ["swiftpm_resource_bundle.bzl"],
     visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "swiftpm_header_reach",
+    srcs = ["swiftpm_header_reach.bzl"],
+    visibility = [
+        "//flutter:__subpackages__",
+        "//tests/swiftpm_model:__pkg__",
+    ],
+    deps = [":swiftpm_paths"],
 )
 
 bzl_library(
@@ -1955,6 +1984,7 @@ bzl_library(
         ":download",
         ":flutter_pub_apple_swiftpm",
         ":flutter_pub_walk",
+        ":swiftpm_header_reach",
         ":swiftpm_package",
         ":swiftpm_paths",
         ":swiftpm_resources",

@@ -229,6 +229,7 @@ class Pin {
 
     // The plugins: dump-package of the manifest, cached by its bytes.
     final wanted = <String, List<({String package, String product})>>{};
+    final pluginPackageNames = <String>{};
     final ownPackages = <String, Map<String, Object?>>{};
     final manifests = <String, Object?>{};
     final roots = <String, Object?>{};
@@ -275,7 +276,17 @@ class Pin {
         evaluatedCount++;
       }
       wanted[name] = _pluginProducts(dump);
+      pluginPackageNames.add('${dump['name']}'.toLowerCase());
       if (own != null) ownPackages[name] = own;
+    }
+    // A plugin may depend on another plugin's package by path (`firebase_messaging` on
+    // `firebase_core`). That plugin is an app dependency of its own and its sources are built by its
+    // own target, so its package is not one of the model's packages.
+    for (final String name in wanted.keys.toList()) {
+      wanted[name] = [
+        for (final r in wanted[name]!)
+          if (!pluginPackageNames.contains(r.package.toLowerCase())) r,
+      ];
     }
 
     final Assembled assembled = assemble(

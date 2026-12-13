@@ -19,6 +19,23 @@ visibility(["//flutter/..."])
 
 _SWIFTPM_C99_OK = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
 
+def swiftpm_is_model_label(label):
+    """Whether `label` names a target of a package repository that `swiftpm_model.json` declares.
+
+    Those repositories are called `swift_<identity>_<sha256>` (`swiftpm_model_repo_name`); a pin's
+    are `<hub>__swiftpm-<identity>`. A label may use the apparent or the canonical repository name. Only a model target needs the module maps of its dependencies.
+
+    Args:
+        label: A label string.
+
+    Returns:
+        True for a label into a model repository.
+    """
+    repo = label.lstrip("@").partition("//")[0]
+
+    # A canonical name (`@@ai_rules_flutter++flutter+swift_...`) keeps the repository's own name last.
+    return repo.rpartition("+")[2].startswith("swift_")
+
 def swiftpm_c99name(name):
     """Mangle a target name the way SwiftPM's `c99name` does.
 
@@ -454,6 +471,12 @@ def _swiftpm_emit_swift_library(identity, model, target, edges, files, mode):
         lines.append("        {src},".format(src = repr(src)))
     lines.append("    ],")
     lines.append("    module_name = {module},".format(module = repr(swiftpm_c99name(target.name))))
+
+    if getattr(files, "generates_header", False):
+        # `<Module>-Swift.h` and its module map, as SwiftPM writes them for every Swift target of a model:
+        # an Objective-C source `@import`s the module through the map (see `swiftpm_module_maps.bzl`).
+        lines.append("    generates_header = True,")
+        lines.append("    generated_header_name = {name},".format(name = repr(swiftpm_c99name(target.name) + "-Swift.h")))
     if model.tools_major > 5 or (model.tools_major == 5 and model.tools_minor >= 9):
         lines.append("    package_name = {package},".format(package = repr(identity)))
     gated_copts = [entry for entry in settings.copts if entry.platforms != None and sorted(entry.platforms) != ["ios", "macos"]]
@@ -547,6 +570,7 @@ def _swiftpm_emit_clang_library(identity, target, edges, files):
         private_headers = sorted(getattr(files, "private_hdrs", [])),
         module_name = module_name if spec.module_map != None else "",
         module_map = spec.module_map,
+        enable_modules = getattr(files, "enable_modules", False),
         explicit_map = explicit_map,
         c_only = c_only,
         data = getattr(files, "data", []),
@@ -558,6 +582,8 @@ def _swiftpm_emit_clang_library(identity, target, edges, files):
         tags = ["manual"],
     ))
     return struct(ok = True, error = "", text = text, rule = rule, needs_hint = spec.module_map != None)
+
+_SWIFTPM_MODULE_MAPS_LOAD = "load(\"@rules_flutter//flutter/private:swiftpm_module_maps.bzl\", \"swiftpm_module_maps\")"
 
 def _swiftpm_clang_load_for(rule):
     """The Bazel load line one C-family rule needs, if any.
@@ -658,6 +684,8 @@ def swiftpm_emit_build(identity, model, names, edges, files_by_target):
         rule_load = _swiftpm_clang_load_for(emitted.rule)
         if rule_load and rule_load not in loads:
             loads.append(rule_load)
+        if emitted.rule and getattr(files_by_target[name], "enable_modules", False) and edges.get(name) and _SWIFTPM_MODULE_MAPS_LOAD not in loads:
+            loads.append(_SWIFTPM_MODULE_MAPS_LOAD)
         if emitted.needs_hint and not "swift_interop_hint" in loads[0]:
             loads[0] = "load(\"@rules_swift//swift:swift.bzl\", \"swift_interop_hint\", \"swift_library\", \"swift_library_group\")"
         blocks.append(emitted.text)

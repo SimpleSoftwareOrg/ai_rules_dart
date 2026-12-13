@@ -1,0 +1,201 @@
+# --- pinned package ---
+load("@rules_swift//swift:swift.bzl", "swift_interop_hint", "swift_library", "swift_library_group")
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+load("@rules_cc//cc:objc_library.bzl", "objc_library")
+
+cc_library(
+    name = "Shims_lib",
+    srcs = [
+        "pkg/Sources/Shims/Shims.c",
+        "pkg/Sources/Shims/secret.h",
+    ],
+    hdrs = [
+        "pkg/Sources/Shims/include/Shims.h",
+    ],
+    copts = [
+        "-DSHIMMED",
+    ],
+    includes = [
+        "pkg/Sources/Shims/include",
+    ],
+    aspect_hints = [":Shims_lib_interop_hint"],
+    implementation_deps = [":Shims_lib_private_headers"],
+    deps = [
+        ":Core_lib",
+    ] +
+    select({
+        "@platforms//os:ios": [
+            ":Help_lib",
+        ],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+)
+
+cc_library(
+    name = "Shims_lib_private_headers",
+    hdrs = [
+        "pkg/Sources/Shims/secret.h",
+    ],
+    includes = [
+        "pkg/Sources/Shims/detail",
+    ],
+    tags = ["manual"],
+)
+
+swift_interop_hint(
+    name = "Shims_lib_interop_hint",
+    module_name = "Shims",
+    module_map = "pkg/Sources/Shims/include/module.modulemap",
+)
+
+objc_library(
+    name = "Core_lib",
+    srcs = [
+        "pkg/Sources/Core/Core.m",
+    ],
+    hdrs = [
+        "pkg/Sources/Core/include/Core.h",
+    ],
+    includes = [
+        "pkg/Sources/Core/include",
+    ],
+    aspect_hints = [":Core_lib_interop_hint"],
+    deps = [
+        ":Base_lib",
+    ],
+    tags = ["manual"],
+)
+
+swift_interop_hint(
+    name = "Core_lib_interop_hint",
+    module_name = "Core",
+    module_map = "pkg/Sources/Core/include/module.modulemap",
+)
+
+cc_library(
+    name = "Base_lib",
+    srcs = [
+        "pkg/Sources/Base/Base.c",
+    ],
+    hdrs = [
+        "pkg/Sources/Base/include/Base.h",
+    ],
+    includes = [
+        "pkg/Sources/Base/include",
+    ],
+    aspect_hints = [":Base_lib_interop_hint"],
+    tags = ["manual"],
+)
+
+swift_interop_hint(
+    name = "Base_lib_interop_hint",
+    module_name = "Base",
+    module_map = "pkg/Sources/Base/include/module.modulemap",
+)
+
+swift_library(
+    name = "Help_lib",
+    srcs = [
+        "pkg/Sources/Help/Help.swift",
+    ],
+    module_name = "Help",
+    package_name = "shims",
+    copts = ["-swift-version", "5"],
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "Shims",
+    actual = ":Shims_lib",
+    visibility = ["//visibility:public"],
+)
+
+# --- plugin spoke ---
+load("@rules_flutter//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings")
+
+flutter_apple_plugin_library(
+    name = "spm_bigint_plugin_apple_ios",
+    srcs = glob(
+        [
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.swift",
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.m",
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.mm",
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.h",
+        ],
+        exclude = [
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/test/**",
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/example/**",
+        ],
+        allow_empty = True,
+    ),
+    includes = [],
+    module_name = "spm_bigint_plugin",
+    platform = "ios",
+    deps = [
+        "@deps__swiftpm-bigint//:BigInt",
+        ":spm_bigint_plugin_apple_ios__Helper",
+        ":spm_bigint_plugin_apple_ios__Native",
+    ],
+
+    visibility = ["//visibility:public"],
+)
+
+flutter_apple_plugin_library(
+    name = "spm_bigint_plugin_apple_ios_xtool",
+    srcs = glob(
+        [
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.swift",
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.m",
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.mm",
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/**/*.h",
+        ],
+        exclude = [
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/test/**",
+        "ios/spm_bigint_plugin/Sources/spm_bigint_plugin/example/**",
+        ],
+        allow_empty = True,
+    ) + [
+        "ios/spm_bigint_plugin/Sources/Helper/Helper.swift",
+        "ios/spm_bigint_plugin/Sources/Native/Native.m",
+        "ios/spm_bigint_plugin/Sources/Native/include/Native.h",
+    ],
+    includes = [],
+    module_name = "spm_bigint_plugin",
+    platform = "ios",
+    backend = "xtool",
+    deps = [
+        "@deps__swiftpm-bigint//:BigInt",
+    ],
+
+    visibility = ["//visibility:public"],
+)
+flutter_apple_plugin_library(
+    name = "spm_bigint_plugin_apple_ios__Helper",
+    srcs = [
+        "ios/spm_bigint_plugin/Sources/Helper/Helper.swift",
+    ],
+    module_name = "Helper",
+    platform = "ios",
+    visibility = ["//visibility:public"],
+)
+
+flutter_apple_plugin_objc_library(
+    name = "spm_bigint_plugin_apple_ios__Native",
+    srcs = [
+        "ios/spm_bigint_plugin/Sources/Native/Native.m",
+    ],
+    hdrs = [
+        "ios/spm_bigint_plugin/Sources/Native/include/Native.h",
+    ],
+    module_name = "Native",
+    platform = "ios",
+    settings = flutter_apple_plugin_objc_settings(
+        includes = [
+            "ios/spm_bigint_plugin/Sources/Native/include",
+        ],
+    ),
+    visibility = ["//visibility:public"],
+)
