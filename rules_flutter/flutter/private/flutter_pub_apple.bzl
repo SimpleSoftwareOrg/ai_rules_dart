@@ -1154,6 +1154,7 @@ def _with_apple_resource_libs(content, package_name, platform):
     head, sep, tail = content.partition(marker)
     if not sep:
         return content
+
     # The iOS branch is refined by the model's setting, as in `apple_libs`.
     attr = """    {platform}_libs = select({{
         "@rules_flutter//flutter/settings:{platform}_xtool_backend": [],
