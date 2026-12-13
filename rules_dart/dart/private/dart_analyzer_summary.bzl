@@ -41,7 +41,7 @@ summaries, but still builds and propagates `sky_engine`'s embedder SDK summary
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:providers.bzl", "DartAnalyzableInfo", "DartInfo")
 load("//dart/private:aot_tool.bzl", "aot_tool_launch")
-load("//dart/private:closure_facts.bzl", "facts_of", "lib_roots_of", "owner_fields", "owner_index", "owners_unique", "root_key")
+load("//dart/private:closure_facts.bzl", "facts_of", "lib_roots_of", "owner_fields", "owner_index", "owners_unique", "root_key", "roots_containing")
 load("//dart/private:common.bzl", "owned_package_records", "writable_home_env")
 load("//dart/private:project_staging.bzl", "mangle_package_dir")
 load("//dart/private:source_set.bzl", "package_for_index", "package_index")
@@ -875,6 +875,78 @@ def _summary_sibling_conflicts(deps, by_definer = False):
                 sibling_conflicts.append(CONFLICT_PREFIX + pkg_k)
     return sibling_conflicts
 
+def _summary_defined_files(deps):
+    """The `package_key|short_path` of every library the dependencies' summaries define."""
+    defined = {_summary_file_key(k): True for k in depset(transitive = _dep_summary_own_files(deps)).to_list()}
+    return defined
+
+def adds_split_libraries(info, deps, staged_files, covered):
+    """Whether a target can be analyzed against summaries of its own package.
+
+    For `dart_analyze` under `//dart:analyzer_split_summaries`, when a
+    dependency's summary covers the package of `lib/` files the target stages.
+    The analyzer then reads one part of the package from summaries and the
+    other from source. That is right only when the two do not overlap and
+    together hold everything the target could resolve in its package:
+
+      * every covering summary is of this package, not of another one that
+        has its name;
+      * no `lib/` file the target stages is in a dependency's summary;
+      * no two dependencies define one library in two targets;
+      * every other Dart file of the package in the closure is in a summary.
+        One outside `lib/` is in none, and neither is one of a target the
+        aspect does not reach.
+
+    A `part` listed apart from its library passes here, as it does in
+    `_summary_split_state`; the analysis then fails.
+
+    Args:
+      info: The target's `DartInfo` closure.
+      deps: The targets `closure_attrs` returns.
+      staged_files: The target's own and generated files staged in summary mode.
+      covered: The package keys the dependencies' summaries cover.
+
+    Returns:
+      A bool.
+    """
+    own_records = owned_package_records(info)
+    if not own_records:
+        return False
+    own_keys = {package_key(record): True for record in own_records}
+    own_names = {record.package_name: True for record in own_records}
+    for key in covered:
+        name, _, _ = key.partition("|")
+        if name in own_names and key not in own_keys:
+            return False
+    if _summary_sibling_conflicts(deps, by_definer = True):
+        return False
+
+    defined = _summary_defined_files(deps)
+    own_key_by_path = _summary_key_by_path(own_records, staged_files)
+    if any([key + "|" + path in defined for path, key in own_key_by_path.items()]):
+        return False
+
+    staged = {f.short_path: True for f in staged_files}
+    own_roots = {record.lib_root: True for record in own_records}
+
+    # lint-allow: depset-flatten only for a split package's target under the opt-in flag; a sibling's unsummarized file is no fact the closure carries
+    roots = {pkg.lib_root: True for pkg in info.transitive_packages.to_list()}
+
+    # lint-allow: depset-flatten as above
+    for f in info.transitive_srcs.to_list():
+        path = f.short_path
+        if path in staged or path.startswith("../") or (f.extension != "dart" and not f.is_directory):
+            continue
+        record = _own_record_for(own_records, path)
+        if record != None and package_key(record) + "|" + path in defined:
+            continue
+
+        # Neither staged nor summarized: it matters when it is this package's.
+        owner = [root for root in roots_containing(path) if root in roots][:1]
+        if owner and owner[0] in own_roots:
+            return False
+    return True
+
 def _summary_split_state(deps, srcs, own_keys, lib_keys, inherited, add_libraries):
     """Returns (split, redundant) for a target whose package a dependency covers.
 
@@ -893,7 +965,7 @@ def _summary_split_state(deps, srcs, own_keys, lib_keys, inherited, add_librarie
         # or a file listed by two targets). When every one is defined already,
         # the target re-lists its dependency's library (a `dart_test_package`
         # over its `test_library`, say) and adds nothing.
-        defined = {_summary_file_key(k): True for k in depset(transitive = _dep_summary_own_files(deps)).to_list()}
+        defined = _summary_defined_files(deps)
         new = [k for k in lib_keys if k not in defined]
         split = bool(new) and (not add_libraries or len(new) != len(lib_keys))
         redundant = not new

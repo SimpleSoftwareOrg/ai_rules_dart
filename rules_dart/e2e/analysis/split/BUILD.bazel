@@ -1,0 +1,26 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_test", "dart_library")
+
+# One package over two targets. With `//dart:analyzer_split_summaries` on,
+# `kit_b` is analyzed against the summary of `kit_a`: an edit of a body in `a`
+# leaves it alone, and an edit of what `a` declares analyzes it again.
+dart_library(
+    name = "kit_a",
+    package_name = "split_kit",
+    srcs = ["lib/a.dart"],
+)
+
+dart_library(
+    name = "kit_b",
+    package_name = "split_kit",
+    srcs = ["lib/b.dart"],
+    deps = [":kit_a"],
+)
+
+dart_analysis_test(
+    name = "split_analysis_test",
+    size = "small",
+    targets = [
+        ":kit_a",
+        ":kit_b",
+    ],
+)

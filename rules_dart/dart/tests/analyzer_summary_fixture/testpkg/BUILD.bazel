@@ -11,6 +11,7 @@ load("//dart/tests:analyze_test.bzl", "analyzed_test")
 load(
     "//dart/tests:analyzer_summary_test.bzl",
     "default_mode_test",
+    "split_summaries_mode_test",
     "summaries_off_mode_test",
 )
 
@@ -104,6 +105,15 @@ summaries_off_mode_test(
     target_under_test = ":testpkg_gen_lib_test",
 )
 
+# The generated library is new to the package, so with
+# `//dart:analyzer_split_summaries` on the two do not overlap.
+split_summaries_mode_test(
+    name = "testpkg_gen_lib_split_mode_test",
+    size = "small",
+    expect_summaries = True,
+    target_under_test = ":testpkg_gen_lib_test",
+)
+
 dart_analysis_test(
     name = "testpkg_gen_lib_analysis_test",
     size = "small",
@@ -131,6 +141,13 @@ default_mode_test(
 
 summaries_off_mode_test(
     name = "testpkg_no_pkg_gen_lib_off_mode_test",
+    size = "small",
+    expect_summaries = False,
+    target_under_test = ":testpkg_no_pkg_gen_lib_test",
+)
+
+split_summaries_mode_test(
+    name = "testpkg_no_pkg_gen_lib_split_mode_test",
     size = "small",
     expect_summaries = False,
     target_under_test = ":testpkg_no_pkg_gen_lib_test",

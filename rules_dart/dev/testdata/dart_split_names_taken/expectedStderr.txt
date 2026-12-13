@@ -1,0 +1,2 @@
+gazelle: dart: .: :other declares the package "other" and this one is "app" (pubspec.yaml or `# gazelle:dart_package_name`), so the modules use :app_package.
+gazelle: dart: .: the split writes no dart_library :app, because a dart_binary has that name. Imports of this package that Gazelle cannot place in a module do not resolve; rename the dart_binary to get the library.

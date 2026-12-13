@@ -1,0 +1,11 @@
+load("//:defs.bzl", "my_library")
+
+my_library(
+    name = "app",
+    package_name = "app",
+    srcs = [
+        "a.dart",
+        "b.dart",
+    ],
+    visibility = ["//visibility:public"],
+)

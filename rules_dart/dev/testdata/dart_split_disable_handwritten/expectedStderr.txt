@@ -1,0 +1,4 @@
+gazelle: dart: .: dart_split_limit is off, so the 2 split modules and their binaries and tests are removed; the per-directory rules replace them.
+gazelle: dart: .: :app_b is removed, and with it what was set on it by hand: data.
+gazelle: dart: .: :app_c is not the split's, so it stays as it is, but it names :app_a, which no longer exists. Correct it by hand.
+gazelle: dart: .: rules that are not the split's stay, but their files are in directories that have BUILD files of their own now: :app, :app_c, :cli, :serve. Move the rules there.

@@ -1,0 +1,61 @@
+load("//dart/tests:analyzer_split_test.bzl", "split_source_mode_test", "split_summary_mode_test")
+load("//dart/tests:summary_closure_test.bzl", "analysis_only_library")
+
+# A split package of `flutter_library`-shaped targets: each has a closure of its
+# own for the analyzer (`DartAnalyzableInfo`), with `sky_engine` in it, and the
+# public constructors they are built with take a file outside `lib/` too.
+[
+    analysis_only_library(
+        name = "kit_" + n,
+        package_name = "shaped_kit",
+        srcs = srcs,
+        root = "kit",
+        deps = deps,
+    )
+    for n, srcs, deps in [
+        (
+            "a",
+            ["kit/lib/a.dart"],
+            [],
+        ),
+        (
+            "b",
+            ["kit/lib/b.dart"],
+            [":kit_a"],
+        ),
+        (
+            "a_and_support",
+            [
+                "kit/lib/a.dart",
+                "kit/support/support.dart",
+            ],
+            [],
+        ),
+        (
+            "c",
+            [
+                "kit/lib/c.dart",
+                "kit/tool/use_support.dart",
+            ],
+            [":kit_a_and_support"],
+        ),
+    ]
+]
+
+split_summary_mode_test(
+    name = "kit_b_inputs_test",
+    own_file = "b.dart",
+    sibling_summaries = ["kit_a"],
+    target = ":kit_b",
+)
+
+# `kit/support/support.dart` is in the closure and in no summary: `kit_c`
+# resolves it from source only.
+split_source_mode_test(
+    name = "kit_c_source_test",
+    sources = [
+        "a.dart",
+        "support.dart",
+    ],
+    target = ":kit_c",
+)

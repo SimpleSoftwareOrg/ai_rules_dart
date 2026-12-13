@@ -1,0 +1,1 @@
+gazelle: dart: .: the package is not split and its rules stay as they are: :app has `srcs` that Gazelle cannot take out (a glob or another expression, or `# keep`), so the whole package would compile in it next to the modules. Remove its `srcs` and run Gazelle again.

@@ -1,0 +1,1 @@
+gazelle: dart: .: :mine is not the split's, so it stays as it is, but the modules have its files too (lib/a.dart): they compile twice. Remove it if the modules replace it.

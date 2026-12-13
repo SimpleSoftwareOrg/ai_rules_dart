@@ -1,0 +1,65 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_package_metadata")
+
+# gazelle:dart_split_limit off
+
+dart_package_metadata(
+    name = "app_package",
+    package_name = "app",
+    language_version = "3.9",
+)
+
+dart_library(
+    name = "app",
+    srcs = glob(["lib/**/*.dart"]),
+    package = ":app_package",
+)
+
+dart_library(
+    name = "app_a",
+    srcs = ["lib/a.dart"],
+    package = ":app_package",
+    tags = ["dart_split_module"],
+    visibility = ["//visibility:public"],
+)
+
+dart_library(
+    name = "app_b",
+    srcs = ["lib/b.dart"],
+    data = ["x.txt"],
+    package = ":app_package",
+    tags = ["dart_split_module"],
+    visibility = ["//visibility:public"],
+    deps = [":app_a"],
+)
+
+# keep
+dart_library(
+    name = "app_c",
+    srcs = ["lib/c.dart"],
+    package = ":app_package",
+    tags = ["dart_split_module"],
+    visibility = ["//visibility:public"],
+    deps = [":app_a"],
+)
+
+dart_binary(
+    name = "cli",
+    compile_mode = "exe",
+    main = "bin/main.dart",
+    deps = [":app_b"],
+)
+
+dart_binary(
+    name = "plain",
+    main = "bin/plain.dart",
+    tags = ["dart_split_module"],
+    deps = [":app_b"],
+)
+
+dart_binary(
+    name = "serve",
+    compile_mode = "exe",
+    main = "bin/serve.dart",
+    tags = ["dart_split_module"],
+    deps = [":app_b"],
+)

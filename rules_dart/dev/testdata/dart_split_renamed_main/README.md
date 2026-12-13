@@ -1,0 +1,1 @@
+Files renamed since the last run: `test/a_test.dart` is `test/b_test.dart` now, `bin/old.dart` is gone and `lib/z.dart` is `lib/b.dart`. The rules the split wrote for the old names go, and Gazelle names the `compile_mode` somebody had set on `old`. The hand-written `old_cli` and the suite stay; Gazelle names what they refer to that is gone.
