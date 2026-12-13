@@ -536,15 +536,15 @@ Both plugins passed analysis and failed in the compiler of the model build (`e2e
   package (`promises`) ran that package and, of the others, `firebase-ios-sdk` and `googledatatransport`,
   which depend on it in the model; `googleutilities` and `nanopb` did not; the two plugins' and the runner's `SwiftCompile` ran as well (32 actions in all). A second build ran 0 actions, also from an empty output base (`actions_check fresh`).
 - **Shape** (8): `aquery` of the `firebase_core`+`firebase_messaging` app counts actions per mnemonic;
-  the first measurement is the budget (`tests/swiftpm_actions/lib/shape_budget.dart`, 662 actions of the
+  the first measurement is the budget (`tests/swiftpm_actions/lib/shape_budget.dart`, 691 actions of the
   app's configuration, 147 `ObjcCompile`, 4 `SwiftCompile`, 9 `CppCompile`, 21 `CppArchive`); a count
   more than 5 % from it, up or down, fails. `e2e/ios_spm_model/actions_budget.txt` is the looser upper
-  bound on seven mnemonics. The first measurement was 691 actions; 29 fewer (`FileWrite` 68 to 58,
-  `SwiftCompileModuleInterface` 22 to 12, `SwiftPrecompileCModule` 304 to 295) since `flutter_plugin` no
-  longer runs rules_apple's resource aspect: the plugins' resources are the target
-  `flutter_apple_plugin_resources`, so the aspect's per-plugin file writes and module-interface compiles
-  are gone. A decrease needs no other reason; the budget in `shape_budget.dart` was lowered to match.
-  The actions cover only targets in `deps` of reached products.
+  bound on seven mnemonics. The first measurement was 691 actions. The budget was lowered by 20 when `flutter_plugin` stopped
+  running rules_apple's resource aspect (`FileWrite` 68 to 58, `SwiftCompileModuleInterface` 22 to 12), and
+  raised back when main's #285 (SwiftPM `process` resources compiled with rules_apple) made the build run
+  those actions again: measured after the merge, `FileWrite` 68 and `SwiftCompileModuleInterface` 22. The
+  budget in `shape_budget.dart` is 68 and 22 for those two; `SwiftPrecompileCModule` is 304, inside 5 % of
+  its 295, and unchanged. The actions cover only targets in `deps` of reached products.
 - **Remote cache** (8): the same workspace built from two directories has equal action keys, and the
   checkout path, home directory and host name occur in no command line or environment (`actions_check
   cache`, on `aquery` from two copies with their own output bases). The one exception is Bazel's own
@@ -552,7 +552,7 @@ Both plugins passed analysis and failed in the compiler of the model build (`e2e
   files: they run on no executor and are never cached, and their key holds the checkout's path. No compile
   of an `@swift_*` package has `no-cache`, `local` or `no-remote` (`actions_check requirements`); no
   mnemonic has a reason written down, because none needs one. An app without `swiftpm_model.json`
-  (`e2e/ios_path_plugin`) has the same action count, 466 (495 before that change, 29 fewer for the same reason), as at `origin/main` (`actions_check no-model`).
+  (`e2e/ios_path_plugin`) has the same action count, 495, as at `origin/main` (`actions_check no-model`).
 
 ## Slice 10: the rules-built app against stock's
 
