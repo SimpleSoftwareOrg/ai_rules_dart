@@ -4,11 +4,28 @@ import 'package:path/path.dart' as p;
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
+import 'nested_bazel.dart';
+
+/// The limit of one nested Bazel command: the first build takes up to 100 s on
+/// a Windows runner, and a runner can be 5 times slower than usual.
+const _limit = Duration(minutes: 10);
+
+/// When the commands of the tests, and then the cleanup, have to be done, so
+/// that a hang is reported before Bazel ends this test after 900 s. Killing a
+/// hung server takes about 20 s more.
+const _testsEnd = Duration(seconds: 780);
+const _cleanupEnd = Duration(seconds: 850);
+
+final _clock = Stopwatch();
+
+typedef _Build = Future<ProcessResult> Function(List<String> targets);
+
 /// How the nested Bazel process is launched in `dev/`.
 typedef _BazelConfig = ({
   String executable,
   bool runInShell,
   String workingDirectory,
+  String outputBase,
   List<String> startupArgs,
   Map<String, String> environment,
   String lockfileMode,
@@ -46,15 +63,12 @@ final RegExp _msysDrive = RegExp(r'^/([A-Za-z])(/.*)?$');
 /// nested Bazel uses its own short output base, so it never waits on the outer
 /// server.
 void main(List<String> args) {
+  _clock.start();
   final String root = _workspaceRoot(args.first);
   late final Directory scratch;
   late final _BazelConfig bazel;
-  var serverStarted = false;
 
-  ProcessResult build(List<String> targets) {
-    serverStarted = true;
-    return _build(bazel, targets);
-  }
+  Future<ProcessResult> build(List<String> targets) => _build(bazel, targets);
 
   setUpAll(() {
     final String parent = _scratchParent(
@@ -74,65 +88,78 @@ void main(List<String> args) {
     );
   });
 
-  tearDownAll(() {
-    _cleanup(bazel, scratch, serverStarted: serverStarted);
-  });
+  tearDownAll(() => _cleanup(bazel, scratch));
 
   _registerImportCheckTests(build);
   _registerExeMirrorsTest(build);
+  _registerHangTest(() => bazel, () => scratch);
   _registerLauncherConfigTests();
   _registerLockfileModeTests();
 }
 
-void _registerImportCheckTests(ProcessResult Function(List<String>) build) {
+void _registerImportCheckTests(_Build build) {
   group('exported import check', () {
-    test('a clean executable passes the check', () {
-      final ProcessResult result = build(['//import_check_export:clean']);
+    test('a clean executable passes the check', () async {
+      final ProcessResult result = await build(['//import_check_export:clean']);
       expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
     });
 
-    test('an executable importing a package its deps lack fails the check', () {
-      final ProcessResult result = build(['//import_check_export:bad']);
-      final output = '${result.stdout}${result.stderr}';
-      expect(result.exitCode, isNot(0), reason: output);
-      expect(
-        output,
-        contains(
-          "imports 'package:hidden/hidden.dart', but package 'hidden' is not a direct dependency",
-        ),
-      );
-      expect(output, contains("Add the target that provides package 'hidden'"));
-    });
+    test(
+      'an executable importing a package its deps lack fails the check',
+      () async {
+        final ProcessResult result = await build(['//import_check_export:bad']);
+        final output = '${result.stdout}${result.stderr}';
+        expect(result.exitCode, isNot(0), reason: output);
+        expect(
+          output,
+          contains(
+            "imports 'package:hidden/hidden.dart', but package 'hidden' is not a direct dependency",
+          ),
+        );
+        expect(
+          output,
+          contains("Add the target that provides package 'hidden'"),
+        );
+      },
+    );
 
     // Fails when `aspects = [dart_import_check_aspect]` is removed from the
     // `deps` attribute in `dev/import_check_export/defs.bzl`: the executable's
     // own `main` is clean, so only the aspect reports the dependency's source.
-    test('a dependency importing a package its deps lack fails the check', () {
-      final ProcessResult result = build(['//import_check_export:bad_dep']);
-      final output = '${result.stdout}${result.stderr}';
-      expect(result.exitCode, isNot(0), reason: output);
-      expect(
-        output,
-        matches(
-          RegExp(
-            r"dep_bad[^\n]*imports 'package:hidden/hidden\.dart', but package 'hidden' is not a direct dependency",
+    test(
+      'a dependency importing a package its deps lack fails the check',
+      () async {
+        final ProcessResult result = await build([
+          '//import_check_export:bad_dep',
+        ]);
+        final output = '${result.stdout}${result.stderr}';
+        expect(result.exitCode, isNot(0), reason: output);
+        expect(
+          output,
+          matches(
+            RegExp(
+              r"dep_bad[^\n]*imports 'package:hidden/hidden\.dart', but package 'hidden' is not a direct dependency",
+            ),
           ),
-        ),
-      );
-      expect(output, contains("Add the target that provides package 'hidden'"));
-    });
+        );
+        expect(
+          output,
+          contains("Add the target that provides package 'hidden'"),
+        );
+      },
+    );
   });
 }
 
-void _registerExeMirrorsTest(ProcessResult Function(List<String>) build) {
+void _registerExeMirrorsTest(_Build build) {
   group('exe compile path', () {
     // Fails when the rule's `exe` path links per-library modules without the
     // `link_modules` check: they compile against the JIT platform, where
     // `dart:mirrors` exists, so the build would succeed. The linked default
     // refuses the import in its check; `link_modules = False` would refuse it
     // in the whole-program front end.
-    test('dart:mirrors is refused by the link check with a line', () {
-      final ProcessResult result = build(['//exe_mirrors:mirrors_exe']);
+    test('dart:mirrors is refused by the link check with a line', () async {
+      final ProcessResult result = await build(['//exe_mirrors:mirrors_exe']);
       final output = '${result.stdout}${result.stderr}';
       expect(result.exitCode, isNot(0), reason: output);
       expect(
@@ -148,6 +175,46 @@ void _registerExeMirrorsTest(ProcessResult Function(List<String>) build) {
   });
 }
 
+/// Hangs a real server by loading a package that never ends, for what
+/// `nested_bazel_test` cannot show with a stand-in: that the report has a
+/// thread dump on every platform, and that the server is killed. The stand-in
+/// is a child of its client and dies with it; a real server is not.
+void _registerHangTest(
+  _BazelConfig Function() bazel,
+  Directory Function() scratch,
+) {
+  test('a nested Bazel that hangs is reported and killed', () async {
+    final repo = Directory(p.join(scratch().path, 'hang'))..createSync();
+    File(p.join(repo.path, 'REPO.bazel')).createSync();
+    File(p.join(repo.path, 'BUILD.bazel')).writeAsStringSync(
+      '[None for _ in range(1 << 30) for _ in range(1 << 30) if False]\n',
+    );
+    final ProcessResult info = await _spawnBazel(bazel(), [
+      'info',
+      'server_pid',
+    ]);
+    expect(info.exitCode, 0, reason: '${info.stdout}${info.stderr}');
+
+    Object? hang;
+    try {
+      await _spawnBazel(bazel(), [
+        'build',
+        '--lockfile_mode=${bazel().lockfileMode}',
+        '--inject_repository=hang=${repo.path}',
+        '@hang//:all',
+      ], limit: const Duration(seconds: 20));
+    } on NestedBazelHang catch (e) {
+      hang = e;
+    }
+    expect('$hang', contains('@hang//:all'));
+    expect('$hang', contains('Loading'));
+    expect('$hang', contains('net.starlark.java.eval'));
+    expect('$hang', contains('thread_dump.'));
+    expect('$hang', contains('com.google.devtools.build.lib'));
+    expect(await isRunning(int.parse('${info.stdout}'.trim())), false);
+  });
+}
+
 /// Runs `bazel build` for [targets] in the nested `dev` module.
 ///
 /// Under the pinned Bazel, `--lockfile_mode=error` builds the exported API
@@ -157,7 +224,7 @@ void _registerExeMirrorsTest(ProcessResult Function(List<String>) build) {
 /// per Bazel version, as `.bazelrc` notes. After a module extension change,
 /// refresh the lock: `cd dev && export USE_BAZEL_VERSION="$(cat
 /// ../.bazelversion)" && bazel build --nobuild --lockfile_mode=update //...`.
-ProcessResult _build(_BazelConfig config, List<String> targets) =>
+Future<ProcessResult> _build(_BazelConfig config, List<String> targets) =>
     _spawnBazel(config, [
       'build',
       '--lockfile_mode=${config.lockfileMode}',
@@ -165,35 +232,48 @@ ProcessResult _build(_BazelConfig config, List<String> targets) =>
       ...targets,
     ]);
 
-ProcessResult _spawnBazel(_BazelConfig config, List<String> commandArgs) =>
-    Process.runSync(
-      config.executable,
-      [...config.startupArgs, ...commandArgs],
-      workingDirectory: config.workingDirectory,
-      environment: config.environment,
-      includeParentEnvironment: false,
-      runInShell: config.runInShell,
-    );
-
-void _cleanup(
+Future<ProcessResult> _spawnBazel(
   _BazelConfig config,
-  Directory scratch, {
-  required bool serverStarted,
+  List<String> commandArgs, {
+  Duration limit = _limit,
+  Duration end = _testsEnd,
 }) {
-  if (serverStarted) {
-    try {
-      final ProcessResult expunge = _spawnBazel(config, ['clean', '--expunge']);
-      if (expunge.exitCode != 0) {
-        _spawnBazel(config, ['shutdown']);
-      }
-    } on ProcessException catch (e) {
-      stderr.writeln('nested bazel shutdown failed: ${e.message}');
-    }
-  }
+  final Duration granted = limitBefore(end, limit, elapsed: _clock.elapsed);
+  return runNestedBazel(
+    config.executable,
+    [
+      ...config.startupArgs,
+      commandArgs.first,
+      ...threadDumpFlags(granted),
+      ...commandArgs.skip(1),
+    ],
+    outputBase: config.outputBase,
+    limit: granted,
+    workingDirectory: config.workingDirectory,
+    environment: config.environment,
+    runInShell: config.runInShell,
+  );
+}
+
+Future<void> _cleanup(_BazelConfig config, Directory scratch) async {
   try {
-    if (scratch.existsSync()) scratch.deleteSync(recursive: true);
-  } on FileSystemException catch (e) {
-    stderr.writeln('scratch cleanup failed: ${e.message}');
+    if (Directory(config.outputBase).existsSync()) {
+      final ProcessResult expunge = await _spawnBazel(config, [
+        'clean',
+        '--expunge',
+      ], end: _cleanupEnd);
+      if (expunge.exitCode != 0) {
+        await _spawnBazel(config, ['shutdown'], end: _cleanupEnd);
+      }
+    }
+  } on ProcessException catch (e) {
+    stderr.writeln('nested bazel shutdown failed: ${e.message}');
+  } finally {
+    try {
+      if (scratch.existsSync()) scratch.deleteSync(recursive: true);
+    } on FileSystemException catch (e) {
+      stderr.writeln('scratch cleanup failed: ${e.message}');
+    }
   }
 }
 
@@ -242,6 +322,7 @@ _BazelConfig _prepareBazel({
     executable: client.executable,
     runInShell: client.runInShell,
     workingDirectory: ctx.join(normRoot, 'dev'),
+    outputBase: outputBase,
     startupArgs: <String>[
       '--output_base=$outputBase',
       '--max_idle_secs=30',

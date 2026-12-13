@@ -9,6 +9,7 @@ load("//dart:defs.bzl", "dart_test")
 dart_test(
     name = "import_check_export_test",
     size = "large",
+    srcs = ["nested_bazel.dart"],
     args = ["$(rlocationpath :import_check_export_test.dart)"],
     data = ["import_check_export_test.dart"],
     env_inherit = [
@@ -42,6 +43,19 @@ dart_test(
     visibility = ["//dart/tests:__pkg__"],
     deps = [
         "//dart/runfiles",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# The limit `import_check_export_test` puts on each nested Bazel command, with a
+# stand-in for Bazel that never ends.
+dart_test(
+    name = "nested_bazel_test",
+    size = "medium",
+    srcs = ["nested_bazel.dart"],
+    main = "nested_bazel_test.dart",
+    deps = [
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:test",
     ],
