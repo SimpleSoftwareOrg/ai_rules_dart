@@ -34,7 +34,12 @@ late Map<String, String> _args;
 /// from it instead of running them.
 String get _diskCache => '${Directory.systemTemp.path}/swiftpm_disk_cache';
 
-Future<int> main(List<String> argv) async {
+/// Sets the exit code itself: Dart ignores what `main` returns.
+Future<void> main(List<String> argv) async {
+  exitCode = await _check(argv);
+}
+
+Future<int> _check(List<String> argv) async {
   if (argv.isEmpty) return _usage();
   _args = {
     for (final String a

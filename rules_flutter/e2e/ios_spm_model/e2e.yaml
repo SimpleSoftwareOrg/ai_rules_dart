@@ -75,7 +75,9 @@ commands:
     run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- fresh
     expect:
       exit_code: 0
-      output_contains: 'the same build again: 0 actions ran'
+      output_contains:
+        - 'the same build again: 0 actions ran'
+        - 'ok: fresh'
   # The action tests of the model's build (docs/swiftpm-model.md, slice 8), `tests/swiftpm_actions`:
   # each is a measurement of this app, and `tests/swiftpm_actions/test` shows each assertion fail when
   # its property is broken.
