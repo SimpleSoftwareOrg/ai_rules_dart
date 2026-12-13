@@ -78,6 +78,46 @@ Map<String, Object?> packageRecord({
   };
 }
 
+/// The plugin's own package for the model's `plugins.<name>.own` (schema 2): the targets of the
+/// plugin's `Package.swift` that have resources, in a model package's shape.
+///
+/// Only resources are modelled: the plugin's code stays on the Apple (pods) model, so a target's
+/// settings and dependencies are left out. Returns `null` when no target has a resource.
+Map<String, Object?>? ownPackage({
+  required Map<String, Object?> dump,
+  required Map<String, Object?>? describe,
+  required String packageDir,
+}) {
+  final name = '${dump['name']}';
+  final described = <String, Map<String, Object?>>{
+    for (final Object? t in (describe?['targets'] as List?) ?? const [])
+      if (t is Map<String, Object?>) '${t['name']}': t,
+  };
+  final targets = <String, Object?>{};
+  for (final Object? raw in dump['targets'] as List? ?? const []) {
+    if (raw is! Map<String, Object?> || raw['type'] != 'regular') continue;
+    final Map<String, Object?>? d = described['${raw['name']}'];
+    if (d == null || ((d['resources'] as List?) ?? const []).isEmpty) continue;
+    targets['${raw['name']}'] = _target(
+      name,
+      '${raw['name']}',
+      {...raw, 'settings': const [], 'dependencies': const []},
+      d,
+      const {},
+      packageDir,
+    );
+  }
+  if (targets.isEmpty) return null;
+  return {
+    'name': name,
+    if (dump['defaultLocalization'] != null)
+      'default_localization': '${dump['defaultLocalization']}',
+    'targets': targets,
+    'products': <String, Object?>{},
+    'traits': <Object?>[],
+  };
+}
+
 Object _need(
   Map<String, Object?> t,
   String key,
@@ -457,8 +497,9 @@ typedef Assembled = ({
 /// reached target is of a kind the model cannot hold.
 Assembled assemble(
   List<Evaluated> evaluated,
-  Map<String, List<({String package, String product})>> wanted,
-) {
+  Map<String, List<({String package, String product})>> wanted, [
+  Map<String, Map<String, Object?>> own = const {},
+]) {
   final Map<String, Evaluated> byIdentity = {
     for (final Evaluated e in evaluated) e.identity: e,
   };
@@ -525,7 +566,10 @@ Assembled assemble(
         '${b['package']}/${b['name']}',
       ),
     );
-    plugins[w.key] = {'products': refs};
+    plugins[w.key] = {
+      'products': refs,
+      if (own[w.key] != null) 'own': own[w.key],
+    };
   }
   while (work.isNotEmpty) {
     final (Evaluated e, String target, String context) = work.removeLast();
@@ -535,7 +579,7 @@ Assembled assemble(
       final Object? kind = (e.record['skipped']! as Map)[target];
       throw PinException(
         '$context reaches target `$target` of ${e.identity}, '
-        '${kind == null ? 'which the package does not have' : 'a `$kind` target, which schema 1 cannot hold'}',
+        '${kind == null ? 'which the package does not have' : 'a `$kind` target, which schema 2 cannot hold'}',
       );
     }
     for (final Object? dep

@@ -323,6 +323,7 @@ def swiftpm_translate_test_suite(name):
         _generated_map_forms_emit_test,
         _mixed_source_refusal_test,
         _mixed_c_family_translates_test,
+        _pinned_has_no_module_maps_test,
         _assembly_refusal_names_file_test,
         _private_headers_in_srcs_test,
         _select_attr_separator_test,
@@ -680,6 +681,23 @@ def _mixed_source_refusal_test_impl(ctx):
     return unittest.end(env)
 
 _mixed_source_refusal_test = unittest.make(_mixed_source_refusal_test_impl)
+
+def _pinned_has_no_module_maps_test_impl(ctx):
+    env = unittest.begin(ctx)
+    parsed = parse_swiftpm_package("shims", _CLANG_MANIFEST)
+    asserts.true(env, parsed.ok)
+    files = _clang_files()
+    translated = translate_swiftpm_package("shims", "deps", parsed.model, ["shims"], files)
+    asserts.true(env, translated.ok)
+    asserts.true(env, "deps = [" in translated.text, translated.text)
+    asserts.false(env, "module_maps" in translated.text, translated.text)
+    files["Shims"] = struct(dir = files["Shims"].dir, srcs = [], c_srcs = files["Shims"].c_srcs, public_hdrs = files["Shims"].public_hdrs, private_hdrs = [], explicit_map = files["Shims"].explicit_map, map_in_include = True, enable_modules = True)
+    modeled = translate_swiftpm_package("shims", "deps", parsed.model, ["shims"], files)
+    asserts.true(env, modeled.ok)
+    asserts.true(env, "Shims_lib_module_maps" in modeled.text, modeled.text)
+    return unittest.end(env)
+
+_pinned_has_no_module_maps_test = unittest.make(_pinned_has_no_module_maps_test_impl)
 
 def _mixed_c_family_translates_test_impl(ctx):
     env = unittest.begin(ctx)

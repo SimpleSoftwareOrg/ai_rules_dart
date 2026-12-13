@@ -1,16 +1,35 @@
 schema: mivr-e2e-spec/1
-# Needs macOS (the iOS simulator build). Not run by a workflow yet: wiring it is a change under
-# `.github/workflows/`, which an agent cannot push. The archive is served by its digest from `--distdir`.
+# A Mac builds for the iOS simulator (Flutter Full, leg `toolchains`). Linux analyses the same target with
+# a declared Xcode and runs `check_fetches.sh`, which says what is fetched and when (Flutter CI, leg
+# `apple`, so on every pull request). The archive is served by its digest from `--distdir`.
 commands:
   - name: a plugin target links against the model's Swift and Objective-C targets
     os: [macos]
     run: bazel build //:plugin --platforms=@apple_support//platforms:ios_sim_arm64 --distdir=.
     expect:
       exit_code: 0
+  - name: the plugin and the packages it reaches analyse on Linux
+    os: [linux]
+    run: bazel build --nobuild --config=linux_analysis //:plugin //:reaches_resources //:uses_embedded //:uses_binary --distdir=.
+    expect:
+      exit_code: 0
   - name: a target no Apple target reaches loads without any swift repository
     run: bazel query 'deps(//:plain)' --output=label
     expect:
       exit_code: 0
+      output_not_contains: '@swift_'
+  # A hub without the `swiftpm_model` attribute is as before the attribute: its `ios_native_deps.json` (the
+  # product deps its plugin spokes read) is empty and names no `@swift_*` label, so it derives nothing. This
+  # module's own `flutter.swiftpm_model` tag declares the `swift_*` repositories the other commands use; the
+  # hub declares none of its own. The BUILD text of such an app is asserted by `pinned_build_golden_test`
+  # (//flutter/tests, run by `bazel test`): the golden of a pinned `swift_package_*` package and of a plugin
+  # spoke, byte for byte what `origin/main` rendered before the model. The macOS action counts of an app
+  # without a model are asserted by tests/swiftpm_actions (no-model), PR #275.
+  - name: a hub without swiftpm_model derives no product deps and names no swift repository
+    run: bazel mod show_repo @no_model_deps
+    expect:
+      exit_code: 0
+      output_contains: 'swift_package_product_deps\":{}'
       output_not_contains: '@swift_'
   - name: targets with resources (Swift with Bundle.module, Objective-C with SWIFTPM_MODULE_BUNDLE) build
     os: [macos]

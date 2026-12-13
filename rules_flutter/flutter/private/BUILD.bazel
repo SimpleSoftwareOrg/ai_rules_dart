@@ -284,8 +284,10 @@ bzl_library(
         ":flutter_apple_plugin_defines",
         ":flutter_apple_plugin_headers",
         ":flutter_apple_plugin_library_helpers",
+        ":flutter_apple_plugin_resources",
         ":flutter_apple_plugins_aggregator",
         ":flutter_xtool_bundle",
+        ":swiftpm_module_maps",
         "//flutter:providers",
         "@bazel_skylib//rules:write_file",
         "@rules_apple//apple",
@@ -1940,6 +1942,16 @@ bzl_library(
         "//tests/swiftpm_model:__pkg__",
     ],
     deps = [":swiftpm_paths"],
+)
+
+bzl_library(
+    name = "flutter_apple_plugin_resources",
+    srcs = ["flutter_apple_plugin_resources.bzl"],
+    visibility = ["//flutter:__subpackages__"],
+    deps = [
+        "@rules_apple//apple:providers",
+        "@rules_cc//cc/common",
+    ],
 )
 
 bzl_library(

@@ -5231,6 +5231,29 @@
       ]
     },
     "firebase_messaging": {
+      "own": {
+        "name": "firebase_messaging",
+        "products": {},
+        "targets": {
+          "firebase_messaging": {
+            "c99name": "firebase_messaging",
+            "deps": [],
+            "kind": "clang",
+            "path": "Sources/firebase_messaging",
+            "public_header_files": ["FLTFirebaseMessagingPlugin.h"],
+            "public_headers": "include",
+            "resources": [
+              {
+                "path": "Resources/PrivacyInfo.xcprivacy",
+                "rule": "process"
+              }
+            ],
+            "settings": [],
+            "sources": ["FLTFirebaseMessagingPlugin.m"]
+          }
+        },
+        "traits": []
+      },
       "products": [
         {
           "name": "FirebaseMessaging",
@@ -5239,12 +5262,116 @@
       ]
     },
     "image_picker_ios": {
+      "own": {
+        "name": "image_picker_ios",
+        "products": {},
+        "targets": {
+          "image_picker_ios": {
+            "c99name": "image_picker_ios",
+            "deps": [],
+            "kind": "swift",
+            "path": "Sources/image_picker_ios",
+            "resources": [
+              {
+                "path": "Resources/PrivacyInfo.xcprivacy",
+                "rule": "process"
+              }
+            ],
+            "settings": [],
+            "sources": [
+              "CameraAvailability.swift",
+              "CameraPermissionChecker.swift",
+              "ImageDataRequesting.swift",
+              "ImagePickerImageUtil.swift",
+              "ImagePickerMetaDataUtil.swift",
+              "ImagePickerPhotoAssetUtil.swift",
+              "ImagePickerPlugin.swift",
+              "PHPickerCreating.swift",
+              "PHPickerSaveImageToPathOperation.swift",
+              "PhotoLibraryPermissionChecker.swift",
+              "ViewProvider.swift"
+            ]
+          }
+        },
+        "traits": []
+      },
       "products": []
     },
     "package_info_plus": {
+      "own": {
+        "name": "package_info_plus",
+        "products": {},
+        "targets": {
+          "package_info_plus": {
+            "c99name": "package_info_plus",
+            "deps": [],
+            "kind": "clang",
+            "path": "Sources/package_info_plus",
+            "public_header_files": [
+              "package_info_plus/FPPPackageInfoPlusPlugin.h"
+            ],
+            "public_headers": "include",
+            "resources": [
+              {
+                "path": "PrivacyInfo.xcprivacy",
+                "rule": "process"
+              }
+            ],
+            "settings": [],
+            "sources": ["FPPPackageInfoPlusPlugin.m"]
+          }
+        },
+        "traits": []
+      },
       "products": []
     },
     "permission_handler_apple": {
+      "own": {
+        "name": "permission_handler_apple",
+        "products": {},
+        "targets": {
+          "permission_handler_apple": {
+            "c99name": "permission_handler_apple",
+            "deps": [],
+            "kind": "clang",
+            "path": "Sources/permission_handler_apple",
+            "public_header_files": [
+              "permission_handler_apple/PermissionHandlerPlugin.h"
+            ],
+            "public_headers": "include",
+            "resources": [
+              {
+                "path": "PrivacyInfo.xcprivacy",
+                "rule": "process"
+              }
+            ],
+            "settings": [],
+            "sources": [
+              "PermissionHandlerPlugin.m",
+              "PermissionManager.m",
+              "strategies/AppTrackingTransparencyPermissionStrategy.m",
+              "strategies/AssistantPermissionStrategy.m",
+              "strategies/AudioVideoPermissionStrategy.m",
+              "strategies/BackgroundRefreshStrategy.m",
+              "strategies/BluetoothPermissionStrategy.m",
+              "strategies/ContactPermissionStrategy.m",
+              "strategies/CriticalAlertsPermissionStrategy.m",
+              "strategies/EventPermissionStrategy.m",
+              "strategies/LocationPermissionStrategy.m",
+              "strategies/MediaLibraryPermissionStrategy.m",
+              "strategies/NotificationPermissionStrategy.m",
+              "strategies/PhonePermissionStrategy.m",
+              "strategies/PhotoPermissionStrategy.m",
+              "strategies/SensorPermissionStrategy.m",
+              "strategies/SpeechPermissionStrategy.m",
+              "strategies/StoragePermissionStrategy.m",
+              "strategies/UnknownPermissionStrategy.m",
+              "util/Codec.m"
+            ]
+          }
+        },
+        "traits": []
+      },
       "products": []
     },
     "sentry_flutter": {
@@ -5284,9 +5411,101 @@
       ]
     },
     "url_launcher_ios": {
+      "own": {
+        "name": "url_launcher_ios",
+        "products": {},
+        "targets": {
+          "url_launcher_ios": {
+            "c99name": "url_launcher_ios",
+            "deps": [],
+            "kind": "swift",
+            "path": "Sources/url_launcher_ios",
+            "resources": [
+              {
+                "path": "Resources/PrivacyInfo.xcprivacy",
+                "rule": "process"
+              }
+            ],
+            "settings": [],
+            "sources": [
+              "Launcher.swift",
+              "URLLaunchSession.swift",
+              "URLLauncherPlugin.swift",
+              "ViewPresenter.swift",
+              "messages.g.swift"
+            ]
+          }
+        },
+        "traits": []
+      },
       "products": []
     },
     "webview_flutter_wkwebview": {
+      "own": {
+        "name": "webview_flutter_wkwebview",
+        "products": {},
+        "targets": {
+          "webview_flutter_wkwebview": {
+            "c99name": "webview_flutter_wkwebview",
+            "deps": [],
+            "kind": "swift",
+            "path": "Sources/webview_flutter_wkwebview",
+            "resources": [
+              {
+                "path": "Resources/PrivacyInfo.xcprivacy",
+                "rule": "process"
+              }
+            ],
+            "settings": [],
+            "sources": [
+              "AuthenticationChallengeResponse.swift",
+              "AuthenticationChallengeResponseProxyAPIDelegate.swift",
+              "ColorProxyAPIDelegate.swift",
+              "ErrorProxyAPIDelegate.swift",
+              "FlutterAssetManager.swift",
+              "FlutterViewFactory.swift",
+              "FrameInfoProxyAPIDelegate.swift",
+              "GetTrustResultResponse.swift",
+              "GetTrustResultResponseProxyAPIDelegate.swift",
+              "HTTPCookieProxyAPIDelegate.swift",
+              "HTTPCookieStoreProxyAPIDelegate.swift",
+              "HTTPURLResponseProxyAPIDelegate.swift",
+              "NSObjectProxyAPIDelegate.swift",
+              "NavigationActionProxyAPIDelegate.swift",
+              "NavigationDelegateProxyAPIDelegate.swift",
+              "NavigationResponseProxyAPIDelegate.swift",
+              "PreferencesProxyAPIDelegate.swift",
+              "ProxyAPIRegistrar.swift",
+              "ScriptMessageHandlerProxyAPIDelegate.swift",
+              "ScriptMessageProxyAPIDelegate.swift",
+              "ScrollViewDelegateProxyAPIDelegate.swift",
+              "ScrollViewProxyAPIDelegate.swift",
+              "SecCertificateProxyAPIDelegate.swift",
+              "SecTrustProxyAPIDelegate.swift",
+              "SecWrappers.swift",
+              "SecurityOriginProxyAPIDelegate.swift",
+              "StructWrappers.swift",
+              "UIDelegateProxyAPIDelegate.swift",
+              "UIViewProxyAPIDelegate.swift",
+              "URLAuthenticationChallengeProxyAPIDelegate.swift",
+              "URLCredentialProxyAPIDelegate.swift",
+              "URLProtectionSpaceProxyAPIDelegate.swift",
+              "URLProxyAPIDelegate.swift",
+              "URLRequestProxyAPIDelegate.swift",
+              "UserContentControllerProxyAPIDelegate.swift",
+              "UserScriptProxyAPIDelegate.swift",
+              "WebKitLibrary.g.swift",
+              "WebViewConfigurationProxyAPIDelegate.swift",
+              "WebViewFlutterPlugin.swift",
+              "WebViewFlutterWKWebViewExternalAPI.swift",
+              "WebViewProxyAPIDelegate.swift",
+              "WebpagePreferencesProxyAPIDelegate.swift",
+              "WebsiteDataStoreProxyAPIDelegate.swift"
+            ]
+          }
+        },
+        "traits": []
+      },
       "products": []
     }
   },
@@ -5303,7 +5522,7 @@
     "flutter_pub:url_launcher_ios": "ios/url_launcher_ios",
     "flutter_pub:webview_flutter_wkwebview": "darwin/webview_flutter_wkwebview"
   },
-  "schema": 1,
+  "schema": 2,
   "sdk_aliases": {},
   "toolchain": {
     "manifest_choice": {

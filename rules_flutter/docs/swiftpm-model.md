@@ -170,7 +170,7 @@ See the ADR. In short: B (pin step, checked-in model) built from `dump-package` 
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "toolchain": {"swift": "6.4.2", "manifest_choice": {"sentry-cocoa": "Package@swift-6.2.swift"}},
   "inputs": {
     "Package.resolved": "sha256:...",
@@ -222,6 +222,14 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   both empty for a manifest that reads nothing outside its package. `--check` hashes the files.
 - **Package:** `source` (`url`, `version`, `revision`, `archive`, `sha256`, all strings), `traits` (the
   resolved set), `targets`, `products` (product to target names).
+- **Plugin:** `products` (the products it asks of packages) and, from schema 2, an optional `own`: the
+  plugin's own SwiftPM package in a package's shape (`name`, `traits`, `targets`, `products`,
+  `default_localization`) without `source`: it is the plugin's directory, not an archive. The pin
+  writes it from the `dump-package` and `describe` it runs on the plugin's `Package.swift`, and only for
+  the targets that have resources, with empty `deps` and `settings`: the plugin's code stays on the
+  Apple (pods) model. The reader builds `<Package>_<Target>.bundle` of each (the privacy manifest goes
+  inside it, as in stock) with `swiftpm_model_own_build`. A plugin whose own targets have no resources has no `own`.
+  Schema 1 models are refused with the re-pin message. See ADR 0008, "Addendum: schema 2".
 - **Target, all kinds:** `kind` (`clang`, `swift` or `binary`). A `binary` target has `url` and
   `checksum` and nothing else. A `clang` or `swift` target has `c99name`, `path` (relative to the
   package root), `sources` (relative to `path`), `settings`, `deps`, `resources`.
@@ -322,8 +330,8 @@ table above says; targets, products and packages the plugins do not reach are le
 - **Refused, not guessed:** a build-configuration condition (`.when(configuration:)`), a setting kind or
   target kind schema 1 cannot hold when a plugin reaches it, a package pinned from a local path, an
   absolute path or the checkout/cache/plugin directory anywhere in the output.
-- **Limits.** The plugins' own targets are not in the model (only the products they ask of packages);
-  `describe` of a checkout can resolve that package's own dependencies once, on a cold cache.
+- **Limits.** The plugins' own targets are in the model only for their resources (`own`, schema 2);
+  their code is not (only the products they ask of packages). `describe` of a checkout can resolve that package's own dependencies once, on a cold cache.
   A target with a resource that `process` compiles in stock (asset catalogs, storyboards, `.xcstrings`, Core Data
   models, `.metal`) is refused by name, not built without it. The cache key does not hold the Swift
   toolchain's other state (SDK, Xcode build); a pin on another Xcode with the same Swift version reuses the record.
@@ -463,16 +471,44 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
   defines are still given by hand).
 - **Resource bundles did not reach the app.** The plugin aggregator hands the runner `CcInfo` and `SwiftInfo`,
   and the plugin libraries are not its `deps`, so rules_apple's resource aspect never saw the
-  `<package>_<target>.bundle` of a library's `data`. `flutter_plugin` now runs the aspect over its
-  `apple_libs`/`macos_libs`/`ios_libs` and the aggregator returns the merged `AppleResourceInfo`; the app holds
-  the 14 bundles of the targets with resources. This applies to every Apple plugin library, not only the
-  model's. For a plugin with SwiftPM dependencies it adds one `FileWrite` (the response file) to the build;
+  `<package>_<target>.bundle` of a library's `data`. A library that links model packages now gets a
+  `flutter_apple_plugin_resources` target that runs the aspect, which the spoke lists in the plugin's
+  `macos_libs`/`ios_libs` under the Apple platform's condition (`flutter_plugin` itself needs no Apple
+  toolchain, so it analyzes on Linux); the aggregator returns the merged `AppleResourceInfo`; the app holds
+  the 14 bundles of the targets with resources. Only libraries from a model are covered. For a plugin with SwiftPM dependencies it adds one `FileWrite` (the response file) to the build;
   `e2e/integration_ios` `//:plugin_spm_test` has 1,696 actions where `main` has 1,695.
 
 Parser-first alternative, not taken: if the Starlark parser were extended with `resources` and
 `defaultLocalization` it would accept at most 17 of the 20 package manifests (the first refusal of the other 3 is not translatable), but not `firebase-ios-sdk`,
 `sentry-cocoa` or `app-check@97f7`: `firebase_core` would still not build. It is a fallback only for
 packages whose manifest is plain.
+
+### What the matrix found (`cloud_firestore`, `sentry_flutter`; #279)
+
+Both plugins passed analysis and failed in the compiler of the model build (`e2e/ios_plugin_matrix`, now `ok` in
+`build_expected.json`). Reproduced on macOS/ARM64; two different causes.
+
+- **`cloud_firestore`: the Swift module's map did not re-export.** The plugin's header does `@import FirebaseFirestore;`
+  and uses `FIRFirestore`, which `FirebaseFirestore-Swift.h` brings in with `@import FirebaseFirestoreInternal;`. rules_swift
+  writes the map of that header as `module FirebaseFirestore { header "...-Swift.h" use ... }`, with no `export *`, so
+  the declaration was reachable and "must be imported from module `FirebaseFirestoreInternal.Headers.FIRFirestore`".
+  SwiftPM and Xcode write `module <M> { header "<M>-Swift.h" export * }`. (Not checked against a stock build's
+  `GeneratedModuleMaps-*` on disk: this run had no Flutter SDK for a stock build.)
+  Checked in rules_swift: the feature `swift.no_generated_module_map` turns its map off, and the Swift module still
+  reaches importers through `SwiftInfo`, but then no importer has a Clang module at all. So the option "tell the
+  `swift_library` not to write one" is half of the fix; the other half is option 2, a C-family target that
+  carries the module. For each Swift target of a model, the repository rule now emits `<T>_swift` (the `swift_library`,
+  with that feature, `generates_header`), `<T>_swift_header` (`flutter/private/swiftpm_swift_header.bzl`: writes
+  the map with `export *`), a `swift_interop_hint` that names it, and a `cc_library` `<T>_lib` over both. `<T>_lib` is the label
+  dependents already used, so no edge, alias or product changed. An app without a model has no such targets. Each Swift target gains the
+  `swiftpm_swift_header` write action and loses rules_swift's own map write; the `ios_plugin_matrix` runs report their
+  counts, but with one shared output base they are not comparable to `main`'s, so no per-target delta is claimed.
+- **`sentry_flutter`: `SWIFT_PACKAGE` was not defined in the plugin's Swift target.** `SentryFlutterPlugin.swift` has
+  `#if SWIFT_PACKAGE import sentry_flutter_objc #endif`; SwiftPM defines it in every target, the plugin's primary
+  library (rendered by `apple_plugin_targets`, not from the model) had no such define, so the import was skipped and
+  `SentryFlutterReplayBreadcrumbConverter` was "not in scope". A plugin that gets a model package as dependency now has
+  `copts = ["-DSWIFT_PACKAGE"]` next to `dep_modules = True`. The siblings of the primary (`..._objc`) and an app
+  without a model are unchanged.
 
 ### Exact assertions per slice (performance)
 

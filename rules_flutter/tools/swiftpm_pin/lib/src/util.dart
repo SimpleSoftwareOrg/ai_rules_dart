@@ -19,7 +19,7 @@ class PinException implements Exception {
 }
 
 /// The model schema this tool writes and reads.
-const int modelSchema = 1;
+const int modelSchema = 2;
 
 /// [value] as the model file's bytes: keys sorted, one space of indent, a final newline. Equal inputs
 /// give equal bytes.

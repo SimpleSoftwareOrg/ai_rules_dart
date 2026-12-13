@@ -905,6 +905,29 @@
       ]
     },
     "firebase_messaging": {
+      "own": {
+        "name": "firebase_messaging",
+        "products": {},
+        "targets": {
+          "firebase_messaging": {
+            "c99name": "firebase_messaging",
+            "deps": [],
+            "kind": "clang",
+            "path": "Sources/firebase_messaging",
+            "public_header_files": ["FLTFirebaseMessagingPlugin.h"],
+            "public_headers": "include",
+            "resources": [
+              {
+                "path": "Resources/PrivacyInfo.xcprivacy",
+                "rule": "process"
+              }
+            ],
+            "settings": [],
+            "sources": ["FLTFirebaseMessagingPlugin.m"]
+          }
+        },
+        "traits": []
+      },
       "products": [
         {
           "name": "FirebaseMessaging",
@@ -917,7 +940,7 @@
     "flutter_pub:firebase_core": "ios/firebase_core",
     "flutter_pub:firebase_messaging": "ios/firebase_messaging"
   },
-  "schema": 1,
+  "schema": 2,
   "sdk_aliases": {},
   "toolchain": {
     "manifest_choice": {},

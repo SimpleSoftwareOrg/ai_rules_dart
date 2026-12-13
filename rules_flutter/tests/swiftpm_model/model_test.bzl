@@ -37,13 +37,54 @@ _fixture_valid_test = unittest.make(_fixture_valid_impl)
 
 def _unknown_schema_impl(ctx):
     env = unittest.begin(ctx)
-    model = _firebase() | {"schema": 2}
-    _has(env, _only(env, validate_model(model, _FILE)), _FILE, "schema", "unknown schema version 2", "bazel run //:swiftpm_pin")
+    model = _firebase() | {"schema": 3}
+    _has(env, _only(env, validate_model(model, _FILE)), _FILE, "schema", "unknown schema version 3", "bazel run //:swiftpm_pin")
+
+    # An older model is refused with the fix, not as an unknown version.
+    old = _firebase() | {"schema": 1}
+    _has(env, _only(env, validate_model(old, _FILE)), _FILE, "schema", "schema 1 has no plugin own targets", "re-pin the model", "bazel run //:swiftpm_pin")
     missing = {k: v for k, v in _firebase().items() if k != "schema"}
     _has(env, _only(env, validate_model(missing, _FILE)), _FILE, "schema", "missing field", "bazel run //:swiftpm_pin")
     return unittest.end(env)
 
 _unknown_schema_test = unittest.make(_unknown_schema_impl)
+
+def _own_package():
+    return {
+        "name": "fake-plugin",
+        "products": {},
+        "targets": {"fake_plugin": {
+            "kind": "swift",
+            "c99name": "fake_plugin",
+            "path": "Sources/fake_plugin",
+            "sources": ["FakePlugin.swift"],
+            "settings": [],
+            "deps": [],
+            "resources": [{"path": "Resources/PrivacyInfo.xcprivacy", "rule": "process"}],
+        }},
+        "traits": [],
+    }
+
+def _own_impl(ctx):
+    env = unittest.begin(ctx)
+    model = _firebase()
+    plugin = model["plugins"].values()[0]
+    plugin["own"] = _own_package()
+    asserts.equals(env, [], validate_model(model, _FILE))
+
+    # A dependency on a product no package has, and a resource with an unknown rule.
+    plugin["own"]["targets"]["fake_plugin"]["deps"] = [{"product": "Nope", "package": "promises"}]
+    plugin["own"]["targets"]["fake_plugin"]["resources"] = [{"path": "R.txt", "rule": "bogus"}]
+    name = model["plugins"].keys()[0]
+    text = "\n".join(validate_model(model, _FILE))
+    _has(env, text, _FILE, "plugins.%s.own.targets.fake_plugin.deps[0].product" % name, "plugins.%s.own.targets.fake_plugin.resources[0].rule" % name, "bazel run //:swiftpm_pin")
+
+    # An own package has no archive: `source` is not asked of it.
+    plugin["own"] = _own_package() | {"source": 1}
+    asserts.equals(env, [], validate_model(model, _FILE))
+    return unittest.end(env)
+
+_own_test = unittest.make(_own_impl)
 
 def _absolute_path_impl(ctx):
     env = unittest.begin(ctx)
@@ -309,6 +350,7 @@ def swiftpm_model_test_suite(name):
         *[partial.make(test, size = "small") for test in [
             _fixture_valid_test,
             _unknown_schema_test,
+            _own_test,
             _absolute_path_test,
             _unknown_kind_test,
             _missing_field_test,
