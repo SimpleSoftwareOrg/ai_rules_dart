@@ -236,6 +236,8 @@ def validate_model(model, file = "swiftpm_model.json"):
                 problems.append(_problem(file, where + ".package", "names package %r, which the model does not have." % (ref.get("package") if type(ref) == "dict" else ref,)))
             elif ref.get("name") not in index[ref["package"]]:
                 problems.append(_problem(file, where + ".name", "package %r has no product %r." % (ref["package"], ref.get("name"))))
+        if type(plugin) == "dict" and "version" in plugin and type(plugin["version"]) != "string":
+            problems.append(_problem(file, "plugins.%s.version" % name, "must be a string, it is a %s." % type(plugin["version"])))
         if type(plugin) == "dict" and "own" in plugin:
             _check_package(problems, file, "plugins.%s.own" % name, plugin["own"], index, False)
     aliases = _need(problems, file, "", model, "sdk_aliases", "dict")
@@ -261,3 +263,49 @@ def check_model(model, file = "swiftpm_model.json"):
     problems = validate_model(model, file)
     if problems:
         fail("swiftpm_model: %d problem(s):\n%s" % (len(problems), "\n".join(problems)))
+
+def locked_plugin_versions(lock_packages):
+    """What `plugins.<name>.version` is compared with: the version of each package a `pubspec.lock` pins.
+
+    A `hosted` package has its locked `version`; a `git` package its `resolved-ref` (the version of a git
+    package does not change when its code does). A `path` or `sdk` package, or a git package without a
+    `resolved-ref`, has none: the build cannot tell whether it changed, and `--check` does.
+
+    Args:
+        lock_packages: The lock's packages by name, as `lock_packages` of rules_dart returns them.
+
+    Returns:
+        A dict from package name to its locked version string, without the packages that have none.
+    """
+    versions = {}
+    for name, entry in lock_packages.items():
+        source = entry.get("source")
+        description = entry.get("description")
+        if source == "hosted" and type(entry.get("version")) == "string":
+            versions[name] = entry["version"]
+        elif source == "git" and type(description) == "dict" and type(description.get("resolved-ref")) == "string":
+            versions[name] = description["resolved-ref"]
+    return versions
+
+def plugin_version_problems(model, locked, file = "swiftpm_model.json"):
+    """Compares the version each plugin was pinned with against the version the lock has now.
+
+    A plugin with no `version` in the model (a `path` plugin, or a model pinned before the field), a
+    plugin the lock does not hold, and a lock package without a version are not compared.
+
+    Args:
+        model: The decoded file.
+        locked: `locked_plugin_versions` of the app's `pubspec.lock`.
+        file: The model's name or label, for messages.
+
+    Returns:
+        One message per plugin that differs, in the model's order: the plugin, both versions and the fix.
+    """
+    problems = []
+    plugins = model.get("plugins") if type(model) == "dict" else None
+    for name, plugin in (plugins or {}).items():
+        pinned = plugin.get("version") if type(plugin) == "dict" else None
+        if type(pinned) != "string" or name not in locked or locked[name] == pinned:
+            continue
+        problems.append("%s was pinned with %s %s, pubspec.lock has %s. Run: bazel run //:swiftpm_pin" % (file, name, pinned, locked[name]))
+    return problems

@@ -19,6 +19,25 @@ String testdata() {
   return p.dirname(path);
 }
 
+/// The app's lock: `fake_plugin` is hosted; `other_plugin` (added by a test) is a `path:` dependency.
+const String _pubspecLock = '''
+packages:
+  fake_plugin:
+    dependency: "direct main"
+    description:
+      name: fake_plugin
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.3.4"
+  other_plugin:
+    dependency: "direct main"
+    description:
+      path: "../other"
+      relative: true
+    source: path
+    version: "0.0.1"
+''';
+
 const String _swiftStub = r'''
 #!/bin/bash
 echo "$*" >> "$STUB_LOG"
@@ -82,6 +101,7 @@ class Fixture {
         },
       }),
     );
+    File(p.join(app, 'pubspec.lock')).writeAsStringSync(_pubspecLock);
     Directory(p.join(root.path, 'app/pod_plugin/ios'))
         .createSync(recursive: true);
     Directory(

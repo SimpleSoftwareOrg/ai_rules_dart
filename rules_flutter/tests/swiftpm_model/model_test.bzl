@@ -4,7 +4,7 @@ load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//flutter/private/swiftpm_model:overlap.bzl", "find_overlaps", "source_key")
 load("//flutter/private/swiftpm_model:split.bzl", "CHECKED_LINES", "check_split", "pinned_flutter_versions", "plugin_model", "stock_uses_cocoapods")
-load("//flutter/private/swiftpm_model:validate.bzl", "validate_model")
+load("//flutter/private/swiftpm_model:validate.bzl", "locked_plugin_versions", "plugin_version_problems", "validate_model")
 load(":firebase_core_model.bzl", "FIREBASE_CORE_MODEL_JSON")
 
 _FILE = "//:swiftpm_model.json"
@@ -307,6 +307,70 @@ def _performance_impl(ctx):
 
 _performance_test = unittest.make(_performance_impl)
 
+# ---------------------------------------------------------------------------------------------
+# The plugins' pinned versions against `pubspec.lock`
+
+def _versioned(versions):
+    """The fixture model with `plugins.<name>.version` set from `versions` (a plugin without an entry gets none)."""
+    model = _firebase()
+    plugins = {}
+    for name, plugin in model["plugins"].items():
+        plugins[name] = dict(plugin)
+        if name in versions:
+            plugins[name]["version"] = versions[name]
+    return model | {"plugins": plugins}
+
+def _plugin_versions_impl(ctx):
+    env = unittest.begin(ctx)
+    name = _firebase()["plugins"].keys()[0]
+
+    # Equal: no message. A model without a `version` is valid and not compared.
+    asserts.equals(env, [], validate_model(_versioned({name: "5.1.0"}), _FILE))
+    asserts.equals(env, [], plugin_version_problems(_versioned({name: "5.1.0"}), {name: "5.1.0"}, _FILE))
+
+    # Different: the plugin, both versions and the fix, with the model's label.
+    problem = _only(env, plugin_version_problems(_versioned({name: "5.1.0"}), {name: "5.2.0"}, _FILE))
+    asserts.equals(env, "%s was pinned with %s 5.1.0, pubspec.lock has 5.2.0. Run: bazel run //:swiftpm_pin" % (_FILE, name), problem)
+
+    # Every stale plugin is listed, in the model's order.
+    names = _firebase()["plugins"].keys()
+    if len(names) > 1:
+        both = plugin_version_problems(_versioned({n: "1.0.0" for n in names}), {n: "2.0.0" for n in names}, _FILE)
+        asserts.equals(env, len(names), len(both))
+
+    # No `version` in the model (a path plugin, or an older pin): no message.
+    asserts.equals(env, [], plugin_version_problems(_versioned({}), {name: "5.2.0"}, _FILE))
+
+    # The plugin is not in the lock (or the lock has no version for it): no message.
+    asserts.equals(env, [], plugin_version_problems(_versioned({name: "5.1.0"}), {}, _FILE))
+    asserts.equals(env, [], plugin_version_problems(_versioned({name: "5.1.0"}), {"other": "9.9.9"}, _FILE))
+
+    # A plugin the model lacks is not this function's business (the hub's own error stands).
+    asserts.equals(env, [], plugin_version_problems(_versioned({}), {"not_in_model": "1.0.0"}, _FILE))
+
+    # An app with no model plugins: nothing to compare.
+    asserts.equals(env, [], plugin_version_problems(_firebase() | {"plugins": {}}, {name: "5.2.0"}, _FILE))
+
+    # `version` must be a string.
+    _has(env, _only(env, validate_model(_versioned({name: 5}), _FILE)), _FILE, "plugins.%s.version" % name, "must be a string", "bazel run //:swiftpm_pin")
+    return unittest.end(env)
+
+_plugin_versions_test = unittest.make(_plugin_versions_impl)
+
+def _locked_versions_impl(ctx):
+    env = unittest.begin(ctx)
+    lock = {
+        "hosted_plugin": {"source": "hosted", "version": "1.2.3", "description": {"name": "hosted_plugin"}},
+        "git_plugin": {"source": "git", "version": "0.0.1", "description": {"resolved-ref": "abc123"}},
+        "git_no_ref": {"source": "git", "version": "0.0.1", "description": {}},
+        "path_plugin": {"source": "path", "version": "0.0.1", "description": {"path": "../p"}},
+        "sdk_plugin": {"source": "sdk", "version": "0.0.0", "description": "flutter"},
+    }
+    asserts.equals(env, {"hosted_plugin": "1.2.3", "git_plugin": "abc123"}, locked_plugin_versions(lock))
+    return unittest.end(env)
+
+_locked_versions_test = unittest.make(_locked_versions_impl)
+
 def swiftpm_model_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -330,5 +394,7 @@ def swiftpm_model_test_suite(name):
             _source_key_test,
             _split_test,
             _performance_test,
+            _plugin_versions_test,
+            _locked_versions_test,
         ]]
     )

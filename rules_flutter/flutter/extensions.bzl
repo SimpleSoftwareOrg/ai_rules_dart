@@ -63,7 +63,7 @@ load("//flutter/private:swiftpm_resolved.bzl", "check_swiftpm_config_present", "
 load("//flutter/private:toolchain_selection.bzl", "select_toolchain_source")
 load("//flutter/private:versions.bzl", "custom_engine_base_url", "custom_source_url", "flutter_source_sha256", "merge_custom_versions", "unknown_version_message")
 load("//flutter/private:xtool_darwin_sdk_repo.bzl", "resolve_darwin_sdk_from_modules")
-load("//flutter/private/swiftpm_model:validate.bzl", "check_model")
+load("//flutter/private/swiftpm_model:validate.bzl", "check_model", "locked_plugin_versions", "plugin_version_problems")
 load(":repositories.bzl", "flutter_register_toolchains")
 
 visibility("public")
@@ -167,6 +167,12 @@ _flutter_swiftpm_model = tag_class(
                   "a build that reaches no Apple target fetches none. Root-module-only.",
             allow_single_file = True,
             mandatory = True,
+        ),
+        "lock": attr.label(
+            doc = "The `pubspec.lock` the plugins' versions are compared with: the build fails when a plugin's locked " +
+                  "version is not the one the model was pinned with. Leave it out to use the locks of the " +
+                  "`flutter.pub` tags of the same module.",
+            allow_single_file = True,
         ),
     },
     doc = "Declares the SwiftPM packages of a `swiftpm_model.json`, one repository per package.",
@@ -298,6 +304,9 @@ def _read_pub_yaml(module_ctx):
             labels[str(pub_tag.lock)] = pub_tag.lock
             if getattr(pub_tag, "ios_podfile_lock", None) != None:
                 labels[str(pub_tag.ios_podfile_lock)] = pub_tag.ios_podfile_lock
+        for model_tag in mod.tags.swiftpm_model:
+            if model_tag.lock != None:
+                labels[str(model_tag.lock)] = model_tag.lock
     names = sorted(labels.keys())
     for name in names:
         module_ctx.watch(labels[name])
@@ -984,7 +993,20 @@ def _overlay_roots_of_module(mod):
         roots.extend(tag.roots)
     return roots
 
-def _declare_swiftpm_model_repos(module_ctx):
+def _stale_plugin_versions(mod, tag, model, pub_yaml):
+    """Messages for the plugins whose locked version is not the one the model was pinned with.
+
+    The lock is the tag's `lock`, else the lock of each `flutter.pub` tag of the module.
+    """
+    labels = [tag.lock] if tag.lock != None else [pub_tag.lock for pub_tag in mod.tags.pub]
+    problems = []
+    for label in labels:
+        lock = str(label)
+        locked = locked_plugin_versions(lock_packages(pub_yaml[lock], lock))
+        problems.extend([p for p in plugin_version_problems(model, locked, str(tag.model)) if p not in problems])
+    return problems
+
+def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
     """Declares one lazy `swift_<identity>_<sha256>` repository per package the model's plugins reach."""
     for mod in module_ctx.modules:
         if not mod.is_root:
@@ -992,6 +1014,9 @@ def _declare_swiftpm_model_repos(module_ctx):
         for tag in mod.tags.swiftpm_model:
             model = json.decode(module_ctx.read(tag.model))
             check_model(model, str(tag.model))
+            stale = _stale_plugin_versions(mod, tag, model, pub_yaml)
+            if stale:
+                fail("\n".join(stale))
             packages = model["packages"]
             reached = swiftpm_model_reached_packages(model)
 
@@ -1015,7 +1040,8 @@ def _declare_swiftpm_model_repos(module_ctx):
                 )
 
 def _toolchain_extension(module_ctx):
-    _declare_swiftpm_model_repos(module_ctx)
+    pub_yaml = _read_pub_yaml(module_ctx)
+    _declare_swiftpm_model_repos(module_ctx, pub_yaml)
     darwin_sdk = resolve_darwin_sdk_from_modules(module_ctx.modules)
 
     # Custom versions first: every later lookup resolves against the merged
@@ -1026,7 +1052,6 @@ def _toolchain_extension(module_ctx):
     # checks them at evaluation below, while local mode hands them to the
     # host repos, which check them against the local SDK's own version at
     # fetch time (the version is only known once the SDK is read).
-    pub_yaml = _read_pub_yaml(module_ctx)
     lock_flutter_constraints = _collect_lock_floors(module_ctx, pub_yaml)
 
     registrations = _collect_registrations(module_ctx.modules)

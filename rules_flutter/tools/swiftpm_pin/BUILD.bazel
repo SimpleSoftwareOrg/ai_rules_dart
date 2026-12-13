@@ -9,6 +9,7 @@ _DEPS = [
     "@tool_deps//:args",
     "@tool_deps//:crypto",
     "@tool_deps//:path",
+    "@tool_deps//:yaml",
 ]
 
 dart_library(
