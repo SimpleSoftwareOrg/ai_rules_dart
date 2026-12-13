@@ -1,0 +1,15 @@
+load("@rules_dart//dart:defs.bzl", "dart_test")
+
+# The launch and liveness steps that `e2e/ios_spm_model` and `e2e/ios_mixed` share in `//:check_app`, run
+# against a stub `xcrun` (no simulator, so any host).
+exports_files(["simctl_launch.sh"])
+
+dart_test(
+    name = "simctl_launch_test",
+    size = "small",
+    srcs = ["test/simctl_launch_test.dart"],
+    data = ["simctl_launch.sh"],
+    env = {"SIMCTL_LAUNCH_SH": "$(rlocationpath simctl_launch.sh)"},
+    main = "test/simctl_launch_test.dart",
+    deps = ["@tool_deps//:test"],
+)
