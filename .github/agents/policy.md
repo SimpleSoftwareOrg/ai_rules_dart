@@ -61,6 +61,11 @@ Your runner has 4 CPUs, 16 GB and no display. CI runs everything else.
 - On a Mac, also analyse a change of `rules_flutter` for a Linux host, in `rules_flutter`:
   `bazel build --nobuild --host_platform=//flutter/platforms:linux_x64 --platforms=//flutter/platforms:linux_x64 //flutter/tests/...`
   (20 s). It finds a rule that came to need an Apple toolchain, which no test on a Mac shows.
+- Look at `git show --stat` of every commit before the push: only files you meant to add, nothing a
+  tool downloaded. `.github/large_blobs.sh origin/main HEAD` fails on a file over 1 MiB in any commit.
+- A spec (`e2e.yaml`) you add or change has run through `//tools/e2e_runner` from its first command
+  to its last, without `--command`; the runner's last line goes in the PR. The runner starts only
+  `bazel`: put a script behind a target (`bazel run //:check_app -- symbols`, or an `sh_test`).
 - Before every push, the ban-list lint: `cd rules_dart/tools && bazel run //inventory:lint`
   (20 s cold, 3 s warm; it reads the whole repository, `rules_flutter` too). Fix a new violation
   in the code; a new debt entry needs its reason in the PR.
