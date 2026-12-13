@@ -217,6 +217,9 @@ Future<Directory> _copyRepo(String name, Directory into) async {
   return dest;
 }
 
+/// Differs on every run, so an edit is never an action the shared disk cache already holds.
+final String _nonce = DateTime.now().microsecondsSinceEpoch.toString();
+
 void _append(String path, String text) {
   final f = File(path);
   if (!f.existsSync()) throw StateError('$path does not exist');
@@ -233,14 +236,14 @@ Future<void> _edit() async {
         '${copy.path}/ios/firebase_core/Sources/firebase_core/Constants.swift';
     await _build([override]);
     // A comment: the module compiles again, and its output is the same, so nothing after it runs.
-    _append(file, '\n// edited without changing the interface\n');
+    _append(file, '\n// edited without changing the interface $_nonce\n');
     List<Spawn> spawns = await _build([override]);
     _report('edit of a body', spawns);
     _problems.addAll(
       checkEdit(spawns, module: 'deps__firebase_core', interfaceChanged: false),
     );
     // A public declaration: the module's interface changes, and what imports it is built again.
-    _append(file, '\npublic let swiftpmActionsProbe = 1\n');
+    _append(file, '\npublic let swiftpmActionsProbe = $_nonce\n');
     spawns = await _build([override]);
     _report('edit of the interface', spawns);
     _problems.addAll(
@@ -290,8 +293,8 @@ Future<void> _package() async {
           f.path.endsWith('/include/FBLPromise.h') ||
           f.path.endsWith('/FBLPromise.h'),
     );
-    _append(source.path, '\n// a new version\n');
-    _append(header.path, '\n// a new version\n');
+    _append(source.path, '\n// a new version $_nonce\n');
+    _append(header.path, '\n// a new version $_nonce\n');
     final List<Spawn> spawns = await _build([override]);
     _report('new version of $package', spawns);
     _problems.addAll(
