@@ -1,6 +1,5 @@
 schema: mivr-e2e-spec/1
-# Needs macOS (the simulator build and start). Not run by a workflow yet: wiring it is a change under
-# `.github/workflows/`, which an agent cannot push. See README.md for what each command shows.
+# Needs macOS (the simulator build and start). See README.md for what each command shows.
 # Run `flutter pub get` in this directory first: the runner starts only bazel, and `--check` reads the
 # gitignored `.flutter-plugins-dependencies` that it writes (the runner stages the directory as it is).
 commands:
@@ -15,7 +14,7 @@ commands:
       exit_code: 0
   - name: the linked binary has FirebaseCore's symbols and both plugins, and the runner registers them
     os: [macos]
-    run: bash check_app.sh symbols
+    run: bazel run //:check_app -- symbols
     expect:
       exit_code: 0
       output_contains:
@@ -25,7 +24,7 @@ commands:
         - 'registrant names FLTFirebaseMessagingPlugin'
   - name: the app holds the resource bundle of every reached target that has resources
     os: [macos]
-    run: bash check_app.sh bundles
+    run: bazel run //:check_app -- bundles
     expect:
       exit_code: 0
       output_contains:
@@ -34,13 +33,13 @@ commands:
         - 'bundle Promises_FBLPromises.bundle'
   - name: the app starts on the simulator, stays up, and FirebaseCore answers
     os: [macos]
-    run: bash check_app.sh start
+    run: bazel run //:check_app -- start
     expect:
       exit_code: 0
       output_contains: 'started and running'
   - name: no action belongs to a target outside the closure of the two plugins
     os: [macos]
-    run: bash check_app.sh closure
+    run: bazel run //:check_app -- closure
     expect:
       exit_code: 0
       output_contains: 'all reached by the two plugins'
@@ -49,7 +48,7 @@ commands:
         - Firestore
   - name: the action count of each mnemonic is within actions_budget.txt
     os: [macos]
-    run: bash check_app.sh actions
+    run: bazel run //:check_app -- actions
     expect:
       exit_code: 0
       output_contains: 'within actions_budget.txt'

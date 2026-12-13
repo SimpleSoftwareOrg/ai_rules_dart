@@ -36,3 +36,8 @@ dart_test(
         "@tool_deps//:test",
     ],
 )
+
+# Stock Flutter's description of the same two plugins (a link to `e2e/ios_spm/expected_description.txt`, which
+# `.bazelignore` keeps out of the packages, and which the staged workspace of the e2e runner does not hold):
+# `e2e/ios_spm_model`'s `//:check_app` reads it as a runfile.
+exports_files(["expected_description.txt"])

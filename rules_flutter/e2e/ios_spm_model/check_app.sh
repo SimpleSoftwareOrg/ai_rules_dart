@@ -7,9 +7,31 @@
 #   closure   no compile, archive or link action belongs to a target outside the closure of the two plugins
 #   actions   the count of actions of the app's configuration, per mnemonic, is within actions_budget.txt
 #   start     the app starts on the simulator and stays up, and FirebaseCore answers
+# Run it as `bazel run //:check_app -- <check>` (what e2e.yaml does: the e2e runner stages this directory in a
+# temporary folder and starts only bazel) or by hand, `bash check_app.sh <check>`, from a checkout.
 set -o errexit -o nounset -o pipefail
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# `bazel run` starts the script in its runfiles and names the workspace in BUILD_WORKSPACE_DIRECTORY; by hand
+# it is the directory of the script.
+here="${BUILD_WORKSPACE_DIRECTORY:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 cd "$here"
+# Stock's description: `bazel run` gives it as a runfile (the staged workspace has no `../ios_spm`), by hand it
+# is the file beside this directory.
+description="$here/../ios_spm/expected_description.txt"
+if [ -n "${EXPECTED_DESCRIPTION:-}" ]; then
+  for root in "${RUNFILES_DIR:-}" "${BASH_SOURCE[0]}.runfiles" "$0.runfiles"; do
+    if [ -n "$root" ] && [ -f "$root/$EXPECTED_DESCRIPTION" ]; then description="$root/$EXPECTED_DESCRIPTION"; break; fi
+  done
+fi
+# The output base of the build that made `bazel-bin`: a nested `bazel` must use it, not the default of this
+# directory (under the e2e runner, a new folder per run, given to the bazel it starts with `--output_base`).
+startup=()
+if [ -L bazel-bin ]; then
+  target="$(readlink bazel-bin)"
+  case "$target" in
+    */execroot/*) startup=("--output_base=${target%%/execroot/*}") ;;
+  esac
+fi
+bzl() { bazel ${startup[@]+"${startup[@]}"} "$@"; }
 flags=(-c dbg --ios_multi_cpus=sim_arm64)
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -17,9 +39,12 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 unpack() {
   # Unpacked into a directory of its own: it is data, not code.
-  # `bazel-bin` is the output directory of the build before it, which built the app with `flags`.
-  [ -f bazel-bin/app.ipa ] || fail "bazel-bin/app.ipa does not exist: build //:app with ${flags[*]} first"
-  mkdir "$work/ipa" && unzip -q bazel-bin/app.ipa -d "$work/ipa"
+  # `bazel run` moved `bazel-bin` to its own configuration, so the build of `//:app` before it (nothing to do
+  # but one action) puts `bazel-bin` back to the app's.
+  bzl build //:app "${flags[@]}" > /dev/null 2>&1 || fail "bazel build //:app ${flags[*]} failed"
+  local ipa=bazel-bin/app.ipa
+  [ -f "$ipa" ] || fail "$ipa does not exist: build //:app with ${flags[*]} first"
+  mkdir "$work/ipa" && unzip -q "$ipa" -d "$work/ipa"
   app="$work/ipa/Payload/app.app"
 }
 
@@ -45,7 +70,6 @@ bundles() {
   # the package's manifest name (`Firebase`, not the identity `firebase-ios-sdk`). Both apps have the same
   # packages of SwiftPM; the plugins' own bundles and the other plugins of the stock app are left out: only the
   # bundles of a package of this model are compared, those of the description and those of this app.
-  local description="$here/../ios_spm/expected_description.txt"
   [ -f "$description" ] || fail "no $description"
   python3 -I - swiftpm_model.json > "$work/names.txt" << 'PY'
 import json, sys
@@ -73,7 +97,7 @@ PY
 }
 
 aquery_app() {
-  bazel aquery 'deps(//:app)' "${flags[@]}" --output=text 2> /dev/null > "$work/aquery.txt"
+  bzl aquery 'deps(//:app)' "${flags[@]}" --output=text 2> /dev/null > "$work/aquery.txt"
   # One line per action of the app's own configuration: `<mnemonic> <target>`.
   awk 'BEGIN { RS = "\n\n" } /Configuration: ios_sim_arm64/ {
     target = ""; mnemonic = ""
@@ -131,11 +155,20 @@ start() {
   sleep 10
   running="$(xcrun simctl spawn "$device" launchctl list)"
   grep -q -F "UIKitApplication:$bundle_id" <<< "$running" || fail "$bundle_id is not running 10 seconds after its launch"
-  xcrun simctl spawn "$device" log show --last 30s --style compact --predicate 'process == "app"' > "$work/log.txt" 2> /dev/null || true
+  # The unified log of a device that has just booted may not hold the line yet: ask up to four times.
+  for _ in 1 2 3 4; do
+    xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "app"' > "$work/log.txt" 2> "$work/log_err.txt" || true
+    grep -q -F '[FirebaseCore]' "$work/log.txt" && break
+    sleep 5
+  done
   xcrun simctl terminate "$device" "$bundle_id" || true
-  grep -q -F '[FirebaseCore]' "$work/log.txt" || fail "FirebaseCore wrote no log line: its plugin did not start"
+  grep -q -F '[FirebaseCore]' "$work/log.txt" || { tail -n 5 "$work/log.txt" "$work/log_err.txt" >&2; fail "FirebaseCore wrote no log line: its plugin did not start"; }
   echo "started and running; FirebaseCore answered:"
   grep -F '[FirebaseCore]' "$work/log.txt" | head -2 | cut -c1-200
 }
 
-"${1:?usage: check_app.sh symbols|bundles|closure|actions|start}"
+check="${1:?usage: check_app.sh symbols|bundles|closure|actions|start}"
+case "$check" in
+  symbols | bundles | closure | actions | start) "$check" ;;
+  *) fail "unknown check $check (symbols|bundles|closure|actions|start)" ;;
+esac
