@@ -55,6 +55,9 @@ jobs:
       PR: ${{ inputs.pr }}
       SHA: ${{ inputs.sha }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # As in agent-run.yaml: a pass that waited for a background command would be cut off.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+      BASH_MAX_TIMEOUT_MS: "3600000"
     steps:
       - name: Status pending
         run: |

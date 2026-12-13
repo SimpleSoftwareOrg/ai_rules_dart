@@ -65,7 +65,8 @@ Your runner has 4 CPUs, 16 GB and no display. CI runs everything else.
   (20 s cold, 3 s warm; it reads the whole repository, `rules_flutter` too). Fix a new violation
   in the code; a new debt entry needs its reason in the PR.
 - Run checks in the foreground. Your run is over when you end your turn, and its machine is gone
-  with everything that was not pushed: never end a turn to wait for a command.
+  with everything that was not pushed: never end a turn to wait for a command. There are no
+  background commands; one runs for 10 minutes unless you give it a `timeout` (at most 5400000 ms).
 - Never: `bazel clean`; ignoring a failure that was there before you (fix it or file an issue
   with the evidence).
 - The checks in `rules_flutter/CLAUDE.md` that need a person or a desktop (seeing the UI render,
