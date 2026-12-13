@@ -454,16 +454,17 @@ jobs:
           cat "$RUNNER_TEMP/android_targets"
           bazel test --test_output=errors --skip_incompatible_explicit_targets --target_pattern_file="$RUNNER_TEMP/android_targets"
       # The macOS half of POD-2: build each plugin expected.json records as
-      # "ok" as the spoke's generated device library, one at a time. The step
-      # fails when image_picker_ios does not build: build_expected.json gates
-      # it as "ok", requiring exit 0, because POD-1 builds its
-      # image_picker_ios_objc target. The other expected-ok plugins are
-      # printed and recorded without gating yet, so a later item flips them
-      # in build_expected.json.
+      # "ok" as the spoke's generated device library, one at a time.
+      # build_expected.json names what each build must do; a plugin it does not
+      # name is recorded without a gate. All in one output base: with one of
+      # its own, every plugin built the tools again, and the twelve did not end
+      # in an hour on a hosted runner (run 49061474055). The verdicts are the
+      # same, only the report's counts then leave out what an earlier plugin
+      # fetched.
       - name: iOS plugin build matrix (e2e/ios_plugin_matrix)
         if: ${{ !cancelled() && contains(matrix.named, ' ios_plugin_matrix ') }}
         working-directory: rules_flutter/e2e/ios_plugin_matrix
-        run: python3 run_matrix.py
+        run: python3 run_matrix.py --shared-output-base
       - name: iOS plugin CocoaPods build matrix (e2e/ios_plugin_matrix)
         if: ${{ !cancelled() && contains(matrix.named, ' ios_plugin_matrix ') }}
         working-directory: rules_flutter/e2e/ios_plugin_matrix
