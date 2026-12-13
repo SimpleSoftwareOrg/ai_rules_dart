@@ -30,11 +30,8 @@ commands:
       output_contains: "declares resources ('Storyboards/**/*.storyboard'), which rules_flutter does not build for plugins"
   - name: query google_mlkit_commons spoke
     run: bazel query @deps__google_mlkit_commons//:all
-  - name: the stripe_ios iOS side is refused where an Apple build reaches it, naming the resource
+  - name: the stripe_ios iOS side analyzes, its asset catalog compiled by rules_apple
     run: bazel build --nobuild --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64 @deps__stripe_ios//:stripe_ios_apple_ios
-    expect:
-      non_zero: true
-      output_contains: 'target "Stripe" has resource "Resources/StripeiOS.xcassets" has "StripeiOS.xcassets", which `process` compiles in stock SwiftPM and this build does not'
   - name: query pods firebase_core spoke
     run: bazel query @deps_pods__firebase_core//:all
     expect:

@@ -11,5 +11,5 @@
   "permission_handler_apple": "ok",
   "flutter_inappwebview_ios": "refused",
   "google_mlkit_commons": "ok",
-  "stripe_ios": "refused"
+  "stripe_ios": "ok"
 }

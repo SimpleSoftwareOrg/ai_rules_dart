@@ -75,11 +75,9 @@ _info_test = unittest.make(_info_impl)
 
 def _refusals_impl(ctx):
     env = unittest.begin(ctx)
-    assets = _plan([{"path": "A.xcassets", "rule": "process"}], {"A.xcassets": ["A.xcassets/Contents.json"]})
-    asserts.false(env, assets.ok)
-    asserts.true(env, "A.xcassets" in assets.error, assets.error)
 
-    # `copy` keeps an asset catalog as it is.
+    # A `process`ed catalog is compiled by rules_apple; `copy` keeps it as it is.
+    asserts.true(env, _plan([{"path": "A.xcassets", "rule": "process"}], {"A.xcassets": ["A.xcassets/Contents.json"]}).ok)
     asserts.true(env, _plan([{"path": "A.xcassets", "rule": "copy"}], {"A.xcassets": ["A.xcassets/Contents.json"]}).ok)
     clash = _plan([{"path": "a", "rule": "process"}, {"path": "b", "rule": "process"}], {"a": ["a/x.txt"], "b": ["b/x.txt"]})
     asserts.false(env, clash.ok)
@@ -171,18 +169,61 @@ _embed_clang_test = unittest.make(_embed_clang_impl)
 def _xcstrings_impl(ctx):
     env = unittest.begin(ctx)
 
-    # Stock compiles a `.xcstrings` catalog under `process` to `<lang>.lproj/*.strings`; this build
-    # does not, so the target is refused by name. `copy` keeps the file as it is.
-    listing = {"Localizable.xcstrings": ["Localizable.xcstrings"]}
-    refused = _plan([{"path": "Localizable.xcstrings", "rule": "process"}], listing)
-    asserts.false(env, refused.ok)
-    asserts.true(env, "Localizable.xcstrings" in refused.error and "process" in refused.error, refused.error)
-    asserts.true(env, _plan([{"path": "Localizable.xcstrings", "rule": "copy"}], listing).ok)
+    # Each kind `process` compiles in stock goes to rules_apple's bundle (`compiled`), whose actions
+    # are actool, ibtool, momc, the xcstrings compiler and the like. `copy` keeps the file as it is.
+    for name in ["Localizable.xcstrings", "A.xcassets", "Main.storyboard", "V.xib", "M.xcdatamodeld", "Map.xcmappingmodel", "S.metal", "C.mlmodel"]:
+        listing = {name: [name + "/f" if name.endswith(("xcassets", "xcdatamodeld", "xcmappingmodel")) else name]}
+        plan = _plan([{"path": name, "rule": "process"}], listing)
+        asserts.true(env, plan.ok, plan.error)
+        asserts.equals(env, listing[name], [s.removeprefix("Sources/T/") for s in plan.compiled])
+        asserts.false(env, _plan([{"path": name, "rule": "copy"}], listing).compiled, name)
+    nested = _plan([{"path": "C.xcassets", "rule": "process"}], {"C.xcassets": ["C.xcassets/Contents.json", "C.xcassets/a.imageset/Contents.json"]})
+    asserts.true(env, nested.ok, nested.error)
+    twice = _plan([{"path": "a/C.xcassets", "rule": "process"}, {"path": "b/C.xcassets", "rule": "process"}], {"a/C.xcassets": ["a/C.xcassets/Contents.json"], "b/C.xcassets": ["b/C.xcassets/Contents.json"]})
+    asserts.false(env, twice.ok)
     inside = _plan([{"path": "R", "rule": "process"}], {"R": ["R/Localizable.xcstrings"]})
-    asserts.false(env, inside.ok)
+    asserts.true(env, inside.ok and inside.compiled, inside.error)
+
+    # A kind rules_apple's bundle cannot lay out is refused with the reason.
+    mixed = _plan([{"path": "A.xcassets", "rule": "process"}, {"path": "Static", "rule": "copy"}], {"A.xcassets": ["A.xcassets/Contents.json"], "Static": ["Static/a.txt"]})
+    asserts.false(env, mixed.ok)
+    asserts.true(env, "`copy`" in mixed.error and "flattens" in mixed.error, mixed.error)
     return unittest.end(env)
 
 _xcstrings_test = unittest.make(_xcstrings_impl)
+
+def _refused_kind_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # rules_apple 4.5.3 and 5.2.0 have no action for these (see `_REFUSED_SUFFIXES`): the bundle would
+    # hold them uncompiled, so the plan refuses each, naming the file and why. `copy` keeps them as they are.
+    for name, files, reason in [
+        ("I.intentdefinition", ["I.intentdefinition"], "no bucket for `.intentdefinition`"),
+        ("P.mlpackage", ["P.mlpackage/Manifest.json", "P.mlpackage/Data/com.apple.CoreML/model.mlmodel"], "ends in `.mlpackage`"),
+        ("Sources", ["Sources/in/I.intentdefinition"], "no bucket for `.intentdefinition`"),
+    ]:
+        refused = _plan([{"path": name, "rule": "process"}], {name: files})
+        asserts.false(env, refused.ok, name)
+        asserts.true(env, "which `process` compiles in stock SwiftPM" in refused.error and reason in refused.error and repr(name) in refused.error, refused.error)
+        asserts.equals(env, [], refused.compiled)
+        asserts.true(env, _plan([{"path": name, "rule": "copy"}], {name: files}).ok, name)
+    return unittest.end(env)
+
+_refused_kind_test = unittest.make(_refused_kind_impl)
+
+def _metal_header_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # rules_apple sends each `.h` to the Metal compiler, so next to a compiled resource it would not reach the bundle.
+    refused = _plan([{"path": "R", "rule": "process"}], {"R": ["R/S.metal", "R/shared.h"]})
+    asserts.false(env, refused.ok)
+    asserts.true(env, "shared.h" in refused.error and "Metal compiler" in refused.error, refused.error)
+
+    # Without a compiled resource the bundle is the plain one, which copies it.
+    asserts.true(env, _plan([{"path": "R", "rule": "process"}], {"R": ["R/a.txt", "R/shared.h"]}).ok)
+    return unittest.end(env)
+
+_metal_header_test = unittest.make(_metal_header_impl)
 
 def _localization_impl(ctx):
     env = unittest.begin(ctx)
@@ -229,6 +270,29 @@ def _separate_actions_impl(ctx):
 
 _separate_actions_test = unittest.make(_separate_actions_impl)
 
+def _compiled_build_impl(ctx):
+    env = unittest.begin(ctx)
+    listing = {"Resources": ["Resources/A.xcassets/Contents.json", "Resources/Main.storyboard"]}
+    resources = [{"path": "Resources", "rule": "process"}]
+    for kind in ["swift", "clang"]:
+        built = _build({"T": _target(kind, resources)}, {"T": listing})
+        asserts.true(env, built.ok, built.error)
+        text = built.text
+
+        # One apple_resource_bundle per target, named for the bundle, with no machine path in the text.
+        asserts.equals(env, 1, text.count("apple_resource_bundle(\n"))
+        asserts.true(env, "bundle_name = 'Pkg_T'" in text or 'bundle_name = "Pkg_T"' in text, text)
+        asserts.false(env, "swiftpm_resource_bundle(" in text, text)
+        asserts.false(env, "/Users/" in text or "/home/" in text, text)
+        block = text[text.index("apple_resource_bundle(\n"):]
+        block = block[:block.index("\n)")]
+        asserts.true(env, "Sources/T/Resources/Main.storyboard" in block, block)
+        library = text[text.index("swift_library(" if kind == "swift" else "objc_library("):text.index("apple_resource_bundle(\n")]
+        asserts.false(env, "Main.storyboard" in library, library)
+    return unittest.end(env)
+
+_compiled_build_test = unittest.make(_compiled_build_impl)
+
 def _own_bundle_impl(ctx):
     env = unittest.begin(ctx)
     own = {
@@ -265,6 +329,8 @@ def swiftpm_resources_test_suite(name):
         partial.make(_name_and_files_test, size = "small"),
         partial.make(_info_test, size = "small"),
         partial.make(_refusals_test, size = "small"),
+        partial.make(_refused_kind_test, size = "small"),
+        partial.make(_metal_header_test, size = "small"),
         partial.make(_swift_build_test, size = "small"),
         partial.make(_clang_build_test, size = "small"),
         partial.make(_embed_test, size = "small"),
@@ -273,5 +339,6 @@ def swiftpm_resources_test_suite(name):
         partial.make(_localization_test, size = "small"),
         partial.make(_none_test, size = "small"),
         partial.make(_separate_actions_test, size = "small"),
+        partial.make(_compiled_build_test, size = "small"),
         partial.make(_own_bundle_test, size = "small"),
     )
