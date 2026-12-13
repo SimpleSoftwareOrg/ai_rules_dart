@@ -24,7 +24,8 @@ cases_env(
 # all runfiles `:cases` needs.
 dart_test(
     name = "protocol_test",
-    size = "small",
+    # It starts a test process per case: 15 to 26 s on Windows, over 60 s on a busy runner.
+    size = "medium",
     args = [
         "$(rlocationpath :cases)",
         "$(rlocationpath :cases_env)",
