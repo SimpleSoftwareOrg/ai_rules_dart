@@ -121,9 +121,10 @@ with a from-scratch compile.
 ## The randomized series
 
 `module_compiler_test.dart`, "a seeded compile writes the kernels of a compile
-that starts over, over a randomized series of edits". A 36-library module over a
-dependency; each step applies one or two of 20 edits, compiles from scratch and
-in the worker, and compares the kernels, the outline, the library digests,
+that starts over, over a randomized series of edits". A 60-library module over a
+dependency, 24 of them in import cycles of 2 to 10 libraries; each step applies
+one or two of 22 edits, compiles from scratch and in the worker, and compares
+the kernels, the outline, the library digests,
 `unused_inputs` and the excluded list. The default run (seed 1, 6 steps, rule
 `used`) is a CI test of a few seconds; `RDF_SERIES_*` make it the long one. On a
 difference it names the kernel that differs, keeps the seed and the sequence and
@@ -143,10 +144,11 @@ a LUB of (`lubAdd`); add a type parameter bound (`boundAdd`); change an
 operator's return type (`opSig`); change a default value (`dfltBump`); change a
 typedef (`typedefBump`); shift the lines above a mixin an own library applies
 (`mixShift`, and `boxMember` for the one in the edited file); edit an own body;
-add or remove an own library or part; flip a `-D` that flips a conditional
-import (these change `ownKey`: no seed, compiled as before).
+edit a body in an import cycle (`ringBody`); change a signature the cycles call
+(`ringDep`); add or remove an own library or part; flip a `-D` that flips a
+conditional import (these change `ownKey`: no seed, compiled as before).
 
-### Current results (rule `used`, head of this branch)
+### Results (rule `used`, measured before the fixture had the 24 libraries in cycles)
 
 30 seeds of 8 steps, all outputs compared with a compile from scratch: **30 of
 30 seeds pass, 0 differences**. Of the 240 dependency-edit steps (the steps
@@ -254,13 +256,36 @@ where nothing is kept. Design D helps `core_big`, not those. What would:
 - **Keep small modules.** Not worth it: a front-end state per small module is
   the memory cost the pool split avoided.
 
+## A kernel of an import cycle
+
+A kernel group none of whose libraries the seed compiled again is copied from
+the last bytes. `Compiler._write` finds it by its first library. The write
+order is the file order: `_makeStable` sorts the module's libraries by file
+before each write. `_seedModule` recorded the groups before that sort, each
+under the first of its libraries **by position in the seed's component**. For a
+library alone in its group that is the same library. For the libraries of an
+import cycle it often was not, so the keys differed, the lookup missed, and the
+group was serialized again from libraries read back from a kernel, which is not
+always what a compile from scratch writes: at 61k (measured for #185), 165 of
+the 10,665 groups of `core_big` were serialized again with no library
+recompiled, and 27 of them came out 56 or 64 bytes shorter.
+
+`_seedModule` now keeps the order the last write recorded, which is the order
+the libraries have in the bytes, and `_Kept.fits` still compares it with the
+order of the write.
+
+The regression test ("... for modules of import cycles") asserts that a seeded
+request serializes no more kernels than it recompiled libraries. It does not
+show the byte difference itself: that was seen at 61k only, rings of up to 10
+libraries serialize the same from a read-back kernel.
+
 ## Open
 
 - The 61k measurement of `models_api` with `--dep-edit-seed` is in
   `docs/perf-tier-61k.md` ("`--dep-edit-seed` at 61k"): 60.4 s to 48.6 s on the
   v3 structure (and `models_name` 63.2 s to 47.5 s), but `--verify-dep-edit`
-  fails there: 27 multi-library SCC groups of `core_big` differ from a compile
-  from scratch. Fix that before anything else here.
+  failed there: 27 multi-library SCC groups of `core_big` differed from a
+  compile from scratch. Cause and fix: "A kernel of an import cycle" above.
 - Reuse verbatim outline pieces (the outline is serialized again from the
   libraries; byte-identical in the series, but a cost at 20,000 libraries).
 - |A| and the importer closure on gen v3 (#162): the series' modules reach 17%

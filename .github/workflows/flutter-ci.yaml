@@ -758,7 +758,7 @@ jobs:
     # Runner-loss guard: see `e2e-linux-app`.
     # Four legs, one runner each, by the step times of 2026-12-13 (two legs of
     # 15 min before, the longest of a pull request beside Windows): `tools` runs
-    # the FFI plugin, hook and codegen workspaces, `web` web_example, `smoke` the
+    # the FFI plugin, hook and build_runner workspaces, `web` web_example, `smoke` the
     # smoke workspace, dual_hub, the asset check and ffi_example, `apple` the
     # Apple model's Linux half. Every workspace runs in exactly one leg.
     strategy:
@@ -1151,7 +1151,7 @@ jobs:
             workspaces: aar_host
             timeout: 30
           # The Gradle-model workspaces were one leg of nine workspaces run one
-          # after another (1348 s median); three legs, one runner each, balanced
+          # after another (1348 s median); five legs, one runner each, balanced
           # by the per-workspace times of run 47515421216 (s: plugins 474, template
           # 400, other_line 377, fallback 248, modules ~180, stock_dev_loop 140,
           # sharedprefs 131, model_red ~100, agp8 24). Each workspace runs in
@@ -1693,11 +1693,13 @@ jobs:
         working-directory: rules_flutter/e2e/oldest_line
         run: bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
       # Main only: this leg's downloads are what setup-bazel saves for both legs.
+      # `build` with the aspect of `test` in .bazelrc: `test --nobuild` fetches the
+      # same and always exits 1.
       - name: Fetch what e2e/hello_world needs (for the saved repository cache)
         if: ${{ !cancelled() && matrix.leg == 'lines' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
         continue-on-error: true
         working-directory: rules_flutter/e2e/hello_world
-        run: bazel --output_user_root=C:/b build --nobuild --build_tests_only //... --build_tag_filters=-no-windows-ci --test_tag_filters=-no-windows-ci
+        run: bazel --output_user_root=C:/b build --nobuild //... --build_tag_filters=-no-windows-ci '--aspects=@rules_dart//dart:analyze.bzl%dart_analyze'
       - name: Report cache sizes
         if: always()
         shell: bash
