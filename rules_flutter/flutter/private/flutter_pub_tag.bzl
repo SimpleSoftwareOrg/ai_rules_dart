@@ -213,6 +213,14 @@ flutter_pub_tag = tag_class(
                   "default.",
             default = {},
         ),
+        "swiftpm_model": attr.label(
+            doc = "The checked-in `swiftpm_model.json` of this hub's app, written by `bazel run //:swiftpm_pin`. " +
+                  "The hub reads it: each package the model's plugins reach becomes one lazily fetched " +
+                  "repository `swift_<identity>_<sha256>`, and each product the plugins name becomes a " +
+                  "`swift_package_product_deps` entry, so none is written by hand. A key given in both is an " +
+                  "error. A hub without it declares no such repository. Root-module-only.",
+            allow_single_file = True,
+        ),
         "ios_podfile_lock": attr.label(
             doc = "Label of the app's CocoaPods `Podfile.lock` (for " +
                   "example `//app/ios:Podfile.lock`). Setting it puts the " +

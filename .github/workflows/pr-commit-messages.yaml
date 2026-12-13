@@ -1,5 +1,6 @@
 # Checks the commits of a pull request against the commit policy in AGENTS.md (conventional
-# subject, `Changelog:` trailer rules) before it merges; a required check of main. The push
+# subject, `Changelog:` trailer rules) before it merges, and that none adds a large file
+# (.github/large_blobs.sh); a required check of main. The push
 # checks (dart-commit-messages.yaml, flutter-commit-messages.yaml) stay as the record on main.
 name: PR commit messages
 on:
@@ -15,13 +16,25 @@ jobs:
     defaults:
       run:
         working-directory: rules_dart
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: GitHub serves the labels' queues side by side, and behind the heavy jobs there
+    # this required check of 80 seconds waited 11 to 21 minutes (2026-12-12).
+    runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+      - name: No large files in the pull request's commits
+        working-directory: .
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The base commit's copy, when it has one: a pull request does not decide its own limit.
+          git show "$BASE:.github/large_blobs.sh" > "$RUNNER_TEMP/large_blobs.sh" 2>/dev/null \
+            || cp .github/large_blobs.sh "$RUNNER_TEMP/large_blobs.sh"
+          bash "$RUNNER_TEMP/large_blobs.sh" "$BASE" "$HEAD"
       - name: Enable and verify Linux user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0

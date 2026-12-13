@@ -11,7 +11,7 @@ comment and, when present, the accepted `<!-- agent-decision -->`. Do not read t
 4. Verify by policy section 4. Read each module's `AGENTS.md` and `docs/TESTING.md` "Quick
    reference" for which tests your change needs.
 5. Commit by policy section 6 and the modules' commit rules; check the messages.
-6. Push and open the PR to `main` (`gh pr create`), description by policy section 6, with
+6. Push (early and often: your token ends at `TOKEN_ENDS`, policy section 6) and open the PR to `main` (`gh pr create`), description by policy section 6, with
    `Fixes #ISSUE`. The reviewer and CI start on their own; you are done when the PR is open.
    Leave `agent:working` on the issue: it stays until the PR merges and closes the issue.
 

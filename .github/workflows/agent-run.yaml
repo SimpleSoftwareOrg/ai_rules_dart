@@ -39,7 +39,7 @@ on:
         type: boolean
         default: false
       runs_on:
-        description: The dispatcher's runner choice; only "mac-agent" is accepted (see the route job)
+        description: The dispatcher's runner choice, "mac-agent", "mac-xcode" or "hosted-macos" (see the route job)
         type: string
         default: ""
   schedule:
@@ -52,28 +52,39 @@ concurrency:
   group: agent-run-${{ inputs.role || 'supervisor' }}-${{ inputs.issue || inputs.pr || 'all' }}
   cancel-in-progress: false
 jobs:
-  # The dispatcher may send a light role (triage, design, design-review) of a trusted issue
-  # straight to the Mac mini's agent runners (runs_on: mac-agent), skipping the route job, a
-  # hosted job that queued 13 min in front of a 3 min triage while the hosted runners were full.
-  # The gate is here, not only in the dispatcher: `mac-agent` takes effect only for those roles
-  # with trusted=true, and the runner labels are fixed below; any other value routes as usual.
+  # The dispatcher names the runner (runs_on), so that a run waits for a runner once, not first
+  # for a route job on a hosted one (which queued 13 min in front of a 3 min triage, and 7 min in
+  # front of an implement run, while the hosted runners were full). `run` below maps the names to
+  # fixed labels and checks what each needs, so the choice gives no input more than routing would:
+  #   mac-agent     the Mac mini's agent runners: a trusted issue's light role
+  #   mac-xcode     the Mac mini's Xcode runner: a trusted issue that needs macOS
+  #   hosted-macos  macos-26
+  # Anything else runs on ubuntu-latest or, when it needs macOS, on hosted macOS. The route job is
+  # left for a macOS run started by hand without a choice.
   route:
     if: >-
-      vars.AGENTS_ENABLED == 'true' && !(inputs.runs_on == 'mac-agent' && inputs.trusted == true
-      && contains(fromJSON('["triage","design","design-review"]'), inputs.role))
+      vars.AGENTS_ENABLED == 'true' && inputs.macos == true && inputs.trusted == true
+      && !contains(fromJSON('["mac-agent","mac-xcode","hosted-macos"]'), inputs.runs_on)
     permissions:
       actions: read
     uses: ./.github/workflows/runner-route.yaml
     with:
-      macos: ${{ inputs.macos == true }}
-      self_hosted: ${{ inputs.trusted == true }}
+      macos: true
+      self_hosted: true
       when_busy: hosted
   run:
     needs: route
-    if: always() && vars.AGENTS_ENABLED == 'true' && (needs.route.result == 'success' || needs.route.result == 'skipped')
+    # `!cancelled()`, not `always()`: with that, a cancelled run that still waits for its runner goes on.
+    if: "!cancelled() && vars.AGENTS_ENABLED == 'true' && (needs.route.result == 'success' || needs.route.result == 'skipped')"
     runs-on: >-
-      ${{ needs.route.result == 'skipped' && fromJSON('["self-hosted","macOS","ARM64","ai-rules-agent"]')
-      || fromJSON(needs.route.outputs.runs_on) }}
+      ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.runs_on)
+      || inputs.trusted == true && inputs.runs_on == 'mac-agent'
+      && contains(fromJSON('["triage","design","design-review"]'), inputs.role)
+      && fromJSON('["self-hosted","macOS","ARM64","ai-rules-agent"]')
+      || inputs.trusted == true && inputs.macos == true && inputs.runs_on == 'mac-xcode'
+      && fromJSON('["self-hosted","macOS","ARM64","ai-rules-mac"]')
+      || inputs.macos == true && 'macos-26'
+      || 'ubuntu-latest' }}
     timeout-minutes: ${{ fromJSON('{"triage":60,"design":60,"design-review":45,"implement":330,"fix":180,"supervisor":60}')[inputs.role || 'supervisor'] }}
     permissions:
       contents: write
@@ -84,6 +95,12 @@ jobs:
       id-token: write
     env:
       ROLE: ${{ inputs.role || 'supervisor' }}
+      # No command in the background: the action ends the session at its first result message, so an
+      # agent that ended its turn to wait for one was cut off there (#248, #275). Commands run in the
+      # foreground, 10 minutes by default and up to 90 when the agent asks for it.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+      BASH_DEFAULT_TIMEOUT_MS: "600000"
+      BASH_MAX_TIMEOUT_MS: "5400000"
     steps:
       # A label event and a sweep can start the same role for the same issue seconds apart, before
       # either sees the other's run. The second waits in the concurrency group above and would then
@@ -127,6 +144,16 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
           cache-save: false
+      # GitHub ends the Claude App's token 60 minutes after the session got it, and nothing renews it:
+      # #282 worked 153 minutes, then 69 more in a second session, and could push in neither.
+      - name: When this session's token ends
+        id: clock
+        if: steps.wanted.outputs.skip != 'true'
+        run: |
+          echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
+          end=$(( $(date +%s) + 3300 ))
+          # BSD date, then GNU date.
+          echo "end=$(date -u -r "$end" +%H:%M 2>/dev/null || date -u -d "@$end" +%H:%M) UTC" >> "$GITHUB_OUTPUT"
       - id: claude
         if: steps.wanted.outputs.skip != 'true'
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
@@ -150,10 +177,84 @@ jobs:
             TRUSTED=${{ inputs.trusted }}
             RUNNER=${{ runner.os }}/${{ runner.arch }}
             RUN_URL=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            TOKEN_ENDS=${{ steps.clock.outputs.end }}
 
             Put RUN_URL at the end of every comment you write, so the run can be found.
           claude_args: >-
             --max-turns ${{ fromJSON('{"triage":120,"design":120,"design-review":80,"implement":400,"fix":250,"supervisor":150}')[env.ROLE] }}
+            --allowedTools Bash,Read,Edit,Write,Glob,Grep,TodoWrite,WebFetch
+      # An agent can end its turn with its work committed and not pushed, for example while a check it
+      # put in the background still ran (#248: 15 minutes of work and no pull request, as a green
+      # run). A new session goes on from the workspace, once (a resumed one answered for the old
+      # background command first, and the action stopped it there after 0 turns: #275). Not when a commit touches
+      # .github/workflows/: the Claude App cannot push that, and the next step keeps it. Also when the
+      # session outlived its token and left the issue's pull request a draft: it could push, and later
+      # not mark it ready.
+      - name: Did the agent end before it pushed
+        id: ended
+        if: steps.wanted.outputs.skip != 'true' && (env.ROLE == 'implement' || env.ROLE == 'fix')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STARTED: ${{ steps.clock.outputs.start }}
+          ISSUE: ${{ inputs.issue }}
+        run: |
+          git fetch -q --prune origin || exit 0
+          n="$(git rev-list --count HEAD --not --remotes=origin)"
+          dirty="$(git status --porcelain --untracked-files=no | wc -l | tr -d ' ')"
+          echo "$n commit(s) not pushed, $dirty file(s) changed and not committed"
+          draft=0
+          if [ "$ROLE" = implement ] && [ $(( $(date +%s) - STARTED )) -gt 3300 ]; then
+            draft="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json headRefName,isDraft \
+              --jq "[.[] | select(.isDraft and (.headRefName | test(\"^claude/issue-$ISSUE(-|\$)\")))] | length" || echo 0)"
+            echo "the session outlived its token; $draft draft pull request(s) of the issue"
+          fi
+          [ "$n" -gt 0 ] || [ "$dirty" -gt 0 ] || [ "$draft" -gt 0 ] || exit 0
+          if [ -n "$(git log --format= --name-only HEAD --not --remotes=origin -- .github/workflows)" ]; then
+            echo "a commit touches .github/workflows: left to policy.md section 6"
+            exit 0
+          fi
+          echo "resume=true" >> "$GITHUB_OUTPUT"
+      - name: When this session's token ends
+        id: clock2
+        if: steps.ended.outputs.resume == 'true'
+        run: |
+          echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
+          end=$(( $(date +%s) + 3300 ))
+          # BSD date, then GNU date.
+          echo "end=$(date -u -r "$end" +%H:%M 2>/dev/null || date -u -d "@$end" +%H:%M) UTC" >> "$GITHUB_OUTPUT"
+      - name: Let it finish
+        if: steps.ended.outputs.resume == 'true'
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          allowed_bots: github-actions
+          additional_permissions: |
+            actions: read
+          prompt: |
+            You are the `${{ env.ROLE }}` agent of ${{ github.repository }}, which AI agents develop
+            with no person in the loop. A session of this role before you did part of the work in this
+            workspace and ended before it pushed: `git status`, `git diff` and
+            `git log HEAD --not --remotes=origin` show it. Most often its GitHub token had ended. Read
+            .github/agents/policy.md, then .github/agents/${{ env.ROLE }}.md, and look at what is there.
+            PUSH FIRST: commit what is sound, push the branch, and for an issue open its pull request
+            as a draft, before you run any check that takes more than a minute. Then finish the role:
+            what the reason still asks for, the checks that were not run yet (do not repeat one that
+            passed), the description, and `gh pr ready`, all before TOKEN_ENDS. Leave to CI what does
+            not fit, and say so in the description. If the work must not be pushed, say why in a
+            comment on the issue or pull request.
+
+            REPO=${{ github.repository }}
+            ISSUE=${{ inputs.issue }}
+            PR=${{ inputs.pr }}
+            REASON=${{ inputs.reason }}
+            ATTEMPT=${{ inputs.attempt }}
+            MAX_FIXES=${{ vars.AGENT_MAX_FIXES || '5' }}
+            TRUSTED=${{ inputs.trusted }}
+            RUNNER=${{ runner.os }}/${{ runner.arch }}
+            RUN_URL=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            TOKEN_ENDS=${{ steps.clock2.outputs.end }}
+          claude_args: >-
+            --max-turns 120
             --allowedTools Bash,Read,Edit,Write,Glob,Grep,TodoWrite,WebFetch
       # The Claude App may not push a change under .github/workflows/, and a run that stops early
       # pushes nothing. The workspace goes away with the runner, so keep the commits that are on no

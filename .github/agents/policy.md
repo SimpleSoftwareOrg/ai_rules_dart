@@ -54,6 +54,24 @@ Your runner has 4 CPUs, 16 GB and no display. CI runs everything else.
   `cd rules_dart/tools && bazel run @multitool//tools/prek -- -C "$(git rev-parse --show-toplevel)" run --from-ref origin/main --to-ref HEAD`.
   Commit what it fixes. A formatting failure found by CI costs a whole CI round, about 30
   minutes.
+- Before every push, `bazel build --nobuild //...` in each module you changed (`rules_dart`,
+  `rules_flutter`): it analyses every target in seconds and builds nothing. `bazel test` of the
+  packages you touched does not load the ones that depend on them, `//docs` above all, where a
+  `load` without its `bzl_library` in `deps` fails.
+- On a Mac, also analyse a change of `rules_flutter` for a Linux host, in `rules_flutter`:
+  `bazel build --nobuild --host_platform=//flutter/platforms:linux_x64 --platforms=//flutter/platforms:linux_x64 //flutter/tests/...`
+  (20 s). It finds a rule that came to need an Apple toolchain, which no test on a Mac shows.
+- Look at `git show --stat` of every commit before the push: only files you meant to add, nothing a
+  tool downloaded. `.github/large_blobs.sh origin/main HEAD` fails on a file over 1 MiB in any commit.
+- A spec (`e2e.yaml`) you add or change has run through `//tools/e2e_runner` from its first command
+  to its last, without `--command`; the runner's last line goes in the PR. The runner starts only
+  `bazel`: put a script behind a target (`bazel run //:check_app -- symbols`, or an `sh_test`).
+- Before every push, the ban-list lint: `cd rules_dart/tools && bazel run //inventory:lint`
+  (20 s cold, 3 s warm; it reads the whole repository, `rules_flutter` too). Fix a new violation
+  in the code; a new debt entry needs its reason in the PR.
+- Run checks in the foreground. Your run is over when you end your turn, and its machine is gone
+  with everything that was not pushed: never end a turn to wait for a command. There are no
+  background commands; one runs for 10 minutes unless you give it a `timeout` (at most 5400000 ms).
 - Never: `bazel clean`; ignoring a failure that was there before you (fix it or file an issue
   with the evidence).
 - The checks in `rules_flutter/CLAUDE.md` that need a person or a desktop (seeing the UI render,
@@ -78,6 +96,8 @@ changes how a release is built or published. A PR that touches them needs both r
   tag, never merge yourself, never force-push someone else's branch.
 - Commits follow `AGENTS.md` of each module you touch: conventional subject, `!` for breaking,
   the `Changelog:` trailer rules, one commit per module when the words differ.
+  All trailers are one last paragraph: `Changelog:` and `Co-Authored-By:` on consecutive lines
+  with no blank line between them. CI refuses the push otherwise (#260 lost a round to it).
 - The PR description starts with `Fixes #N`, then: what changed, how it was verified (commands),
   what was left to CI, and any decision taken by section 3.
 - You cannot push a change under `.github/workflows/`: GitHub refuses it to the Claude App. Put
@@ -88,6 +108,13 @@ changes how a release is built or published. A PR that touches them needs both r
   checked it. The run keeps unpushed commits as its artifact `unpushed-<role>-<N>`; label the
   issue `agent:stuck`, and the session that controls the pipeline pushes them.
 - Read GitHub with `gh api` (GraphQL calls may be refused); write with `gh` as yourself.
+- **Your GitHub token ends at `TOKEN_ENDS`, 55 minutes after you started, and nothing renews it.** After
+  that every push, comment and `gh` call fails with 401, and the work is lost with the runner. So push
+  each commit when you make it. When the work may take more than half an hour, open the pull request
+  as a draft after the first push: a draft of `claude/issue-*` starts no heavy CI job. Before a command
+  that may run longer than ten minutes, push. By `TOKEN_ENDS` the description is complete and the pull
+  request is ready, or it says what is missing. On a 401, do not look for another token: commit and end
+  your turn, a new session goes on from the workspace.
 
 ## 7. Cost
 

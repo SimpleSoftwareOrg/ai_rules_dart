@@ -67,6 +67,7 @@ load(":native_assets_test.bzl", "native_assets_test_suite")
 load(":native_sources_test.bzl", "native_sources_test_suite")
 load(":objc_drift_test.bzl", "objc_drift_test_suite")
 load(":path_package_test.bzl", "path_package_test_suite")
+load(":pinned_build_golden_test.bzl", "pinned_build_golden_test")
 load(":platform_bundle_test.bzl", "platform_bundle_test_suite")
 load(":plist_merge_test.bzl", "plist_merge_test_suite")
 load(":plugin_federation_test.bzl", "plugin_federation_test_suite")
@@ -94,6 +95,7 @@ load(":swiftpm_manifest_test.bzl", "swiftpm_manifest_test_suite")
 load(":swiftpm_package_test.bzl", "swiftpm_package_test_suite")
 load(":swiftpm_plugin_local_test.bzl", "swiftpm_plugin_local_test_suite")
 load(":swiftpm_resolved_test.bzl", "swiftpm_resolved_test_suite")
+load(":swiftpm_resource_actions_test.bzl", "swiftpm_resource_actions_test_suite")
 load(":swiftpm_translate_test.bzl", "swiftpm_translate_test_suite")
 load(":test_assets_flag_test.bzl", "test_assets_flag_test_suite")
 load(":toolchain_selection_test.bzl", "toolchain_selection_test_suite")
@@ -233,6 +235,8 @@ test_assets_flag_test_suite(name = "test_assets_flag_test")
 
 flutter_pub_apple_test_suite(name = "flutter_pub_apple_test")
 
+pinned_build_golden_test(name = "pinned_build_golden_test")
+
 flutter_pub_apple_pods_test_suite(name = "flutter_pub_apple_pods_test")
 
 flutter_pub_apple_deps_test_suite(name = "flutter_pub_apple_deps_test")
@@ -368,6 +372,8 @@ swiftpm_plugin_local_test_suite(name = "swiftpm_plugin_local_test")
 swiftpm_local_defines_test_suite(name = "swiftpm_local_defines_test")
 
 swiftpm_local_refusal_test_suite(name = "swiftpm_local_refusal_test")
+
+swiftpm_resource_actions_test_suite(name = "swiftpm_resource_actions_test")
 
 swiftpm_manifest_test_suite(name = "swiftpm_manifest_test")
 

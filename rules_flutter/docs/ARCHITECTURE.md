@@ -431,6 +431,12 @@ These are true of the tree and are not yet fixed. Do not describe them as done.
 
 - [`assets.md`](assets.md): the asset bundle, written by the Flutter tool's
   own code from the pubspec, and the migration from the attribute-based rules.
+- [`swiftpm-model.md`](swiftpm-model.md): the SwiftPM model design and the measurements behind
+  [ADR 0008](adr/0008-swiftpm-model-from-pin.md).
+- [`swiftpm-user-guide.md`](swiftpm-user-guide.md): building an iOS app whose plugins use Swift Package
+  Manager: pin, what to commit, updating, what is refused, the limits.
+- [`ios-build-cache.md`](ios-build-cache.md): a disk or remote cache for the iOS build, which avoids compiling
+  the Swift worker from source on a clean build.
 - [`dependencies.md`](dependencies.md): dependency floors and the Maven lock
   file.
 - [`flutter-sdk-versions.md`](flutter-sdk-versions.md): SDK pins, version

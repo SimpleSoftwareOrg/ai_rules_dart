@@ -1,0 +1,54 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app", "flutter_swiftpm_pin")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+exports_files([
+    "pubspec.lock",
+    "swiftpm_model.json",
+    "actions_budget.txt",
+    "check_app.sh",
+])
+
+# `bazel run //:swiftpm_pin` writes swiftpm_model.json; `-- --check` says whether it is stale.
+flutter_swiftpm_pin(name = "swiftpm_pin")
+
+flutter_application(
+    name = "app_flutter",
+    package_name = "ios_spm_model",
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    tags = ["manual"],
+    deps = [
+        "@deps//:firebase_core",
+        "@deps//:firebase_messaging",
+        "@deps//:flutter",
+    ],
+)
+
+# The app as `flutter_ios_app` makes it: the stock runner of `ios/Runner`, and the registrant the
+# rules generate from the plugins of the Dart graph. The plugins' SwiftPM packages come from
+# swiftpm_model.json (see MODULE.bazel).
+flutter_ios_app(
+    name = "app",
+    application = ":app_flutter",
+    bundle_id = "dev.rdf.iosSpmModel",
+    resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+)
+
+# The checks of the built app (`bazel run //:check_app -- symbols|bundles|closure|actions|start`, after
+# `bazel build //:app -c dbg --ios_multi_cpus=sim_arm64`). A target, not `bash check_app.sh`, because the e2e
+# runner stages this directory alone and starts only bazel; the stock description it compares with is
+# a runfile (`../ios_spm` is not in the staged folder).
+sh_binary(
+    name = "check_app",
+    srcs = ["check_app.sh"],
+    data = [
+        "@rules_flutter//tests/simctl_launch:simctl_launch.sh",
+        "@rules_flutter//tests/swiftpm_actions:expected_description.txt",
+    ],
+    env = {
+        "EXPECTED_DESCRIPTION": "$(rlocationpath @rules_flutter//tests/swiftpm_actions:expected_description.txt)",
+        "SIMCTL_LAUNCH_SH": "$(rlocationpath @rules_flutter//tests/simctl_launch:simctl_launch.sh)",
+    },
+    tags = ["manual"],
+)

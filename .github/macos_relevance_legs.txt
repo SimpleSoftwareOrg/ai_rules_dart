@@ -2,7 +2,7 @@
 # see its header for the CLI and RELEASING.md ("Per-leg runs") for the policy. DEFAULT-DENY: a
 # path no line here names belongs to EVERY leg, so a new directory, a new workflow, a renamed
 # workspace and all shared code (rules_flutter/flutter/**, rules_dart/dart/**, the module root
-# files, rules_flutter/tools/e2e_runner, the workflow itself) run all five legs. A path this file
+# files, rules_flutter/tools/e2e_runner, the workflow itself) run every leg. A path this file
 # does not name is only ever narrowed by the line below; paths macos_inert_paths.txt calls inert
 # for the flutter legs never reach this file.
 #
@@ -37,6 +37,8 @@ own rules_flutter/e2e/oldest_line/* toolchains
 own rules_flutter/e2e/min_versions/* toolchains
 own rules_flutter/e2e/pub_scc/* toolchains
 own rules_flutter/e2e/apple_pin/* toolchains
+own rules_flutter/e2e/swiftpm_model_reader/* toolchains
+own rules_flutter/e2e/ios_spm_model/* swiftpm
 
 # --- the one shared tool only some legs reach -------------------------------------------
 own rules_flutter/tools/apple_pin/* ios_pods,ios_path_plugin,toolchains

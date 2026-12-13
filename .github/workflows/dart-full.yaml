@@ -248,7 +248,7 @@ jobs:
   # never skips. Dispatches (the release gate's too) and calls always run macOS.
   dedupe:
     name: macOS already proven on this commit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       actions: read
@@ -285,6 +285,9 @@ jobs:
       # and the nightly, dispatch and release-gate runs stay cold on hosted (its output bases
       # persist between jobs, so they would replay test results).
       self_hosted: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # Not behind an agent, which holds the Mac mini for as long as it works, and not in front of the
+      # next one: a pull request waits for that, and nothing waits for this run.
+      when_busy: hosted
   test-macos:
     defaults:
       run:

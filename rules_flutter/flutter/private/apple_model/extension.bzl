@@ -15,6 +15,8 @@ the app macro of `@rules_flutter//flutter:ios.bzl` taking its plugins from this 
 """
 
 load("@rules_dart//dart/pub:yaml.bzl", "yaml_to_json")
+load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_errors")
+load("//flutter/private/swiftpm_model:validate.bzl", "check_model")
 load(":pod_source.bzl", "pod_source")
 
 # The schema of the pin file these rules read.
@@ -528,6 +530,18 @@ def _apple_model_impl(mctx):
             workspace = path.dirname
             for _ in pin.model.package.split("/") if pin.model.package else []:
                 workspace = workspace.dirname
+            swiftpm_plugins = []
+            if pin.swiftpm_model:
+                swiftpm_path = mctx.path(pin.swiftpm_model)
+                mctx.watch(swiftpm_path)
+                swiftpm_shown = _shown(pin.swiftpm_model)
+                swiftpm = json.decode(mctx.read(swiftpm_path)) if swiftpm_path.exists else {}
+                check_model(swiftpm, swiftpm_shown)
+                mixed = mixed_model_errors(swiftpm, model, swiftpm_shown, shown)
+                if mixed:
+                    apple_model_hub(name = pin.name, model = shown, unusable = "\n".join(mixed))
+                    continue
+                swiftpm_plugins = sorted(swiftpm.get("plugins", {}).keys())
             plan = plan_pin(pin.name, shown, model, struct(repo = pin.model.repo_name, package = pin.model.package, workspace = str(workspace.realpath)))
             if plan.unusable:
                 apple_model_hub(name = pin.name, model = shown, unusable = "%s\n%s" % (plan.unusable, again))
@@ -535,6 +549,11 @@ def _apple_model_impl(mctx):
             for repository, source in plan.sources.items():
                 pod_source(name = repository, fetch = json.encode(source.fetch), model = shown, spec = json.encode(source.spec), **source.git)
             hub = plan.hub | {"pin_command": again}
+            if swiftpm_plugins:
+                # The plugins `swiftpm_model.json` holds are built from their packages, not from a pod: the pin
+                # saw them without one (CocoaPods skips a plugin with a `Package.swift`), and they are no error.
+                hub["plugins"] = sorted(hub["plugins"] + [p for p in hub["plugins_without_pod"] if p in swiftpm_plugins])
+                hub["plugins_without_pod"] = [p for p in hub["plugins_without_pod"] if p not in swiftpm_plugins]
             no_build = _without_build(workspace, pin.name, plan.packages, hub)
             apple_model_hub(
                 name = pin.name,
@@ -555,6 +574,7 @@ apple_model = module_extension(
             doc = "One app's pin file. The repository `name` holds `defs.bzl` with `flutter_ios_app`.",
             attrs = {
                 "lock": attr.label(doc = "The app's pubspec.lock; by default the one beside the model. A plugin that it has at another version than the pin was written for makes the pin stale: the app then fails with the plugins and the pin command."),
+                "swiftpm_model": attr.label(doc = "The app's `swiftpm_model.json`, when it takes plugins from both models (docs/swiftpm-model.md, \"Mixed mode\"). Only the two files are read, to find one SDK linked through both and a plugin in the wrong model; no package and no pod is fetched for it. Give the same label to `flutter.pub(swiftpm_model = ...)`.", allow_single_file = True),
                 "model": attr.label(mandatory = True, doc = "The pin file (`apple_model.json`), written by the pin tool and checked in."),
                 "name": attr.string(default = "apple_model", doc = "The hub repository's name; the repositories of the pin's sources begin with it."),
                 "pin_target": attr.string(default = "apple_pin", doc = "Name of the pin target in the model's package; error messages name it."),

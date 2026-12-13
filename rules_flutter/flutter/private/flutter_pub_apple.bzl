@@ -31,7 +31,7 @@ load(":starlark_literal.bzl", "starlark_string_literal")
 load(":swiftpm_manifest.bzl", "parse_swiftpm_plugin_package")
 load(":swiftpm_paths.bzl", "swiftpm_normalize_relative_path")
 load(":swiftpm_resolved.bzl", "read_ios_native_deps", "read_swiftpm_checksums", "read_swiftpm_pins", "swiftpm_unpinned_errors")
-load(":swiftpm_translate.bzl", "swiftpm_locate_package_dep")
+load(":swiftpm_translate.bzl", "swiftpm_is_model_label", "swiftpm_locate_package_dep")
 
 visibility(["//flutter/..."])
 
@@ -1134,11 +1134,41 @@ def detect_apple_swiftpm_deps(ctx, package_name, apple, errors = None):
         ),
     )
 
+def _with_apple_resource_libs(content, package_name, platform):
+    """Name the resource target of a model library in the plugin's `<platform>_libs`.
+
+    The device library emits `_<name>__apple_resources` when it has model packages; it carries their
+    resource bundles. It is listed under the Apple platform's condition, with the branches that leave
+    the device library out (xtool, a model's pods) empty, so `flutter_plugin` on Linux needs no Apple
+    toolchain. Content without a `flutter_plugin` call is left as it is.
+
+    Args:
+        content: The rendered spoke BUILD content.
+        package_name: The pub plugin name.
+        platform: `"ios"` or `"macos"`.
+
+    Returns:
+        The patched BUILD content.
+    """
+    marker = 'flutter_plugin(\n    name = "{name}",\n'.format(name = package_name)
+    head, sep, tail = content.partition(marker)
+    if not sep:
+        return content
+
+    # The iOS branch is refined by the model's setting, as in `apple_libs`.
+    attr = """    {platform}_libs = select({{
+        "@rules_flutter//flutter/settings:{platform}_xtool_backend": [],
+        "@platforms//os:{platform}": [":_{name}_apple_{platform}__apple_resources"],
+{model_branch}        "//conditions:default": [],
+    }}),
+""".format(platform = platform, name = package_name, model_branch = _MODEL_BRANCH if platform == "ios" else "")
+    return head + sep + attr + tail
+
 def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
     """Splice one platform's labels into its device and xtool blocks.
 
     Each `flutter_apple_plugin_library` block gains a `deps = [...]`
-    entry before its `visibility`. Both blocks must be present: labels
+    entry (and `dep_modules = True` when a label is a model target) before its `visibility`. Both blocks must be present: labels
     only exist when the platform built sources, which always renders
     the device + xtool pair.
 
@@ -1155,6 +1185,16 @@ def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
     for label in sorted(labels):
         deps_block += "        " + starlark_string_literal(label) + ",\n"
     deps_block += "    ],\n"
+
+    # The plugin's Objective-C sources may `@import` the modules of a package that comes from the
+    # model; an app without a model has no module map to hand over, and so no extra action.
+    if [label for label in labels if swiftpm_is_model_label(label)]:
+        deps_block += "    dep_modules = True,\n"
+
+        # SwiftPM defines `SWIFT_PACKAGE` in every target of a package, and a plugin's sources choose by it
+        # between `import <its Objective-C target>` and a CocoaPods import (`sentry_flutter`).
+        deps_block += "    copts = [\"-DSWIFT_PACKAGE\"],\n"
+        content = _with_apple_resource_libs(content, package_name, platform)
     for suffix in ["", "_xtool"]:
         target = "{name}_apple_{platform}{suffix}".format(name = package_name, platform = platform, suffix = suffix)
         marker = '    name = "{target}",\n'.format(target = target)
@@ -1170,7 +1210,7 @@ def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
         content = head + sep + vis_head + "\n" + deps_block + vis_sep + vis_tail
     return content
 
-def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels):
+def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels, own_library = True):
     """Splice SwiftPM product labels into the rendered Apple library targets.
 
     `make_flutter_plugin_build_content`'s signature is frozen, so the
@@ -1183,6 +1223,9 @@ def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels):
         package_name: The pub plugin name.
         macos_labels: The macOS SwiftPM spoke dep labels.
         ios_labels: The iOS SwiftPM spoke dep labels.
+        own_library: Whether the iOS labels are real packages, so the plugin keeps its own library (and
+            privacy manifest) under `plugins_from_model`. False for the stand-in of a refused side, which
+            a pod-built plugin must not reach.
 
     Returns:
         The patched BUILD content.
@@ -1191,4 +1234,9 @@ def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels):
         content = _with_apple_swiftpm_platform_deps(content, package_name, "macos", macos_labels)
     if ios_labels:
         content = _with_apple_swiftpm_platform_deps(content, package_name, "ios", ios_labels)
+
+        # A plugin built from its SwiftPM packages keeps its own library (and privacy manifest) in an app
+        # that takes its CocoaPods plugins from a model: only the pods' plugins give theirs up.
+        if own_library:
+            content = content.replace(_MODEL_BRANCH, "")
     return content

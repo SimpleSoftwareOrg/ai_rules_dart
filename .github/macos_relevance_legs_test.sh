@@ -5,6 +5,9 @@
 # The history part needs a clone with that history (a shallow checkout fails it by name);
 # MACOS_RELEVANCE_SKIP_HISTORY=1 leaves it out.
 set -o errexit -o nounset -o pipefail
+# A commit hook run from a linked worktree passes these on; with them the fixtures below would be
+# written into the real repository (its config and index), not into the temporary one.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/macos_relevance_legs.sh"
@@ -20,7 +23,7 @@ bad() {
 }
 
 # The six core legs, as the workflow names them.
-all5=ios_pods,hello_world,ios_path_plugin,plugin_example,toolchains
+all_core=ios_pods,hello_world,ios_path_plugin,plugin_example,toolchains,swiftpm
 
 # expect <name> <want rc> <want legs, space separated> <git dir> <args...>
 expect() {
@@ -56,7 +59,7 @@ diff_legs() {
   shift 2
   b="$(git -C "$repo" rev-parse HEAD)"
   commit_files "$name" "$@"
-  expect "$name" 0 "$want" "$repo" "$b" "$C" --legs "$all5"
+  expect "$name" 0 "$want" "$repo" "$b" "$C" --legs "$all_core"
 }
 
 commit_files base README.md=a
@@ -71,47 +74,47 @@ done
 diff_legs apple_pin_tool "ios_pods ios_path_plugin toolchains" rules_flutter/tools/apple_pin/pin.rb=1
 diff_legs two_workspaces "hello_world plugin_example" rules_flutter/e2e/hello_world/a=1 rules_flutter/e2e/plugin_example/a=1
 # Shared code, the runner, the workflow, the root files and unknown paths run every leg.
-diff_legs flutter_rules_run_all "$(tr ',' ' ' <<<"$all5")" rules_flutter/flutter/private/flutter_ios_application.bzl=1
-diff_legs dart_rules_run_all "$(tr ',' ' ' <<<"$all5")" rules_dart/dart/defs.bzl=1
-diff_legs android_model_runs_all "$(tr ',' ' ' <<<"$all5")" rules_flutter/flutter/private/android_model/a.bzl=1
-diff_legs e2e_runner_runs_all "$(tr ',' ' ' <<<"$all5")" rules_flutter/tools/e2e_runner/x.dart=1
-diff_legs shared_e2e_helper_runs_all "$(tr ',' ' ' <<<"$all5")" rules_flutter/e2e/_compare/x.dart=1
-diff_legs workflow_runs_all "$(tr ',' ' ' <<<"$all5")" .github/workflows/flutter-full.yaml=1
-diff_legs unknown_path_runs_all "$(tr ',' ' ' <<<"$all5")" newdir/file.txt=1
-diff_legs root_module_runs_all "$(tr ',' ' ' <<<"$all5")" rules_flutter/MODULE.bazel=1
-diff_legs leg_paths_file_runs_all "$(tr ',' ' ' <<<"$all5")" .github/macos_relevance_legs.txt=1
+diff_legs flutter_rules_run_all "$(tr ',' ' ' <<<"$all_core")" rules_flutter/flutter/private/flutter_ios_application.bzl=1
+diff_legs dart_rules_run_all "$(tr ',' ' ' <<<"$all_core")" rules_dart/dart/defs.bzl=1
+diff_legs android_model_runs_all "$(tr ',' ' ' <<<"$all_core")" rules_flutter/flutter/private/android_model/a.bzl=1
+diff_legs e2e_runner_runs_all "$(tr ',' ' ' <<<"$all_core")" rules_flutter/tools/e2e_runner/x.dart=1
+diff_legs shared_e2e_helper_runs_all "$(tr ',' ' ' <<<"$all_core")" rules_flutter/e2e/_compare/x.dart=1
+diff_legs workflow_runs_all "$(tr ',' ' ' <<<"$all_core")" .github/workflows/flutter-full.yaml=1
+diff_legs unknown_path_runs_all "$(tr ',' ' ' <<<"$all_core")" newdir/file.txt=1
+diff_legs root_module_runs_all "$(tr ',' ' ' <<<"$all_core")" rules_flutter/MODULE.bazel=1
+diff_legs leg_paths_file_runs_all "$(tr ',' ' ' <<<"$all_core")" .github/macos_relevance_legs.txt=1
 # An own path next to shared code: the shared code wins (the union).
-diff_legs own_plus_shared_runs_all "$(tr ',' ' ' <<<"$all5")" rules_flutter/e2e/hello_world/a=2 rules_dart/dart/defs.bzl=2
+diff_legs own_plus_shared_runs_all "$(tr ',' ' ' <<<"$all_core")" rules_flutter/e2e/hello_world/a=2 rules_dart/dart/defs.bzl=2
 # Inert paths never reach the legs: docs, other e2e workspaces, the other module, an empty diff.
 diff_legs docs_run_none "" rules_flutter/docs/a.txt=1 README.md=b
 diff_legs non_core_workspace_runs_none "" rules_flutter/e2e/ffi_example/BUILD.bazel=1
 diff_legs inert_next_to_own_is_just_own "hello_world" rules_flutter/e2e/hello_world/a=3 README.md=c
-expect empty_diff 0 "" "$repo" HEAD HEAD --legs "$all5"
+expect empty_diff 0 "" "$repo" HEAD HEAD --legs "$all_core"
 # --legs narrows the ids judged: a path owned by a leg not asked about selects nothing.
 b="$(git -C "$repo" rev-parse HEAD)"
 commit_files subset rules_flutter/e2e/hello_world/a=4
-expect subset_of_legs 0 "" "$repo" "$b" "$C" --legs ios_pods,ios_path_plugin --known "$all5"
+expect subset_of_legs 0 "" "$repo" "$b" "$C" --legs ios_pods,ios_path_plugin --known "$all_core"
 expect subset_without_known_refused 2 "" "$repo" "$b" "$C" --legs ios_pods,ios_path_plugin
 b2="$C"
 commit_files order rules_flutter/e2e/ios_pods/a=5 rules_flutter/e2e/ios_path_plugin/a=5
-expect legs_keep_order 0 "ios_path_plugin ios_pods" "$repo" "$b2" "$C" --legs ios_path_plugin,ios_pods --known "$all5"
+expect legs_keep_order 0 "ios_path_plugin ios_pods" "$repo" "$b2" "$C" --legs ios_path_plugin,ios_pods --known "$all_core"
 # Errors are named, never a silent answer.
 expect no_legs_flag 2 "" "$repo" "$b" "$C"
 expect unknown_option 2 "" "$repo" "$b" "$C" --nope
-expect one_commit 2 "" "$repo" "$b" --legs "$all5"
-expect bad_commit 2 "" "$repo" nope "$C" --legs "$all5"
+expect one_commit 2 "" "$repo" "$b" --legs "$all_core"
+expect bad_commit 2 "" "$repo" nope "$C" --legs "$all_core"
 
 # A leg file that names a leg the caller does not judge is refused.
 printf 'own rules_flutter/e2e/hello_world/* ghost_leg\n' >"$work/ghost.txt"
-got="$(cd "$repo" && MACOS_LEG_PATHS_FILE="$work/ghost.txt" bash "$script" "$b" "$C" --legs "$all5" 2>&1)" && bad "ghost leg accepted" || { grep -q "ghost_leg" <<<"$got" && ok || bad "ghost leg: $got"; }
+got="$(cd "$repo" && MACOS_LEG_PATHS_FILE="$work/ghost.txt" bash "$script" "$b" "$C" --legs "$all_core" 2>&1)" && bad "ghost leg accepted" || { grep -q "ghost_leg" <<<"$got" && ok || bad "ghost leg: $got"; }
 printf 'own onlypattern\n' >"$work/short.txt"
-got="$(cd "$repo" && MACOS_LEG_PATHS_FILE="$work/short.txt" bash "$script" "$b" "$C" --legs "$all5" 2>&1)" && bad "short line accepted" || { grep -q "bad own line" <<<"$got" && ok || bad "short line: $got"; }
+got="$(cd "$repo" && MACOS_LEG_PATHS_FILE="$work/short.txt" bash "$script" "$b" "$C" --legs "$all_core" 2>&1)" && bad "short line accepted" || { grep -q "bad own line" <<<"$got" && ok || bad "short line: $got"; }
 
 # The shipped file: every leg of the workflow's core tier is a known id, each id is unique, and every
 # owner in macos_relevance_legs.txt is one of them.
 ids="$(grep -o '"tier":"core","id":"[a-z_]*"' "$workflow" | sed 's/.*"id":"//; s/"//' | tr '\n' ',' | sed 's/,$//')"
-if [ "$ids" != "$all5" ]; then
-  bad "the core legs of $workflow are '$ids', the test expects '$all5'"
+if [ "$ids" != "$all_core" ]; then
+  bad "the core legs of $workflow are '$ids', the test expects '$all_core'"
 else ok; fi
 if [ "$(tr ',' '\n' <<<"$ids" | sort | uniq -d | wc -l)" -ne 0 ]; then bad "duplicate leg id in $workflow"; else ok; fi
 expect shipped_file_loads 0 "" "$repo" HEAD HEAD --legs "$ids"
@@ -129,7 +132,7 @@ else
     while read -r c; do
       p="$(git -C "$top" rev-parse --verify --quiet "$c^" || true)"
       [ -n "$p" ] || continue
-      got="$(cd "$top" && bash "$script" "$p" "$c" --legs "$all5")" || { bad "history: $c: helper failed"; continue; }
+      got="$(cd "$top" && bash "$script" "$p" "$c" --legs "$all_core")" || { bad "history: $c: helper failed"; continue; }
       n="$(grep -c . <<<"$got" || true)"
       hist[$n]=$(( ${hist[$n]:-0} + 1 ))
       total=$((total + 1))

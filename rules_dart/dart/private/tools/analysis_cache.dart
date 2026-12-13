@@ -21,6 +21,12 @@
 // API signature of every source linked from source and recorded its list
 // ([SummarizeMemo]); otherwise it links from source and records it.
 //
+// With fine-grained dependencies a summary session links again only the
+// cycles whose requirements an edit breaks and reads the others from the
+// store. It may then use only links it made itself, kept apart from every
+// other request's: the libraries those read stay recorded with the session,
+// and the list names no summary that holds one.
+//
 // A summarize request whose sources differ from an earlier request of the
 // same target only in text that leaves every API signature alone writes what
 // that request wrote ([SummaryRecords]): a summary is a function of the API
@@ -54,9 +60,10 @@ const String analysisCacheMbFlag = '--analysis-cache-mb';
 const String verifyAnalysisCacheFlag = '--verify-analysis-cache';
 
 /// The startup flag that turns on the analyzer's fine-grained dependencies
-/// in analyze requests: a library whose files did not change keeps its
-/// diagnostics, and a cycle its link, while the API it uses did not change,
-/// not only while its dependencies' API did not.
+/// in analyze requests and in the sessions of summarize requests: a library
+/// whose files did not change keeps its diagnostics, and a cycle its link,
+/// while the API it uses did not change, not only while its dependencies' API
+/// did not.
 const String analysisFineDependenciesFlag = '--analysis-fine-dependencies';
 
 /// The startup flag naming an absolute directory the store also keeps its
@@ -133,6 +140,16 @@ final class AnalysisByteCache {
     _keep(key, value);
     disk?.put(key, value);
   }
+
+  /// The entry of [key] if it is in memory, without looking on disk.
+  Uint8List? getKept(String key) {
+    final Uint8List? value = _entries.remove(key);
+    if (value != null) _entries[key] = value;
+    return value;
+  }
+
+  /// Stores [value] in memory only.
+  void keep(String key, Uint8List value) => _keep(key, value);
 
   void _keep(String key, Uint8List value) {
     final Uint8List? old = _entries.remove(key);
@@ -300,6 +317,7 @@ final class SaltedByteStore implements ByteStore {
     String salt, {
     this.reads = CacheReads.all,
     String? requirementsSalt,
+    this.requirementEntries,
   }) : _salt = salt,
        _prefix = '$salt/',
        _requirementsPrefix = requirementsSalt == null
@@ -307,6 +325,11 @@ final class SaltedByteStore implements ByteStore {
            : '$requirementsSalt/';
 
   final AnalysisByteCache _cache;
+
+  /// Where the entries that carry requirements (see [checksRequirements])
+  /// are kept instead of in the shared cache, for a session that may use
+  /// only those it wrote itself.
+  final Map<String, Uint8List>? requirementEntries;
 
   /// The request's salt (see [requestSalt]).
   String get salt => _salt;
@@ -324,6 +347,27 @@ final class SaltedByteStore implements ByteStore {
   /// requirements the analyzer checks them against before use (see
   /// [checksRequirements]), when it is not [_prefix].
   final String? _requirementsPrefix;
+
+  /// Told of every entry that carries requirements [get] finds or [putGet]
+  /// stores.
+  void Function(String key, Uint8List bytes)? sawRequirements;
+
+  /// Whether the analyzer should be given the entry that [StoredEntry] `was`
+  /// is, which another replaced, instead of that one, `now`.
+  ///
+  /// The analyzer keys a linked cycle and a library's diagnostics by the
+  /// files they are of, not by what those use, so an edit elsewhere replaces
+  /// them. Once it is undone those it replaced hold again, and an entry the
+  /// analyzer is given it checks like any other.
+  ///
+  /// While this is set, the entries [putGet] replaces are kept in memory,
+  /// the last few of each key.
+  bool Function(
+    String key, {
+    required StoredEntry was,
+    required StoredEntry now,
+  })?
+  takesReplaced;
 
   /// What [get] may return; may change during the request.
   CacheReads reads;
@@ -345,13 +389,14 @@ final class SaltedByteStore implements ByteStore {
   String _key(String key) {
     if (key.endsWith(_unlinkedSuffix)) return key;
     final String? requirements = _requirementsPrefix;
-    if (requirements != null && checksRequirements(key)) {
-      return '$requirements$key';
+    final String prefix = requirements != null && checksRequirements(key)
+        ? requirements
+        : _prefix;
+    if (library.isNotEmpty &&
+        (key.endsWith(_resolvedSuffix) || key.contains(_diagnosticsSuffix))) {
+      return '$prefix$key/$library';
     }
-    if (library.isNotEmpty && key.endsWith(_resolvedSuffix)) {
-      return '$_prefix$key/$library';
-    }
-    return '$_prefix$key';
+    return '$prefix$key';
   }
 
   @override
@@ -360,11 +405,21 @@ final class SaltedByteStore implements ByteStore {
       misses++;
       return null;
     }
-    final Uint8List? value = _cache.get(_key(key));
+    _chooseEntry(key);
+    return getChosen(key);
+  }
+
+  /// The entry of [key] as [get] gives it, but never the one it replaced.
+  Uint8List? getChosen(String key) {
+    final Map<String, Uint8List>? own = requirementEntries;
+    final Uint8List? value = own != null && checksRequirements(key)
+        ? own[key]
+        : _cache.get(_key(key));
     if (value == null) {
       misses++;
     } else {
       hits++;
+      if (checksRequirements(key)) sawRequirements?.call(key, value);
     }
     return value;
   }
@@ -372,25 +427,101 @@ final class SaltedByteStore implements ByteStore {
   @override
   Uint8List putGet(String key, Uint8List bytes) {
     puts++;
-    _cache.put(_key(key), bytes);
+    if (takesReplaced != null && _replaceable(key)) {
+      final StoredEntry? was = _kept(_key(key), _key('$key.digest'));
+      if (was != null) {
+        for (int back = _replacedKept; back > 1; back--) {
+          final StoredEntry? older = _keptReplaced(key, back - 1);
+          if (older != null) _keepReplaced(key, back, older);
+        }
+        _keepReplaced(key, 1, was);
+      }
+    }
+    if (checksRequirements(key)) sawRequirements?.call(key, bytes);
+    final Map<String, Uint8List>? own = requirementEntries;
+    if (own != null && checksRequirements(key)) {
+      own[key] = bytes;
+    } else {
+      _cache.put(_key(key), bytes);
+    }
     return bytes;
+  }
+
+  static bool _replaceable(String key) =>
+      key.endsWith('.linked') || key.endsWith(_diagnosticsSuffix);
+
+  StoredEntry? _kept(String entryKey, String digestKey) {
+    final Uint8List? entry = _cache.getKept(entryKey);
+    final Uint8List? digest = entry == null ? null : _cache.getKept(digestKey);
+    return digest == null ? null : (entry: entry!, digest: digest);
+  }
+
+  /// The entry of [key] that [back] others replaced since, the last one 1.
+  StoredEntry? _keptReplaced(String key, int back) =>
+      _kept('${_key(key)}~$back', '${_key('$key.digest')}~$back');
+
+  void _keepReplaced(String key, int back, StoredEntry was) => _cache
+    ..keep('${_key(key)}~$back', was.entry)
+    ..keep('${_key('$key.digest')}~$back', was.digest);
+
+  /// Exchanges the entry of [key] and one it replaced, when
+  /// [takesReplaced] says so.
+  void _chooseEntry(String key) {
+    final bool Function(
+      String, {
+      required StoredEntry was,
+      required StoredEntry now,
+    })?
+    takes = takesReplaced;
+    if (takes == null || !_replaceable(key)) return;
+    final String entryKey = _key(key);
+    final String digestKey = _key('$key.digest');
+    StoredEntry? now;
+    for (var back = 1; back <= _replacedKept; back++) {
+      final StoredEntry? was = _keptReplaced(key, back);
+      if (was == null) return;
+      now ??= _kept(entryKey, digestKey);
+      if (now == null) return;
+      if (!takes(key, was: was, now: now)) continue;
+      _keepReplaced(key, back, now);
+      _cache
+        ..put(entryKey, was.entry)
+        ..put(digestKey, was.digest);
+      return;
+    }
   }
 
   @override
   void release(Iterable<String> keys) {}
 }
 
+/// What the analyzer stored under a key, and its digest.
+typedef StoredEntry = ({Uint8List entry, Uint8List digest});
+
+/// How many of the entries a key had are kept once replaced: an edit that
+/// breaks its users is often followed by others before it is undone.
+const int _replacedKept = 3;
+
 const String _resolvedSuffix = '.resolved';
+
+/// Ends the key of a library's diagnostics found with fine-grained
+/// dependencies, and is in that of their digest.
+const String _diagnosticsSuffix = '.resolved2';
 
 /// The key the bundle libraries' manifests are kept under, so that a new
 /// context gives the declarations that did not change their old IDs.
-const String bundleManifestsKey = 'rules_dart.bundle_manifests.1';
+const String bundleManifestsKey = 'rules_dart.bundle_manifests.2';
+
+/// The key of the manifests that replaced some of [bundleManifestsKey]'s
+/// since, after dependency summaries changed under a session.
+const String bundleManifestChangesKey = 'rules_dart.bundle_manifests.2.changes';
 
 /// Whether the analyzer with fine-grained dependencies uses the entry of
 /// [key] only once the requirements it carries are met by the manifests of
 /// the libraries it was resolved against (the bundle libraries' among
 /// them): a linked library cycle, a library's diagnostics, the digest of
-/// either, and [bundleManifestsKey], whose entry only gives IDs back.
+/// either, and [bundleManifestsKey] and [bundleManifestChangesKey], whose
+/// entries only give IDs back.
 ///
 /// A file's resolved unit (`.resolved`), which such an analyzer still reads
 /// when a library's diagnostics do not meet their requirements, is keyed by
@@ -399,10 +530,12 @@ bool checksRequirements(String key) =>
     key.endsWith('.linked') ||
     key.endsWith('.resolved2') ||
     key.endsWith('.digest') ||
-    key == bundleManifestsKey;
+    key == bundleManifestsKey ||
+    key == bundleManifestChangesKey;
 
 /// The salt of the diagnostics of a library of [files], each a path and a
-/// content hash: empty for a library of one file.
+/// content hash: empty for a library of one file. Those it includes with a
+/// `part` that are no parts of it are among them.
 ///
 /// The analyzer keys the diagnostics of each file of a library by that
 /// file's content and the API signatures it depends on, not by the content
@@ -412,6 +545,8 @@ bool checksRequirements(String key) =>
 /// holds, as it reads a file's diagnostics again only after analyzing the
 /// file that changed; a store kept across requests could return the
 /// diagnostics of a library file found with an earlier version of its part.
+/// Nor does any key tell what an included file that is no part of the
+/// library is, a library or another's part, which the diagnostics name.
 String librarySalt(Iterable<(String, String)> files) {
   final List<String> lines = [
     for (final (String path, String hash) in files) '$path\t$hash',

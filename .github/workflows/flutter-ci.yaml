@@ -101,6 +101,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `ready_for_review`: an agent's draft gets no jobs (`changes` below), so this event starts them.
+    types: [opened, synchronize, reopened, ready_for_review]
   # Nightly uncached run: every job rebuilds and re-executes everything with
   # no disk-cache restore and no save, so a green push run cannot be warm
   # cache replay alone. The repository cache (content-addressed downloads
@@ -637,7 +639,8 @@ jobs:
           fi
   e2e-linux-app:
     needs: changes
-    if: needs.changes.outputs.flutter == 'true'
+    # `caches`, not `flutter`: on main this leg also saves the disk cache every pull request restores.
+    if: needs.changes.outputs.caches == 'true'
     defaults:
       run:
         working-directory: rules_flutter
@@ -952,6 +955,25 @@ jobs:
           "--command=a plugin from git is refused"
           "--command=a plugin outside the workspace is refused"
           "--command=the pin tool still builds while the model is refused"
+      # Swift packages built from `swiftpm_model.json` (docs/swiftpm-model.md): the plugin's graph
+      # analyses, a target that reaches no Apple target names and fetches no Swift package, a fetch
+      # runs no `swift`, and two workspaces download an archive once. The build is Flutter Full's.
+      - name: Run e2e/swiftpm_model_reader (its Linux commands)
+        timeout-minutes: 15
+        if: matrix.leg == 'apple'
+        run: |
+          e2e/swiftpm_model_reader/check_fetches.sh bazel
+          .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/swiftpm_model_reader --bazel=bazel \
+            "--command=the plugin and the packages it reaches analyse on Linux" \
+            "--command=a lock newer than the model fails the build, naming the plugin, both versions and the fix" \
+            "--command=a target no Apple target reaches loads without any swift repository"
+      # The whole spec, as Flutter Full runs it on Linux after the merge: a command that needs a Mac
+      # and does not say so (`os: [macos]`) fails here. Only for a change to that workspace: what
+      # else changes a plugin's refusal is in the unit tests.
+      - name: Run e2e/ios_plugin_matrix (a pull request that changes it)
+        timeout-minutes: 15
+        if: matrix.leg == 'apple' && needs.changes.outputs.plugin_matrix == 'true'
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_plugin_matrix --bazel=bazel
       # The pin step in its container (docs/apple-model.md): the committed model is current, the
       # pin gives it and Podfile.lock again byte for byte, a model one byte off is not reproduced,
       # and `--check` sees a changed Podfile and plugin. The Podfile reads what `flutter pub get`
@@ -999,7 +1021,8 @@ jobs:
         run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
   e2e-linux-integration:
     needs: changes
-    if: needs.changes.outputs.flutter == 'true'
+    # `caches`, not `flutter`: on main this leg also saves the disk cache every pull request restores.
+    if: needs.changes.outputs.caches == 'true' && needs.changes.outputs.others != 'false'
     defaults:
       run:
         working-directory: rules_flutter
@@ -1089,7 +1112,7 @@ jobs:
   # CI at 12-16 min warm; split, each half is about 6 min.
   e2e-linux-android:
     needs: changes
-    if: needs.changes.outputs.flutter == 'true'
+    if: needs.changes.outputs.flutter == 'true' && needs.changes.outputs.others != 'false'
     defaults:
       run:
         working-directory: rules_flutter
@@ -1324,7 +1347,7 @@ jobs:
   # half of it setup and queueing for a runner).
   e2e-linux-examples:
     needs: changes
-    if: needs.changes.outputs.flutter == 'true'
+    if: needs.changes.outputs.flutter == 'true' && needs.changes.outputs.others != 'false'
     defaults:
       run:
         working-directory: rules_flutter
@@ -1398,31 +1421,84 @@ jobs:
   # pull request, so a bench or docs change of rules_dart no longer queues the
   # whole Flutter suite. `windows`: the Windows job, the slowest runner to start,
   # also skips when only files it cannot read changed; it runs only when `flutter`
-  # does. Every other event (push to main, nightly, dispatch, release tag) runs
-  # everything, so a miss here reaches main's own CI, not a release. Both lists
+  # does. Every other event (nightly, dispatch, release tag) runs
+  # everything, so a miss here reaches main's own CI, not a release. A push to
+  # main skips only on a proof (.github/workflows/push_skip.sh, tested by
+  # push_skip_test.sh): the diff since the newest green push run is inert, or a
+  # passed pull request run tested the same tree. Both lists
   # are default-deny: only the listed paths are inert. A skipped job counts as
   # passing in `conclusion` (only `failure` and `cancelled` fail it), and a
   # failed `changes` fails it.
   changes:
     name: Changes (Windows relevance)
-    runs-on: ubuntu-latest
+    # ubuntu-slim (1 CPU) for the jobs that only decide or sum up, in all workflows: GitHub serves the
+    # labels' queues side by side, and behind the heavy jobs on ubuntu-latest these waited 12 to 25
+    # minutes at the start and again at the end of a run (2026-12-12). A cancelled run's conclusion
+    # waited there too, and kept its successor from starting.
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       windows: ${{ steps.diff.outputs.windows }}
       flutter: ${{ steps.diff.outputs.flutter }}
+      # The two legs that save a disk cache on main. Same as `flutter`, except on a push whose tree a
+      # pull request run already tested: they still run there, because nothing else refreshes the
+      # caches (a miss costs a pull request 10.6 min instead of 4.9, see the save step).
+      caches: ${{ steps.diff.outputs.caches || steps.diff.outputs.flutter }}
+      # 'false' on a pull request that changes only what Apple jobs can see (ci_scope.sh
+      # flutter-others): the Android, example, integration and Windows legs skip. A push runs them.
+      others: ${{ steps.diff.outputs.others }}
+      # `true` on a pull request that changes e2e/ios_plugin_matrix.
+      plugin_matrix: ${{ steps.diff.outputs.plugin_matrix }}
+    env:
+      # An agent's draft waits for the pull requests below it and changes again before it can merge:
+      # on 2026-12-13 two of them held 35 jobs while a pull request that was ready waited.
+      DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') }}
     steps:
       - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
-          fetch-depth: 2
+          # A push walks main's history (push_skip.sh); a pull request needs the merge commit and its base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }} # not `push && 0 || 2`: 0 is false there
           filter: blob:none
           sparse-checkout: .github
       - name: Does the pull request touch a relevant file
         id: diff
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          # The files hashed into this workflow's cache keys (`hashFiles` below): only main saves
+          # the caches, so a push that changes one never skips. push_skip_test.sh checks this
+          # list against every `hashFiles` call of the file.
+          PUSH_SKIP_CACHE_KEYS: |
+            rules_flutter/MODULE.bazel
+            rules_flutter/MODULE.bazel.lock
+            rules_flutter/e2e/*/MODULE.bazel
+            rules_flutter/flutter/private/versions.bzl
         run: |
           set -eu
+          if [ "$DRAFT" = true ]; then
+            echo "::notice::an agent's draft: nothing runs until it is ready for review"
+            for o in flutter windows caches others; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = push ]; then
+            # Skips only on a proof (see the header of push_skip.sh); every doubt runs everything.
+            out="$RUNNER_TEMP/push_skip.out"
+            : > "$out"
+            MODULE=flutter WORKFLOW=flutter-ci.yaml PROOF_JOB='Unit tests' EVENT=push GITHUB_OUTPUT="$out" \
+              bash .github/workflows/push_skip.sh
+            if grep -qx 'skip=true' "$out"; then
+              echo "windows=false" >> "$GITHUB_OUTPUT"
+              echo "flutter=false" >> "$GITHUB_OUTPUT"
+              if ! grep -qx 'inert-since-green=true' "$out"; then echo "caches=true" >> "$GITHUB_OUTPUT"; fi
+            else
+              echo "windows=true" >> "$GITHUB_OUTPUT"
+              echo "flutter=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
           if [ "$EVENT_NAME" != pull_request ]; then
             echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "flutter=true" >> "$GITHUB_OUTPUT"
@@ -1438,8 +1514,9 @@ jobs:
           fi
           # The classifier is the BASE commit's copy, not the merge commit's: a pull request that edits
           # .github/ci_scope.sh must not decide which jobs it runs. The base copy calls the classifier
-          # itself relevant, so such a change runs everything. (Pushes, tags, the nightly and dispatches
-          # never classify: they run everything.)
+          # itself relevant, so such a change runs everything. (Tags, the nightly and dispatches
+          # never classify: they run everything; a push classifies in push_skip.sh, with the copy
+          # at the proof commit.)
           scope="$RUNNER_TEMP/ci_scope.sh"
           git show HEAD^1:.github/ci_scope.sh > "$scope" \
             || { echo "::error::the base commit has no .github/ci_scope.sh; cannot classify this pull request"; exit 1; }
@@ -1457,6 +1534,13 @@ jobs:
             1) echo "flutter=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::ci_scope.sh failed (exit $rc)"; exit 1 ;;
           esac
+          if grep -q '^rules_flutter/e2e/ios_plugin_matrix/' <<<"$files"; then echo "plugin_matrix=true" >> "$GITHUB_OUTPUT"; fi
+          # Any answer but 0 (also a base whose classifier does not know the question) runs every leg.
+          if printf '%s\n' "$files" | bash "$scope" flutter-others; then
+            echo "others=false" >> "$GITHUB_OUTPUT"
+            echo "windows=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           relevant=false
           while IFS= read -r f; do
             case "$f" in
@@ -1467,7 +1551,7 @@ jobs:
               # no Windows job, the other workflows, and this module's other e2e workspaces.
               *.md|docs/*|*/docs/*|.claude/*|*/.claude/*|LICENSE*|rules_dart/e2e/*|rules_flutter/e2e/*/*|\
               .github/workflows/dart-*.yaml|.github/workflows/flutter-full.yaml|.github/workflows/*release*.yaml|.github/workflows/*tag.yaml|.github/workflows/*publish.yaml|.github/workflows/*commit-messages.yaml|\
-              .github/workflows/macos_skip*.sh|.github/workflows/full_legs*.sh|.github/macos_relevance*.sh|.github/macos_inert_paths.txt|\
+              .github/workflows/macos_skip*.sh|.github/workflows/push_skip*.sh|.github/workflows/full_legs*.sh|.github/macos_relevance*.sh|.github/macos_inert_paths.txt|\
               .github/macos_relevance_legs.txt|.github/workflows/floor_pr*.sh|ops/*|\
               .github/agents/*|.github/workflows/agent-*.yaml|.github/workflows/runner-route.yaml)
                 ;;
@@ -1475,13 +1559,22 @@ jobs:
             esac
           done <<< "$files"
           echo "windows=$relevant" >> "$GITHUB_OUTPUT"
+      # The tree this pull request run tests, for the push run of the merge commit to find
+      # (push_skip.sh reads it from the name of this step). Not recorded when legs were skipped for an
+      # Apple-only change: main then runs them.
+      - id: tree
+        if: github.event_name == 'pull_request' && steps.diff.outputs.others != 'false'
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: tested-tree ${{ steps.tree.outputs.tree }}
+        if: github.event_name == 'pull_request' && steps.diff.outputs.others != 'false'
+        run: echo "this run tests tree ${{ steps.tree.outputs.tree }}"
   e2e-windows:
     defaults:
       run:
         working-directory: rules_flutter
     name: E2E (hello_world, windows-latest)
     needs: changes
-    if: ${{ needs.changes.outputs.flutter == 'true' && needs.changes.outputs.windows == 'true' }}
+    if: ${{ needs.changes.outputs.flutter == 'true' && needs.changes.outputs.windows == 'true' && needs.changes.outputs.others != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -1772,11 +1865,12 @@ jobs:
       - name: bazel test --config=strict //... --test_output=errors
         run: bazel test --config=strict //... --test_output=errors
   conclusion:
-    # A required check of main by this name (.github/agents/README.md).
-    name: Flutter CI conclusion
+    # A required check of main by this name (.github/agents/README.md). Another name for an agent's
+    # draft: nothing ran, so the required check must stay missing, not pass.
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Flutter CI (draft, nothing ran)' || 'Flutter CI conclusion' }}
     needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
       - name: Fail if any job failed

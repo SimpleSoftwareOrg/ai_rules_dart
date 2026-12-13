@@ -4,7 +4,6 @@
   "cloud_firestore": "refused",
   "firebase_messaging": "refused",
   "google_maps_flutter_ios": "refused",
-  "google_sign_in_ios": "refused",
   "sentry_flutter": "refused",
   "image_picker_ios": "ok",
   "webview_flutter_wkwebview": "ok",
