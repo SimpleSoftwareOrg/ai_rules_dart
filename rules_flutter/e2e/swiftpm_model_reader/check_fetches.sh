@@ -2,7 +2,10 @@
 # What this workspace fetches, and when (docs/swiftpm-model.md). Runs on Linux and macOS and needs no Swift:
 #   1. a target that reaches no Apple target names and fetches no `@swift_*` repository;
 #   2. fetching a package of the model runs no `swift`;
-#   3. two workspaces that share a repository cache download its archive once.
+#   3. two workspaces that share a repository cache download its archive once;
+#   4. a `flutter.pub` hub without the `swiftpm_model` attribute derives no product deps and names no
+#      `@swift_*` label (what the attribute adds is opt-in; the BUILD text of such an app is pinned by
+#      //flutter/tests:pinned_build_golden_test, the macOS action counts by tests/swiftpm_actions, PR #275).
 # The archive's URL does not exist (`example.invalid`), so a fetch works only from --distdir or a cache.
 # Usage: check_fetches.sh [bazel]
 set -o errexit -o nounset -o pipefail
@@ -43,6 +46,10 @@ run "$a" build //:plain || fail "//:plain does not build"
 run "$a" query 'deps(//:plain)' || fail "//:plain cannot be queried"
 ! grep -q 'swift_pkg' "$tmp/out" || fail "//:plain depends on a package of the model"
 [ "$(fetched "$a")" = 0 ] || fail "building //:plain fetched a package of the model"
+
+run "$a" mod show_repo @no_model_deps || fail "the hub without swiftpm_model cannot be shown"
+grep -qF 'swift_package_product_deps\":{}' "$tmp/out" || fail "the hub without swiftpm_model derives product deps"
+! grep -q '@swift_' "$tmp/out" || fail "the hub without swiftpm_model names a swift repository"
 
 # `--repo` fetches without analysing, so it needs no Apple toolchain and Linux can run it.
 # The last check would prove nothing if the fetch worked without the cache, or failed for another reason.

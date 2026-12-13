@@ -18,6 +18,19 @@ commands:
     expect:
       exit_code: 0
       output_not_contains: '@swift_'
+  # A hub without the `swiftpm_model` attribute is as before the attribute: its `ios_native_deps.json` (the
+  # product deps its plugin spokes read) is empty and names no `@swift_*` label, so it derives nothing. This
+  # module's own `flutter.swiftpm_model` tag declares the `swift_*` repositories the other commands use; the
+  # hub declares none of its own. The BUILD text of such an app is asserted by `pinned_build_golden_test`
+  # (//flutter/tests, run by `bazel test`): the golden of a pinned `swift_package_*` package and of a plugin
+  # spoke, byte for byte what `origin/main` rendered before the model. The macOS action counts of an app
+  # without a model are asserted by tests/swiftpm_actions (no-model), PR #275.
+  - name: a hub without swiftpm_model derives no product deps and names no swift repository
+    run: bazel mod show_repo @no_model_deps
+    expect:
+      exit_code: 0
+      output_contains: 'swift_package_product_deps\":{}'
+      output_not_contains: '@swift_'
   - name: targets with resources (Swift with Bundle.module, Objective-C with SWIFTPM_MODULE_BUNDLE) build
     os: [macos]
     run: bazel build //:reaches_resources --platforms=@apple_support//platforms:ios_sim_arm64 --distdir=.

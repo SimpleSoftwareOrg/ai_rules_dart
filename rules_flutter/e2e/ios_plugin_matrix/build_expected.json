@@ -1,3 +1,12 @@
 {
-  "image_picker_ios": "ok"
+  "image_picker_ios": "ok",
+  "firebase_core": "ok",
+  "firebase_auth": "ok",
+  "firebase_messaging": "ok",
+  "webview_flutter_wkwebview": "ok",
+  "url_launcher_ios": "ok",
+  "permission_handler_apple": "ok",
+  "google_sign_in_ios": "ok",
+  "cloud_firestore": "ok",
+  "sentry_flutter": "ok"
 }

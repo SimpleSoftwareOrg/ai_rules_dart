@@ -7,11 +7,11 @@ An iOS app with `firebase_core` 5.1.0 and `firebase_messaging` 17.0.1, built thr
 - `swiftpm_model.json` is what `bazel run //:swiftpm_pin` writes (needs `flutter pub get` and a
   Swift toolchain). `bazel run //:swiftpm_pin -- --check` needs `flutter pub get` (it reads the
   gitignored `.flutter-plugins-dependencies`) but no Swift toolchain.
-- `MODULE.bazel` declares `flutter.swiftpm_model(...)` and maps each product the plugins ask of
-  `firebase-ios-sdk` to a target of the model's repositories (`swift_package_product_deps`), until
-  the hub reads the model itself (slice 7). It also gives `firebase_messaging` the two `cSettings`
-  defines of its own target (`ios_plugin_defines`): the reader of a plugin's manifest reads them for the
-  plugin's other targets, not for the primary one.
+- `MODULE.bazel` gives the hub the model (`flutter.pub(swiftpm_model = "//:swiftpm_model.json")`): it declares
+  the packages' repositories and derives what was `swift_package_product_deps`, one label per product the
+  plugins name. The app builds the same 2,384 actions as with the map written by hand. It also gives
+  `firebase_messaging` the two `cSettings` defines of its own target (`ios_plugin_defines`): the reader of a
+  plugin's manifest reads them for the plugin's other targets, not for the primary one.
 
 ## What `e2e.yaml` shows
 

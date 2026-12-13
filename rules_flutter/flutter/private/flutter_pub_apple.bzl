@@ -1190,7 +1190,10 @@ def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
     # model; an app without a model has no module map to hand over, and so no extra action.
     if [label for label in labels if swiftpm_is_model_label(label)]:
         deps_block += "    dep_modules = True,\n"
-    if [label for label in labels if swiftpm_is_model_label(label)]:
+
+        # SwiftPM defines `SWIFT_PACKAGE` in every target of a package, and a plugin's sources choose by it
+        # between `import <its Objective-C target>` and a CocoaPods import (`sentry_flutter`).
+        deps_block += "    copts = [\"-DSWIFT_PACKAGE\"],\n"
         content = _with_apple_resource_libs(content, package_name, platform)
     for suffix in ["", "_xtool"]:
         target = "{name}_apple_{platform}{suffix}".format(name = package_name, platform = platform, suffix = suffix)
