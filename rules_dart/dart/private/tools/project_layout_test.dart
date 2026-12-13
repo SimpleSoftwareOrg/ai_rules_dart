@@ -231,7 +231,7 @@ void main() {
 
   test('a directory input keeps its own pubspec.yaml over the stub', () {
     input('gen/pkg/pubspec.yaml', 'name: pkg\n');
-    final String x = input('gen/pkg/lib/x.dart');
+    final String x = input('lib/x.dart');
     final project = '${tmp.path}/out/t.proj';
     layOutProject(
       LayoutManifest.parse(
@@ -239,7 +239,8 @@ void main() {
           'name\tt',
           'pkg\tpkg\tgen/pkg\t\t',
           'file\t${tmp.path}/in/gen/pkg\tgen/pkg\t\t1',
-          'own\t$x\tgen/pkg/lib/x.dart',
+          'file\t$x\tlib/x.dart\t\t0',
+          'own\t$x\tlib/x.dart',
         ].join('\n'),
       ),
       project,
@@ -251,6 +252,43 @@ void main() {
     expect(
       read('$project/analysis_options.yaml'),
       isNot(contains('"src/gen/pkg/pubspec.yaml"')),
+    );
+  });
+
+  // `dart analyze` does not look into an excluded directory, so one that holds
+  // a checked file is excluded file by file.
+  test('a directory input does not exclude a checked file below it', () {
+    final String inside = input('gen/pkg/lib/x.dart');
+    input('gen/pkg/lib/y.dart');
+    input('gen/other/lib/z.dart');
+    final String beside = input('src/w.dart');
+    final project = '${tmp.path}/out/t.proj';
+    layOutProject(
+      LayoutManifest.parse(
+        [
+          'name\tt',
+          'pkg\tpkg\tgen/pkg\t\t',
+          'file\t${tmp.path}/in/gen/pkg\tgen/pkg\t\t1',
+          'file\t${tmp.path}/in/gen/other\tgen/other\t\t1',
+          'file\t$beside\tgen/pkg/lib/w.dart\t\t0',
+          'own\t$inside\tgen/pkg/lib/x.dart',
+          'own\t$beside\tgen/pkg/lib/w.dart',
+        ].join('\n'),
+      ),
+      project,
+    );
+    expect(
+      [
+        for (final String line in read(
+          '$project/analysis_options.yaml',
+        ).split('\n'))
+          if (line.startsWith('    - ')) line.substring(6),
+      ],
+      [
+        '"src/gen/other"',
+        '"src/gen/pkg/lib/y.dart"',
+        '"src/gen/pkg/pubspec.yaml"',
+      ],
     );
   });
 

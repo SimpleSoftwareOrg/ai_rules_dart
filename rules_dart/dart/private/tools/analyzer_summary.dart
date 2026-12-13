@@ -16,7 +16,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:analyzer/dart/analysis/analysis_context.dart';
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
 import 'package:analyzer/dart/analysis/analysis_options.dart';
 import 'package:analyzer/dart/analysis/features.dart';
@@ -32,8 +31,6 @@ import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/source/error_processor.dart';
 import 'package:analyzer/source/line_info.dart';
 import 'package:analyzer/source/source.dart';
-import 'package:analyzer/src/analysis_options/analysis_options.dart'
-    show AnalysisOptionsExcludePattern, AnalysisOptionsImpl;
 // ignore: implementation_imports
 import 'package:analyzer/src/analysis_options/analysis_options_parser.dart';
 // ignore: implementation_imports
@@ -41,8 +38,6 @@ import 'package:analyzer/src/context/source.dart' show SourceFactoryImpl;
 // ignore: implementation_imports
 import 'package:analyzer/src/dart/analysis/analysis_context_collection.dart';
 import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
-import 'package:analyzer/src/dart/analysis/context_root.dart'
-    show ContextRootImpl, LocatedGlob;
 // ignore: implementation_imports
 import 'package:analyzer/src/dart/analysis/driver.dart';
 // ignore: implementation_imports
@@ -78,7 +73,6 @@ import 'package:analyzer/src/summary2/linked_element_factory.dart'
 import 'package:analyzer/src/summary2/package_bundle_format.dart'
     show PackageBundleReader;
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:glob/glob.dart';
 import 'package:path/path.dart' as p;
 import 'package:pub_semver/pub_semver.dart' show Version;
 
@@ -89,6 +83,7 @@ import 'package:rules_dart_worker/worker_tool_fs.dart';
 import 'analysis_baseline.dart';
 import 'analysis_cache.dart';
 import 'analysis_model.dart';
+import 'analyzed_files.dart';
 import 'analyzer_summary_lints.dart';
 import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
@@ -2083,21 +2078,16 @@ Future<int> _analyze(
   var kept = false;
   try {
     final DriverBasedAnalysisContext context = collection.contexts.single;
-    List<String> analyzed =
+    final files = AnalyzedFiles(project, context);
+    final List<String> candidates =
         knownAnalyzed ??
-        _analyzedPaths(project, context, allowedSrcPaths: allowedSrcPaths);
-    if (_mapPassedOverOptions(project, context, analyzed) &&
-        knownAnalyzed == null) {
-      analyzed = _analyzedPaths(
-        project,
-        context,
-        allowedSrcPaths: allowedSrcPaths,
-      );
-    }
+        _stagedPaths(project, allowedSrcPaths: allowedSrcPaths);
+    files.readOptions(candidates);
+    final List<String> analyzed = knownAnalyzed ?? files.among(candidates);
     if (knownAnalyzed == null &&
         !_checkExpectedSources((
           project: project,
-          context: context,
+          files: files,
           analyzed: analyzed,
           explicitSources: explicitSources,
           allowedSrcPaths: allowedSrcPaths,
@@ -2138,7 +2128,8 @@ Future<int> _analyze(
         ..fact('puts', store.puts);
     }
     if (findings == null) return _failed;
-    if (keep != null && store != null) {
+    // A session answers edits of Dart files for the files it opened with.
+    if (keep != null && store != null && !files.dependsOnLibraries) {
       keep((
         collection: collection,
         context: context,
@@ -3106,11 +3097,6 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
   );
   _installFileAwareSummaryResolver(collection, boundedProvider.pathContext);
   for (final DriverBasedAnalysisContext context in collection.contexts) {
-    context.contextRoot.excludedGlobs.clear();
-    for (final AnalysisOptionsImpl options
-        in context.driver.analysisOptionsMap.options) {
-      _addExcludes(context.contextRoot, options);
-    }
     _indexClassHierarchy(context.driver);
   }
   if (fineDependencies) {
@@ -3127,82 +3113,6 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
     }
   }
   return collection;
-}
-
-/// Adds the excludes of [options] to [root], each relative to the directory of
-/// the options file that governs, as the `dart analyze` of Dart 3.13 and 3.14
-/// reads them.
-///
-/// The pinned `package:analyzer` is newer: it takes a pattern that arrives
-/// through an `include:` relative to the file that declares it. A shared
-/// ruleset's `**/*.g.dart` would then exclude files of the ruleset's package
-/// only.
-void _addExcludes(ContextRootImpl root, AnalysisOptionsImpl options) {
-  final fs.File? file = options.file;
-  if (file == null) return;
-  for (final AnalysisOptionsExcludePattern exclude
-      in options.excludePatterns2) {
-    final List<String> parts = p.posix.split(exclude.pattern);
-    for (final List<String> glob in [
-      parts,
-      // `dir/**` excludes `dir` as well, as in the analyzer's own locator.
-      if (parts.length > 1 && parts.last == '**')
-        parts.sublist(0, parts.length - 1),
-    ]) {
-      root.excludedGlobs.add(
-        LocatedGlob(
-          file.parent,
-          Glob(
-            p.posix.joinAll(glob),
-            context: root.resourceProvider.pathContext,
-          ),
-        ),
-      );
-    }
-  }
-}
-
-/// Maps the options files above the [analyzed] files that [context]'s locator
-/// passed over, and returns whether there were any.
-///
-/// The locator does not look into a directory it takes for excluded, and it
-/// decides that before [_addExcludes] corrects the excludes. Without this, the
-/// files of such a directory would be judged by the options of one above it.
-/// An options file applies whether or not it is analyzed itself, so they are
-/// looked for from the directories of the files.
-bool _mapPassedOverOptions(
-  String project,
-  DriverBasedAnalysisContext context,
-  List<String> analyzed,
-) {
-  final ContextRootImpl root = context.contextRoot;
-  final mapped = <String>{for (final f in root.optionsFileMap.keys) f.path};
-  final directories = <String>{};
-  for (final path in analyzed) {
-    String directory = p.dirname(path);
-    while (p.isWithin(project, directory) && directories.add(directory)) {
-      directory = p.dirname(directory);
-    }
-  }
-  var any = false;
-  for (final directory in directories) {
-    final String path = p.join(directory, _optionsBasename);
-    if (mapped.contains(path)) continue;
-    final fs.File file = root.resourceProvider.getFile(path);
-    if (!file.exists) continue;
-    final AnalysisOptionsImpl options = AnalysisOptionsParseSession()
-        .parse(
-          sourceFactory: context.driver.sourceFactory,
-          contextRoot: root.resourceProvider.getFolder(project),
-          file: file,
-        )
-        .analysisOptions;
-    context.driver.analysisOptionsMap[file.parent] = options;
-    root.optionsFileMap[file] = {file.parent};
-    _addExcludes(root, options);
-    any = true;
-  }
-  return any;
 }
 
 List<Uri> _bundleLibraryUris(List<String> paths) => [
@@ -3416,7 +3326,7 @@ _BaselineRead _readBaseline(AnalyzerArgs args, {required StringSink errSink}) {
 /// The staged sources one analyze request expects to find analyzed.
 typedef _ExpectedSources = ({
   String project,
-  DriverBasedAnalysisContext context,
+  AnalyzedFiles files,
   List<String> analyzed,
   List<String> explicitSources,
   Set<String>? allowedSrcPaths,
@@ -3430,10 +3340,6 @@ bool _checkExpectedSources(
 }) {
   final Set<String>? allowedSrcPaths = sources.allowedSrcPaths;
   final Set<String> analyzedSet = sources.analyzed.toSet();
-  final bool Function(String path) isAnalyzed = _analyzedTest(
-    sources.project,
-    sources.context,
-  );
   final expectedDartFiles = <String>{
     for (final s in sources.explicitSources)
       if (s.endsWith('.dart')) s,
@@ -3459,7 +3365,7 @@ bool _checkExpectedSources(
       return false;
     }
     if (!p.isWithin(sources.project, expected) ||
-        (isAnalyzed(expected) && !analyzedSet.contains(expected))) {
+        (sources.files.finds(expected) && !analyzedSet.contains(expected))) {
       errSink.writeln(
         'analyzer_summary: expected source was not analyzed: $expected',
       );
@@ -3636,35 +3542,10 @@ bool _findingsFail(
   return fatalInfos && shown.any((f) => f.level == Severity.info);
 }
 
-/// Whether a file of [project] is analyzed: neither it nor a directory above
-/// it is excluded.
-///
-/// `isAnalyzed` alone asks for the file only. `dart analyze` finds its files
-/// from the top and does not look into a directory a pattern matches, so
-/// `lib/gen` excludes what `lib/gen/**` does.
-bool Function(String path) _analyzedTest(
-  String project,
-  AnalysisContext context,
-) {
-  final directories = <String, bool>{project: true};
-  bool within(String directory) => directories[directory] ??=
-      within(p.dirname(directory)) && context.contextRoot.isAnalyzed(directory);
-  return (path) =>
-      p.isWithin(project, path) &&
-      within(p.dirname(path)) &&
-      context.contextRoot.isAnalyzed(path);
-}
-
-/// Every Dart file and options file under the project that the analyzer
-/// analyzes, sorted. The staged tree's excludes apply, as they do to
-/// `dart analyze`.
-List<String> _analyzedPaths(
-  String project,
-  AnalysisContext context, {
-  Set<String>? allowedSrcPaths,
-}) {
+/// Every Dart file and options file under the project, but for those below
+/// `src` that [allowedSrcPaths] leaves out.
+List<String> _stagedPaths(String project, {Set<String>? allowedSrcPaths}) {
   final String srcDir = p.normalize(p.join(project, 'src'));
-  final bool Function(String path) isAnalyzed = _analyzedTest(project, context);
   final paths = <String>[];
   for (final FileSystemEntity entity in listTreeSync(
     project,
@@ -3681,10 +3562,8 @@ List<String> _analyzedPaths(
         continue;
       }
     }
-    if (!isAnalyzed(path)) continue;
     paths.add(path);
   }
-  paths.sort();
   return paths;
 }
 
