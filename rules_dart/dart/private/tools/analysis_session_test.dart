@@ -28,6 +28,7 @@ import 'analyzer_summary.dart';
 import 'api_edit_variants.dart';
 import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
+import 'summary_offsets.dart';
 
 final Directory _sdkDir = File(Platform.resolvedExecutable).parent.parent;
 
@@ -302,6 +303,38 @@ void main() {
     final _Run fixed = await runBoth(t, cache);
     expect(fixed.code, 0, reason: fixed.printed);
     expect(fixed.timing, contains('session=hit'));
+  });
+
+  test('a session answers again after an edit the analyzer throws '
+      'on', () async {
+    giveSummaryOffsets = false;
+    addTearDown(() => giveSummaryOffsets = true);
+    for (final fine in [false, true]) {
+      for (final throwing in [
+        // As it analyzes the library, and as it links it.
+        'int f(ArgumentError e) => e.name == null ? 0 : e.name.length;',
+        'final f = (ArgumentError e) => e.name == null ? 0 : e.name.length;',
+      ]) {
+        final cache = AnalysisCache(
+          maxBytes: 256 << 20,
+          sessionMinFiles: 1,
+          fineDependencies: fine,
+        );
+        addTearDown(cache.clear);
+        final _Target t = target('throws')..files.addAll(chain('h', 5));
+        expect((await runBoth(t, cache)).code, 0);
+
+        final String clean = t.files['f2.dart']!;
+        t.files['f2.dart'] = '$clean\n$throwing\n';
+        final _Run broken = await run(t, cache: cache);
+        expect(broken.code, isNot(0));
+        expect(broken.printed, contains('the analyzer failed on '));
+        expect(broken.timing, contains('reopen=stale'));
+
+        t.files['f2.dart'] = clean;
+        expect((await runBoth(t, cache)).code, 0);
+      }
+    }
   });
 
   test('with fine-grained dependencies, a session answers API edits as an '
