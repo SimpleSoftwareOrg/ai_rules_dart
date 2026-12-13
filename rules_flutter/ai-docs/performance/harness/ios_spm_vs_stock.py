@@ -20,6 +20,10 @@ Cases (what each deletes beforehand is in CASES below and in docs/swiftpm-model-
   swift_edit_comment   a comment line appended to the Swift file of a `path:` plugin (both sides)
   swift_edit_signature the public signature in that file changed (both sides)
   plugin_added         url_launcher_ios added to pubspec.yaml: stock `flutter build ios`; rules `swiftpm_pin` + build
+  tools_cached_all     rules: clean output base, the disk cache holds only the tool-configuration actions (every tool)
+  tools_cached_dart    rules: the same, only the Dart-side tools (module compiler, its snapshot, the assets tool)
+  tools_cached_swift   rules: the same, only the other tools (rules_swift's worker, abseil, the crosstool wrappers)
+  no_plugins           the same app without its two plugins, clean, downloads present (both sides)
 
 Every run records `uptime` before and after. A sampler looks every 3 s for a process outside the
 build's own tree that uses more than 50% of a CPU; a run it saw one in is repeated (at most 2 more
@@ -54,7 +58,22 @@ CASES = {
     "plugin_added": ("nothing deleted; url_launcher_ios added to pubspec.yaml, `flutter pub get` not timed. "
                      "stock: `flutter build ios`. rules: `bazel run //:swiftpm_pin` then the build, both timed; "
                      "the line added to BUILD.bazel by hand is applied by the harness, not timed."),
+    "tools_cached_all": ("stock: the same deletion as clean_downloads (stock's tools are already built, so this side is "
+                         "the clean_downloads measurement taken again). rules: output base deleted, repository cache "
+                         "kept, --disk_cache a fresh copy of a cache that holds every tool-configuration action "
+                         "([for tool]) of the app and no other action."),
+    "tools_cached_dart": ("stock: as tools_cached_all. rules: as tools_cached_all, but the cache holds only the "
+                          "tool-configuration actions of ai_rules_dart and ai_rules_flutter (the Dart module compiler "
+                          "and its snapshot, the assets tool, the compile wrapper): what a released version "
+                          "downloads prebuilt, so the stand-in for a released user."),
+    "tools_cached_swift": ("stock: as tools_cached_all. rules: as tools_cached_all, but the cache holds only the "
+                           "other tool-configuration actions (rules_swift's worker with abseil, the apple_support "
+                           "wrappers)."),
+    "no_plugins": ("a copy of the app without firebase_core and firebase_messaging (no plugin, no SwiftPM package, "
+                   "no swiftpm_model.json), built clean on both sides: stock as clean_downloads; rules: output base "
+                   "deleted, repository cache kept, --disk_cache empty."),
 }
+TOOL_CASES = {"tools_cached_all": "all", "tools_cached_dart": "dart", "tools_cached_swift": "swift"}
 ORDER = list(CASES)
 PLUGIN_NAME = "bench_swift"
 PLUGIN_FILES = {
@@ -214,6 +233,95 @@ class Bench:
                 out(["sysctl", "-n", "hw.ncpu"]), int(out(["sysctl", "-n", "hw.memsize"])) // 2**30),
             "sha": out(["git", "rev-parse", "HEAD"], RULES_FLUTTER),
         }
+
+    # ---- tool caches (tools_cached_*)
+    def seed_tools(self, kind):
+        """The disk cache that holds only the tool-configuration actions of the app: `all`, `dart` (those of
+        ai_rules_dart and ai_rules_flutter) or `swift` (the others). One build of the app in an output base of its
+        own fills a full cache and writes its execution log; the action cache entries (`ac/`) of the actions
+        whose outputs are in an exec configuration (`-exec` in the output path, what `aquery` marks `[for tool]`)
+        are copied with the whole content store (`cas/`: blobs nothing refers to unless an entry does)."""
+        out = os.path.join(self.root, "tool-cache-" + kind)
+        if os.path.isdir(out):
+            return out
+        full, log = os.path.join(self.root, "tool-cache-full"), os.path.join(self.runs_dir, "seed.log")
+        spawns = os.path.join(self.root, "seed-exec-log.json")
+        if not os.path.isfile(spawns):
+            ob = os.path.join(self.root, "ob", "seed")
+            shutil.rmtree(full, ignore_errors=True)
+            sh(["bazel", "--output_base=" + ob, "build", "//:app"] + BUILD_FLAGS +
+               ["--disk_cache=" + full, "--repository_cache=" + self.repo_cache, "--execution_log_json_file=" + spawns],
+               cwd=APP_SRC, env=self.env, log=log)
+            subprocess.run(["bazel", "--output_base=" + ob, "shutdown"], cwd=APP_SRC, capture_output=True)
+            force_rmtree(ob)
+        text, dec, i, keep = open(spawns).read(), json.JSONDecoder(), 0, {"all": [], "dart": [], "swift": []}
+        while True:
+            while i < len(text) and text[i].isspace():
+                i += 1
+            if i >= len(text):
+                break
+            spawn, i = dec.raw_decode(text, i)
+            if not any("-exec" in str(o) for o in spawn.get("listedOutputs", [])):
+                continue
+            label = spawn.get("targetLabel", "")
+            side = "dart" if label.startswith(("@@ai_rules_dart+", "@@ai_rules_flutter+")) else "swift"
+            keep["all"].append(spawn["digest"]["hash"])
+            keep[side].append(spawn["digest"]["hash"])
+        for k, hashes in keep.items():
+            dst = os.path.join(self.root, "tool-cache-" + k)
+            shutil.rmtree(dst, ignore_errors=True)
+            os.makedirs(os.path.join(dst, "ac"))
+            subprocess.run(["cp", "-cR", os.path.join(full, "cas"), os.path.join(dst, "cas")], check=True)
+            for h in hashes:
+                os.makedirs(os.path.join(dst, "ac", h[:2]), exist_ok=True)
+                shutil.copy(os.path.join(full, "ac", h[:2], h), os.path.join(dst, "ac", h[:2], h))
+            print("tool cache %s: %d action entries" % (k, len(set(hashes))), flush=True)
+        return out
+
+    def fresh_tool_cache(self, kind):
+        """A new copy of the tool cache in place of --disk_cache, so a run never sees what an earlier one stored."""
+        src = self.seed_tools(kind)
+        shutil.rmtree(self.disk, ignore_errors=True)
+        subprocess.run(["cp", "-cR", src, self.disk], check=True)
+
+    def make_noplugin_apps(self):
+        """The app without its two plugins: stock's copy and the rules' copy (own output base)."""
+        log = os.path.join(self.runs_dir, "setup.log")
+        pub_old = open(os.path.join(APP_SRC, "pubspec.yaml")).read()
+        pub = pub_old.replace("  firebase_core: 5.1.0\n  firebase_messaging: 17.0.1\n", "")
+        assert pub != pub_old
+        main = ("import 'package:flutter/widgets.dart';\n\nvoid main() {\n  runApp(\n    const Directionality(\n"
+                "      textDirection: TextDirection.ltr,\n      child: Text('ios_spm_model'),\n    ),\n  );\n}\n")
+        self.stock = os.path.join(self.root, "stock", "noplugins_app")
+        force_rmtree(self.stock)
+        shutil.copytree(APP_SRC, self.stock, ignore=shutil.ignore_patterns(
+            "BUILD.bazel", "MODULE.bazel*", "swiftpm_model.json", "check_app.sh", "e2e.yaml",
+            "actions_budget.txt", "build", ".dart_tool", ".bazelrc*", "bazel-*", "pubspec.lock"))
+        dst = os.path.join(self.root, "rulesapp", "noplugins")
+        self.rules_dir, self.ob = dst, os.path.join(self.root, "ob", "noplugins")
+        subprocess.run(["bazel", "--output_base=" + self.ob, "shutdown"], cwd=APP_SRC, capture_output=True)
+        force_rmtree(self.ob)
+        force_rmtree(dst)
+        shutil.copytree(APP_SRC, dst, ignore=shutil.ignore_patterns(
+            "build", ".dart_tool", "bazel-*", ".bazelrc.user", "pubspec.lock", "swiftpm_model.json", "MODULE.bazel.lock"))
+        for app in (self.stock, dst):
+            open(os.path.join(app, "pubspec.yaml"), "w").write(pub)
+            open(os.path.join(app, "lib", "main.dart"), "w").write(main)
+            sh(["flutter", "pub", "get"], cwd=app, env=self.env, log=log)
+        mod = os.path.join(dst, "MODULE.bazel")
+        t = open(mod).read()
+        t = t.replace('path = "../../../rules_dart"', 'path = "%s"' % os.path.join(os.path.dirname(RULES_FLUTTER), "rules_dart"))
+        t = t.replace('path = "../.."', 'path = "%s"' % RULES_FLUTTER)
+        # the hub no longer reads a model, and only the repositories that still exist are used
+        t = re.sub(r'    # The `cSettings`.*?\n    lock =', '    lock =', t, flags=re.S)
+        t = re.sub(r'    # The hub reads the model.*?\n    swiftpm_model = "//:swiftpm_model.json",\n', '', t, flags=re.S)
+        t = re.sub(r'    "deps__firebase_core",\n    "deps__firebase_messaging",\n', '', t)
+        t = re.sub(r'    "swift_[^"]*",\n', '', t)
+        open(mod, "w").write(t)
+        b = os.path.join(dst, "BUILD.bazel")
+        self.edit_file(b, '        "@deps//:firebase_core",\n        "@deps//:firebase_messaging",\n', "")
+        self.edit_file(b, 'flutter_swiftpm_pin(name = "swiftpm_pin")\n', "")
+        self.edit_file(b, '"swiftpm_model.json",\n', "")
 
     # ---- sides
     def stock_cmd(self):
@@ -432,7 +540,10 @@ class Bench:
     # ---- cases
     def preparer(self, case, side, i, disk):
         def prepare():
-            if case in ("clean_downloads", "clean_warm_cache"):
+            if case in TOOL_CASES and side == "rules":
+                self.clean(side, disk=True)
+                self.fresh_tool_cache(TOOL_CASES[case])
+            elif case in ("clean_downloads", "clean_warm_cache", "no_plugins") or case in TOOL_CASES:
                 self.clean(side, disk=disk)
             elif case == "dart_edit":
                 self.edit_dart(self.counter)
@@ -453,6 +564,10 @@ class Bench:
         if case.startswith("swift_edit"):
             self.make_stock_path_app()
             self.make_rules_app("path", True)
+        if case == "no_plugins":
+            self.make_noplugin_apps()
+        if case in TOOL_CASES:
+            self.seed_tools(TOOL_CASES[case])
         if case == "plugin_added":
             self.make_rules_app("add", False)
             self.rules_pin_steps = True
@@ -467,7 +582,7 @@ class Bench:
                 self.clean("stock")
         for i in range(1, runs + 1):
             for side in sides:
-                disk = case == "clean_warm_cache"
+                disk = case == "clean_warm_cache" or (case in TOOL_CASES and side == "rules")
                 prepare = self.preparer(case, side, i, disk)
                 tries = list(self.timed(side, case, i, disk, prepare))
                 res[side].append({"run": i, "tries": tries, "seconds": tries[-1]["seconds"],
