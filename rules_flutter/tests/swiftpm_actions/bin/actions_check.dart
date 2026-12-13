@@ -395,16 +395,21 @@ Future<void> _cache() async {
       'hostname',
       [],
     )).stdout.toString().trim();
-    final Map<String, String> forbidden = {
+    final Map<String, String> paths = {
       'checkout of a': a.resolveSymbolicLinksSync(),
       'checkout of b': b.resolveSymbolicLinksSync(),
       'output base of a': '${tmp.path}/a/base',
       'home directory': Platform.environment['HOME'] ?? '',
+    };
+    final Map<String, String> hostNames = {
       'host name': host,
       'host name (short)': host.split('.').first,
     };
-    _problems.addAll(checkNoHostText(ka, forbidden));
-    _problems.addAll(checkNoHostText(kb, forbidden));
+    for (final actions in [ka, kb]) {
+      _problems.addAll(
+        checkNoHostText(actions, paths: paths, hostNames: hostNames),
+      );
+    }
     await _run('bazel', [
       '--output_base=${tmp.path}/a/base',
       'shutdown',

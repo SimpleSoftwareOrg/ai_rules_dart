@@ -21,13 +21,16 @@ class _Result {
 }
 
 /// Runs `steps` (a bash snippet) with the helper sourced and a stub `xcrun`; `launch` fails `failures` times
-/// (-1: always) with "No such process", then works. `running` is what `launchctl list` prints.
+/// (-1: always) with "No such process", then works. `running` is what `launchctl list` prints. `logLine` is
+/// when the app wrote its Firebase line: at the `launch` that worked, at the `first` try (which started the app
+/// although it failed), or long before (`old`). `delay` is the time between two tries, in seconds.
 Future<_Result> _run(
   String steps, {
   required int failures,
   String running = 'UIKitApplication:dev.test.app',
   bool bootedBefore = false,
   String logLine = 'launch',
+  int delay = 0,
 }) async {
   final Directory dir = Directory.systemTemp.createTempSync('simctl_launch');
   final bootedState = bootedBefore ? 'Booted' : 'Shutdown';
@@ -39,15 +42,16 @@ Future<_Result> _run(
 case "\$2" in
   launch)
     n=\$(cat "${dir.path}/launches" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > "${dir.path}/launches"
+    [ \$n -gt 1 ] || date '+%Y-%m-%d %H:%M:%S' > "${dir.path}/first"
     if [ $failures -lt 0 ] || [ \$n -le $failures ]; then echo "No such process (try \$n)" >&2; exit 3; fi
     date '+%Y-%m-%d %H:%M:%S' > "${dir.path}/launched"
     echo "dev.test.app: 123" ;;
   spawn)
     if [ "\$4" = log ]; then
-      # `log show --start T`: the Firebase line, stamped at the launch ('launch') or long before it ('old'),
-      # shown only when T is at or before its stamp.
+      # `log show --start T`: the Firebase line, shown only when T is at or before its stamp.
       start=""; while [ \$# -gt 0 ]; do [ "\$1" = --start ] && start="\$2"; shift; done
       ts="2000-01-01 00:00:00"; [ "$logLine" = launch ] && ts=\$(cat "${dir.path}/launched")
+      [ "$logLine" = first ] && ts=\$(cat "${dir.path}/first")
       [ -n "\$start" ] && ! [[ "\$start" > "\$ts" ]] && echo "\$ts app[1:2] [FirebaseCore] configured"
       exit 0
     fi
@@ -74,7 +78,7 @@ esac
       ],
       environment: <String, String>{
         'PATH': '${dir.path}/bin:${Platform.environment['PATH']}',
-        'SIMCTL_LAUNCH_DELAY': '0',
+        'SIMCTL_LAUNCH_DELAY': '$delay',
         'SIMCTL_SETTLE': '0',
         'SIMCTL_LOG_DELAY': '0',
       },
@@ -182,11 +186,27 @@ void main() {
     },
   );
 
+  // simctl can say "No such process" of an app that it did start: the next try finds it running, and what the
+  // app wrote once at its start is older than that try.
+  test('a line of an app that a failed try started counts', () async {
+    final _Result r = await _run(
+      _log,
+      failures: 1,
+      logLine: 'first',
+      delay: 2,
+    );
+    expect(r.code, 0, reason: r.out);
+    expect(r.launches, 2);
+    expect(r.out, contains('FOUND'));
+  });
+
   test('a line from before the launch does not count', () async {
-    final _Result r = await _run(_log, failures: 0, logLine: 'old');
-    expect(r.code, isNot(0));
-    expect(r.out, contains('log query 4 of 4'));
-    expect(r.out, contains('FAIL: no line since the launch'));
-    expect(r.out, isNot(contains('FOUND')));
+    for (final failures in [0, 2]) {
+      final _Result r = await _run(_log, failures: failures, logLine: 'old');
+      expect(r.code, isNot(0));
+      expect(r.out, contains('log query 4 of 4'));
+      expect(r.out, contains('FAIL: no line since the launch'));
+      expect(r.out, isNot(contains('FOUND')));
+    }
   });
 }
