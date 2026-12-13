@@ -243,41 +243,79 @@ void main() {
   });
 
   group('remote cache', () {
-    final forbidden = {
-      'checkout': '/tmp/a/ws',
-      'home': '/Users/me',
-      'host': 'build-host',
-    };
+    List<String> check(
+      String text, {
+      String host = 'build-host',
+      bool inEnvironment = false,
+    }) => checkNoHostText(
+      [
+        _action(
+          'ObjcCompile',
+          _plugin,
+          args: [if (!inEnvironment) text],
+          env: {if (inEnvironment) 'VALUE': text},
+        ),
+      ],
+      paths: {'checkout': '/tmp/a/ws', 'home': '/Users/me'},
+      hostNames: {'host name': host},
+    );
     test('clean actions pass; each kind of leak fails', () {
-      expect(
-        checkNoHostText([
-          _action(
-            'ObjcCompile',
-            _plugin,
-            args: ['-iquote', 'external/x'],
-            env: {'PATH': '/usr/bin'},
-          ),
-        ], forbidden),
-        isEmpty,
-      );
-      expect(
-        checkNoHostText([
-          _action('ObjcCompile', _plugin, args: ['-I/tmp/a/ws/x']),
-        ], forbidden),
-        hasLength(1),
-      );
-      expect(
-        checkNoHostText([
-          _action('ObjcCompile', _plugin, env: {'HOME': '/Users/me'}),
-        ], forbidden),
-        hasLength(1),
-      );
-      expect(
-        checkNoHostText([
-          _action('ObjcCompile', _plugin, args: ['-DHOST=build-host']),
-        ], forbidden),
-        hasLength(1),
-      );
+      expect(check('external/x'), isEmpty);
+      expect(check('/usr/bin', inEnvironment: true), isEmpty);
+      for (final leak in [
+        '-I/tmp/a/ws/x',
+        '-I/tmp/a/ws2',
+        '/Users/me',
+        '-DHOST=build-host',
+      ]) {
+        expect(check(leak), hasLength(1), reason: leak);
+        expect(check(leak, inEnvironment: true), hasLength(1), reason: leak);
+      }
+    });
+    test('a path counts inside a longer word and in its own case only', () {
+      expect(check('-I/private/tmp/a/wsx'), hasLength(1));
+      expect(check('/users/me'), isEmpty);
+    });
+    // What a Mac is called when the network gives it no better name; the texts are of real actions.
+    test('a host name inside a word is no leak', () {
+      for (final text in [
+        '-fmodule-file=MachO=bazel-out/ios_sim_arm64-dbg/bin/MachO.swiftmodule',
+        '-Xwrapped-swift=-bazel-target-label=@@r//:iPhoneSimulator_MachO_clang',
+        '-DTARGET_OS_MACCATALYST=0',
+        'arm64-apple-macosx15.0',
+        'external/r/mac2/x',
+      ]) {
+        expect(check(text, host: 'Mac'), isEmpty, reason: text);
+        expect(
+          check(text, host: 'Mac', inEnvironment: true),
+          isEmpty,
+          reason: text,
+        );
+      }
+    });
+    test('a whole host name is a leak, in any case and after any sign', () {
+      for (final text in [
+        'Mac',
+        '-DHOST=Mac',
+        '-DHOST="mac"',
+        'user@mac.local:',
+        '/net/mac/x',
+        '/tmp/MAC_1/x',
+        '/tmp/build-mac-1',
+        '-fmodule-file=MachO=/net/Mac/MachO',
+      ]) {
+        expect(check(text, host: 'Mac'), hasLength(1), reason: text);
+        expect(
+          check(text, host: 'Mac', inEnvironment: true),
+          hasLength(1),
+          reason: text,
+        );
+      }
+    });
+    test('a dot of a host name is a dot, and no host name matches nothing', () {
+      expect(check('mac.localdomain', host: 'Mac.localdomain'), hasLength(1));
+      expect(check('mac-localdomain', host: 'Mac.localdomain'), isEmpty);
+      expect(check('-c', host: ''), isEmpty);
     });
     test(
       'equal keys in two directories; a differing or missing action fails',

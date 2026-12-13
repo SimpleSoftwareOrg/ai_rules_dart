@@ -156,22 +156,29 @@ List<Spawn> ranSpawns(Iterable<Spawn> spawns) => [
     if (!s.cacheHit) s,
 ];
 
-/// No command line or environment value of any action holds one of [forbidden] (the checkout's path,
-/// the home directory, the host name): an action that does cannot be a hit from another machine.
+/// No command line or environment value of any action holds one of [paths] (the checkout, the home
+/// directory) or of [hostNames]: an action that does cannot be a hit from another machine. Both map what
+/// the text is to the text. A path counts anywhere, a host name only as a whole name ([wholeName]).
 List<String> checkNoHostText(
-  Iterable<Action> actions,
-  Map<String, String> forbidden,
-) {
+  Iterable<Action> actions, {
+  required Map<String, String> paths,
+  required Map<String, String> hostNames,
+}) {
+  final Map<MapEntry<String, String>, Pattern> forbidden = {
+    for (final e in paths.entries)
+      if (e.value.isNotEmpty) e: e.value,
+    for (final e in hostNames.entries)
+      if (e.value.isNotEmpty) e: wholeName(e.value),
+  };
   final problems = <String>[];
   for (final a in actions) {
     final List<String> texts = [
       ...a.arguments,
       ...a.environment.entries.map((e) => '${e.key}=${e.value}'),
     ];
-    for (final MapEntry<String, String> entry in forbidden.entries) {
-      if (entry.value.isEmpty) continue;
+    for (final MapEntry(key: entry, value: pattern) in forbidden.entries) {
       for (final t in texts) {
-        if (t.contains(entry.value)) {
+        if (t.contains(pattern)) {
           problems.add(
             '${a.mnemonic} ${a.label} has the ${entry.key} (${entry.value}) in "${_clip(t)}"',
           );
@@ -182,6 +189,15 @@ List<String> checkNoHostText(
   }
   return problems;
 }
+
+/// The host name [name] with no letter or digit right before or after it, in any case. A Mac's name comes
+/// from the network and can be as short as `Mac`, which is also a part of `MachO`. Every other character
+/// ends a name, `_` and `-` too (`/tmp/mac_1`), so as little as possible is let through; host names have no
+/// case (`Mac` is `mac.local` to Bonjour).
+RegExp wholeName(String name) => RegExp(
+  '(?<![A-Za-z0-9])${RegExp.escape(name)}(?![A-Za-z0-9])',
+  caseSensitive: false,
+);
 
 String _clip(String s) => s.length <= 160 ? s : '${s.substring(0, 160)}...';
 
