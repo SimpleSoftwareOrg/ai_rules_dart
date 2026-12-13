@@ -16,6 +16,9 @@ so its spoke is `@deps_pods__<plugin>`.
 
 ## Linux: the workspace's spec
 
+Flutter CI runs it on a pull request that changes this folder, Flutter Full after every merge. A command that
+needs a Mac says so with `os: [macos]`.
+
 `e2e.yaml` is the Linux half. Run it through the e2e runner, like every other
 workspace (`bazel run //tools/e2e_runner -- --workspace=e2e/ios_plugin_matrix
 --bazel=bazel` from the `rules_flutter` root; `e2e-linux-nightly` in
