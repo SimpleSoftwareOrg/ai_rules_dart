@@ -5208,7 +5208,8 @@
           "name": "FirebaseFirestore",
           "package": "firebase-ios-sdk"
         }
-      ]
+      ],
+      "version": "7.1.0"
     },
     "firebase_auth": {
       "products": [
@@ -5216,7 +5217,8 @@
           "name": "FirebaseAuth",
           "package": "firebase-ios-sdk"
         }
-      ]
+      ],
+      "version": "7.0.1"
     },
     "firebase_core": {
       "products": [
@@ -5228,7 +5230,8 @@
           "name": "FirebaseInstallations",
           "package": "firebase-ios-sdk"
         }
-      ]
+      ],
+      "version": "5.1.0"
     },
     "firebase_messaging": {
       "own": {
@@ -5259,7 +5262,8 @@
           "name": "FirebaseMessaging",
           "package": "firebase-ios-sdk"
         }
-      ]
+      ],
+      "version": "17.0.1"
     },
     "image_picker_ios": {
       "own": {
@@ -5295,7 +5299,8 @@
         },
         "traits": []
       },
-      "products": []
+      "products": [],
+      "version": "0.8.13+14"
     },
     "package_info_plus": {
       "own": {
@@ -5323,7 +5328,8 @@
         },
         "traits": []
       },
-      "products": []
+      "products": [],
+      "version": "10.2.2"
     },
     "permission_handler_apple": {
       "own": {
@@ -5372,7 +5378,8 @@
         },
         "traits": []
       },
-      "products": []
+      "products": [],
+      "version": "9.6.4"
     },
     "sentry_flutter": {
       "products": [
@@ -5380,7 +5387,8 @@
           "name": "Sentry",
           "package": "sentry-cocoa"
         }
-      ]
+      ],
+      "version": "10.2.0"
     },
     "stripe_ios": {
       "products": [
@@ -5408,7 +5416,8 @@
           "name": "StripePaymentsUI",
           "package": "stripe-ios-spm"
         }
-      ]
+      ],
+      "version": "14.2.0"
     },
     "url_launcher_ios": {
       "own": {
@@ -5438,7 +5447,8 @@
         },
         "traits": []
       },
-      "products": []
+      "products": [],
+      "version": "6.4.2"
     },
     "webview_flutter_wkwebview": {
       "own": {
@@ -5506,7 +5516,8 @@
         },
         "traits": []
       },
-      "products": []
+      "products": [],
+      "version": "3.27.2"
     }
   },
   "roots": {
