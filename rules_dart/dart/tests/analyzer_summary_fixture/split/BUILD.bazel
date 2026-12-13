@@ -1,7 +1,10 @@
-load("//dart:defs.bzl", "dart_library")
+load("//dart:defs.bzl", "dart_library", "dart_source_set")
+load("//dart/tests:analyzer_split_test.bzl", "split_source_mode_test", "split_summary_mode_test")
 load(
     "//dart/tests:analyzer_summary_test.bzl",
+    "split_summaries_mode_test",
     "split_summary_file_test",
+    "summaries_on_mode_test",
     "summary_file_test",
 )
 
@@ -15,6 +18,7 @@ dart_library(
     package_name = "split_kit",
     srcs = ["lib/a.dart"],
     language_version = "3.11",
+    deps = ["@ext_pub_deps//:meta"],
 )
 
 dart_library(
@@ -151,4 +155,118 @@ summary_file_test(
     size = "small",
     expect_summary = False,
     target_under_test = ":kit_pq",
+)
+
+# The analysis of the split targets themselves. With the flag on it stages the
+# target's own files alone and reads the rest of the package, like every other
+# package, from summaries. With the flag off it stages the closure's sources.
+[
+    split_summary_mode_test(
+        name = "kit_%s_inputs_test" % n,
+        own_file = n + ".dart",
+        sibling_summaries = siblings,
+        target = ":kit_" + n,
+    )
+    for n, siblings in {
+        "b": ["kit_a"],
+        "c": [
+            "kit_a",
+            "kit_b",
+        ],
+        "xy": [
+            "kit_a",
+            "kit_x",
+            "kit_y",
+        ],
+    }.items()
+]
+
+[
+    summaries_on_mode_test(
+        name = "kit_%s_default_mode_test" % n,
+        size = "small",
+        expect_summaries = False,
+        target_under_test = ":kit_" + n,
+    )
+    for n in [
+        "b",
+        "c",
+        "xy",
+    ]
+]
+
+# A partial overlap: `lib/a.dart` is in the summary of `kit_a` and among the
+# target's own files. The two must not be read together.
+dart_library(
+    name = "kit_over",
+    package_name = "split_kit",
+    srcs = [
+        "lib/a.dart",
+        "lib/over.dart",
+    ],
+    language_version = "3.11",
+    deps = [
+        ":kit_a",
+        "@ext_pub_deps//:meta",
+    ],
+)
+
+split_source_mode_test(
+    name = "kit_over_source_test",
+    target = ":kit_over",
+)
+
+# Two targets define `lib/p.dart`.
+split_source_mode_test(
+    name = "kit_pq_source_test",
+    target = ":kit_pq",
+)
+
+# A sibling assembled into one directory (`srcs_dir`) has no summary.
+dart_source_set(
+    name = "opaque_srcs",
+    srcs = ["lib/x.dart"],
+)
+
+dart_library(
+    name = "kit_opaque",
+    package_name = "split_kit",
+    language_version = "3.11",
+    srcs_dir = ":opaque_srcs",
+)
+
+dart_library(
+    name = "kit_over_opaque",
+    package_name = "split_kit",
+    srcs = ["lib/b.dart"],
+    language_version = "3.11",
+    deps = [
+        ":kit_a",
+        ":kit_opaque",
+    ],
+)
+
+split_summaries_mode_test(
+    name = "kit_over_opaque_mode_test",
+    size = "small",
+    expect_summaries = False,
+    target_under_test = ":kit_over_opaque",
+)
+
+# A dependency's summary covers another package of the same name, which the
+# target's own root does not hold.
+dart_library(
+    name = "kit_over_twin",
+    package_name = "split_kit",
+    srcs = ["lib/b.dart"],
+    language_version = "3.11",
+    deps = [
+        ":kit_a",
+        "//dart/tests/analyzer_summary_fixture/split/twin:kit_twin",
+    ],
+)
+
+split_source_mode_test(
+    name = "kit_over_twin_source_test",
+    target = ":kit_over_twin",
 )

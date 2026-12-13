@@ -1,0 +1,18 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+# One package over two targets. `kit_b` has two findings: one of its own code
+# alone, and one that takes the type `kit_a` declares. Both must fail the
+# build however the analyzer reads `kit_a`: from its source by default, and from
+# its summary under `//dart:analyzer_split_summaries`.
+dart_library(
+    name = "kit_a",
+    package_name = "split_kit",
+    srcs = ["lib/a.dart"],
+)
+
+dart_library(
+    name = "kit_b",
+    package_name = "split_kit",
+    srcs = ["lib/b.dart"],
+    deps = [":kit_a"],
+)

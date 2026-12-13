@@ -57,3 +57,31 @@ commands:
         - "Summarizing Dart library //cutoff/app:app"
         - "Analyzing Dart sources of //cutoff/app:app"
         - "Analyzing Dart sources of //cutoff/top:top"
+  # `//split` is one package in two targets. Under the opt-in flag `kit_b` reads
+  # `kit_a` from its summary, so it is analyzed again for an API edit of `a` and
+  # not for a body edit.
+  - name: a target of a split package is analyzed against its sibling's summary
+    run: bazel test --@rules_dart//dart:analyzer_split_summaries=true //split:split_analysis_test
+  - name: a body edit of the sibling does not analyze the target again
+    run: bazel test --@rules_dart//dart:analyzer_split_summaries=true --subcommands //split:split_analysis_test
+    replace_in_files:
+      split/lib/a.dart:
+        - find: "int count() => 1;"
+          replace: "int count() => 2;"
+    expect:
+      output_contains:
+        - "Analyzing Dart sources of //split:kit_a"
+      output_not_contains:
+        - "Analyzing Dart sources of //split:kit_b"
+  - name: an API edit of the sibling analyzes the target again and reports the new error
+    run: bazel test --@rules_dart//dart:analyzer_split_summaries=true --subcommands //split:split_analysis_test
+    replace_in_files:
+      split/lib/a.dart:
+        - find: "int count() => 2;"
+          replace: "String count() => '2';"
+    expect:
+      non_zero: true
+      output_contains:
+        - "Analyzing Dart sources of //split:kit_b"
+        - "split/lib/b.dart:4"
+        - "argument_type_not_assignable"

@@ -1158,7 +1158,10 @@ cases:
 
 When a target cannot be analyzed from summaries (such as an opaque `srcs_dir`
 dependency or a package split across targets), it is analyzed over staged sources
-by `analyzer_summary` without summaries.
+by `analyzer_summary` without summaries. For a package whose targets list
+different `lib/` files, and no `part` apart from its library,
+`common --@rules_dart//dart:analyzer_split_summaries=true` keeps those targets and
+their dependents on summaries.
 
 The diagnostics come from rules_dart's pinned `package:analyzer` (14.5.0) and
 `rules_dart_project_lints` hosted in the `analyzer_summary` worker, with lint rules

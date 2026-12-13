@@ -74,6 +74,24 @@ commands:
       non_zero: true
       output_regex:
         - "bundle_shaped/lib/bundle.dart.*unused_element"
+  - name: a target of a split package is analyzed from source by default
+    run: bazel test //split:kit_b
+    expect:
+      non_zero: true
+      output_contains:
+        - "split/lib/b.dart:4:9"
+        - unused_local_variable
+        - "split/lib/b.dart:5:10"
+        - return_of_invalid_type
+  - name: a target of a split package is analyzed against its sibling's summary
+    run: bazel test --@rules_dart//dart:analyzer_split_summaries=true //split:kit_b
+    expect:
+      non_zero: true
+      output_contains:
+        - "split/lib/b.dart:4:9"
+        - unused_local_variable
+        - "split/lib/b.dart:5:10"
+        - return_of_invalid_type
   - name: the nearest options file governs each file
     run: bazel test //nested
     expect:

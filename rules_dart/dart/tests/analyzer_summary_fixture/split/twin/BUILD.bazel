@@ -1,0 +1,10 @@
+load("//dart:defs.bzl", "dart_library")
+
+# Another package that states the name `split_kit`, at a root of its own.
+dart_library(
+    name = "kit_twin",
+    package_name = "split_kit",
+    srcs = ["lib/twin.dart"],
+    language_version = "3.11",
+    visibility = ["//dart/tests/analyzer_summary_fixture/split:__pkg__"],
+)
