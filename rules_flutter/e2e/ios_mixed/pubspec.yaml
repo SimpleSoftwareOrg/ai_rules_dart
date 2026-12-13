@@ -1,0 +1,16 @@
+name: ios_mixed
+description: "A Flutter iOS app with firebase_core (SwiftPM) and google_maps_flutter_ios (pods), both models."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  firebase_core: 5.1.0
+  google_maps_flutter: 2.14.0
+
+flutter:
+  uses-material-design: true

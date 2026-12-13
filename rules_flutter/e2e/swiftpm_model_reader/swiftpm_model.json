@@ -1,0 +1,520 @@
+{
+  "inputs": {
+    "Package.resolved": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "host_inputs": {
+      "env": [],
+      "files": {}
+    },
+    "manifests": {}
+  },
+  "overlap_unchecked": [],
+  "packages": {
+    "binpkg": {
+      "name": "BinPkg",
+      "products": {
+        "TinyDynamic": ["TinyDynamic"],
+        "TinyMismatch": ["TinyMismatch"],
+        "TinyStatic": ["TinyStatic"],
+        "TinyWrong": ["TinyWrong"]
+      },
+      "source": {
+        "archive": "https://example.invalid/binpkg-1.0.tar.gz",
+        "revision": "r1",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "url": "https://example.invalid/binpkg",
+        "version": "1.0"
+      },
+      "targets": {
+        "TinyDynamic": {
+          "checksum": "5d1374a9a404fad0551e062a19d8e08fb8637db4dcd39060eb3e08b62ded5b89",
+          "kind": "binary",
+          "url": "https://example.invalid/TinyDynamic.zip"
+        },
+        "TinyMismatch": {
+          "checksum": "2222222222222222222222222222222222222222222222222222222222222222",
+          "kind": "binary",
+          "url": "file:///etc/hosts"
+        },
+        "TinyStatic": {
+          "checksum": "f436a2ff650a20e0d084f1a24cb322787f80876f1fc3987a8fa92b66922bfaea",
+          "kind": "binary",
+          "url": "https://example.invalid/TinyStatic.zip"
+        },
+        "TinyWrong": {
+          "checksum": "0000000000000000000000000000000000000000000000000000000000000000",
+          "kind": "binary",
+          "url": "https://example.invalid/TinyDynamic.zip"
+        }
+      },
+      "traits": []
+    },
+    "cmpkg": {
+      "default_localization": "en",
+      "name": "Compiled",
+      "products": {
+        "Catalog": ["Catalog"],
+        "DataModel": ["DataModel"],
+        "MLModel": ["MLModel"],
+        "Mapping": ["Mapping"],
+        "Metal": ["Metal"],
+        "Story": ["Story"],
+        "Strings": ["Strings"],
+        "Xib": ["Xib"]
+      },
+      "source": {
+        "archive": "https://example.invalid/compiled-1.0.tar.gz",
+        "revision": "r1",
+        "sha256": "d26101fba5507cb481c25a86b5f182cf288178d3774696670b09aa2c706997cf",
+        "url": "https://example.invalid/cmpkg",
+        "version": "1.0"
+      },
+      "targets": {
+        "Catalog": {
+          "c99name": "Catalog",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Catalog",
+          "resources": [
+            {
+              "path": "Assets.xcassets",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Catalog.swift"]
+        },
+        "DataModel": {
+          "c99name": "DataModel",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/DataModel",
+          "resources": [
+            {
+              "path": "Model.xcdatamodeld",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["DataModel.swift"]
+        },
+        "MLModel": {
+          "c99name": "MLModel",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/MLModel",
+          "resources": [
+            {
+              "path": "Tiny.mlmodel",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["MLModel.swift"]
+        },
+        "Mapping": {
+          "c99name": "Mapping",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Mapping",
+          "resources": [
+            {
+              "path": "Map.xcmappingmodel",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Mapping.swift"]
+        },
+        "Metal": {
+          "c99name": "Metal",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Metal",
+          "resources": [
+            {
+              "path": "Shader.metal",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Metal.swift"]
+        },
+        "Story": {
+          "c99name": "Story",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Story",
+          "resources": [
+            {
+              "path": "Main.storyboard",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Story.swift"]
+        },
+        "Strings": {
+          "c99name": "Strings",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Strings",
+          "resources": [
+            {
+              "path": "Localizable.xcstrings",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Strings.swift"]
+        },
+        "Xib": {
+          "c99name": "Xib",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Xib",
+          "resources": [
+            {
+              "path": "View.xib",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Xib.swift"]
+        }
+      },
+      "traits": []
+    },
+    "embpkg": {
+      "default_localization": "en",
+      "name": "EmbedPkg",
+      "products": {
+        "EmbC": ["EmbC"],
+        "EmbS": ["EmbS"]
+      },
+      "source": {
+        "archive": "https://example.invalid/embpkg-1.0.tar.gz",
+        "revision": "r1",
+        "sha256": "18239d9bb527e469003d51de3a14e6ee873be512fb1a3a5c44b1e0cdbaa12520",
+        "url": "https://example.invalid/embpkg",
+        "version": "1.0"
+      },
+      "targets": {
+        "EmbC": {
+          "c99name": "EmbC",
+          "deps": [],
+          "kind": "clang",
+          "path": "Sources/EmbC",
+          "public_header_files": ["EmbC.h"],
+          "public_headers": "include",
+          "resources": [
+            {
+              "path": "blob.bin",
+              "rule": "embed_in_code"
+            }
+          ],
+          "settings": [],
+          "sources": ["EmbC.c"]
+        },
+        "EmbS": {
+          "c99name": "EmbS",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/EmbS",
+          "resources": [
+            {
+              "path": "data.json",
+              "rule": "process"
+            },
+            {
+              "path": "blob.bin",
+              "rule": "embed_in_code"
+            }
+          ],
+          "settings": [],
+          "sources": ["EmbS.swift"]
+        }
+      },
+      "traits": []
+    },
+    "importer": {
+      "default_localization": "en",
+      "name": "Importer",
+      "products": {
+        "Importer": ["Importer"]
+      },
+      "source": {
+        "archive": "https://example.invalid/importer-1.0.tar.gz",
+        "revision": "r1",
+        "sha256": "ddc2820307aab04eef6eafafa5982b060492048af67ace320a5bfd3602a5aed1",
+        "url": "https://example.invalid/importer",
+        "version": "1.0"
+      },
+      "targets": {
+        "Importer": {
+          "c99name": "Importer",
+          "deps": [
+            {
+              "package": "second",
+              "product": "SecondC"
+            },
+            {
+              "package": "second",
+              "product": "SecondSwift"
+            }
+          ],
+          "kind": "clang",
+          "path": "Sources/Importer",
+          "public_header_files": ["Importer.h"],
+          "public_headers": "include",
+          "resources": [],
+          "settings": [],
+          "sources": ["Importer.m"]
+        }
+      },
+      "traits": []
+    },
+    "pkg": {
+      "default_localization": "en",
+      "name": "Pkg",
+      "products": {
+        "Native": ["Native"],
+        "Resourceful": ["WithResources"],
+        "ResourcefulC": ["ResC"],
+        "Swifty": ["Swifty"]
+      },
+      "source": {
+        "archive": "https://example.invalid/pkg-1.0.tar.gz",
+        "revision": "r1",
+        "sha256": "f4f2c6dca1b9fafdb4a9479b7e05da2d232e3df0e5d0c8eefdfaf951bab3983a",
+        "url": "https://example.invalid/pkg",
+        "version": "1.0"
+      },
+      "targets": {
+        "Native": {
+          "c99name": "Native",
+          "deps": [],
+          "kind": "clang",
+          "path": "Sources/Native",
+          "public_header_files": ["Native.h"],
+          "public_headers": "include",
+          "resources": [],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "private",
+              "tool": "c"
+            },
+            {
+              "kind": "define",
+              "name": "NATIVE_FLAG",
+              "tool": "c",
+              "value": "2"
+            },
+            {
+              "kind": "define",
+              "name": "NATIVE_IOS_ONLY",
+              "tool": "c",
+              "when": {
+                "platforms": ["ios"]
+              }
+            },
+            {
+              "kind": "linked_framework",
+              "name": "Foundation",
+              "tool": "linker"
+            }
+          ],
+          "sources": ["Native.m"]
+        },
+        "ResC": {
+          "c99name": "ResC",
+          "deps": [],
+          "kind": "clang",
+          "path": "Sources/ResC",
+          "public_header_files": ["ResC.h"],
+          "public_headers": "include",
+          "resources": [
+            {
+              "path": "Data",
+              "rule": "copy"
+            }
+          ],
+          "settings": [],
+          "sources": ["ResC.m"]
+        },
+        "Swifty": {
+          "c99name": "Swifty",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Swifty",
+          "resources": [],
+          "settings": [],
+          "sources": ["Swifty.swift"]
+        },
+        "WithResources": {
+          "c99name": "Res",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/Res",
+          "resources": [
+            {
+              "path": "Resources",
+              "rule": "process"
+            },
+            {
+              "path": "Static",
+              "rule": "copy"
+            },
+            {
+              "path": "PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": ["Res.swift"]
+        }
+      },
+      "traits": []
+    },
+    "second": {
+      "default_localization": "en",
+      "name": "Second",
+      "products": {
+        "SecondC": ["SecondC"],
+        "SecondSwift": ["SecondSwift"]
+      },
+      "source": {
+        "archive": "https://example.invalid/second-1.0.tar.gz",
+        "revision": "r1",
+        "sha256": "b646ce4742dac2ceff6369b433daf007e3ee72ce1d487d4c8db421c6bd1be800",
+        "url": "https://example.invalid/second",
+        "version": "1.0"
+      },
+      "targets": {
+        "SecondC": {
+          "c99name": "SecondC",
+          "deps": [],
+          "kind": "clang",
+          "path": "Sources/SecondC",
+          "public_header_files": ["SecondC.h"],
+          "public_headers": "include",
+          "resources": [],
+          "settings": [],
+          "sources": ["SecondC.m"]
+        },
+        "SecondSwift": {
+          "c99name": "SecondSwift",
+          "deps": [],
+          "kind": "swift",
+          "path": "Sources/SecondSwift",
+          "resources": [],
+          "settings": [],
+          "sources": ["SecondSwift.swift"]
+        }
+      },
+      "traits": []
+    }
+  },
+  "plugins": {
+    "bin_plugin": {
+      "products": [
+        {
+          "name": "TinyDynamic",
+          "package": "binpkg"
+        },
+        {
+          "name": "TinyStatic",
+          "package": "binpkg"
+        }
+      ]
+    },
+    "compiled_plugin": {
+      "products": [
+        {
+          "name": "Catalog",
+          "package": "cmpkg"
+        },
+        {
+          "name": "DataModel",
+          "package": "cmpkg"
+        },
+        {
+          "name": "MLModel",
+          "package": "cmpkg"
+        },
+        {
+          "name": "Mapping",
+          "package": "cmpkg"
+        },
+        {
+          "name": "Metal",
+          "package": "cmpkg"
+        },
+        {
+          "name": "Story",
+          "package": "cmpkg"
+        },
+        {
+          "name": "Strings",
+          "package": "cmpkg"
+        },
+        {
+          "name": "Xib",
+          "package": "cmpkg"
+        }
+      ]
+    },
+    "embed_plugin": {
+      "products": [
+        {
+          "name": "EmbS",
+          "package": "embpkg"
+        },
+        {
+          "name": "EmbC",
+          "package": "embpkg"
+        }
+      ]
+    },
+    "importer_plugin": {
+      "products": [
+        {
+          "name": "Importer",
+          "package": "importer"
+        }
+      ]
+    },
+    "native_plugin": {
+      "products": [
+        {
+          "name": "Native",
+          "package": "pkg"
+        },
+        {
+          "name": "Swifty",
+          "package": "pkg"
+        }
+      ],
+      "version": "1.0.0"
+    },
+    "wrong_plugin": {
+      "products": [
+        {
+          "name": "TinyWrong",
+          "package": "binpkg"
+        },
+        {
+          "name": "TinyMismatch",
+          "package": "binpkg"
+        }
+      ]
+    }
+  },
+  "roots": {},
+  "schema": 2,
+  "sdk_aliases": {},
+  "toolchain": {
+    "manifest_choice": {},
+    "swift": "6.4.2"
+  }
+}

@@ -17,6 +17,8 @@ rules that compile Dart code, bundle assets, and run tests.
     flagfiles and values, for `flutter_application.dart_defines`. Applications
     naming the same target share their debug modules.
 - `flutter_test`: Runs Flutter widget tests using the flutter_tester runtime.
+- `flutter_test_assets`: One `flutter_assets/` tree shared by the `flutter_test`s with nothing of
+    their own to bundle (`--@rules_flutter//flutter:test_assets`).
 - `flutter_prebuilt_test`: Runs an already built test kernel under the same
     flutter_tester runtime, for custom compile pipelines that feed it a
     `flutter_test`'s output groups or their own kernel.
@@ -60,6 +62,7 @@ load("//flutter/private:flutter_native_library.bzl", _flutter_native_library = "
 load("//flutter/private:flutter_plugin.bzl", _flutter_plugin = "flutter_plugin")
 load("//flutter/private:flutter_prebuilt_test.bzl", _flutter_prebuilt_test = "flutter_prebuilt_test")
 load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test")
+load("//flutter/private:flutter_test_assets.bzl", _flutter_test_assets = "flutter_test_assets")
 
 visibility("public")
 
@@ -130,6 +133,13 @@ def flutter_library(name, **kwargs):
     `lib/` depends on what gen-l10n writes for the package, as `flutter build`
     generates it: the files `l10n.yaml` and the `.arb` files say, at the paths
     they say. A copy of those files in the source tree is left out of `srcs`.
+    `gen_l10n = False` keeps them: the library compiles the committed files.
+
+    The package's own `pubspec.yaml`, when the Bazel package has one, is added
+    to `data` if it is not listed: the app's asset bundle reads a first-party
+    package's dependencies from it, and without it the assets of packages
+    reached only through this one are left out. A `flutter_library` rule used
+    without this macro must list it itself.
 
     A legacy macro over the `flutter_library` rule (the kind `bazel query`
     reports): its arguments are the rule's attributes, listed in the README
@@ -140,6 +150,11 @@ def flutter_library(name, **kwargs):
         **kwargs: The `flutter_library` rule's attributes (`srcs`, `deps`,
             `package_name`, `pubspec`, ...), forwarded to it.
     """
+    pubspec = native.glob(["pubspec.yaml"], allow_empty = True)
+    if pubspec:
+        data = kwargs.get("data") or []
+        if type(data) != "list" or ("pubspec.yaml" not in data and ":pubspec.yaml" not in data):
+            kwargs["data"] = data + pubspec
     project_language_version(kwargs, PROJECTS)
     l10n_attach(name, kwargs, PROJECTS)
     _flutter_library(name = name, **kwargs)
@@ -148,17 +163,21 @@ flutter_native_library = _flutter_native_library
 flutter_plugin = _flutter_plugin
 flutter_prebuilt_test = _flutter_prebuilt_test
 flutter_pub_packages = _flutter_pub_packages
+flutter_test_assets = _flutter_test_assets
 
 def flutter_test(name, **kwargs):
     """Runs Flutter widget tests using the flutter_tester runtime.
 
     In a package with an `l10n.yaml`, the test depends on what gen-l10n
-    writes for the package, as `flutter test` generates it.
+    writes for the package, as `flutter test` generates it
+    (`gen_l10n = False` turns that off: the committed files are compiled).
 
     In a project's own package, every file under `test/` that is not Dart
     source is `data` of the test by default (fixtures, goldens), as
     `flutter test` lets a test read the project; other project files a test
-    reads by path go in `data`. The `flutter_test_config.dart` nearest
+    reads by path go in `data`. `test_data = False` leaves those fixtures out
+    (the test's `data` is then what it names); it defaults to True, which
+    makes a fixture edit rerun every test of the package. The `flutter_test_config.dart` nearest
     `main` joins `srcs` when `srcs` names none, and the test runs in the
     project's directory, as under `flutter test`.
 

@@ -57,7 +57,7 @@ load a private file.
 
 ### rules_dart boundary
 
-The Dart side comes from `ai_rules_dart` 0.43.0, which this module names
+The Dart side comes from `ai_rules_dart` 0.44.0, which this module names
 `rules_dart` (`MODULE.bazel:129`). `flutter/private/flutter_library.bzl:3-4`
 loads `DartInfo`, `DartCodeAssetInfo` and the constructors `dart_info`,
 `dart_package_identity`, `dart_analyzable_info_with_package` and friends from
@@ -240,6 +240,19 @@ compiler. The test's own `defines` are the configuration of its `deps`
 (`flutter/private/flutter_defines_files.bzl`), and its native assets ride the
 entry module's native-assets mapping.
 
+`flutter_test` and `dart_test` do not share kernel modules. A `dart_library`
+reached by both is compiled twice: `<name>.kmod` for the VM (`rules_dart`) and
+`<name>.flutter.kmod` here. The compiles differ in the front end's target
+(`vm` against `flutter`), the platform dill (the SDK's `vm_platform_strong.dill`
+against Flutter's patched `platform_strong.dill`), the multi-root scheme
+(`org-dartlang-root` against `org-dartlang-app`), the `-Ddart.vm.product` and
+sanitizer defines (`-Ddart.vm.asan`, `msan`, `tsan`, passed only for the `vm`
+target), and `--check-imports` (the VM module compile only). The cost is one
+extra `DartKernel` spawn per body edit of a shared library; split shared code
+into a small library to keep that edit cheap. Sharing is not done because the
+two outputs are not shown to be interchangeable; reopen it only with a
+string-table comparison of the 6 differing pub packages showing equivalence.
+
 **Applications.** `flutter_application`
 (`flutter/private/flutter_application.bzl:113-115`), the standalone
 `flutter_kernel_target` (`flutter/private/flutter_kernel_target.bzl:13`) and
@@ -418,6 +431,12 @@ These are true of the tree and are not yet fixed. Do not describe them as done.
 
 - [`assets.md`](assets.md): the asset bundle, written by the Flutter tool's
   own code from the pubspec, and the migration from the attribute-based rules.
+- [`swiftpm-model.md`](swiftpm-model.md): the SwiftPM model design and the measurements behind
+  [ADR 0008](adr/0008-swiftpm-model-from-pin.md).
+- [`swiftpm-user-guide.md`](swiftpm-user-guide.md): building an iOS app whose plugins use Swift Package
+  Manager: pin, what to commit, updating, what is refused, the limits.
+- [`ios-build-cache.md`](ios-build-cache.md): a disk or remote cache for the iOS build, which avoids compiling
+  the Swift worker from source on a clean build.
 - [`dependencies.md`](dependencies.md): dependency floors and the Maven lock
   file.
 - [`flutter-sdk-versions.md`](flutter-sdk-versions.md): SDK pins, version

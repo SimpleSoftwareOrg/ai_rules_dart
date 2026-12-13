@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `ready_for_review`: an agent's draft gets no jobs (`changes` below), so this event starts them.
+    types: [opened, synchronize, reopened, ready_for_review]
   # Nightly run to catch upstream breakage (new Dart SDK, Bazel, deps).
   # A `schedule` run never restores or saves any Bazel cache (see the
   # `schedule` branches on every cache input below), so this is the cold,
@@ -161,7 +163,7 @@ jobs:
       legs: ${{ inputs.full }}
   # The e2e workspaces (plus `.`, `dev`, `tools` and `.github/workflows`) used
   # to run as one CI job per (OS, folder): ~90 jobs whose macOS third queued
-  # behind the account's 5 shared macOS slots. Linux and Windows now run as 6
+  # behind the 5 macOS slots the account had then. Linux and Windows now run as 6
   # shard jobs sharing one Bazel disk cache per shard: one cache restore and
   # one Bazelisk install per job instead of one per folder. Push CI runs a
   # single macOS smoke job (`mac-smoke`); the macOS coverage that Linux and
@@ -215,6 +217,10 @@ jobs:
   # is the customers' line, Dart 3.13.5; it selects 3.14.1) and runs in Linux
   # shard 3 and Windows shard 3, and in `full.yaml`'s macOS leg: those are the
   # three hosts whose 3.14.1 archives only a run there fetches.
+  # e2e/oldest_sdk selects the oldest listed line, Dart 3.12.2 (the Dart of
+  # Flutter 3.44.8), whose module compiler builds with its own front-end calls
+  # and whose analysis is the SDK's own; it runs beside e2e/other_sdk on the
+  # same three hosts, for the same reason.
   # No e2e workspace is left without a job.
   # Job map after the CI-09 merge: `expected-failure`, `run-home` and `coverage`
   # are steps of `quick-a`; `hermetic-strict`, `dbg-mode` and `reproducibility`
@@ -266,24 +272,25 @@ jobs:
             cache: test-linux-1
             folders: |
               .
-          # `.github/workflows` has no Bazel workspace of its own: its
-          # `build //...` builds the root workspace's 1333 targets, the
-          # longest folder after `.` (19.6 min at `cpu=1` on run 47530377273).
-          # Two servers at two cores each.
+          # `dev` alone, on all four cores (its critical path is the Go
+          # toolchain and gazelle compile: 364 s of 533 s at `cpu=2` on run
+          # 48815037023). It used to share the shard with `.github/workflows`,
+          # a folder with no Bazel workspace of its own whose `build //...`
+          # rebuilt the root workspace that shard 1 already builds (747 s);
+          # it holds only release_gate.sh and its test now.
           - os: ubuntu-latest
             shard: 2
             xeon: true
-            parallelism: 2
-            cpu: 2
+            parallelism: 1
+            cpu: 4
             memory: HOST_RAM*.3
-            # Xeon slot (8 GB): 2 servers x (1.2 GB heap + 0.8 GB scheduled (10%) + 1.3 GB workers) +
-            # 1 GB off-heap = 7.3 GB.
+            # Xeon slot (8 GB): 1 server x (1.2 GB heap + 0.8 GB scheduled (10%) + 1.3 GB workers) +
+            # 1 GB off-heap = 4.3 GB.
             xeon_memory: HOST_RAM*.1
             xeon_heap: 1200m
             xeon_worker_mb: 1300
             cache: test-linux-2
             folders: |
-              .github/workflows
               dev
           - os: ubuntu-latest
             shard: 3
@@ -313,6 +320,7 @@ jobs:
               e2e/codegen
               e2e/root_sdk_pin
               e2e/other_sdk
+              e2e/oldest_sdk
               e2e/kernel_dep_shape
               e2e/closed_outlines
           - os: ubuntu-latest
@@ -448,7 +456,7 @@ jobs:
         if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'ubuntu-latest'
         run: |
           mkdir -p /home/runner/.cache/bazel-disk
-          echo "build --disk_cache=/home/runner/.cache/bazel-disk" >> ~/.bazelrc
+          printf '\n%s\n' "build --disk_cache=/home/runner/.cache/bazel-disk" >> ~/.bazelrc
       # PowerShell, so ~/.bazelrc is the same file setup-bazel wrote (Git
       # Bash's home can differ).
       - name: Point Bazel at the disk cache (Windows)
@@ -456,7 +464,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "D:/_bazel-disk" | Out-Null
-          Add-Content ~/.bazelrc "build --disk_cache=D:/_bazel-disk"
+          Add-Content ~/.bazelrc "`nbuild --disk_cache=D:/_bazel-disk"
       # CI-WIN1: repository fetches survive a network blip: Bazel's own
       # downloads are retried, and gazelle's Go modules (`fetch_repo`, which
       # does not go through Bazel's downloader) fall back from
@@ -514,8 +522,6 @@ jobs:
             [ -z "$folder" ] && continue
             echo "9.3.0" > "$ws/$folder/.bazelversion"
           done <<< "$FOLDERS"
-          # Build-only workspaces: .github/workflows has no tests.
-          build_only_folders=".github/workflows"
           # On Linux every server exits after 60 idle seconds and is shut down
           # as soon as its folder finishes, so one server at a time stays
           # resident beside the running ones. Windows is unchanged.
@@ -548,10 +554,7 @@ jobs:
               if [ -f "$ws/$1/e2e.yaml" ]; then
                 MSYS2_ARG_CONV_EXCL="*" bazel --output_base="$runner_base" run //e2e_runner:e2e_runner -- --workspace="../$1" --bazel=bazel
               else
-                case " $build_only_folders " in
-                  *" $1 "*) bazel "${idle[@]}" --output_base="$outbasedir/$slug" build //... ;;
-                  *) bazel "${idle[@]}" --output_base="$outbasedir/$slug" test --test_output=errors //... ;;
-                esac
+                bazel "${idle[@]}" --output_base="$outbasedir/$slug" test --test_output=errors //...
               fi
             )
           }
@@ -815,8 +818,11 @@ jobs:
   # the release, publish and Flutter pipelines) skips every job below except
   # `pre-commit`: the hosted runners are shared by every open pull request and a
   # Flutter-only change queued the whole Dart suite behind it for nothing.
-  # Pushes to main, tag runs, the nightly and dispatches always run everything,
-  # so a path missing from the inert list reaches main's own CI, never a release.
+  # Tag runs, the nightly and dispatches always run everything, so a path
+  # missing from the inert list reaches main's own CI, never a release. A push
+  # to main skips only on a proof (.github/workflows/push_skip.sh, tested by
+  # push_skip_test.sh): the diff since the newest green push run is inert, or a
+  # passed pull request run tested the same tree. Anything else runs everything.
   # The list is default-deny: a path it does not name runs the jobs. A skipped
   # job counts as passing in `conclusion` (only `failure` and `cancelled` fail
   # it), and a failed `changes` fails it. `windows` is the same answer: the
@@ -826,38 +832,88 @@ jobs:
   # is true.
   changes:
     name: changes (does Windows need to run?)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
+      # actions: read lists the earlier runs of this workflow (push_skip.sh).
+      actions: read
       contents: read
     outputs:
       dart: ${{ steps.classify.outputs.dart }}
       windows: ${{ steps.classify.outputs.dart }}
       lint: ${{ steps.classify.outputs.lint }}
       ops: ${{ steps.classify.outputs.ops }}
+      # The flake sweep has no pull request run to prove it: only an inert diff since green skips it.
+      sweep: ${{ steps.classify.outputs.sweep }}
+    env:
+      # An agent's draft gets no jobs (see flutter-ci.yaml).
+      DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
-          # The checkout is the merge commit: parent 1 is the base, so the
-          # diff of HEAD^1 and HEAD is the pull request's own. Trees only.
-          fetch-depth: 2
+          # A pull request: the checkout is the merge commit, parent 1 is the base, so the
+          # diff of HEAD^1 and HEAD is the pull request's own. A push walks main's history
+          # (push_skip.sh). Trees only.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }} # not `push && 0 || 2`: 0 is false there
           filter: blob:none
           sparse-checkout: .github
+      # The tree this pull request run tests, for the push run of the merge commit to find
+      # (push_skip.sh reads it from the name of this step).
+      - id: tree
+        if: github.event_name == 'pull_request' && env.DRAFT != 'true'
+        shell: bash
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: tested-tree ${{ steps.tree.outputs.tree }}
+        if: github.event_name == 'pull_request' && env.DRAFT != 'true'
+        run: echo "this run tests tree ${{ steps.tree.outputs.tree }}"
       - id: classify
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          # The files hashed into this workflow's cache keys (`hashFiles` below): only main saves
+          # the caches, so a push that changes one never skips. push_skip_test.sh checks this
+          # list against every `hashFiles` call of the file.
+          PUSH_SKIP_CACHE_KEYS: |
+            rules_dart/MODULE.bazel
+            rules_dart/MODULE.bazel.lock
         shell: bash
         run: |
           dart=true
           lint=true
           ops=true
+          sweep=true
+          if [ "$DRAFT" = true ]; then
+            echo "::notice::an agent's draft: nothing runs until it is ready for review"
+            for o in dart lint ops sweep; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
+          # The ops pattern, shared by a pull request and a push that skips on an inert diff.
+          OPS_RE='^(ops/ci-runner/|\.github/(scripts/|workflows/)|rules_flutter/\.github/actions/)'
+          if [ "$EVENT" = push ]; then
+            # Skips only on a proof (see the header of push_skip.sh); every doubt runs everything.
+            # push_skip.sh is this commit's own: it decides nothing about the classifier, which it
+            # reads at the proof commit.
+            out="$RUNNER_TEMP/push_skip.out"
+            : > "$out"
+            MODULE=dart WORKFLOW=dart-ci.yaml PROOF_JOB='test (' PUSH_SKIP_LINT=1 OPS_RE="$OPS_RE" \
+              GITHUB_OUTPUT="$out" bash .github/workflows/push_skip.sh
+            if grep -qx 'skip=true' "$out"; then
+              dart=false
+              lint="$(sed -n 's/^lint=//p' "$out" | tail -n 1)"
+              ops="$(sed -n 's/^ops=//p' "$out" | tail -n 1)"
+              sweep="$(if grep -qx 'inert-since-green=true' "$out"; then echo false; else echo true; fi)"
+            fi
+          fi
           if [ "$EVENT" = pull_request ]; then
             git rev-parse --verify -q 'HEAD^2' > /dev/null || { echo "::error::no merge commit to diff"; exit 1; }
             # The classifier is the BASE commit's copy, not the merge commit's: a pull request that edits
             # .github/ci_scope.sh must not decide which jobs it runs. The base copy calls the classifier
-            # itself relevant, so such a change runs everything. (Pushes, tags, the nightly and dispatches
-            # never classify: they run everything.)
+            # itself relevant, so such a change runs everything. (Tags, the nightly and dispatches
+            # never classify: they run everything; a push classifies in push_skip.sh, with the copy
+            # at the proof commit.)
             scope="$RUNNER_TEMP/ci_scope.sh"
             git show HEAD^1:.github/ci_scope.sh > "$scope" \
               || { echo "::error::the base commit has no .github/ci_scope.sh; cannot classify this pull request"; exit 1; }
@@ -886,13 +942,13 @@ jobs:
             # Flutter composite actions. ci_scope_test.sh derives the repository paths the tests open and
             # checks each matches this pattern. It is here, not in ci_scope.sh, so that the base commit's
             # copy of the classifier does not have to know it. ci_scope.sh itself is not read by the tests.
-            OPS_RE='^(ops/ci-runner/|\.github/(scripts/|workflows/)|rules_flutter/\.github/actions/)'
             if printf '%s\n' "$files" | grep -Eq "$OPS_RE"; then ops=true; else ops=false; fi
             echo "ops: $ops"
           fi
           echo "dart=$dart" | tee -a "$GITHUB_OUTPUT"
           echo "lint=$lint" | tee -a "$GITHUB_OUTPUT"
           echo "ops=$ops" | tee -a "$GITHUB_OUTPUT"
+          echo "sweep=$sweep" | tee -a "$GITHUB_OUTPUT"
   test-windows:
     defaults:
       run:
@@ -972,12 +1028,12 @@ jobs:
               e2e/pub_lock_scc
               e2e/pub_lock
               e2e/other_sdk
+              e2e/oldest_sdk
               e2e/root_sdk_pin
               e2e/dart_test_pkg
               e2e/hello_world
               e2e/isolated_hub
               e2e/analysis
-              .github/workflows
     steps: *test-steps
   # The e2e workspaces again, under the oldest Bazel the module supports
   # (`bazel_compatibility` in MODULE.bazel). The four shards below split the
@@ -1010,21 +1066,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Weights from the step timestamps of the 2026-12-05 run (about 57
-          # folder-minutes in all at three folders at a time): the slow
-          # folders are guard_reuse, web_app, smoke, library_deps, dart_test,
-          # sdk_coupling, other_sdk and build_hooks. Slowest first.
+          # Folders run three at a time, longest first, so the long ones never start last.
+          # Weights from the result timestamps of PR #203's run (2026-12-11), in minutes:
+          # gazelle 15, ext_exemplar 10, codegen 6, link_hook 6, analyze_composition 5,
+          # pub_deps 5, other_sdk 5, and 3 to 4 for the rest. Shard 3 held 57 of them and
+          # took 21 min while shard 1 took 11; gazelle started fourth. Shards now hold 35
+          # to 45 and gazelle starts first.
           - shard: 1
-            # ext_exemplar alone takes ~10 min (run 47505343619: finished at 15.9 min
-            # because it started last): listed first so it runs beside the others.
+            # ext_exemplar alone takes ~10 min (run 47505343619).
             folders: |
               e2e/ext_exemplar
+              e2e/codegen
+              e2e/link_hook
               e2e/guard_reuse
               e2e/web_app
               e2e/smoke
               e2e/pub_lock_git
           - shard: 2
             folders: |
+              e2e/analyze_composition
               e2e/library_deps
               e2e/dart_test
               e2e/sdk_coupling
@@ -1035,13 +1095,11 @@ jobs:
           - shard: 3
             xeon: true
             folders: |
+              e2e/gazelle
+              e2e/pub_deps
               e2e/other_sdk
               e2e/root_sdk_pin
-              e2e/gazelle
-              e2e/link_hook
-              e2e/codegen
-              e2e/analyze_composition
-              e2e/pub_deps
+              e2e/oldest_sdk
               e2e/pub_lock_dedup
               e2e/pub_lock_cross_module
           - shard: 4
@@ -1088,6 +1146,15 @@ jobs:
             build --experimental_disk_cache_gc_max_size=4G
             build --experimental_disk_cache_gc_max_age=7d
             build --experimental_disk_cache_gc_idle_delay=5m
+      # Job-local disk cache, shared by the folders of this shard (never saved
+      # with actions/cache). The e2e runner keeps test actions out of it.
+      # The leading newline: setup-bazel leaves ~/.bazelrc without a final one.
+      - name: Point Bazel at a job-local disk cache
+        if: github.event_name != 'schedule' && !inputs.uncached
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/floor-disk-cache"
+          printf '\n%s\n' "build --disk_cache=${RUNNER_TEMP}/floor-disk-cache" >> ~/.bazelrc
       # Xeon runners only (CI-17), as in the `test` job.
       - name: Point Bazel at the Xeon remote cache
         if: runner.environment != 'github-hosted'
@@ -1153,11 +1220,35 @@ jobs:
           # or the Go proxy: three `e2e-floor` shard-3 jobs in the 3-day survey, docs/ci-flakes.md) runs the folder once more; see the script for the
           # exact signatures. Any other failure fails the folder at once.
           source "$GITHUB_WORKSPACE/.github/scripts/ci_retry_on_fetch_failure.sh"
+          # Build the e2e runner once, on one shared output base, instead of once
+          # per folder. Each folder's own Bazel runs (and stages) under the
+          # runner's per-folder output bases, as before.
+          runner_base="$outbasedir/_e2e_runner"
+          runner_log="$logdir/_e2e_runner.log"
+          # shellcheck disable=SC2329 # called through retry_on_fetch_failure
+          build_runner() {
+            ( cd "$ws/tools" && bazel --max_idle_secs=60 --output_base="$runner_base" build //e2e_runner:e2e_runner )
+          }
+          : >"$runner_log"
+          if ! retry_on_fetch_failure "$runner_log" build_runner; then
+            cat "$runner_log"
+            echo "::error::building the e2e runner failed"
+            exit 1
+          fi
+          runner_bin="$(cd "$ws/tools" && bazel --max_idle_secs=60 --output_base="$runner_base" cquery --output=starlark --starlark:expr='target.files_to_run.executable.path' //e2e_runner:e2e_runner 2>>"$runner_log")" || runner_bin=""
+          if [ -z "$runner_bin" ] || [ ! -f "$ws/tools/$runner_bin" ] || [ ! -x "$ws/tools/$runner_bin" ]; then
+            cat "$runner_log"
+            echo "::error::the built e2e runner is not at '$runner_bin' under $ws/tools"
+            exit 1
+          fi
+          runner_bin="$ws/tools/$runner_bin"
+          ( cd "$ws/tools" && bazel --output_base="$runner_base" shutdown ) >>"$runner_log" 2>&1 ||
+            echo "::warning::bazel shutdown failed for the e2e runner server"
           # shellcheck disable=SC2329 # called through retry_on_fetch_failure
           floor_cmd() {
             (
               cd "$ws/tools" &&
-              bazel --max_idle_secs=60 --output_base="$outbasedir/$1" run //e2e_runner:e2e_runner -- --workspace="../$2" --bazel=bazel
+              "$runner_bin" --workspace="../$2" --bazel=bazel
             )
           }
           run_one() {
@@ -1165,8 +1256,6 @@ jobs:
             rc=0
             : >"$logdir/$slug.log"
             retry_on_fetch_failure "$logdir/$slug.log" floor_cmd "$slug" "$1" || rc=1
-            (cd "$ws/tools" && bazel --max_idle_secs=60 --output_base="$outbasedir/$slug" shutdown) >>"$logdir/$slug.log" 2>&1 ||
-              echo "::warning::bazel shutdown failed for $1" >>"$logdir/$slug.log"
             echo "$rc" >"$logdir/$slug.status"
             { echo "===== $1 (exit $rc) ====="; cat "$logdir/$slug.log"; }
           }
@@ -1336,7 +1425,7 @@ jobs:
       - name: Enable and verify Linux user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Let idle Bazel servers exit after a minute
-        run: echo "startup --max_idle_secs=60" >> ~/.bazelrc
+        run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
       - name: analysis and the analysis_failure canary under every execution strategy
         env:
           RUNFILES_FLAGS: ${{ matrix.flags }}
@@ -1396,7 +1485,7 @@ jobs:
       # Several workspaces share this runner one after another: idle Bazel
       # servers exit after a minute instead of holding the 16 GB until the job ends.
       - name: Let idle Bazel servers exit after a minute
-        run: echo "startup --max_idle_secs=60" >> ~/.bazelrc
+        run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
       - name: expected-failure / pub_lock_conflict — expect version conflict error
         if: ${{ !cancelled() }}
         run: cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/pub_lock_conflict
@@ -2200,7 +2289,7 @@ jobs:
       # Several workspaces share this runner one after another: idle Bazel
       # servers exit after a minute instead of holding the 16 GB until the job ends.
       - name: Let idle Bazel servers exit after a minute
-        run: echo "startup --max_idle_secs=60" >> ~/.bazelrc
+        run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
       # Default strategy selection in the root workspace must pick
       # `linux-sandbox`: an uncached sandboxed test run records no
       # `processwrapper-sandbox` spawn and at least one `linux-sandbox` spawn.
@@ -2516,7 +2605,7 @@ jobs:
       run:
         working-directory: rules_dart
     needs: changes
-    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.flake_sweep)) && needs.changes.outputs.dart == 'true'
+    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.flake_sweep)) && needs.changes.outputs.sweep == 'true'
     # Pushes to main and dispatches run it on the hosted runner (the `CI_PR_RUNNER` branch of `runs-on` below applies to pull requests, which no longer run it).
     # Dead since #165: this job no longer runs on pull requests, so the Xeon branch is never
     # taken; xeon_route_test.py allows the missing `matrix.xeon` for this job only.
@@ -2801,6 +2890,9 @@ jobs:
   # For branch protection settings, this job provides a "stable" name that can be used to gate PR merges
   # on "all matrix jobs were successful".
   conclusion:
+    # A required check of main by this name (.github/agents/README.md). Another name for an agent's
+    # draft: nothing ran, so the required check must stay missing, not pass.
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Dart CI (draft, nothing ran)' || 'Dart CI conclusion' }}
     needs:
       - full
       - changes
@@ -2816,7 +2908,7 @@ jobs:
       - flake-sweep
       - ban-list-lint
       - ops-tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     if: always()
     steps:

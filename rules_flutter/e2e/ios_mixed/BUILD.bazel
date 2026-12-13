@@ -1,0 +1,49 @@
+load("@apple_model//:defs.bzl", "flutter_ios_app")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin", "flutter_swiftpm_pin")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+exports_files([
+    "apple_model.json",
+    "pubspec.lock",
+    "swiftpm_model.json",
+])
+
+# `bazel run //:swiftpm_pin` writes swiftpm_model.json (the plugins with a Package.swift);
+# `bazel run //:apple_pin` writes apple_model.json (the others); `-- --check` says whether each is stale.
+flutter_swiftpm_pin(name = "swiftpm_pin")
+
+flutter_apple_pin(name = "apple_pin")
+
+flutter_application(
+    name = "app_flutter",
+    package_name = "ios_mixed",
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    tags = ["manual"],
+    deps = [
+        "@deps//:firebase_core",
+        "@deps//:flutter",
+        "@deps//:google_maps_flutter",
+    ],
+)
+
+# firebase_core's SwiftPM packages come from swiftpm_model.json, google_maps_flutter_ios's pods from
+# apple_model.json: the plugins are registered by one generated registrant.
+flutter_ios_app(
+    name = "app",
+    application = ":app_flutter",
+    bundle_id = "dev.rdf.iosMixed",
+    resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+)
+
+# The checks of the built app (`bazel run //:check_app -- symbols|closure|actions|start`), run by e2e.yaml.
+sh_binary(
+    name = "check_app",
+    srcs = ["check_app.sh"],
+    data = [
+        "actions_budget.txt",
+        "@rules_flutter//tests/simctl_launch:simctl_launch.sh",
+    ],
+    env = {"SIMCTL_LAUNCH_SH": "$(rlocationpath @rules_flutter//tests/simctl_launch:simctl_launch.sh)"},
+)

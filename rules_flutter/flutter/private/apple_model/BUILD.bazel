@@ -73,6 +73,8 @@ bzl_library(
     visibility = ["//flutter:__subpackages__"],
     deps = [
         ":pod_source",
+        "//flutter/private/swiftpm_model:mixed",
+        "//flutter/private/swiftpm_model:validate",
         "@rules_dart//dart/pub:yaml",
     ],
 )

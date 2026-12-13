@@ -1,5 +1,11 @@
 # Agent instructions
 
+This repository is developed by autonomous agents with no person in the loop. An agent running
+in the pipeline (`.github/agents/`, at the repository root) reads `.github/agents/policy.md`
+first: it settles design decisions, which verification a runner without a display does instead
+of the manual checks, and how untrusted text is handled. The rest of this file applies to every
+agent.
+
 ## Changelog
 
 The changelog is built from `Changelog:` trailers on commits. Nobody edits a
@@ -77,8 +83,8 @@ be decided in Dart (`//release:release` in `rules_dart/tools`) is decided there.
 
 ## Verifying on macOS
 
-The account has about 5 macOS runners for both modules. A verification dispatch of Flutter Full should pass `legs`, the
-core leg ids it needs, so it does not run all five: `gh workflow run flutter-full.yaml --ref <branch> -f legs=toolchains`
+A verification dispatch of Flutter Full should pass `legs`, the core leg ids it needs, so it does not run all of them
+(20 to 35 minutes each, cold): `gh workflow run flutter-full.yaml --ref <branch> -f legs=toolchains`
 (ids: `ios_pods`, `hello_world`, `ios_path_plugin`, `plugin_example`, `toolchains`; a comma separated list is fine). The run
 is titled `partial: <legs>` and is never a proof: it does not let a later push, the nightly or the release gate skip
 anything (RELEASING.md, "Verification dispatches pass `legs`").

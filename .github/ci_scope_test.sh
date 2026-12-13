@@ -2,6 +2,9 @@
 # Tests ci_scope.sh: every inert family, the default-deny rule, mixed diffs, the empty list and
 # the usage errors. Offline, no git, well under a second.
 set -o errexit -o nounset -o pipefail
+# A commit hook run from a linked worktree passes these on; with them the fixtures below would be
+# written into the real repository (its config and index), not into the temporary one.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/ci_scope.sh"
@@ -26,6 +29,9 @@ expect "dart: flutter-only PR" dart 0 inert $'rules_flutter/flutter/defs.bzl\nru
 expect "dart: release workflows" dart 0 inert $'.github/workflows/dart-release.yaml\n.github/workflows/dart-floor-pr.yaml\n.github/workflows/floor_pr.sh\n.github/workflows/floor_pr_test.sh'
 expect "dart: macos classifiers incl. legs" dart 0 inert $'.github/macos_relevance_legs.sh\n.github/macos_relevance_legs.txt\n.github/macos_relevance_legs_test.sh\n.github/macos_inert_paths.txt'
 expect "dart: ops and root notes" dart 0 inert $'ops/ci-runner/Dockerfile\nRELEASING.md\nREADME.md\n.bcr/metadata.json'
+expect "dart: the agent pipeline" dart 0 inert $'.github/agents/policy.md\n.github/agents/review.md\n.github/workflows/agent-dispatch.yaml\n.github/workflows/agent-run.yaml\n.github/workflows/agent-review.yaml\n.github/workflows/runner-route.yaml'
+expect "flutter: the agent pipeline" flutter 0 inert $'.github/agents/implement.md\n.github/workflows/agent-dispatch.yaml\n.github/workflows/runner-route.yaml'
+expect "dart: another .github/agents neighbour stays relevant" dart 1 "relevant .github/agentsx/a.sh" ".github/agentsx/a.sh"
 expect "dart: rules_dart source" dart 1 "relevant rules_dart/dart/defs.bzl" $'rules_flutter/flutter/defs.bzl\nrules_dart/dart/defs.bzl'
 expect "dart: rules_dart docs BUILD.bazel is not inert" dart 1 "relevant rules_dart/docs/BUILD.bazel" $'rules_dart/docs/ARCHITECTURE.md\nrules_dart/docs/BUILD.bazel'
 expect "dart: rules_dart docs, ai-docs and notes are inert" dart 0 inert $'rules_dart/docs/ARCHITECTURE.md\nrules_dart/docs/adr/0001.md\nrules_dart/ai-docs/performance/kernel-closure.md\nrules_dart/ai-docs/performance/results/main_6d99c78.json\nrules_dart/README.md\nrules_dart/CONTRIBUTING.md\nrules_dart/tools/closed_outlines_survey.sh'
@@ -39,6 +45,7 @@ expect "dart: the classifier itself" dart 1 "relevant .github/ci_scope.sh" ".git
 expect "dart: the classifier test" dart 1 "relevant .github/ci_scope_test.sh" ".github/ci_scope_test.sh"
 expect "dart: shared CI scripts" dart 1 "relevant .github/scripts/ci_remote_cache.sh" ".github/scripts/ci_remote_cache.sh"
 expect "dart: a new top-level directory" dart 1 "relevant newdir/file" "newdir/file"
+expect "dart: the large-blob check" dart 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
 expect "dart: pre-commit config" dart 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 expect "dart: nested README is not a top-level note" dart 1 "relevant rules_dart/dart/README.md" "rules_dart/dart/README.md"
 
@@ -62,7 +69,25 @@ expect "flutter: its own workflow" flutter 1 "relevant .github/workflows/flutter
 expect "flutter: the classifier itself" flutter 1 "relevant .github/ci_scope.sh" $'rules_dart/docs/a.md\n.github/ci_scope.sh'
 expect "flutter: shared CI scripts" flutter 1 "relevant .github/scripts/ci_cache_report.sh" ".github/scripts/ci_cache_report.sh"
 expect "flutter: a new top-level directory" flutter 1 "relevant newdir/file" "newdir/file"
+expect "flutter: the large-blob check" flutter 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
 expect "flutter: pre-commit config" flutter 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
+
+# --- flutter-others: what only Apple jobs can see is inert for the Android, example, web and Windows legs ---
+expect "others: the SwiftPM model's files" flutter-others 0 inert $'rules_flutter/flutter/private/swiftpm_model/validate.bzl\nrules_flutter/tests/swiftpm_model/model_test.bzl\nrules_flutter/docs/swiftpm-model.md\nrules_flutter/docs/swiftpm-model-data/linux/compare.py\nrules_flutter/tools/swiftpm_pin/lib/a.dart'
+expect "others: Apple workspaces and tools" flutter-others 0 inert $'rules_flutter/e2e/ios_spm/describe_app.sh\nrules_flutter/e2e/swiftpm_model_reader/BUILD.bazel\nrules_flutter/tools/ios_bundle/listing.sh\nrules_flutter/e2e/apple_pin/e2e.yaml\n.github/workflows/flutter-full.yaml'
+for f in flutter/private/swiftpm_translate.bzl flutter/private/flutter_pub_apple.bzl flutter/extensions.bzl flutter/BUILD.bazel flutter/ios.bzl e2e/integration_ios/BUILD.bazel e2e/hello_world/BUILD.bazel e2e/_macos_test/a; do
+  expect "others: $f is seen by every platform" flutter-others 1 "relevant rules_flutter/$f" $'rules_flutter/e2e/ios_spm/a\n'"rules_flutter/$f"
+done
+expect "others: an Apple workspace is still relevant for flutter" flutter 1 "relevant rules_flutter/e2e/ios_spm/pubspec.yaml" "rules_flutter/e2e/ios_spm/pubspec.yaml"
+expect "others: the workflow itself" flutter-others 1 "relevant .github/workflows/flutter-ci.yaml" ".github/workflows/flutter-ci.yaml"
+# The evidence: the legs that skip on this answer name none of the listed workspaces.
+if [ -f "$here/workflows/flutter-ci.yaml" ]; then
+  hits="$(awk '/^  [a-z0-9-]+:$/ { job = $1 } job ~ /^e2e-(linux-(android|examples|integration)|windows):$/ && $0 !~ /^ *#/ && /e2e\/(ios_|macos_example|apple_pin)|ios_bundle|swiftpm/ { print job, $0 }' "$here/workflows/flutter-ci.yaml")"
+  if [ -z "$hits" ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL a leg that skips for Apple-only changes uses one of their paths: $hits"; fi
+  # And those legs, no others, wait for the answer.
+  legs="$(awk '/^  [a-z0-9-]+:$/ { job = $1 } /^    if: .*outputs\.others != / { print job }' "$here/workflows/flutter-ci.yaml" | sort | tr '\n' ' ')"
+  if [ "$legs" = "e2e-linux-android: e2e-linux-examples: e2e-linux-integration: e2e-windows: " ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL the legs gated on outputs.others are: $legs"; fi
+fi
 
 expect "flutter: module compiler unit tests only" flutter 0 inert $'rules_dart/dart/private/tools/module_compiler_test.dart\nrules_dart/dart/private/tools/module_closure_test.dart'
 expect "flutter: runner_training_test.dart trains every runner" flutter 1 "relevant rules_dart/dart/private/tools/runner_training_test.dart" "rules_dart/dart/private/tools/runner_training_test.dart"
@@ -149,6 +174,9 @@ fi
 #    Allowlist (each is a synthetic tree or a manual tool, never a CI input): the probe repository of yaml2json_probe.bzl,
 #    the release tool and its tests (they edit a temporary checkout), the inventory test's fake tree, the swiftpm test's
 #    fake package, floor_pr_test.sh's fake output, and the manual perf harness under rules_flutter/ai-docs.
+# The agent workflows (.github/workflows/agent-*.yaml) are left out of the scan: they hand the
+# agent instructions in .github/agents/*.md to a model at run time, and no job of dart-ci.yaml
+# or flutter-ci.yaml reads those files, so a change to them is rightly inert for both modules.
 inert_reference_hits() {
   local r="$1" names bare quoted hits="" mod d
   names="$(mktemp)"; bare="$(mktemp)"; quoted="$(mktemp)"
@@ -170,11 +198,11 @@ inert_reference_hits() {
   # bare top-level notes: "<module>/<NAME>.md" -> NAME.md, searched inside <module>/ and .github/ only
   sed -e 's/.*/"&"/' "$names.paths" >"$quoted"; sed -e "s/.*/'&'/" "$names.paths" >>"$quoted"
   local nocomment='^[^:]*:[0-9]+:\s*(#|//)'
-  hits="$(git -C "$r" ls-files '*BUILD' '*BUILD.bazel' '*e2e.yaml' '*.sh' '.github/workflows/*.yaml' ':!:rules_dart/third_party' ':!:.github/ci_scope_test.sh' ':!:.github/macos_relevance_test.sh' ':!:.github/macos_relevance_legs_test.sh' ':!:.github/workflows/macos_skip_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:rules_dart/.github/workflows/release_gate_test.sh' ':!:rules_flutter/.github/workflows/release_gate_test.sh' ':!:ops/*' | (cd "$r" && xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
+  hits="$(git -C "$r" ls-files '*BUILD' '*BUILD.bazel' '*e2e.yaml' '*.sh' '.github/workflows/*.yaml' ':!:rules_dart/third_party' ':!:.github/workflows/agent-*.yaml' ':!:.github/ci_scope_test.sh' ':!:.github/macos_relevance_test.sh' ':!:.github/macos_relevance_legs_test.sh' ':!:.github/workflows/macos_skip_test.sh' ':!:.github/workflows/push_skip_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:rules_dart/.github/workflows/release_gate_test.sh' ':!:rules_flutter/.github/workflows/release_gate_test.sh' ':!:ops/*' | (cd "$r" && xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
   for mod in $(git -C "$r" ls-files | grep -E '^rules_[a-z]+/[^/]+\.md$' | cut -d/ -f1 | sort -u); do
     git -C "$r" ls-files "$mod/*.md" | grep -E "^$mod/[^/]+\.md$" | sed "s#^$mod/##" >"$bare"
     hits="$hits
-$(git -C "$r" ls-files "$mod/*BUILD" "$mod/*BUILD.bazel" "$mod/*e2e.yaml" "$mod/*.sh" ".github/*.sh" ".github/workflows/*.yaml" ':!:rules_dart/third_party' ':!:.github/ci_scope_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:*release_gate_test.sh' ':!:*_test.sh' | (cd "$r" && xargs grep -nHwF -f "$bare" 2>/dev/null) | grep -vE "$nocomment" || true)"
+$(git -C "$r" ls-files "$mod/*BUILD" "$mod/*BUILD.bazel" "$mod/*e2e.yaml" "$mod/*.sh" ".github/*.sh" ".github/workflows/*.yaml" ':!:rules_dart/third_party' ':!:.github/workflows/agent-*.yaml' ':!:.github/ci_scope_test.sh' ':!:.github/workflows/floor_pr_test.sh' ':!:*release_gate_test.sh' ':!:*_test.sh' | (cd "$r" && xargs grep -nHwF -f "$bare" 2>/dev/null) | grep -vE "$nocomment" || true)"
   done
   hits="$hits
 $(git -C "$r" ls-files '*.bzl' ':!:rules_dart/third_party' ':!:rules_flutter/flutter/tests/swiftpm_package_test.bzl' | (cd "$r" && xargs grep -nHF -f "$quoted" 2>/dev/null) | grep -vE "$nocomment" || true)"

@@ -17,8 +17,7 @@ name: Dart Full matrix
 # `uncached: true` to a manual dispatch for a cold run. A tag run (release dispatch)
 # runs every job, matrix entry and step below, with caches: no job skips work on
 # a tag run that the nightly `schedule` run does. It has no 7-minute target. Its
-# macOS work is one job, so it holds one of the 5 macOS slots the account
-# shares with ai_rules_flutter (two shards of every folder took 53 + 37 min on
+# macOS work is one job (two shards of every folder took 53 + 37 min on
 # the v0.28.3 tag).
 # One job is not macOS: `flake-sweep-nightly` runs every test in the root
 # workspace ten times on Linux, the cases in random order, to catch a test
@@ -190,8 +189,7 @@ jobs:
   # already prove: darwin toolchain and Dart SDK resolution, native executables
   # and AOT snapshots, native assets and FFI linked with the Apple toolchain,
   # cross-compilation from a darwin host, and darwin paths under the darwin
-  # sandbox. One job, so it takes one of the 5 macOS slots it shares with
-  # ai_rules_flutter.
+  # sandbox.
   # `folders` run whole (`bazel test //...`, through the e2e runner when the
   # folder has an e2e.yaml). `darwin_folders` run only their darwin-relevant
   # tests: a `bazel query` for the tests that depend on C/C++ code, a code
@@ -241,14 +239,13 @@ jobs:
   # module, e2e workspaces macOS does not run: see .github/macos_inert_paths.txt); the job
   # summary says `proof-of: S0`. The release gate takes such a run as it takes any push run.
   # The nightly's macOS job duplicates a main-push run of this workflow when one has already
-  # passed `test-macos` on the same commit (Full runs on every push to main), and the account
-  # has only 5 macOS runners. The nightly then skips its macOS job; its Linux jobs still run
+  # passed `test-macos` on the same commit (Full runs on every push to main). The nightly then skips its macOS job; its Linux jobs still run
   # cold. It skips only behind a push run whose macOS job really passed, so a push run that
   # skipped macOS as inert never lets the nightly skip too: the nightly is the coverage that
   # never skips. Dispatches (the release gate's too) and calls always run macOS.
   dedupe:
     name: macOS already proven on this commit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       actions: read
@@ -272,14 +269,30 @@ jobs:
           WORKFLOW: dart-full.yaml
           MACOS_JOBS: test-macos
         run: bash .github/workflows/macos_skip.sh
+  # macOS jobs run on the Mac mini while it is online (a fresh heartbeat), else on hosted macOS:
+  # runner-route.yaml. Pull requests never take it.
+  route:
+    permissions:
+      actions: read
+    uses: ./.github/workflows/runner-route.yaml
+    with:
+      macos: true
+      hosted: macos-latest
+      # Pushes to main only: the Mac mini runs only main's workflows (ops/mac-runner/README.md),
+      # and the nightly, dispatch and release-gate runs stay cold on hosted (its output bases
+      # persist between jobs, so they would replay test results).
+      self_hosted: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # Not behind an agent, which holds the Mac mini for as long as it works, and not in front of the
+      # next one: a pull request waits for that, and nothing waits for this run.
+      when_busy: hosted
   test-macos:
     defaults:
       run:
         working-directory: rules_dart
     name: test-macos (shard ${{ matrix.shard }})
-    needs: dedupe
+    needs: [dedupe, route]
     if: needs.dedupe.outputs.skip-macos != 'true'
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
     # Cold nightly and `uncached` runs need the headroom. GitHub caps jobs at
     # 6 h.
     timeout-minutes: 120
@@ -303,6 +316,8 @@ jobs:
             #   not the default (3.14.0).
             # - e2e/other_sdk: the darwin archive of the listed line that is
             #   not the default (Dart 3.14.1), tests, analysis and format check.
+            # - e2e/oldest_sdk: the darwin archive of the oldest listed line
+            #   (Dart 3.12.2), its module compiler, tests and AOT binary.
             folders: |
               e2e/link_hook
               e2e/gazelle
@@ -311,6 +326,7 @@ jobs:
               e2e/sdk_coupling
               e2e/root_sdk_pin
               e2e/other_sdk
+              e2e/oldest_sdk
             # - .: cc fixtures, the webcrypto and sqlite3 code assets, link
             #   modules and cross fixtures, plus the action tools' and
             #   runfiles' own tests (darwin paths and sandbox).
@@ -332,9 +348,9 @@ jobs:
           # replaying the disk cache. The content-addressed repository cache
           # and the bazelisk cache still restore (every fetch is
           # sha256-pinned).
-          disk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached && matrix.cache || false }}
-          external-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          repository-cache: ${{ github.event_name != 'schedule' && (github.ref_type == 'tag' || !inputs.uncached) }}
+          disk-cache: ${{ runner.environment != 'self-hosted' && github.event_name != 'schedule' && !inputs.uncached && matrix.cache || false }}
+          external-cache: ${{ runner.environment != 'self-hosted' && github.event_name != 'schedule' && !inputs.uncached }}
+          repository-cache: ${{ runner.environment != 'self-hosted' && github.event_name != 'schedule' && (github.ref_type == 'tag' || !inputs.uncached) }}
           # No saves (CI-01): the 6.3 GB darwin repository entry and the disk
           # cache entry a main push wrote filled the 10 GB repository cap and
           # evicted the Linux entries, and `Post Run setup-bazel` took 152 s
@@ -360,6 +376,23 @@ jobs:
             startup --host_jvm_args=-Xmx2g
             build --local_resources=cpu=1
             build --local_resources=memory=HOST_RAM*.15
+      # On the Mac mini (ops/mac-runner/) the caches live on its SSD between jobs, so it restores
+      # none from the Actions cache. The sandbox must be able to write the SSD's .TemporaryItems,
+      # where macOS puts the temporary files of a volume that is not the boot volume.
+      - name: Use the Mac mini's own caches
+        if: runner.environment == 'self-hosted'
+        run: |
+          printf '\n%s\n' "common --repository_cache=$HOME/.cache/bazel-repo" >> ~/.bazelrc
+          # The disk cache too, as the hosted runs restore one; schedule and `uncached` runs, none.
+          if [ "${{ github.event_name }}" != schedule ] && [ "${{ inputs.uncached }}" != true ]; then
+            printf '\n%s\n' "build --disk_cache=$HOME/.cache/bazel-disk" >> ~/.bazelrc
+          fi
+          volume="$(df "$HOME" | awk 'NR == 2 {print $NF}')"
+          case "$volume" in
+            / | /System/Volumes/Data) ;;
+            *) printf '\n%s\n' "common --sandbox_writable_path=$volume/.TemporaryItems" >> ~/.bazelrc ;;
+          esac
+          cat ~/.bazelrc
       - name: Test
         env:
           FOLDERS: ${{ matrix.folders }}

@@ -46,7 +46,7 @@ If `flutter build` works for you, here is what Bazel adds:
 
 | Platform | What you need |
 |---|---|
-| All | Bazel 9 or newer. The rules download Flutter 3.47.7 themselves, the default (the line the rules' users are on), or 3.50.1, the current stable line, with `flutter.toolchain(flutter_version = "3.50.1")` (see [Flutter SDK versions](docs/flutter-sdk-versions.md#release-lines)). |
+| All | Bazel 9 or newer. The rules download Flutter 3.47.7 themselves, the default (the line the rules' users are on), or 3.50.1, the current stable line, with `flutter.toolchain(flutter_version = "3.50.1")`, or 3.44.8, the 3.44 line (Dart 3.12.2) for apps not yet on 3.47, with `flutter.toolchain(flutter_version = "3.44.8")` (see [Flutter SDK versions](docs/flutter-sdk-versions.md#release-lines)). |
 | macOS | Xcode, for `rules_apple` and `rules_swift`. |
 | iOS | Xcode. The simulator needs no signing identity. A physical device does; see [Running on an iOS device](#running-on-an-ios-device). |
 | Android | The Android SDK with the packages the pin names, the NDK among them, at `ANDROID_HOME`. `ANDROID_NDK_HOME` only for native code on the Dart side (FFI, `package:jni`), through `rules_android_ndk` 0.1.5 or newer. Without the SDK, the other platforms still build. See [Android](#android). |
@@ -60,7 +60,7 @@ If `flutter build` works for you, here is what Bazel adds:
 
 ```starlark
 bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "0.43.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "0.44.0", repo_name = "rules_dart")
 
 archive_override(
     module_name = "ai_rules_flutter",
@@ -111,12 +111,12 @@ Two extensions cover the rest. A root-registered custom release (an older stable
 
 #### Overriding `rules_dart`
 
-`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/Mivr/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 0.43.0, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
+`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/Mivr/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 0.44.0, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
 
 To live at the heads instead of these releases (local development against a checkout of this repository), replace the two `archive_override` blocks with overrides onto your clone, which holds both modules. Because Bzlmod ignores module overrides in non-root modules, the overrides go in your root `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "ai_rules_dart", version = "0.43.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "0.44.0", repo_name = "rules_dart")
 
 git_override(
     module_name = "ai_rules_dart",
@@ -216,6 +216,8 @@ Bazel's compilation mode flag selects how the Dart is compiled:
 | `-c opt --@rules_flutter//flutter:profile` | Profile | AOT native code, stripped, with the Dart VM service | Measuring performance with DevTools |
 
 Note that a plain `bazel build` is a release build, not a debug one. That matters for [permissions](#release-builds-and-permissions).
+
+Running tests with `-c dbg` does not make them reuse the debug application's kernel modules. `flutter_application` and `flutter_test` compile separate modules for the same library, because their compiler flags and outputs differ; that is the cost of keeping the two apart (see ADR 0003).
 
 Profile mode is `flutter run --profile`: release-speed code that still serves the Dart VM service, so DevTools can record timelines and CPU profiles. It has no hot reload. Profile uses its own engine and gen_snapshot on every platform, downloaded the first time a profile build needs them, because the engine refuses a snapshot compiled for a different mode. The flag needs `-c opt`, and the build fails if it is set with any other `-c`. Like upstream Flutter, there is no profile mode for the iOS simulator: build profile for a physical device. A `.bazelrc` config saves typing:
 
@@ -494,7 +496,7 @@ What a plain consumer's module graph pulls in, by feature. Floors are what `rule
 
 | Feature | Modules | Notes |
 |---|---|---|
-| Every app | `ai_rules_dart` 0.43.0 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
+| Every app | `ai_rules_dart` 0.44.0 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
 | iOS / macOS bundles | `rules_apple` ≥ 4.5.3, `rules_swift`, `apple_support`, `rules_cc` | 4.5.3 is the proven floor: `e2e/min_versions` pins it exactly and builds both Apple legs. `rules_swift`/`apple_support` float to the graph's maxima (4.5.3 accepts Swift at compatibility level 3). |
 | Android (APK, bundle, AAR) | `rules_kotlin` ≥ 2.3.0, `rules_java` | The app's Android side is built from its pinned Gradle model with AGP's own tools, fetched by the hashes in the pin: no `rules_android`, no `rules_jvm_external`, no Maven lock file and no Go toolchain. `rules_kotlin` compiles the Kotlin of the app and its plugins on the standard library Gradle resolved; 2.3.0 is the oldest release whose compiler reads the Kotlin 2.4.0 of a Flutter 3.47 app, and each workspace declares the release it wants (`e2e/min_versions` builds on the floor). |
 | xtool Darwin backend (opt-in) | `llvm` 0.8.19, exec-host toolchain archive only | Needs only `flutter.darwin_sdk(url = ..., sha256 = ...)` or `flutter.darwin_sdk(path = ...)` in the root module — no other `MODULE.bazel` lines. Plain consumers fetch no LLVM archive and register no LLVM toolchain (see `docs/dependencies.md`). |
@@ -1532,7 +1534,7 @@ flutter_library(
 |---|---|
 | `srcs` | Dart source files. Required. |
 | `deps` | `dart_library` or `flutter_library` targets. |
-| `data` | The package's own files outside `lib/`: its `pubspec.yaml`, its licence, and the files its pubspec names (assets, fonts, shaders). An app whose pubspec depends on the package bundles them at `packages/<package_name>/...`, as `flutter build` does. See [Assets](docs/assets.md). |
+| `data` | The package's own files outside `lib/`: its `pubspec.yaml`, its licence, and the files its pubspec names (assets, fonts, shaders). The `flutter_library` macro adds its Bazel package's `pubspec.yaml`; a rule used directly must list it, or the assets of packages reached only through this one are not bundled. An app whose pubspec depends on the package bundles them at `packages/<package_name>/...`, as `flutter build` does. See [Assets](docs/assets.md). |
 | `package_name` | The Dart package name. Defaults to the last component of the Bazel package path. |
 | `language_version` | The Dart language version. By default, in a project of a `flutter.pub` lock (its directory, a workspace member, a `path:` package), the one `pub get` writes: the lower bound of `environment: sdk:` in `pubspec.yaml`. Otherwise, the one the libraries of the app's own package state; without one, the SDK's. A library and an app of one package that state different ones fail the build. |
 
@@ -1684,7 +1686,7 @@ Bazel's test protocol applies, as it does to `dart_test`:
 
 `flutter test` runs a test in the project's directory with the whole project readable, so a test opens `File('test/fixtures/user.json')` or compares against `goldens/x.png` by a path relative to it. Under Bazel a test sees only its inputs, which is what makes a cached pass mean something, so:
 
-- **Files under `test/` are `data` by default.** For a `flutter_test` in the Bazel package of a project the `flutter` extension knows (the directory of a `flutter.pub` lock, a member of its pub workspace, or one of its `path:` packages), every file under the project's `test/` that is not Dart source and not hidden, and is in that package, is `data` of the test with nothing in the BUILD file: JSON fixtures, goldens, text files. A directory of `test/` holding a BUILD file is a package of its own and is left out, and so are `failures/` directories (where stock writes golden diffs). The cost: every test of the package depends on every fixture, so editing one fixture reruns all of the package's tests; adding or removing a file under `test/` loads that package's BUILD file again, and no other.
+- **Files under `test/` are `data` by default.** For a `flutter_test` in the Bazel package of a project the `flutter` extension knows (the directory of a `flutter.pub` lock, a member of its pub workspace, or one of its `path:` packages), every file under the project's `test/` that is not Dart source and not hidden, and is in that package, is `data` of the test with nothing in the BUILD file: JSON fixtures, goldens, text files. A directory of `test/` holding a BUILD file is a package of its own and is left out, and so are `failures/` directories (where stock writes golden diffs). The cost: every test of the package depends on every fixture, so editing one fixture reruns all of the package's tests; adding or removing a file under `test/` loads that package's BUILD file again, and no other. `test_data = False` on a `flutter_test` leaves the fixtures out of its `data` (what it names in `data` stays; `flutter_test_config.dart` still joins `srcs`), so a fixture edit reruns only the tests that name it.
 - **Other project files go in `data`.** A test that reads the Android manifest, an `.arb` file or anything else outside `test/` names it:
 
   ```starlark
@@ -1751,6 +1753,21 @@ Two limits come from Flutter rather than from these rules:
 Each library in a `flutter_test` closure is compiled once into its own outline kernel (a separate, action-cached build action), and the test action links the entry module against those outlines and runs the resulting kernel under `flutter_tester`. Editing one library therefore recompiles only that library's outline plus the link — other libraries' outlines are reused.
 
 A test action re-runs only when its cache key changes. The key is the test kernel plus the `flutter_assets/` tree plus the runner binary plus the test env: editing a library that no test links, touching an asset no test bundles, or changing an unrelated target leaves a passing test cached.
+
+#### flutter_test_assets
+
+Every `flutter_test` with no `pubspec` writes the same debug `flutter_assets/` tree (the compiled framework shaders, empty manifests, and a `NOTICES` that differs only by the licensed packages in its closure), once per test. `flutter_test_assets` bundles that tree once, from its own `deps` and `pub_packages`, and the label flag `//flutter:test_assets` hands it to the tests:
+
+```
+flutter_test_assets(name = "test_assets", deps = ["@deps//:flutter"])
+```
+
+```
+# .bazelrc
+test --@rules_flutter//flutter:test_assets=//app:test_assets
+```
+
+The flag is opt-in; unset, every test bundles its own tree. With it set, a test shares the tree unless it has something of its own to bundle: a `pubspec`, `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number`, or code assets. Such a test bundles its own, as before. A test on the shared tree sees the shared target's `NOTICES`, not one built from its own closure; give the test a `pubspec`, or leave the flag unset, if it needs its own.
 
 #### flutter_prebuilt_test
 
@@ -2124,6 +2141,8 @@ flutter_application(
 ```
 
 `l10n.yaml` decides what is written, with the Flutter tool's defaults for any key it leaves out, and the tool's own gen-l10n writes it (in the asset tool, from the release's `flutter_tools`), so `header`, `nullable-getter`, `untranslated-messages-file`, `use-deferred-loading`, `format` and every other option apply as they do for stock. The files land at the paths stock writes them to (`output-dir`, by default `arb-dir`), under `bazel-bin`. In that package, `flutter_library` and `flutter_application` targets whose `srcs` or `main` is under `lib/`, `flutter_web_app`, and every `flutter_test` and `flutter_integration_test` depend on a library of them; a copy the stock tool wrote into the source tree is left out of `srcs`.
+
+A repository that commits the generated files and wants no generator in the build sets `gen_l10n = False` on the target (`flutter_library`, `flutter_application`, `flutter_test`, `flutter_web_app`, `flutter_integration_test`): it then compiles the committed files, gets no `_gen_l10n` or `_l10n` target and keeps `srcs` and `deps` as written. The default is `True`; in a package without `l10n.yaml` the attribute does nothing.
 
 Bazel needs the names of the generated files before analysis. The `flutter` extension finds every project with an `l10n.yaml` among the directories of the `flutter.pub` locks, the members of their pub workspaces and their `path:` packages, and reads `l10n.yaml`, the `.arb` files of `arb-dir` and their `@@locale` through the pinned `yaml2json`. An `.arb` file without `@@locale` gets its language from its name, as the tool takes it (`app_en`, `app_pt_BR`, `app_zh_Hant`); when the tool reads a name differently, the action fails naming the file, and adding `@@locale` to it settles it. Adding or removing an `.arb` file, or editing `l10n.yaml`, is seen by the next build; editing an `.arb` file's messages reruns only the gen-l10n action.
 

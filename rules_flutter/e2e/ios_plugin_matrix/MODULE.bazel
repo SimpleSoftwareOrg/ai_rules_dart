@@ -3,7 +3,7 @@
 module(name = "rules_flutter_ios_plugin_matrix")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "0.43.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "0.44.0", repo_name = "rules_dart")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "apple_support", version = "2.9.1")
 bazel_dep(name = "rules_apple", version = "5.2.0")
@@ -26,6 +26,7 @@ flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
 flutter.pub(
     name = "deps",
     lock = "//:pubspec.lock",
+    swiftpm_model = "//:swiftpm_model.json",
 )
 flutter.pub(
     name = "deps_pods",
@@ -42,7 +43,6 @@ use_repo(
     "deps__flutter_inappwebview_ios",
     "deps__google_maps_flutter_ios",
     "deps__google_mlkit_commons",
-    "deps__google_sign_in_ios",
     "deps__image_picker_ios",
     "deps__permission_handler_apple",
     "deps__sentry_flutter",
@@ -57,7 +57,6 @@ use_repo(
     "deps_pods__flutter_inappwebview_ios",
     "deps_pods__google_maps_flutter_ios",
     "deps_pods__google_mlkit_commons",
-    "deps_pods__google_sign_in_ios",
     "deps_pods__image_picker_ios",
     "deps_pods__permission_handler_apple",
     "deps_pods__sentry_flutter",

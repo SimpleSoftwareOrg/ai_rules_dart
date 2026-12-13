@@ -1,0 +1,13 @@
+name: ios_plugin_matrix_google_sign_in
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+# The second app of the matrix: google_sign_in_ios alone. Its package googlesignin-ios 9.x needs
+# gtm-session-fetcher 3.x, and firebase_messaging (the first app) needs 4.x to 5.x, so SwiftPM cannot
+# resolve the two in one app (stock Flutter fails the same way); see ../README.md.
+dependencies:
+  flutter:
+    sdk: flutter
+  google_sign_in_ios: 6.3.8

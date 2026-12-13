@@ -11,7 +11,7 @@
 # on the nightly) and some run only their macOS-gated tests.
 #
 # The macOS legs run on GitHub-hosted `macos-latest` (about 3 cores and 7 GB,
-# cold, and at most 5 macOS jobs at once for the whole account), so they come
+# cold; the organization runs at most 50 macOS jobs at once), so they come
 # in three tiers, listed in the `dedupe` job:
 #   core    5 legs (the longest, ios_pods, about 35 minutes; see below) cold: every push to main, every tag dispatch (the release
 #           proof) and every plain dispatch. Newest Flutter line (3.50.1) for
@@ -19,7 +19,7 @@
 #           building its four apps with one stock build, one Bazel server and one
 #           launch step (two legs built the stock app twice, and each leg compiled
 #           the pods; run 47601709802: 26.7 + 24.7 minutes).
-#   nightly 9 legs: the older line (3.47.7) with every stage (device builds,
+#   nightly 12 legs: the older line (3.47.7) with every stage (device builds,
 #           edit rounds), the iOS simulator test lane (integration_ios, which
 #           ran 37 minutes in core), and the workspaces whose coverage the core
 #           legs already give in part (FFI, the macOS apps, add-to-app, codegen,
@@ -31,7 +31,7 @@
 # cover everything ci.yaml's deferred macOS jobs run (hello_world's and
 # min_versions' Apple targets, plugin_example's mixed plugin, pub_scc's iOS
 # targets and the smoke spec here; codegen's --update-goldens check and
-# pub_scc's portable targets in e2e-linux-app and e2e-linux-pub-scc), so a push
+# pub_scc's portable targets in e2e-linux-app and e2e-linux-examples), so a push
 # CI run plus a Full run on the same commit prove as much as a dispatch of both.
 # Triggered on every push to main (one run at a time, newest commit wins:
 # see `concurrency`), nightly, or manually. A release reuses a passing main
@@ -73,7 +73,7 @@ on:
         type: choice
         options: [core, nightly, all]
       legs:
-        description: "`all` (default), or the core legs to run, comma separated (ios_pods, hello_world, ios_path_plugin, plugin_example, toolchains). Only those legs run, no Linux job; the run is titled `partial: <legs>` and is never a proof. Verification dispatches should pass this."
+        description: "`all` (default), or the core legs to run, comma separated (ios_pods, hello_world, ios_path_plugin, plugin_example, toolchains, swiftpm). Only those legs run, no Linux job; the run is titled `partial: <legs>` and is never a proof. Verification dispatches should pass this."
         required: false
         default: all
         type: string
@@ -135,8 +135,7 @@ env:
     - rules_flutter/e2e/**/android_model.json
 jobs:
   # Plans the macOS legs of this run (see "WHAT RUNS WHERE" above) and skips what is
-  # already proven: the macOS runners are the scarce ones (GitHub-hosted, at most 5 at once
-  # for the whole account, shared with Dart Full). The skip rests on
+  # already proven: a macOS leg is the slowest job there is (cold, 20 to 35 minutes). The skip rests on
   # .github/workflows/macos_skip.sh (tested by macos_skip_test.sh), which this job runs first:
   #   push      skips the core legs when the newest first-parent ancestor S0 whose push run
   #             passed its core legs differs from this commit only by paths
@@ -166,7 +165,7 @@ jobs:
   # Any other event always runs its core legs. Linux still runs nightly.
   dedupe:
     name: macOS plan (legs to run, already proven on this commit)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       actions: read
@@ -202,9 +201,13 @@ jobs:
           {"tier":"core","id":"hello_world","name":"hello_world (macOS app, iOS bundles)","named":"","generic":"hello_world:apple","timeout":75},
           {"tier":"core","id":"ios_path_plugin","name":"ios_path_plugin, Flutter 3.50.1 (simulator stages)","flutter":"3.50.1","stages":"core","named":" ios_path_plugin ","generic":"","timeout":75},
           {"tier":"core","id":"plugin_example","name":"plugin_example, ios_plugin_matrix","named":" ios_plugin_matrix ","generic":"plugin_example:all ios_plugin_matrix:all","timeout":75},
-          {"tier":"core","id":"toolchains","name":"toolchains (smoke, other_line, min_versions, pub_scc, apple_pin 3.50.1)","flutter":"3.50.1","named":" smoke other_line apple_pin ","generic":"min_versions:apple pub_scc:apple","timeout":75},
+          {"tier":"core","id":"toolchains","name":"toolchains (smoke, other_line, oldest_line, min_versions, pub_scc, swiftpm_model_reader, apple_pin 3.50.1)","flutter":"3.50.1","named":" smoke other_line oldest_line apple_pin swiftpm_model_reader ","generic":"min_versions:apple pub_scc:apple","timeout":75},
+          {"tier":"core","id":"swiftpm","name":"swiftpm (ios_spm_model, Flutter 3.47.7)","flutter":"3.47.7","named":" ios_spm_model ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_pods, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_pods ","generic":"","timeout":150},
+          {"tier":"nightly","name":"ios_spm, Flutter 3.47.7 (stock SwiftPM build against its description)","flutter":"3.47.7","named":" ios_spm ","generic":"","timeout":75},
+          {"tier":"nightly","name":"ios_mixed, Flutter 3.47.7 (pods and SwiftPM in one app)","flutter":"3.47.7","named":" ios_mixed ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
+          {"tier":"nightly","name":"ios_path_plugin, Flutter 3.44.8 (all stages)","flutter":"3.44.8","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
           {"tier":"nightly","name":"drive_ios, ios_example","named":" drive_ios ","generic":"drive_ios:all ios_example:all","timeout":150},
           {"tier":"nightly","name":"ffi_example","named":" ffi_example ","generic":"ffi_example:all","timeout":150},
           {"tier":"nightly","name":"ffi_plugin_example","named":"","generic":"ffi_plugin_example:all","timeout":150},
@@ -295,23 +298,37 @@ jobs:
             echo "matrix=$matrix"
             echo "count=$count"
           } | tee -a "$GITHUB_OUTPUT" >/dev/null
+  # macOS jobs run on the Mac mini while it is online (a fresh heartbeat), else on hosted macOS:
+  # runner-route.yaml. Pull requests never take it.
+  route:
+    permissions:
+      actions: read
+    uses: ./.github/workflows/runner-route.yaml
+    with:
+      macos: true
+      hosted: macos-latest
+      # Pushes to main only: the Mac mini runs only main's workflows (ops/mac-runner/README.md),
+      # and the nightly, dispatch and release-gate runs stay cold on hosted (its output bases
+      # persist between jobs, so they would replay test results).
+      self_hosted: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # Not behind an agent, which holds the Mac mini for as long as it works, and not in front of the
+      # next one: a pull request waits for that, and nothing waits for this run.
+      when_busy: hosted
   e2e-macos:
     defaults:
       run:
         working-directory: rules_flutter
     name: macOS ${{ matrix.tier }} (${{ matrix.name }})
-    needs: dedupe
+    needs: [dedupe, route]
     if: needs.dedupe.outputs.count != '0'
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
     # The core legs finish in about 20 to 35 minutes cold; the nightly legs rebuild
     # every workspace from scratch. The ceiling is only a guard.
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # The 5 macOS slots are shared with rules_dart (one job). A main push run
-      # and a tag dispatch take all 5 (core has 5 legs, all at once), the nightly 5, any other dispatch (a branch under
-      # test) 3.
-      max-parallel: ${{ (github.ref_type == 'tag' || github.event_name == 'push' || github.event_name == 'schedule') && 5 || 3 }}
+      # No `max-parallel`: the organization runs 50 macOS jobs at once, and every leg of every tier
+      # together is under 20. On the Mac mini its one Xcode runner takes them one after another.
       # The legs are listed in the `dedupe` job above, longest first.
       matrix: ${{ fromJSON(needs.dedupe.outputs.matrix) }}
     env:
@@ -327,8 +344,21 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: ${{ runner.environment != 'self-hosted' && env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
           cache-save: false
+      # On the Mac mini (ops/mac-runner/) the caches live on its SSD between jobs, so it restores
+      # none from the Actions cache. The sandbox must be able to write the SSD's .TemporaryItems,
+      # where macOS puts the temporary files of a volume that is not the boot volume.
+      - name: Use the Mac mini's own caches
+        if: runner.environment == 'self-hosted'
+        run: |
+          printf '\n%s\n' "common --repository_cache=$HOME/.cache/bazel-repo" >> ~/.bazelrc
+          volume="$(df "$HOME" | awk 'NR == 2 {print $NF}')"
+          case "$volume" in
+            / | /System/Volumes/Data) ;;
+            *) printf '\n%s\n' "common --sandbox_writable_path=$volume/.TemporaryItems" >> ~/.bazelrc ;;
+          esac
+          cat ~/.bazelrc
       # --test_output=errors so a failure's assertion reaches this log. Without
       # it the output stays in a test.log on the runner and is discarded with
       # the machine.
@@ -396,6 +426,10 @@ jobs:
         if: ${{ !cancelled() && contains(matrix.named, ' other_line ') }}
         working-directory: rules_flutter/e2e/other_line
         run: bazel test --test_output=errors //:widget_test //:web
+      - name: bazel test //:widget_test //:web (e2e/oldest_line)
+        if: ${{ !cancelled() && contains(matrix.named, ' oldest_line ') }}
+        working-directory: rules_flutter/e2e/oldest_line
+        run: bazel test --test_output=errors //:widget_test //:web
       # An Android build on a Mac host runs the darwin NDK, build-tools (aapt2,
       # d8, zipalign) and JDK, which no Linux job exercises. hello_world's
       # Android targets (the same query the legs exclude) build and test here.
@@ -418,16 +452,17 @@ jobs:
           cat "$RUNNER_TEMP/android_targets"
           bazel test --test_output=errors --skip_incompatible_explicit_targets --target_pattern_file="$RUNNER_TEMP/android_targets"
       # The macOS half of POD-2: build each plugin expected.json records as
-      # "ok" as the spoke's generated device library, one at a time. The step
-      # fails when image_picker_ios does not build: build_expected.json gates
-      # it as "ok", requiring exit 0, because POD-1 builds its
-      # image_picker_ios_objc target. The other expected-ok plugins are
-      # printed and recorded without gating yet, so a later item flips them
-      # in build_expected.json.
+      # "ok" as the spoke's generated device library, one at a time.
+      # build_expected.json names what each build must do; a plugin it does not
+      # name is recorded without a gate. All in one output base: with one of
+      # its own, every plugin built the tools again, and the twelve did not end
+      # in an hour on a hosted runner (run 49061474055). The verdicts are the
+      # same, only the report's counts then leave out what an earlier plugin
+      # fetched.
       - name: iOS plugin build matrix (e2e/ios_plugin_matrix)
         if: ${{ !cancelled() && contains(matrix.named, ' ios_plugin_matrix ') }}
         working-directory: rules_flutter/e2e/ios_plugin_matrix
-        run: python3 run_matrix.py
+        run: python3 run_matrix.py --shared-output-base
       - name: iOS plugin CocoaPods build matrix (e2e/ios_plugin_matrix)
         if: ${{ !cancelled() && contains(matrix.named, ' ios_plugin_matrix ') }}
         working-directory: rules_flutter/e2e/ios_plugin_matrix
@@ -473,6 +508,12 @@ jobs:
           "--command=Flutter 3.50.1, on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, on a Mac, an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, the apps without plugins build for the simulator"
+      # Swift packages built from `swiftpm_model.json` (docs/swiftpm-model.md), for the simulator.
+      - name: Run e2e/swiftpm_model_reader
+        if: ${{ !cancelled() && contains(matrix.named, ' swiftpm_model_reader ') }}
+        run: |
+          e2e/swiftpm_model_reader/check_fetches.sh bazel
+          bazel run //tools/e2e_runner -- --workspace=e2e/swiftpm_model_reader --bazel=bazel
       # The smoke spec, as ci.yaml's deferred e2e-macos-toolchain job runs it:
       # `bazel test //...` plus its red paths (the undeclared-import compile
       # must fail on the guard refusal).
@@ -493,6 +534,21 @@ jobs:
             echo "OUT=$RUNNER_TEMP/out"
             echo "FLUTTER_VERSION=${{ matrix.flutter }}"
           } >> "$GITHUB_ENV"
+      # An app whose plugins and their Swift packages come from `swiftpm_model.json`: build, the
+      # bundles against stock's, the closure, the action budgets, a start on the simulator. The spec
+      # runs only Bazel; the pin's `--check` reads what `flutter pub get` writes into the workspace.
+      - name: Run e2e/ios_spm_model
+        if: ${{ !cancelled() && contains(matrix.named, ' ios_spm_model ') }}
+        run: |
+          (cd e2e/ios_spm_model && flutter pub get)
+          bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --bazel=bazel
+      # One app with a plugin from SwiftPM packages and one from pods. Nightly: 22 min on a hosted runner,
+      # and each half has its per-merge leg (`swiftpm`, `ios_pods`).
+      - name: Run e2e/ios_mixed
+        if: ${{ !cancelled() && contains(matrix.named, ' ios_mixed ') }}
+        run: |
+          (cd e2e/ios_mixed && flutter pub get)
+          bazel run //tools/e2e_runner -- --workspace=e2e/ios_mixed --bazel=bazel
       # The pin (e2e/apple_pin): on a Mac without Docker `bazel run //:apple_pin` runs CocoaPods
       # with the runner's Ruby under the pin's own Gemfile.lock and must give the model the Linux
       # container wrote, byte for byte. The spec (current; the pin gives the model and Podfile.lock
@@ -784,17 +840,9 @@ jobs:
           # executable_of <.app directory>: its main binary.
           executable_of() { echo "$1/$(plutil -extract CFBundleExecutable raw "$1/Info.plist")"; }
 
-          # listing <.app directory>: a line per file, `path<TAB>contents`; a Mach-O file by its
-          # architectures and what it links.
-          listing() (
-            cd "$1" && find . -type f | LC_ALL=C sort | while read -r f; do
-              if file -b "$f" | grep -q 'Mach-O'; then
-                printf '%s\tmacho archs=%s links=%s\n' "$f" "$(lipo -archs "$f" 2> /dev/null | tr ' ' ',')" "$(otool -L "$f" | tail -n +2 | awk '{print $1}' | LC_ALL=C sort | tr '\n' ' ')"
-              else
-                printf '%s\t%s\n' "$f" "$(shasum -a 256 "$f" | cut -d' ' -f1)"
-              fi
-            done
-          )
+          # listing <.app directory>, shared with e2e/ios_spm (describe_app.sh).
+          # shellcheck source=/dev/null
+          . "$GITHUB_WORKSPACE/rules_flutter/tools/ios_bundle/listing.sh"
 
           # one_image <name> <target> <.app directory> <simulator|device> <flags...>: whether the code
           # of each pod is in exactly one image of the bundle. A pod's code is the defined external
@@ -1700,6 +1748,85 @@ jobs:
             echo "a stage failed, see stages.txt"
             exit 1
           fi
+      # ---- ios_spm: stock Flutter's default Swift Package Manager build of e2e/ios_spm against the
+      # description checked in next to it (expected_description.txt). Nightly only. No Bazel: the
+      # workspace has no rule, it is the reference. The check fails on the app without a resource
+      # bundle and without a plugin's class, shown on copies of this build.
+      - name: A stock build for the simulator, in SwiftPM mode (e2e/ios_spm)
+        if: contains(matrix.named, ' ios_spm ')
+        working-directory: rules_flutter/e2e/ios_spm
+        run: |
+          set -o pipefail
+          mkdir -p "$OUT"
+          bash check_test.sh 2>&1 | tee "$OUT/check-test.txt"
+          # The scripts run from the checkout: describe_app.sh sources ../../tools/ios_bundle.
+          SPM="$PWD"
+          cp -R . "$RUNNER_TEMP/spm"
+          cd "$RUNNER_TEMP/spm"
+          flutter precache --ios && flutter pub get
+          flutter config | grep -i 'swift-package-manager' || true
+          flutter build ios --simulator --debug 2>&1 | tee "$OUT/spm-build.log"
+          app=build/ios/iphonesimulator/Runner.app
+          "$SPM/describe_app.sh" "$app" ios/Runner/GeneratedPluginRegistrant.m > "$OUT/spm-description.txt"
+          # What the stock build resolved against what is checked in.
+          diff -r "$GITHUB_WORKSPACE/rules_flutter/e2e/ios_spm/ios/Runner.xcworkspace/xcshareddata/swiftpm" ios/Runner.xcworkspace/xcshareddata/swiftpm | tee "$OUT/package-resolved.diff" || true
+          diff "$GITHUB_WORKSPACE/rules_flutter/e2e/ios_spm/pubspec.lock" pubspec.lock | tee "$OUT/pubspec-lock.diff" || true
+      - name: The app against the description checked in (e2e/ios_spm)
+        if: contains(matrix.named, ' ios_spm ')
+        working-directory: rules_flutter/e2e/ios_spm
+        run: |
+          set -o pipefail
+          bash check_description.sh "$OUT/spm-description.txt" 2>&1 | tee "$OUT/spm-check.txt"
+      - name: The check fails when a resource bundle or a plugin is gone (e2e/ios_spm)
+        if: contains(matrix.named, ' ios_spm ')
+        working-directory: rules_flutter/e2e/ios_spm
+        run: |
+          SPM="$PWD"
+          cd "$RUNNER_TEMP/spm"
+          # A copy of the built app without one resource bundle.
+          rm -rf "$RUNNER_TEMP/spm-negative" && mkdir "$RUNNER_TEMP/spm-negative"
+          cp -R build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/spm-negative/Runner.app"
+          rm -rf "$RUNNER_TEMP/spm-negative/Runner.app/url_launcher_ios_url_launcher_ios.bundle"
+          "$SPM/describe_app.sh" "$RUNNER_TEMP/spm-negative/Runner.app" ios/Runner/GeneratedPluginRegistrant.m > "$RUNNER_TEMP/spm-negative/bundle.txt"
+          # The same app whose registrant no longer registers one plugin.
+          grep -v 'URLLauncherPlugin' ios/Runner/GeneratedPluginRegistrant.m > "$RUNNER_TEMP/spm-negative/Registrant.m"
+          "$SPM/describe_app.sh" build/ios/iphonesimulator/Runner.app "$RUNNER_TEMP/spm-negative/Registrant.m" > "$RUNNER_TEMP/spm-negative/plugin.txt"
+          for what in bundle plugin; do
+            if "$GITHUB_WORKSPACE/rules_flutter/e2e/ios_spm/check_description.sh" "$RUNNER_TEMP/spm-negative/$what.txt" "$GITHUB_WORKSPACE/rules_flutter/e2e/ios_spm/expected_description.txt" > "$OUT/spm-negative-$what.txt" 2>&1; then
+              echo "the check passed on the app without its $what"
+              exit 1
+            fi
+            cat "$OUT/spm-negative-$what.txt"
+          done
+          grep -q '^-url_launcher_ios_url_launcher_ios.bundle' "$OUT/spm-negative-bundle.txt"
+          grep -q '^-URLLauncherPlugin' "$OUT/spm-negative-plugin.txt"
+      # The same night's stock app against the one the rules build from `swiftpm_model.json`: a
+      # difference that compare/allowlist.tsv does not explain fails, so does an entry that explains
+      # nothing any more. The per-merge leg `swiftpm` runs the app's own spec.
+      - name: The rules-built app against this stock build (e2e/ios_spm/compare)
+        if: ${{ !cancelled() && contains(matrix.named, ' ios_spm ') }}
+        working-directory: rules_flutter/e2e/ios_spm_model
+        run: |
+          set -o pipefail
+          (cd ../ios_spm && bazel test //compare:compare_test)
+          flutter pub get
+          bazel build //:app -c dbg --ios_multi_cpus=sim_arm64
+          rm -rf "$RUNNER_TEMP/spm-rules" && mkdir "$RUNNER_TEMP/spm-rules"
+          unzip -q bazel-bin/app.ipa -d "$RUNNER_TEMP/spm-rules"
+          ../ios_spm/describe_app.sh "$RUNNER_TEMP/spm-rules/Payload/app.app" ios/Runner/GeneratedPluginRegistrant.m > "$OUT/spm-rules-description.txt"
+          ../ios_spm/compare/compare.sh "$OUT/spm-description.txt" "$OUT/spm-rules-description.txt" ../ios_spm/compare/allowlist.tsv ../../docs 2>&1 | tee "$OUT/spm-compare.txt"
+      - name: The ios_spm verdict
+        if: always() && contains(matrix.named, ' ios_spm ')
+        run: |
+          {
+            echo "## ios_spm on Flutter $FLUTTER_VERSION"
+            for f in check-test.txt spm-check.txt package-resolved.diff pubspec-lock.diff spm-negative-bundle.txt spm-negative-plugin.txt spm-compare.txt; do
+              echo "### $f"
+              echo '```'
+              if [ -f "$OUT/$f" ]; then head -80 "$OUT/$f" | cut -c1-300; else echo "(no $f)"; fi
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
       # ---- ios_path_plugin: a plugin of the workspace (taken by `path:`) whose pod is built from the
       # pinned model in its own package, beside a hosted plugin (docs/apple-model.md). Stages: A the
       # stock build; B every pod compiles; C1, C2 the app unsigned and signed ad hoc, C3 with every
@@ -1731,6 +1858,11 @@ jobs:
             sed -i '' -e "s|flutter_version = \"3.47.7\"|flutter_version = \"$FLUTTER_VERSION\"|" \
               -e "s|lock = \"//:pubspec.lock\"|lock = \"//$line:pubspec.lock\"|" MODULE.bazel
             sed -e 's|path: "../plugins/path_greeter"|path: "plugins/path_greeter"|' "$line/pubspec.lock" > pubspec.lock
+            # A line whose Dart is older than the root pubspec's floor (3.44: Dart 3.12) has its own
+            # pubspec, written for its directory as its lock is.
+            if [ -f "$line/pubspec.yaml" ]; then
+              sed -e 's|path: ../plugins/path_greeter|path: plugins/path_greeter|' "$line/pubspec.yaml" > pubspec.yaml
+            fi
           fi
           grep -n 'flutter_version\|lock = ' MODULE.bazel
           mkdir -p "$RUNNER_TEMP/out"
@@ -2603,7 +2735,7 @@ jobs:
     outputs:
       # "true" for a partial run (a dispatch with `legs`): never a proof.
       partial: ${{ needs.dedupe.outputs.partial }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
       # Unmistakable: the summary and the `partial` output say so, and the run is titled `partial: ...`.

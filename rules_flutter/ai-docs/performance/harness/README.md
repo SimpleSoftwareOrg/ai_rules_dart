@@ -18,6 +18,7 @@ they should become part of the repository.
 | `suite.py` | `suite.py <rules_flutter checkout> <label> [analysis] [build] [test] [lint] [--size small\|full] [--rules-dart <checkout>] [--publish]`. Generates fresh workspaces under the bench root, runs the scenarios, writes `results/<label>.json`. |
 | `bump.py` | The body-only edit `suite.py` applies to `packages/pkg0/lib/src/f0.dart`: `var total = N;` becomes `N+1`. |
 | `prof.py` | Per-mnemonic action count and CPU seconds from a `--profile` trace. Also importable: `summarize()`. |
+| `ios_spm_vs_stock.py` | `ios_spm_vs_stock.py [--runs 5] [--profile]`: the rules-built iOS app against stock `flutter build ios`, eleven cases, one command (macOS). See `../ios-spm-vs-stock.md`. |
 | `table.py` | `table.py <label> [<label> ...]` prints result files side by side as a Markdown table. |
 
 Adapted from rules_dart's harness: `prof.py` and `table.py` keep its behaviour

@@ -243,22 +243,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.13.0"
-  google_sign_in_ios:
-    dependency: "direct main"
-    description:
-      name: google_sign_in_ios
-      sha256: b8efb315c778390f1b1c4fc14d74c42784dd9ee0c1d0c26b13f30b46826319ad
-      url: "https://pub.dev"
-    source: hosted
-    version: "6.3.8"
-  google_sign_in_platform_interface:
-    dependency: transitive
-    description:
-      name: google_sign_in_platform_interface
-      sha256: "7f59208c42b415a3cca203571128d6f84f885fead2d5b53eb65a9e27f2965bb5"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.1.0"
   http:
     dependency: transitive
     description:

@@ -1,0 +1,119 @@
+schema: mivr-e2e-spec/1
+# Needs macOS (the simulator build and start). See README.md for what each command shows.
+# Run `flutter pub get` in this directory first: the runner starts only bazel, and `--check` reads the
+# gitignored `.flutter-plugins-dependencies` that it writes (the runner stages the directory as it is).
+commands:
+  - name: swiftpm_pin --check passes on the committed model (no Swift needed)
+    run: bazel run //:swiftpm_pin -- --check
+    expect:
+      exit_code: 0
+  - name: the app builds for the simulator
+    os: [macos]
+    # The one build from nothing of this spec: it fills the disk cache (`<tmp>/swiftpm_disk_cache`) that every
+    # later build from a new output base takes its actions from.
+    run: bazel run //:check_app -- build
+    expect:
+      exit_code: 0
+  - name: the linked binary has FirebaseCore's symbols and both plugins, and the runner registers them
+    os: [macos]
+    run: bazel run //:check_app -- symbols
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'symbol +[FIRApp configure]'
+        - 'symbol +[FLTFirebaseMessagingPlugin registerWithRegistrar:]'
+        - 'registrant names FLTFirebaseCorePlugin'
+        - 'registrant names FLTFirebaseMessagingPlugin'
+  - name: the app holds the resource bundle of every reached target that has resources
+    os: [macos]
+    run: bazel run //:check_app -- bundles
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'bundle Firebase_FirebaseCore.bundle'
+        - 'bundle firebase_messaging_firebase_messaging.bundle'
+        - 'bundle files: 15 privacy manifests'
+        - 'bundle nanopb_nanopb.bundle'
+        - 'bundle Promises_FBLPromises.bundle'
+  - name: the app starts on the simulator, stays up, and FirebaseCore answers
+    os: [macos]
+    run: bazel run //:check_app -- start
+    expect:
+      exit_code: 0
+      output_contains: 'started and running'
+  - name: no action belongs to a target outside the closure of the two plugins
+    os: [macos]
+    run: bazel run //:check_app -- closure
+    expect:
+      exit_code: 0
+      output_contains: 'all reached by the two plugins'
+      output_not_contains:
+        - Analytics
+        - Firestore
+  - name: the action count of each mnemonic is within actions_budget.txt
+    os: [macos]
+    run: bazel run //:check_app -- actions
+    expect:
+      exit_code: 0
+      output_contains: 'within actions_budget.txt'
+  # The runner stages the workspace with a new, empty output base, so the first build of this spec ran
+  # every action (only the downloads were cached). The same build again changes nothing.
+  - name: the same build again runs one action
+    os: [macos]
+    # `check_app -- again` repeats the first build with its flags (`--disk_cache` too: without it Bazel runs every
+    # action again) and reads the count from that build's own output; a plain `bazel run` prints "1 total action"
+    # for the check itself, so only the line the check prints proves it.
+    run: bazel run //:check_app -- again
+    expect:
+      exit_code: 0
+      output_contains: 'the same build again: 1 action ran'
+  # A new, empty output base: nothing analysed before, only the downloads (the repository cache) and the
+  # actions of the disk cache. The second build changes nothing (this is also the check that a second build
+  # runs no action).
+  - name: a build from nothing runs its actions, and the same build again runs none
+    os: [macos]
+    run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- fresh
+    expect:
+      exit_code: 0
+      output_contains: 'the same build again: 0 actions ran'
+  # The action tests of the model's build (docs/swiftpm-model.md, slice 8), `tests/swiftpm_actions`:
+  # each is a measurement of this app, and `tests/swiftpm_actions/test` shows each assertion fail when
+  # its property is broken.
+  - name: an edit of one Swift file of a plugin recompiles that module, importers only if its interface changed, no package
+    os: [macos]
+    run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- edit
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'edit of a body: 1 actions ran'
+        - 'ok: edit'
+  - name: new sources of one package run that package and its dependents only
+    os: [macos]
+    run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- package
+    expect:
+      exit_code: 0
+      output_contains: 'ok: package'
+  - name: the action count of each mnemonic is at most 5 % above the first measurement (tests/swiftpm_actions/lib/shape_budget.dart)
+    os: [macos]
+    run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- shape
+    expect:
+      exit_code: 0
+      output_contains: 'ok: shape'
+  - name: the app from two directories has equal action keys and no checkout path, home or host name
+    os: [macos]
+    run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- cache
+    expect:
+      exit_code: 0
+      output_contains: 'ok: cache'
+  - name: no compile of a package of the model is kept from the remote cache
+    os: [macos]
+    run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- requirements
+    expect:
+      exit_code: 0
+      output_contains: 'ok: requirements'
+  - name: an app without a model has the action counts it had on main
+    os: [macos]
+    run: bazel run @rules_flutter//tests/swiftpm_actions:actions_check -- no-model --app=e2e/ios_path_plugin --base=origin/main
+    expect:
+      exit_code: 0
+      output_contains: 'ok: no-model'

@@ -41,12 +41,16 @@ A `dart.toolchain(...)` request from the root module takes precedence over
 requests from dependencies (rules_dart's included), even when the root's version
 is older; with no root request, the highest requested version is selected.
 
-The SDKs this release lists are two stable lines: the current one, Dart 3.14.2, 3.14.1 and 3.14.0 (the Dart of
-Flutter 3.50.1), and the previous one, Dart 3.13.5 (the Dart of Flutter 3.47.7), selected with
-`dart.toolchain(dart_version = "3.13.5")`. A workspace that names no version gets 3.14.2: Dart 3.11.0 to 3.13.7
-miscompile an AOT loop that reads through a null test (dart-lang/sdk#63413, fixed in 3.14.0). Every rule works on each of them. On 3.13
+The SDKs this release lists are three stable lines: the current one, Dart 3.14.2, 3.14.1 and 3.14.0 (the Dart of
+Flutter 3.50.1), the previous one, Dart 3.13.5 (the Dart of Flutter 3.47.7), selected with
+`dart.toolchain(dart_version = "3.13.5")`, and Dart 3.12.2 (the Dart of Flutter 3.44.8), selected with
+`dart.toolchain(dart_version = "3.12.2")`. A workspace that names no version gets 3.14.2: Dart 3.11.0 to 3.13.7
+miscompile an AOT loop that reads through a null test (dart-lang/sdk#63413, fixed in 3.14.0). Every rule works on each of them. On 3.12 and 3.13
 `dart_format` runs the SDK's own `dart format`, since the formatter built into
 the rules is 3.14's; on 3.14 it formats in process, as 3.14's `dart format` does.
+On 3.12 `dart_analyze` runs the SDK's own `dart analyze` (see
+[Static analysis and formatting](#static-analysis-and-formatting)): a lint rule that SDK does not know is reported, so
+use a lint set made for 3.12.
 
 ## Usage
 
@@ -236,10 +240,12 @@ compiles the whole program with `gen_kernel` instead; only the rule set's own
 tools need it.
 
 `dart_binary(compile_mode = "auto")` takes its mode from the build. With
-`--@rules_dart//dart:auto_binary_mode=kernel` (default `exe`) it is a linked
-kernel in `fastbuild` and `dbg`, and an `exe` in `opt`; with the default setting
-it is an `exe` everywhere, so a repo can set `auto` in its binary macro and let
-each developer opt in from `.bazelrc.user`. The resolved mode names the output
+`--@rules_dart//dart:auto_binary_mode=kernel` (the default) it is a linked
+kernel behind a native launcher in `fastbuild` and `dbg`, and an `exe` in `opt`;
+with `--@rules_dart//dart:auto_binary_mode=exe` it is an `exe` everywhere. A
+binary that does not say `auto` keeps its own mode (`exe` by default). Moving to
+the default is a breaking change for an `auto` binary: see
+[the dev loop](docs/dev-loop.md#migrating-to-the-kernel-default). The resolved mode names the output
 (`app.dill` or `app`), `DartCompileInfo.compile_mode`, and which refusals apply.
 
 `exe` and `aot-snapshot` binaries link per-library kernel modules by default
@@ -850,6 +856,37 @@ Both run as persistent workers that keep state between requests:
   within 1024 MB: enough for an app of about 60k files, whose kernels come to
   about 850 MB. Set another budget with
   `--worker_extra_flag=DartKernelLink=--max-cache-mb=N`.
+- The analyzer worker of the `dart_analyze` aspect (`DartAnalyze` and
+  `DartAnalyzerSummary`; `DartAnalyzeBig` and `DartAnalyzerSummaryBig` for a
+  package of 2,048 or more sources) keeps the analyzer's parsed units, linked
+  libraries and diagnostics, within 1024 MB
+  (`--worker_extra_flag=DartAnalyze=--analysis-cache-mb=N`, `0` turns it off).
+  It keeps each package of 1,024 or more files
+  (`--analysis-session-min-files=N`) open between builds, so a body edit in a
+  20,000-file package is checked in about a quarter of a second, within
+  30,000 files per worker (`--analysis-session-files=N`, about 25 KB each,
+  and 1,600 more per package), and writes a package's summary again only
+  when an edit changed its API; the summary worker keeps such a package
+  open the same way. With
+  `--analysis-cache-dir=/absolute/dir` (and `--analysis-cache-dir-mb=N`, 4096
+  by default) it also keeps its entries on disk, so a new worker, after
+  `bazel shutdown` or a changed flag, starts from them.
+  `--verify-analysis-cache` checks every request against one run without any
+  of it and fails the request when the two differ.
+  `--worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies` turns on the
+  analyzer's fine-grained dependencies in analyze requests: a library keeps its
+  diagnostics while the declarations it uses did not change, so an edit that
+  adds a declaration to a file 18,000 others import is checked in about 0.9 s
+  instead of 5 s, and an API edit in a dependency package re-checks only the
+  libraries that use what changed. The same flag for `DartAnalyzerSummaryBig`
+  links again only those of the edited package for its summary; with both, an
+  API edit in a dependency of 9,000 files takes 1.1 s instead of 6 s. It opens a
+  package about 20% slower (10.2 s instead of 8.5 s in the worker for 20,000
+  files; 15 s after `bazel shutdown` with `--analysis-cache-dir`, against 9.5 s),
+  so it pays where workers live long; `consumer_big_module.bazelrc` turns on
+  both.
+  `consumer_big_module.bazelrc` gives the big pools one worker each with a
+  larger budget.
 
 A build is slow when that state is dropped, so the workers can say when and
 why:
@@ -859,6 +896,10 @@ why:
 build:worker_timing --worker_extra_flag=DartKernel=--worker-timing
 build:worker_timing --worker_extra_flag=DartKernelBig=--worker-timing
 build:worker_timing --worker_extra_flag=DartKernelLink=--worker-timing
+build:worker_timing --worker_extra_flag=DartAnalyze=--worker-timing
+build:worker_timing --worker_extra_flag=DartAnalyzeBig=--worker-timing
+build:worker_timing --worker_extra_flag=DartAnalyzerSummary=--worker-timing
+build:worker_timing --worker_extra_flag=DartAnalyzerSummaryBig=--worker-timing
 ```
 
 `bazel build --config=worker_timing //app` then writes one line per request to
