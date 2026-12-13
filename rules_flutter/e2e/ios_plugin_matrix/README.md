@@ -25,9 +25,9 @@ and the two runners' self-tests), then one command per pinned plugin and hub:
 - A spoke whose Apple side resolves is queried (`bazel query
   @deps__<plugin>//:all`) and the query must succeed.
 - A spoke the rules refuse is refused where an Apple build reaches it, not at fetch. In SwiftPM mode the hub
-  reads `swiftpm_model.json` (see "Two apps"), so only `stripe_ios` is refused: `bazel build --nobuild
-  --platforms=...ios_arm64 @deps__stripe_ios//:stripe_ios_apple_ios` fails naming its resource
-  `Resources/StripeiOS.xcassets`, which `process` compiles in stock SwiftPM and this build does not (slice 5).
+  reads `swiftpm_model.json` (see "Two apps"), so none is refused: `bazel build --nobuild
+  --platforms=...ios_arm64 @deps__stripe_ios//:stripe_ios_apple_ios` succeeds, its `Resources/StripeiOS.xcassets`
+  compiled by rules_apple's `apple_resource_bundle`.
   In CocoaPods mode eight plugins are refused with the unresolved pod and its locked version in the message,
   `sentry_flutter` (which ships no podspec) with the SwiftPM reason, and `flutter_inappwebview_ios`, in both
   modes and where an Apple build reaches it (not at fetch), because its podspec declares resources. Four
@@ -150,11 +150,15 @@ Measured on a Mac (arm64, Xcode 27.2, Swift 6.4.2), 4 min 20 s for the 12 builds
 
 | plugin | repositories | actions | SwiftPM repositories |
 |---|---|---|---|
-| firebase_core | 109 | 291 | 3 |
+| firebase_core | 111 | 291 | 3 |
 | firebase_auth | 112 | 296 | 5 |
 | firebase_messaging | 112 | 295 | 5 |
 | image_picker_ios, webview_flutter_wkwebview, url_launcher_ios, permission_handler_apple | 105 | 287 to 289 | 0 |
 | google_sign_in_ios (second app) | 115 | 290 | 7 |
+| stripe_ios (its asset catalogs compiled by rules_apple) | 107 | 318 | 1 |
+
+`stripe_ios` is `ok` and gated by `build_expected.json`: `REPORT stripe_ios: repositories=107 actions=318
+swiftpm_repositories=1` and `PASS stripe_ios` (Xcode 27.2, Swift 6.4.2, `run_matrix.py` with only that plugin, 1 min).
 
 `cloud_firestore` and `sentry_flutter` are `ok` in `expected.json` (nothing refuses them) and their builds fail
 in the compiler, which `build_expected.json` gates by the diagnostic: `cloud_firestore`, `declaration of

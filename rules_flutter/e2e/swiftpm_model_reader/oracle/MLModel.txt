@@ -1,0 +1,6 @@
+Info.plist
+Tiny.mlmodelc
+Tiny.mlmodelc/analytics
+Tiny.mlmodelc/analytics/coremldata.bin
+Tiny.mlmodelc/coremldata.bin
+Tiny.mlmodelc/metadata.json
