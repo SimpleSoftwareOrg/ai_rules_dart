@@ -410,7 +410,9 @@ and so it is here:
 Wall times against stock are in [`ai-docs/performance/ios-spm-vs-stock.md`](../ai-docs/performance/ios-spm-vs-stock.md)
 (slice 11), measured on the two-plugin app, not the #230 reference app. With a warm disk cache, nothing
 changed and one Dart edit the rules are faster; a clean build with only the downloads present is slower.
-The one-Swift-edit and plugin-added cases are measured for stock only.
+One Swift edit in a path plugin takes the rules 2.5 s (a comment) and 3.6 s (a public signature) against stock's
+10.3 s and 10.4 s. One plugin added takes 9.1 s (pin 5.5 s, build 3.8 s) against stock's 12.6 s, and one of the five
+rules runs took 22.0 s.
 
 ## Slices
 
