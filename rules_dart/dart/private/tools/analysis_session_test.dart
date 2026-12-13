@@ -34,6 +34,9 @@ final Directory _sdkDir = File(Platform.resolvedExecutable).parent.parent;
 /// One request's result.
 typedef _Run = ({int code, String printed, Uint8List? stamp, String timing});
 
+/// The texts of a dependency's libraries and of a target's files.
+typedef _Sources = ({Map<String, String> libraries, Map<String, String> files});
+
 /// A request after edits of some libraries of its dependency and [files].
 typedef _Ask = Future<_Run> Function({
   String? libP,
@@ -529,14 +532,25 @@ void main() {
         }
 
         var few = 0;
+        _Sources beforeLast = (libraries: {...now}, files: {...t.files});
         for (var step = 0; step < 30; step++) {
           final edits = <String>[];
-          final int kind = random.nextInt(5);
+          final int kind = random.nextInt(6);
+          final _Sources last = (libraries: {...now}, files: {...t.files});
+          if (kind == 5) {
+            edits.add('undo');
+            now.addAll(beforeLast.libraries);
+            t.files.addAll(beforeLast.files);
+            await summarizeLibraries(dep, now);
+          }
+          beforeLast = last;
           if (kind < 3) {
             edits.add(edit(apiEditVariants, now));
             await summarizeLibraries(dep, now);
           }
-          if (kind > 1) edits.add(edit(userEditVariants, t.files));
+          if (kind > 1 && kind < 5) {
+            edits.add(edit(userEditVariants, t.files));
+          }
           if (kind == 4) edits.add(edit(userEditVariants, t.files));
           printOnFailure('step $step\n${edits.join('\n')}');
           final _Run r = await runBoth(t, cache);
@@ -704,6 +718,49 @@ void main() {
       return await runBoth(t, cache);
     };
   }
+
+  test('after an edit that broke its users is undone, the next one asks for '
+      'none of them', () async {
+    const hub = 'int h() => 1;\n';
+    final _Ask ask = indirect('undone', {
+      'h.dart': hub,
+      for (var i = 0; i < 4; i++)
+        'u$i.dart':
+            "import 'h.dart';\nimport 'package:dep/x.dart';\n"
+            'int u$i() => h() + o.m();\n',
+    });
+    expect((await ask()).code, 0);
+    expect((await ask(files: {'h.dart': "String h() => '';\n"})).code, 1);
+    expect((await ask(files: {'h.dart': hub})).code, 0);
+    _Run asked = await ask(files: {'h.dart': '${hub}int more() => 1;\n'});
+    expect(_count(asked.timing, 'affected'), 1);
+
+    // Also when another library they use changed before it was undone.
+    const more = '${hub}int more() => 1;\n';
+    expect((await ask(files: {'h.dart': 'bool h() => true;\n'})).code, 1);
+    expect((await ask(files: {'h.dart': 'num? h() => 1;\n'})).code, 1);
+    await ask(libP: 'class P {\n  int m() => 1;\n}\nint unused() => 1;\n');
+    final _Run undone = await ask(files: {'h.dart': more});
+    expect(undone.code, 0);
+    expect(_count(undone.timing, 'misses'), 0);
+    asked = await ask(files: {'h.dart': '${hub}int other() => 1;\n'});
+    expect(_count(asked.timing, 'affected'), 1);
+  });
+
+  test('a session answers when a library becomes a part of one that does not '
+      'include it, and one again', () async {
+    const library = 'int part() => 1;\n';
+    const part = "part of 'own.dart';\nint part() => 1;\n";
+    final _Ask ask = indirect('lonely', {
+      'own.dart': 'int own() => 1;\n',
+      'part.dart': library,
+    });
+    expect((await ask()).code, 0);
+    for (var i = 0; i < 2; i++) {
+      await ask(files: {'part.dart': part});
+      expect((await ask(files: {'part.dart': library})).code, 0);
+    }
+  });
 
   test('a session asks again for findings made from what requirements do '
       'not say', () async {
