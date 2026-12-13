@@ -86,6 +86,16 @@ release matching that SDK's analyzer, in a dedicated pub hub for the summary
 tool only; the codegen shims stay on 13.3.0. When the default SDK moves, the
 linter must be re-vendored and the pin moved.
 
+**Declarations read from a summary get the made-up offset 0 (agent, #335).** A
+summary has no offsets, or an edit of a body or a comment in a dependency would
+change it and re-run every dependent. But the analyzer drops an error, or
+throws, when a declaration it wants to name in a context message has none. The
+tool gives them one as it reads the summary (`summary_offsets.dart`), so no
+summary, input or cache key holds it. It must never print a place in a
+dependency: it prints no context messages. The other way, carrying the analyzer's
+informative data next to each summary, costs an input that changes with every
+edit.
+
 **Linter vendored from the analyzer 13.3.0 publish commit, not tag 3.13.5
 (agent).** rules_dart's `pub` extension allows one version of each package per
 module, so a separate analyzer 14.1.0 hub for the summary tool is impossible

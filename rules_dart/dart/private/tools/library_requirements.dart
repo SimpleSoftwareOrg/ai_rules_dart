@@ -23,6 +23,7 @@ import 'package:analyzer/src/util/performance/operation_performance.dart'
     show OperationPerformanceImpl;
 
 import 'analysis_cache.dart' show SaltedByteStore, StoredEntry;
+import 'library_loading.dart' show loadLibrary;
 
 /// What the linked cycles and the diagnostics of a session's libraries
 /// require of other libraries.
@@ -192,7 +193,7 @@ final class LibraryRequirements {
         loaded.add(cycle);
         _signatures[_digestKey(cycle)] = cycle.nonTransitiveApiSignature;
         _loading = cycle;
-        await driver.getUnitElement(cycle.libraries.first.file.path);
+        loadLibrary(driver, cycle.libraries.first.file.path);
         _loading = null;
         final LinkedElementFactory factory =
             driver.libraryContext.elementFactory;

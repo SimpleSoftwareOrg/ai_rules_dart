@@ -102,7 +102,7 @@ const int defaultSessionOverheadFiles = 1600;
 const String _unlinkedSuffix = '.unlinked2';
 
 /// Bumped whenever what goes into a salt changes meaning.
-const String _saltFormat = 'rules_dart-analysis-cache-1';
+const String _saltFormat = 'rules_dart-analysis-cache-2';
 
 /// An LRU byte store bounded by the total length of its values, backed by a
 /// [DiskTier] when one is given.
