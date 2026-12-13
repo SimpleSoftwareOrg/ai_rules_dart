@@ -129,6 +129,10 @@ not overstate the Swift worker cost. How large the Swift worker share is
 remains unmeasured; run the 1b measurement on a runner with more CPUs before
 deciding on a follow-up.
 
+The cache that avoids the Swift worker compile is described in
+[docs/ios-build-cache.md](../../docs/ios-build-cache.md). The Swift-worker share is still unmeasured on a
+released-tools setup; that is a macOS measurement, tracked in #304.
+
 What was not measured there (each tool group alone, stock and a plugin-less app on that runner, a released prebuilt
 tool set) is left to #304.
 
