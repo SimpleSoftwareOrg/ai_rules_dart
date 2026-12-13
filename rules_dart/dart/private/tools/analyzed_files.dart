@@ -43,6 +43,8 @@ import 'package:glob/glob.dart';
 import 'package:path/path.dart' as p;
 import 'package:pub_semver/pub_semver.dart' show Version;
 
+import 'library_loading.dart' show libraryOfFile;
+
 const _optionsBasename = 'analysis_options.yaml';
 
 /// The first Dart SDK whose `package:glob` is 2.2.0, as the pinned one is.
@@ -208,12 +210,9 @@ final class AnalyzedFiles {
       (p.isWithin(project, path) &&
           (_inStaged[p.dirname(path)] ??= _isStaged(p.dirname(path))));
 
-  /// The files of the library that the driver analyzes [path] as a part of, or
-  /// as if it were one.
-  List<FileState> _analyzedWith(String path) {
-    final FileKind kind = context.driver.fsState.getFileForPath(path).kind;
-    return (kind.library ?? kind.asLibrary).files;
-  }
+  /// The files of the library that the driver analyzes [path] with.
+  List<FileState> _analyzedWith(String path) =>
+      libraryOfFile(context.driver, path).files;
 
   /// Whether [path] is analyzed with a file that the walk finds in the
   /// workspace and that is not one of [found], whose libraries are known.

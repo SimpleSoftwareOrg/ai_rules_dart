@@ -47,6 +47,8 @@ import 'package:analyzer/src/dart/analysis/file_state.dart'
     show FileKind, FileState, LibraryFileKind, PartIncludeWithFile;
 import 'package:analyzer/src/dart/analysis/library_context.dart'
     show LibraryContext;
+import 'package:analyzer/src/dart/analysis/library_graph.dart'
+    show LibraryCycle;
 import 'package:analyzer/src/dart/analysis/session.dart'
     show AnalysisSessionImpl;
 import 'package:analyzer/src/dart/analysis/unlinked_api_signature.dart'
@@ -58,6 +60,8 @@ import 'package:analyzer/src/dart/element/element.dart'
 import 'package:analyzer/src/dart/element/type.dart' show InterfaceTypeImpl;
 import 'package:analyzer/src/fine/library_manifest.dart'
     show LibraryManifestHandle;
+import 'package:analyzer/src/fine/requirements.dart'
+    show globalResultRequirements;
 // ignore: implementation_imports
 import 'package:analyzer/src/generated/source.dart'
     show SourceFactory, UriResolver;
@@ -65,7 +69,6 @@ import 'package:analyzer/src/summary/api_signature.dart' show ApiSignature;
 // ignore: implementation_imports
 import 'package:analyzer/src/summary/package_bundle_reader.dart'
     show InSummaryUriResolver;
-import 'package:analyzer/src/summary2/bundle_reader.dart' show BundleReader;
 import 'package:analyzer/src/summary2/bundle_writer.dart' show BundleWriter;
 import 'package:analyzer/src/summary2/linked_element_factory.dart'
     show LinkedElementFactory;
@@ -87,8 +90,10 @@ import 'analyzed_files.dart';
 import 'analyzer_summary_lints.dart';
 import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
+import 'library_loading.dart';
 import 'library_requirements.dart';
 import 'project_layout.dart';
+import 'summary_offsets.dart';
 
 const _optionsBasename = 'analysis_options.yaml';
 const _packageConfig = '.dart_tool/package_config.json';
@@ -961,6 +966,7 @@ Future<int> _summarizeFromSession(
     final int code = await _finishStagedSummary(
       session.args,
       session.opened,
+      errSink: errSink,
       cache: cache,
       onApiSignatures: (Map<String, Uint8List> byStaged) =>
           _recordSummary(session.args, identity, byStaged, cache),
@@ -1281,6 +1287,7 @@ Future<int> _summarizeStaged(
     final int code = await _finishStagedSummary(
       args,
       opened,
+      errSink: errSink,
       cache: cache,
       onApiSignatures: onApiSignatures,
       dispose: keep == null,
@@ -1418,24 +1425,25 @@ typedef _SummaryOpened = ({
     withFineDependencies: fine,
   );
   _installFileAwareSummaryResolver(collection, boundedProvider.pathContext);
+  final AnalysisDriver driver = collection.contexts.single.driver;
+  summariesOf[driver] = (
+    provider: boundedProvider,
+    paths: [...summaryPaths, sdkSummaryPath],
+  );
   if (fine) {
-    final AnalysisDriver driver = collection.contexts.single.driver;
-    _summaryManifestsOf[driver] = (
-      bundles: [sdkSummaryPath, ...summaryPaths],
-      // Building them loads every library, and the unused-inputs list
-      // tells what a link used by what it loaded: so it is done apart.
-      manifests: _buildManifestsApart(
-        () => AnalysisContextCollectionImpl(
-          resourceProvider: boundedProvider,
-          includedPaths: [normSources.first],
-          sdkPath: sdkPath,
-          sdkSummaryPath: sdkSummaryPath,
-          packageConfigFile: packagesPath,
-          librarySummaryPaths: summaryPaths,
-          withFineDependencies: true,
-        ),
-        [sdkSummaryPath, ...summaryPaths],
+    // Building them loads every library, and the unused-inputs list tells
+    // what a link used by what it loaded: so it is done apart.
+    _summaryManifestsOf[driver] = _buildManifestsApart(
+      () => AnalysisContextCollectionImpl(
+        resourceProvider: boundedProvider,
+        includedPaths: [normSources.first],
+        sdkPath: sdkPath,
+        sdkSummaryPath: sdkSummaryPath,
+        packageConfigFile: packagesPath,
+        librarySummaryPaths: summaryPaths,
+        withFineDependencies: true,
       ),
+      [sdkSummaryPath, ...summaryPaths],
     );
     _giveSummaryManifests(driver);
   }
@@ -1475,13 +1483,11 @@ Map<Uri, LibraryManifestHandle> _buildManifestsApart(
   }
 }
 
-/// What a summary session's driver with fine-grained dependencies gets its
-/// dependencies' manifests from: the bundles it reads and the manifest of
-/// each of their libraries.
-final Expando<
-  ({List<String> bundles, Map<Uri, LibraryManifestHandle> manifests})
->
-_summaryManifestsOf = Expando('summary manifests');
+/// The manifest of each library a summary session's driver with fine-grained
+/// dependencies reads from a bundle.
+final Expando<Map<Uri, LibraryManifestHandle>> _summaryManifestsOf = Expando(
+  'summary manifests',
+);
 
 /// Gives [driver]'s bundle libraries their manifests, unless its library
 /// context has them, without loading any library.
@@ -1489,29 +1495,20 @@ void _giveSummaryManifests(AnalysisDriver driver) {
   _indexClassHierarchy(driver);
   final LinkedElementFactory factory = driver.libraryContext.elementFactory;
   if (factory.libraryManifests.isNotEmpty) return;
-  final ({List<String> bundles, Map<Uri, LibraryManifestHandle> manifests})
-  from = _summaryManifestsOf[driver]!;
-  for (final String path in from.bundles) {
-    factory.addBundle(
-      BundleReader(
-        elementFactory: factory,
-        resolutionBytes: PackageBundleReader(File(path).readAsBytesSync())
-            .resolutionBytes,
-        unitsInformativeBytes: {},
-        libraryManifests: from.manifests,
-      ),
-    );
-  }
+  final Map<Uri, LibraryManifestHandle> manifests =
+      _summaryManifestsOf[driver]!;
+  readSummariesWithOffsets(driver, manifests: manifests);
   for (final LibraryElementImpl library in _loadedLibraries(factory)) {
-    library.manifest ??= from.manifests[library.uri];
+    library.manifest ??= manifests[library.uri];
   }
-  factory.libraryManifests.addAll(from.manifests);
+  factory.libraryManifests.addAll(manifests);
 }
 
 /// Summarizes what [opened] holds and writes the outputs.
 Future<int> _finishStagedSummary(
   AnalyzerArgs args,
   _SummaryOpened opened, {
+  required StringSink errSink,
   required _RequestCache cache,
   void Function(Map<String, Uint8List> byStaged)? onApiSignatures,
   bool dispose = true,
@@ -1527,6 +1524,7 @@ Future<int> _finishStagedSummary(
     sourceRoot: _,
     :loaded,
   ) = opened;
+  final AnalysisDriver driver = collection.contexts.single.driver;
   final String? unusedOut = args.optional('unused-inputs-out');
   final AnalysisCache? analysisCache = cache.cache;
   String? memoKey;
@@ -1536,7 +1534,6 @@ Future<int> _finishStagedSummary(
     if (unusedOut == null) {
       store.reads = CacheReads.all;
     } else {
-      final AnalysisDriver driver = collection.contexts.single.driver;
       apiSignatures = {
         for (final String path in {...normSources, ...normDepSources})
           path: driver.fsState.getFileForPath(path).apiSignature,
@@ -1552,6 +1549,23 @@ Future<int> _finishStagedSummary(
       cache.timing?.lap('apiSignatures');
     }
     cache.timing?.fact('memo', memoUnused != null ? 'hit' : 'miss');
+  }
+  _prepareLibraryContext(driver);
+  try {
+    for (final path in normSources) {
+      if (!_isPart(path)) loadLibrary(driver, path);
+    }
+  } on LinkFailure catch (e, stackTrace) {
+    errSink
+      ..writeln(
+        _analyzerFailure(
+          e.cycle.libraries.map((library) => '${library.file.uri}'),
+          '$e',
+        ),
+      )
+      ..writeln(stackTrace);
+    if (dispose) await disposeContextCollection(collection);
+    return _failed;
   }
   final Uint8List bytes = await _buildBundle(
     collection,
@@ -1709,7 +1723,6 @@ Future<Uint8List> _buildBundle(
 }) async {
   try {
     final AnalysisDriver driver = collection.contexts.single.driver;
-    _indexClassHierarchy(driver);
     final Uint8List bytes = await driver.buildPackageBundle(
       uriList: [for (final u in libraryUris) Uri.parse(u)],
     );
@@ -2100,15 +2113,20 @@ Future<int> _analyze(
     // from 6.9-8.2 s to 4.7-6.0 s; linking interleaved with resolution costs
     // more than the two apart. A session's later requests skip it, as all is
     // loaded but what an edit unloaded.
-    for (final path in analyzed) {
-      if (path.endsWith('.dart')) await context.driver.getUnitElement(path);
+    try {
+      for (final path in analyzed) {
+        if (path.endsWith('.dart')) loadLibrary(context.driver, path);
+      }
+    } on LinkFailure {
+      // Thrown again, and reported, when a library that needs it is analyzed.
+      _replaceLibraryContext(context.driver);
     }
     requirements
       ?..keepHashes(context.driver)
       ..useReplaced(context.driver);
     cache.timing?.lap('load');
     final byFile = <String, List<AnalysisFinding>>{};
-    final List<AnalysisFinding>? findings = await _collectAnalyzeFindings(
+    final _Findings? findings = await _collectAnalyzeFindings(
       project: project,
       context: context,
       analyzed: analyzed,
@@ -2128,8 +2146,12 @@ Future<int> _analyze(
         ..fact('puts', store.puts);
     }
     if (findings == null) return _failed;
-    // A session answers edits of Dart files for the files it opened with.
-    if (keep != null && store != null && !files.dependsOnLibraries) {
+    // A session answers edits of Dart files for the files it opened with, and
+    // a new analysis context reports what the analyzer threw.
+    if (keep != null &&
+        store != null &&
+        findings.complete &&
+        !files.dependsOnLibraries) {
       keep((
         collection: collection,
         context: context,
@@ -2146,7 +2168,8 @@ Future<int> _analyze(
     }
     return reportAnalyzeFindings(
       stamp: stamp,
-      findings: findings,
+      findings: findings.all,
+      complete: findings.complete,
       fatalInfos: fatalInfos,
       baseline: prepared.baseline,
       outSink: outSink,
@@ -2252,13 +2275,9 @@ final class _AnalyzeSession implements AnalysisSession {
   /// The digests of the bundles' libraries, as the context last read them.
   _LibraryDigests libraryDigests;
 
-  /// The `--summary` bundles that changed since the context was opened,
-  /// by normalized path: its driver keeps the ones it read, and every
-  /// library context it makes is given these in their place.
-  final Map<String, Uint8List> swapped = {};
-
-  /// The library context last given [swapped]; one the driver made since
-  /// has the bundles it was opened with.
+  /// The library context last given the `--summary` bundles as they changed
+  /// since the analysis context was opened, if they did: one the driver made
+  /// since has the bundles it was opened with.
   LibraryContext? swappedInto;
 
   /// The guard's findings, by staged file, for the files that have any.
@@ -2695,7 +2714,7 @@ bool _swapSummaries(
   AnalyzerArgs parsed,
   WorkerTiming? timing,
 ) {
-  final bundles = <String, Uint8List>{};
+  final bundles = <String>{};
   for (final MapEntry<String, Uint8List> e in now.entries) {
     final Uint8List? was = session.digests[e.key];
     if (was == null) return false;
@@ -2720,11 +2739,10 @@ bool _swapSummaries(
     for (var i = 0; i < read.length; i++) {
       if (read[i] != uris[i]) return false;
     }
-    bundles[e.key] = bytes;
+    bundles.add(e.key);
   }
   if (bundles.isEmpty) return false;
   final AnalysisDriver driver = session.opened.context.driver;
-  session.swapped.addAll(bundles);
   session.opened.store.resalt(
     _analyzeSalt(
       parsed,
@@ -2734,24 +2752,12 @@ bool _swapSummaries(
     ),
   );
   driver.clearLibraryContext();
-  final LibraryContext context = driver.libraryContext;
-  final LinkedElementFactory factory = context.elementFactory;
-  // Nothing is loaded yet: the new readers replace the old by URI.
-  for (final Uint8List bytes in session.swapped.values) {
-    factory.addBundle(
-      BundleReader(
-        elementFactory: factory,
-        resolutionBytes: PackageBundleReader(bytes).resolutionBytes,
-        unitsInformativeBytes: {},
-        libraryManifests: {},
-      ),
-    );
-  }
-  session.swappedInto = context;
-  _indexClassHierarchy(driver);
+  // Nothing is loaded yet: it reads the bundles as they are now.
+  _prepareLibraryContext(driver);
+  session.swappedInto = driver.libraryContext;
   if (driver.withFineDependencies) {
     timing?.lap('swap');
-    final Set<Uri> changed = _changedLibraries(session, bundles.keys, now);
+    final Set<Uri> changed = _changedLibraries(session, bundles, now);
     _ensureBundleManifests(driver, changed: changed);
     timing
       ?..lap('manifests')
@@ -2880,10 +2886,10 @@ void _writeViolations(_AnalyzeSession session, StringSink errSink) {
 /// staged files of the [changed] inputs changed and checking them again.
 ///
 /// With [reloadAll], after [_swapSummaries] gave the driver a new library
-/// context: every library is loaded and checked again. Null, having
-/// written nothing and dropped the session, when the driver made a library
-/// context of its own during the request: it read the bundles the context
-/// was opened with, not [_AnalyzeSession.swapped].
+/// context: every library is loaded and checked again. Null, having dropped
+/// the session, when the analyzer threw, and when the driver made a library
+/// context of its own during the request: it read the bundles the context was
+/// opened with, not those [_AnalyzeSession.swappedInto] was given.
 Future<int?> _answerFromSession(
   _AnalyzeSession session,
   List<String> changed,
@@ -2911,7 +2917,7 @@ Future<int?> _answerFromSession(
     _recheckGuard(session, changed);
     final List<String> affected = await driver.applyPendingFileChanges();
     // Applying changes gives the element factory a new session.
-    _indexClassHierarchy(driver);
+    _prepareLibraryContext(driver);
     if (driver.withFineDependencies) _ensureBundleManifests(driver);
     session.digests = digests;
     timing
@@ -2980,7 +2986,7 @@ Future<int?> _answerFromSession(
         ..fact('affected', session.dirty.length);
     } else if (reloadAll) {
       for (final String path in o.analyzed) {
-        if (path.endsWith('.dart')) await driver.getUnitElement(path);
+        if (path.endsWith('.dart')) loadLibrary(driver, path);
       }
       session.dirty.addAll(o.analyzed);
       timing?.lap('load');
@@ -2989,7 +2995,7 @@ Future<int?> _answerFromSession(
       final Set<String> analyzed = o.analyzed.toSet();
       for (final path in affected) {
         if (path.endsWith('.dart') && analyzed.contains(path)) {
-          await driver.getUnitElement(path);
+          loadLibrary(driver, path);
         }
       }
       timing
@@ -3010,7 +3016,7 @@ Future<int?> _answerFromSession(
     // A library no edit reached has the findings it had: the analyzer would
     // read the same ones back under the same keys. So has a part of it.
     var reused = 0;
-    final List<AnalysisFinding>? findings = await _collectAnalyzeFindings(
+    final _Findings? findings = await _collectAnalyzeFindings(
       project: session.project,
       context: o.context,
       analyzed: o.analyzed,
@@ -3037,8 +3043,13 @@ Future<int?> _answerFromSession(
       },
     );
     beforeSwapCheckForTesting?.call(driver);
-    if (session.swapped.isNotEmpty &&
+    if (session.swappedInto != null &&
         !identical(driver.libraryContext, session.swappedInto)) {
+      keep = false;
+      return null;
+    }
+    // A new analysis context reports what the analyzer threw.
+    if (findings != null && !findings.complete) {
       keep = false;
       return null;
     }
@@ -3057,11 +3068,14 @@ Future<int?> _answerFromSession(
     }
     return reportAnalyzeFindings(
       stamp: parsed.single('stamp'),
-      findings: findings,
+      findings: findings.all,
       fatalInfos: parsed.flag('fatal-infos'),
       baseline: baseline.value,
       outSink: outSink,
     );
+  } on LinkFailure {
+    keep = false;
+    return null;
   } finally {
     if (keep) {
       await sessions.put(requestProject, session);
@@ -3097,7 +3111,11 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
   );
   _installFileAwareSummaryResolver(collection, boundedProvider.pathContext);
   for (final DriverBasedAnalysisContext context in collection.contexts) {
-    _indexClassHierarchy(context.driver);
+    summariesOf[context.driver] = (
+      provider: boundedProvider,
+      paths: [...summaryPaths, sdkSummaryPath],
+    );
+    _prepareLibraryContext(context.driver);
   }
   if (fineDependencies) {
     final List<Uri> uris = _bundleLibraryUris([
@@ -3134,6 +3152,13 @@ void _ensureBundleManifests(
   driver.libraryContext.elementFactory,
   changed: changed,
 );
+
+/// Gives [driver]'s library context what the analyzer's lacks, unless it has
+/// it: one the driver makes anew has not.
+void _prepareLibraryContext(AnalysisDriver driver) {
+  readSummariesWithOffsets(driver);
+  _indexClassHierarchy(driver);
+}
 
 /// Gives [driver]'s element factory a class hierarchy kept by library.
 ///
@@ -3389,10 +3414,15 @@ Iterable<FileState> _includedBy(FileState file) => file.kind.partIncludes
     .whereType<PartIncludeWithFile>()
     .map((include) => include.includedFile);
 
+/// The findings of a project, `complete` unless the analyzer threw on a
+/// library of it.
+typedef _Findings = ({List<AnalysisFinding> all, bool complete});
+
 /// The diagnostics of every analyzed file, most severe first.
 ///
-/// Returns null after reporting a file the driver cannot analyze.
-Future<List<AnalysisFinding>?> _collectAnalyzeFindings({
+/// A library the analyzer throws an exception on is reported, and the others
+/// analyzed. Returns null after reporting a file the driver cannot analyze.
+Future<_Findings?> _collectAnalyzeFindings({
   required String project,
   required DriverBasedAnalysisContext context,
   required List<String> analyzed,
@@ -3405,6 +3435,7 @@ Future<List<AnalysisFinding>?> _collectAnalyzeFindings({
 }) async {
   final AnalysisDriver driver = context.driver;
   final findings = <AnalysisFinding>[];
+  final failures = _AnalyzerFailures(project, driver, analyzed, errSink);
   for (final path in analyzed) {
     if (reuse != null && reuse(path)) {
       final List<AnalysisFinding>? kept = byFile?[path];
@@ -3439,13 +3470,21 @@ Future<List<AnalysisFinding>?> _collectAnalyzeFindings({
                 (file.path, file.contentHash),
             ]);
     }
-    final SomeErrorsResult result = requirements == null
-        ? await driver.getErrors(path)
-        : await requirements.diagnosticsOf(
-            path,
-            driver,
-            () => driver.getErrors(path),
-          );
+    if (failures.reach(path)) continue;
+    final SomeErrorsResult result;
+    try {
+      loadLibrary(driver, path, toResolve: true);
+      result = requirements == null
+          ? await driver.getErrors(path)
+          : await requirements.diagnosticsOf(
+              path,
+              driver,
+              () => driver.getErrors(path),
+            );
+    } on Object catch (exception, stackTrace) {
+      failures.add(path, exception, stackTrace);
+      continue;
+    }
     if (result is! ErrorsResult) {
       errSink.writeln(
         'analyzer_summary: cannot analyze $path (${result.runtimeType})',
@@ -3461,16 +3500,110 @@ Future<List<AnalysisFinding>?> _collectAnalyzeFindings({
   // Printed as `dart analyze` prints them: most severe first, then by file
   // and position.
   findings.sort();
-  return findings;
+  return (all: findings, complete: failures.isEmpty);
 }
 
-/// Prints the findings and writes the stamp, returning the exit code.
+/// Gives [driver] a new library context after the analyzer threw: the old may
+/// be in any state.
+void _replaceLibraryContext(AnalysisDriver driver) {
+  // What it was recording as it threw.
+  globalResultRequirements = null;
+  driver.clearLibraryContext();
+  _prepareLibraryContext(driver);
+  if (driver.withFineDependencies) _ensureBundleManifests(driver);
+}
+
+/// The libraries of a project the analyzer threw an exception on, each
+/// reported as it is added.
+final class _AnalyzerFailures {
+  _AnalyzerFailures(this._project, this._driver, this._analyzed, this._errSink);
+
+  final String _project;
+  final AnalysisDriver _driver;
+  final List<String> _analyzed;
+  final StringSink _errSink;
+
+  /// The files of the libraries it threw on.
+  final Set<String> _files = {};
+
+  /// The cycles that have no elements: those it could not link, and those
+  /// that depend on one.
+  final Set<LibraryCycle> _unlinked = {};
+
+  bool get isEmpty => _files.isEmpty;
+
+  /// Whether the file at [path] cannot be analyzed for a failure reported.
+  bool reach(String path) =>
+      _files.isNotEmpty &&
+      (_files.contains(path) ||
+          _unlinked.contains(libraryOfFile(_driver, path).libraryCycle));
+
+  /// Reports what was thrown for the file at [path] and gives the driver a
+  /// new library context.
+  void add(String path, Object exception, StackTrace stackTrace) {
+    final List<LibraryFileKind> libraries = exception is LinkFailure
+        ? exception.cycle.libraries
+        : [libraryOfFile(_driver, path)];
+    for (final library in libraries) {
+      _files.addAll([for (final file in library.files) file.path]);
+    }
+    _errSink
+      ..writeln(
+        _analyzerFailure(
+          libraries.map((library) => _display(_project, library.file.path)),
+          _unstage('$exception', _project),
+        ),
+      )
+      ..writeln(stackTrace);
+    if (exception is LinkFailure) {
+      final int dependents = _addDependents(exception.cycle);
+      if (dependents > 0) {
+        _errSink.writeln(
+          'analyzer_summary: not analyzed, as they depend on it: '
+          '$dependents other files',
+        );
+      }
+    }
+    _replaceLibraryContext(_driver);
+  }
+
+  /// Adds [failed] and the cycles that depend on it to [_unlinked], and
+  /// returns how many of the files to analyze those hold.
+  int _addDependents(LibraryCycle failed) {
+    // A cycle is told its users as they are made.
+    final List<LibraryCycle> ofFiles = [
+      for (final path in _analyzed)
+        if (path.endsWith('.dart')) libraryOfFile(_driver, path).libraryCycle,
+    ];
+    final added = <LibraryCycle>{};
+    final reached = <LibraryCycle>[failed];
+    while (reached.isNotEmpty) {
+      final LibraryCycle cycle = reached.removeLast();
+      if (!_unlinked.contains(cycle) && added.add(cycle)) {
+        reached.addAll(cycle.directUsers);
+      }
+    }
+    _unlinked.addAll(added);
+    added.remove(failed);
+    return ofFiles.where(added.contains).length;
+  }
+}
+
+/// Says that the analyzer threw [exception] on [libraries], one or those of
+/// an import cycle.
+String _analyzerFailure(Iterable<String> libraries, String exception) =>
+    'analyzer_summary: the analyzer failed on ${libraries.join(', ')}: '
+    '$exception';
+
+/// Prints the findings and writes the stamp, returning the exit code: a
+/// failure unless the findings are [complete].
 int reportAnalyzeFindings({
   required String stamp,
   required List<AnalysisFinding> findings,
   required bool fatalInfos,
   required StringSink outSink,
   AnalysisBaseline? baseline,
+  bool complete = true,
 }) {
   final List<AnalysisFinding> shown = [
     for (final f in findings)
@@ -3478,7 +3611,7 @@ int reportAnalyzeFindings({
   ];
   final BaselineReport? report = _baselineReport(shown, baseline);
   if (shown.isNotEmpty) _writeAnalyzeFindings(outSink, shown, report);
-  if (_findingsFail(shown, fatalInfos, report)) {
+  if (!complete || _findingsFail(shown, fatalInfos, report)) {
     return _failed;
   }
   File(stamp).writeAsStringSync('analyzed\n');
