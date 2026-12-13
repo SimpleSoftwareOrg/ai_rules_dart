@@ -92,6 +92,7 @@ load(
     "//dart/private:dart_analyzer_summary.bzl",
     "CONFLICT_PREFIX",
     "DartAnalyzerSummaryInfo",
+    "adds_split_libraries",
     "analyzer_summaries_supported",
     "closure_attrs",
     "closure_owner_index",
@@ -406,9 +407,16 @@ def _summaries_ready(ctx, info, has_own_lib, staged_files = [], deps_complete = 
     # `dart_analyzer_summary`), and an executable without `package_name` has an
     # empty `own` key even when its `srcs` stage `lib/` files of a dependency's
     # package. A test or executable that stages only `test/` or `bin/` files
-    # conflicts with no summary.
+    # conflicts with no summary. With `//dart:analyzer_split_summaries`, neither
+    # does a target whose `lib/` files are all new to the package, as in the
+    # summary action: it reads its siblings' libraries from their summaries.
     if _own_keys_conflict(own_keys, own_names, covered, covered_names, has_own_lib):
-        return False
+        if not ctx.attr._split_summaries[BuildSettingInfo].value:
+            return False
+        if not adds_split_libraries(info, closure_attrs(ctx), staged_files, covered):
+            return False
+        for record in own_records:
+            covered_lib_prefixes.pop((record.lib_root + "/lib/") if record.lib_root else "lib/", None)
     if _staged_files_conflict(staged_files, covered_lib_prefixes):
         return False
     for pkg in info.transitive_packages.to_list():
@@ -930,6 +938,11 @@ dart_analyze = aspect(
         "_summaries": attr.label(
             doc = "Build setting switching the aspect between source mode and analyzer-summary mode. Defaults to `//dart:analyzer_summaries`.",
             default = "//dart:analyzer_summaries",
+            providers = [BuildSettingInfo],
+        ),
+        "_split_summaries": attr.label(
+            doc = "Build setting: analyze a target that only adds libraries to a package its dependency covers against that dependency's summary. Defaults to `//dart:analyzer_split_summaries`.",
+            default = "//dart:analyzer_split_summaries",
             providers = [BuildSettingInfo],
         ),
         "_sdk_summary": attr.label(

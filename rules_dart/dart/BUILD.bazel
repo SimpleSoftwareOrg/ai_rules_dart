@@ -184,10 +184,12 @@ bool_flag(
 # Opt-in: with summaries on, a `dart_library` that only adds libraries to a
 # package its dependency already summarizes (one package split over several
 # targets) gets a summary of its own files, so its dependents stay in summary
-# mode instead of falling back to source. Off by default because a `part`
-# listed in a different target than its library cannot be told from such a
-# library in Starlark: it is in neither summary, and a dependent that uses what
-# it declares gets an error that source analysis would not give.
+# mode instead of falling back to source. The target itself is analyzed against
+# the summaries of the package's other targets, not from the source of its
+# closure. Off by default because a `part` listed in a different target than its
+# library cannot be told from such a library in Starlark: it is in neither
+# summary, so its own target, its library's target and a dependent that uses
+# what it declares get errors that source analysis would not give.
 #   common --@rules_dart//dart:analyzer_split_summaries=true
 bool_flag(
     name = "analyzer_split_summaries",

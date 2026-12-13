@@ -65,7 +65,7 @@ import 'package:analyzer/src/generated/source.dart'
 import 'package:analyzer/src/summary/api_signature.dart' show ApiSignature;
 // ignore: implementation_imports
 import 'package:analyzer/src/summary/package_bundle_reader.dart'
-    show InSummaryUriResolver;
+    show InSummarySource, InSummaryUriResolver;
 import 'package:analyzer/src/summary2/bundle_reader.dart' show BundleReader;
 import 'package:analyzer/src/summary2/bundle_writer.dart' show BundleWriter;
 import 'package:analyzer/src/summary2/linked_element_factory.dart'
@@ -3444,6 +3444,13 @@ Future<List<AnalysisFinding>?> _collectAnalyzeFindings({
       errSink.writeln(
         'analyzer_summary: cannot analyze $path (${result.runtimeType})',
       );
+      final Uri uri = driver.fsState.getFileForPath(path).uri;
+      if (driver.sourceFactory.forUri2(uri) is InSummarySource) {
+        errSink.writeln(
+          "$uri belongs to a library read from a dependency's summary: list a "
+          '`part` in the target that lists its library.',
+        );
+      }
       return null;
     }
     for (final Diagnostic d in result.diagnostics) {
