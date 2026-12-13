@@ -18,6 +18,8 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 
 def _swiftpm_swift_header_impl(ctx):
     header = None
+
+    # lint-allow: depset-flatten one swift_library's outputs, to find its generated header whose path the map names
     for file in ctx.attr.dep[DefaultInfo].files.to_list():
         if file.basename == ctx.attr.header_name:
             header = file
