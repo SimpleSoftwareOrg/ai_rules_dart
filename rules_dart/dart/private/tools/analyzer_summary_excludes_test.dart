@@ -46,11 +46,12 @@ void main(List<String> args) {
   /// in [reported] are reported, by `analyzer_summary` and by `dart analyze`.
   ///
   /// [options] are the options files, by workspace path; those named
-  /// `analysis_options.yaml` are the listed ones.
+  /// `analysis_options.yaml` are the listed ones, but for those in [unlisted].
   Future<void> check({
     required Map<String, String> options,
     required List<String> own,
     required List<String> reported,
+    Set<String> unlisted = const {},
   }) async {
     final String dir = tmp.createTempSync('case_').path;
     String input(String rel) => p.join(dir, 'in', rel);
@@ -71,7 +72,7 @@ void main(List<String> args) {
           for (final rel in [...options.keys, ...own]) 'file\t${input(rel)}\t$rel\t\t0',
           for (final rel in own) 'own\t${input(rel)}\t$rel',
           for (final rel in options.keys)
-            if (p.basename(rel) == 'analysis_options.yaml') 'options\t${input(rel)}\t$rel',
+            if (p.basename(rel) == 'analysis_options.yaml' && !unlisted.contains(rel)) 'options\t${input(rel)}\t$rel',
         ].join('\n')}\n';
     write('t.layout', manifest);
 
@@ -196,6 +197,61 @@ void main(List<String> args) {
       },
       own: ['a/lib/gen/c.dart', 'b/lib/b.dart', 'b/lib/gen/d.dart'],
       reported: ['b/lib/gen/d.dart'],
+    );
+  });
+
+  // As above, with options files that are not analyzed themselves.
+  test('an unlisted options file governs a sibling directory', () async {
+    await check(
+      options: {
+        'a/analysis_options.yaml': 'include: package:lints/shared.yaml\n',
+        'lints/lib/gen/analysis_options.yaml': rule,
+        'lints/lib/shared.yaml': excluding('**/gen/**'),
+      },
+      unlisted: {'lints/lib/gen/analysis_options.yaml'},
+      own: ['lints/lib/gen/sub/x.dart'],
+      reported: ['lints/lib/gen/sub/x.dart'],
+    );
+  });
+
+  test('an excluded options file governs a sibling directory', () async {
+    await check(
+      options: {
+        'analysis_options.yaml': 'analyzer:\n  exclude:\n    - "**/*.yaml"\n',
+        'a/analysis_options.yaml': 'include: package:b/shared.yaml\n',
+        'b/lib/gen/analysis_options.yaml': rule,
+        'b/lib/shared.yaml': excluding('**/gen/**'),
+      },
+      own: ['b/lib/gen/y.dart'],
+      reported: ['b/lib/gen/y.dart'],
+    );
+  });
+
+  // The analyzer does not look into a directory a pattern matches.
+  for (final pattern in ['a/lib/gen', '**/gen', 'a/lib/*']) {
+    for (final included in [false, true]) {
+      final how = included ? 'included' : 'direct';
+      test('$how, matching a directory: $pattern', () async {
+        await check(
+          options: {
+            'analysis_options.yaml': included
+                ? 'include: package:lints/shared.yaml\n'
+                : excluding(pattern),
+            if (included) 'lints/lib/shared.yaml': excluding(pattern),
+            'a/lib/gen/analysis_options.yaml': rule,
+          },
+          own: ['a/bin/b.dart', 'a/lib/gen/c.dart', 'a/lib/gen/sub/d.dart'],
+          reported: ['a/bin/b.dart'],
+        );
+      });
+    }
+  }
+
+  test('every file of a target, by its directory', () async {
+    await check(
+      options: {'analysis_options.yaml': excluding('a/lib')},
+      own: ['a/lib/gen/c.dart'],
+      reported: [],
     );
   });
 

@@ -3162,12 +3162,14 @@ void _addExcludes(ContextRootImpl root, AnalysisOptionsImpl options) {
   }
 }
 
-/// Maps the options files in [analyzed] that [context]'s locator passed over,
-/// and returns whether there were any.
+/// Maps the options files above the [analyzed] files that [context]'s locator
+/// passed over, and returns whether there were any.
 ///
 /// The locator does not look into a directory it takes for excluded, and it
 /// decides that before [_addExcludes] corrects the excludes. Without this, the
 /// files of such a directory would be judged by the options of one above it.
+/// An options file applies whether or not it is analyzed itself, so they are
+/// looked for from the directories of the files.
 bool _mapPassedOverOptions(
   String project,
   DriverBasedAnalysisContext context,
@@ -3175,10 +3177,19 @@ bool _mapPassedOverOptions(
 ) {
   final ContextRootImpl root = context.contextRoot;
   final mapped = <String>{for (final f in root.optionsFileMap.keys) f.path};
-  var any = false;
+  final directories = <String>{};
   for (final path in analyzed) {
-    if (p.basename(path) != _optionsBasename || !mapped.add(path)) continue;
+    String directory = p.dirname(path);
+    while (p.isWithin(project, directory) && directories.add(directory)) {
+      directory = p.dirname(directory);
+    }
+  }
+  var any = false;
+  for (final directory in directories) {
+    final String path = p.join(directory, _optionsBasename);
+    if (mapped.contains(path)) continue;
     final fs.File file = root.resourceProvider.getFile(path);
+    if (!file.exists) continue;
     final AnalysisOptionsImpl options = AnalysisOptionsParseSession()
         .parse(
           sourceFactory: context.driver.sourceFactory,
@@ -3419,6 +3430,10 @@ bool _checkExpectedSources(
 }) {
   final Set<String>? allowedSrcPaths = sources.allowedSrcPaths;
   final Set<String> analyzedSet = sources.analyzed.toSet();
+  final bool Function(String path) isAnalyzed = _analyzedTest(
+    sources.project,
+    sources.context,
+  );
   final expectedDartFiles = <String>{
     for (final s in sources.explicitSources)
       if (s.endsWith('.dart')) s,
@@ -3444,8 +3459,7 @@ bool _checkExpectedSources(
       return false;
     }
     if (!p.isWithin(sources.project, expected) ||
-        (sources.context.contextRoot.isAnalyzed(expected) &&
-            !analyzedSet.contains(expected))) {
+        (isAnalyzed(expected) && !analyzedSet.contains(expected))) {
       errSink.writeln(
         'analyzer_summary: expected source was not analyzed: $expected',
       );
@@ -3622,6 +3636,25 @@ bool _findingsFail(
   return fatalInfos && shown.any((f) => f.level == Severity.info);
 }
 
+/// Whether a file of [project] is analyzed: neither it nor a directory above
+/// it is excluded.
+///
+/// `isAnalyzed` alone asks for the file only. `dart analyze` finds its files
+/// from the top and does not look into a directory a pattern matches, so
+/// `lib/gen` excludes what `lib/gen/**` does.
+bool Function(String path) _analyzedTest(
+  String project,
+  AnalysisContext context,
+) {
+  final directories = <String, bool>{project: true};
+  bool within(String directory) => directories[directory] ??=
+      within(p.dirname(directory)) && context.contextRoot.isAnalyzed(directory);
+  return (path) =>
+      p.isWithin(project, path) &&
+      within(p.dirname(path)) &&
+      context.contextRoot.isAnalyzed(path);
+}
+
 /// Every Dart file and options file under the project that the analyzer
 /// analyzes, sorted. The staged tree's excludes apply, as they do to
 /// `dart analyze`.
@@ -3631,6 +3664,7 @@ List<String> _analyzedPaths(
   Set<String>? allowedSrcPaths,
 }) {
   final String srcDir = p.normalize(p.join(project, 'src'));
+  final bool Function(String path) isAnalyzed = _analyzedTest(project, context);
   final paths = <String>[];
   for (final FileSystemEntity entity in listTreeSync(
     project,
@@ -3647,7 +3681,7 @@ List<String> _analyzedPaths(
         continue;
       }
     }
-    if (!context.contextRoot.isAnalyzed(path)) continue;
+    if (!isAnalyzed(path)) continue;
     paths.add(path);
   }
   paths.sort();
