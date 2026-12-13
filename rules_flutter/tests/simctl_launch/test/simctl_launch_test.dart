@@ -13,10 +13,11 @@ String _helper() {
 }
 
 class _Result {
-  _Result(this.code, this.out, this.launches);
+  _Result(this.code, this.out, this.launches, this.shutdowns);
   final int code;
   final String out;
   final int launches;
+  final List<String> shutdowns;
 }
 
 /// Runs `steps` (a bash snippet) with the helper sourced and a stub `xcrun`; `launch` fails `failures` times
@@ -25,8 +26,10 @@ Future<_Result> _run(
   String steps, {
   required int failures,
   String running = 'UIKitApplication:dev.test.app',
+  bool bootedBefore = false,
 }) async {
   final Directory dir = Directory.systemTemp.createTempSync('simctl_launch');
+  final bootedState = bootedBefore ? 'Booted' : 'Shutdown';
   try {
     Directory('${dir.path}/bin').createSync();
     final stub = File('${dir.path}/bin/xcrun')
@@ -38,7 +41,8 @@ case "\$2" in
     if [ $failures -lt 0 ] || [ \$n -le $failures ]; then echo "No such process (try \$n)" >&2; exit 3; fi
     echo "dev.test.app: 123" ;;
   spawn) echo "$running" ;;
-  list) echo '{"devices":{}}' ;;
+  list) echo "    iPhone (dev) ($bootedState)" ;;
+  shutdown) echo "\$3" >> "${dir.path}/shutdowns" ;;
   boot | bootstatus | install | terminate) ;;
 esac
 ''');
@@ -52,6 +56,8 @@ esac
           r'fail() { echo "FAIL: $*" >&2; exit 1; }',
           'source "${_helper()}"',
           'work="${dir.path}"',
+          // What the checks do: shut down, on every exit, a device that they booted.
+          "trap 'simctl_cleanup' EXIT",
           steps,
         ].join('\n'),
       ],
@@ -66,6 +72,9 @@ esac
       r.exitCode,
       '${r.stdout}${r.stderr}',
       count.existsSync() ? int.parse(count.readAsStringSync().trim()) : 0,
+      File('${dir.path}/shutdowns').existsSync()
+          ? File('${dir.path}/shutdowns').readAsLinesSync()
+          : <String>[],
     );
   } finally {
     dir.deleteSync(recursive: true);
@@ -73,6 +82,7 @@ esac
 }
 
 const String _start =
+    'simctl_boot dev\n'
     'simctl_launch dev dev.test.app "\$work/launch.txt"\n'
     'simctl_check_running dev dev.test.app\n'
     'echo STARTED';
@@ -122,4 +132,25 @@ void main() {
       );
     },
   );
+
+  test(
+    'a device that the check booted is shut down, also when the check fails',
+    () async {
+      final _Result ok = await _run(_start, failures: 0);
+      expect(ok.code, 0, reason: ok.out);
+      expect(ok.shutdowns, ['dev']);
+      final _Result bad = await _run(_start, failures: -1);
+      expect(bad.code, isNot(0));
+      expect(bad.shutdowns, ['dev']);
+    },
+  );
+
+  test('a device that was on stays on', () async {
+    final _Result ok = await _run(_start, failures: 0, bootedBefore: true);
+    expect(ok.code, 0, reason: ok.out);
+    expect(ok.shutdowns, isEmpty);
+    final _Result bad = await _run(_start, failures: -1, bootedBefore: true);
+    expect(bad.code, isNot(0));
+    expect(bad.shutdowns, isEmpty);
+  });
 }
