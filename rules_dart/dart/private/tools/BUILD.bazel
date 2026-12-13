@@ -940,6 +940,8 @@ dart_test(
         "project_layout.dart",
     ],
     main = "analysis_session_test.dart",
+    # One process took 94 to 203 s of its 300 s limit in CI, and timed out once.
+    shard_count = 4,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
