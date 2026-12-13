@@ -1,0 +1,1404 @@
+{
+  "versions": {
+    "flutter": "3.47.7",
+    "xcode": "Xcode 27.2, Build version 27B52",
+    "bazel": "bazel 9.3.0",
+    "macos": "27.2.1",
+    "machine": "Apple M6, 12 CPUs, 16 GB",
+    "sha": "3a0e4389ebc119639ce7e68b8840dcb81ab7482e"
+  },
+  "versions_by_case": {
+    "swift_edit_comment": {
+      "flutter": "3.47.7",
+      "xcode": "Xcode 27.2, Build version 27B52",
+      "bazel": "bazel 9.3.0",
+      "macos": "27.2.1",
+      "machine": "Apple M6, 12 CPUs, 16 GB",
+      "sha": "7d185517732cce7c458ebcbef67aa6399191a2a4"
+    },
+    "swift_edit_signature": {
+      "flutter": "3.47.7",
+      "xcode": "Xcode 27.2, Build version 27B52",
+      "bazel": "bazel 9.3.0",
+      "macos": "27.2.1",
+      "machine": "Apple M6, 12 CPUs, 16 GB",
+      "sha": "7d185517732cce7c458ebcbef67aa6399191a2a4"
+    },
+    "plugin_added": {
+      "flutter": "3.47.7",
+      "xcode": "Xcode 27.2, Build version 27B52",
+      "bazel": "bazel 9.3.0",
+      "macos": "27.2.1",
+      "machine": "Apple M6, 12 CPUs, 16 GB",
+      "sha": "7d185517732cce7c458ebcbef67aa6399191a2a4"
+    }
+  },
+  "runs": 5,
+  "cases": {
+    "clean_downloads": {
+      "deleted_before": "stock: build/ (derived data and SwiftPM checkouts) and Xcode's DerivedData deleted; SwiftPM's global clone cache, the pub cache and Flutter's artifacts kept. rules: output base deleted, repository cache kept, --disk_cache empty.",
+      "stock": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 27.1,
+                "uptime_before": "4:14  up 5 days, 13:29, 1 user, load averages: 2.66 3.10 2.64",
+                "uptime_after": "4:14  up 5 days, 13:29, 1 user, load averages: 2.43 3.01 2.62",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/clean_downloads_stock_1_try1.log"
+              }
+            ],
+            "seconds": 27.1,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 25.7,
+                "uptime_before": "4:15  up 5 days, 13:30, 1 user, load averages: 6.02 3.85 2.94",
+                "uptime_after": "4:15  up 5 days, 13:30, 1 user, load averages: 5.18 3.83 2.97",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/clean_downloads_stock_2_try1.log"
+              }
+            ],
+            "seconds": 25.7,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 25.6,
+                "uptime_before": "4:16  up 5 days, 13:31, 1 user, load averages: 8.10 4.78 3.36",
+                "uptime_after": "4:16  up 5 days, 13:31, 1 user, load averages: 9.04 5.21 3.55",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/clean_downloads_stock_3_try1.log"
+              }
+            ],
+            "seconds": 25.6,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 25.1,
+                "uptime_before": "4:17  up 5 days, 13:32, 1 user, load averages: 9.08 5.81 3.87",
+                "uptime_after": "4:18  up 5 days, 13:33, 1 user, load averages: 8.04 5.81 3.92",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/clean_downloads_stock_4_try1.log"
+              }
+            ],
+            "seconds": 25.1,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 25.3,
+                "uptime_before": "4:18  up 5 days, 13:33, 1 user, load averages: 10.78 6.97 4.46",
+                "uptime_after": "4:19  up 5 days, 13:34, 1 user, load averages: 7.93 6.61 4.40",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/clean_downloads_stock_5_try1.log"
+              }
+            ],
+            "seconds": 25.3,
+            "noisy": false
+          }
+        ],
+        "median": 25.6,
+        "min": 25.1,
+        "max": 27.1,
+        "n": 5
+      },
+      "rules": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 34.6,
+                "uptime_before": "4:14  up 5 days, 13:29, 1 user, load averages: 2.43 3.01 2.62",
+                "uptime_after": "4:15  up 5 days, 13:30, 1 user, load averages: 6.45 3.89 2.96",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 34.493,
+                "critical_path_s": 24.42,
+                "actions": 719,
+                "log": "runs/clean_downloads_rules_1_try1.log"
+              }
+            ],
+            "seconds": 34.6,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 34.8,
+                "uptime_before": "4:15  up 5 days, 13:30, 1 user, load averages: 4.92 3.80 2.96",
+                "uptime_after": "4:16  up 5 days, 13:31, 1 user, load averages: 8.72 4.84 3.37",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 34.724,
+                "critical_path_s": 24.7,
+                "actions": 719,
+                "log": "runs/clean_downloads_rules_2_try1.log"
+              }
+            ],
+            "seconds": 34.8,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 34.9,
+                "uptime_before": "4:17  up 5 days, 13:32, 1 user, load averages: 7.80 5.07 3.52",
+                "uptime_after": "4:17  up 5 days, 13:32, 1 user, load averages: 9.78 5.89 3.88",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 34.835,
+                "critical_path_s": 24.11,
+                "actions": 719,
+                "log": "runs/clean_downloads_rules_3_try1.log"
+              }
+            ],
+            "seconds": 34.9,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 33.5,
+                "uptime_before": "4:18  up 5 days, 13:33, 1 user, load averages: 7.32 5.73 3.91",
+                "uptime_after": "4:18  up 5 days, 13:33, 1 user, load averages: 11.63 7.07 4.48",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 33.391,
+                "critical_path_s": 24.43,
+                "actions": 719,
+                "log": "runs/clean_downloads_rules_4_try1.log"
+              }
+            ],
+            "seconds": 33.5,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 33.9,
+                "uptime_before": "4:19  up 5 days, 13:34, 1 user, load averages: 7.38 6.52 4.38",
+                "uptime_after": "4:20  up 5 days, 13:35, 1 user, load averages: 10.33 7.32 4.76",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 33.852,
+                "critical_path_s": 24.28,
+                "actions": 719,
+                "log": "runs/clean_downloads_rules_5_try1.log"
+              }
+            ],
+            "seconds": 33.9,
+            "noisy": false
+          }
+        ],
+        "median": 34.6,
+        "min": 33.5,
+        "max": 34.9,
+        "n": 5
+      }
+    },
+    "clean_warm_cache": {
+      "deleted_before": "stock: the same deletion as clean_downloads (stock has no build cache to warm). rules: output base deleted, repository cache kept, --disk_cache filled by an earlier build of the same sources.",
+      "stock": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 25.6,
+                "uptime_before": "4:20  up 5 days, 13:35, 1 user, load averages: 12.77 8.54 5.36",
+                "uptime_after": "4:21  up 5 days, 13:36, 1 user, load averages: 8.84 7.95 5.24",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/clean_warm_cache_stock_1_try1.log"
+              }
+            ],
+            "seconds": 25.6,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 24.6,
+                "uptime_before": "4:21  up 5 days, 13:36, 1 user, load averages: 9.30 8.10 5.35",
+                "uptime_after": "4:22  up 5 days, 13:37, 1 user, load averages: 7.28 7.73 5.30",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/clean_warm_cache_stock_2_try1.log"
+              }
+            ],
+            "seconds": 24.6,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 24.7,
+                "uptime_before": "4:22  up 5 days, 13:37, 1 user, load averages: 7.96 7.87 5.40",
+                "uptime_after": "4:22  up 5 days, 13:37, 1 user, load averages: 7.04 7.65 5.40",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/clean_warm_cache_stock_3_try1.log"
+              }
+            ],
+            "seconds": 24.7,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 24.3,
+                "uptime_before": "4:23  up 5 days, 13:38, 1 user, load averages: 9.46 8.16 5.62",
+                "uptime_after": "4:23  up 5 days, 13:38, 1 user, load averages: 6.68 7.62 5.49",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/clean_warm_cache_stock_4_try1.log"
+              }
+            ],
+            "seconds": 24.3,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 24.2,
+                "uptime_before": "4:23  up 5 days, 13:38, 1 user, load averages: 5.42 7.27 5.42",
+                "uptime_after": "4:24  up 5 days, 13:39, 1 user, load averages: 6.09 7.30 5.47",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/clean_warm_cache_stock_5_try1.log"
+              }
+            ],
+            "seconds": 24.2,
+            "noisy": false
+          }
+        ],
+        "median": 24.6,
+        "min": 24.2,
+        "max": 25.6,
+        "n": 5
+      },
+      "rules": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 5.9,
+                "uptime_before": "4:21  up 5 days, 13:36, 1 user, load averages: 8.38 7.87 5.23",
+                "uptime_after": "4:21  up 5 days, 13:36, 1 user, load averages: 9.93 8.21 5.38",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 5.819,
+                "critical_path_s": 0.5,
+                "actions": 719,
+                "log": "runs/clean_warm_cache_rules_1_try1.log"
+              }
+            ],
+            "seconds": 5.9,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 6.5,
+                "uptime_before": "4:22  up 5 days, 13:37, 1 user, load averages: 6.85 7.63 5.28",
+                "uptime_after": "4:22  up 5 days, 13:37, 1 user, load averages: 8.79 8.02 5.43",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 6.406,
+                "critical_path_s": 0.48,
+                "actions": 719,
+                "log": "runs/clean_warm_cache_rules_2_try1.log"
+              }
+            ],
+            "seconds": 6.5,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 5.8,
+                "uptime_before": "4:22  up 5 days, 13:37, 1 user, load averages: 6.56 7.54 5.37",
+                "uptime_after": "4:22  up 5 days, 13:37, 1 user, load averages: 10.20 8.28 5.64",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 5.685,
+                "critical_path_s": 0.4,
+                "actions": 719,
+                "log": "runs/clean_warm_cache_rules_3_try1.log"
+              }
+            ],
+            "seconds": 5.8,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 5.8,
+                "uptime_before": "4:23  up 5 days, 13:38, 1 user, load averages: 6.22 7.51 5.47",
+                "uptime_after": "4:23  up 5 days, 13:38, 1 user, load averages: 6.05 7.45 5.46",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 5.763,
+                "critical_path_s": 0.43,
+                "actions": 719,
+                "log": "runs/clean_warm_cache_rules_4_try1.log"
+              }
+            ],
+            "seconds": 5.8,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 5.8,
+                "uptime_before": "4:24  up 5 days, 13:39, 1 user, load averages: 5.30 7.09 5.42",
+                "uptime_after": "4:24  up 5 days, 13:39, 1 user, load averages: 5.76 7.15 5.45",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 5.732,
+                "critical_path_s": 0.41,
+                "actions": 719,
+                "log": "runs/clean_warm_cache_rules_5_try1.log"
+              }
+            ],
+            "seconds": 5.8,
+            "noisy": false
+          }
+        ],
+        "median": 5.8,
+        "min": 5.8,
+        "max": 6.5,
+        "n": 5
+      }
+    },
+    "nothing_changed": {
+      "deleted_before": "nothing deleted; the build is run again straight after a build.",
+      "stock": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 10.1,
+                "uptime_before": "4:25  up 5 days, 13:40, 1 user, load averages: 8.25 7.53 5.66",
+                "uptime_after": "4:25  up 5 days, 13:40, 1 user, load averages: 7.29 7.35 5.62",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/nothing_changed_stock_1_try1.log"
+              }
+            ],
+            "seconds": 10.1,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 9.8,
+                "uptime_before": "4:25  up 5 days, 13:40, 1 user, load averages: 7.29 7.35 5.62",
+                "uptime_after": "4:25  up 5 days, 13:40, 1 user, load averages: 6.32 7.14 5.56",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/nothing_changed_stock_2_try1.log"
+              }
+            ],
+            "seconds": 9.8,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 9.8,
+                "uptime_before": "4:25  up 5 days, 13:40, 1 user, load averages: 6.32 7.14 5.56",
+                "uptime_after": "4:25  up 5 days, 13:40, 1 user, load averages: 5.50 6.94 5.51",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/nothing_changed_stock_3_try1.log"
+              }
+            ],
+            "seconds": 9.8,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 9.6,
+                "uptime_before": "4:25  up 5 days, 13:40, 1 user, load averages: 5.50 6.94 5.51",
+                "uptime_after": "4:25  up 5 days, 13:40, 1 user, load averages: 4.89 6.76 5.46",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/nothing_changed_stock_4_try1.log"
+              }
+            ],
+            "seconds": 9.6,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 9.8,
+                "uptime_before": "4:25  up 5 days, 13:40, 1 user, load averages: 4.89 6.76 5.46",
+                "uptime_after": "4:25  up 5 days, 13:40, 1 user, load averages: 4.29 6.57 5.41",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/nothing_changed_stock_5_try1.log"
+              }
+            ],
+            "seconds": 9.8,
+            "noisy": false
+          }
+        ],
+        "median": 9.8,
+        "min": 9.6,
+        "max": 10.1,
+        "n": 5
+      },
+      "rules": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 0.3,
+                "uptime_before": "4:25  up 5 days, 13:40, 1 user, load averages: 7.29 7.35 5.62",
+                "uptime_after": "4:25  up 5 days, 13:40, 1 user, load averages: 7.29 7.35 5.62",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.283,
+                "critical_path_s": 0.02,
+                "actions": 1,
+                "log": "runs/nothing_changed_rules_1_try1.log"
+              }
+            ],
+            "seconds": 0.3,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 0.1,
+                "uptime_before": "4:25  up 5 days, 13:40, 1 user, load averages: 6.32 7.14 5.56",
+                "uptime_after": "4:25  up 5 days, 13:40, 1 user, load averages: 6.32 7.14 5.56",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.087,
+                "critical_path_s": 0.0,
+                "actions": 1,
+                "log": "runs/nothing_changed_rules_2_try1.log"
+              }
+            ],
+            "seconds": 0.1,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 0.1,
+                "uptime_before": "4:25  up 5 days, 13:40, 1 user, load averages: 5.50 6.94 5.51",
+                "uptime_after": "4:25  up 5 days, 13:40, 1 user, load averages: 5.50 6.94 5.51",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.073,
+                "critical_path_s": 0.0,
+                "actions": 1,
+                "log": "runs/nothing_changed_rules_3_try1.log"
+              }
+            ],
+            "seconds": 0.1,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 0.1,
+                "uptime_before": "4:25  up 5 days, 13:40, 1 user, load averages: 4.89 6.76 5.46",
+                "uptime_after": "4:25  up 5 days, 13:40, 1 user, load averages: 4.89 6.76 5.46",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.075,
+                "critical_path_s": 0.0,
+                "actions": 1,
+                "log": "runs/nothing_changed_rules_4_try1.log"
+              }
+            ],
+            "seconds": 0.1,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 0.1,
+                "uptime_before": "4:25  up 5 days, 13:40, 1 user, load averages: 4.29 6.57 5.41",
+                "uptime_after": "4:25  up 5 days, 13:40, 1 user, load averages: 4.29 6.57 5.41",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.065,
+                "critical_path_s": 0.0,
+                "actions": 1,
+                "log": "runs/nothing_changed_rules_5_try1.log"
+              }
+            ],
+            "seconds": 0.1,
+            "noisy": false
+          }
+        ],
+        "median": 0.1,
+        "min": 0.1,
+        "max": 0.3,
+        "n": 5
+      }
+    },
+    "dart_edit": {
+      "deleted_before": "nothing deleted; one string literal of lib/main.dart changed (a new value each run).",
+      "stock": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 10.8,
+                "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 3.78 6.38 5.36",
+                "uptime_after": "4:26  up 5 days, 13:41, 1 user, load averages: 3.58 6.25 5.32",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/dart_edit_stock_1_try1.log"
+              }
+            ],
+            "seconds": 10.8,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 10.8,
+                "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 3.58 6.25 5.32",
+                "uptime_after": "4:26  up 5 days, 13:41, 1 user, load averages: 3.34 6.11 5.28",
+                "foreign_heavy": ["Runner.Worker 61%"],
+                "attempt": 1,
+                "log": "runs/dart_edit_stock_2_try1.log"
+              },
+              {
+                "seconds": 10.7,
+                "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 3.34 6.11 5.28",
+                "uptime_after": "4:26  up 5 days, 13:41, 1 user, load averages: 2.82 5.86 5.21",
+                "foreign_heavy": [],
+                "attempt": 2,
+                "log": "runs/dart_edit_stock_2_try2.log"
+              }
+            ],
+            "seconds": 10.7,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 10.6,
+                "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 2.82 5.86 5.21",
+                "uptime_after": "4:26  up 5 days, 13:41, 1 user, load averages: 2.61 5.72 5.16",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/dart_edit_stock_3_try1.log"
+              }
+            ],
+            "seconds": 10.6,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 10.5,
+                "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 2.61 5.72 5.16",
+                "uptime_after": "4:26  up 5 days, 13:41, 1 user, load averages: 2.52 5.59 5.13",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/dart_edit_stock_4_try1.log"
+              }
+            ],
+            "seconds": 10.5,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 10.7,
+                "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 2.52 5.59 5.13",
+                "uptime_after": "4:27  up 5 days, 13:42, 1 user, load averages: 2.28 5.44 5.08",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/dart_edit_stock_5_try1.log"
+              }
+            ],
+            "seconds": 10.7,
+            "noisy": false
+          }
+        ],
+        "median": 10.7,
+        "min": 10.5,
+        "max": 10.8,
+        "n": 5
+      },
+      "rules": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 0.6,
+                "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 3.58 6.25 5.32",
+                "uptime_after": "4:26  up 5 days, 13:41, 1 user, load averages: 3.58 6.25 5.32",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.598,
+                "critical_path_s": 0.53,
+                "actions": 8,
+                "log": "runs/dart_edit_rules_1_try1.log"
+              }
+            ],
+            "seconds": 0.6,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 0.6,
+                "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 2.82 5.86 5.21",
+                "uptime_after": "4:26  up 5 days, 13:41, 1 user, load averages: 2.82 5.86 5.21",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.588,
+                "critical_path_s": 0.52,
+                "actions": 8,
+                "log": "runs/dart_edit_rules_2_try1.log"
+              }
+            ],
+            "seconds": 0.6,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 0.6,
+                "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 2.61 5.72 5.16",
+                "uptime_after": "4:26  up 5 days, 13:41, 1 user, load averages: 2.61 5.72 5.16",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.584,
+                "critical_path_s": 0.52,
+                "actions": 8,
+                "log": "runs/dart_edit_rules_3_try1.log"
+              }
+            ],
+            "seconds": 0.6,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 0.6,
+                "uptime_before": "4:26  up 5 days, 13:41, 1 user, load averages: 2.52 5.59 5.13",
+                "uptime_after": "4:26  up 5 days, 13:41, 1 user, load averages: 2.52 5.59 5.13",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.576,
+                "critical_path_s": 0.51,
+                "actions": 8,
+                "log": "runs/dart_edit_rules_4_try1.log"
+              }
+            ],
+            "seconds": 0.6,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 0.6,
+                "uptime_before": "4:27  up 5 days, 13:42, 1 user, load averages: 2.28 5.44 5.08",
+                "uptime_after": "4:27  up 5 days, 13:42, 1 user, load averages: 2.28 5.44 5.08",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.589,
+                "critical_path_s": 0.52,
+                "actions": 8,
+                "log": "runs/dart_edit_rules_5_try1.log"
+              }
+            ],
+            "seconds": 0.6,
+            "noisy": false
+          }
+        ],
+        "median": 0.6,
+        "min": 0.6,
+        "max": 0.6,
+        "n": 5
+      }
+    },
+    "swift_edit_comment": {
+      "deleted_before": "nothing deleted; one comment line appended to the one Swift file of bench_swift, a `path:` plugin of the app (a new line each run).",
+      "stock": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 11.5,
+                "uptime_before": "4:56  up 5 days, 14:11, 1 user, load averages: 7.10 4.93 3.81",
+                "uptime_after": "4:57  up 5 days, 14:12, 1 user, load averages: 5.74 4.74 3.76",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/swift_edit_comment_stock_1_try1.log"
+              }
+            ],
+            "seconds": 11.5,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 10.3,
+                "uptime_before": "4:57  up 5 days, 14:12, 1 user, load averages: 5.74 4.74 3.76",
+                "uptime_after": "4:57  up 5 days, 14:12, 1 user, load averages: 5.01 4.61 3.73",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/swift_edit_comment_stock_2_try1.log"
+              }
+            ],
+            "seconds": 10.3,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 10.2,
+                "uptime_before": "4:57  up 5 days, 14:12, 1 user, load averages: 4.69 4.55 3.71",
+                "uptime_after": "4:57  up 5 days, 14:12, 1 user, load averages: 4.91 4.60 3.74",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/swift_edit_comment_stock_3_try1.log"
+              }
+            ],
+            "seconds": 10.2,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 10.4,
+                "uptime_before": "4:57  up 5 days, 14:12, 1 user, load averages: 4.91 4.60 3.74",
+                "uptime_after": "4:57  up 5 days, 14:12, 1 user, load averages: 4.45 4.52 3.71",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/swift_edit_comment_stock_4_try1.log"
+              }
+            ],
+            "seconds": 10.4,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 10.2,
+                "uptime_before": "4:57  up 5 days, 14:12, 1 user, load averages: 4.10 4.44 3.69",
+                "uptime_after": "4:57  up 5 days, 14:12, 1 user, load averages: 3.70 4.34 3.67",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/swift_edit_comment_stock_5_try1.log"
+              }
+            ],
+            "seconds": 10.2,
+            "steps_s": null,
+            "noisy": false
+          }
+        ],
+        "median": 10.3,
+        "min": 10.2,
+        "max": 11.5,
+        "n": 5
+      },
+      "rules": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 2.6,
+                "uptime_before": "4:57  up 5 days, 14:12, 1 user, load averages: 5.74 4.74 3.76",
+                "uptime_after": "4:57  up 5 days, 14:12, 1 user, load averages: 5.74 4.74 3.76",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.736,
+                "critical_path_s": 0.31,
+                "actions": 2,
+                "log": "runs/swift_edit_comment_rules_1_try1.log"
+              }
+            ],
+            "seconds": 2.6,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 2.3,
+                "uptime_before": "4:57  up 5 days, 14:12, 1 user, load averages: 5.01 4.61 3.73",
+                "uptime_after": "4:57  up 5 days, 14:12, 1 user, load averages: 4.69 4.55 3.71",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.346,
+                "critical_path_s": 0.21,
+                "actions": 2,
+                "log": "runs/swift_edit_comment_rules_2_try1.log"
+              }
+            ],
+            "seconds": 2.3,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 2.7,
+                "uptime_before": "4:57  up 5 days, 14:12, 1 user, load averages: 4.91 4.60 3.74",
+                "uptime_after": "4:57  up 5 days, 14:12, 1 user, load averages: 4.91 4.60 3.74",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.312,
+                "critical_path_s": 0.2,
+                "actions": 2,
+                "log": "runs/swift_edit_comment_rules_3_try1.log"
+              }
+            ],
+            "seconds": 2.7,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 2.5,
+                "uptime_before": "4:57  up 5 days, 14:12, 1 user, load averages: 4.45 4.52 3.71",
+                "uptime_after": "4:57  up 5 days, 14:12, 1 user, load averages: 4.10 4.44 3.69",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.316,
+                "critical_path_s": 0.21,
+                "actions": 2,
+                "log": "runs/swift_edit_comment_rules_4_try1.log"
+              }
+            ],
+            "seconds": 2.5,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 2.2,
+                "uptime_before": "4:57  up 5 days, 14:12, 1 user, load averages: 3.70 4.34 3.67",
+                "uptime_after": "4:58  up 5 days, 14:13, 1 user, load averages: 3.70 4.34 3.67",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 0.309,
+                "critical_path_s": 0.2,
+                "actions": 2,
+                "log": "runs/swift_edit_comment_rules_5_try1.log"
+              }
+            ],
+            "seconds": 2.2,
+            "steps_s": null,
+            "noisy": false
+          }
+        ],
+        "median": 2.5,
+        "min": 2.2,
+        "max": 2.7,
+        "n": 5
+      }
+    },
+    "swift_edit_signature": {
+      "deleted_before": "nothing deleted; the public signature of the one function of that file changed (a new name each run).",
+      "stock": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 10.8,
+                "uptime_before": "4:59  up 5 days, 14:14, 1 user, load averages: 9.98 5.90 4.31",
+                "uptime_after": "4:59  up 5 days, 14:14, 1 user, load averages: 8.31 5.73 4.27",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/swift_edit_signature_stock_1_try1.log"
+              }
+            ],
+            "seconds": 10.8,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 10.4,
+                "uptime_before": "4:59  up 5 days, 14:14, 1 user, load averages: 8.31 5.73 4.27",
+                "uptime_after": "4:59  up 5 days, 14:14, 1 user, load averages: 7.26 5.59 4.24",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/swift_edit_signature_stock_2_try1.log"
+              }
+            ],
+            "seconds": 10.4,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 10.2,
+                "uptime_before": "5:00  up 5 days, 14:15, 1 user, load averages: 6.76 5.51 4.22",
+                "uptime_after": "5:00  up 5 days, 14:15, 1 user, load averages: 5.87 5.36 4.18",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/swift_edit_signature_stock_3_try1.log"
+              }
+            ],
+            "seconds": 10.2,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 10.4,
+                "uptime_before": "5:00  up 5 days, 14:15, 1 user, load averages: 5.48 5.29 4.16",
+                "uptime_after": "5:00  up 5 days, 14:15, 1 user, load averages: 4.79 5.15 4.13",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/swift_edit_signature_stock_4_try1.log"
+              }
+            ],
+            "seconds": 10.4,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 10.4,
+                "uptime_before": "5:00  up 5 days, 14:15, 1 user, load averages: 5.13 5.21 4.15",
+                "uptime_after": "5:00  up 5 days, 14:15, 1 user, load averages: 4.49 5.07 4.12",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/swift_edit_signature_stock_5_try1.log"
+              }
+            ],
+            "seconds": 10.4,
+            "steps_s": null,
+            "noisy": false
+          }
+        ],
+        "median": 10.4,
+        "min": 10.2,
+        "max": 10.8,
+        "n": 5
+      },
+      "rules": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 3.8,
+                "uptime_before": "4:59  up 5 days, 14:14, 1 user, load averages: 8.31 5.73 4.27",
+                "uptime_after": "4:59  up 5 days, 14:14, 1 user, load averages: 8.31 5.73 4.27",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 1.58,
+                "critical_path_s": 1.17,
+                "actions": 11,
+                "log": "runs/swift_edit_signature_rules_1_try1.log"
+              }
+            ],
+            "seconds": 3.8,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 3.3,
+                "uptime_before": "4:59  up 5 days, 14:14, 1 user, load averages: 7.26 5.59 4.24",
+                "uptime_after": "5:00  up 5 days, 14:15, 1 user, load averages: 6.76 5.51 4.22",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 1.167,
+                "critical_path_s": 1.04,
+                "actions": 11,
+                "log": "runs/swift_edit_signature_rules_2_try1.log"
+              }
+            ],
+            "seconds": 3.3,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 3.9,
+                "uptime_before": "5:00  up 5 days, 14:15, 1 user, load averages: 5.87 5.36 4.18",
+                "uptime_after": "5:00  up 5 days, 14:15, 1 user, load averages: 5.48 5.29 4.16",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 1.828,
+                "critical_path_s": 1.05,
+                "actions": 11,
+                "log": "runs/swift_edit_signature_rules_3_try1.log"
+              }
+            ],
+            "seconds": 3.9,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 3.6,
+                "uptime_before": "5:00  up 5 days, 14:15, 1 user, load averages: 4.79 5.15 4.13",
+                "uptime_after": "5:00  up 5 days, 14:15, 1 user, load averages: 5.13 5.21 4.15",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 1.148,
+                "critical_path_s": 1.04,
+                "actions": 11,
+                "log": "runs/swift_edit_signature_rules_4_try1.log"
+              }
+            ],
+            "seconds": 3.6,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 3.1,
+                "uptime_before": "5:00  up 5 days, 14:15, 1 user, load averages: 4.49 5.07 4.12",
+                "uptime_after": "5:00  up 5 days, 14:15, 1 user, load averages: 4.49 5.07 4.12",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "bazel_elapsed_s": 1.146,
+                "critical_path_s": 1.04,
+                "actions": 11,
+                "log": "runs/swift_edit_signature_rules_5_try1.log"
+              }
+            ],
+            "seconds": 3.1,
+            "steps_s": null,
+            "noisy": false
+          }
+        ],
+        "median": 3.6,
+        "min": 3.1,
+        "max": 3.9,
+        "n": 5
+      }
+    },
+    "plugin_added": {
+      "deleted_before": "nothing deleted; url_launcher_ios added to pubspec.yaml, `flutter pub get` not timed. stock: `flutter build ios`. rules: `bazel run //:swiftpm_pin` then the build, both timed; the line added to BUILD.bazel by hand is applied by the harness, not timed.",
+      "stock": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 14.3,
+                "uptime_before": "5:01  up 5 days, 14:16, 1 user, load averages: 3.51 4.71 4.03",
+                "uptime_after": "5:01  up 5 days, 14:16, 1 user, load averages: 3.27 4.62 4.01",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/plugin_added_stock_1_try1.log"
+              }
+            ],
+            "seconds": 14.3,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 12.3,
+                "uptime_before": "5:02  up 5 days, 14:17, 1 user, load averages: 5.48 5.37 4.37",
+                "uptime_after": "5:03  up 5 days, 14:18, 1 user, load averages: 4.87 5.25 4.33",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/plugin_added_stock_2_try1.log"
+              }
+            ],
+            "seconds": 12.3,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 12.8,
+                "uptime_before": "5:03  up 5 days, 14:18, 1 user, load averages: 3.57 4.90 4.24",
+                "uptime_after": "5:03  up 5 days, 14:18, 1 user, load averages: 3.18 4.77 4.20",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/plugin_added_stock_3_try1.log"
+              }
+            ],
+            "seconds": 12.8,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 12.0,
+                "uptime_before": "5:04  up 5 days, 14:19, 1 user, load averages: 2.38 4.42 4.10",
+                "uptime_after": "5:04  up 5 days, 14:19, 1 user, load averages: 2.31 4.34 4.07",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/plugin_added_stock_4_try1.log"
+              }
+            ],
+            "seconds": 12.0,
+            "steps_s": null,
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 12.6,
+                "uptime_before": "5:04  up 5 days, 14:19, 1 user, load averages: 2.43 4.18 4.02",
+                "uptime_after": "5:05  up 5 days, 14:20, 1 user, load averages: 2.11 4.02 3.97",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "log": "runs/plugin_added_stock_5_try1.log"
+              }
+            ],
+            "seconds": 12.6,
+            "steps_s": null,
+            "noisy": false
+          }
+        ],
+        "median": 12.6,
+        "min": 12.0,
+        "max": 14.3,
+        "n": 5
+      },
+      "rules": {
+        "runs": [
+          {
+            "run": 1,
+            "tries": [
+              {
+                "seconds": 22.0,
+                "uptime_before": "5:02  up 5 days, 14:17, 1 user, load averages: 8.76 5.88 4.50",
+                "uptime_after": "5:02  up 5 days, 14:17, 1 user, load averages: 6.66 5.58 4.42",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "steps_s": {
+                  "pin": 12.9,
+                  "build": 9.1
+                },
+                "bazel_elapsed_s": 6.904,
+                "critical_path_s": 5.85,
+                "actions": 32,
+                "log": "runs/plugin_added_rules_1_try1.log"
+              }
+            ],
+            "seconds": 22.0,
+            "steps_s": {
+              "pin": 12.9,
+              "build": 9.1
+            },
+            "noisy": false
+          },
+          {
+            "run": 2,
+            "tries": [
+              {
+                "seconds": 9.1,
+                "uptime_before": "5:03  up 5 days, 14:18, 1 user, load averages: 4.64 5.19 4.32",
+                "uptime_after": "5:03  up 5 days, 14:18, 1 user, load averages: 4.31 5.10 4.30",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "steps_s": {
+                  "pin": 5.5,
+                  "build": 3.6
+                },
+                "bazel_elapsed_s": 1.852,
+                "critical_path_s": 1.06,
+                "actions": 21,
+                "log": "runs/plugin_added_rules_2_try1.log"
+              }
+            ],
+            "seconds": 9.1,
+            "steps_s": {
+              "pin": 5.5,
+              "build": 3.6
+            },
+            "noisy": false
+          },
+          {
+            "run": 3,
+            "tries": [
+              {
+                "seconds": 10.4,
+                "uptime_before": "5:03  up 5 days, 14:18, 1 user, load averages: 3.00 4.71 4.18",
+                "uptime_after": "5:04  up 5 days, 14:19, 1 user, load averages: 2.77 4.60 4.15",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "steps_s": {
+                  "pin": 5.9,
+                  "build": 4.5
+                },
+                "bazel_elapsed_s": 1.732,
+                "critical_path_s": 0.96,
+                "actions": 21,
+                "log": "runs/plugin_added_rules_3_try1.log"
+              }
+            ],
+            "seconds": 10.4,
+            "steps_s": {
+              "pin": 5.9,
+              "build": 4.5
+            },
+            "noisy": false
+          },
+          {
+            "run": 4,
+            "tries": [
+              {
+                "seconds": 8.6,
+                "uptime_before": "5:04  up 5 days, 14:19, 1 user, load averages: 2.04 4.22 4.03",
+                "uptime_after": "5:04  up 5 days, 14:19, 1 user, load averages: 2.83 4.35 4.07",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "steps_s": {
+                  "pin": 4.8,
+                  "build": 3.8
+                },
+                "bazel_elapsed_s": 1.755,
+                "critical_path_s": 0.94,
+                "actions": 21,
+                "log": "runs/plugin_added_rules_4_try1.log"
+              }
+            ],
+            "seconds": 8.6,
+            "steps_s": {
+              "pin": 4.8,
+              "build": 3.8
+            },
+            "noisy": false
+          },
+          {
+            "run": 5,
+            "tries": [
+              {
+                "seconds": 8.7,
+                "uptime_before": "5:05  up 5 days, 14:20, 1 user, load averages: 2.11 4.02 3.97",
+                "uptime_after": "5:05  up 5 days, 14:20, 1 user, load averages: 2.02 3.94 3.94",
+                "foreign_heavy": [],
+                "attempt": 1,
+                "steps_s": {
+                  "pin": 5.2,
+                  "build": 3.5
+                },
+                "bazel_elapsed_s": 1.644,
+                "critical_path_s": 0.93,
+                "actions": 21,
+                "log": "runs/plugin_added_rules_5_try1.log"
+              }
+            ],
+            "seconds": 8.7,
+            "steps_s": {
+              "pin": 5.2,
+              "build": 3.5
+            },
+            "noisy": false
+          }
+        ],
+        "median": 9.1,
+        "min": 8.6,
+        "max": 22.0,
+        "n": 5,
+        "steps_median_s": {
+          "pin": 5.5,
+          "build": 3.8
+        }
+      }
+    }
+  }
+}

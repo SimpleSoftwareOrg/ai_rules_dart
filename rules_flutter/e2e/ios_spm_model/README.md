@@ -19,9 +19,16 @@ An iOS app with `firebase_core` 5.1.0 and `firebase_messaging` 17.0.1, built thr
 
 | Command | Shows |
 |---|---|
-| `check_app.sh symbols` | `FirebaseCore`'s symbols are in the binary, both plugins' `register` are, the runner's registrant names both |
-| `check_app.sh bundles` | the app holds the bundles of stock's app (`../ios_spm/expected_description.txt`) for the packages both have, `<package name>_<target>.bundle`, and the same privacy manifest in each (14) |
-| `check_app.sh start` | the app boots on the simulator, is still running 10 seconds later, and FirebaseCore logs |
-| `check_app.sh closure` | every compile, archive and link action of the packages belongs to a target the plugins reach (16 targets of 5 packages) |
-| `check_app.sh actions` | the action count of each mnemonic is within `actions_budget.txt` |
-| the last command | the same build again: 1 action (the first build of the spec ran in an empty output base) |
+| `bazel run //:check_app -- symbols` | `FirebaseCore`'s symbols are in the binary, both plugins' `register` are, the runner's registrant names both |
+| `bazel run //:check_app -- bundles` | the app holds the bundles of stock's app (`../ios_spm/expected_description.txt`) for the packages both have, `<package name>_<target>.bundle`, and the same privacy manifest in each (14) |
+| `bazel run //:check_app -- start` | the app boots on the simulator, is still running 10 seconds later, and FirebaseCore logs |
+| `bazel run //:check_app -- closure` | every compile, archive and link action of the packages belongs to a target the plugins reach (16 targets of 5 packages) |
+| `bazel run //:check_app -- actions` | the action count of each mnemonic is within `actions_budget.txt` |
+| the `same build again` command | the same build again: 1 action (the first build of the spec ran in an empty output base) |
+| the `fresh` command | a build from an empty output base, then the same build again: 0 actions |
+
+The commands after `bazel run //:check_app -- actions` in `e2e.yaml` run `//tests/swiftpm_actions:actions_check`
+(slice 8): a second build runs no action, an edit of a plugin's Swift file and new sources of one package
+rerun only what depends on them, the action count of each mnemonic is within 5 % of its first measurement,
+the app from two directories has equal action keys and no host text, no package compile is kept from the
+remote cache, and an app without a model has the action count it had on `main`.

@@ -73,7 +73,7 @@ on:
         type: choice
         options: [core, nightly, all]
       legs:
-        description: "`all` (default), or the core legs to run, comma separated (ios_pods, hello_world, ios_path_plugin, plugin_example, toolchains). Only those legs run, no Linux job; the run is titled `partial: <legs>` and is never a proof. Verification dispatches should pass this."
+        description: "`all` (default), or the core legs to run, comma separated (ios_pods, hello_world, ios_path_plugin, plugin_example, toolchains, swiftpm). Only those legs run, no Linux job; the run is titled `partial: <legs>` and is never a proof. Verification dispatches should pass this."
         required: false
         default: all
         type: string
@@ -203,6 +203,7 @@ jobs:
           {"tier":"core","id":"ios_path_plugin","name":"ios_path_plugin, Flutter 3.50.1 (simulator stages)","flutter":"3.50.1","stages":"core","named":" ios_path_plugin ","generic":"","timeout":75},
           {"tier":"core","id":"plugin_example","name":"plugin_example, ios_plugin_matrix","named":" ios_plugin_matrix ","generic":"plugin_example:all ios_plugin_matrix:all","timeout":75},
           {"tier":"core","id":"toolchains","name":"toolchains (smoke, other_line, oldest_line, min_versions, pub_scc, swiftpm_model_reader, apple_pin 3.50.1)","flutter":"3.50.1","named":" smoke other_line oldest_line apple_pin swiftpm_model_reader ","generic":"min_versions:apple pub_scc:apple","timeout":75},
+          {"tier":"core","id":"swiftpm","name":"swiftpm (ios_spm_model, Flutter 3.47.7)","flutter":"3.47.7","named":" ios_spm_model ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_pods, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_pods ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_spm, Flutter 3.47.7 (stock SwiftPM build against its description)","flutter":"3.47.7","named":" ios_spm ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
@@ -327,7 +328,7 @@ jobs:
     strategy:
       fail-fast: false
       # The 5 macOS slots are shared with rules_dart (one job). A main push run
-      # and a tag dispatch take all 5 (core has 5 legs, all at once), the nightly 5, any other dispatch (a branch under
+      # and a tag dispatch take all 5 (core has 6 legs, the short swiftpm one waits), the nightly 5, any other dispatch (a branch under
       # test) 3.
       max-parallel: ${{ (github.ref_type == 'tag' || github.event_name == 'push' || github.event_name == 'schedule') && 5 || 3 }}
       # The legs are listed in the `dedupe` job above, longest first.
@@ -534,6 +535,14 @@ jobs:
             echo "OUT=$RUNNER_TEMP/out"
             echo "FLUTTER_VERSION=${{ matrix.flutter }}"
           } >> "$GITHUB_ENV"
+      # An app whose plugins and their Swift packages come from `swiftpm_model.json`: build, the
+      # bundles against stock's, the closure, the action budgets, a start on the simulator. The spec
+      # runs only Bazel; the pin's `--check` reads what `flutter pub get` writes into the workspace.
+      - name: Run e2e/ios_spm_model
+        if: ${{ !cancelled() && contains(matrix.named, ' ios_spm_model ') }}
+        run: |
+          (cd e2e/ios_spm_model && flutter pub get)
+          bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --bazel=bazel
       # The pin (e2e/apple_pin): on a Mac without Docker `bazel run //:apple_pin` runs CocoaPods
       # with the runner's Ruby under the pin's own Gemfile.lock and must give the model the Linux
       # container wrote, byte for byte. The spec (current; the pin gives the model and Podfile.lock
@@ -1785,12 +1794,27 @@ jobs:
           done
           grep -q '^-url_launcher_ios_url_launcher_ios.bundle' "$OUT/spm-negative-bundle.txt"
           grep -q '^-URLLauncherPlugin' "$OUT/spm-negative-plugin.txt"
+      # The same night's stock app against the one the rules build from `swiftpm_model.json`: a
+      # difference that compare/allowlist.tsv does not explain fails, so does an entry that explains
+      # nothing any more. The per-merge leg `swiftpm` runs the app's own spec.
+      - name: The rules-built app against this stock build (e2e/ios_spm/compare)
+        if: ${{ !cancelled() && contains(matrix.named, ' ios_spm ') }}
+        working-directory: rules_flutter/e2e/ios_spm_model
+        run: |
+          set -o pipefail
+          (cd ../ios_spm && bazel test //compare:compare_test)
+          flutter pub get
+          bazel build //:app -c dbg --ios_multi_cpus=sim_arm64
+          rm -rf "$RUNNER_TEMP/spm-rules" && mkdir "$RUNNER_TEMP/spm-rules"
+          unzip -q bazel-bin/app.ipa -d "$RUNNER_TEMP/spm-rules"
+          ../ios_spm/describe_app.sh "$RUNNER_TEMP/spm-rules/Payload/app.app" ios/Runner/GeneratedPluginRegistrant.m > "$OUT/spm-rules-description.txt"
+          ../ios_spm/compare/compare.sh "$OUT/spm-description.txt" "$OUT/spm-rules-description.txt" ../ios_spm/compare/allowlist.tsv ../../docs 2>&1 | tee "$OUT/spm-compare.txt"
       - name: The ios_spm verdict
         if: always() && contains(matrix.named, ' ios_spm ')
         run: |
           {
             echo "## ios_spm on Flutter $FLUTTER_VERSION"
-            for f in check-test.txt spm-check.txt package-resolved.diff pubspec-lock.diff spm-negative-bundle.txt spm-negative-plugin.txt; do
+            for f in check-test.txt spm-check.txt package-resolved.diff pubspec-lock.diff spm-negative-bundle.txt spm-negative-plugin.txt spm-compare.txt; do
               echo "### $f"
               echo '```'
               if [ -f "$OUT/$f" ]; then head -80 "$OUT/$f" | cut -c1-300; else echo "(no $f)"; fi

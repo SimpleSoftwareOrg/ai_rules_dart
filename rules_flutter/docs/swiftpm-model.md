@@ -426,8 +426,12 @@ and so it is here:
 | Remote cache: no absolute path or host name in an action | named roots; the model has no leading `/`; `describe`'s absolute paths are rewritten by the pin | 2 (model), 8 (command lines) |
 | Against stock `flutter build ios` | clean, no-op and one-file-edit wall times of the #230 reference app | 11 |
 
-Wall times against stock **cannot be measured in this PR**: the #230 reference app does not exist yet
-and nothing builds from the model. They are slice 11; this PR records no number for them.
+Wall times against stock are in [`ai-docs/performance/ios-spm-vs-stock.md`](../ai-docs/performance/ios-spm-vs-stock.md)
+(slice 11), measured on the two-plugin app, not the #230 reference app. With a warm disk cache, nothing
+changed and one Dart edit the rules are faster; a clean build with only the downloads present is slower.
+One Swift edit in a path plugin takes the rules 2.5 s (a comment) and 3.6 s (a public signature) against stock's
+10.3 s and 10.4 s. One plugin added takes 9.1 s (pin 5.5 s, build 3.8 s) against stock's 12.6 s, and one of the five
+rules runs took 22.0 s.
 
 ## Slices
 
@@ -539,16 +543,34 @@ Both plugins passed analysis and failed in the compiler of the model build (`e2e
 - **Fetching** (3, 4): each repository name contains its sha256; two workspaces sharing
   `--repository_cache` fetch once; a package whose reached targets are all binary downloads no source archive (its repository
   rule is created with `source_unused`; `e2e/swiftpm_model_reader` points its source archive at an unserved URL and builds).
-- **Incremental** (8): touching one Swift file of the workspace plugin changes the action keys of that
-  module and its importers only (compare key sets before and after), and none with mnemonic
-  `SwiftCompile` of an `@swift_*` label; changing one package's version in the model changes that
-  package's and its dependents' actions.
+- **Incremental** (8): the content of a source file is not part of Bazel's action key (a digest of
+  the command line, environment and requirements), so `aquery` cannot show an edit; the tests read the
+  execution log of the build after the edit (`actions_check edit`, `package`). Editing one Swift file of
+  a plugin (`firebase_core`, by `--override_repository` to an edited copy) ran 1 action (the plugin's
+  `SwiftCompile`) for an edit that does not change the module's interface, because the compile produces
+  the same module and nothing after it runs (the toolchain can do it); an edit of its public interface
+  ran 8: the plugin's and `firebase_messaging`'s `SwiftCompile`, the runner's, the plugin archive, the link,
+  the bundle and signing. No action of an `@swift_*` label ran in either. New sources and header of one
+  package (`promises`) ran that package and, of the others, `firebase-ios-sdk` and `googledatatransport`,
+  which depend on it in the model; `googleutilities` and `nanopb` did not; the two plugins' and the runner's `SwiftCompile` ran as well (32 actions in all). A second build ran 0 actions, also from an empty output base (`actions_check fresh`).
 - **Shape** (8): `aquery` of the `firebase_core`+`firebase_messaging` app counts actions per mnemonic;
-  the first measurement is the budget (later changes: at most +5 %); the actions cover only targets in
-  `deps` of reached products.
-- **Remote cache** (8): the same workspace built from `/tmp/a` and `/tmp/b` has equal action digests
-  after normalising only the checkout's own label root; the checkout path, home directory and host
-  name occur in no command line or environment.
+  the first measurement is the budget (`tests/swiftpm_actions/lib/shape_budget.dart`, 682 actions of the
+  app's configuration, 147 `ObjcCompile`, 4 `SwiftCompile`, 9 `CppCompile`, 21 `CppArchive`); a count
+  more than 5 % from it, up or down, fails. `e2e/ios_spm_model/actions_budget.txt` is the looser upper
+  bound on seven mnemonics. The first measurement was 691 actions (the budget sums to 682: `SwiftPrecompileCModule` was measured at 304 and the budget keeps 295, within 5 %). The budget was lowered by 20 when `flutter_plugin` stopped
+  running rules_apple's resource aspect (`FileWrite` 68 to 58, `SwiftCompileModuleInterface` 22 to 12), and
+  raised back when main's #285 (SwiftPM `process` resources compiled with rules_apple) made the build run
+  those actions again: measured after the merge, `FileWrite` 68 and `SwiftCompileModuleInterface` 22. The
+  budget in `shape_budget.dart` is 68 and 22 for those two; `SwiftPrecompileCModule` is 304, inside 5 % of
+  its 295, and unchanged. The actions cover only targets in `deps` of reached products.
+- **Remote cache** (8): the same workspace built from two directories has equal action keys, and the
+  checkout path, home directory and host name occur in no command line or environment (`actions_check
+  cache`, on `aquery` from two copies with their own output bases). The one exception is Bazel's own
+  `SymlinkTree` and `SourceSymlinkManifest` of `//:app`, which link the runfiles to the checkout's
+  files: they run on no executor and are never cached, and their key holds the checkout's path. No compile
+  of an `@swift_*` package has `no-cache`, `local` or `no-remote` (`actions_check requirements`); no
+  mnemonic has a reason written down, because none needs one. An app without `swiftpm_model.json`
+  (`e2e/ios_path_plugin`) has the same action count, 495, as at `origin/main` (`actions_check no-model`).
 
 ## Slice 10: the rules-built app against stock's
 

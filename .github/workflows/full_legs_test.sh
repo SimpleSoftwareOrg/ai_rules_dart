@@ -56,7 +56,7 @@ n="$(matrix_for '["core"]' "" "toolchains" | jq '.include | length')"
 [ "$(matrix_for '["core"]' "" "toolchains" | jq -r '.include[0].id')" = toolchains ] || bad "ids=toolchains: the wrong leg"
 [ "$(matrix_for '["core"]' "" "hello_world plugin_example" | jq '.include | length')" = 2 ] || bad "two ids: want 2 legs"
 [ "$(matrix_for '["core","nightly","extra"]' "" "toolchains" | jq '.include | length')" = 1 ] || bad "ids with every tier asked: only the named core leg may run"
-[ "$(matrix_for '["core"]' "" "" | jq '.include | length')" = 5 ] || bad "no ids: all 5 core legs"
+[ "$(matrix_for '["core"]' "" "" | jq '.include | length')" = 6 ] || bad "no ids: all 6 core legs"
 [ "$(matrix_for '["core"]' "ios_pods toolchains" "toolchains" | jq '.include | length')" = 1 ] || bad "ids narrow what the skip plan lets run"
 [ "$(matrix_for '["core"]' "ios_pods" "toolchains" | jq '.include | length')" = 0 ] || bad "a leg the plan skipped must not run for a partial dispatch"
 
