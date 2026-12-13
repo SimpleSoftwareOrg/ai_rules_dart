@@ -19,7 +19,7 @@
 #           building its four apps with one stock build, one Bazel server and one
 #           launch step (two legs built the stock app twice, and each leg compiled
 #           the pods; run 47601709802: 26.7 + 24.7 minutes).
-#   nightly 9 legs: the older line (3.47.7) with every stage (device builds,
+#   nightly 12 legs: the older line (3.47.7) with every stage (device builds,
 #           edit rounds), the iOS simulator test lane (integration_ios, which
 #           ran 37 minutes in core), and the workspaces whose coverage the core
 #           legs already give in part (FFI, the macOS apps, add-to-app, codegen,
@@ -206,6 +206,7 @@ jobs:
           {"tier":"core","id":"swiftpm","name":"swiftpm (ios_spm_model, Flutter 3.47.7)","flutter":"3.47.7","named":" ios_spm_model ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_pods, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_pods ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_spm, Flutter 3.47.7 (stock SwiftPM build against its description)","flutter":"3.47.7","named":" ios_spm ","generic":"","timeout":75},
+          {"tier":"nightly","name":"ios_mixed, Flutter 3.47.7 (pods and SwiftPM in one app)","flutter":"3.47.7","named":" ios_mixed ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.44.8 (all stages)","flutter":"3.44.8","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
           {"tier":"nightly","name":"drive_ios, ios_example","named":" drive_ios ","generic":"drive_ios:all ios_example:all","timeout":150},
@@ -543,6 +544,13 @@ jobs:
         run: |
           (cd e2e/ios_spm_model && flutter pub get)
           bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --bazel=bazel
+      # One app with a plugin from SwiftPM packages and one from pods. Nightly: 22 min on a hosted runner,
+      # and each half has its per-merge leg (`swiftpm`, `ios_pods`).
+      - name: Run e2e/ios_mixed
+        if: ${{ !cancelled() && contains(matrix.named, ' ios_mixed ') }}
+        run: |
+          (cd e2e/ios_mixed && flutter pub get)
+          bazel run //tools/e2e_runner -- --workspace=e2e/ios_mixed --bazel=bazel
       # The pin (e2e/apple_pin): on a Mac without Docker `bazel run //:apple_pin` runs CocoaPods
       # with the runner's Ruby under the pin's own Gemfile.lock and must give the model the Linux
       # container wrote, byte for byte. The spec (current; the pin gives the model and Podfile.lock
