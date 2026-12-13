@@ -6,6 +6,7 @@ import 'dart:convert';
 
 /// One action of `bazel aquery --output=jsonproto --include_commandline`.
 class Action {
+  /// Creates an action with every field given.
   Action({
     required this.label,
     required this.mnemonic,
@@ -18,11 +19,17 @@ class Action {
 
   /// The label of the target that owns the action, as `@@canonical//pkg:name`.
   final String label;
+
+  /// The action's mnemonic (`Javac`, `SwiftCompile`, ...).
   final String mnemonic;
 
   /// Bazel's action key: a digest of the command line, the environment and the execution requirements.
   final String key;
+
+  /// The command line.
   final List<String> arguments;
+
+  /// The environment variables the action sets.
   final Map<String, String> environment;
 
   /// The execution requirements (`no-cache`, `requires-darwin`, ...), a value of '' for a bare tag.
@@ -36,12 +43,12 @@ class Action {
 /// configurations whose mnemonic has that text (the app's, not the tools' it needs).
 List<Action> parseAquery(String jsonText, {String? configurationContains}) {
   final root = jsonDecode(jsonText) as Map<String, dynamic>;
-  final labels = {
+  final Map<int, String> labels = {
     for (final t
         in (root['targets'] as List? ?? const []).cast<Map<String, dynamic>>())
       t['id'] as int: t['label'] as String,
   };
-  final configs = {
+  final Map<int, String> configs = {
     for (final c
         in (root['configuration'] as List? ?? const [])
             .cast<Map<String, dynamic>>())
@@ -52,12 +59,13 @@ List<Action> parseAquery(String jsonText, {String? configurationContains}) {
       p['key'] as String: (p['value'] as String?) ?? '',
   };
   final actions = <Action>[];
-  for (final a
+  for (final Map<String, dynamic> a
       in (root['actions'] as List? ?? const []).cast<Map<String, dynamic>>()) {
-    final config = configs[a['configurationId']] ?? '';
+    final String config = configs[a['configurationId']] ?? '';
     if (configurationContains != null &&
-        !config.contains(configurationContains))
+        !config.contains(configurationContains)) {
       continue;
+    }
     actions.add(
       Action(
         label: labels[a['targetId']] ?? '',
@@ -75,6 +83,7 @@ List<Action> parseAquery(String jsonText, {String? configurationContains}) {
 
 /// One action a build ran, from `--execution_log_json_file`.
 class Spawn {
+  /// Creates a spawn with every field given.
   Spawn({
     required this.label,
     required this.mnemonic,
@@ -82,10 +91,20 @@ class Spawn {
     required this.remotable,
     required this.cacheable,
   });
+
+  /// The label of the target that owns the spawn.
   final String label;
+
+  /// The spawn's mnemonic.
   final String mnemonic;
+
+  /// Whether a cache served it.
   final bool cacheHit;
+
+  /// Whether it could run on a remote executor.
   final bool remotable;
+
+  /// Whether its result could be stored in a cache.
   final bool cacheable;
 }
 
@@ -98,7 +117,7 @@ List<Spawn> parseExecutionLog(String text) {
   var inString = false;
   var escaped = false;
   for (var i = 0; i < text.length; i++) {
-    final c = text[i];
+    final String c = text[i];
     if (inString) {
       if (escaped) {
         escaped = false;
@@ -137,6 +156,7 @@ List<Spawn> parseExecutionLog(String text) {
 /// The package of a model repository's label (`...+swift_<identity>_<sha256>//:Target`), or null for a
 /// label that belongs to none. The identity is what the model calls the package.
 String? swiftPackageOf(String label) {
-  final m = RegExp(r'\+swift_(.+?)_[0-9a-f]{64}//').firstMatch(label);
+  final RegExpMatch? m = RegExp(r'\+swift_(.+?)_[0-9a-f]{64}//')
+      .firstMatch(label);
   return m?.group(1);
 }

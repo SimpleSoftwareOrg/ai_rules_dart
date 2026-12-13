@@ -536,10 +536,10 @@ Both plugins passed analysis and failed in the compiler of the model build (`e2e
   package (`promises`) ran that package and, of the others, `firebase-ios-sdk` and `googledatatransport`,
   which depend on it in the model; `googleutilities` and `nanopb` did not; the two plugins' and the runner's `SwiftCompile` ran as well (32 actions in all). A second build ran 0 actions, also from an empty output base (`actions_check fresh`).
 - **Shape** (8): `aquery` of the `firebase_core`+`firebase_messaging` app counts actions per mnemonic;
-  the first measurement is the budget (`tests/swiftpm_actions/lib/shape_budget.dart`, 691 actions of the
+  the first measurement is the budget (`tests/swiftpm_actions/lib/shape_budget.dart`, 682 actions of the
   app's configuration, 147 `ObjcCompile`, 4 `SwiftCompile`, 9 `CppCompile`, 21 `CppArchive`); a count
   more than 5 % from it, up or down, fails. `e2e/ios_spm_model/actions_budget.txt` is the looser upper
-  bound on seven mnemonics. The first measurement was 691 actions. The budget was lowered by 20 when `flutter_plugin` stopped
+  bound on seven mnemonics. The first measurement was 691 actions (the budget sums to 682: `SwiftPrecompileCModule` was measured at 304 and the budget keeps 295, within 5 %). The budget was lowered by 20 when `flutter_plugin` stopped
   running rules_apple's resource aspect (`FileWrite` 68 to 58, `SwiftCompileModuleInterface` 22 to 12), and
   raised back when main's #285 (SwiftPM `process` resources compiled with rules_apple) made the build run
   those actions again: measured after the merge, `FileWrite` 68 and `SwiftCompileModuleInterface` 22. The

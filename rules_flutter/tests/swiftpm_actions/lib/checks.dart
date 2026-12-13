@@ -3,7 +3,7 @@
 /// build that breaks the property and see it fail.
 library;
 
-import 'actions.dart';
+import 'package:swiftpm_actions/actions.dart';
 
 /// Mnemonics of the actions that compile or archive a package's sources.
 const compileMnemonics = {
@@ -45,12 +45,13 @@ List<String> checkEdit(
     problems.add('the edit did not recompile the module $module');
   }
   for (final s in spawns) {
-    if (swiftPackageOf(s.label) != null)
+    if (swiftPackageOf(s.label) != null) {
       problems.add(
         'the edit ran an action of a package of the model: ${s.mnemonic} ${s.label}',
       );
+    }
   }
-  final others = spawns
+  final List<Spawn> others = spawns
       .where(
         (s) => !s.label.contains(module) && swiftPackageOf(s.label) == null,
       )
@@ -82,12 +83,14 @@ List<String> checkPackageChange(
   required Set<String> dependents,
 }) {
   final problems = <String>[];
-  final ran = {for (final s in spawns) ?swiftPackageOf(s.label)};
-  if (!ran.contains(package))
+  final Set<String> ran = {for (final s in spawns) ?swiftPackageOf(s.label)};
+  if (!ran.contains(package)) {
     problems.add('the change to $package ran no action of $package');
+  }
   for (final p in ran) {
-    if (p != package && !dependents.contains(p))
+    if (p != package && !dependents.contains(p)) {
       problems.add('an action of $p ran: it does not depend on $package');
+    }
   }
   return problems;
 }
@@ -104,12 +107,13 @@ Map<String, int> countByMnemonic(Iterable<Action> actions) {
 /// `Mnemonic count` lines; `#` starts a comment.
 Map<String, int> parseBudget(String text) {
   final budget = <String, int>{};
-  for (final raw in text.split('\n')) {
-    final line = raw.trim();
+  for (final String raw in text.split('\n')) {
+    final String line = raw.trim();
     if (line.isEmpty || line.startsWith('#')) continue;
-    final parts = line.split(RegExp(r'\s+'));
-    if (parts.length != 2 || int.tryParse(parts[1]) == null)
+    final List<String> parts = line.split(RegExp(r'\s+'));
+    if (parts.length != 2 || int.tryParse(parts[1]) == null) {
       throw FormatException('not "Mnemonic count": $line');
+    }
     budget[parts[0]] = int.parse(parts[1]);
   }
   return budget;
@@ -123,9 +127,9 @@ List<String> checkShape(
   double tolerance = 0.05,
 }) {
   final problems = <String>[];
-  for (final m in {...counts.keys, ...budget.keys}.toList()..sort()) {
-    final want = budget[m];
-    final have = counts[m] ?? 0;
+  for (final String m in {...counts.keys, ...budget.keys}.toList()..sort()) {
+    final int? want = budget[m];
+    final int have = counts[m] ?? 0;
     if (want == null) {
       problems.add('$m has $have actions and the budget has no line for it');
     } else if ((have - want).abs() > want * tolerance) {
@@ -145,11 +149,11 @@ List<String> checkNoHostText(
 ) {
   final problems = <String>[];
   for (final a in actions) {
-    final texts = [
+    final List<String> texts = [
       ...a.arguments,
       ...a.environment.entries.map((e) => '${e.key}=${e.value}'),
     ];
-    for (final entry in forbidden.entries) {
+    for (final MapEntry<String, String> entry in forbidden.entries) {
       if (entry.value.isEmpty) continue;
       for (final t in texts) {
         if (t.contains(entry.value)) {
@@ -166,12 +170,13 @@ List<String> checkNoHostText(
 
 String _clip(String s) => s.length <= 160 ? s : '${s.substring(0, 160)}...';
 
-/// The same workspace analysed from two directories has the same actions: equal keys for equal
-/// (label, mnemonic). Nothing is rewritten: labels of the checkout's own repository are `//...` in both.
-/// The [localOnly] mnemonics are Bazel's own, never run on an executor and never cached: they link the
+/// The mnemonics of Bazel's own actions, never run on an executor and never cached: they link the
 /// runfiles of `//:app` to the checkout's files, so their key holds the checkout's path.
 const localOnlyMnemonics = {'SourceSymlinkManifest', 'SymlinkTree'};
 
+/// The same workspace analysed from two directories has the same actions: equal keys for equal
+/// (label, mnemonic). Nothing is rewritten: labels of the checkout's own repository are `//...` in both.
+/// The `localOnly` mnemonics are exempt.
 List<String> checkEqualKeys(
   Iterable<Action> a,
   Iterable<Action> b, {
@@ -179,16 +184,20 @@ List<String> checkEqualKeys(
 }) {
   Map<String, Set<String>> keys(Iterable<Action> actions) {
     final result = <String, Set<String>>{};
-    for (final x in actions.where((x) => !localOnly.contains(x.mnemonic))) {
+    for (final Action x in actions.where(
+      (x) => !localOnly.contains(x.mnemonic),
+    )) {
       (result['${x.mnemonic} ${x.label}'] ??= {}).add(x.key);
     }
     return result;
   }
 
-  final ka = keys(a), kb = keys(b);
+  final Map<String, Set<String>> ka = keys(a);
+  final Map<String, Set<String>> kb = keys(b);
   final problems = <String>[];
-  for (final id in {...ka.keys, ...kb.keys}.toList()..sort()) {
-    final x = ka[id], y = kb[id];
+  for (final String id in {...ka.keys, ...kb.keys}.toList()..sort()) {
+    final Set<String>? x = ka[id];
+    final Set<String>? y = kb[id];
     if (x == null || y == null) {
       problems.add('$id is in only one of the two directories');
     } else if (x.length != y.length || !x.containsAll(y)) {
@@ -208,10 +217,11 @@ List<String> checkRemoteCacheable(
   var seen = 0;
   for (final a in actions) {
     if (swiftPackageOf(a.label) == null ||
-        !compileMnemonics.contains(a.mnemonic))
+        !compileMnemonics.contains(a.mnemonic)) {
       continue;
+    }
     seen++;
-    final blocking = a.executionInfo.keys
+    final List<String> blocking = a.executionInfo.keys
         .where(blockingRequirements.contains)
         .toList();
     if (blocking.isNotEmpty && !allowed.containsKey(a.mnemonic)) {
@@ -220,21 +230,23 @@ List<String> checkRemoteCacheable(
       );
     }
   }
-  if (seen == 0)
+  if (seen == 0) {
     problems.add(
       'no compile action of a package of the model was found: the check looked at nothing',
     );
+  }
   return problems;
 }
 
 /// The same per-mnemonic counts, exactly: an app without a model builds as it did.
 List<String> checkSameCounts(Map<String, int> before, Map<String, int> after) {
   final problems = <String>[];
-  for (final m in {...before.keys, ...after.keys}.toList()..sort()) {
-    if ((before[m] ?? 0) != (after[m] ?? 0))
+  for (final String m in {...before.keys, ...after.keys}.toList()..sort()) {
+    if ((before[m] ?? 0) != (after[m] ?? 0)) {
       problems.add(
         '$m: ${before[m] ?? 0} actions before, ${after[m] ?? 0} now',
       );
+    }
   }
   return problems;
 }
@@ -245,7 +257,7 @@ Set<String> dependentsOf(String package, Map<String, Set<String>> dependsOn) {
   var grew = true;
   while (grew) {
     grew = false;
-    for (final e in dependsOn.entries) {
+    for (final MapEntry<String, Set<String>> e in dependsOn.entries) {
       if (result.contains(e.key)) continue;
       if (e.value.contains(package) || e.value.any(result.contains)) {
         result.add(e.key);

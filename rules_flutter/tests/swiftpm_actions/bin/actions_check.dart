@@ -92,8 +92,9 @@ Future<String> _bazel(
   List<String> startup = const [],
 }) async {
   final ProcessResult r = await _run('bazel', [...startup, ...args], cwd: cwd);
-  if (r.exitCode != 0)
+  if (r.exitCode != 0) {
     throw StateError('bazel ${args.join(' ')} failed:\n${r.stderr}');
+  }
   return r.stdout as String;
 }
 
@@ -120,7 +121,7 @@ Future<List<Action>> _aquery(
 
 Future<List<Spawn>> _build(List<String> extra) async {
   final Directory dir = Directory.systemTemp.createTempSync('execlog');
-  final File log = File('${dir.path}/exec.json');
+  final log = File('${dir.path}/exec.json');
   await _bazel([
     'build',
     '//:app',
@@ -137,9 +138,9 @@ Future<List<Spawn>> _build(List<String> extra) async {
 
 void _report(String what, List<Spawn> spawns) {
   final Map<String, int> counts = {};
-  for (final Spawn s in spawns) {
-    final String k =
-        '${s.mnemonic} ${swiftPackageOf(s.label) ?? s.label.replaceFirst(RegExp(r'^@@'), '')}';
+  for (final s in spawns) {
+    final k =
+        '${s.mnemonic} ${swiftPackageOf(s.label) ?? s.label.replaceFirst(RegExp('^@@'), '')}';
     counts[k] = (counts[k] ?? 0) + 1;
   }
   stdout.writeln('$what: ${spawns.length} actions ran');
@@ -158,14 +159,14 @@ Future<void> _nochange() async {
 
 Future<void> _fresh() async {
   final Directory tmp = Directory.systemTemp.createTempSync('swiftpm_fresh');
-  final List<String> startup = ['--output_base=${tmp.path}/base'];
+  final startup = <String>['--output_base=${tmp.path}/base'];
   try {
-    for (final String round in [
+    for (final round in [
       'a build from nothing',
       'the same build again',
     ]) {
-      final Directory log = Directory('${tmp.path}/log')..createSync();
-      final File file = File('${log.path}/exec.json');
+      final log = Directory('${tmp.path}/log')..createSync();
+      final file = File('${log.path}/exec.json');
       await _bazel([
         'build',
         '//:app',
@@ -174,10 +175,12 @@ Future<void> _fresh() async {
       ], startup: startup);
       final List<Spawn> spawns = parseExecutionLog(file.readAsStringSync());
       _report(round, spawns);
-      if (round.startsWith('a build') && spawns.isEmpty)
+      if (round.startsWith('a build') && spawns.isEmpty) {
         _problems.add('a build from an empty output base ran no action');
-      if (round.startsWith('the same'))
+      }
+      if (round.startsWith('the same')) {
         _problems.addAll(checkNothingRan(spawns));
+      }
     }
   } finally {
     await _run('bazel', [...startup, 'shutdown']);
@@ -189,7 +192,7 @@ Future<void> _fresh() async {
 /// A copy of the external repository `<_repoPrefix><name>` the build is pointed at.
 Future<Directory> _copyRepo(String name, Directory into) async {
   final String base = (await _bazel(['info', 'output_base'])).trim();
-  final Directory dest = Directory('${into.path}/$name');
+  final dest = Directory('${into.path}/$name');
   final ProcessResult r = await _run('cp', [
     '-RL',
     '$base/external/$_repoPrefix$name',
@@ -201,7 +204,7 @@ Future<Directory> _copyRepo(String name, Directory into) async {
 }
 
 void _append(String path, String text) {
-  final File f = File(path);
+  final f = File(path);
   if (!f.existsSync()) throw StateError('$path does not exist');
   f.writeAsStringSync(text, mode: FileMode.append);
 }
@@ -210,9 +213,9 @@ Future<void> _edit() async {
   final Directory tmp = Directory.systemTemp.createTempSync('swiftpm_edit');
   try {
     final Directory copy = await _copyRepo('deps__firebase_core', tmp);
-    final String override =
+    final override =
         '--override_repository=${_repoPrefix}deps__firebase_core=${copy.path}';
-    final String file =
+    final file =
         '${copy.path}/ios/firebase_core/Sources/firebase_core/Constants.swift';
     await _build([override]);
     // A comment: the module compiles again, and its output is the same, so nothing after it runs.
@@ -244,7 +247,7 @@ Future<void> _package() async {
   final Map<String, Map<String, dynamic>> packages = (model['packages'] as Map)
       .cast<String, Map<String, dynamic>>();
   final String package = _args['package'] ?? 'promises';
-  final String sha = (packages[package]!['source'] as Map)['sha256'] as String;
+  final sha = (packages[package]!['source'] as Map)['sha256'] as String;
   final Map<String, Set<String>> dependsOn = {
     for (final MapEntry<String, Map<String, dynamic>> e in packages.entries)
       e.key: {
@@ -256,10 +259,9 @@ Future<void> _package() async {
   };
   final Directory tmp = Directory.systemTemp.createTempSync('swiftpm_package');
   try {
-    final String name = 'swift_${package}_$sha';
+    final name = 'swift_${package}_$sha';
     final Directory copy = await _copyRepo(name, tmp);
-    final String override =
-        '--override_repository=$_repoPrefix$name=${copy.path}';
+    final override = '--override_repository=$_repoPrefix$name=${copy.path}';
     await _build([override]);
     // What a new version is to the build: other sources and an other public header.
     final List<File> files = copy
@@ -317,15 +319,14 @@ Future<void> _requirements() async {
 
 /// A copy of the app in [into], whose local module overrides point at the original's sources.
 Future<Directory> _copyApp(Directory into) async {
-  final Directory dest = Directory('${into.path}/ws')
-    ..createSync(recursive: true);
+  final dest = Directory('${into.path}/ws')..createSync(recursive: true);
   for (final FileSystemEntity e in _app.listSync(followLinks: false)) {
     final String n = e.uri.pathSegments.where((s) => s.isNotEmpty).last;
     if (n.startsWith('bazel-') || n == '.bazelrc.user') continue;
     final ProcessResult r = await _run('cp', ['-R', e.path, '${dest.path}/$n']);
     if (r.exitCode != 0) throw StateError('cp failed: ${r.stderr}');
   }
-  final File module = File('${dest.path}/MODULE.bazel');
+  final module = File('${dest.path}/MODULE.bazel');
   final String root = _app.absolute.path;
   module.writeAsStringSync(
     module.readAsStringSync().replaceAllMapped(
@@ -388,10 +389,11 @@ Directory _flutterRoot() {
   final RegExpMatch? m = RegExp(
     r'module_name = "ai_rules_flutter",\s*path = "([^"]+)"',
   ).firstMatch(File('${_app.path}/MODULE.bazel').readAsStringSync());
-  if (m == null)
+  if (m == null) {
     throw StateError(
       'MODULE.bazel has no local_path_override of ai_rules_flutter',
     );
+  }
   final String path = m[1]!;
   return Directory(path.startsWith('/') ? path : '${_app.path}/$path').absolute;
 }
@@ -400,7 +402,7 @@ Future<void> _noModel() async {
   final String app = _args['app'] ?? 'e2e/ios_path_plugin';
   final String base = _args['base'] ?? 'origin/main';
   final Directory root = _flutterRoot();
-  final Directory dir = Directory('${root.path}/$app');
+  final dir = Directory('${root.path}/$app');
   final String top = (await _run('git', [
     'rev-parse',
     '--show-toplevel',
@@ -421,7 +423,7 @@ Future<void> _noModel() async {
     return;
   }
   final Directory tmp = Directory.systemTemp.createTempSync('swiftpm_base');
-  final String tree = '${tmp.path}/base';
+  final tree = '${tmp.path}/base';
   try {
     final ProcessResult w = await _run('git', [
       'worktree',
@@ -430,8 +432,9 @@ Future<void> _noModel() async {
       tree,
       base,
     ], cwd: root);
-    if (w.exitCode != 0)
+    if (w.exitCode != 0) {
       throw StateError('git worktree add failed: ${w.stderr}');
+    }
     final Map<String, int> after = countByMnemonic(await _aquery(dir));
     final Map<String, int> before = countByMnemonic(
       await _aquery(
