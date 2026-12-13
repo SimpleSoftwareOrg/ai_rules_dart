@@ -41,6 +41,16 @@ flags=(-c dbg --ios_multi_cpus=sim_arm64)
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# The launch and liveness steps both simulator checks share: a runfile under `bazel run`, the file of the checkout by hand.
+simctl_launch_sh="$here/../../tests/simctl_launch/simctl_launch.sh"
+if [ -n "${SIMCTL_LAUNCH_SH:-}" ]; then
+  for root in "${RUNFILES_DIR:-}" "${BASH_SOURCE[0]}.runfiles" "$0.runfiles"; do
+    if [ -n "$root" ] && [ -f "$root/$SIMCTL_LAUNCH_SH" ]; then simctl_launch_sh="$root/$SIMCTL_LAUNCH_SH"; break; fi
+  done
+fi
+[ -f "$simctl_launch_sh" ] || { echo "FAIL: no $simctl_launch_sh" >&2; exit 1; }
+# shellcheck source=/dev/null
+. "$simctl_launch_sh"
 
 unpack() {
   # Unpacked into a directory of its own: it is data, not code.
@@ -160,10 +170,8 @@ start() {
   xcrun simctl boot "$device" 2> /dev/null || true
   xcrun simctl bootstatus "$device" > /dev/null
   xcrun simctl install "$device" "$app"
-  xcrun simctl launch "$device" "$bundle_id" > "$work/launch.txt"
-  sleep 10
-  running="$(xcrun simctl spawn "$device" launchctl list)"
-  grep -q -F "UIKitApplication:$bundle_id" <<< "$running" || fail "$bundle_id is not running 10 seconds after its launch"
+  simctl_launch "$device" "$bundle_id" "$work/launch.txt"
+  simctl_check_running "$device" "$bundle_id"
   # The unified log of a device that has just booted may not hold the line yet: ask up to four times.
   for _ in 1 2 3 4; do
     xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "app"' > "$work/log.txt" 2> "$work/log_err.txt" || true
