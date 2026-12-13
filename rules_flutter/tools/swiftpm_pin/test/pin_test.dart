@@ -96,6 +96,28 @@ void main() {
     });
   });
 
+  test(
+    'the own target of a plugin with resources is its `own` package',
+    () async {
+      expect((await f.run([])).code, 0);
+      final model =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      final plugin =
+          (model['plugins']! as Map<String, Object?>)['fake_plugin']!
+              as Map<String, Object?>;
+      final own = plugin['own']! as Map<String, Object?>;
+      expect(own['name'], 'fake-plugin');
+      final target =
+          (own['targets']! as Map<String, Object?>)['fake_plugin']!
+              as Map<String, Object?>;
+      expect(target['resources'], [
+        {'path': 'Resources/PrivacyInfo.xcprivacy', 'rule': 'process'},
+      ]);
+      // The plugin's code stays on the Apple model: no dependencies in `own`.
+      expect(target['deps'], isEmpty);
+    },
+  );
+
   test('packages are evaluated in parallel', () async {
     expect((await f.run(['--jobs', '4'])).code, 0);
     final List<String> par = [
@@ -150,6 +172,31 @@ void main() {
     expect(f.packageEvaluations(), hasLength(1));
     expect(File(f.model).readAsStringSync(), contains('cccccccc'));
   });
+
+  test(
+    'the same revision from another URL evaluates again, with its archive',
+    () async {
+      expect((await f.run([])).code, 0);
+      final String before = File(f.model).readAsStringSync();
+      File(f.log).writeAsStringSync('');
+      final resolved = File(f.resolved);
+      resolved.writeAsStringSync(
+        resolved.readAsStringSync().replaceAll(
+          'https://github.com/example/LibB',
+          'https://github.com/fork/LibB',
+        ),
+      );
+      expect((await f.run([])).code, 0);
+      expect(f.packageEvaluations(), hasLength(1));
+      final String after = File(f.model).readAsStringSync();
+      expect(after, contains('https://github.com/fork/LibB/archive/'));
+      expect(
+        after,
+        isNot(contains('https://github.com/example/LibB/archive/')),
+      );
+      expect(after, isNot(equals(before)));
+    },
+  );
 
   test('a declared host input is hashed into the model and recorded', () async {
     File(p.join(f.app, 'ios/Host.txt')).createSync(recursive: true);
@@ -249,6 +296,38 @@ void main() {
     expect(File(f.model).existsSync(), isFalse);
   });
 
+  test(
+    'a resource in the package but outside its target keeps a relative path',
+    () async {
+      // `sentry-cocoa`'s test targets read `Tests/Resources`: not under the target, still the package.
+      final describe = File(p.join(f.root.path, 'data/liba.describe.json'));
+      Directory(describe.parent.path).createSync(recursive: true);
+      for (final File e in Directory(testdata()).listSync().whereType<File>()) {
+        e.copySync(p.join(describe.parent.path, p.basename(e.path)));
+      }
+      final String text = describe.readAsStringSync();
+      const anchor =
+          '"path": "@CHECKOUT@/Sources/LibA/Resources/PrivacyInfo.xcprivacy"';
+      expect(text, contains(anchor));
+      describe.writeAsStringSync(
+        text.replaceFirst(
+          anchor,
+          '"path": "@CHECKOUT@/Tests/Shared/data.json"',
+        ),
+      );
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final Map<String, String> env = f.environment()
+        ..['STUB_DATA'] = describe.parent.path;
+      final int code = await runWith(f, env, out, err);
+      expect(code, 0, reason: '$err');
+      expect(
+        File(f.model).readAsStringSync(),
+        contains('"path": "../../Tests/Shared/data.json"'),
+      );
+    },
+  );
+
   test('a public header that is a symlink to a file is listed', () async {
     // `nanopb` publishes `spm_headers/nanopb/pb.h` as a link to the real header.
     Link(
@@ -304,6 +383,22 @@ void main() {
             'type': {
               'library': ['automatic'],
             },
+          },
+        ],
+      }),
+    );
+    File(p.join(data.path, 'other_plugin.describe.json')).writeAsStringSync(
+      jsonEncode({
+        'name': 'other-plugin',
+        'tools_version': '5.9',
+        'path': '@CHECKOUT@',
+        'targets': [
+          {
+            'name': 'other_plugin',
+            'c99name': 'other_plugin',
+            'module_type': 'SwiftTarget',
+            'path': '@CHECKOUT@/Sources/other_plugin',
+            'sources': ['OtherPlugin.swift'],
           },
         ],
       }),

@@ -170,7 +170,7 @@ See the ADR. In short: B (pin step, checked-in model) built from `dump-package` 
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "toolchain": {"swift": "6.4.2", "manifest_choice": {"sentry-cocoa": "Package@swift-6.2.swift"}},
   "inputs": {
     "Package.resolved": "sha256:...",
@@ -222,6 +222,14 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   both empty for a manifest that reads nothing outside its package. `--check` hashes the files.
 - **Package:** `source` (`url`, `version`, `revision`, `archive`, `sha256`, all strings), `traits` (the
   resolved set), `targets`, `products` (product to target names).
+- **Plugin:** `products` (the products it asks of packages) and, from schema 2, an optional `own`: the
+  plugin's own SwiftPM package in a package's shape (`name`, `traits`, `targets`, `products`,
+  `default_localization`) without `source`: it is the plugin's directory, not an archive. The pin
+  writes it from the `dump-package` and `describe` it runs on the plugin's `Package.swift`, and only for
+  the targets that have resources, with empty `deps` and `settings`: the plugin's code stays on the
+  Apple (pods) model. The reader builds `<Package>_<Target>.bundle` of each (the privacy manifest goes
+  inside it, as in stock) with `swiftpm_model_own_build`. A plugin whose own targets have no resources has no `own`.
+  Schema 1 models are refused with the re-pin message. See ADR 0008, "Addendum: schema 2".
 - **Target, all kinds:** `kind` (`clang`, `swift` or `binary`). A `binary` target has `url` and
   `checksum` and nothing else. A `clang` or `swift` target has `c99name`, `path` (relative to the
   package root), `sources` (relative to `path`), `settings`, `deps`, `resources`.
@@ -235,9 +243,13 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
 - **Conditions** (`settings[]` and `deps[]`): an optional `when`, `{"platforms": [...], "traits": [...]}`,
   each a non-empty list; absent means always.
 - **`deps[]`:** `{"target": "<name in this package>"}` or `{"product": "<name>", "package": "<identity>"}`.
-- **`resources[]`:** `path` (relative to the target `path`) and `rule` (`process`, `copy` or `embed_in_code`).
-- **Package, optional:** `name` (the manifest's `name:`, the bundle prefix; the identity when left out) and
-  `default_localization` (the manifest's `defaultLocalization`).
+- **`resources[]`:** `path` (relative to the target `path`), `rule` (`process`, `copy` or `embed_in_code`)
+  and, for `process`, the `localization` SwiftPM resolved for the file (`de`, `Base`), when it has one. It is
+  `describe`'s resolved list, not the manifest's: it holds the files SwiftPM finds by itself (a
+  `.lproj` directory, a privacy manifest), a `process` directory as its files, nothing `exclude` names.
+- **Package:** `name` (the manifest's `name:`, the bundle prefix; required, there is no fallback to the
+  identity: `firebase-ios-sdk` is `Firebase` in stock) and, optional, `default_localization` (the
+  manifest's `defaultLocalization`).
 - **Package keys** are SwiftPM identities (lower case): `googleutilities`, not `GoogleUtilities`.
 
 Checks beyond shape: a `deps` target, a product's target, a plugin's product and an `sdk_aliases` key
@@ -279,7 +291,8 @@ select it, and `e2e/swiftpm_model_reader` checks it with `aquery` for a dynamic 
 `swiftpm_resources.bzl`. A target with resources gets `<Package>_<Target>.bundle` (`<Package>` is the
 package `name`), built by `swiftpm_resource_bundle`: one symlink per file and an `Info.plist` (with
 `CFBundleDevelopmentRegion` when `default_localization` is set). `process` puts a file at the bundle root,
-and keeps its `<lang>.lproj` directory; `copy` keeps the directory name. `PrivacyInfo.xcprivacy` is a
+and keeps its `<lang>.lproj` directory (a file with a `localization` outside one goes in
+`<localization>.lproj`); `copy` keeps the directory name. `PrivacyInfo.xcprivacy` is a
 `process`ed file. The repository rule lists the files of a resource directory (like the private headers).
 The bundle reaches an app through `data` on the library (`apple_bundle_import`), which no compile action
 reads: a resource that changes runs no `SwiftCompile`/`ObjcCompile`, and a source that changes copies no
@@ -289,9 +302,9 @@ of the library. `embed_in_code` files are not in the bundle: a `genrule` writes 
 (`PackageResources`), so a change to one recompiles, by design.
 
 Refused (the target fails at analysis, naming the file): a `process`ed `.xcassets`, `.storyboard`,
-`.xib`, Core Data models, `.metal` and similar, which stock SwiftPM compiles and this does not do yet;
-a resource that does not exist; two resources that go to the same place. SwiftPM's automatic resources
-(files it finds without a `resources:` entry) are not read: the model lists the declared ones.
+`.xib`, `.xcstrings`, Core Data models, `.metal` and similar, which stock SwiftPM compiles and this does
+not do yet; a resource that does not exist; two resources that go to the same place. The files SwiftPM
+finds without a `resources:` entry are in the model, because the pin writes `describe`'s list.
 
 ### The pin step (slice 2)
 
@@ -306,8 +319,8 @@ parallel (`--jobs`, default 4), and `dump-package` for each plugin. The two outp
 table above says; targets, products and packages the plugins do not reach are left out; the sha256 of
 `<url>/archive/<revision>.tar.gz` is computed by the pin (`curl`).
 
-- **Cache.** An evaluated package is cached by the toolchain version, identity, revision, resolved
-  traits and the bytes of its manifests (`--cache-dir`, `SWIFTPM_PIN_CACHE_DIR`). Pinning again
+- **Cache.** An evaluated package is cached by the key version, the toolchain version, identity, URL,
+  revision, resolved traits, the bytes of its manifests and the host inputs (`--cache-dir`, `SWIFTPM_PIN_CACHE_DIR`). Pinning again
   evaluates and downloads nothing; after one package changed, only that package. `resolve` and
   `show-dependencies` still run each time (a no-op when the checkouts are there).
 - **Roots.** `app` is the app's directory, `flutter_pub:<plugin>` a plugin's. `inputs.manifests` keys
@@ -317,8 +330,11 @@ table above says; targets, products and packages the plugins do not reach are le
 - **Refused, not guessed:** a build-configuration condition (`.when(configuration:)`), a setting kind or
   target kind schema 1 cannot hold when a plugin reaches it, a package pinned from a local path, an
   absolute path or the checkout/cache/plugin directory anywhere in the output.
-- **Limits.** The plugins' own targets are not in the model (only the products they ask of packages);
-  `describe` of a checkout can resolve that package's own dependencies once, on a cold cache.
+- **Limits.** The plugins' own targets are in the model only for their resources (`own`, schema 2);
+  their code is not (only the products they ask of packages). `describe` of a checkout can resolve that package's own dependencies once, on a cold cache.
+  A target with a resource that `process` compiles in stock (asset catalogs, storyboards, `.xcstrings`, Core Data
+  models, `.metal`) is refused by name, not built without it. The cache key does not hold the Swift
+  toolchain's other state (SDK, Xcode build); a pin on another Xcode with the same Swift version reuses the record.
 
 ### Staleness check on Linux
 
@@ -431,8 +447,8 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
 - **Module maps of dependencies.** An Objective-C source that `@import`s a module of another package or of a
   Swift target (`@import FirebaseCore;`) did not find it: clang loads the `module.modulemap` of an `-I`
   directory only when a header of that directory is included, and nothing passed `-fmodule-map-file`.
-  `flutter/private/swiftpm_module_maps.bzl` is the one rule that does it for every library: it reads the
-  module maps of the modules its `deps` reach from `SwiftInfo` (the pod model's
+  `flutter/private/swiftpm_module_maps.bzl` is the one rule that does it for every library: an aspect collects the
+  module maps of the modules its `deps` reach from `SwiftInfo` as depsets, never flattened (the pod model's
   `flutter_apple_framework_modulemap.bzl` does the same for one framework), writes one
   `-fmodule-map-file=<path>` per map to a response file, and the library takes the file and the maps as
   inputs (`implementation_deps` carries them, `copts` names the file with `$(execpath)`). Paths are
@@ -451,13 +467,15 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
   products the primary links (the reader resolves products for the primary target only), and the plugin's
   Objective-C libraries get the module maps of those packages (`dep_modules`). The `cSettings` defines of the
   primary target are not read: `e2e/ios_spm_model` gives them as `ios_plugin_defines` until the hub reads
-  the model (slice 7).
+  the model (slice 7: `flutter.pub(swiftpm_model = ...)` reads it and derives the product labels; the
+  defines are still given by hand).
 - **Resource bundles did not reach the app.** The plugin aggregator hands the runner `CcInfo` and `SwiftInfo`,
   and the plugin libraries are not its `deps`, so rules_apple's resource aspect never saw the
-  `<package>_<target>.bundle` of a library's `data`. `flutter_plugin` now runs the aspect over its
-  `apple_libs`/`macos_libs`/`ios_libs` and the aggregator returns the merged `AppleResourceInfo`; the app holds
-  the 14 bundles of the targets with resources. This applies to every Apple plugin library, not only the
-  model's. For a plugin with SwiftPM dependencies it adds one `FileWrite` (the response file) to the build;
+  `<package>_<target>.bundle` of a library's `data`. A library that links model packages now gets a
+  `flutter_apple_plugin_resources` target that runs the aspect, which the spoke lists in the plugin's
+  `macos_libs`/`ios_libs` under the Apple platform's condition (`flutter_plugin` itself needs no Apple
+  toolchain, so it analyzes on Linux); the aggregator returns the merged `AppleResourceInfo`; the app holds
+  the 14 bundles of the targets with resources. Only libraries from a model are covered. For a plugin with SwiftPM dependencies it adds one `FileWrite` (the response file) to the build;
   `e2e/integration_ios` `//:plugin_spm_test` has 1,696 actions where `main` has 1,695.
 
 Parser-first alternative, not taken: if the Starlark parser were extended with `resources` and

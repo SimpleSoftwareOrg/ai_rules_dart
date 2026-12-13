@@ -27,7 +27,7 @@ flutter.pub(
     name = "deps",
     # The `cSettings` defines of the plugin's own target (`.define("LIBRARY_VERSION", ...)`): the
     # Starlark reader of a plugin manifest does not read them for the primary target, only for its
-    # siblings (`firebase_core_objc`). The hub reads them from the model (slice 7).
+    # siblings (`firebase_core_objc`). The model does not carry them yet.
     ios_plugin_defines = {
         "firebase_messaging": [
             "LIBRARY_VERSION=\"17.0.1\"",
@@ -35,16 +35,10 @@ flutter.pub(
         ],
     },
     lock = "//:pubspec.lock",
-    # The model's packages stand in for the plugins' SwiftPM dependencies until the hub reads the
-    # model itself (docs/swiftpm-model.md, slice 7).
-    swift_package_product_deps = {
-        "firebase-ios-sdk:FirebaseCore": "@swift_firebase-ios-sdk_a80d06fb907c97a3525c53255f4fc2f7f2cdf57b97fb136f64b7d23982e1dc01//:FirebaseCore",
-        "firebase-ios-sdk:FirebaseInstallations": "@swift_firebase-ios-sdk_a80d06fb907c97a3525c53255f4fc2f7f2cdf57b97fb136f64b7d23982e1dc01//:FirebaseInstallations",
-        "firebase-ios-sdk:FirebaseMessaging": "@swift_firebase-ios-sdk_a80d06fb907c97a3525c53255f4fc2f7f2cdf57b97fb136f64b7d23982e1dc01//:FirebaseMessaging",
-    },
+    # The hub reads the model: its packages' repositories, and the product labels of the plugins.
+    swiftpm_model = "//:swiftpm_model.json",
 )
 flutter.toolchain(flutter_version = "3.47.7")
-flutter.swiftpm_model(model = "//:swiftpm_model.json")
 use_repo(
     flutter,
     "deps",

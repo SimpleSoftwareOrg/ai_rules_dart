@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_package_build")
+load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_own_build", "swiftpm_model_package_build")
 load("//flutter/private:swiftpm_resources.bzl", "swiftpm_bundle_name", "swiftpm_resource_plan")
 
 _SHA = "a" * 64
@@ -16,6 +16,7 @@ def _target(kind, resources, sources = None):
 
 def _model(targets, **extra):
     package = {
+        "name": "Pkg",
         "products": {"T": ["T"]},
         "source": {"archive": "https://example.com/a.tar.gz", "revision": "r", "sha256": _SHA, "url": "https://example.com/x", "version": "1.0.0"},
         "targets": targets,
@@ -114,17 +115,21 @@ def _clang_build_impl(ctx):
     built = _build({"T": _target("clang", _RES)}, {"T": _LISTING})
     asserts.true(env, built.ok, built.error)
     text = built.text
-    header = built.files["Sources/T/T_resource_bundle_accessor.h"]
-    source = built.files["Sources/T/T_resource_bundle_accessor.m"]
+    header = built.files["Sources/T/_swiftpm_resources/T_resource_bundle_accessor.h"]
+    source = built.files["Sources/T/_swiftpm_resources/T_resource_bundle_accessor.m"]
     asserts.true(env, "#define SWIFTPM_MODULE_BUNDLE T_SWIFTPM_MODULE_BUNDLE()" in header, header)
-    asserts.true(env, "@\"pkg_T.bundle\"" in source, source)
+    asserts.true(env, "@\"Pkg_T.bundle\"" in source, source)
+    asserts.false(env, "NSNull" in source, source)
     asserts.true(env, "objc_library(" in text, text)
     asserts.true(env, "\"-include\"" in text and "\"T_resource_bundle_accessor.h\"" in text, text)
     asserts.true(env, "data = [\":T_bundle\"]" in text, text)
-    asserts.true(env, "bundle = \"pkg_T.bundle\"" in text, text)
+    asserts.true(env, "bundle = \"Pkg_T.bundle\"" in text, text)
+
+    # No include directory is the target's source root: a dependent would see its private headers.
+    asserts.false(env, "\"Sources/T\"" in text, text)
 
     # The accessor header is private: it is a source, not a public header.
-    asserts.false(env, "hdrs = [\n        'Sources/T/T_resource_bundle_accessor.h'" in text.replace("\"", "'"), text)
+    asserts.false(env, "hdrs = [\n        'Sources/T/_swiftpm_resources/T_resource_bundle_accessor.h'" in text.replace("\"", "'"), text)
     return unittest.end(env)
 
 _clang_build_test = unittest.make(_clang_build_impl)
@@ -139,9 +144,59 @@ def _embed_impl(ctx):
     asserts.false(env, "swiftpm_resource_bundle" in text or "data =" in text, text)
     asserts.equals(env, [], built.files.keys())
     asserts.true(env, "genrule(" in text and "\":T_embedded_resources.swift\"" in text, text)
+
+    # The command is a shell command a genrule can run: it opens its group with a command, and every
+    # `$` that is not Bazel's is doubled.
+    cmd = text[text.index("cmd = ") + 6:text.index(",\n    tags", text.index("cmd = "))]
+    asserts.false(env, "(;" in cmd, cmd)
+    asserts.false(env, "( ;" in cmd, cmd)
+    asserts.true(env, "s/,$$//" in cmd, cmd)
+    bare = cmd.replace("$$", "").replace("$@", "").replace("$(location", "")
+    asserts.false(env, "$" in bare, cmd)
     return unittest.end(env)
 
 _embed_test = unittest.make(_embed_impl)
+
+def _embed_clang_impl(ctx):
+    env = unittest.begin(ctx)
+    built = _build({"T": _target("clang", [{"path": "blob.bin", "rule": "embed_in_code"}])}, {"T": {"blob.bin": ["blob.bin"]}})
+    asserts.true(env, built.ok, built.error)
+    cmd = built.text[built.text.index("cmd = "):]
+    asserts.false(env, "(;" in cmd[:cmd.index("tags")], cmd)
+    asserts.true(env, "PackageResources_blob_bin[]" in cmd and "s/,$$//" in cmd, cmd)
+    return unittest.end(env)
+
+_embed_clang_test = unittest.make(_embed_clang_impl)
+
+def _xcstrings_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # Stock compiles a `.xcstrings` catalog under `process` to `<lang>.lproj/*.strings`; this build
+    # does not, so the target is refused by name. `copy` keeps the file as it is.
+    listing = {"Localizable.xcstrings": ["Localizable.xcstrings"]}
+    refused = _plan([{"path": "Localizable.xcstrings", "rule": "process"}], listing)
+    asserts.false(env, refused.ok)
+    asserts.true(env, "Localizable.xcstrings" in refused.error and "process" in refused.error, refused.error)
+    asserts.true(env, _plan([{"path": "Localizable.xcstrings", "rule": "copy"}], listing).ok)
+    inside = _plan([{"path": "R", "rule": "process"}], {"R": ["R/Localizable.xcstrings"]})
+    asserts.false(env, inside.ok)
+    return unittest.end(env)
+
+_xcstrings_test = unittest.make(_xcstrings_impl)
+
+def _localization_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # `.process(_, localization:)`: the pin resolves it per file; a file outside an lproj goes in one.
+    plan = _plan(
+        [{"path": "Intro.txt", "rule": "process", "localization": "Base"}, {"path": "de.lproj/L.strings", "rule": "process", "localization": "de"}, {"path": "Plain.txt", "rule": "process"}],
+        {"Intro.txt": ["Intro.txt"], "de.lproj/L.strings": ["de.lproj/L.strings"], "Plain.txt": ["Plain.txt"]},
+    )
+    asserts.true(env, plan.ok, plan.error)
+    asserts.equals(env, {"Sources/T/Intro.txt": "Base.lproj/Intro.txt", "Sources/T/de.lproj/L.strings": "de.lproj/L.strings", "Sources/T/Plain.txt": "Plain.txt"}, _dests(plan))
+    return unittest.end(env)
+
+_localization_test = unittest.make(_localization_impl)
 
 def _none_impl(ctx):
     env = unittest.begin(ctx)
@@ -174,6 +229,36 @@ def _separate_actions_impl(ctx):
 
 _separate_actions_test = unittest.make(_separate_actions_impl)
 
+def _own_bundle_impl(ctx):
+    env = unittest.begin(ctx)
+    own = {
+        "name": "firebase_messaging",
+        "products": {},
+        "targets": {"firebase_messaging": _target("swift", [{"path": "Resources/PrivacyInfo.xcprivacy", "rule": "process"}]), "plain": _target("swift", [])},
+        "traits": [],
+    }
+    built = swiftpm_model_own_build("firebase_messaging", own, {"firebase_messaging": {"Resources/PrivacyInfo.xcprivacy": ["Resources/PrivacyInfo.xcprivacy"]}})
+    asserts.true(env, built.ok, built.error)
+
+    # The bundle is `<Package>_<Target>.bundle` with the manifest inside it, and only a target with resources has one.
+    asserts.equals(env, {"firebase_messaging": "firebase_messaging_firebase_messaging.bundle"}, built.bundles)
+    asserts.true(env, "bundle = \"firebase_messaging_firebase_messaging.bundle\"" in built.text, built.text)
+    asserts.true(env, "dests = ['PrivacyInfo.xcprivacy']" in built.text.replace("\"", "'"), built.text)
+    asserts.true(env, "name = \"firebase_messaging_bundle\"" in built.text, built.text)
+    asserts.false(env, "plain" in built.text, built.text)
+    asserts.false(env, "accessor" in built.text, built.text)
+
+    # No resources, no BUILD text; embedded resources are code and refused by name.
+    none = swiftpm_model_own_build("p", {"name": "P", "products": {}, "targets": {"plain": _target("swift", [])}, "traits": []})
+    asserts.equals(env, struct(ok = True, error = "", text = "", bundles = {}), none)
+    own["targets"]["firebase_messaging"]["resources"] = [{"path": "blob.bin", "rule": "embed_in_code"}]
+    refused = swiftpm_model_own_build("firebase_messaging", own, {"firebase_messaging": {"blob.bin": ["blob.bin"]}})
+    asserts.false(env, refused.ok)
+    asserts.true(env, "firebase_messaging" in refused.error and "embed_in_code" in refused.error, refused.error)
+    return unittest.end(env)
+
+_own_bundle_test = unittest.make(_own_bundle_impl)
+
 def swiftpm_resources_test_suite(name):
     unittest.suite(
         name,
@@ -183,6 +268,10 @@ def swiftpm_resources_test_suite(name):
         partial.make(_swift_build_test, size = "small"),
         partial.make(_clang_build_test, size = "small"),
         partial.make(_embed_test, size = "small"),
+        partial.make(_embed_clang_test, size = "small"),
+        partial.make(_xcstrings_test, size = "small"),
+        partial.make(_localization_test, size = "small"),
         partial.make(_none_test, size = "small"),
         partial.make(_separate_actions_test, size = "small"),
+        partial.make(_own_bundle_test, size = "small"),
     )

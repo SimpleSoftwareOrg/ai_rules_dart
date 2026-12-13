@@ -19,6 +19,7 @@ FIREBASE_CORE_MODEL_JSON = """{
  "overlap_unchecked": [],
  "packages": {
   "firebase-ios-sdk": {
+   "name": "Firebase",
    "products": {
     "FirebaseCore": [
      "FirebaseCore"
@@ -237,6 +238,7 @@ FIREBASE_CORE_MODEL_JSON = """{
    ]
   },
   "googleutilities": {
+   "name": "GoogleUtilities",
    "products": {
     "GULEnvironment": [
      "GoogleUtilities-Environment"
@@ -413,6 +415,7 @@ FIREBASE_CORE_MODEL_JSON = """{
    "traits": []
   },
   "promises": {
+   "name": "Promises",
    "products": {
     "FBLPromises": [
      "FBLPromises"
@@ -486,7 +489,7 @@ FIREBASE_CORE_MODEL_JSON = """{
  "roots": {
   "flutter_pub:firebase_core": "ios/firebase_core"
  },
- "schema": 1,
+ "schema": 2,
  "sdk_aliases": {},
  "toolchain": {
   "manifest_choice": {},

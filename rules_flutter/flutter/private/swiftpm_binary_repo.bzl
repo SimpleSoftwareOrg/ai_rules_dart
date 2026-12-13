@@ -61,12 +61,14 @@ def _read_at(ctx, binary):
 
     return read
 
+_NOT_FETCHED = "no URL answered, or the file at that URL does not have the manifest checksum"
+
 def _impl(ctx):
     identity = ctx.attr.identity
     target = ctx.attr.target
     fetched = pinned_download(ctx, url = [ctx.attr.url], output = _ARCHIVE, sha256 = ctx.attr.checksum, allow_fail = True)
     if not fetched.success:
-        fail(swiftpm_binary_mismatch_message(identity, target, ctx.attr.url, ctx.attr.checksum, getattr(fetched, "error", "no URL answered")))
+        fail(swiftpm_binary_mismatch_message(identity, target, ctx.attr.url, ctx.attr.checksum, _NOT_FETCHED))
     ctx.extract(_ARCHIVE, type = "zip")
     ctx.delete(_ARCHIVE)
 

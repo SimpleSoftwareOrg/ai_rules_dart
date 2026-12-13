@@ -1,0 +1,973 @@
+{
+  "inputs": {
+    "Package.resolved": "sha256:a989ebd2d87f929cc0992b506e1f72b65a929564746b2b7adfdd3e6ee4689a88",
+    "host_inputs": {
+      "env": [],
+      "files": {}
+    },
+    "manifests": {
+      "flutter_pub:google_sign_in_ios/darwin/google_sign_in_ios/Package.swift": "sha256:725962b0ca0c94b153e67ea68fbdfc6e899c956b83decae61d62949fbe06f325"
+    }
+  },
+  "overlap_unchecked": [],
+  "packages": {
+    "app-check": {
+      "name": "AppCheck",
+      "products": {
+        "AppCheckCore": ["AppCheckCore"]
+      },
+      "source": {
+        "archive": "https://github.com/google/app-check/archive/97f7d74dd0e8f3d0fe5fc75cc8957aa73bdc948a.tar.gz",
+        "revision": "97f7d74dd0e8f3d0fe5fc75cc8957aa73bdc948a",
+        "sha256": "54cc7a15b793331230b3f8f884d3e24795e82e5dd1b1496515a39597f6716ee8",
+        "url": "https://github.com/google/app-check.git",
+        "version": "11.3.2"
+      },
+      "targets": {
+        "AppCheckCore": {
+          "c99name": "AppCheckCore",
+          "deps": [
+            {
+              "package": "promises",
+              "product": "FBLPromises"
+            },
+            {
+              "package": "googleutilities",
+              "product": "GULEnvironment"
+            },
+            {
+              "package": "googleutilities",
+              "product": "GULUserDefaults"
+            }
+          ],
+          "kind": "clang",
+          "module_map": {
+            "umbrella": "Public/AppCheckCore/AppCheckCore.h"
+          },
+          "path": "AppCheckCore/Sources",
+          "public_header_files": [
+            "AppCheckCore/AppCheckCore.h",
+            "AppCheckCore/GACAppAttestProvider.h",
+            "AppCheckCore/GACAppCheck.h",
+            "AppCheckCore/GACAppCheckAvailability.h",
+            "AppCheckCore/GACAppCheckDebugProvider.h",
+            "AppCheckCore/GACAppCheckErrors.h",
+            "AppCheckCore/GACAppCheckLogger.h",
+            "AppCheckCore/GACAppCheckProvider.h",
+            "AppCheckCore/GACAppCheckSettings.h",
+            "AppCheckCore/GACAppCheckToken.h",
+            "AppCheckCore/GACAppCheckTokenDelegate.h",
+            "AppCheckCore/GACAppCheckTokenResult.h",
+            "AppCheckCore/GACDeviceCheckProvider.h",
+            "AppCheckCore/_GACAppCheckAPIService.h",
+            "AppCheckCore/_GACAppCheckBackoffWrapper.h",
+            "AppCheckCore/_GACAppCheckErrorUtil.h",
+            "AppCheckCore/_GACURLSessionDataResponse.h"
+          ],
+          "public_headers": "Public",
+          "resources": [],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../..",
+              "tool": "c"
+            },
+            {
+              "kind": "linked_framework",
+              "name": "DeviceCheck",
+              "tool": "linker",
+              "when": {
+                "platforms": ["ios", "maccatalyst", "macos", "tvos", "visionos"]
+              }
+            }
+          ],
+          "sources": [
+            "AppAttestProvider/API/GACAppAttestAPIService.m",
+            "AppAttestProvider/API/GACAppAttestAttestationResponse.m",
+            "AppAttestProvider/DCAppAttestService+GACAppAttestService.m",
+            "AppAttestProvider/Errors/GACAppAttestRejectionError.m",
+            "AppAttestProvider/GACAppAttestProvider.m",
+            "AppAttestProvider/GACAppAttestProviderState.m",
+            "AppAttestProvider/Storage/GACAppAttestArtifactStorage.m",
+            "AppAttestProvider/Storage/GACAppAttestKeyIDStorage.m",
+            "AppAttestProvider/Storage/GACAppAttestStoredArtifact.m",
+            "Core/APIService/GACAppCheckAPIService.m",
+            "Core/APIService/GACAppCheckToken+APIResponse.m",
+            "Core/APIService/GACURLSessionDataResponse.m",
+            "Core/APIService/NSURLSession+GACPromises.m",
+            "Core/Backoff/GACAppCheckBackoffWrapper.m",
+            "Core/Errors/GACAppCheckErrorUtil.m",
+            "Core/Errors/GACAppCheckErrors.m",
+            "Core/Errors/GACAppCheckHTTPError.m",
+            "Core/GACAppCheck.m",
+            "Core/GACAppCheckLogger.m",
+            "Core/GACAppCheckSettings.m",
+            "Core/GACAppCheckToken.m",
+            "Core/GACAppCheckTokenResult.m",
+            "Core/Storage/GACAppCheckStorage.m",
+            "Core/Storage/GACAppCheckStoredToken+GACAppCheckToken.m",
+            "Core/Storage/GACAppCheckStoredToken.m",
+            "Core/Storage/GULKeychainStorage+GACKeychainStorageProtocol.m",
+            "Core/TokenRefresh/GACAppCheckTimer.m",
+            "Core/TokenRefresh/GACAppCheckTokenRefreshResult.m",
+            "Core/TokenRefresh/GACAppCheckTokenRefresher.m",
+            "Core/Utils/GACAppCheckCryptoUtils.m",
+            "DebugProvider/API/GACAppCheckDebugProviderAPIService.m",
+            "DebugProvider/GACAppCheckDebugProvider.m",
+            "DeviceCheckProvider/API/GACDeviceCheckAPIService.m",
+            "DeviceCheckProvider/DCDevice+GACDeviceCheckTokenGenerator.m",
+            "DeviceCheckProvider/GACDeviceCheckProvider.m"
+          ]
+        }
+      },
+      "traits": []
+    },
+    "appauth-ios": {
+      "name": "AppAuth",
+      "products": {
+        "AppAuth": ["AppAuth"],
+        "AppAuthCore": ["AppAuthCore"]
+      },
+      "source": {
+        "archive": "https://github.com/openid/AppAuth-iOS/archive/a7caeda164dc5108bf4649472b28a5af65dc6f33.tar.gz",
+        "revision": "a7caeda164dc5108bf4649472b28a5af65dc6f33",
+        "sha256": "e65bd16f593b5dfe921871ff0649458e203af39be9ddf31d1e7d3acc972180b2",
+        "url": "https://github.com/openid/AppAuth-iOS.git",
+        "version": "2.1.0"
+      },
+      "targets": {
+        "AppAuth": {
+          "c99name": "AppAuth",
+          "deps": [
+            {
+              "target": "AppAuthCore"
+            }
+          ],
+          "kind": "clang",
+          "path": "Sources/AppAuth",
+          "public_header_files": [
+            "iOS/OIDAuthState+IOS.h",
+            "iOS/OIDAuthorizationService+IOS.h",
+            "iOS/OIDExternalUserAgentCatalyst.h",
+            "iOS/OIDExternalUserAgentIOS.h",
+            "iOS/OIDExternalUserAgentIOSCustomBrowser.h",
+            "macOS/LoopbackHTTPServer/OIDLoopbackHTTPServer.h",
+            "macOS/OIDAuthState+Mac.h",
+            "macOS/OIDAuthorizationService+Mac.h",
+            "macOS/OIDExternalUserAgentMac.h",
+            "macOS/OIDRedirectHTTPHandler.h"
+          ],
+          "public_headers": "",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "copy"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "iOS",
+              "tool": "c"
+            },
+            {
+              "kind": "header_search_path",
+              "path": "macOS",
+              "tool": "c"
+            },
+            {
+              "kind": "header_search_path",
+              "path": "macOS/LoopbackHTTPServer",
+              "tool": "c"
+            }
+          ],
+          "sources": [
+            "iOS/OIDAuthState+IOS.m",
+            "iOS/OIDAuthorizationService+IOS.m",
+            "iOS/OIDExternalUserAgentCatalyst.m",
+            "iOS/OIDExternalUserAgentIOS.m",
+            "iOS/OIDExternalUserAgentIOSCustomBrowser.m",
+            "macOS/LoopbackHTTPServer/OIDLoopbackHTTPServer.m",
+            "macOS/OIDAuthState+Mac.m",
+            "macOS/OIDAuthorizationService+Mac.m",
+            "macOS/OIDExternalUserAgentMac.m",
+            "macOS/OIDRedirectHTTPHandler.m"
+          ]
+        },
+        "AppAuthCore": {
+          "c99name": "AppAuthCore",
+          "deps": [],
+          "kind": "clang",
+          "path": "Sources/AppAuthCore",
+          "public_header_files": [
+            "OIDAuthState.h",
+            "OIDAuthStateChangeDelegate.h",
+            "OIDAuthStateErrorDelegate.h",
+            "OIDAuthorizationRequest.h",
+            "OIDAuthorizationResponse.h",
+            "OIDAuthorizationService.h",
+            "OIDClientMetadataParameters.h",
+            "OIDDefines.h",
+            "OIDEndSessionRequest.h",
+            "OIDEndSessionResponse.h",
+            "OIDError.h",
+            "OIDErrorUtilities.h",
+            "OIDExternalUserAgent.h",
+            "OIDExternalUserAgentRequest.h",
+            "OIDExternalUserAgentSession.h",
+            "OIDFieldMapping.h",
+            "OIDGrantTypes.h",
+            "OIDIDToken.h",
+            "OIDRegistrationRequest.h",
+            "OIDRegistrationResponse.h",
+            "OIDResponseTypes.h",
+            "OIDScopeUtilities.h",
+            "OIDScopes.h",
+            "OIDServiceConfiguration.h",
+            "OIDServiceDiscovery.h",
+            "OIDTokenRequest.h",
+            "OIDTokenResponse.h",
+            "OIDTokenUtilities.h",
+            "OIDURLQueryComponent.h",
+            "OIDURLSessionProvider.h"
+          ],
+          "public_headers": "",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "copy"
+            }
+          ],
+          "settings": [],
+          "sources": [
+            "OIDAuthState.m",
+            "OIDAuthorizationRequest.m",
+            "OIDAuthorizationResponse.m",
+            "OIDAuthorizationService.m",
+            "OIDClientMetadataParameters.m",
+            "OIDEndSessionRequest.m",
+            "OIDEndSessionResponse.m",
+            "OIDError.m",
+            "OIDErrorUtilities.m",
+            "OIDFieldMapping.m",
+            "OIDGrantTypes.m",
+            "OIDIDToken.m",
+            "OIDRegistrationRequest.m",
+            "OIDRegistrationResponse.m",
+            "OIDResponseTypes.m",
+            "OIDScopeUtilities.m",
+            "OIDScopes.m",
+            "OIDServiceConfiguration.m",
+            "OIDServiceDiscovery.m",
+            "OIDTokenRequest.m",
+            "OIDTokenResponse.m",
+            "OIDTokenUtilities.m",
+            "OIDURLQueryComponent.m",
+            "OIDURLSessionProvider.m"
+          ]
+        }
+      },
+      "traits": []
+    },
+    "googlesignin-ios": {
+      "default_localization": "en",
+      "name": "GoogleSignIn",
+      "products": {
+        "GoogleSignIn": ["GoogleSignIn"]
+      },
+      "source": {
+        "archive": "https://github.com/google/GoogleSignIn-iOS/archive/08d8dcecafb575f98879ffdbb8302c1b9ad65d19.tar.gz",
+        "revision": "08d8dcecafb575f98879ffdbb8302c1b9ad65d19",
+        "sha256": "9e602547a6db64d10812665313092f471efc5ee168f8896cb43358bf66ea70fa",
+        "url": "https://github.com/google/GoogleSignIn-iOS.git",
+        "version": "9.2.0"
+      },
+      "targets": {
+        "GoogleSignIn": {
+          "c99name": "GoogleSignIn",
+          "deps": [
+            {
+              "package": "appauth-ios",
+              "product": "AppAuth"
+            },
+            {
+              "package": "appauth-ios",
+              "product": "AppAuthCore"
+            },
+            {
+              "package": "app-check",
+              "product": "AppCheckCore"
+            },
+            {
+              "package": "gtmappauth",
+              "product": "GTMAppAuth"
+            },
+            {
+              "package": "gtm-session-fetcher",
+              "product": "GTMSessionFetcherCore"
+            }
+          ],
+          "kind": "clang",
+          "module_map": {
+            "umbrella": "Public/GoogleSignIn/GoogleSignIn.h"
+          },
+          "path": "GoogleSignIn/Sources",
+          "public_header_files": [
+            "GoogleSignIn/GIDAppCheckError.h",
+            "GoogleSignIn/GIDClaim.h",
+            "GoogleSignIn/GIDConfiguration.h",
+            "GoogleSignIn/GIDGoogleUser.h",
+            "GoogleSignIn/GIDProfileData.h",
+            "GoogleSignIn/GIDSignIn.h",
+            "GoogleSignIn/GIDSignInButton.h",
+            "GoogleSignIn/GIDSignInResult.h",
+            "GoogleSignIn/GIDToken.h",
+            "GoogleSignIn/GoogleSignIn.h"
+          ],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            },
+            {
+              "path": "Resources/Roboto-Bold.ttf",
+              "rule": "process"
+            },
+            {
+              "path": "Resources/google.png",
+              "rule": "process"
+            },
+            {
+              "path": "Resources/google@2x.png",
+              "rule": "process"
+            },
+            {
+              "path": "Resources/google@3x.png",
+              "rule": "process"
+            },
+            {
+              "localization": "ar",
+              "path": "Strings/ar.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "ca",
+              "path": "Strings/ca.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "cs",
+              "path": "Strings/cs.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "da",
+              "path": "Strings/da.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "de",
+              "path": "Strings/de.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "el",
+              "path": "Strings/el.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "en",
+              "path": "Strings/en.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "en_gb",
+              "path": "Strings/en_GB.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "es",
+              "path": "Strings/es.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "es_mx",
+              "path": "Strings/es_MX.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "fi",
+              "path": "Strings/fi.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "fr",
+              "path": "Strings/fr.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "fr_ca",
+              "path": "Strings/fr_CA.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "he",
+              "path": "Strings/he.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "hi",
+              "path": "Strings/hi.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "hr",
+              "path": "Strings/hr.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "hu",
+              "path": "Strings/hu.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "id",
+              "path": "Strings/id.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "it",
+              "path": "Strings/it.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "ja",
+              "path": "Strings/ja.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "ko",
+              "path": "Strings/ko.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "ms",
+              "path": "Strings/ms.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "nb",
+              "path": "Strings/nb.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "nl",
+              "path": "Strings/nl.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "pl",
+              "path": "Strings/pl.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "pt",
+              "path": "Strings/pt.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "pt_br",
+              "path": "Strings/pt_BR.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "pt_pt",
+              "path": "Strings/pt_PT.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "ro",
+              "path": "Strings/ro.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "ru",
+              "path": "Strings/ru.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "sk",
+              "path": "Strings/sk.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "sv",
+              "path": "Strings/sv.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "th",
+              "path": "Strings/th.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "tr",
+              "path": "Strings/tr.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "uk",
+              "path": "Strings/uk.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "vi",
+              "path": "Strings/vi.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "zh_cn",
+              "path": "Strings/zh_CN.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            },
+            {
+              "localization": "zh_tw",
+              "path": "Strings/zh_TW.lproj/GoogleSignIn.strings",
+              "rule": "process"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../../",
+              "tool": "c"
+            },
+            {
+              "kind": "define",
+              "name": "GID_SDK_VERSION",
+              "tool": "c",
+              "value": "9.2.0"
+            },
+            {
+              "kind": "linked_framework",
+              "name": "CoreGraphics",
+              "tool": "linker"
+            },
+            {
+              "kind": "linked_framework",
+              "name": "CoreText",
+              "tool": "linker"
+            },
+            {
+              "kind": "linked_framework",
+              "name": "Foundation",
+              "tool": "linker"
+            },
+            {
+              "kind": "linked_framework",
+              "name": "LocalAuthentication",
+              "tool": "linker"
+            },
+            {
+              "kind": "linked_framework",
+              "name": "Security",
+              "tool": "linker"
+            },
+            {
+              "kind": "linked_framework",
+              "name": "AppKit",
+              "tool": "linker",
+              "when": {
+                "platforms": ["macos"]
+              }
+            },
+            {
+              "kind": "linked_framework",
+              "name": "UIKit",
+              "tool": "linker",
+              "when": {
+                "platforms": ["ios"]
+              }
+            }
+          ],
+          "sources": [
+            "GIDAppCheck/Implementations/Fake/GIDAppCheckProviderFake.m",
+            "GIDAppCheck/Implementations/GIDAppCheck.m",
+            "GIDAppCheck/UI/GIDActivityIndicatorViewController.m",
+            "GIDAuthStateMigration/Fake/GIDFakeAuthStateMigration.m",
+            "GIDAuthStateMigration/Implementation/GIDAuthStateMigration.m",
+            "GIDAuthentication.m",
+            "GIDCallbackQueue.m",
+            "GIDClaim.m",
+            "GIDClaimsInternalOptions.m",
+            "GIDConfiguration.m",
+            "GIDEMMErrorHandler.m",
+            "GIDEMMSupport.m",
+            "GIDGoogleUser.m",
+            "GIDJSONSerializer/Fake/GIDFakeJSONSerializerImpl.m",
+            "GIDJSONSerializer/Implementation/GIDJSONSerializerImpl.m",
+            "GIDMDMPasscodeCache.m",
+            "GIDMDMPasscodeState.m",
+            "GIDProfileData.m",
+            "GIDScopes.m",
+            "GIDSignIn.m",
+            "GIDSignInButton.m",
+            "GIDSignInCallbackSchemes.m",
+            "GIDSignInInternalOptions.m",
+            "GIDSignInPreferences.m",
+            "GIDSignInResult.m",
+            "GIDSignInStrings.m",
+            "GIDTimedLoader/GIDTimedLoader.m",
+            "GIDToken.m",
+            "NSBundle+GID3PAdditions.m"
+          ]
+        }
+      },
+      "traits": []
+    },
+    "googleutilities": {
+      "name": "GoogleUtilities",
+      "products": {
+        "GULEnvironment": ["GoogleUtilities-Environment"],
+        "GULUserDefaults": ["GoogleUtilities-UserDefaults"]
+      },
+      "source": {
+        "archive": "https://github.com/google/GoogleUtilities/archive/99383563de9881dab42b7e49b684f3a17eff7a8c.tar.gz",
+        "revision": "99383563de9881dab42b7e49b684f3a17eff7a8c",
+        "sha256": "da3093113899c005ae8d871042379ad21e770221c40ce9808524fe27590a0ec1",
+        "url": "https://github.com/google/GoogleUtilities.git",
+        "version": "8.1.6"
+      },
+      "targets": {
+        "GoogleUtilities-Environment": {
+          "c99name": "GoogleUtilities_Environment",
+          "deps": [
+            {
+              "target": "third-party-IsAppEncrypted"
+            }
+          ],
+          "kind": "clang",
+          "path": "GoogleUtilities/Environment",
+          "public_header_files": [
+            "GoogleUtilities/GULAppEnvironmentUtil.h",
+            "GoogleUtilities/GULKeychainStorage.h",
+            "GoogleUtilities/GULKeychainUtils.h",
+            "GoogleUtilities/GULNetworkInfo.h"
+          ],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../../",
+              "tool": "c"
+            }
+          ],
+          "sources": [
+            "GULAppEnvironmentUtil.m",
+            "NetworkInfo/GULNetworkInfo.m",
+            "SecureStorage/GULKeychainStorage.m",
+            "SecureStorage/GULKeychainUtils.m"
+          ]
+        },
+        "GoogleUtilities-Logger": {
+          "c99name": "GoogleUtilities_Logger",
+          "deps": [
+            {
+              "target": "GoogleUtilities-Environment"
+            }
+          ],
+          "kind": "clang",
+          "path": "GoogleUtilities/Logger",
+          "public_header_files": [
+            "GoogleUtilities/GULLogger.h",
+            "GoogleUtilities/GULLoggerLevel.h"
+          ],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../../",
+              "tool": "c"
+            }
+          ],
+          "sources": ["GULLogger.m"]
+        },
+        "GoogleUtilities-UserDefaults": {
+          "c99name": "GoogleUtilities_UserDefaults",
+          "deps": [
+            {
+              "target": "GoogleUtilities-Logger"
+            }
+          ],
+          "kind": "clang",
+          "path": "GoogleUtilities/UserDefaults",
+          "public_header_files": ["GoogleUtilities/GULUserDefaults.h"],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../../",
+              "tool": "c"
+            }
+          ],
+          "sources": ["GULUserDefaults.m"]
+        },
+        "third-party-IsAppEncrypted": {
+          "c99name": "third_party_IsAppEncrypted",
+          "deps": [],
+          "kind": "clang",
+          "path": "third_party/IsAppEncrypted",
+          "public_header_files": ["IsAppEncrypted.h"],
+          "public_headers": "Public",
+          "resources": [],
+          "settings": [
+            {
+              "kind": "header_search_path",
+              "path": "../../",
+              "tool": "c"
+            }
+          ],
+          "sources": ["IsAppEncrypted.m"]
+        }
+      },
+      "traits": []
+    },
+    "gtm-session-fetcher": {
+      "name": "GTMSessionFetcher",
+      "products": {
+        "GTMSessionFetcherCore": ["GTMSessionFetcherCore"]
+      },
+      "source": {
+        "archive": "https://github.com/google/gtm-session-fetcher/archive/a2ab612cb980066ee56d90d60d8462992c07f24b.tar.gz",
+        "revision": "a2ab612cb980066ee56d90d60d8462992c07f24b",
+        "sha256": "3ca878ac118a90babec71903d1faff07e9390957b8720051090ce7d5015a82a4",
+        "url": "https://github.com/google/gtm-session-fetcher.git",
+        "version": "3.5.0"
+      },
+      "targets": {
+        "GTMSessionFetcherCore": {
+          "c99name": "GTMSessionFetcherCore",
+          "deps": [],
+          "kind": "clang",
+          "path": "Sources/Core",
+          "public_header_files": [
+            "GTMSessionFetcher/GTMSessionFetcher.h",
+            "GTMSessionFetcher/GTMSessionFetcherLogging.h",
+            "GTMSessionFetcher/GTMSessionFetcherService.h",
+            "GTMSessionFetcher/GTMSessionUploadFetcher.h"
+          ],
+          "public_headers": "Public",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": [
+            "GTMSessionFetcher.m",
+            "GTMSessionFetcherLogging.m",
+            "GTMSessionFetcherService.m",
+            "GTMSessionUploadFetcher.m"
+          ]
+        }
+      },
+      "traits": []
+    },
+    "gtmappauth": {
+      "name": "GTMAppAuth",
+      "products": {
+        "GTMAppAuth": ["GTMAppAuth"]
+      },
+      "source": {
+        "archive": "https://github.com/google/GTMAppAuth/archive/56e0ccf09a6dd29dc7e68bdf729598240ca8aa16.tar.gz",
+        "revision": "56e0ccf09a6dd29dc7e68bdf729598240ca8aa16",
+        "sha256": "c93d21fc8561f65534cbe36339bfb7166034c6e1a7d5e6f29e7f7c60be884e47",
+        "url": "https://github.com/google/GTMAppAuth.git",
+        "version": "5.0.0"
+      },
+      "targets": {
+        "GTMAppAuth": {
+          "c99name": "GTMAppAuth",
+          "deps": [
+            {
+              "package": "gtm-session-fetcher",
+              "product": "GTMSessionFetcherCore"
+            },
+            {
+              "package": "appauth-ios",
+              "product": "AppAuthCore"
+            }
+          ],
+          "kind": "swift",
+          "path": "GTMAppAuth/Sources",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "copy"
+            }
+          ],
+          "settings": [
+            {
+              "kind": "linked_framework",
+              "name": "Security",
+              "tool": "linker"
+            }
+          ],
+          "sources": [
+            "AuthSession.swift",
+            "AuthSessionDelegate.swift",
+            "AuthSessionStore.swift",
+            "KeychainStore/GTMOAuth2Compatibility.swift",
+            "KeychainStore/KeychainAttribute.swift",
+            "KeychainStore/KeychainHelper.swift",
+            "KeychainStore/KeychainStore.swift"
+          ]
+        }
+      },
+      "traits": []
+    },
+    "promises": {
+      "name": "Promises",
+      "products": {
+        "FBLPromises": ["FBLPromises"]
+      },
+      "source": {
+        "archive": "https://github.com/google/promises/archive/f4a19a3c313dc2616c70bb49d29a799fb16be837.tar.gz",
+        "revision": "f4a19a3c313dc2616c70bb49d29a799fb16be837",
+        "sha256": "fa6a2e610cb29b6c75529b183635d2f7d27e9f51a7554b2d3a368efa6ac3cdb4",
+        "url": "https://github.com/google/promises.git",
+        "version": "2.4.1"
+      },
+      "targets": {
+        "FBLPromises": {
+          "c99name": "FBLPromises",
+          "deps": [],
+          "kind": "clang",
+          "module_map": {
+            "path": "include/module.modulemap"
+          },
+          "path": "Sources/FBLPromises",
+          "public_header_files": [
+            "FBLPromise+All.h",
+            "FBLPromise+Always.h",
+            "FBLPromise+Any.h",
+            "FBLPromise+Async.h",
+            "FBLPromise+Await.h",
+            "FBLPromise+Catch.h",
+            "FBLPromise+Delay.h",
+            "FBLPromise+Do.h",
+            "FBLPromise+Race.h",
+            "FBLPromise+Recover.h",
+            "FBLPromise+Reduce.h",
+            "FBLPromise+Retry.h",
+            "FBLPromise+Testing.h",
+            "FBLPromise+Then.h",
+            "FBLPromise+Timeout.h",
+            "FBLPromise+Validate.h",
+            "FBLPromise+Wrap.h",
+            "FBLPromise.h",
+            "FBLPromiseError.h",
+            "FBLPromisePrivate.h",
+            "FBLPromises.h"
+          ],
+          "public_headers": "include",
+          "resources": [
+            {
+              "path": "Resources/PrivacyInfo.xcprivacy",
+              "rule": "process"
+            }
+          ],
+          "settings": [],
+          "sources": [
+            "FBLPromise+All.m",
+            "FBLPromise+Always.m",
+            "FBLPromise+Any.m",
+            "FBLPromise+Async.m",
+            "FBLPromise+Await.m",
+            "FBLPromise+Catch.m",
+            "FBLPromise+Delay.m",
+            "FBLPromise+Do.m",
+            "FBLPromise+Race.m",
+            "FBLPromise+Recover.m",
+            "FBLPromise+Reduce.m",
+            "FBLPromise+Retry.m",
+            "FBLPromise+Testing.m",
+            "FBLPromise+Then.m",
+            "FBLPromise+Timeout.m",
+            "FBLPromise+Validate.m",
+            "FBLPromise+Wrap.m",
+            "FBLPromise.m",
+            "FBLPromiseError.m"
+          ]
+        }
+      },
+      "traits": []
+    }
+  },
+  "plugins": {
+    "google_sign_in_ios": {
+      "own": {
+        "name": "google_sign_in_ios",
+        "products": {},
+        "targets": {
+          "google_sign_in_ios": {
+            "c99name": "google_sign_in_ios",
+            "deps": [],
+            "kind": "swift",
+            "path": "Sources/google_sign_in_ios",
+            "resources": [
+              {
+                "path": "Resources/PrivacyInfo.xcprivacy",
+                "rule": "process"
+              }
+            ],
+            "settings": [],
+            "sources": [
+              "GoogleSignInPlugin.swift",
+              "GoogleSignInProtocols.swift",
+              "GoogleSignInWrappers.swift",
+              "ViewProvider.swift",
+              "messages.g.swift"
+            ]
+          }
+        },
+        "traits": []
+      },
+      "products": [
+        {
+          "name": "GoogleSignIn",
+          "package": "googlesignin-ios"
+        }
+      ]
+    }
+  },
+  "roots": {
+    "flutter_pub:google_sign_in_ios": "darwin/google_sign_in_ios"
+  },
+  "schema": 2,
+  "sdk_aliases": {},
+  "toolchain": {
+    "manifest_choice": {},
+    "swift": "6.4.2"
+  }
+}

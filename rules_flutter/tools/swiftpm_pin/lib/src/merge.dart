@@ -66,6 +66,8 @@ Map<String, Object?> packageRecord({
   }
   return {
     'name': name,
+    if (dump['defaultLocalization'] != null)
+      'default_localization': '${dump['defaultLocalization']}',
     'targets': targets,
     'skipped': skipped,
     'products': products,
@@ -73,6 +75,46 @@ Map<String, Object?> packageRecord({
       for (final Object? t in dump['traits'] as List? ?? const [])
         if (t is Map && t['name'] != 'default') '${t['name']}',
     ],
+  };
+}
+
+/// The plugin's own package for the model's `plugins.<name>.own` (schema 2): the targets of the
+/// plugin's `Package.swift` that have resources, in a model package's shape.
+///
+/// Only resources are modelled: the plugin's code stays on the Apple (pods) model, so a target's
+/// settings and dependencies are left out. Returns `null` when no target has a resource.
+Map<String, Object?>? ownPackage({
+  required Map<String, Object?> dump,
+  required Map<String, Object?>? describe,
+  required String packageDir,
+}) {
+  final name = '${dump['name']}';
+  final described = <String, Map<String, Object?>>{
+    for (final Object? t in (describe?['targets'] as List?) ?? const [])
+      if (t is Map<String, Object?>) '${t['name']}': t,
+  };
+  final targets = <String, Object?>{};
+  for (final Object? raw in dump['targets'] as List? ?? const []) {
+    if (raw is! Map<String, Object?> || raw['type'] != 'regular') continue;
+    final Map<String, Object?>? d = described['${raw['name']}'];
+    if (d == null || ((d['resources'] as List?) ?? const []).isEmpty) continue;
+    targets['${raw['name']}'] = _target(
+      name,
+      '${raw['name']}',
+      {...raw, 'settings': const [], 'dependencies': const []},
+      d,
+      const {},
+      packageDir,
+    );
+  }
+  if (targets.isEmpty) return null;
+  return {
+    'name': name,
+    if (dump['defaultLocalization'] != null)
+      'default_localization': '${dump['defaultLocalization']}',
+    'targets': targets,
+    'products': <String, Object?>{},
+    'traits': <Object?>[],
   };
 }
 
@@ -136,10 +178,13 @@ Map<String, Object?> _target(
       for (final Object? dep in t['dependencies'] as List? ?? const [])
         _dependency(package, name, dep, own),
     ],
+    // What `describe` resolved, not what the manifest declares: it lists the files SwiftPM finds by
+    // itself (`.lproj` directories, a privacy manifest), expands a `process` directory to its files,
+    // leaves out what `exclude` names, and gives each file its localization.
     'resources': [
-      for (final Object? r in t['resources'] as List? ?? const [])
-        _resource(package, name, r),
-    ],
+      for (final Object? r in d['resources'] as List? ?? const [])
+        _resource(package, name, r, p.join(packageDir, path), packageDir),
+    ]..sort((a, b) => '${a['path']}'.compareTo('${b['path']}')),
   };
   if (kind == 'clang') {
     final headers = '${t['publicHeadersPath'] ?? 'include'}';
@@ -323,17 +368,51 @@ Map<String, Object?> _dependency(
   return {...entry, ..._condition(package, target, condition)};
 }
 
-Map<String, Object?> _resource(String package, String target, Object? raw) {
+Map<String, Object?> _resource(
+  String package,
+  String target,
+  Object? raw,
+  String targetDir,
+  String packageDir,
+) {
   if (raw is! Map || raw['rule'] is! Map || (raw['rule'] as Map).length != 1) {
     throw PinException(
       'package $package, target $target: unreadable resource $raw',
     );
   }
-  final String rule = switch ('${(raw['rule'] as Map).keys.single}') {
-    'embedInCode' => 'embed_in_code',
+  final rule = raw['rule'] as Map<Object?, Object?>;
+  final String kind = switch ('${rule.keys.single}') {
+    'embedInCode' || 'embed_in_code' => 'embed_in_code',
     final String other => other,
   };
-  return {'path': '${raw['path']}', 'rule': rule};
+  final Object? body = rule.values.single;
+  final Object? localization = body is Map ? body['localization'] : null;
+  return {
+    'path': _resourcePath(
+      '${raw['path']}',
+      targetDir,
+      packageDir,
+      package,
+      target,
+    ),
+    'rule': kind,
+    if (kind == 'process' && localization != null)
+      'localization': '$localization',
+  };
+}
+
+/// A resource's path relative to its target; one that lies in the package but outside the target's
+/// directory (`sentry-cocoa`'s test targets read `Tests/Resources`) keeps `..`, still no absolute path.
+String _resourcePath(
+  String path,
+  String targetDir,
+  String packageDir,
+  String package,
+  String target,
+) {
+  if (!p.isAbsolute(path)) return path;
+  final String inPackage = _relative(path, packageDir, package, target);
+  return p.relative(p.join(packageDir, inPackage), from: targetDir);
 }
 
 /// A package of the model under construction.
@@ -403,8 +482,9 @@ typedef Assembled = ({
 /// reached target is of a kind the model cannot hold.
 Assembled assemble(
   List<Evaluated> evaluated,
-  Map<String, List<({String package, String product})>> wanted,
-) {
+  Map<String, List<({String package, String product})>> wanted, [
+  Map<String, Map<String, Object?>> own = const {},
+]) {
   final Map<String, Evaluated> byIdentity = {
     for (final Evaluated e in evaluated) e.identity: e,
   };
@@ -471,7 +551,10 @@ Assembled assemble(
         '${b['package']}/${b['name']}',
       ),
     );
-    plugins[w.key] = {'products': refs};
+    plugins[w.key] = {
+      'products': refs,
+      if (own[w.key] != null) 'own': own[w.key],
+    };
   }
   while (work.isNotEmpty) {
     final (Evaluated e, String target, String context) = work.removeLast();
@@ -481,7 +564,7 @@ Assembled assemble(
       final Object? kind = (e.record['skipped']! as Map)[target];
       throw PinException(
         '$context reaches target `$target` of ${e.identity}, '
-        '${kind == null ? 'which the package does not have' : 'a `$kind` target, which schema 1 cannot hold'}',
+        '${kind == null ? 'which the package does not have' : 'a `$kind` target, which schema 2 cannot hold'}',
       );
     }
     for (final Object? dep
@@ -530,6 +613,9 @@ Assembled assemble(
       targets[name] = t;
     }
     packages[identity] = {
+      'name': e.displayName,
+      if (e.record['default_localization'] != null)
+        'default_localization': e.record['default_localization'],
       'source': {
         'url': e.url,
         'version': e.version,

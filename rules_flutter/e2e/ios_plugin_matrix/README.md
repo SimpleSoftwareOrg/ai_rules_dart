@@ -1,6 +1,7 @@
 # iOS real-plugin matrix (POD-2, POD-11)
 
-This workspace pins fourteen real Flutter plugins and records what the pinned
+This workspace pins thirteen real Flutter plugins (and `google_sign_in_app/` a fourteenth, see "Two apps")
+and records what the pinned
 rules_flutter checkout does with each one today in both SwiftPM mode (POD-2)
 and CocoaPods mode (POD-11). It turns the design's "today" column into a
 measurement, so a change that fixes or breaks a real plugin fails a gate
@@ -23,17 +24,15 @@ and the two runners' self-tests), then one command per pinned plugin and hub:
 
 - A spoke whose Apple side resolves is queried (`bazel query
   @deps__<plugin>//:all`) and the query must succeed.
-- A spoke the rules refuse is refused where an Apple build reaches it, not at
-  fetch: `bazel build @deps__<plugin>//:<plugin>_apple_ios_unbuildable` must
-  fail with the refusal's message. In SwiftPM mode seven plugins
-  (`firebase_core`, `firebase_auth`, `cloud_firestore`, `firebase_messaging`,
-  `google_sign_in_ios`, `sentry_flutter`, and `stripe_ios`) are refused because
-  the hub sets no `swift_package_resolved`. In CocoaPods mode eight plugins are
-  refused with the unresolved pod and its locked version in the message,
-  `sentry_flutter` (which ships no podspec) with the SwiftPM reason, and
-  `flutter_inappwebview_ios`, in both modes and where an Apple build reaches it
-  (not at fetch), because its podspec declares resources. Four plugins resolve
-  in CocoaPods mode.
+- A spoke the rules refuse is refused where an Apple build reaches it, not at fetch. In SwiftPM mode the hub
+  reads `swiftpm_model.json` (see "Two apps"), so only `stripe_ios` is refused: `bazel build --nobuild
+  --platforms=...ios_arm64 @deps__stripe_ios//:stripe_ios_apple_ios` fails naming its resource
+  `Resources/StripeiOS.xcassets`, which `process` compiles in stock SwiftPM and this build does not (slice 5).
+  In CocoaPods mode eight plugins are refused with the unresolved pod and its locked version in the message,
+  `sentry_flutter` (which ships no podspec) with the SwiftPM reason, and `flutter_inappwebview_ios`, in both
+  modes and where an Apple build reaches it (not at fetch), because its podspec declares resources. Four
+  plugins resolve in CocoaPods mode. `google_sign_in_ios` is not in this workspace's CocoaPods run any more:
+  it lives in the second app, which has no `Podfile.lock`.
 - A spoke has no Android targets (a plugin's Android side is built from the
   app's pinned Gradle model, see `docs/android-model.md`), so none of this
   evaluates an Android side.
@@ -117,3 +116,49 @@ toolchain and the sha256 of every archive.
 This workspace is export-ignored in `.gitattributes`
 (`/e2e/ios_plugin_matrix/ export-ignore`), so it does not ship in the release
 archive.
+
+## Two apps, one report (slice 7)
+
+SwiftPM cannot resolve the matrix's twelve SwiftPM plugins as one app: `google_sign_in_ios` 6.3.8 needs
+`googlesignin-ios` 9.x, which needs `gtm-session-fetcher` 3.x, and `firebase_messaging` 17.0.1 needs
+`firebase-ios-sdk` 13.1.1, which needs `gtm-session-fetcher` 4.x to 5.x. Stock Flutter fails the same way.
+So the matrix is two apps, each with its own `pubspec.yaml`, `pubspec.lock`, `ios/` project,
+`swiftpm_model.json` and hub (`deps`):
+
+- this directory: every plugin but `google_sign_in_ios` (11 SwiftPM plugins; the model reaches 12 packages);
+- `google_sign_in_app/`: `google_sign_in_ios` alone (6 packages).
+
+**Where the second app lives.** In a directory of this workspace, `google_sign_in_app/`, a Bazel module of its
+own (it has a `MODULE.bazel`; `.bazelignore` keeps this workspace's `//...` out of it). A sibling workspace
+under `e2e/` would have needed its own `e2e.yaml`, workflow leg and release export rule, and `run_matrix.py`
+would have had to reach across directories; one directory keeps one `run_matrix.py`, one `build_expected.json`,
+one report and one export-ignore entry. The cost: the e2e runner does not run the second app's Linux spec
+(there is none); its only gate is `run_matrix.py` on macOS.
+
+Each app's model is `bazel run //:swiftpm_pin` (a Mac, `flutter pub get` first, and `flutter build ios
+--config-only` plus `xcodebuild -resolvePackageDependencies -workspace ios/Runner.xcworkspace -scheme Runner`
+for `Package.resolved`); the hub reads it through `flutter.pub(swiftpm_model = "//:swiftpm_model.json")`.
+
+`run_matrix.py` builds each app's `ok` plugins (`expected.json` of each directory, `build_expected.json` shared)
+and prints, for each build, `REPORT <plugin>: repositories=<n> actions=<n> swiftpm_repositories=<n>`:
+the repositories fetched and the actions run by that build alone, in an output base of its own that is removed
+afterwards (`--shared-output-base` builds them all in one, much faster, and the counts then only include what
+an earlier build had not fetched or run). `unmeasured` where the build failed. The self-test
+(`bazel test //:run_matrix_test`) covers the report, `unmeasured` and the two apps.
+
+Measured on a Mac (arm64, Xcode 27.2, Swift 6.4.2), 4 min 20 s for the 12 builds:
+
+| plugin | repositories | actions | SwiftPM repositories |
+|---|---|---|---|
+| firebase_core | 109 | 291 | 3 |
+| firebase_auth | 112 | 296 | 5 |
+| firebase_messaging | 112 | 295 | 5 |
+| image_picker_ios, webview_flutter_wkwebview, url_launcher_ios, permission_handler_apple | 105 | 287 to 289 | 0 |
+| google_sign_in_ios (second app) | 115 | 290 | 7 |
+
+`cloud_firestore` and `sentry_flutter` are `ok` in `expected.json` (nothing refuses them) and their builds fail
+in the compiler, which `build_expected.json` gates by the diagnostic: `cloud_firestore`, `declaration of
+'FIRFirestore' must be imported from module` (a Clang module of `FirebaseFirestoreInternal` that its header
+does not import); `sentry_flutter`, `cannot find 'SentryFlutterReplayBreadcrumbConverter' in scope` (an
+Objective-C class of the plugin's own target that its Swift does not see). `google_maps_flutter_ios` and
+`google_mlkit_commons` have no `Package.swift`, so no SwiftPM build.

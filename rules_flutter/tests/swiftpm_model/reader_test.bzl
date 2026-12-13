@@ -2,15 +2,16 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_package_build", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
+load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_package_build", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
 load("//flutter/private/swiftpm_model:validate.bzl", "validate_model")
 
 _SHA_A = "a" * 64
 _SHA_B = "b" * 64
 _SHA_C = "c" * 64
 
-def _package(sha, targets, products):
+def _package(sha, targets, products, name = ""):
     return {
+        "name": name or "Pkg" + sha[:1],
         "products": products,
         "source": {"archive": "https://example.com/%s.tar.gz" % sha[:4], "revision": "r", "sha256": sha, "url": "https://example.com/x", "version": "1.0.0"},
         "targets": targets,
@@ -54,7 +55,7 @@ def _model(plugins = None):
         },
         "plugins": plugins,
         "roots": {},
-        "schema": 1,
+        "schema": 2,
         "sdk_aliases": {},
         "toolchain": {"manifest_choice": {}, "swift": "6.4.2"},
     }
@@ -220,12 +221,25 @@ def _swift_header_impl(ctx):
 
 _swift_header_test = unittest.make(_swift_header_impl)
 
+def _product_deps_impl(ctx):
+    env = unittest.begin(ctx)
+    deps = swiftpm_model_product_deps(_model())
+
+    # One entry per product the plugins name, in the repository of its package; nothing for a package
+    # or product no plugin names (`lib:Lib`, `unused:Unused`).
+    asserts.equals(env, {"pkg:Native": "@swift_pkg_" + _SHA_A + "//:Native"}, deps)
+    asserts.equals(env, {}, swiftpm_model_product_deps(_model(plugins = {})))
+    return unittest.end(env)
+
+_product_deps_test = unittest.make(_product_deps_impl)
+
 def swiftpm_reader_test_suite(name):
     unittest.suite(
         name,
         partial.make(_fixture_valid_test, size = "small"),
         partial.make(_repo_names_test, size = "small"),
         partial.make(_reached_test, size = "small"),
+        partial.make(_product_deps_test, size = "small"),
         partial.make(_build_text_test, size = "small"),
         partial.make(_unsupported_test, size = "small"),
         partial.make(_unsafe_flags_test, size = "small"),

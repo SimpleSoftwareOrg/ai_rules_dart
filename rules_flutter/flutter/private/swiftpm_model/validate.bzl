@@ -10,7 +10,7 @@ once, so the cost is linear in the size of the model.
 
 visibility(["//flutter/...", "//tests/swiftpm_model/..."])
 
-SCHEMA = 1
+SCHEMA = 2
 
 # The kinds of a target, as `swift package describe` calls the module types.
 TARGET_KINDS = ["clang", "swift", "binary"]
@@ -128,6 +128,37 @@ def _check_target(problems, file, path, target, packages, own):
             problems.append(_problem(file, res_path + ".path", "missing field (a string)."))
         elif resource.get("rule") not in _RESOURCE_RULES:
             problems.append(_problem(file, res_path + ".rule", "unknown rule %r (one of %s)." % (resource.get("rule"), ", ".join(_RESOURCE_RULES))))
+        elif "localization" in resource and type(resource["localization"]) != "string":
+            problems.append(_problem(file, res_path + ".localization", "must be a string."))
+
+def _check_package(problems, file, path, package, index, has_source):
+    """One package: a model package, or (`has_source` False) a plugin's `own` package, which has no archive."""
+    if type(package) != "dict":
+        problems.append(_problem(file, path, "must be a dict."))
+        return
+    if has_source:
+        source = _need(problems, file, path, package, "source", "dict")
+        for key in ["url", "version", "revision", "archive", "sha256"]:
+            if source != None:
+                _need(problems, file, path + ".source", source, key, "string")
+    _need(problems, file, path, package, "name", "string")
+    if "default_localization" in package and type(package["default_localization"]) != "string":
+        problems.append(_problem(file, path + ".default_localization", "must be a string."))
+    traits = _need(problems, file, path, package, "traits", "list")
+    for i, trait in enumerate(traits or []):
+        if type(trait) != "string":
+            problems.append(_problem(file, "%s.traits[%d]" % (path, i), "must be a string."))
+    products = _need(problems, file, path, package, "products", "dict")
+    targets = _need(problems, file, path, package, "targets", "dict")
+    for product, members in (products or {}).items():
+        if type(members) != "list":
+            problems.append(_problem(file, "%s.products.%s" % (path, product), "must be a list of target names."))
+            continue
+        for member in members:
+            if member not in (targets or {}):
+                problems.append(_problem(file, "%s.products.%s" % (path, product), "names target %r, which the package does not have." % (member,)))
+    for target_name, target in (targets or {}).items():
+        _check_target(problems, file, "%s.targets.%s" % (path, target_name), target, index, targets)
 
 def _check_packages(problems, file, packages):
     # The index of what every package offers, built once: a dependency on a product is a lookup.
@@ -136,32 +167,7 @@ def _check_packages(problems, file, packages):
         if type(package) == "dict" and type(package.get("products")) == "dict":
             index[name] = package["products"]
     for name, package in packages.items():
-        path = "packages.%s" % name
-        if type(package) != "dict":
-            problems.append(_problem(file, path, "must be a dict."))
-            continue
-        source = _need(problems, file, path, package, "source", "dict")
-        for key in ["url", "version", "revision", "archive", "sha256"]:
-            if source != None:
-                _need(problems, file, path + ".source", source, key, "string")
-        for key in ["name", "default_localization"]:
-            if key in package and type(package[key]) != "string":
-                problems.append(_problem(file, "%s.%s" % (path, key), "must be a string."))
-        traits = _need(problems, file, path, package, "traits", "list")
-        for i, trait in enumerate(traits or []):
-            if type(trait) != "string":
-                problems.append(_problem(file, "%s.traits[%d]" % (path, i), "must be a string."))
-        products = _need(problems, file, path, package, "products", "dict")
-        targets = _need(problems, file, path, package, "targets", "dict")
-        for product, members in (products or {}).items():
-            if type(members) != "list":
-                problems.append(_problem(file, "%s.products.%s" % (path, product), "must be a list of target names."))
-                continue
-            for member in members:
-                if member not in (targets or {}):
-                    problems.append(_problem(file, "%s.products.%s" % (path, product), "names target %r, which the package does not have." % (member,)))
-        for target_name, target in (targets or {}).items():
-            _check_target(problems, file, "%s.targets.%s" % (path, target_name), target, index, targets)
+        _check_package(problems, file, "packages.%s" % name, package, index, True)
     return index
 
 def _check_absolute(problems, file, model):
@@ -187,7 +193,7 @@ def _check_absolute(problems, file, model):
                 stack.append(("%s[%d]" % (path, i), value))
 
 def validate_model(model, file = "swiftpm_model.json"):
-    """Checks a decoded `swiftpm_model.json` against schema 1.
+    """Checks a decoded `swiftpm_model.json` against schema 2.
 
     Args:
         model: The decoded file.
@@ -201,6 +207,8 @@ def validate_model(model, file = "swiftpm_model.json"):
         return [_problem(file, "(the file)", "must hold a JSON object.")]
     if "schema" not in model:
         return [_problem(file, "schema", "missing field (the schema version, %d)." % SCHEMA)]
+    if type(model["schema"]) == "int" and model["schema"] < SCHEMA:
+        return [_problem(file, "schema", "schema %d has no plugin own targets (this rules_flutter reads schema %d): re-pin the model with the pin command." % (model["schema"], SCHEMA))]
     if model["schema"] != SCHEMA:
         return [_problem(file, "schema", "unknown schema version %r: this rules_flutter reads schema %d." % (model["schema"], SCHEMA))]
 
@@ -228,6 +236,8 @@ def validate_model(model, file = "swiftpm_model.json"):
                 problems.append(_problem(file, where + ".package", "names package %r, which the model does not have." % (ref.get("package") if type(ref) == "dict" else ref,)))
             elif ref.get("name") not in index[ref["package"]]:
                 problems.append(_problem(file, where + ".name", "package %r has no product %r." % (ref["package"], ref.get("name"))))
+        if type(plugin) == "dict" and "own" in plugin:
+            _check_package(problems, file, "plugins.%s.own" % name, plugin["own"], index, False)
     aliases = _need(problems, file, "", model, "sdk_aliases", "dict")
     for package, pods in (aliases or {}).items():
         if packages != None and package not in packages:
@@ -242,7 +252,7 @@ def validate_model(model, file = "swiftpm_model.json"):
     return problems
 
 def check_model(model, file = "swiftpm_model.json"):
-    """Fails, naming every problem, when the model is not valid schema 1.
+    """Fails, naming every problem, when the model is not valid schema 2.
 
     Args:
         model: The decoded file.
