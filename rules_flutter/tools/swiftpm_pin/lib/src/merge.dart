@@ -484,6 +484,7 @@ Assembled assemble(
   List<Evaluated> evaluated,
   Map<String, List<({String package, String product})>> wanted, [
   Map<String, Map<String, Object?>> own = const {},
+  Map<String, String> versions = const {},
 ]) {
   final Map<String, Evaluated> byIdentity = {
     for (final Evaluated e in evaluated) e.identity: e,
@@ -553,6 +554,7 @@ Assembled assemble(
     );
     plugins[w.key] = {
       'products': refs,
+      if (versions[w.key] != null) 'version': versions[w.key],
       if (own[w.key] != null) 'own': own[w.key],
     };
   }

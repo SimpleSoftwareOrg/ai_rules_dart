@@ -223,7 +223,7 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   both empty for a manifest that reads nothing outside its package. `--check` hashes the files.
 - **Package:** `source` (`url`, `version`, `revision`, `archive`, `sha256`, all strings), `traits` (the
   resolved set), `targets`, `products` (product to target names).
-- **Plugin:** `products` (the products it asks of packages) and, from schema 2, an optional `own`: the
+- **Plugin:** `products` (the products it asks of packages), an optional `version` and, from schema 2, an optional `own`: the
   plugin's own SwiftPM package in a package's shape (`name`, `traits`, `targets`, `products`,
   `default_localization`) without `source`: it is the plugin's directory, not an archive. The pin
   writes it from the `dump-package` and `describe` it runs on the plugin's `Package.swift`, and only for
@@ -231,6 +231,10 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   Apple (pods) model. The reader builds `<Package>_<Target>.bundle` of each (the privacy manifest goes
   inside it, as in stock) with `swiftpm_model_own_build`. A plugin whose own targets have no resources has no `own`.
   Schema 1 models are refused with the re-pin message. See ADR 0008, "Addendum: schema 2".
+  `version` is the plugin's version in `pubspec.lock` when the model was pinned: the locked `version` of a
+  `hosted` plugin, the `resolved-ref` of a `git` one, nothing for a `path:` plugin. It is an optional string
+  within schema 2 (a model without it is valid and not compared for that plugin). The build compares it
+  with the lock (see "Staleness check on Linux").
 - **Target, all kinds:** `kind` (`clang`, `swift` or `binary`). A `binary` target has `url` and
   `checksum` and nothing else. A `clang` or `swift` target has `c99name`, `path` (relative to the
   package root), `sources` (relative to `path`), `settings`, `deps`, `resources`.
@@ -350,6 +354,16 @@ and the app's `Package.resolved`, and fails naming the first file whose hash dif
 the `schema` is unknown. It runs wherever `bazel test` runs. **Not covered**: a change to the Swift
 toolchain that would pick a different `Package@swift-*.swift`: the check reports the toolchain it
 cannot evaluate; the writer does.
+
+The build makes one of these checks itself, without Swift or a process: while the `flutter` extension
+loads, a plugin whose `plugins.<name>.version` is not its version in the `pubspec.lock` fails the build,
+naming the plugin, both versions and the fix (`<model> was pinned with firebase_core 5.1.0, pubspec.lock
+has 5.2.0. Run: bazel run //:swiftpm_pin`). Every stale plugin is in one message. The lock is the `lock` of
+the `flutter.swiftpm_model` tag, else the lock of each `flutter.pub` tag of the same module; `--check`
+reports the same difference. A plugin with no `version` in the model (a `path:` plugin, or a model
+pinned before the field) or not in the lock is not compared. **A `path:` plugin is left to `--check`**: it
+has no version in the lock, and the digest of its manifest is in `inputs.manifests`, which the build does
+not hash (that would be an action or a load-time read per plugin).
 
 ### Linux against macOS for writing the model
 

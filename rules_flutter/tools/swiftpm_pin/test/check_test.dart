@@ -82,6 +82,24 @@ void main() {
     },
   );
 
+  test(
+    '--check names a plugin whose locked version is not the pinned one',
+    () async {
+      final lock = File(p.join(f.app, 'pubspec.lock'));
+      lock.writeAsStringSync(
+        lock.readAsStringSync().replaceFirst('2.3.4', '2.4.0'),
+      );
+      final RunResult r = await f.run(['--check'], swift: false);
+      expect(r.code, 1);
+      expect(
+        r.err,
+        contains(
+          'plugin fake_plugin was pinned with 2.3.4, pubspec.lock has 2.4.0',
+        ),
+      );
+    },
+  );
+
   test('a plugin that gains a Package.swift is stale', () async {
     File(p.join(f.app, 'pod_plugin/ios/pod_plugin/Package.swift'))
       ..createSync(recursive: true)

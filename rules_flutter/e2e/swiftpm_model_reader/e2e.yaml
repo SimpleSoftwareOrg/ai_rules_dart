@@ -13,6 +13,14 @@ commands:
     run: bazel build --nobuild --config=linux_analysis //:plugin //:reaches_resources //:uses_embedded //:uses_binary --distdir=.
     expect:
       exit_code: 0
+  # The model was pinned with `native_plugin` 1.0.0 (`lock/current`). `lock/newer` stands in for a
+  # `pubspec.lock` that `flutter pub upgrade` moved on to 1.1.0 without pinning again.
+  - name: a lock newer than the model fails the build, naming the plugin, both versions and the fix
+    run: bazel build --nobuild --config=linux_analysis //:plugin --override_repository=plugin_lock=lock/newer --distdir=.
+    expect:
+      non_zero: true
+      output_contains:
+        - 'was pinned with native_plugin 1.0.0, pubspec.lock has 1.1.0. Run: bazel run //:swiftpm_pin'
   - name: a target no Apple target reaches loads without any swift repository
     run: bazel query 'deps(//:plain)' --output=label
     expect:

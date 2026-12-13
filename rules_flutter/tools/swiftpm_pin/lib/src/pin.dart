@@ -293,6 +293,10 @@ class Pin {
       results.values.toList(),
       wanted,
       ownPackages,
+      {
+        for (final MapEntry<String, String> e in app.lockedVersions().entries)
+          if (plugins.containsKey(e.key)) e.key: e.value,
+      },
     );
     final hostFiles = <String, Object?>{};
     for (final String entry in hostInputs.toSet().toList()..sort()) {

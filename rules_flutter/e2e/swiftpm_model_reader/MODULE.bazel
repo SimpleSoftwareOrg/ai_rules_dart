@@ -29,9 +29,22 @@ local_path_override(
     path = "../../../rules_dart",
 )
 
+new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
+
+new_local_repository(
+    name = "plugin_lock",
+    build_file_content = "exports_files([\"pubspec.lock\"])",
+    path = "lock/current",
+)
+
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
 flutter.toolchain(flutter_version = "3.47.7")
-flutter.swiftpm_model(model = "//:swiftpm_model.json")
+flutter.swiftpm_model(
+    # The versions the plugins of the model were pinned with are compared with this lock. A test points
+    # `@plugin_lock` at `lock/newer` (`--override_repository`) to see a build fail on a newer lock.
+    lock = "@plugin_lock//:pubspec.lock",
+    model = "//:swiftpm_model.json",
+)
 
 # A hub with no `swiftpm_model` attribute (and no packages): it derives no product deps and declares
 # no `swift_*` repository of its own (e2e.yaml, "a hub without swiftpm_model ...").

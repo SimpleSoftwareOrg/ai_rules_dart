@@ -424,5 +424,22 @@ void main() {
         jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
     expect((model['packages']! as Map).keys, ['liba', 'libb']);
     expect((model['plugins']! as Map).keys, ['fake_plugin', 'other_plugin']);
+    // `other_plugin` is a `path:` dependency in the lock: no version, `fake_plugin` is hosted.
+    final all = model['plugins']! as Map<String, Object?>;
+    expect((all['fake_plugin']! as Map)['version'], '2.3.4');
+    expect((all['other_plugin']! as Map).containsKey('version'), isFalse);
   });
+
+  test(
+    'a hosted plugin carries its locked version, a plugin not in the lock none',
+    () async {
+      expect((await f.run([])).code, 0);
+      final model =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      final plugin =
+          (model['plugins']! as Map<String, Object?>)['fake_plugin']!
+              as Map<String, Object?>;
+      expect(plugin['version'], '2.3.4');
+    },
+  );
 }

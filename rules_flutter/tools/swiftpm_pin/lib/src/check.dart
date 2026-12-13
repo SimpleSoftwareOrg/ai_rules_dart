@@ -132,6 +132,23 @@ List<String> staleness(Map<String, Object?> model, App app) {
     );
   }
 
+  // The plugins' versions, against `pubspec.lock` (the build compares the same).
+  final Object? pinnedPlugins = model['plugins'];
+  if (pinnedPlugins is Map<String, Object?>) {
+    final Map<String, String> locked = app.lockedVersions();
+    for (final String name in pinnedPlugins.keys.toList()..sort()) {
+      final Object? plugin = pinnedPlugins[name];
+      final Object? version = plugin is Map ? plugin['version'] : null;
+      if (version is String &&
+          locked.containsKey(name) &&
+          locked[name] != version) {
+        lines.add(
+          'plugin $name was pinned with $version, pubspec.lock has ${locked[name]}',
+        );
+      }
+    }
+  }
+
   // Host inputs: the files a manifest read outside its package.
   final Object? host = input['host_inputs'];
   final Object? files = host is Map ? host['files'] : null;

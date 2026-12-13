@@ -174,7 +174,8 @@ PIN_GOLDEN_JSON = r"""
      "name": "LibA",
      "package": "liba"
     }
-   ]
+   ],
+   "version": "2.3.4"
   }
  },
  "roots": {
