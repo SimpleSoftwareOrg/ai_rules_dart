@@ -17,8 +17,7 @@ name: Dart Full matrix
 # `uncached: true` to a manual dispatch for a cold run. A tag run (release dispatch)
 # runs every job, matrix entry and step below, with caches: no job skips work on
 # a tag run that the nightly `schedule` run does. It has no 7-minute target. Its
-# macOS work is one job, so it holds one of the 5 macOS slots the account
-# shares with ai_rules_flutter (two shards of every folder took 53 + 37 min on
+# macOS work is one job (two shards of every folder took 53 + 37 min on
 # the v0.28.3 tag).
 # One job is not macOS: `flake-sweep-nightly` runs every test in the root
 # workspace ten times on Linux, the cases in random order, to catch a test
@@ -190,8 +189,7 @@ jobs:
   # already prove: darwin toolchain and Dart SDK resolution, native executables
   # and AOT snapshots, native assets and FFI linked with the Apple toolchain,
   # cross-compilation from a darwin host, and darwin paths under the darwin
-  # sandbox. One job, so it takes one of the 5 macOS slots it shares with
-  # ai_rules_flutter.
+  # sandbox.
   # `folders` run whole (`bazel test //...`, through the e2e runner when the
   # folder has an e2e.yaml). `darwin_folders` run only their darwin-relevant
   # tests: a `bazel query` for the tests that depend on C/C++ code, a code
@@ -241,8 +239,7 @@ jobs:
   # module, e2e workspaces macOS does not run: see .github/macos_inert_paths.txt); the job
   # summary says `proof-of: S0`. The release gate takes such a run as it takes any push run.
   # The nightly's macOS job duplicates a main-push run of this workflow when one has already
-  # passed `test-macos` on the same commit (Full runs on every push to main), and the account
-  # has only 5 macOS runners. The nightly then skips its macOS job; its Linux jobs still run
+  # passed `test-macos` on the same commit (Full runs on every push to main). The nightly then skips its macOS job; its Linux jobs still run
   # cold. It skips only behind a push run whose macOS job really passed, so a push run that
   # skipped macOS as inert never lets the nightly skip too: the nightly is the coverage that
   # never skips. Dispatches (the release gate's too) and calls always run macOS.

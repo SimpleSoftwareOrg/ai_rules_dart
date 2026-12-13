@@ -59,7 +59,7 @@ Check, for the commit `S` to tag (`gh run list --workflow dart-ci.yaml --commit 
 - `Dart CI` and `Dart Full matrix` each have a run on `S` that is a push to `main`, a nightly, or a dispatch, with
   conclusion `success`. The gate (`rules_dart/.github/workflows/release_gate.sh`) takes exactly that; when one is
   missing it dispatches it on the tag and waits (up to 350 minutes), so a missing run costs time, not a mistake.
-- The macOS legs run on GitHub-hosted runners (at most 5 macOS jobs at once for the account), in tiers. On a push to
+- The macOS legs run on GitHub-hosted runners (at most 50 macOS jobs at once for the organization), in tiers. On a push to
   `main` and on a dispatch on the tag, `Dart Full` runs `test-macos` and `Flutter Full` runs its five `core` legs of
   `e2e-macos` (newest Flutter line, simulator stages): that is the release proof. The nightly adds eight `nightly` legs
   (the older Flutter line with every stage, lock refusals, FFI, the macOS apps, add-to-app, Android on a Mac host); they are not a gate,
@@ -111,7 +111,7 @@ Check, for the commit `S` to tag (`gh run list --workflow dart-ci.yaml --commit 
   to rest on a partial run, dispatch Flutter Full on the tag (it always runs every leg).
 - **Verification dispatches pass `legs` (Flutter Full).** `gh workflow run flutter-full.yaml --ref <branch> -f legs=toolchains`
   (comma separated core leg ids: `ios_pods`, `hello_world`, `ios_path_plugin`, `plugin_example`, `toolchains`) runs only
-  those legs and no Linux job, so a check of one change does not take five of the account's macOS slots. A name that is no
+  those legs and no Linux job, so a check of one change runs nothing it does not need. A name that is no
   core leg fails the first job (`full_legs.sh`) before any Mac is asked for. **A partial run is never a proof.** Its run is
   titled `Flutter Full (partial: <legs>)`, the `Conclusion` job writes a PARTIAL RUN line to the summary and sets its
   `partial` output, and `macos_skip.sh` (the nearest passing ancestor, and the nightly's skip), `release_gate.sh` and

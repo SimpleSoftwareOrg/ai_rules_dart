@@ -11,7 +11,7 @@
 # on the nightly) and some run only their macOS-gated tests.
 #
 # The macOS legs run on GitHub-hosted `macos-latest` (about 3 cores and 7 GB,
-# cold, and at most 5 macOS jobs at once for the whole account), so they come
+# cold; the organization runs at most 50 macOS jobs at once), so they come
 # in three tiers, listed in the `dedupe` job:
 #   core    5 legs (the longest, ios_pods, about 35 minutes; see below) cold: every push to main, every tag dispatch (the release
 #           proof) and every plain dispatch. Newest Flutter line (3.50.1) for
@@ -135,8 +135,7 @@ env:
     - rules_flutter/e2e/**/android_model.json
 jobs:
   # Plans the macOS legs of this run (see "WHAT RUNS WHERE" above) and skips what is
-  # already proven: the macOS runners are the scarce ones (GitHub-hosted, at most 5 at once
-  # for the whole account, shared with Dart Full). The skip rests on
+  # already proven: a macOS leg is the slowest job there is (cold, 20 to 35 minutes). The skip rests on
   # .github/workflows/macos_skip.sh (tested by macos_skip_test.sh), which this job runs first:
   #   push      skips the core legs when the newest first-parent ancestor S0 whose push run
   #             passed its core legs differs from this commit only by paths
@@ -328,10 +327,8 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # The 5 macOS slots are shared with rules_dart (one job). A main push run
-      # and a tag dispatch take all 5 (core has 6 legs, the short swiftpm one waits), the nightly 5, any other dispatch (a branch under
-      # test) 3.
-      max-parallel: ${{ (github.ref_type == 'tag' || github.event_name == 'push' || github.event_name == 'schedule') && 5 || 3 }}
+      # No `max-parallel`: the organization runs 50 macOS jobs at once, and every leg of every tier
+      # together is under 20. On the Mac mini its one Xcode runner takes them one after another.
       # The legs are listed in the `dedupe` job above, longest first.
       matrix: ${{ fromJSON(needs.dedupe.outputs.matrix) }}
     env:
