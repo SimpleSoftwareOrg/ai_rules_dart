@@ -7,6 +7,7 @@
 #   closure   no compile, archive or link action belongs to a target outside the closure of the two plugins
 #   actions   the count of actions of the app's configuration, per mnemonic, is within actions_budget.txt
 #   build     builds the app into the shared disk cache (the one build of the spec from nothing)
+#   again     the first build repeated, flags (the disk cache too) included, runs exactly one action
 #   start     the app starts on the simulator and stays up, and FirebaseCore answers
 # Run it as `bazel run //:check_app -- <check>` (what e2e.yaml does: the e2e runner stages this directory in a
 # temporary folder and starts only bazel) or by hand, `bash check_app.sh <check>`, from a checkout.
@@ -39,8 +40,19 @@ disk_cache="${disk_cache%/}/swiftpm_disk_cache"
 bzl() { bazel ${startup[@]+"${startup[@]}"} "$@"; }
 flags=(-c dbg --ios_multi_cpus=sim_arm64)
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# The launch and liveness steps both simulator checks share: a runfile under `bazel run`, the file of the checkout by hand.
+simctl_launch_sh="$here/../../tests/simctl_launch/simctl_launch.sh"
+if [ -n "${SIMCTL_LAUNCH_SH:-}" ]; then
+  for root in "${RUNFILES_DIR:-}" "${BASH_SOURCE[0]}.runfiles" "$0.runfiles"; do
+    if [ -n "$root" ] && [ -f "$root/$SIMCTL_LAUNCH_SH" ]; then simctl_launch_sh="$root/$SIMCTL_LAUNCH_SH"; break; fi
+  done
+fi
+[ -f "$simctl_launch_sh" ] || { echo "FAIL: no $simctl_launch_sh" >&2; exit 1; }
+# shellcheck source=/dev/null
+. "$simctl_launch_sh"
+# A simulator that this check booted is shut down on every exit (`simctl_cleanup`); one that was on stays on.
+trap 'simctl_cleanup; rm -rf "$work"' EXIT
 
 unpack() {
   # Unpacked into a directory of its own: it is data, not code.
@@ -157,18 +169,28 @@ build() {
   bzl build //:app "${flags[@]}" --disk_cache="$disk_cache" || fail "bazel build //:app ${flags[*]} failed"
 }
 
+# The build of `build`, again, with the same flags: nothing is left to do but the one action that links the result. The
+# count is read from the nested build's own output (`bazel run //:check_app` prints "1 total action" for itself).
+# AGAIN_DISK_CACHE=0 leaves `--disk_cache` out, to show that the check then fails (Bazel runs every action again).
+again() {
+  local cache=(--disk_cache="$disk_cache")
+  [ "${AGAIN_DISK_CACHE:-1}" = 1 ] || cache=()
+  bzl build //:app "${flags[@]}" ${cache[@]+"${cache[@]}"} > "$work/again.txt" 2>&1 || { tail -n 20 "$work/again.txt" >&2; fail "bazel build //:app ${flags[*]} failed"; }
+  local line
+  line="$(grep -E 'Build completed successfully, [0-9]+ total actions?' "$work/again.txt" | tail -1 || true)"
+  [ "$line" = "INFO: Build completed successfully, 1 total action" ] || { echo "${line:-no 'Build completed' line}" >&2; fail "the same build again ran more than one action (flags: ${flags[*]} ${cache[*]-})"; }
+  echo "the same build again: 1 action ran"
+}
+
 start() {
   unpack
   local device bundle_id
   device="$(xcrun simctl list devices available -j | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')"
   bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
-  xcrun simctl boot "$device" 2> /dev/null || true
-  xcrun simctl bootstatus "$device" > /dev/null
+  simctl_boot "$device"
   xcrun simctl install "$device" "$app"
-  xcrun simctl launch "$device" "$bundle_id" > "$work/launch.txt"
-  sleep 10
-  running="$(xcrun simctl spawn "$device" launchctl list)"
-  grep -q -F "UIKitApplication:$bundle_id" <<< "$running" || fail "$bundle_id is not running 10 seconds after its launch"
+  simctl_launch "$device" "$bundle_id" "$work/launch.txt"
+  simctl_check_running "$device" "$bundle_id"
   # The unified log of a device that has just booted may not hold the line yet: ask up to four times.
   for _ in 1 2 3 4; do
     xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "app"' > "$work/log.txt" 2> "$work/log_err.txt" || true
@@ -181,8 +203,8 @@ start() {
   grep -F '[FirebaseCore]' "$work/log.txt" | head -2 | cut -c1-200
 }
 
-check="${1:?usage: check_app.sh symbols|bundles|closure|actions|build|start}"
+check="${1:?usage: check_app.sh symbols|bundles|closure|actions|build|again|start}"
 case "$check" in
-  symbols | bundles | closure | actions | build | start) "$check" ;;
-  *) fail "unknown check $check (symbols|bundles|closure|actions|build|start)" ;;
+  symbols | bundles | closure | actions | build | again | start) "$check" ;;
+  *) fail "unknown check $check (symbols|bundles|closure|actions|build|again|start)" ;;
 esac

@@ -41,5 +41,9 @@ flutter_ios_app(
 sh_binary(
     name = "check_app",
     srcs = ["check_app.sh"],
-    data = ["actions_budget.txt"],
+    data = [
+        "actions_budget.txt",
+        "@rules_flutter//tests/simctl_launch:simctl_launch.sh",
+    ],
+    env = {"SIMCTL_LAUNCH_SH": "$(rlocationpath @rules_flutter//tests/simctl_launch:simctl_launch.sh)"},
 )

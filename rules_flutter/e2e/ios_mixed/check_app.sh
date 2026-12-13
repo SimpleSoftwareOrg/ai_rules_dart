@@ -15,8 +15,19 @@ output_base="${here%%/execroot/*}"
 [ "$output_base" != "$here" ] || output_base="$(bazel info output_base 2> /dev/null)"
 flags=(-c dbg --ios_multi_cpus=sim_arm64)
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# The launch and liveness steps both simulator checks share: a runfile under `bazel run`, the file of the checkout by hand.
+simctl_launch_sh="$here/../../tests/simctl_launch/simctl_launch.sh"
+if [ -n "${SIMCTL_LAUNCH_SH:-}" ]; then
+  for root in "${RUNFILES_DIR:-}" "${BASH_SOURCE[0]}.runfiles" "$0.runfiles"; do
+    if [ -n "$root" ] && [ -f "$root/$SIMCTL_LAUNCH_SH" ]; then simctl_launch_sh="$root/$SIMCTL_LAUNCH_SH"; break; fi
+  done
+fi
+[ -f "$simctl_launch_sh" ] || { echo "FAIL: no $simctl_launch_sh" >&2; exit 1; }
+# shellcheck source=/dev/null
+. "$simctl_launch_sh"
+# A simulator that this check booted is shut down on every exit (`simctl_cleanup`); one that was on stays on.
+trap 'simctl_cleanup; rm -rf "$work"' EXIT
 
 unpack() {
   # Unpacked into a directory of its own: it is data, not code.
@@ -107,13 +118,10 @@ start() {
   local device bundle_id
   device="$(xcrun simctl list devices available -j | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')"
   bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
-  xcrun simctl boot "$device" 2> /dev/null || true
-  xcrun simctl bootstatus "$device" > /dev/null
+  simctl_boot "$device"
   xcrun simctl install "$device" "$app"
-  xcrun simctl launch "$device" "$bundle_id" > "$work/launch.txt"
-  sleep 10
-  running="$(xcrun simctl spawn "$device" launchctl list)"
-  grep -q -F "UIKitApplication:$bundle_id" <<< "$running" || fail "$bundle_id is not running 10 seconds after its launch"
+  simctl_launch "$device" "$bundle_id" "$work/launch.txt"
+  simctl_check_running "$device" "$bundle_id"
   xcrun simctl terminate "$device" "$bundle_id" || true
   echo "started and running 10 seconds after its launch, with both plugins registered"
 }

@@ -89,12 +89,28 @@ Future<ProcessResult> _run(String exe, List<String> args, {Directory? cwd}) {
   );
 }
 
+/// The output base of the build that made `bazel-bin` in the app (under `//tools/e2e_runner`, a new folder per
+/// run, given to the bazel it starts): a nested `bazel` of the app must use it, not the one a `~/.bazelrc` or the
+/// default of the directory names, or it works on repositories that this app's build never fetched.
+List<String> get _appStartup {
+  final link = Link('${_app.path}/bazel-bin');
+  if (!link.existsSync()) return const [];
+  final String target = link.targetSync();
+  final int i = target.indexOf('/execroot/');
+  return i < 0 ? const [] : ['--output_base=${target.substring(0, i)}'];
+}
+
 Future<String> _bazel(
   List<String> args, {
   Directory? cwd,
   List<String> startup = const [],
 }) async {
-  final ProcessResult r = await _run('bazel', [...startup, ...args], cwd: cwd);
+  final List<String> base = startup.isNotEmpty
+      ? startup
+      : (cwd == null || cwd.path == _app.path)
+      ? _appStartup
+      : const <String>[];
+  final ProcessResult r = await _run('bazel', [...base, ...args], cwd: cwd);
   if (r.exitCode != 0) {
     throw StateError('bazel ${args.join(' ')} failed:\n${r.stderr}');
   }

@@ -42,7 +42,13 @@ flutter_ios_app(
 sh_binary(
     name = "check_app",
     srcs = ["check_app.sh"],
-    data = ["@rules_flutter//tests/swiftpm_actions:expected_description.txt"],
-    env = {"EXPECTED_DESCRIPTION": "$(rlocationpath @rules_flutter//tests/swiftpm_actions:expected_description.txt)"},
+    data = [
+        "@rules_flutter//tests/simctl_launch:simctl_launch.sh",
+        "@rules_flutter//tests/swiftpm_actions:expected_description.txt",
+    ],
+    env = {
+        "EXPECTED_DESCRIPTION": "$(rlocationpath @rules_flutter//tests/swiftpm_actions:expected_description.txt)",
+        "SIMCTL_LAUNCH_SH": "$(rlocationpath @rules_flutter//tests/simctl_launch:simctl_launch.sh)",
+    },
     tags = ["manual"],
 )
