@@ -240,7 +240,9 @@ String _relative(String path, String base, String package, String target) {
   // macOS reports a path under `/private/var` for a package that was given under `/var`.
   final String realBase = _real(base);
   final String realPath = _real(path);
-  if (p.isWithin(realBase, realPath)) return p.relative(realPath, from: realBase);
+  if (p.isWithin(realBase, realPath)) {
+    return p.relative(realPath, from: realBase);
+  }
   if (p.equals(realBase, realPath)) return '.';
   throw PinException(
     'package $package, target $target: `describe` reports $path, which is outside the package; '
@@ -250,9 +252,10 @@ String _relative(String path, String base, String package, String target) {
 
 String _real(String path) {
   try {
-    return Directory(path).existsSync()
-        ? Directory(path).resolveSymbolicLinksSync()
-        : File(path).resolveSymbolicLinksSync();
+    if (Directory(path).existsSync()) {
+      return Directory(path).resolveSymbolicLinksSync();
+    }
+    return File(path).resolveSymbolicLinksSync();
   } on FileSystemException {
     return path;
   }
