@@ -17,8 +17,9 @@ Cases (what each deletes beforehand is in CASES below and in docs/swiftpm-model-
                        rules: output base gone, repository cache kept, disk cache filled by an earlier build
   nothing_changed      the build run again with nothing touched
   dart_edit            one string literal of lib/main.dart changed
-  swift_edit           one line appended to firebase_core's Swift plugin source (stock only: see UNMEASURED)
-  plugin_added         url_launcher_ios added to pubspec.yaml (stock only: see UNMEASURED)
+  swift_edit_comment   a comment line appended to the Swift file of a `path:` plugin (both sides)
+  swift_edit_signature the public signature in that file changed (both sides)
+  plugin_added         url_launcher_ios added to pubspec.yaml: stock `flutter build ios`; rules `swiftpm_pin` + build
 
 Every run records `uptime` before and after. A sampler looks every 3 s for a process outside the
 build's own tree that uses more than 50% of a CPU; a run it saw one in is repeated (at most 2 more
@@ -46,18 +47,59 @@ CASES = {
                          "of the same sources."),
     "nothing_changed": "nothing deleted; the build is run again straight after a build.",
     "dart_edit": "nothing deleted; one string literal of lib/main.dart changed (a new value each run).",
-    "swift_edit": "nothing deleted; one comment line appended to firebase_core's FLTFirebaseCorePlugin.swift.",
-    "plugin_added": "nothing deleted; url_launcher_ios added to pubspec.yaml, `flutter pub get` not timed.",
-}
-# What cannot be measured on the rules side with this app, and why (written into the results).
-UNMEASURED = {
-    "swift_edit": "the rules' plugin sources are an external repository (a download pinned by hash); an edit "
-                  "inside it is not a state a user reaches. A plugin from a `path:` dependency would be, and "
-                  "that app is another one.",
-    "plugin_added": "the rules need the plugin pinned (`bazel run //:swiftpm_pin`), its lock entry and "
-                    "`use_repo` lines in MODULE.bazel: steps by hand, not one build.",
+    "swift_edit_comment": ("nothing deleted; one comment line appended to the one Swift file of bench_swift, a "
+                           "`path:` plugin of the app (a new line each run)."),
+    "swift_edit_signature": ("nothing deleted; the public signature of the one function of that file changed "
+                             "(a new name each run)."),
+    "plugin_added": ("nothing deleted; url_launcher_ios added to pubspec.yaml, `flutter pub get` not timed. "
+                     "stock: `flutter build ios`. rules: `bazel run //:swiftpm_pin` then the build, both timed; "
+                     "the line added to BUILD.bazel by hand is applied by the harness, not timed."),
 }
 ORDER = list(CASES)
+PLUGIN_NAME = "bench_swift"
+PLUGIN_FILES = {
+    "pubspec.yaml": """name: bench_swift
+description: A one-file Swift plugin for the iOS SwiftPM benchmark.
+version: 0.0.1
+publish_to: none
+environment:
+  sdk: ^3.13.5
+  flutter: ">=3.3.0"
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: BenchSwiftPlugin
+""",
+    "lib/bench_swift.dart": "library bench_swift;\n",
+    "ios/bench_swift/Package.swift": """// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "bench_swift",
+    platforms: [.iOS("13.0")],
+    products: [.library(name: "bench-swift", targets: ["bench_swift"])],
+    dependencies: [.package(name: "FlutterFramework", path: "../FlutterFramework")],
+    targets: [
+        .target(
+            name: "bench_swift",
+            dependencies: [.product(name: "FlutterFramework", package: "FlutterFramework")]
+        )
+    ]
+)
+""",
+    "ios/bench_swift/Sources/bench_swift/BenchSwiftPlugin.swift": """import Flutter
+
+public class BenchSwiftPlugin: NSObject, FlutterPlugin {
+    public static func register(with registrar: FlutterPluginRegistrar) {}
+    public static func answer() -> Int { return 42 }
+}
+""",
+}
+PLUGIN_SWIFT = "packages/bench_swift/ios/bench_swift/Sources/bench_swift/BenchSwiftPlugin.swift"
 
 
 def sh(cmd, cwd=None, env=None, log=None, check=True):
@@ -129,7 +171,11 @@ class Bench:
         self.disk = os.path.join(root, "disk-cache")
         self.runs_dir = os.path.join(root, "runs")
         self.main_dart = os.path.join(APP_SRC, "lib", "main.dart")
+        self.rules_dir = APP_SRC          # the rules' app: the committed one, or a copy in the bench directory
+        self.default_stock, self.default_ob = self.stock, self.ob
+        self.rules_pin_steps = False      # plugin_added: the rules' run is `swiftpm_pin` then the build
         self.saved = {}
+        self.rules_saved = {}
         self.counter = 0
         os.makedirs(self.runs_dir, exist_ok=True)
         self.env = dict(os.environ, PUB_CACHE=self.pub_cache, FLUTTER_SUPPRESS_ANALYTICS="true", CI="true",
@@ -177,7 +223,15 @@ class Bench:
         flags = ["--disk_cache=" + (self.disk if disk else ""), "--repository_cache=" + self.repo_cache]
         if self.profile:
             flags += ["--profile=" + os.path.join(self.runs_dir, tag + ".profile.gz"), "--noslim_profile"]
-        return ["bazel", "--output_base=" + self.ob, "build", "//:app"] + BUILD_FLAGS + flags, APP_SRC
+        return ["bazel", "--output_base=" + self.ob, "build", "//:app"] + BUILD_FLAGS + flags, self.rules_dir
+
+    def pin_cmd(self):
+        return ["bazel", "--output_base=" + self.ob, "run", "//:swiftpm_pin",
+                "--repository_cache=" + self.repo_cache, "--disk_cache="], self.rules_dir
+
+    def bz(self, *args, log=None):
+        sh(["bazel", "--output_base=" + self.ob] + list(args) + ["--repository_cache=" + self.repo_cache],
+           cwd=self.rules_dir, env=self.env, log=log)
 
     def clean(self, side, disk=False):
         if side == "stock":
@@ -188,7 +242,7 @@ class Bench:
                     if d.startswith("Runner-"):
                         shutil.rmtree(os.path.join(dd, d), ignore_errors=True)
         else:
-            subprocess.run(["bazel", "--output_base=" + self.ob, "shutdown"], cwd=APP_SRC, capture_output=True)
+            subprocess.run(["bazel", "--output_base=" + self.ob, "shutdown"], cwd=self.rules_dir, capture_output=True)
             force_rmtree(self.ob)
             if not disk:
                 shutil.rmtree(self.disk, ignore_errors=True)
@@ -209,17 +263,33 @@ class Bench:
             tag = "%s_%s_%d_try%d" % (case, side, i, attempt)
             log = os.path.join(self.runs_dir, tag + ".log")
             self.wait_quiet()
-            cmd, cwd = self.stock_cmd() if side == "stock" else self.rules_cmd(disk, tag)
+            if side == "stock":
+                steps = [("build", *self.stock_cmd())]
+            elif self.rules_pin_steps:
+                steps = [("pin", *self.pin_cmd()), ("build", *self.rules_cmd(disk, tag))]
+            else:
+                steps = [("build", *self.rules_cmd(disk, tag))]
             before = uptime()
             child = []
             sampler = Sampler(lambda: child + [self.server_pid_of()])
             sampler.start()
             t0 = time.monotonic()
+            step_s = {}
+            rc = 0
             with open(log, "wb") as out:
-                p = subprocess.Popen(cmd, cwd=cwd, env=self.env, stdout=out, stderr=subprocess.STDOUT)
-                child.append(p.pid)
-                rc = p.wait()
+                for label, cmd, cwd in steps:
+                    out.write(("\n$ %s\n" % " ".join(cmd)).encode())
+                    out.flush()
+                    t1 = time.monotonic()
+                    p = subprocess.Popen(cmd, cwd=cwd, env=self.env, stdout=out, stderr=subprocess.STDOUT)
+                    child.append(p.pid)
+                    rc = p.wait()
+                    step_s[label] = round(time.monotonic() - t1, 1)
+                    if rc:
+                        break
             secs = time.monotonic() - t0
+            if len(steps) > 1:
+                secs = sum(step_s.values())  # what the person waits for: the steps, not the gap between them
             sampler.stop.set()
             sampler.join()
             after = uptime()
@@ -227,8 +297,11 @@ class Bench:
                 sys.exit("%s build failed (%d), see %s" % (side, rc, log))
             rec = {"seconds": round(secs, 1), "uptime_before": before, "uptime_after": after,
                    "foreign_heavy": sorted(set(sampler.seen)), "attempt": attempt}
+            if len(steps) > 1:
+                rec["steps_s"] = step_s
             if side == "rules":
                 txt = open(log, errors="replace").read()
+                txt = txt.split("\n$ ")[-1] if len(steps) > 1 else txt  # the build's own lines
                 m = re.search(r"Elapsed time: ([\d.]+)s, Critical Path: ([\d.]+)s", txt)
                 a = re.search(r"(\d+) total actions?", txt)
                 if m:
@@ -255,15 +328,66 @@ class Bench:
             self.saved.setdefault(path, open(path).read())
             open(path, "w").write(self.saved[path].replace("'ios_spm_model'", "'ios_spm_model edit %d'" % n))
 
-    def swift_plugin(self):
-        hosted = os.path.join(self.pub_cache, "hosted", "pub.dev", "firebase_core-5.1.0", "ios", "firebase_core",
-                              "Sources", "firebase_core", "FLTFirebaseCorePlugin.swift")
-        return hosted
+    def edit_swift(self, side, kind, n):
+        """The same edit of bench_swift's one Swift file, in the side's own copy of the app."""
+        path = os.path.join(self.stock if side == "stock" else self.rules_dir, PLUGIN_SWIFT)
+        text = open(path).read() if path not in self.saved else self.saved[path]
+        self.saved.setdefault(path, text)
+        if kind == "comment":
+            open(path, "w").write(text + "\n// edit %d\n" % n)
+        else:
+            open(path, "w").write(text.replace("answer()", "answer%d()" % n))
 
-    def edit_swift(self, n):
-        path = self.swift_plugin()
-        self.saved.setdefault(path, open(path).read())
-        open(path, "w").write(self.saved[path] + "\n// edit %d\n" % n)
+    def add_path_plugin(self, app, log):
+        """bench_swift as a `path:` dependency of the app copy in `app`: the plugin, pubspec.yaml, `pub get`."""
+        for rel, text in PLUGIN_FILES.items():
+            path = os.path.join(app, "packages", PLUGIN_NAME, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").write(text)
+        pub = os.path.join(app, "pubspec.yaml")
+        t = open(pub).read()
+        open(pub, "w").write(t.replace("  firebase_messaging: 17.0.1\n", "  firebase_messaging: 17.0.1\n"
+                                       "  %s:\n    path: packages/%s\n" % (PLUGIN_NAME, PLUGIN_NAME)))
+        sh(["flutter", "pub", "get"], cwd=app, env=self.env, log=log)
+
+    def make_rules_app(self, name, path_plugin):
+        """A copy of the app in the bench directory (a `path:` dependency must lie inside the workspace), with
+        its two local_path_override paths made absolute, its own output base, and bench_swift pinned if asked."""
+        log = os.path.join(self.runs_dir, "setup.log")
+        dst = os.path.join(self.root, "rulesapp", name)
+        self.rules_dir, self.ob = dst, os.path.join(self.root, "ob", name)
+        subprocess.run(["bazel", "--output_base=" + self.ob, "shutdown"], cwd=APP_SRC, capture_output=True)
+        force_rmtree(self.ob)
+        force_rmtree(dst)
+        shutil.copytree(APP_SRC, dst, ignore=shutil.ignore_patterns("build", ".dart_tool", "bazel-*", ".bazelrc.user"))
+        mod = os.path.join(dst, "MODULE.bazel")
+        t = open(mod).read()
+        t = t.replace('path = "../../../rules_dart"', 'path = "%s"' % os.path.join(os.path.dirname(RULES_FLUTTER), "rules_dart"))
+        t = t.replace('path = "../.."', 'path = "%s"' % RULES_FLUTTER)
+        open(mod, "w").write(t)
+        if path_plugin:
+            self.add_path_plugin(dst, log)
+            self.edit_file(os.path.join(dst, "BUILD.bazel"), '        "@deps//:firebase_core",\n',
+                           '        "@deps//:%s",\n        "@deps//:firebase_core",\n' % PLUGIN_NAME)
+            self.bz("run", "//:swiftpm_pin", log=log)
+        else:
+            sh(["flutter", "pub", "get"], cwd=dst, env=self.env, log=log)
+
+    def make_stock_path_app(self):
+        """Stock's copy of the same app with the same bench_swift `path:` plugin."""
+        log = os.path.join(self.runs_dir, "setup.log")
+        self.stock = os.path.join(self.root, "stock", "path_app")
+        force_rmtree(self.stock)
+        shutil.copytree(APP_SRC, self.stock, ignore=shutil.ignore_patterns(
+            "BUILD.bazel", "MODULE.bazel*", "swiftpm_model.json", "check_app.sh", "e2e.yaml",
+            "actions_budget.txt", "build", ".dart_tool", ".bazelrc*", "bazel-*"))
+        self.add_path_plugin(self.stock, log)
+
+    @staticmethod
+    def edit_file(path, old, new):
+        t = open(path).read()
+        assert old in t, (path, old)
+        open(path, "w").write(t.replace(old, new, 1))
 
     def add_plugin(self):
         for name in ("pubspec.yaml", "pubspec.lock"):
@@ -280,8 +404,30 @@ class Bench:
         subprocess.run(["flutter", "pub", "get"], cwd=self.stock, env=self.env, capture_output=True)
 
     def build_untimed(self, side, disk=False):
-        for _ in self.timed(side, "prep", 0, disk):
-            pass
+        pin_steps, self.rules_pin_steps = self.rules_pin_steps, False
+        try:
+            for _ in self.timed(side, "prep", 0, disk):
+                pass
+        finally:
+            self.rules_pin_steps = pin_steps
+
+    def rules_add_prepare(self):
+        """plugin_added, rules side: the app as committed and built, then the plugin added, untimed:
+        pubspec.yaml, `flutter pub get`, and the dependency line of BUILD.bazel (the one hand edit)."""
+        app = self.rules_dir
+        names = ("pubspec.yaml", "pubspec.lock", "BUILD.bazel", "swiftpm_model.json")
+        if not self.rules_saved:
+            self.rules_saved = {n: open(os.path.join(app, n)).read() for n in names}
+        for n, text in self.rules_saved.items():
+            open(os.path.join(app, n), "w").write(text)
+        log = os.path.join(self.runs_dir, "setup.log")
+        sh(["flutter", "pub", "get"], cwd=app, env=self.env, log=log)
+        self.build_untimed("rules")
+        self.edit_file(os.path.join(app, "pubspec.yaml"), "  firebase_core: 5.1.0\n",
+                       "  firebase_core: 5.1.0\n  url_launcher_ios: 6.4.2\n")
+        sh(["flutter", "pub", "get"], cwd=app, env=self.env, log=log)
+        self.edit_file(os.path.join(app, "BUILD.bazel"), '        "@deps//:firebase_core",\n',
+                       '        "@deps//:firebase_core",\n        "@deps//:url_launcher_ios",\n')
 
     # ---- cases
     def preparer(self, case, side, i, disk):
@@ -290,8 +436,10 @@ class Bench:
                 self.clean(side, disk=disk)
             elif case == "dart_edit":
                 self.edit_dart(self.counter)
-            elif case == "swift_edit":
-                self.edit_swift(self.counter)
+            elif case.startswith("swift_edit"):
+                self.edit_swift(side, case.split("_")[-1], self.counter)
+            elif case == "plugin_added" and side == "rules":
+                self.rules_add_prepare()
             elif case == "plugin_added":
                 self.restore()
                 self.build_untimed("stock")  # the app without the plugin, built
@@ -302,14 +450,18 @@ class Bench:
     def run_case(self, case, runs):
         res = {"stock": [], "rules": []}
         sides = ["stock", "rules"]
-        if case in UNMEASURED:
-            sides = ["stock"]
+        if case.startswith("swift_edit"):
+            self.make_stock_path_app()
+            self.make_rules_app("path", True)
+        if case == "plugin_added":
+            self.make_rules_app("add", False)
+            self.rules_pin_steps = True
         for side in sides:
             disk = case == "clean_warm_cache"
             if case == "clean_warm_cache" and side == "rules":
                 self.clean("rules")
                 self.build_untimed("rules", disk=True)  # fills the disk cache
-            if case in ("nothing_changed", "dart_edit", "swift_edit"):
+            if case in ("nothing_changed", "dart_edit") or case.startswith("swift_edit"):
                 self.build_untimed(side)
             if case == "plugin_added" and side == "stock":
                 self.clean("stock")
@@ -319,8 +471,10 @@ class Bench:
                 prepare = self.preparer(case, side, i, disk)
                 tries = list(self.timed(side, case, i, disk, prepare))
                 res[side].append({"run": i, "tries": tries, "seconds": tries[-1]["seconds"],
-                                  "noisy": bool(tries[-1]["foreign_heavy"])})
+                                  "steps_s": tries[-1].get("steps_s"), "noisy": bool(tries[-1]["foreign_heavy"])})
         self.restore()
+        self.stock, self.ob, self.rules_dir = self.default_stock, self.default_ob, APP_SRC
+        self.rules_pin_steps, self.rules_saved = False, {}
         return res
 
 
@@ -328,7 +482,11 @@ def stats(runs):
     good = [r["seconds"] for r in runs if not r["noisy"]]
     if not good:
         return None
-    return {"median": round(statistics.median(good), 1), "min": min(good), "max": max(good), "n": len(good)}
+    out = {"median": round(statistics.median(good), 1), "min": min(good), "max": max(good), "n": len(good)}
+    steps = [r["steps_s"] for r in runs if not r["noisy"] and r.get("steps_s")]
+    if steps and len(steps) == len(good):
+        out["steps_median_s"] = {k: round(statistics.median(x[k] for x in steps), 1) for k in steps[0]}
+    return out
 
 
 def publish(result):
@@ -342,8 +500,28 @@ def publish(result):
                 rows.append("%s\t%s\t%s\t%s\t%s\t%d" % (case, side, s["median"], s["min"], s["max"], s["n"]))
             else:
                 rows.append("%s\t%s\tunmeasured\t-\t-\t0" % (case, side))
+            for step, m in s.get("steps_median_s", {}).items():
+                rows.append("%s_%s\t%s\t%s\t-\t-\t%d" % (case, step, side, m, s["n"]))
     open(os.path.join(res_dir, "ios_spm_vs_stock.tsv"), "w").write("\n".join(rows) + "\n")
     print("wrote", res_dir)
+
+
+def merged(result):
+    """A run of some cases only (--cases) replaces those in the checked-in results and keeps the others, in
+    ORDER; the versions of that run go to `versions_by_case` for the cases it measured."""
+    path = os.path.join(PERF, "results", "ios_spm_vs_stock.json")
+    if not os.path.exists(path):
+        return result
+    old = json.load(open(path))
+    cases = {c: e for c, e in old["cases"].items() if c in CASES}
+    if set(result["cases"]) == set(CASES):
+        return result
+    cases.update(result["cases"])
+    by_case = old.get("versions_by_case", {})
+    for c in result["cases"]:
+        by_case[c] = result["versions"]
+    return {"versions": old["versions"], "versions_by_case": by_case, "runs": old["runs"],
+            "cases": {c: cases[c] for c in ORDER if c in cases}}
 
 
 def main():
@@ -371,10 +549,7 @@ def main():
             print("== %s" % case, flush=True)
             raw = b.run_case(case, a.runs)
             entry = {"deleted_before": CASES[case], "stock": {"runs": raw["stock"], **(stats(raw["stock"]) or {})}}
-            if case in UNMEASURED:
-                entry["rules"] = {"unmeasured": UNMEASURED[case]}
-            else:
-                entry["rules"] = {"runs": raw["rules"], **(stats(raw["rules"]) or {})}
+            entry["rules"] = {"runs": raw["rules"], **(stats(raw["rules"]) or {})}
             result["cases"][case] = entry
             print(json.dumps({k: {x: y for x, y in v.items() if x != "runs"} for k, v in entry.items()
                               if isinstance(v, dict)}), flush=True)
@@ -383,7 +558,7 @@ def main():
     out = json.dumps(result, indent=2) + "\n"
     open(os.path.join(b.root, "ios_spm_vs_stock.json"), "w").write(out)
     if not a.no_publish:
-        publish(result)
+        publish(merged(result))
 
 if __name__ == "__main__":
     main()

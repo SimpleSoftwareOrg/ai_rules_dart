@@ -13,7 +13,8 @@ not compared. So both sides build the two-plugin app. Stock's number for `e2e/io
 ## Machine and versions
 
 Apple M6, 12 CPUs, 16 GB; macOS 27.2.1; Xcode 27.2, Build version 27B52; bazel 9.3.0; Flutter 3.47.7; commit `3a0e4389eb` of this
-branch (the harness and the numbers are the only differences from its base). The Bazel output base is
+branch (the harness and the numbers are the only differences from its base); the three cases of the Swift edits and the added plugin
+were measured again later, on the same machine, with commit `7d18551773` (`versions_by_case` in the JSON). The Bazel output base is
 a fresh one of its own, `--repository_cache` is the runner's (downloads present), and a disk cache is
 used only where the case says so. The runner has 12 CPUs, not the 4 of the pipeline's usual runner.
 
@@ -39,18 +40,33 @@ build before it, which the average still counts; the sampler is what finds a pro
 | Clean, warm disk cache | stock: the same deletion as clean_downloads (stock has no build cache to warm). rules: output base deleted, repository cache kept, --disk_cache filled by an earlier build of the same sources. | 24.6 (24.2–25.6) | 5.8 (5.8–6.5) |
 | Nothing changed | nothing deleted; the build is run again straight after a build. | 9.8 (9.6–10.1) | 0.1 (0.1–0.3) |
 | One Dart edit | nothing deleted; one string literal of lib/main.dart changed (a new value each run). | 10.7 (10.5–10.8) | 0.6 (0.6–0.6) |
-| One Swift edit in a plugin | nothing deleted; one comment line appended to firebase_core's FLTFirebaseCorePlugin.swift. | 10.2 (10.0–10.3) | unmeasured |
-| One plugin added | nothing deleted; url_launcher_ios added to pubspec.yaml, `flutter pub get` not timed. | 12.2 (11.9–14.6) | unmeasured |
+| One Swift edit in a plugin: a comment line | nothing deleted; one comment line appended to the one Swift file of `bench_swift`, a `path:` plugin of the app (see below). | 10.3 (10.2–11.5) | 2.5 (2.2–2.7) |
+| One Swift edit in a plugin: a public signature | nothing deleted; the public function of that file renamed (a new name each run). | 10.4 (10.2–10.8) | 3.6 (3.1–3.9) |
+| One plugin added | nothing deleted; url_launcher_ios added to pubspec.yaml, `flutter pub get` not timed. stock: `flutter build ios`. rules: `bazel run //:swiftpm_pin`, then the build (below). | 12.6 (12.0–14.3) | 9.1 (8.6–22.0) |
 
 The numbers are in `results/ios_spm_vs_stock.tsv` and `ios_spm_vs_stock_test` (a Bazel test that runs anywhere) fails
 if the rules are not faster than stock with nothing changed, with one Dart edit and with a warm disk cache.
 
-**Unmeasured.** One Swift edit in a plugin and one plugin added are measured for stock only. On the rules side
-the plugin's sources are a download pinned by hash (an edit inside it is not a state a user reaches), and adding a
-plugin takes the pin, a lock entry and `use_repo` lines by hand ([the guide](../../docs/swiftpm-user-guide.md)), not one build. A
-`path:` plugin app would make both measurable; no number is claimed here. Stock's "Dart edit" (10.7 s) and
-"nothing changed" (9.8 s) times are close to its one-Swift-edit time (10.2 s): `flutter build ios` runs Xcode over the
-project each time.
+**One Swift edit in a plugin.** A plugin under development is a `path:` dependency, which is how both sides can edit
+it, so both sides build the app of this table with one more plugin, `bench_swift` (a `Package.swift` and one Swift
+file, `packages/bench_swift` in the app, `path: packages/bench_swift` in `pubspec.yaml`). A path plugin works in the
+rules' model: it is pinned (`bazel run //:swiftpm_pin`: `evaluated 16`), it builds, and an edit of its Swift file
+rebuilds. Nothing had to be overridden, so no `firebase_core` override was needed. One condition: the `path:` must
+lie inside the workspace (the hub fails otherwise: "resolves outside the workspace"), so the rules' app is a copy of
+`e2e/ios_spm_model` in the bench directory (`rulesapp/path`, with its `local_path_override` paths made absolute), not
+the committed workspace, and stock's is a copy with the same plugin. The edit is a comment line appended in one case
+and a rename of the public function in the other. The rules rebuild 2.5 s and 3.6 s against stock's 10.3 s and 10.4 s;
+stock's time is the same as with no edit at all (9.8 s above), since `flutter build ios` runs Xcode over the project each
+time.
+
+**One plugin added**, what the person waits for after `flutter pub get`. Stock: `flutter build ios`, 12.6 s. Rules:
+`bazel run //:swiftpm_pin` **5.5 s** plus `bazel build //:app` **3.8 s**, **9.1 s** together (medians; the sum is the
+median of each run's sum). The first of the five rules runs took 22.0 s (pin 12.9 s, build 9.1 s) with no foreign
+process seen by the sampler, so it was kept, as the rules say; the other four are 8.6 to 10.4 s. The harness applies the
+one line added by hand and does not time it: `"@deps//:url_launcher_ios"` in the `deps` of `flutter_application` in
+`BUILD.bazel`. No `use_repo` line and no lock edit were needed for this plugin: `pubspec.lock` is written by
+`flutter pub get`, and `use_repo` lists only the repositories of a new SwiftPM package, which `url_launcher_ios` does not
+bring (the pin printed `evaluated 1, from cache 15`). A plugin that adds a package needs its `use_repo` lines too.
 
 ## Clean build with only the downloads present: the rules are slower
 
@@ -76,4 +92,4 @@ Issue: #304, with these numbers.
 ## Not measured
 
 Stock's `e2e/ios_spm` app (five plugins); the release configuration; a device build; remote caches; a machine
-with 4 CPUs; the Swift edit and plugin-added cases on the rules side (above).
+with 4 CPUs. Every case of the table is measured on both sides.

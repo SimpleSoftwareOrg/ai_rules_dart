@@ -15,7 +15,19 @@ const List<String> mustWin = <String>[
   'clean_warm_cache',
 ];
 
-/// The medians by `case` then `side` (seconds; null for `unmeasured`), from the TSV text.
+/// Every case of the harness: each is measured on both sides (none is unmeasured any more), and only
+/// [mustWin] must also be faster on the rules' side.
+const List<String> allCases = <String>[
+  'clean_downloads',
+  'clean_warm_cache',
+  'nothing_changed',
+  'dart_edit',
+  'swift_edit_comment',
+  'swift_edit_signature',
+  'plugin_added',
+];
+
+/// The medians by `case` then `side` (seconds; null for `unmeasured`, which fails the test), from the TSV text.
 Map<String, Map<String, double?>> parse(String tsv) {
   final result = <String, Map<String, double?>>{};
   final List<String> lines = tsv.trim().split('\n');
@@ -33,13 +45,20 @@ Map<String, Map<String, double?>> parse(String tsv) {
 List<String> problems(String tsv) {
   final Map<String, Map<String, double?>> m = parse(tsv);
   final out = <String>[];
+  for (final String c in allCases) {
+    for (final side in <String>['stock', 'rules']) {
+      if (m[c]?[side] == null) {
+        out.add(
+          '$c: $side is unmeasured or missing; every case is measured on both sides',
+        );
+      }
+    }
+  }
   for (final String c in mustWin) {
     final double? stock = m[c]?['stock'];
     final double? rules = m[c]?['rules'];
     if (stock == null || rules == null) {
-      out.add(
-        '$c: not measured (a number that was not measured is called unmeasured, and it fails here)',
-      );
+      continue; // reported above
     } else if (rules >= stock) {
       out.add(
         '$c: rules $rules s is not faster than stock $stock s; '
@@ -62,10 +81,16 @@ void main() {
   );
 
   const header = 'case\tside\tmedian_s\tmin_s\tmax_s\truns\n';
+  // The cases that need not win (the rules may be slower there), measured on both sides.
+  const others =
+      'clean_downloads\tstock\t25\t25\t25\t5\nclean_downloads\trules\t34\t34\t34\t5\n'
+      'swift_edit_comment\tstock\t10\t10\t10\t5\nswift_edit_comment\trules\t3\t3\t3\t5\n'
+      'swift_edit_signature\tstock\t10\t10\t10\t5\nswift_edit_signature\trules\t4\t4\t4\t5\n'
+      'plugin_added\tstock\t12\t12\t12\t5\nplugin_added\trules\t9\t9\t9\t5\n';
   String rows(double nothing, double dart, double warm) =>
       '${header}nothing_changed\tstock\t5\t5\t5\t5\nnothing_changed\trules\t$nothing\t1\t1\t5\n'
       'dart_edit\tstock\t9\t9\t9\t5\ndart_edit\trules\t$dart\t1\t1\t5\n'
-      'clean_warm_cache\tstock\t40\t40\t40\t5\nclean_warm_cache\trules\t$warm\t1\t1\t5\n';
+      'clean_warm_cache\tstock\t40\t40\t40\t5\nclean_warm_cache\trules\t$warm\t1\t1\t5\n$others';
 
   test('the check passes when the rules are faster', () {
     expect(problems(rows(1, 2, 20)), isEmpty);
@@ -78,9 +103,14 @@ void main() {
     expect(p[1], startsWith('clean_warm_cache:'));
   });
 
-  test('a case that is unmeasured fails', () {
-    const t =
-        '${header}nothing_changed\tstock\t5\t5\t5\t5\nnothing_changed\trules\tunmeasured\t-\t-\t0\n';
-    expect(problems(t), hasLength(3));
+  test('a case that is unmeasured fails, a case that is missing too', () {
+    final String t = rows(1, 2, 20).replaceFirst(
+      'plugin_added\trules\t9\t9\t9\t5',
+      'plugin_added\trules\tunmeasured\t-\t-\t0',
+    );
+    final List<String> p = problems(t);
+    expect(p, hasLength(1));
+    expect(p.single, startsWith('plugin_added: rules is unmeasured'));
+    expect(problems(header), hasLength(allCases.length * 2));
   });
 }
