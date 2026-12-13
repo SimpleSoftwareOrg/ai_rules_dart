@@ -100,14 +100,14 @@ void main() {
       File(f.model).writeAsStringSync(
         File(f.model)
             .readAsStringSync()
-            .replaceFirst('"schema": 1', '"schema": 9'),
+            .replaceFirst('"schema": 2', '"schema": 9'),
       );
       RunResult r = await f.run(['--check'], swift: false);
       expect(r.code, 1);
       expect(r.err, contains('has schema 9'));
       final String good = File(
         f.model,
-      ).readAsStringSync().replaceFirst('"schema": 9', '"schema": 1');
+      ).readAsStringSync().replaceFirst('"schema": 9', '"schema": 2');
       File(f.model).deleteSync();
       r = await f.run(['--check'], swift: false);
       expect(r.err, contains('does not exist'));
