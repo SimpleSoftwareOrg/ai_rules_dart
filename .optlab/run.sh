@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # Bundle 5. A = main, B = this branch (E1 launcher and link check, E4 copy tool, E5 clean-up, E6 compile wrapper
-# together): the sections whose scripts failed in bundle 2. Then E12: an entry's kernel written from its own
-# libraries, main against E12's own commit.
+# together): the sections whose scripts failed in bundle 2, and what E4 adds to a first build.
 set -euo pipefail
 . "$HEAD/.optlab/lib.sh"
-AB="python3 $AB"; DEF=--@rules_dart//dart:extra_dart_defines
-E12=8d384ba22db1ae3e696fbe55cd2a86b4327d565e
-git -C "$HEAD" worktree add --detach "$T/r-e12" "$E12" >/dev/null
+AB="python3 $AB"
 # The replayed actions read the param files Bazel wrote, so it must write them.
 echo 'build --materialize_param_files' >> "$HOME/.bazelrc"
 G="--libraries=600 --lines=150000 --package-test"
@@ -101,37 +98,6 @@ firstbuild() { # what the AOT form of the copy tool adds to a first build: the t
   $AB --name e4_first_build_of_the_tool --pairs 7 --prep-a "cd $T/ga && bazel clean" --prep-b "cd $T/gb && bazel clean" --a "cd $T/ga && bazel build $t" --b "cd $T/gb && bazel build $t"
 }
 
-ph() { for v in "$@"; do { echo "### phases of $v, every request since the start"; echo '```'; phases "$(cd "$T/$v"; bazel info output_base 2>/dev/null)" | grep -A3 module_compiler; echo '```'; } | tee -a "$SUM"; done; }
-cat > "$T/tag.py" <<'PY'
-import glob, sys, time
-files = sorted(glob.glob(sys.argv[1] + "/tests/test/t*_test.dart"))
-assert len(files) >= 10, files
-for f in files:
-    s = [l for l in open(f).read().split("\n") if not l.startswith("// tag ")]
-    if len(sys.argv) < 3: s.insert(0, "// tag %d" % time.time_ns())
-    open(f, "w").write("\n".join(s))
-PY
-entry() { # a changed first line in each of the 20 tests: 20 entry compiles with every library loaded, and their links
-  need main e12
-  x() { echo "cd $T/$1 && python3 $T/tag.py $T/$1 && bazel build //tests:all ${timing_flags[*]}"; }
-  python3 "$HEAD/.optlab/abn.py" e12_twenty_entries 12 1 "main=$(x main)" "e12=$(x e12)"
-  ph main e12
-  python3 "$T/tag.py" "$T/main" clean; python3 "$T/tag.py" "$T/e12" clean
-}
-compare() { # variants: every file of the generated packages against main's
-  # `set -e` is off where this is called with `||`: every step says what its failure means.
-  need main && (cd "$T/main" && bz build //tests:all $DEF=N=7) && digests "$T/sums-main" 2000 "$T/main" //tests:t0_test "$DEF=N=7" . || return 1
-  grep -E '  \./(l[0-9]+|tests)/' "$T/sums-main" > "$T/x"; [ "$(wc -l < "$T/x")" -ge 2000 ] || { echo "only $(wc -l < "$T/x") files of main"; return 1; }
-  local v bad=0
-  for v in "$@"; do
-    if ! (need "$v" && cd "$T/$v" && bz build //tests:all $DEF=N=7 && digests "$T/sums-$v" 2000 "$T/$v" //tests:t0_test "$DEF=N=7" .); then echo "$v: outputs not compared, see the log" | tee -a "$SUM"; bad=1; continue; fi
-    grep -E '  \./(l[0-9]+|tests)/' "$T/sums-$v" > "$T/y"
-    if cmp -s "$T/x" "$T/y"; then echo "$v: outputs identical to main's, $(wc -l < "$T/x") files" | tee -a "$SUM"; else echo "$v: OUTPUTS DIFFER, $(diff "$T/x" "$T/y" | grep -c '^>') files" | tee -a "$SUM"; diff "$T/x" "$T/y" | head -8 || true; bad=1; fi
-  done
-  return $bad
-}
-entryout() { compare e12; }
-
 checks() {
   cd "$HEAD/rules_dart"
   local more p=//dart/private/tools
@@ -139,7 +105,6 @@ checks() {
   more=$(bazel query 'filter("coverage|source_set|copy_tree|dart_format_direct|srcs_dir", tests(//dart/tests/...)) except attr(tags, manual, //dart/tests/...)' 2>"$OUT/logs/query.log") || { tail -100 "$OUT/logs/query.log"; return 1; }
   tests $p:test_runner_test $p:test_runner_cleanup_test $p:test_runner_coverage_test $p:link_check_test $p:import_check_test $p:kernel_link_test $p:kernel_launcher_test $p:module_compiler_test $p:app_jit_snapshot_test $p:app_jit_snapshot_guard_test //dart/tests/link_modules:all $more
 }
-checks12() { cd "$T/r-e12/rules_dart"; local p=//dart/private/tools; tests $p:module_compiler_test $p:module_closure_test $p:kernel_link_test //dart/tests:kernel_test //dart/tests/link_modules:all; }
 down() { local w; for w in "$@"; do [ ! -d "$w" ] || (cd "$w" && bazel shutdown) || true; done; }
 
 section "E1: link check" linkcheck
@@ -149,11 +114,4 @@ down "$T/ha" "$T/hb"
 section "E4: first build of the copy tool" firstbuild
 down "$T/ga" "$T/gb"
 section "E1 E4 E5 E6: tests of the changes together" checks
-down "$HEAD/rules_dart"
-arm main "$BASE" $G; arm e12 "$T/r-e12" $G
-cd "$GITHUB_WORKSPACE"
-section "E12: twenty entry compiles" entry
-section "E12: outputs against main" entryout
-down "$T/main" "$T/e12"
-section "E12: tests" checks12
 sections
