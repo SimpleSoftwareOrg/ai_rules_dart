@@ -5,11 +5,13 @@ echo "common --repository_cache=$RUNNER_TEMP/repo-cache" >> ~/.bazelrc
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
 # build_tool ARM [PATCH...]: the analyzer_summary snapshot of main with the patches, as $TOOLS/ARM.aot
 build_tool() {
-  local arm=$1; shift; cd "$BASE"
+  local arm=$1 ok=1; shift; cd "$BASE"
   for p in "$@"; do git apply "$HEAD/.optlab/patches/$p.patch"; done
-  (cd rules_dart && bazel build --noshow_progress //dart/private/tools:analyzer_summary 2>&1 | tail -4 &&
-    cp -L bazel-bin/dart/private/tools/analyzer_summary.aot "$TOOLS/$arm.aot")
-  git checkout -q -- . ; chmod u+w "$TOOLS/$arm.aot"; say "tool $arm: $(stat -c %s "$TOOLS/$arm.aot") bytes"
+  (cd rules_dart && bazel build --noshow_progress //dart/private/tools:analyzer_summary > "$OUT/build-$arm.txt" 2>&1 &&
+    cp -L bazel-bin/dart/private/tools/analyzer_summary.aot "$TOOLS/$arm.aot") || ok=0
+  git checkout -q -- .
+  if [ $ok = 0 ]; then say "tool $arm does not build:"; grep -vE '^(INFO|Loading|Analyzing)' "$OUT/build-$arm.txt" | cut -c1-600 | head -40; return 0; fi
+  chmod u+w "$TOOLS/$arm.aot"; say "tool $arm: $(stat -c %s "$TOOLS/$arm.aot") bytes"
 }
 # phases PROFILE: seconds of the action time by mnemonic
 profile_table() {
