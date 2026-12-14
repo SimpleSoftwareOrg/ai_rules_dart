@@ -1,0 +1,392 @@
+diff --git a/rules_dart/dart/private/binary_compile.bzl b/rules_dart/dart/private/binary_compile.bzl
+index 45a686fdb..253a0f2de 100644
+--- a/rules_dart/dart/private/binary_compile.bzl
++++ b/rules_dart/dart/private/binary_compile.bzl
+@@ -15,12 +15,13 @@ load(
+     "//dart/private:dart_kernel.bzl",
+     "DartKernelInfo",
+     "entry_sources",
++    "linked_kernels",
+     "modular_executable_kernel",
+     "modular_executable_tools",
+ )
+ load("//dart/private:dart_test_runner.bzl", "DartTestRunnerMainInfo")
+ load("//dart/private:executable_package.bzl", "executable_packages")
+-load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options", "library_vm_product")
++load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options")
+ load("//dart/private:source_set.bzl", "executable_inputs")
+ load("//dart/private/tools:compile_wrapper.bzl", "compile_wrapper_inputs")
+ 
+@@ -83,8 +84,7 @@ def _modular_kernel_mode(ctx, compile_mode):
+     JIT answers and the `dart:mirrors` diagnostic is lost. A linking target
+     links the modules and runs the AOT whole-program steps over that kernel,
+     unless the build sets `--enable-asserts` (the `dbg` compilation mode: the
+-    front end drops `assert`s while it builds a module) or the modules were
+-    compiled with `dart.vm.product` false (`dart_test`'s configuration).
++    front end drops `assert`s while it builds a module).
+     `jit-snapshot` trains from the kernel of its source compile and stays on
+     sources.
+ 
+@@ -101,8 +101,6 @@ def _modular_kernel_mode(ctx, compile_mode):
+         return True
+     if compile_mode not in ("exe", "aot-snapshot") or not binary_link_modules(ctx):
+         return False
+-    if not library_vm_product(ctx):
+-        return False
+     return "--enable-asserts" not in get_compilation_mode_flags(ctx, compile_mode)
+ 
+ def _compile_cfg(ctx, run, inputs):
+@@ -271,7 +269,8 @@ def binary_compile(ctx, run):
+         kernel_tools,
+         entry_sources(run.own_files),
+         run.own.packages,
+-        [dep[DartKernelInfo] for dep in ctx.attr.deps],
++        # The `package:test` runner shares the modules of the tests it runs.
++        linked_kernels(ctx.attr.deps),
+         run.output,
+         kernel_compile_settings(),
+         kernel_link_options(),
+diff --git a/rules_dart/dart/private/dart_binary.bzl b/rules_dart/dart/private/dart_binary.bzl
+index 2641d8e42..9cbc09bbe 100644
+--- a/rules_dart/dart/private/dart_binary.bzl
++++ b/rules_dart/dart/private/dart_binary.bzl
+@@ -608,6 +608,11 @@ The `dart compile` mode. Determines the output format:
+             default = "exe",
+             values = ["exe", "aot-snapshot", "kernel", "jit-snapshot", "auto"],
+         ),
++        "kernel_vm": attr.string(
++            doc = "Which library modules a linking binary takes: `product`, or `test` (`dart.vm.product` false), for the `package:test` runner, which shares them with the tests it runs.",
++            default = "product",
++            values = ["product", "test"],
++        ),
+         "dart_compile_flags": attr.string_list(
+             doc = """\
+ Extra compiler flags, appended after the compilation-mode defaults so they can override them (e.g., `--extra-gen-snapshot-options=--optimization_level=3`).
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index 55a040768..389b68d6a 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -820,6 +820,23 @@ def dep_kernels_or_none(deps):
+         out.append(dep[DartKernelInfo])
+     return out
+ 
++DartTestModuleInfo = provider(
++    doc = "The modules of a library that a test links. `dart_kernel_module_aspect` registers them, only below a test and the `package:test` runner.",
++    fields = {"kernel": "`DartKernelInfo`: the library and its closure compiled with `dart.vm.product` false."},
++)
++
++def linked_kernels(deps):
++    """The `DartKernelInfo` an executable links for each dependency.
++
++    Args:
++      deps: The executable's dependencies, each with a `DartKernelInfo`.
++
++    Returns:
++      For each, the modules compiled with `dart.vm.product` false when the
++      executable asked for them (`kernel_vm = "test"`), else the library's own.
++    """
++    return [dep[DartTestModuleInfo].kernel if DartTestModuleInfo in dep else dep[DartKernelInfo] for dep in deps]
++
+ def no_kernel_module(reason = None):
+     """The `DartKernelInfo` of a library that compiles no module and is not modular.
+ 
+@@ -1878,11 +1895,11 @@ def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
+         for f in own_srcs
+     ]
+ 
+-def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, target):
++def _lib_kernel_seed_base(ctx, name, dep_closure, kmod, package_name, own_records, target):
+     """Links the shared test base dill. Returns a struct with `base_dill`, `base_keys`, `base_kmods`, and `unseeded_base_kmods`, or None."""
+     if target == "vm" and hasattr(ctx.executable, "_kernel_link") and "test" in [package_name] + [r.package_name for r in own_records]:
+-        base_dill = ctx.actions.declare_file(ctx.label.name + ".base.dill")
+-        base_keys = ctx.actions.declare_file(ctx.label.name + ".base.keys")
++        base_dill = ctx.actions.declare_file(name + ".base.dill")
++        base_keys = ctx.actions.declare_file(name + ".base.keys")
+         seeded_dep_kmods = [
+             k
+             for k in dep_closure.to_list()
+@@ -1986,10 +2003,14 @@ def library_kernel_info(ctx, library, compile, options):
+     Returns:
+       A `DartKernelInfo`.
+     """
++    test_vm = compile.target == "vm" and not compile.product
++    name = ("_test_vm/" if test_vm else "") + ctx.label.name
+     gated = _lib_kernel_gate(ctx, options.opaque, options.rule_deps)
+     if type(gated) == "string":
+         return no_kernel_module(gated)
+     tools, deps, dep_kernels, env = gated
++    if test_vm:
++        dep_kernels = linked_kernels(options.rule_deps if options.rule_deps != None else ctx.attr.deps)
+     for k in dep_kernels:
+         if not k.modular:
+             return no_kernel_module(getattr(k, "not_modular", None))
+@@ -2013,7 +2034,7 @@ def library_kernel_info(ctx, library, compile, options):
+     if not library.own_srcs:
+         return lib_kernel_facade(graph, bases, cross_pkg_srcs)
+ 
+-    kmod = ctx.actions.declare_directory(ctx.label.name + ".kmod")
++    kmod = ctx.actions.declare_directory(name + ".kmod")
+     closed = library_closed_outlines(ctx)
+ 
+     # An external module (another repository) is declared in full by every
+@@ -2023,14 +2044,14 @@ def library_kernel_info(ctx, library, compile, options):
+ 
+     # The compile writes the outline to a private directory and a copy action
+     # publishes it as the directory dependants declare: see `publish_outline`.
+-    koutline_raw = ctx.actions.declare_directory(ctx.label.name + ".koutline.raw")
+-    koutline = ctx.actions.declare_directory(ctx.label.name + ".koutline")
++    koutline_raw = ctx.actions.declare_directory(name + ".koutline.raw")
++    koutline = ctx.actions.declare_directory(name + ".koutline")
+     sources = _lib_kernel_sources(library.package_name, library.lib_root, library.own_srcs, own_records, graph.pkgs)
+ 
+     # Only the rule's own module, which writes an unused-inputs list, writes
+     # and reads library digests: the aspect's fallback compile is registered
+     # by several evaluations, which must declare the same outputs.
+-    library_digests = declare_library_digests(ctx, ctx.label.name, koutline, library.own_srcs) if options.unused_inputs else None
++    library_digests = declare_library_digests(ctx, name, koutline, library.own_srcs) if options.unused_inputs else None
+     excluded = kernel_module_action(
+         ctx,
+         tools,
+@@ -2061,7 +2082,7 @@ def library_kernel_info(ctx, library, compile, options):
+         compile,
+     )
+     publish_outline(ctx, koutline_raw, koutline)
+-    seeded = _lib_kernel_seed_base(ctx, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
++    seeded = _lib_kernel_seed_base(ctx, name, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
+     if seeded != None:
+         bases = seeded
+     return DartKernelInfo(
+@@ -2084,7 +2105,9 @@ def library_kernel_info(ctx, library, compile, options):
+     )
+ 
+ def _dart_kernel_module_aspect_impl(target, ctx):
+-    if DartKernelInfo in target:
++    test_vm = ctx.attr.kernel_vm == "test"
++    own_module = DartKernelInfo in target
++    if own_module and not test_vm:
+         return []
+     mode = resolve_compile_mode(
+         ctx.attr.compile_mode,
+@@ -2093,14 +2116,19 @@ def _dart_kernel_module_aspect_impl(target, ctx):
+     )
+     linked = mode == "kernel" or (resolve_link_modules(ctx.attr.link_modules, ctx.attr._link_modules_setting[BuildSettingInfo].value) and mode in ("exe", "aot-snapshot"))
+     if DartInfo not in target or not linked or not ctx.attr.modular_kernel:
+-        return [no_kernel_module()]
++        return [] if own_module else [no_kernel_module()]
+     library = getattr(ctx.rule.attr, "library", None)
++    if own_module and library != None:
++        return [library[DartTestModuleInfo]] if DartTestModuleInfo in library else []
+     if library != None and DartKernelInfo in library:
+-        return [library[provider] for provider in (DartKernelInfo, DartKernelCycleInfo) if provider in library]
++        return [library[provider] for provider in (DartKernelInfo, DartKernelCycleInfo, DartTestModuleInfo) if provider in library]
++
++    if own_module and target[DartKernelInfo].kmod != None and target[DartKernelInfo].kmod.owner != ctx.label:
++        return []  # A wrapper that names its library in another attribute: its own modules serve the test too.
+ 
+     inputs = library_module_inputs(ctx.rule.attr, ctx.rule.files, target[DartInfo])
+     single = inputs.package_name if len(inputs.own_records) == 1 else ""
+-    non_standalone = _has_no_analyze_tag(ctx)
++    non_standalone = not own_module and _has_no_analyze_tag(ctx)
+     info = library_kernel_info(
+         ctx,
+         library_kernel_sources(
+@@ -2110,13 +2138,19 @@ def _dart_kernel_module_aspect_impl(target, ctx):
+             own_record = inputs.own_record,
+             own_records = inputs.own_records,
+         ),
+-        kernel_compile_settings(product = ctx.attr._vm_product[BuildSettingInfo].value),
++        kernel_compile_settings(product = not test_vm),
+         library_kernel_options(
+             opaque = inputs.opaque_reason,
+             rule_deps = inputs.rule_deps,
++            # `kernel_vm = "test"` comes with one set of the other parameters, so
++            # one evaluation registers the test module of a library, as the
++            # library registers its own.
++            unused_inputs = own_module,
+             non_standalone = non_standalone,
+         ),
+     )
++    if own_module:
++        return [DartTestModuleInfo(kernel = info)]
+     return [info, DartKernelCycleInfo(has_cross = lib_has_cross(single, inputs.rule_deps, non_standalone))]
+ 
+ dart_kernel_module_aspect = aspect(
+@@ -2133,6 +2167,11 @@ dart_kernel_module_aspect = aspect(
+             default = Label("//dart:auto_binary_mode"),
+             providers = [BuildSettingInfo],
+         ),
++        "kernel_vm": attr.string(
++            doc = "Which modules the originating executable links: `product`, a library's own, or `test`, the same compiled with `dart.vm.product` false.",
++            default = "product",
++            values = ["product", "test"],
++        ),
+         "modular_kernel": attr.bool(
+             doc = "Whether the originating executable compiles modularly against dependency `.kmod` outputs. Defaults to `True`.",
+             default = True,
+diff --git a/rules_dart/dart/private/dart_library.bzl b/rules_dart/dart/private/dart_library.bzl
+index 996fa1ecc..c9e4daca5 100644
+--- a/rules_dart/dart/private/dart_library.bzl
++++ b/rules_dart/dart/private/dart_library.bzl
+@@ -30,7 +30,6 @@ load(
+     "kernel_compile_settings",
+     "library_kernel_options",
+     "library_kernel_sources",
+-    "library_vm_product",
+ )
+ 
+ # `//docs` extracts the rule's attribute docs (the macro of `//dart:defs.bzl` has none).
+@@ -225,7 +224,7 @@ def _own_kernel_providers(ctx, info):
+             own_record = module_inputs.own_record,
+             own_records = module_inputs.own_records,
+         ),
+-        kernel_compile_settings(product = library_vm_product(ctx)),
++        kernel_compile_settings(),
+         library_kernel_options(
+             opaque = module_inputs.opaque_reason,
+             rule_deps = module_inputs.rule_deps,
+diff --git a/rules_dart/dart/private/dart_test.bzl b/rules_dart/dart/private/dart_test.bzl
+index e25462079..756b868b6 100644
+--- a/rules_dart/dart/private/dart_test.bzl
++++ b/rules_dart/dart/private/dart_test.bzl
+@@ -37,6 +37,7 @@ load(
+     "dart_kernel_module_aspect",
+     "entry_source_uri",
+     "entry_sources",
++    "linked_kernels",
+     "modular_executable_kernel",
+     "modular_executable_tools",
+ )
+@@ -335,7 +336,7 @@ def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, use_
+         tools,
+         entry_sources(entry_files + ctx.files.srcs),
+         own.packages,
+-        [dep[DartKernelInfo] for dep in ctx.attr.deps],
++        linked_kernels(ctx.attr.deps),
+         dill,
+         kernel_compile_settings(product = False),
+         kernel_link_options(use_base_dill = use_base_dill),
+@@ -473,15 +474,6 @@ void main(List<String> _, SendPort sendPort) {{
+ }}
+ """
+ 
+-def _test_vm_transition_impl(_settings, _attr):
+-    return {"//dart/private:vm_product": False}
+-
+-_test_vm_transition = transition(
+-    implementation = _test_vm_transition_impl,
+-    inputs = [],
+-    outputs = ["//dart/private:vm_product"],
+-)
+-
+ _TEST_COMMON_ATTRS = (
+     WINDOWS_CONSTRAINT_ATTR |
+     DART_ABI_CONSTRAINT_ATTRS |
+@@ -529,11 +521,15 @@ custom executor) without loading their native libraries at runtime: no build hoo
+         doc = "Allowlist target permitting the Starlark function transition this rule applies. Defaults to `@bazel_tools//tools/allowlists/function_transition_allowlist`.",
+         default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+     ),
++    "kernel_vm": attr.string(
++        doc = "Read by the module aspect: a test links modules compiled with `dart.vm.product` false.",
++        default = "test",
++        values = ["test"],
++    ),
+ } | _TEST_COMMON_ATTRS
+ 
+ dart_test = rule(
+     implementation = _dart_test_impl,
+-    cfg = _test_vm_transition,
+     attrs = _SHARED_TEST_ATTRS | {
+         "data": attr.label_list(
+             doc = "Additional files needed at runtime. These are added to runfiles so they can be resolved via `Runfiles.rlocation()`.",
+@@ -604,7 +600,6 @@ told where a runfile is (resolve it with `Runfiles.rlocation()`).""",
+ 
+ dart_test_kernel = rule(
+     implementation = _dart_test_kernel_impl,
+-    cfg = _test_vm_transition,
+     attrs = _SHARED_TEST_ATTRS | {
+         "deps": attr.label_list(
+             doc = "`dart_library` targets this test depends on, compiled with the test's `defines` as for `dart_test`.",
+diff --git a/rules_dart/dart/pub/private/build_content.bzl b/rules_dart/dart/pub/private/build_content.bzl
+index f86c690c1..a34d65473 100644
+--- a/rules_dart/dart/pub/private/build_content.bzl
++++ b/rules_dart/dart/pub/private/build_content.bzl
+@@ -45,6 +45,7 @@ dart_test_runner_main(name = "test_runner_main")
+ dart_binary(
+     name = "test_runner",
+     compile_mode = "kernel",
++    kernel_vm = "test",
+     main = ":test_runner_main",
+     deps = [":{library}"],
+ )
+@@ -233,6 +234,7 @@ dart_test_runner_main(name = "test_runner_main")
+ dart_binary(
+     name = "test_runner",
+     compile_mode = "kernel",
++    kernel_vm = "test",
+     main = ":test_runner_main",
+     deps = ["{merged}"],
+ )
+diff --git a/rules_dart/dart/tests/kernel_test.bzl b/rules_dart/dart/tests/kernel_test.bzl
+index cd8c399c3..9eee45116 100644
+--- a/rules_dart/dart/tests/kernel_test.bzl
++++ b/rules_dart/dart/tests/kernel_test.bzl
+@@ -1177,6 +1177,8 @@ def _test_modular_product_test_impl(ctx):
+     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+     asserts.equals(env, 1, len(kernel_actions), "modular dart_test registers one DartKernel entry action")
+     _assert_vm_product(env, kernel_actions[0], False, "dart_test modular entry action")
++    modules = [f.path for f in kernel_actions[0].inputs.to_list() if f.path.endswith(".koutline")]
++    asserts.true(env, modules != [] and all(["/_test_vm/" in path for path in modules]), "dart_test reads the test modules of its closure, not %s" % modules)
+     return analysistest.end(env)
+ 
+ _test_modular_product_test = analysistest.make(
+@@ -1206,14 +1208,8 @@ def _library_product_test_impl(ctx):
+ 
+ _library_product_attrs = {"expect_product": attr.bool()}
+ 
+-# The module of a library in a `dart_test` closure: `dart_test` sets the flag.
+-_library_in_test_product_test = analysistest.make(
+-    _library_product_test_impl,
+-    attrs = _library_product_attrs,
+-    config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
+-)
+-
+-# The module of a library in a kernel binary closure: the flag's default.
++# The module a library registers for itself. A test's is registered by
++# `dart_kernel_module_aspect`, below the test alone.
+ _library_in_binary_product_test = analysistest.make(
+     _library_product_test_impl,
+     attrs = _library_product_attrs,
+@@ -1472,12 +1468,6 @@ def kernel_test_suite(name):
+         target_under_test = ":" + name + "_non_modular_binary_fixture",
+         size = "small",
+     )
+-    _library_in_test_product_test(
+-        name = name + "_library_in_test_product_test",
+-        target_under_test = "//dart/tests/shape_fixture:shape_fixture_lib",
+-        expect_product = False,
+-        size = "small",
+-    )
+     _library_in_binary_product_test(
+         name = name + "_library_in_binary_product_test",
+         target_under_test = "//dart/tests/shape_fixture:shape_fixture_lib",
+@@ -1599,7 +1589,6 @@ def kernel_test_suite(name):
+             ":" + name + "_modular_binary_test",
+             ":" + name + "_non_modular_binary_test",
+             ":" + name + "_library_in_binary_product_test",
+-            ":" + name + "_library_in_test_product_test",
+             ":" + name + "_binary_whole_program_product_test",
+             ":" + name + "_test_modular_product_test",
+             ":" + name + "_user_test_runner_embeds_sources_test",
+diff --git a/rules_dart/dart/tests/link_modules/link_modules_test.bzl b/rules_dart/dart/tests/link_modules/link_modules_test.bzl
+index 8e3f8919e..690de3dae 100644
+--- a/rules_dart/dart/tests/link_modules/link_modules_test.bzl
++++ b/rules_dart/dart/tests/link_modules/link_modules_test.bzl
+@@ -106,7 +106,7 @@ _dbg_test = analysistest.make(
+     config_settings = pruned_inputs_settings({"//command_line_option:compilation_mode": "dbg"}),
+ )
+ _test_config_test = analysistest.make(
+-    _source_checked_impl,
++    _linked_impl,
+     config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
+ )
+ 
