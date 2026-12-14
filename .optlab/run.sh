@@ -14,8 +14,8 @@ p.write_text(t.replace("      text,\n", "      '$text %d',\n" % random.randrange
 P
 cat > "$W/b.sh" <<S
 set -euo pipefail
-cd "\$1/rules_flutter/e2e/hello_world"; shift
-bazel build --disk_cache="$RUNNER_TEMP/dc" --repository_cache="$RUNNER_TEMP/rc" "\$@" $T
+ob="$RUNNER_TEMP/ob-\$(basename "\$1")"; cd "\$1/rules_flutter/e2e/hello_world"; shift
+bazel --output_base="\$ob" build --disk_cache="$RUNNER_TEMP/dc" --repository_cache="$RUNNER_TEMP/rc" "\$@" $T
 S
 for d in "$BASE" "$HEAD"; do for c in opt dbg; do
   t0=$(date +%s); bash "$W/b.sh" "$d" -c $c > "$OUT/first-$(basename "$d")-$c.log" 2>&1 || { tail -60 "$OUT/first-$(basename "$d")-$c.log"; exit 1; }
@@ -37,4 +37,4 @@ for c in opt dbg; do
   python3 "$AB" --name "macos-$c-dart-edit" --pairs $([[ $c == opt ]] && echo 8 || echo 6) --prep-a "python3 $W/edit.py $BASE" --a "$A" --prep-b "python3 $W/edit.py $HEAD" --b "$B"
 done
 cd "$HEAD/rules_flutter/e2e/hello_world"
-for d in "$BASE" "$HEAD"; do (cd "$d/rules_flutter/e2e/hello_world"; bazel build --disk_cache="$RUNNER_TEMP/dc" --repository_cache="$RUNNER_TEMP/rc" -c opt $T 2>/dev/null; ls -laL bazel-bin/*.zip bazel-bin/*macho/App $(find -L bazel-bin -maxdepth 3 -name App -size +1M | head -4) 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY"); done
+for d in "$BASE" "$HEAD"; do (cd "$d/rules_flutter/e2e/hello_world"; bazel --output_base="$RUNNER_TEMP/ob-$(basename "$d")" build --disk_cache="$RUNNER_TEMP/dc" --repository_cache="$RUNNER_TEMP/rc" -c opt $T 2>/dev/null; ls -laL bazel-bin/*.zip bazel-bin/*macho/App $(find -L bazel-bin -maxdepth 3 -name App -size +1M | head -4) 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY"); done
