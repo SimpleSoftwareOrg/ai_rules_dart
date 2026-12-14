@@ -5,6 +5,8 @@ ROOT="$HEAD"; export ROOT; export L="$ROOT/.optlab/lib" O="$GITHUB_WORKSPACE/opt
 printf 'common --noshow_progress\ncommon --color=no\ncommon --repository_cache=%s\nbuild --disk_cache=/tmp/disk\n' "$RUNNER_TEMP/repo-cache" >> ~/.bazelrc
 [ -z "${ANDROID:-}" ] || source "$L/setup.sh"
 cp ~/.bazelrc /tmp/bazelrc0; FAILED=""
+# As the CI does for its Android legs: two runners were lost for memory.
+sudo fallocate -l 8G /extra.swap && sudo chmod 600 /extra.swap && sudo mkswap /extra.swap >/dev/null && sudo swapon /extra.swap; free -m
 sum() { tee -a "$GITHUB_STEP_SUMMARY"; }
 bz() { bazel "$@" >/tmp/b.log 2>&1 || { cp /tmp/b.log "$O/failed-${PART:-x}-$(basename "$PWD")-$RANDOM.log"; echo "did not build in $PWD: $*" | sum; grep -E "ERROR|error:" /tmp/b.log | head -20; tail -100 /tmp/b.log; return 1; }; }
 export -f sum bz

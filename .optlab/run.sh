@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Android integration tests: a cold emulator boot per test against a saved snapshot; then the whole test.
+# Integration tests: the Android test app from kernel modules; where a Linux and a web test run spend their time.
 ANDROID=1; source "$HEAD/.optlab/lib/driver.sh"
-part android-boot - 900
-part android-test-time - 1300
+part runner-times runner-times 500
+part integration-android integration-android 1500
 finish

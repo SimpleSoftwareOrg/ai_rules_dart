@@ -6,9 +6,9 @@ import sys, zipfile, os
 for f in sys.argv[2:]:
     z = zipfile.ZipFile(f); open(f"/tmp/{sys.argv[1]}-{os.path.basename(f)}.txt", "w").writelines(sorted(f"{i.filename} {i.file_size} {i.compress_size} {i.compress_type} {i.CRC:08x}\n" for i in z.infolist())); print(sys.argv[1], f, os.path.getsize(f), len(z.infolist()))
 P
-done 2>&1 | sum
+bazel shutdown; done 2>&1 | sum
 for f in app_apk.apk app_bundle.aab; do cmp "/tmp/A-$f.txt" "/tmp/B-$f.txt" && echo "$f: the same entries, sizes, compression and CRCs" | sum || diff "/tmp/A-$f.txt" "/tmp/B-$f.txt" | head -20 | sum; done
 E1='sed -i "s|^void main() {.*|void main() { print('"'"'edit $RANDOM$RANDOM'"'"');|" lib/main.dart'
-for t in "//:app //:app_apk"; do python3 "$AB" --name "Dart edit, bazel build $t" --pairs 12 --warmup 2 --prep-a "cd $PA; $E1" --prep-b "cd $PB; $E1" \
-  --a "cd $PA; bazel build --disk_cache= -c dbg $t" --b "cd $PB; bazel build --disk_cache= -c dbg $t"; done
-for s in A B; do d=P$s; cd "${!d}"; eval "$E1"; bz build --disk_cache= -c dbg --profile="$O/edit-$s.json.gz" //:app_apk; echo "#### Dart edit, $s" | sum; python3 "$L/prof.py" "$O/edit-$s.json.gz" | sum; done
+export VARIANTS="A=$PA B=$PB"
+for t in "//:app //:app_apk"; do python3 "$L/blocks.py" "Dart edit, bazel build $t" 12 3 "$E1" "bazel build --disk_cache= -c dbg $t"; done
+for s in A B; do d=P$s; cd "${!d}"; eval "$E1"; bz build --disk_cache= -c dbg --profile="$O/edit-$s.json.gz" //:app_apk; echo "#### Dart edit, $s" | sum; python3 "$L/prof.py" "$O/edit-$s.json.gz" | sum; bazel shutdown; done
