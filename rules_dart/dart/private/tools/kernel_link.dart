@@ -869,6 +869,9 @@ typedef _LinkedOutput = ({
   WorkerTiming? timing,
 });
 
+/// What [_emitLinked] gathers kernels in between two writes.
+final _gathered = Uint8List(1 << 18);
+
 /// Concatenates the platform and linked kernels into [output], and records
 /// the emitted keys when asked.
 void _emitLinked(_LinkedOutput linked) {
@@ -882,18 +885,32 @@ void _emitLinked(_LinkedOutput linked) {
   ];
 
   // Each kernel goes to the output as it is read: the whole program is
-  // never held in memory, beside what the cache keeps of it.
+  // never held in memory, beside what the cache keeps of it. The kernels of
+  // small libraries are gathered, so a program of hundreds of them takes a
+  // few writes.
   final RandomAccessFile out = File(linked.output)
       .openSync(mode: FileMode.writeOnly);
   try {
     if (platform != null) {
       out.writeFromSync(linked.cache.dillBytesOf(platform, linked.inputs));
     }
+    var held = 0;
     for (final kernel in emitted) {
-      out.writeFromSync(
-        kernel.bytesIn(linked.cache.dillBytesOf(kernel.path, linked.inputs)),
+      final Uint8List bytes = kernel.bytesIn(
+        linked.cache.dillBytesOf(kernel.path, linked.inputs),
       );
+      if (held + bytes.length > _gathered.length) {
+        out.writeFromSync(_gathered, 0, held);
+        held = 0;
+      }
+      if (bytes.length > _gathered.length) {
+        out.writeFromSync(bytes);
+      } else {
+        _gathered.setAll(held, bytes);
+        held += bytes.length;
+      }
     }
+    out.writeFromSync(_gathered, 0, held);
   } finally {
     out.closeSync();
   }
