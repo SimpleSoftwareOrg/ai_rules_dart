@@ -63,6 +63,12 @@ dart_defines_flag = rule(
     # skylib's `string_list_flag` splits a value on commas, which would turn
     # `-DA=1,2` into two broken entries before the compiler ever sees it.
     build_setting = config.string_list(flag = True, repeatable = True),
+    attrs = {
+        "scope": attr.string(
+            default = "target",
+            doc = "Where the flag's value reaches (Bazel's flag scope): not the exec configuration, whose tools read no define of the app, so another value rebuilds no tool.",
+        ),
+    },
     doc = "A repeatable list of Dart environment declarations (`KEY=VALUE`), " +
           "appended after a target's own `defines` so the command line wins " +
           "on a key collision.",

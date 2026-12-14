@@ -60,6 +60,7 @@ string_list_setting(
 label_setting(
     name = "executable_dart_defines_file",
     build_setting_default = ":no_dart_defines_file",
+    scope = "target",
     tags = ["manual"],
     visibility = ["//visibility:public"],
 )
