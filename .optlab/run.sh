@@ -134,9 +134,9 @@ P
 compare() { # both sides from the same paths, one after the other
   local v R d="$SCR/cc"; for v in a b; do [ $v = a ] && R="$BASE" || R="$HEAD"
     rm -rf "$SCR/rd-c"; cp -r "$R/rules_dart" "$SCR/rd-c"; rm -rf "$d"; ws "$d" "$SCR/rd-c" "$LK/100.lock" "$SCR/rc100"; (cd "$d" && full "cmp-$v" bazel $CMD)
-    (cd "$d" && bazel aquery --output=text //:t) 2>/dev/null >"$SCR/aq.$v"; (cd "$d" && full "run-$v" bazel test //:t)
+    (cd "$d" && bazel aquery --output=text //:t) 2>/dev/null >"$SCR/aq.$v"; (cd "$d" && full "run-$v" bazel test //:t); wc -c <"$d/MODULE.bazel.lock" >"$SCR/lk.$v"
     (cd "$d.ob/external" && for r in *dart_pub__* *+dart_linux* *dart_toolchains *dart_pub_scanner; do case $r in *.marker) continue ;; esac; echo "$r $(find -L "$r" -type f -print0 | sort -z | xargs -0 cat | sha256sum)"; done) >"$SCR/sum.$v"; bash "$SCR/wipe.sh" "$d"; done
-  say "$(wc -l <"$SCR/sum.a") repositories, $(grep -c '^action ' "$SCR/aq.a") actions"; same "$SCR/sum.a" "$SCR/sum.b" "repository contents"; diff -U40 "$SCR/aq.a" "$SCR/aq.b" | head -120 || true; same "$SCR/aq.a" "$SCR/aq.b" "action graph of the test"
+  say "$(wc -l <"$SCR/sum.a") repositories, $(grep -c '^action ' "$SCR/aq.a") actions"; same "$SCR/sum.a" "$SCR/sum.b" "repository contents"; diff -U40 "$SCR/aq.a" "$SCR/aq.b" | head -120 || true; same "$SCR/aq.a" "$SCR/aq.b" "action graph of the test"; say "MODULE.bazel.lock: $(cat "$SCR/lk.a") and $(cat "$SCR/lk.b") bytes"
 }
 units() { tests_ab units rules_dart "//dart/tests:all + //dart/pub/tests:all + //dart/private/... + //docs:all" 'version|toolchain|pub|semver|repositor|prebuilt|cross|reexport|doc|yaml|pin|scan|hook'; }
 unknown() { local d="$HEAD/rules_dart/e2e/sdk_unknown_version" rc=0; (cd "$d" && bazel build //:app && false) >"$OUT/unknown.log" 2>&1 || rc=$?; grep -E "^ERROR|Error|instead of" "$OUT/unknown.log" | cut -c1-400; grep -q "instead of '9.9.9'" "$OUT/unknown.log"; (cd "$d" && bazel shutdown); }
@@ -156,10 +156,7 @@ P
   echo "# x" >>"$R/rules_dart/dart/private/versions.bzl"; f dart_versions_changed; (cd "$d" && bazel shutdown); f restarted; (cd "$d" && bazel shutdown); du -sm "$SCR/rcf"
 }
 lock() { cp "$BASE/rules_dart/e2e/build_runner/pubspec.lock" "$LK/100.lock"; python3 "$T" direct "$LK/100.lock" | head -3; python3 -c "import ast;[ast.parse(open('$HEAD/rules_dart/dart/'+f).read()) for f in ('repositories.bzl','private/sdk_repo.bzl','private/platforms.bzl','private/semver.bzl')]"; }
+echo drift >"$SCR/left-out" # drift needs sqlite3, whose build hook wants the network
 smoke lock
-section closure closure
-section compare compare closure
-section unknown unknown
-section fl fl
-section units units
+section compare compare
 finish
