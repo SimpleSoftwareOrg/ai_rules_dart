@@ -34,10 +34,14 @@ def _check_actions(env):
     target = analysistest.target_under_test(env)
     return [a for a in target[LayeringActionsInfo].actions if a.mnemonic == "DartImportCheck"]
 
+def _is_product_module(action):
+    """Whether `action` makes the product variant of a library's module, not the one tests link."""
+    return not [f for f in action.outputs.to_list() if "/_test_vm/" in f.path]
+
 def _kernel_actions(env):
     """The `DartKernel` actions registered on the target under test."""
     target = analysistest.target_under_test(env)
-    return [a for a in target[LayeringActionsInfo].actions if a.mnemonic == "DartKernel"]
+    return [a for a in target[LayeringActionsInfo].actions if a.mnemonic == "DartKernel" and _is_product_module(a)]
 
 def _assert_reads(env, ctx, action, what):
     """Checks that `action` reads `expect_srcs` and none of `forbid_srcs`."""

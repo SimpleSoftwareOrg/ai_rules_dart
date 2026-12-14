@@ -1035,12 +1035,16 @@ def _entry_unused_inputs_test_impl(ctx):
 
 _entry_unused_inputs_test = analysistest.make(_entry_unused_inputs_test_impl)
 
+def _is_product_module(action):
+    """Whether `action` makes the product variant of a library's module, not the one tests link."""
+    return not [f for f in action.outputs.to_list() if "/_test_vm/" in f.path]
+
 def _library_unused_inputs_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     actions = analysistest.target_actions(env)
 
-    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel" and _is_product_module(a)]
     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
     kernel_out_basenames = [f.basename for f in kernel_actions[0].outputs.to_list()]
     asserts.true(
@@ -1056,7 +1060,7 @@ def _library_digests_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
 
-    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel" and _is_product_module(a)]
     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
     action = kernel_actions[0]
     argv = action.argv
@@ -1101,14 +1105,14 @@ def _outline_publish_test_impl(ctx):
     pkg = "dart/tests/part_sources_fixture/same_pkg"
 
     # The compile writes the outline to a private directory...
-    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel" and _is_product_module(a)]
     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
     argv = kernel_actions[0].argv
     at = argv.index("--output-outline") if "--output-outline" in argv else -1
     asserts.true(env, at >= 0 and argv[at + 1].endswith(pkg + "/part_lib.koutline.raw"), "the compile writes the outline to <name>.koutline.raw")
 
     # ...and one copy action publishes it, from the raw directory alone.
-    copies = [a for a in actions if a.mnemonic == "DartOutlineStable"]
+    copies = [a for a in actions if a.mnemonic == "DartOutlineStable" and _is_product_module(a)]
     asserts.equals(env, 1, len(copies), "dart_library registers one DartOutlineStable copy action")
     if copies:
         ins = [f.short_path for f in copies[0].inputs.to_list()]
@@ -1133,7 +1137,7 @@ _outline_publish_test = analysistest.make(_outline_publish_test_impl)
 
 def _closed_outline_test_impl(ctx):
     env = analysistest.begin(ctx)
-    kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel"]
+    kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel" and _is_product_module(a)]
     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
     argv = kernel_actions[0].argv
     pkg = "dart/tests/closed_outline_fixture"

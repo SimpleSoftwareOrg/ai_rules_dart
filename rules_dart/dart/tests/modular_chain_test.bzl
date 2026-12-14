@@ -20,12 +20,16 @@ def _chain_modular_test_impl(ctx):
 
 _chain_modular_test = analysistest.make(_chain_modular_test_impl)
 
+def _is_product_module(action):
+    """Whether `action` makes the product variant of a library's module, not the one tests link."""
+    return not [f for f in action.outputs.to_list() if "/_test_vm/" in f.path]
+
 def _chain_no_config_action_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
     config_actions = [a for a in actions if a.mnemonic == "DartPackageConfig"]
     asserts.equals(env, 0, len(config_actions), "no process per library writes the package config")
-    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel" and _is_product_module(a)]
     asserts.equals(env, 1, len(kernel_actions), "the library registers one module action")
     argv = kernel_actions[0].argv
     records = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--record"]
