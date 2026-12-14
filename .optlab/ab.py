@@ -15,7 +15,8 @@ cmd = {"a": o.a, "b": o.b}; prep = {"a": o.prep_a, "b": o.prep_b}
 def sh(c, what):
     r = subprocess.run(["bash", "-euo", "pipefail", "-c", c], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if r.returncode:
-        sys.stdout.write(r.stdout.decode(errors="replace")[-8000:]); sys.exit(f"ab: {what} failed with {r.returncode}: {c}")
+        t = r.stdout.decode(errors="replace"); os.makedirs("optlab-out/logs", exist_ok=True); open("optlab-out/logs/ab-" + re.sub(r"[^A-Za-z0-9._-]+", "_", o.name) + ".log", "w").write(t)
+        print("\n".join(t.splitlines()[-100:])); sys.exit(f"ab: {what} failed with {r.returncode}: {c}")
 def one(s):
     if prep[s]: sh(prep[s], "prep-" + s)
     u0 = resource.getrusage(resource.RUSAGE_CHILDREN); t = time.perf_counter(); sh(cmd[s], s)

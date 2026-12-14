@@ -41,18 +41,37 @@ PY
 }
 
 # The named tests decide; the repository's lint baseline is reported beside them.
-tests() { bazel test --build_tests_only --output_groups=-dart_analyze,-dart_format "$@" 2>&1 | grep -v 'PASSED in\|^\[' | tail -25 | tee -a "$SUM"; { bazel build --keep_going --aspects=//dart:analyze.bzl%dart_analyze --output_groups=dart_analyze,dart_format "$@" 2>&1 | grep '^baseline:\|^Changed \|not formatted\|reformat' || echo "lint and format: nothing over the baseline"; } | sort -u | tee -a "$SUM"; }
+tests() {
+  bz test --build_tests_only --output_groups=-dart_analyze,-dart_format "$@" || return 1
+  grep '^Executed\|FAILED' "$LAST" | tee -a "$SUM"
+  bazel build --keep_going --aspects=//dart:analyze.bzl%dart_analyze --output_groups=dart_analyze,dart_format "$@" > "$OUT/logs/lint.log" 2>&1 || true
+  { grep '^baseline:\|not formatted\|reformat' "$OUT/logs/lint.log" || echo "lint and format: nothing over the baseline"; } | sort -u | tee -a "$SUM"
+}
 # One experiment of a bundled job: its failure is reported and does not stop the next one. `sections` ends the job.
 SECTIONS=()
-section() { local n=$1 f=$2 s=$SECONDS rc; echo "## $n" | tee -a "$SUM"; set +e; (set -euo pipefail; "$f"); rc=$?; set -e; SECTIONS+=("| $n | $([ $rc = 0 ] && echo ok || echo "FAILED ($rc)") | $((SECONDS-s)) s |"); echo "section $n ended with $rc" | tee -a "$SUM"; }
-sections() { { echo "## verdict of each experiment"; echo "| section | result | time |"; echo "|---|---|---|"; printf '%s\n' "${SECTIONS[@]}"; } | tee -a "$SUM"; ! printf '%s\n' "${SECTIONS[@]}" | grep -q FAILED; }
+section() {
+  local n=$1 f=$2 s=$SECONDS rc; echo "## $n" | tee -a "$SUM"; set +e
+  (set -euo pipefail; "$f") 2>&1 | tee "$OUT/logs/section-$f.log"; rc=${PIPESTATUS[0]}; set -e
+  SECTIONS+=("| $n | $([ $rc = 0 ] && echo ok || echo "FAILED ($rc)") | $((SECONDS-s)) s |"); echo "section $n ended with $rc" | tee -a "$SUM"
+}
+sections() { { echo "## verdict of each experiment"; echo "| section | result | time |"; echo "|---|---|---|"; printf '%s\n' "${SECTIONS[@]}"; } | tee -a "$SUM"; [ ${#DEAD[@]} = 0 ] || echo "variants that do not build: ${DEAD[*]}" | tee -a "$SUM"; [ ${#DEAD[@]} = 0 ] && ! printf '%s\n' "${SECTIONS[@]}" | grep -q FAILED; }
 edit() { echo "cd $1 && python3 -c \"import re,time;p='l0/p0_0/lib/x.dart';s=open(p).read();s=re.sub(r'(int f\\(int x\\) \\{)( /\\*e\\d+\\*/ print\\(\\d+\\);)?',lambda m:m.group(1)+' /*e%d*/ print(%d);'%(time.time_ns(),time.time_ns()),s,count=1);open(p,'w').write(s)\""; }
 # Digests of every file Bazel built below DIR... of a workspace, into FILE. The targets are built in a transitioned
 # configuration, so the directory comes from cquery, not from `bazel info bazel-bin`. Too few files is a failure: an
 # empty comparison proves nothing.
 digests() { # file, least number of files, workspace, target, "flags", dir...
-  local out=$1 least=$2 ws=$3 target=$4 flags=$5; shift 5
-  (cd "$ws"; f=$(bazel cquery "$target" $flags --output=files 2>/dev/null | grep '^bazel-out/' | head -1); b=${f%%/bin/*}/bin; cd "$(bazel info execution_root 2>/dev/null)/$b"; echo "$ws: $b"
-   find "$@" -type f ! -path '*.runfiles/*' ! -name '*.params' ! -name '*runfiles_manifest' ! -name MANIFEST | sort | xargs -d '\n' sha256sum > "$out")
-  local n; n=$(wc -l < "$out"); echo "  $n files"; [ "$n" -ge "$least" ] || { echo "only $n files to compare, expected $least"; return 1; }
+  local out=$1 least=$2 ws=$3 target=$4 flags=$5 f root; shift 5; rm -f "$out"
+  f=$(cd "$ws" && bazel cquery "$target" $flags --output=files 2>"$OUT/logs/cquery.log" | grep '^bazel-out/' | sed -n 1p) && [ -n "$f" ] || { tail -100 "$OUT/logs/cquery.log"; return 1; }
+  root=$(cd "$ws" && bazel info execution_root 2>/dev/null) || return 1
+  (cd "$root/${f%%/bin/*}/bin" && find "$@" -type f ! -path '*.runfiles/*' ! -name '*.params' ! -name '*runfiles_manifest' ! -name MANIFEST | sort | xargs -d '\n' sha256sum > "$out") || return 1
+  local n; n=$(wc -l < "$out"); echo "  $ws: ${f%%/bin/*}, $n files"; [ "$n" -ge "$least" ] || { echo "only $n files to compare, expected $least"; return 1; }
 }
+mkdir -p "$OUT/logs"; LAST=
+# Bazel with its whole output in optlab-out/logs: the last line on success, the last 100 on failure.
+bz() { LAST="$OUT/logs/$(date +%H%M%S)-$RANDOM-$1.log"; if bazel "$@" > "$LAST" 2>&1; then tail -1 "$LAST"; else local rc=$?; echo "bazel $* failed with $rc in $PWD, last 100 lines:"; tail -100 "$LAST"; return $rc; fi; }
+# Variants. `arm NAME REPO FLAGS...` generates and builds one once, untimed; one that fails is reported and left out.
+ALIVE=(); DEAD=()
+arm() { local v=$1 r=$2; shift 2; local rc; set +e; (set -euo pipefail; gen "$T/$v" "$r" "$@" > "$OUT/logs/gen-$v.log" 2>&1 || { tail -100 "$OUT/logs/gen-$v.log"; exit 1; }; cd "$T/$v"; bz build //tests:all "${timing_flags[@]}"); rc=$?; set -e
+  if [ $rc = 0 ]; then ALIVE+=("$v"); else DEAD+=("$v"); echo "variant $v does not build: left out" | tee -a "$SUM"; fi; }
+alive() { local v; for v in "$@"; do case " ${ALIVE[*]} " in *" $v "*) echo "$v";; esac; done; }
+need() { local v; for v in "$@"; do [ -n "$(alive "$v")" ] || { echo "variant $v is missing"; return 1; }; done; }
