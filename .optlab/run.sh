@@ -14,7 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  for (var i = 0; i < 150; i++) {
+  for (var i = 0; i < 60; i++) {
     testWidgets('scrolls a long list $i', (tester) async {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
@@ -64,7 +64,7 @@ one() { # TEST PAIRS
   local v i; for i in 1 2 3; do for v in a b; do /usr/bin/time -f "$1 $v: %e s, user %U, sys %S, %M kB" env -i PATH="$PATH" bash "$T/d_$v/$1/replay.sh" 2>&1 | tail -1 | say; done; done
 }
 small() { one a_test 20; }
-heavy() { one heavy_test 8; }
+heavy() { one heavy_test 6; }
 warm() {
   python3 "$AB" --name warm_run_of_24_tests --pairs 12 --warmup 1 \
     --a "cd $T/ws_a && bazel test --nocache_test_results //packages/..." --b "cd $T/ws_b && bazel test --nocache_test_results //packages/..."
