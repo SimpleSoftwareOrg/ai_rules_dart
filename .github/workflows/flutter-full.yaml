@@ -358,6 +358,18 @@ jobs:
             *) printf '\n%s\n' "common --sandbox_writable_path=$volume/.TemporaryItems" >> ~/.bazelrc ;;
           esac
           cat ~/.bazelrc
+      # A leg with several workspaces, or with one that the e2e runner copies and tests again, built the same
+      # tools and apps once for each (e2e/drive_ios: 20 and 15 minutes). This disk cache starts empty and goes
+      # with the machine, so the run is as cold as without it. It gives built files and never a test result.
+      # Not for the legs with stages or a model check: those count the actions that run.
+      - name: Build once for all workspaces of this leg
+        if: matrix.generic && runner.environment != 'self-hosted'
+        run: |
+          mkdir "$RUNNER_TEMP/disk-cache"
+          {
+            echo "build --disk_cache=$RUNNER_TEMP/disk-cache"
+            echo "test --nocache_test_results --modify_execution_info=TestRunner=+no-cache"
+          } >> ~/.bazelrc
       # --test_output=errors so a failure's assertion reaches this log. Without
       # it the output stays in a test.log on the runner and is discarded with
       # the machine.
