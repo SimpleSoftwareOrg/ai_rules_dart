@@ -20,7 +20,9 @@ WORKFLOWS below says, per workflow file, what to check; a workflow that splits a
   legs     a step or job with `if: matrix.x == 'y'` (x: leg, part or shard)
            names a value that the matrix has: another one never runs.
   specs    a command that reads its targets from a file (`--target_pattern_file`) leaves out only what another
-           command of the spec tests, or, for a target that is no test, builds.
+           command of the spec tests, or, for a target that is no test, builds. Or the file is a list that a
+           `bazel query` of the spec writes: then one list has the targets whose label matches, another is `//...`
+           without the same match, and the spec tests both. (A test without its list fails by itself.)
 Offline; needs PyYAML (the matrices use YAML anchors).
 """
 import pathlib
@@ -280,9 +282,33 @@ def is_test(label, build_text):
     return re.search(r"tests?$", name) is not None or any("test" in r for r in rule)
 
 
+LIST = re.compile(r"^(//\.\.\. except )?filter\('([^']+)', //\.\.\.\) except attr\('tags', 'manual', //\.\.\.\)$")
+
+
+def query_lists(commands):
+    """{file: (label pattern, whether it is the rest)} of the lists the spec's queries write, None for another query."""
+    out = {}
+    for run in commands.values():
+        words = shlex.split(run)
+        files = [w.partition("=")[2] for w in words if w.startswith("--output_file=")]
+        if words[:2] == ["bazel", "query"] and files:
+            got = LIST.match(words[2])
+            out[files[0]] = (got.group(2), bool(got.group(1))) if got and len(words) == 4 and files[0] not in out else None
+    return out
+
+
 def spec_problems(commands, read):
     """commands: {name: run}; read(path) is the text of a file of the workspace, or None."""
     out = []
+    lists = query_lists(commands)
+    tested = {f for run in commands.values() if run.startswith("bazel test ") for f in re.findall(r"--target_pattern_file[= ](\S+)", run)}
+    for path, parts in lists.items():
+        if parts is None:
+            out.append(f"{path}: not the list of a `filter` or of the rest of `//...`, less the manual targets")
+        elif path not in tested:
+            out.append(f"{path}: no command tests this list")
+        elif (parts[0], not parts[1]) not in [lists[f] for f in tested if f in lists]:
+            out.append(f"{path}: no command tests the other half of `//...`")
     patterns = {}
     for name, run in commands.items():
         words = shlex.split(run)
@@ -290,6 +316,8 @@ def spec_problems(commands, read):
             patterns[name] = (words[1], [w for w in words[2:] if w.startswith("//")])
     for name, run in commands.items():
         for path in re.findall(r"--target_pattern_file[= ](\S+)", run):
+            if path in lists:
+                continue
             if path != PATTERN_FILE:
                 out.append(f"{name}: the pattern file must be called {PATTERN_FILE}, not {path}")
             lines = (read(path) or "").split()
@@ -397,6 +425,17 @@ def selftest():
         files = {PATTERN_FILE: "\n".join(lines), "BUILD.bazel": build}
         return spec_problems({"rest": f"bazel test --target_pattern_file={PATTERN_FILE}", "root": other}, files.get)
 
+    def halves(one="x", other="x", run="test", manual=" except attr('tags', 'manual', //...)"):
+        return spec_problems(
+            {
+                "list_a": f"bazel query \"filter('^//:{one}', //...){manual}\" --output_file=a.txt",
+                "a": "bazel test -c dbg --target_pattern_file=a.txt",
+                "list_b": f"bazel query \"//... except filter('^//:{other}', //...){manual}\" --output_file=b.txt",
+                "b": f"bazel {run} --target_pattern_file=b.txt",
+            },
+            {}.get,
+        )
+
     cases = [
         ("needs", needs_problems(jobs("a", "b"), {"extra": ""}), True),
         ("a job nobody needs", needs_problems(jobs("a"), {"extra": ""}), False),
@@ -435,6 +474,10 @@ def selftest():
         ("a target of a package without a BUILD file", spec(["//...", "-//gone:bin"], "bazel build //gone:all"), False),
         ("a target left out and forgotten", spec(["//...", "-//:bin"], "bazel build //b"), False),
         ("a pattern file without //...", spec(["//a/..."]), False),
+        ("two lists", halves(), True),
+        ("two lists that do not match", halves(other="y"), False),
+        ("a list that is only built", halves(run="build"), False),
+        ("a list of another form", halves(manual=""), False),
         ("a pattern file of another name", spec_problems({"t": "bazel test --target_pattern_file=x.txt"}, {"x.txt": "//..."}.get), False),
     ]
     return [f"selftest: {what} is {'refused: ' + str(out) if good else 'accepted'}" for what, out, good in cases if bool(out) == good]

@@ -51,8 +51,8 @@
 #     plus the Android leg against every declared dependency floor; the Apple
 #     legs skip themselves via target_compatible_with), and the run_home
 #     hermeticity gate, in two legs
-#   e2e-linux-android:   ten legs, one runner each: integration_android (three) and
-#     aar_host, which boot the Android emulator (with KVM), and six legs of
+#   e2e-linux-android:   13 legs, one runner each: integration_android (three) and
+#     aar_host, which boot the Android emulator (with KVM), and nine legs of
 #     the Android workspaces that build from the Gradle model (android_agp8, android_model_red,
 #     android_modules, android_plugins, android_gradle_fallback, android_sharedprefs, android_template,
 #     stock_dev_loop), other_line, a listed line that is not the default
@@ -79,10 +79,8 @@
 # downloads that part in less (measured 2026-12-14, the same legs side by side).
 # A failed download is retried (`bazelrc` of setup-bazel). Each shard restores
 # the newest Bazel disk-cache entry under its prefix, and pushes to main save
-# one for e2e-linux-app and e2e-linux-integration; on a pull request the other
-# Linux legs take the tools that all of them build from the entry of
-# e2e-linux-integration. Scheduled (nightly) and `uncached` dispatches restore
-# no disk cache. The `conclusion` job prints the repository's Actions cache
+# one for e2e-linux-app and e2e-linux-integration. Scheduled (nightly) and
+# `uncached` dispatches restore no disk cache. The `conclusion` job prints the repository's Actions cache
 # usage (it never fails the run).
 permissions:
   actions: write
@@ -420,11 +418,7 @@ jobs:
         with:
           path: ${{ env.DISK_CACHE_DIR }}
           key: ${{ env.DISK_CACHE_KEY }}
-          # No entry of its own is saved. A pull request takes the tools that every leg builds from the
-          # entry of the integration legs; a push to main, which a release takes as proof, builds them.
-          restore-keys: |
-            ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
-            ${{ github.event_name == 'pull_request' && format('ff-disk-{0}-linux-integration-', runner.os) || '' }}
+          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -656,11 +650,7 @@ jobs:
         with:
           path: ${{ env.DISK_CACHE_DIR }}
           key: ${{ env.DISK_CACHE_KEY }}
-          # No entry of its own is saved. A pull request takes the tools that every leg builds from the
-          # entry of the integration legs; a push to main, which a release takes as proof, builds them.
-          restore-keys: |
-            ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
-            ${{ github.event_name == 'pull_request' && format('ff-disk-{0}-linux-integration-', runner.os) || '' }}
+          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -880,11 +870,7 @@ jobs:
         with:
           path: ${{ env.DISK_CACHE_DIR }}
           key: ${{ env.DISK_CACHE_KEY }}
-          # No entry of its own is saved. A pull request takes the tools that every leg builds from the
-          # entry of the integration legs; a push to main, which a release takes as proof, builds them.
-          restore-keys: |
-            ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
-            ${{ github.event_name == 'pull_request' && format('ff-disk-{0}-linux-integration-', runner.os) || '' }}
+          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1252,7 +1238,7 @@ jobs:
     # One leg per runner: the emulator legs lost their runner ("received a
     # shutdown signal", no log) in 4 of 8 runs at the first emulator test, and
     # a lost runner now costs one workspace and a rerun of one job. The
-    # Gradle-model workspaces boot no emulator and share six legs.
+    # Gradle-model workspaces boot no emulator and share nine legs.
     strategy:
       fail-fast: false
       matrix:
@@ -1285,27 +1271,43 @@ jobs:
             emulator: true
             timeout: 30
           # The Gradle-model workspaces were one leg of nine workspaces run one
-          # after another (1348 s median); six legs, one runner each, balanced by the
-          # times of run 49303561386 (s: other_line 374, plugins 355, oldest_line 275,
-          # template 273, modules 121, sharedprefs 121, fallback 118, stock_dev_loop
-          # ~90, model_red ~40, agp8 21). Each workspace runs in exactly one leg.
+          # after another (1348 s median); nine legs now, one runner each. The three longest
+          # workspaces (9 to 10 min cold, 2026-12-14) run in two legs, by the commands of their
+          # specs; ci_parts_test.py checks that the legs have all of them.
           - leg: gradle models 1
             shard: android-models-1
             folders: e2e/android_plugins
+            commands: list_debug_release test_debug_release
+            timeout: 40
+          - leg: gradle models 7
+            shard: android-models-1
+            folders: e2e/android_plugins
+            commands: list_profile test_profile
             timeout: 40
           - leg: gradle models 2
             shard: android-models-2
             folders: e2e/other_line
+            commands: list_android test_android
+            timeout: 40
+          - leg: gradle models 8
+            shard: android-models-2
+            folders: e2e/other_line
+            commands: list_other test_other linux_app linux_app_from_macos
             timeout: 40
           - leg: gradle models 3
             shard: android-models-3
             folders: e2e/android_template
             timeout: 35
-          # The oldest listed line (Flutter 3.44.8, Dart 3.12.2), on a runner of its own: about as
-          # long as other_line (377 s), which no other leg has room for.
+          # The oldest listed line (Flutter 3.44.8, Dart 3.12.2).
           - leg: gradle models 4
             shard: android-models-4
             folders: e2e/oldest_line
+            commands: list_android test_android
+            timeout: 35
+          - leg: gradle models 9
+            shard: android-models-4
+            folders: e2e/oldest_line
+            commands: list_other test_other linux_app linux_app_from_macos
             timeout: 35
           # Split from legs 1 and 2, which took 13 min each (2026-12-13).
           - leg: gradle models 5
@@ -1541,11 +1543,7 @@ jobs:
         with:
           path: ${{ env.DISK_CACHE_DIR }}
           key: ${{ env.DISK_CACHE_KEY }}
-          # No entry of its own is saved. A pull request takes the tools that every leg builds from the
-          # entry of the integration legs; a push to main, which a release takes as proof, builds them.
-          restore-keys: |
-            ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
-            ${{ github.event_name == 'pull_request' && format('ff-disk-{0}-linux-integration-', runner.os) || '' }}
+          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1749,21 +1747,21 @@ jobs:
     if: ${{ needs.changes.outputs.flutter == 'true' && needs.changes.outputs.windows == 'true' && needs.changes.outputs.others != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 90
-    # One runner per leg: one job of 17 min was the longest of a pull request (2026-12-13), `lines` with
-    # windows_example still took 10.9 and hello_world with its lockfile check 10.6 (2026-12-14). The check
-    # analyzes the Android targets too and so fetches much that the tests of hello_world do not need.
+    # One runner per leg: one job of 17 min was the longest of a pull request (2026-12-13). In three legs
+    # the two Flutter lines still took 9.8 and hello_world 10.6 (2026-12-14), so each line has a leg,
+    # and hello_world's lockfile check, its Android targets and the rest of it have one each.
     strategy:
       fail-fast: false
       matrix:
-        leg: [hello_world, hello_world lockfile, windows_example, lines]
+        leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line]
     env:
       DISK_CACHE_DIR: D:/_bazel-disk
-      DISK_CACHE_SHARD: windows-${{ matrix.leg == 'hello_world lockfile' && 'hello_world' || matrix.leg }}
+      DISK_CACHE_SHARD: windows-${{ startsWith(matrix.leg, 'hello_world') && 'hello_world' || matrix.leg }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
         with:
-          when: ${{ matrix.leg == 'lines' && 'start' || matrix.leg == 'hello_world lockfile' && 'start' || 'never' }}
+          when: ${{ matrix.leg == 'windows_example' && 'never' || 'start' }}
       - name: Set disk cache key
         shell: bash
         run: |
@@ -1774,7 +1772,7 @@ jobs:
         with:
           module-root: rules_flutter
           repository-cache: false
-          cache-save: ${{ matrix.leg == 'lines' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
+          cache-save: ${{ matrix.leg == 'other_line' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
@@ -1794,7 +1792,7 @@ jobs:
           New-Item -ItemType Directory -Force "${{ env.DISK_CACHE_DIR }}" | Out-Null
           Add-Content ~/.bazelrc "`nbuild --disk_cache=${{ env.DISK_CACHE_DIR }}"
       - name: Wait for the Android packages
-        if: matrix.leg == 'lines' || matrix.leg == 'hello_world lockfile'
+        if: matrix.leg != 'windows_example'
         uses: ./rules_flutter/.github/actions/android-ndk
         with:
           when: wait
@@ -1842,10 +1840,23 @@ jobs:
       # workspace runs after a red one, so one run lists every Windows
       # failure of the job, not the first. (Each round of this job used to
       # cost one failure.) The job is red if any step is.
-      - name: bazel test //... (e2e/hello_world)
-        if: ${{ !cancelled() && matrix.leg == 'hello_world' }}
+      #
+      # hello_world in two parts: the targets named `android*` or `*_android*`, and `//...` without
+      # them, so a new target is in one of the two. The lists hold what `//...` would build: no
+      # `manual` target, and what cannot be built on Windows is skipped, not refused.
+      - name: bazel test (e2e/hello_world, one part)
+        if: ${{ !cancelled() && (matrix.leg == 'hello_world' || matrix.leg == 'hello_world android') }}
+        shell: pwsh
         working-directory: rules_flutter/e2e/hello_world
-        run: bazel --output_user_root=C:/b test //... --keep_going --test_output=errors --build_tag_filters=-no-windows-ci --test_tag_filters=-no-windows-ci
+        env:
+          PART: ${{ matrix.leg == 'hello_world android' && '' || '//... except ' }}
+        run: |
+          $list = "$env:RUNNER_TEMP/targets.txt" -replace '\\', '/'
+          bazel --output_user_root=C:/b query "$($env:PART)filter('android', //...) except attr('tags', 'manual', //...)" --output_file=$list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$((Get-Content $list).Count) targets"
+          bazel --output_user_root=C:/b test --target_pattern_file=$list --skip_incompatible_explicit_targets --keep_going --test_output=errors --build_tag_filters=-no-windows-ci --test_tag_filters=-no-windows-ci
+          exit $LASTEXITCODE
       - name: bazel test //... (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
         working-directory: rules_flutter/e2e/windows_example
@@ -1856,12 +1867,12 @@ jobs:
       # bundle build on Linux in `e2e-linux-android`, and the APK build's JVM
       # does not fit this runner (see the hello_world step above).
       - name: bazel test //:widget_test //:web (e2e/other_line)
-        if: ${{ !cancelled() && matrix.leg == 'lines' }}
+        if: ${{ !cancelled() && matrix.leg == 'other_line' }}
         working-directory: rules_flutter/e2e/other_line
         run: bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
       # The oldest listed line (Flutter 3.44.8, Dart 3.12.2), the same two targets.
       - name: bazel test //:widget_test //:web (e2e/oldest_line)
-        if: ${{ !cancelled() && matrix.leg == 'lines' }}
+        if: ${{ !cancelled() && matrix.leg == 'oldest_line' }}
         working-directory: rules_flutter/e2e/oldest_line
         run: bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
       - name: Report cache sizes
