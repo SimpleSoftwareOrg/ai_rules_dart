@@ -228,6 +228,48 @@ def leg_problems(jobs):
     return out
 
 
+def may_run(condition, entry):
+    """Whether a step with this `if` can run for an entry of the matrix. What it asks about anything else may be true."""
+    text = re.sub(r"^\s*\$\{\{(.*)\}\}\s*$", r"\1", str(condition), flags=re.S)
+
+    def known(m):
+        key, word = m.group("key"), m.group("word")
+        have = str(entry.get(key, ""))
+        return str(have.startswith(word) if m.group("starts") else (have == word) == (m.group("op") == "=="))
+
+    text = re.sub(r"(?P<starts>startsWith\()?matrix\.(?P<key>\w+) *(?:,|(?P<op>[!=]=)) *'(?P<word>[^']*)'(?(starts)\))", known, text)
+    text = re.sub(r"[\w.-]+\([^()]*\)|[\w.-]+ *[!=]= *(?:'[^']*'|[\w.-]+)|\b(?!True\b|False\b)[A-Za-z][\w.-]*", "True", text)
+    text = re.sub(r"! *True", "True", text).replace("&&", " and ").replace("||", " or ")
+    if not re.fullmatch(r"(True|False|and|or|[()\s])*", text):
+        raise ValueError(f"ci_parts_test.py cannot read the condition {condition!r}")
+    return eval(text.strip() or "True")  # noqa: S307 (only True, False, and, or, parentheses)
+
+
+def unrun_problems(jobs):
+    """Entries of a matrix that no step tests: the job would be green and have run nothing."""
+    out = []
+    for name, job in jobs.items():
+        matrix = (job.get("strategy") or {}).get("matrix")
+        # A matrix made by an expression is not known here.
+        if not isinstance(matrix, dict) or any(isinstance(v, str) for v in matrix.values()):
+            continue
+        # A matrix is a list of entries here, or one list of legs.
+        for e in matrix.get("include") or [{"leg": leg} for leg in matrix.get("leg", [])]:
+            who = f"{name}: {' '.join(str(e[k]) for k in ('leg', 'shard', 'part') if k in e)}"
+            steps = [x for x in job.get("steps", []) if "run" in x and may_run(x.get("if", ""), e)]
+            # What a step uses: `${{ matrix.x }}` in its command, or through a variable that the command reads.
+            uses = []
+            for x in steps:
+                env = {k for k, v in (x.get("env") or {}).items() if re.search(r"\$\{?%s\b" % re.escape(k), x["run"])}
+                uses.append(x["run"] + "".join(str(x["env"][k]) for k in env))
+            for wanted in (["folders", "commands"], ["folders"], ["targets"]):
+                if all(k in e for k in wanted) and not any(all(f"matrix.{k}" in u for k in wanted) for u in uses):
+                    out.append(f"{who}: no step runs its {' and '.join(wanted)}")
+            if "leg" in e and "folders" not in e and not any("matrix.leg" in str(x.get("if", "")) and "bazel" in x["run"] for x in steps):
+                out.append(f"{who}: no step is for this leg")
+    return out
+
+
 def elsewhere_problems(jobs, elsewhere, in_matrices, not_needed):
     """Workspaces outside the matrices whose job does not mention them in a step, or does not gate."""
     out = []
@@ -283,7 +325,9 @@ def is_test(label, build_text):
     return re.search(r"tests?$", name) is not None or any("test" in r for r in rule)
 
 
-LIST = re.compile(r"^(//\.\.\. except )?filter\('([^']+)', //\.\.\.\) except attr\('tags', 'manual', //\.\.\.\)$")
+# The tag `manual` alone, not one that contains the word. (No backslash and no `$`: a spec's `run` is one shell-like line.)
+MANUAL = "attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)"
+LIST = re.compile(r"^(//\.\.\. except )?filter\('([^']+)', //\.\.\.\) except " + re.escape(MANUAL) + "$")
 
 
 def half_problems(jobs):
@@ -366,7 +410,7 @@ def read_spec(folder):
 def check(name, conf):
     """All problems of one workflow file."""
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))["jobs"]
-    fails = needs_problems(jobs, conf["not_needed"]) + leg_problems(jobs) + half_problems(jobs)
+    fails = needs_problems(jobs, conf["not_needed"]) + leg_problems(jobs) + unrun_problems(jobs) + half_problems(jobs)
     for job, key in conf.get("targets", {}).items():
         include = jobs[job]["strategy"]["matrix"]["include"]
         if len({e[key] for e in include}) != len(include):
@@ -437,7 +481,7 @@ def selftest():
         files = {PATTERN_FILE: "\n".join(lines), "BUILD.bazel": build}
         return spec_problems({"rest": f"bazel test --target_pattern_file={PATTERN_FILE}", "root": other}, files.get)
 
-    def halves(one="x", other="x", run="test", manual=" except attr('tags', 'manual', //...)"):
+    def halves(one="x", other="x", run="test", manual=f" except {MANUAL}"):
         return spec_problems(
             {
                 "list_a": f"bazel query \"filter('^//:{one}', //...){manual}\" --output_file=a.txt",
@@ -448,8 +492,12 @@ def selftest():
             {}.get,
         )
 
+    def runs(condition, run="bazel test x ${{ matrix.folders }} ${{ matrix.commands }}", **entry):
+        entry = entry or {"leg": "web js", "folders": "e2e/w", "commands": "js"}
+        return unrun_problems({"j": {"strategy": {"matrix": {"include": [entry]}}, "steps": [{"if": condition, "run": run}]}})
+
     def half_steps(*starts):
-        return {"j": {"steps": [{"env": {"TARGETS": f"{start}filter('a', //...) except attr('tags', 'manual', //...)"}} for start in starts]}}
+        return {"j": {"steps": [{"env": {"TARGETS": f"{start}filter('a', //...) except {MANUAL}"}} for start in starts]}}
 
     cases = [
         ("needs", needs_problems(jobs("a", "b"), {"extra": ""}), True),
@@ -471,6 +519,14 @@ def selftest():
         ("a step in another workflow", elsewhere_problems({}, {"e2e/ios_pods": "flutter-full.yaml"}, set(), {}), True),
         ("a step in no workflow", elsewhere_problems({}, {"e2e/nowhere": "flutter-full.yaml"}, set(), {}), False),
         ("legs", leg_problems(legs("a", "b")), True),
+        ("a step for the leg", runs("startsWith(matrix.leg, 'web ')"), True),
+        ("a step for every leg", runs("${{ !cancelled() && (github.event_name == 'push' || matrix.leg != 'web js') }}"), True),
+        ("no step for the leg", runs("always() && startsWith(matrix.leg, 'wasm ')"), False),
+        ("a step that takes no command", runs("", run="bazel test ${{ matrix.folders }}"), False),
+        ("a leg without folders", runs("matrix.leg == 'x'", run="bazel test //...", leg="x"), True),
+        ("a leg without folders or a step", runs("matrix.leg == 'y'", run="bazel test //...", leg="x"), False),
+        ("a list of legs without a step", unrun_problems({"j": {"strategy": {"matrix": {"leg": ["x"]}}, "steps": [{"run": "bazel test //..."}]}}), False),
+        ("a part nobody tests", runs("", run="bazel test //...", part="1", targets="//a"), False),
         ("a leg that is gone", leg_problems(legs("a", "c")), False),
         ("commands", command_problems(shards(("a", "x"), ("a", "y"), ("b c", None)), names), True),
         ("a missing command", command_problems(shards(("a", "x")), names), False),

@@ -125,14 +125,6 @@ concurrency:
   # group is the same string, which GitHub reports as a deadlock.
   group: Flutter Full-${{ github.event_name == 'push' && 'main-push' || format('{0}{1}', github.head_ref || github.ref, github.ref == 'refs/heads/main' && format('::{0}', github.run_id) || '') }}
   cancel-in-progress: false
-env:
-  BAZEL_REPOSITORY_CACHE_KEY_FILES: |
-    - rules_flutter/MODULE.bazel
-    - rules_flutter/MODULE.bazel.lock
-    - rules_flutter/e2e/*/MODULE.bazel
-    - rules_flutter/flutter/private/versions.bzl
-    # The Android pins: a new pin starts a new entry, which a main push saves.
-    - rules_flutter/e2e/**/android_model.json
 jobs:
   # Plans the macOS legs of this run (see "WHAT RUNS WHERE" above) and skips what is
   # already proven: a macOS leg is the slowest job there is (cold, 20 to 35 minutes). The skip rests on
@@ -337,15 +329,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
-      # The repository cache holds only sha256-pinned downloads (the SDK
-      # archives): every leg restores it, none saves it (a macOS leg saved a
-      # 6 GB entry and spent 2.5 minutes in the post step per key change, and the
-      # repository's 10 GB cap evicted the disk caches before the next run).
+      # No repository cache, as in flutter-ci.yaml (see CACHES there): one entry is over half of the
+      # 10 GB the repository has for all caches.
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ runner.environment != 'self-hosted' && env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
       # On the Mac mini (ops/mac-runner/) the caches live on its SSD between jobs, so it restores
       # none from the Actions cache. The sandbox must be able to write the SSD's .TemporaryItems,
       # where macOS puts the temporary files of a volume that is not the boot volume.
@@ -2553,7 +2545,7 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && github.ref_type != 'tag' && !inputs.uncached }}
           # The runner was lost ("lost communication with the server") in step
           # `bazel test //...` of a cold run of this job (Full dispatch
@@ -2568,6 +2560,7 @@ jobs:
           # there is no emulator here, so no `--local_test_jobs=1`.
           # Scheduling limits only: action keys are unchanged.
           bazelrc: |
+            common --http_timeout_scaling=2
             startup --host_jvm_args=-Xmx2g
             build --local_resources=cpu=2
             build --local_resources=memory=HOST_RAM*.3
@@ -2718,8 +2711,10 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

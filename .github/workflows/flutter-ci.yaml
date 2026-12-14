@@ -77,9 +77,10 @@
 # shared held what every job downloads (4.4 GB on Linux): restoring it took 45
 # to 75 s on Linux and 325 s on Windows, where each job needs a part of it and
 # downloads that part in less (measured 2026-12-14, the same legs side by side).
-# A failed download is retried (`bazelrc` of setup-bazel). Each shard restores
-# the newest Bazel disk-cache entry under its prefix, and pushes to main save
-# one for e2e-linux-app and e2e-linux-integration. Scheduled (nightly) and
+# A command that a network error stopped while it fetched runs once more
+# (e2e_with_fetch_retry.sh). Each shard restores the newest Bazel disk-cache
+# entry under its prefix, and pushes to main save one for each leg of
+# e2e-linux-app and e2e-linux-integration, four in all. Scheduled (nightly) and
 # `uncached` dispatches restore no disk cache. The `conclusion` job prints the repository's Actions cache
 # usage (it never fails the run).
 permissions:
@@ -192,7 +193,6 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
             # The patch edits .bzl files an extension loads, so every lockfile
             # is stale for this checkout: the experiment runs without one.
@@ -274,7 +274,6 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
@@ -350,7 +349,6 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
@@ -370,7 +368,7 @@ jobs:
       # undeclared-import compile negative (`//:consumer_negative` must fail on
       # the guard refusal); //tools/e2e_runner enforces both.
       - name: Run e2e/smoke
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/smoke --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/smoke --bazel=bazel
       - name: Report cache sizes
         if: always()
         run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
@@ -409,7 +407,6 @@ jobs:
           repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
@@ -429,7 +426,7 @@ jobs:
         env:
           TARGETS: ${{ matrix.targets }}
         # shellcheck disable=SC2086 # several patterns
-        run: bazel test --test_output=errors "--build_event_json_file=${RUNNER_TEMP}/unit_bep.json" -- $TARGETS
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel test --test_output=errors "--build_event_json_file=${RUNNER_TEMP}/unit_bep.json" -- $TARGETS
       # Default strategy selection must pick linux-sandbox: Bazel falls back to
       # processwrapper-sandbox when the runner blocks user namespaces. One test
       # runs again without any cache, so at least one spawn is real; the tests of the step before count too.
@@ -492,28 +489,28 @@ jobs:
       # checksum or shape diagnostic, then proves the correct digests build.
       - name: Run e2e/digest_mismatch
         if: matrix.part == '1'
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/digest_mismatch --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/digest_mismatch --bazel=bazel
       # Xtool red path: the invalid darwin.artifactbundle path must fail on the
       # path diagnostic before any LLVM download starts.
       - name: Run e2e/xtool_sdk_invalid
         if: matrix.part == '1'
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/xtool_sdk_invalid --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/xtool_sdk_invalid --bazel=bazel
       # Pubspec-shape red paths: each malformed pubspec fails on its own refusal.
       - name: Run e2e/pub_flutter_shape_red
         if: matrix.part == '1'
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/pub_flutter_shape_red --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pub_flutter_shape_red --bazel=bazel
       # Podfile.lock evaluation red path: the tab-indented fixture fails at hub
       # evaluation on the reader's tab refusal.
       - name: Run e2e/podfile_lock_red
         if: matrix.part == '1'
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/podfile_lock_red --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/podfile_lock_red --bazel=bazel
       # CocoaPods unmapped pod red path: deps_pods_unmapped carries no mapping
       # and no ignore entry for BigInt, so querying the spoke fails at fetch
       # time. Only this portable command runs here; the macOS simulator
       # commands of the spec run in full.yaml.
       - name: Run e2e/integration_ios (CocoaPods unmapped pod red path)
         if: matrix.part == '1'
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/integration_ios --command="CocoaPods unmapped pod red path" --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/integration_ios --command="CocoaPods unmapped pod red path" --bazel=bazel
       # Compile-soundness red path: the entrypoint imports a sibling that
       # exists on disk but is never declared, so executing the compile must
       # fail on the guard's refusal — never with a built dill. The target is
@@ -642,7 +639,6 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: Restore disk cache
         continue-on-error: true
@@ -663,7 +659,7 @@ jobs:
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/flake_sweep.log"
-          bazel test --flaky_test_attempts=1 --runs_per_test=5 --runs_per_test_detects_flakes --nocache_test_results --test_tag_filters=-manual --test_output=errors -- $TARGETS 2>&1 | tee "$log"
+          .github/scripts/e2e_with_fetch_retry.sh bazel test --flaky_test_attempts=1 --runs_per_test=5 --runs_per_test_detects_flakes --nocache_test_results --test_tag_filters=-manual --test_output=errors -- $TARGETS 2>&1 | tee "$log"
           if grep -E '(^|[[:space:]])FLAKY([,[:space:]]|$)' "$log"; then
             echo "::error::a test was FLAKY across 5 runs"
             exit 1
@@ -715,7 +711,6 @@ jobs:
           repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
@@ -796,9 +791,9 @@ jobs:
         run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
       # Pushes to main save this leg's disk cache (6631ccfe, CI-01, removed every save because the ~30 entries one
       # push wrote were evicted by the 10 GB repository cap before the next run read them; the cap is the reason
-      # only the two legs with the best gain per GB save now: app 0.85 GB and integration 0.63 GB compressed, one
-      # entry each, pruned on every save, and the PR-created prek entries are gone). Hit vs miss medians: app 4.9
-      # vs 10.6 min, integration 4.3 vs 10.0.
+      # only the two jobs with the best gain per GB save now: app 0.85 GB and integration 0.63 GB compressed before
+      # each was split into two legs, one entry per leg, four in all, pruned on every save, and the PR-created prek
+      # entries are gone). Hit vs miss medians before the split: app 4.9 vs 10.6 min, integration 4.3 vs 10.0.
       - name: Save the disk cache (main push)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached
         uses: ./rules_flutter/.github/actions/disk-cache-save
@@ -861,7 +856,6 @@ jobs:
           repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
@@ -1140,7 +1134,6 @@ jobs:
           repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
@@ -1208,9 +1201,9 @@ jobs:
         run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
       # Pushes to main save this leg's disk cache (6631ccfe, CI-01, removed every save because the ~30 entries one
       # push wrote were evicted by the 10 GB repository cap before the next run read them; the cap is the reason
-      # only the two legs with the best gain per GB save now: app 0.85 GB and integration 0.63 GB compressed, one
-      # entry each, pruned on every save, and the PR-created prek entries are gone). Hit vs miss medians: app 4.9
-      # vs 10.6 min, integration 4.3 vs 10.0.
+      # only the two jobs with the best gain per GB save now: app 0.85 GB and integration 0.63 GB compressed before
+      # each was split into two legs, one entry per leg, four in all, pruned on every save, and the PR-created prek
+      # entries are gone). Hit vs miss medians before the split: app 4.9 vs 10.6 min, integration 4.3 vs 10.0.
       - name: Save the disk cache (main push)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached
         uses: ./rules_flutter/.github/actions/disk-cache-save
@@ -1351,7 +1344,6 @@ jobs:
           # agent keep their share. Scheduling limits only: action keys are
           # unchanged.
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
             startup --host_jvm_args=-Xmx2g
             build --local_resources=cpu=${{ matrix.emulator && '2' || '4' }}
@@ -1538,7 +1530,6 @@ jobs:
           repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
@@ -1561,7 +1552,7 @@ jobs:
           label: before first workspace
       - name: Run e2e/linux_example
         if: matrix.leg == 'linux_example'
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/linux_example --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/linux_example --bazel=bazel
       - name: Disk report (after e2e/linux_example)
         if: always() && matrix.leg == 'linux_example'
         uses: ./rules_flutter/.github/actions/disk-report
@@ -1569,7 +1560,7 @@ jobs:
           label: after e2e/linux_example
       - name: Run e2e/cross_compile_example
         if: matrix.leg == 'cross_compile_example, pub_scc'
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/cross_compile_example --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/cross_compile_example --bazel=bazel
       - name: Disk report (after e2e/cross_compile_example)
         if: always() && matrix.leg == 'cross_compile_example, pub_scc'
         uses: ./rules_flutter/.github/actions/disk-report
@@ -1577,7 +1568,7 @@ jobs:
           label: after e2e/cross_compile_example
       - name: Run e2e/pub_scc
         if: matrix.leg == 'cross_compile_example, pub_scc'
-        run: bazel run //tools/e2e_runner -- --workspace=e2e/pub_scc --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pub_scc --bazel=bazel
       - name: Disk report (after e2e/pub_scc)
         if: always() && matrix.leg == 'cross_compile_example, pub_scc'
         uses: ./rules_flutter/.github/actions/disk-report
@@ -1778,7 +1769,6 @@ jobs:
           repository-cache: false
           cache-save: ${{ matrix.leg == 'other_line' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
@@ -1838,7 +1828,9 @@ jobs:
       - name: Lockfile holds on Windows
         if: matrix.leg == 'hello_world lockfile'
         working-directory: rules_flutter/e2e/hello_world
-        run: bazel --output_user_root=C:/b build --nobuild --build_tests_only --lockfile_mode=error //...
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build --nobuild --build_tests_only --lockfile_mode=error //...
       # `--keep_going` and `!cancelled()`: a failure no longer hides the ones
       # behind it. Every target that can build builds and tests, and the next
       # workspace runs after a red one, so one run lists every Windows
@@ -1850,28 +1842,30 @@ jobs:
       # `manual` target, and what cannot be built on Windows is skipped, not refused.
       - name: bazel test (e2e/hello_world, the Android targets)
         if: ${{ !cancelled() && matrix.leg == 'hello_world android' }}
-        shell: pwsh
+        shell: bash
         working-directory: rules_flutter/e2e/hello_world
         env:
-          TARGETS: filter('android', //...) except attr('tags', 'manual', //...)
+          MSYS2_ARG_CONV_EXCL: "*"
+          TARGETS: filter('android', //...) except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)
         run: &hello-world-part |
-          $list = "$env:RUNNER_TEMP/targets.txt" -replace '\\', '/'
-          bazel --output_user_root=C:/b query "$env:TARGETS" --output_file=$list
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "$((Get-Content $list).Count) targets: $env:TARGETS"
-          bazel --output_user_root=C:/b test --target_pattern_file=$list --skip_incompatible_explicit_targets --keep_going --test_output=errors --build_tag_filters=-no-windows-ci --test_tag_filters=-no-windows-ci
-          exit $LASTEXITCODE
+          list="${RUNNER_TEMP//\\//}/targets.txt"
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b query "$TARGETS" "--output_file=$list"
+          echo "$(wc -l <"$list") targets: $TARGETS"
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test "--target_pattern_file=$list" --skip_incompatible_explicit_targets --keep_going --test_output=errors --build_tag_filters=-no-windows-ci --test_tag_filters=-no-windows-ci
       - name: bazel test (e2e/hello_world, all other targets)
         if: ${{ !cancelled() && matrix.leg == 'hello_world' }}
-        shell: pwsh
+        shell: bash
         working-directory: rules_flutter/e2e/hello_world
         env:
-          TARGETS: //... except filter('android', //...) except attr('tags', 'manual', //...)
+          MSYS2_ARG_CONV_EXCL: "*"
+          TARGETS: //... except filter('android', //...) except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)
         run: *hello-world-part
       - name: bazel test //... (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
         working-directory: rules_flutter/e2e/windows_example
-        run: bazel --output_user_root=C:/b test //... --keep_going --test_output=errors
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //... --keep_going --test_output=errors
       # The listed line that is not the default (Flutter 3.50.1, Dart 3.14.0;
       # the default is 3.47.7): its Windows archives are fetched only here. The widget test and the release web
       # build run; its Android targets (a debug and a release APK) and the Linux
@@ -1880,12 +1874,16 @@ jobs:
       - name: bazel test //:widget_test //:web (e2e/other_line)
         if: ${{ !cancelled() && matrix.leg == 'other_line' }}
         working-directory: rules_flutter/e2e/other_line
-        run: bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
       # The oldest listed line (Flutter 3.44.8, Dart 3.12.2), the same two targets.
       - name: bazel test //:widget_test //:web (e2e/oldest_line)
         if: ${{ !cancelled() && matrix.leg == 'oldest_line' }}
         working-directory: rules_flutter/e2e/oldest_line
-        run: bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
       - name: Report cache sizes
         if: always()
         shell: bash
@@ -1929,14 +1927,13 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: bazel mod tidy --lockfile_mode=refresh
         if: ${{ !cancelled() }}
-        run: bazel mod tidy --lockfile_mode=refresh
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel mod tidy --lockfile_mode=refresh
       - name: bazel build --nobuild --lockfile_mode=update //...
         if: ${{ !cancelled() }}
-        run: bazel build --nobuild --lockfile_mode=update //...
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel build --nobuild --lockfile_mode=update //...
       - name: bazel build --nobuild --lockfile_mode=error //...
         if: ${{ !cancelled() }}
         run: bazel build --nobuild --lockfile_mode=error //...
@@ -1946,7 +1943,7 @@ jobs:
       - name: Host SDK, web SDK, sky_engine, dev_root, fonts, a tool_deps spoke, sysroot, Chrome and Linux runtime
         if: ${{ !cancelled() }}
         run: >
-          bazel run //tools/repo_contents_cache --
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/repo_contents_cache --
           @@+flutter+flutter_linux-x64
           @flutter_web_sdk
           @flutter_sky_engine
@@ -1960,13 +1957,13 @@ jobs:
       - name: A Flutter SDK spoke
         if: ${{ !cancelled() }}
         run: >
-          bazel run //tools/repo_contents_cache --
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/repo_contents_cache --
           --workspace=e2e/web_example
           @@ai_rules_flutter++flutter+deps__flutter
       - name: Negative case, local_path repos stay real directories
         if: ${{ !cancelled() }}
         run: >
-          bazel run //tools/repo_contents_cache --
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/repo_contents_cache --
           --workspace=e2e/smoke
           --expect=real
           @local_sky_engine
@@ -1977,14 +1974,14 @@ jobs:
         working-directory: rules_flutter/e2e/repro_canary
         run: |
           trap 'bazel --output_base="${RUNNER_TEMP}/repro_canary_a" shutdown; bazel --output_base="${RUNNER_TEMP}/repro_canary_b" shutdown' EXIT
-          bazel "--output_base=${RUNNER_TEMP}/repro_canary_a" build //:canary
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel "--output_base=${RUNNER_TEMP}/repro_canary_a" build //:canary
           if [ ! -s bazel-bin/canary.bin ]; then
             echo "e2e/repro_canary: output missing or empty in run A" >&2
             exit 1
           fi
           sum_a=$(sha256sum bazel-bin/canary.bin | awk '{print $1}')
 
-          bazel "--output_base=${RUNNER_TEMP}/repro_canary_b" build //:canary
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel "--output_base=${RUNNER_TEMP}/repro_canary_b" build //:canary
           if [ ! -s bazel-bin/canary.bin ]; then
             echo "e2e/repro_canary: output missing or empty in run B" >&2
             exit 1
@@ -2045,7 +2042,6 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       # The target Java runtime is the runner's `local_jdk`, which is a JDK
       # newer (27) than the one that runs javac (the `remotejdk_25` of
@@ -2079,7 +2075,6 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
-            common --experimental_repository_downloader_retries=5
             common --http_timeout_scaling=2
       - name: bazel test --config=strict //... --test_output=errors
         run: bazel test --config=strict //... --test_output=errors
