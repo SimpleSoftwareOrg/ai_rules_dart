@@ -10,7 +10,7 @@ R() { python3 "$HEAD/.optlab/replay.py" --worker="$T/worker.json" --cwd="$T/xr" 
 tool() { # VARIANT REF: the module compiler of that commit, at $T/bin/VARIANT.aot (and its kernel)
   local r="$T/r-$1" root f; [ "$2" = base ] && r="$BASE" || git -C "$HEAD" worktree add --detach "$r" "$2" > /dev/null
   gen "$T/t-$1" "$r" --libraries=20 > "$OUT/logs/gen-$1.log" 2>&1 || { tail -50 "$OUT/logs/gen-$1.log"; return 1; }
-  cd "$T/t-$1"; bz build --disk_cache="$T/dc" //l0/p0_0 || return 1
+  cd "$T/t-$1"; bz build --disk_cache="$T/dc" //tests:all || return 1
   root=$(bazel info execution_root 2>/dev/null); f=$(find "$root/bazel-out" -name '*module_compiler*.aot' | head -1); [ -n "$f" ] || { echo "no module compiler below $root"; return 1; }
   cp -L "$f" "$T/bin/$1.aot"; cp -L "${f%.aot}.dill" "$T/bin/$1.dill" || true; chmod u+w "$T/bin/"*; bazel shutdown; ls -la "$T/bin"
 }
@@ -63,8 +63,8 @@ pkg pub__(test_core|test_api|_fe_analyzer_shared|collection|matcher)/
 all .
 L
 }
-cold() { R $V --tool "o3=$T/bin/o3.aot" --name cold_leaf --rounds=15 --frame='^//l0/' cold; R $V --name cold_deep --rounds=8 --frame='^//l29/' cold; }
-ab() { R $V --tool "carriers=$T/bin/carriers.aot" --tool "o3=$T/bin/o3.aot" --name warm600 --rounds=8 pass; }
+cold() { R $V --tool "o3=$T/bin/o3.aot" --name cold_leaf --rounds=12 --frame='^//l0/' cold; R $V --name cold_deep --rounds=8 --frame='^//l29/' cold; }
+ab() { R $V --tool "carriers=$T/bin/carriers.aot" --tool "o3=$T/bin/o3.aot" --name warm600 --every=2 --rounds=8 pass; }
 pool() { R --tool "nine=$T/bin/nine.aot" --name pool --sizes=1,2,3,4 --rounds=3 pool; free -m; }
 stay() { R --tool "nine=$T/bin/nine.aot" --name stay --rounds=12 stay; }
 smoke record
