@@ -25,7 +25,7 @@ app() { # DIR LEFT-OUT-FILE
   { echo 'load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")'; echo 'exports_files(["pubspec.lock"])'
     echo 'dart_library(name = "lab", package_name = "lab", srcs = ["lib/a.dart"], language_version = "3.8", deps = ['
     python3 "$T" direct "$1/pubspec.lock" | grep -vxFf "$2" | sed 's/.*/    "@h0\/\/:&",/'; echo '])'
-    echo 'dart_test(name = "t", size = "small", main = "t.dart", deps = [":lab"])'; } >"$1/BUILD.bazel"
+    echo 'dart_test(name = "t", size = "small", main = "t.dart", deps = [":lab", "@h0//:test"])'; } >"$1/BUILD.bazel"
 }
 CMD="build --nobuild //:t"
 ev() { # DIR NAME [BAZEL ARGS...]: one event, as a row of the table
@@ -76,7 +76,7 @@ life() { # N
   printf '| event, %s packages | seconds | repositories fetched | packages | other repositories | extensions evaluated | downloads |\n|---|---|---|---|---|---|---|\n' "$(grep -c 'source: hosted' "$lock")" >"$OUT/w$N.md"
   # which of the packages do not analyse (a hook that needs something, say): they leave the app's deps. Caches are emptied again after it.
   for i in 1 2 3 4 5 6; do (cd "$d" && bazel $CMD) >"$OUT/try$N.log" 2>&1 && break
-    grep -oE "(dart_pub__|@h0//:)[a-z0-9_]+" <(grep -E "^ERROR" "$OUT/try$N.log") | sed -E 's/.*(__|:)//' | sort -u | head -5 >>"$SCR/left-out"; tail -15 "$OUT/try$N.log"; echo "left out:"; cat "$SCR/left-out"; app "$d" "$SCR/left-out"; done
+    { grep -E "^ERROR" "$OUT/try$N.log" | grep -oE "(dart_pub__|@h0//:)[a-z0-9_]+" | sed -E 's/.*(__|:)//' | sort -u | head -5 || true; } >>"$SCR/left-out"; tail -15 "$OUT/try$N.log"; echo "left out:"; cat "$SCR/left-out"; app "$d" "$SCR/left-out"; done
   (cd "$d" && bazel $CMD) 2>&1 | tail -5
   wipe "$d"; chmod -R u+w "$rc"; rm -rf "$rc" "$d/MODULE.bazel.lock"
   ev "$d" "fresh clone, empty caches, no MODULE.bazel.lock"
@@ -97,7 +97,7 @@ life() { # N
   local leaf; leaf=$(python3 - "$d" <<'P'
 import glob,json,sys
 g=json.load(open(glob.glob(sys.argv[1]+".ob/external/*pub+h0/package_graph.json")[0])); used={x for p in g["packages"] for x in p["dependencies"]}
-d=open(sys.argv[1]+"/BUILD.bazel").read(); c=[p["name"] for p in g["packages"] if p["name"] not in used and f"//:{p['name']}\"" in d]; print(c[0])
+d=open(sys.argv[1]+"/BUILD.bazel").read(); c=[p["name"] for p in g["packages"] if p["name"] not in used and p["name"] != "test" and f"//:{p['name']}\"" in d]; print(c[0])
 P
 )
   say "package that comes and goes: $leaf"

@@ -5,11 +5,16 @@ os.makedirs(out, exist_ok=True)
 def get(u):
     r = urllib.request.Request(u, headers={"User-Agent": "optlab", "Accept": "application/json"})
     return json.load(urllib.request.urlopen(r, timeout=60))
-names = []
-for page in range(1, 41):
-    try: d = get(f"https://pub.dev/api/search?q=sdk%3Adart+runtime%3Anative-aot&sort=downloads&page={page}")
-    except Exception as e: print("search page", page, e); break
-    names += [p["package"] for p in d.get("packages", []) if not p["package"].startswith("dart:")]
+names = ["test", "analyzer"]
+QS = [f"sdk%3Adart+runtime%3Anative-aot&sort={o}" for o in ("downloads", "like", "points", "updated")] + [f"topic%3A{t}+sdk%3Adart+runtime%3Anative-aot&sort=downloads" for t in ("database", "network", "http", "codegen", "build-runner", "cli", "json", "logging", "testing", "server", "state-management", "encryption", "protocol", "yaml", "async", "math", "parser", "serialization", "lints", "terminal")]
+for q in QS: # at most 10 pages of 10 each
+    for page in range(1, 11):
+        try: d = get(f"https://pub.dev/api/search?q={q}&page={page}")
+        except Exception as e: print("search page", page, e); break
+        new = [p["package"] for p in d.get("packages", []) if not p["package"].startswith("dart:")]
+        names += [n for n in new if n not in names]
+        if not new: break
+    if len(names) > 2 * want: break
 print(len(names), "candidates", names[:20])
 def resolve(ds):
     open(f"{out}/pubspec.yaml", "w").write("name: lab\nenvironment:\n  sdk: ^3.8.0\ndependencies:\n" + "".join(f"  {d}: any\n" for d in ds))
