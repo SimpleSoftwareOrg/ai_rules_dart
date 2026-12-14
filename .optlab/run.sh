@@ -54,7 +54,7 @@ prepare() {
   local v t; for v in a b; do
     cd "$T/ws_$v"; last 2 bazel test //packages/...
     for t in pkg23:a_test pkg0:heavy_test; do
-      mkdir -p "$T/d_$v/${t#*:}"; cp "$L/dump.sh" "$T/d_$v/${t#*:}/"
+      mkdir -p "$T/d_$v/${t#*:}"; cp "$L/dump.sh" "$T/d_$v/${t#*:}/"; chmod +x "$T/d_$v/${t#*:}/dump.sh"
       last 2 bazel test "//packages/$t" --nocache_test_results --spawn_strategy=local --run_under="$T/d_$v/${t#*:}/dump.sh"
     done
   done
