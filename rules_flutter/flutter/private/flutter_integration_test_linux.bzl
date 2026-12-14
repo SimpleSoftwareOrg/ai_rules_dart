@@ -29,6 +29,7 @@ load(
     "make_desktop_bundle_libs",
     "resolve_exec_dart_vm",
 )
+load("//flutter/private:flutter_defines_files.bzl", "debug_defines_transition")
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
 load(
     "//flutter/private:flutter_integration_test_bootstrap.bzl",
@@ -43,6 +44,7 @@ load(
     "integration_test_dart_sources",
     "integration_test_env",
     "integration_test_kernel",
+    "integration_test_modular_kernel",
     "integration_test_native_assets",
     "integration_test_native_libs",
     "integration_test_providers",
@@ -55,7 +57,7 @@ load(
 )
 load(
     "//flutter/private:flutter_kernel_module.bzl",
-    "flutter_kernel_module_aspect",
+    "flutter_app_kernel_module_aspect",
 )
 load(
     "//flutter/private:flutter_linux_application.bzl",
@@ -305,7 +307,10 @@ def _flutter_linux_integration_test_impl(ctx):
     native_assets = integration_test_native_assets(ctx)
     sources = _linux_integration_test_sources(ctx, setup)
     recorded_uses = integration_test_recorded_uses(ctx, setup.sdk, setup.is_debug)
-    kernel_dill = integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses)
+    if setup.is_debug:
+        kernel_dill = integration_test_modular_kernel(ctx, setup, sources, native_assets)
+    else:
+        kernel_dill = integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses)
     aot_output = integration_test_aot(ctx, setup.sdk, kernel_dill, setup.is_debug, setup.strip)
     assets = integration_test_assets(
         ctx,
@@ -324,7 +329,9 @@ _LINUX_INTEGRATION_TEST_ATTRS = dict(COMMON_INTEGRATION_TEST_ATTRS)
 _LINUX_INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
-    aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+    aspects = [flutter_app_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+    # In a debug build the test's `defines` are the configuration of its `deps`, so every module compiles with them.
+    cfg = debug_defines_transition,
 )
 _LINUX_INTEGRATION_TEST_ATTRS["native_deps"] = attr.label_list(
     doc = "Native shared library targets (cc_library) for dart:ffi bundled into lib/.",
