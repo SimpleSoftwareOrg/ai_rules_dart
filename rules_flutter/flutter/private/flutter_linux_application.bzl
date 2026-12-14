@@ -23,7 +23,7 @@ output directory:
 
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
-load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_exec_dart_vm", "resolve_flutter_sdk_info")
+load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir", "linux_multiarch_triple")
 
 visibility(["//flutter/..."])
@@ -440,7 +440,9 @@ def compile_linux_runner(
             additional_srcs = additional_srcs + plugins.srcs,
             system_libraries = gtk_libs,
             system_include_dirs = system_include_dirs,
-            additional_inputs = sysroot_files,
+            # The compile reads the sysroot's headers, the link its libraries.
+            additional_inputs = [f for f in sysroot_files if "/include/" in f.path],
+            additional_link_inputs = [f for f in sysroot_files if "/include/" not in f.path],
         ),
     )
 
@@ -544,7 +546,7 @@ def _flutter_linux_bundle_impl(ctx):
             icu_data_path = icu_data.path,
         ),
         libs = make_desktop_bundle_libs(
-            engine_basenames = [(f.path, f.basename) for f in engine_files],
+            engine_basenames = [(f.path, f.basename) for f in engine_files if f.extension == "so"],
             native_basenames = [(lib.path, lib.basename) for lib in native_libs],
         ),
     )
@@ -580,19 +582,16 @@ def _flutter_linux_bundle_impl(ctx):
     config_file = ctx.actions.declare_file(ctx.label.name + "_bundle_config.json")
     ctx.actions.write(config_file, json.encode(config))
 
-    inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + engine_files
+    inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + [f for f in engine_files if f.extension == "so"]
 
-    dart_exe, dart_vm_files = resolve_exec_dart_vm(ctx, flutter_sdk_info)
     ctx.actions.run(
-        executable = dart_exe,
+        executable = ctx.executable._bundle_tool,
         arguments = [
-            ctx.executable._bundle_tool.path,
             "--config",
             config_file.path,
         ],
         inputs = depset(
-            direct = inputs + [ctx.executable._bundle_tool],
-            transitive = [dart_vm_files],
+            direct = inputs,
         ),
         outputs = [bundle_dir],
         mnemonic = "FlutterLinuxBundle",

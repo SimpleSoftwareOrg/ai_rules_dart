@@ -179,7 +179,7 @@ dart_binary(
 dart_binary(
     name = "bundle_app",
     srcs = ["chmod.dart"],
-    compile_mode = "kernel",
+    compile_mode = "exe",
     main = "bundle_app.dart",
     modular_kernel = False,
     target_compatible_with = HOST_COMPATIBLE,

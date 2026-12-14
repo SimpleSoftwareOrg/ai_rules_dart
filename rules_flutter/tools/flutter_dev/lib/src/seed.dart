@@ -92,14 +92,18 @@ String? Function(String uri) seedUriMap(
     roots.add((dir(root), Uri.parse(stock)));
   }
   roots.sort((a, b) => b.$1.length.compareTo(a.$1.length));
-  return (String uri) {
+  // Every module of the kernel names the files of the libraries it uses, so a URI comes up often.
+  final seen = <String, String?>{};
+  String? map(String uri) {
     for (final (from, to) in roots) {
       if (uri.startsWith(from)) {
         return to.resolve(uri.substring(from.length)).toString();
       }
     }
     return null;
-  };
+  }
+
+  return (String uri) => seen.containsKey(uri) ? seen[uri] : seen[uri] = map(uri);
 }
 
 /// The file URI the stock tool compiles [packageUri] from, by [stockConfig]; null when the
