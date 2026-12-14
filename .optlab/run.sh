@@ -31,8 +31,11 @@ list "$OA" > "$W/a.list"
 $S "$HEAD" prep "$OB"; $S "$HEAD" run "$OB"; list "$OB" > "$W/b.list"   # a new output base, served from the cache
 wc -l "$W/a.list" "$W/b.list"; cmp "$W/a.list" "$W/b.list"; say "pod repositories: $(cut -d' ' -f1 "$W/a.list" | sort -u | wc -l), $(wc -l < "$W/a.list") files and links, the same names, contents and modes in A and B; dangling: $(grep -c DANGLING "$W/a.list" || true)"
 for o in "$OA" "$OB"; do say "$(basename "$o"): $(find "$o/external" -maxdepth 1 -name '*apple_model+apple_model__*' -type l | wc -l) of the pod repositories are links into the contents cache"; done
-for x in "$BASE $OA a" "$HEAD $OB b"; do set -- $x; (cd "$1/$E2E" && bazel --output_base="$2" aquery --config=linux_analysis -c dbg --repository_cache="$RC" --output=text 'deps(//:app)' 2>/dev/null | sort > "$W/$3.aq"); done
-wc -l "$W/a.aq" "$W/b.aq"; cmp "$W/a.aq" "$W/b.aq" && say "aquery of deps(//:app): $(grep -c '^action ' "$W/a.aq") actions, identical text" || { diff "$W/a.aq" "$W/b.aq" | head -40; say "aquery differs"; }
+# action keys: the same workspace path and output base path in turn, A, A again in a new output base of the same path, B
+F=rules_flutter/flutter/private/apple_model/pod_source.bzl; OQ="$RUNNER_TEMP/oq"; cp "$BASE/$F" "$W/a.bzl"
+aq() { (cd "$BASE/$E2E" && bazel --output_base="$OQ" aquery --config=linux_analysis -c dbg --repository_cache="$RC" --output=text 'deps(//:app)' 2>"$W/aq.err" | sort > "$W/$1.aq") || { tail -20 "$W/aq.err"; exit 1; }; say "$1: pod repositories that are links: $(find "$OQ/external" -maxdepth 1 -name '*apple_model+apple_model__*' -type l | wc -l)"; $S "$BASE" prep "$OQ"; }
+aq a1; aq a2; cp "$HEAD/$F" "$BASE/$F"; aq b1; aq b2; cp "$W/a.bzl" "$BASE/$F"
+for x in "a1 a2" "a1 b1" "a1 b2"; do set -- $x; cmp -s "$W/$1.aq" "$W/$2.aq" && say "aquery of deps(//:app), $1 against $2: $(grep -c '^action ' "$W/$1.aq") actions, text with action keys identical" || { say "aquery $1 against $2: $(diff "$W/$1.aq" "$W/$2.aq" | grep -c '^>' || true) lines differ, $(diff <(grep -v ActionKey: "$W/$1.aq") <(grep -v ActionKey: "$W/$2.aq") | grep -c '^>' || true) of them not action keys"; }; done
 python3 "$AB" --name "ios_pods analysis in a new output base, downloads present" --pairs 6 --warmup 0 --prep-a "$S $BASE prep $OA" --a "$S $BASE run $OA" --prep-b "$S $HEAD prep $OB" --b "$S $HEAD run $OB"
 # the first fetch: only the walk, over the largest source, five times in one repository rule
 F=$(du -s "$OA"/external/*apple_model__github_com_firebase_firebase* | sort -rn | head -1 | cut -f2); say "walked tree: $(find "$F/" -type f | wc -l) files, $(find "$F/" -type d | wc -l) directories"
