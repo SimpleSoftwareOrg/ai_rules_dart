@@ -1501,7 +1501,8 @@ def modular_executable_tools(
     # The executable's entry compile reads the same closure: hand the one
     # flattened copy over with the tools, so `modular_executable_kernel` does
     # not flatten it again.
-    return struct(closure_scan = scan, clean_closure = closure, entry_point = entry_point, **_struct_fields(tools))
+    clean = struct(records = closure.records, keys = closure.keys, own_record = own_record) if closure != None else None
+    return struct(closure_scan = scan, clean_closure = clean, entry_point = entry_point, **_struct_fields(tools))
 
 def _struct_fields(value):
     """The fields of a struct as a dict, for rebuilding it with one more field."""
@@ -1716,7 +1717,8 @@ def modular_executable_kernel(
         # would have, so the worker gets the same `--record` arguments from
         # the depset that it would from the list. A clean closure with no
         # record has an empty index.
-        entry_packages = ([], clean.records) if clean.keys else []
+        own = [clean.own_record] if clean.own_record != None else []
+        entry_packages = (own, clean.records) if own or clean.keys else []
     else:
         entry_packages = (packages, depset()) if packages else packages
     entry = ctx.actions.declare_directory(ctx.label.name + ".entry.kmod")
