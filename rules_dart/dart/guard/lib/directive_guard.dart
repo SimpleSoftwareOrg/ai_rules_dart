@@ -1544,9 +1544,8 @@ List<String> stagedDirectiveViolationsIn(
   final List<(String, String)> bounds = [
     for (final root in allowed) (root, '$root/'),
   ];
-  bool declared(String target) => bounds.any(
-    (root) => target == root.$1 || target.startsWith(root.$2),
-  );
+  bool declared(String target) =>
+      bounds.any((root) => target == root.$1 || target.startsWith(root.$2));
   final errors = <String>[];
   final List<String> paths = contents.keys.toList()..sort();
   final normalized = <String, String>{
