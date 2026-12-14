@@ -1,5 +1,8 @@
-// A worker that keeps the build state of a target writes what a run without a
-// worker writes, after any order of edits, added files and removed files.
+// A worker keeps the build state of its targets, and the targets share what the
+// analyzer computed. It writes what a run without a worker writes, after any
+// order of targets, edits, added files and removed files.
+
+import 'dart:io';
 
 import 'package:test/test.dart';
 
@@ -20,6 +23,8 @@ void main() {
     for (final target in _targets) {
       workspace.writePubspec(target, dependencies: ['extra', 'mid', 'core']);
     }
+    // In one target, `mid` imports a package that is not there at all.
+    workspace.withheld[_targets.last] = {'core'};
   });
   tearDown(() => workspace.delete());
 
@@ -31,6 +36,8 @@ void main() {
   ) async {
     final kept = await worker.build(target);
     final reason = '$step\nworker: ${kept.log}\nno worker: ${fresh.log}';
+    final analysis = Platform.environment['ANALYSIS'];
+    expect(kept.log, contains('analysis $analysis'), reason: reason);
     expect(kept.exitCode, fresh.exitCode, reason: reason);
     expect(kept.generated, fresh.generated, reason: reason);
   }
@@ -60,6 +67,88 @@ void main() {
         await check(worker, 'model', fresh, step);
         if (step == 'back') expect(fresh.generated, contains('c2'));
         if (step == 'edited') expect(fresh.generated, contains('c3'));
+      }
+    },
+  );
+
+  test('a changed SDK counts for every target', () async {
+    // The type of `shade` is inferred from the SDK, so what the analyzer
+    // computes for `extra` differs while no file of a package does.
+    workspace.write('extra/lib/extra.dart', '''
+import 'dart:ui';
+
+class Extra { var shade = Color().shade; }
+''');
+    for (final target in ['model', 'other']) {
+      workspace.write('$target/lib/item.dart', _item('extra'));
+    }
+    final summary = File('${workspace.root.path}/sdk.sum');
+    workspace.sdkSummary = summary;
+    final worker = await workspace.startWorker();
+    addTearDown(worker.close);
+
+    for (final (type, targets) in [
+      ('String', ['model']),
+      ('bool', ['other', 'model']),
+      ('String', ['model', 'other']),
+    ]) {
+      workspace.writeSdkSummary(
+        summary,
+        'library dart.ui;\n\nclass Color { $type? shade; }\n',
+      );
+      for (final target in targets) {
+        final fresh = workspace.buildWithoutWorker(target);
+        expect(fresh.exitCode, 0, reason: fresh.log);
+        expect(fresh.generated, contains("json['shade'] as $type?"));
+        await check(worker, target, fresh, '$type for $target');
+      }
+    }
+  });
+
+  test(
+    'an edit in a body that moves the members counts for every target',
+    () async {
+      // json_serializable orders inherited fields by where each stands in its
+      // file. Such an edit leaves the interface of `core` as it was, and stock
+      // `build_runner` writes another file.
+      String core(String text) =>
+          "String label() => '$text';\nmixin Core { int? named; }\n";
+      workspace
+        ..write('core/lib/core.dart', core('short'))
+        ..write(
+          'extra/lib/extra.dart',
+          "String other() => 'a longer text';\nmixin Extra { int? tagged; }\n",
+        );
+      for (final target in ['model', 'other']) {
+        workspace.write('$target/lib/item.dart', '''
+import 'package:core/core.dart';
+import 'package:extra/extra.dart';
+import 'package:json_annotation/json_annotation.dart';
+
+part 'item.g.dart';
+
+@JsonSerializable()
+class Item with Core, Extra {}
+''');
+      }
+      final worker = await workspace.startWorker();
+      addTearDown(worker.close);
+
+      for (final (text, first, second, targets) in [
+        ('short', 'named', 'tagged', ['model']),
+        ('a very much longer text', 'tagged', 'named', ['other', 'model']),
+        ('short', 'named', 'tagged', ['model', 'other']),
+      ]) {
+        workspace.write('core/lib/core.dart', core(text));
+        for (final target in targets) {
+          final fresh = workspace.buildWithoutWorker(target);
+          expect(fresh.exitCode, 0, reason: fresh.log);
+          expect(
+            fresh.generated,
+            matches(RegExp("'$first':.*'$second':", dotAll: true)),
+          );
+          await check(worker, target, fresh, '"$text" for $target');
+        }
       }
     },
   );
@@ -113,7 +202,7 @@ void main() {
   });
 }
 
-const _targets = ['model', 'other'];
+const _targets = ['model', 'other', 'third', 'fourth', 'narrow'];
 const _seed = 4;
 const _steps = 30;
 

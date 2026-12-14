@@ -117,7 +117,8 @@ jobs:
       # regression shows up before the release. Like ci.yaml's `last_rc` it
       # never blocks: a red workspace is a `::warning::` naming the folder,
       # and neither this step nor the job fails because of it. The folders are
-      # the Linux `test` shards' of ci.yaml that have an `e2e.yaml`; each
+      # the Linux `test` shards' of ci.yaml that have an `e2e.yaml`, each once
+      # (a spec whose commands two shards share runs whole here); each
       # staged copy takes the version written to its `.bazelversion`.
       # Nightly and dispatched runs only (CI-05): the step took 24 of this
       # job's 31 min on every push to main and nothing waited on its result.
@@ -136,7 +137,7 @@ jobs:
           folders=""
           while IFS= read -r folder; do
             [ -f "$ws/$folder/e2e.yaml" ] && folders="$folders$folder"$'\n'
-          done < <(yq -o=json . ../.github/workflows/dart-ci.yaml | jq -r '.jobs.test.strategy.matrix.include[] | select(.os == "ubuntu-latest") | .folders')
+          done < <(yq -o=json . ../.github/workflows/dart-ci.yaml | jq -r '.jobs.test.strategy.matrix.include[] | select(.os == "ubuntu-latest") | .folders' | awk 'NF && !seen[$0]++')
           if [ -z "$folders" ]; then
             echo "::warning::no folder with an e2e.yaml found for the last_green run"
             exit 0

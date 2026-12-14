@@ -23,8 +23,14 @@ commands:
     expect:
       output_contains:
         - "user ok: [2]"
-  # Gazelle's own tests, app/'s tests and its generated files against stock
-  # `dart run build_runner build` (reference/app).
+  # Gazelle's own test, and the check of the lock's versions. The root package
+  # holds everything that needs the Go toolchain; CI runs its commands and the
+  # others on two runners.
+  - name: test_gazelle
+    run: bazel test --test_output=errors //:all
+    min_tests_executed: 2
+  # Every other package (`//... -//:all`): app/'s tests and its generated files
+  # against stock `dart run build_runner build` (reference/app).
   - name: test
-    run: bazel test --test_output=errors //...
-    min_tests_executed: 8
+    run: bazel test --test_output=errors --target_pattern_file=test_targets.txt
+    min_tests_executed: 7

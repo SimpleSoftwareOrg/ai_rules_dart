@@ -357,6 +357,60 @@ byte-level architecture check.
 
 ---
 
+## build_runner and analyzer Versions
+
+**Trigger**: A new `build_runner`, or a new `analyzer` that a `build_runner`
+accepts. The targets of a worker share what the analyzer computed only for the
+versions listed in `dart/build_runner/private/versions.bzl`. A lock with any
+other version builds the same files, but after an edit in a package many targets
+depend on it takes about four times as long, and nothing tells its user. The
+reminder is the test `//:shares_analysis_test` of `e2e/build_runner`,
+`e2e/gazelle` and `../rules_flutter/e2e/build_runner`: it fails when the
+workspace's lock moves to a version that is not listed.
+
+**Files**:
+
+- `dart/build_runner/private/versions.bzl` (`_SHARED_BUILD_RUNNER`,
+  `_SHARED_ANALYZER`)
+- `docs/build_runner.md`, "Limits", which names the versions
+- `dart/tests/build_runner_config_test.bzl`, if it names a version as unknown
+  that is now listed
+
+**Procedure**:
+
+1. Read what is in the keys of the new `analyzer`, best as a diff against the
+   newest listed version, in `lib/src/dart/analysis/`:
+
+   - `library_graph.dart`, `evaluateScc`: for each library its language version,
+     its URI, and for each of its files `exists` and the API signature; and the
+     signatures of the cycles below
+   - `file_state.dart`: the key of the unlinked unit has the feature set, the
+     language version, the content hash and `exists`
+   - `driver.dart`: the salts have `DATA_VERSION`, and `_getResolvedUnitSignature`
+     has the library's signature, the options and the content hash
+   - `../../clients/build_resolvers/build_resolvers.dart`: `createAnalysisDriver`
+     still takes a `byteStore` and passes `withFineDependencies: false`
+
+   If a key lost one of these, do not list the version.
+
+2. Compare the new `build_runner`'s `lib/src/build/resolver/resolvers_impl.dart`
+   with the newest listed version's. `runner/shared_analysis.dart` repeats what
+   its `get` does (options, packages, the warning); bring it up to date.
+   In `analysis_driver_filesystem.dart`, `contentHash` is still a digest of the
+   content.
+3. Add the versions to the lists, and move the lock of `e2e/build_runner` to
+   them (`dart pub upgrade`; its README says how to regenerate the references).
+   The runner compiles against the lock, so a version that does not fit fails
+   there.
+4. Update the files above.
+
+**Verification**: `bazel test //...` in `e2e/build_runner`. `kept_state_test`
+compares a worker, whose targets share, with a run without one.
+
+**Automation**: None.
+
+---
+
 ## In-repo Dart Package Maintenance
 
 **Trigger**: Periodic or before a release.

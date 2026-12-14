@@ -6,6 +6,8 @@ exports_files(
         "runner/bin/gen_entry.dart",
         "runner/declared_paths.dart",
         "runner/lib/runner.dart",
+        "runner/own_analysis.dart",
+        "runner/shared_analysis.dart",
     ],
     visibility = ["//visibility:public"],
 )
