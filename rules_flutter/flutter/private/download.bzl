@@ -96,3 +96,40 @@ def pinned_download_and_extract(ctx, *, sha256, **kwargs):
     _check_no_smuggled_digest(kwargs, url, "pinned_download_and_extract")
     _check_pinned_sha256(sha256, url, "pinned_download_and_extract")
     return ctx.download_and_extract(sha256 = sha256, **kwargs)
+
+def pinned_download_start(ctx, *, sha256, **kwargs):
+    """Starts a pinned fetch without waiting for it.
+
+    Args:
+        ctx: A repository_ctx or module_ctx to fetch with.
+        sha256: The expected SHA-256 hex digest, as for `pinned_download`.
+        **kwargs: Passed through to `ctx.download` (`url`, `output`, ...).
+
+    Returns:
+        The token whose `wait()` fails the fetch on a bad digest.
+    """
+    url = _describe_url(kwargs)
+    _check_no_smuggled_digest(kwargs, url, "pinned_download_start")
+    _check_pinned_sha256(sha256, url, "pinned_download_start")
+    return ctx.download(sha256 = sha256, block = False, **kwargs)
+
+def start_debs(ctx, debs):
+    """Starts the fetch of every pinned Debian package of `debs` (`name`, `url`, `sha256`)."""
+    return [
+        struct(archive = "_deb_%s.deb" % deb.name, dir = "_deb_" + deb.name, token = pinned_download_start(
+            ctx,
+            url = deb.url,
+            sha256 = deb.sha256,
+            output = "_deb_%s.deb" % deb.name,
+        ))
+        for deb in debs
+    ]
+
+def extract_debs(ctx, started, output = "sysroot"):
+    """Extracts the files of the packages `start_debs` fetches into `output`, in their order."""
+    for deb in started:
+        deb.token.wait()
+        ctx.extract(archive = deb.archive, output = deb.dir)
+        ctx.extract(archive = deb.dir + "/data.tar.xz", output = output)
+        ctx.delete(deb.dir)
+        ctx.delete(deb.archive)
