@@ -3,7 +3,8 @@
 # job that waits for its group is `pending`: it holds no runner. So the jobs this repository can run at once are at most the distinct
 # values its groups can take. The values come from evaluating each group expression (a small subset of GitHub's expression language)
 # for every event, every leg of the matrix and, for a matrix built at run time, every leg index up to 256 with unknown matrix values.
-# A value that depends on anything else (a ref, a run id, an input, an output) is unbounded, and that fails.
+# A value that depends on anything else (a ref, a run id, an input, an output) is unbounded, and that fails. Such a value may choose an
+# entry of a list that stands in the expression (the slots of CI, runner_slots.py): then each entry counts.
 
 def U: "\u0000unknown";
 def UF: "\u0000falsy";
@@ -67,6 +68,8 @@ def expr($t; $p; $c):
             | if ($of | type) == "object" and $key == U then $of[]
               elif ($of | type) == "object" and ($key | type) == "string" then $of[$key]
               elif ($of | type) == "array" and ($key | type) == "number" then $of[$key]
+              # An unknown index gives one of the entries of a known list, or nothing.
+              elif ($of | type) == "array" and $key == U then ($of[], null)
               else U end]) end
       else {v: $v, p: $q} end;
     $t[$p] as $x
