@@ -1195,7 +1195,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         # flavour shares the pool. A user's
         # `--worker_extra_flag=DartKernel=--evict-others-above-mb=N` comes
         # later and wins; `--max-rss-mb=N` drops the state in use too.
-        arguments = [tools.module_compiler.path, "--evict-others-above-mb=%d" % _MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB] + kernel_keep_args(mnemonic) + [args],
+        arguments = ["--new_gen_semi_max_size=64", tools.module_compiler.path, "--evict-others-above-mb=%d" % _MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB] + kernel_keep_args(mnemonic) + [args],
         inputs = depset(
             direct = direct_inputs,
             transitive = [inputs.dep_kmods] + ([inputs.extra_inputs] if inputs.extra_inputs else []) + dep_digest_inputs,
