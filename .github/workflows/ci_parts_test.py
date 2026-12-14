@@ -11,9 +11,13 @@ WORKFLOWS below says, per workflow file, what to check; a workflow that splits a
   folders  jobs whose matrix lists workspaces (`folders`):
              - every workspace of the module (a directory with a MODULE.bazel) is in the matrix, or is named as
                absent with a reason, so one that is dropped or never added is an error on each platform;
-             - a workspace that is in no matrix at all is named with the job whose steps run it (`elsewhere`);
+               (A job whose matrix is not meant to have them all has None for the exceptions.)
+             - a workspace that is in no matrix at all is named with the job whose steps run it, or with the
+               other workflow file that names it (`elsewhere`);
              - a folder is in one shard, or every shard that has it names commands of its spec (`commands`);
                together these name every command of the e2e.yaml, each once, and no other.
+  legs     a step or job with `if: matrix.x == 'y'` (x: leg, part or shard)
+           names a value that the matrix has: another one never runs.
   specs    a command that reads its targets from a file (`--target_pattern_file`) leaves out only what another
            command of the spec tests, or, for a target that is no test, builds.
 Offline; needs PyYAML (the matrices use YAML anchors).
@@ -86,7 +90,63 @@ WORKFLOWS = {
         ],
     },
     "flutter-ci.yaml": {
+        "module": "rules_flutter",
         "not_needed": {"prebuilt-tools": DISPATCH, "apple-hooks": DISPATCH, "strict": NEXT_BAZEL, "last_rc": NEXT_BAZEL},
+        "targets": {"flake-sweep": "part"},
+        "folders": {"e2e-linux-android": (None, None)},
+        "elsewhere": {
+            ".": "unit-tests",
+            "e2e/android_example": "flutter-full.yaml",
+            "e2e/apple_pin": "e2e-linux-small",
+            "e2e/build_hooks": "e2e-linux-small",
+            "e2e/build_runner": "quick",
+            "e2e/codegen": "e2e-linux-app",
+            "e2e/cross_compile_example": "e2e-linux-examples",
+            "e2e/digest_mismatch": "unit-tests",
+            "e2e/drive_ios": "flutter-full.yaml",
+            "e2e/dual_hub": "e2e-linux-small",
+            "e2e/federated_plugins": "e2e-linux-integration",
+            "e2e/ffi_example": "e2e-linux-small",
+            "e2e/ffi_plugin_example": "e2e-linux-small",
+            "e2e/hello_world": "e2e-linux-app",
+            "e2e/integration_ios": "unit-tests",
+            "e2e/integration_linux": "e2e-linux-integration",
+            "e2e/integration_web": "e2e-linux-integration",
+            "e2e/ios_example": "flutter-full.yaml",
+            "e2e/ios_framework": "flutter-full.yaml",
+            "e2e/ios_lock_refusals": "quick",
+            "e2e/ios_mixed": "flutter-full.yaml",
+            "e2e/ios_path_plugin": "e2e-linux-small",
+            "e2e/ios_plugin_matrix": "flutter-full.yaml",
+            "e2e/ios_pods": "e2e-linux-small",
+            "e2e/ios_spm": "flutter-full.yaml",
+            "e2e/ios_spm_model": "flutter-full.yaml",
+            "e2e/linux_example": "e2e-linux-examples",
+            "e2e/macos_example": "flutter-full.yaml",
+            "e2e/min_versions": "e2e-linux-integration",
+            "e2e/multi_window_example": "flutter-full.yaml",
+            "e2e/plugin_example": "flutter-full.yaml",
+            "e2e/podfile_lock_red": "unit-tests",
+            "e2e/pub_cycle_breaks": "flutter-full.yaml",
+            "e2e/pub_flutter_shape_red": "unit-tests",
+            "e2e/pub_hosted_escape": "e2e-linux-small",
+            "e2e/pub_scc": "e2e-linux-examples",
+            "e2e/pub_sources": "e2e-linux-small",
+            "e2e/pubspec_assets": "e2e-linux-small",
+            "e2e/repro_canary": "quick",
+            "e2e/run_home": "e2e-linux-integration",
+            "e2e/smoke": "e2e-linux-small",
+            "e2e/swiftpm_model_reader": "e2e-linux-small",
+            "e2e/web_example": "e2e-linux-small",
+            "e2e/windows_example": "e2e-windows",
+            "e2e/xtool_sdk_invalid": "unit-tests",
+        },
+        "parts_of_others": [
+            # Examples that no workflow ran before this table either.
+            "e2e/_overlay_tests/link_hooks",
+            "e2e/_overlay_tests/native_assets_synthetic",
+            "e2e/ios_plugin_matrix/google_sign_in_app",
+        ],
     },
     "flutter-full.yaml": {
         "not_needed": {
@@ -148,10 +208,36 @@ def folder_problems(have, workspaces, absent):
     return out
 
 
+def leg_problems(jobs):
+    """Conditions on a matrix value that no entry of the job's matrix has."""
+    out = []
+    for name, job in jobs.items():
+        matrix = (job.get("strategy") or {}).get("matrix")
+        # A matrix made by an expression is not known here.
+        if not isinstance(matrix, dict) or any(isinstance(v, str) for v in matrix.values()):
+            continue
+        entries = [matrix] + matrix.get("include", [])
+        for part in [job] + job.get("steps", []):
+            for key, value in re.findall(r"matrix\.(leg|part|shard) *[!=]= *'([^']*)'", str(part.get("if", ""))):
+                have = {str(v) for e in entries if key in e for v in (e[key] if isinstance(e[key], list) else [e[key]])}
+                if value not in have:
+                    out.append(f"{name}: no entry of the matrix has {key} `{value}`, which `{part.get('name', 'the job')}` asks for")
+    return out
+
+
 def elsewhere_problems(jobs, elsewhere, in_matrices, not_needed):
     """Workspaces outside the matrices whose job does not mention them in a step, or does not gate."""
     out = []
     for w, job in elsewhere.items():
+        if job.endswith(".yaml"):
+            path = ROOT / ".github" / "workflows" / job
+            base = w.rpartition("/")[2]
+            lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+            if not any(re.search(rf"(?<![\w-]){re.escape(base)}(?![\w-])", x) for x in lines if not x.lstrip().startswith("#")):
+                out.append(f"{job} does not name the workspace {w}")
+            if w in in_matrices:
+                out.append(f"elsewhere: {w} is in a matrix")
+            continue
         steps = jobs.get(job, {}).get("steps", [])
         text = "\n".join(str(s.get(k, "")) for s in steps for k in ("run", "working-directory", "env"))
         if job in not_needed or not re.search(re.escape(w) + r"(?![\w-])", text):
@@ -240,7 +326,7 @@ def read_spec(folder):
 def check(name, conf):
     """All problems of one workflow file."""
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))["jobs"]
-    fails = needs_problems(jobs, conf["not_needed"])
+    fails = needs_problems(jobs, conf["not_needed"]) + leg_problems(jobs)
     for job, key in conf.get("targets", {}).items():
         include = jobs[job]["strategy"]["matrix"]["include"]
         if len({e[key] for e in include}) != len(include):
@@ -266,9 +352,15 @@ def check(name, conf):
         fails += [f"{job}: {p}" for p in command_problems(include, lambda f: list(read_spec(module / f)))]
     elsewhere = conf["elsewhere"]
     fails += elsewhere_problems(jobs, elsewhere, set().union(*matrices.values()), conf["not_needed"])
+    nowhere = workspaces - set(elsewhere) - set().union(*matrices.values())
     for job, (_, absent) in conf["folders"].items():
+        if absent is None:
+            fails += [f"{job}: {f} is no workspace" for f in sorted(matrices[job] - workspaces)]
+            continue
+        nowhere = set()
         named = {w if w in (".", "dev", "tools") else f"e2e/{w}" for w in absent}
         fails += [f"{job}: {p}" for p in folder_problems(matrices[job], workspaces - set(elsewhere), named)]
+    fails += [f"the workspace {w} is in no matrix and not in `elsewhere`" for w in sorted(nowhere)]
     for spec in sorted(module.glob("e2e/*/e2e.yaml")):
 
         def read(path, base=spec.parent):
@@ -289,6 +381,10 @@ def selftest():
 
     def jobs(*needs):
         return {"a": {}, "b": {}, "extra": {}, "conclusion": {"needs": list(needs)}}
+
+    def legs(*names):
+        steps = [{"if": f"always() && matrix.leg == '{n}'"} for n in names]
+        return {"j": {"strategy": {"matrix": {"include": [{"leg": "a"}, {"leg": "b"}]}}, "steps": steps}}
 
     build = 'load("//x:defs.bzl", "dart_test")\n\ndart_test(\n    name = "first",\n)\n\ngo_binary(\n    name = "bin",\n)\n\n'
     build += 'dart_test(\n    name = "odd",\n)\n\nexports_files(["a"])\n\ndart_test(name = "short")\n'
@@ -314,6 +410,10 @@ def selftest():
         ("a stale folder exception", folder_problems({"a", "b"}, {"a", "b"}, {"b": ""}), False),
         ("a step elsewhere", elsewhere_problems({"a": {"steps": [{"run": "cd e2e/x && bazel test //..."}]}}, {"e2e/x": "a"}, set(), {}), True),
         ("a step that is gone", elsewhere_problems({"a": {"steps": [{"run": "cd e2e/x_y"}]}}, {"e2e/x": "a"}, set(), {}), False),
+        ("a step in another workflow", elsewhere_problems({}, {"e2e/ios_pods": "flutter-full.yaml"}, set(), {}), True),
+        ("a step in no workflow", elsewhere_problems({}, {"e2e/nowhere": "flutter-full.yaml"}, set(), {}), False),
+        ("legs", leg_problems(legs("a", "b")), True),
+        ("a leg that is gone", leg_problems(legs("a", "c")), False),
         ("commands", command_problems(shards(("a", "x"), ("a", "y"), ("b c", None)), names), True),
         ("a missing command", command_problems(shards(("a", "x")), names), False),
         ("a command twice", command_problems(shards(("a", "x y"), ("a", "y")), names), False),
