@@ -5,11 +5,9 @@
 #
 # WHAT RUNS WHERE: branch and pull-request pushes run every job below (the
 # Windows job on a pull request only when `changes` finds a file it can read),
-# with the repository cache per OS from setup-bazel and a restore of the newest
-# Bazel disk-cache entry per shard (see CACHES: nothing saves one any more). The
-# nightly
-# schedule run executes the same jobs uncached (no disk-cache restore and no
-# save of any kind; the content-addressed repository cache still restores).
+# with a restore of the newest Bazel disk-cache entry of the shard (see CACHES).
+# The nightly schedule run executes the same jobs uncached (no disk-cache
+# restore and no save of any kind).
 # A release pushes no tag run. The release gate (release.yaml) reuses this
 # workflow's passing nightly run on the tagged commit when there is one.
 # Otherwise it dispatches this workflow on the tag, which runs every job below
@@ -30,31 +28,31 @@
 #     min_versions' iOS/macOS legs against the Apple version floor, plus
 #     pub_scc's iOS simulator bundle and plugin registrant check
 #   e2e-macos-toolchain: smoke workspace (toolchain resolution, all platforms)
-#   unit-tests:          root unit tests, plus the digest-mismatch red fetch
+#   unit-tests:          root unit tests in two parts, plus (part 1) the digest-mismatch red fetch
 #     (e2e/digest_mismatch, expected to fail on Bazel's checksum error), the
 #     xtool red fetch (e2e/xtool_sdk_invalid, expected to fail on the
 #     nonexistent bundle path) and the pubspec-shape red fetches
 #     (e2e/pub_flutter_shape_red, expected to fail on the malformed
 #     `flutter.assets`/`flutter.fonts` sections and the unreadable
 #     `environment.sdk` constraints)
-#   e2e-linux-app:       hello_world, codegen
-#   e2e-linux-small:     four legs. `tools`: ffi_plugin_example, build_hooks,
-#     build_runner, pub_sources, pub_hosted_escape. `web`: web_example. `smoke`: smoke,
-#     dual_hub, pubspec_assets, ffi_example. `apple`: the Apple model's Linux half: e2e/ios_pods analysed
-#     (debug, and the device apps in release and profile) and its Dart
-#     program compiled, on both Flutter lines, e2e/apple_pin's pin in its
-#     container, e2e/ios_lock_refusals' Linux commands (apps beside
-#     refused plugins), and e2e/ios_path_plugin's (a plugin of the workspace:
-#     its analyses on both lines and its refusals)
+#   e2e-linux-app:       hello_world, codegen (a leg each)
+#   e2e-linux-small:     eight legs. `tools`: build_hooks, pub_sources, pub_hosted_escape. `ffi`:
+#     ffi_plugin_example, ffi_example. `web js` and `web wasm`: the two commands of web_example's
+#     spec. `smoke`: smoke, dual_hub, pubspec_assets. `apple`: the Apple model's Linux half:
+#     e2e/ios_pods analysed (debug, and the device apps in release and profile) and its Dart
+#     program compiled, on both Flutter lines, and e2e/ios_path_plugin's (a plugin of the
+#     workspace: its analyses on both lines and its refusals). `apple_pin`: e2e/apple_pin's pin in
+#     its container. `refusals`: e2e/ios_lock_refusals' Linux commands (apps beside refused
+#     plugins), build_runner
 #   e2e-linux-examples:  linux_example, cross_compile_example, pub_scc
-#     (2-cycle Android APK + 3-cycle Dart test)
+#     (2-cycle Android APK + 3-cycle Dart test), in two legs
 #   e2e-linux-integration: integration_web, integration_linux,
 #     federated_plugins, min_versions (Dart app, kernel and dart_test targets
 #     plus the Android leg against every declared dependency floor; the Apple
 #     legs skip themselves via target_compatible_with), and the run_home
-#     hermeticity gate
-#   e2e-linux-android:   seven legs, one runner each: integration_android and
-#     aar_host, which boot the Android emulator (with KVM), and five legs of
+#     hermeticity gate, in two legs
+#   e2e-linux-android:   14 legs, one runner each: integration_android (three) and
+#     aar_host, which boot the Android emulator (with KVM), and ten legs of
 #     the Android workspaces that build from the Gradle model (android_agp8, android_model_red,
 #     android_modules, android_plugins, android_gradle_fallback, android_sharedprefs, android_template,
 #     stock_dev_loop), other_line, a listed line that is not the default
@@ -75,20 +73,15 @@
 # run would execute zero tests there. integration_web/integration_linux used
 # to run twice (matrix plus standalone job); now each runs once.
 #
-# CACHES: one repository cache per OS from setup-bazel (shared by every Bazel
-# job; downloads are content-addressed; the key includes the Android pins),
-# saved by main pushes on Linux and Windows only. Each shard also restores the
-# newest Bazel disk-cache entry under its prefix, but nothing saves one any
-# more: every restore in the runs measured on 2026-12-05 missed (the entries
-# were evicted by the 10 GB repository cap before the next run), so the saves
-# cost a step per job and the prune calls, and crowded out the entries that do
-# help. The disk-cache restores stay until a remote cache replaces them. No
-# job here saves the macOS repository cache (the macOS jobs run on dispatches
-# only). Scheduled (nightly) and `uncached` dispatches restore no disk cache;
-# the content-addressed repository cache (and the bazelisk cache) still
-# restore, since every fetch through them is sha256-pinned and they never
-# replay test results. The `conclusion` job prints the repository's Actions
-# cache usage (it never fails the run).
+# CACHES: no job restores a repository cache. The one entry per OS that they
+# shared held what every job downloads (4.4 GB on Linux): restoring it took 45
+# to 75 s on Linux and 325 s on Windows, where each job needs a part of it and
+# downloads that part in less (measured 2026-12-14, the same legs side by side).
+# A failed download is retried (`bazelrc` of setup-bazel). Each shard restores
+# the newest Bazel disk-cache entry under its prefix, and pushes to main save
+# one for e2e-linux-app and e2e-linux-integration. Scheduled (nightly) and
+# `uncached` dispatches restore no disk cache. The `conclusion` job prints the repository's Actions cache
+# usage (it never fails the run).
 permissions:
   actions: write
   contents: read
@@ -104,8 +97,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   # Nightly uncached run: every job rebuilds and re-executes everything with
   # no disk-cache restore and no save, so a green push run cannot be warm
-  # cache replay alone. The repository cache (content-addressed downloads
-  # only; it never replays test results) still restores.
+  # cache replay alone.
   schedule:
     - cron: "0 5 * * *"
   workflow_dispatch:
@@ -154,14 +146,6 @@ concurrency:
   # leave the release gate waiting on a cancelled run. Runs on main are not
   # cancelled in progress either. Branch and PR pushes still cancel superseded runs.
   cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/main' }}
-env:
-  BAZEL_REPOSITORY_CACHE_KEY_FILES: |
-    - rules_flutter/MODULE.bazel
-    - rules_flutter/MODULE.bazel.lock
-    - rules_flutter/e2e/*/MODULE.bazel
-    - rules_flutter/flutter/private/versions.bzl
-    # The Android pins: a new pin starts a new entry, which a main push saves.
-    - rules_flutter/e2e/**/android_model.json
 jobs:
   # A rehearsal, not a gate: the release's `tools` jobs (prebuilt-tools.yaml, the
   # same workflow the release calls) on the five host platforms, then
@@ -205,9 +189,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: false
           bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
             # The patch edits .bzl files an extension loads, so every lockfile
             # is stale for this checkout: the experiment runs without one.
             common --lockfile_mode=off
@@ -285,8 +271,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: false
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
         continue-on-error: true
@@ -358,8 +347,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: false
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
         continue-on-error: true
@@ -388,7 +380,17 @@ jobs:
     defaults:
       run:
         working-directory: rules_flutter
-    name: Unit tests
+    # `Unit tests` is the proof job of push_skip.sh: every part has to be green.
+    name: Unit tests (part ${{ matrix.part }})
+    # Two runners, split as the flake sweep is: part 1 takes every package that part 2 does not name.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: 1
+            targets: //... -//flutter/tests/...
+          - part: 2
+            targets: //flutter/tests/...
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
@@ -404,8 +406,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
         continue-on-error: true
@@ -420,36 +425,43 @@ jobs:
           case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
           mkdir -p "$dir"
           printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
+      - name: bazel test (root unit tests)
+        env:
+          TARGETS: ${{ matrix.targets }}
+        # shellcheck disable=SC2086 # several patterns
+        run: bazel test --test_output=errors "--build_event_json_file=${RUNNER_TEMP}/unit_bep.json" -- $TARGETS
       # Default strategy selection must pick linux-sandbox: Bazel falls back to
-      # processwrapper-sandbox when the runner blocks user namespaces. Uncached
-      # on a scratch output base so at least one spawn really runs.
+      # processwrapper-sandbox when the runner blocks user namespaces. One test
+      # runs again without any cache, so at least one spawn is real; the tests of the step before count too.
       - name: Prove sandboxed actions run under linux-sandbox
         run: |
-          base="${RUNNER_TEMP}/sandbox_proof_base"
           bep="${RUNNER_TEMP}/sandbox_proof_bep.json"
-          trap 'bazel "--output_base=${base}" shutdown' EXIT
-          bazel "--output_base=${base}" test //flutter/private/tools:sha256_test --disk_cache= --nocache_test_results "--build_event_json_file=${bep}"
-          python3 - "$bep" <<'PY'
+          bazel test //flutter/private/tools:sha256_test --nocache_test_results "--build_event_json_file=${bep}"
+          python3 - "$bep" "${RUNNER_TEMP}/unit_bep.json" <<'PY'
           import json, sys
-          counts = {}
-          for line in open(sys.argv[1]):
-              summary = json.loads(line).get("buildMetrics", {}).get("actionSummary", {})
-              for runner in summary.get("runnerCount", []):
-                  counts[runner["name"]] = counts.get(runner["name"], 0) + int(runner.get("count", 0))
-          print("runnerCount:", counts)
-          if counts.get("processwrapper-sandbox", 0) != 0:
-              sys.exit("processwrapper-sandbox spawns: %d" % counts["processwrapper-sandbox"])
-          if counts.get("linux-sandbox", 0) < 1:
-              sys.exit("no linux-sandbox spawns")
+          for path in sys.argv[1:]:
+              counts = {}
+              for line in open(path):
+                  summary = json.loads(line).get("buildMetrics", {}).get("actionSummary", {})
+                  for runner in summary.get("runnerCount", []):
+                      counts[runner["name"]] = counts.get(runner["name"], 0) + int(runner.get("count", 0))
+              print(path, "runnerCount:", counts)
+              if not counts:
+                  sys.exit("no runnerCount")
+              if counts.get("processwrapper-sandbox", 0) != 0:
+                  sys.exit("processwrapper-sandbox spawns: %d" % counts["processwrapper-sandbox"])
+              # The first file only: every action of the other may come from a cache.
+              if path == sys.argv[1] and counts.get("linux-sandbox", 0) < 1:
+                  sys.exit("no linux-sandbox spawns")
           PY
-      - name: bazel test //... (root unit tests)
-        run: bazel test //... --test_output=errors
+      # The steps from here on are not split: they run in part 1 only.
       # Lint-baseline red path: //flutter/tests/lint_baseline_fixture:red is a
       # manual flutter_library with one unbaselined avoid_print diagnostic.
       # Testing a library with no test targets exits 4 when dart_analyze
       # succeeds, so both 0 and 4 count as an unexpected pass; both summary
       # and source modes must fail with the baseline verdict.
       - name: Unbaselined lint diagnostic fails analysis
+        if: matrix.part == '1'
         run: |
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
@@ -479,23 +491,28 @@ jobs:
       # Digest red paths: e2e/digest_mismatch pins each failing fetch to its
       # checksum or shape diagnostic, then proves the correct digests build.
       - name: Run e2e/digest_mismatch
+        if: matrix.part == '1'
         run: bazel run //tools/e2e_runner -- --workspace=e2e/digest_mismatch --bazel=bazel
       # Xtool red path: the invalid darwin.artifactbundle path must fail on the
       # path diagnostic before any LLVM download starts.
       - name: Run e2e/xtool_sdk_invalid
+        if: matrix.part == '1'
         run: bazel run //tools/e2e_runner -- --workspace=e2e/xtool_sdk_invalid --bazel=bazel
       # Pubspec-shape red paths: each malformed pubspec fails on its own refusal.
       - name: Run e2e/pub_flutter_shape_red
+        if: matrix.part == '1'
         run: bazel run //tools/e2e_runner -- --workspace=e2e/pub_flutter_shape_red --bazel=bazel
       # Podfile.lock evaluation red path: the tab-indented fixture fails at hub
       # evaluation on the reader's tab refusal.
       - name: Run e2e/podfile_lock_red
+        if: matrix.part == '1'
         run: bazel run //tools/e2e_runner -- --workspace=e2e/podfile_lock_red --bazel=bazel
       # CocoaPods unmapped pod red path: deps_pods_unmapped carries no mapping
       # and no ignore entry for BigInt, so querying the spoke fails at fetch
       # time. Only this portable command runs here; the macOS simulator
       # commands of the spec run in full.yaml.
       - name: Run e2e/integration_ios (CocoaPods unmapped pod red path)
+        if: matrix.part == '1'
         run: bazel run //tools/e2e_runner -- --workspace=e2e/integration_ios --command="CocoaPods unmapped pod red path" --bazel=bazel
       # Compile-soundness red path: the entrypoint imports a sibling that
       # exists on disk but is never declared, so executing the compile must
@@ -504,6 +521,7 @@ jobs:
       # frontend_server crash or a refactor that stops checking directives
       # cannot pass as red.
       - name: Undeclared-import compile fails on the guard refusal
+        if: matrix.part == '1'
         run: |
           if out=$(bazel build //flutter/tests:_compile_api_build_negative 2>&1); then
             echo "$out"
@@ -523,6 +541,7 @@ jobs:
       # succeeds fails the job, and so does a failure that does not name the
       # refusal, so a compiler crash cannot pass as red.
       - name: Undeclared-input compile negatives fail on the refusal
+        if: matrix.part == '1'
         run: |
           if out=$(bazel build //flutter/tests:_compile_api_build_negative_incremental 2>&1); then
             echo "$out"
@@ -544,6 +563,7 @@ jobs:
       # message, so a compiler crash cannot pass as red. Both compilers are
       # covered: the default dart2wasm target and its dart2js twin.
       - name: Web-guard hostile imports fail on the guard refusal
+        if: matrix.part == '1'
         run: |
           for target in \
             //flutter/tests:_web_guard_hostile_file \
@@ -571,6 +591,7 @@ jobs:
       # shipped in the release archive (including @rules_flutter//lint) loads
       # cleanly against the declared floor graph.
       - name: Release archive packages load against min_versions floor
+        if: matrix.part == '1'
         run: |
           archive_dir="$(mktemp -d)"
           trap '(cd e2e/min_versions 2>/dev/null && bazel shutdown) >/dev/null 2>&1 || true; rm -rf "$archive_dir"' EXIT
@@ -591,7 +612,16 @@ jobs:
     defaults:
       run:
         working-directory: rules_flutter
-    name: Flake sweep (root unit tests, pull requests)
+    name: Flake sweep (root unit tests, pull requests, part ${{ matrix.part }})
+    # Two runners (one took 10.6 min, 2026-12-14). Part 1 takes every package that part 2 does not name.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: 1
+            targets: //... -//flutter/tests/...
+          - part: 2
+            targets: //flutter/tests/...
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.flutter == 'true'
     runs-on: ubuntu-latest
@@ -609,8 +639,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: false
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: Restore disk cache
         continue-on-error: true
         uses: actions/cache/restore@v4
@@ -624,11 +657,13 @@ jobs:
           case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
           mkdir -p "$dir"
           printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
-      - name: bazel test //... 5x flake sweep (root unit tests)
+      - name: bazel test 5x flake sweep (root unit tests)
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/flake_sweep.log"
-          bazel test //... --flaky_test_attempts=1 --runs_per_test=5 --runs_per_test_detects_flakes --nocache_test_results --test_tag_filters=-manual --test_output=errors 2>&1 | tee "$log"
+          bazel test --flaky_test_attempts=1 --runs_per_test=5 --runs_per_test_detects_flakes --nocache_test_results --test_tag_filters=-manual --test_output=errors -- $TARGETS 2>&1 | tee "$log"
           if grep -E '(^|[[:space:]])FLAKY([,[:space:]]|$)' "$log"; then
             echo "::error::a test was FLAKY across 5 runs"
             exit 1
@@ -640,7 +675,16 @@ jobs:
     defaults:
       run:
         working-directory: rules_flutter
-    name: E2E Linux app (hello_world, codegen)
+    name: E2E Linux app (${{ matrix.leg }})
+    # Two runners: without a disk cache (the nightly) the two took 11.5 min on one.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: hello_world
+            shard: linux-app
+          - leg: codegen
+            shard: linux-codegen
     runs-on: ubuntu-latest
     # Lost runners, 2026-12-03 to 05 (check-run annotation "lost communication with the
     # server", 50-56 min, no log): 5 of ~1500 Flutter CI job runs, on this job, `E2E Linux
@@ -654,10 +698,12 @@ jobs:
       GUARD_MIN_AVAIL_MB: "250"
       WITH_TIMEOUT: "1200"
       DISK_CACHE_DIR: ~/.cache/bazel-disk
-      DISK_CACHE_SHARD: linux-app
+      DISK_CACHE_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: ${{ matrix.leg == 'hello_world' && 'start' || 'never' }}
       - name: Enable Linux sandbox user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Set disk cache key
@@ -666,8 +712,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
         continue-on-error: true
@@ -675,13 +724,20 @@ jobs:
         with:
           path: ${{ env.DISK_CACHE_DIR }}
           key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
+          restore-keys: |
+            ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
+            ff-disk-${{ runner.os }}-linux-app-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
           case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
           mkdir -p "$dir"
           printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
+      - name: Wait for the Android packages
+        if: matrix.leg == 'hello_world'
+        uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: wait
       - name: Disk report (before first workspace)
         if: always()
         uses: ./rules_flutter/.github/actions/disk-report
@@ -692,6 +748,7 @@ jobs:
       # workspace in isolation, rejects Bazel exit code 4, and enforces
       # min_tests_executed.
       - name: Run e2e/hello_world
+        if: matrix.leg == 'hello_world'
         timeout-minutes: 25
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/hello_world --bazel=bazel
       # Nightly only: 10 runs of every flutter_test target in a random case
@@ -700,12 +757,12 @@ jobs:
       # Only flutter_test and flutter_prebuilt_test targets take the seed
       # argument; the rest of the workspace is covered by the run above.
       - name: Disk report (after e2e/hello_world)
-        if: always()
+        if: always() && matrix.leg == 'hello_world'
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/hello_world
       - name: bazel test flutter_test targets 10x flake sweep (e2e/hello_world, nightly)
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && matrix.leg == 'hello_world'
         working-directory: rules_flutter/e2e/hello_world
         timeout-minutes: 120
         run: |
@@ -718,17 +775,19 @@ jobs:
             exit 1
           fi
       - name: Run e2e/codegen
+        if: matrix.leg == 'codegen'
         timeout-minutes: 25
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/codegen --bazel=bazel
       # `bazel run <flutter_test> -- --update-goldens` on a scratch copy of
       # e2e/codegen: a stale PNG fails the test, the update rewrites it, and
       # the test then passes.
       - name: Check --update-goldens rewrites a stale golden (e2e/codegen)
+        if: matrix.leg == 'codegen'
         timeout-minutes: 25
         working-directory: rules_flutter/e2e/codegen
         run: ../../.github/scripts/with_resource_sampler.sh bazel run //:update_goldens_check -- --bazel=bazel
       - name: Disk report (after e2e/codegen)
-        if: always()
+        if: always() && matrix.leg == 'codegen'
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/codegen
@@ -753,23 +812,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # Runner-loss guard: see `e2e-linux-app`.
-    # Four legs, one runner each, by the step times of 2026-12-13 (two legs of
-    # 15 min before, the longest of a pull request beside Windows): `tools` runs
-    # the FFI plugin, hook and build_runner workspaces, `web` web_example, `smoke` the
-    # smoke workspace, dual_hub, the asset check and ffi_example, `apple` the
-    # Apple model's Linux half. Every workspace runs in exactly one leg.
+    # One runner per leg, split so that none works longer than about 5 min (four
+    # legs took 10 min each, 2026-12-14). Every workspace runs in exactly one leg,
+    # web_example in two, by the commands of its spec.
     strategy:
       fail-fast: false
       matrix:
         include:
           - leg: tools
             shard: linux-small-tools
-          - leg: web
+          - leg: ffi
+            shard: linux-small-ffi
+          # web_example compiles 15 web apps: two runners, by the commands of its spec.
+          - leg: web js
             shard: linux-small-web
+            folders: e2e/web_example
+            commands: js
+          - leg: web wasm
+            shard: linux-small-web
+            folders: e2e/web_example
+            commands: wasm
           - leg: smoke
             shard: linux-small-smoke
           - leg: apple
             shard: linux-small-apple
+          - leg: apple_pin
+            shard: linux-small-apple-pin
+          - leg: refusals
+            shard: linux-small-refusals
     env:
       GUARD_MIN_AVAIL_MB: "250"
       WITH_TIMEOUT: "1500"
@@ -778,6 +848,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: ${{ matrix.leg == 'tools' && 'start' || 'never' }}
       - name: Enable Linux sandbox user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Set disk cache key
@@ -786,8 +858,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
         continue-on-error: true
@@ -802,6 +877,11 @@ jobs:
           case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
           mkdir -p "$dir"
           printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
+      - name: Wait for the Android packages
+        if: matrix.leg == 'tools'
+        uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: wait
       # Offline hermeticity proof: with MODULE.bazel.lock removed, an empty
       # repository cache, and pub.dev + storage.googleapis.com blocked, fetching
       # local_toolchains and local_linux-x64's dart_sdk_files (fake_sdk omits
@@ -845,19 +925,19 @@ jobs:
           label: after e2e/dual_hub
       - name: Run e2e/ffi_plugin_example
         timeout-minutes: 27
-        if: matrix.leg == 'tools'
+        if: matrix.leg == 'ffi'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ffi_plugin_example --bazel=bazel
       - name: Disk report (after e2e/ffi_plugin_example)
-        if: always() && matrix.leg == 'tools'
+        if: always() && matrix.leg == 'ffi'
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/ffi_plugin_example
       - name: Run e2e/web_example
         timeout-minutes: 27
-        if: matrix.leg == 'web'
-        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/web_example --bazel=bazel
+        if: startsWith(matrix.leg, 'web ')
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=${{ matrix.folders }} --bazel=bazel "--command=${{ matrix.commands }}"
       - name: Disk report (after e2e/web_example)
-        if: always() && matrix.leg == 'web'
+        if: always() && startsWith(matrix.leg, 'web ')
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/web_example
@@ -865,10 +945,6 @@ jobs:
         timeout-minutes: 27
         if: matrix.leg == 'tools'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_hooks --bazel=bazel
-      - name: Run e2e/build_runner
-        timeout-minutes: 27
-        if: matrix.leg == 'tools'
-        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_runner --bazel=bazel
       - name: Run e2e/pub_sources
         timeout-minutes: 27
         if: matrix.leg == 'tools'
@@ -879,10 +955,10 @@ jobs:
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pubspec_assets --bazel=bazel
       - name: Run e2e/ffi_example
         timeout-minutes: 27
-        if: matrix.leg == 'smoke'
+        if: matrix.leg == 'ffi'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ffi_example --bazel=bazel
       - name: Disk report (after e2e/ffi_example)
-        if: always() && matrix.leg == 'smoke'
+        if: always() && matrix.leg == 'ffi'
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/ffi_example
@@ -909,29 +985,6 @@ jobs:
           "--command=Flutter 3.50.1, the app's Dart program compiles on Linux, in release"
           "--command=Flutter 3.50.1, the app's Dart program compiles on Linux, in profile"
           "--command=a model written for another version of a plugin is refused"
-      # Apps that use no plugin, from locks with plugins the rules refuse on Apple targets (a macOS
-      # side without `swift_package_resolved`, a podspec with resources), and the README's
-      # own-registrant example: with a macOS execution platform, as on a Mac, they analyse and
-      # their tests pass, and each refusal fires where a build reaches the plugin, on both
-      # Flutter lines. The simulator builds run on Flutter Full's macOS leg.
-      - name: Run e2e/ios_lock_refusals (its Linux commands)
-        timeout-minutes: 27
-        if: matrix.leg == 'apple'
-        run: >
-          .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_lock_refusals --bazel=bazel
-          "--command=the apps without plugins analyse with a macOS execution platform"
-          "--command=the tests analyse with a macOS execution platform"
-          "--command=the tests pass on this host"
-          "--command=a wildcard build of the workspace with the README example succeeds on this host"
-          "--command=a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
-          "--command=an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
-          "--command=an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
-          "--command=Flutter 3.50.1, the tests pass on this host"
-          "--command=Flutter 3.50.1, the apps without plugins analyse with a macOS execution platform"
-          "--command=Flutter 3.50.1, the tests analyse with a macOS execution platform"
-          "--command=Flutter 3.50.1, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
-          "--command=Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
-          "--command=Flutter 3.50.1, an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
       # A plugin of the workspace taken by `path:` (docs/apple-model.md): e2e/ios_path_plugin's
       # graph analyses on both Flutter lines (the debug apps, one with every pod in its binary, and
       # the device app in release and profile), and its refusals fire by name: Info.plist entries,
@@ -981,14 +1034,14 @@ jobs:
       # writes, so a stock Flutter of the app's line runs that first; the pin needs no iOS
       # artifacts in the container. Flutter Full's macOS legs pin the same app without Docker.
       - name: Stock Flutter 3.47.7 and flutter pub get (e2e/apple_pin)
-        if: matrix.leg == 'apple'
+        if: matrix.leg == 'apple_pin'
         working-directory: rules_flutter/e2e/apple_pin
         run: |
           git clone --quiet --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           "$RUNNER_TEMP/flutter/bin/flutter" --suppress-analytics pub get --enforce-lockfile
       - name: Run e2e/apple_pin (the pin in its container)
         timeout-minutes: 27
-        if: matrix.leg == 'apple'
+        if: matrix.leg == 'apple_pin'
         env:
           TMPDIR: ${{ runner.temp }}
           APPLE_PIN_CACHE_DIR: ${{ runner.temp }}/apple_pin
@@ -1017,6 +1070,33 @@ jobs:
         timeout-minutes: 27
         if: matrix.leg == 'tools'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pub_hosted_escape --bazel=bazel
+      # Apps that use no plugin, from locks with plugins the rules refuse on Apple targets (a macOS
+      # side without `swift_package_resolved`, a podspec with resources), and the README's
+      # own-registrant example: with a macOS execution platform, as on a Mac, they analyse and
+      # their tests pass, and each refusal fires where a build reaches the plugin, on both
+      # Flutter lines. The simulator builds run on Flutter Full's macOS leg.
+      - name: Run e2e/ios_lock_refusals (its Linux commands)
+        timeout-minutes: 27
+        if: matrix.leg == 'refusals'
+        run: >
+          .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_lock_refusals --bazel=bazel
+          "--command=the apps without plugins analyse with a macOS execution platform"
+          "--command=the tests analyse with a macOS execution platform"
+          "--command=the tests pass on this host"
+          "--command=a wildcard build of the workspace with the README example succeeds on this host"
+          "--command=a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
+          "--command=an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
+          "--command=Flutter 3.50.1, the tests pass on this host"
+          "--command=Flutter 3.50.1, the apps without plugins analyse with a macOS execution platform"
+          "--command=Flutter 3.50.1, the tests analyse with a macOS execution platform"
+          "--command=Flutter 3.50.1, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
+          "--command=Flutter 3.50.1, an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
+      - name: Run e2e/build_runner
+        timeout-minutes: 27
+        if: matrix.leg == 'refusals'
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_runner --bazel=bazel
       - name: Report cache sizes
         if: always()
         run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
@@ -1027,17 +1107,28 @@ jobs:
     defaults:
       run:
         working-directory: rules_flutter
-    name: E2E Linux integration (web, linux, min_versions)
+    name: E2E Linux integration (${{ matrix.leg }})
+    # Two runners: without a disk cache (the nightly) all of it took 10.8 min on one.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: web, linux
+            shard: linux-integration
+          - leg: min_versions, run_home
+            shard: linux-min-versions
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       GUARD_MIN_AVAIL_MB: "250"
       WITH_TIMEOUT: "1200"
       DISK_CACHE_DIR: ~/.cache/bazel-disk
-      DISK_CACHE_SHARD: linux-integration
+      DISK_CACHE_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: ${{ matrix.leg == 'min_versions, run_home' && 'start' || 'never' }}
       - name: Enable Linux sandbox user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Set disk cache key
@@ -1046,8 +1137,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
         continue-on-error: true
@@ -1055,46 +1149,58 @@ jobs:
         with:
           path: ${{ env.DISK_CACHE_DIR }}
           key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
+          restore-keys: |
+            ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
+            ff-disk-${{ runner.os }}-linux-integration-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
           case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
           mkdir -p "$dir"
           printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
+      - name: Wait for the Android packages
+        if: matrix.leg == 'min_versions, run_home'
+        uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: wait
       - name: Disk report (before first workspace)
         if: always()
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: before first workspace
       - name: Run e2e/integration_web
+        if: matrix.leg == 'web, linux'
         timeout-minutes: 25
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/integration_web --bazel=bazel
       - name: Disk report (after e2e/integration_web)
-        if: always()
+        if: always() && matrix.leg == 'web, linux'
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/integration_web
       - name: Run e2e/integration_linux
+        if: matrix.leg == 'web, linux'
         timeout-minutes: 25
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/integration_linux --bazel=bazel
       - name: Disk report (after e2e/integration_linux)
-        if: always()
+        if: always() && matrix.leg == 'web, linux'
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/integration_linux
       - name: Run e2e/federated_plugins
+        if: matrix.leg == 'web, linux'
         timeout-minutes: 25
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/federated_plugins --bazel=bazel
       - name: Run e2e/min_versions
+        if: matrix.leg == 'min_versions, run_home'
         timeout-minutes: 25
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/min_versions --bazel=bazel
       - name: Disk report (after e2e/min_versions)
-        if: always()
+        if: always() && matrix.leg == 'min_versions, run_home'
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/min_versions
       - name: run_home hermeticity gate (RT37-flutter:02)
+        if: matrix.leg == 'min_versions, run_home'
         working-directory: rules_flutter/e2e/run_home
         run: ./run_home_test.sh
       - name: Report cache sizes
@@ -1132,56 +1238,98 @@ jobs:
     # One leg per runner: the emulator legs lost their runner ("received a
     # shutdown signal", no log) in 4 of 8 runs at the first emulator test, and
     # a lost runner now costs one workspace and a rerun of one job. The
-    # Gradle-model workspaces boot no emulator and share five legs.
+    # Gradle-model workspaces boot no emulator and share ten legs.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - leg: integration_android
+          # Three app models with a build of their own, each tested on an emulator: three runners, by
+          # the commands of the spec (12.1 min as one leg, 9.4 for two of them, 2026-12-14).
+          - leg: integration_android app
             shard: android-integration
             # No leg is routed to the Xeon (xeon_route_test.py); `false` keeps `matrix.xeon` defined.
             xeon: false
-            workspaces: integration_android
+            folders: e2e/integration_android
+            commands: build test
+            emulator: true
+            timeout: 40
+          - leg: integration_android flavored
+            shard: android-integration
+            folders: e2e/integration_android
+            commands: build_flavored test_flavored
+            emulator: true
+            timeout: 40
+          - leg: integration_android sub
+            shard: android-integration
+            folders: e2e/integration_android
+            commands: build_sub test_sub drive_pass drive_fail
+            emulator: true
             timeout: 40
           - leg: aar_host
             shard: android-aar-host
-            workspaces: aar_host
+            folders: e2e/aar_host
+            emulator: true
             timeout: 30
           # The Gradle-model workspaces were one leg of nine workspaces run one
-          # after another (1348 s median); five legs, one runner each, balanced
-          # by the per-workspace times of run 47515421216 (s: plugins 474, template
-          # 400, other_line 377, fallback 248, modules ~180, stock_dev_loop 140,
-          # sharedprefs 131, model_red ~100, agp8 24). Each workspace runs in
-          # exactly one leg.
+          # after another (1348 s median); ten legs now, one runner each. The three longest
+          # workspaces (9 to 10 min cold, 2026-12-14) run in two legs, by the commands of their
+          # specs; ci_parts_test.py checks that the legs have all of them.
           - leg: gradle models 1
             shard: android-models-1
-            workspaces: android_plugins android_agp8 android_model_red
+            folders: e2e/android_plugins
+            commands: list_debug_release test_debug_release
+            timeout: 40
+          - leg: gradle models 7
+            shard: android-models-1
+            folders: e2e/android_plugins
+            commands: list_profile test_profile
             timeout: 40
           - leg: gradle models 2
             shard: android-models-2
-            workspaces: other_line stock_dev_loop
+            folders: e2e/other_line
+            commands: list_android test_android
+            timeout: 40
+          - leg: gradle models 8
+            shard: android-models-2
+            folders: e2e/other_line
+            commands: list_other test_other linux_app linux_app_from_macos
             timeout: 40
           - leg: gradle models 3
             shard: android-models-3
-            workspaces: android_template android_gradle_fallback
+            folders: e2e/android_template
             timeout: 35
-          # The oldest listed line (Flutter 3.44.8, Dart 3.12.2), on a runner of its own: about as
-          # long as other_line (377 s), which no other leg has room for.
+          # The oldest listed line (Flutter 3.44.8, Dart 3.12.2).
           - leg: gradle models 4
             shard: android-models-4
-            workspaces: oldest_line
+            folders: e2e/oldest_line
+            commands: list_android test_android
+            timeout: 35
+          - leg: gradle models 9
+            shard: android-models-4
+            folders: e2e/oldest_line
+            commands: list_other test_other linux_app linux_app_from_macos
             timeout: 35
           # Split from legs 1 and 2, which took 13 min each (2026-12-13).
           - leg: gradle models 5
             shard: android-models-5
-            workspaces: android_modules android_sharedprefs
+            folders: e2e/android_modules e2e/android_sharedprefs
             timeout: 35
+          - leg: gradle models 6
+            shard: android-models-6
+            folders: e2e/stock_dev_loop e2e/android_model_red e2e/android_agp8
+            timeout: 40
+          - leg: gradle models 10
+            shard: android-models-6
+            folders: e2e/android_gradle_fallback
+            timeout: 40
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
       DISK_CACHE_SHARD: linux-${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: start
       - name: Enable Linux sandbox user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Set disk cache key
@@ -1190,7 +1338,7 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           # The runner was lost ("received a shutdown signal") a few seconds
           # after the first emulator test started in 4 of 8 runs of
@@ -1203,9 +1351,11 @@ jobs:
           # agent keep their share. Scheduling limits only: action keys are
           # unchanged.
           bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
             startup --host_jvm_args=-Xmx2g
-            build --local_resources=cpu=2
-            build --local_resources=memory=HOST_RAM*.3
+            build --local_resources=cpu=${{ matrix.emulator && '2' || '4' }}
+            build --local_resources=memory=HOST_RAM*${{ matrix.emulator && '.3' || '.6' }}
             # One emulator at a time (the workspace's .bazelrc allows two);
             # the user rc is read after it.
             test --local_test_jobs=1
@@ -1245,6 +1395,10 @@ jobs:
         env:
           AIRD_UNCACHED: ${{ inputs.uncached }}
         run: ../.github/scripts/ci_remote_cache.sh rules_flutter
+      - name: Wait for the Android packages
+        uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: wait
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -1290,10 +1444,12 @@ jobs:
       # which explains the 10 minutes more than the longest healthy leg needs: a stall costs up to 7 min of silence
       # plus a rerun of the workspace (13 min at most in the 15 healthy legs of 2026-12-06). There is no boot rule: the
       # launcher fails a slow emulator boot itself at 300 s.
-      - name: Run the workspaces (${{ matrix.workspaces }})
+      - name: Run the workspaces (${{ matrix.folders }})
         timeout-minutes: 40
         env:
-          WORKSPACES: ${{ matrix.workspaces }}
+          FOLDERS: ${{ matrix.folders }}
+          # The commands of the spec this leg runs (all of them without it).
+          COMMANDS: ${{ matrix.commands }}
           GUARD_MIN_AVAIL_MB: "250"
           # Per workspace, the watchdog and its one rerun inside it: about twice the longest healthy workspace
           # (13 min), not the 25 min it bounded before the watchdog.
@@ -1310,9 +1466,11 @@ jobs:
           # One repeat per job (the state file is shared by its workspaces); see android_stall_watchdog.sh.
           export STALL_RETRY_STATE="${RUNNER_TEMP}/android_stall_retry"
           rm -f "$STALL_RETRY_STATE"
-          for ws in $WORKSPACES; do
-            echo "::group::e2e/$ws"
-            SUMMARY_LABEL="$ws" .github/scripts/with_resource_sampler.sh .github/scripts/android_stall_watchdog.sh "$runner" --workspace="e2e/$ws" --bazel=bazel
+          only=()
+          for name in $COMMANDS; do only+=("--command=$name"); done
+          for ws in $FOLDERS; do
+            echo "::group::$ws"
+            SUMMARY_LABEL="${ws#e2e/}" .github/scripts/with_resource_sampler.sh .github/scripts/android_stall_watchdog.sh "$runner" --workspace="$ws" --bazel=bazel ${only[@]+"${only[@]}"}
             echo "::endgroup::"
           done
       # What the host holds when the leg ends, failed, cancelled or timed out: the step's own
@@ -1357,7 +1515,11 @@ jobs:
     defaults:
       run:
         working-directory: rules_flutter
-    name: E2E Linux examples (linux_example, cross_compile_example, pub_scc)
+    name: E2E Linux examples (${{ matrix.leg }})
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [linux_example, "cross_compile_example, pub_scc"]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -1373,8 +1535,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
         continue-on-error: true
@@ -1395,23 +1560,26 @@ jobs:
         with:
           label: before first workspace
       - name: Run e2e/linux_example
+        if: matrix.leg == 'linux_example'
         run: bazel run //tools/e2e_runner -- --workspace=e2e/linux_example --bazel=bazel
       - name: Disk report (after e2e/linux_example)
-        if: always()
+        if: always() && matrix.leg == 'linux_example'
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/linux_example
       - name: Run e2e/cross_compile_example
+        if: matrix.leg == 'cross_compile_example, pub_scc'
         run: bazel run //tools/e2e_runner -- --workspace=e2e/cross_compile_example --bazel=bazel
       - name: Disk report (after e2e/cross_compile_example)
-        if: always()
+        if: always() && matrix.leg == 'cross_compile_example, pub_scc'
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/cross_compile_example
       - name: Run e2e/pub_scc
+        if: matrix.leg == 'cross_compile_example, pub_scc'
         run: bazel run //tools/e2e_runner -- --workspace=e2e/pub_scc --bazel=bazel
       - name: Disk report (after e2e/pub_scc)
-        if: always()
+        if: always() && matrix.leg == 'cross_compile_example, pub_scc'
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/pub_scc
@@ -1583,31 +1751,35 @@ jobs:
     if: ${{ needs.changes.outputs.flutter == 'true' && needs.changes.outputs.windows == 'true' && needs.changes.outputs.others != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 90
-    # Two legs, one runner each: one job of 17 min was the longest of a pull request (2026-12-13).
+    # One runner per leg: one job of 17 min was the longest of a pull request (2026-12-13). In three legs
+    # the two Flutter lines still took 9.8 and hello_world 10.6 (2026-12-14), so each line has a leg,
+    # and hello_world's lockfile check, its Android targets and the rest of it have one each.
     strategy:
       fail-fast: false
       matrix:
-        leg: [hello_world, lines]
+        leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line]
     env:
       DISK_CACHE_DIR: D:/_bazel-disk
-      DISK_CACHE_SHARD: windows-${{ matrix.leg }}
+      DISK_CACHE_SHARD: windows-${{ startsWith(matrix.leg, 'hello_world') && 'hello_world' || matrix.leg }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: ${{ matrix.leg == 'windows_example' && 'never' || 'start' }}
       - name: Set disk cache key
         shell: bash
         run: |
           echo "DISK_CACHE_KEY=ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-${{ hashFiles('rules_flutter/MODULE.bazel', 'rules_flutter/MODULE.bazel.lock', 'rules_flutter/e2e/*/MODULE.bazel', 'rules_flutter/flutter/private/versions.bzl') }}" >> "$GITHUB_ENV"
-      # See the note above for the shared repository cache. The output base
-      # setup-bazel sets (D:/_bazel) takes precedence over the Windows step's
+      # The output base setup-bazel sets (D:/_bazel) takes precedence over the Windows step's
       # --output_user_root and is as short.
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
-          # One leg saves the repository cache both restore: the first to end would save only its own
-          # downloads. `lines` fetches the other leg's before it ends (its last step but one).
-          cache-save: ${{ matrix.leg == 'lines' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
+          repository-cache: false
+          cache-save: ${{ matrix.leg == 'other_line' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: Restore disk cache
         if: github.event_name != 'schedule' && !inputs.uncached
         continue-on-error: true
@@ -1623,6 +1795,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force "${{ env.DISK_CACHE_DIR }}" | Out-Null
           Add-Content ~/.bazelrc "`nbuild --disk_cache=${{ env.DISK_CACHE_DIR }}"
+      - name: Wait for the Android packages
+        if: matrix.leg != 'windows_example'
+        uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: wait
       # GitHub's windows-latest image exports ANDROID_NDK_HOME with backslashes
       # (C:\Android\...), but rules_android_ndk's _create_symlinks() strips the
       # NDK prefix with a forward-slash string match against ctx.path() output,
@@ -1655,24 +1832,44 @@ jobs:
       # target, including the non-test app, so a test-only filter wouldn't
       # stop the OOMing build action.
       # The lockfiles are made on Linux x64 (rules_dart/docs/CHORES.md, "Lock
-      # File Refresh"): prove the one of the workspace built below holds on
+      # File Refresh"): prove the one of hello_world holds on
       # Windows, where no extension of the graph may need an entry that a Linux
-      # lockfile lacks. It analyzes what the next step tests, and nothing more.
+      # lockfile lacks. It analyzes what can be tested there, and nothing more.
       - name: Lockfile holds on Windows
-        if: matrix.leg == 'hello_world'
+        if: matrix.leg == 'hello_world lockfile'
         working-directory: rules_flutter/e2e/hello_world
-        run: bazel build --nobuild --build_tests_only --lockfile_mode=error //...
+        run: bazel --output_user_root=C:/b build --nobuild --build_tests_only --lockfile_mode=error //...
       # `--keep_going` and `!cancelled()`: a failure no longer hides the ones
       # behind it. Every target that can build builds and tests, and the next
       # workspace runs after a red one, so one run lists every Windows
       # failure of the job, not the first. (Each round of this job used to
       # cost one failure.) The job is red if any step is.
-      - name: bazel test //... (e2e/hello_world)
-        if: ${{ !cancelled() && matrix.leg == 'hello_world' }}
+      #
+      # hello_world in two parts: the targets with `android` in their label, and `//...` without
+      # them, so a new target is in one of the two. The lists hold what `//...` would build: no
+      # `manual` target, and what cannot be built on Windows is skipped, not refused.
+      - name: bazel test (e2e/hello_world, the Android targets)
+        if: ${{ !cancelled() && matrix.leg == 'hello_world android' }}
+        shell: pwsh
         working-directory: rules_flutter/e2e/hello_world
-        run: bazel --output_user_root=C:/b test //... --keep_going --test_output=errors --build_tag_filters=-no-windows-ci --test_tag_filters=-no-windows-ci
+        env:
+          TARGETS: filter('android', //...) except attr('tags', 'manual', //...)
+        run: &hello-world-part |
+          $list = "$env:RUNNER_TEMP/targets.txt" -replace '\\', '/'
+          bazel --output_user_root=C:/b query "$env:TARGETS" --output_file=$list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$((Get-Content $list).Count) targets: $env:TARGETS"
+          bazel --output_user_root=C:/b test --target_pattern_file=$list --skip_incompatible_explicit_targets --keep_going --test_output=errors --build_tag_filters=-no-windows-ci --test_tag_filters=-no-windows-ci
+          exit $LASTEXITCODE
+      - name: bazel test (e2e/hello_world, all other targets)
+        if: ${{ !cancelled() && matrix.leg == 'hello_world' }}
+        shell: pwsh
+        working-directory: rules_flutter/e2e/hello_world
+        env:
+          TARGETS: //... except filter('android', //...) except attr('tags', 'manual', //...)
+        run: *hello-world-part
       - name: bazel test //... (e2e/windows_example)
-        if: ${{ !cancelled() && matrix.leg == 'lines' }}
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
         working-directory: rules_flutter/e2e/windows_example
         run: bazel --output_user_root=C:/b test //... --keep_going --test_output=errors
       # The listed line that is not the default (Flutter 3.50.1, Dart 3.14.0;
@@ -1681,22 +1878,14 @@ jobs:
       # bundle build on Linux in `e2e-linux-android`, and the APK build's JVM
       # does not fit this runner (see the hello_world step above).
       - name: bazel test //:widget_test //:web (e2e/other_line)
-        if: ${{ !cancelled() && matrix.leg == 'lines' }}
+        if: ${{ !cancelled() && matrix.leg == 'other_line' }}
         working-directory: rules_flutter/e2e/other_line
         run: bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
       # The oldest listed line (Flutter 3.44.8, Dart 3.12.2), the same two targets.
       - name: bazel test //:widget_test //:web (e2e/oldest_line)
-        if: ${{ !cancelled() && matrix.leg == 'lines' }}
+        if: ${{ !cancelled() && matrix.leg == 'oldest_line' }}
         working-directory: rules_flutter/e2e/oldest_line
         run: bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
-      # Main only: this leg's downloads are what setup-bazel saves for both legs.
-      # `build` with the aspect of `test` in .bazelrc: `test --nobuild` fetches the
-      # same and always exits 1.
-      - name: Fetch what e2e/hello_world needs (for the saved repository cache)
-        if: ${{ !cancelled() && matrix.leg == 'lines' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
-        continue-on-error: true
-        working-directory: rules_flutter/e2e/hello_world
-        run: bazel --output_user_root=C:/b build --nobuild //... --build_tag_filters=-no-windows-ci '--aspects=@rules_dart//dart:analyze.bzl%dart_analyze'
       - name: Report cache sizes
         if: always()
         shell: bash
@@ -1707,8 +1896,7 @@ jobs:
   # repo contents cache). Every step runs even when an earlier one failed
   # (`!cancelled()`), so one red check does not hide another, and the job is red
   # if any step is. The lockfile steps run first, on the clean checkout. The
-  # job's setup-bazel uses the repository cache only (shared per OS, no
-  # disk-cache shard): it restores what other jobs save and never writes one.
+  # job restores no cache of Bazel's output.
   # - pre-commit is not here: dart-ci.yaml's `pre-commit` job runs the same
   #   hooks (.pre-commit-config.yaml, every file) on every pull request and push,
   #   and "Dart CI conclusion" requires it. Running them here too cost 3.3 min a run.
@@ -1738,8 +1926,11 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: false
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: bazel mod tidy --lockfile_mode=refresh
         if: ${{ !cancelled() }}
         run: bazel mod tidy --lockfile_mode=refresh
@@ -1851,8 +2042,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: false
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       # The target Java runtime is the runner's `local_jdk`, which is a JDK
       # newer (27) than the one that runs javac (the `remotejdk_25` of
       # `--tool_java_runtime_version` in .bazelrc), and javac refuses to
@@ -1882,8 +2076,11 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
-          repository-cache: ${{ env.BAZEL_REPOSITORY_CACHE_KEY_FILES }}
+          repository-cache: false
           cache-save: false
+          bazelrc: |
+            common --experimental_repository_downloader_retries=5
+            common --http_timeout_scaling=2
       - name: bazel test --config=strict //... --test_output=errors
         run: bazel test --config=strict //... --test_output=errors
   conclusion:
