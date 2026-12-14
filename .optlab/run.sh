@@ -1,40 +1,40 @@
 #!/usr/bin/env bash
+# One Dart edit of e2e/hello_world's macOS app: release (-c opt) and debug. A = main, B = the SHA-256 branch.
 set -euo pipefail
-. "$HEAD/.optlab/lib.sh"
-tools macho_edit xtool_pack
-# 1. patch of an ad-hoc signed 24 MB dylib, without and with the symbol strip
-python3 "$HEAD/.optlab/mkmacho.py" "$W/App" 24 100000 | tee -a "$GITHUB_STEP_SUMMARY"
-P="patch --input $W/App --platform ios --min-os 13.0 --sdk-version 13.0 --install-name @rpath/App.framework/App"
-for s in a b; do "$W/$s/macho_edit" $P --output "$W/$s/App"; "$W/$s/macho_edit" $P --strip-symbols --output "$W/$s/AppS"; done
-cmp "$W/a/App" "$W/b/App"; cmp "$W/a/AppS" "$W/b/AppS"; say "patch outputs byte-identical ($(stat -c %s "$W/a/App"), stripped $(stat -c %s "$W/a/AppS") bytes)"
-python3 "$AB" --name patch-resign-24MB --pairs 12 --a "$W/a/macho_edit $P --output $W/o" --b "$W/b/macho_edit $P --output $W/o"
-python3 "$AB" --name patch-strip-resign-24MB --pairs 12 --a "$W/a/macho_edit $P --strip-symbols --output $W/o" --b "$W/b/macho_edit $P --strip-symbols --output $W/o"
-# 2. xtool bundle, signed: the real debug engine and a kernel
-cd "$BASE/rules_flutter"
-bazel build "${BZ[@]}" @flutter_ios_engine//:Flutter_xcframework_debug @flutter_ios_engine//:Flutter_xcframework
-EXT="$(bazel info output_base)/external"
-for x in $(ls -d "$EXT"/*flutter_ios_engine*/Flutter.xcframework); do say "$x $(du -sm "$x" | cut -f1) MB"; done
-XC=$(ls -d "$EXT"/*flutter_ios_engine_debug/Flutter.xcframework | head -1)
-find -L "$EXT" -name "*.dill" -size +5M -printf "%s %p\n" 2>/dev/null | sort -rn | head -5 || true
-K=$(find -L "$EXT" -name "*.dill" -printf "%s %p\n" 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2 || true)
-[[ -n "$K" ]] || { head -c 40000000 /dev/urandom | base64 > "$W/k.dill"; K="$W/k.dill"; }
-say "kernel: $K $(stat -Lc %s "$K") bytes"
-mkdir -p "$W/fa"; for i in $(seq 200); do head -c 20000 /dev/urandom > "$W/fa/asset$i.png"; done
-cp "$BASE/rules_flutter/flutter/private/tools/plist_info.dart" "$W/Info.plist"
-"$W/a/macho_edit" stub --output "$W/stub" --arch arm64 --platform iossim --min-os 13.0 --install-name @rpath/App.framework/App
-"$W/a/macho_edit" assemble-macos-framework --binary "$W/stub" --info-plist "$W/Info.plist" --assets "$W/fa" --kernel-blob "$K" --output-dir "$W/stage" --output-zip "$W/App.framework.zip"
-printf '#!/bin/sh\nexit 0\n' > "$W/zsign"; chmod +x "$W/zsign"
-X="bundle --platform ios_sim --app-name Runner --bundle-id com.example.app --executable $W/stub --minimum-os-version 13.0 --framework $W/App.framework.zip --framework $XC --temp-dir $W/t --output-app-dir $W/x.app"
-for s in a b; do
-  "$W/$s/xtool_pack" $X --output-archive "$W/$s/u.ipa"; "$W/$s/xtool_pack" $X --zsign "$W/zsign" --output-archive "$W/$s/s.ipa"
-done
-cmp "$W/a/u.ipa" "$W/b/u.ipa"; cmp "$W/a/s.ipa" "$W/b/s.ipa"; say "archives byte-identical: unsigned $(stat -c %s "$W/a/u.ipa"), signed $(stat -c %s "$W/a/s.ipa")"
-python3 -I - "$W/a/u.ipa" <<'P' | tee -a "$GITHUB_STEP_SUMMARY"
-import sys, zipfile, collections
-z = zipfile.ZipFile(sys.argv[1]); n = collections.Counter(); c = collections.Counter(); f = collections.Counter()
-for i in z.infolist(): t = i.filename.split("/")[0]; n[t] += i.file_size; c[t] += i.compress_size; f[t] += 1
-for t in n: print(f"top-level entry {t}: {f[t]} entries, {n[t]} bytes, {c[t]} compressed")
+W="$RUNNER_TEMP/w"; mkdir -p "$W"; OUT="$GITHUB_WORKSPACE/optlab-out"
+say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+say "$(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(sysctl -n machdep.cpu.brand_string), $(xcodebuild -version | tr '\n' ' ')"
+T=//:hello_world_macos
+cat > "$W/edit.py" <<'P'
+import pathlib, random, sys
+p = pathlib.Path(sys.argv[1]) / "rules_flutter/e2e/hello_world/lib/common_widgets.dart"
+s = pathlib.Path(sys.argv[1] + ".orig"); s.exists() or s.write_text(p.read_text())
+t = s.read_text(); assert t.count("      text,\n") == 1
+p.write_text(t.replace("      text,\n", "      '$text %d',\n" % random.randrange(10**9)))
 P
-python3 "$AB" --name xtool-bundle-signed --pairs 10 --a "$W/a/xtool_pack $X --zsign $W/zsign --output-archive $W/o.ipa" --b "$W/b/xtool_pack $X --zsign $W/zsign --output-archive $W/o.ipa"
-ttest //flutter/private/tools:sha256_test //flutter/private/tools:macho_edit_test //flutter/private/tools:xtool_pack_test //flutter/private/tools:native_exe_output_test //flutter/private/tools:macho_section_type_test //flutter/private/tools:macho_payload_floor_test 2>&1 | tee "$OUT/test.log" | tail -15
-say "$(grep -E '^Executed|PASSED|FAILED' "$OUT/test.log" | tr '\n' ';')"
+cat > "$W/b.sh" <<S
+set -euo pipefail
+cd "\$1/rules_flutter/e2e/hello_world"; shift
+bazel build --disk_cache="$RUNNER_TEMP/dc" --repository_cache="$RUNNER_TEMP/rc" "\$@" $T
+S
+for d in "$BASE" "$HEAD"; do for c in opt dbg; do
+  t0=$(date +%s); bash "$W/b.sh" "$d" -c $c > "$OUT/first-$(basename "$d")-$c.log" 2>&1 || { tail -60 "$OUT/first-$(basename "$d")-$c.log"; exit 1; }
+  say "first build $(basename "$d") $c: $(( $(date +%s) - t0 )) s"
+done; done
+cat > "$W/prof.py" <<'P'
+import gzip, json, sys, collections
+e = json.load(gzip.open(sys.argv[1]))["traceEvents"]; c = collections.defaultdict(lambda: [0, 0.0])
+cp = [x for x in e if x.get("cat") == "critical path component"]
+for x in e:
+    if x.get("ph") == "X" and x.get("cat") == "action processing": m = x.get("args", {}).get("mnemonic", "?") ; c[m][0] += 1; c[m][1] += x["dur"] / 1e6
+print(sys.argv[2]); print("actions:", ", ".join("%s x%d %.2f s" % (k, n, s) for k, (n, s) in sorted(c.items(), key=lambda i: -i[1][1])[:14]))
+print("critical path:", "; ".join("%s %.2f s" % (x["name"][:90], x["dur"] / 1e6) for x in cp if x["dur"] > 10000))
+P
+for c in opt dbg; do
+  A="bash $W/b.sh $BASE -c $c"; B="bash $W/b.sh $HEAD -c $c"
+  for i in 1 2; do for d in "$BASE" "$HEAD"; do python3 "$W/edit.py" "$d"; bash "$W/b.sh" "$d" -c $c --profile="$OUT/$(basename "$d")-$c-$i.json.gz" >/dev/null 2>&1
+    python3 "$W/prof.py" "$OUT/$(basename "$d")-$c-$i.json.gz" "$(basename "$d") $c run $i" | tee -a "$GITHUB_STEP_SUMMARY"; done; done
+  python3 "$AB" --name "macos-$c-dart-edit" --pairs $([[ $c == opt ]] && echo 8 || echo 6) --prep-a "python3 $W/edit.py $BASE" --a "$A" --prep-b "python3 $W/edit.py $HEAD" --b "$B"
+done
+cd "$HEAD/rules_flutter/e2e/hello_world"
+for d in "$BASE" "$HEAD"; do (cd "$d/rules_flutter/e2e/hello_world"; bazel build --disk_cache="$RUNNER_TEMP/dc" --repository_cache="$RUNNER_TEMP/rc" -c opt $T 2>/dev/null; ls -laL bazel-bin/*.zip bazel-bin/*macho/App $(find -L bazel-bin -maxdepth 3 -name App -size +1M | head -4) 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY"); done
