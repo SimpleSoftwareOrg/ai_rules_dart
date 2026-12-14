@@ -14,7 +14,8 @@ import re, sys
 for path, rule, name, add in (("packages/pkg0/BUILD.bazel", "flutter_test", "a_test", "env_test"), ("app/BUILD.bazel", "flutter_application", "app", "env_app")):
     p = f"{sys.argv[1]}/{path}"; s = open(p).read()
     m = re.search(rf'^{rule}\(\n    name = "{name}",\n.*?^\)\n', s, re.M | re.S)
-    open(p, "w").write(s + "\n" + m[0].replace(f'name = "{name}",', f'name = "{add}",\n    defines = ["LAB=1"],'))
+    open(p, "w").write(s + "\n" + m[0].replace(f'\n    name = "{name}",', f'\n    name = "{add}",\n    defines = ["LAB=1"],'))
+    compile(open(p).read(), p, "exec")
 P
 }
 # TITLE test|app BASELINE|- SAVE|- FLAGS/TARGET...: a build after `bazel clean` against the disk cache: which kernel actions ran, which bytes came out.
