@@ -1,0 +1,9 @@
+name: transitive_ui
+publish_to: none
+environment:
+  sdk: ^3.13.0
+dependencies:
+  flutter:
+    sdk: flutter
+  transitive_core:
+    path: ../core

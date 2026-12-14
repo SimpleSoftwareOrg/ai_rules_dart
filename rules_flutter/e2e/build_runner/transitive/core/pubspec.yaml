@@ -1,0 +1,4 @@
+name: transitive_core
+publish_to: none
+environment:
+  sdk: ^3.13.0
