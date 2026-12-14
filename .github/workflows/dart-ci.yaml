@@ -256,7 +256,7 @@ jobs:
         include:
           # The root workspace, in parts (`targets`, Bazel target patterns): `bazel test //...` alone took
           # 14 min cold on the runner's four cores, with a critical path of 3. Shard 1 tests `//...` less
-          # the patterns the other parts name, so a new package lands there; root_parts_test.py checks
+          # the patterns the other parts name, so a new package lands there; ci_parts_test.py checks
           # that every pattern a part leaves out is tested by another one. The lint and
           # consumer-query steps below follow shard 1, the Corpus steps the part with //dart/tests/corpus.
           - os: ubuntu-latest
@@ -355,7 +355,7 @@ jobs:
               e2e/other_sdk
           # The two folders that build the Go toolchain and gazelle took 8 to 13 min alone on four cores: the
           # commands of their specs (`commands`) run on two runners each, the ones that need Go on one.
-          # root_parts_test.py checks that every command of the spec is in one of them.
+          # ci_parts_test.py checks that every command of the spec is in one of them.
           - os: ubuntu-latest
             shard: 8
             parallelism: 1
@@ -420,6 +420,7 @@ jobs:
               //dart/private/tools:analysis_session_test
               //dart/private/tools:analysis_cache_test
               //dart/tests:all
+              -//dart/tests/import_check_export/...
           - os: ubuntu-latest
             shard: 12
             parallelism: 1
@@ -1297,7 +1298,7 @@ jobs:
             cache: test-windows-19
             folders: |
               .
-            targets: //dart/tests:all
+            targets: //dart/tests:all -//dart/tests/import_check_export/...
     steps: *test-steps
   # The e2e workspaces again, under the oldest Bazel the module supports
   # (`bazel_compatibility` in MODULE.bazel). The shards below split the
@@ -1305,7 +1306,7 @@ jobs:
   # runner pass to repeat) by measured cost, not by the `test` shard they sit
   # in: with one floor shard per `test` shard the third took 20 min against 5
   # and 7 for the other two. The first step fails when a Linux `test` folder
-  # with an `e2e.yaml` is in no floor shard (root_parts_test.py: or in two,
+  # with an `e2e.yaml` is in no floor shard (ci_parts_test.py: or in two,
   # unless they split its commands). The `test` job's pass (the
   # `.bazelversion` version) is not repeated here. The runner's own build
   # stays on the tools module's Bazel; the staged copy of each workspace takes
@@ -1460,7 +1461,7 @@ jobs:
           matrix="$(yq -o=json . ../.github/workflows/dart-ci.yaml)"
           # Every Linux `test` folder with an e2e.yaml is in a floor shard: a folder
           # added to `test` needs an entry in this matrix. (That none is in two, except
-          # with its commands split, is checked by root_parts_test.py.)
+          # with its commands split, is checked by ci_parts_test.py.)
           want="$(jq -r '.jobs.test.strategy.matrix.include[] | select(.os == "ubuntu-latest") | .folders' <<< "$matrix" |
             while IFS= read -r folder; do
               if [ -n "$folder" ] && [ -f "$ws/$folder/e2e.yaml" ]; then echo "$folder"; fi
@@ -1770,6 +1771,8 @@ jobs:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -2190,6 +2193,8 @@ jobs:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -2541,6 +2546,8 @@ jobs:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -2602,6 +2609,8 @@ jobs:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -2872,6 +2881,8 @@ jobs:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -2954,7 +2965,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The parts of the root workspace of the `test` job (root_parts_test.py checks them here too):
+        # The parts of the root workspace of the `test` job (ci_parts_test.py checks them here too):
         # one job took 20 min, the longest of a push run.
         include:
           - part: 1

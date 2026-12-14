@@ -31,5 +31,5 @@ commands:
   # Every other package (`//... -//:all`): app/'s tests and its generated files
   # against stock `dart run build_runner build` (reference/app).
   - name: test
-    run: bazel test --test_output=errors --target_pattern_file=subpackages.txt
+    run: bazel test --test_output=errors --target_pattern_file=test_targets.txt
     min_tests_executed: 7

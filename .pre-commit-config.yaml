@@ -163,12 +163,12 @@ repos:
         language: system
         files: ^\.github/workflows/(xeon_route_test\.py|dart-ci\.yaml|dart-full\.yaml|flutter-ci\.yaml|flutter-full\.yaml)$
         pass_filenames: false
-      - id: root-parts-test
-        name: the CI parts of the rules_dart root workspace and of split specs cover them tests
-        entry: python .github/workflows/root_parts_test.py
+      - id: ci-parts-test
+        name: split CI jobs leave nothing out tests
+        entry: python .github/workflows/ci_parts_test.py
         language: python
         additional_dependencies: ["pyyaml==6.0.3"]
-        files: ^(\.github/workflows/(root_parts_test\.py|dart-ci\.yaml)|rules_dart/e2e/.*e2e\.yaml)$
+        files: ^(\.github/workflows/(ci_parts_test\.py|(dart|flutter)-(ci|full)\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e\.yaml|test_targets\.txt))$
         pass_filenames: false
       - id: push-skip-test
         name: push skip (changes job on a push to main) tests
