@@ -1,5 +1,6 @@
 # Helpers of lane L2. One repository cache for all servers; the rules checkout is $BASE (arms: patches applied to it, built, reverted).
 OUT="$GITHUB_WORKSPACE/optlab-out"; REPLAY="$HEAD/.optlab/replay.py"; TOOLS="$RUNNER_TEMP/tools"; mkdir -p "$TOOLS" "$OUT"
+sed -i '/output_base/d' ~/.bazelrc  # one output base per workspace: setup-bazel names one for all
 echo "common --repository_cache=$RUNNER_TEMP/repo-cache" >> ~/.bazelrc
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
 # build_tool ARM [PATCH...]: the analyzer_summary snapshot of main with the patches, as $TOOLS/ARM.aot
@@ -7,7 +8,7 @@ build_tool() {
   local arm=$1; shift; cd "$BASE"
   for p in "$@"; do git apply "$HEAD/.optlab/patches/$p.patch"; done
   (cd rules_dart && bazel build --noshow_progress //dart/private/tools:analyzer_summary 2>&1 | tail -4 &&
-    cp -L "$(bazel cquery --noshow_progress --output=files //dart/private/tools:analyzer_summary 2>/dev/null | grep -E '\.aot$' | head -1)" "$TOOLS/$arm.aot")
+    cp -L bazel-bin/dart/private/tools/analyzer_summary.aot "$TOOLS/$arm.aot")
   git checkout -q -- . ; chmod u+w "$TOOLS/$arm.aot"; say "tool $arm: $(stat -c %s "$TOOLS/$arm.aot") bytes"
 }
 # phases PROFILE: seconds of the action time by mnemonic
