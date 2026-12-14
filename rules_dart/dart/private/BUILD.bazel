@@ -685,9 +685,16 @@ bzl_library(
     deps = [
         ":build_settings",
         ":download",
-        ":toolchains_repo",
+        ":platforms",
         "//dart:providers",
     ],
+)
+
+bzl_library(
+    name = "sdk_repo",
+    srcs = ["sdk_repo.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [":download"],
 )
 
 bzl_library(

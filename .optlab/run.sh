@@ -111,31 +111,55 @@ P
   echo "# x" >>"$SCR/rules$N/dart/private/versions.bzl"; wipe "$d"; ev "$d" "rules_dart: versions.bzl changed, new output base"
   (cd "$d" && bazel shutdown)
 }
-empty() { # what Bazel costs without the rules
-  local d="$SCR/none"; mkdir -p "$d"; echo 'module(name = "lab")' >"$d/MODULE.bazel"; echo 'genrule(name = "t", outs = ["o"], cmd = "echo >$@")' >"$d/BUILD.bazel"; echo 9.3.0 >"$d/.bazelversion"
-  printf 'startup --output_base=%s.ob\ncommon --repository_cache=%s\ncommon --noshow_progress\n' "$d" "$SCR/rc-none" >"$d/.bazelrc"
-  ev "$d" "no rules: empty caches"; wipe "$d"; ev "$d" "no rules: new output base"; (cd "$d" && bazel shutdown); ev "$d" "no rules: server restarted"; (cd "$d" && bazel shutdown)
-}
-closure() { # A/B: the SDK tables are no longer loaded by the package repositories' rule
+closure() { # A/B: a line in the SDK tables, with the server running and in a new output base
   local v R d; export CMD="build --nobuild //:t"
-  for v in a b; do [ $v = a ] && R="$BASE" || R="$HEAD"; cp -r "$R/rules_dart" "$SCR/rd-$v"; d="$SCR/c$v"; ws "$d" "$SCR/rd-$v" "$LK/100.lock" "$SCR/rc100"; (cd "$d" && bazel $CMD) 2>&1 | tail -3; done
+  for v in a b; do [ $v = a ] && R="$BASE" || R="$HEAD"; cp -r "$R/rules_dart" "$SCR/rd-$v"; d="$SCR/c$v"; ws "$d" "$SCR/rd-$v" "$LK/100.lock" "$SCR/rc100"; (cd "$d" && full "warm-$v" bazel $CMD); done
   cat >"$SCR/salt.sh" <<'P'
 echo "# $RANDOM$RANDOM" >>"$1/dart/private/versions.bzl"
 P
-  for v in a b; do bash "$SCR/salt.sh" "$SCR/rd-$v"; ev "$SCR/c$v" "$v: versions.bzl changed"; done
-  ab --name "one line added to dart/private/versions.bzl, 104 packages, analyse one test" --pairs 8 --prep-a "bash $SCR/salt.sh $SCR/rd-a" --prep-b "bash $SCR/salt.sh $SCR/rd-b" \
+  cat >"$SCR/wipe.sh" <<'P'
+(cd "$1" && bazel shutdown) >/dev/null 2>&1 || true; chmod -R u+w "$1.ob" 2>/dev/null || true; rm -rf "$1.ob"
+P
+  for v in a b; do bash "$SCR/salt.sh" "$SCR/rd-$v"; ev "$SCR/c$v" "$v: versions.bzl changed"; say "$v: repositories fetched again: $(python3 - "$OUT/c$v-${v}_versions_bzl_changed.gz" <<'P'
+import gzip,json,sys
+ev=json.load(gzip.open(sys.argv[1]))["traceEvents"]; n=sorted({e["name"] for e in ev if e.get("cat")=="Starlark repository function call" and e.get("ph")=="X"}); print(len(n), [x.split("+")[-1] for x in n][:12])
+P
+)"; done
+  ab --name "one line added to dart/private/versions.bzl, 104 packages, analyse one test" --pairs 10 --prep-a "bash $SCR/salt.sh $SCR/rd-a" --prep-b "bash $SCR/salt.sh $SCR/rd-b" \
     --a "cd $SCR/ca && bazel $CMD" --b "cd $SCR/cb && bazel $CMD"
-  for v in a b; do (cd "$SCR/c$v" && bazel aquery --output=text //:t) 2>/dev/null | sed "s#$SCR/rd-$v#RD#g;s#c$v.ob#OB#g" >"$SCR/aq.$v"; (cd "$SCR/c$v.ob/external" && for r in *dart_pub__*; do echo "$r $(find -L "$r" -type f -print0 | sort -z | xargs -0 cat | sha256sum)"; done) >"$SCR/sum.$v"; done
-  wc -l "$SCR/aq.a" "$SCR/sum.a"; same "$SCR/sum.a" "$SCR/sum.b" "contents of $(wc -l <"$SCR/sum.a") package repositories"; same "$SCR/aq.a" "$SCR/aq.b" "action graph of the test"
-  for v in a b; do (cd "$SCR/c$v" && bazel shutdown); done
+  ab --name "the same, new output base, warm caches" --pairs 6 --prep-a "bash $SCR/wipe.sh $SCR/ca; bash $SCR/salt.sh $SCR/rd-a" --prep-b "bash $SCR/wipe.sh $SCR/cb; bash $SCR/salt.sh $SCR/rd-b" \
+    --a "cd $SCR/ca && bazel $CMD" --b "cd $SCR/cb && bazel $CMD"
+  say "repository cache after that: $(du -sm "$SCR/rc100" | cut -f1) MB"
 }
-small() { python3 "$T" bump "$BASE/rules_dart/e2e/build_runner/pubspec.lock" path | diff "$BASE/rules_dart/e2e/build_runner/pubspec.lock" - || true; python3 "$T" direct "$BASE/rules_dart/e2e/build_runner/pubspec.lock"; empty; }
-life100() { life 100; }; life400() { life 400; }
-smoke small
-section padded padded
-section locks locks
-section life100 life100 locks
-section closure closure locks
-section life400 life400 locks
-cat "$OUT"/w*.md "$OUT"/none.md "$OUT"/c?.md >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+compare() { # both sides from the same paths, one after the other
+  local v R d="$SCR/cc"; for v in a b; do [ $v = a ] && R="$BASE" || R="$HEAD"
+    rm -rf "$SCR/rd-c"; cp -r "$R/rules_dart" "$SCR/rd-c"; rm -rf "$d"; ws "$d" "$SCR/rd-c" "$LK/100.lock" "$SCR/rc100"; (cd "$d" && full "cmp-$v" bazel $CMD)
+    (cd "$d" && bazel aquery --output=text //:t) 2>/dev/null >"$SCR/aq.$v"; (cd "$d" && full "run-$v" bazel test //:t)
+    (cd "$d.ob/external" && for r in *dart_pub__* *+dart_linux* *dart_toolchains *dart_pub_scanner; do case $r in *.marker) continue ;; esac; echo "$r $(find -L "$r" -type f -print0 | sort -z | xargs -0 cat | sha256sum)"; done) >"$SCR/sum.$v"; bash "$SCR/wipe.sh" "$d"; done
+  say "$(wc -l <"$SCR/sum.a") repositories, $(grep -c '^action ' "$SCR/aq.a") actions"; same "$SCR/sum.a" "$SCR/sum.b" "repository contents"; diff -U40 "$SCR/aq.a" "$SCR/aq.b" | head -120 || true; same "$SCR/aq.a" "$SCR/aq.b" "action graph of the test"
+}
+units() { tests_ab units rules_dart "//dart/tests:all + //dart/pub/tests:all + //dart/private/... + //docs:all" 'version|toolchain|pub|semver|repositor|prebuilt|cross|reexport|doc|yaml|pin|scan|hook'; }
+unknown() { local d="$HEAD/rules_dart/e2e/sdk_unknown_version" rc=0; (cd "$d" && bazel build //:app && false) >"$OUT/unknown.log" 2>&1 || rc=$?; grep -E "^ERROR|Error|instead of" "$OUT/unknown.log" | cut -c1-400; grep -q "instead of '9.9.9'" "$OUT/unknown.log"; (cd "$d" && bazel shutdown); }
+fl() { # how much of a Flutter app's repositories follow a change of rules_flutter's version table
+  local R="$SCR/fl" d f; cp -r "$BASE" "$R"; d="$R/rules_flutter/e2e/linux_example"; printf '\nstartup --output_base=%s\ncommon --repository_cache=%s\ncommon --noshow_progress\n' "$SCR/fl.ob" "$SCR/rcf" >>"$d/.bazelrc"; CMD="build --nobuild //..."
+  f() { local t0; t0=$(date +%s%N); (cd "$d" && full "fl-$1" bazel $CMD --noslim_profile --experimental_profile_include_target_label --profile="$OUT/fl-$1.gz"); say "$1: $(python3 -c "import time;print(round(time.time()-$t0/1e9,2))") s"
+    python3 - "$OUT/fl-$1.gz" <<'P'
+import gzip,json,sys
+ev=json.load(gzip.open(sys.argv[1]))["traceEvents"]; n={}
+for e in ev:
+    if e.get("cat")=="Starlark repository function call" and e.get("ph")=="X": n[e["name"]]=max(n.get(e["name"],0),e["dur"]/1e6)
+print(f"  {len(n)} repositories fetched, {sum(n.values()):.1f} s in all")
+for k,v in sorted(n.items(),key=lambda x:-x[1])[:25]: print(f"  {v:7.2f} s {k}")
+P
+  }
+  f cold; echo "# x" >>"$R/rules_flutter/flutter/private/versions.bzl"; f versions_changed; echo "# x" >>"$R/rules_flutter/flutter/private/flutter_web_sdk_repo.bzl"; f web_sdk_rule_changed; echo "# x" >>"$R/rules_flutter/flutter/private/podspec_read.bzl"; f podspec_changed
+  echo "# x" >>"$R/rules_dart/dart/private/versions.bzl"; f dart_versions_changed; (cd "$d" && bazel shutdown); f restarted; (cd "$d" && bazel shutdown); du -sm "$SCR/rcf"
+}
+lock() { cp "$BASE/rules_dart/e2e/build_runner/pubspec.lock" "$LK/100.lock"; python3 "$T" direct "$LK/100.lock" | head -3; python3 -c "import ast;[ast.parse(open('$HEAD/rules_dart/dart/'+f).read()) for f in ('repositories.bzl','private/sdk_repo.bzl','private/platforms.bzl','private/semver.bzl')]"; }
+smoke lock
+section closure closure
+section compare compare closure
+section unknown unknown
+section fl fl
+section units units
 finish

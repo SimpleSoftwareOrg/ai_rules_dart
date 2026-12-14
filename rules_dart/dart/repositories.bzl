@@ -5,7 +5,7 @@ See https://docs.bazel.build/versions/main/skylark/deploying.html#dependencies
 """
 
 load("//dart:toolchain.bzl", _declare_dart_sdk_toolchains = "declare_dart_sdk_toolchains")
-load("//dart/private:download.bzl", "pinned_download", "pinned_download_and_extract")
+load("//dart/private:sdk_repo.bzl", "dart_cross_sdk_repo", "dart_sdk_repo")
 load(
     "//dart/private:toolchains_repo.bzl",
     "CROSS_TARGETS",
@@ -23,158 +23,78 @@ declare_dart_sdk_toolchains = _declare_dart_sdk_toolchains
 ########
 # Remaining content of the file is only used to support toolchains.
 ########
-_DOC = "Fetch the Dart SDK for a given version and platform"
-_ATTRS = {
-    "cross_repo_prefix": attr.string(
-        doc = "Apparent repository name prefix for the `dart_cross_repositories` instances associated with this host SDK.",
-        default = "",
-    ),
-    "dart_version": attr.string(
-        doc = "The Dart SDK version to download (e.g. `3.14.1`). Must be a version listed in `versions.bzl`.",
-        mandatory = True,
-        values = TOOL_VERSIONS.keys(),
-    ),
-    "prebuilt_tools_repo": attr.string(
-        doc = "The name of the repository holding a release's prebuilt tools for this version and platform (see `//dart/private:prebuilt_tools.bzl`), made by the same extension; empty to build them from source.",
-        default = "",
-    ),
-    "platform": attr.string(
-        doc = "The host platform whose SDK this repository downloads (e.g. " +
-              "`macos-arm64`, `linux-x64`). Must match a key in `PLATFORMS` — " +
-              "cross-only targets have no SDK of their own, so they are not " +
-              "valid here.",
-        mandatory = True,
-        values = PLATFORMS.keys(),
-    ),
-}
 
-def _dart_sdk_repo_impl(repository_ctx):
-    version = repository_ctx.attr.dart_version
-    platform = repository_ctx.attr.platform
+def _check(rule, attribute, value, values):
+    if value not in values:
+        fail("%s: invalid value in '%s': has to be one of %s instead of '%s'" % (
+            rule,
+            attribute,
+            ", ".join(["'%s'" % v for v in values]),
+            value,
+        ))
 
-    url = "https://storage.googleapis.com/dart-archive/channels/stable/release/{version}/sdk/dartsdk-{platform}-release.zip".format(
-        version = version,
-        platform = platform,
-    )
-    sha256 = TOOL_VERSIONS[version][platform]
-    pinned_download_and_extract(
-        repository_ctx,
-        url = url,
-        sha256 = sha256,
-        stripPrefix = "dart-sdk",
-    )
+def dart_repositories(name, dart_version, platform, cross_repo_prefix = "", prebuilt_tools_repo = ""):
+    """Fetches the Dart SDK for a given version and platform.
 
-    # Determine the dart binary name based on platform
-    if platform.startswith("windows"):
-        dart_bin = "bin/dart.exe"
-    else:
-        dart_bin = "bin/dart"
+    The rule gets its checksum as an attribute and loads no SDK table, so a
+    release that lists a new SDK version leaves the SDKs already fetched.
 
-    cross_prefix = repository_ctx.attr.cross_repo_prefix
-    if not cross_prefix:
-        cross_prefix = repository_ctx.attr.name.split("+")[-1]
+    Args:
+        name: the repository's name.
+        dart_version: The Dart SDK version to download (e.g. `3.14.1`). Must be a version listed in `versions.bzl`.
+        platform: The host platform whose SDK this repository downloads (e.g. `macos-arm64`, `linux-x64`). Must match
+            a key in `PLATFORMS`: cross-only targets have no SDK of their own, so they are not valid here.
+        cross_repo_prefix: Apparent repository name prefix for the `dart_cross_repositories` instances associated
+            with this host SDK. Defaults to `name`.
+        prebuilt_tools_repo: The name of the repository holding a release's prebuilt tools for this version and
+            platform (see `//dart/private:prebuilt_tools.bzl`), made by the same extension; empty to build them from
+            source.
+    """
+    _check("dart_repositories", "dart_version", dart_version, TOOL_VERSIONS.keys())
+    _check("dart_repositories", "platform", platform, PLATFORMS.keys())
 
-    # Generate cross-compilation toolchain targets for this SDK. These reuse
-    # this host SDK's `dart` binary and pull the target-specific `gen_snapshot`
-    # and `dartaotruntime` from the companion `dart_cross_repositories` repo.
-    cross_targets = []
+    # Cross-compilation toolchain targets for this SDK. These reuse this host
+    # SDK's `dart` binary and pull the target-specific `gen_snapshot` and
+    # `dartaotruntime` from the companion `dart_cross_repositories` repo.
+    cross_targets = {}
     for target_platform in CROSS_TARGETS.get(platform, []):
-        artifacts = resolve_cross_sdk_artifacts(version, platform, target_platform)
-        cross_repo = "%s_cross_%s" % (cross_prefix, target_platform)
-        cross_targets.append((
-            target_platform,
+        artifacts = resolve_cross_sdk_artifacts(dart_version, platform, target_platform)
+        cross_repo = "%s_cross_%s" % (cross_repo_prefix or name, target_platform)
+        cross_targets[target_platform] = [
             TARGET_PLATFORMS[target_platform].dart_os,
             TARGET_PLATFORMS[target_platform].dart_arch,
             "@%s//:%s" % (cross_repo, artifacts.gen_snapshot_filename),
             "@%s//:%s" % (cross_repo, artifacts.dartaotruntime_filename),
-        ))
-
-    build_content = """# Generated by dart/repositories.bzl
-load("@rules_dart//dart:toolchain.bzl", "declare_dart_sdk_toolchains")
-
-exports_files([{dart_bin}], visibility = ["//visibility:public"])
-
-declare_dart_sdk_toolchains(
-    version = {version},
-    dart = {dart_bin},
-    cross_targets = {cross_targets},
-    prebuilt_tools = {prebuilt},
-)
-""".format(
-        version = repr(version),
-        dart_bin = repr(dart_bin),
-        cross_targets = repr(cross_targets),
-        prebuilt = repr("@" + repository_ctx.attr.prebuilt_tools_repo if repository_ctx.attr.prebuilt_tools_repo else None),
+        ]
+    dart_sdk_repo(
+        name = name,
+        cross_targets = cross_targets,
+        dart_version = dart_version,
+        platform = platform,
+        prebuilt_tools_repo = prebuilt_tools_repo,
+        sha256 = TOOL_VERSIONS[dart_version][platform],
     )
 
-    repository_ctx.file("BUILD.bazel", build_content)
-    return repository_ctx.repo_metadata(reproducible = True)
+def dart_cross_repositories(name, dart_version, host_platform, target_platform):
+    """Fetches the cross-compilation SDK artifacts (gen_snapshot and dartaotruntime) of one pair of platforms.
 
-dart_repositories = repository_rule(
-    _dart_sdk_repo_impl,
-    doc = _DOC,
-    attrs = _ATTRS,
-)
-
-_CROSS_DOC = "Fetch the cross-compilation SDK artifacts (gen_snapshot and dartaotruntime) for a given version, host platform, and target platform"
-_CROSS_ATTRS = {
-    "dart_version": attr.string(
-        doc = "The Dart SDK version to download (e.g. `3.14.1`). Must be a version listed in `versions.bzl`.",
-        mandatory = True,
-        values = TOOL_VERSIONS.keys(),
-    ),
-    "host_platform": attr.string(
-        doc = "The host platform where compilation runs (e.g. `linux-x64`).",
-        mandatory = True,
-        values = PLATFORMS.keys(),
-    ),
-    "target_platform": attr.string(
-        doc = "The cross-compilation target platform (e.g. `linux-riscv64`).",
-        mandatory = True,
-        values = TARGET_PLATFORMS.keys(),
-    ),
-}
-
-def _dart_cross_sdk_repo_impl(repository_ctx):
-    artifacts = resolve_cross_sdk_artifacts(
-        dart_version = repository_ctx.attr.dart_version,
-        exec_platform = repository_ctx.attr.host_platform,
-        target_platform = repository_ctx.attr.target_platform,
+    Args:
+        name: the repository's name.
+        dart_version: The Dart SDK version to download (e.g. `3.14.1`). Must be a version listed in `versions.bzl`.
+        host_platform: The host platform where compilation runs (e.g. `linux-x64`).
+        target_platform: The cross-compilation target platform (e.g. `linux-riscv64`).
+    """
+    _check("dart_cross_repositories", "dart_version", dart_version, TOOL_VERSIONS.keys())
+    artifacts = resolve_cross_sdk_artifacts(dart_version, host_platform, target_platform)
+    dart_cross_sdk_repo(
+        name = name,
+        dartaotruntime = artifacts.dartaotruntime_filename,
+        dartaotruntime_sha256 = artifacts.dartaotruntime_sha256,
+        dartaotruntime_url = artifacts.dartaotruntime_url,
+        gen_snapshot = artifacts.gen_snapshot_filename,
+        gen_snapshot_sha256 = artifacts.gen_snapshot_sha256,
+        gen_snapshot_url = artifacts.gen_snapshot_url,
     )
-    pinned_download(
-        repository_ctx,
-        url = artifacts.gen_snapshot_url,
-        output = artifacts.gen_snapshot_filename,
-        sha256 = artifacts.gen_snapshot_sha256,
-        executable = True,
-    )
-    pinned_download(
-        repository_ctx,
-        url = artifacts.dartaotruntime_url,
-        output = artifacts.dartaotruntime_filename,
-        sha256 = artifacts.dartaotruntime_sha256,
-        executable = True,
-    )
-    build_content = """# Generated by dart/repositories.bzl
-exports_files(
-    [
-        {gen_snapshot},
-        {dartaotruntime},
-    ],
-    visibility = ["//visibility:public"],
-)
-""".format(
-        gen_snapshot = repr(artifacts.gen_snapshot_filename),
-        dartaotruntime = repr(artifacts.dartaotruntime_filename),
-    )
-    repository_ctx.file("BUILD.bazel", build_content)
-    return repository_ctx.repo_metadata(reproducible = True)
-
-dart_cross_repositories = repository_rule(
-    _dart_cross_sdk_repo_impl,
-    doc = _CROSS_DOC,
-    attrs = _CROSS_ATTRS,
-)
 
 def dart_register_toolchains(name, prebuilt_tools_repos = {}, **kwargs):
     """Convenience macro for setting up Dart SDK repositories.
