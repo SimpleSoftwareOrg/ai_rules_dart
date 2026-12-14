@@ -14,7 +14,7 @@ build() {
   last 3 bazel test //packages/pkg23:a_test --nocache_test_results --spawn_strategy=local --run_under="$D/dump.sh"
   env -i PATH="$PATH" bash "$D/replay.sh" 2>&1 | tail -8
   grep -oE '"?FLUTTER_TEST_[A-Z_]*=.*' "$D/replay.sh" | cut -c1-200
-  E="$(bazel info output_base 2> /dev/null)/external"; find "$E" \( -name 'gen_snapshot*' -o -name 'flutter_tester*' -o -name 'platform_strong.dill' -o -name '*isolate_snapshot*' \) -printf '%s %p\n' | tee "$T/files"
+  E="$(bazel info output_base 2> /dev/null)/external"; ls "$E" | grep flutter_ | head -30; find -L "$E"/ai_rules_flutter++flutter+flutter_* -maxdepth 8 -type f \( -name 'gen_snapshot*' -o -name 'flutter_tester*' -o -name 'platform_strong.dill' -o -name '*isolate_snapshot*' \) -printf '%s %p\n' 2> /dev/null | tee "$T/files" || true; grep -q 'platform_strong.dill' "$T/files"
   find -L bazel-bin/external -name '*flutter_base.dill' -printf '%s %p\n' | head -2 | tee "$T/base"
 }
 snapshot() {
