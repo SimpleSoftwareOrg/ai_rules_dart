@@ -1,0 +1,286 @@
+--- a/rules_dart/dart/private/BUILD.bazel
++++ b/rules_dart/dart/private/BUILD.bazel
+@@ -36,13 +36,14 @@
+     visibility = ["//visibility:public"],
+ )
+ 
+-# The `dart.vm.product` value library modules compile with. `dart_test` transitions
+-# it to `False`, as `dart test` runs on the non-product VM; kernel binaries keep
+-# `True`. A library shared by both compiles once per value. Not in the exec
+-# configuration (`scope`): a tool below a test is the tool below the app.
++# The `dart.vm.product` value library modules compile with. `False`, as `dart test`
++# runs on the non-product VM: a test shares the configuration of the targets
++# around it, so a library and a test's `data` are built once. The `deps` edge of a
++# binary that links modules sets it to `True`. Not in the exec configuration
++# (`scope`): a tool below such a binary is the tool below everything else.
+ bool_setting(
+     name = "vm_product",
+-    build_setting_default = True,
++    build_setting_default = False,
+     scope = "target",
+     tags = ["manual"],
+     visibility = ["//visibility:public"],
+--- a/rules_dart/dart/private/binary_compile.bzl
++++ b/rules_dart/dart/private/binary_compile.bzl
+@@ -20,7 +20,7 @@
+ )
+ load("//dart/private:dart_test_runner.bzl", "DartTestRunnerMainInfo")
+ load("//dart/private:executable_package.bzl", "executable_packages")
+-load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options", "library_vm_product")
++load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options")
+ load("//dart/private:source_set.bzl", "executable_inputs")
+ load("//dart/private/tools:compile_wrapper.bzl", "compile_wrapper_inputs")
+ 
+@@ -83,8 +83,7 @@
+     JIT answers and the `dart:mirrors` diagnostic is lost. A linking target
+     links the modules and runs the AOT whole-program steps over that kernel,
+     unless the build sets `--enable-asserts` (the `dbg` compilation mode: the
+-    front end drops `assert`s while it builds a module) or the modules were
+-    compiled with `dart.vm.product` false (`dart_test`'s configuration).
++    front end drops `assert`s while it builds a module).
+     `jit-snapshot` trains from the kernel of its source compile and stays on
+     sources.
+ 
+@@ -100,8 +99,6 @@
+     if compile_mode == "kernel":
+         return True
+     if compile_mode not in ("exe", "aot-snapshot") or not binary_link_modules(ctx):
+-        return False
+-    if not library_vm_product(ctx):
+         return False
+     return "--enable-asserts" not in get_compilation_mode_flags(ctx, compile_mode)
+ 
+--- a/rules_dart/dart/private/build_settings.bzl
++++ b/rules_dart/dart/private/build_settings.bzl
+@@ -288,8 +288,10 @@
+         EXECUTABLE_DEFINES_FILE_SETTING: str(defines_file) if defines_file != None else _NO_DEFINES_FILE,
+     }
+ 
++VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
++
+ def _native_defines_reset_impl(_settings, _attr):
+-    return executable_defines_settings()
++    return executable_defines_settings() | {VM_PRODUCT_SETTING: False}
+ 
+ # The transition on every edge that leaves Dart for native code (code assets,
+ # plugin libraries, native assets): back to the defaults, so native code is
+@@ -297,15 +299,14 @@
+ native_defines_reset = transition(
+     implementation = _native_defines_reset_impl,
+     inputs = [],
+-    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
++    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING],
+ )
+ 
+-_VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
+ _IS_EXEC = "//command_line_option:is exec configuration"
+-_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, _VM_PRODUCT_SETTING]
++_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING]
+ 
+ def _tool_defaults():
+-    return executable_defines_settings() | {_VM_PRODUCT_SETTING: True}
++    return executable_defines_settings() | {VM_PRODUCT_SETTING: False}
+ 
+ def _tool_reset_impl(_settings, _attr):
+     return _tool_defaults()
+@@ -313,7 +314,7 @@
+ # The incoming transition of a rule that builds a Dart tool and nothing else
+ # (`dart_module_compiler`, `dart_toolchain`): back to the defaults of every
+ # Dart setting a closure above it sets (an executable's defines, and the
+-# `dart.vm.product` value a test's modules compile with), so one SDK builds
++# `dart.vm.product` value a linking binary's modules compile with), so one SDK builds
+ # one tool, which Bazel runs as one worker pool, for every executable. The
+ # exec configuration keeps such settings, unless
+ # `--incompatible_exclude_starlark_flags_from_exec_config`: without the reset,
+@@ -339,17 +340,30 @@
+     outputs = _TOOL_RESET_SETTINGS,
+ )
+ 
++_CLOSURE_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING]
++
+ def _executable_defines_transition_impl(_settings, attr):
+-    return executable_defines_settings(getattr(attr, "defines", None) or [])
++    return executable_defines_settings(getattr(attr, "defines", None) or []) | {VM_PRODUCT_SETTING: True}
+ 
+-# The `deps` edge of `dart_test`, `dart_test_kernel` and a custom executable
+-# rule: the target's own `defines` become the environment of its closure.
+-# `dart_binary` applies its own variant, which does this only when the binary
+-# can link modules.
++# The `deps` edge of a custom executable rule: the target's own `defines` become
++# the environment of its closure, whose modules compile with `dart.vm.product`
++# true, the default of `kernel_compile_settings`. `dart_binary` applies its own
++# variant, which does this only when the binary can link modules.
+ executable_defines_transition = transition(
+     implementation = _executable_defines_transition_impl,
+     inputs = [],
+-    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
++    outputs = _CLOSURE_SETTINGS,
++)
++
++def _test_defines_transition_impl(_settings, attr):
++    return executable_defines_settings(attr.defines or []) | {VM_PRODUCT_SETTING: False}
++
++# The `deps` edge of `dart_test` and `dart_test_kernel`: as above, for the
++# non-product VM.
++test_defines_transition = transition(
++    implementation = _test_defines_transition_impl,
++    inputs = [],
++    outputs = _CLOSURE_SETTINGS,
+ )
+ 
+ EXECUTABLE_DEFINES_ATTRS = {
+--- a/rules_dart/dart/private/dart_binary.bzl
++++ b/rules_dart/dart/private/dart_binary.bzl
+@@ -12,6 +12,7 @@
+     "EXTRA_DART_DEFINES_ATTR",
+     "LINK_MODULES_SETTING",
+     "REFUSED_DART_LIBRARIES_ATTR",
++    "VM_PRODUCT_SETTING",
+     "auto_binary_setting_for_mode",
+     "binary_compile_mode",
+     "exec_tool_reset",
+@@ -515,17 +516,20 @@
+         (mode in ("exe", "aot-snapshot") and resolve_link_modules(attr.link_modules, settings[LINK_MODULES_SETTING]))
+     )
+     if not links:
+-        return executable_defines_settings([])
++        return executable_defines_settings([]) | {VM_PRODUCT_SETTING: False}
+ 
+     # A kernel binary's `-D` flags in `dart_compile_flags` are defines too,
+     # after `defines`, as the source compile orders them.
+     flag_defines = kernel_flag_defines(attr.dart_compile_flags)[0] if mode == "kernel" else []
+-    return executable_defines_settings(attr.defines + flag_defines)
++    # The `package:test` runner shares the modules of the tests it runs
++    # (measurement only: a transition sees no provider, so this goes by name).
++    runner = attr.main != None and str(attr.main).endswith(":test_runner_main")
++    return executable_defines_settings(attr.defines + flag_defines) | {VM_PRODUCT_SETTING: not runner}
+ 
+ _binary_defines_transition = transition(
+     implementation = _binary_defines_transition_impl,
+     inputs = [AUTO_BINARY_MODE_SETTING, LINK_MODULES_SETTING, "//command_line_option:compilation_mode"],
+-    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
++    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING],
+ )
+ 
+ # The attributes `dart_binary` shares with the other executable rules, merged into one dict.
+--- a/rules_dart/dart/private/dart_link_check.bzl
++++ b/rules_dart/dart/private/dart_link_check.bzl
+@@ -70,26 +70,13 @@
+     """
+     return Label("//dart:link_modules") if _links_for_binary(compile_mode, link_modules, modular_kernel) else None
+ 
+-def _vm_product_for_binary(compile_mode, link_modules, modular_kernel):
+-    """The computed default of `_vm_product`: the build setting, only for a binary that may link.
+-
+-    Args:
+-      compile_mode: The `dart_binary`'s `compile_mode`.
+-      link_modules: The `dart_binary`'s `link_modules`.
+-      modular_kernel: The `dart_binary`'s `modular_kernel`.
+-
+-    Returns:
+-      The setting's label, or `None`.
+-    """
+-    return Label("//dart/private:vm_product") if _links_for_binary(compile_mode, link_modules, modular_kernel) else None
+-
+ LINK_MODULES_ATTRS = {
+     "link_modules": attr.bool(
+         default = True,
+         doc = """Whether `compile_mode` `exe` and `aot-snapshot` link per-library kernel modules instead of compiling from sources. On by default; `--@rules_dart//dart:link_modules=false` turns it off for every binary.
+ 
+ On, an eligible target (the rules of `modular_kernel`: no `dart_compile_flags` or \
+-`code_assets`, no package split, not the `dbg` compilation mode, `dart.vm.product` true) \
++`code_assets`, no package split, not the `dbg` compilation mode) \
+ compiles each library to a module, links them, and runs the whole-program steps over the \
+ linked kernel with no `.dart` source as an input: a body edit recompiles one module. An \
+ ineligible target silently takes the source path, as `kernel` mode does.
+@@ -113,11 +100,6 @@
+     "_link_modules_setting": attr.label(
+         doc = "The `//dart:link_modules` build setting, which turns the linked path off for every binary. Resolved only for a binary that may link.",
+         default = _link_modules_setting_for_binary,
+-        providers = [BuildSettingInfo],
+-    ),
+-    "_vm_product": attr.label(
+-        doc = "The `//dart/private:vm_product` build setting: an opted-in binary links modules only while it is `True`, the `dart.vm.product` value the modules compiled with. Resolved only when `link_modules` is set.",
+-        default = _vm_product_for_binary,
+         providers = [BuildSettingInfo],
+     ),
+ }
+--- a/rules_dart/dart/private/dart_test.bzl
++++ b/rules_dart/dart/private/dart_test.bzl
+@@ -15,7 +15,7 @@
+     "//dart/private:build_settings.bzl",
+     "EXTRA_DART_DEFINES_ATTR",
+     "REFUSED_DART_LIBRARIES_ATTR",
+-    "executable_defines_transition",
++    "test_defines_transition",
+ )
+ load(
+     "//dart/private:common.bzl",
+@@ -473,15 +473,6 @@
+ }}
+ """
+ 
+-def _test_vm_transition_impl(_settings, _attr):
+-    return {"//dart/private:vm_product": False}
+-
+-_test_vm_transition = transition(
+-    implementation = _test_vm_transition_impl,
+-    inputs = [],
+-    outputs = ["//dart/private:vm_product"],
+-)
+-
+ _TEST_COMMON_ATTRS = (
+     WINDOWS_CONSTRAINT_ATTR |
+     DART_ABI_CONSTRAINT_ATTRS |
+@@ -533,7 +524,6 @@
+ 
+ dart_test = rule(
+     implementation = _dart_test_impl,
+-    cfg = _test_vm_transition,
+     attrs = _SHARED_TEST_ATTRS | {
+         "data": attr.label_list(
+             doc = "Additional files needed at runtime. These are added to runfiles so they can be resolved via `Runfiles.rlocation()`.",
+@@ -543,7 +533,7 @@
+             doc = "`dart_library` targets this test depends on. The test's `defines` are the environment every module of this closure compiles with, so two tests with equal `defines` share every module.",
+             providers = [DartInfo],
+             aspects = [dart_kernel_module_aspect, dart_import_check_aspect],
+-            cfg = executable_defines_transition,
++            cfg = test_defines_transition,
+         ),
+         "env": attr.string_dict(
+             doc = """Environment variables set when the test runs. Values expand \
+@@ -604,13 +594,12 @@
+ 
+ dart_test_kernel = rule(
+     implementation = _dart_test_kernel_impl,
+-    cfg = _test_vm_transition,
+     attrs = _SHARED_TEST_ATTRS | {
+         "deps": attr.label_list(
+             doc = "`dart_library` targets this test depends on, compiled with the test's `defines` as for `dart_test`.",
+             providers = [DartInfo],
+             aspects = [dart_kernel_module_aspect],
+-            cfg = executable_defines_transition,
++            cfg = test_defines_transition,
+         ),
+     },
+     toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS,
+--- a/rules_dart/dart/private/kernel_params.bzl
++++ b/rules_dart/dart/private/kernel_params.bzl
+@@ -15,7 +15,7 @@
+ 
+ VM_PRODUCT_ATTR = {
+     "_vm_product": attr.label(
+-        doc = "The `//dart/private:vm_product` build setting: the `dart.vm.product` value library modules compile with. `dart_test` transitions it to `False`.",
++        doc = "The `//dart/private:vm_product` build setting: the `dart.vm.product` value library modules compile with. `False`, as a test runs, unless a binary that links modules set it to `True` on its `deps`.",
+         default = Label("//dart/private:vm_product"),
+         providers = [BuildSettingInfo],
+     ),
+@@ -47,7 +47,7 @@
+       ctx: A rule or aspect context carrying `VM_PRODUCT_ATTR`.
+ 
+     Returns:
+-      `True` unless a `dart_test` configuration set the flag to `False`.
++      `False` unless a binary that links modules set the flag to `True`.
+     """
+     return ctx.attr._vm_product[BuildSettingInfo].value
+ 
