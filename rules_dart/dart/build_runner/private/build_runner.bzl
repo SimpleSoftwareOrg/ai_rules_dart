@@ -89,6 +89,13 @@ build_runner_unavailable = rule(
     provides = [BuildRunnerInfo],
 )
 
+build_runner_unavailable_binary = rule(
+    implementation = _unavailable_impl,
+    doc = "Stands for the runner binary of such a lock: `build_runner_sdk_summary` takes it as an executable.",
+    attrs = {"message": attr.string(mandatory = True)},
+    executable = True,
+)
+
 def _embedder_yaml(f):
     if f.basename == "_embedder.yaml" and f.dirname.endswith("/lib"):
         return f.path
@@ -272,6 +279,16 @@ def build_runner_targets(name, hub, version, builder_packages):
         build_runner_unavailable(
             name = name,
             message = err,
+            visibility = ["//visibility:public"],
+        )
+        build_runner_unavailable_binary(
+            name = "runner",
+            message = err,
+            visibility = ["//visibility:public"],
+        )
+        build_runner_sdk_summary(
+            name = "sdk_summary",
+            runner = ":runner",
             visibility = ["//visibility:public"],
         )
         build_runner_facts(

@@ -9,6 +9,12 @@ commands:
       non_zero: true
       output_contains:
         - "has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later."
+  - name: old_build_runner_sdk_summary
+    run: bazel build //errors/old:summary
+    expect:
+      non_zero: true
+      output_contains:
+        - "has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later."
   - name: no_build_runner
     run: bazel build //errors/none:gen
     expect:

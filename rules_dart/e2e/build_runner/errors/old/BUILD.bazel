@@ -1,4 +1,4 @@
-load("@rules_dart//dart:defs.bzl", "dart_build_runner")
+load("@rules_dart//dart:defs.bzl", "build_runner_sdk_summary", "dart_build_runner")
 
 exports_files(["pubspec.lock"])
 
@@ -7,5 +7,12 @@ dart_build_runner(
     srcs = [],
     outs = ["lib/a.g.dart"],
     runner = "@old_build_runner//build_runner",
+    tags = ["manual"],
+)
+
+# What a package over Flutter needs, too: it takes the runner binary.
+build_runner_sdk_summary(
+    name = "summary",
+    runner = "@old_build_runner//build_runner:runner",
     tags = ["manual"],
 )
