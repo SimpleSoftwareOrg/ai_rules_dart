@@ -1200,20 +1200,23 @@ def _library_product_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
-    asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
-    _assert_vm_product(env, kernel_actions[0], ctx.attr.expect_product, "dart_library module action")
+    asserts.equals(env, 2, len(kernel_actions), "dart_library registers a product and a test DartKernel module action")
+    in_test = [a for a in kernel_actions if [f for f in a.outputs.to_list() if "/_test_vm/" in f.path]]
+    chosen = [a for a in kernel_actions if a not in in_test] if ctx.attr.expect_product else in_test
+    asserts.equals(env, 1, len(chosen), "one module action of the kind")
+    _assert_vm_product(env, chosen[0], ctx.attr.expect_product, "dart_library module action")
     return analysistest.end(env)
 
 _library_product_attrs = {"expect_product": attr.bool()}
 
-# The module of a library in a `dart_test` closure: `dart_test` sets the flag.
+# The module of a library that a `dart_test` links.
 _library_in_test_product_test = analysistest.make(
     _library_product_test_impl,
     attrs = _library_product_attrs,
-    config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
+    config_settings = pruned_inputs_settings(),
 )
 
-# The module of a library in a kernel binary closure: the flag's default.
+# The module of a library that a kernel binary links.
 _library_in_binary_product_test = analysistest.make(
     _library_product_test_impl,
     attrs = _library_product_attrs,
