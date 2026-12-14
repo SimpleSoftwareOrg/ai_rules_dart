@@ -20,7 +20,6 @@ load(
 load(
     "//dart/private:common.bzl",
     "DART_ABI_CONSTRAINT_ATTRS",
-    "WINDOWS_CONSTRAINT_ATTR",
     "collect_transitive_resources",
     "collect_transitive_srcs",
     "create_test_executable",
@@ -484,7 +483,6 @@ _test_vm_transition = transition(
 )
 
 _TEST_COMMON_ATTRS = (
-    WINDOWS_CONSTRAINT_ATTR |
     DART_ABI_CONSTRAINT_ATTRS |
     NATIVE_ASSETS_CONSUMER_ATTRS |
     EXTRA_DART_DEFINES_ATTR |

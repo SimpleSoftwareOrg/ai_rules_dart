@@ -3,6 +3,7 @@
 load("//dart:providers.bzl", "DartCompileInfo", "DartInfo", "DartPackageMetadataInfo")
 load("//dart/private:dart_info.bzl", "derived_package_info")
 load("//dart/private:source_set.bzl", "package_for_index", "package_index")
+load("//dart/private:target_abi.bzl", "DartTargetAbiInfo")
 
 visibility(["//dart/..."])
 
@@ -25,33 +26,10 @@ WINDOWS_CONSTRAINT_ATTR = {
 # The set covers every CPU rules_dart registers a toolchain for, so a user who
 # brings their own cc toolchain for one of them is not blocked here.
 DART_ABI_CONSTRAINT_ATTRS = {
-    "_os_macos": attr.label(
-        doc = "Platform constraint probed at analysis time to derive the code-asset ABI OS string when the SDK toolchain leaves it empty. Defaults to `@platforms//os:macos`.",
-        default = "@platforms//os:macos",
-    ),
-    "_os_linux": attr.label(
-        doc = "Platform constraint probed at analysis time to derive the code-asset ABI OS string when the SDK toolchain leaves it empty. Defaults to `@platforms//os:linux`.",
-        default = "@platforms//os:linux",
-    ),
-    "_os_windows": attr.label(
-        doc = "Platform constraint probed at analysis time to derive the code-asset ABI OS string when the SDK toolchain leaves it empty. Defaults to `@platforms//os:windows`.",
-        default = "@platforms//os:windows",
-    ),
-    "_cpu_arm64": attr.label(
-        doc = "Platform constraint probed at analysis time to derive the code-asset ABI arch string when the SDK toolchain leaves it empty. Defaults to `@platforms//cpu:aarch64`.",
-        default = "@platforms//cpu:aarch64",
-    ),
-    "_cpu_x64": attr.label(
-        doc = "Platform constraint probed at analysis time to derive the code-asset ABI arch string when the SDK toolchain leaves it empty. Defaults to `@platforms//cpu:x86_64`.",
-        default = "@platforms//cpu:x86_64",
-    ),
-    "_cpu_riscv64": attr.label(
-        doc = "Platform constraint probed at analysis time to derive the code-asset ABI arch string when the SDK toolchain leaves it empty. Defaults to `@platforms//cpu:riscv64`.",
-        default = "@platforms//cpu:riscv64",
-    ),
-    "_cpu_arm": attr.label(
-        doc = "Platform constraint probed at analysis time to derive the code-asset ABI arch string when the SDK toolchain leaves it empty. Defaults to `@platforms//cpu:armv7`.",
-        default = "@platforms//cpu:armv7",
+    "_target_abi": attr.label(
+        doc = "The target platform's OS and CPU in the VM's names, probed once per configuration: the code-asset ABI, and on Windows the `.exe` suffix. Defaults to `//dart/private:target_abi`.",
+        default = Label("//dart/private:target_abi"),
+        providers = [DartTargetAbiInfo],
     ),
 }
 
@@ -85,9 +63,7 @@ def create_test_executable(ctx, tool, env, env_inherit = []):
     Returns:
         Tuple of (executable File, RunEnvironmentInfo provider, tool runfiles).
     """
-    is_windows = ctx.target_platform_has_constraint(
-        ctx.attr._windows_constraint[platform_common.ConstraintValueInfo],
-    )
+    is_windows = ctx.attr._target_abi[DartTargetAbiInfo].os == "windows"
     ext = ".exe" if is_windows else ""
     executable = ctx.actions.declare_file(ctx.label.name + ext)
 
@@ -997,23 +973,10 @@ def target_dart_abi(ctx):
     Returns:
       The `<os>_<arch>` ABI string.
     """
-    if ctx.target_platform_has_constraint(ctx.attr._os_macos[platform_common.ConstraintValueInfo]):
-        os = "macos"
-    elif ctx.target_platform_has_constraint(ctx.attr._os_linux[platform_common.ConstraintValueInfo]):
-        os = "linux"
-    elif ctx.target_platform_has_constraint(ctx.attr._os_windows[platform_common.ConstraintValueInfo]):
-        os = "windows"
-    else:
+    abi = ctx.attr._target_abi[DartTargetAbiInfo]
+    if not abi.os:
         fail("%s: code_assets require a macos/linux/windows target OS." % ctx.label)
-    if ctx.target_platform_has_constraint(ctx.attr._cpu_arm64[platform_common.ConstraintValueInfo]):
-        arch = "arm64"
-    elif ctx.target_platform_has_constraint(ctx.attr._cpu_x64[platform_common.ConstraintValueInfo]):
-        arch = "x64"
-    elif ctx.target_platform_has_constraint(ctx.attr._cpu_riscv64[platform_common.ConstraintValueInfo]):
-        arch = "riscv64"
-    elif ctx.target_platform_has_constraint(ctx.attr._cpu_arm[platform_common.ConstraintValueInfo]):
-        arch = "arm"
-    else:
+    if not abi.arch:
         fail(("%s: code_assets require an aarch64, x86_64, riscv64 or armv7 " +
               "target CPU (Dart has no code-asset ABI name for others). Every " +
               "CPU rules_dart registers a toolchain for is covered; this fires " +
@@ -1024,7 +987,7 @@ def target_dart_abi(ctx):
     # predates the riscv64/armv7 entries — `macos_arm` was already reachable —
     # and it surfaces as a `native_assets.yaml` key the VM never looks up
     # rather than as a build error. Not worth a validity table.
-    return os + "_" + arch
+    return abi.os + "_" + abi.arch
 
 def has_comma_define(defines):
     """Whether any `-D` declaration carries a comma in its value.

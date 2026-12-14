@@ -4,6 +4,7 @@ load(":build_hooks.bzl", "hook_cc_toolchain")
 load(":build_settings.bzl", "no_dart_defines")
 load(":dart_analyze_aspect.bzl", "dart_analysis_config")
 load(":dart_analyzer_summary.bzl", "analyzer_sdk_summary")
+load(":target_abi.bzl", "target_abi")
 
 # The SDK's own library summary, read by every analyzer-summary action. Built
 # once per SDK, and only when an action needs it: `manual`, so a wildcard build
@@ -116,6 +117,7 @@ bzl_library(
     deps = [
         ":dart_info",
         ":source_set",
+        ":target_abi_bzl",
         "//dart:providers",
     ],
 )
@@ -427,6 +429,18 @@ bzl_library(
     deps = [
         ":common",
     ],
+)
+
+# The target platform of executables, read once per configuration (`target_abi.bzl`).
+target_abi(
+    name = "target_abi",
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "target_abi_bzl",
+    srcs = ["target_abi.bzl"],
+    visibility = ["//visibility:public"],
 )
 
 # The target's C toolchain for build hooks, or nothing (`build_hooks.bzl`).
