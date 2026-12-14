@@ -91,16 +91,13 @@ stub() {
   git -C "$HEAD" checkout -q -- rules_flutter/e2e/hello_world/ios/Runner/AppDelegate.swift rules_flutter/e2e/hello_world/macos/Runner/AppDelegate.swift
 }
 signed() { for t in xt_ios_signed xt_ios_signed_real_runner xt_macos_signed xt_macos_signed_real_runner; do build $t; done; }
-by_hand() { # the same zsign on the unpacked unsigned app, outside Bazel
+writable() { # the same targets, with a zsign that first makes the staged files writable: what is left then
   Z=$(find "$W/zs" -type f -name zsign -perm -u+x | sed -n 1p)
-  for t in xt_ios_unsigned xt_macos_unsigned; do
-    z=$(bz cquery -c dbg --output=files //:$t 2>/dev/null | tail -1); bz build -c dbg //:$t > "$W/l" 2>&1; rm -rf "$W/u"; mkdir "$W/u"; unzip -q "$E/$z" -d "$W/u"
-    a=$(find "$W/u" -maxdepth 2 -name '*.app' | sed -n 1p); rc=0; "$Z" -a "$a" > "$OUT/hand-$t.log" 2>&1 || rc=$?; say "zsign -a by hand on $t: exit code $rc"; tail -8 "$OUT/hand-$t.log" | tee -a "$GITHUB_STEP_SUMMARY"
-  done
+  printf '#!/bin/bash\nls -l "${@: -1}"/Frameworks/App.framework/App "${@: -1}"/*signed* >&2\n[ "$(uname)" = Linux ] && /bin/chmod -R u+w "${@: -1}"\nexec %s -a "$@" >&2\n' "$Z" > "$E/zsign.sh"; cat "$E/zsign.sh"
+  for t in xt_ios_signed xt_ios_signed_real_runner xt_macos_signed_real_runner; do build $t; grep -nE "r-xr-xr-x|SignFile|Skipping|free space|Signed" "$OUT/$t.log" || true; cp "$OUT/$t.log" "$OUT/$t-writable.log"; done
+  z=$(bz cquery -c dbg --output=files //:xt_ios_signed_real_runner 2>/dev/null | tail -1); ls -l "$E/$z" && unzip -l "$E/$z" | grep -E "CodeResources|signed" || true
 }
 section setup setup
-section unsigned unsigned setup
-section stub stub setup
 section signed signed setup
-section by_hand by_hand unsigned
+section writable writable setup
 finish
