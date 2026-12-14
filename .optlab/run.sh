@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which two workspaces would share
 T="$RUNNER_TEMP"; OUT="$GITHUB_WORKSPACE/optlab-out"; L="python3 $HEAD/.optlab/logs.py"; S="$GITHUB_STEP_SUMMARY"
 say() { echo "$*" | tee -a "$S"; }
 for v in a b; do
