@@ -115,7 +115,7 @@ EXEC_TOOLS_TOOLCHAIN = Label("//dart:exec_tools_toolchain_type")
 DartKernelInfo = _DartKernelInfo
 
 def _kernel_link_for_mode(compile_mode, modular_kernel):
-    if compile_mode in ("kernel", "exe", "aot-snapshot", "auto") and modular_kernel:
+    if compile_mode in ("kernel", "exe", "aot-snapshot", "jit-snapshot", "auto") and modular_kernel:
         return Label("@rules_dart_tools//:kernel_link")
     return None
 
