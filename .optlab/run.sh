@@ -5,7 +5,7 @@ sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which tw
 T="$RUNNER_TEMP"; L="$HEAD/.optlab"; S="$GITHUB_STEP_SUMMARY"
 . "$L/sections.sh"
 FLOWS="tests,fastbuild,//packages/... app_dbg,dbg,//app:app app_opt,opt,//app:app web_opt,opt,//app:web web_dbg,dbg,//app:web"
-E2E="linux_example hello_world federated_plugins integration_web"; RUN="linux_example"
+E2E="linux_example hello_world federated_plugins integration_web"; RUN="integration_web"
 
 # Both sides are analysed at one path and in one output base, so that a key differs only where the action does.
 use() { # a|b, after `bazel shutdown`: the copy of that side becomes $T/repo
