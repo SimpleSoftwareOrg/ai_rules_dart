@@ -1,66 +1,69 @@
 #!/usr/bin/env bash
-# dart_build_runner: the generic runner as an AOT snapshot compiled from sources, as stock build_runner compiles its build script.
+# Does an AOT program compiled in fastbuild crash? The rules add --inlining_depth_threshold=0 to gen_snapshot there.
 set -euo pipefail
 . "$GITHUB_WORKSPACE/head/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
-LOCK="$BASE/rules_dart/e2e/build_runner/pubspec.lock"; V="a b" # a: main, b: AOT runner
-mkdir -p "$SCR/g"
-rules() {
-  cp -r "$BASE/rules_dart" "$SCR/rd-a"; cp -r "$HEAD/rules_dart" "$SCR/rd-b"; diff -r "$SCR/rd-a" "$SCR/rd-b" || true
-  for v in $V; do python3 "$HEAD/.optlab/mkgen.py" "$SCR/g/$v" "$LOCK" "$SCR/rd-$v" x 200 8; (cd "$SCR/g/$v" && last 1 bazel build --nobuild //small:gen); done
+W="$SCR/w"; BB="common --lockfile_mode=off --noshow_progress"
+mk() { # a user's workspace on main's rules: programs over a lock of 104 packages
+  mkdir -p "$W"; cp "$BASE/rules_dart/e2e/build_runner/pubspec.lock" "$W/"; echo 9.3.0 >"$W/.bazelversion"
+  printf 'startup --output_base=%s.ob\ncommon --repository_cache=%s\n%s\n' "$W" "$RC" "$BB" >"$W/.bazelrc"
+  cat >"$W/MODULE.bazel" <<EOM
+module(name = "lab")
+bazel_dep(name = "ai_rules_dart", version = "0.0.0", repo_name = "rules_dart")
+local_path_override(module_name = "ai_rules_dart", path = "$BASE/rules_dart")
+pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")
+pub.from_lock(name = "h0", lock = "//:pubspec.lock")
+use_repo(pub, "h0")
+EOM
+  echo "void main() => print('hello ok');" >"$W/hello.dart"
+  echo "import 'package:analyzer/dart/analysis/utilities.dart'; void main() { final r = parseString(content: 'class A { int f() => 1; }'); print('\${r.unit.declarations.length} ok'); }" >"$W/parse.dart"
+  echo "import 'package:dart_style/dart_style.dart'; void main() => print(DartFormatter(languageVersion: DartFormatter.latestLanguageVersion).format('void main(){print(1);}') + 'ok');" >"$W/style.dart"
+  echo "import 'package:yaml/yaml.dart'; void main() => print('\${loadYaml('a: [1, 2]')} ok');" >"$W/yaml.dart"
+  cat >"$W/resolve.dart" <<'D'
+import 'dart:io';
+import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
+import 'package:analyzer/dart/analysis/results.dart';
+Future<void> main(List<String> args) async {
+  final d = Directory.systemTemp.createTempSync();
+  final f = File('${d.path}/a.dart')..writeAsStringSync('int f(int a) => a + 1; void main() { f(2); }');
+  final c = AnalysisContextCollection(includedPaths: [f.path], sdkPath: args.single);
+  final r = await c.contextFor(f.path).currentSession.getResolvedUnit(f.path) as ResolvedUnitResult;
+  print('${r.diagnostics.length} ok');
 }
-prof() { # PROFILE: the actions of a build by mnemonic, and the longest
-  python3 - "$1" <<'P'
-import collections,gzip,json,sys
-ev=json.load(gzip.open(sys.argv[1]))["traceEvents"]; c=collections.defaultdict(list)
-for e in ev:
-    if e.get("cat")=="action processing": c[e.get("args",{}).get("mnemonic","?")].append((e["dur"]/1e6,e["name"]))
-for m,l in sorted(c.items(),key=lambda x:-sum(d for d,_ in x[1]))[:14]: print(f"  {len(l):5d} {sum(d for d,_ in l):8.2f} s  longest {max(l)[0]:6.2f} s  {m}")
-cp=[(e["dur"]/1e6,e["name"][:120]) for e in ev if e.get("cat")=="critical path component"]
-print("  critical path:"); [print(f"    {d:7.2f} s  {n}") for d,n in cp[:12]]
+D
+  { echo 'load("@rules_dart//dart:defs.bzl", "dart_binary")'; echo 'exports_files(["pubspec.lock"])'
+    python3 - <<'P'
+for n,d in (("hello",[]),("parse",["analyzer"]),("style",["dart_style"]),("yaml",["yaml"]),("resolve",["analyzer"])):
+    for m,a in (("exe","exe"),("aot","aot-snapshot")):
+        for s,l in (("",True),("_src",False)):
+            print(f'dart_binary(name = "{n}_{m}{s}", main = "{n}.dart", compile_mode = "{a}", link_modules = {l}, deps = {["@h0//:"+x for x in d]})'.replace("'",'"'))
 P
+  } >"$W/BUILD.bazel"; cat "$W/BUILD.bazel"
+  (cd "$W" && last 2 bazel build --nobuild //... && last 3 bazel run //:hello_exe)
 }
-t() { local n="$1" v="$2" s; shift 2; s=$(date +%s%N); (cd "$SCR/g/$v" && bazel build "$@" --experimental_profile_include_target_label --noslim_profile --profile="$OUT/$n-$v.gz") >"$OUT/$n-$v.log" 2>&1 || { tail -100 "$OUT/$n-$v.log"; return 1; }
-  say "$n, $v: $(python3 -c "import time;print(round(time.time()-$s/1e9,2))") s; $(grep -E 'processes?:|process' "$OUT/$n-$v.log" | tail -1)"; prof "$OUT/$n-$v.gz"; }
-clean() { # the first build: runner, summary, then one target; then eight more packages at once
-  local v; for v in $V; do t first $v //small:gen; t second $v //big:gen; t others $v $(for i in 0 1 2 3 4 5 6 7; do echo //p$i:gen; done)
-    (cd "$SCR/g/$v" && bazel aquery --output=text 'mnemonic("DartBuildRunner$", //small:gen + //big:gen)' 2>/dev/null | grep -c . ; bazel aquery --output=jsonproto 'mnemonic("DartBuildRunner$", //big:gen)' 2>/dev/null | python3 -c "
-import json,sys; d=json.load(sys.stdin); print('artifacts of the big action:', len(d.get('artifacts',[])))") || true
-    say "$v, resident memory of its processes in MB: $(ps -eo rss,args --sort=-rss | grep -E 'build_runner/runner' | grep -v grep | awk '{printf "%d ", $1/1024}' | head -c 300)"; (cd "$SCR/g/$v" && bazel shutdown); done
-  (cd "$SCR/g" && for v in $V; do (cd $v && find -L bazel-bin -name '*.g.dart' | sort | xargs sha256sum) >"$SCR/sums.$v"; done); wc -l "$SCR/sums.a"; same "$SCR/sums.a" "$SCR/sums.b" "generated files"
+users() { # every program, in the three compilation modes
+  local m n s rc sdk; cd "$W"; sdk="$(bazel info output_base)/external/$(ls "$(bazel info output_base)/external" | grep -E '\+dart_linux-x64$' | head -1)"; ls "$sdk/bin" | head -20; cat "$sdk/version"
+  for m in fastbuild opt; do last 2 bazel build -c $m //... ; for n in hello parse style yaml resolve; do for s in exe exe_src aot aot_src; do rc=0
+    x="$(bazel cquery -c $m --output=files "//:${n}_$s" 2>/dev/null | head -1)"
+    case $s in exe*) timeout 60 "./$x" "$sdk" >"$SCR/o" 2>&1 || rc=$? ;; *) timeout 60 "$sdk/bin/dartaotruntime" "./$x" "$sdk" >"$SCR/o" 2>&1 || rc=$? ;; esac
+    say "$m ${n}_$s: exit $rc, $(tail -1 "$SCR/o" | cut -c1-120)"; done; done; done
 }
-cat >"$SCR/edit.sh" <<'P'
-# edit.sh DIR PACKAGE KIND
-f="$1/$2/lib/src/m7.dart"; o="$1/$2/lib/other.dart"; n=$RANDOM$RANDOM
-case $3 in comment) sed -i '/^\/\/ bench/d' "$f"; echo "// bench $n" >>"$f" ;; field) sed -i '/ bench[0-9]* = 0;/d' "$f"; sed -i "s|^  bool get isNew|  int bench$n = 0;\n  bool get isNew|" "$f" ;; other) echo "int other() => $n;" >"$o" ;; esac
-P
-ALL="//small:gen //big:gen //p0:gen //p1:gen //p2:gen //p3:gen //p4:gen //p5:gen //p6:gen //p7:gen"
-cold() { # the first build after a lock or SDK change, then one where only the workers start
-  local p; cat >"$SCR/clean.sh" <<'P'
-cd "$1" && bazel clean --expunge >/dev/null 2>&1; bazel build --nobuild //small:gen >/dev/null 2>&1; sync
-P
-  ab --name "first build of one package after a lock change: runner compiled, 200 models" --pairs 5 --warmup 0 --prep-a "bash $SCR/clean.sh $SCR/g/a" --prep-b "bash $SCR/clean.sh $SCR/g/b" --a "cd $SCR/g/a && bazel build //small:gen" --b "cd $SCR/g/b && bazel build //small:gen"
-  for v in $V; do (cd "$SCR/g/$v" && last 1 bazel build $ALL); done
-  cat >"$SCR/all.sh" <<'P'
-cd "$1" && bazel shutdown >/dev/null 2>&1; n=$RANDOM$RANDOM
-for f in "$1"/*/lib/src/m7.dart; do sed -i '/ bench[0-9]* = 0;/d' "$f"; sed -i "s|^  bool get isNew|  int bench$n = 0;\n  bool get isNew|" "$f"; done
-bazel build --nobuild $2 >/dev/null 2>&1
-P
-  ab --name "server started, ten packages with a changed model" --pairs 8 --warmup 1 --prep-a "bash $SCR/all.sh $SCR/g/a '$ALL'" --prep-b "bash $SCR/all.sh $SCR/g/b '$ALL'" --a "cd $SCR/g/a && bazel build $ALL" --b "cd $SCR/g/b && bazel build $ALL"
-  for v in $V; do say "$v: resident memory of the workers in MB after that: $(ps -eo rss,args --sort=-rss | grep -E "g/$v.ob/.*build_runner/runner" | grep -vE 'grep|ps -eo' | awk '{printf "%d ", $1/1024}' | head -c 200)"; done
+runner() { # the generated runner, with gen_snapshot called by hand on its kernel
+  local m rc sdk d f k; cd "$HEAD/rules_dart/e2e/build_runner"; echo "$BB" >.bazelrc.user
+  last 3 bazel build @pub_deps//build_runner:runner; d="$(bazel info output_base)"; sdk="$d/external/$(ls "$d/external" | grep -E '\+dart_linux-x64$' | head -1)"
+  bazel aquery --output=text 'mnemonic("DartCompile", @pub_deps//build_runner:runner)' 2>/dev/null | grep -A40 "Command Line" | head -60
+  k="$(find -L bazel-out/k8-fastbuild/bin -name 'runner*.dill' -size +1M | head -1)"; ls -la "$k" "$sdk"/bin/utils | head -40
+  f="$(find -L bazel-out/k8-fastbuild/bin -name 'runner*.aot' -o -name 'runner.snapshot' | head -1)"; echo "snapshot: $f"
+  echo '{}' >"$SCR/in"; rc=0; "$sdk/bin/dartaotruntime" "$f" --persistent_worker </dev/null >"$SCR/o" 2>&1 || rc=$?; say "the runner as the rules build it in fastbuild: exit $rc $(tail -2 "$SCR/o" | cut -c1-200)"
+  for g in "$sdk"/bin/utils/gen_snapshot*; do for m in "" "--inlining_depth_threshold=0" "--inlining_depth_threshold=1" "--inlining_depth_threshold=2" "--optimization_level=2" "--optimization_level=2 --inlining_depth_threshold=0"; do rc=0
+    "$g" --deterministic --snapshot_kind=app-aot-elf --elf="$SCR/x.aot" $m "$k" >"$SCR/o" 2>&1 || { say "$(basename "$g") '$m': does not compile: $(tail -1 "$SCR/o" | cut -c1-150)"; continue; }
+    for r in "$sdk"/bin/dartaotruntime*; do rc=0; timeout 60 "$r" "$SCR/x.aot" --persistent_worker </dev/null >"$SCR/o" 2>&1 || rc=$?; say "$(basename "$g") '$m', $(basename "$r"): $(stat -c %s "$SCR/x.aot") bytes, exit $rc $(tail -1 "$SCR/o" | cut -c1-150)"; done; done; done
+  "$sdk/bin/utils/$(ls "$sdk/bin/utils" | grep gen_snapshot | head -1)" --snapshot_kind=app-aot-elf --elf="$SCR/x.aot" --inlining_depth_threshold=0 "$k" || true
+  command -v gdb >/dev/null && gdb -batch -ex run -ex bt -ex 'x/6i $pc' -ex 'info registers' --args "$sdk/bin/dartaotruntime" "$SCR/x.aot" --persistent_worker </dev/null 2>&1 | tail -60 || echo "no gdb"
 }
-restart() {
-  ab --name "server started, one model with a new field, 200 models" --pairs 10 --warmup 1 --prep-a "cd $SCR/g/a && bazel shutdown && bash $SCR/edit.sh $SCR/g/a big field && bazel build --nobuild //big:gen" \
-    --prep-b "cd $SCR/g/b && bazel shutdown && bash $SCR/edit.sh $SCR/g/b big field && bazel build --nobuild //big:gen" --a "cd $SCR/g/a && bazel build //big:gen" --b "cd $SCR/g/b && bazel build //big:gen"
-}
-edits() { local k; for k in field other; do ab --name "warm worker, edit: $k, 200 models" --pairs 10 --warmup 3 --prep-a "bash $SCR/edit.sh $SCR/g/a big $k" --prep-b "bash $SCR/edit.sh $SCR/g/b big $k" --a "cd $SCR/g/a && bazel build //big:gen" --b "cd $SCR/g/b && bazel build //big:gen"; done; }
-e2e() { cd "$HEAD/rules_dart/e2e/build_runner" && last 60 bazel test --lockfile_mode=off --keep_going --noshow_progress --test_output=errors //...; }
-smoke_() { python3 -c "import ast,sys;ast.parse(open('$HEAD/rules_dart/dart/build_runner/private/build_runner.bzl').read())"; rules; }
-SMOKE_LIMIT=400 smoke smoke_
-section clean clean
-section e2e e2e
-section restart restart clean
-section edits edits clean
-section cold cold clean
-for v in $V; do (cd "$SCR/g/$v" && bazel shutdown) || true; done
+tests_() { cd "$HEAD/rules_dart/e2e/build_runner"; echo "$BB" >.bazelrc.user; for m in fastbuild opt; do say "worker tests, -c $m: $( (bazel test -c $m --keep_going //worker:all 2>&1 || true) | grep -E '^//|^Executed' | tr -s ' ' | tr '\n' ';')"; done; }
+SMOKE_LIMIT=300 smoke mk
+section runner runner
+section users users
+section tests tests_
 finish
