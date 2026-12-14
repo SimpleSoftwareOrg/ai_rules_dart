@@ -294,7 +294,7 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
 
     Returns:
       A struct with `dep_closure`, `dep_outline_closure`,
-      `upstream_excluded`, `owned`, and `edges`.
+      `owned`, and `edges`.
     """
     return struct(
         dep_closure = depset(
@@ -313,7 +313,6 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
             order = "postorder",
             transitive = [k.static_outlines for k in dep_kernels if getattr(k, "static_outlines", None)],
         ),
-        upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels]),
         owned = depset(
             [(str(ctx.label), f.short_path) for f in own_srcs],
             transitive = [k.owned for k in dep_kernels],
@@ -349,7 +348,6 @@ def _lib_kernel_graph_fast(ctx, deps, dep_kernels, own_srcs, has_upstream):
         dep_outline_closure = closures.dep_outline_closure,
         dep_outline_inputs = closures.dep_outline_inputs,
         dep_static_outlines = closures.dep_static_outlines,
-        upstream_excluded = closures.upstream_excluded,
         owned = closures.owned,
         edges = closures.edges,
         pkgs = [],
@@ -372,7 +370,7 @@ def lib_kernel_graph(ctx, deps, dep_kernels, own_srcs, records, pkgs):
 
     Returns:
       A struct with `dep_closure`, `dep_outline_closure`,
-      `upstream_excluded`, `owned`, `edges`, `pkgs`, `owned_list`,
+      `owned`, `edges`, `pkgs`, `owned_list`,
       `edges_list`, `need_graph`, and `has_upstream_cross_pkg`.
     """
     closures = lib_kernel_closures(ctx, deps, dep_kernels, own_srcs)
@@ -385,7 +383,6 @@ def lib_kernel_graph(ctx, deps, dep_kernels, own_srcs, records, pkgs):
         dep_outline_closure = closures.dep_outline_closure,
         dep_outline_inputs = closures.dep_outline_inputs,
         dep_static_outlines = closures.dep_static_outlines,
-        upstream_excluded = closures.upstream_excluded,
         owned = closures.owned,
         edges = closures.edges,
         pkgs = pkgs,
@@ -473,67 +470,25 @@ def lib_kernel_fast_state(ctx, library, options, deps, dep_kernels):
         module_packages = packages,
     )
 
-def _lib_kernel_unseeded(base_dill, unseeded_candidates, kd, k):
-    """Intersects the unseeded candidates with one dep's unseeded modules."""
-    if kd != base_dill:
-        return unseeded_candidates
-    k_unseeded = getattr(k, "unseeded_base_kmods", depset()).to_list()
-    if unseeded_candidates == None:
-        return {f.path: f for f in k_unseeded}
-    keep = {f.path: True for f in k_unseeded}
-    pruned = {}
-    for p, f in unseeded_candidates.items():
-        if p in keep:
-            pruned[p] = f
-    return pruned
-
-def _lib_kernel_non_base_paths(dep_kernels):
-    """Returns the kmod paths of deps that provide no base dill."""
-    paths = {}
-    for k in dep_kernels:
-        if getattr(k, "base_dill", None) != None:
-            continue
-        for f in k.transitive_kmods.to_list():
-            paths[f.path] = True
-    return paths
-
 def lib_kernel_base(dep_kernels):
-    """Finds the shared base dill and its unseeded modules.
+    """Finds the shared base dill.
 
     Args:
       dep_kernels: The `DartKernelInfo` of each direct dependency.
 
     Returns:
-      A struct with `base_dill`, `base_keys`, `base_kmods`, and
-      `unseeded_base_kmods`.
+      A struct with `base_dill`, `base_keys` and `base_kmods`.
     """
-    base_dill = None
-    base_keys = None
-    base_kmods = depset()
-    unseeded_candidates = None
     for k in dep_kernels:
-        kd = getattr(k, "base_dill", None)
-        kk = getattr(k, "base_keys", None)
-        if kd != None and kk != None:
-            if base_dill == None:
-                base_dill = kd
-                base_keys = kk
-                base_kmods = getattr(k, "base_kmods", depset())
-            unseeded_candidates = _lib_kernel_unseeded(base_dill, unseeded_candidates, kd, k)
-    if base_dill != None and unseeded_candidates != None:
-        non_base_kmod_paths = _lib_kernel_non_base_paths(dep_kernels)
-        if non_base_kmod_paths:
-            unseeded_candidates = {
-                p: f
-                for p, f in unseeded_candidates.items()
-                if p not in non_base_kmod_paths
-            }
-    return struct(
-        base_dill = base_dill,
-        base_keys = base_keys,
-        base_kmods = base_kmods,
-        unseeded_base_kmods = depset(unseeded_candidates.values() if unseeded_candidates != None else []),
-    )
+        base_dill = getattr(k, "base_dill", None)
+        base_keys = getattr(k, "base_keys", None)
+        if base_dill != None and base_keys != None:
+            return struct(
+                base_dill = base_dill,
+                base_keys = base_keys,
+                base_kmods = getattr(k, "base_kmods", depset()),
+            )
+    return struct(base_dill = None, base_keys = None, base_kmods = depset())
 
 def lib_kernel_facade(graph, bases, cross_pkg_srcs):
     """The `DartKernelInfo` for a façade library with nothing to compile.
@@ -556,14 +511,12 @@ def lib_kernel_facade(graph, bases, cross_pkg_srcs):
         outline_inputs = graph.dep_outline_inputs,
         static_outlines = graph.dep_static_outlines if graph.dep_static_outlines else None,
         modular = True,
-        closure_excluded = graph.upstream_excluded,
         cross_pkg_srcs = cross_pkg_srcs,
         owned = graph.owned,
         edges = graph.edges,
         base_dill = bases.base_dill,
         base_keys = bases.base_keys,
         base_kmods = bases.base_kmods,
-        unseeded_base_kmods = bases.unseeded_base_kmods,
     )
 
 # The Bazel feature that turns strict layering off.

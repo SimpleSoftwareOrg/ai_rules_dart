@@ -513,7 +513,7 @@ def _non_modular_kernel_binary_test_impl(ctx):
 
 _non_modular_kernel_binary_test = analysistest.make(_non_modular_kernel_binary_test_impl)
 
-def _unseeded_base_kmods_fixture_impl(ctx):
+def _base_kmods_fixture_impl(ctx):
     dartaotruntime = ctx.actions.declare_file(ctx.label.name + "_dartaotruntime")
     module_compiler = ctx.actions.declare_file(ctx.label.name + "_module_compiler.aot")
     platform_dill = ctx.actions.declare_file(ctx.label.name + "_vm_platform_strong.dill")
@@ -535,38 +535,34 @@ def _unseeded_base_kmods_fixture_impl(ctx):
     all_kmods = depset([base_kmod, crypto_kmod, shelf_kmod], order = "postorder")
     all_koutlines = depset([base_koutline, crypto_koutline, shelf_koutline], order = "postorder")
 
-    # dep_a did not use crypto (crypto_kmod and shelf_kmod both in unseeded_base_kmods)
+    # dep_a did not use crypto.
     dep_a = DartKernelInfo(
         kmod = base_kmod,
         koutline = base_koutline,
         transitive_kmods = all_kmods,
         transitive_koutlines = all_koutlines,
         modular = True,
-        closure_excluded = depset(),
         cross_pkg_srcs = depset(),
         owned = depset(),
         edges = depset(),
         base_dill = base_dill,
         base_keys = base_keys,
         base_kmods = depset([base_kmod]),
-        unseeded_base_kmods = depset([crypto_kmod, shelf_kmod]),
     )
 
-    # dep_b used crypto (so crypto_kmod was removed from dep_b.unseeded_base_kmods)
+    # dep_b used crypto.
     dep_b = DartKernelInfo(
         kmod = crypto_kmod,
         koutline = crypto_koutline,
         transitive_kmods = all_kmods,
         transitive_koutlines = all_koutlines,
         modular = True,
-        closure_excluded = depset(),
         cross_pkg_srcs = depset(),
         owned = depset(),
         edges = depset(),
         base_dill = base_dill,
         base_keys = base_keys,
         base_kmods = depset([base_kmod]),
-        unseeded_base_kmods = depset([shelf_kmod]),
     )
 
     tools = struct(
@@ -588,8 +584,8 @@ def _unseeded_base_kmods_fixture_impl(ctx):
     )
     return [DefaultInfo(files = depset([out_dill]))]
 
-_unseeded_base_kmods_fixture = rule(
-    implementation = _unseeded_base_kmods_fixture_impl,
+_base_kmods_fixture = rule(
+    implementation = _base_kmods_fixture_impl,
     attrs = {
         "_extra_dart_defines": attr.label(
             default = Label("//dart:extra_dart_defines"),
@@ -602,7 +598,7 @@ _unseeded_base_kmods_fixture = rule(
     },
 )
 
-def _unseeded_base_kmods_intersection_test_impl(ctx):
+def _base_kmods_intersection_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
     link_actions = [a for a in actions if a.mnemonic == "DartKernelLink"]
@@ -625,8 +621,8 @@ def _unseeded_base_kmods_intersection_test_impl(ctx):
     )
     return analysistest.end(env)
 
-_unseeded_base_kmods_intersection_test = analysistest.make(
-    _unseeded_base_kmods_intersection_test_impl,
+_base_kmods_intersection_test = analysistest.make(
+    _base_kmods_intersection_test_impl,
 )
 
 def _user_test_runner_embeds_sources_test_impl(ctx):
@@ -1508,13 +1504,13 @@ def kernel_test_suite(name):
         target_under_test = ":kernel_link",
         size = "small",
     )
-    _unseeded_base_kmods_fixture(
-        name = name + "_unseeded_base_kmods_fixture",
+    _base_kmods_fixture(
+        name = name + "_base_kmods_fixture",
         tags = ["manual"],
     )
-    _unseeded_base_kmods_intersection_test(
-        name = name + "_unseeded_base_kmods_intersection_test",
-        target_under_test = ":" + name + "_unseeded_base_kmods_fixture",
+    _base_kmods_intersection_test(
+        name = name + "_base_kmods_intersection_test",
+        target_under_test = ":" + name + "_base_kmods_fixture",
         size = "small",
     )
     _toolchain_kernel_files_fixture(
@@ -1606,7 +1602,7 @@ def kernel_test_suite(name):
             ":" + name + "_generated_test_runner_omits_sources_test",
             ":" + name + "_user_kernel_module_modular_test",
             ":" + name + "_user_kernel_link_modular_test",
-            ":" + name + "_unseeded_base_kmods_intersection_test",
+            ":" + name + "_base_kmods_intersection_test",
             ":" + name + "_cross_pkg_cycle_inputs_test",
             ":" + name + "_toolchain_kernel_files_test",
             ":" + name + "_entry_unused_inputs_test",

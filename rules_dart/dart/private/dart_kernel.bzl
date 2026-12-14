@@ -837,14 +837,12 @@ def no_kernel_module(reason = None):
         transitive_kmods = depset(order = "postorder"),
         transitive_koutlines = depset(order = "postorder"),
         modular = False,
-        closure_excluded = depset(),
         cross_pkg_srcs = depset(),
         owned = depset(),
         edges = depset(),
         base_dill = None,
         base_keys = None,
         base_kmods = depset(),
-        unseeded_base_kmods = depset(),
     )
 
 def _kmod_declare_outputs(ctx, output, packages, scheme, unused_inputs):
@@ -1879,7 +1877,7 @@ def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
     ]
 
 def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, target):
-    """Links the shared test base dill. Returns a struct with `base_dill`, `base_keys`, `base_kmods`, and `unseeded_base_kmods`, or None."""
+    """Links the shared test base dill. Returns a struct with `base_dill`, `base_keys` and `base_kmods`, or None."""
     if target == "vm" and hasattr(ctx.executable, "_kernel_link") and "test" in [package_name] + [r.package_name for r in own_records]:
         base_dill = ctx.actions.declare_file(ctx.label.name + ".base.dill")
         base_keys = ctx.actions.declare_file(ctx.label.name + ".base.keys")
@@ -1889,11 +1887,6 @@ def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, tar
             if _kmod_pkg_name(k) in _TEST_API_BASE_PACKAGES
         ]
         seed_kmods = [kmod] + seeded_dep_kmods
-        unseeded_kmods = [
-            k
-            for k in dep_closure.to_list()
-            if _kmod_pkg_name(k) not in _TEST_API_BASE_PACKAGES
-        ]
         kernel_link_action(
             ctx,
             dep_closure,
@@ -1906,7 +1899,6 @@ def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, tar
             base_dill = base_dill,
             base_keys = base_keys,
             base_kmods = depset(seeded_dep_kmods),
-            unseeded_base_kmods = depset(unseeded_kmods),
         )
     return None
 
@@ -2031,7 +2023,7 @@ def library_kernel_info(ctx, library, compile, options):
     # and reads library digests: the aspect's fallback compile is registered
     # by several evaluations, which must declare the same outputs.
     library_digests = declare_library_digests(ctx, ctx.label.name, koutline, library.own_srcs) if options.unused_inputs else None
-    excluded = kernel_module_action(
+    kernel_module_action(
         ctx,
         tools,
         kernel_module_inputs(
@@ -2073,14 +2065,12 @@ def library_kernel_info(ctx, library, compile, options):
         outline_inputs = depset([koutline]) if closed and not static else None,
         static_outlines = (depset(order = "postorder", direct = [koutline], transitive = [graph.dep_outline_closure]) if static else graph.dep_static_outlines) if closed else None,
         modular = True,
-        closure_excluded = depset(direct = [excluded], transitive = [graph.upstream_excluded]),
         cross_pkg_srcs = cross_pkg_srcs,
         owned = graph.owned,
         edges = graph.edges,
         base_dill = bases.base_dill,
         base_keys = bases.base_keys,
         base_kmods = bases.base_kmods,
-        unseeded_base_kmods = bases.unseeded_base_kmods,
     )
 
 def _dart_kernel_module_aspect_impl(target, ctx):

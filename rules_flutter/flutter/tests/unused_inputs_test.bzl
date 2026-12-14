@@ -115,7 +115,6 @@ def _compile(added, runs, **kw):
     kwargs = dict(
         koutline = None,
         extra_inputs = None,
-        closure_excluded = None,
         droppable = True,
         unused_inputs = False,
         library_digests = None,
@@ -134,7 +133,6 @@ def _compile(added, runs, **kw):
         koutline = kwargs["koutline"],
         closed_outline = kwargs["closed_outline"],
         extra_inputs = kwargs["extra_inputs"],
-        closure_excluded = kwargs["closure_excluded"],
         library_digests = kwargs["library_digests"],
         dep_library_digests = kwargs["dep_library_digests"],
     )

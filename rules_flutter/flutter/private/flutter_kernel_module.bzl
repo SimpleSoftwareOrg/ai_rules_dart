@@ -732,7 +732,6 @@ def _modular_dep_closures(target, dep_kernels, rule_deps, own_srcs):
     """The postorder dep closures and ownership graphs propagated by the aspect."""
     dep_closure = depset(order = "postorder", transitive = [k.transitive_kmods for k in dep_kernels])
     dep_outline_closure = depset(order = "postorder", transitive = [k.transitive_koutlines for k in dep_kernels])
-    upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels])
     cross_pkg_srcs = depset(transitive = [k.cross_pkg_srcs for k in dep_kernels])
     owned = depset(
         [(str(target.label), f.short_path) for f in own_srcs],
@@ -742,7 +741,7 @@ def _modular_dep_closures(target, dep_kernels, rule_deps, own_srcs):
         [(str(target.label), str(dep.label)) for dep in rule_deps],
         transitive = [k.edges for k in dep_kernels],
     )
-    return dep_closure, dep_outline_closure, upstream_excluded, cross_pkg_srcs, owned, edges
+    return dep_closure, dep_outline_closure, cross_pkg_srcs, owned, edges
 
 def _find_dep_base_dill(dep_kernels):
     """The first dep-seeded base dill triple, or empty defaults when no dep seeds one."""
@@ -807,7 +806,7 @@ def _header_only_module_info(closures, base):
 
     Args:
         closures: struct with the dep closures: `dep_closure`,
-            `dep_outline_closure`, `upstream_excluded`, `cross_pkg_srcs`,
+            `dep_outline_closure`, `cross_pkg_srcs`,
             `owned`, `edges` and `twins`.
         base: struct with the base dill triple seeded by deps: `base_dill`,
             `base_keys` and `base_kmods`.
@@ -820,14 +819,12 @@ def _header_only_module_info(closures, base):
                 transitive_kmods = closures.dep_closure,
                 transitive_koutlines = closures.dep_outline_closure,
                 modular = True,
-                closure_excluded = closures.upstream_excluded,
                 cross_pkg_srcs = closures.cross_pkg_srcs,
                 owned = closures.owned,
                 edges = closures.edges,
                 base_dill = base.base_dill,
                 base_keys = base.base_keys,
                 base_kmods = base.base_kmods,
-                unseeded_base_kmods = depset(),
                 **_closed_outline_fields(closures.dep_outline_inputs, closures.dep_static_outlines)
             ),
             registrant_twins = closures.twins,
@@ -876,7 +873,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
         spec: struct with the target's module inputs: `target_name`,
             `sources` (the target's own `struct(uri, file)` sources),
             `records` (the package records), `dep_outline_closure`
-            `upstream_excluded`, `frontend_flags` and `dep_library_digests`.
+            `frontend_flags` and `dep_library_digests`.
         twin: Whether to compile the registrant twin: same inputs, distinct outputs, one more define.
 
     Returns:
@@ -908,7 +905,6 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
             koutline = koutline_raw,
             closed_outline = spec.closed_outline,
             extra_inputs = None,
-            closure_excluded = spec.upstream_excluded,
             library_digests = library_digests,
             dep_library_digests = spec.dep_library_digests,
             env_record = env_record,
@@ -1026,7 +1022,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         target_name: The target's short name, for output paths.
         package_name: The target's `package:` name.
         job: struct with the target's module inputs: `lib_root`, `own_srcs`, `own_records`, `records`,
-            `dep_closure`, `dep_outline_closure`, `upstream_excluded`,
+            `dep_closure`, `dep_outline_closure`,
             `cross_pkg_srcs`, `owned`, `edges`, `base_dill`, `base_keys`,
             `base_kmods`, `twins`, `frontend_flags`, `dep_library_digests` and
             `recipes` (the dependencies' recipes of an application's module, else None).
@@ -1046,12 +1042,11 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         records = job.records,
         dep_outline_closure = job.dep_outline_inputs if job.dep_outline_inputs != None else job.dep_outline_closure,
         closed_outline = ("static" if job.static_outline else True) if job.dep_outline_inputs != None else False,
-        upstream_excluded = job.upstream_excluded,
         frontend_flags = job.frontend_flags,
         dep_library_digests = job.dep_library_digests,
         record_env = job.recipes != None,
     )
-    kmod, koutline, excluded, library_digests, part = _compile_main_kmod(
+    kmod, koutline, _, library_digests, part = _compile_main_kmod(
         ctx = ctx,
         tools = tools,
         flutter_sdk_info = flutter_sdk_info,
@@ -1088,14 +1083,12 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
                 transitive_kmods = depset(order = "postorder", direct = [kmod], transitive = [job.dep_closure]),
                 transitive_koutlines = depset(order = "postorder", direct = [koutline], transitive = [job.dep_outline_closure]),
                 modular = True,
-                closure_excluded = depset(direct = [excluded], transitive = [job.upstream_excluded]),
                 cross_pkg_srcs = job.cross_pkg_srcs,
                 owned = job.owned,
                 edges = job.edges,
                 base_dill = base_dill,
                 base_keys = base_keys,
                 base_kmods = base_kmods,
-                unseeded_base_kmods = depset(),
                 **_closed_outline_fields(
                     depset([koutline]) if job.dep_outline_inputs != None and not job.static_outline else None,
                     depset(order = "postorder", direct = [koutline], transitive = [job.dep_outline_closure]) if job.static_outline else job.dep_static_outlines,
@@ -1165,7 +1158,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
     if type(dep) == "string":
         return _no_flutter_kernel_module(dep)
 
-    dep_closure, dep_outline_closure, upstream_excluded, cross_pkg_srcs, owned, edges = _modular_dep_closures(
+    dep_closure, dep_outline_closure, cross_pkg_srcs, owned, edges = _modular_dep_closures(
         target,
         dep.dep_kernels,
         rule_deps,
@@ -1189,7 +1182,6 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
                 dep_outline_closure = dep_outline_closure,
                 dep_outline_inputs = dep_outline_inputs,
                 dep_static_outlines = dep_static_outlines,
-                upstream_excluded = upstream_excluded,
                 cross_pkg_srcs = cross_pkg_srcs,
                 owned = owned,
                 edges = edges,
@@ -1217,7 +1209,6 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             dep_outline_inputs = dep_outline_inputs,
             dep_static_outlines = dep_static_outlines,
             static_outline = static,
-            upstream_excluded = upstream_excluded,
             cross_pkg_srcs = cross_pkg_srcs,
             owned = owned,
             edges = edges,
@@ -1303,9 +1294,6 @@ def _compile_flutter_entry_module(
             output = entry,
             koutline = None,
             extra_inputs = cross_pkg_srcs,
-            closure_excluded = depset(
-                transitive = [k.closure_excluded for k in dep_kernels],
-            ),
         ),
         options = _flutter_module_options(env, platform_dill, False, frontend_flags, native_assets = native_assets),
     )
@@ -1689,7 +1677,6 @@ def compile_flutter_modular_app_kernel(
                 transitive_koutlines = f.transitive_koutlines,
                 transitive_kmods = f.transitive_kmods,
                 cross_pkg_srcs = k.cross_pkg_srcs,
-                closure_excluded = k.closure_excluded,
             )
             for f, k in zip(flavour, dep_kernels)
         ]
