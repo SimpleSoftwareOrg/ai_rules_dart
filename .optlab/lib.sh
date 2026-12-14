@@ -1,5 +1,7 @@
 # Helpers of lane L3: source it. Two workspaces ($T/ga on $BASE, $T/gb on $HEAD) of the same generated graph.
 T="$RUNNER_TEMP"; OUT="$GITHUB_WORKSPACE/optlab-out"; SUM="$GITHUB_STEP_SUMMARY"
+# setup-bazel puts every workspace of the job in one output base: an A/B needs one per workspace.
+sed -i '/output_base/d' ~/.bazelrc
 bench() { (cp "$HEAD/rules_dart/.bazelversion" "$HEAD/rules_dart/tools/.bazelversion"; cd "$HEAD/rules_dart/tools" && bazel --max_idle_secs=30 --output_base="$T/tool-ob" run --ui_event_filters=-info,-debug //perf:bench -- "$@"); }
 gen() { local out=$1 repo=$2; shift 2; bench generate "$@" --out="$out" --repo="$repo"; }
 timing_flags=(--worker_extra_flag=DartKernel=--worker-timing --worker_extra_flag=DartKernelBig=--worker-timing --worker_extra_flag=DartKernelLink=--worker-timing)
