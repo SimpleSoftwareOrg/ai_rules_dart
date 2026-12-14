@@ -11,7 +11,7 @@ check() {
   cd "$T/small"; last 1 bazel build --nobuild //packages/...; bazel shutdown
 }
 analysis() {
-  cd "$W"; last 1 bazel build --nobuild --profile="$O/analysis.gz" //packages/...; echo "heap: $(bazel info used-heap-size-after-gc 2> /dev/null)" | say
+  cd "$W"; last 1 bazel build --nobuild --noslim_profile --profile="$O/analysis.gz" //packages/...; echo "heap: $(bazel info used-heap-size-after-gc 2> /dev/null)" | say
   python3 - "$O/analysis.gz" <<'P'
 import collections, gzip, json, sys
 n = collections.Counter(); c = collections.Counter()
@@ -43,7 +43,8 @@ P
 edits() {
   cd "$W"
   for e in "leaf leaf0/lib/src/f1.dart" "mid mid30/lib/src/f1.dart" "core core0/lib/src/f1.dart" "unused_function core0/lib/src/f4.dart"; do
-    for i in 1 2 3; do
+    local n="1"; [[ "$e" == leaf* || "$e" == mid* ]] && n="1 2 3"
+    for i in $n; do
       if [ "${e%% *}" = unused_function ]; then echo "int unused$RANDOM$i() => 1;" >> "packages/${e#* }"; else sed -i "s/  var t = .*;/  var t = $RANDOM;/" "packages/${e#* }"; fi
       local s=$EPOCHREALTIME; last 1 bazel test --profile="$T/e.gz" --execution_log_json_file="$T/x.json" //packages/... | grep -o "INFO.*" || true
       echo "edit in ${e%% *}: $(python3 -c "print(round($EPOCHREALTIME-$s,2))") s" | say
@@ -53,8 +54,8 @@ edits() {
   for i in 1 2 3; do echo "// $i" >> packages/mid30/test/t0_test.dart; s=$EPOCHREALTIME; last 1 bazel test --execution_log_json_file="$T/x.json" //packages/...; echo "comment in a test file: $(python3 -c "print(round($EPOCHREALTIME-$s,2))") s" | say; python3 "$L/count.py" "  spawns" "$T/x.json" | say; done
 }
 jobs() {
-  cd "$W"; for i in 1 2; do for j in 2 3 4 6 8; do /usr/bin/time -f "run 70 tests with --local_test_jobs=$j: %e s" bazel test --nocache_test_results --local_test_jobs=$j $(seq -f '//packages/leaf%g:t0_test' 0 69) 2>&1 | grep "run 70" | say; done; done
-  /usr/bin/time -f "run 70 tests, no limit given: %e s" bazel test --nocache_test_results $(seq -f '//packages/leaf%g:t0_test' 0 69) 2>&1 | grep "run 70" | say
+  cd "$W"; for i in 1 2; do for j in 2 4 8; do /usr/bin/time -f "run 40 tests with --local_test_jobs=$j: %e s" bazel test --nocache_test_results --local_test_jobs=$j $(seq -f '//packages/leaf%g:t0_test' 0 39) 2>&1 | grep "run 40" | say; done; done
+  /usr/bin/time -f "run 40 tests, no limit given: %e s" bazel test --nocache_test_results $(seq -f '//packages/leaf%g:t0_test' 0 39) 2>&1 | grep "run 40" | say
 }
 smoke check
 section analysis analysis
