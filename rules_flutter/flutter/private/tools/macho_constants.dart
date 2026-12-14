@@ -8,11 +8,8 @@
 const int mhMagic32 = 0xfeedface;
 const int mhCigam32 = 0xcefaedfe;
 const int mhMagic64 = 0xfeedfacf;
-const int mhCigam64 = 0xcffaedfe;
 const int fatMagic = 0xcafebabe;
-const int fatCigam = 0xbebafeca;
 const int fatMagic64 = 0xcafebabf;
-const int fatCigam64 = 0xbfbafeca;
 const int mhHeaderSize64 = 32;
 
 const int cpuArchAbi64 = 0x01000000;
@@ -33,9 +30,7 @@ const int mhPie = 0x00200000;
 
 // Load command constants.
 const int lcReqDyld = 0x80000000;
-const int lcSegment = 0x01;
 const int lcSymtab = 0x02;
-const int lcSymseg = 0x03;
 const int lcThread = 0x04;
 const int lcUnixthread = 0x05;
 const int lcLoadFvmlib = 0x06;

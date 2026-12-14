@@ -10,9 +10,7 @@ load(
     "format_message_9",
     "hub_cocoapods_attrs",
     "precompute_hub_apple_pods",
-    "resolve_binary_pod_stub",
     "resolve_pod",
-    "resolve_swiftpm_pod_stub",
     "spoke_ios_pods",
 )
 load("//flutter/private:flutter_pub_lock_hub.bzl", "ios_native_deps_json")
@@ -310,11 +308,8 @@ def _step4_ios_pod_ignore_test_impl(ctx):
 _step4_ios_pod_ignore_test = unittest.make(_step4_ios_pod_ignore_test_impl)
 
 def _step5_6_stubs_and_checkout_test_impl(ctx):
-    """Steps 5 and 6 stubs return None; checkout pods follow steps 2, 4, and 7."""
+    """Checkout pods follow steps 2, 4, and 7."""
     env = unittest.begin(ctx)
-    asserts.equals(env, None, resolve_binary_pod_stub())
-    asserts.equals(env, None, resolve_swiftpm_pod_stub())
-
     parsed = read_podfile_lock(_FIXTURE_LOCK, "//:lock")
     asserts.true(env, "custom_checkout_pod" in parsed.checkout)
     res_map = resolve_pod("custom_checkout_pod", "deps", [], parsed, "//:lock", {"custom_checkout_pod": "//:cust"}, [])

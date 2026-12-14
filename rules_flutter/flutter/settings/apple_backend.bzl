@@ -17,7 +17,3 @@ APPLE_BACKEND_VALUES = [
     "rules_apple",
     "xtool",
 ]
-
-USE_XTOOL_BACKEND = Label("//flutter/settings:use_xtool_backend")
-IS_XTOOL_EXPLICIT = Label("//flutter/settings:is_xtool_explicit")
-IS_RULES_APPLE_EXPLICIT = Label("//flutter/settings:is_rules_apple_explicit")

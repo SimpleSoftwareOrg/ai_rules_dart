@@ -15,7 +15,6 @@ XTOOL_DARWIN_TARGETS = {
         os_constraint = "@platforms//os:ios",
         cpu_constraint = "@platforms//cpu:arm64",
         target_cpu = "ios_arm64",
-        target_system_name = "arm64-apple-ios14.0",
     ),
     "ios_sim_arm64": struct(
         triple = "arm64-apple-ios14.0-simulator",
@@ -23,7 +22,6 @@ XTOOL_DARWIN_TARGETS = {
         os_constraint = "@platforms//os:ios",
         cpu_constraint = "@platforms//cpu:arm64",
         target_cpu = "ios_sim_arm64",
-        target_system_name = "arm64-apple-ios14.0-simulator",
     ),
     "ios_x64": struct(
         triple = "x86_64-apple-ios14.0-simulator",
@@ -31,7 +29,6 @@ XTOOL_DARWIN_TARGETS = {
         os_constraint = "@platforms//os:ios",
         cpu_constraint = "@platforms//cpu:x86_64",
         target_cpu = "ios_x86_64",
-        target_system_name = "x86_64-apple-ios14.0-simulator",
     ),
     "macos_arm64": struct(
         triple = "arm64-apple-macosx11.0",
@@ -39,7 +36,6 @@ XTOOL_DARWIN_TARGETS = {
         os_constraint = "@platforms//os:macos",
         cpu_constraint = "@platforms//cpu:arm64",
         target_cpu = "darwin_arm64",
-        target_system_name = "arm64-apple-macosx11.0",
     ),
     "macos_x64": struct(
         triple = "x86_64-apple-macosx11.0",
@@ -47,7 +43,6 @@ XTOOL_DARWIN_TARGETS = {
         os_constraint = "@platforms//os:macos",
         cpu_constraint = "@platforms//cpu:x86_64",
         target_cpu = "darwin_x86_64",
-        target_system_name = "x86_64-apple-macosx11.0",
     ),
 }
 

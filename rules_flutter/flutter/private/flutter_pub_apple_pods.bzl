@@ -65,32 +65,6 @@ def format_message_11(plugin = None, pod = "", version = "", lock_label = "", re
         reason_suffix = reason_suffix,
     )
 
-def resolve_binary_pod_stub(_pod = "", _root = "", _version = ""):
-    """Pure stub for binary pod resolution (filled in by POD-21).
-
-    Args:
-        _pod: The name of the pod being resolved; unused by the stub.
-        _root: The name of the root pod of the resolved pod; unused by the stub.
-        _version: The version string locked in `Podfile.lock`; unused by the stub.
-
-    Returns:
-        Always `None`, because no resolver is wired in behind this stub yet.
-    """
-    return None
-
-def resolve_swiftpm_pod_stub(_pod = "", _root = "", _version = ""):
-    """Pure stub for pod-to-SwiftPM table resolution (filled in by POD-18).
-
-    Args:
-        _pod: The name of the pod being resolved; unused by the stub.
-        _root: The name of the root pod of the resolved pod; unused by the stub.
-        _version: The version string locked in `Podfile.lock`; unused by the stub.
-
-    Returns:
-        Always `None`, because no resolver is wired in behind this stub yet.
-    """
-    return None
-
 def _podfile_maps(podfile):
     """Extract `(plugin_pods, pods_map)` from a parsed podfile struct or dict."""
     if podfile == None:
@@ -193,13 +167,6 @@ def resolve_pod(
         return make_pod_resolution(kind = "drop", pod = pod)
 
     version = _locked_pod_version(pods_map, pod, root)
-    binary_res = resolve_binary_pod_stub(pod, root, version)
-    if binary_res != None:
-        return binary_res
-    swiftpm_res = resolve_swiftpm_pod_stub(pod, root, version)
-    if swiftpm_res != None:
-        return swiftpm_res
-
     return make_pod_resolution(
         kind = "unresolved",
         pod = pod,
