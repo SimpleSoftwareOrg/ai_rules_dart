@@ -50,5 +50,14 @@ for v in a b; do O=$OA; [ $v = b ] && O=$OB; "$SCR/reset.sh" "$SCR/$v" "$O"; (cd
 ab --name "fetch the $(wc -l <"$OUT/spokes.txt") package repositories, archives cached" --pairs 10 --warmup 0 \
   --prep-a "$SCR/reset.sh $SCR/a $OA" --prep-b "$SCR/reset.sh $SCR/b $OB" --a "cd $SCR/a && bazel fetch $R" --b "cd $SCR/b && bazel fetch $R"
 d=0; while read -r r; do diff -r "$OA/external/$r" "$OB/external/$r" >/dev/null || { d=$((d + 1)); bad "differs: $r"; }; done <"$OUT/spokes.txt"; say "package repositories that differ: $d"
+# The whole flow: a fresh checkout on a machine that has the archives, up to the end of the analysis of one test.
+for v in a b; do mkdir -p "$SCR/$v/t"; echo "import 'package:test/test.dart'; void main() => test('t', () {});" >"$SCR/$v/t/t.dart"
+  cat >"$SCR/$v/t/BUILD.bazel" <<'E'
+load("@rules_dart//dart:defs.bzl", "dart_test")
+dart_test(name = "t", size = "small", main = "t.dart", deps = ["@h0//:" + n for n in ["test", "analyzer", "drift", "riverpod", "dio", "retrofit", "freezed_annotation", "injectable", "shelf_static", "mockito", "built_value"]])
+E
+done
+ab --name "fresh output base, archives cached, analyse one dart_test with 11 direct packages" --pairs 6 --warmup 0 \
+  --prep-a "cd $SCR/a && bazel clean --expunge" --prep-b "cd $SCR/b && bazel clean --expunge" --a "cd $SCR/a && bazel build --nobuild //t" --b "cd $SCR/b && bazel build --nobuild //t"
 for v in a b; do (cd "$SCR/$v" && bazel shutdown); done
 tests_ab dart_pub rules_dart //dart/... 'pub_scan|pub_archive|pub_symlink|scanner'
