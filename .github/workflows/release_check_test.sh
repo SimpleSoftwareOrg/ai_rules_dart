@@ -87,7 +87,9 @@ check "another workflow signed it" 3 "no attestation of this repository" +other-
 check "another repository of the old name" 3 "no attestation of this repository" +other-repo $d $t
 check "the archive of another release" 3 "no attestation of this repository" +other-archive $d $t
 check "a replaced archive" 3 "no attestation of this repository" +replaced $d $t
-check "an attestation that is none" 3 "no attestation of this repository" +bad-bundle $d $t
+for kind in bad-bundle bad-certificate other-statement other-issuer; do
+  check "a made-up attestation: $kind" 3 "no attestation of this repository" "+$kind" $d $t
+done
 # No answer is no verdict: it neither passes nor is it called made by hand.
 none="could not be checked; that says nothing about it"
 for kind in down no-sigstore half-sigstore hang; do

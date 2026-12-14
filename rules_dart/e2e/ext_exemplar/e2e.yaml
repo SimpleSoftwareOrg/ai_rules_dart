@@ -1,5 +1,10 @@
 schema: mivr-e2e-spec/1
 commands:
+  # The root package, for gazelle with the Dart language: the only targets that
+  # need the Go toolchain. CI runs this command and the other one on two runners.
+  - name: build_gazelle
+    run: bazel build //:all
+  # Everything but those gazelle targets, tests of the root package included.
   - name: test
-    run: bazel test --test_output=errors //...
+    run: bazel test --test_output=errors --target_pattern_file=test_targets.txt
     min_tests_executed: 4
