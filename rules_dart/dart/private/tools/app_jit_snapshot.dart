@@ -1887,26 +1887,49 @@ void _copyEntitySync(String srcPath, String dstPath) {
 
 String _stripFsRootPrefix(String path, List<String> fsRoots) {
   final String slashPath = path.replaceAll(r'\', '/');
-  var bestRootLen = -1;
-  String? bestRel;
-  for (final rawRoot in fsRoots) {
-    final String root = rawRoot
-        .replaceAll(r'\', '/')
-        .replaceFirst(RegExp(r'/+$'), '');
-    if (root.isEmpty || root == '.') continue;
-    final prefix = '$root/';
-    if (slashPath.startsWith(prefix) && root.length > bestRootLen) {
-      bestRootLen = root.length;
-      bestRel = slashPath.substring(prefix.length);
+  var bestLen = 0;
+  for (final String prefix in _rootPrefixes(fsRoots)) {
+    if (prefix.length > bestLen && slashPath.startsWith(prefix)) {
+      bestLen = prefix.length;
     }
   }
-  return bestRel ?? slashPath.replaceFirst(RegExp(r'^(?:\./)+'), '');
+  return bestLen > 0 ? slashPath.substring(bestLen) : _withoutDot(slashPath);
+}
+
+/// The prefix a path below each of [fsRoots] has, for the roots that are not
+/// the working directory. Kept for the last list asked about: every source of
+/// a compile is keyed by the same roots.
+List<String> _rootPrefixes(List<String> fsRoots) {
+  if (identical(fsRoots, _prefixedRoots) && fsRoots.length == _prefixedLength) {
+    return _prefixes;
+  }
+  _prefixedRoots = fsRoots;
+  _prefixedLength = fsRoots.length;
+  return _prefixes = [
+    for (final String raw in fsRoots)
+      if (raw.replaceAll(r'\', '/').replaceFirst(_trailingSlashes, '')
+          case final String root when root.isNotEmpty && root != '.')
+        '$root/',
+  ];
+}
+
+List<String>? _prefixedRoots;
+int _prefixedLength = 0;
+List<String> _prefixes = const [];
+final _trailingSlashes = RegExp(r'/+$');
+
+/// [path] without its leading `./` segments.
+String _withoutDot(String path) {
+  var at = 0;
+  while (path.startsWith('./', at)) {
+    at += 2;
+  }
+  return at == 0 ? path : path.substring(at);
 }
 
 /// Normalizes a filesystem path for comparison: `/` separators, no leading
 /// `./` segments.
-String _normFsPath(String path) =>
-    path.replaceAll(r'\', '/').replaceFirst(RegExp(r'^(?:\./)+'), '');
+String _normFsPath(String path) => _withoutDot(path.replaceAll(r'\', '/'));
 
 /// A diagnostic for every `gen_kernel` input source with a directive URI that
 /// names no file the action can read through its declared inputs: a `file:`
@@ -2049,31 +2072,25 @@ String? _disallowedDirectiveError(
 /// because every key in the comparison uses this same function.
 String _stableSourceKey(String path, List<String> fsRoots) {
   String slash = path.replaceAll(r'\', '/');
-  final String cwd = Directory.current.path
-      .replaceAll(r'\', '/')
-      .replaceFirst(RegExp(r'/+$'), '');
-  if (slash == cwd) {
-    slash = '';
-  } else if (slash.startsWith('$cwd/')) {
-    slash = slash.substring(cwd.length + 1);
-  }
-  slash = slash.replaceFirst(RegExp(r'^(?:\./)+'), '');
-  String? best;
-  for (final rawRoot in fsRoots) {
-    final String root = rawRoot
+  // Only an absolute path can lie below the working directory.
+  if (slash.startsWith('/') || _isWindowsDrivePath(slash)) {
+    final String cwd = Directory.current.path
         .replaceAll(r'\', '/')
-        .replaceFirst(RegExp(r'/+$'), '')
-        .replaceFirst(RegExp(r'^(?:\./)+'), '');
-    if (root.isEmpty || root == '.') continue;
-    if ((slash == root || slash.startsWith('$root/')) &&
-        (best == null || root.length > best.length)) {
-      best = root;
+        .replaceFirst(_trailingSlashes, '');
+    if (slash == cwd) {
+      slash = '';
+    } else if (slash.startsWith('$cwd/')) {
+      slash = slash.substring(cwd.length + 1);
     }
   }
-  if (best != null) {
-    slash = slash == best ? '' : slash.substring(best.length + 1);
+  slash = _withoutDot(slash);
+  var best = 0;
+  for (final String raw in _rootPrefixes(fsRoots)) {
+    final String prefix = _withoutDot(raw);
+    if (slash.length == prefix.length - 1 && prefix.startsWith(slash)) return '';
+    if (prefix.length > best && slash.startsWith(prefix)) best = prefix.length;
   }
-  return slash;
+  return best == 0 ? slash : slash.substring(best);
 }
 
 /// The multi-root key a schemeless relative directive URI in the declared
@@ -2418,15 +2435,6 @@ List<String> verifyGenKernelReads({
     fsRoots: fsRoots,
     declaredKeys: declaredKeys,
   );
-  // The import URIs the packages define: every declared key under its
-  // multi-root spelling and its `package:` spellings (one per package whose
-  // root directory holds the key).
-  final Set<String> depImportUris = _depImportUris(
-    declaredKeys: declaredKeys,
-    multiRootPrefix: multiRootPrefix,
-    packageKeyPrefixes: packageKeyPrefixes,
-  );
-
   // An unparsable library or canonical-name table fails closed like an
   // unparsable source table: the compile produced bytes whose reads cannot be
   // verified. (An empty component is not unparsable: with no library nodes the
@@ -2447,7 +2455,6 @@ List<String> verifyGenKernelReads({
   }
   if (libraries == null || canonicalRoots == null) return errors;
   final ref = _ReferenceChecker(
-    depImportUris: depImportUris,
     multiRootPrefix: multiRootPrefix,
     fsRoots: fsRoots,
     packageKeyPrefixes: packageKeyPrefixes,
@@ -2472,39 +2479,17 @@ List<String> verifyGenKernelReads({
   return errors;
 }
 
-// The import URIs the packages define: every declared key under its
-// multi-root spelling and its `package:` spellings (one per package whose
-// root directory holds the key).
-Set<String> _depImportUris({
-  required Set<String> declaredKeys,
-  required String multiRootPrefix,
-  required Map<String, String> packageKeyPrefixes,
-}) {
-  return <String>{
-    for (final key in declaredKeys) ...[
-      '$multiRootPrefix$key',
-      for (final entry in packageKeyPrefixes.entries)
-        if (entry.value.isEmpty ||
-            key == entry.value ||
-            key.startsWith('${entry.value}/'))
-          'package:${entry.key}/${entry.value.isEmpty ? key : key.substring(entry.value.length + 1)}',
-    ],
-  };
-}
-
 // Decides whether one library-table reference names a declared input, a
 // `dart:` library, or a package: the source table already verified the file
 // read, and a resolvable spelling of a declared file passes.
 final class _ReferenceChecker {
   _ReferenceChecker({
-    required this.depImportUris,
     required this.multiRootPrefix,
     required this.fsRoots,
     required this.packageKeyPrefixes,
     required this.declaredKeys,
   });
 
-  final Set<String> depImportUris;
   final String multiRootPrefix;
   final List<String> fsRoots;
   final Map<String, String> packageKeyPrefixes;
@@ -2515,7 +2500,6 @@ final class _ReferenceChecker {
     // A bare identifier names no file: only a URI- or path-shaped reference
     // can name one.
     if (!reference.contains(':') && !reference.contains('/')) return true;
-    if (depImportUris.contains(reference)) return true;
     if (reference.startsWith('dart:') ||
         reference.startsWith('data:') ||
         reference.startsWith('org-dartlang-sdk:') ||
