@@ -413,6 +413,7 @@ dart_binary(
     deps = [
         "//dart/runfiles",
         "@ext_pub_deps//:coverage",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
@@ -495,6 +496,7 @@ dart_test(
         "//dart/runfiles",
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
@@ -513,6 +515,7 @@ dart_test(
         "//dart/runfiles",
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
@@ -524,6 +527,7 @@ dart_test(
     deps = [
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 

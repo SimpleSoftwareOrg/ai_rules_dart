@@ -65,6 +65,7 @@ dart_test(
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
@@ -87,5 +88,6 @@ dart_test(
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
