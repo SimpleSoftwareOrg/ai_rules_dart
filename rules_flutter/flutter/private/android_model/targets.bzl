@@ -1453,11 +1453,12 @@ def android_model_app(
         # The application's assets, without what a debug build adds (the kernel and snapshots, below).
         rdf_output_group(name = name + "_app_flutter_assets", src = ":" + first, group = "app_flutter_assets")
         if len(dart_abis) > 1:
-            assets = [":" + name + "_app_flutter_assets"]
-            for abi in dart_abis[1:]:
-                rdf_output_group(name = "%s_app_flutter_assets_%s" % (name, abi.replace("-", "_")), src = ":%s_bundle_%s" % (name, abi.replace("-", "_")), group = "app_flutter_assets")
-                assets.append(":%s_app_flutter_assets_%s" % (name, abi.replace("-", "_")))
-            rdf_native_assets(name = name + "_native_assets_manifest", assets = assets, tool = hub + "tool_once")
+            manifests = []
+            for abi in dart_abis:
+                manifest = "%s_native_assets_manifest_%s" % (name, abi.replace("-", "_"))
+                rdf_output_group(name = manifest, src = ":%s_bundle_%s" % (name, abi.replace("-", "_")), group = "native_assets_manifest")
+                manifests.append(":" + manifest)
+            rdf_native_assets(name = name + "_native_assets_manifest", assets = manifests, tool = hub + "tool_once")
             files = {":" + name + "_native_assets_manifest": "assets/flutter_assets/NativeAssetsManifest.json"}
         rdf_zip_part(name = name + "_dart", trees = trees, files = files, release = not debuggable, tool = hub + "tool")
         dart_zip = [":" + name + "_dart"]

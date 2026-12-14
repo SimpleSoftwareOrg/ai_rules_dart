@@ -133,7 +133,7 @@ def _bundle_release_groups(ctx):
     if OutputGroupInfo not in ctx.attr.application:
         return groups
     app_groups = ctx.attr.application[OutputGroupInfo]
-    for name in ("debug_info", "obfuscation_map", "android_plugins"):
+    for name in ("debug_info", "obfuscation_map", "android_plugins", "native_assets_manifest"):
         if hasattr(app_groups, name):
             groups[name] = getattr(app_groups, name)
     return groups
