@@ -134,7 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces
@@ -477,33 +477,55 @@ jobs:
     # CI_LINUX_RUNNER is `xeon` (ops/ci-runner/README.md); unset, or a pull request from a
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
-    # A cold build of the part's targets plus ten runs of every test, with
+    # A cold build of the part's targets plus up to ten runs of every test, with
     # headroom for a slow night. GitHub caps jobs at 6 h.
     timeout-minutes: 120
     name: flake-sweep-nightly (part ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
-        # The parts of dart-ci.yaml's `flake-sweep`; ci_parts_test.py checks that no target falls between two.
+        # Every test runs ten times: ten in its part, or five in each of two parts with the same
+        # targets (the tests that keep a whole runner busy for over 15 min). One bad run of the ten
+        # turns a part red either way. ci_parts_test.py checks that the runs add up to ten and that
+        # no target falls between two parts.
         include:
           - part: 1
+            runs: 10
             targets: >-
               //...
               -//dart/private/tools/...
               -//dart/tests/...
           - part: 2
+            runs: 5
             targets: >-
               //dart/private/tools:analysis_session_test
-              //dart/private/tools:analysis_cache_test
-              //dart/tests:all
-              -//dart/tests/import_check_export/...
           - part: 3
+            runs: 5
+            targets: >-
+              //dart/private/tools:analysis_session_test
+          - part: 4
+            runs: 10
+            targets: >-
+              //dart/private/tools:analysis_cache_test
+              //dart/private/tools:analyzer_summary_test
+          - part: 5
+            runs: 5
             targets: >-
               //dart/private/tools:app_jit_snapshot_test
+          - part: 6
+            runs: 5
+            targets: >-
+              //dart/private/tools:app_jit_snapshot_test
+          - part: 7
+            runs: 10
+            targets: >-
               //dart/private/tools:analyzer_summary_excludes_test
-              //dart/private/tools:analyzer_summary_test
+          - part: 8
+            runs: 10
+            targets: >-
               //dart/private/tools:module_compiler_test
-          - part: 4
+          - part: 9
+            runs: 10
             targets: >-
               //dart/private/tools/...
               -//dart/private/tools:analysis_session_test
@@ -512,11 +534,26 @@ jobs:
               -//dart/private/tools:analyzer_summary_excludes_test
               -//dart/private/tools:analyzer_summary_test
               -//dart/private/tools:module_compiler_test
-          - part: 5
+          - part: 10
+            runs: 5
+            targets: >-
+              //dart/tests/import_check_export:import_check_export_test
+          - part: 11
+            runs: 5
+            targets: >-
+              //dart/tests/import_check_export:import_check_export_test
+          - part: 12
+            runs: 10
             targets: >-
               //dart/tests/cc_fixture/...
               //dart/tests/import_check_export/...
-          - part: 6
+              -//dart/tests/import_check_export:import_check_export_test
+          - part: 13
+            runs: 10
+            targets: >-
+              //dart/tests:all
+          - part: 14
+            runs: 10
             targets: >-
               //dart/tests/...
               -//dart/tests:all
@@ -539,9 +576,10 @@ jobs:
             common --announce_rc
             common --color=yes
             common --enable_bzlmod=true
-      - name: Sweep every test ten times
+      - name: Sweep every test of the part
         shell: bash
         env:
+          RUNS: ${{ matrix.runs }}
           TARGETS: ${{ matrix.targets }}
         run: |
           failed=0
@@ -568,7 +606,7 @@ jobs:
             set +e
             bazel test \
               --flaky_test_attempts=1 \
-              --runs_per_test=10 \
+              --runs_per_test="$RUNS" \
               --runs_per_test_detects_flakes \
               --nocache_test_results \
               --local_test_jobs=HOST_CPUS*2 \

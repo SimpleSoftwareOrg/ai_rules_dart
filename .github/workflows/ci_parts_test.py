@@ -156,6 +156,8 @@ WORKFLOWS = {
         "not_needed": None,
         "module": "rules_dart",
         "targets": {"flake-sweep-nightly": "part"},
+        # job -> how often it runs every test, over the parts with the same targets together
+        "runs": {"flake-sweep-nightly": 10},
         # The folders that macOS leaves to Linux are listed above `test-macos` with the reasons.
         "specs_of": ["test-macos"],
         "kept": {"test-macos": "darwin"},
@@ -178,6 +180,17 @@ def needs_problems(jobs, not_needed):
     out = [f"`conclusion` does not need the job {j}" for j in jobs if j not in needs | set(not_needed) | {"conclusion"}]
     out += [f"the exception {j} is no job, or is needed" for j in not_needed if j not in jobs or j in needs]
     return out
+
+
+def merge_runs(include, key, total):
+    """The entries as {name: patterns}, those with the same targets as one; and where the runs of a test are not `total`."""
+    runs, parts = {}, {}
+    for e in include:
+        words = " ".join(e["targets"].split())
+        runs.setdefault(words, {})[str(e[key])] = e["runs"]
+    for words, each in runs.items():
+        parts["+".join(each)] = words.split()
+    return parts, [f"part {'+'.join(e)}: {sum(e.values())} runs of every test, expected {total}" for e in runs.values() if sum(e.values()) != total]
 
 
 def target_problems(parts):
@@ -395,7 +408,11 @@ def check(name, conf):
             # A part is the root workspace alone, and the root workspace never runs without its part.
             if "folders" in e and (e["folders"].split() == ["."]) != ("targets" in e):
                 fails.append(f"{job}: {key} {e[key]}: `targets` belongs to the folder `.` and to it alone")
-        fails += [f"{job}: {p}" for p in target_problems({str(e[key]): e["targets"].split() for e in include if "targets" in e})]
+        parts = {str(e[key]): e["targets"].split() for e in include if "targets" in e}
+        if job in conf.get("runs", {}):
+            parts, wrong = merge_runs(include, key, conf["runs"][job])
+            fails += [f"{job}: {p}" for p in wrong]
+        fails += [f"{job}: {p}" for p in target_problems(parts)]
     if "folders" not in conf:
         return fails
     module = ROOT / conf["module"]
@@ -468,7 +485,13 @@ def selftest():
             {}.get,
         )
 
+    def runs(*each):
+        parts, wrong = merge_runs([{"part": n, "targets": t, "runs": r} for n, (t, r) in enumerate(each)], "part", 10)
+        return wrong + target_problems(parts)
+
     cases = [
+        ("a test in two halves", runs(("//... -//a", 10), ("//a", 5), ("//a", 5)), True),
+        ("half of the runs dropped", runs(("//... -//a", 10), ("//a", 5)), False),
         ("needs", needs_problems(jobs("a", "b"), {"extra": ""}), True),
         ("a job nobody needs", needs_problems(jobs("a"), {"extra": ""}), False),
         ("a stale exception", needs_problems(jobs("a", "b", "extra"), {"extra": ""}), False),
