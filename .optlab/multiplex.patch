@@ -1,0 +1,101 @@
+diff --git a/rules_flutter/flutter/private/android_model/rules.bzl b/rules_flutter/flutter/private/android_model/rules.bzl
+index 80687f3be..eafa57368 100644
+--- a/rules_flutter/flutter/private/android_model/rules.bzl
++++ b/rules_flutter/flutter/private/android_model/rules.bzl
+@@ -27,6 +27,7 @@ RdfApkInfo = provider(
+ # and D8's warm code serves the merge, the packer and R8's desugaring alike.
+ _WORKER = {
+     "requires-worker-protocol": "json",
++    "supports-multiplex-workers": "1",
+     "supports-workers": "1",
+     "worker-key-mnemonic": "RdfAndroidTool",
+ }
+diff --git a/rules_flutter/flutter/private/android_model/tools/AndroidTool.java b/rules_flutter/flutter/private/android_model/tools/AndroidTool.java
+index dd8d9732e..1cd5c2831 100644
+--- a/rules_flutter/flutter/private/android_model/tools/AndroidTool.java
++++ b/rules_flutter/flutter/private/android_model/tools/AndroidTool.java
+@@ -62,33 +62,38 @@ public final class AndroidTool {
+       System.exit(run(expand(List.of(args)), System.err));
+     }
+     PrintStream realOut = System.out;
++    System.setOut(System.err);
++    java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
+     BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+     Gson gson = new Gson();
+     String line;
+     while ((line = in.readLine()) != null) {
+       if (line.isBlank()) continue;
+       JsonObject req = gson.fromJson(line, JsonObject.class);
+-      List<String> a = new ArrayList<>();
+-      JsonArray arr = req.getAsJsonArray("arguments");
+-      if (arr != null) for (JsonElement e : arr) a.add(e.getAsString());
+-      ByteArrayOutputStream buf = new ByteArrayOutputStream();
+-      PrintStream ps = new PrintStream(buf, true, StandardCharsets.UTF_8);
+-      int code;
+-      System.setOut(ps);
+-      System.setErr(ps);
+-      try {
+-        code = run(expand(a), ps);
+-      } catch (Throwable t) {
+-        t.printStackTrace(ps);
+-        code = 1;
+-      }
+-      JsonObject resp = new JsonObject();
+-      resp.addProperty("exitCode", code);
+-      resp.addProperty("output", buf.toString(StandardCharsets.UTF_8));
+-      if (req.has("requestId")) resp.add("requestId", req.get("requestId"));
+-      realOut.println(gson.toJson(resp));
+-      realOut.flush();
++      pool.execute(() -> {
++        List<String> a = new ArrayList<>();
++        JsonArray arr = req.getAsJsonArray("arguments");
++        if (arr != null) for (JsonElement e : arr) a.add(e.getAsString());
++        ByteArrayOutputStream buf = new ByteArrayOutputStream();
++        PrintStream ps = new PrintStream(buf, true, StandardCharsets.UTF_8);
++        int code;
++        try {
++          code = run(expand(a), ps);
++        } catch (Throwable t) {
++          t.printStackTrace(ps);
++          code = 1;
++        }
++        JsonObject resp = new JsonObject();
++        resp.addProperty("exitCode", code);
++        resp.addProperty("output", buf.toString(StandardCharsets.UTF_8));
++        if (req.has("requestId")) resp.add("requestId", req.get("requestId"));
++        synchronized (realOut) {
++          realOut.println(gson.toJson(resp));
++          realOut.flush();
++        }
++      });
+     }
++    pool.shutdown();
+   }
+ 
+   private static List<String> expand(List<String> args) throws Exception {
+diff --git a/rules_flutter/flutter/private/android_model/tools/Apk.java b/rules_flutter/flutter/private/android_model/tools/Apk.java
+index 8446776d3..89c1be18c 100644
+--- a/rules_flutter/flutter/private/android_model/tools/Apk.java
++++ b/rules_flutter/flutter/private/android_model/tools/Apk.java
+@@ -601,7 +601,7 @@ final class Apk {
+     }
+   }
+ 
+-  private static final Map<String, ApkSigner.SignerConfig> SIGNERS = new HashMap<>();
++  private static final Map<String, ApkSigner.SignerConfig> SIGNERS = new java.util.concurrent.ConcurrentHashMap<>();
+ 
+   static synchronized ApkSigner.SignerConfig signer(String keystore, String storePass, String alias, String keyPass) throws Exception {
+     String key = keystore + "\n" + alias;
+diff --git a/rules_flutter/flutter/private/android_model/tools/Resources.java b/rules_flutter/flutter/private/android_model/tools/Resources.java
+index 923aa399d..3ea7a6a1e 100644
+--- a/rules_flutter/flutter/private/android_model/tools/Resources.java
++++ b/rules_flutter/flutter/private/android_model/tools/Resources.java
+@@ -161,7 +161,7 @@ final class Resources {
+     return 0;
+   }
+ 
+-  private static final Map<String, SymbolTable> PLATFORM = new HashMap<>();
++  private static final Map<String, SymbolTable> PLATFORM = new java.util.concurrent.ConcurrentHashMap<>();
+ 
+   /** The platform's `attr` symbols, read from `android.R$attr` in android.jar as AGP does. */
+   private static synchronized SymbolTable platformAttrs(String androidJar) throws Exception {
