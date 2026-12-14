@@ -22,12 +22,15 @@ if [ $bad = 1 ]; then
     diff <(tr ';{}' '\n\n\n' < "$T/ws_a/bazel-bin/app/$d/main.dart.js") <(tr ';{}' '\n\n\n' < "$T/ws_b/bazel-bin/app/$d/main.dart.js") | head -40 || true; done
 fi
 ed() { echo "f=$T/ws_$1/packages/pkg23/lib/src/f0.dart; echo \"// \$(date +%s%N)\" >> \$f; sed -i \"s/var t = [0-9]*;/var t = \$((RANDOM + 2));/\" \$f"; }
+busy="\$(awk '/^cpu /{print \$2+\$3+\$4}' /proc/stat)" # machine CPU ticks (1/100 s), Bazel's actions included
+cpu() { echo "c=$busy; $2; echo $1 \$(($busy - c)) >> $OUT/cpu.txt"; }
 cd "$GITHUB_WORKSPACE"
 python3 "$AB" --name web_js_release_edit --pairs 5 --warmup 0 --prep-a "$(ed a)" --prep-b "$(ed b)" \
-  --a "cd $T/ws_a && bazel build -c opt //app:web_js" --b "cd $T/ws_b && bazel build -c opt //app:web_js"
-python3 "$AB" --name web_wasm_release_edit --pairs 5 --warmup 0 --prep-a "$(ed a)" --prep-b "$(ed b)" \
-  --a "cd $T/ws_a && bazel build -c opt //app:web --profile=$T/pa.gz --noslim_profile && cp $T/pa.gz $OUT/wasm_a_\$(date +%s).profile.gz" \
-  --b "cd $T/ws_b && bazel build -c opt //app:web --profile=$T/pb.gz --noslim_profile && cp $T/pb.gz $OUT/wasm_b_\$(date +%s).profile.gz"
+  --a "$(cpu js_a "cd $T/ws_a && bazel build -c opt //app:web_js")" --b "$(cpu js_b "cd $T/ws_b && bazel build -c opt //app:web_js")"
+python3 "$AB" --name web_wasm_release_edit --pairs 8 --warmup 0 --prep-a "$(ed a)" --prep-b "$(ed b)" \
+  --a "$(cpu wasm_a "cd $T/ws_a && bazel build -c opt //app:web --profile=$T/pa.gz --noslim_profile && cp $T/pa.gz $OUT/wasm_a_\$(date +%s).profile.gz")" \
+  --b "$(cpu wasm_b "cd $T/ws_b && bazel build -c opt //app:web --profile=$T/pb.gz --noslim_profile && cp $T/pb.gz $OUT/wasm_b_\$(date +%s).profile.gz")"
+echo "machine CPU ticks per build (1/100 s)" | tee -a "$GITHUB_STEP_SUMMARY"; sort "$OUT/cpu.txt" | tee -a "$GITHUB_STEP_SUMMARY"
 for f in "$OUT"/wasm_*; do $L "$(basename "$f")" "$f" | grep "###\|Dart2\|WebBundle"; done
 (cd "$T/ws_a" && bazel shutdown); (cd "$T/ws_b" && bazel shutdown)
 cd "$HEAD/rules_flutter"

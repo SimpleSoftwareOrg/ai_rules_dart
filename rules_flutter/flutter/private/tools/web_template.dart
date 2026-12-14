@@ -702,7 +702,7 @@ List<String> buildDart2JsSnapshotArgs({
   required String normMainDart,
 }) {
   // A kernel is a file of its own, not a library under the app scheme.
-  final String entryUri = normMainDart.endsWith('.dill')
+  final entryUri = normMainDart.endsWith('.dill')
       ? normMainDart
       : 'org-dartlang-app:///$normMainDart';
   return <String>[

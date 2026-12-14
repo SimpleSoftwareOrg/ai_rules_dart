@@ -635,15 +635,16 @@ def _flutter_web_bundle_impl(ctx):
         js_fallback = ctx.attr.compiler == "dart2wasm" and resolve_web_js_fallback(ctx.attr.js_fallback, mode, ctx.attr.dump_info),
     )
 
-    # On a line whose shaker reads the kernel, dart2js compiles that same
-    # kernel, as `flutter build web` does: one front-end pass, not two. The
-    # kernel is then the JS program's, whose renderer under dart2wasm is the
-    # fallback's.
-    has_js = ctx.attr.compiler != "dart2wasm" or compile.js_fallback
+    # On a line whose shaker reads the kernel, the dart2js fallback of a
+    # dart2wasm build compiles that same kernel, as `flutter build web` does:
+    # one front-end pass, not two. The kernel is then the fallback's, with its
+    # renderer. A JS-only build keeps both passes: they run side by side there,
+    # and one after the other they take longer.
+    has_js = ctx.attr.compiler == "dart2wasm" and compile.js_fallback
     icon_kernel = _web_tree_shake_kernel(
         ctx,
         compile,
-        "canvaskit" if ctx.attr.compiler == "dart2wasm" and has_js else compile.renderer,
+        "canvaskit" if has_js else compile.renderer,
     ) if shake_icons and shake_from_kernel else None
     program = _web_compile_program(ctx, compile, icon_kernel if has_js else None)
 
