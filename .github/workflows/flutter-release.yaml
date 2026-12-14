@@ -48,6 +48,10 @@ jobs:
       run:
         working-directory: rules_flutter
     runs-on: ubuntu-latest
+    concurrency:
+      # A group of its own: it waits for hours for other runs, and no job that it waits for may need this group.
+      group: rb-release-gate-flutter
+      queue: max
     # Only what the gate does: dispatch and rerun the CI and Full workflows (`actions: write`; the rerun of failed jobs
     # after an infrastructure failure is the new use), read a failed job's annotations (`checks: read`) and the tag's
     # commit (`contents: read`). The workflow-level list above is for the other jobs.
@@ -115,6 +119,9 @@ jobs:
       sha: ${{ inputs.sha || github.sha }}
       rehearse: false
   release:
+    concurrency:
+      group: rb-misc-release-external
+      queue: max
     if: vars.RELEASES_ENABLED == 'true'
     needs: [gate, tools]
     # No timeout-minutes here: GitHub rejects it on jobs that call a reusable

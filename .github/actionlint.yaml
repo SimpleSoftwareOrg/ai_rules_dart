@@ -1,0 +1,6 @@
+# actionlint 1.7.12 does not know the concurrency key queue yet. GitHub's queue: max keeps up to 100 waiting jobs of a
+# group in line, first in first out, and cancels none; the runner budget (.github/runner-budget.sh) relies on it.
+paths:
+  .github/workflows/**/*.{yml,yaml}:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

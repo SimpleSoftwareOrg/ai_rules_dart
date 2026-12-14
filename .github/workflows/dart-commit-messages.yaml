@@ -13,6 +13,9 @@ jobs:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-misc-commits
+      queue: max
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -24,7 +27,7 @@ jobs:
         with:
           module-root: rules_dart
           bazelisk-cache: true
-          repository-cache: true
+          repository-cache: false
       - name: Configure Bazel version
         working-directory: rules_dart/tools
         run: echo "9.3.0" > .bazelversion

@@ -43,6 +43,9 @@ permissions: {}
 jobs:
   route:
     runs-on: ubuntu-slim
+    concurrency:
+      group: rb-tiny-route
+      queue: max
     timeout-minutes: 2
     # To read the run's creation time and the jobs of active runs (the caller's route job must
     # grant `actions: read`).
@@ -74,7 +77,8 @@ jobs:
           mac_busy() {
             local wf status id
             for wf in agent-run.yaml flutter-full.yaml dart-full.yaml; do
-              for status in in_progress queued; do
+              # `pending`: a run says so as soon as one of its jobs waits for a concurrency group, whatever the others do.
+              for status in in_progress queued pending; do
                 for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?status=$status&per_page=30" \
                   --jq '.workflow_runs[].id' 2>/dev/null | grep -E '^[0-9]+$'); do
                   [ "$id" = "$GITHUB_RUN_ID" ] && continue

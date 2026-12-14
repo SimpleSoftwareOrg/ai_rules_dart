@@ -41,6 +41,9 @@ jobs:
     # A review waits behind the CI jobs of its own pull request, 25 min on 2026-12-12, while hosted
     # macOS, which has a queue of its own, started jobs within 2 min.
     runs-on: ${{ inputs.runs_on == 'hosted-macos' && 'macos-26' || 'ubuntu-latest' }}
+    concurrency:
+      group: rb-agent-review
+      queue: max
     timeout-minutes: 90
     permissions:
       contents: read

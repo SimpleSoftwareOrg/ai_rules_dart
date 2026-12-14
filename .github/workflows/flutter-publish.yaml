@@ -43,6 +43,9 @@ jobs:
   check:
     if: vars.RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-misc-release
+      queue: max
     timeout-minutes: 10
     permissions:
       contents: read
@@ -64,6 +67,9 @@ jobs:
   token:
     needs: check
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-misc-release
+      queue: max
     timeout-minutes: 5
     environment: release
     permissions: {}
@@ -85,6 +91,9 @@ jobs:
             echo "Skipped: $text" >>"$GITHUB_STEP_SUMMARY"
           fi
   publish:
+    concurrency:
+      group: rb-misc-release-external
+      queue: max
     needs: [check, token]
     if: needs.token.outputs.there == 'true'
     # No timeout-minutes here: GitHub rejects it on jobs that call a reusable

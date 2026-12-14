@@ -466,10 +466,10 @@ start_case waiting_shows_the_runs_job_states
 fixture "$D/ci.yaml.json" "$(mkrun 31 push main "$sha" completed success)"
 fixture "$D/full.yaml.json" "$(mkrun 32 push main "$sha" in_progress "")"
 fixture "$D/full.yaml.at2.json" "$(mkrun 32 push main "$sha" completed success)"
-echo '{"jobs":[{"name":"test-macos (shard 1)","status":"queued"},{"name":"coverage","status":"in_progress"},{"name":"lint","status":"completed"}]}' >"$D/jobs.json"
+echo '{"jobs":[{"name":"test-macos (shard 1)","status":"queued"},{"name":"coverage","status":"in_progress"},{"name":"lint","status":"completed"},{"name":"sweep","status":"pending"}]}' >"$D/jobs.json"
 run_gate
 want_exit 0
-want_output "run 32: 1 jobs done, 1 running, 1 queued (queued: test-macos (shard 1))"
+want_output "run 32: 1 jobs done, 1 running, 2 queued (queued: test-macos (shard 1), sweep)"
 finish_case
 sha="$saved_sha"
 
