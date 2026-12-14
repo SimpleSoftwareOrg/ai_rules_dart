@@ -156,375 +156,23 @@ def swiftpm_github_parts(location):
         return _swiftpm_scp_parts(location[len("git@"):])
     return _swiftpm_bad_location()
 
-def _swiftpm_json_scan_gap(char):
-    """Whether one character is JSON whitespace outside strings.
+# No JSON text decodes to a tuple.
+_NOT_JSON_MARK = ("not JSON",)
 
-    Args:
-        char: The single character.
-
-    Returns:
-        Whether it is a space, tab, carriage return or newline.
-    """
-    return char == " " or char == "\t" or char == "\r" or char == "\n"
-
-def _swiftpm_json_scan_one(text, i, line):
-    """Scan the single token starting at one index.
-
-    Args:
-        text: The complete file text to scan, as read from disk.
-        i: The index of the token's first character (never whitespace).
-        line: The line the token starts on.
-
-    Returns:
-        `struct(ok, detail, kind, next, line)`: `kind` is "" when the
-        character starts no token.
-    """
-    char = text[i]
-    if char == "{" or char == "}" or char == "[" or char == "]" or char == "," or char == ":":
-        return struct(ok = True, detail = "", kind = char, next = i + 1, line = line)
-    if char == "\"":
-        parsed = _swiftpm_json_string(text, i, line)
-        if not parsed.ok:
-            return struct(ok = False, detail = parsed.detail, kind = "", next = i, line = line)
-        return struct(ok = True, detail = "", kind = "str", next = parsed.next, line = parsed.line)
-    if char == "-" or ("0" <= char and char <= "9"):
-        parsed = _swiftpm_json_number(text, i)
-        if not parsed.ok:
-            return struct(ok = False, detail = parsed.detail, kind = "", next = i, line = line)
-        return struct(ok = True, detail = "", kind = "num", next = parsed.next, line = line)
-    if ("a" <= char and char <= "z") or ("A" <= char and char <= "Z"):
-        parsed = _swiftpm_json_literal(text, i)
-        if not parsed.ok:
-            return struct(ok = False, detail = parsed.detail, kind = "", next = i, line = line)
-        return struct(ok = True, detail = "", kind = "lit", next = parsed.next, line = line)
-    return struct(ok = False, detail = "unexpected character {char}".format(char = repr(char)), kind = "", next = i, line = line)
-
-def _swiftpm_json_tokenize(text):
-    """Tokenize JSON text without decoding it.
-
-    Args:
-        text: The candidate JSON text.
-
-    Returns:
-        `struct(ok, detail, tokens)`: tokens carry `kind` (`{`, `}`, `[`,
-        `]`, `,`, `:`, `str`, `num`, `lit`) and `line`.
-    """
-    tokens = []
-    i = 0
-    line = 1
-    n = len(text)
-    for _ in range(n + 1):
-        if i >= n:
-            break
-        if _swiftpm_json_scan_gap(text[i]):
-            if text[i] == "\n":
-                line += 1
-            i += 1
-            continue
-        scanned = _swiftpm_json_scan_one(text, i, line)
-        if not scanned.ok:
-            return struct(ok = False, detail = scanned.detail, tokens = [])
-        tokens.append(struct(kind = scanned.kind, line = line))
-        i = scanned.next
-        line = scanned.line
-    return struct(ok = True, detail = "", tokens = tokens)
-
-def _swiftpm_json_is_hex(char):
-    """Whether one character is an ASCII hex digit.
-
-    Args:
-        char: The single character.
-
-    Returns:
-        True for `0-9`, `a-f` and `A-F`.
-    """
-    return ("0" <= char and char <= "9") or ("a" <= char and char <= "f") or ("A" <= char and char <= "F")
-
-def _swiftpm_json_unicode(text, i, n):
-    """Skip the four hex digits of a `\\u` escape.
-
-    Args:
-        text: The complete file text to scan, as read from disk.
-        i: The index of the `u`.
-        n: The text length.
-
-    Returns:
-        `struct(ok, detail, next)`: `next` is past the fourth digit.
-    """
-    for j in range(1, 5):
-        if i + j >= n:
-            return struct(ok = False, detail = "a bad `\\u` escape", next = i)
-        if not _swiftpm_json_is_hex(text[i + j]):
-            return struct(ok = False, detail = "a bad `\\u` escape", next = i)
-    return struct(ok = True, detail = "", next = i + 5)
-
-def _swiftpm_json_escape(text, i, n):
-    """Skip one backslash escape inside a JSON string.
-
-    Args:
-        text: The complete file text to scan, as read from disk.
-        i: The index of the backslash.
-        n: The text length.
-
-    Returns:
-        `struct(ok, detail, next)`: `next` is past the escape.
-    """
-    if i + 1 >= n:
-        return struct(ok = False, detail = "an unterminated string", next = i)
-    esc = text[i + 1]
-    if esc == "u":
-        return _swiftpm_json_unicode(text, i + 1, n)
-    if esc == "\"" or esc == "\\" or esc == "/" or esc == "b" or esc == "f" or esc == "n" or esc == "r" or esc == "t":
-        return struct(ok = True, detail = "", next = i + 2)
-    return struct(ok = False, detail = "a bad escape {esc}".format(esc = repr("\\" + esc)), next = i + 1)
-
-def _swiftpm_json_string(text, start, line):
-    """Skip one JSON string literal.
-
-    Args:
-        text: The complete file text to scan, as read from disk.
-        start: The index of the opening quote.
-        line: The line the string starts on.
-
-    Returns:
-        `struct(ok, detail, next, line)`: `next` is the index past the
-        closing quote.
-    """
-    i = start + 1
-    n = len(text)
-    for _ in range(n - start):
-        if i >= n:
-            return struct(ok = False, detail = "an unterminated string", next = i, line = line)
-        char = text[i]
-        if char == "\"":
-            return struct(ok = True, detail = "", next = i + 1, line = line)
-        if char == "\n":
-            return struct(ok = False, detail = "an unterminated string", next = i, line = line)
-        if char == "\\":
-            skipped = _swiftpm_json_escape(text, i, n)
-            if not skipped.ok:
-                return struct(ok = False, detail = skipped.detail, next = skipped.next, line = line)
-            i = skipped.next
-            continue
-        i += 1
-    return struct(ok = False, detail = "an unterminated string", next = i, line = line)
-
-def _swiftpm_json_digits(text, i, n):
-    """Skip one run of ASCII digits.
-
-    Args:
-        text: The complete file text to scan, as read from disk.
-        i: The index the run starts at.
-        n: The text length.
-
-    Returns:
-        `struct(next, count)`: the index past the run and its length.
-    """
-    count = 0
-    for _ in range(n - i):
-        if i >= n or text[i] < "0" or text[i] > "9":
-            break
-        i += 1
-        count += 1
-    return struct(next = i, count = count)
-
-def _swiftpm_json_number(text, start):
-    """Skip one JSON number literal.
-
-    Args:
-        text: The complete file text to scan, as read from disk.
-        start: The index the number starts at.
-
-    Returns:
-        `struct(ok, detail, next)`: `next` is the index past the number.
-    """
-    i = start
-    n = len(text)
-    if i < n and text[i] == "-":
-        i += 1
-    if i >= n:
-        return struct(ok = False, detail = "a bad number", next = i)
-    if text[i] == "0":
-        i += 1
-    elif "1" <= text[i] and text[i] <= "9":
-        i = _swiftpm_json_digits(text, i, n).next
-    else:
-        return struct(ok = False, detail = "a bad number", next = i)
-    if i < n and text[i] == ".":
-        frac = _swiftpm_json_digits(text, i + 1, n)
-        if frac.count == 0:
-            return struct(ok = False, detail = "a bad number", next = frac.next)
-        i = frac.next
-    if i < n and (text[i] == "e" or text[i] == "E"):
-        i += 1
-        if i < n and (text[i] == "+" or text[i] == "-"):
-            i += 1
-        exp = _swiftpm_json_digits(text, i, n)
-        if exp.count == 0:
-            return struct(ok = False, detail = "a bad number", next = exp.next)
-        i = exp.next
-    return struct(ok = True, detail = "", next = i)
-
-def _swiftpm_json_literal(text, start):
-    """Skip one `true`, `false` or `null` literal.
-
-    Args:
-        text: The complete file text to scan, as read from disk.
-        start: The index the literal starts at.
-
-    Returns:
-        `struct(ok, detail, next)`.
-    """
-    for word in ["true", "false", "null"]:
-        if text[start:start + len(word)] == word:
-            after = start + len(word)
-            if after < len(text):
-                tail = text[after]
-                if (("a" <= tail and tail <= "z") or ("A" <= tail and tail <= "Z") or
-                    ("0" <= tail and tail <= "9") or tail == "_"):
-                    continue
-            return struct(ok = True, detail = "", next = after)
-    return struct(ok = False, detail = "an unknown literal", next = start)
-
-def _swiftpm_json_after_value(stack, counts):
-    """Fold one completed value into the checker state.
-
-    Args:
-        stack: The open containers (`{`/`[`).
-        counts: The per-frame completed values (mutated in place).
-
-    Returns:
-        The next state (`"sep"` or `"end"`).
-    """
-    if not stack:
-        return "end"
-    counts[len(counts) - 1] += 1
-    return "sep"
-
-def _swiftpm_json_check_val(tok, stack, counts):
-    """Consume one token where a value is expected.
-
-    Args:
-        tok: One lexer token from the scanned text, as produced by the tokenizer.
-        stack: The open containers (`{`/`[`; mutated in place).
-        counts: The per-frame completed values (mutated in place).
-
-    Returns:
-        `struct(ok, detail, state)`: the next state.
-    """
-    if tok.kind == "str" or tok.kind == "num" or tok.kind == "lit":
-        return struct(ok = True, detail = "", state = _swiftpm_json_after_value(stack, counts))
-    if tok.kind == "{":
-        stack.append("{")
-        counts.append(0)
-        return struct(ok = True, detail = "", state = "key")
-    if tok.kind == "[":
-        stack.append("[")
-        counts.append(0)
-        return struct(ok = True, detail = "", state = "val")
-    if tok.kind == "]" and stack and stack[len(stack) - 1] == "[" and counts[len(counts) - 1] == 0:
-        stack.pop()
-        counts.pop()
-        return struct(ok = True, detail = "", state = _swiftpm_json_after_value(stack, counts))
-    return struct(ok = False, detail = "expected a value", state = "")
-
-def _swiftpm_json_check_key(tok, stack, counts):
-    """Consume one token where an object key is expected.
-
-    Args:
-        tok: One lexer token from the scanned text, as produced by the tokenizer.
-        stack: The open containers (mutated in place).
-        counts: The per-frame completed values (mutated in place).
-
-    Returns:
-        `struct(ok, detail, state)`: the next state.
-    """
-    if tok.kind == "str":
-        return struct(ok = True, detail = "", state = "colon")
-    if tok.kind == "}" and stack and stack[len(stack) - 1] == "{" and counts[len(counts) - 1] == 0:
-        stack.pop()
-        counts.pop()
-        return struct(ok = True, detail = "", state = _swiftpm_json_after_value(stack, counts))
-    return struct(ok = False, detail = "expected an object key", state = "")
-
-def _swiftpm_json_check_sep(tok, stack, counts):
-    """Consume one token where a separator or closing bracket is expected.
-
-    Args:
-        tok: One lexer token from the scanned text, as produced by the tokenizer.
-        stack: The open containers (mutated in place).
-        counts: The per-frame completed values (mutated in place).
-
-    Returns:
-        `struct(ok, detail, state)`: the next state.
-    """
-    if tok.kind == ",":
-        if stack[len(stack) - 1] == "{":
-            return struct(ok = True, detail = "", state = "key")
-        return struct(ok = True, detail = "", state = "val")
-    if tok.kind == "]" and stack[len(stack) - 1] == "[":
-        stack.pop()
-        counts.pop()
-        return struct(ok = True, detail = "", state = _swiftpm_json_after_value(stack, counts))
-    if tok.kind == "}" and stack[len(stack) - 1] == "{":
-        stack.pop()
-        counts.pop()
-        return struct(ok = True, detail = "", state = _swiftpm_json_after_value(stack, counts))
-    return struct(ok = False, detail = "expected a `,` or a closing bracket", state = "")
-
-def _swiftpm_json_check_tokens(tokens):
-    """Check one token stream against the JSON value grammar.
-
-    Iterative over an explicit stack, so nesting depth cannot overflow
-    Starlark call depth.
-
-    Args:
-        tokens: The tokenized stream.
-
-    Returns:
-        `struct(ok, detail)`; `detail` says what the grammar check expected when `ok` is false.
-    """
-    stack = []
-    counts = []
-    state = "val"
-    for tok in tokens:
-        if state == "val":
-            stepped = _swiftpm_json_check_val(tok, stack, counts)
-        elif state == "key":
-            stepped = _swiftpm_json_check_key(tok, stack, counts)
-        elif state == "colon":
-            if tok.kind == ":":
-                stepped = struct(ok = True, detail = "", state = "val")
-            else:
-                stepped = struct(ok = False, detail = "expected a `:`", state = "")
-        elif state == "sep":
-            stepped = _swiftpm_json_check_sep(tok, stack, counts)
-        else:
-            return struct(ok = False, detail = "trailing content after the top-level value")
-        if not stepped.ok:
-            return struct(ok = False, detail = stepped.detail)
-        state = stepped.state
-    if state == "end":
-        return struct(ok = True, detail = "")
-    return struct(ok = False, detail = "an incomplete document")
-
-def swiftpm_check_json(text, label):
-    """Fail malformed JSON naming the resolved file.
+def _swiftpm_decode_json(text, label):
+    """Decode JSON, or say which file is not JSON (a plain `json.decode` fails without naming it).
 
     Args:
         text: The file content.
-        label: The resolved label, for messages.
+        label: The file label, for messages.
 
     Returns:
-        "" or the fetch failure naming the file and the first problem.
+        `struct(error, data)`: `error` is "" when the text decodes.
     """
-    tokenized = _swiftpm_json_tokenize(text)
-    if not tokenized.ok:
-        return "Cannot parse {label} as JSON: {detail}.".format(label = label, detail = tokenized.detail)
-    checked = _swiftpm_json_check_tokens(tokenized.tokens)
-    if not checked.ok:
-        return "Cannot parse {label} as JSON: {detail}.".format(label = label, detail = checked.detail)
-    return ""
+    data = json.decode(text, default = _NOT_JSON_MARK)
+    if data == _NOT_JSON_MARK:
+        return struct(error = "Cannot parse {label} as JSON.".format(label = label), data = None)
+    return struct(error = "", data = data)
 
 def read_swiftpm_pins(content, label):
     """Read the pins out of a `Package.resolved` file.
@@ -539,10 +187,10 @@ def read_swiftpm_pins(content, label):
         empty) kind, location and revision: every pin gets a repository, and
         the spoke fetch refuses it before any download.
     """
-    bad = swiftpm_check_json(content, label)
-    if bad:
-        return struct(ok = False, error = bad, pins = [])
-    data = json.decode(content)
+    decoded = _swiftpm_decode_json(content, label)
+    if decoded.error:
+        return struct(ok = False, error = decoded.error, pins = [])
+    data = decoded.data
     if type(data) != "dict":
         return struct(ok = False, error = "{label} must hold a JSON object.".format(label = label), pins = [])
     version = data.get("version", 0)
@@ -598,10 +246,10 @@ def read_swiftpm_checksums(content, label):
         `struct(ok, error, sha256_by_identity)`: the map on success, or
         the failure naming the file and the first malformed entry.
     """
-    bad = swiftpm_check_json(content, label)
-    if bad:
-        return _swiftpm_sha256_failure(bad)
-    data = json.decode(content)
+    decoded = _swiftpm_decode_json(content, label)
+    if decoded.error:
+        return _swiftpm_sha256_failure(decoded.error)
+    data = decoded.data
     if type(data) != "dict":
         return _swiftpm_sha256_failure("{label} must hold a JSON object.".format(label = label))
     sha256_by_identity = {}
@@ -725,14 +373,14 @@ def read_ios_native_deps(content, label, hub_name):
         `struct(ok, error, product_deps)`: `product_deps` maps
         `<identity>:<product>` to a canonical label string.
     """
-    bad = swiftpm_check_json(content, label)
-    if bad:
+    decoded = _swiftpm_decode_json(content, label)
+    if decoded.error:
         return struct(
             ok = False,
-            error = "flutter.pub hub {hub}: {bad}".format(hub = repr(hub_name), bad = bad),
+            error = "flutter.pub hub {hub}: {bad}".format(hub = repr(hub_name), bad = decoded.error),
             product_deps = {},
         )
-    data = json.decode(content)
+    data = decoded.data
     if type(data) != "dict":
         return struct(
             ok = False,
