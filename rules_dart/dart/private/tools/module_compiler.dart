@@ -1171,7 +1171,7 @@ class Compiler {
     if (moduleId != null) {
       sourceDigests = {
         for (final String path in r.inputSources)
-          _posix(path): _hex(_digest(path, digests)),
+          posixPath(path): _hex(_digest(path, digests)),
       };
       final LruEntry<_ModuleState>? taken = _modules.take(moduleId);
       final _ModuleState? previous = taken?.value;
@@ -3763,8 +3763,6 @@ void _keepOneOutlinePerLibrary(
     });
 }
 
-/// The path of a multi-root [file] below its root: the key a module index
-/// names a library by.
 /// [path] with `/` between its segments, as Bazel writes an exec path on
 /// every host: a library digest's key, and each path of one in `.libraries`
 /// and in the unused-inputs list, is compared with a key made from a
@@ -3772,6 +3770,8 @@ void _keepOneOutlinePerLibrary(
 /// a host path.
 String posixPath(String path) => path.replaceAll(r'\', '/');
 
+/// The path of a multi-root [file] below its root: the key a module index
+/// names a library by.
 String _key(Uri file, Request r) =>
     file.isScheme(r.scheme) ? file.path.substring(1) : '$file';
 
@@ -4625,9 +4625,6 @@ void _carryMetadata(
   }
 }
 
-/// [path] with forward slashes, as a key the same on every host.
-String _posix(String path) => path.replaceAll(r'\', '/');
-
 /// The key of a kept module (see [_ModuleState.key]).
 String _moduleKey(
   Request r,
@@ -4645,12 +4642,12 @@ String _moduleKey(
       i++;
       continue;
     }
-    add(_posix(r.arguments[i]));
+    add(posixPath(r.arguments[i]));
   }
   add('sources');
   r.sources.forEach(add);
   add('files');
-  r.inputSources.map(_posix).forEach(add);
+  r.inputSources.map(posixPath).forEach(add);
   add('state');
   add(r.stateKey);
   add('digests');
@@ -4681,12 +4678,12 @@ String _ownKey(Request r, List<int> platformDigest, List<int> packagesDigest) {
       i++;
       continue;
     }
-    add(_posix(r.arguments[i]));
+    add(posixPath(r.arguments[i]));
   }
   add('sources');
   r.sources.forEach(add);
   add('files');
-  r.inputSources.map(_posix).forEach(add);
+  r.inputSources.map(posixPath).forEach(add);
   add('state');
   add(r.stateKey);
   add('platform');

@@ -913,8 +913,3 @@ void _emitLinked(_LinkedOutput linked) {
   }
   linked.timing?.lap('write');
 }
-
-/// Decodes the `inputs` map from a raw `WorkRequest` protobuf payload,
-/// copying each digest out of [bytes] so the request buffer is not pinned.
-Map<String, Uint8List> decodeKernelLinkWorkRequestInputs(Uint8List bytes) =>
-    WorkerRequest.read(bytes).inputs;

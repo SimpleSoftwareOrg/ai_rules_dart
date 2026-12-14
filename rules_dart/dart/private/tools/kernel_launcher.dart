@@ -33,7 +33,7 @@ Future<void> main(List<String> args) async {
   Directory? scratch;
   relay.onEarlyInterrupt = () {
     final staged = scratch;
-    if (staged != null) deleteScratchQuietly(staged);
+    if (staged != null) staging.deleteScratchQuietly(staged);
   };
   final Map<String, String> env = Platform.environment;
   final String? runfilesDir = _findRunfilesDir(env);
@@ -105,7 +105,7 @@ Future<void> main(List<String> args) async {
     if (job != null && !relay.killedVm) disarmJob(job.disarm);
   } finally {
     if (scratch != null && !env.containsKey('TEST_TMPDIR')) {
-      deleteScratchQuietly(scratch);
+      staging.deleteScratchQuietly(scratch);
     }
   }
 
@@ -324,15 +324,6 @@ List<ProcessSignal> forwardedSignals({required bool stdinIsTerminal}) =>
 /// shell reports it, so a supervisor sees why the program ended.
 int exitStatus(int exitCode) => exitCode < 0 ? 128 - exitCode : exitCode;
 
-/// Deletes a scratch directory the launcher no longer needs, ignoring failure.
-///
-/// Scratch cleanup is best-effort: the run's result no longer depends on these
-/// files, so a failure to remove one must not fail the run or mask its exit
-/// code. Only filesystem failures are ignored; anything else is a programming
-/// error and propagates.
-void deleteScratchQuietly(FileSystemEntity entity) =>
-    staging.deleteScratchQuietly(entity);
-
 String? _findRunfilesDir(Map<String, String> env) {
   final String? fromEnv = env['RUNFILES_DIR'];
   if (fromEnv != null &&
@@ -378,7 +369,7 @@ String? _findManifestFile(Map<String, String> env, String? runfilesDir) {
 }
 
 Map<String, dynamic> _readConfig(Runfiles? runfiles) {
-  final File? adjacent = _adjacentConfigFile();
+  final File? adjacent = adjacentConfigFile();
   if (adjacent != null && adjacent.existsSync()) {
     return jsonDecode(adjacent.readAsStringSync()) as Map<String, dynamic>;
   }
@@ -393,7 +384,7 @@ Map<String, dynamic> _readConfig(Runfiles? runfiles) {
   }
 
   if (runfiles != null) {
-    for (final String candidate in _candidateConfigRlocations(
+    for (final String candidate in candidateConfigRlocations(
       Platform.executable,
     )) {
       final String? path = runfiles.tryRlocation(candidate);
@@ -508,12 +499,4 @@ String _resolvePath(
   if (execPath != null) return execPath;
   stderr.writeln('kernel_launcher: could not resolve $rlocationKey');
   exit(1);
-}
-
-// Private aliases retained for internal callers and older tests.
-File? _adjacentConfigFile([String? executable]) =>
-    adjacentConfigFile(executable);
-
-Iterable<String> _candidateConfigRlocations(String exe) sync* {
-  yield* candidateConfigRlocations(exe);
 }

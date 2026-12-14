@@ -149,15 +149,6 @@ String _suiteTimeout(Map<String, String> env) {
 /// The exit code `package:test`'s runner uses when no test ran.
 const _noTestsRan = 79;
 
-/// Deletes a scratch file the launcher no longer needs, ignoring failure.
-///
-/// Scratch cleanup is best-effort: the run's result no longer depends on these
-/// files, so a failure to remove one must not fail the run or mask its exit
-/// code. Only filesystem failures are ignored; anything else is a programming
-/// error and propagates.
-void deleteScratchQuietly(FileSystemEntity entity) =>
-    staging.deleteScratchQuietly(entity);
-
 /// Checks whether environment variables requiring `package:test` were set on
 /// a test running directly with a plain `main()`.
 ///
@@ -260,7 +251,7 @@ Future<int> _runDirectly(
     final int code = await vm.exitCode;
     return session == null ? code : await session.finish(code);
   } finally {
-    if (!env.containsKey('TEST_TMPDIR')) deleteScratchQuietly(scratch);
+    if (!env.containsKey('TEST_TMPDIR')) staging.deleteScratchQuietly(scratch);
   }
 }
 
@@ -635,7 +626,7 @@ Future<int> _waitForSuite(Process vm, {required File? combined}) async {
     return await vm.exitCode;
   } finally {
     if (combined != null) {
-      deleteScratchQuietly(combined);
+      staging.deleteScratchQuietly(combined);
     }
   }
 }
@@ -724,25 +715,6 @@ Map<String, String> _childRunfilesEnv(
     out['RUNFILES_MANIFEST_FILE'] = File(manifest).absolute.path;
   }
   return out;
-}
-
-/// Lays out `workspace`'s runfiles under [into] from the lines of a runfiles
-/// manifest, each `<runfiles path> <real path>`.
-///
-/// Where Bazel builds no runfiles tree (Windows by default, or
-/// `--noenable_runfiles`) the manifest is all there is, and a test's working
-/// directory would hold none of its `data`. A real path that is a directory (a
-/// tree artifact is one entry) is copied whole.
-void materializeWorkspace({
-  required List<String> manifest,
-  required String workspace,
-  required String into,
-}) {
-  staging.materializeWorkspace(
-    manifest: manifest,
-    workspace: workspace,
-    into: into,
-  );
 }
 
 /// Converts `package:test`'s JSON reporter output into JUnit XML, one

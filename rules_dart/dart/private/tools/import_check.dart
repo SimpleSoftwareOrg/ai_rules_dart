@@ -31,12 +31,66 @@ import 'dart:io';
 
 // ignore: avoid_relative_lib_imports, reason: compiled in place through `srcs`.
 import '../../guard/lib/directive_guard.dart';
-import 'kernel_module_import_check.dart';
+import 'lib/layering_message.dart';
 import 'lib/worker_protocol.dart' show expandParamFiles;
 
-export 'kernel_module_import_check.dart';
+export 'lib/layering_message.dart';
 
 const _tool = 'import_check';
+
+/// What one target states: its label, the packages its sources may import
+/// (its own package names plus the packages of its direct deps), and its source
+/// text by display path.
+typedef ImportCheckRequest = ({
+  String label,
+  Set<String> allowedPackages,
+  Map<String, String> sources,
+});
+
+final RegExp _scheme = RegExp('^([A-Za-z][A-Za-z0-9+.-]*):');
+
+final RegExp _badEscape = RegExp('%(?![0-9A-Fa-f]{2})');
+
+/// [path] with its `.` and `..` segments removed, as the front end resolves a
+/// directive URI: `./io` and `x/../io` both name `io`; a `..` with nothing
+/// before it is dropped.
+String _withoutDotSegments(String path) {
+  final kept = <String>[];
+  for (final String segment in path.split('/')) {
+    if (segment == '.') continue;
+    if (segment == '..') {
+      if (kept.isNotEmpty) kept.removeLast();
+      continue;
+    }
+    kept.add(segment);
+  }
+  return kept.join('/');
+}
+
+/// [uri] as the front end reads it: the scheme lower-cased, `%XX` escapes
+/// decoded once, then dot segments removed, or null when it does not decode
+/// cleanly.
+String? normaliseDirectiveUri(String uri) {
+  final Match? m = _scheme.firstMatch(uri);
+  final String lowered = m == null
+      ? uri
+      : m.group(1)!.toLowerCase() + uri.substring(m.group(1)!.length);
+  if (_badEscape.hasMatch(lowered)) return null;
+  try {
+    final String decoded = Uri.decodeFull(lowered);
+    final Match? s = _scheme.firstMatch(decoded);
+    if (s == null) return decoded;
+    final String head = decoded.substring(0, s.group(0)!.length);
+    return head + _withoutDotSegments(decoded.substring(head.length));
+  } on FormatException {
+    return null;
+  }
+}
+
+/// The violation line for [path] whose directive [uri] does not decode.
+String undecodableLine(String label, String path, String uri) =>
+    "$label: $path names '$uri', which is not a valid URI: a '%' escape does "
+    'not decode to UTF-8. Fix the escape.';
 
 final RegExp _refusableLibrary = RegExp(r'^dart:[a-z_]+$');
 
