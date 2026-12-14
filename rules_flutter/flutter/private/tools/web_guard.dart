@@ -68,13 +68,14 @@ Future<int> runGuarded(
     err.writeln(sources.error);
     return 2;
   }
-  final int? refused = _refuseUndecodableSources(sources.paths, err);
-  if (refused != null) return refused;
+  final Map<String, String>? contents = _readGuardedSources(sources.paths, err);
+  if (contents == null) return 1;
   final String executable = argv[parsed.separator + 1];
   final List<String> cmdArgs = argv.sublist(parsed.separator + 2);
   final List<String> guardErrors = findDisallowedFlutterDirectives(
     sources.paths,
     _commandMultiRoots(cmdArgs),
+    contents: contents,
     tool: 'flutter',
   );
   if (guardErrors.isNotEmpty) {
@@ -149,27 +150,28 @@ Future<int> runGuarded(
   return (paths: sources, error: null);
 }
 
-/// Refuses a declared source the guard cannot decode, or null when all scan.
+/// The text of every declared source, or null after refusing one that does not decode.
 ///
 /// A file the guard cannot decode is refused rather than skipped: the web
 /// front ends compile such files, so a skip would leave the import they carry
 /// unchecked. A file missing here is left to the compiler, which reports it.
 /// (`readAsStringSync` reports a decode failure as a `FileSystemException`, so
 /// existence is what tells a missing file from an undecodable one.)
-int? _refuseUndecodableSources(List<String> sources, StringSink err) {
+Map<String, String>? _readGuardedSources(List<String> sources, StringSink err) {
+  final contents = <String, String>{};
   for (final path in sources) {
     final file = File(path);
     if (!file.existsSync()) continue;
     try {
-      file.readAsStringSync();
+      contents[path] = file.readAsStringSync();
     } on FileSystemException {
       err.writeln(
         "flutter: $path is not decodable text and is not a declared input.",
       );
-      return 1;
+      return null;
     }
   }
-  return null;
+  return contents;
 }
 
 /// The `--multi-root` values in the compiler's own [cmdArgs]: the filesystem

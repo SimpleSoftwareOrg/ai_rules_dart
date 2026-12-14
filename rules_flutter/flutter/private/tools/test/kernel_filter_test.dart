@@ -823,22 +823,22 @@ void main() {}
       expect(r.err, contains('--declared-inputs'));
     });
 
-    test('refuses a file: import before running the compiler', () async {
+    test('refuses a file: import and leaves no dill', () async {
       writeWork('lib/main.dart', """
 import 'file:///etc/hostname';
 void main() {}
 """);
-      final invoked = File('${dir.path}/invoked');
+      final output = File('${work.path}/app.dill');
       final File script = fakeCompiler(
-        'counting',
+        'writing',
         'import "dart:io";\n'
             'void main() {\n'
-            '  File(r"${invoked.path}").writeAsStringSync("ran");\n'
+            '  File(r"${output.path}").writeAsStringSync("bytes");\n'
             '}\n',
       );
       final _Run r = await run([
         '--declared-inputs',
-        writeManifest(['lib/main.dart']),
+        writeManifest(['lib/main.dart'], [], [], [], 'app.dill'),
         '--',
         Platform.resolvedExecutable,
         script.path,
@@ -847,26 +847,26 @@ void main() {}
       expect(r.err, contains('lib/main.dart'));
       expect(r.err, contains("import 'file:///etc/hostname'"));
       expect(r.err, contains('is not a declared input'));
-      expect(invoked.existsSync(), isFalse);
+      expect(output.existsSync(), isFalse);
     });
 
-    test('refuses a triple-quoted import with a whitespace first line before running the compiler', () async {
+    test('refuses a triple-quoted import with a whitespace first line and leaves no dill', () async {
       writeWork('secret.dart', 'const secret = 1;\n');
       writeWork(
         'lib/main.dart',
         "import '''   \n../secret.dart''';\nvoid main() {}\n",
       );
-      final invoked = File('${dir.path}/invoked');
+      final output = File('${work.path}/app.dill');
       final File script = fakeCompiler(
-        'counting',
+        'writing',
         'import "dart:io";\n'
             'void main() {\n'
-            '  File(r"${invoked.path}").writeAsStringSync("ran");\n'
+            '  File(r"${output.path}").writeAsStringSync("bytes");\n'
             '}\n',
       );
       final _Run r = await run([
         '--declared-inputs',
-        writeManifest(['lib/main.dart']),
+        writeManifest(['lib/main.dart'], [], [], [], 'app.dill'),
         '--',
         Platform.resolvedExecutable,
         script.path,
@@ -874,7 +874,7 @@ void main() {}
       expect(r.code, 1);
       expect(r.err, contains('lib/main.dart'));
       expect(r.err, contains('is not a declared input'));
-      expect(invoked.existsSync(), isFalse);
+      expect(output.existsSync(), isFalse);
     });
 
     test(
@@ -1510,23 +1510,6 @@ void main() {}
 
     test('dot roots never strip', () {
       expect(k('a/b.dart', ['.', '']), 'a/b.dart');
-    });
-  });
-
-  group('stripFsRootPrefix', () {
-    test('strips the longest root with the slash', () {
-      expect(stripFsRootPrefix('a/b/c.dart', ['a']), 'b/c.dart');
-      expect(stripFsRootPrefix('a/b/c.dart', ['a', 'a/b']), 'c.dart');
-    });
-
-    test('keeps paths under no root', () {
-      expect(stripFsRootPrefix('ab/c.dart', ['a']), 'ab/c.dart');
-      expect(stripFsRootPrefix('a/b.dart', ['.', '']), 'a/b.dart');
-    });
-
-    test('strips leading dot-slash and trailing root slashes', () {
-      expect(stripFsRootPrefix('./a/b.dart', []), 'a/b.dart');
-      expect(stripFsRootPrefix('a/b.dart', ['a/']), 'b.dart');
     });
   });
 }

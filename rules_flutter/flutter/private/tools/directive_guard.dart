@@ -69,26 +69,39 @@ const flutterMultiRootPrefix = 'org-dartlang-app:///';
 /// or app-scheme URI routed across the staging root — so a generated sibling
 /// staged beside its importer reads a declared input, not the host. Paths
 /// already relative, or absolute but under no root and outside the working
-/// directory (tests), keep the [stripFsRootPrefix] spelling, which stays
-/// consistent because every key in the comparison uses this function.
-String flutterSourceKey(String path, List<String> fsRoots) {
+/// directory (tests), keep their spelling, which stays consistent because every
+/// key in the comparison uses this function.
+String flutterSourceKey(String path, List<String> fsRoots) =>
+    _sourceKey(path, _workingDirectory(), _filesystemRoots(fsRoots));
+
+final _trailingSlashes = RegExp(r'/+$');
+final _leadingDots = RegExp(r'^(?:\./)+');
+final _binPrefix = RegExp('^bazel-out/[^/]+/bin/');
+
+String _workingDirectory() => Directory.current.path
+    .replaceAll(r'\', '/')
+    .replaceFirst(_trailingSlashes, '');
+
+List<String> _filesystemRoots(List<String> fsRoots) => [
+  for (final raw in fsRoots)
+    if (raw
+            .replaceAll(r'\', '/')
+            .replaceFirst(_trailingSlashes, '')
+            .replaceFirst(_leadingDots, '')
+        case final String root when root.isNotEmpty && root != '.')
+      root,
+];
+
+String _sourceKey(String path, String cwd, List<String> roots) {
   String slash = path.replaceAll(r'\', '/');
-  final String cwd = Directory.current.path
-      .replaceAll(r'\', '/')
-      .replaceFirst(RegExp(r'/+$'), '');
   if (slash == cwd) {
     slash = '';
   } else if (slash.startsWith('$cwd/')) {
     slash = slash.substring(cwd.length + 1);
   }
-  slash = slash.replaceFirst(RegExp(r'^(?:\./)+'), '');
+  slash = slash.replaceFirst(_leadingDots, '');
   String? best;
-  for (final rawRoot in fsRoots) {
-    final String root = rawRoot
-        .replaceAll(r'\', '/')
-        .replaceFirst(RegExp(r'/+$'), '')
-        .replaceFirst(RegExp(r'^(?:\./)+'), '');
-    if (root.isEmpty || root == '.') continue;
+  for (final root in roots) {
     if ((slash == root || slash.startsWith('$root/')) &&
         (best == null || root.length > best.length)) {
       best = root;
@@ -104,32 +117,11 @@ String flutterSourceKey(String path, List<String> fsRoots) {
   // spelling a repository's generated files arrive under, their keys meet the
   // importers' keys exactly when the files are staged as siblings — the same
   // condition under which the front end resolves the import.
-  final RegExpMatch? bin = RegExp('^bazel-out/[^/]+/bin/').firstMatch(slash);
+  final RegExpMatch? bin = _binPrefix.firstMatch(slash);
   if (bin != null) {
     slash = slash.substring(bin[0]!.length);
   }
   return slash;
-}
-
-/// The exec-root-relative path of [path] with its longest `--filesystem-root`
-/// prefix stripped (`<root>/` only; a bare `<root>` without the slash is not a
-/// prefix). Mirrors rules_dart's whole-program `gen_kernel` wrapper.
-String stripFsRootPrefix(String path, List<String> fsRoots) {
-  final String slashPath = path.replaceAll(r'\', '/');
-  var bestRootLen = -1;
-  String? bestRel;
-  for (final rawRoot in fsRoots) {
-    final String root = rawRoot
-        .replaceAll(r'\', '/')
-        .replaceFirst(RegExp(r'/+$'), '');
-    if (root.isEmpty || root == '.') continue;
-    final prefix = '$root/';
-    if (slashPath.startsWith(prefix) && root.length > bestRootLen) {
-      bestRootLen = root.length;
-      bestRel = slashPath.substring(prefix.length);
-    }
-  }
-  return bestRel ?? slashPath.replaceFirst(RegExp(r'^(?:\./)+'), '');
 }
 
 /// The multi-root key a schemeless relative directive URI in the declared
@@ -600,15 +592,18 @@ List<String> _libCandidates(List<String> segments, String filePath) {
 /// with `allowMalformed` so malformed bytes never skip the check).
 /// [fsRoots] are the `--filesystem-root`
 /// values the compile forwards to the front end.
+/// [contents] holds the text of every readable source, when the caller has read them.
 List<String> findDisallowedFlutterDirectives(
   List<String> sources,
   List<String> fsRoots, {
+  Map<String, String>? contents,
   String tool = 'flutter',
   String multiRootPrefix = flutterMultiRootPrefix,
 }) {
   final Map<String, List<String>> verdicts = scanFlutterDirectivesPerSource(
     sources,
     fsRoots,
+    contents: contents,
     tool: tool,
     multiRootPrefix: multiRootPrefix,
   );
@@ -623,51 +618,38 @@ List<String> findDisallowedFlutterDirectives(
 Map<String, List<String>> scanFlutterDirectivesPerSource(
   List<String> sources,
   List<String> fsRoots, {
+  Map<String, String>? contents,
   String tool = 'flutter',
   String multiRootPrefix = flutterMultiRootPrefix,
 }) {
-  final Map<String, String> contents = _readDeclaredSourceContents(sources);
+  contents ??= _readDeclaredSourceContents(sources);
   return _directiveVerdicts(
     contents,
     _declaredSet(contents.keys, fsRoots),
-    fsRoots,
     tool: tool,
     multiRootPrefix: multiRootPrefix,
   );
 }
 
-/// The diagnostics for only the [subset] of sources, checked against the full
-/// [declared] set (every declared source that exists and is readable): a
-/// source's verdict depends on its own content, the declared set and
-/// [fsRoots], so a caller that knows which sources changed rescans just those.
-/// Per-source results as in [scanFlutterDirectivesPerSource]; a [subset] path
-/// that cannot be read is absent from the result.
-Map<String, List<String>> scanFlutterDirectivesAgainst(
-  List<String> subset,
-  Iterable<String> declared,
-  List<String> fsRoots, {
-  String tool = 'flutter',
-  String multiRootPrefix = flutterMultiRootPrefix,
-}) => _directiveVerdicts(
-  _readDeclaredSourceContents(subset),
-  _declaredSet(declared, fsRoots),
-  fsRoots,
-  tool: tool,
-  multiRootPrefix: multiRootPrefix,
-);
-
 /// The normalised paths and multi-root keys of the declared sources.
-typedef _DeclaredSet = ({Set<String> paths, Set<String> keys});
+typedef _DeclaredSet = ({Map<String, String> keyOf, Set<String> paths, Set<String> keys});
 
-_DeclaredSet _declaredSet(Iterable<String> paths, List<String> fsRoots) => (
-  paths: {for (final path in paths) normalizeStagedPath(path)},
-  keys: {for (final path in paths) flutterSourceKey(path, fsRoots)},
-);
+_DeclaredSet _declaredSet(Iterable<String> paths, List<String> fsRoots) {
+  final String cwd = _workingDirectory();
+  final List<String> roots = _filesystemRoots(fsRoots);
+  final keyOf = <String, String>{
+    for (final path in paths) path: _sourceKey(path, cwd, roots),
+  };
+  return (
+    keyOf: keyOf,
+    paths: {for (final path in paths) normalizeStagedPath(path)},
+    keys: keyOf.values.toSet(),
+  );
+}
 
 Map<String, List<String>> _directiveVerdicts(
   Map<String, String> contents,
-  _DeclaredSet declared,
-  List<String> fsRoots, {
+  _DeclaredSet declared, {
   required String tool,
   required String multiRootPrefix,
 }) {
@@ -675,7 +657,7 @@ Map<String, List<String>> _directiveVerdicts(
   for (final MapEntry<String, String> entry in contents.entries) {
     final String path = entry.key;
     final String from = normalizeStagedPath(path);
-    final String fromKey = flutterSourceKey(path, fsRoots);
+    final String fromKey = declared.keyOf[path]!;
     verdicts[path] = [
       for (final ref in scanAllDirectiveUris(entry.value))
         if (!_isAllowedFlutterDirective(

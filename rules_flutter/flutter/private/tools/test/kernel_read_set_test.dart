@@ -109,62 +109,10 @@ void main() {
       ];
       const declaredSet = {'demo/lib/src/d.dart'};
       expect(findUndeclaredReads(reads, declaredSet, {}), [undeclared]);
-      expect(
-        findUndeclaredReadsWithMirrorRoots(reads, declaredSet, {}, const []),
-        [undeclared],
-      );
-    });
-
-    test('the test-only mirror excuse accepts a mirrored created library', () {
-      final Directory parent = _tempDir(
-        'kernel_filter_rm_',
-      );
-      addTearDown(() => parent.deleteSync(recursive: true));
-      final work = Directory('${parent.path}/work')..createSync();
-      final mirror = Directory('${parent.path}/mirror')..createSync();
-      final Directory saved = Directory.current;
-      Directory.current = work.path;
-      addTearDown(() => Directory.current = saved.path);
-      expect(
-        findUndeclaredReadsWithMirrorRoots(
-          [
-            '+file://${mirror.path}/app/lib/main.dart',
-            '+file://${mirror.path}/app/lib/new.dart',
-            '+file://${work.path}/.dart_tool/package_config.json',
-          ],
-          declared,
-          allowed,
-          [mirror.path],
-        ),
-        isEmpty,
-      );
-    });
-
-    test('the mirror excuse still refuses escapes and outside reads', () {
-      final Directory parent = _tempDir(
-        'kernel_filter_rb_',
-      );
-      addTearDown(() => parent.deleteSync(recursive: true));
-      final work = Directory('${parent.path}/work')..createSync();
-      final mirror = Directory('${parent.path}/mirror')..createSync();
-      final Directory saved = Directory.current;
-      Directory.current = work.path;
-      addTearDown(() => Directory.current = saved.path);
-      final escape = '+file://${mirror.path}/../evil.dart';
-      const outside = '+file:///tmp/other/evil.dart';
-      expect(
-        findUndeclaredReadsWithMirrorRoots(
-          [escape, outside, '+dart:async'],
-          declared,
-          allowed,
-          ['${mirror.path}/'],
-        ),
-        [escape, outside, '+dart:async'],
-      );
     });
   });
 
-  group('scanFlutterDirectivesAgainst', () {
+  group('scanFlutterDirectivesPerSource', () {
     late Directory work;
     late Directory savedCwd;
 
@@ -183,38 +131,6 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync(content);
     }
-
-    test('checks only the chosen subset against the full declared set', () {
-      write('lib/helper.dart', 'int a = 1;\n');
-      write('lib/a.dart', "import 'helper.dart';\nimport 'gone.dart';\n");
-      write('lib/b.dart', "import 'gone.dart';\n");
-      final all = ['lib/helper.dart', 'lib/a.dart', 'lib/b.dart'];
-      final Map<String, List<String>> verdicts = scanFlutterDirectivesAgainst(
-        ['lib/a.dart'],
-        all,
-        [],
-      );
-      expect(verdicts.keys, ['lib/a.dart']);
-      expect(verdicts['lib/a.dart'], hasLength(1));
-      expect(verdicts['lib/a.dart']!.single, contains('gone.dart'));
-    });
-
-    test('a directive is allowed only while its target is declared', () {
-      write('lib/helper.dart', 'int a = 1;\n');
-      write('lib/a.dart', "import 'helper.dart';\n");
-      final Map<String, List<String>> withHelper = scanFlutterDirectivesAgainst(
-        ['lib/a.dart'],
-        ['lib/helper.dart', 'lib/a.dart'],
-        [],
-      );
-      expect(withHelper['lib/a.dart'], isEmpty);
-      final Map<String, List<String>> without = scanFlutterDirectivesAgainst(
-        ['lib/a.dart'],
-        ['lib/a.dart'],
-        [],
-      );
-      expect(without['lib/a.dart'], hasLength(1));
-    });
 
     test('per-source scan flattens to the existing full-scan result', () {
       write('lib/a.dart', "import 'x.dart';\n");

@@ -214,27 +214,6 @@ String? dependencyExecPath(String line) {
   return path.substring(cwd.length + 1);
 }
 
-/// The absolute normalized path a `+file://` dependency [line] names, or null
-/// when the line is not a `file:` URI. Relative spellings resolve against the
-/// compile's working directory. Percent escapes decode once and `.`/`..`
-/// segments resolve first (`toFilePath` normalizes both spellings), the way
-/// the front end spells them.
-String? dependencyAbsolutePath(String line) {
-  final String text = line.substring(1).trim();
-  final Uri uri;
-  try {
-    uri = Uri.parse(text);
-  } on FormatException {
-    return null;
-  }
-  if (uri.scheme != 'file') return null;
-  String path = _collapseSlashes(uri.toFilePath().replaceAll(r'\', '/'));
-  if (!path.startsWith('/') && !RegExp(r'^[a-zA-Z]:').hasMatch(path)) {
-    path = '${Directory.current.path.replaceAll(r'\', '/')}/$path';
-  }
-  return path;
-}
-
 /// The subset of `frontend_server`'s `+uri` dependency [lines] that names no
 /// declared input: each entry is the offending line. [declared] holds the
 /// exec-root-relative paths from the `--declared-inputs` manifest's source
@@ -250,82 +229,13 @@ List<String> findUndeclaredReads(
   List<String> lines,
   Set<String> declared,
   Set<String> extraAllowed,
-) => findUndeclaredReadsWithMirrorRoots(
-  lines,
-  declared,
-  extraAllowed,
-  const [],
-);
-
-/// [findUndeclaredReads] with an additional test-only allowance: a read from
-/// outside the working directory is excused when it sits strictly under one
-/// of [mirrorRoots].
-///
-/// Only the differential test harness calls this, to accept the mirrored tree
-/// it links the way the build stages created libraries — a re-analysis would
-/// declare and stage the same files. Production ([runFiltered] and the
-/// incremental worker) never passes anything but `const []`: allowances come
-/// only from the manifest, so no argv flag, environment variable or manifest
-/// field a build can set reaches [mirrorRoots]. Reads outside every mirror
-/// root (absolute `file:` imports, package-config escapes) are still refused,
-/// as are `..` escapes, which resolve before the prefix check and so name a
-/// path outside the root.
-List<String> findUndeclaredReadsWithMirrorRoots(
-  List<String> lines,
-  Set<String> declared,
-  Set<String> extraAllowed,
-  List<String> mirrorRoots,
-) {
-  final undeclared = <String>[];
-  for (final line in lines) {
-    final String? rel = dependencyExecPath(line);
-    if (rel != null) {
-      if (!declared.contains(rel) && !extraAllowed.contains(rel)) {
-        undeclared.add(line);
-      }
-      continue;
-    }
-    if (!_readUnderRoot(line, mirrorRoots)) {
-      undeclared.add(line);
-    }
-  }
-  return undeclared;
-}
-
-/// Whether a `+uri` dependency [line] from outside the working directory
-/// names a file strictly under one of the test-harness [mirrorRoots].
-///
-/// The check is structural on purpose: the mirrored roots stage exactly the
-/// declared inputs, so a read under a root is a declared file re-spelt at
-/// its mirrored location. Production never reaches this branch — it calls
-/// [findUndeclaredReads], which passes no roots — and the differential
-/// harness reaches it only through [findUndeclaredReadsWithMirrorRoots].
-/// Reads outside every root (absolute `file:` imports, package-config
-/// escapes: the RT8/RT10 cases) are still refused, as are `..` escapes,
-/// which resolve before the prefix check and so name a path outside the
-/// root.
-bool _readUnderRoot(String line, List<String> mirrorRoots) {
-  if (mirrorRoots.isEmpty) return false;
-  final String? abs = dependencyAbsolutePath(line);
-  if (abs == null) return false;
-  final String cwd = Directory.current.path.replaceAll(r'\', '/');
-  for (final rawRoot in mirrorRoots) {
-    if (abs.startsWith('${_absoluteRoot(rawRoot, cwd)}/')) return true;
-  }
-  return false;
-}
-
-/// [root] as an absolute slash path: a relative root resolves against [cwd].
-String _absoluteRoot(String root, String cwd) {
-  String path = root.replaceAll(r'\', '/');
-  while (path.endsWith('/') && path.length > 1) {
-    path = path.substring(0, path.length - 1);
-  }
-  if (!path.startsWith('/') && !RegExp(r'^[a-zA-Z]:').hasMatch(path)) {
-    path = '$cwd/$path';
-  }
-  return path;
-}
+) => [
+  for (final line in lines)
+    if (dependencyExecPath(line) case final rel
+        when rel == null ||
+            (!declared.contains(rel) && !extraAllowed.contains(rel)))
+      line,
+];
 
 /// The compile argv with the dependency report forced on.
 ///
@@ -430,8 +340,6 @@ KernelInputsManifest readKernelInputsManifest(String manifestPath) {
 }
 
 /// The refusal for a compiler read of a file the manifest does not name.
-/// Shared with the incremental worker so both paths refuse with the same
-/// message.
 String undeclaredReadMessage(String line) =>
     'flutter: the compiler read $line, which is not a declared input of '
     'this compile. Declare the file in `srcs` (typically '
@@ -673,7 +581,7 @@ int? _refuseUndeclaredReads(
 /// roots the directive guard resolves through), then `# entrypoint` with the
 /// entrypoint's declared spellings, then `# output` with the output dill —
 /// written by `flutter_kernel_compile_action` from its Starlark `File`
-/// objects. The sources' directives are refused before the compiler runs
+/// objects. The sources' directives are refused while the compiler runs
 /// when they name an undeclared file, and the compiler's own read set is
 /// verified against the manifest after it runs — including that it names a
 /// declared source and the entrypoint. Nothing is read from the compile
@@ -716,16 +624,34 @@ Future<int> runFiltered(
     return 2;
   }
 
+  // The scan runs beside the compiler, not before it: the compiler only reads,
+  // and nothing it writes outlives a refusal.
+  final Process compiler = await Process.start(
+    parsed.executable,
+    withForcedDependencyReport(cmdArgs),
+  );
+  final Future<String> compilerOut = compiler.stdout
+      .transform(systemEncoding.decoder)
+      .join();
+  final Future<String> compilerErr = compiler.stderr
+      .transform(systemEncoding.decoder)
+      .join();
   final int? directiveRefusal = _refuseDisallowedDirectives(
     sources,
     inputs.fsRoots,
     err,
   );
-  if (directiveRefusal != null) return directiveRefusal;
-
-  final ProcessResult result = await Process.run(
-    parsed.executable,
-    withForcedDependencyReport(cmdArgs),
+  if (directiveRefusal != null) {
+    compiler.kill(ProcessSignal.sigkill);
+    await (compiler.exitCode, compilerOut, compilerErr).wait;
+    _deleteRefusedOutput(inputs.outputDill);
+    return directiveRefusal;
+  }
+  final ProcessResult result = ProcessResult(
+    compiler.pid,
+    await compiler.exitCode,
+    await compilerOut,
+    await compilerErr,
   );
   if (result.exitCode != 0) {
     return _reportCompilerFailure(result, out, err);
