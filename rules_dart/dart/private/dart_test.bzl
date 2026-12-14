@@ -178,7 +178,7 @@ def _dart_test_impl(ctx):
             dependency_attributes = ["deps", "data"],
             extensions = ["dart"],
         ),
-        OutputGroupInfo(_validation = executable_import_check(ctx, own.record)),
+        OutputGroupInfo(_validation = executable_import_check(ctx, own.record, linked = True)),
     ]
 
 def _coverage_map(ctx, packages):
