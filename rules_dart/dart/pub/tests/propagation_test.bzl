@@ -331,7 +331,7 @@ def _spoke_runs_build_hook_test_impl(ctx):
         if p.package_name == ctx.attr.package_name
     ]
     asserts.equals(env, 1, len(own))
-    asserts.equals(env, runs[0].outputs.to_list(), list(package_native_assets(own[0])))
+    asserts.equals(env, [f for f in runs[0].outputs.to_list() if f.is_directory], list(package_native_assets(own[0])))
     return analysistest.end(env)
 
 spoke_runs_build_hook_test = analysistest.make(
