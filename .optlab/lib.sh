@@ -1,9 +1,16 @@
 # Helpers of the L1 experiments. Workspaces live in $RUNNER_TEMP/ws/<name>, one server each, one shared disk cache for set-up.
 export OUT="$GITHUB_WORKSPACE/optlab-out" WS="$RUNNER_TEMP/ws"; mkdir -p "$WS" "$OUT"
-BZ="bazel --output_user_root=$RUNNER_TEMP/bz"
+# setup-bazel writes one `startup --output_base` into ~/.bazelrc: without a base of its own every workspace would stop the other's server.
+cat > "$RUNNER_TEMP/bzl" <<'W'
+#!/usr/bin/env bash
+d=$PWD; while [ ! -e "$d/MODULE.bazel" ]; do d=$(dirname "$d"); done
+exec bazel --output_user_root="$RUNNER_TEMP/bz" --output_base="$RUNNER_TEMP/ob/$(echo "$d" | md5sum | cut -c1-12)" "$@"
+W
+chmod +x "$RUNNER_TEMP/bzl"; BZ="$RUNNER_TEMP/bzl"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
 tree() { git -C "$HEAD" worktree add -q --detach "$RUNNER_TEMP/v/$1" "$2"; }      # tree NAME COMMIT: a variant of the rules
 ws() { local n=$1 v=$2; shift 2; python3 "$HEAD/.optlab/gen.py" "$WS/$n" "$v/rules_dart" "$@"; }
+fresh_heap() { (cd "$WS/$1"; $BZ shutdown; $BZ build --nobuild ${2:-//...} >/dev/null 2>&1; say "- heap after gc, fresh server, $1: $($BZ info used-heap-size-after-gc 2>/dev/null)"; $BZ shutdown); }
 heap() { (cd "$WS/$1" && $BZ info used-heap-size-after-gc 2>/dev/null); }
 analyze() { echo "cd $WS/$1 && $BZ build --nobuild --define=n=\$RANDOM\$RANDOM ${2:-//...}"; }
 prof() { (cd "$WS/$1" && $BZ build --nobuild --define=p=1 --starlark_cpu_profile="$OUT/$1.pprof.gz" --profile="$OUT/$1.trace.gz" "${2:-//...}" >/dev/null 2>&1
