@@ -3133,8 +3133,16 @@ class Compiler {
       // The entry keeps its source text. A native-assets mapping follows it
       // as a component of its own, as `frontend_server` writes it for a JIT
       // program: the VM loads the concatenation as one program.
+      final Set<Library> ownSet = own.toSet();
       final bytes = BytesBuilder(copy: false)
-        ..add(_serialize(component, own.toSet().contains));
+        ..add(
+          _serializeGroup(
+            component,
+            component.libraries.where(ownSet.contains).toList(),
+            whole: true,
+            problems: component.problemsAsJson,
+          ),
+        );
       if (r.nativeAssets case final String path) {
         bytes.add(_nativeAssetsKernel(path));
       }
@@ -4006,37 +4014,14 @@ void _makeStable(Component component, List<Library> compiled) {
   }
 }
 
-/// Serializes the libraries [filter] keeps. With [sources] the kernel
-/// carries offsets and the source table; the text of the files in [textless]
-/// is left out of it, which leaves their line starts.
+/// Runs [body] with the source of each file of [textless] in [component]
+/// emptied of its text, its line starts kept, and restores them after.
 ///
 /// Only the module's own files lose their text. A kernel also names files of
 /// other libraries (a member copied from a mixin keeps its file), and their
 /// entries are written as the library that owns them has them: the VM
 /// refuses a program whose kernels disagree about one file, and a Flutter
 /// link begins with the platform, which holds the SDK's text.
-Uint8List _serialize(
-  Component component,
-  bool Function(Library) filter, {
-  bool sources = true,
-  Iterable<Uri> textless = const [],
-}) {
-  final sink = _Bytes();
-  _withTextless(
-    component,
-    textless,
-    () => BinaryPrinter(
-      sink,
-      libraryFilter: filter,
-      includeSources: sources,
-      includeOffsets: sources,
-    ).writeComponentFile(component),
-  );
-  return sink.builder.takeBytes();
-}
-
-/// Runs [body] with the source of each file of [textless] in [component]
-/// emptied of its text, its line starts kept, and restores them after.
 T _withTextless<T>(
   Component component,
   Iterable<Uri> textless,
@@ -4062,8 +4047,7 @@ T _withTextless<T>(
 }
 
 /// [libraries], in the order [component] holds them, as one kernel with
-/// offsets and sources, as [_serialize] writes them with a filter that keeps
-/// only them.
+/// offsets and sources.
 ///
 /// The kernel is written from a component that holds only [libraries] and
 /// shares [component]'s names, source table and metadata, so writing it
@@ -4072,9 +4056,9 @@ T _withTextless<T>(
 /// is given.
 ///
 /// With [whole] false it is written as the outline writes a library that
-/// keeps neither offsets nor sources, and without the component's problems,
-/// as a library's digest is: an outline library's own problems are already
-/// gone. The libraries are the component's again after.
+/// keeps neither offsets nor sources. With [whole] given, the component's
+/// problems are written only as [problems] (a library's digest leaves them
+/// out), and the libraries are the component's again after.
 ///
 /// With [seen], each entry of the source table the kernel holds is added to
 /// it (see [_Kept]).
@@ -4090,6 +4074,8 @@ Uint8List _serializeGroup(
     libraries: libraries,
     uriToSource: component.uriToSource,
   )..problemsAsJson = whole == null ? component.problemsAsJson : problems;
+  // An entry's kernel names the program's `main`.
+  sub.setMainMethodAndMode(component.mainMethodName, true);
   // Metadata the front end attached to the component itself is written
   // with the component's own node.
   final moved = <MetadataRepository<dynamic>>[];
