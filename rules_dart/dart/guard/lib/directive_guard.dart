@@ -331,7 +331,11 @@ String? _climbSegments(
 /// (`sibling//helper.dart` is `sibling/helper.dart`). A `/`-absolute reference
 /// holding one yields null: the front end does not resolve it like the
 /// skipped spelling.
-String? resolveStagedRelativeTarget(String uri, String fromPath) {
+String? resolveStagedRelativeTarget(String uri, String fromPath) =>
+    _resolveFromNormalized(uri, normalizeStagedPath(fromPath));
+
+/// [resolveStagedRelativeTarget] for a [from] that is normalized already.
+String? _resolveFromNormalized(String uri, String from) {
   final String text = uri.contains(r'\') ? uri.replaceAll(r'\', '/') : uri;
   // A fragment names no file: the front end reports a URI with one instead of
   // reading through it, whatever path precedes it.
@@ -343,7 +347,6 @@ String? resolveStagedRelativeTarget(String uri, String fromPath) {
   final String path = query < 0 ? text : text.substring(0, query);
   if (path.contains(':')) return null;
   if (path.startsWith('//')) return null;
-  final String from = normalizeStagedPath(fromPath);
   // An empty reference names the importing file itself (RFC 3986).
   if (path.isEmpty) return from;
   final bool rooted = from.startsWith('/');
@@ -1466,15 +1469,6 @@ List<String> projectStagedRoots(String project) {
   return roots;
 }
 
-/// Whether the absolute `/`-separated [target] is the staged [root] itself or
-/// a file under it. Both sides are normalized first, so a root passed with a
-/// trailing slash or backslashes still matches.
-bool _isWithinStagedRoot(String target, String root) {
-  final String want = normalizeStagedPath(root);
-  if (target == want) return true;
-  return target.startsWith('$want/');
-}
-
 /// Every staged spelling of [root]: as passed and with symlinks resolved.
 /// Staged trees hold symlinks, and the analyzer may spell one staged file through
 /// either, so a target matching either spelling counts as declared.
@@ -1547,14 +1541,26 @@ List<String> stagedDirectiveViolationsIn(
   final allowed = <String>{
     for (final root in roots) ..._stagedRootSpellings(root),
   };
-  bool declared(String target) =>
-      allowed.any((root) => _isWithinStagedRoot(target, root));
+  final List<(String, String)> bounds = [
+    for (final root in allowed) (root, '$root/'),
+  ];
+  bool declared(String target) => bounds.any(
+    (root) => target == root.$1 || target.startsWith(root.$2),
+  );
   final errors = <String>[];
   final List<String> paths = contents.keys.toList()..sort();
+  final normalized = <String, String>{
+    for (final path in paths)
+      path: normalizeStagedPath(path.replaceAll(r'\', '/')),
+  };
+  // The files read are there: only another target needs a look at the disk.
+  final Set<String> staged = normalized.values.toSet();
+  bool exists(String target) =>
+      staged.contains(target) || File(target).existsSync();
   for (final path in paths) {
     final String? content = contents[path];
     if (content == null) continue;
-    final String from = normalizeStagedPath(path.replaceAll(r'\', '/'));
+    final String from = normalized[path]!;
     final _Checked checked = scanAllDirectiveUrisChecked(content);
     if (checked.unparsable) {
       errors.add(unparsableDirectiveDiagnostic(tool, path));
@@ -1565,7 +1571,7 @@ List<String> stagedDirectiveViolationsIn(
         (tool: tool, path: path, ref: ref, from: from),
         declared,
         multiRootPrefix,
-        requireTargetsExist,
+        requireTargetsExist ? exists : null,
       );
       if (violation != null) errors.add(violation);
     }
@@ -1594,7 +1600,7 @@ String? _stagedRefViolation(
   _StagedRef target,
   bool Function(String) declared,
   String multiRootPrefix,
-  bool requireTargetsExist,
+  bool Function(String)? exists,
 ) {
   final (:tool, :path, :ref, :from) = target;
   final String uri = ref.uri;
@@ -1617,21 +1623,23 @@ String? _stagedRefViolation(
   // A relative reference from a library under `lib/` is resolved by the front
   // end against the library's `package:` URI (see [_relativeReachesHostFile]).
   if (_libRelativeReachesHostFile(uri, from)) return refused;
-  final String? resolved = resolveStagedRelativeTarget(uri, from);
+  final String? resolved = _resolveFromNormalized(uri, from);
   // A null resolution names no declared file (a `//` authority, a
   // fragment, or a decoded `/`): it is refused, never passed. A resolved
   // target is refused unless the file exists in the staged tree (see
   // [requireTargetsExist] above): the front end may read an absolute
   // host path the scanner sees as a relative staged path, so only a
   // staged file backs a declared input.
-  final bool gone = requireTargetsExist && !File(resolved ?? '').existsSync();
-  return resolved == null || !declared(resolved) || gone ? refused : null;
+  if (resolved == null || !declared(resolved)) return refused;
+  return exists != null && !exists(resolved) ? refused : null;
 }
 
 /// Whether the schemeless [uri] in the staged file [from] reads a host file
 /// once resolved against the `package:` URI of a library under a `lib/`
 /// directory on [from]'s path (see [_relativeReachesHostFile]).
 bool _libRelativeReachesHostFile(String uri, String from) {
+  // Only an empty segment can end up after the package name, and [from] has none.
+  if (!uri.replaceAll(r'\', '/').contains('//')) return false;
   final List<String> segs = from.split('/');
   return [
     for (var i = 0; i < segs.length - 1; i++)

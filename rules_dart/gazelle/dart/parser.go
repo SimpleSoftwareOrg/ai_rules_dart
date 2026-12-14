@@ -74,6 +74,14 @@ type dartDirectives struct {
 	PartOf  string       // URI of its `part of '<uri>'` directive, "" when it has none
 }
 
+// mayBeDirective reports whether a line can match importRe, partRe or partOfRe,
+// which all need one of three words at the start of the line. Most lines of a
+// file fail here, without a regular expression.
+func mayBeDirective(line string) bool {
+	t := strings.TrimLeft(line, "\t\n\f\r ")
+	return strings.HasPrefix(t, "import") || strings.HasPrefix(t, "export") || strings.HasPrefix(t, "part")
+}
+
 // parseDartDirectives reads a Dart file once for its imports, exports, parts
 // and part-of.
 func parseDartDirectives(path string) (dartDirectives, error) {
@@ -88,6 +96,9 @@ func parseDartDirectives(path string) (dartDirectives, error) {
 
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
+		if !mayBeDirective(line) {
+			continue
+		}
 		if po := partOfRe.FindStringSubmatch(line); po != nil {
 			partOf = po[1]
 			continue
