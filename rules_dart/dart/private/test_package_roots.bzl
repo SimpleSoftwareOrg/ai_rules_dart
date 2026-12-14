@@ -35,6 +35,6 @@ def write_package_roots(ctx, packages):
 
     # The records are no Files, so there is nothing to expand; saying so keeps
     # analysis from scanning a record depset for directories.
-    lines.add_all(packages, map_each = _root_line, expand_directories = False)
+    lines.add_all(packages, map_each = _root_line, expand_directories = False, uniquify = True)
     ctx.actions.write(output = roots, content = lines)
     return roots
