@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Release gate for a tag. Each of the module's CI and Full workflows must pass on the tagged commit in a COLD run: one
+# Release gate for a commit, run twice: before the tag is made (the job `proof` of the tag workflow, with the temporary
+# tag cold/<module>-<sha> as <tag>, so that a red run costs no version number) and on the tag, where it finds those runs.
+# Each of the module's CI and Full workflows must pass on the commit in a COLD run: one
 # that ran every job of the release proof and restored no cache. Nothing else is a proof:
 #   - a push to main restores caches and may skip jobs that passed on a pull request. Whoever can open a pull request
 #     decides what is in its cache, so a green one can rest on an entry that a reverted commit left there;
@@ -8,8 +10,8 @@
 # only on the tagged commit, whose files are on main, and only from a nightly or a dispatch. In this order:
 #   a. a successful cold run is reused;
 #   b. while a nightly on the commit is in progress, the gate waits for it;
-#   c. otherwise the newest cold dispatch on the tag or on main; when there is none, the gate dispatches one on the tag
-#      (`uncached=true`).
+#   c. otherwise the newest cold dispatch on the tag, on the commit's temporary tag or on main; when there is none, the
+#      gate dispatches one on the tag (`uncached=true`).
 # A failed run whose failed jobs are all infrastructure (a lost runner) is rerun, see classify_failed_jobs.
 # Every poll judges the run's current status, so a rerun of failed jobs can
 # turn a failed run into a pass. Exits 0 only when both workflows passed. While it
@@ -24,7 +26,7 @@
 #   RELEASE_GATE_DEADLINE_MINUTES (default 350)
 #   RELEASE_GATE_APPEAR_SECONDS   (default 300: how long a new dispatch may take
 #                                  to show up in the run list)
-#   RELEASE_GATE_MAX_RETRIES      (default 2: reruns of failed jobs per workflow after an infrastructure failure)
+#   RELEASE_GATE_MAX_RETRIES      (default 1: reruns of failed jobs per workflow after an infrastructure failure)
 #   RELEASE_GATE_RETRY_MIN_MINUTES (default 30: no rerun when fewer minutes are left before the deadline)
 set -o errexit -o nounset -o pipefail
 
@@ -54,15 +56,16 @@ appear_seconds="${RELEASE_GATE_APPEAR_SECONDS:-300}"
 deadline=$(( $(date +%s) + ${RELEASE_GATE_DEADLINE_MINUTES:-350} * 60 ))
 
 # cold_runs <workflow>: the workflow's cold runs on the tagged sha that count, as a JSON array: nightlies, and
-# dispatches on main or on the tag (reported bare or as a full ref). Every reader below works on this list, so a run that is not
-# cold, that ran only some legs ("Flutter Full (partial: ...)") or that belongs to another commit or branch is never seen.
+# dispatches on main, on the tag or on the temporary tag of this commit (a tag is reported bare or as a full ref). Every
+# reader below works on this list, so a run that is not cold, that ran only some legs ("Flutter Full (partial: ...)") or that belongs to another commit or branch is never seen.
 cold_runs() {
   gh run list --repo "$REPO" --workflow "$1" --commit "$sha" --limit 50 \
     --json databaseId,createdAt,status,conclusion,event,headBranch,headSha,url,displayTitle |
     jq -c --arg tag "$tag" --arg sha "$sha" '[.[]
       | select(.headSha == $sha and ((.displayTitle // "") | test("^(Dart|Flutter) (CI|Full) [(]cold[)]$")))
       | select((.event == "schedule" and .headBranch == "main")
-          or (.event == "workflow_dispatch" and (.headBranch == "main" or .headBranch == $tag or .headBranch == ("refs/tags/" + $tag))))]'
+          or (.event == "workflow_dispatch" and (.headBranch == "main"
+            or (.headBranch | ltrimstr("refs/tags/") | . == $tag or . == "cold/rules_flutter-" + $sha))))]'
 }
 
 # newest <runs> <jq condition>: the newest of the runs that meets the condition, or empty.
@@ -93,13 +96,13 @@ describe_run() {
 
 # --- Infrastructure failures (REL-01) ---------------------------------------------------------------------------
 # A required run that failed only because of infrastructure has its failed jobs rerun (`gh run rerun --failed`), at most
-# RELEASE_GATE_MAX_RETRIES times per workflow (default 2), and only while at least RELEASE_GATE_RETRY_MIN_MINUTES
+# RELEASE_GATE_MAX_RETRIES times per workflow (default 1), and only while at least RELEASE_GATE_RETRY_MIN_MINUTES
 # (default 30) are left before the deadline: the job cap is 6 h, so a retry that cannot finish is not started.
 # Every failed job of the run, except the workflow's fan-in job, is classified by its annotations:
 #   - "lost communication with the server": the runner was lost, infrastructure, retried (up to the cap above); so is
 #     "received a shutdown signal" when the run itself was not cancelled (a person's cancel leaves it too);
 #   - "exceeded the maximum execution time" (a job-level time limit): a hang that is flaky more often than a code
-#     failure; retried at most ONCE per workflow, logged as "timeout, retrying once"; a second one is real;
+#     failure; retried under the same cap;
 #   - a job `cancelled` with none of those, in a run that is not itself `cancelled`: infrastructure (a run cancelled
 #     as a whole is a person's cancel);
 #   - anything else, a step-level "The operation was canceled." included: a real failure, and the gate fails at once.
@@ -107,7 +110,7 @@ describe_run() {
 # whenever any other job does and says only "Process completed with exit code 1."; it is found by name in the
 # workflow file and set aside, so it neither makes the failure real nor counts as the cause. A run whose only failed job
 # is the fan-in is a real failure (nothing explains it).
-max_retries="${RELEASE_GATE_MAX_RETRIES:-2}"
+max_retries="${RELEASE_GATE_MAX_RETRIES:-1}"
 retry_min_minutes="${RELEASE_GATE_RETRY_MIN_MINUTES:-30}"
 workflow_dir="${RELEASE_GATE_WORKFLOW_DIR:-}"
 runner_lost_re='lost communication with the server'
@@ -165,7 +168,7 @@ classify_failed_jobs() {
     # (the real 47615025930 was cancelled by its time limit). A shutdown signal is what a person's cancel of a
     # self-hosted run leaves too, so it counts only when the run itself was not cancelled; so does a bare `cancelled` job.
     if jq -e --arg re "$timeout_re" 'any(.[]?; (.message // "") | test($re))' <<<"$annotations" >/dev/null; then
-      echo "release_gate:   job '$job_name' ($job_id): exceeded its time limit: timeout, retrying once"
+      echo "release_gate:   job '$job_name' ($job_id): exceeded its time limit: timeout"
       CLASS_KIND=timeout
       ok=$((ok + 1))
       RERUN_IDS="$RERUN_IDS $job_id"
@@ -191,7 +194,6 @@ classify_failed_jobs() {
 }
 
 retries=()
-timeout_retries=()
 rerun_url=()
 rerun_until=()
 RERUN_IDS=""
@@ -216,10 +218,6 @@ retry_infra() {
   fi
   RERUN_IDS=""
   classify_failed_jobs "$id" "$run_conclusion" "${workflows[$i]}" || { echo "release_gate: ${workflows[$i]}: the failure is real; no rerun"; return 1; }
-  if [ "$CLASS_KIND" = timeout ] && [ "${timeout_retries[i]:-0}" -ge 1 ]; then
-    echo "release_gate: ${workflows[$i]}: a job hit its time limit again after a rerun: a real failure; no rerun"
-    return 1
-  fi
   remaining=$(((deadline - now) / 60))
   if [ "$remaining" -lt "$retry_min_minutes" ]; then
     echo "release_gate: ${workflows[$i]}: only $remaining minutes left before the deadline (a rerun needs $retry_min_minutes); not rerunning"
@@ -235,7 +233,6 @@ retry_infra() {
     return 1
   fi
   retries[i]=$((${retries[i]:-0} + 1))
-  if [ "$CLASS_KIND" = timeout ]; then timeout_retries[i]=$((${timeout_retries[i]:-0} + 1)); fi
   rerun_url[i]="$url"
   rerun_until[i]=$((now + appear_seconds))
   echo "release_gate: ${workflows[$i]}: failed jobs are infrastructure ($CLASS_KIND:$RERUN_IDS); reran the failed jobs of $url (retry ${retries[i]} of $max_retries, $remaining minutes left)"
@@ -308,6 +305,11 @@ while true; do
     else
       echo "release_gate: $wf: run $url concluded '$conclusion'; refusing to release $tag"
       echo "$runs" | jq .
+      echo "release_gate: what to do: RELEASING.md, \"Manual recovery\". In short: after a failed test, fix it on main and release a"
+      echo "release_gate: newer commit. After a cancel, or a cause outside the code: 'gh run rerun ${url##*/} --failed', wait until it is"
+      echo "release_gate: green, then rerun the failed jobs of this run. No other run is started while that one is the newest."
+      echo "::error title=Release gate::$wf: $url concluded '$conclusion'. RELEASING.md, Manual recovery, says what to do"
+      summary "release gate: $wf: $url concluded '$conclusion'. RELEASING.md, \"Manual recovery\", says what to do"
       exit 1
     fi
   done

@@ -39,9 +39,10 @@ releases, `main` and the registry and keeps no state, so a run that failed half 
 - **When.** At most one release per module and (UTC) day, when a commit since the last one has a `Changelog:` entry
   other than `skip`. It is cut from the newest commit that CI and Full passed on *with their nightlies*: the nightly
   ran on that commit, or the nightlies before and after it are both green (a nightly sees only one commit a day, and
-  those of CI and Full often not the same one). The gate then asks for a cold run of that very commit, so a release
-  that does not hit the commit of a nightly waits for one (see "Before the first tag"). A release by hand may take a
-  commit without the nightlies around it, but not without the cold run.
+  those of CI and Full often not the same one). The tag workflow then gets a cold run of CI and of Full on that very
+  commit, and only then tags it (see "Before the first tag"). When one of them fails or is cancelled, there is no tag
+  and no version number is used: that commit and those before it are not tried again, the next proven commit is. A
+  release by hand may take a commit without the nightlies around it, but not without the cold runs.
 - **Order.** `rules_dart`, its floor pull request, then `rules_flutter` from a proven commit that has that floor; the
   next `rules_dart` waits until `rules_flutter` has had its turn, and `rules_flutter` lets unreleased changes of
   `rules_dart` go first. Either waits at most 3 days for the other.
@@ -155,7 +156,10 @@ To see the decision without acting (read calls only; `BCR_PUBLISH_ENABLED=true` 
    `--env` does not.
 7. The Google CLA for `19507580+Mivr@users.noreply.github.com`, the author of the registry commits
    (cla.developers.google.com). Check: the `cla/google` check of the first registry pull request.
-8. `gh variable set AUTO_RELEASE_ENABLED --body true`. Check: the next "Auto release" run; its `decide` job says what
+8. Only after the nightlies of `Dart CI`, `Dart Full matrix`, `Flutter CI` and `Flutter Full` all ran green on commits
+   that have the cold titles (#363); an older commit cannot be released. `gh run list --workflow dart-ci.yaml --event
+   schedule --limit 3 --json displayTitle,conclusion,headSha` (and the other three) must show `… (cold)` and `success`.
+   Then `gh variable set AUTO_RELEASE_ENABLED --body true`. Check: the next "Auto release" run; its `decide` job says what
    it chose and why. Watch the first floor pull request go through. `false` turns it off again; a release that already
    runs goes on.
 9. After an automatic release of each module went through, and a person compared its archive with the tagged commit:
@@ -189,22 +193,25 @@ For the commit `S` to tag, the gate (`rules_<module>/.github/workflows/release_g
 one of Full that are green:
 
 - **What counts.** A run titled `Dart CI (cold)`, `Dart Full (cold)`, `Flutter CI (cold)` or `Flutter Full (cold)` on `S`
-  itself: the nightly, or a dispatch with `uncached=true` on `main` or on the tag. Such a run restores no cache at all,
+  itself: the nightly, or a dispatch with `uncached=true` on `main`, on the tag or on the temporary tag
+  `cold/<module>-S`. Such a run restores no cache at all,
   Bazelisk's included, and runs every job of the proof. (`gh run list --workflow dart-ci.yaml --commit S --json
   event,displayTitle,conclusion,url` shows them.)
 - **What does not.** A push to `main`: it restores caches, and it skips its jobs when the pull request had passed them on
   the same files. A pull request chooses what is in its cache, so it could save a false result, revert that commit, pass
   from the cache, and have the push and then the gate believe it. Nor a pull request, a branch, a tag that is not this
   release's, a run with caches, a partial run, or a run on another commit.
-- **How long.** When there is no cold run of `S`, the gate starts both on the tag and waits, up to 350 minutes. `S` is
+- **Before the tag.** The job `proof` of the tag workflow runs the gate before it tags, so a red run costs no version
+  number. Where a cold run of `S` is missing, it makes the temporary tag, starts the run there (GitHub dispatches only on
+  a branch or a tag, and `main` moves on) and deletes the tag when both are green. The gate after the tag finds the same
+  runs. After a tag pushed by hand only that second gate runs.
+- **How long.** The job waits for the runs it started, up to 350 minutes. `S` is
   seldom the commit of both nightlies, so that is the normal case: about 45 minutes for `rules_dart` and an hour for
   `rules_flutter` (Full decides; CI takes 20 to 30), and up to two hours while other runs hold the runners, as right after
   a merge. The gate does not wait for the runs of the merge itself.
-- **To wait before the tag instead,** while `S` is the head of `main`: `gh workflow run dart-ci.yaml --ref main -f
-  uncached=true` and the same for `dart-full.yaml`. A red run then costs no version number.
 - A commit older than the cold titles (2026-12-14) cannot be released: its runs do not have them.
 - The macOS legs run on GitHub-hosted runners (at most 50 macOS jobs at once for the organization), in tiers. On a push to
-  `main` and on a dispatch, `Dart Full` runs `test-macos` and `Flutter Full` runs its five `core` legs of
+  `main` and on a dispatch, `Dart Full` runs `test-macos` and `Flutter Full` runs its six `core` legs of
   `e2e-macos` (newest Flutter line, simulator stages): that is the release proof. The nightly adds eight `nightly` legs
   (the older Flutter line with every stage, lock refusals, FFI, the macOS apps, add-to-app, Android on a Mac host); they are not a gate,
   but a red nightly is read as one. A dispatch with `-f macos_legs=nightly` or `-f macos_legs=all` runs them on any
@@ -222,7 +229,7 @@ one of Full that are green:
   under `flutter/private/android_model` are NOT inert, because the rules load them. Edit it only with a query that shows
   the path is not an input of the legs. Nightlies, dispatches and calls always run macOS, so a macOS regression hidden in
   an inert path is found by the nightly, and by the cold run of a release.
-- **Per-leg runs (Flutter Full).** A relevant push does not run all five `core` legs. The `dedupe` job judges each leg on its
+- **Per-leg runs (Flutter Full).** A relevant push does not run all six `core` legs. The `dedupe` job judges each leg on its
   own (`macos_skip.sh` in per-leg mode with `.github/macos_relevance_legs.sh`): the classifier first drops what no core
   leg can see, then `.github/macos_relevance_legs.txt` names which leg a remaining path feeds (a workspace's own tree
   `rules_flutter/e2e/<workspace>/**`; `rules_flutter/tools/apple_pin/**` for the four legs that reach it). A path that file
@@ -233,7 +240,7 @@ one of Full that are green:
   summary lists `proof-of: <sha>` per skipped leg. The nightly runs every core leg. Edit `macos_relevance_legs.txt` only
   with the `bazel query` that shows the workspace's graph does not reach the path (the header names the query).
 - **Verification dispatches pass `legs` (Flutter Full).** `gh workflow run flutter-full.yaml --ref <branch> -f legs=toolchains`
-  (comma separated core leg ids: `ios_pods`, `hello_world`, `ios_path_plugin`, `plugin_example`, `toolchains`) runs only
+  (comma separated core leg ids: `ios_pods`, `hello_world`, `ios_path_plugin`, `plugin_example`, `toolchains`, `swiftpm`) runs only
   those legs and no Linux job, so a check of one change runs nothing it does not need. A name that is no
   core leg fails the first job (`full_legs.sh`) before any Mac is asked for. **A partial run is never a proof.** Its run is
   titled `Flutter Full (partial: <legs>)`, the `Conclusion` job writes a PARTIAL RUN line to the summary and sets its
@@ -245,12 +252,11 @@ one of Full that are green:
 - **Infrastructure failures.** When a required run fails, the gate reads the annotations of each failed job (the
   fan-in job `Conclusion`/`conclusion`, which fails whenever another job does, is set aside by name) and decides:
   - "The hosted runner lost communication with the server": the runner was lost, so the gate runs
-    `gh run rerun <id> --failed` and keeps polling, at most twice per workflow (`RELEASE_GATE_MAX_RETRIES`). "The runner
+    `gh run rerun <id> --failed` and keeps polling, at most once per workflow (`RELEASE_GATE_MAX_RETRIES`). "The runner
     has received a shutdown signal" counts the same, except in a run that is `cancelled` as a whole: a person's cancel of
     a self-hosted run leaves that annotation too, and the gate does not rerun a cancel;
   - "has exceeded the maximum execution time" (a job's `timeout-minutes`; the run may then end `cancelled`, as run
-    47615025930 did): logged as "timeout, retrying once", rerun at most once per workflow; a second time limit is a real
-    failure;
+    47615025930 did): rerun under the same cap;
   - a job `cancelled` with none of those annotations while the run itself is not cancelled: infrastructure, rerun;
   - everything else is a real failure and fails the gate at once: a failing test, a step-level "The operation was
     canceled." without a runner-lost or shutdown annotation, a run a person cancelled, a run whose only failed job is the
@@ -260,12 +266,17 @@ one of Full that are green:
   commit gets the same treatment before the gate dispatches a second run. Every decision is in the gate's log. To see the
   decision without acting: `GH_TOKEN=... REPO=SimpleSoftwareOrg/ai_rules_dart bash rules_<module>/.github/workflows/release_gate.sh
   --dry-run <tag> <sha>` makes the read calls and says which job ids it would rerun.
-- **Manual recovery** for what the retry does not cover (the retries ran out, the deadline was too close, the gate
-  failed in seconds because the latest run on the commit is red): rerun the failed jobs of the red run
-  (`gh run list --workflow <module>-ci.yaml --commit S --json databaseId,event,conclusion,url`, then
-  `gh run rerun <id> --failed`; do the same for `<module>-full.yaml` if it is red), wait until it is green, then rerun
-  the gate (`gh run rerun <release run id> --failed`, or push no new tag). Read each failed job's annotation first: a real
-  test failure is fixed on `main` and the release is cut from a new commit.
+- **Manual recovery.** Without a green cold run on the commit the newest dispatch decides. When that one is red or was
+  cancelled, the gate fails in seconds, names it, and starts no other. Read its failed jobs first (the job log of the gate
+  has the link).
+  - *A test failed:* fix it on `main` and release a newer commit. An automatic release does that by itself. When the
+    module's tag exists already, its number is used: take the next one.
+  - *Cancelled, a lost runner after the one retry, an outage:* `gh run rerun <id> --failed` (without `--failed` when no
+    job of it had started), wait until it is green, then `gh run rerun <run of the tag workflow> --failed`. Or start a
+    newer one: `gh workflow run <module>-ci.yaml --ref <ref> -f uncached=true`, or `<module>-full.yaml`, where `<ref>` is
+    the module's tag, else `cold/<module>-S`, which stays until the runs are green. Do not leave out `uncached`.
+  - *An automatic release that nobody looks after* goes on with the next proven commit, usually a day later. After 3
+    failures in a row it stops until its issue is closed.
 - The tag job and the gate do not look at macOS or Windows: reading those jobs is a person's step.
 
 ## Rehearse (no tag is created anywhere that matters)
@@ -301,7 +312,7 @@ the unpacked archive; a consumer workspace on `archive_override` blocks pasted f
 3. **Tag:** `gh workflow run dart-tag.yaml --ref main -f version=v0.29.0`. Do not push a tag by hand: that skips the
    checks of the tag job (on `main`, newer than the latest, not existing).
 4. **Automatic after the dispatch:** the tag job creates the annotated tag `rules_dart-v0.29.0` on the commit it
-   ran on and calls `dart-release.yaml`; its `gate` job checks that the tag names that commit and waits
+   ran on, after its job `proof` got the cold runs above (1 to 2 hours), and calls `dart-release.yaml`; its `gate` job checks that the tag names that commit and waits
    for the proofs above; its `release` job (bazel-contrib's reusable workflow) stops unless the checkout is that
    commit, loads `rules_dart/` (`bazel build --nobuild //...`), runs `release_prep.sh`, uploads the files,
    attests them and creates the GitHub release with the notes.
@@ -492,6 +503,7 @@ must then hold `<tag>/<file>`.
 | Where it is | How to stop | How to undo |
 |---|---|---|
 | Before the tag | leave `RELEASES_ENABLED` unset, or `gh variable delete RELEASES_ENABLED` | nothing was done |
+| `proof` waiting, no tag yet | `gh run cancel <run>`; the cold runs go on, cancel them too | `git push origin :refs/tags/cold/<module>-<sha>` |
 | Tag job ran, gate waiting | `gh run cancel <run>`; set the variable to `false` | nothing: the tag has no release, and its number stays used (the tag ruleset refuses to delete it) |
 | Gate refused (a CI or Full run failed) | nothing runs after it | the tag stays without a release: fix on `main` and release the next number |
 | `release` job refused by GitHub's API rate limit (`release_prep.sh` asks anonymously: the reusable workflow passes it no token) | none needed: it waits for a reset at most an hour away (GitHub's limit window) (its log says `waiting <n> s for its reset`) and fails at once on a later one; `gh run cancel <run>` stops a wait | nothing was published: after the reset epoch its log names, `gh run rerun <run> --failed` |

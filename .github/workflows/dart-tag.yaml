@@ -1,8 +1,8 @@
 # Cut a release of rules_dart from the GitHub UI: Actions > "Dart Tag a
 # Release" > Run workflow on `main`, with the version to release. The run tags
-# the commit it was dispatched on as `rules_dart-<version>` and calls
-# dart-release.yaml, whose gate requires Dart CI and Dart Full to pass on that
-# commit before anything is published. The steps of a release, and how to stop
+# the commit it was dispatched on as `rules_dart-<version>`, once a run of Dart CI and one
+# of Dart Full without caches have passed on that commit, and calls dart-release.yaml,
+# whose gate requires the same runs before anything is published. The steps of a release, and how to stop
 # one, are in RELEASING.md at the repository root.
 #
 # One repository holds two modules, each with its own tag line:
@@ -38,8 +38,61 @@ on:
         description: As in dart-release.yaml
         value: ${{ jobs.release.outputs.outage }}
 jobs:
+  # The cold runs that the release gate wants, before the tag: a red or cancelled one then costs neither a
+  # version number nor leaves a tag without a release. A run can be dispatched only on a branch or a tag, and
+  # main moves on, so this makes a temporary tag on the commit. The gate after the tag takes the same runs.
+  proof:
+    if: vars.RELEASES_ENABLED == 'true'
+    defaults:
+      run:
+        working-directory: rules_dart
+    permissions:
+      actions: write # dispatch and rerun the CI and Full workflows
+      checks: read # a failed job's annotations
+      contents: write # the temporary tag
+    runs-on: ubuntu-latest
+    concurrency:
+      # The release gate's own group: it comes later in the same run, and no job that either waits for needs it.
+      group: rb-release-gate-dart
+      queue: max
+    timeout-minutes: 360 # as the gate of dart-release.yaml
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # Every tag, and main's history.
+          fetch-depth: 0
+      - name: The commit to tag
+        id: commit
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ inputs.sha || github.sha }}
+        # The tag job checks the version in full; this spares an hour's wait for a wrong one.
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::Run this on main, not $GITHUB_REF"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit: $SHA"; exit 1; }
+          git merge-base --is-ancestor "$SHA" refs/remotes/origin/main || { echo "::error::$SHA is not on main"; exit 1; }
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a version: $VERSION"; exit 1; }
+          ! git rev-parse -q --verify "refs/tags/rules_dart-$VERSION" || { echo "::error::the tag rules_dart-$VERSION exists"; exit 1; }
+          echo "sha=$SHA" >>"$GITHUB_OUTPUT"
+      - name: A cold CI run and a cold Full run of the commit passed (else start them)
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        # The temporary tag stays when this fails: a rerun of the failed run needs it.
+        run: |
+          name="cold/rules_dart-$SHA"
+          git rev-parse -q --verify "refs/tags/$name" >/dev/null ||
+            gh api "repos/$REPO/git/refs" -f ref="refs/tags/$name" -f sha="$SHA" --silent
+          bash .github/workflows/release_gate.sh "$name" "$SHA"
+          gh api -X DELETE "repos/$REPO/git/refs/tags/$name" --silent || echo "::warning::the temporary tag $name is still there"
   tag:
     if: vars.RELEASES_ENABLED == 'true'
+    needs: proof
     defaults:
       run:
         working-directory: rules_dart
@@ -69,12 +122,14 @@ jobs:
         id: tag
         env:
           VERSION: ${{ inputs.version }}
-          SHA: ${{ inputs.sha || github.sha }}
+          # The commit that `proof` proved.
+          SHA: ${{ needs.proof.outputs.sha }}
         # The tag is pushed with GITHUB_TOKEN, so it does not start
         # dart-release.yaml's tag-push trigger a second time; the release job
         # below calls it.
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::Run this on main, not $GITHUB_REF"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit: $SHA"; exit 1; }
           git merge-base --is-ancestor "$SHA" refs/remotes/origin/main || { echo "::error::$SHA is not on main"; exit 1; }
           # The tag of this module for the version, refused when it exists or
           # is not newer than the module's latest release (.github/release.json).

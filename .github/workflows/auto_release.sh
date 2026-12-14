@@ -22,7 +22,9 @@
 #   - when no nightly ran on the commit itself: the last nightly before it and the first one after
 #     it both passed. The four nightlies start hours apart and main moves between them, so one
 #     commit rarely has a nightly of both workflows. A red nightly so rules out every commit since
-#     the last green one, and no commit is released before a nightly has seen it.
+#     the last green one, and no commit is released before a nightly has seen it;
+#   - it is newer than every commit whose cold dispatch failed or was cancelled (the tag workflow gets a cold run of the
+#     commit before it tags). So a red one is not tried again, and the next proven commit of main is.
 #
 # The order: rules_dart X, the floor commit for X, rules_flutter with the floor X, the next rules_dart.
 #   - rules_dart waits until some rules_flutter release has the floor X.
@@ -114,6 +116,10 @@ gh api --paginate "repos/$REPO/releases?per_page=100" \
 proven() {
   local wf event
   for wf in "${1#rules_}-ci" "${1#rules_}-full"; do
+    # The runs that release_gate.sh reads.
+    gh api "repos/$REPO/actions/workflows/$wf.yaml/runs?event=workflow_dispatch&per_page=100" \
+      --jq '.workflow_runs[] | select((.display_title | test(" [(]cold[)]$")) and (.head_sha as $sha | .head_branch | ltrimstr("refs/tags/") | . == "main" or . == "cold/'"$1"'-" + $sha))
+        | {sha: .head_sha, status, conclusion, at: .created_at}' | jq -s . >"$tmp/$wf.cold.json"
     # A partial Full run (a dispatch with `legs`) is no push or nightly, so the events leave it out.
     for event in push schedule; do
       gh api "repos/$REPO/actions/workflows/$wf.yaml/runs?branch=main&event=$event&per_page=100" \
@@ -122,7 +128,8 @@ proven() {
   done
   git -C "$repo" rev-list --first-parent "refs/tags/$1-v$2..refs/remotes/origin/main" | jq -Rrn \
     --rawfile main "$tmp/main" \
-    --slurpfile ci "$tmp/${1#rules_}-ci.json" --slurpfile full "$tmp/${1#rules_}-full.json" '
+    --slurpfile ci "$tmp/${1#rules_}-ci.json" --slurpfile full "$tmp/${1#rules_}-full.json" \
+    --slurpfile cold_ci "$tmp/${1#rules_}-ci.cold.json" --slurpfile cold_full "$tmp/${1#rules_}-full.cold.json" '
     ($main | split("\n") | to_entries | map({key: .value, value: .key}) | from_entries) as $place
     # Per commit and event the newest run that was not cancelled; a run in progress is not "success".
     | def newest_runs: map(select(.conclusion != "cancelled" and $place[.sha] != null))
@@ -134,8 +141,12 @@ proven() {
           and (any($own[]; .event == "schedule")
             or (([$nights[] | select(.place < $place[$sha])] | max_by(.place) | .ok) == true
               and ([$nights[] | select(.place > $place[$sha])] | min_by(.place) | .ok) == true));
-      ($ci[0] | newest_runs) as $c | ($full[0] | newest_runs) as $f
-    | inputs | select(. as $sha | ($c | proves($sha)) and ($f | proves($sha)))'
+      # The place of the newest commit without a green cold dispatch whose newest one ended.
+      def red: map(select($place[.sha] != null)) | group_by(.sha)
+        | map(select(all(.conclusion != "success") and (max_by(.at) | .status == "completed")) | $place[.[0].sha]);
+      (($cold_ci[0] | red) + ($cold_full[0] | red) | min) as $red
+    | ($ci[0] | newest_runs) as $c | ($full[0] | newest_runs) as $f
+    | inputs | select($red == null or $place[.] < $red) | select(. as $sha | ($c | proves($sha)) and ($f | proves($sha)))'
 }
 
 # candidate <module>: sets sha and version to what the module could release now; version stays empty,

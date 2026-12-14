@@ -16,8 +16,11 @@ set X.Y.Z`), then `rules_flutter`.
   one from the commits that touch the module (a `feat` or `!` bumps the minor); preview the notes with
   `bazel run //changelog:changelog -- --tag rules_dart-vX.Y.Z`. Show both to the user and get the number
   confirmed.
-- **Proofs:** the gate reads `Dart CI` and `Dart Full matrix` (`Flutter CI`, `Flutter Full`) on the commit; read
-  them yourself first with `gh run list --workflow <file> --commit <sha>`, and the macOS and Windows jobs by eye.
+- **Proofs:** only cold runs of the commit count, from the nightly or a dispatch with `uncached=true`: `Dart CI (cold)`
+  and `Dart Full (cold)`, or `Flutter CI (cold)` and `Flutter Full (cold)`. A green push or pull request run is no proof.
+  The tag workflow starts them when they are missing and waits, 1 to 2 hours, before it tags. Read them yourself with
+  `gh run list --workflow <file> --commit <sha> --json event,displayTitle,conclusion,url`, and the macOS and Windows
+  jobs by eye.
 - **Dispatch** `gh workflow run dart-tag.yaml --ref main -f version=vX.Y.Z` (`flutter-tag.yaml` for
   rules_flutter), watch the run, check the GitHub release (two archives, attestations, notes) and paste its
   `archive_override` block into a clean consumer.

@@ -368,6 +368,33 @@ class Commit(Repository):
                 self.assertEqual(proof["env"]["SHA"], "${{ steps.commit.outputs.sha }}")
                 self.assertEqual(gate["outputs"]["sha"], "${{ steps.commit.outputs.sha }}")
 
+    def test_the_proof_before_the_tag(self):
+        self.push(self.good, "refs/heads/main")
+        self.push(self.evil, "refs/heads/topic")
+        self.git("clone", "-q", "origin", "job")
+        for name, module in self.RELEASE.items():
+            with self.subTest(name):
+                jobs = WORKFLOWS[name.replace("release", "tag")]["jobs"]
+                proof, tag = jobs["proof"], jobs["tag"]
+                (commit,) = [s for s in proof["steps"] if s.get("id") == "commit"]
+                (gate,) = [s for s in proof["steps"] if s.get("id") == "gate"]
+                good = {"GITHUB_REF": "refs/heads/main", "VERSION": "v1.2.3", "SHA": self.good}
+                self.assertEqual(self.bash(commit["run"], **good)[:2], (True, f"sha={self.good}\n"))
+                self.git("tag", f"{module}-v1.2.4", self.good, cwd="job")
+                for change in ({"GITHUB_REF": "refs/tags/main"}, {"SHA": self.evil}, {"SHA": "main"}, {"SHA": ""}, {"VERSION": "1.2.3"}, {"VERSION": "v1.2.4"}):
+                    self.assertEqual(self.bash(commit["run"], **{**good, **change})[:2], (False, ""), change)
+                # One commit from the dispatch to the tag: the same output feeds the gate and the tag.
+                self.assertEqual(commit["env"]["SHA"], "${{ inputs.sha || github.sha }}")
+                self.assertEqual(proof["outputs"], {"sha": "${{ steps.commit.outputs.sha }}"})
+                self.assertEqual(gate["env"]["SHA"], "${{ steps.commit.outputs.sha }}")
+                self.assertIn(f'name="cold/{module}-$SHA"', gate["run"])
+                self.assertIn('bash .github/workflows/release_gate.sh "$name" "$SHA"\n', gate["run"])
+                self.assertNotIn("continue-on-error", {**proof, **gate})
+                self.assertEqual(tag["needs"], "proof")
+                self.assertEqual(tag["if"], "vars.RELEASES_ENABLED == 'true'")
+                self.assertEqual(tag["steps"][-1]["env"]["SHA"], "${{ needs.proof.outputs.sha }}")
+                self.assertNotIn("inputs.sha", json.dumps(tag))
+
     def test_the_tools(self):
         self.push(self.good, "refs/heads/main")
         self.push(self.evil, "refs/heads/x-v1.2.3")

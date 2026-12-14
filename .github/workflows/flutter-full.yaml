@@ -313,7 +313,7 @@ jobs:
     if: needs.dedupe.outputs.count != '0'
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
     concurrency:
-      # The nightly's 12 legs have a group each. An `all` dispatch has more: those share, the shortest first.
+      # 12 groups. The nightly and an `all` dispatch have more legs: those share, the shortest first.
       group: rb-mac-flutter-full-${{ fromJSON('["01","02","03","04","05","06","07","08","09","10","11","12","12","11","10","09","08","07","06","05","04"]')[strategy.job-index] || '03' }}
       queue: max
     # The core legs finish in about 20 to 35 minutes cold; the nightly legs rebuild
