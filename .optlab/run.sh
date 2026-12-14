@@ -9,7 +9,7 @@ for v in a b; do
   cd "$T/ws_$v"
   bazel test //packages/... 2>&1 | tail -5
   bazel test //packages/pkg23:a_test --nocache_test_results --spawn_strategy=local --run_under="$T/d_$v/dump.sh" 2>&1 | tail -4
-  env -i PATH="$PATH" bash "$T/d_$v/replay.sh" 2>&1 | tail -3
+  env -i PATH="$PATH" bash "$T/d_$v/replay.sh" 2>&1 | tail -30
 done
 echo "kernels:"; find -L "$T"/ws_b/bazel-bin/packages/pkg23/a_test.runfiles -name '*.dill' -printf '%s %P\n' | tee -a "$GITHUB_STEP_SUMMARY"
 df -T "$T" | tail -1
