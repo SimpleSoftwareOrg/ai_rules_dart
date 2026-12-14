@@ -77,7 +77,7 @@ load(
     "DartKernelCycleInfo",
     "LAYERING_FEATURE",
     "add_package_records",
-    "direct_packages",
+    "direct_package_records",
     "lib_has_cross",
     "lib_kernel_base",
     "lib_kernel_facade",
@@ -1025,7 +1025,10 @@ def _kmod_args(ctx, args, request):
     args.add_all(request.extra_frontend_flags)
 
     # A module directory is one argument, not its files: `expand_directories` is off.
-    args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
+    if request.closure_list != None:
+        args.add("--input-kmods-file", request.closure_list)
+    else:
+        args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, request.sources, request.unused_inputs_list != None)
     args.add("--output", request.output.path)
     if request.koutline != None:
@@ -1101,6 +1104,26 @@ def kernel_keep_args(mnemonic):
     """
     return ["--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES] if mnemonic == "DartKernelBig" else []
 
+def _write_closure_list(ctx, output, dep_kmods):
+    """Writes the paths of the outline directories a module compile is given. Returns the File.
+
+    As arguments they would be part of the action's key, so a package that joins the closure anywhere below
+    would rerun every module above it. The compile names this file in its unused-inputs list: a module that
+    read none of the new outlines compiles to the same bytes, and the ones it read are inputs of their own.
+    It leaves the file out of the list when it left a source out, as a new module may then define what was missing.
+
+    Args:
+      ctx: The rule context.
+      output: The module's directory File, which the list is declared beside.
+      dep_kmods: The depset of outline directory Files.
+    """
+    closure_list = ctx.actions.declare_file(output.basename + ".closure", sibling = output)
+    lines = ctx.actions.args()
+    lines.set_param_file_format("multiline")
+    lines.add_all(dep_kmods, expand_directories = False)
+    ctx.actions.write(closure_list, lines)
+    return closure_list
+
 def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     """Compiles one module with the SDK's module compiler.
 
@@ -1137,6 +1160,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         outputs.unused_inputs,
     )
     package_records = inputs.packages if type(inputs.packages) == "tuple" else None
+    closure_list = _write_closure_list(ctx, outputs.output, inputs.dep_kmods) if getattr(inputs, "list_closure", False) and unused_inputs_list != None else None
 
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
@@ -1153,6 +1177,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         scheme = settings.scheme,
         sources = inputs.sources,
         dep_kmods = inputs.dep_kmods,
+        closure_list = closure_list,
         dep_library_digests = getattr(inputs, "dep_library_digests", ()),
         output = outputs.output,
         koutline = outputs.koutline,
@@ -1176,6 +1201,8 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         for digests in getattr(inputs, "dep_library_digests", ())
     ] if unused_inputs_list != None else []
     library_digests = getattr(outputs, "library_digests", None)
+    if closure_list != None:
+        direct_inputs.append(closure_list)
     if options.define_file != None:
         direct_inputs.append(options.define_file)
     if options.native_assets != None:
@@ -2031,15 +2058,25 @@ def library_kernel_info(ctx, library, compile, options):
     # and reads library digests: the aspect's fallback compile is registered
     # by several evaluations, which must declare the same outputs.
     library_digests = declare_library_digests(ctx, ctx.label.name, koutline, library.own_srcs) if options.unused_inputs else None
+
+    # With the layering check on, a module's sources name only its own packages and those of its direct
+    # dependencies, so its package config holds these alone. What it reaches through them is in their outlines.
+    check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name
+    direct_records = direct_package_records(deps)
+    module_packages = state.module_packages
+    list_closure = check_imports and type(module_packages) == "tuple" and not dep_cross_pkg_srcs
+    if list_closure:
+        module_packages = (own_records, direct_records)
     excluded = kernel_module_action(
         ctx,
         tools,
         kernel_module_inputs(
             sources = sources,
-            packages = state.module_packages,
+            packages = module_packages,
             dep_kmods = depset(transitive = [graph.dep_outline_inputs, graph.dep_static_outlines]) if closed and not static else graph.dep_outline_closure,
             extra_inputs = dep_cross_pkg_srcs,
             dep_library_digests = dep_library_digests(dep_kernels) if options.unused_inputs else (),
+            list_closure = list_closure,
         ),
         kernel_module_outputs(
             output = kmod,
@@ -2052,10 +2089,10 @@ def library_kernel_info(ctx, library, compile, options):
             defines = env.defines,
             define_file = env.define_file,
             droppable = True,
-            check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name,
+            check_imports = check_imports,
             target_label = "//%s:%s" % (ctx.label.package, ctx.label.name),
             own_packages = own_packages(own_records, library.package_name),
-            direct_packages = direct_packages(deps),
+            direct_packages = sorted([record.package_name for record in direct_records]),
             refused_libraries = ctx.attr._refused_dart_libraries[BuildSettingInfo].value if hasattr(ctx.attr, "_refused_dart_libraries") else (),
         ),
         compile,
