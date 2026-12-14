@@ -11,13 +11,15 @@ void main() {
     expect(depfileInputs(''), isEmpty);
   });
 
-  List<String> unused(List<String> used, {Map<String, String> links = const {}}) =>
-      unusedInputs(
-        ['pkg/lib/a.dart', 'pkg/lib/src/b.dart'],
-        used,
-        '/exec',
-        resolve: (path) => links[path] ?? path,
-      );
+  List<String> unused(
+    List<String> used, {
+    Map<String, String> links = const {},
+  }) => unusedInputs(
+    ['pkg/lib/a.dart', 'pkg/lib/src/b.dart'],
+    used,
+    '/exec',
+    resolve: (path) => links[path] ?? path,
+  );
 
   test('an input nothing read is unused', () {
     expect(unused(['/exec/pkg/lib/a.dart']), ['pkg/lib/src/b.dart']);
@@ -31,7 +33,10 @@ void main() {
 
   test('an input read through the file it links to is used', () {
     expect(
-      unused(['/src/b.dart'], links: {'/exec/pkg/lib/src/b.dart': '/src/b.dart'}),
+      unused(
+        ['/src/b.dart'],
+        links: {'/exec/pkg/lib/src/b.dart': '/src/b.dart'},
+      ),
       ['pkg/lib/a.dart'],
     );
   });
