@@ -3,7 +3,7 @@
 set -euo pipefail
 . "$HEAD/.optlab/lib.sh"
 cd "$HEAD/rules_dart"
-bazel test //dart/private/tools:module_compiler_test //dart/private/tools:module_closure_test //dart/private/tools:worker_protocol_test //dart/private/tools:kernel_link_test 2>&1 | tail -8 | tee -a "$SUM"
+tests //dart/private/tools:module_compiler_test //dart/private/tools:module_closure_test //dart/private/tools:worker_protocol_test //dart/private/tools:kernel_link_test
 bazel shutdown
 V1="$T/v1"; git -C "$HEAD" worktree add --detach "$V1" bda079847086b90b8b88c7a9a3bcd09d05a32596 >/dev/null
 gen "$T/g0" "$BASE" --libraries=600 --lines=150000 --package-test

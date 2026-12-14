@@ -39,3 +39,6 @@ for tool in ("module_compiler", "kernel_link"):
     print("  phases ms:", dict(S.most_common())); print("  facts:", dict(F.most_common()))
 PY
 }
+
+# The named tests decide; the repository's lint baseline is reported beside them.
+tests() { bazel test --build_tests_only --output_groups=-dart_analyze,-dart_format "$@" 2>&1 | grep -v 'PASSED in\|^\[' | tail -25 | tee -a "$SUM"; { bazel build --keep_going --aspects=//dart:analyze.bzl%dart_analyze --output_groups=dart_analyze,dart_format "$@" 2>&1 | grep '^baseline:\|^Changed \|not formatted\|reformat' || echo "lint and format: nothing over the baseline"; } | sort -u | tee -a "$SUM"; }
