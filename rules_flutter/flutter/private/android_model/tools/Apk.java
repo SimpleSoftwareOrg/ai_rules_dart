@@ -130,6 +130,25 @@ final class Apk {
     }
   }
 
+  /** Content with its checksum and its deflated form (null when it is to be stored). */
+  static final class Packed {
+    final byte[] data;
+    final byte[] packed;
+    final long crc;
+
+    Packed(byte[] data, byte[] packed, long crc) {
+      this.data = data;
+      this.packed = packed;
+      this.crc = crc;
+    }
+  }
+
+  static Packed pack(byte[] data, int how) {
+    CRC32 crc = new CRC32();
+    crc.update(data);
+    return new Packed(data, how == STORE ? null : deflate(data, how), crc.getValue());
+  }
+
   /** Writes a zip file: fixed timestamps, entries in the order given, stored entries aligned. */
   static final class ZipWriter implements Closeable {
     private final FileChannel ch;
@@ -189,15 +208,17 @@ final class Apk {
 
     /** Adds content; `how` is STORE or a deflate level. Content that deflate does not shrink is stored. */
     void add(String name, byte[] data, int how, int align) throws IOException {
-      CRC32 crc = new CRC32();
-      crc.update(data);
-      byte[] packed = how == STORE ? null : deflate(data, how);
-      if (packed != null && packed.length < data.length) {
-        header(name, 8, crc.getValue(), packed.length, data.length, 1);
-        write(ByteBuffer.wrap(packed));
+      add(name, pack(data, how), align);
+    }
+
+    /** Adds content that `pack` compressed, perhaps on another thread. */
+    void add(String name, Packed c, int align) throws IOException {
+      if (c.packed != null && c.packed.length < c.data.length) {
+        header(name, 8, c.crc, c.packed.length, c.data.length, 1);
+        write(ByteBuffer.wrap(c.packed));
       } else {
-        header(name, 0, crc.getValue(), data.length, data.length, align);
-        write(ByteBuffer.wrap(data));
+        header(name, 0, c.crc, c.data.length, c.data.length, align);
+        write(ByteBuffer.wrap(c.data));
       }
     }
 

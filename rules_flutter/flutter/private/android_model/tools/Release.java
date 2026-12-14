@@ -24,6 +24,7 @@ import com.android.tools.r8.ArchiveProtoAndroidResourceConsumer;
 import com.android.tools.r8.ArchiveProtoAndroidResourceProvider;
 import com.android.tools.r8.AssertionsConfiguration;
 import com.android.tools.r8.BaseCompilerCommand;
+import com.android.tools.r8.ByteDataView;
 import com.android.tools.r8.ClassFileConsumer;
 import com.android.tools.r8.CompilationMode;
 import com.android.tools.r8.DataDirectoryResource;
@@ -70,6 +71,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -376,7 +378,7 @@ final class Release {
       boolean hasProfile = mergeProfiles(a.all("--profile"), profileMerged);
       if (hasProfile) expandProfile(profileMerged, profileIn, a.all("--program"), err);
 
-      Path dexDir = Files.createDirectories(work.resolve("dex"));
+      TreeMap<Integer, byte[]> dex = new TreeMap<>();
       Path javaResOut = Paths.get(a.one("--out-java-res")).toAbsolutePath();
       Path mapping = Paths.get(a.one("--out-mapping")).toAbsolutePath();
       Path metadata = Paths.get(a.one("--out-metadata")).toAbsolutePath();
@@ -402,7 +404,6 @@ final class Release {
       b.addProguardConfigurationFiles(configs);
       Files.createDirectories(mapping.getParent());
       b.setProguardMapOutputPath(mapping);
-      b.setPartitionMapOutputPath(work.resolve("mapping.prt"));
       b.setProguardSeedsConsumer(new StringConsumer.FileConsumer(Paths.get(a.one("--out-seeds")).toAbsolutePath()));
       b.setProguardUsageConsumer(new StringConsumer.FileConsumer(Paths.get(a.one("--out-usage")).toAbsolutePath()));
       b.setProguardConfigurationConsumer(new StringConsumer.FileConsumer(Paths.get(a.one("--out-config")).toAbsolutePath()));
@@ -465,7 +466,15 @@ final class Release {
       boolean failed = false;
       try (JavaResources javaRes = new JavaResources(javaResIn); JavaResourcesOut javaResWriter = new JavaResourcesOut(javaResOut)) {
         b.addProgramResourceProvider(javaRes);
-        b.setProgramConsumer(new DexIndexedConsumer.ForwardingConsumer(new DexIndexedConsumer.DirectoryConsumer(dexDir)) {
+        b.setProgramConsumer(new DexIndexedConsumer.ForwardingConsumer(null) {
+          @Override
+          public void accept(int fileIndex, ByteDataView data, Set<String> descriptors, DiagnosticsHandler handler) {
+            byte[] copy = data.copyByteData();
+            synchronized (dex) {
+              dex.put(fileIndex, copy);
+            }
+          }
+
           @Override
           public DataResourceConsumer getDataResourceConsumer() {
             return javaResWriter;
@@ -481,15 +490,8 @@ final class Release {
 
       // The dex files as one archive, in order.
       try (Apk.ZipWriter z = new Apk.ZipWriter(dexOut)) {
-        TreeSet<Path> files = new TreeSet<>(Comparator.comparingInt((Path p) -> p.getFileName().toString().length()).thenComparing(p -> p.getFileName().toString()));
-        try (Stream<Path> s = Files.list(dexDir)) {
-          s.filter(p -> p.getFileName().toString().endsWith(".dex")).forEach(files::add);
-        }
-        int n = 0;
-        for (Path f : files) {
-          n++;
-          z.add(n == 1 ? "classes.dex" : "classes" + n + ".dex", Files.readAllBytes(f), Apk.DEFLATE_DEFAULT, 4);
-        }
+        List<Apk.Packed> packed = dex.values().parallelStream().map(data -> Apk.pack(data, Apk.DEFLATE_DEFAULT)).collect(Collectors.toList());
+        for (int n = 1; n <= packed.size(); n++) z.add(n == 1 ? "classes.dex" : "classes" + n + ".dex", packed.get(n - 1), 4);
       }
       for (String out : List.of("--out-seeds", "--out-usage", "--out-config", "--out-mapping", "--out-profile", "--out-merged-profile", "--out-metadata")) {
         Path p = Paths.get(a.one(out));
