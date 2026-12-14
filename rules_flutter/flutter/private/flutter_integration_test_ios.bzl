@@ -544,7 +544,7 @@ def assemble_ios_integration_test(
     ios_sim_debug_app(
         name = "__%s_sim_debug" % name,
         app = ":__%s_ios" % name,
-        app_directory = True,
+        app_directory = not name.endswith("_zip"),  # LAB ONLY
         tags = helper_tags,
         visibility = ["//visibility:private"],
         target_compatible_with = _MACOS_ONLY,

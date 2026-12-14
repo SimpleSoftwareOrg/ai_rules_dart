@@ -813,6 +813,7 @@ Future<int> runIntegrationSuite(
   IntegrationSuiteRun run, {
   String? harnessToken,
 }) async {
+  final lab = Stopwatch()..start();
   final HttpServer server = await HttpServer.bind(
     InternetAddress.loopbackIPv4,
     0,
@@ -832,7 +833,9 @@ Future<int> runIntegrationSuite(
       bazelTestTimeout: run.bazelTestTimeout,
     );
   } finally {
+    print('OPTLAB before-dispose ${lab.elapsedMilliseconds}');
     await harness.dispose();
+    print('OPTLAB total ${lab.elapsedMilliseconds}');
   }
 }
 
@@ -915,6 +918,7 @@ class _IntegrationHarness {
       final WebSocket socket = await WebSocketTransformer.upgrade(request);
       if (!_wsConnected.isCompleted) {
         _wsConnected.complete(socket);
+        print('OPTLAB connected-at ${DateTime.now().millisecondsSinceEpoch}');
       } else {
         await socket.close();
       }

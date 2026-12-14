@@ -610,3 +610,34 @@ flutter_ios_simulator_build_test(
     target_compatible_with = ["@platforms//os:macos"],
     targets = [":swiftpm_consumer_app"],
 )
+
+flutter_integration_test(
+    name = "app_test_zip",
+    package_name = "integration_ios",
+    size = "large",
+    # The localizations gen-l10n writes from l10n.yaml (`output-class`,
+    # `nullable-getter`) reach the app with no target here, and render under
+    # `Locale('es')`: an iOS-only regression in them fails the simulator run.
+    srcs = ["integration_test/app_test.dart"],
+    app_srcs = ["lib/main.dart"],
+    defines = ["COV79_GREETING=hello, world=ok"],
+    platform = "ios",
+    pub_packages = "@deps//packages",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = [
+        "assets/logo.png",
+        "shaders/ink_stub.frag",
+    ],
+    deps = [
+        "//android_only_plugin",
+        "//dart_registration_plugin",
+        "//ffi_plugin",
+        "//ios_greeting_plugin",
+        "//xcframework_plugin",
+        "@deps//:flutter",
+        "@deps//:flutter_localizations",
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+        "@deps//:intl",
+    ],
+)

@@ -484,6 +484,7 @@ Future<CommandResult?> _runSimctlAttempt(
   Duration bound,
 ) async {
   SpawnedCommand child;
+  final lab = Stopwatch()..start();
   try {
     child = await spawner.start('xcrun', args);
   } on ProcessException {
@@ -498,6 +499,7 @@ Future<CommandResult?> _runSimctlAttempt(
     child.kill();
     return null;
   }
+  print('OPTLAB ${args[1]} ${lab.elapsedMilliseconds}');
   return CommandResult(
     exitCode: exitCode,
     stdoutText: await child.stdoutText,

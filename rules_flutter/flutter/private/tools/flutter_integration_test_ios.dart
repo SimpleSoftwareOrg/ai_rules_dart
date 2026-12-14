@@ -291,7 +291,9 @@ class IosPlatformLauncher implements PlatformLauncher {
   @override
   Future<Process> startTarget(HarnessBinding binding) async {
     final String udid = await _bootDevice();
+    final lab = Stopwatch()..start();
     final String appDir = _resolveAppDir();
+    print('OPTLAB extract ${lab.elapsedMilliseconds}');
     await _installApp(udid, appDir);
     final String harnessUrl = binding.url;
     await _writeHarnessUrlFile(udid, harnessUrl);
