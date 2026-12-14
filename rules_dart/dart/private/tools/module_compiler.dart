@@ -4801,12 +4801,17 @@ Map<String, Object?> _writeClosure(
     final Map<String, dynamic>? index = readModuleIndex(dir);
     final Object? name = index?['outline'];
     if (index == null || name is! String) continue;
-    final Uint8List dill = File('$dir/$name').readAsBytesSync();
-    final String id = _hex(sha256Of(dill));
+    final dill = File('$dir/$name');
+    // The index of a module written with `--write-closure`, and of every
+    // carried copy, says the digest already.
+    final String id = switch (index['id']) {
+      final String known => known,
+      _ => _hex(sha256Of(dill.readAsBytesSync())),
+    };
     ids.add(id);
     final target = Directory('$outline/$closureDir/$id')
       ..createSync(recursive: true);
-    File('${target.path}/$name').writeAsBytesSync(dill);
+    File('${target.path}/$name').writeAsBytesSync(dill.readAsBytesSync());
     File('${target.path}/index.json').writeAsStringSync(
       '${const JsonEncoder.withIndent('  ').convert({for (final MapEntry(:String key, :Object? value) in index.entries)
         if (key != 'closure') key: value, 'id': id})}\n',
