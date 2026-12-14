@@ -13,7 +13,6 @@ exports_files(
         "android_bundle.dart",
         "bundle_app.dart",
         "chmod.dart",
-        "code_resources.dart",
         "xtool_bundle.dart",
         "crc32.dart",
         "directive_guard.dart",
@@ -287,7 +286,6 @@ dart_binary(
 dart_binary(
     name = "xtool_pack",
     srcs = [
-        "code_resources.dart",
         "crc32.dart",
         "macho_cli.dart",
         "macho_codesign.dart",
@@ -413,7 +411,6 @@ _TOOL_SRCS = {
         "xtool_framework.dart",
         "zip_reader.dart",
         "zip_writer.dart",
-        "code_resources.dart",
         "xtool_bundle.dart",
         "macho_cli.dart",
         "macho_codesign.dart",

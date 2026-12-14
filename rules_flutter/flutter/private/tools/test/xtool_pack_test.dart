@@ -4,7 +4,6 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
-import '../code_resources.dart';
 import '../plist_info.dart';
 import '../xtool_bundle.dart';
 import '../xtool_hash.dart';
@@ -20,27 +19,6 @@ String _hex(Uint8List bytes) =>
 
 void main() {
   group('SHA-1 and SHA-256 NIST vectors', () {
-    test('computes RFC 3174 SHA-1 digests', () {
-      expect(
-        _hex(sha1Bytes(utf8.encode(''))),
-        equals('da39a3ee5e6b4b0d3255bfef95601890afd80709'),
-      );
-      expect(
-        _hex(sha1Bytes(utf8.encode('abc'))),
-        equals('a9993e364706816aba3e25717850c26c9cd0d89d'),
-      );
-      expect(
-        _hex(
-          sha1Bytes(
-            utf8.encode(
-              'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq',
-            ),
-          ),
-        ),
-        equals('84983e441c3bd26ebaae4aa1f95129e5e54670f1'),
-      );
-    });
-
     test('computes FIPS 180-4 SHA-256 digests', () {
       expect(
         _hex(sha256Bytes(utf8.encode(''))),
@@ -151,52 +129,6 @@ void main() {
           '<key>NSPrincipalClass</key>\n\t<string>NSApplication</string>',
         ),
       );
-    });
-  });
-
-  group('generateCodeResources', () {
-    late Directory tempDir;
-
-    setUp(() {
-      tempDir = Directory.systemTemp.createTempSync('xtool_codesign_test_');
-    });
-
-    tearDown(() {
-      if (tempDir.existsSync()) {
-        tempDir.deleteSync(recursive: true);
-      }
-    });
-
-    test('records SHA-1 and SHA-256 digests and excludes main binary and Info.plist', () {
-      File('${tempDir.path}/Runner').writeAsBytesSync([0xCF, 0xFA, 0xED, 0xFE]);
-      File('${tempDir.path}/Info.plist')
-          .writeAsStringSync('<plist><dict/></plist>');
-      File('${tempDir.path}/PkgInfo').writeAsStringSync('APPL????');
-      final assetDir = Directory('${tempDir.path}/flutter_assets')
-        ..createSync(recursive: true);
-      final assetFile = File('${assetDir.path}/AssetManifest.json')
-        ..writeAsStringSync('{}');
-
-      final File codeResFile = writeCodeResources(
-        tempDir,
-        excludedRelativePaths: {'Runner'},
-      );
-      expect(codeResFile.existsSync(), isTrue);
-      final String xml = codeResFile.readAsStringSync();
-
-      final String expectedSha1 = base64.encode(
-        sha1Bytes(assetFile.readAsBytesSync()),
-      );
-      final String expectedSha256 = base64.encode(
-        sha256Bytes(assetFile.readAsBytesSync()),
-      );
-
-      expect(xml, contains('<key>flutter_assets/AssetManifest.json</key>'));
-      expect(xml, contains('<data>$expectedSha1</data>'));
-      expect(xml, contains('<data>$expectedSha256</data>'));
-      expect(xml, isNot(contains('<key>Runner</key>')));
-      expect(xml, isNot(contains('<key>Info.plist</key>')));
-      expect(xml, isNot(contains('<key>PkgInfo</key>')));
     });
   });
 
@@ -319,49 +251,6 @@ void main() {
         expect(Directory('$appOutPath/_CodeSignature').existsSync(), isFalse);
       },
     );
-
-    test('writes _CodeSignature/CodeResources when zsign is configured', () {
-      final execFile = File('${tempDir.path}/SignedRunner_bin')
-        ..writeAsBytesSync([0xCF, 0xFA, 0xED, 0xFE, 1, 2, 3, 4]);
-      final appFwDir = Directory('${tempDir.path}/SignedApp.framework')
-        ..createSync(recursive: true);
-      File('${appFwDir.path}/SignedApp').writeAsBytesSync([1, 2, 3, 4]);
-      File('${appFwDir.path}/Info.plist')
-          .writeAsStringSync('<plist version="1.0"><dict/></plist>');
-
-      final ipaPath = '${tempDir.path}/out/SignedRunner.ipa';
-      final zsignStub = File('/bin/echo').existsSync()
-          ? '/bin/echo'
-          : '/usr/bin/true';
-
-      assembleBundle(
-        BundleConfig(
-          platform: 'ios',
-          appName: 'SignedRunner',
-          bundleId: 'com.example.signed',
-          executablePath: execFile.path,
-          minimumOsVersion: '14.0',
-          frameworkPaths: [appFwDir.path],
-          zsignPath: zsignStub,
-          outputArchivePath: ipaPath,
-        ),
-      );
-
-      final Map<String, ZipEntry> entries = {
-        for (final e in readZipEntries(File(ipaPath).readAsBytesSync()))
-          e.path: e,
-      };
-      expect(
-        entries.keys,
-        contains('Payload/SignedRunner.app/_CodeSignature/CodeResources'),
-      );
-      expect(
-        entries.keys,
-        contains(
-          'Payload/SignedRunner.app/Frameworks/SignedApp.framework/_CodeSignature/CodeResources',
-        ),
-      );
-    });
 
     test(
       'assembles deterministic unsigned macOS .app.zip with Contents layout',

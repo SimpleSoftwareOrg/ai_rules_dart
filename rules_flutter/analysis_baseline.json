@@ -17,9 +17,6 @@
     "avoid_dynamic_calls": 12,
     "avoid_redundant_argument_values": 1
   },
-  "flutter/private/tools/code_resources.dart": {
-    "dangling_library_doc_comments": 1
-  },
   "flutter/private/tools/crc32.dart": {
     "parameter_assignments": 1
   },

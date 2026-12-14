@@ -2,14 +2,12 @@
 ///
 /// Turns a [BundleConfig] into an unsigned (or `zsign`-signed) `.app`
 /// directory and deterministic archive: stages the executable, frameworks,
-/// resources and `Info.plist`, fixes Mach-O rpaths, and writes
-/// `_CodeSignature/CodeResources` when signing.
+/// resources and `Info.plist`, fixes Mach-O rpaths, and signs with `zsign`.
 
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'code_resources.dart' show writeCodeResources;
 import 'plist_info.dart' show InfoPlistRequest, buildInfoPlist;
 import 'xtool_framework.dart'
     show
@@ -575,18 +573,8 @@ class _BundleAssembly {
     final fwRelPrefix = '$contentsRelPrefix/Frameworks/${staged.fileName}';
     _markFrameworkExecutables(staged.dir, staged.name, fwRelPrefix);
 
-    if (shouldSign) {
-      writeCodeResources(
-        staged.dir,
-        excludedRelativePaths: {
-          staged.name,
-          'Versions/A/${staged.name}',
-          'Versions/Current/${staged.name}',
-        },
-      );
-    } else {
-      _stripCodeSignatures(staged.dir);
-    }
+    // `zsign` seals the framework anew; an unsigned bundle holds no signature.
+    _stripCodeSignatures(staged.dir);
   }
 
   void _markFrameworkExecutables(
@@ -643,18 +631,13 @@ class _BundleAssembly {
   }
 
   void _signOrStripBundle() {
-    // 6. Sign bundle with _CodeSignature/CodeResources + zsign when configured,
-    //    or ensure unsigned bundles contain no _CodeSignature/ artifacts.
+    // 6. Sign the bundle with zsign when configured (it writes every
+    //    _CodeSignature/CodeResources itself), or ensure unsigned bundles
+    //    contain no _CodeSignature/ artifacts.
     if (!shouldSign) {
       _stripCodeSignatures(appDir);
       return;
     }
-    writeCodeResources(
-      contentsDir,
-      excludedRelativePaths: {
-        if (isMacOS) 'MacOS/${config.appName}' else config.appName,
-      },
-    );
     _runZsign(_resolveSigningPassword());
   }
 

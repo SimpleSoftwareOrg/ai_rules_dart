@@ -1,9 +1,8 @@
 /// XML property-list parsing and variable substitution.
 ///
 /// Reads the top-level `<dict>` entries of an XML plist and substitutes
-/// Xcode-style `$(VAR)` / `${VAR}` placeholders. Shared by the `Info.plist`
-/// merger in `plist_info.dart` and the `CodeResources` renderer in
-/// `code_resources.dart`.
+/// Xcode-style `$(VAR)` / `${VAR}` placeholders. Used by the `Info.plist`
+/// merger in `plist_info.dart`.
 
 // ---------------------------------------------------------------------------
 // XML plist parsing and variable substitution

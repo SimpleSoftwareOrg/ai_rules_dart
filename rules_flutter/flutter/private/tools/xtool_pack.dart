@@ -13,12 +13,10 @@
 ///   2. Framework resolution from `.framework` directories, wrapper tree
 ///      artifacts containing `*.framework`, or `.xcframework` bundles (selecting
 ///      the appropriate slice for `ios`, `ios_sim`, or `macos`).
-///   3. Pure-Dart SHA-1 (RFC 3174) and SHA-256 (FIPS 180-4) digest computation
-///      and Apple `_CodeSignature/CodeResources` XML property list generation
-///      when signing with `zsign`.
-///   4. Optional `zsign` invocation when a `zsign` binary is provided; unsigned
-///      bundles omit `_CodeSignature/`.
-///   5. Pure-Dart deterministic ZIP archive writer with Unix permission bits
+///   3. Optional `zsign` invocation when a `zsign` binary is provided, which
+///      also writes each `_CodeSignature/CodeResources`; unsigned bundles omit
+///      `_CodeSignature/`.
+///   4. Pure-Dart deterministic ZIP archive writer with Unix permission bits
 ///      (`0755` for executables and framework dylibs, `0644` for resources,
 ///      `0120777` for symbolic links) and fixed DOS epoch timestamps.
 ///
