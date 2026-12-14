@@ -1113,7 +1113,7 @@ def _outline_publish_test_impl(ctx):
     if copies:
         ins = [f.short_path for f in copies[0].inputs.to_list()]
         outs = [f.short_path for f in copies[0].outputs.to_list()]
-        asserts.equals(env, [pkg + "/part_lib.koutline.raw"], ins, "the copy reads only the raw outline")
+        asserts.equals(env, [pkg + "/part_lib.koutline.raw"], [i for i in ins if i.startswith(pkg + "/") and ".koutline" in i and not i.endswith(".params")], "the copy reads only the raw outline")
         asserts.equals(env, [pkg + "/part_lib.koutline"], outs, "the copy writes the published outline")
 
     # The published directory is what the module's own digests pair with and

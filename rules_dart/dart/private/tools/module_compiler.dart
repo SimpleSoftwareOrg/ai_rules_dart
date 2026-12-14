@@ -4356,6 +4356,7 @@ Future<void> main(List<String> argv) async {
   final rest = <String>[];
   final args = argv.toList();
   final bool timing = takeWorkerTiming(args);
+  if (args.remove('--publish-outlines')) return _publishOutlines(args);
   for (final String arg in args) {
     if (arg == '--persistent_worker') {
       persistent = true;
@@ -4443,6 +4444,49 @@ Future<void> main(List<String> argv) async {
   if (code != 0) stderr.write(log);
   await stderr.flush();
   exit(code);
+}
+
+/// Copies outline directories, one `FROM TO` pair of arguments per request, as
+/// a worker of its own that loads nothing: a library's published outline is a
+/// copy, and a process for each took longer than the copy.
+Future<void> _publishOutlines(List<String> args) async {
+  WorkResult copy(List<String> request) {
+    try {
+      final [String from, String to] = request;
+      final int prefix = from.length;
+      for (final FileSystemEntity e in Directory(
+        from,
+      ).listSync(recursive: true)) {
+        final String target = '$to${e.path.substring(prefix)}';
+        if (e is Directory) {
+          Directory(target).createSync(recursive: true);
+        } else {
+          File(target)
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(File(e.path).readAsBytesSync());
+        }
+      }
+      return (exitCode: 0, output: '');
+    } on Object catch (e) {
+      return (exitCode: 1, output: 'module_compiler: cannot publish $request: $e\n');
+    }
+  }
+
+  if (args.remove('--persistent_worker')) {
+    await serveWorker(
+      input: stdin,
+      output: stdout,
+      maxConcurrent: 1,
+      handle: (Uint8List frame, _) async =>
+          copy(expandParamFiles(WorkerRequest.read(frame).arguments)),
+    );
+    await stdout.flush();
+    exit(0);
+  }
+  final WorkResult result = copy(expandParamFiles(args));
+  if (result.exitCode != 0) stderr.write(result.output);
+  await stderr.flush();
+  exit(result.exitCode);
 }
 
 /// A dependency module's `.libraries`: what each source file is, by key,
