@@ -17,6 +17,18 @@ simctl_cleanup() {
   [ -z "$simctl_booted_by_us" ] || xcrun simctl shutdown "$simctl_booted_by_us" > /dev/null 2>&1 || true
 }
 
+# Installs the app from nothing, and compares what the device then holds with it. Over an installed app `simctl
+# install` keeps every file whose size and date did not change, and all files of an .ipa of Bazel have one date
+# (1980-01-01): the device would run an old binary, and `simctl install` exits 0. $1 device, $2 bundle id, $3 app.
+simctl_install() {
+  local installed
+  # It may not be there; if it stays for another reason, the comparison fails.
+  xcrun simctl uninstall "$1" "$2" > /dev/null 2>&1 || true
+  xcrun simctl install "$1" "$3"
+  installed="$(xcrun simctl get_app_container "$1" "$2" app)"
+  diff -rq "$3" "$installed" >&2 || fail "the device does not hold the files of $3 after its install"
+}
+
 # Launches the app on a booted simulator. `simctl bootstatus` returns before SpringBoard can launch apps, so on a
 # device that has just booted the first `simctl launch` can fail ("No such process", "did not return a process
 # handle"). Retries up to SIMCTL_LAUNCH_TRIES times (5), SIMCTL_LAUNCH_DELAY seconds apart (3), printing each failure

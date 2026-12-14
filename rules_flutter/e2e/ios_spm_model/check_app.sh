@@ -188,7 +188,7 @@ start() {
   device="$(xcrun simctl list devices available -j | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')"
   bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
   simctl_boot "$device"
-  xcrun simctl install "$device" "$app"
+  simctl_install "$device" "$bundle_id" "$app"
   simctl_launch "$device" "$bundle_id" "$work/launch.txt"
   # FirebaseCore's own fact: its plugin's registration asks for the default options, and the app has no
   # GoogleService-Info.plist. Not any line of `[FirebaseCore]`: the messaging plugin makes it write another

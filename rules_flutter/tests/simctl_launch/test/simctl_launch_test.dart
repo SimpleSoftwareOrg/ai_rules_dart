@@ -78,7 +78,17 @@ case "\$2" in
     fi ;;
   list) echo "    iPhone (dev) ($bootedState)" ;;
   shutdown) echo "\$3" >> "${dir.path}/shutdowns" ;;
-  boot | bootstatus | install | terminate) ;;
+  uninstall) echo "\$*" >> "${dir.path}/installs"; exit 1 ;;
+  # Keeps the files that are there, as the real one does when size and date are the same.
+  # (POSIX tools only: GNU `cp -n` warns, and the warning would be part of the output.)
+  install)
+    echo "\$*" >> "${dir.path}/installs"
+    (cd "\$4" && find . -type f) | while IFS= read -r f; do
+      t="${dir.path}/on_device/\$f"
+      [ -e "\$t" ] || { mkdir -p "\$(dirname "\$t")"; cat "\$4/\$f" > "\$t"; }
+    done ;;
+  get_app_container) echo "${dir.path}/on_device" ;;
+  boot | bootstatus | terminate) ;;
 esac
 ''');
     Process.runSync('chmod', <String>['+x', stub.path]);
@@ -199,6 +209,35 @@ void main() {
     final _Result bad = await _run(_start, failures: -1, bootedBefore: true);
     expect(bad.code, isNot(0));
     expect(bad.shutdowns, isEmpty);
+  });
+
+  // `uninstall` fails when the app is not there.
+  test('an app that is installed is removed first', () async {
+    final _Result r = await _run(
+      'mkdir "\$work/app.app"; echo new > "\$work/app.app/app"\n'
+      'simctl_install dev dev.test.app "\$work/app.app"\n'
+      r'sed "s|$work|WORK|" "$work/installs"',
+      failures: 0,
+    );
+    expect(r.code, 0, reason: r.out);
+    expect(
+      r.out,
+      'simctl uninstall dev dev.test.app\nsimctl install dev WORK/app.app\n',
+    );
+  });
+
+  test('a device that keeps a file of the app before is refused', () async {
+    final _Result r = await _run(
+      'mkdir "\$work/app.app" "\$work/on_device"\n'
+      'echo new > "\$work/app.app/app"; echo old > "\$work/on_device/app"\n'
+      'simctl_install dev dev.test.app "\$work/app.app"\n'
+      'echo INSTALLED',
+      failures: 0,
+    );
+    expect(r.code, isNot(0));
+    expect(r.out, contains('/app.app/app and '));
+    expect(r.out, contains('FAIL: the device does not hold the files of '));
+    expect(r.out, isNot(contains('INSTALLED')));
   });
 
   test(
