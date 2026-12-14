@@ -215,6 +215,12 @@ jobs:
           {"tier":"extra","name":"apple_pin, Flutter 3.47.7","flutter":"3.47.7","named":" apple_pin ","generic":"","timeout":75}
           ]
           LEGS_EOF
+      # The whole run on the Mac mini, with its own caches, could call itself cold: only named legs go there.
+      - id: mac
+        if: inputs.mac && (inputs.legs == '' || inputs.legs == 'all')
+        run: |
+          echo "::error::the input mac needs legs"
+          exit 2
       # Unknown leg names fail the dispatch here, before a macOS runner is asked for.
       - id: partial
         # `shell: bash` is `bash -eo pipefail`; the default `bash -e` has no pipefail and the exit 2 of an
@@ -406,6 +412,12 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      # The Mac mini is shared: its jobs use a simulator of their own (IOS_SIMULATOR_UDID), never one they find.
+      # Before READY_STEP of the `mac` job: without a simulator the leg runs on hosted macOS.
+      - name: A simulator of this job's own
+        if: runner.environment == 'self-hosted'
+        working-directory: .
+        run: .github/scripts/mac_simulator.sh create "${{ matrix.id || strategy.job-index }}"
       # On the Mac mini (ops/mac-runner/) the caches live on its SSD between jobs, so it restores
       # none from the Actions cache. The sandbox must be able to write the SSD's .TemporaryItems,
       # where macOS puts the temporary files of a volume that is not the boot volume.
@@ -1111,7 +1123,7 @@ jobs:
         run: |
           # shellcheck source=/dev/null
           . "$RUNNER_TEMP/report.sh"
-          udid=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))][0].udid')
+          udid=${IOS_SIMULATOR_UDID:-$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))][0].udid')}
           if ! xcrun simctl bootstatus "$udid" -b > "$out/simulator-boot.log" 2>&1; then
             tail -5 "$out/simulator-boot.log"
             stage "D FAILED the simulator '$udid' did not boot"
@@ -1139,8 +1151,7 @@ jobs:
               echo "$name: no app at $app"
               exit 1
             fi
-            xcrun simctl terminate "$udid" "$BUNDLE_ID" > /dev/null 2>&1
-            xcrun simctl uninstall "$udid" "$BUNDLE_ID" > /dev/null 2>&1
+            bash "$GITHUB_WORKSPACE/.github/scripts/simulator_uninstall.sh" "$udid" "$BUNDLE_ID" || exit 1
             touch "$RUNNER_TEMP/launch-$name.start"
             started=$(date '+%Y-%m-%d %H:%M:%S%z')
             if ! xcrun simctl install "$udid" "$app" > "$console" 2>&1; then
@@ -2017,7 +2028,7 @@ jobs:
           # boot: the simulator of the launches, booted; its udid in $RUNNER_TEMP/udid.
           boot() (
             set +e
-            udid=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))][0].udid')
+            udid=${IOS_SIMULATOR_UDID:-$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone"))][0].udid')}
             echo "$udid" > "$RUNNER_TEMP/udid"
             xcrun simctl bootstatus "$udid" -b > "$out/simulator-boot.log" 2>&1
           )
@@ -2061,8 +2072,7 @@ jobs:
               exit 1
             fi
             for attempt in 1 2; do
-              xcrun simctl terminate "$udid" "$BUNDLE_ID" > /dev/null 2>&1
-              xcrun simctl uninstall "$udid" "$BUNDLE_ID" > /dev/null 2>&1
+              bash "$GITHUB_WORKSPACE/.github/scripts/simulator_uninstall.sh" "$udid" "$BUNDLE_ID" || exit 1
               touch "$RUNNER_TEMP/launch-$name.start"
               started=$(date '+%Y-%m-%d %H:%M:%S%z')
               if ! xcrun simctl install "$udid" "$app" > "$console" 2>&1; then
@@ -2543,7 +2553,7 @@ jobs:
         shell: bash
         run: |
           out="$RUNNER_TEMP/out"
-          xcrun simctl shutdown all > /dev/null 2>&1 || true
+          [ ! -s "$RUNNER_TEMP/udid" ] || xcrun simctl shutdown "$(cat "$RUNNER_TEMP/udid")" > /dev/null 2>&1 || true
           show() { # show <title> <file> <lines>: a file of the report, or that it is missing
             echo "### $1"
             echo '```'
@@ -2576,6 +2586,10 @@ jobs:
           name: apple-model-${{ strategy.job-index }}-${{ matrix.flutter }}
           path: ${{ runner.temp }}/out
           retention-days: 14
+      - name: Delete this job's simulator
+        if: always() && runner.environment == 'self-hosted'
+        working-directory: .
+        run: .github/scripts/mac_simulator.sh delete
   e2e-macos-fallback:
     defaults:
       run:
