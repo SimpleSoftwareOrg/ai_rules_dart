@@ -4811,7 +4811,7 @@ Map<String, Object?> _writeClosure(
     ids.add(id);
     final target = Directory('$outline/$closureDir/$id')
       ..createSync(recursive: true);
-    File('${target.path}/$name').writeAsBytesSync(dill.readAsBytesSync());
+    dill.copySync('${target.path}/$name');
     File('${target.path}/index.json').writeAsStringSync(
       '${const JsonEncoder.withIndent('  ').convert({for (final MapEntry(:String key, :Object? value) in index.entries)
         if (key != 'closure') key: value, 'id': id})}\n',
