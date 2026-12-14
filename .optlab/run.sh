@@ -33,6 +33,11 @@ bazel build -c opt -s --spawn_strategy=local //app:app > "$T/app.log" 2>&1 || { 
 python3 "$HEAD/.optlab/replay.py" "$T/app.log" FlutterAssets "$T/r_a" app && { echo "== verbose, release app"; bash "$T/r_a/app.sh" --verbose 2>&1 | cut -c1-220 | tail -30; }
 bazel build -c dbg -s --spawn_strategy=local //app:app > "$T/appd.log" 2>&1 || { tail -30 "$T/appd.log"; exit 1; }
 python3 "$HEAD/.optlab/replay.py" "$T/appd.log" FlutterAssets "$T/r_a" appd && { echo "== verbose, debug app"; bash "$T/r_a/appd.sh" --verbose 2>&1 | cut -c1-220 | tail -30; }
+bazel build -c opt -s --spawn_strategy=local //app:web > "$T/web.log" 2>&1 || { tail -30 "$T/web.log"; exit 1; }
+python3 "$HEAD/.optlab/replay.py" "$T/web.log" FlutterWebBundle "$T/r_a" web && {
+  echo "== verbose, release web bundle"; (time bash "$T/r_a/web.sh" --verbose) 2>&1 | cut -c1-220 | tail -60
+  find "$T/r_a/web.out" -type f -size +200k -printf '%s %P\n' 2>/dev/null | sort -rn | head -20
+  for i in 1 2 3 4 5; do (time bash "$T/r_a/web.sh") 2>&1 | grep real; done; }
 for w in a b; do (cd "$T/ws_$w" && bazel test //packages/pkg0:all //packages/pkg23:all 2>&1 | tail -4; bazel shutdown); done
 # 5. Covering tests.
 cd "$HEAD/rules_flutter"
