@@ -6,7 +6,7 @@ T='//dart/tests:all + //dart/tests/pc_fixture:all + //dart/tests/corpus:all + //
 for a in "$BASE" "$HEAD"; do
   n=$(basename "$a"); cd "$a/rules_dart"
   # Everything those rules register: command lines, inputs and the text of every written file.
-  Q="$(bazel query --noshow_progress "kind('dart_format|dart_web_application|dart_web_binary|_dart_web.* rule', $T)" 2> "$OUT/query-$n.err" || true)"
+  Q="$(bazel query --noshow_progress "kind('(dart_format|dart_js_binary|dart_wasm_binary) rule', $T)" 2> "$OUT/query-$n.err" || true)"
   say "$n: $(echo "$Q" | wc -l) targets: $(echo $Q | head -c 600)"
   bazel aquery --noshow_progress --include_param_files --include_file_write_contents --output=text "set($(echo $Q))" 2> "$OUT/aquery-$n.err" | sed -E 's/ActionKey: .*//' > "$OUT/aquery-$n.txt" || tail -5 "$OUT/aquery-$n.err"
   say "$n: $(grep -c '^action ' "$OUT/aquery-$n.txt") actions, sha256 $(sha256sum < "$OUT/aquery-$n.txt" | head -c 16)"
