@@ -104,13 +104,27 @@ repos:
         name: floor pr tests
         entry: bash .github/workflows/floor_pr_test.sh
         language: system
-        files: ^\.github/workflows/floor_pr(_test)?\.sh$
+        files: ^\.github/workflows/(floor_pr(_test)?|release_check(_fake_gh)?)\.sh$
         pass_filenames: false
       - id: auto-release-test
         name: auto release tests
         entry: bash .github/workflows/auto_release_test.sh
         language: system
-        files: ^\.github/workflows/(auto_release(_test)?|release_issue)\.sh$
+        files: ^\.github/workflows/(auto_release(_test)?|release_issue|release_check(_fake_gh)?)\.sh$
+        pass_filenames: false
+      - id: release-check-test
+        name: release check tests
+        entry: bash .github/workflows/release_check_test.sh
+        language: system
+        files: ^\.github/workflows/release_check(_test|_fake_gh)?\.sh$
+        pass_filenames: false
+      # The jobs that hold PUBLISH_TOKEN run nothing from outside; their scripts against a fake gh.
+      - id: release-token-test
+        name: release token tests
+        entry: python .github/release_token_test.py
+        language: python
+        additional_dependencies: ["pyyaml==6.0.3"]
+        files: ^\.github/(release_token_test\.py|workflows/.*\.ya?ml)$
         pass_filenames: false
   # The macOS classifier and the Full workflows' `dedupe` step that uses it: temporary git
   # repositories and a fake `gh`, no network, seconds. The classifier's history part needs a

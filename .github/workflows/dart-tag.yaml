@@ -95,5 +95,6 @@ jobs:
       # The gate job also reads a failed job's annotations to tell a lost runner from a real failure. A called
       # workflow cannot ask for more than this job grants, so without it the run fails at startup.
       checks: read
-      # Its floor-pr job looks for the floor pull request.
+      # What dart-floor-pr.yaml asks for, which dart-release.yaml calls.
       pull-requests: read
+      statuses: write

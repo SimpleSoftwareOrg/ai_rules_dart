@@ -46,4 +46,5 @@ hosted `macos-26`). `agent:untrusted` marks an issue whose author is not in
   `AGENT_MAX_PARALLEL` (heavy runs at once, default 2), `AGENT_MAX_FIXES` (default 5),
   `MAC_RUNNER_HEARTBEAT` (written by the Mac mini, see `ops/mac-runner/`).
 - Settings: auto-merge allowed; the `main` ruleset (PRs only, the four required checks, no
-  force push, no deletion) and the `rules_*-v*` tag ruleset (only the release workflows).
+  force push, no deletion) and a tag ruleset for `rules_dart-v*` and `rules_flutter-v*`: updates and
+  deletions restricted, no bypass (`RELEASING.md`, Automatic releases, step 3).

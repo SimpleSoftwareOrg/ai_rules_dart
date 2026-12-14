@@ -37,6 +37,7 @@ for a in "$@"; do
   prev="$a"
 done
 case "$*" in
+  "release "* | "attestation "* | "api repos/o/r --jq .id") exec "$FAKE_RELEASES" "$@" ;;
   "api --paginate repos/o/r/releases"*)
     [ ! -f "$d/down" ] || { echo "HTTP 502" >&2; exit 1; }
     { jq -Rn '[inputs | {tag_name: ., draft: false}]' <"$d/releases"; } | jq -r "$filter" ;;
@@ -72,6 +73,7 @@ cat "$FAKE_DATA/next.$m" 2>/dev/null || true
 FAKE
 chmod +x "$work/bin/gh" "$work/bin/tool"
 export PATH="$work/bin:$PATH" FAKE_DATA="$work/data" REPO=o/r GH_TOKEN=x RELEASE_TOOL="$work/bin/tool"
+export FAKE_RELEASES="$here/release_check_fake_gh.sh"
 export BCR_URL="file://$work/bcr"
 
 # The clock: a day is an offset from day 0, 10:00 UTC.
@@ -112,7 +114,10 @@ tag() { # tag <module> <version> [<hour>]
   GIT_COMMITTER_DATE="$(at "$day" "${3:-10}") +0000" git -C "$clone" tag -a "$1-v$2" -m x
   git -C "$clone" push -q origin "refs/tags/$1-v$2"
 }
-publish() { echo "$1-v$2" >>"$work/data/releases"; }
+publish() { # publish <module> <version> [<kind>]: see release_check_fake_gh.sh for the kinds
+  echo "$1-v$2" >>"$work/data/releases"
+  echo "${3:-}" >"$work/data/release.$1-v$2"
+}
 release() { tag "$1" "$2"; publish "$1" "$2"; }
 n=0
 run() { # run <event> <workflow>...: a run on HEAD that ended with $result (success)
@@ -275,6 +280,81 @@ says "waits" "rules_flutter: an unreleased change of rules_dart goes first \(day
 day=3
 decide "day 3: rules_flutter goes" "rules_flutter v0.51.0 $(head) - - -"
 
+# ---- No wait is silent for ever ----
+attention() { sed -n 's/^attention=//p' <<<"$out"; }
+fresh
+entry rules_dart 0.45.0
+day=1
+commit
+for day in 3 6; do
+  result=failure nightly
+  decide "day $day: red nightlies" "- - - - - -"
+  if [ "$day" = 3 ]; then check "day 3: nobody is told yet" test -z "$(attention)"; fi
+done
+late="rules_dart has changes that are on main for more than 5 days without a release: no commit that has them passed CI and Full with their nightlies"
+check "day 6: a person is told" test "$(attention)" = "$late"
+day=7
+result=failure nightly
+decide "day 7" "- - - - - -"
+check "day 7: in the same words, so without a new comment" test "$(attention)" = "$late"
+rm "$work/data/next.rules_dart"
+decide "day 7, no entry" "- - - - - -"
+check "changes without an entry are no matter" test -z "$(attention)"
+fresh
+day=1
+commit 0.45.0
+release rules_dart 0.45.0
+entry rules_flutter 0.51.0
+day=7
+decide "rules_flutter never gets its nightly with the floor" "- - - - - -"
+check "it is reported" grep -q "^rules_flutter has changes that are on main for more than 5 days" <<<"$(attention)"
+
+# ---- Releases made by hand ----
+# fake <name> <tag> <reason>: nothing is done, and a person is told why
+fake() {
+  decide "$1" "- - - - - -"
+  check "$1: a person is told" grep -Eq -- "$2" <<<"$(attention)"
+}
+fresh
+day=1
+commit
+nightly
+entry rules_flutter 0.51.0
+git -C "$clone" checkout -q --detach
+git -C "$clone" commit -q --allow-empty -m "not on main"
+BCR_PUBLISH_ENABLED=true
+release rules_dart 0.99.0
+git -C "$clone" checkout -q main
+fake "a release from a commit that is not on main" "the release rules_dart-v0.99.0 is not used: the commit of the tag rules_dart-v0.99.0 is not on main"
+BCR_PUBLISH_ENABLED=""
+sed -i.bak '/0.99.0/d' "$work/data/releases"
+fake "its tag alone" "the newest tag rules_dart-v0.99.0 is not on main: delete it"
+for kind in tag-push replaced other-repo no-bundle; do
+  fresh
+  day=1
+  commit
+  nightly
+  entry rules_dart 0.46.0
+  tag rules_dart 0.45.0
+  publish rules_dart 0.45.0 "$kind"
+  day=2
+  fake "a release that is not our own ($kind)" "the release rules_dart-v0.45.0 is not used: "
+done
+fresh
+day=1
+commit
+nightly
+entry rules_flutter 0.51.0
+git -C "$clone" tag -a rules_flutter-v0.99.0-rc1 -m x
+git -C "$clone" push -q origin refs/tags/rules_flutter-v0.99.0-rc1
+publish rules_flutter 0.99.0-rc1
+publish rules_dart '0.99.0$(id)'
+decide "names that are no version do not count" "rules_flutter v0.51.0 $(head) - - -"
+echo old-name >"$work/data/release.rules_flutter-v0.50.0"
+decide "a release from before the repository moved counts" "rules_flutter v0.51.0 $(head) - - -"
+echo down >"$work/data/release.rules_flutter-v0.50.0"
+if (cd "$clone" && NOW="$(at 1)" bash "$here/auto_release.sh" >/dev/null 2>&1); then bad "no answer about the release is an error"; else ok; fi
+
 # ---- Half way ----
 fresh
 day=1
@@ -300,7 +380,7 @@ rm "$work/data/runsdown"
 report() { NEEDS="$1" RUN_URL="https://run/$2" bash "$here/release_issue.sh" report >/dev/null; }
 failed='{"decide": {"result": "success", "outputs": {"attention": ""}}, "dart": {"result": "failure", "outputs": {}}, "flutter": {"result": "skipped", "outputs": {}}}'
 good='{"decide": {"result": "success", "outputs": {}}, "dart": {"result": "success", "outputs": {}}}'
-idle='{"decide": {"result": "success", "outputs": {}}, "dart": {"result": "skipped", "outputs": {}}}'
+idle='{"decide": {"result": "success", "outputs": {}}, "dart": {"result": "skipped", "outputs": {}}, "floor": {"result": "skipped", "outputs": {}}}'
 report "$idle" 0
 check "nothing to report: no issue" not test -f "$work/data/issue"
 report "$failed" 1
@@ -310,7 +390,7 @@ report "$idle" 2
 check "a skipped job changes nothing" not grep -Eq "issue (edit|comment|close)" "$work/data/calls"
 report "$failed" 3
 check "the next one updates it" grep -Fq 'failed 2 time(s) in a row: failure: https://run/3' "$work/data/issue"
-check "and comments" grep -q "^issue comment 9 " "$work/data/calls"
+check "but does not comment: the issue says it already" not grep -q "^issue comment" "$work/data/calls"
 decide "two failures: again" "rules_dart v0.46.0 $(head) - - -"
 report "$failed" 4
 decide "three failures: held" "- - - - - -"
@@ -327,6 +407,22 @@ check "something waits for a person" grep -Fq -- '- **floor**: open it at https:
 : >"$work/data/calls"
 report "$wait" 7
 check "the same again says nothing" not grep -Eq "issue (edit|comment|close)" "$work/data/calls"
+report "$idle" 8
+check "asked for no more, as a person did it: closed" not test -f "$work/data/issue"
+report "$wait" 9
+: >"$work/data/calls"
+report '{"decide": {"result": "failure", "outputs": {}}, "floor": {"result": "skipped", "outputs": {}}}' 10
+check "another job fails: one comment" test "$(grep -c "^issue comment" "$work/data/calls")" = 1
+for n in 11 12 13 14; do report '{"decide": {"result": "failure", "outputs": {}}, "floor": {"result": "skipped", "outputs": {}}}' $n; done
+check "and fails on: still one comment" test "$(grep -c "^issue comment" "$work/data/calls")" = 1
+check "the count goes on" grep -Fq -- '- **decide** failed 5 time(s) in a row: failure: https://run/14' "$work/data/issue"
+check "what waited is still there: nothing decided about it" grep -Fq -- '- **floor**: open it' "$work/data/issue"
+token='{"decide": {"result": "success", "outputs": {}}, "registry-dart": {"result": "success", "outputs": {"attention": "rules_dart-v0.45.0 is not published to the registry: no secret"}}}'
+report "$token" 15
+check "a missing token is in the issue" grep -Fq -- '- **registry-dart**: rules_dart-v0.45.0 is not published' "$work/data/issue"
+: >"$work/data/calls"
+report "$token" 16
+check "once, not in every run" not grep -Eq "issue (edit|comment|close)" "$work/data/calls"
 echo "a person emptied the body" >"$work/data/issue"
 decide "a body without the state counts as no failure" "rules_dart v0.46.0 $(head) - - -"
 
@@ -334,14 +430,14 @@ decide "a body without the state counts as no failure" "rules_dart v0.46.0 $(hea
 export BCR_PUBLISH_ENABLED=true
 serve() { mkdir -p "$work/bcr/modules/ai_rules_dart/$1" && touch "$work/bcr/modules/ai_rules_dart/$1/source.json"; }
 pulls() { # pulls [<tag> <state> <isDraft>]...
-  local list='[]'
+  local list='[]' merged_at="${merged:-2100-01-01T00:00:00Z}"
   while [ "$#" -ge 3 ]; do
-    list="$(jq -c --arg t "$1" --arg s "$2" --argjson d "$3" '. + [{headRefName: ("ai_m-" + $t), state: $s, isDraft: $d, url: ("https://bcr/" + $t)}]' <<<"$list")"
+    list="$(jq -c --arg t "$1" --arg s "$2" --argjson d "$3" '. + [{headRefName: ("ai_m-" + $t), state: $s, isDraft: $d, url: ("https://bcr/" + $t),
+      mergedAt: (if $s == "MERGED" then "'"$merged_at"'" else null end)}]' <<<"$list")"
     shift 3
   done
   echo "$list" >"$work/data/pulls"
 }
-attention() { sed -n 's/^attention=//p' <<<"$out"; }
 fresh
 decide "first entry: rules_dart alone" "- - - - rules_dart-v0.44.0 -"
 says "flutter waits" "registry: rules_flutter: waits until the registry serves"
@@ -350,15 +446,20 @@ decide "its draft is open" "- - - - - -"
 check "the owner is told, with the link" test "$(attention)" = "registry: rules_dart: https://bcr/rules_dart-v0.44.0 is a draft: read it and mark it ready, which is your approval"
 pulls rules_dart-v0.44.0 MERGED false
 decide "merged, not listed yet" "- - - - - -"
+check "nobody is told yet" test -z "$(attention)"
+merged=2001-01-01T00:00:00Z pulls rules_dart-v0.44.0 MERGED false
+decide "merged long ago, not listed" "- - - - - -"
+check "a person is told" test "$(attention)" = "registry: rules_dart: https://bcr/rules_dart-v0.44.0 is merged for more than a day, but the registry does not list 0.44.0"
 echo 0.44.0 >"$work/data/registry.rules_dart"
-decide "listed, not served yet" "- - - - - -"
+decide "listed, not served" "- - - - - -"
+check "a person is told that, too" test "$(attention)" = "registry: rules_dart: https://bcr/rules_dart-v0.44.0 is merged for more than a day, but the registry does not serve 0.44.0"
 serve 0.44.0
 decide "served: rules_flutter" "- - - - - rules_flutter-v0.50.0"
 pulls rules_flutter-v0.50.0 OPEN false rules_dart-v0.44.0 MERGED false
 decide "waits for the registry" "- - - - - -"
 pulls rules_flutter-v0.50.0 CLOSED false
 decide "closed without a merge: not opened again" "- - - - - -"
-says "no second" "registry: rules_flutter: the pull request of 0.50.0 was merged or closed"
+check "a person is told that it stays so" test "$(attention)" = "registry: rules_flutter: https://bcr/rules_flutter-v0.50.0 was closed without a merge, so 0.50.0 stays off the registry: reopen it, or publish the next version"
 pulls
 echo 0.50.0 >"$work/data/registry.rules_flutter"
 decide "both are there" "- - - - - -"
@@ -373,6 +474,10 @@ commit
 release rules_flutter 0.51.0
 pulls rules_dart-v0.45.0 OPEN true
 decide "the newest rules_flutter whose rules_dart is served" "- - - - - rules_flutter-v0.50.1"
+echo replaced >"$work/data/release.rules_flutter-v0.50.1"
+decide "an older release is checked too" "- - - - - -"
+check "older release: a person is told" grep -Fq "the release rules_flutter-v0.50.1 is not used" <<<"$(attention)"
+echo >"$work/data/release.rules_flutter-v0.50.1"
 report '{"registry-flutter": {"result": "failure", "outputs": {}}}' 1
 report '{"registry-flutter": {"result": "failure", "outputs": {}}}' 2
 report '{"registry-flutter": {"result": "failure", "outputs": {}}}' 3

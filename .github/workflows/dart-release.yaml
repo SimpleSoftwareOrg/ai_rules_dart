@@ -19,8 +19,6 @@ permissions:
   id-token: write
   attestations: write
   contents: write
-  # The floor-pr job below looks for the floor pull request.
-  pull-requests: read
   # The gate dispatches dart-ci.yaml and dart-full.yaml on the tag, and polls
   # their runs.
   actions: write
@@ -150,6 +148,8 @@ jobs:
     with:
       version: ${{ inputs.tag_name || github.ref_name }}
     secrets: inherit # PUBLISH_TOKEN of the environment `release`
-    permissions:
+    permissions: # what its `prove` job asks for; it merges nothing when called from here
+      actions: read
       contents: write
       pull-requests: read
+      statuses: write

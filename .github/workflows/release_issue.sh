@@ -9,8 +9,11 @@
 #   release_issue.sh report   reads NEEDS, the `needs` context of the reporting job as JSON:
 #                             a job that failed or was cancelled counts one up; one that
 #                             succeeded is cleared, or noted when it set the output
-#                             `attention`; a skipped one stays as it is. Opens, updates or
-#                             closes the issue, and comments only when a line is new.
+#                             `attention`. A skipped one keeps its count of failures, but what
+#                             waited for a person is cleared: `decide` asks for it no more.
+#                             Opens, updates or closes the issue. Comments when a job starts to
+#                             fail, not for each failure after it, and when a person is asked
+#                             for something new.
 #
 # Env: REPO (owner/name), GH_TOKEN, jq; `report` also RUN_URL and NEEDS.
 set -o errexit -o nounset -o pipefail
@@ -42,11 +45,13 @@ esac
 
 : "${NEEDS:?release_issue: NEEDS is required}" "${RUN_URL:?release_issue: RUN_URL is required}"
 new="$(jq -c --argjson old "$state" --arg url "$RUN_URL" '
-  reduce to_entries[] as {key: $job, value: $n} ($old;
+  (.decide.result == "success") as $decided
+  | reduce to_entries[] as {key: $job, value: $n} ($old;
     if $n.result == "failure" or $n.result == "cancelled" then
       .[$job] = {failed: ((.[$job].failed // 0) + 1), text: "\($n.result): \($url)"}
     elif $n.result == "success" then
       if ($n.outputs.attention // "") != "" then .[$job] = {failed: 0, text: $n.outputs.attention} else del(.[$job]) end
+    elif $decided and .[$job].failed == 0 then del(.[$job])
     else . end)' <<<"$NEEDS")"
 
 if [ "$new" = "$state" ]; then
@@ -75,5 +80,5 @@ if [ -z "$number" ]; then
   exit 0
 fi
 gh issue edit "$number" --repo "$REPO" --body-file "$body" >/dev/null
-fresh="$(jq -r --argjson old "$state" "to_entries[] | select(\$old[.key].text != .value.text) | $lines" <<<"$new")"
+fresh="$(jq -r --argjson old "$state" "to_entries[] | select(if .value.failed > 0 then (\$old[.key].failed // 0) == 0 else \$old[.key].text != .value.text end) | $lines" <<<"$new")"
 [ -z "$fresh" ] || gh issue comment "$number" --repo "$REPO" --body "$fresh"

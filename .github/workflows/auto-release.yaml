@@ -80,8 +80,9 @@ jobs:
       actions: write
       # The release gate reads a failed job's annotations (see the tag workflow's release job).
       checks: read
-      # dart-release.yaml's floor-pr job looks for the floor pull request.
+      # What dart-floor-pr.yaml asks for, which dart-release.yaml calls.
       pull-requests: read
+      statuses: write
   flutter:
     needs: decide
     if: needs.decide.outputs.module == 'rules_flutter'
@@ -100,43 +101,16 @@ jobs:
   floor:
     needs: decide
     if: needs.decide.outputs.floor != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: release # deployable from main only, holds PUBLISH_TOKEN
-    concurrency:
-      group: dart-floor-pr
-      cancel-in-progress: false
+    uses: ./.github/workflows/dart-floor-pr.yaml
+    with:
+      version: ${{ needs.decide.outputs.floor }}
+      merge: true
+    secrets: inherit # PUBLISH_TOKEN of the environment `release`
     permissions:
-      actions: read # the runs on the pull request's head
-      contents: write # push release/floor-<version>
+      actions: read
+      contents: write
       pull-requests: read
-      statuses: write # `Agent review` on the proven commit
-    outputs:
-      attention: ${{ steps.floor.outputs.attention }}
-    steps:
-      # main's script and main's release tool. The floor branch is fetched, never checked out.
-      - uses: actions/checkout@v7
-        with:
-          ref: main
-          fetch-depth: 0
-          persist-credentials: true # `git push` of the floor branch
-      - name: Enable Linux sandbox user namespaces
-        run: rules_dart/.github/scripts/enable_linux_sandbox.sh
-      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
-        with:
-          module-root: rules_dart/tools
-          bazelisk-cache: true
-          repository-cache: true
-          cache-save: false
-      - name: Open or merge the floor pull request
-        id: floor
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
-          REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          VERSION: ${{ needs.decide.outputs.floor }}
-        run: bash .github/workflows/floor_pr.sh --merge "$VERSION"
+      statuses: write
   registry-dart:
     needs: decide
     if: needs.decide.outputs.dart_tag != ''
@@ -145,9 +119,7 @@ jobs:
       tag_name: ${{ needs.decide.outputs.dart_tag }}
     secrets: inherit
     permissions:
-      attestations: write
-      contents: write
-      id-token: write
+      contents: read
   registry-flutter:
     needs: decide
     if: needs.decide.outputs.flutter_tag != ''
@@ -156,9 +128,7 @@ jobs:
       tag_name: ${{ needs.decide.outputs.flutter_tag }}
     secrets: inherit
     permissions:
-      attestations: write
-      contents: write
-      id-token: write
+      contents: read
   # Failures, and what waits for a person, in one issue.
   report:
     needs: [decide, dart, flutter, floor, registry-dart, registry-flutter]

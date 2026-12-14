@@ -29,6 +29,13 @@
 #     exists already, it lets an unreleased change of rules_dart go first.
 #   - Both waits end after WAIT_DAYS, so a module that stays red does not stop the other one.
 #
+# Only this repository's own releases count (release_check.sh). When the newest release of a module is
+# not one, or its newest tag is not on main, nothing at all is done until a person has looked: the
+# next version and the floor would follow from it.
+#
+# No wait is silent for ever: changes of a module that are on main for OVERDUE_DAYS without a release
+# are reported, and so is a registry entry that is merged but not served a day later.
+#
 # Env: REPO, GH_TOKEN. BCR_PUBLISH_ENABLED=true turns the registry part on.
 # For the tests: RELEASE_TOOL (the release tool's command), NOW (seconds), BCR_URL.
 set -o errexit -o nounset -o pipefail
@@ -36,6 +43,7 @@ export LC_ALL=C
 : "${REPO:?auto_release: REPO is required}"
 
 WAIT_DAYS=3
+OVERDUE_DAYS=5 # a release of each module in turn, and their nightlies, fit in
 MAX_FAILURES=3
 REGISTRY=bazelbuild/bazel-central-registry
 FORK_OWNER=Mivr # owns the registry fork (dart-publish.yaml) and opens the pull requests there
@@ -53,7 +61,7 @@ say() {
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "- $*" >>"$GITHUB_STEP_SUMMARY"
 }
 attention=""
-needs_person() {
+needs_person() { # the text goes to the issue, which comments when it changes: no dates, no counters
   say "$*"
   attention="$attention${attention:+; }$*"
 }
@@ -65,12 +73,24 @@ newest() { sort -V | tail -n 1; }                                          # of 
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | newest)" = "$1" ]; } # newer <a> <b>
 days_since() { echo $((now / 86400 - $1 / 86400)); } # UTC calendar days since a time
 released() { sed -n "s/^$1-v//p" "$tmp/published"; } # versions of a module with a published release
+genuine() { # genuine <tag>: whether that release is our own; a person has to look when it is not
+  local rc=0 reason
+  reason="$(cd "$repo" && GITHUB_OUTPUT="" bash "$here/release_check.sh" "${1%-v*}" "$1" 2>&1 >/dev/null)" || rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  if [ "$rc" -ne 3 ]; then
+    echo "$reason" >&2
+    echo "auto_release: checking the release $1 failed" >&2
+    exit 1
+  fi
+  needs_person "the release $1 is not used: $(tail -n 1 <<<"$reason")"
+  return 1
+}
 floor_at() { # the floor of rules_flutter on rules_dart at a commit
   git -C "$repo" show "$1:rules_flutter/MODULE.bazel" |
     sed -n 's/^bazel_dep(name = "ai_rules_dart", version = "\([^"]*\)".*/\1/p' | head -n 1
 }
 tag_date() { git -C "$repo" for-each-ref --format='%(creatordate:unix)' "refs/tags/$1"; }
-newest_tag() { git -C "$repo" tag --list "$1-v*" | sed "s/^$1-v//" | newest; }
+newest_tag() { git -C "$repo" tag --list "$1-v*" | sed -nE "s/^$1-v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p" | newest; }
 next_version() { # next_version <module> <commit>: empty without an unreleased Changelog entry
   (cd "$repo/rules_dart/tools" &&
     "${tool[@]}" next --root="$repo" --module="$1" --to="$2" --published="$tmp/published")
@@ -83,7 +103,8 @@ held() { # held <job> <what>: true, and says so, when the job failed too often (
 failures="$(bash "$here/release_issue.sh" state)"
 git -C "$repo" fetch -q --tags origin main
 git -C "$repo" rev-list --first-parent --max-count=400 origin/main >"$tmp/main"
-gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' >"$tmp/published"
+gh api --paginate "repos/$REPO/releases?per_page=100" \
+  --jq '.[] | select(.draft | not) | .tag_name | select(test("^rules_(dart|flutter)-v[0-9]+[.][0-9]+[.][0-9]+$"))' >"$tmp/published"
 
 # proven <module> <version>: the proven commits (see above) after that release, newest first.
 proven() {
@@ -120,6 +141,7 @@ candidate() {
   local m="$1" last at
   version=""
   sha=""
+  why="it failed $MAX_FAILURES times in a row"
   ! held "${m#rules_}" "$m" || return 0
   last="$(newest_tag "$m")"
   at="$(tag_date "$m-v$last")"
@@ -133,12 +155,14 @@ candidate() {
     say "$m: the release of v$last may still run"
     return 0
   fi
+  why="no commit since v$last passed CI and Full with their nightlies"
   proven "$m" "$last" >"$tmp/proven"
   sha="$(head -n 1 "$tmp/proven")"
   if [ -z "$sha" ]; then
-    say "$m: no commit since v$last passed CI and Full with their nightlies"
+    say "$m: $why"
     return 0
   fi
+  why="no commit that has them passed CI and Full with their nightlies"
   version="$(next_version "$m" "$sha")"
   [ -n "$version" ] || say "$m: no unreleased Changelog entry up to ${sha:0:9}"
 }
@@ -146,6 +170,21 @@ candidate() {
 dart="$(released rules_dart | newest)"
 flutter="$(released rules_flutter | newest)"
 [ -n "$dart" ] && [ -n "$flutter" ] || { echo "auto_release: a module has no published release" >&2; exit 1; }
+trusted=true
+for m in rules_dart rules_flutter; do
+  genuine "$m-v$(released "$m" | newest)" || trusted=false
+  last="$(newest_tag "$m")"
+  if ! git -C "$repo" merge-base --is-ancestor "refs/tags/$m-v$last^{commit}" origin/main; then
+    needs_person "the newest tag $m-v$last is not on main: delete it"
+    trusted=false
+  fi
+done
+if [ "$trusted" = false ]; then
+  say "nothing is done until a person has looked at that"
+  for name in module version sha floor dart_tag flutter_tag; do output "$name" ""; done
+  output attention "$attention"
+  exit 0
+fi
 dart_at="$(tag_date "rules_dart-v$dart")"
 flutter_at="$(tag_date "rules_flutter-v$flutter")"
 dart_age="$(days_since "$dart_at")"
@@ -156,24 +195,41 @@ main_floor="$(floor_at origin/main)"
 order=(rules_dart rules_flutter)
 ! newer "$dart" "$flutter_floor" || order=(rules_flutter rules_dart)
 
+# overdue <module> <why>: tells a person when changes of the module wait for too long.
+overdue() {
+  local old last entry
+  last="$(newest_tag "$1")"
+  [ "$(days_since "$(tag_date "$1-v$last")")" -gt 0 ] || return 0
+  old="$(git -C "$repo" rev-list --first-parent --max-count=1 --before="$((now - OVERDUE_DAYS * 86400))" origin/main "^$1-v$last")"
+  [ -n "$old" ] || return 0
+  entry="$(next_version "$1" "$old")"
+  [ -z "$entry" ] || needs_person "$1 has changes that are on main for more than $OVERDUE_DAYS days without a release: $2"
+}
+
 module=""
 for m in "${order[@]}"; do
   if [ "${order[0]}" = rules_flutter ] && [ "$m" = rules_dart ] && [ "$dart_age" -lt "$WAIT_DAYS" ]; then
     say "rules_dart: waits for a rules_flutter release with the floor $dart (day $dart_age of $WAIT_DAYS)"
+    overdue "$m" "it waits for rules_flutter"
     continue
   fi
   candidate "$m"
-  [ -n "$version" ] || continue
+  if [ -z "$version" ]; then
+    overdue "$m" "$why"
+    continue
+  fi
   if [ "$m" = rules_flutter ]; then
     floor="$(floor_at "$sha")"
     if [ "$floor" != "$dart" ]; then
       say "rules_flutter: the newest proven commit ${sha:0:9} has the floor $floor, not $dart"
+      overdue "$m" "no commit with the floor $dart passed CI and Full with their nightlies"
       continue
     fi
     if [ "${order[0]}" = rules_dart ] && [ "$flutter_age" -lt "$WAIT_DAYS" ]; then
       unreleased="$(next_version rules_dart "$sha")"
       if [ -n "$unreleased" ]; then
         say "rules_flutter: an unreleased change of rules_dart goes first (day $flutter_age of $WAIT_DAYS)"
+        overdue "$m" "it waits for rules_dart"
         continue
       fi
     fi
@@ -203,9 +259,9 @@ on_registry() { # on_registry <module>: the merged versions
     return 1
   fi
 }
-serves_dart() { # the registry has merged that rules_dart version and serves it
-  grep -Fqx "$1" "$tmp/on_registry.rules_dart" &&
-    curl -fsS -o /dev/null "$BCR_URL/modules/ai_rules_dart/$1/source.json"
+serves() { # serves <module> <version>: the registry has merged that version and serves it
+  grep -Fqx "$2" "$tmp/on_registry.$1" &&
+    curl -fsS -o /dev/null "$BCR_URL/modules/ai_$1/$2/source.json"
 }
 registry_tag() { # registry_tag <module>: prints the tag to publish, or nothing
   local m="$1" v="" pull latest
@@ -221,16 +277,38 @@ registry_tag() { # registry_tag <module>: prints the tag to publish, or nothing
   else
     # The newest release whose rules_dart the registry serves. rules_dart may be ahead of it.
     for v in $(released rules_flutter | sort -Vr | head -n 20) ""; do
-      [ -z "$v" ] || ! serves_dart "$(floor_at "rules_flutter-v$v")" || break
+      [ -z "$v" ] || ! serves rules_dart "$(floor_at "rules_flutter-v$v")" || break
     done
     [ -n "$v" ] || { say "registry: rules_flutter: waits until the registry serves the rules_dart of its floor"; return 0; }
   fi
   latest="$(newest <"$tmp/on_registry.$m")"
-  [ -z "$latest" ] || newer "$v" "$latest" || { say "registry: $m: has $latest"; return 0; }
-  if jq -e --arg h "-$m-v$v" 'any(.[]; .headRefName | endswith($h))' "$tmp/pulls" >/dev/null; then
-    say "registry: $m: the pull request of $v was merged or closed, no second one"
+  # Its newest pull request: merged, merged for more than a day, or closed; empty when there is none.
+  pull="$(jq -r --arg h "-$m-v$v" --argjson now "$now" '[.[] | select(.headRefName | endswith($h))][0] // empty
+    | if .state != "MERGED" then "closed \(.url)"
+      elif $now - (.mergedAt | fromdateiso8601) > 86400 then "late \(.url)" else "merged \(.url)" end' "$tmp/pulls")"
+  if [ -n "$latest" ] && ! newer "$v" "$latest"; then
+    say "registry: $m: has $latest"
+    if [ "${pull%% *}" = late ] && ! serves "$m" "$v"; then
+      needs_person "registry: $m: ${pull#* } is merged for more than a day, but the registry does not serve $v"
+    fi
     return 0
   fi
+  case "$pull" in
+    "") ;;
+    closed*)
+      needs_person "registry: $m: ${pull#* } was closed without a merge, so $v stays off the registry: reopen it, or publish the next version"
+      return 0
+      ;;
+    late*)
+      needs_person "registry: $m: ${pull#* } is merged for more than a day, but the registry does not list $v"
+      return 0
+      ;;
+    *)
+      say "registry: $m: the pull request of $v is merged, not listed yet"
+      return 0
+      ;;
+  esac
+  genuine "$m-v$v" || return 0
   ! held "registry-${m#rules_}" "registry: $m" || return 0
   say "registry: $m: publish $v"
   echo "$m-v$v"
@@ -240,7 +318,7 @@ flutter_tag=""
 if [ "${BCR_PUBLISH_ENABLED:-}" = true ]; then
   on_registry rules_dart >"$tmp/on_registry.rules_dart"
   on_registry rules_flutter >"$tmp/on_registry.rules_flutter"
-  gh pr list --repo "$REGISTRY" --author "$FORK_OWNER" --state all --limit 100 --json state,url,isDraft,headRefName >"$tmp/pulls"
+  gh pr list --repo "$REGISTRY" --author "$FORK_OWNER" --state all --limit 100 --json state,url,isDraft,headRefName,mergedAt >"$tmp/pulls"
   : >"$tmp/waits"
   # Through a file: errexit does not reach into "$(...)".
   registry_tag rules_dart >"$tmp/dart_tag"

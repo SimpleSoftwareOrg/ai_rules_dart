@@ -12,6 +12,10 @@
 # The token is PUBLISH_TOKEN of the environment `release`, which only main may use. The name is
 # not free: publish-to-bcr's job reads `secrets.publish_token` in the environment it is given.
 # Without the secret the `token` job says so and nothing is published.
+#
+# The tag comes from outside (anybody with write access can dispatch this), and publish-to-bcr writes
+# it into the environment and the shell of the job with the token. So the `check` job, which has no
+# token, matches it and checks that the release is our own, and only its output is passed on.
 # Off until the repository variable RELEASES_ENABLED is `true`.
 name: Dart Publish to BCR
 on:
@@ -20,6 +24,10 @@ on:
       tag_name:
         required: true
         type: string
+    outputs:
+      attention:
+        description: What waits for a person, or empty
+        value: ${{ jobs.token.outputs.attention }}
   # In case of problems, let release engineers retry by manually dispatching
   # the workflow from the GitHub UI
   workflow_dispatch:
@@ -29,40 +37,70 @@ on:
         required: true
         type: string
 jobs:
-  token:
+  check:
     if: vars.RELEASES_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          # release_check.sh asks whether the tag is on main.
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag_name }}
+        run: bash .github/workflows/release_check.sh rules_dart "$TAG"
+  token:
+    needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
     permissions: {}
     outputs:
       there: ${{ steps.token.outputs.there }}
+      attention: ${{ steps.token.outputs.attention }}
     steps:
       - id: token
         env:
           PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
-          TAG: ${{ inputs.tag_name }}
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
           if [ -n "$PUBLISH_TOKEN" ]; then
-            echo "there=true" >> "$GITHUB_OUTPUT"
+            echo "there=true" >>"$GITHUB_OUTPUT"
           else
-            echo "::warning title=registry skipped::$TAG is not published to the registry: the environment 'release' has no secret PUBLISH_TOKEN (RELEASING.md)"
-            echo "Skipped: the environment \`release\` has no secret \`PUBLISH_TOKEN\`." >> "$GITHUB_STEP_SUMMARY"
+            text="$TAG is not published to the registry: the environment 'release' has no secret PUBLISH_TOKEN (RELEASING.md)"
+            echo "::warning title=registry skipped::$text"
+            echo "attention=$text" >>"$GITHUB_OUTPUT"
+            echo "Skipped: $text" >>"$GITHUB_STEP_SUMMARY"
           fi
   publish:
-    needs: token
+    needs: [check, token]
     if: needs.token.outputs.there == 'true'
     # No timeout-minutes here: GitHub rejects it on jobs that call a reusable
     # workflow.
+    # Pinned to a commit, because this job holds the token.
     uses: bazel-contrib/publish-to-bcr/.github/workflows/publish.yaml@1ae09341a6014e9bea052879c42392ac6b8b632c # v1.7.0
     with:
-      tag_name: ${{ inputs.tag_name }}
+      tag_name: ${{ needs.check.outputs.tag }}
       # The version is the tag without this prefix, and only the module rooted
       # at rules_dart/ is published for this tag.
       tag_prefix: rules_dart-v
       module_roots: rules_dart
       templates_ref: main
       environment: release
+      # The registry's check takes an attestation only from a reusable workflow that was called by a
+      # vX.Y.Z tag, and we call this one and the one that signs the archive by commit. It does not ask
+      # for attestations (its docs/attestations.md: optional). Once a version there has them, every
+      # later one must.
+      attest: false
       # The token's owner is the module's maintainer in the registry, which takes a pull request of
       # a maintainer as approved as soon as it is no draft. So a draft it stays until the maintainer
       # has read it and marks it ready: that click is the review the registry asks for.
@@ -73,9 +111,7 @@ jobs:
       author_name: Mivr
       author_email: 19507580+Mivr@users.noreply.github.com
     permissions:
-      attestations: write
-      contents: write
-      id-token: write
+      contents: read
     secrets:
       # Empty here, where no environment is set: the called job gets the environment's value.
       publish_token: ${{ secrets.PUBLISH_TOKEN }}
