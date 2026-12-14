@@ -1,7 +1,7 @@
 """A three-library chain stays modular and links every module.
 
 Each level of a `dart_library` chain compiles its own sources into a module
-against a package config naming the whole closure. The test pins that shape:
+against a package config naming its own and its direct dependencies' packages. The test pins that shape:
 every level provides a modular kernel and the entry's link consumes all three
 module directories, in dependency order.
 """
@@ -34,8 +34,7 @@ def _chain_no_config_action_test_impl(ctx):
     argv = kernel_actions[0].argv
     records = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--record"]
     names = [r.split("|")[0] for r in records]
-    for want in ctx.attr.want_packages:
-        asserts.true(env, want in names, "the module worker request names package %s" % want)
+    asserts.equals(env, sorted(ctx.attr.want_packages), sorted(names), "the module worker request names the packages its sources may import")
     asserts.true(env, "--packages-file" in argv, "the module worker request names the config it writes")
     outputs = [f.basename for f in kernel_actions[0].outputs.to_list()]
     asserts.true(
@@ -91,7 +90,7 @@ def modular_chain_test_suite(name):
     for level, want in {
         "leaf": ["chain_leaf"],
         "mid": ["chain_mid", "chain_leaf"],
-        "top": ["chain_top", "chain_mid", "chain_leaf"],
+        "top": ["chain_top", "chain_mid"],
     }.items():
         _chain_no_config_action_test(
             name = name + "_" + level + "_no_config_action_test",

@@ -77,7 +77,7 @@ load(
     "DartKernelCycleInfo",
     "LAYERING_FEATURE",
     "add_package_records",
-    "direct_packages",
+    "direct_package_records",
     "lib_has_cross",
     "lib_kernel_base",
     "lib_kernel_facade",
@@ -2062,12 +2062,20 @@ def _library_kernel(ctx, library, compile, options, test_vm = False):
     # and reads library digests: the aspect's fallback compile is registered
     # by several evaluations, which must declare the same outputs.
     library_digests = declare_library_digests(ctx, name, koutline, library.own_srcs) if options.unused_inputs else None
+
+    # With the layering check on, a module's sources name only its own packages and those of its direct
+    # dependencies, so its package config holds these alone. What it reaches through them is in their outlines.
+    check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name
+    direct_records = direct_package_records(deps)
+    module_packages = state.module_packages
+    if check_imports and type(module_packages) == "tuple" and not dep_cross_pkg_srcs:
+        module_packages = (own_records, direct_records)
     excluded = kernel_module_action(
         ctx,
         tools,
         kernel_module_inputs(
             sources = sources,
-            packages = state.module_packages,
+            packages = module_packages,
             dep_kmods = depset(transitive = [graph.dep_outline_inputs, graph.dep_static_outlines]) if closed and not static else graph.dep_outline_closure,
             extra_inputs = dep_cross_pkg_srcs,
             dep_library_digests = dep_library_digests(dep_kernels) if options.unused_inputs else (),
@@ -2083,10 +2091,10 @@ def _library_kernel(ctx, library, compile, options, test_vm = False):
             defines = env.defines,
             define_file = env.define_file,
             droppable = True,
-            check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name,
+            check_imports = check_imports,
             target_label = "//%s:%s" % (ctx.label.package, ctx.label.name),
             own_packages = own_packages(own_records, library.package_name),
-            direct_packages = direct_packages(deps),
+            direct_packages = sorted([record.package_name for record in direct_records]),
             refused_libraries = ctx.attr._refused_dart_libraries[BuildSettingInfo].value if hasattr(ctx.attr, "_refused_dart_libraries") else (),
         ),
         compile,
