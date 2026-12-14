@@ -16,7 +16,6 @@ e2e/web_example/custom_boot/
 e2e/web_example/templates/
 
 # The web runner files the rules ship, copied from Flutter's own template.
-flutter/private/runners/web/
 
 # Test fixtures whose bytes are the point.
 flutter/tests/web_reserved/

@@ -450,6 +450,8 @@ def _registrant_lookup_anchor(ctx):
     ]))
     return anchor
 
+registrant_lookup_anchor = _registrant_lookup_anchor
+
 def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
     # A JIT kernel (debug) is the entry module linked with the closure's modules: there is no other way
     # to build it. AOT (profile, release, `aot = True`) compiles the whole program.

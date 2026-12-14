@@ -1653,7 +1653,10 @@ def compile_flutter_modular_app_kernel(
         platform_dill,
         debug = None,
         native_assets = None,
-        fixes_up_flavour = False):
+        fixes_up_flavour = False,
+        own = None,
+        bootstrap = None,
+        package_name = None):
     """Compiles a Flutter kernel target's entry module and links it with dependency modules and `platform_dill`.
 
     Args:
@@ -1670,13 +1673,18 @@ def compile_flutter_modular_app_kernel(
       native_assets: The program's native-assets mapping (`native_assets.json`), embedded in the entry, or None.
       fixes_up_flavour: Whether the modules are an application's shared ones, which its flavour fixes up
         (`flavour_module_kernels`) before the entry compiles against them and the link links them.
+      own: The program's own `.dart` Files, `main` first; `main` and `srcs` of the rule otherwise.
+      bootstrap: Optional generated File that is the entry point in `main`'s place and imports it.
+      package_name: The `package:` name of `own`; the rule's `package_name` otherwise.
     """
-    own = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
-    sources = [struct(uri = app_main_location(ctx.attr.package_name, lib_root, f).uri, file = f) for f in own]
+    own = own or [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
+    sources = [struct(uri = app_main_location(package_name or ctx.attr.package_name, lib_root, f).uri, file = f) for f in own]
+    if bootstrap:
+        sources = [struct(uri = app_scheme_location(bootstrap).uri, file = bootstrap)] + sources
 
     # A `main` a library in `deps` lists is that library's: the entry names it by the library's
     # `package:` URI and the module compiler links it from that library's module.
-    sources = entry_sources_from_library(sources, entry_point_library(ctx.file.main, module_deps_of(ctx)))
+    sources = entry_sources_from_library(sources, entry_point_library(own[0], module_deps_of(ctx)))
     sources += [struct(uri = app_scheme_location(f).uri, file = f) for f in (debug.files if debug else [])]
     twins = depset(debug.twins) if debug else None
 

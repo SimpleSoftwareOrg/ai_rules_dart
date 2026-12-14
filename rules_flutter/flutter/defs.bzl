@@ -51,7 +51,7 @@ artifacts:
 
 load("@flutter_projects//:index.bzl", "PROJECTS")
 load("//flutter/private:flutter_aot_target.bzl", _flutter_aot_target = "flutter_aot_target")
-load("//flutter/private:flutter_application.bzl", _flutter_application = "flutter_application")
+load("//flutter/private:flutter_application.bzl", "flutter_aot_kernel", _flutter_application = "flutter_application")
 load("//flutter/private:flutter_bundle.bzl", "project_pub_packages", _flutter_pub_packages = "flutter_pub_packages")
 load("//flutter/private:flutter_defines_files.bzl", _dart_defines = "dart_defines")
 load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_test_data")
@@ -113,9 +113,19 @@ def flutter_application(name, package_name = "", defines_files = None, define_fl
     l10n_attach(name, kwargs, PROJECTS)
     project_license(kwargs, PROJECTS)
     project_pub_packages(kwargs)
+    flutter_aot_kernel(
+        name = name + "_android_aot_kernel",
+        package_name = package_name or name,
+        **(kwargs | {"tags": ["manual"], "visibility": ["//visibility:private"]})
+    )
     _flutter_application(
         name = name,
         package_name = package_name or name,
+        aot_kernel = select({
+            Label("//flutter/private:android_dbg"): None,
+            Label("//flutter/private:android"): ":" + name + "_android_aot_kernel",
+            "//conditions:default": None,
+        }),
         **kwargs
     )
 
