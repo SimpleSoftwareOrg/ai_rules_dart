@@ -2,7 +2,7 @@
 """Paired Bazel flows over one generated workspace per arm: `flow.py NAME FLOW ROUNDS ARM=WORKSPACE...`."""
 import glob, gzip, json, math, os, re, statistics as st, subprocess, sys, time
 name, flow, rounds = sys.argv[1], sys.argv[2], int(sys.argv[3]); arms = [a.split("=", 1) for a in sys.argv[4:]]
-ASPECT = ["--aspects=@rules_dart//dart:analyze.bzl%dart_analyze", "--output_groups=" + os.environ.get("GROUPS_", "+dart_analyze,+dart_format")]
+ASPECT = ["--aspects=" + os.environ.get("RULES", "@rules_dart") + "//dart:analyze.bzl%dart_analyze", "--output_groups=" + os.environ.get("GROUPS_", "+dart_analyze,+dart_format")]
 TARGETS = os.environ.get("TARGETS", "//...").split()
 def bz(ws, *a, check=True):
     r = subprocess.run(["bazel", "--host_jvm_args=-Xmx2500m", *a], cwd=ws, capture_output=True, text=True)
@@ -13,6 +13,14 @@ def measure(ws):
     n[0] += 1; prof = f"{ws}/.prof.gz"
     if flow == "analysis": args = ["build", "--nobuild", f"--define=bench_salt=r{n[0]}"]
     elif flow == "restart": bz(ws, "shutdown"); args = ["build"]
+    elif flow in ("cold-touch", "warm-touch"):
+        if flow == "cold-touch": bz(ws, "shutdown")
+        for f in glob.glob(f"{ws}/{os.environ['TOUCH']}"): open(f, "a").write(f"// {n[0]}\n")
+        args = ["build"]
+    elif flow == "baseline-edit":
+        json.dump({**{f"legacy/lib/f{i}.dart": {"comment_references": 2, "public_member_api_docs": 5} for i in range(120)}, "legacy/lib/edited.dart": {"comment_references": n[0]}}, open(f"{ws}/analysis_baseline.json", "w"))
+        args = ["build"]
+    elif flow == "clean": bz(ws, "clean"); args = ["build"]
     elif flow == "touch-all":
         for f in glob.glob(f"{ws}/l*/*/lib/x.dart") + glob.glob(f"{ws}/l*/lib/x.dart"): open(f, "a").write(f"// {n[0]}\n")
         args = ["build"]
@@ -28,11 +36,13 @@ def measure(ws):
     s = [l for l in r.stderr.splitlines() if "processes" in l or "aspect application" in l]
     return m, s
 S = {a: [] for a, _ in arms}; last = {}
+T0 = time.perf_counter(); BUDGET = float(os.environ.get('BUDGET', '1e9'))
 for i in range(rounds):
+    if time.perf_counter() - T0 > BUDGET: print('time budget used up'); break
     for a, ws in (arms if i % 2 == 0 else arms[::-1]):
         m, last[a] = measure(ws); S[a].append(m); print(i, a, {k: round(v, 2) for k, v in m.items()}, flush=True)
 base = arms[0][0]
-rows = [f"### {name}: {flow}, {rounds} alternating rounds", "", f"| arm | metric | median | difference to {base} (median of pairs) | change | IQR of {base} | better in | sign test p |", "|---|---|---|---|---|---|---|---|"]
+rows = [f"### {name}: {flow}, {len(S[base])} alternating rounds", "", f"| arm | metric | median | difference to {base} (median of pairs) | change | IQR of {base} | better in | sign test p |", "|---|---|---|---|---|---|---|---|"]
 for a, _ in arms:
     for k in S[base][0]:
         x, y = [m[k] for m in S[base]], [m[k] for m in S[a]]
