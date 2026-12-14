@@ -450,6 +450,11 @@ _TEST_ATTRS = {
         "package_name",
     )
 } | BUNDLE_ATTRS
+_TEST_ATTRS["_tester_shaders"] = attr.label(
+    doc = "A bundle of nothing for `flutter_tester`: the framework's shaders, compiled once.",
+    default = Label("//flutter/private:tester_shaders"),
+    allow_single_file = True,
+)
 _TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],

@@ -402,6 +402,11 @@ def flutter_bundle(
         for entry in data_assets.to_list():
             args.add("--data-asset", "%s=%s=%s" % (entry.package, entry.name, entry.file.path))
             inputs.append(entry.file)
+    shaders = getattr(ctx.file, "_tester_shaders", None)
+    if shaders and target_platform == "tester":
+        # The framework's shaders, compiled once for every test: the same bytes.
+        args.add("--framework-shaders", shaders.path + "/shaders")
+        inputs.append(shaders)
     if native_assets_manifest:
         args.add("--native-assets-manifest", native_assets_manifest.path)
         inputs.append(native_assets_manifest)
