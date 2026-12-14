@@ -8,14 +8,13 @@ load(
     "declare_hooks",
     "register_hook_actions",
 )
-load("//dart/private:build_settings.bzl", "EXTRA_DART_DEFINES_ATTR", "native_defines_reset")
+load("//dart/private:build_settings.bzl", "MODULE_SETTINGS_ATTR", "native_defines_reset")
 load("//dart/private:common.bzl", "PACKAGE_IDENTITY_ATTRS", "resolve_package_identity")
 load("//dart/private:coverage_map.bzl", "forward_origins")
 load("//dart/private:dart_info.bzl", "dart_info", "dart_info_multi", "package_lib_prefix")
 load("//dart/private:dart_info_params.bzl", "dart_package_identity")
 load(
     "//dart/private:dart_kernel.bzl",
-    "KERNEL_MODULE_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
     "library_kernel_info",
 )
@@ -588,14 +587,14 @@ package, as pub requires.""",
         "version": attr.string(
             doc = "The package's own version, as resolved by pub (e.g. `2.2.0`). Set automatically by `pub.package()` / `pub.from_lock()`; leave it empty on hand-written targets, which have no resolved version to state. Its only use is agreement checking: when one package name arrives twice — two pub hubs each supplying `ffi`, say — a build whose two records name different versions would otherwise compile against whichever came first in dependency order, silently ignoring the other. Two *known*, differing versions fail the build; an empty one never conflicts.",
         ),
-    } | PACKAGE_IDENTITY_ATTRS | KERNEL_MODULE_ATTRS | {
+    } | PACKAGE_IDENTITY_ATTRS | MODULE_SETTINGS_ATTR | {
         "_kernel_link": attr.label(
             doc = "The tool that links the shared base kernel of `package:test`, for a library that may be that package.",
             default = _kernel_link_default,
             executable = True,
             cfg = "exec",
         ),
-    } | EXTRA_DART_DEFINES_ATTR | BUILD_HOOK_ATTRS,
+    } | BUILD_HOOK_ATTRS,
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     fragments = BUILD_HOOK_FRAGMENTS,
     doc = "Collects Dart sources and propagates dependency information via `DartInfo`. Consumers co-locate generated sources. A package with a build hook (`build_hook`) runs it, through the Dart SDK's hook runner, for each target an app depending on it is built for.",

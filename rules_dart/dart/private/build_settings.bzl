@@ -68,6 +68,25 @@ dart_defines_flag = rule(
           "on a key collision.",
 )
 
+DartModuleSettingsInfo = provider(
+    doc = "The build settings every library module compiles with, read once per configuration (`module_settings.bzl`).",
+    fields = {
+        "executable_defines": "list[str]: `//dart/private:executable_dart_defines`.",
+        "flagfile": "File: the defines file of `//dart/private:executable_dart_defines_file`, or None.",
+        "extra_defines": "list[str]: `//dart:extra_dart_defines`.",
+        "closed_outlines": "bool: `//dart:closed_outlines`.",
+        "refused_libraries": "list[str]: `//dart:refused_dart_libraries`.",
+    },
+)
+
+MODULE_SETTINGS_ATTR = {
+    "_module_settings": attr.label(
+        doc = "The settings a library module compiles with, as one dependency.",
+        default = Label("//dart/private:module_settings"),
+        providers = [DartModuleSettingsInfo],
+    ),
+}
+
 EXTRA_DART_DEFINES_ATTR = {
     "_extra_dart_defines": attr.label(
         doc = "The //dart:extra_dart_defines build setting, appended after the target's own `defines`.",
@@ -131,6 +150,10 @@ def refused_library_args(ctx):
     Returns:
       The list of `dart:<name>` entries, empty by default.
     """
+    if hasattr(ctx.attr, "_module_settings"):
+        return ctx.attr._module_settings[DartModuleSettingsInfo].refused_libraries
+    if not hasattr(ctx.attr, "_refused_dart_libraries"):
+        return []
     return ctx.attr._refused_dart_libraries[BuildSettingInfo].value
 
 def global_dart_defines(ctx):
@@ -142,6 +165,8 @@ def global_dart_defines(ctx):
     Returns:
       The list of `KEY` or `KEY=VALUE` strings.
     """
+    if hasattr(ctx.attr, "_module_settings"):
+        return ctx.attr._module_settings[DartModuleSettingsInfo].extra_defines
     if not hasattr(ctx.attr, "_extra_dart_defines"):
         return []
     return ctx.attr._extra_dart_defines[BuildSettingInfo].value
@@ -374,6 +399,9 @@ def executable_dart_defines(ctx):
     Returns:
       struct(defines, flagfile): the canonical defines and the defines File (or None).
     """
+    if hasattr(ctx.attr, "_module_settings"):
+        settings = ctx.attr._module_settings[DartModuleSettingsInfo]
+        return struct(defines = settings.executable_defines, flagfile = settings.flagfile)
     if not hasattr(ctx.attr, "_executable_dart_defines"):
         return struct(defines = [], flagfile = None)
     return struct(

@@ -9,6 +9,7 @@ functions and every caller of each.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("//dart/private:build_settings.bzl", "DartModuleSettingsInfo")
 load("//dart/private:common.bzl", "STABLE_SCHEME")
 
 visibility(["//dart/..."])
@@ -38,6 +39,8 @@ def library_closed_outlines(ctx):
     Returns:
       The `//dart:closed_outlines` value, False when the context has none.
     """
+    if hasattr(ctx.attr, "_module_settings"):
+        return ctx.attr._module_settings[DartModuleSettingsInfo].closed_outlines
     return hasattr(ctx.attr, "_closed_outlines") and ctx.attr._closed_outlines[BuildSettingInfo].value
 
 def library_vm_product(ctx):

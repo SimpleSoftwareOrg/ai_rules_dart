@@ -50,6 +50,7 @@ load("//dart/private:aot_tool.bzl", "aot_tool_launch")
 load(
     "//dart/private:build_settings.bzl",
     "EXECUTABLE_DEFINES_ATTRS",
+    "refused_library_args",
     "EXTRA_DART_DEFINES_ATTR",
     "REFUSED_DART_LIBRARIES_ATTR",
     "canonical_dart_defines",
@@ -2100,7 +2101,7 @@ def _library_kernel(ctx, library, compile, options, test_vm = False):
             target_label = "//%s:%s" % (ctx.label.package, ctx.label.name),
             own_packages = own_packages(own_records, library.package_name),
             direct_packages = sorted([record.package_name for record in direct_records]),
-            refused_libraries = ctx.attr._refused_dart_libraries[BuildSettingInfo].value if hasattr(ctx.attr, "_refused_dart_libraries") else (),
+            refused_libraries = refused_library_args(ctx),
         ),
         compile,
     )

@@ -4,6 +4,7 @@ load(":build_hooks.bzl", "hook_cc_toolchain", "hook_target_platform")
 load(":build_settings.bzl", "no_dart_defines")
 load(":dart_analyze_aspect.bzl", "dart_analysis_config")
 load(":dart_analyzer_summary.bzl", "analyzer_sdk_summary")
+load(":module_settings.bzl", "module_settings")
 
 # The SDK's own library summary, read by every analyzer-summary action. Built
 # once per SDK, and only when an action needs it: `manual`, so a wildcard build
@@ -46,6 +47,23 @@ bool_setting(
     scope = "target",
     tags = ["manual"],
     visibility = ["//visibility:public"],
+)
+
+# The settings a library module reads, one dependency in place of five (`module_settings.bzl`).
+module_settings(
+    name = "module_settings",
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "module_settings_bzl",
+    srcs = ["module_settings.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":build_settings",
+        ":kernel_params",
+        "@bazel_skylib//rules:common_settings",
+    ],
 )
 
 # The environment of the executable whose closure is being built: its own
@@ -563,6 +581,7 @@ bzl_library(
     srcs = ["kernel_params.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":build_settings",
         ":common",
         "@bazel_skylib//rules:common_settings",
     ],

@@ -1,0 +1,219 @@
+diff --git a/rules_dart/dart/private/BUILD.bazel b/rules_dart/dart/private/BUILD.bazel
+index 4fb64f7d2..0dfac301a 100644
+--- a/rules_dart/dart/private/BUILD.bazel
++++ b/rules_dart/dart/private/BUILD.bazel
+@@ -4,6 +4,7 @@ load(":build_hooks.bzl", "hook_cc_toolchain", "hook_target_platform")
+ load(":build_settings.bzl", "no_dart_defines")
+ load(":dart_analyze_aspect.bzl", "dart_analysis_config")
+ load(":dart_analyzer_summary.bzl", "analyzer_sdk_summary")
++load(":module_settings.bzl", "module_settings")
+ 
+ # The SDK's own library summary, read by every analyzer-summary action. Built
+ # once per SDK, and only when an action needs it: `manual`, so a wildcard build
+@@ -48,6 +49,23 @@ bool_setting(
+     visibility = ["//visibility:public"],
+ )
+ 
++# The settings a library module reads, one dependency in place of five (`module_settings.bzl`).
++module_settings(
++    name = "module_settings",
++    visibility = ["//visibility:public"],
++)
++
++bzl_library(
++    name = "module_settings_bzl",
++    srcs = ["module_settings.bzl"],
++    visibility = ["//visibility:public"],
++    deps = [
++        ":build_settings",
++        ":kernel_params",
++        "@bazel_skylib//rules:common_settings",
++    ],
++)
++
+ # The environment of the executable whose closure is being built: its own
+ # defines (a Flutter app adds its flavor), canonical order, and its defines file.
+ # Written by the executable's `deps` transition and reset to the defaults on
+@@ -563,6 +581,7 @@ bzl_library(
+     srcs = ["kernel_params.bzl"],
+     visibility = ["//visibility:public"],
+     deps = [
++        ":build_settings",
+         ":common",
+         "@bazel_skylib//rules:common_settings",
+     ],
+diff --git a/rules_dart/dart/private/build_settings.bzl b/rules_dart/dart/private/build_settings.bzl
+index 7cd5085f7..bc9d696ce 100644
+--- a/rules_dart/dart/private/build_settings.bzl
++++ b/rules_dart/dart/private/build_settings.bzl
+@@ -68,6 +68,25 @@ dart_defines_flag = rule(
+           "on a key collision.",
+ )
+ 
++DartModuleSettingsInfo = provider(
++    doc = "The build settings every library module compiles with, read once per configuration (`module_settings.bzl`).",
++    fields = {
++        "executable_defines": "list[str]: `//dart/private:executable_dart_defines`.",
++        "flagfile": "File: the defines file of `//dart/private:executable_dart_defines_file`, or None.",
++        "extra_defines": "list[str]: `//dart:extra_dart_defines`.",
++        "closed_outlines": "bool: `//dart:closed_outlines`.",
++        "refused_libraries": "list[str]: `//dart:refused_dart_libraries`.",
++    },
++)
++
++MODULE_SETTINGS_ATTR = {
++    "_module_settings": attr.label(
++        doc = "The settings a library module compiles with, as one dependency.",
++        default = Label("//dart/private:module_settings"),
++        providers = [DartModuleSettingsInfo],
++    ),
++}
++
+ EXTRA_DART_DEFINES_ATTR = {
+     "_extra_dart_defines": attr.label(
+         doc = "The //dart:extra_dart_defines build setting, appended after the target's own `defines`.",
+@@ -131,6 +150,10 @@ def refused_library_args(ctx):
+     Returns:
+       The list of `dart:<name>` entries, empty by default.
+     """
++    if hasattr(ctx.attr, "_module_settings"):
++        return ctx.attr._module_settings[DartModuleSettingsInfo].refused_libraries
++    if not hasattr(ctx.attr, "_refused_dart_libraries"):
++        return []
+     return ctx.attr._refused_dart_libraries[BuildSettingInfo].value
+ 
+ def global_dart_defines(ctx):
+@@ -142,6 +165,8 @@ def global_dart_defines(ctx):
+     Returns:
+       The list of `KEY` or `KEY=VALUE` strings.
+     """
++    if hasattr(ctx.attr, "_module_settings"):
++        return ctx.attr._module_settings[DartModuleSettingsInfo].extra_defines
+     if not hasattr(ctx.attr, "_extra_dart_defines"):
+         return []
+     return ctx.attr._extra_dart_defines[BuildSettingInfo].value
+@@ -374,6 +399,9 @@ def executable_dart_defines(ctx):
+     Returns:
+       struct(defines, flagfile): the canonical defines and the defines File (or None).
+     """
++    if hasattr(ctx.attr, "_module_settings"):
++        settings = ctx.attr._module_settings[DartModuleSettingsInfo]
++        return struct(defines = settings.executable_defines, flagfile = settings.flagfile)
+     if not hasattr(ctx.attr, "_executable_dart_defines"):
+         return struct(defines = [], flagfile = None)
+     return struct(
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index 68da922f6..66ba37a69 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -50,6 +50,7 @@ load("//dart/private:aot_tool.bzl", "aot_tool_launch")
+ load(
+     "//dart/private:build_settings.bzl",
+     "EXECUTABLE_DEFINES_ATTRS",
++    "refused_library_args",
+     "EXTRA_DART_DEFINES_ATTR",
+     "REFUSED_DART_LIBRARIES_ATTR",
+     "canonical_dart_defines",
+@@ -2100,7 +2101,7 @@ def _library_kernel(ctx, library, compile, options, test_vm = False):
+             target_label = "//%s:%s" % (ctx.label.package, ctx.label.name),
+             own_packages = own_packages(own_records, library.package_name),
+             direct_packages = sorted([record.package_name for record in direct_records]),
+-            refused_libraries = ctx.attr._refused_dart_libraries[BuildSettingInfo].value if hasattr(ctx.attr, "_refused_dart_libraries") else (),
++            refused_libraries = refused_library_args(ctx),
+         ),
+         compile,
+     )
+diff --git a/rules_dart/dart/private/dart_library.bzl b/rules_dart/dart/private/dart_library.bzl
+index 99d48bf10..163d51d5b 100644
+--- a/rules_dart/dart/private/dart_library.bzl
++++ b/rules_dart/dart/private/dart_library.bzl
+@@ -8,14 +8,13 @@ load(
+     "declare_hooks",
+     "register_hook_actions",
+ )
+-load("//dart/private:build_settings.bzl", "EXTRA_DART_DEFINES_ATTR", "native_defines_reset")
++load("//dart/private:build_settings.bzl", "MODULE_SETTINGS_ATTR", "native_defines_reset")
+ load("//dart/private:common.bzl", "PACKAGE_IDENTITY_ATTRS", "resolve_package_identity")
+ load("//dart/private:coverage_map.bzl", "forward_origins")
+ load("//dart/private:dart_info.bzl", "dart_info", "dart_info_multi", "package_lib_prefix")
+ load("//dart/private:dart_info_params.bzl", "dart_package_identity")
+ load(
+     "//dart/private:dart_kernel.bzl",
+-    "KERNEL_MODULE_ATTRS",
+     "MODULAR_KERNEL_TOOLCHAINS",
+     "library_kernel_info",
+ )
+@@ -588,14 +587,14 @@ package, as pub requires.""",
+         "version": attr.string(
+             doc = "The package's own version, as resolved by pub (e.g. `2.2.0`). Set automatically by `pub.package()` / `pub.from_lock()`; leave it empty on hand-written targets, which have no resolved version to state. Its only use is agreement checking: when one package name arrives twice — two pub hubs each supplying `ffi`, say — a build whose two records name different versions would otherwise compile against whichever came first in dependency order, silently ignoring the other. Two *known*, differing versions fail the build; an empty one never conflicts.",
+         ),
+-    } | PACKAGE_IDENTITY_ATTRS | KERNEL_MODULE_ATTRS | {
++    } | PACKAGE_IDENTITY_ATTRS | MODULE_SETTINGS_ATTR | {
+         "_kernel_link": attr.label(
+             doc = "The tool that links the shared base kernel of `package:test`, for a library that may be that package.",
+             default = _kernel_link_default,
+             executable = True,
+             cfg = "exec",
+         ),
+-    } | EXTRA_DART_DEFINES_ATTR | BUILD_HOOK_ATTRS,
++    } | BUILD_HOOK_ATTRS,
+     toolchains = MODULAR_KERNEL_TOOLCHAINS,
+     fragments = BUILD_HOOK_FRAGMENTS,
+     doc = "Collects Dart sources and propagates dependency information via `DartInfo`. Consumers co-locate generated sources. A package with a build hook (`build_hook`) runs it, through the Dart SDK's hook runner, for each target an app depending on it is built for.",
+diff --git a/rules_dart/dart/private/kernel_params.bzl b/rules_dart/dart/private/kernel_params.bzl
+index 2b004b6a2..61359d184 100644
+--- a/rules_dart/dart/private/kernel_params.bzl
++++ b/rules_dart/dart/private/kernel_params.bzl
+@@ -9,6 +9,7 @@ functions and every caller of each.
+ """
+ 
+ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
++load("//dart/private:build_settings.bzl", "DartModuleSettingsInfo")
+ load("//dart/private:common.bzl", "STABLE_SCHEME")
+ 
+ visibility(["//dart/..."])
+@@ -38,6 +39,8 @@ def library_closed_outlines(ctx):
+     Returns:
+       The `//dart:closed_outlines` value, False when the context has none.
+     """
++    if hasattr(ctx.attr, "_module_settings"):
++        return ctx.attr._module_settings[DartModuleSettingsInfo].closed_outlines
+     return hasattr(ctx.attr, "_closed_outlines") and ctx.attr._closed_outlines[BuildSettingInfo].value
+ 
+ def library_vm_product(ctx):
+diff --git a/rules_dart/dart/private/module_settings.bzl b/rules_dart/dart/private/module_settings.bzl
+new file mode 100644
+index 000000000..c40138b3d
+--- /dev/null
++++ b/rules_dart/dart/private/module_settings.bzl
+@@ -0,0 +1,30 @@
++"""The build settings a library module reads, behind one target per configuration."""
++
++load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
++load(
++    "//dart/private:build_settings.bzl",
++    "DartModuleSettingsInfo",
++    "EXECUTABLE_DEFINES_ATTRS",
++    "EXTRA_DART_DEFINES_ATTR",
++    "REFUSED_DART_LIBRARIES_ATTR",
++    "executable_dart_defines",
++)
++load("//dart/private:kernel_params.bzl", "CLOSED_OUTLINES_ATTR")
++
++visibility(["//dart/..."])
++
++def _module_settings_impl(ctx):
++    own = executable_dart_defines(ctx)
++    return [DartModuleSettingsInfo(
++        executable_defines = own.defines,
++        flagfile = own.flagfile,
++        extra_defines = ctx.attr._extra_dart_defines[BuildSettingInfo].value,
++        closed_outlines = ctx.attr._closed_outlines[BuildSettingInfo].value,
++        refused_libraries = ctx.attr._refused_dart_libraries[BuildSettingInfo].value,
++    )]
++
++module_settings = rule(
++    implementation = _module_settings_impl,
++    attrs = EXTRA_DART_DEFINES_ATTR | EXECUTABLE_DEFINES_ATTRS | CLOSED_OUTLINES_ATTR | REFUSED_DART_LIBRARIES_ATTR,
++    doc = "Reads the build settings of library modules once, so a library has one dependency in their place.",
++)
