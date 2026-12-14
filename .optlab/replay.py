@@ -170,12 +170,14 @@ def run(o):
         cmd[n] = [os.path.join(execroot, rt or o.runtime), t] + o.flag
     fr = {n: frames(reqs, n, drop.get(n)) for n in names}
     S = {n: [] for n in names}; os.makedirs("optlab-out", exist_ok=True)
+    T0 = time.perf_counter()
     for i in range(o.rounds + o.warmup):
+        if o.budget and time.perf_counter() - T0 > o.budget: print('time budget used up'); break
         for n in (names if i % 2 == 0 else names[::-1]):
             x = one(n, cmd[n], fr[n], reqs, execroot, f"optlab-out/{o.name}.{n}.log")
             if i >= o.warmup: S[n].append(x)
     base = names[0]; ref = tree(f"{execroot}/_optlab/{base}")
-    rows = [f"### {o.name}: {len(reqs)} requests, one worker, {o.rounds} alternating rounds ({o.warmup} warm-up)", "",
+    rows = [f"### {o.name}: {len(reqs)} requests, one worker, {len(S[base])} alternating rounds ({o.warmup} warm-up)", "",
             "| arm | metric | median | against " + base + " (median of pairs) | change | spread of " + base + " (IQR) | faster in | sign test p |", "|---|---|---|---|---|---|---|---|"]
     mn = sorted({r["mnemonic"] for r in reqs})
     def metric(x, m):
@@ -229,5 +231,5 @@ for nm in ("run", "perf"):
     r = sub.add_parser(nm); r.add_argument("--name", required=True); r.add_argument("--requests", required=True); r.add_argument("--execroot", required=True)
     r.add_argument("--runtime"); r.add_argument("--arm", action="append", required=True); r.add_argument("--flag", action="append", default=[])
     r.add_argument("--drop", action="append", default=[]); r.add_argument("--rounds", type=int, default=5); r.add_argument("--warmup", type=int, default=1)
-    r.add_argument("--mnemonics"); r.add_argument("--again", type=int, default=0); r.add_argument("--limit", type=int, default=0)
+    r.add_argument("--mnemonics"); r.add_argument("--budget", type=float, default=0); r.add_argument("--again", type=int, default=0); r.add_argument("--limit", type=int, default=0)
 o = p.parse_args(); {"capture": capture, "run": run, "perf": perf}[o.mode](o)
