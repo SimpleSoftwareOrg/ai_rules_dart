@@ -23,7 +23,8 @@ void main() {
     final String a = module('${tmp.path}/a', {'outline': 'outline.dill'});
     final InputModules modules = expandInputModules([a]);
     expect(modules.dirs, [a]);
-    expect(modules.carriedBy(a), [a]);
+    expect(modules.carrier, {a: a});
+    expect(modules.carriersOf((_) => true), isEmpty);
   });
 
   test('carried modules follow the declared ones, once each', () {
@@ -39,10 +40,12 @@ void main() {
     });
     final InputModules modules = expandInputModules([a, b]);
     expect(modules.dirs, [a, b, '$a/closure/cc', '$a/closure/dd']);
-    expect(modules.carrier['$a/closure/dd'], a);
     expect(modules.ids['$a/closure/cc'], 'cc');
-    expect(modules.carriedBy(a), [a, '$a/closure/cc', '$a/closure/dd']);
-    expect(modules.carriedBy(b), [b]);
+    expect(modules.carrier['$a/closure/cc'], a);
+    expect(modules.carrier['$a/closure/dd'], a);
+    expect(modules.carriersOf((_) => true), {a});
+    expect(modules.carriersOf((dir) => dir.endsWith('/dd')), {a});
+    expect(modules.carriersOf((dir) => dir == a || dir == b), isEmpty);
   });
 
   group('the modules an outline reaches', () {
