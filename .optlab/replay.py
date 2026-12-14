@@ -44,8 +44,12 @@ def capture(o):
     for a in d["actions"]:
         if not re.fullmatch(o.mnemonics, a["mnemonic"]): continue
         outs = [art[i] for i in a["outputIds"]]
-        params = a.get("paramFiles", [])
-        if not params: continue
+        # aquery spells the whole command out, flag file included: the tool is the last program file before its arguments
+        # (`paramFiles` holds parameter files of other actions, such as the layout manifest).
+        argv = a["arguments"]; at = next((i for i, x in enumerate(argv[:8]) if re.search(r"\.(aot|dill|snapshot|jit)$", x)), None)
+        if at is None: print("no tool in", argv[:6]); continue
+        args = argv[at + 1:]
+        if args[-1:] and args[-1].startswith("@"): sys.exit(f"aquery left a flag file in {a['mnemonic']}: {args[-1]}")
         inputs = expand(a.get("inputDepSetIds", []))
         full = []
         for p in sorted(set(inputs)):
@@ -54,10 +58,10 @@ def capture(o):
             else: full.append(p)
         ins = [(p, digest(p)) for p in full]
         ins = [(p, h) for p, h in ins if h]
-        s = stats[a["mnemonic"]]; s[0] += 1; s[1] += len(ins); s[2] += sum(len(x) + 1 for x in params[0]["arguments"])
-        reqs.append({"mnemonic": a["mnemonic"], "args": params[0]["arguments"], "outs": outs, "trees": [x for x in outs if x in trees], "inputs": ins,
-                     "launch": [x for x in a["arguments"] if not x.startswith("@")],
-                     "env": {e["key"]: e["value"] for e in a.get("environmentVariables", [])}})
+        s = stats[a["mnemonic"]]; s[0] += 1; s[1] += len(ins); s[2] += sum(len(x) + 1 for x in args)
+        reqs.append({"mnemonic": a["mnemonic"], "args": args, "outs": outs, "trees": [x for x in outs if x in trees], "inputs": ins,
+                     "launch": argv[:at + 1],
+                     "env": {e["key"]: e.get("value", "") for e in a.get("environmentVariables", [])}})
     order = {"DartAnalyzerSummary": 0, "DartAnalyzerSummaryBig": 0}
     reqs.sort(key=lambda r: (order.get(r["mnemonic"], 1), sum(x == "--summary" for x in r["args"]), r["outs"][0]))
     json.dump(reqs, open(o.out, "w"))
@@ -161,18 +165,23 @@ def run(o):
     reqs = json.load(open(o.requests)); o.runtime = o.runtime or reqs[0]["launch"][0]; execroot = o.execroot
     if o.mnemonics: reqs = [r for r in reqs if re.fullmatch(o.mnemonics, r["mnemonic"])]
     if o.limit: reqs = reqs[: o.limit]
+    if o.again: reqs = reqs + [dict(r, mnemonic=r["mnemonic"] + "-again") for r in reqs] * o.again
     arms = [a.split("=", 1) for a in o.arm]; names = [a for a, _ in arms]
     drop = dict(x.split("=", 1) for x in o.drop)
     cmd = {}
-    for n, tool in arms: cmd[n] = [os.path.join(execroot, o.runtime), tool] + o.flag
+    for n, tool in arms:
+        rt, _, t = tool.rpartition("::")
+        cmd[n] = [os.path.join(execroot, rt or o.runtime), t] + o.flag
     fr = {n: frames(reqs, n, drop.get(n)) for n in names}
     S = {n: [] for n in names}; os.makedirs("optlab-out", exist_ok=True)
+    T0 = time.perf_counter()
     for i in range(o.rounds + o.warmup):
+        if o.budget and time.perf_counter() - T0 > o.budget: print('time budget used up'); break
         for n in (names if i % 2 == 0 else names[::-1]):
             x = one(n, cmd[n], fr[n], reqs, execroot, f"optlab-out/{o.name}.{n}.log")
             if i >= o.warmup: S[n].append(x)
     base = names[0]; ref = tree(f"{execroot}/_optlab/{base}")
-    rows = [f"### {o.name}: {len(reqs)} requests, one worker, {o.rounds} alternating rounds ({o.warmup} warm-up)", "",
+    rows = [f"### {o.name}: {len(reqs)} requests, one worker, {len(S[base])} alternating rounds ({o.warmup} warm-up)", "",
             "| arm | metric | median | against " + base + " (median of pairs) | change | spread of " + base + " (IQR) | faster in | sign test p |", "|---|---|---|---|---|---|---|---|"]
     mn = sorted({r["mnemonic"] for r in reqs})
     def metric(x, m):
@@ -185,7 +194,7 @@ def run(o):
             d = [y - x for x, y in zip(a, b)]; win = sum(v < 0 for v in d); nz = [v for v in d if v]; k = len(nz)
             e = max(win, k - win); pv = min(1, 2 * sum(math.comb(k, j) for j in range(e, k + 1)) / 2 ** k) if k else 1
             q = st.quantiles(a, n=4) if len(a) > 1 else [a[0]] * 3
-            rows.append(f"| {n} | {m} | {st.median(b):.3f} | {st.median(d):+.3f} | {100 * st.median(d) / st.median(a):+.1f}% | {q[2] - q[0]:.3f} | {win}/{len(d)} | {pv:.3f} |")
+            rows.append(f"| {n} | {m} | {st.median(b):.3f} | {st.median(d):+.3f} | {100 * st.median(d) / (st.median(a) or 1):+.1f}% | {q[2] - q[0]:.3f} | {win}/{len(d)} | {pv:.3f} |")
     rows.append("")
     for n in names:
         bad = sum(c != 0 for c, _ in S[n][-1]["codes"])
@@ -203,6 +212,7 @@ def run(o):
             rows += ["", f"Phases of {m} in the last round, seconds over all its requests:", "", "| arm | " + " | ".join(keys) + " |", "|---" * (len(keys) + 1) + "|"]
             for n in names: rows.append(f"| {n} | " + " | ".join(f"{ph[n][m].get(k, 0):.2f}" for k in keys) + " |")
     emit("\n".join(rows) + "\n")
+    if all(c != 0 for c, _ in S[base][-1]["codes"]): sys.exit("every request failed: nothing was measured")
     json.dump({n: [{k: v for k, v in x.items() if k != "codes"} for x in S[n]] for n in names}, open(f"optlab-out/{o.name}.json", "w"))
 
 def perf(o):
@@ -226,5 +236,5 @@ for nm in ("run", "perf"):
     r = sub.add_parser(nm); r.add_argument("--name", required=True); r.add_argument("--requests", required=True); r.add_argument("--execroot", required=True)
     r.add_argument("--runtime"); r.add_argument("--arm", action="append", required=True); r.add_argument("--flag", action="append", default=[])
     r.add_argument("--drop", action="append", default=[]); r.add_argument("--rounds", type=int, default=5); r.add_argument("--warmup", type=int, default=1)
-    r.add_argument("--mnemonics"); r.add_argument("--limit", type=int, default=0)
+    r.add_argument("--mnemonics"); r.add_argument("--budget", type=float, default=0); r.add_argument("--again", type=int, default=0); r.add_argument("--limit", type=int, default=0)
 o = p.parse_args(); {"capture": capture, "run": run, "perf": perf}[o.mode](o)
