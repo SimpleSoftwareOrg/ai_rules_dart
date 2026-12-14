@@ -337,8 +337,9 @@ def build_runner_targets(name, hub, version, builder_packages):
         # A builder's dependency may ship a build hook (drift_dev's sqlite3):
         # code generation never loads native code.
         code_assets_from_deps = False,
-        compile_mode = "kernel",
-        launcher = True,
+        # As `build_runner` compiles its own build script: a JIT runner spends
+        # the first seconds of every worker compiling the analyzer.
+        compile_mode = "aot-snapshot",
         visibility = ["//visibility:public"],
         deps = [":runner_lib"] + ["//:" + p for p in sorted(builder_packages.keys())],
     )

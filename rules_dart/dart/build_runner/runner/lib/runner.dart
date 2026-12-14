@@ -150,7 +150,7 @@ class _Request {
   _Request(this.execRoot);
 
   static _Request parse(List<String> args, String execRoot) {
-    String abs(String path) => p.normalize(p.join(execRoot, path));
+    String abs(String path) => _absolute(execRoot, path);
     final r = _Request(execRoot);
     for (var i = 0; i < args.length; i++) {
       final a = args[i];
@@ -222,6 +222,12 @@ class _Request {
     return r;
   }
 }
+
+/// [path] against [execRoot], normalized. A worker gets the same paths in every
+/// request, twice in each (arguments and digests).
+String _absolute(String execRoot, String path) =>
+    _absolutePaths[path] ??= p.normalize(p.join(execRoot, path));
+final _absolutePaths = <String, String>{};
 
 class _PackageDir {
   final String package;
@@ -317,7 +323,7 @@ class _Runner {
       final digests = <String, String>{};
       for (final input in (request['inputs'] as List? ?? const [])) {
         final map = input as Map<String, Object?>;
-        digests[p.normalize(p.join(_execRoot, map['path'] as String))] =
+        digests[_absolute(_execRoot, map['path'] as String)] =
             (map['digest'] as String?) ?? '';
       }
       _Response response;
@@ -619,32 +625,36 @@ class _PackageModel {
       addDir(d.package, d.dir);
     }
 
-    // Each input belongs to the package with the longest matching directory.
-    final roots = [
-      for (final e in dirs.entries)
-        for (final d in e.value) MapEntry(e.key, d),
-    ]..sort((a, b) => b.value.length.compareTo(a.value.length));
-    final assets = <String, AssetId>{};
-    for (final input in request.inputs) {
-      MapEntry<String, String>? owner;
-      for (final r in roots) {
-        if (p.isWithin(r.value, input)) {
-          owner = r;
-          break;
-        }
+    // Each input belongs to the package with the longest matching directory:
+    // the first package directory on the way up from the file.
+    final owners = <String, String>{};
+    for (final e in dirs.entries) {
+      for (final dir in e.value) {
+        owners.putIfAbsent(dir, () => e.key);
       }
-      if (owner == null) continue;
-      final rel = p.posix.joinAll(p.split(p.relative(input, from: owner.value)));
-      assets[input] = AssetId(owner.key, rel);
+    }
+    // Files share directories, so each directory is walked up from once.
+    final packageDirOf = <String, String?>{};
+    String? findPackageDir(String dir) => packageDirOf.putIfAbsent(dir, () {
+      if (owners.containsKey(dir)) return dir;
+      final parent = p.dirname(dir);
+      return parent == dir ? null : findPackageDir(parent);
+    });
+    final assets = <String, AssetId>{};
+    final paths = <AssetId, String>{};
+    for (final input in request.inputs) {
+      final dir = findPackageDir(p.dirname(input));
+      if (dir == null) continue;
+      // Both are normalized, so what follows the directory is the asset path.
+      final rel = input.substring(dir.endsWith(p.separator) ? dir.length : dir.length + 1);
+      final id = AssetId(owners[dir]!, p.separator == '/' ? rel : rel.replaceAll(p.separator, '/'));
+      assets[input] = id;
+      paths.putIfAbsent(id, () => input);
     }
 
     String? inputText(String package, String path) {
-      for (final e in assets.entries) {
-        if (e.value.package == package && e.value.path == path) {
-          return File(e.key).readAsStringSync();
-        }
-      }
-      return null;
+      final file = paths[AssetId(package, path)];
+      return file == null ? null : File(file).readAsStringSync();
     }
 
     final graph = json.decode(File(request.packageGraph!).readAsStringSync())
