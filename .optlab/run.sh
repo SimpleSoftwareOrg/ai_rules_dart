@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Android integration tests: a cold emulator boot per test against a saved snapshot; then the whole test.
+# Android debug: kernel packed directly, signing in place, no interface jars of pinned jars.
 ANDROID=1; source "$HEAD/.optlab/lib/driver.sh"
-part android-boot - 900
-part android-test-time - 1300
+part apk-kernel-direct apk-kernel-direct 840
+part apk-sign-in-place apk-sign-in-place 600
+part no-ijar no-ijar 840
 finish

@@ -10,5 +10,5 @@ python3 "$L/multi.py" "Clean debug build, Java and Kotlin compiles and interface
   "bazel build -c dbg --profile=$O/\$(echo \$PWD | md5sum | cut -c1-6).json.gz //:app //:app_apk"
 for v in $VARIANTS; do cd "${v#*=}"; f="$O/$(echo $PWD | md5sum | cut -c1-6).json.gz"; echo "#### ${v%%=*}: last round" | sum; python3 "$L/prof.py" "$f" | head -14 | sum; done
 K=android/app/src/main/kotlin/dev/rdf/counter/MainActivity.kt
-for v in $VARIANTS; do cd "${v#*=}"; echo 'class Extra { fun f(): Int = 0 }' >> $K; done
-python3 "$L/multi.py" "Kotlin edit, split APKs, warm" 10 3 "sed -i \"s|fun f(): Int = .*|fun f(): Int = \$RANDOM }|\" $K" "bazel build --disk_cache= -c dbg //:app"
+for v in $VARIANTS; do cd "${v#*=}"; bazel shutdown; echo 'class Extra { fun f(): Int = 0 }' >> $K; done
+python3 "$L/blocks.py" "Kotlin edit, split APKs, warm" 10 3 "sed -i \"s|fun f(): Int = .*|fun f(): Int = \$RANDOM }|\" $K" "bazel build --disk_cache= -c dbg //:app"

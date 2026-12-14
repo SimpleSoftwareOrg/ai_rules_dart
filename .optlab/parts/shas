@@ -1,5 +1,5 @@
 integration-modular 3d5a4e865cc67e353ffc7e1b679a641b44f9ad0f
-android-abi-share 826c08444c6aa1b8623ecf915cd525bb39dd50bc
+android-abi-share 0a028626e8cb6a6af671dbc357d7be350cce74d7
 apk-sign-in-place 6ac8784ba859ff3269d17d238438498e335067de
 apk-kernel-direct fbfda90093ff27704ad7e5465dc8dcd12174d756
 no-ijar a5e7532817af57a966cd96258c83adc4669fa969
@@ -7,3 +7,5 @@ linux-bundle 169d6f0acd40706b37b6bc518cdfb9d5f0b579b6
 dev-seed e369ba571bc1362df9af8a9a03ffe026b3efd220
 parallel-debs a529558a864590ba84425fce17158ccf85cd1128
 multiplex 4aad04f00e4973e9bec63c4f2da442dbc4f0c39c
+integration-android 877c3870f488470c1c98ba78a868cf3f08ec21fc
+runner-times d93fecd823d18aa4abac84ef20969ab409b4776c
