@@ -80,7 +80,7 @@ on:
       fake:
         type: choice
         default: works
-        options: [works, off, dies, red]
+        options: [works, away, dies, red]
       mac:
         description: "Not for people: the `mac` job of a push run sets it, with `legs`, to run those legs on the Mac mini"
         required: false
@@ -377,7 +377,7 @@ jobs:
     name: macOS ${{ matrix.tier }} (${{ matrix.name }})
     needs: [dedupe, route]
     if: needs.dedupe.outputs.count != '0' && inputs.mac
-    runs-on: ${{ fromJSON(inputs.fake == 'off' && '["self-hosted","no-such-runner-ci-speed"]' || '"macos-latest"') }}
+    runs-on: ${{ fromJSON(inputs.fake == 'away' && '["self-hosted","no-such-runner-ci-speed"]' || '"macos-latest"') }}
     # The core legs finish in about 20 to 35 minutes cold; the nightly legs rebuild
     # every workspace from scratch. The ceiling is only a guard.
     timeout-minutes: ${{ matrix.timeout }}
