@@ -1,0 +1,18 @@
+diff --git a/rules_dart/dart/private/kernel_exec_link.bzl b/rules_dart/dart/private/kernel_exec_link.bzl
+index e2cbcac91..8ad9cf778 100644
+--- a/rules_dart/dart/private/kernel_exec_link.bzl
++++ b/rules_dart/dart/private/kernel_exec_link.bzl
+@@ -40,10 +40,7 @@ def exec_link_closure(dep_closure, base_dill, base_keys, base_kmods):
+     """
+     if base_dill == None or base_keys == None:
+         return dep_closure
+-    pruned_paths = {f.path: True for f in base_kmods.to_list()}
+-    if not pruned_paths:
++    base = base_kmods.to_list()
++    if not base:
+         return dep_closure
+-    return depset(
+-        [f for f in dep_closure.to_list() if f.path not in pruned_paths],
+-        order = "postorder",
+-    )
++    return depset(list(set(dep_closure.to_list()).difference(base)), order = "postorder")

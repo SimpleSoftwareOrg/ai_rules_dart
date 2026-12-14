@@ -1,0 +1,60 @@
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index aeb03c079..c81a7566c 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -71,7 +71,7 @@ load(
+ )
+ load("//dart/private:dart_info.bzl", "package_lib_prefix")
+ load("//dart/private:entry_point.bzl", "entry_point_library", "entry_sources_from_library")
+-load("//dart/private:kernel_exec_link.bzl", "exec_base_dill", "exec_link_closure")
++load("//dart/private:kernel_exec_link.bzl", "exec_base_dill")
+ load(
+     "//dart/private:kernel_library_state.bzl",
+     "DartKernelCycleInfo",
+@@ -1750,11 +1750,12 @@ def modular_executable_kernel(
+     )
+     base_dill = None
+     base_keys = None
+-    base_kmods = depset()
+     if link.use_base_dill:
+-        base_dill, base_keys, base_kmods = exec_base_dill(dep_kernels)
+-    link_dep_closure = exec_link_closure(dep_closure, base_dill, base_keys, base_kmods)
+-    kernel_link_action(ctx, link_dep_closure, entry, output, base_keys = base_keys, platform_dill = link.platform_dill)
++        base_dill, base_keys, _ = exec_base_dill(dep_kernels)
++
++    # The modules the base dill holds stay in the closure: the link skips every kernel `base_keys` names, and
++    # taking them out here would flatten and copy the closure once per test.
++    kernel_link_action(ctx, dep_closure, entry, output, base_keys = base_keys, platform_dill = link.platform_dill)
+     return base_dill
+ 
+ _TEST_API_BASE_PACKAGES = {
+diff --git a/rules_dart/dart/private/kernel_exec_link.bzl b/rules_dart/dart/private/kernel_exec_link.bzl
+index e2cbcac91..f52e2871d 100644
+--- a/rules_dart/dart/private/kernel_exec_link.bzl
++++ b/rules_dart/dart/private/kernel_exec_link.bzl
+@@ -25,25 +25,3 @@ def exec_base_dill(dep_kernels):
+                 base_kmods = getattr(k, "base_kmods", depset())
+                 break
+     return base_dill, base_keys, base_kmods
+-
+-def exec_link_closure(dep_closure, base_dill, base_keys, base_kmods):
+-    """The dependency closure pruned of base-dill modules, when seeded.
+-
+-    Args:
+-      dep_closure: Postorder depset of the dependency module directories.
+-      base_dill: The shared base `.dill` File, or None.
+-      base_keys: The `.keys` File of the base `.dill`, or None.
+-      base_kmods: Depset of the module directories the base `.dill` holds.
+-
+-    Returns:
+-      `dep_closure`, less `base_kmods` when both `base_dill` and `base_keys` are set.
+-    """
+-    if base_dill == None or base_keys == None:
+-        return dep_closure
+-    pruned_paths = {f.path: True for f in base_kmods.to_list()}
+-    if not pruned_paths:
+-        return dep_closure
+-    return depset(
+-        [f for f in dep_closure.to_list() if f.path not in pruned_paths],
+-        order = "postorder",
+-    )
