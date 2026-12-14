@@ -37,7 +37,6 @@ load(
     "//flutter/private:integration_test_bootstrap_snippets.bzl",
     "IOS_HARNESS_URL_PROLOGUE",
 )
-load("//flutter/private:ios_app.bzl", "flutter_ios_app")
 load("//flutter/private:ios_sim_debug.bzl", "ios_sim_debug_app")
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "LAYERING_CHECK_TOOLCHAINS", "layering_check_integration")
 
@@ -460,6 +459,7 @@ flutter_ios_integration_test = rule(
 def assemble_ios_integration_test(
         name,
         bootstrap,
+        ios_app,
         package_name = "",
         deps = [],
         ios_bundle_id = "",
@@ -480,6 +480,7 @@ def assemble_ios_integration_test(
         name: Name of the iOS integration test target that this macro defines.
         bootstrap: Label of the test bootstrap `.dart` source (a
             `flutter_ios_integration_bootstrap` target created by the caller).
+        ios_app: `flutter_ios_app` of `//flutter:ios.bzl` (the function), which builds the app.
         package_name: Dart package name (from `pubspec.yaml`). Defaults to `name`.
         deps: Dependencies (`dart_library` / `flutter_library`) for the test and app.
         ios_bundle_id: CFBundleIdentifier of the app under test. Used verbatim
@@ -499,6 +500,9 @@ def assemble_ios_integration_test(
             `native_deps`, etc.) or the test rule (`main`, `srcs`, `app_srcs`,
             `data`, `env`, `include_tags`, `exclude_tags`).
     """
+    if ios_app == None:
+        fail(("flutter_integration_test %s: platform = \"ios\" needs `ios_app`: load `flutter_ios_app` from " +
+              "`@rules_flutter//flutter:ios.bzl` and pass `ios_app = flutter_ios_app`.") % name)
     resolved_package_name = package_name or name
     resolved_bundle_id = resolve_ios_bundle_id(name, ios_bundle_id)
     helper_tags = ["manual"]
@@ -530,7 +534,7 @@ def assemble_ios_integration_test(
         **app_kwargs
     )
 
-    flutter_ios_app(
+    ios_app(
         name = "__%s_ios" % name,
         application = ":__%s_app" % name,
         bundle_id = resolved_bundle_id,

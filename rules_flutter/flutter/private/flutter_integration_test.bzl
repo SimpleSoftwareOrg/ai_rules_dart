@@ -174,13 +174,14 @@ def _merge_integration_test_deps(deps, app_deps, app):
             merged_deps.append(extra)
     return merged_deps
 
-def _ios_integration_test(name, package_name, deps, ios_bundle_id, ios_runner_srcs, ios_info_plist, kwargs):
+def _ios_integration_test(name, package_name, deps, ios_app, ios_bundle_id, ios_runner_srcs, ios_info_plist, kwargs):
     """Declares the iOS bootstrap and simulator test targets.
 
     Args:
         name: The test target's name.
         package_name: The resolved Dart package name.
         deps: The merged dependencies.
+        ios_app: `flutter_ios_app`, the function.
         ios_bundle_id: Optional explicit bundle ID.
         ios_runner_srcs: Optional Runner Swift sources.
         ios_info_plist: Optional `Info.plist` override.
@@ -201,6 +202,7 @@ def _ios_integration_test(name, package_name, deps, ios_bundle_id, ios_runner_sr
         name = name,
         package_name = package_name,
         deps = deps,
+        ios_app = ios_app,
         ios_bundle_id = ios_bundle_id,
         ios_runner_srcs = ios_runner_srcs,
         ios_info_plist = ios_info_plist,
@@ -235,6 +237,7 @@ def flutter_integration_test(
         platform = "web",
         android_app = None,
         android_variant = "debug",
+        ios_app = None,
         ios_bundle_id = "",
         ios_runner_srcs = None,
         ios_info_plist = None,
@@ -267,6 +270,8 @@ def flutter_integration_test(
             `flutter test integration_test` builds it from the Gradle project.
         android_variant: The app variant the test builds when `platform = "android"`: a
             debuggable variant of the pin (`debug` by default; `devDebug` for a flavor).
+        ios_app: Required when `platform = "ios"`: `flutter_ios_app` of `//flutter:ios.bzl`,
+            passed as the function, so that only an iOS test loads rules_apple.
         ios_bundle_id: Optional iOS bundle ID when `platform = "ios"`.
             Used verbatim when set. Defaults to
             `"com.example.<package path>.<name>.<label hash>"`, where the
@@ -316,6 +321,7 @@ def flutter_integration_test(
             name = name,
             package_name = resolved_package_name,
             deps = merged_deps,
+            ios_app = ios_app,
             ios_bundle_id = ios_bundle_id,
             ios_runner_srcs = ios_runner_srcs,
             ios_info_plist = ios_info_plist,
