@@ -7,7 +7,7 @@ F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; export ARMS="base sr s47 small"
 arm base; arm sr sr; arm s47 s47; arm small small
 gen big --libraries=2000 --shape=deep
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format)
-for a in $ARMS; do (cd "$W/$a-big" && for i in 1 2; do bazel --host_jvm_args=-Xmx3500m build --nobuild --noshow_progress --define=bench_salt=s$i "${X[@]}" //... 2>&1 | tail -3; done); done
+for a in $ARMS; do (cd "$W/$a-big" && for i in 1 2; do bazel --host_jvm_args=-Xmx2500m build --nobuild --noshow_progress --define=bench_salt=s$i "${X[@]}" //... 2>&1 | tail -3; done); done
 python3 "$F" analysis-2000 analysis 10 base="$W/base-big" sr="$W/sr-big" s47="$W/s47-big" small="$W/small-big"
 for a in $ARMS; do (cd "$W/$a-big"; bazel shutdown); done
 # p1: a package of 300 tests with the default fixtures, 1000 files under test/.
