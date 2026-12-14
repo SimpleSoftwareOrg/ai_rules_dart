@@ -52,7 +52,8 @@ def _coverage_on_test_impl(ctx):
     for want in ctx.attr.expected_inputs:
         asserts.true(env, want in inputs, "%s is not an input of the map action: %s" % (want, inputs))
     outputs = [f.basename for f in actions[0].outputs.to_list()]
-    asserts.equals(env, [ctx.attr.expected_output], outputs)
+    unused = ctx.attr.expected_output.removesuffix(".json") + ".unused"
+    asserts.equals(env, [ctx.attr.expected_output, unused], outputs)
     runfiles = [f.basename for f in target[DefaultInfo].default_runfiles.files.to_list()]
     asserts.true(env, ctx.attr.expected_output in runfiles, "the map is not in the runfiles")
     return analysistest.end(env)
