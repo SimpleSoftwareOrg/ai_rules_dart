@@ -441,6 +441,7 @@ def declare_hooks(ctx, own_srcs, own_resources):
     return struct(
         build_output = ctx.actions.declare_directory(ctx.label.name + ".hook") if ctx.file.build_hook else None,
         build_kernel = ctx.actions.declare_file(ctx.label.name + ".hook_build.dill") if ctx.file.build_hook else None,
+        own_dart = [f for f in own_srcs if f.extension == "dart"],
         record = struct(
             inputs = inputs,
             user_defines = user_defines,
@@ -469,12 +470,19 @@ def _compile_hook(ctx, launch, sdk, records, dart_closure, script, kernel, packa
     args.add_all(records, map_each = _record_arg, before_each = "--record")
     args.add("--script", STABLE_SCHEME + ":///" + stable_entry_path(ctx, script.path))
     args.add("--out", kernel)
+
+    # The compile names the sources it did not read, so an edit of one, such as
+    # the package's own `lib/`, which its hook seldom imports, reruns nothing.
+    unused = ctx.actions.declare_file(kernel.basename + ".unused_inputs", sibling = kernel)
+    args.add("--unused-inputs", unused)
+    args.add_all(dart_closure, before_each = "--input")
     ctx.actions.run(
         executable = launch.executable,
         arguments = [launch.tool.path, "compile", args],
         inputs = depset([launch.tool, script], transitive = [dart_closure, sdk.compile_files]),
         tools = [launch.executable],
-        outputs = [kernel],
+        outputs = [kernel, unused],
+        unused_inputs_list = unused,
         mnemonic = "DartHookCompile",
         progress_message = "Compiling %s of %s" % (script.short_path.rpartition("/")[2], package_name),
         toolchain = Label("//dart:exec_tools_toolchain_type"),
@@ -618,6 +626,13 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
         args.add("--path", "/usr/bin")
     args.add("--out", out.path)
 
+    # A hook declares the files it read (`output.dependencies`), and the stock
+    # runner reruns it only for those. The package's own Dart sources under
+    # `lib/` it did not declare are named as unused.
+    unused = ctx.actions.declare_file(ctx.label.name + ".hook.unused_inputs")
+    args.add("--unused-inputs", unused)
+    args.add_all(hooks.own_dart, before_each = "--input")
+
     ctx.actions.run(
         executable = launch.executable,
         arguments = [launch.tool.path, "build", args],
@@ -627,7 +642,8 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
             transitive = [sdk.runtime_files] + toolchain_files,
         ),
         tools = [launch.executable],
-        outputs = [out],
+        outputs = [out, unused],
+        unused_inputs_list = unused,
         mnemonic = "DartBuildHook",
         progress_message = "Running the build hook of %s" % package.package_name,
         execution_requirements = hook_execution_requirements(hooks.record.network),
