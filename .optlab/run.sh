@@ -30,4 +30,4 @@ say "$(ls arm-base/rules_dart/dart/private/tools/*_test.dart | wc -l) test files
 BUDGET=150 python3 "$FL" format-cold cold-touch 6 "${W[@]}"
 BUDGET=60 python3 "$FL" format-warm warm-touch 10 "${W[@]}"
 cd arm-fad/rules_dart; git checkout -q -- dart/private/tools; say "tests of fad"
-bazel test --noshow_progress --keep_going -- //dart/private/tools:format_runner_test $(bazel query --noshow_progress 'filter("format|analyze_aspect", tests(//dart/tests/...))' 2>/dev/null | head -60) 2>&1 | grep -vE ' PASSED in ' | tail -30 | tee -a "$GITHUB_STEP_SUMMARY"
+bazel test --noshow_progress --keep_going -- //dart/private/tools:format_runner_test $(bazel query --noshow_progress 'filter("format|analyze_aspect", tests(//dart/tests/...) except attr(tags, "manual", tests(//dart/tests/...)))' 2>/dev/null | head -60) 2>&1 | grep -vE ' PASSED in ' | tail -30 | tee -a "$GITHUB_STEP_SUMMARY"
