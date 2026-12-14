@@ -77,6 +77,10 @@ on:
         required: false
         default: all
         type: string
+      fake:
+        type: choice
+        default: works
+        options: [works, off, dies, red]
       mac:
         description: "Not for people: the `mac` job of a push run sets it, with `legs`, to run those legs on the Mac mini"
         required: false
@@ -128,7 +132,7 @@ concurrency:
   # gating a release or a merge.
   # Not `github.workflow`: in a call that is the caller's name, and the caller's
   # group is the same string, which GitHub reports as a deadlock.
-  group: Flutter Full-${{ github.event_name == 'push' && 'main-push' || format('{0}{1}', github.head_ref || github.ref, github.ref == 'refs/heads/main' && format('::{0}', github.run_id) || '') }}
+  group: Flutter Full-${{ github.event_name == 'push' && 'main-push' || format('{0}{1}', github.head_ref || github.ref, format('::{0}', github.run_id)) }}
   cancel-in-progress: false
 jobs:
   # Plans the macOS legs of this run (see "WHAT RUNS WHERE" above) and skips what is
@@ -319,7 +323,7 @@ jobs:
   mac:
     name: Mac mini (starts its legs and watches them)
     needs: [dedupe, route]
-    if: needs.dedupe.outputs.count != '0' && contains(needs.route.outputs.runs_on, 'self-hosted')
+    if: needs.dedupe.outputs.count != '0' && !inputs.mac
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -346,7 +350,8 @@ jobs:
           READY_STEP: Use the Mac mini's own caches
           # A leg takes under 5 minutes there (2026-12-14).
           START_LIMIT: 240
-          LEG_LIMIT: 600
+          LEG_LIMIT: ${{ inputs.fake == 'dies' && 180 || 3000 }}
+          FAKE: ${{ inputs.fake }}
         run: exec bash .github/workflows/mac_watch.sh
   e2e-macos-mac:
     name: macOS core (${{ matrix.name }})
@@ -371,8 +376,8 @@ jobs:
         working-directory: rules_flutter
     name: macOS ${{ matrix.tier }} (${{ matrix.name }})
     needs: [dedupe, route]
-    if: needs.dedupe.outputs.count != '0' && !contains(needs.route.outputs.runs_on, 'self-hosted')
-    runs-on: ${{ fromJSON(inputs.mac && '["self-hosted","macOS","ARM64","ai-rules-mac"]' || needs.route.outputs.runs_on) }}
+    if: needs.dedupe.outputs.count != '0' && inputs.mac
+    runs-on: ${{ fromJSON(inputs.fake == 'off' && '["self-hosted","no-such-runner-ci-speed"]' || '"macos-latest"') }}
     # The core legs finish in about 20 to 35 minutes cold; the nightly legs rebuild
     # every workspace from scratch. The ceiling is only a guard.
     timeout-minutes: ${{ matrix.timeout }}
@@ -401,7 +406,6 @@ jobs:
       # none from the Actions cache. The sandbox must be able to write the SSD's .TemporaryItems,
       # where macOS puts the temporary files of a volume that is not the boot volume.
       - name: Use the Mac mini's own caches
-        if: runner.environment == 'self-hosted'
         run: |
           printf '\n%s\n' "common --repository_cache=$HOME/.cache/bazel-repo" >> ~/.bazelrc
           volume="$(df "$HOME" | awk 'NR == 2 {print $NF}')"
@@ -410,6 +414,12 @@ jobs:
             *) printf '\n%s\n' "common --sandbox_writable_path=$volume/.TemporaryItems" >> ~/.bazelrc ;;
           esac
           cat ~/.bazelrc
+      - name: Stand-in for a Mac that dies, or a red test
+        if: inputs.mac && (inputs.fake == 'dies' || inputs.fake == 'red')
+        run: |
+          [ "${{ inputs.fake }}" = red ] && exit 1
+          (sleep 20; sudo pkill -STOP -f Runner.Listener; sudo pkill -STOP -f Runner.Worker) >/dev/null 2>&1 &
+          sleep 1500
       # --test_output=errors so a failure's assertion reaches this log. Without
       # it the output stays in a test.log on the runner and is discarded with
       # the machine.

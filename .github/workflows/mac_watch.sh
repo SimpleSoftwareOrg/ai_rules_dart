@@ -63,7 +63,7 @@ run=""
 jobs='[]'
 legs="$(jq -r '[.include[].id] | join(",")' <<<"$MATRIX")"
 [ -n "$legs" ] || finish '[]' "no legs"
-gh workflow run "$WORKFLOW" --repo "$REPO" --ref "$REF" -f legs="$legs" -f mac="$PARENT" || finish '[]' "the dispatch failed"
+gh workflow run "$WORKFLOW" --repo "$REPO" --ref "$REF" -f legs="$legs" -f mac="$PARENT" -f fake="$FAKE" || finish '[]' "the dispatch failed"
 
 # The dispatch does not say which run it made: the run's title carries PARENT.
 progress="$(now)" ended=0
