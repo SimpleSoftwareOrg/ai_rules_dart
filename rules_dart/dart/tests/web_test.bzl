@@ -71,8 +71,8 @@ def _web_compile_is_hermetic_test_impl(ctx):
     )
     asserts.true(
         env,
-        any([a.endswith("web_compile_runner.dill") for a in argv]),
-        "web compile must run through web_compile_runner.dill: %s" % argv,
+        any([a.endswith("web_compile_runner.aot") for a in argv]),
+        "web compile must run through web_compile_runner.aot: %s" % argv,
     )
     asserts.true(
         env,
