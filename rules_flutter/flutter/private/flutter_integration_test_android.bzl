@@ -72,7 +72,7 @@ _ANDROID_APP_KWARG_KEYS = (
 )
 
 # The app takes these from the macro: its `main` is the bootstrap, `defines_files` a `dart_defines`, and the
-# build mode the configuration's.
+# build mode its variant's.
 _OWN_KEYS = ("srcs", "main", "app_srcs", "defines_files", "profile")
 
 def _flutter_android_integration_bootstrap_impl(ctx):
@@ -249,6 +249,14 @@ _flutter_android_integration_test = rule(
     doc = "Runs a compiled Flutter Android integration test APK inside a hermetic, pinned headless Android emulator.",
 )
 
+def _profile_variant(name, variant, profile):
+    """The variant whose build type is `profile`: the mode of an application is its variant's, as with Gradle."""
+    if profile != True:
+        fail("flutter_integration_test %s: `profile` is True or False on Android, where it picks the app's variant." % name)
+    if variant == "debug":
+        return "profile"
+    return variant[:-len("Debug")] + "Profile" if variant.endswith("Debug") else variant
+
 def declare_android_integration_test(name, package_name, deps, android_app, android_variant, kwargs):
     """Declares the Android integration-test app and test targets.
 
@@ -266,6 +274,8 @@ def declare_android_integration_test(name, package_name, deps, android_app, andr
               "from its Gradle model. Load `flutter_android_app` from the pin's `defs.bzl` " +
               "(`@android_model//:defs.bzl`) and pass `android_app = flutter_android_app`. " +
               "See docs/android-model.md.") % name)
+    if kwargs.get("profile"):
+        android_variant = _profile_variant(name, android_variant, kwargs["profile"])
     helper_tags = ["manual"]
     _flutter_android_integration_bootstrap(
         name = "__%s_bootstrap" % name,
