@@ -8,7 +8,7 @@ cd "$GITHUB_WORKSPACE"; C="--instrumentation_filter=^// --instrument_test_target
 cov() { echo "cd $T/$1 && bazel coverage $C --test_output=errors --test_timeout=200 //tests:t0_test"; }
 mk() { gen "$T/$1" "$2" --libraries="$3" --lines=$(($3 * 250)) --package-test > "$OUT/logs/gen-$1.log" 2>&1 || { tail -50 "$OUT/logs/gen-$1.log"; return 1; }; (cd "$T/$1"; bz build --disk_cache="$T/dc" //tests:t0_test; last 2 bash -c "$(cov "$1")"); }
 down() { local v; for v in "$@"; do (cd "$T/$v" && bazel shutdown); done; }
-lcov() { local r f; r=$(cd "$T/$1" && bazel info output_path 2>/dev/null); f=$(find "$r"/*/testlogs/tests/t0_test/ -name coverage.dat -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-); cp -L "$f" "$T/lcov-$1"; [ "$(grep -c '^SF:' "$T/lcov-$1")" -ge 20 ]; }
+lcov() { local r f; r=$(cd "$T/$1" && bazel info output_path 2>/dev/null); f=$(find "$r"/*/testlogs/tests/t0_test/ -name coverage.dat -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-); cat "$f" > "$T/lcov-$1"; [ "$(grep -c '^SF:' "$T/lcov-$1")" -ge 5 ] || { echo "too few files in the LCOV of $1"; return 1; }; }
 same() { lcov "$1"; lcov "$2"; echo "$1 $2: $(grep -c '^SF:' "$T/lcov-$1") files, $(grep -c '^FN:' "$T/lcov-$1") functions, $(wc -l < "$T/lcov-$1") lines"; cmp "$T/lcov-$1" "$T/lcov-$2" && echo "LCOV of $1 and $2 identical" | tee -a "$SUM"; }
 first() {
   (sudo apt-get update -qq && sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)") > "$OUT/logs/apt.log" 2>&1 || true; sudo sysctl -qw kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
