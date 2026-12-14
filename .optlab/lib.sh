@@ -8,7 +8,7 @@ build_tool() {
   local arm=$1; shift; cd "$BASE"
   for p in "$@"; do git apply "$HEAD/.optlab/patches/$p.patch"; done
   (cd rules_dart && bazel build --noshow_progress //dart/private/tools:analyzer_summary 2>&1 | tail -4 &&
-    cp -L "$(bazel cquery --noshow_progress --output=files //dart/private/tools:analyzer_summary 2>/dev/null | grep -E '\.aot$' | head -1)" "$TOOLS/$arm.aot")
+    cp -L bazel-bin/dart/private/tools/analyzer_summary.aot "$TOOLS/$arm.aot")
   git checkout -q -- . ; chmod u+w "$TOOLS/$arm.aot"; say "tool $arm: $(stat -c %s "$TOOLS/$arm.aot") bytes"
 }
 # phases PROFILE: seconds of the action time by mnemonic
