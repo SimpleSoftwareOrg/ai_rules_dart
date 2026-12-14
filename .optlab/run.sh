@@ -19,7 +19,7 @@ build() {
 }
 snapshot() {
   local R gs pl base; R="$(sed -n "s/^cd '\(.*\)'$/\1/p" "$D/replay.sh")"
-  pl="$(grep -m1 'platform_strong.dill' "$T/files" | cut -d' ' -f2)"; base="$(readlink -f "$W/$(head -1 "$T/base" | cut -d' ' -f2)")"
+  grep -vE 'product|release' "$T/files" > "$T/f2"; mv "$T/f2" "$T/files"; cat "$T/files"; pl="$(grep -m1 'platform_strong.dill' "$T/files" | cut -d' ' -f2)"; base="$(readlink -f "$W/$(head -1 "$T/base" | cut -d' ' -f2)")"
   cat "$pl" "$base" > "$N/all.dill"; ls -l "$N/all.dill"
   for gs in $(grep 'gen_snapshot' "$T/files" | cut -d' ' -f2); do
     [ -x "$gs" ] || continue
