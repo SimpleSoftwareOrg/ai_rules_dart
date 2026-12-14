@@ -5,7 +5,7 @@ set -euo pipefail
 DL="$BASE/rules_dart/e2e/build_runner/pubspec.lock"; FL="$BASE/rules_flutter/e2e/android_plugins/pubspec.lock"
 mk_dart "$SCR/a" "$BASE" "$DL"; mk_dart "$SCR/b" "$HEAD" "$DL"; mk_flutter "$SCR/f" "$BASE" "$FL"
 OA=$(ob "$SCR/a"); OB=$(ob "$SCR/b")
-(cd "$SCR/a" && bazel query 'labels(actual, @h0//:all)' >/dev/null); format_head "$(ls -d "$OA"/external/*dart+dart_linux-x64)"
+(cd "$SCR/a" && bazel query 'labels(actual, @h0//:all)' >/dev/null); FORMATTED=1 format_head "$(ls -d "$OA"/external/*dart+dart_linux-x64)"
 for v in b f; do (cd "$SCR/$v" && bazel query 'labels(actual, @h0//:all)' >/dev/null); done
 apart "$SCR/a" "$SCR/b"
 sc() { ls "$1"/external/*dart_pub_scanner/scanner; }
@@ -31,7 +31,6 @@ for t in dart flutter; do
   ab --name "scan each $t archive in its own process" --pairs 10 \
     --a "for f in $SCR/arc/$t/*.tgz; do $RT $SA \$f; done" --b "for f in $SCR/arc/$t/*.tgz; do $RT $SB \$f; done"
 done
-ab --name "gzip -t of the same dart archives, for scale (A scanner B, B gzip)" --pairs 5 --a "$RT $SB $SCR/arc/dart/*.tgz" --b "for f in $SCR/arc/dart/*.tgz; do gzip -dc \$f >/dev/null || true; done"
 big="$SCR/arc/dart/riverpod.tgz"
 ab --name "scan riverpod" --pairs 10 --a "$RT $SA $big" --b "$RT $SB $big"
 ab --name "scan one tiny archive (process start)" --pairs 20 --a "$RT $SA $(ls -S "$SCR"/arc/dart/*.tgz | tail -1)" --b "$RT $SB $(ls -S "$SCR"/arc/dart/*.tgz | tail -1)"

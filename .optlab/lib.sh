@@ -112,4 +112,5 @@ format_head() {
     "$1/bin/dart" format --language-version="$lv" "$HEAD/$f"
   done
   git -C "$HEAD" diff -- 'rules_*.dart' | tee "$OUT/format.patch"; say "format.patch: $(wc -l <"$OUT/format.patch") lines"
+  [ -z "${FORMATTED:-}" ] || [ ! -s "$OUT/format.patch" ] || bad "the committed files are not formatted"
 }

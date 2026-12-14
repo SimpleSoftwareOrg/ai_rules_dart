@@ -567,8 +567,7 @@ int _crcUpdate(int crc, Uint8List bytes, int start, int end) {
   return c;
 }
 
-int _crc32(Uint8List bytes) =>
-    ~_crcUpdate(0xFFFFFFFF, bytes, 0, bytes.length);
+int _crc32(Uint8List bytes) => ~_crcUpdate(0xFFFFFFFF, bytes, 0, bytes.length);
 
 final Uint8List _codeOrder = base64Decode('EBESAAgHCQYKBQsEDAMNAg4BDw==');
 
@@ -811,7 +810,9 @@ class _ArchiveScanner {
     if ((flg & 2) != 0) {
       if (!_needBytes(end + 2, 'a gzip header is truncated')) return false;
       final int crc16 = _byteAt(end) | (_byteAt(end + 1) << 8);
-      if (crc16 != (_crc32(Uint8List.sublistView(_in.bytes, _in.pos, _in.pos + end)) & 0xFFFF)) {
+      if (crc16 !=
+          (_crc32(Uint8List.sublistView(_in.bytes, _in.pos, _in.pos + end)) &
+              0xFFFF)) {
         _unscannable('a gzip member has a bad header');
       }
       end += 2;
@@ -858,7 +859,9 @@ class _ArchiveScanner {
       }
       int n = _storedLen;
       if (n > _in.end - _in.pos) n = _in.end - _in.pos;
-      if (n > _blockStart + _block - _outPos) n = _blockStart + _block - _outPos;
+      if (n > _blockStart + _block - _outPos) {
+        n = _blockStart + _block - _outPos;
+      }
       _out.setRange(_outPos, _outPos + n, _in.bytes, _in.pos);
       _in.pos += n;
       _outPos += n;
