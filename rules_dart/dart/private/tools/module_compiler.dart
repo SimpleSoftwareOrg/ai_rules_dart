@@ -165,7 +165,7 @@ class Request {
         case '--packages-file':
           packages = value(++i);
         case '--multi-root':
-          roots.add(Uri.base.resolveUri(Uri.directory(value(++i))));
+          roots.add(_base.resolveUri(Uri.directory(value(++i))));
         case '--multi-root-scheme':
           scheme = value(++i);
         case '--define-file':
@@ -526,7 +526,11 @@ class _AwaitForFinder extends RecursiveVisitor {
   }
 }
 
-Uri _fileUri(String path) => Uri.base.resolveUri(Uri.file(path));
+/// The working directory, which a worker never leaves: `Uri.base` asks the
+/// system for it each time.
+final Uri _base = Uri.base;
+
+Uri _fileUri(String path) => _base.resolveUri(Uri.file(path));
 
 /// Serves only the files a request declares, and records which it read.
 class _DeclaredFileSystem implements FileSystem {
@@ -1155,7 +1159,7 @@ class Compiler {
         );
       }
       if (r.entry && staged.isNotEmpty) {
-        stagedRoots.add(Uri.base.resolveUri(Uri.directory('$dir/sources')));
+        stagedRoots.add(_base.resolveUri(Uri.directory('$dir/sources')));
         stagedOf[dir] = [
           for (final String key in staged) _fileUri('$dir/sources/$key'),
         ];
@@ -1200,7 +1204,9 @@ class Compiler {
     if (moduleId != null) {
       final List<int> packagesDigest = _digest(r.packages!, digests);
       moduleKey = _moduleKey(r, inputDigests, indexes, packagesDigest);
-      ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
+      if (depEditSeed) {
+        ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
+      }
       // A module that leaves a library out compiles twice, which a kept
       // state does not do: it is compiled as every other module is.
       if (_unkeepable[moduleId] == moduleKey) moduleId = null;
@@ -3587,8 +3593,15 @@ const _extensionsFile = '.extensions';
 String _lines(Set<String> lines) =>
     (lines.toList()..sort()).map((line) => '$line\n').join();
 
-String _hex(List<int> bytes) =>
-    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+String _hex(List<int> bytes) {
+  const digits = '0123456789abcdef';
+  final out = Uint8List(bytes.length * 2);
+  for (var i = 0; i < bytes.length; i++) {
+    out[2 * i] = digits.codeUnitAt(bytes[i] >> 4);
+    out[2 * i + 1] = digits.codeUnitAt(bytes[i] & 15);
+  }
+  return String.fromCharCodes(out);
+}
 
 List<int> _unhex(String hex) => [
   for (var i = 0; i < hex.length; i += 2)
@@ -4692,11 +4705,12 @@ String _moduleKey(
   add('state');
   add(r.stateKey);
   add('digests');
-  final List<Uri> inputs = inputDigests.keys.toList()
-    ..sort((a, b) => '$a'.compareTo('$b'));
-  for (final Uri input in inputs) {
+  final List<(String, List<int>)> inputs = [
+    for (final MapEntry(:key, :value) in inputDigests.entries) ('$key', value),
+  ]..sort((a, b) => a.$1.compareTo(b.$1));
+  for (final (String input, List<int> digest) in inputs) {
     add(input);
-    add(_hex(inputDigests[input]!));
+    add(_hex(digest));
   }
   add('indexes');
   indexes.forEach(add);
