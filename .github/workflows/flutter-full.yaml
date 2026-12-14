@@ -55,7 +55,7 @@ name: Flutter Full
 # A PARTIAL RUN IS NEVER A PROOF: macos_skip.sh (the nearest passing ancestor), release_gate.sh and
 # the auto-release gate skip a run with that title, whatever its conclusion. Empty falls back to the
 # default run name.
-run-name: "${{ github.event_name == 'workflow_dispatch' && inputs.legs && inputs.legs != 'all' && format('Flutter Full (partial: {0})', inputs.legs) || '' }}"
+run-name: "${{ github.event_name == 'workflow_dispatch' && inputs.legs && inputs.legs != 'all' && format('Flutter Full (partial: {0}{1})', inputs.legs, inputs.mac && format(' for {0}', inputs.mac) || '') || '' }}"
 on:
   push:
     branches: [main]
@@ -76,6 +76,11 @@ on:
         description: "`all` (default), or the core legs to run, comma separated (ios_pods, hello_world, ios_path_plugin, plugin_example, toolchains, swiftpm). Only those legs run, no Linux job; the run is titled `partial: <legs>` and is never a proof. Verification dispatches should pass this."
         required: false
         default: all
+        type: string
+      mac:
+        description: "Not for people: the `mac` job of a push run sets it, with `legs`, to run those legs on the Mac mini"
+        required: false
+        default: ""
         type: string
       android_linux_sandbox:
         description: "Dev-only: also run e2e/integration_android under linux-sandbox (its no-sandbox requirement dropped) to collect the discovery diagnostics; never gates"
@@ -290,8 +295,13 @@ jobs:
             echo "matrix=$matrix"
             echo "count=$count"
           } | tee -a "$GITHUB_OUTPUT" >/dev/null
-  # macOS jobs run on the Mac mini while it is online (a fresh heartbeat), else on hosted macOS:
-  # runner-route.yaml. Pull requests never take it.
+  # A push's legs run on the Mac mini while it is online (a fresh heartbeat), else on hosted macOS:
+  # runner-route.yaml. Pull requests never take it. The Mac mini may go away at any moment, so no job of a push run waits
+  # for it: `mac` starts the legs there as a run of their own (a dispatch with `legs` and `mac`) and watches it. Then
+  # every leg has one job named `macOS core (<leg>)` in this run, which macos_skip.sh and the release gate read:
+  #   e2e-macos           all legs, when the Mac mini is not asked (and in the Mac mini's own run)
+  #   e2e-macos-mac       the legs that passed or failed on the Mac mini: repeats that result
+  #   e2e-macos-fallback  the legs the Mac mini did not finish, on hosted macOS
   route:
     permissions:
       actions: read
@@ -306,14 +316,63 @@ jobs:
       # Not behind an agent, which holds the Mac mini for as long as it works, and not in front of the
       # next one: a pull request waits for that, and nothing waits for this run.
       when_busy: hosted
+  mac:
+    name: Mac mini (starts its legs and watches them)
+    needs: [dedupe, route]
+    if: needs.dedupe.outputs.count != '0' && contains(needs.route.outputs.runs_on, 'self-hosted')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      # To start and cancel the Mac mini's run.
+      actions: write
+      contents: read
+    outputs:
+      done: ${{ steps.watch.outputs.done }}
+      hosted: ${{ steps.watch.outputs.hosted }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - id: watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref_name }}
+          WORKFLOW: flutter-full.yaml
+          PARENT: ${{ github.run_id }}-${{ github.run_attempt }}
+          MATRIX: ${{ needs.dedupe.outputs.matrix }}
+          JOB_PREFIX: "macOS core ("
+          READY_STEP: Use the Mac mini's own caches
+          # A leg takes under 5 minutes there (2026-12-14).
+          START_LIMIT: 240
+          LEG_LIMIT: 600
+        run: exec bash .github/workflows/mac_watch.sh
+  e2e-macos-mac:
+    name: macOS core (${{ matrix.name }})
+    needs: mac
+    if: ${{ !cancelled() && needs.mac.outputs.done && needs.mac.outputs.done != '{"include":[]}' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.mac.outputs.done) }}
+    steps:
+      - name: The result on the Mac mini
+        env:
+          CONCLUSION: ${{ matrix.conclusion }}
+          URL: ${{ matrix.url }}
+        run: |
+          echo "This leg ran on the Mac mini: $CONCLUSION, $URL" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$CONCLUSION" = success ]
   e2e-macos:
     defaults:
       run:
         working-directory: rules_flutter
     name: macOS ${{ matrix.tier }} (${{ matrix.name }})
     needs: [dedupe, route]
-    if: needs.dedupe.outputs.count != '0'
-    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    if: needs.dedupe.outputs.count != '0' && !contains(needs.route.outputs.runs_on, 'self-hosted')
+    runs-on: ${{ fromJSON(inputs.mac && '["self-hosted","macOS","ARM64","ai-rules-mac"]' || needs.route.outputs.runs_on) }}
     # The core legs finish in about 20 to 35 minutes cold; the nightly legs rebuild
     # every workspace from scratch. The ceiling is only a guard.
     timeout-minutes: ${{ matrix.timeout }}
@@ -326,7 +385,7 @@ jobs:
     env:
       STAGE_SET: ${{ matrix.stages }}
       POD_SHAPES: ${{ matrix.shapes || ' app app_signed app_stock_registrant app_static ' }}
-    steps:
+    steps: &macos-steps
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
       # No repository cache, as in flutter-ci.yaml (see CACHES there): one entry is over half of the
@@ -2508,6 +2567,23 @@ jobs:
           name: apple-model-${{ strategy.job-index }}-${{ matrix.flutter }}
           path: ${{ runner.temp }}/out
           retention-days: 14
+  e2e-macos-fallback:
+    defaults:
+      run:
+        working-directory: rules_flutter
+    name: macOS core (${{ matrix.name }})
+    needs: [dedupe, mac]
+    # Also when the watcher itself failed: then it named no leg, and all of them run here.
+    if: ${{ !cancelled() && needs.mac.result != 'skipped' && needs.mac.outputs.hosted != '{"include":[]}' }}
+    runs-on: macos-latest
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.mac.outputs.hosted || needs.dedupe.outputs.matrix) }}
+    env:
+      STAGE_SET: ${{ matrix.stages }}
+      POD_SHAPES: ${{ matrix.shapes || ' app app_signed app_stock_registrant app_static ' }}
+    steps: *macos-steps
   # The Android example builds on Linux but stays out of push CI: its APK +
   # Kotlin actions would make a push job the longest one. It runs here,
   # nightly (and on tag dispatches), as `bazel test //...` — the emulator-attached
@@ -2725,7 +2801,8 @@ jobs:
         run: bazel test //:app_test --modify_execution_info=TestRunner=-no-sandbox --strategy=TestRunner=linux-sandbox --nocache_test_results --test_output=all
   conclusion:
     name: Conclusion
-    needs: [dedupe, e2e-macos, e2e-linux-nightly]
+    # Not `mac`: when the watcher fails, every leg runs in e2e-macos-fallback.
+    needs: [dedupe, route, e2e-macos, e2e-macos-mac, e2e-macos-fallback, e2e-linux-nightly]
     if: always()
     outputs:
       # "true" for a partial run (a dispatch with `legs`): never a proof.

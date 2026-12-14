@@ -153,7 +153,7 @@ WORKFLOWS = {
     },
     "flutter-full.yaml": {
         "not_needed": {
-            "route": "e2e-macos needs it: without it that job does not pass",
+            "mac": "only says where the legs run: when it fails, e2e-macos-fallback runs them all",
             "e2e-android-linux-sandbox": DISPATCH,
         },
     },
