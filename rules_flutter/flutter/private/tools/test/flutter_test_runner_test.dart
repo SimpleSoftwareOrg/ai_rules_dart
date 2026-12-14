@@ -19,7 +19,7 @@ import '../flutter_test_coverage.dart' as coverage;
 import '../flutter_test_runner.dart' as runner;
 import '../test_support.dart' as support;
 
-/// A VM service that answers exactly the three RPCs coverage collection makes.
+/// A VM service that answers exactly the two RPCs coverage collection makes.
 ///
 /// Real enough to be worth having: it speaks JSON-RPC over a real WebSocket on
 /// a real loopback port, so the transport, the framing, and the id/response
@@ -87,20 +87,10 @@ Map<String, dynamic> _oneScriptReport() => {
       {
         'scriptIndex': 0,
         'coverage': {
-          'hits': [10],
-          'misses': [20],
+          'hits': [5],
+          'misses': [7],
         },
       },
-    ],
-  },
-};
-
-/// `[line, tokenPos, column, …]` — token 10 is line 5, token 20 is line 7.
-Map<String, dynamic> _tokenTable() => {
-  'result': {
-    'tokenPosTable': [
-      [5, 10, 1],
-      [7, 20, 1],
     ],
   },
 };
@@ -123,7 +113,6 @@ void main() {
     vm.onRequest = (method, params) {
       if (method == 'getSourceReport') sourceReportParams.add(params);
     };
-    vm.handlers['getObject'] = _tokenTable;
   });
 
   tearDown(() => vm.stop());
@@ -164,24 +153,6 @@ void main() {
       },
     );
 
-    test('raises when a script token table is refused, rather than dropping '
-        'that file', () async {
-      vm.handlers['getObject'] = () => {
-        'error': {'code': -32602, 'message': 'object id expired'},
-      };
-
-      await expectLater(
-        coverage.collectCoverage(vm.httpUri, const []),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            allOf(contains('getObject'), contains('object id expired')),
-          ),
-        ),
-      );
-    });
-
     test(
       'raises on a malformed report instead of reading it as empty coverage',
       () async {
@@ -189,7 +160,7 @@ void main() {
         vm.handlers['getSourceReport'] = () => {
           'result': {
             'scripts': [
-              {'id': 42, 'uri': 'file:///pkg/a.dart'},
+              {'id': 'script-1', 'uri': 42},
             ],
             'ranges': const [],
           },
