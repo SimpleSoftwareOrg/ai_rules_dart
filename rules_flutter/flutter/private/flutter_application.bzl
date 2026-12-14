@@ -305,7 +305,7 @@ def _records_uses(ctx, flutter_sdk_info, is_debug):
 _AotKernelInfo = provider(
     doc = "The kernel of an Android AOT build, which every ABI's `gen_snapshot` reads.",
     fields = {
-        "kernel_dill": "File or None: the whole-program kernel; None for an app with code assets, whose kernel names one ABI.",
+        "kernel_dill": "File: the whole-program kernel.",
         "package_config": "File: the package config it was compiled with.",
         "recorded_uses": "File or None: the compiler's recorded uses.",
     },
@@ -313,10 +313,8 @@ _AotKernelInfo = provider(
 
 def _flutter_aot_kernel_impl(ctx):
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
-    # Built once for every ABI, so only for an app whose mapping is the same for each of them: the empty one.
-    assets = _prepare_native_assets(ctx)
-    if assets.native_assets:
-        return [DefaultInfo(), _AotKernelInfo(kernel_dill = None, package_config = None, recorded_uses = None)]
+    # Built once for every ABI, so without the code assets' mapping, which names one. The engine finds an
+    # app's code assets through the NativeAssetsManifest.json in its asset bundle.
     recorded_uses = None
     if _records_uses(ctx, flutter_sdk_info, False):
         recorded_uses = ctx.actions.declare_file(ctx.label.name + ".recorded_uses.json")
@@ -325,7 +323,6 @@ def _flutter_aot_kernel_impl(ctx):
         flutter_sdk_info = flutter_sdk_info,
         target = make_kernel_target(target_platform = _detect_application_platform(ctx).target_platform),
         inputs = make_kernel_inputs(
-            native_assets_manifest = assets.manifest_file,
             track_widget_creation = ctx.attr.track_widget_creation and flutter_build_mode(ctx) != "release",
             recorded_uses = recorded_uses,
         ),
@@ -355,7 +352,7 @@ def _shared_aot_kernel(ctx):
     target = ctx.attr.aot_kernel
     if type(target) == "list":
         target = target[0] if target else None
-    return target[_AotKernelInfo] if target and target[_AotKernelInfo].kernel_dill else None
+    return target[_AotKernelInfo] if target else None
 
 def _flutter_application_impl(ctx):
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
