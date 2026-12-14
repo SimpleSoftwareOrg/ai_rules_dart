@@ -2,12 +2,20 @@ diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/da
 index 7225b38af..12f74884e 100644
 --- a/rules_dart/dart/private/tools/analyzer_summary.dart
 +++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -21,7 +21,6 @@
+ import 'package:analyzer/dart/analysis/features.dart';
+ import 'package:analyzer/dart/analysis/results.dart';
+ import 'package:analyzer/dart/analysis/utilities.dart';
+-import 'package:analyzer/dart/ast/ast.dart';
+ import 'package:analyzer/dart/element/element.dart';
+ import 'package:analyzer/dart/sdk/build_sdk_summary.dart';
+ import 'package:analyzer/diagnostic/diagnostic.dart';
 @@ -44,7 +44,7 @@ import 'package:analyzer/src/dart/analysis/driver.dart';
  import 'package:analyzer/src/dart/analysis/driver_based_analysis_context.dart';
  import 'package:analyzer/src/dart/analysis/file_content_cache.dart';
  import 'package:analyzer/src/dart/analysis/file_state.dart'
 -    show FileKind, FileState, LibraryFileKind, PartIncludeWithFile;
-+    show FileKind, FileState, LibraryFileKind, PartIncludeWithFile, PartFileKind;
++    show FileKind, FileState, LibraryFileKind, PartFileKind, PartIncludeWithFile;
  import 'package:analyzer/src/dart/analysis/library_context.dart'
      show LibraryContext;
  import 'package:analyzer/src/dart/analysis/library_graph.dart'

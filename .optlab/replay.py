@@ -44,8 +44,12 @@ def capture(o):
     for a in d["actions"]:
         if not re.fullmatch(o.mnemonics, a["mnemonic"]): continue
         outs = [art[i] for i in a["outputIds"]]
-        params = a.get("paramFiles", [])
-        if not params: continue
+        # aquery spells the whole command out, flag file included: the tool is the last program file before its arguments
+        # (`paramFiles` holds parameter files of other actions, such as the layout manifest).
+        argv = a["arguments"]; at = next((i for i, x in enumerate(argv[:8]) if re.search(r"\.(aot|dill|snapshot|jit)$", x)), None)
+        if at is None: print("no tool in", argv[:6]); continue
+        args = argv[at + 1:]
+        if args[-1:] and args[-1].startswith("@"): sys.exit(f"aquery left a flag file in {a['mnemonic']}: {args[-1]}")
         inputs = expand(a.get("inputDepSetIds", []))
         full = []
         for p in sorted(set(inputs)):
@@ -54,9 +58,9 @@ def capture(o):
             else: full.append(p)
         ins = [(p, digest(p)) for p in full]
         ins = [(p, h) for p, h in ins if h]
-        s = stats[a["mnemonic"]]; s[0] += 1; s[1] += len(ins); s[2] += sum(len(x) + 1 for x in params[0]["arguments"])
-        reqs.append({"mnemonic": a["mnemonic"], "args": params[0]["arguments"], "outs": outs, "trees": [x for x in outs if x in trees], "inputs": ins,
-                     "launch": [x for x in a["arguments"] if not x.startswith("@")],
+        s = stats[a["mnemonic"]]; s[0] += 1; s[1] += len(ins); s[2] += sum(len(x) + 1 for x in args)
+        reqs.append({"mnemonic": a["mnemonic"], "args": args, "outs": outs, "trees": [x for x in outs if x in trees], "inputs": ins,
+                     "launch": argv[:at + 1],
                      "env": {e["key"]: e.get("value", "") for e in a.get("environmentVariables", [])}})
     order = {"DartAnalyzerSummary": 0, "DartAnalyzerSummaryBig": 0}
     reqs.sort(key=lambda r: (order.get(r["mnemonic"], 1), sum(x == "--summary" for x in r["args"]), r["outs"][0]))
@@ -208,6 +212,7 @@ def run(o):
             rows += ["", f"Phases of {m} in the last round, seconds over all its requests:", "", "| arm | " + " | ".join(keys) + " |", "|---" * (len(keys) + 1) + "|"]
             for n in names: rows.append(f"| {n} | " + " | ".join(f"{ph[n][m].get(k, 0):.2f}" for k in keys) + " |")
     emit("\n".join(rows) + "\n")
+    if all(c != 0 for c, _ in S[base][-1]["codes"]): sys.exit("every request failed: nothing was measured")
     json.dump({n: [{k: v for k, v in x.items() if k != "codes"} for x in S[n]] for n in names}, open(f"optlab-out/{o.name}.json", "w"))
 
 def perf(o):

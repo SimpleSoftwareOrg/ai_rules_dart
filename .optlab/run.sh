@@ -19,7 +19,7 @@ ARM=(); for a in base h1 h2 h3 h5 h1235; do [ -f "$TOOLS/$a.aot" ] && ARM+=(--ar
 python3 "$REPLAY" run --name deep-300 --requests="$R" --execroot="$E" --flag=--worker-timing --rounds=10 --budget=330 "${ARM[@]}"
 if [ -f "$TOOLS/h1235.aot" ]; then
   arm h1235 h1235; say "tests of h1235"
-  (cd arm-h1235/rules_dart && bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("analy|worker", tests(//dart/private/tools/...))' 2>/dev/null) $(bazel query --noshow_progress 'filter("analyze_|analyzer_", tests(//dart/tests/...))' 2>/dev/null | head -40) 2>&1 | grep -vE ' PASSED in ' | tail -40; bazel shutdown) | tee -a "$GITHUB_STEP_SUMMARY"
+  (cd arm-h1235/rules_dart && bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("analy|worker", tests(//dart/private/tools/...))' 2>/dev/null) $(bazel query --noshow_progress 'filter("analyze_|analyzer_", tests(//dart/tests/...))' 2>/dev/null | head -40) > "$OUT/tests.txt" 2>&1 || true; grep -E 'invalid_use_of_internal|unused_import|FAILED|^Executed|^ERROR' "$OUT/tests.txt" | tail -40; bazel shutdown) | tee -a "$GITHUB_STEP_SUMMARY"
 fi
 sudo apt-get install -y -qq "linux-tools-$(uname -r)" > /dev/null 2>&1 || true
 sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 || true
