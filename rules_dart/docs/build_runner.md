@@ -36,7 +36,7 @@ the same bytes as `dart run build_runner build`.
 
 ## Setup
 
-The lock needs `build_runner` 2.8.0 or later, plus the builder packages you use
+The lock needs `build_runner` 2.16.1 or later, plus the builder packages you use
 (usually as dev dependencies):
 
 ```sh
@@ -372,10 +372,10 @@ A lock without `build_runner` fails every target that uses its runner:
 The lock of the pub hub "pub_deps" has no build_runner, which runs the builders of `dart_build_runner`. Add it as a dev dependency (`dart pub add dev:build_runner`) and run `dart pub get`.
 ```
 
-A lock with `build_runner` older than 2.8.0:
+A lock with `build_runner` older than 2.16.1:
 
 ```text
-The lock of the pub hub "pub_deps" has build_runner 2.7.0; `dart_build_runner` supports build_runner 2.8.0 and later. Upgrade it (`dart pub upgrade build_runner`).
+The lock of the pub hub "pub_deps" has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later. Upgrade it (`dart pub upgrade build_runner`).
 ```
 
 A file in `outs` that no builder writes:
@@ -412,7 +412,9 @@ Other checks:
 - Gazelle predicts the generated files from the sources; see
   [Gazelle](#gazelle) for where the prediction can be wrong.
 - Verified with `build_runner` 2.16.1 (rules_dart's e2e) and 2.17.1
-  (rules_flutter's e2e). 2.8 to 2.15 are accepted but untested.
+  (rules_flutter's e2e). The runner does not compile with older versions, so a
+  lock with one is refused. With `analyzer` 14.5 or later, take `build_runner`
+  2.16.2 or later: 2.16.1 itself does not compile with those.
 - Targets share analysis with `build_runner` 2.16.1, 2.16.2 and 2.17.1 together
   with `analyzer` 14.1.0 or 14.3.0 to 14.7.0. Each worker keeps up to 512 MB of
   it per SDK summary.

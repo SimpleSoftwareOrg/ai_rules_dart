@@ -103,8 +103,8 @@ Besides one target per package, every `pub.from_lock()` hub has:
   builders. `@<hub>//build_runner:runner` is the runner binary and
   `@<hub>//build_runner:sdk_summary` its plain Dart SDK summary.
 
-A lock without `build_runner`, or with one older than 2.8.0, still gets the
-`build_runner` target: it fails with a message when a target uses it. See
+A lock without `build_runner`, or with one older than 2.16.1, still gets these
+three targets: they fail with a message when a target uses them. See
 [build_runner.md](build_runner.md).
 
 # Runtime package files

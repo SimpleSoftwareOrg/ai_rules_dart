@@ -616,6 +616,42 @@
         ],
         "sdk": "^3.11.0"
       },
+      "pub.plan.v1/hosted/build_runner/2.16.0/90363d438bd9f84a4d5bbb83352251f57d2d9d771bc95a44e6a33fe25fa52774/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/build_runner-2.16.0.tar.gz",
+        "deps": [
+          "analyzer",
+          "args",
+          "async",
+          "build",
+          "build_config",
+          "build_daemon",
+          "built_collection",
+          "built_value",
+          "collection",
+          "convert",
+          "crypto",
+          "dart_style",
+          "glob",
+          "graphs",
+          "http_multi_server",
+          "io",
+          "json_annotation",
+          "logging",
+          "meta",
+          "mime",
+          "package_config",
+          "path",
+          "pool",
+          "pub_semver",
+          "shelf",
+          "shelf_web_socket",
+          "stream_transform",
+          "watcher",
+          "web_socket_channel",
+          "yaml"
+        ],
+        "sdk": "^3.11.0"
+      },
       "pub.plan.v1/hosted/build_runner/2.16.1/894c243f6bc32015fec466ce30a6925bd537a77a426ee5bf481120477eb3de67/https://pub.dev": {
         "archive_url": "https://pub.dev/api/archives/build_runner-2.16.1.tar.gz",
         "deps": [
@@ -651,38 +687,6 @@
           "yaml"
         ],
         "sdk": "^3.11.0"
-      },
-      "pub.plan.v1/hosted/build_runner/2.7.0/fd3c09f4bbff7fa6e8d8ef688a0b2e8a6384e6483a25af0dac75fef362bcfe6f/https://pub.dev": {
-        "archive_url": "https://pub.dev/api/archives/build_runner-2.7.0.tar.gz",
-        "deps": [
-          "args",
-          "async",
-          "build",
-          "build_config",
-          "build_daemon",
-          "build_runner_core",
-          "code_builder",
-          "crypto",
-          "dart_style",
-          "frontend_server_client",
-          "glob",
-          "graphs",
-          "http_multi_server",
-          "io",
-          "logging",
-          "mime",
-          "path",
-          "pub_semver",
-          "pubspec_parse",
-          "shelf",
-          "shelf_web_socket",
-          "stack_trace",
-          "stream_transform",
-          "timing",
-          "watcher",
-          "web_socket_channel"
-        ],
-        "sdk": "^3.7.0"
       },
       "pub.plan.v1/hosted/built_collection/5.1.2/44922ecebd8e3d0cef743dadd3b54df4e87e2a4c52a29465a1872aa9e192caa8/https://pub.dev": {
         "archive_url": "https://pub.dev/api/archives/built_collection-5.1.2.tar.gz",

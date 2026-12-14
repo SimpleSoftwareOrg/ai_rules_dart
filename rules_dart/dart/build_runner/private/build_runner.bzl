@@ -36,9 +36,9 @@ BuildRunnerSdkSummaryInfo = provider(
     },
 )
 
-# The oldest `build_runner` the runner supports: 2.8.0 moved the engine the
-# runner calls into `build_runner` itself.
-MIN_BUILD_RUNNER = (2, 8, 0)
+# The oldest `build_runner` the runner compiles with. It calls the engine's
+# internal libraries, which older versions lack or declare differently.
+MIN_BUILD_RUNNER = (2, 16, 1)
 
 def _version_tuple(version):
     """`2.16.1` as `(2, 16, 1)`; a pre-release sorts below its release."""
@@ -87,6 +87,13 @@ build_runner_unavailable = rule(
     doc = "Stands for the runner of a lock it cannot be built from; fails with `message` when used.",
     attrs = {"message": attr.string(mandatory = True)},
     provides = [BuildRunnerInfo],
+)
+
+build_runner_unavailable_binary = rule(
+    implementation = _unavailable_impl,
+    doc = "Stands for the runner binary of such a lock: `build_runner_sdk_summary` takes it as an executable.",
+    attrs = {"message": attr.string(mandatory = True)},
+    executable = True,
 )
 
 def _embedder_yaml(f):
@@ -273,6 +280,16 @@ def build_runner_targets(name, hub, version, builder_packages):
         build_runner_unavailable(
             name = name,
             message = err,
+            visibility = ["//visibility:public"],
+        )
+        build_runner_unavailable_binary(
+            name = "runner",
+            message = err,
+            visibility = ["//visibility:public"],
+        )
+        build_runner_sdk_summary(
+            name = "sdk_summary",
+            runner = ":runner",
             visibility = ["//visibility:public"],
         )
         build_runner_facts(
