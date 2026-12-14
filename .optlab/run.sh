@@ -5,7 +5,7 @@ T="$RUNNER_TEMP"; S="$GITHUB_STEP_SUMMARY"
 say() { echo "$*" | tee -a "$S"; }
 for v in a b; do
   repo="$BASE"; [ $v = b ] && repo="$HEAD"
-  python3 "$HEAD/.optlab/gen.py" "$T/ws_$v" "$repo" --packages 3 --files 5
+  python3 "$HEAD/.optlab/gen.py" "$T/ws_$v" "$repo" --packages 1 --files 5
 done
 # 1. One release-like archive for both: B's tool set holds A's tools and five more.
 cd "$T/ws_b"
@@ -43,7 +43,7 @@ diff -rq "$A/app/web_web" "$B/app/web_web" && say "web_web: identical"
 for f in "$A"/app/*.so "$A"/app/app*; do b="$B/app/$(basename "$f")"; [ -f "$f" ] && { cmp "$f" "$b" && say "$(basename "$f"): identical" || say "$(basename "$f"): differs"; }; done
 # 3. First builds: everything but the fetched repositories is gone.
 cd "$GITHUB_WORKSPACE"
-for f in "first_tests_3_packages test fastbuild //packages/..." "first_app_release build opt //app:app" "first_web_release build opt //app:web"; do
+for f in "first_test_run test fastbuild //packages/..." "first_app_release build opt //app:app"; do
   set -- $f
   python3 "$AB" --name "$1" --pairs 5 --warmup 0 --prep-a "cd $T/ws_a && bazel clean" --prep-b "cd $T/ws_b && bazel clean" \
     --a "cd $T/ws_a && bazel $2 -c $3 $4" --b "cd $T/ws_b && bazel $2 -c $3 $4"
