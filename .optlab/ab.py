@@ -6,7 +6,7 @@ ab.py --name NAME --pairs N [--warmup K] [--prep-a CMD] [--prep-b CMD] --a CMD -
 A failing command (timed or prep) aborts with exit 1: a broken run is never a data point.
 Wall is always meaningful. CPU/RSS count only child processes of the command: NOT a Bazel server or its workers.
 Writes a table to stdout and $GITHUB_STEP_SUMMARY, raw samples to optlab-out/NAME.json."""
-import argparse, json, math, os, resource, statistics as st, subprocess, sys, time
+import argparse, json, math, os, re, resource, statistics as st, subprocess, sys, time
 p = argparse.ArgumentParser()
 p.add_argument("--name", required=True); p.add_argument("--pairs", type=int, default=10); p.add_argument("--warmup", type=int, default=1)
 for s in "ab": p.add_argument(f"--{s}", required=True); p.add_argument(f"--prep-{s}")
@@ -36,4 +36,4 @@ for k, n in enumerate(("wall", "cpu (children)")):
     res[n] = {"a": a, "b": b, "median_delta": md, "p": pv}
 txt = "\n".join(out + ["", f"A: `{o.a}`", "", f"B: `{o.b}`", ""]); print(txt)
 if os.environ.get("GITHUB_STEP_SUMMARY"): open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(txt + "\n")
-os.makedirs("optlab-out", exist_ok=True); json.dump(res, open(f"optlab-out/{o.name.replace('/', '_').replace(' ', '_')}.json", "w"))
+os.makedirs("optlab-out", exist_ok=True); json.dump(res, open("optlab-out/" + re.sub(r"[^A-Za-z0-9._-]+", "_", o.name) + ".json", "w"))
