@@ -46,10 +46,13 @@ def generate_cross_repo_build(
     exe_suffix = ".exe" if host_platform.startswith("windows") else ""
     if has_aot:
         if profile_gen_snapshot_label:
-            toolchain_gen_snapshot_attr = """    gen_snapshot = select({{
+            # A debug build runs no gen_snapshot. One of another repository is an engine archive to
+            # fetch (iOS); one of this repository is here already.
+            debug_arm = '\n        "@rules_flutter//flutter/private:dbg": None,' if gen_snapshot_label else ""
+            toolchain_gen_snapshot_attr = """    gen_snapshot = select({{{debug_arm}
         "@rules_flutter//flutter/private:profile": "{profile}",
         "//conditions:default": "{default}",
-    }}),\n""".format(profile = profile_gen_snapshot_label, default = actual_gen_snapshot_label)
+    }}),\n""".format(debug_arm = debug_arm, profile = profile_gen_snapshot_label, default = actual_gen_snapshot_label)
             gen_snapshot_attr = """select({{
         "@rules_flutter//flutter/private:dbg": None,
         "@rules_flutter//flutter/private:profile": "{profile}",

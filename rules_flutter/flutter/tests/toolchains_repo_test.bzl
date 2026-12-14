@@ -333,6 +333,12 @@ def _apple_aot_matrix_by_host_target_mode_test_impl(ctx):
         "@flutter_darwin-arm64//:host-tools/gen_snapshot" in darwin_ios_x64_build,
         "darwin-arm64 -> ios-x64 must not wire darwin-arm64 host debug gen_snapshot",
     )
+    asserts.equals(
+        env,
+        2,
+        darwin_ios_x64_build.count('"@rules_flutter//flutter/private:dbg": None'),
+        "neither toolchain may name a gen_snapshot in debug: its repository is an engine archive to fetch",
+    )
     return unittest.end(env)
 
 def _xtool_darwin_sdk_build_test_impl(ctx):
