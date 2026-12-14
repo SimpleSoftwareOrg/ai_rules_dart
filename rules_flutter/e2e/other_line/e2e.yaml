@@ -1,13 +1,22 @@
 schema: mivr-e2e-spec/1
 commands:
-  - name: test all targets on Flutter 3.50.1
-    run: bazel test //... --test_output=errors
-    min_tests_executed: 4
-  - name: the Linux app builds on Flutter 3.50.1
+  # In two parts, which Flutter CI runs on two runners. Each first lists its targets (the rest is
+  # `//...` without the named part, so a new target is in one of them) and then tests the list.
+  - name: list_android
+    run: bazel query "filter('^//:android', //...) except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)" --output_file=android.txt
+  - name: test_android
+    run: bazel test --target_pattern_file=android.txt --skip_incompatible_explicit_targets --test_output=errors
+    min_tests_executed: 2
+  - name: list_other
+    run: bazel query "//... except filter('^//:android', //...) except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)" --output_file=other.txt
+  - name: test_other
+    run: bazel test --target_pattern_file=other.txt --skip_incompatible_explicit_targets --test_output=errors
+    min_tests_executed: 2
+  - name: linux_app
     os: [linux]
     run: bazel build //:linux
   # A Mac cross-compiles the Linux app with the hermetic LLVM toolchain, in debug mode only:
   # gen_snapshot writes AOT code for the host OS alone, so the release build stays on Linux.
-  - name: the Linux debug app cross-compiles from macOS on Flutter 3.50.1
+  - name: linux_app_from_macos
     os: [macos]
     run: bazel build -c dbg --platforms=@rules_flutter//flutter/platforms:linux_x64 //:linux

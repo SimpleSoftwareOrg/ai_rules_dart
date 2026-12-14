@@ -1,5 +1,14 @@
 schema: mivr-e2e-spec/1
 commands:
-  - name: test all targets
-    run: bazel test -c dbg //... --test_output=errors
+  # In two parts, which Flutter CI runs on two runners. Each first lists its targets (the rest is
+  # `//...` without the named part, so a new target is in one of them) and then tests the list.
+  - name: list_profile
+    run: bazel query "filter('^//:app_profile', //...) except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)" --output_file=profile.txt
+  - name: test_profile
+    run: bazel test -c dbg --target_pattern_file=profile.txt --skip_incompatible_explicit_targets --test_output=errors
     min_tests_executed: 1
+  - name: list_debug_release
+    run: bazel query "//... except filter('^//:app_profile', //...) except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)" --output_file=debug_release.txt
+  - name: test_debug_release
+    run: bazel test -c dbg --target_pattern_file=debug_release.txt --skip_incompatible_explicit_targets --test_output=errors
+    min_tests_executed: 5

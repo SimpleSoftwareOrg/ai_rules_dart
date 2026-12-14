@@ -574,7 +574,7 @@ jobs:
           bazelisk-cache: true
           disk-cache: false
           external-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          repository-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          repository-cache: false
           cache-save: false
           cache-version: "1"
           bazelrc: |
