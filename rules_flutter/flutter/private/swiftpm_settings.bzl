@@ -71,7 +71,7 @@ def swiftpm_parse_when_condition(target_name, value_tokens):
     if len(value_tokens) < 4 or head != [("punct", "."), ("word", "when"), ("punct", "(")] or last != ("punct", ")"):
         return struct(ok = False, detail = "{who}: expected a build condition (`.when(platforms: [...])`)".format(who = who), value = None)
     inner = value_tokens[3:len(value_tokens) - 1]
-    parts = _swiftpm_setting_split_top(inner)
+    parts = swiftpm_split_top(inner)
     if parts == None:
         return struct(ok = False, detail = "{who}: malformed `.when(...)` condition".format(who = who), value = None)
     keys = {}
@@ -109,7 +109,7 @@ def _swiftpm_setting_platform_list(who, value_tokens):
     last = (value_tokens[-1].kind, value_tokens[-1].text) if value_tokens else ()
     if first != ("punct", "[") or last != ("punct", "]"):
         return struct(ok = False, detail = "{who}: expected a build condition (`.when(platforms: [...])`)".format(who = who), items = [])
-    parts = _swiftpm_setting_split_top(value_tokens[1:len(value_tokens) - 1])
+    parts = swiftpm_split_top(value_tokens[1:len(value_tokens) - 1])
     if parts == None:
         return struct(ok = False, detail = "{who}: malformed `.when(platforms: [...])` condition".format(who = who), items = [])
     items = []
@@ -121,7 +121,7 @@ def _swiftpm_setting_platform_list(who, value_tokens):
             return struct(ok = False, detail = "{who}: expected `.when(platforms:)` entries naming platforms".format(who = who), items = [])
     return struct(ok = True, detail = "", items = items)
 
-def _swiftpm_setting_split_top(tokens):
+def swiftpm_split_top(tokens):
     """Split tokens at depth-0 commas, dropping a trailing comma.
 
     Args:
@@ -209,7 +209,7 @@ def _swiftpm_setting_split_args(who, array_name, dotted, args):
         `struct(ok, detail, args)`: `args` holds structs with `key` (""
         for positional) and `value` tokens.
     """
-    parts = _swiftpm_setting_split_top(args)
+    parts = swiftpm_split_top(args)
     if parts == None:
         return struct(ok = False, detail = "{who}: malformed `.{dotted}(...)` in `{array}`".format(who = who, dotted = dotted, array = array_name), args = [])
     out = []

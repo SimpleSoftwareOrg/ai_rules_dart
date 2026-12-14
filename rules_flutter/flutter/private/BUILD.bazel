@@ -1942,7 +1942,10 @@ bzl_library(
         "//flutter:__subpackages__",
         "//tests/swiftpm_model:__pkg__",
     ],
-    deps = [":swiftpm_paths"],
+    deps = [
+        ":swiftpm_paths",
+        ":swiftpm_translate",
+    ],
 )
 
 bzl_library(

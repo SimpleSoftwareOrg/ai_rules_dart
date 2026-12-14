@@ -14,6 +14,7 @@ copies no resource. The accessors are written by the repository rule from names 
 """
 
 load(":swiftpm_paths.bzl", "swiftpm_join_path", "swiftpm_normalize_relative_path")
+load(":swiftpm_translate.bzl", "swiftpm_c99name")
 
 visibility(["//flutter/...", "//tests/..."])
 
@@ -46,12 +47,7 @@ _REFUSED_SUFFIXES = {
 # rules_apple sends every `.h` of a bundle to the Metal compiler (resources.bzl:279) instead of the bundle.
 _METAL_HEADER_SUFFIX = ".h"
 
-_C99_OK = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
-
 _BOUND = 1000000
-
-def _c99(name):
-    return "".join([name[i] if name[i] in _C99_OK else "_" for i in range(len(name))])
 
 def _basename(path):
     return path.rsplit("/", 1)[-1]
@@ -152,7 +148,7 @@ def swiftpm_resource_plan(package_name, target_name, root, resources, listing, d
             parts = file.split("/")
             unit = ""
             if rule == "embed_in_code":
-                embeds.append(struct(src = src, name = _c99(_basename(file))))
+                embeds.append(struct(src = src, name = swiftpm_c99name(_basename(file))))
                 continue
             if rule == "process":
                 for index, part in enumerate(parts):
@@ -210,7 +206,7 @@ def swiftpm_resource_plan(package_name, target_name, root, resources, listing, d
         "<plist version=\"1.0\">",
         "<dict>",
         "    <key>CFBundleIdentifier</key>",
-        "    <string>{identifier}</string>".format(identifier = "swiftpm." + _c99(package_name + "." + target_name).replace("_", "-")),
+        "    <string>{identifier}</string>".format(identifier = "swiftpm." + swiftpm_c99name(package_name + "." + target_name).replace("_", "-")),
         "    <key>CFBundleName</key>",
         "    <string>{name}</string>".format(name = package_name + "_" + target_name) + region,
         "    <key>CFBundlePackageType</key>",
@@ -342,7 +338,7 @@ def swiftpm_resource_contribution(target_name, kind, root, plan):
     loads = []
     if plan.bundle:
         bundle = plan.bundle
-        function = _c99(target_name) + "_SWIFTPM_MODULE_BUNDLE"
+        function = swiftpm_c99name(target_name) + "_SWIFTPM_MODULE_BUNDLE"
         if kind == "swift":
             path = swiftpm_join_path(root, target_name + "_resource_bundle_accessor.swift")
             files[path] = _swift_accessor(bundle)
@@ -364,7 +360,7 @@ def swiftpm_resource_contribution(target_name, kind, root, plan):
             files[plist] = plan.info
             blocks.append("apple_resource_bundle(\n    name = {name},\n    bundle_id = {identifier},\n    bundle_name = {bundle},\n    infoplists = [{plist}],\n    resources = [{files}],\n    tags = [\"manual\"],\n)".format(
                 name = repr(target_name + "_bundle"),
-                identifier = repr("swiftpm." + _c99(bundle[:-len(".bundle")]).replace("_", "-")),
+                identifier = repr("swiftpm." + swiftpm_c99name(bundle[:-len(".bundle")]).replace("_", "-")),
                 bundle = repr(bundle[:-len(".bundle")]),
                 plist = repr(plist),
                 files = ", ".join([repr(e.src) for e in plan.entries]),

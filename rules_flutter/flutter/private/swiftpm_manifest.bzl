@@ -26,7 +26,7 @@ load(
     "parse_swiftpm_tools_line",
     "swiftpm_first_content_line",
 )
-load(":swiftpm_settings.bzl", "swiftpm_parse_target_setting")
+load(":swiftpm_settings.bzl", "swiftpm_parse_target_setting", "swiftpm_split_top")
 
 visibility(["//flutter/..."])
 
@@ -147,26 +147,9 @@ def _swiftpm_split_commas(tokens):
         `struct(ok, detail, parts)`: not-ok names a leading or doubled
         comma.
     """
-    dense = [tok for tok in tokens if tok.kind != "nl"]
-    if dense and dense[len(dense) - 1].kind == "punct" and dense[len(dense) - 1].text == ",":
-        dense = dense[:len(dense) - 1]
-    parts = []
-    current = []
-    depth = 0
-    for tok in dense:
-        if tok.kind == "punct" and tok.text == "," and depth == 0:
-            if not current:
-                return struct(ok = False, detail = "empty argument (a leading or doubled comma)", parts = [])
-            parts.append(current)
-            current = []
-        else:
-            if tok.kind == "punct" and (tok.text == "(" or tok.text == "["):
-                depth += 1
-            elif tok.kind == "punct" and (tok.text == ")" or tok.text == "]"):
-                depth -= 1
-            current.append(tok)
-    if current:
-        parts.append(current)
+    parts = swiftpm_split_top([tok for tok in tokens if tok.kind != "nl"])
+    if parts == None:
+        return struct(ok = False, detail = "empty argument (a leading or doubled comma)", parts = [])
     return struct(ok = True, detail = "", parts = parts)
 
 def _swiftpm_split_kwargs(args):
