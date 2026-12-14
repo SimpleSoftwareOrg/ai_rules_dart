@@ -3,7 +3,7 @@
 set -euo pipefail
 . "$HEAD/.optlab/lib.sh"
 cd "$HEAD/rules_dart"
-bazel test --build_tests_only //dart/private/tools:app_jit_snapshot_test //dart/private/tools:app_jit_snapshot_guard_test 2>&1 | grep -v '^\[' | tail -8 | tee -a "$SUM"
+tests //dart/private/tools:app_jit_snapshot_test //dart/private/tools:app_jit_snapshot_guard_test
 bazel shutdown
 V1="$T/v1"; git -C "$HEAD" worktree add --detach "$V1" f9c5934ff8a439e5b4d4072b77a4eeaf9b40506d >/dev/null
 AB="python3 $AB"; export AB
