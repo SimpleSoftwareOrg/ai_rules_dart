@@ -7,7 +7,7 @@ G="--layers 50 --tests 400"; ARMS="t0 e15a e15b e16 e17"
 stop() { for n in "$@"; do (cd "$WS/$n" && $BZ shutdown); done; }
 trees() { for a in $ARMS; do git -C "$HEAD" worktree add -q --detach "$V/$a" b26ed6edf; git -C "$V/$a" apply "$LAB/p/t0.patch"; [ $a = t0 ] || git -C "$V/$a" apply "$LAB/p/$a.patch"; done; ln -s "$HEAD" "$V/all"
   for a in $ARMS all; do ws "$a" "$V/$a" $G; (cd "$WS/$a"; last 2 $BZ build --nobuild //...; $BZ shutdown); done; }
-analysis() { for b in all e15a e15b e16 e17; do python3 "$AB" --name "analysis, 1,000 libraries, 400 tests, t0 against $b" --pairs 14 --warmup 3 --a "$(analyze t0)" --b "$(analyze $b)"; stop $b; done; stop t0; }
+analysis() { local a c=(); for a in $ARMS all; do c+=("$a=$(analyze $a)"); done; python3 "$LAB/rr.py" "analysis, 1,000 libraries, 400 tests" 14 8 "${c[@]}"; stop $ARMS all; }
 heaps() { for i in 1 2 3; do for a in t0 e15a e15b e16 all; do fresh_heap $a; done; done; }
 # The links of 100 tests after an edit at the bottom of 500 libraries.
 links() { for a in t0 all; do ws l$a "$V/$a" --layers 25 --tests 100; (cd "$WS/l$a"; last 3 $BZ build --disk_cache="$RUNNER_TEMP/dc" //...; say "- $a: $($BZ aquery --noinclude_commandline --output=summary 'deps(//...)' 2>/dev/null | head -1)"
