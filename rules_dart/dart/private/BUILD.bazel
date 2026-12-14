@@ -36,12 +36,13 @@ alias(
     visibility = ["//visibility:public"],
 )
 
-# The `dart.vm.product` value library modules compile with. `dart_test` transitions
-# it to `False`, as `dart test` runs on the non-product VM; kernel binaries keep
-# `True`. A library shared by both compiles once per value.
+# The `dart.vm.product` value library modules compile with. `False`, as `dart test`
+# runs on the non-product VM: a test shares the configuration of the targets
+# around it, so a library and a test's `data` are built once. The `deps` edge of a
+# binary that links modules sets it to `True`.
 bool_setting(
     name = "vm_product",
-    build_setting_default = True,
+    build_setting_default = False,
     tags = ["manual"],
     visibility = ["//visibility:public"],
 )

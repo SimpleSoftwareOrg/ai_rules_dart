@@ -1206,18 +1206,18 @@ def _library_product_test_impl(ctx):
 
 _library_product_attrs = {"expect_product": attr.bool()}
 
-# The module of a library in a `dart_test` closure: `dart_test` sets the flag.
+# The module of a library in a `dart_test` closure: the flag's default.
 _library_in_test_product_test = analysistest.make(
     _library_product_test_impl,
     attrs = _library_product_attrs,
-    config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
+    config_settings = pruned_inputs_settings(),
 )
 
-# The module of a library in a kernel binary closure: the flag's default.
+# The module of a library in a kernel binary closure: the binary's `deps` edge sets the flag.
 _library_in_binary_product_test = analysistest.make(
     _library_product_test_impl,
     attrs = _library_product_attrs,
-    config_settings = pruned_inputs_settings(),
+    config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): True}),
 )
 
 _root_path_test = unittest.make(_root_path_test_impl)

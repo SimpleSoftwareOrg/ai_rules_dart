@@ -288,8 +288,10 @@ def executable_defines_settings(defines = [], defines_file = None):
         EXECUTABLE_DEFINES_FILE_SETTING: str(defines_file) if defines_file != None else _NO_DEFINES_FILE,
     }
 
+VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
+
 def _native_defines_reset_impl(_settings, _attr):
-    return executable_defines_settings()
+    return executable_defines_settings() | {VM_PRODUCT_SETTING: False}
 
 # The transition on every edge that leaves Dart for native code (code assets,
 # plugin libraries, native assets): back to the defaults, so native code is
@@ -297,15 +299,14 @@ def _native_defines_reset_impl(_settings, _attr):
 native_defines_reset = transition(
     implementation = _native_defines_reset_impl,
     inputs = [],
-    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING],
 )
 
-_VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
 _IS_EXEC = "//command_line_option:is exec configuration"
-_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, _VM_PRODUCT_SETTING]
+_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING]
 
 def _tool_defaults():
-    return executable_defines_settings() | {_VM_PRODUCT_SETTING: True}
+    return executable_defines_settings() | {VM_PRODUCT_SETTING: False}
 
 def _tool_reset_impl(_settings, _attr):
     return _tool_defaults()
@@ -313,7 +314,7 @@ def _tool_reset_impl(_settings, _attr):
 # The incoming transition of a rule that builds a Dart tool and nothing else
 # (`dart_module_compiler`, `dart_toolchain`): back to the defaults of every
 # Dart setting a closure above it sets (an executable's defines, and the
-# `dart.vm.product` value a test's modules compile with), so one SDK builds
+# `dart.vm.product` value a linking binary's modules compile with), so one SDK builds
 # one tool, which Bazel runs as one worker pool, for every executable. The
 # exec configuration keeps such settings, unless
 # `--incompatible_exclude_starlark_flags_from_exec_config`: without the reset,
@@ -340,7 +341,7 @@ exec_tool_reset = transition(
 )
 
 def _executable_defines_transition_impl(_settings, attr):
-    return executable_defines_settings(getattr(attr, "defines", None) or [])
+    return executable_defines_settings(getattr(attr, "defines", None) or []) | {VM_PRODUCT_SETTING: False}
 
 # The `deps` edge of `dart_test`, `dart_test_kernel` and a custom executable
 # rule: the target's own `defines` become the environment of its closure.
@@ -349,7 +350,7 @@ def _executable_defines_transition_impl(_settings, attr):
 executable_defines_transition = transition(
     implementation = _executable_defines_transition_impl,
     inputs = [],
-    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING],
 )
 
 EXECUTABLE_DEFINES_ATTRS = {
