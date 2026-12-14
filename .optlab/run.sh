@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Android debug: kernel packed directly, signing in place, no interface jars of pinned jars.
+# Warm debug APK: sign in place (time), and the tests of sign in place together with the kernel packed directly.
 ANDROID=1; source "$HEAD/.optlab/lib/driver.sh"
-part apk-kernel-direct apk-kernel-direct 840
-part apk-sign-in-place apk-sign-in-place 600
-part no-ijar no-ijar 840
+part apk-sign-in-place apk-sign-in-place 900
+part apk-warm-emulator apk-warm 400
+part tests-android apk-warm 600
 finish

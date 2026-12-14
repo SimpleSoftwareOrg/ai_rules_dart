@@ -1,4 +1,5 @@
 # RdfApk: the APK Signature Scheme v2 block written into the file being packed (B) against pack + ApkSigner copy (A).
+echo "common --remote_download_outputs=all" >> ~/.bazelrc # the replay below reads every input
 cd "$BASE/rules_flutter/e2e/android_plugins"
 bz build -c dbg --materialize_param_files //:app //:app_apk @android_model//:tool_deploy.jar
 OB=$(bazel info output_base 2>/dev/null); XR=$(bazel info -c dbg execution_root 2>/dev/null)
