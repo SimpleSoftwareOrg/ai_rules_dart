@@ -19,5 +19,5 @@ EDIT=l0/p0_0/lib/x.dart BUDGET=110 python3 "$F" api-edit-300 api-edit 12 base="$
 EDIT=l14/p14_0/lib/x.dart BUDGET=60 python3 "$F" leaf-edit-300 body-edit 20 base="$W/base" fast="$W/fast"
 for a in base fast; do (cd "$W/$a" && bazel shutdown); done
 cd "$HEAD/rules_dart"; say "tests"
-bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("analy|worker|layout", tests(//dart/private/tools/...))' 2>/dev/null) $(bazel query --noshow_progress 'filter("analyze_|analyzer_", tests(//dart/tests/...))' 2>/dev/null | head -60) > "$OUT/tests.txt" 2>&1 || true
+bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("analy|worker|layout", tests(//dart/private/tools/...) except attr(tags, "manual", tests(//dart/private/tools/...)))' 2>/dev/null) $(bazel query --noshow_progress 'filter("analyze_|analyzer_", tests(//dart/tests/...) except attr(tags, "manual", tests(//dart/tests/...)))' 2>/dev/null | head -60) > "$OUT/tests.txt" 2>&1 || true
 grep -E 'FAILED|^Executed|^ERROR|observed' "$OUT/tests.txt" | cut -c1-300 | tail -30 | tee -a "$GITHUB_STEP_SUMMARY"
