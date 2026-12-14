@@ -14,12 +14,12 @@ done
 find "$SCR/ga" -name 'BUILD*' -delete; find "$SCR/gb" -name 'BUILD*' -delete
 say "source tree: $(find "$SCR/ga" -name '*.dart' | wc -l) Dart files, $(find "$SCR/ga" -name '*.dart' -print0 | xargs -0 cat | wc -lc | xargs) (lines, bytes), $(find "$SCR/ga" -type d | wc -l) directories"
 for v in a:"$BASE" b:"$HEAD"; do
-  (cd "${v#*:}/rules_dart/e2e/gazelle" && bazel build --lockfile_mode=off //:gazelle_bin 2>&1 | tail -3 && cp -L "$(bazel cquery --lockfile_mode=off --output=files //:gazelle_bin 2>/dev/null | head -1)" "$SCR/gz.${v%%:*}")
+  (cd "${v#*:}/rules_dart/e2e/gazelle" && full "gazelle_bin_${v%%:*}" bazel build --lockfile_mode=off //:gazelle_bin && cp -L "$(bazel cquery --lockfile_mode=off --output=files //:gazelle_bin 2>/dev/null | head -1)" "$SCR/gz.${v%%:*}")
   : >"$SCR/g${v%%:*}/MODULE.bazel"; printf '# gazelle:dart_build_runner off\n' >"$SCR/g${v%%:*}/BUILD.bazel"
-  (cd "$SCR/g${v%%:*}" && "$SCR/gz.${v%%:*}" update -repo_root "$SCR/g${v%%:*}" 2>&1 | tail -3)
+  (cd "$SCR/g${v%%:*}" && full "gazelle_update_${v%%:*}" "$SCR/gz.${v%%:*}" update -repo_root "$SCR/g${v%%:*}")
 done
-diff -r "$SCR/ga" "$SCR/gb" && say "Gazelle wrote identical trees: $(find "$SCR/ga" -name BUILD.bazel | wc -l) BUILD files, $(cat $(find "$SCR/ga" -name BUILD.bazel) | wc -l) lines"
-python3 "$AB" --name "gazelle update, nothing to change" --pairs 12 --a "cd $SCR/ga && $SCR/gz.a update -repo_root $SCR/ga" --b "cd $SCR/gb && $SCR/gz.b update -repo_root $SCR/gb"
+same "$SCR/ga" "$SCR/gb" "the trees Gazelle wrote"; say "$(find "$SCR/ga" -name BUILD.bazel | wc -l) BUILD files, $(cat $(find "$SCR/ga" -name BUILD.bazel) | wc -l) lines"
+ab --name "gazelle update, nothing to change" --pairs 12 --a "cd $SCR/ga && $SCR/gz.a update -repo_root $SCR/ga" --b "cd $SCR/gb && $SCR/gz.b update -repo_root $SCR/gb"
 cat >"$SCR/bench.dart" <<'E'
 import 'dart:io';
 import 'GUARD';
@@ -37,8 +37,8 @@ for v in a:"$BASE" b:"$HEAD"; do
   "$SDK/bin/dart" compile exe -o "$SCR/guard.${v%%:*}" "$SCR/bench_${v%%:*}.dart" >/dev/null
   for i in 1 2 3; do say "guard ${v%%:*}: $("$SCR/guard.${v%%:*}" "$SCR/stage" 2>&1 >"$SCR/viol.${v%%:*}")"; done
 done
-cmp "$SCR/viol.a" "$SCR/viol.b" && say "guard: the same $(wc -l <"$SCR/viol.a") diagnostics"
-python3 "$AB" --name "guard over the staged tree" --pairs 15 --a "$SCR/guard.a $SCR/stage" --b "$SCR/guard.b $SCR/stage"
+same "$SCR/viol.a" "$SCR/viol.b" "$(wc -l <"$SCR/viol.a") diagnostics of the guard"
+ab --name "guard over the staged tree" --pairs 15 --a "$SCR/guard.a $SCR/stage" --b "$SCR/guard.b $SCR/stage"
 # How large the runfiles metadata of a test with many packages is.
 mkdir -p "$SCR/w/t"; cat >"$SCR/w/t/BUILD.bazel" <<'E'
 load("@rules_dart//dart:defs.bzl", "dart_test")
@@ -62,5 +62,6 @@ E
 "$SDK/bin/dart" compile exe -o "$SCR/rf" "$SCR/rf.dart" >/dev/null
 RD=$(ls -d "$SCR"/w/bazel-bin/t/t*.runfiles | head -1)
 for i in 1 2 3; do say "Runfiles.create() with the runfiles of that test, five times in one process: $(RUNFILES_DIR="$RD" "$SCR/rf")"; done
-cd "$HEAD/rules_dart" && bazel test --lockfile_mode=off //gazelle/... //dart/private/tools:directive_guard_test --keep_going 2>&1 | tail -12 | tee -a "$GITHUB_STEP_SUMMARY"
-cd "$HEAD/rules_dart/e2e/gazelle" && bazel test --lockfile_mode=off //:gazelle_test 2>&1 | tail -6 | tee -a "$GITHUB_STEP_SUMMARY"
+(cd "$SCR/w" && bazel shutdown)
+tests_ab dart_tests rules_dart '//gazelle/... + //dart/...' 'gazelle|guard|runfiles'
+tests_ab e2e_gazelle rules_dart/e2e/gazelle //:all 'gazelle_test'
