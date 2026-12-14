@@ -668,7 +668,7 @@ class _PackageModel {
             : pubspecDeps(loadYaml(text) as Map, dev: false);
       }
     }
-    _reachAll(request, root, dependencies, assets, builderYamls.keys);
+    _reachAll(request, root, dependencies, dirs.keys, builderYamls.keys);
 
     // A package's own build.yaml when it is an input (the root's, or a
     // dependency of the user's given in `data`), else the one captured from
@@ -698,7 +698,7 @@ class _PackageModel {
   }
 }
 
-/// Makes every package of [assets] one that [root] leads to in [dependencies].
+/// Makes every package of [packages] one that [root] leads to in [dependencies].
 ///
 /// `build_runner` leaves the others out, and what they declare is then missing
 /// from the generated files without a message. A dependency that only a
@@ -712,7 +712,7 @@ void _reachAll(
   _Request request,
   String root,
   Map<String, List<String>> dependencies,
-  Map<String, AssetId> assets,
+  Iterable<String> packages,
   Iterable<String> builderPackages,
 ) {
   final reached = <String>{};
@@ -751,7 +751,7 @@ void _reachAll(
       pending.add(dep);
     }
   }
-  for (final name in {for (final id in assets.values) id.package}.toList()..sort()) {
+  for (final name in packages.toList()..sort()) {
     add(name, to: root);
   }
 }

@@ -88,6 +88,25 @@ void main() {
     });
   }
 
+  test('a package nothing says anything about is read when it gets its first '
+      'file', () async {
+    package
+      ..targetDeps = ['=json_annotation']
+      ..write('model/lib/item.dart', _model('int'));
+    final worker = await package.startWorker();
+    addTearDown(worker.close);
+    final first = await worker.build();
+    expect(first.exitCode, 0, reason: first.log);
+
+    package
+      ..write('extra/lib/extra.dart', _extra('text', 'on'))
+      ..write('model/lib/item.dart', _model('Power', useExtra: true));
+    final answer = await worker.build();
+    expect(answer.exitCode, 0, reason: answer.log);
+    expect(answer.generated, contains("Power.on: 'on'"));
+    expect(answer.generated, package.buildWithoutWorker().generated);
+  });
+
   test('a builder package the pubspec does not name does not run', () {
     // As in a stock build: `auto_apply: dependents` goes by the pubspec.
     final plain = Workspace(
