@@ -383,14 +383,6 @@ package, so the action fails:
 A builder searched package my_pkg for `<glob>`, which matches `<path>` (generated from `lib/src/service.dart`), and `lib/src/service.dart` is not an input of this target. Add it to `srcs`.
 ```
 
-A package whose files are inputs, but that neither a `pubspec.yaml` nor the
-`deps` of a target below this one name as a dependency (a rule of your own that
-returns `DartInfo` and takes the package through another attribute):
-
-```text
-The files of package `core` are inputs, but nothing says which package depends on it, so the builders would not see them. Add `core` to the `dependencies` in the `pubspec.yaml` of `app`, or add the `pubspec.yaml` of the package that depends on it to `data`.
-```
-
 A package that depends on Flutter, with no `sdk_summary`:
 
 ```text

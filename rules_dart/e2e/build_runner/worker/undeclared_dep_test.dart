@@ -1,7 +1,8 @@
 // A package in the `deps` of a `dart_build_runner` target that its
 // `pubspec.yaml` does not name is in the build all the same, and an edit in it
 // reaches a worker that keeps the build state as it reaches a run without one.
-// A package nothing leads to fails with its name.
+// So does a package that only a library of the same package depends on, or that
+// nothing says anything about.
 
 import 'package:test/test.dart';
 
@@ -63,26 +64,55 @@ void main() {
     }
   });
 
-  test('a package that nothing leads to fails with its name', () async {
-    package
-      ..write('model/lib/item.dart', _model('int'))
-      ..write('extra/lib/extra.dart', _extra('text', 'on'))
-      ..targetDeps = const [];
-    final worker = await package.startWorker();
-    addTearDown(worker.close);
+  for (final (title, targetDeps) in [
+    (
+      'a library of the same package depends on it',
+      ['=model', '=json_annotation', 'model=extra'],
+    ),
+    ('nothing says what depends on it', ['=json_annotation']),
+  ]) {
+    test('a package is read when $title', () async {
+      package
+        ..targetDeps = targetDeps
+        ..write('model/lib/item.dart', _model('Power', useExtra: true));
+      final worker = await package.startWorker();
+      addTearDown(worker.close);
 
-    for (final answer in [
-      await worker.build(),
-      await worker.build(),
-      package.buildWithoutWorker(),
+      for (final value in ['on', 'off']) {
+        package.write('extra/lib/extra.dart', _extra('text', value));
+        final answer = await worker.build();
+        expect(answer.exitCode, 0, reason: answer.log);
+        expect(answer.generated, contains("Power.$value: '$value'"));
+        expect(answer.generated, package.buildWithoutWorker().generated);
+      }
+    });
+  }
+
+  test('a builder package the pubspec does not name does not run', () {
+    // As in a stock build: `auto_apply: dependents` goes by the pubspec.
+    final plain = Workspace(
+      ['json_serializable'],
+      targetDeps: ['=json_serializable', '=json_annotation'],
+    );
+    addTearDown(plain.delete);
+    plain
+      ..write('model/pubspec.yaml', '''
+name: model
+environment:
+  sdk: ^3.13.0
+dependencies:
+  json_annotation: ^4.12.0
+''')
+      ..write('json_serializable/lib/any.dart', '')
+      ..write('model/lib/item.dart', _model('int'));
+    for (final targetDeps in [
+      plain.targetDeps,
+      ['=json_annotation'],
     ]) {
+      plain.targetDeps = targetDeps;
+      final answer = plain.buildWithoutWorker();
       expect(answer.exitCode, 1);
-      expect(answer.generated, isNull);
-      expect(answer.log, contains('The files of package `extra` are inputs'));
-      expect(
-        answer.log,
-        contains('`dependencies` in the `pubspec.yaml` of `model`'),
-      );
+      expect(answer.log, contains('No builder wrote `lib/item.g.dart`'));
     }
   });
 }

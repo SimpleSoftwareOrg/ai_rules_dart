@@ -380,13 +380,7 @@ class _Runner {
     Map<String, String>? digests,
     StringBuffer log,
   ) async {
-    final _PackageModel model;
-    try {
-      model = _PackageModel.load(request, buildYamls);
-    } on _UnreachedPackages catch (e) {
-      log.writeln(e);
-      return false;
-    }
+    final model = _PackageModel.load(request, buildYamls);
     final root = model.root;
 
     var state = _targets.remove(request.target);
@@ -674,7 +668,7 @@ class _PackageModel {
             : pubspecDeps(loadYaml(text) as Map, dev: false);
       }
     }
-    _reachAll(request, root, dependencies, assets);
+    _reachAll(request, root, dependencies, assets, builderYamls.keys);
 
     // A package's own build.yaml when it is an input (the root's, or a
     // dependency of the user's given in `data`), else the one captured from
@@ -709,58 +703,56 @@ class _PackageModel {
 /// `build_runner` leaves the others out, and what they declare is then missing
 /// from the generated files without a message. A dependency that only a
 /// target's `deps` name (a pubspec forgot it) is added to the package that has
-/// it there; the rest fail.
+/// it there, and a package nothing says anything about to [root].
+///
+/// Which packages [root] itself depends on also decides which builders run on
+/// it (`auto_apply: dependents`), and for that its pubspec counts, as in a stock
+/// build. So a package of [builderPackages] is added to another one instead.
 void _reachAll(
   _Request request,
   String root,
   Map<String, List<String>> dependencies,
   Map<String, AssetId> assets,
+  Iterable<String> builderPackages,
 ) {
   final reached = <String>{};
-  final queue = [root];
-  void reach() {
+  void reach(String from) {
+    final queue = [from];
     while (queue.isNotEmpty) {
       final name = queue.removeLast();
       if (reached.add(name)) queue.addAll(dependencies[name] ?? const []);
     }
   }
 
-  reach();
+  void add(String dep, {required String to}) {
+    if (reached.contains(dep)) return;
+    final package = to == root && builderPackages.contains(dep)
+        ? reached.firstWhere(
+            (name) => name != root && dependencies.containsKey(name),
+            orElse: () => root,
+          )
+        : to;
+    dependencies.putIfAbsent(package, () => []).add(dep);
+    reach(dep);
+  }
+
+  reach(root);
   final seen = <String>{};
   final pending = Queue.of([root]);
   while (pending.isNotEmpty) {
     final name = pending.removeFirst();
     if (!seen.add(name)) continue;
-    for (final dep in request.targetDeps[name == root ? '' : name] ?? const <String>[]) {
-      if (!reached.contains(dep)) {
-        dependencies.putIfAbsent(name, () => []).add(dep);
-        queue.add(dep);
-        reach();
-      }
+    for (final dep in [
+      if (name == root) ...?request.targetDeps[''],
+      // Of the root: what another target of the same package depends on.
+      ...?request.targetDeps[name],
+    ]) {
+      add(dep, to: name);
       pending.add(dep);
     }
   }
-
-  final lost = {
-    for (final id in assets.values)
-      if (!reached.contains(id.package)) id.package,
-  }.toList()..sort();
-  if (lost.isNotEmpty) throw _UnreachedPackages(root, lost);
-}
-
-/// Packages among the inputs that nothing says the root package depends on.
-class _UnreachedPackages implements Exception {
-  final String root;
-  final List<String> names;
-  _UnreachedPackages(this.root, this.names);
-
-  @override
-  String toString() {
-    final list = names.map((n) => '`$n`').join(', ');
-    return 'The files of package $list are inputs, but nothing says which '
-        'package depends on it, so the builders would not see them. Add '
-        '$list to the `dependencies` in the `pubspec.yaml` of `$root`, or add '
-        'the `pubspec.yaml` of the package that depends on it to `data`.';
+  for (final name in {for (final id in assets.values) id.package}.toList()..sort()) {
+    add(name, to: root);
   }
 }
 
