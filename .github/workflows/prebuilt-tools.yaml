@@ -61,6 +61,10 @@ jobs:
           - platform: windows-x64
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
+    concurrency:
+      # The Linux-side platforms one after another: the release's gate takes longer.
+      group: rb-tools-${{ startsWith(matrix.runner, 'macos') && matrix.platform || 'linux' }}
+      queue: max
     timeout-minutes: 60
     # A rehearsal never turns the run red; a release does.
     continue-on-error: ${{ inputs.rehearse }}
@@ -141,6 +145,10 @@ jobs:
     needs: build
     continue-on-error: true
     runs-on: ubuntu-latest
+    concurrency:
+      # Not a release group: a release's gate may wait for the CI run that this job is part of.
+      group: rb-tools-linux
+      queue: max
     timeout-minutes: 90
     env:
       MODULE: ${{ inputs.module }}

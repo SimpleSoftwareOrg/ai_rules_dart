@@ -176,6 +176,9 @@ jobs:
     name: apple hooks on (experiment)
     if: github.event_name == 'workflow_dispatch' && inputs.apple_hooks
     runs-on: macos-latest
+    concurrency:
+      group: rb-mac-misc-1
+      queue: max
     timeout-minutes: 120
     continue-on-error: true
     defaults:
@@ -259,6 +262,9 @@ jobs:
     # (control ctl/config.py DEFERRED_JOBS).
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
+    concurrency:
+      group: rb-mac-misc-2
+      queue: max
     timeout-minutes: 60
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -334,6 +340,9 @@ jobs:
     # (control ctl/config.py DEFERRED_JOBS).
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
+    concurrency:
+      group: rb-mac-misc-1
+      queue: max
     timeout-minutes: 60
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -390,6 +399,9 @@ jobs:
           - part: 2
             targets: //flutter/tests/...
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-${{ fromJSON('{"1":"34","2":"01"}')[format('{0}', matrix.part)] }}
+      queue: max
     timeout-minutes: 150
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -622,6 +634,9 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.flutter == 'true'
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-${{ fromJSON('{"1":"40","2":"02"}')[format('{0}', matrix.part)] }}
+      queue: max
     timeout-minutes: 90
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -682,6 +697,9 @@ jobs:
           - leg: codegen
             shard: linux-codegen
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-${{ fromJSON('{"hello_world":"03","codegen":"19"}')[format('{0}', matrix.leg)] }}
+      queue: max
     # Lost runners, 2026-12-03 to 05 (check-run annotation "lost communication with the
     # server", 50-56 min, no log): 5 of ~1500 Flutter CI job runs, on this job, `E2E Linux
     # Android (integration_android)` (3) and `(gradle models 1)`. The e2e runner steps below
@@ -805,6 +823,9 @@ jobs:
         working-directory: rules_flutter
     name: E2E Linux small (${{ matrix.leg }})
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-${{ fromJSON('{"tools":"33","ffi":"04","web js":"09","web wasm":"30","smoke":"16","apple":"24","apple_pin":"08","refusals":"27"}')[format('{0}', matrix.leg)] }}
+      queue: max
     timeout-minutes: 60
     # Runner-loss guard: see `e2e-linux-app`.
     # One runner per leg, split so that none works longer than about 5 min (four
@@ -1112,6 +1133,9 @@ jobs:
           - leg: min_versions, run_home
             shard: linux-min-versions
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-${{ fromJSON('{"web, linux":"38","min_versions, run_home":"05"}')[format('{0}', matrix.leg)] }}
+      queue: max
     timeout-minutes: 90
     env:
       GUARD_MIN_AVAIL_MB: "250"
@@ -1222,6 +1246,9 @@ jobs:
     # same-repository pull requests only. Every other leg, event and fork pull request runs
     # on ubuntu-latest. To move a leg, add or remove its `xeon: true` line.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || 'ubuntu-latest' }}
+    concurrency:
+      group: rb-ci-${{ fromJSON('{"integration_android app":"14","integration_android flavored":"11","integration_android sub":"15","aar_host":"28","gradle models 1":"07","gradle models 7":"31","gradle models 2":"39","gradle models 8":"06","gradle models 3":"36","gradle models 4":"12","gradle models 9":"18","gradle models 5":"25","gradle models 6":"20","gradle models 10":"41"}')[format('{0}', matrix.leg)] }}
+      queue: max
     # Per leg (`timeout` in the matrix): the longest passing run of each leg in 2026-11-23..12-06
     # was integration_android 18.9 min, gradle models 1/2/3 18.1/21.7/15.2, aar_host 10.6 (p95
     # 8.3 to 17.1). A runner that is lost keeps its job "running" for 51-56 min; the service ends
@@ -1513,6 +1540,9 @@ jobs:
       matrix:
         leg: [linux_example, "cross_compile_example, pub_scc"]
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-${{ fromJSON('{"linux_example":"10","cross_compile_example, pub_scc":"43"}')[format('{0}', matrix.leg)] }}
+      queue: max
     timeout-minutes: 60
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -1601,6 +1631,9 @@ jobs:
     # minutes at the start and again at the end of a run (2026-12-12). A cancelled run's conclusion
     # waited there too, and kept its successor from starting.
     runs-on: ubuntu-slim
+    concurrency:
+      group: rb-tiny-changes
+      queue: max
     timeout-minutes: 5
     outputs:
       windows: ${{ steps.diff.outputs.windows }}
@@ -1741,6 +1774,9 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.flutter == 'true' && needs.changes.outputs.windows == 'true' && needs.changes.outputs.others != 'false' }}
     runs-on: windows-latest
+    concurrency:
+      group: rb-ci-${{ fromJSON('{"hello_world":"26","hello_world android":"23","hello_world lockfile":"29","windows_example":"35","other_line":"17","oldest_line":"21"}')[format('{0}', matrix.leg)] }}
+      queue: max
     timeout-minutes: 90
     # One runner per leg: one job of 17 min was the longest of a pull request (2026-12-13). In three legs
     # the two Flutter lines still took 9.8 and hello_world 10.6 (2026-12-14), so each line has a leg,
@@ -1914,6 +1950,9 @@ jobs:
         working-directory: rules_flutter
     name: Quick checks (lockfile tidy, repo contents cache, Dart tool tests, reproducibility)
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-32
+      queue: max
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -2030,6 +2069,9 @@ jobs:
     name: Bazel last_rc (early warning)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-42
+      queue: max
     timeout-minutes: 60
     continue-on-error: true
     env:
@@ -2065,6 +2107,9 @@ jobs:
     name: Bazel strict flags (burn-in)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-37
+      queue: max
     timeout-minutes: 90
     continue-on-error: true
     steps:
@@ -2085,6 +2130,9 @@ jobs:
     needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick]
     if: always()
     runs-on: ubuntu-slim
+    concurrency:
+      group: rb-tiny-conclusion
+      queue: max
     timeout-minutes: 10
     steps:
       - name: Fail if any job failed

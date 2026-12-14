@@ -29,6 +29,9 @@ permissions:
 jobs:
   scale:
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-misc-perf
+      queue: max
     timeout-minutes: 360
     steps:
       - name: Checkout bench tooling

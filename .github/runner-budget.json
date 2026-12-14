@@ -1,0 +1,14 @@
+{
+  "caps": {"linux": 60, "macos": 20},
+  "runs_on": {
+    "agent-run.yaml#run": ["linux", "macos", "self"],
+    "dart-full.yaml#test-macos": ["macos", "self"],
+    "flutter-full.yaml#e2e-macos": ["macos", "self"]
+  },
+  "external": {
+    "dart-publish.yaml#publish": {"linux": 1, "why": "bazel-contrib/publish-to-bcr publish.yaml: one job"},
+    "flutter-publish.yaml#publish": {"linux": 1, "why": "bazel-contrib/publish-to-bcr publish.yaml: one job"},
+    "dart-release.yaml#release": {"linux": 1, "why": "bazel-contrib release_ruleset.yaml: build, attest, release, one after the other"},
+    "flutter-release.yaml#release": {"linux": 1, "why": "bazel-contrib release_ruleset.yaml: build, attest, release, one after the other"}
+  }
+}

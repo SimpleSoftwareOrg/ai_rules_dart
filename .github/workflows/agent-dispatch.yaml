@@ -59,6 +59,9 @@ jobs:
     # `ubuntu-slim`: GitHub serves the labels' queues side by side, and behind the heavy jobs on
     # ubuntu-latest this job waited 15 minutes (2026-12-12).
     runs-on: ${{ inputs.on_mac && fromJSON('["self-hosted","macOS","ARM64","ai-rules-agent"]') || 'ubuntu-slim' }}
+    concurrency:
+      group: rb-agent-dispatch
+      queue: max
     timeout-minutes: 10
     permissions:
       actions: write

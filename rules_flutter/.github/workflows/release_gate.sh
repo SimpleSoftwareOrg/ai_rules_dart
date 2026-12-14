@@ -116,8 +116,8 @@ step_output() {
   if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1=$2" >>"$GITHUB_OUTPUT"; fi
 }
 
-# describe_run <url>: one line on the run's jobs (counts by status and the queued
-# ones), so a long wait shows whether the run is stuck for a runner. Failing to
+# describe_run <url>: one line on the run's jobs (counts by status and the waiting
+# ones: queued for a runner, or pending in a concurrency group), so a long wait shows whether the run is stuck for a runner. Failing to
 # read the jobs is said, not hidden, and never fails the gate.
 describe_run() {
   local id="${1##*/}" jobs
@@ -127,7 +127,7 @@ describe_run() {
   fi
   jq -r --arg id "$id" '
     .jobs as $j
-    | ([$j[] | select(.status == "queued")] | map(.name)) as $q
+    | ([$j[] | select(.status == "queued" or .status == "pending")] | map(.name)) as $q
     | "release_gate:   run \($id): \([$j[] | select(.status == "completed")] | length) jobs done, \([$j[] | select(.status == "in_progress")] | length) running, \($q | length) queued"
       + (if ($q | length) > 0 then " (queued: \($q | join(", ")))" else "" end)' <<<"$jobs"
 }
