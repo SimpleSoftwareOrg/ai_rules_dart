@@ -11,7 +11,7 @@ for t in ok bad msg; do q "$BASE" $t > "$W/a.$t"; q "$HEAD" $t > "$W/b.$t"; done
 cmp "$W/a.ok" "$W/b.ok"; cmp "$W/a.bad" "$W/b.bad"
 say "Results of the three readers on valid input ($(wc -c < "$R") B Package.resolved, its checksum and product tables): identical. Accept/refuse on 26 malformed texts: identical."
 say "Message A: $(grep -o 'Cannot parse[^"]*' "$W/a.msg"); message B: $(grep -o 'Cannot parse[^"]*' "$W/b.msg")"
-grep -o "True" "$W/b.bad" | wc -l
+cat "$W/b.bad"; say "sizes of the compared outputs: ok $(wc -c < "$W/a.ok"), bad $(wc -c < "$W/a.bad") bytes"
 cat > "$W/load.sh" <<S
 set -euo pipefail
 # load.sh DIR N prep|run
