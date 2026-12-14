@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which two workspaces would share
 T="$RUNNER_TEMP"; N=24
 for v in a b; do
   repo="$BASE"; [ $v = b ] && repo="$HEAD"
