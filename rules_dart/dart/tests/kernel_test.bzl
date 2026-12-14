@@ -618,11 +618,12 @@ def _unseeded_base_kmods_intersection_test_impl(ctx):
         any([b.endswith("_shelf.kmod") for b in link_input_basenames]),
         "shelf.kmod not seeded into base_dill is retained in DartKernelLink inputs",
     )
-    asserts.false(
+    asserts.true(
         env,
         any([b.endswith("_matcher.kmod") for b in link_input_basenames]),
-        "matcher.kmod in base_kmods is pruned from DartKernelLink inputs",
+        "matcher.kmod in base_kmods stays an input: the link tool skips what `--base-keys` names",
     )
+    asserts.true(env, any([b.endswith(".base.keys") for b in link_input_basenames]), "the link reads the base dill's keys")
     return analysistest.end(env)
 
 _unseeded_base_kmods_intersection_test = analysistest.make(

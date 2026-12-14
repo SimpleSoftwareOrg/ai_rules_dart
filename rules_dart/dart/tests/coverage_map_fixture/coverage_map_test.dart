@@ -83,6 +83,8 @@ void main() {
   });
 
   test('the generated sources are named for the launcher', () {
+    // Only a build with coverage on writes the list, as it does the map.
+    if (!Platform.environment.containsKey('COVERAGE_OUTPUT_FILE')) return;
     final String workspace = Platform.environment['TEST_WORKSPACE'] ?? '_main';
     final String path = Runfiles.create().rlocation(
       '$workspace/$pkgDir/coverage_map_test.coverage_generated',
@@ -91,15 +93,13 @@ void main() {
     // `COVERAGE_MANIFEST` lists source files only, so under `bazel coverage` the
     // generated ones the instrumentation filter selects come by this list.
     expect(listed, isNot(contains('$pkgDir/lib/plain.dart')));
-    if (Platform.environment.containsKey('COVERAGE_OUTPUT_FILE')) {
-      expect(
-        listed,
-        containsAll([
-          map['package:coverage_map_fixture/generated.dart'],
-          map['package:coverage_map_set/gen_in_set.dart'],
-        ]),
-      );
-    }
+    expect(
+      listed,
+      containsAll([
+        map['package:coverage_map_fixture/generated.dart'],
+        map['package:coverage_map_set/gen_in_set.dart'],
+      ]),
+    );
   });
 
   test('the launcher reports all three from the generated map', () {
