@@ -136,6 +136,8 @@ load(
 load(
     "//dart/private:kernel_library_state.bzl",
     _add_package_records = "add_package_records",
+    _edge_pairs = "edge_pairs",
+    _owned_pairs = "owned_pairs",
 )
 load(
     "//dart/private:kernel_params.bzl",
@@ -274,6 +276,10 @@ kernel_packages_consistent = _kernel_packages_consistent
 # `package_config.json` from them, keeping the first record of each name, so
 # analysis neither flattens the closure nor formats its config.
 add_package_records = _add_package_records
+
+# The `(label, short_path)` pairs and `(label, dep_label)` pairs of `DartKernelInfo.owned` and `.edges`.
+owned_pairs = _owned_pairs
+edge_pairs = _edge_pairs
 first_per_package = _first_per_package
 duplicated_source = _duplicated_source
 duplicated_source_message = _duplicated_source_message
