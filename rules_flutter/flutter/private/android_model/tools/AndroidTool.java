@@ -62,33 +62,38 @@ public final class AndroidTool {
       System.exit(run(expand(List.of(args)), System.err));
     }
     PrintStream realOut = System.out;
+    System.setOut(System.err);
+    java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
     BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
     Gson gson = new Gson();
     String line;
     while ((line = in.readLine()) != null) {
       if (line.isBlank()) continue;
       JsonObject req = gson.fromJson(line, JsonObject.class);
-      List<String> a = new ArrayList<>();
-      JsonArray arr = req.getAsJsonArray("arguments");
-      if (arr != null) for (JsonElement e : arr) a.add(e.getAsString());
-      ByteArrayOutputStream buf = new ByteArrayOutputStream();
-      PrintStream ps = new PrintStream(buf, true, StandardCharsets.UTF_8);
-      int code;
-      System.setOut(ps);
-      System.setErr(ps);
-      try {
-        code = run(expand(a), ps);
-      } catch (Throwable t) {
-        t.printStackTrace(ps);
-        code = 1;
-      }
-      JsonObject resp = new JsonObject();
-      resp.addProperty("exitCode", code);
-      resp.addProperty("output", buf.toString(StandardCharsets.UTF_8));
-      if (req.has("requestId")) resp.add("requestId", req.get("requestId"));
-      realOut.println(gson.toJson(resp));
-      realOut.flush();
+      pool.execute(() -> {
+        List<String> a = new ArrayList<>();
+        JsonArray arr = req.getAsJsonArray("arguments");
+        if (arr != null) for (JsonElement e : arr) a.add(e.getAsString());
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        PrintStream ps = new PrintStream(buf, true, StandardCharsets.UTF_8);
+        int code;
+        try {
+          code = run(expand(a), ps);
+        } catch (Throwable t) {
+          t.printStackTrace(ps);
+          code = 1;
+        }
+        JsonObject resp = new JsonObject();
+        resp.addProperty("exitCode", code);
+        resp.addProperty("output", buf.toString(StandardCharsets.UTF_8));
+        if (req.has("requestId")) resp.add("requestId", req.get("requestId"));
+        synchronized (realOut) {
+          realOut.println(gson.toJson(resp));
+          realOut.flush();
+        }
+      });
     }
+    pool.shutdown();
   }
 
   private static List<String> expand(List<String> args) throws Exception {

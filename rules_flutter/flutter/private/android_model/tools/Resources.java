@@ -161,7 +161,7 @@ final class Resources {
     return 0;
   }
 
-  private static final Map<String, SymbolTable> PLATFORM = new HashMap<>();
+  private static final Map<String, SymbolTable> PLATFORM = new java.util.concurrent.ConcurrentHashMap<>();
 
   /** The platform's `attr` symbols, read from `android.R$attr` in android.jar as AGP does. */
   private static synchronized SymbolTable platformAttrs(String androidJar) throws Exception {

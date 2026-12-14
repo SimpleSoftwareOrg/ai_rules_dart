@@ -23,9 +23,13 @@ RdfApkInfo = provider(
     },
 )
 
+# One pool of workers for every action of the tool, not one per mnemonic: each holds the same classes,
+# and D8's warm code serves the merge, the packer and R8's desugaring alike.
 _WORKER = {
     "requires-worker-protocol": "json",
+    "supports-multiplex-workers": "1",
     "supports-workers": "1",
+    "worker-key-mnemonic": "RdfAndroidTool",
 }
 
 def _tool_args(ctx, command):
@@ -33,7 +37,7 @@ def _tool_args(ctx, command):
     args.add(command)
     return args
 
-def _tool(ctx, args, inputs, outputs, mnemonic, progress, worker = False):
+def _tool(ctx, args, inputs, outputs, mnemonic, progress, worker = True):
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
     ctx.actions.run(

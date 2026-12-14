@@ -601,7 +601,7 @@ final class Apk {
     }
   }
 
-  private static final Map<String, ApkSigner.SignerConfig> SIGNERS = new HashMap<>();
+  private static final Map<String, ApkSigner.SignerConfig> SIGNERS = new java.util.concurrent.ConcurrentHashMap<>();
 
   static synchronized ApkSigner.SignerConfig signer(String keystore, String storePass, String alias, String keyPass) throws Exception {
     String key = keystore + "\n" + alias;
