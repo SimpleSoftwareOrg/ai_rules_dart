@@ -8,7 +8,7 @@ git -C "$HEAD" show origin/optlab/L6/macos-release:.optlab/run.sh > "$W/old.sh"
 python3 - "$W" <<'P'
 import re, sys
 w = sys.argv[1]; s = open(w + "/old.sh").read()
-for n in ("edit.py", "prof.py"): open(w + "/" + n, "w").write(re.search(r"cat > \"\$W/" + re.escape(n) + r"\" <<'P'\n(.*?)\nP\n", s, re.S).group(1) + "\n")
+for n in ("edit.py", "prof.py"): open(w + "/" + n, "w").write(re.search(r"cat > \"\$W/" + re.escape(n) + r"\" <<'P'\n(.*?)\nP\n", s, re.S).group(1).replace('x["dur"]', 'x.get("dur", 0)') + "\n")
 P
 cat > "$W/b.sh" <<S
 set -euo pipefail
@@ -27,7 +27,8 @@ diff "$W/a.lst" "$W/b.lst" > "$OUT/apps.diff" && say "the two apps are equal" ||
 du -sm "$AA"/Contents/Frameworks/* | tee -a "$GITHUB_STEP_SUMMARY"; for f in "$AA"/Contents/Frameworks/*.framework; do n=$(basename "$f" .framework); say "$n: $(lipo -archs "$f/Versions/A/$n" 2>/dev/null || echo '?')"; done
 for x in "$AA" "$BC"; do say "codesign: $(codesign --verify --deep --strict --verbose=1 "$x" 2>&1 | tr '\n' ';' | sed "s#$W##g" | cut -c1-400)"
   n=$(defaults read "$x/Contents/Info" CFBundleExecutable); ("$x/Contents/MacOS/$n" > "$W/app.log" 2>&1 & p=$!; sleep 12; kill -0 $p 2>/dev/null && echo alive >> "$W/app.log"; kill $p 2>/dev/null; true); say "start: $(tr '\n' ';' < "$W/app.log" | cut -c1-500)"; done
-for i in 1 2; do for s in a b; do python3 "$W/edit.py" "$BASE"; try bash "$W/b.sh" $s --profile="$OUT/$s-$i.json.gz"; python3 "$W/prof.py" "$OUT/$s-$i.json.gz" "$s run $i" | tee -a "$GITHUB_STEP_SUMMARY"; done; done
+python3 "$AB" --name macos-dbg-edit-tree --pairs 10 --warmup 1 --prep-a "python3 $W/edit.py $BASE" --a "bash $W/b.sh a" --prep-b "python3 $W/edit.py $BASE" --b "bash $W/b.sh b"
+for i in 1 2; do for s in a b; do python3 "$W/edit.py" "$BASE"; try bash "$W/b.sh" $s --profile="$OUT/$s-$i.json.gz"; python3 "$W/prof.py" "$OUT/$s-$i.json.gz" "$s run $i" | tee -a "$GITHUB_STEP_SUMMARY" || true; done; done
 # where today's two actions spend their time: the same steps by hand on the app of A
 for i in 1 2 3; do python3 - "$AA" "$W" <<'P' | tee -a "$GITHUB_STEP_SUMMARY"
 import os, shutil, subprocess, sys, time
@@ -44,4 +45,3 @@ print("by hand: " + ", ".join(f"{k} {v:.2f} s" for k, v in t.items()))
 P
 done
 bash "$W/b.sh" a --subcommands=pretty_print > "$OUT/sub.log" 2>&1 || true
-python3 "$AB" --name macos-dbg-edit-tree --pairs 10 --warmup 1 --prep-a "python3 $W/edit.py $BASE" --a "bash $W/b.sh a" --prep-b "python3 $W/edit.py $BASE" --b "bash $W/b.sh b"
