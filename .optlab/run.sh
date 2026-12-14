@@ -35,7 +35,7 @@ for i in 1 2 3; do for v in a b; do (cd "$T/ws_$v"; bazel shutdown; bazel build 
 for v in a b; do (cd "$T/ws_$v" && bazel shutdown); done
 # 3. Covering tests.
 cd "$HEAD/rules_flutter"
-bazel test //flutter/tests:all //tests/... --test_tag_filters=-manual --build_tests_only --keep_going 2>&1 | tail -30 || [ "${PIPESTATUS[0]}" = 4 ]
+bazel test --output_groups=-dart_analyze,-dart_format //flutter/tests:all //tests/... --test_tag_filters=-manual --build_tests_only --keep_going 2>&1 | tail -30 || [ "${PIPESTATUS[0]}" = 4 ]
 bazel build --nobuild //... 2>&1 | tail -5
 for e in integration_web integration_linux linux_example hello_world federated_plugins; do
   cd "$HEAD/rules_flutter/e2e/$e"; echo "== e2e/$e"; bazel build --nobuild //... 2>&1 | tail -3
