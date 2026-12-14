@@ -239,7 +239,7 @@ repos:
         name: flutter-ci disk cache saves tests
         entry: bash .github/workflows/disk_cache_save_test.sh
         language: system
-        files: ^(\.github/workflows/(disk_cache_save_test\.sh|flutter-ci\.yaml|dart-ci\.yaml)|rules_flutter/\.github/actions/disk-cache-save/action\.yml)$
+        files: ^(\.github/workflows/(disk_cache_save_test\.sh|(flutter-ci|flutter-full|dart-ci)\.yaml)|rules_flutter/\.github/actions/disk-cache-(restore|save)/action\.yml)$
         pass_filenames: false
       - id: large-blobs-test
         name: no large files in a pull request tests

@@ -469,6 +469,12 @@ _PreparedCommand _prepareBazelArgs(
       bepPath = p.join(bepDir, 'bep_$stepIndex.json');
       fullArgs.add('--build_event_json_file=$bepPath');
     }
+    // A disk cache that CI restored gives built files, never a test result:
+    // `min_tests_executed` must count tests that ran here.
+    fullArgs.addAll([
+      '--nocache_test_results',
+      '--modify_execution_info=TestRunner=+no-cache',
+    ]);
   }
   fullArgs.addAll(rest);
   return (subcommand: subcommand, args: fullArgs, bepPath: bepPath);

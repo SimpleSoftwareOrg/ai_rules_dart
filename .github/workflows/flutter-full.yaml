@@ -2574,21 +2574,10 @@ jobs:
             startup --host_jvm_args=-Xmx2g
             build --local_resources=cpu=2
             build --local_resources=memory=HOST_RAM*.3
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        continue-on-error: true
-        uses: actions/cache/restore@v4
+      - name: Restore the disk cache that main saved
+        uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
-      - name: Point Bazel at the disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        run: |
-          dir="${{ env.DISK_CACHE_DIR }}"
-          case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
-          mkdir -p "$dir"
-          printf '\nbuild --disk_cache=%s\n' "$dir" >> ~/.bazelrc
+          restore: ${{ github.event_name != 'schedule' && !inputs.uncached }}
       # The runner's preinstalled Android SDK + NDK, forwarded into
       # repository rules with --repo_env (repository rules never see the
       # client environment otherwise). The NDK is derived at runtime: the
@@ -2629,7 +2618,8 @@ jobs:
             echo "::group::e2e/$ws"
             # At most two persistent worker JVMs at a time (the default is four
             # of each mnemonic): see the bazelrc input of setup-bazel above.
-            if (cd "e2e/$ws" && bazel test //... --test_output=errors --worker_max_instances=2); then
+            # The restored disk cache gives built files only: every test runs.
+            if (cd "e2e/$ws" && bazel test //... --test_output=errors --worker_max_instances=2 --nocache_test_results --modify_execution_info=TestRunner=+no-cache); then
               echo "PASS e2e/$ws"
             else
               echo "FAIL e2e/$ws"
