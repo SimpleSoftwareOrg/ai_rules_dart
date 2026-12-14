@@ -599,6 +599,26 @@ def lib_kernel_facade(graph, bases, cross_pkg_srcs):
 # The Bazel feature that turns strict layering off.
 LAYERING_FEATURE = "dart_layering_check"
 
+def direct_package_records(deps):
+    """The records of the packages a target may import through its direct dependencies.
+
+    Args:
+      deps: The direct dependency targets.
+
+    Returns:
+      A list of `DartPackageInfo` records, the first of each package name.
+    """
+    by_name = {}
+    for dep in deps:
+        if DartInfo not in dep:
+            continue
+        owned = owned_package_records(dep[DartInfo])
+        has_sources = bool(dep[DefaultInfo].files)
+        records = owned if owned and has_sources else dep[DartInfo].transitive_packages.to_list()
+        for record in records:
+            by_name.setdefault(record.package_name, record)
+    return by_name.values()
+
 def direct_packages(deps):
     """The package names a target may import through its direct dependencies.
 
@@ -608,16 +628,7 @@ def direct_packages(deps):
     Returns:
       A sorted list of package names.
     """
-    names = {}
-    for dep in deps:
-        if DartInfo not in dep:
-            continue
-        owned = owned_package_records(dep[DartInfo])
-        has_sources = bool(dep[DefaultInfo].files)
-        records = owned if owned and has_sources else dep[DartInfo].transitive_packages.to_list()
-        for record in records:
-            names[record.package_name] = True
-    return sorted(names)
+    return sorted([record.package_name for record in direct_package_records(deps)])
 
 def own_packages(own_records, package_name):
     """The package names a target's own sources may import: the packages it owns.
