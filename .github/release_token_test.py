@@ -457,6 +457,9 @@ class Cache(unittest.TestCase):
                             if "save" not in action:
                                 self.assertIsNotNone(self.NOT_COLD.fullmatch(step.get("if") or job.get("if", "")))
                             continue
+                        if action.endswith("/disk-cache-restore"):
+                            self.assertIsNotNone(self.NOT_COLD.fullmatch(str(given.get("restore"))), given)
+                            continue
                         self.assertIn(action, {"bazel-contrib/setup-bazel", "j178/prek-action"})
                         self.assertIn("cache" if "prek" in action else "module-root", given)
                         for key, value in given.items():

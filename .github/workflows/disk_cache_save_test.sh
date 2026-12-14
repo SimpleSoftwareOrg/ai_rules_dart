@@ -10,21 +10,19 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fails=0
 bad() { echo "FAIL $*"; fails=$((fails + 1)); }
-# Jobs that restore a disk cache and do not save it: flake-sweep (pull requests only, uncached by design), unit-tests,
-# e2e-linux-small and e2e-linux-android (one compressed entry of 0.5 to 1.5 GB per leg would not fit the 10 GB cap beside
-# the repository entries: see the PR), the macOS jobs (hosted macOS minutes are another card), and the small Linux job examples (a few
-# minutes, so not worth a share of the 10 GB cache cap); the Windows job has its own cache.
-exempt=" flake-sweep e2e-linux-small e2e-linux-android unit-tests e2e-macos-apple e2e-macos-toolchain e2e-linux-examples e2e-windows "
-for job in $(awk '/^  [a-z0-9-]+:$/ {gsub(/[ :]/, ""); j=$0} /key: \$\{\{ env.DISK_CACHE_KEY \}\}$/ {print j}' "$wf" | sort -u); do
-  block="$(awk -v n="  $job:" '$0 == n {f=1; print; next} f && /^  [A-Za-z0-9_-]+:$/ {exit} f {print}' "$wf")"
-  if grep -q 'rules_flutter/.github/actions/disk-cache-save' <<<"$block"; then
-    grep -q "github.event_name == 'push' && github.ref == 'refs/heads/main'" <<<"$block" || bad "$job saves its disk cache outside pushes to main"
-  elif [[ "$exempt" != *" $job "* ]]; then
-    bad "$job restores a disk cache but neither saves it nor is exempt (add the save step or name it in the exemptions with a reason)"
-  fi
+# Only the action disk-cache-restore restores a disk cache: it runs a leg cold when a pull request left an entry of its
+# own. Every job that uses it saves on a push to main too, but the Android legs, which read the integration entry: one
+# of 0.5 to 1.5 GB per leg would not fit the 10 GB cap.
+restore=rules_flutter/.github/actions/disk-cache-restore
+for f in flutter-ci flutter-full; do
+  ! grep -nE 'actions/cache(/restore)?@' "$here/$f.yaml" || bad "$f.yaml restores a cache without $restore"
 done
+users="$(awk -v u="$restore" '/^  [a-z0-9-]+:$/ {gsub(/[ :]/, ""); j=$0} index($0, u) {print j}' "$wf" | sort -u | paste -sd' ' -)"
+[ "$users" = "e2e-linux-android e2e-linux-app e2e-linux-integration" ] || bad "jobs that restore a disk cache: $users (say here why one does not save it)"
 for job in e2e-linux-app e2e-linux-integration; do
-  awk -v n="  $job:" '$0 == n {f=1; print; next} f && /^  [A-Za-z0-9_-]+:$/ {exit} f {print}' "$wf" | grep -q disk-cache-save || bad "$job lost its disk cache save"
+  block="$(awk -v n="  $job:" '$0 == n {f=1; print; next} f && /^  [A-Za-z0-9_-]+:$/ {exit} f {print}' "$wf")"
+  grep -q 'rules_flutter/.github/actions/disk-cache-save' <<<"$block" || bad "$job lost its disk cache save"
+  grep -q "github.event_name == 'push' && github.ref == 'refs/heads/main'" <<<"$block" || bad "$job saves its disk cache outside pushes to main"
 done
 # Pull requests must not SAVE prek environments (about 30 entries of 91 MB held 2.7 GB of the 10 GB cap) but may restore
 # the newest main entry: the action's own cache is off on pull requests (and on cold runs), an actions/cache/restore (never a save) stands in.
@@ -76,4 +74,36 @@ grep -q 'MiB' "$tmp/out" || bad "prune does not report the saved size: $(cat "$t
 prune abc-999-1 > /dev/null
 [ ! -s "$tmp/deletes" ] || bad "prune deleted entries although this run's entry was not saved"
 grep -q 'was not saved' "$tmp/out" || bad "prune does not warn when the save did not happen"
+# The restore action's look at the run's own scope, with a fake gh that knows how many entries each ref has.
+awk '/Look for entries that main did not save/ {f=1} f && /^      run: \|$/ {r=1; next} r && /^        / {sub(/^        /, ""); print; next} r {exit}' \
+  "$here/../../$restore/action.yml" > "$tmp/scope.sh"
+[ -s "$tmp/scope.sh" ] || bad "cannot extract the scope step"
+# Every Bazel call of a leg with that disk cache, also one that a script of the leg makes, runs its tests.
+grep -q '"build --disk_cache=$dir" "test --nocache_test_results --modify_execution_info=TestRunner=+no-cache" >> ~/.bazelrc' \
+  "$here/../../$restore/action.yml" || bad "the restore action lets a leg take test results from the disk cache"
+cat > "$tmp/bin/gh" <<'G'
+#!/usr/bin/env bash
+# gh api --method GET <path> -f ref=<ref> -f key=ff-disk- --jq .total_count
+echo "$*" >> "$FAKE_CALLS"
+for a in "$@"; do case "$a" in ref=*) ref="${a#ref=}" ;; esac; done
+n="$(awk -v r="$ref" '$1 == r {print $2}' <<<"$FAKE_ENTRIES")"
+[ "$n" != fail ] || exit 1
+echo "${n:-0}"
+G
+scope() { # scope <want warm> <want calls> <entries: "<ref> <count>" lines> <ref> [base ref]
+  : > "$tmp/calls"
+  : > "$tmp/output"
+  FAKE_CALLS="$tmp/calls" FAKE_ENTRIES="$3" PATH="$tmp/bin:$PATH" REPO=o/r REF="$4" BASE_REF="${5:-}" GH_TOKEN=x GITHUB_OUTPUT="$tmp/output" \
+    bash -e "$tmp/scope.sh" > "$tmp/out" 2>&1 || bad "scope step failed: $(cat "$tmp/out")"
+  [ "$(cat "$tmp/output")" = "warm=$1" ] || bad "scope of $4 (base ${5:-none}, entries [$3]): $(cat "$tmp/output"), want warm=$1"
+  [ "$(wc -l < "$tmp/calls")" -eq "$2" ] || bad "scope of $4 (base ${5:-none}): $(wc -l < "$tmp/calls") calls, want $2"
+}
+main="refs/heads/main 4"
+scope true 0 "$main" refs/heads/main
+scope true 1 "$main" refs/pull/7/merge main
+scope true 1 "$main"$'\n'"refs/pull/8/merge 1" refs/pull/7/merge main
+scope false 1 "$main"$'\n'"refs/pull/7/merge 1" refs/pull/7/merge main
+scope false 2 "$main"$'\n'"refs/heads/side 2" refs/pull/7/merge side
+scope false 1 "$main"$'\n'"refs/heads/side 2" refs/heads/side
+scope false 1 "$main"$'\n'"refs/pull/7/merge fail" refs/pull/7/merge main
 if [ "$fails" -eq 0 ]; then echo "disk_cache_save_test: ok"; else echo "disk_cache_save_test: $fails failed"; exit 1; fi
