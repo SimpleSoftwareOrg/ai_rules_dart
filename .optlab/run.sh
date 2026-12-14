@@ -2,7 +2,7 @@
 # Fetching the Flutter SDK repositories: serial against parallel downloads, and what a prebuilt asset tool still fetches.
 set -euo pipefail
 . "$GITHUB_WORKSPACE/head/.optlab/lib.sh"
-LOCK="$BASE/rules_flutter/e2e/hello_world/pubspec.lock"
+LOCK="$BASE/rules_flutter/e2e/android_plugins/pubspec.lock"
 app() {
   mkdir -p "$1/app/lib" "$1/app/test"
   cat >"$1/app/BUILD.bazel" <<'EOB'
@@ -21,18 +21,11 @@ for v in a b; do
   [ $v = a ] && R="$BASE" || R="$HEAD"
   RC="$SCR/rc$v"; mkdir -p "$RC"; mk_flutter "$SCR/$v" "$R" "$LOCK"; app "$SCR/$v"
 done
-VER=$(cd "$SCR/a" && bazel query @flutter_toolchains//:all >/dev/null 2>&1; echo)
 for v in a b; do (cd "$SCR/$v" && bazel query 'labels(actual, @h0//:all)' >/dev/null); done
 OA=$(ob "$SCR/a"); OB=$(ob "$SCR/b")
-DV=$(python3 - "$OA" <<'E'
-import glob,sys
-print(open(glob.glob(sys.argv[1]+'/external/*flutter+flutter_linux-x64/dart-sdk/version')[0]).read().strip())
-E
-) || DV=
-say "bundled Dart: ${DV:-unknown until the SDK is fetched}"
-P="@@rules_flutter++flutter+"; ls "$OA/external" | grep -o '.*flutter+' | sort | uniq -c | tee "$OUT/names.txt"
+ls "$OA/external" | grep -o '.*flutter+' | sort | uniq -c | tee "$OUT/names.txt"
 PRE=$(ls "$OA/external" | grep 'flutter+h0$' | sed 's/h0$//')
-DPRE=$(ls "$OA/external" | grep -o '^.*dart+dart+' | head -1 || true); DPRE=${DPRE:-ai_rules_dart+dart+}
+DPRE=ai_rules_dart++dart+
 say "prefixes: $PRE $DPRE"
 fetch() { (cd "$SCR/$1" && bazel fetch --repo="@@$2"); }
 # warm: everything a repository needs but itself
