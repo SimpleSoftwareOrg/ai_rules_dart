@@ -5,10 +5,10 @@ export GOFLAGS=-mod=mod
 prof() { # NAME DIR TARGETS...: analysis in a fresh output base with the downloads present, Starlark and JSON profile
   local n=$1 d=$2; shift 2
   cd "$BASE/rules_flutter/e2e/$d"
-  bazel build --nobuild --repository_cache="$RUNNER_TEMP/rc" "$@" > "$OUT/$n.first.log" 2>&1 || { tail -40 "$OUT/$n.first.log"; return 0; }
+  bazel build --nobuild --repository_cache="$RUNNER_TEMP/rc" --repo_contents_cache= "$@" > "$OUT/$n.first.log" 2>&1 || { tail -40 "$OUT/$n.first.log"; return 0; }
   bazel clean --expunge >/dev/null 2>&1
   local t0=$(date +%s%N)
-  bazel build --nobuild --repository_cache="$RUNNER_TEMP/rc" --profile="$OUT/$n.json.gz" --starlark_cpu_profile="$OUT/$n.pprof" "$@" > "$OUT/$n.log" 2>&1
+  bazel build --nobuild --repository_cache="$RUNNER_TEMP/rc" --repo_contents_cache= --profile="$OUT/$n.json.gz" --starlark_cpu_profile="$OUT/$n.pprof" "$@" > "$OUT/$n.log" 2>&1
   say "### $n: $(( ($(date +%s%N) - t0) / 1000000 )) ms wall, fresh output base, downloads present"
   say '```'; grep -E "Analyzed|Elapsed" "$OUT/$n.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
   go tool pprof -top -nodecount=45 "$OUT/$n.pprof" 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY"
@@ -30,5 +30,4 @@ P
 IOS="--config=linux_analysis --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64"
 T=""; for p in cloud_firestore firebase_auth firebase_core firebase_messaging google_maps_flutter_ios image_picker_ios webview_flutter_wkwebview url_launcher_ios permission_handler_apple; do T="$T @deps__$p//:${p}_apple_ios"; done
 prof matrix ios_plugin_matrix $IOS $T
-prof pods ios_pods --config=linux_analysis -c dbg //:app
 prof hello hello_world -c dbg //:hello_world_app
