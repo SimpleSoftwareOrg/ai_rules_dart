@@ -278,6 +278,36 @@ def _lib_direct_duplicates(own_records, deps):
             seen[rec.package_name] = True
     return len(seen) < count
 
+def owned_pairs(owned):
+    """The `(label, short_path)` of each source in a `DartKernelInfo.owned` depset.
+
+    Args:
+      owned: The depset of `(Label, sources)` entries, one per library.
+
+    Returns:
+      A list of `(str, str)` pairs.
+    """
+    pairs = []
+
+    # lint-allow: depset-flatten the one reader of the field; callers flatten only a closure they must scan
+    for label, srcs in owned.to_list():
+        name = str(label)
+        pairs.extend([(name, f.short_path) for f in srcs])
+    return pairs
+
+def edge_pairs(edges):
+    """The `(label, dep_label)` of each dependency in a `DartKernelInfo.edges` depset.
+
+    Args:
+      edges: The depset of `(Label, dependency Labels)` entries, one per library.
+
+    Returns:
+      A list of `(str, str)` pairs.
+    """
+
+    # lint-allow: depset-flatten the one reader of the field; callers flatten only a closure they must scan
+    return [(str(label), str(dep)) for label, deps in edges.to_list() for dep in deps]
+
 def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
     """The closure depsets a library module links against.
 
@@ -315,11 +345,11 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
         ),
         upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels]),
         owned = depset(
-            [(str(ctx.label), f.short_path) for f in own_srcs],
+            [(ctx.label, tuple(own_srcs))] if own_srcs else [],
             transitive = [k.owned for k in dep_kernels],
         ),
         edges = depset(
-            [(str(ctx.label), str(dep.label)) for dep in deps],
+            [(ctx.label, tuple([dep.label for dep in deps]))] if deps else [],
             transitive = [k.edges for k in dep_kernels],
         ),
     )
@@ -389,8 +419,8 @@ def lib_kernel_graph(ctx, deps, dep_kernels, own_srcs, records, pkgs):
         owned = closures.owned,
         edges = closures.edges,
         pkgs = pkgs,
-        owned_list = closures.owned.to_list() if need_graph else [],
-        edges_list = closures.edges.to_list() if need_graph else [],
+        owned_list = owned_pairs(closures.owned) if need_graph else [],
+        edges_list = edge_pairs(closures.edges) if need_graph else [],
         need_graph = need_graph,
         has_upstream_cross_pkg = has_upstream_cross_pkg,
     )

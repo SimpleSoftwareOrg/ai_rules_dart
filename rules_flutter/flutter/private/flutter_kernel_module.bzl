@@ -28,6 +28,7 @@ load(
     "derive_lib_root",
     "duplicated_source_message",
     "duplicated_source_owners",
+    "edge_pairs",
     "entry_point_library",
     "entry_sources_from_library",
     "kernel_keep_args",
@@ -38,6 +39,7 @@ load(
     "library_module_source",
     "no_kernel_module",
     "owned_package_records",
+    "owned_pairs",
     "package_of_source",
     "shared_source_scan_needed",
     _DART_MODULAR_KERNEL_ATTRS = "MODULAR_KERNEL_ATTRS",
@@ -735,11 +737,11 @@ def _modular_dep_closures(target, dep_kernels, rule_deps, own_srcs):
     upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels])
     cross_pkg_srcs = depset(transitive = [k.cross_pkg_srcs for k in dep_kernels])
     owned = depset(
-        [(str(target.label), f.short_path) for f in own_srcs],
+        [(target.label, tuple(own_srcs))] if own_srcs else [],
         transitive = [k.owned for k in dep_kernels],
     )
     edges = depset(
-        [(str(target.label), str(dep.label)) for dep in rule_deps],
+        [(target.label, tuple([dep.label for dep in rule_deps]))] if rule_deps else [],
         transitive = [k.edges for k in dep_kernels],
     )
     return dep_closure, dep_outline_closure, upstream_excluded, cross_pkg_srcs, owned, edges
@@ -1424,7 +1426,7 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
     own_owned = [(str(ctx.label), f.short_path) for f in own_files]
 
     # lint-allow: depset-flatten a failing program only: the message names a library owning a source under the root
-    find_owner = lambda root: _root_owner(own_owned, root) or _root_owner(owned.to_list(), root)
+    find_owner = lambda root: _root_owner(own_owned, root) or _root_owner(owned_pairs(owned), root)
 
     # A dependency that compiles no module has said why (a two-roots conflict under it among the reasons), and
     # carries no owned sources to name the roots by: its reason stands alone.
@@ -1436,8 +1438,8 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
             )
             break
 
-    # Read only when a source has two owners (`duplicated_source_owners` takes a depset).
-    edges = depset(transitive = [k.edges for k in dep_kernels])
+    # Read only when a source has two owners (`duplicated_source_owners` takes a function).
+    edges = lambda: edge_pairs(depset(transitive = [k.edges for k in dep_kernels]))
 
     # A `main` that a library in `deps` lists is that library's: the entry takes it from the library's module.
     main = own_files[0] if own_files else None
@@ -1449,7 +1451,7 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
     # source in a closure package's `lib/`, expands every source of the closure.
     if shared_source_scan_needed([dep[DartInfo] if DartInfo in dep else None for dep in deps], own_paths):
         # lint-allow: depset-flatten terminal: a program whose closure is not clean checks once that no source has two owners
-        owned_list = owned.to_list()
+        owned_list = owned_pairs(owned)
         if not _no_shared_source(own_paths, owned_list):
             duplicate = duplicated_source_owners(own_paths, owned_list, edges)
     if duplicate != None:

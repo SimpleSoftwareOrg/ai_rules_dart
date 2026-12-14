@@ -3,7 +3,7 @@
 A `dart_library` with no `srcs` compiles nothing, so `flutter_kernel_module_aspect`
 forwards its dependencies' closure through `DartKernelInfo` values that carry no
 module of their own (`kmod == None`) but keep every dependency's `owned`
-`(label, short_path)` entries. Those entries feed the duplicate-source check of
+`(label, sources)` entries. Those entries feed the duplicate-source check of
 every library above it, so dropping them, or giving the header a module, must
 fail here.
 """
@@ -16,11 +16,11 @@ visibility(["//tests/..."])
 
 def _owned_paths(info):
     """The `short_path` of every owned entry of a `DartKernelInfo`."""
-    return [path for (_label, path) in info.owned.to_list()]
+    return [f.short_path for (_label, srcs) in info.owned.to_list() for f in srcs]
 
 def _owned_labels(info):
     """The label string of every owned entry of a `DartKernelInfo`."""
-    return [label for (label, _path) in info.owned.to_list()]
+    return [str(label) for (label, _srcs) in info.owned.to_list()]
 
 def _header_only_info_impl(env, target):
     """The kernel info of a source-less target holds no module and the dependency's owned entry."""

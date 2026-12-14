@@ -66,7 +66,7 @@ def _merged_impl(ctx):
             asserts.true(env, path in inputs, "the module reads %s" % path)
     kernel = analysistest.target_under_test(env)[FlutterKernelModuleInfo].kernel_info
     asserts.true(env, kernel.modular, "the merged cycle is modular: %s" % getattr(kernel, "not_modular", None))
-    owners = {label: True for label, _path in kernel.owned.to_list()}
+    owners = {str(label): True for label, _srcs in kernel.owned.to_list()}
     asserts.equals(env, 1, len(owners), "one owner for every source: %s" % owners.keys())
     asserts.true(env, all([label.endswith("scc_module_fixture:merged") for label in owners]), "the owner is the merged library: %s" % owners.keys())
     return analysistest.end(env)
