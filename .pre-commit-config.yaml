@@ -168,7 +168,7 @@ repos:
         entry: python .github/workflows/ci_parts_test.py
         language: python
         additional_dependencies: ["pyyaml==6.0.3"]
-        files: ^(\.github/workflows/(ci_parts_test\.py|(dart|flutter)-(ci|full)\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e\.yaml|test_targets\.txt))$
+        files: ^(\.github/workflows/(ci_parts_test\.py|(dart|flutter)-(ci|full)\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e\.yaml|test_targets\.txt)|rules_(dart|flutter)/e2e/.*BUILD\.bazel)$
         pass_filenames: false
       - id: push-skip-test
         name: push skip (changes job on a push to main) tests

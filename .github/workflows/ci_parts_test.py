@@ -216,9 +216,16 @@ def spec_problems(commands, read):
                     continue
                 if "build" not in verbs:
                     out.append(f"{name}: no other command tests or builds {label}, which {path} leaves out")
-                elif wild:
+                    continue
+                if wild:
                     out.append(f"{name}: {path} leaves out {label}, which another command only builds: a test there would never run")
-                elif is_test(label, read(label[2:].partition(":")[0] + "/BUILD.bazel") or ""):
+                    continue
+                # Relative to the workspace, for the root package too.
+                build_file = (pathlib.PurePosixPath(label[2:].partition(":")[0]) / "BUILD.bazel").as_posix()
+                build_text = read(build_file)
+                if build_text is None:
+                    out.append(f"{name}: no {build_file} to look {label} up in, which {path} leaves out")
+                elif is_test(label, build_text):
                     out.append(f"{name}: {path} leaves out the test {label}, which another command only builds")
     return out
 
@@ -283,7 +290,7 @@ def selftest():
         return {"a": {}, "b": {}, "extra": {}, "conclusion": {"needs": list(needs)}}
 
     def spec(lines, other="bazel build //:all"):
-        files = {PATTERN_FILE: "\n".join(lines), "/BUILD.bazel": 'go_binary(\n    name = "bin",\n)\n\ndart_test(\n    name = "odd",\n)\n'}
+        files = {PATTERN_FILE: "\n".join(lines), "BUILD.bazel": 'go_binary(\n    name = "bin",\n)\n\ndart_test(\n    name = "odd",\n)\n'}
         return spec_problems({"rest": f"bazel test --target_pattern_file={PATTERN_FILE}", "root": other}, files.get)
 
     cases = [
@@ -315,6 +322,7 @@ def selftest():
         ("a package left out and only built", spec(["//...", "-//:all"]), False),
         ("a test left out and only built", spec(["//...", "-//:a_test"]), False),
         ("a test of another name left out and only built", spec(["//...", "-//:odd"]), False),
+        ("a target of a package without a BUILD file", spec(["//...", "-//gone:bin"], "bazel build //gone:all"), False),
         ("a target left out and forgotten", spec(["//...", "-//:bin"], "bazel build //b"), False),
         ("a pattern file without //...", spec(["//a/..."]), False),
         ("a pattern file of another name", spec_problems({"t": "bazel test --target_pattern_file=x.txt"}, {"x.txt": "//..."}.get), False),
