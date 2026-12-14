@@ -56,6 +56,8 @@
 /// plist (iOS apps legitimately ship no `Runner.entitlements`).
 import 'dart:io';
 
+import 'plist_parse.dart' show PlistEntry, PlistScanner;
+
 /// How a key present in both the base and an addition is resolved.
 enum MergeMode {
   /// Identical values dedupe, differing values are a hard error.
@@ -66,15 +68,6 @@ enum MergeMode {
 
   /// The base wins, whole: an addition only adds keys the base lacks.
   addAbsent,
-}
-
-/// A `<key>`/value pair from a plist's root `<dict>`. [rawValue] is the
-/// value element's verbatim XML, so nested structures round-trip untouched.
-class PlistEntry {
-  final String key;
-  final String rawValue;
-
-  PlistEntry(this.key, this.rawValue);
 }
 
 class PlistFormatException implements Exception {
@@ -99,129 +92,11 @@ String _normalize(String xml) => xml
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
 
-/// Minimal strict XML scanner, understanding only what plists need: the XML
-/// declaration, the DOCTYPE, comments, and start/end/self-closing tags.
-class _Scanner {
-  final String text;
-  final String path;
-  int pos = 0;
-
-  _Scanner(this.text, this.path);
-
-  bool get atEnd => pos >= text.length;
-
-  /// Consumes whitespace, comments, the XML declaration and the DOCTYPE.
-  void skipInsignificant() {
-    while (!atEnd) {
-      final String c = text[pos];
-      if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-        pos++;
-      } else if (text.startsWith('<!--', pos)) {
-        final int end = text.indexOf('-->', pos + 4);
-        if (end == -1) _reject(path, 'unterminated comment.');
-        pos = end + 3;
-      } else if (text.startsWith('<?', pos)) {
-        final int end = text.indexOf('?>', pos);
-        if (end == -1) _reject(path, 'unterminated processing instruction.');
-        pos = end + 2;
-      } else if (text.startsWith('<!DOCTYPE', pos)) {
-        final int end = text.indexOf('>', pos);
-        if (end == -1) _reject(path, 'unterminated DOCTYPE declaration.');
-        pos = end + 1;
-      } else {
-        break;
-      }
-    }
-  }
-
-  /// Reads the tag at the current position. Returns
-  /// (name, selfClosing, isEndTag).
-  (String, bool, bool) readTag() {
-    if (atEnd || text[pos] != '<') {
-      _reject(path, 'expected a tag at offset $pos.');
-    }
-    pos++;
-    var isEndTag = false;
-    if (!atEnd && text[pos] == '/') {
-      isEndTag = true;
-      pos++;
-    }
-    final int start = pos;
-    while (!atEnd && RegExp(r'[A-Za-z0-9_.:-]').hasMatch(text[pos])) {
-      pos++;
-    }
-    if (pos == start) _reject(path, 'malformed tag at offset $start.');
-    final String name = text.substring(start, pos);
-
-    // Skip attributes; plist elements carry at most `version`, and we never
-    // need to read one.
-    var inQuote = '';
-    while (!atEnd) {
-      final String c = text[pos];
-      if (inQuote.isNotEmpty) {
-        if (c == inQuote) inQuote = '';
-        pos++;
-      } else if (c == '"' || c == "'") {
-        inQuote = c;
-        pos++;
-      } else if (c == '>') {
-        pos++;
-        return (name, false, isEndTag);
-      } else if (text.startsWith('/>', pos)) {
-        pos += 2;
-        return (name, true, isEndTag);
-      } else {
-        pos++;
-      }
-    }
-    _reject(path, 'unterminated tag <$name.');
-  }
-
-  /// Consumes the element starting at the current position (which must be
-  /// `<`) including everything nested inside it, and returns its verbatim
-  /// XML.
-  String readElement() {
-    final int start = pos;
-    final (String name, bool selfClosing, bool isEndTag) = readTag();
-    if (isEndTag) _reject(path, 'unexpected close tag </$name>.');
-    if (selfClosing) return text.substring(start, pos);
-
-    var depth = 1;
-    while (depth > 0) {
-      final int next = text.indexOf('<', pos);
-      if (next == -1) _reject(path, 'unterminated element <$name>.');
-      pos = next;
-      if (text.startsWith('<!--', pos)) {
-        final int end = text.indexOf('-->', pos + 4);
-        if (end == -1) _reject(path, 'unterminated comment.');
-        pos = end + 3;
-        continue;
-      }
-      final (_, bool nestedSelfClosing, bool nestedIsEnd) = readTag();
-      if (nestedIsEnd) {
-        depth--;
-      } else if (!nestedSelfClosing) {
-        depth++;
-      }
-    }
-    return text.substring(start, pos);
-  }
-
-  /// Reads the text content up to the next `<`.
-  String readText() {
-    final int next = text.indexOf('<', pos);
-    if (next == -1) _reject(path, 'unterminated text content.');
-    final String content = text.substring(pos, next);
-    pos = next;
-    return content;
-  }
-}
-
 /// Parses [xml] and returns the entries of its root `<dict>`, in order.
 /// An empty document (no `<plist>`) is rejected; a plist whose root is not a
 /// `<dict>` is rejected, because there is nothing to merge into.
 List<PlistEntry> parsePlist(String xml, String path) {
-  final scanner = _Scanner(xml, path);
+  final scanner = PlistScanner(xml, (detail) => _reject(path, detail));
   scanner.skipInsignificant();
   if (scanner.atEnd) _reject(path, 'the file has no <plist> root element.');
   if (_openRootDict(scanner)) return [];
@@ -237,13 +112,11 @@ List<PlistEntry> parsePlist(String xml, String path) {
 
 /// Consumes the `<plist>` root tag and its `<dict>` child tag. Returns true
 /// when a self-closing tag makes the merge trivially empty.
-bool _openRootDict(_Scanner scanner) {
+bool _openRootDict(PlistScanner scanner) {
   final (String rootName, bool rootSelfClosing, bool rootIsEnd) = scanner
       .readTag();
   if (rootIsEnd || rootName != 'plist') {
-    _reject(
-      scanner.path,
-      'the root element must be <plist>, found <$rootName>.',
+    scanner.reject('the root element must be <plist>, found <$rootName>.',
     );
   }
   if (rootSelfClosing) return true;
@@ -252,9 +125,7 @@ bool _openRootDict(_Scanner scanner) {
   final (String dictName, bool dictSelfClosing, bool dictIsEnd) = scanner
       .readTag();
   if (dictIsEnd || dictName != 'dict') {
-    _reject(
-      scanner.path,
-      'the <plist> root must contain a <dict>, found <$dictName>. '
+    scanner.reject('the <plist> root must contain a <dict>, found <$dictName>. '
       'Entitlements and Info.plist files are always dictionaries.',
     );
   }
@@ -262,49 +133,45 @@ bool _openRootDict(_Scanner scanner) {
 }
 
 /// Reads one `<key>`/value pair from the root `<dict>`, or null at `</dict>`.
-PlistEntry? _readRootEntry(_Scanner scanner, Set<String> seen) {
+PlistEntry? _readRootEntry(PlistScanner scanner, Set<String> seen) {
   scanner.skipInsignificant();
   if (scanner.atEnd) {
-    _reject(scanner.path, 'the root <dict> is never closed.');
+    scanner.reject('the root <dict> is never closed.');
   }
   final int save = scanner.pos;
   final (String name, bool selfClosing, bool isEnd) = scanner.readTag();
   if (isEnd) {
     if (name != 'dict') {
-      _reject(scanner.path, 'unexpected close tag </$name>.');
+      scanner.reject('unexpected close tag </$name>.');
     }
     return null;
   }
   if (name != 'key') {
-    _reject(
-      scanner.path,
-      'expected a <key> in the root <dict>, found <$name>. Every value '
+    scanner.reject('expected a <key> in the root <dict>, found <$name>. Every value '
       'in a plist dictionary must be preceded by its key.',
     );
   }
   if (selfClosing) {
-    _reject(scanner.path, 'found an empty <key/> with no name.');
+    scanner.reject('found an empty <key/> with no name.');
   }
   final String key = scanner.readText().trim();
   final (String closeName, _, bool closeIsEnd) = scanner.readTag();
   if (!closeIsEnd || closeName != 'key') {
-    _reject(
-      scanner.path,
-      'the <key> at offset $save is not closed by </key>.',
+    scanner.reject('the <key> at offset $save is not closed by </key>.',
     );
   }
   if (key.isEmpty) {
-    _reject(scanner.path, 'found a <key></key> with an empty name.');
+    scanner.reject('found a <key></key> with an empty name.');
   }
   if (!seen.add(key)) {
-    _reject(scanner.path, 'the root <dict> declares the key "$key" twice.');
+    scanner.reject('the root <dict> declares the key "$key" twice.');
   }
 
   scanner.skipInsignificant();
   if (scanner.atEnd ||
       scanner.text[scanner.pos] != '<' ||
       scanner.text.startsWith('</', scanner.pos)) {
-    _reject(scanner.path, 'the key "$key" has no value element.');
+    scanner.reject('the key "$key" has no value element.');
   }
   return PlistEntry(key, scanner.readElement());
 }

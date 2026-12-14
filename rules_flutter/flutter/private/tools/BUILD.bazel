@@ -253,6 +253,7 @@ dart_binary(
 
 dart_binary(
     name = "merge_plists",
+    srcs = ["plist_parse.dart"],
     compile_mode = "exe",
     main = "merge_plists.dart",
     target_compatible_with = HOST_COMPATIBLE,
@@ -402,6 +403,7 @@ _UNIT_TESTS = {
 # The runner imports its protocol module by relative path, so every test of the
 # runner carries it too.
 _TOOL_SRCS = {
+    "merge_plists.dart": ["plist_parse.dart"],
     "android_bundle.dart": [
         "crc32.dart",
         "zip_writer.dart",
