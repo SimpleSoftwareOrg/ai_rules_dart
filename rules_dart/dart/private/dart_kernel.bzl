@@ -2023,8 +2023,9 @@ def library_kernel_info(ctx, library, compile, options):
 
     # The compile writes the outline to a private directory and a copy action
     # publishes it as the directory dependants declare: see `publish_outline`.
-    koutline_raw = ctx.actions.declare_directory(ctx.label.name + ".koutline.raw")
+    # Nobody edits the body of an external module, so it has no copy to keep.
     koutline = ctx.actions.declare_directory(ctx.label.name + ".koutline")
+    koutline_raw = koutline if ctx.label.workspace_name else ctx.actions.declare_directory(ctx.label.name + ".koutline.raw")
     sources = _lib_kernel_sources(library.package_name, library.lib_root, library.own_srcs, own_records, graph.pkgs)
 
     # Only the rule's own module, which writes an unused-inputs list, writes
@@ -2060,7 +2061,8 @@ def library_kernel_info(ctx, library, compile, options):
         ),
         compile,
     )
-    publish_outline(ctx, koutline_raw, koutline)
+    if koutline_raw != koutline:
+        publish_outline(ctx, koutline_raw, koutline)
     seeded = _lib_kernel_seed_base(ctx, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
     if seeded != None:
         bases = seeded

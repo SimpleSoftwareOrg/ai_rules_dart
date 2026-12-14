@@ -58,10 +58,6 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
     launch = aot_tool_launch(ctx, "_summary_tool", dart_sdk_info, dart_sdk_info.analyze_files)
     stamp = ctx.actions.declare_file(name + ".analyzed")
-
-    # The summaries none of whose libraries the analyzer read: Bazel does not
-    # check the target again when only such a one changes.
-    unused_inputs = ctx.actions.declare_file(name + ".analyzed.unused_inputs")
     staged = layout_directory(ctx, layout, "analyze")
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
@@ -70,7 +66,6 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
     args.add("--sdk", sdk_root_path(dart_sdk_info))
     add_layout_args(args, staged)
     args.add("--stamp", stamp)
-    args.add("--unused-inputs-out", unused_inputs)
     args.add("--fatal-infos")
     if baseline != None:
         args.add("--baseline", baseline)
@@ -94,8 +89,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
             direct = launch.inputs,
             transitive = [dart_sdk_info.runtime_files],
         ),
-        outputs = [stamp, staged.dir, unused_inputs],
-        unused_inputs_list = unused_inputs,
+        outputs = [stamp, staged.dir],
         mnemonic = mnemonic,
         progress_message = "Analyzing Dart sources of %{label} against summaries",
         env = writable_home_env(dart_sdk_info.dart, stamp),

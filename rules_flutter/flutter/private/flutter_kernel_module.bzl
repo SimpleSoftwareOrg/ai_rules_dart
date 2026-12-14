@@ -888,7 +888,9 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
     stem = spec.target_name + (".flutter_registrant" if twin else ".flutter")
     kmod = ctx.actions.declare_directory(stem + ".kmod")
     koutline = ctx.actions.declare_directory(stem + ".koutline")
-    koutline_raw = ctx.actions.declare_directory(stem + ".koutline.raw")
+
+    # Nobody edits the body of an external module, so it has no copy to keep.
+    koutline_raw = koutline if ctx.label.repo_name else ctx.actions.declare_directory(stem + ".koutline.raw")
     digest_srcs = [s.file for s in spec.sources]
     library_digests = None if twin else declare_library_digests(ctx, stem, koutline, digest_srcs)
     env = module_dart_env(ctx)
@@ -922,7 +924,8 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
             extra_defines,
         ),
     )
-    _publish_outline(ctx, koutline_raw, koutline)
+    if koutline_raw != koutline:
+        _publish_outline(ctx, koutline_raw, koutline)
     part = None
     if spec.record_env:
         part = struct(
@@ -1551,7 +1554,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
     stem = "%s.flavour/%s/%s/%s" % (ctx.label.name, node.label.repo_name or "_main", node.label.package or "_", part.stem)
     kmod = ctx.actions.declare_directory(stem + ".kmod")
     koutline = ctx.actions.declare_directory(stem + ".koutline")
-    koutline_raw = ctx.actions.declare_directory(stem + ".koutline.raw")
+    koutline_raw = koutline if node.label.repo_name else ctx.actions.declare_directory(stem + ".koutline.raw")
     marker = ctx.actions.declare_file(stem + ".fixup")
     library_digests = declare_library_digests(ctx, stem, koutline, part.digest_srcs) if part.shared.library_digests != None else None
     digest_deps = [d for d in deps if d.library_digests != None]
@@ -1581,7 +1584,8 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
         ),
         options = _flutter_module_options(env, part.platform_dill, True, list(part.frontend_flags), list(part.extra_defines)),
     )
-    _publish_outline(ctx, koutline_raw, koutline)
+    if koutline_raw != koutline:
+        _publish_outline(ctx, koutline_raw, koutline)
     return struct(kmod = kmod, koutline = koutline, excluded = excluded, marker = marker, library_digests = library_digests)
 
 def flavour_module_kernels(ctx, infos):
