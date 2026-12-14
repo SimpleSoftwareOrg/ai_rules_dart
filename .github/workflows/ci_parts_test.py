@@ -44,7 +44,7 @@ WORKFLOWS = {
         "module": "rules_dart",
         "not_needed": {"prebuilt-tools": DISPATCH, "apple-hooks": DISPATCH, "strict": NEXT_BAZEL, "last_rc": NEXT_BAZEL},
         # job -> the matrix key that numbers its parts
-        "targets": {"test": "shard", "test-windows": "shard", "flake-sweep": "part"},
+        "targets": {"test": "shard", "test-windows": "shard", "flake-sweep": "part", "strict": "part", "last_rc": "part"},
         # job -> (the `os` of its entries, {absent workspace: reason})
         "folders": {
             "test": ("ubuntu-latest", {}),
@@ -60,7 +60,7 @@ WORKFLOWS = {
         # In no matrix: workspace -> the job with steps for it. Most are refusals that a step expects.
         "elsewhere": {
             "e2e/analysis_failure": "quick-c",
-            "e2e/coverage": "quick-d",
+            "e2e/coverage": "quick-f",
             "e2e/digest_mismatch": "quick-a",
             "e2e/hermetic_canary": "quick-d",
             "e2e/layering_check": "quick-a",

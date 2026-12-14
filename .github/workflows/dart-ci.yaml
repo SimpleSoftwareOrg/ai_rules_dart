@@ -225,9 +225,9 @@ jobs:
   # same three hosts, for the same reason.
   # No e2e workspace is left without a job.
   # Job map after the CI-09 merge: `expected-failure` is steps of `quick-a` and
-  # `quick-c`, its hermetic canary one of `quick-d`, as are `run-home` and
-  # `coverage`; `hermetic-strict` is `quick-b`, `dbg-mode` and `reproducibility` are
-  # `quick-e` (each step is named `<old job> / <old step>`); the Windows `test`
+  # `quick-c`, its hermetic canary one of `quick-d`, as is `run-home`;
+  # `hermetic-strict` is `quick-b`, `dbg-mode` and `reproducibility` are
+  # `quick-e`, `coverage` is `quick-f` (each step is named `<old job> / <old step>`); the Windows `test`
   # shards are the job `test-windows`, which a pull request
   # that touches only the files `changes` lists as inert skips. Where the
   # comments above and below say "job `X`" for one of the merged names, read
@@ -246,7 +246,7 @@ jobs:
     # entry, event and fork pull request runs on `matrix.os`.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || matrix.os }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"39","2":"01","3":"17","4":"42","5":"20","6":"38","7":"31","8":"06","9":"02","16":"23","17":"14","10":"33","11":"42","12":"22","13":"32","14":"36","15":"29"}')[format('{0}', matrix.shard)] }}
+      group: rb-ci-${{ fromJSON('{"1":"26","2":"37","3":"05","4":"07","5":"33","6":"15","18":"03","7":"31","19":"14","8":"04","9":"05","16":"17","17":"20","10":"25","11":"43","12":"15","13":"37","14":"36","15":"06"}')[format('{0}', matrix.shard)] }}
       queue: max
     permissions:
       contents: read
@@ -340,23 +340,39 @@ jobs:
             parallelism: 3
             cache: test-linux-6
             folders: |
-              e2e/build_runner
               tools
-              e2e/hello_world
-              e2e/analysis
               e2e/isolated_hub
               e2e/cross_compile
+              e2e/analysis
               e2e/dart_test_pkg
               e2e/analyze_composition
           - os: ubuntu-latest
+            shard: 18
+            parallelism: 2
+            cpu: 2
+            memory: HOST_RAM*.3
+            cache: test-linux-18
+            folders: |
+              e2e/build_runner
+              e2e/hello_world
+          - os: ubuntu-latest
             shard: 7
-            parallelism: 3
+            parallelism: 2
+            cpu: 2
+            memory: HOST_RAM*.3
             cache: test-linux-7
             folders: |
               e2e/sdk_coupling
+              e2e/other_sdk
+          - os: ubuntu-latest
+            shard: 19
+            parallelism: 2
+            cpu: 2
+            memory: HOST_RAM*.3
+            cache: test-linux-19
+            folders: |
               e2e/root_sdk_pin
               e2e/oldest_sdk
-              e2e/other_sdk
           # The two folders that build the Go toolchain and gazelle took 8 to 13 min alone on four cores: the
           # commands of their specs (`commands`) run on two runners each, the ones that need Go on one.
           # ci_parts_test.py checks that every command of the spec is in one of them.
@@ -1109,7 +1125,7 @@ jobs:
     if: needs.changes.outputs.windows == 'true'
     runs-on: ${{ matrix.os }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"15","2":"03","3":"24","4":"09","5":"35","6":"10","7":"11","8":"28","9":"04","10":"20","11":"43","12":"32","13":"27","14":"22","15":"21","16":"34","17":"37","18":"25","19":"19"}')[format('{0}', matrix.shard)] }}
+      group: rb-ci-${{ fromJSON('{"1":"40","2":"01","3":"13","21":"33","4":"24","5":"16","6":"39","7":"29","8":"18","9":"31","22":"08","10":"38","11":"09","23":"25","12":"30","13":"19","14":"32","15":"35","20":"10","16":"14","17":"11","18":"23","19":"28"}')[format('{0}', matrix.shard)] }}
       queue: max
     permissions:
       contents: read
@@ -1151,6 +1167,12 @@ jobs:
             folders: |
               e2e/smoke
               e2e/dart_test
+          - os: windows-latest
+            shard: 21
+            parallelism: 3
+            cache: test-windows-21
+            folders: |
+              e2e/hello_world
               e2e/library_deps
               e2e/guard_reuse
               e2e/analyze_composition
@@ -1179,7 +1201,6 @@ jobs:
             folders: |
               e2e/root_sdk_pin
               e2e/oldest_sdk
-              e2e/hello_world
           - os: windows-latest
             shard: 7
             parallelism: 3
@@ -1208,6 +1229,17 @@ jobs:
             cache: test-windows-9
             folders: |
               e2e/ext_exemplar
+            commands: build_gazelle
+          - os: windows-latest
+            shard: 22
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
+            cache: test-windows-22
+            folders: |
+              e2e/ext_exemplar
+            commands: test
           - os: windows-latest
             shard: 10
             parallelism: 2
@@ -1227,10 +1259,22 @@ jobs:
             cache: test-windows-11
             folders: |
               .
-            # Two parts on Windows, with shard 19: together 10 min there, 6 on Linux.
+            # Three parts on Windows, with shards 19 and 23: together 13 min there, 6 on Linux.
             targets: >-
               //dart/private/tools:analysis_session_test
+          - os: windows-latest
+            shard: 23
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-windows-23
+            folders: |
+              .
+            # //dart/tests/cc_fixture only builds here, and `bazel test` fails on patterns without a test.
+            targets: >-
               //dart/private/tools:analysis_cache_test
+              //dart/tests/cc_fixture/...
           - os: windows-latest
             shard: 12
             parallelism: 1
@@ -1260,7 +1304,9 @@ jobs:
             cache: test-windows-14
             folders: |
               .
-            targets: *root-native
+            # Two parts on Windows, with shard 23: 7.7 min together.
+            targets: >-
+              //dart/tests/import_check_export/...
           - os: windows-latest
             shard: 15
             parallelism: 1
@@ -1270,7 +1316,32 @@ jobs:
             cache: test-windows-15
             folders: |
               .
-            targets: *root-fixtures
+            # Two parts on Windows, with shard 20: 9.1 min together.
+            targets: >-
+              //dart/tests/...
+              -//dart/tests:all
+              -//dart/tests/cc_fixture/...
+              -//dart/tests/import_check_export/...
+              -//dart/tests/analyzer_summary_fixture/...
+              -//dart/tests/format_fixture/...
+              -//dart/tests/link_modules/...
+              -//dart/tests/pub_root_pin/...
+              -//dart/tests/pub_scc_facts/...
+          - os: windows-latest
+            shard: 20
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-windows-20
+            folders: |
+              .
+            targets: >-
+              //dart/tests/analyzer_summary_fixture/...
+              //dart/tests/format_fixture/...
+              //dart/tests/link_modules/...
+              //dart/tests/pub_root_pin/...
+              //dart/tests/pub_scc_facts/...
           - os: windows-latest
             shard: 16
             parallelism: 1
@@ -1336,7 +1407,7 @@ jobs:
     # shard 3), at most as many as the PR slots of the Xeon host (ops/ci-runner/README.md).
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || 'ubuntu-latest' }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"12","2":"40","3":"16","4":"13","5":"08","6":"30","7":"26","8":"05","9":"37","10":"13"}')[format('{0}', matrix.shard)] }}
+      group: rb-ci-${{ fromJSON('{"1":"12","2":"28","12":"36","3":"02","4":"21","5":"07","6":"27","7":"41","8":"22","11":"17","9":"38","10":"43"}')[format('{0}', matrix.shard)] }}
       queue: max
     timeout-minutes: 120
     env:
@@ -1346,21 +1417,31 @@ jobs:
       matrix:
         include:
           # Folders run three at a time, longest first, so the long ones never start last; the two that
-          # build the Go toolchain and gazelle run on two runners each, as in `test`.
+          # build the Go toolchain and gazelle run on two runners each, as in `test`. A shard with one folder gives it the
+          # whole machine (`cpu`, `memory`, `heap`).
           - shard: 1
             cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
             folders: |
               e2e/ext_exemplar
             commands: test
           - shard: 2
-            cpu: 2
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
             folders: |
               e2e/build_hooks
+          - shard: 12
+            cpu: 2
+            folders: |
               e2e/closed_outlines
               e2e/kernel_dep_shape
           - shard: 3
             xeon: true
             cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
             folders: |
               e2e/gazelle
             commands: gazelle_up_to_date gazelle_split_up_to_date test_gazelle
@@ -1397,18 +1478,26 @@ jobs:
               e2e/dart_test_pkg
               e2e/analysis
           - shard: 8
+            cpu: 2
             folders: |
               e2e/hello_world
               e2e/build_runner
+          - shard: 11
+            cpu: 2
+            folders: |
               e2e/isolated_hub
               e2e/cross_compile
           - shard: 9
             cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
             folders: |
               e2e/gazelle
             commands: split_modules_build split_program_runs split_importer_runs test
           - shard: 10
             cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
             folders: |
               e2e/ext_exemplar
             commands: build_gazelle
@@ -1434,9 +1523,9 @@ jobs:
             # Memory bounds for three concurrent folders, as in the `test` job.
             # Xeon slot (8 GB): 3 servers x (0.75 GB heap + 0.65 GB scheduled (8%) + 0.78 GB workers) +
             # 1 GB off-heap = 7.5 GB; workers: at most 2 per key and a total RSS bound per server.
-            startup --host_jvm_args=-Xmx${{ runner.environment == 'github-hosted' && '2g' || '768m' }}
+            startup --host_jvm_args=-Xmx${{ runner.environment == 'github-hosted' && (matrix.heap || '2g') || '768m' }}
             build --local_resources=cpu=${{ matrix.cpu || 1 }}
-            build --local_resources=memory=${{ runner.environment == 'github-hosted' && 'HOST_RAM*.15' || 'HOST_RAM*.08' }}
+            build --local_resources=memory=${{ runner.environment == 'github-hosted' && (matrix.memory || 'HOST_RAM*.15') || 'HOST_RAM*.08' }}
             build --worker_max_instances=${{ runner.environment == 'github-hosted' && '4' || '2' }}
             build --experimental_total_worker_memory_limit_mb=${{ runner.environment == 'github-hosted' && '0' || '780' }}
             build --experimental_shrink_worker_pool=${{ runner.environment == 'github-hosted' && 'false' || 'true' }}
@@ -1716,7 +1805,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"forest runfiles":"43","manifest runfiles":"41"}')[format('{0}', matrix.name)] }}
+      group: rb-ci-${{ fromJSON('{"forest runfiles":"29","manifest runfiles":"30"}')[format('{0}', matrix.name)] }}
       queue: max
     timeout-minutes: 30
     # Eight combinations of runfiles layout and execution strategy, as two
@@ -1758,9 +1847,9 @@ jobs:
             echo "::endgroup::"
           done
           exit "$fail"
-  # Quick checks, A to E: many small checks as steps of a few jobs of 4 to 6 minutes
+  # Quick checks, A to F: many small checks as steps of a few jobs of 4 to 6 minutes
   # (as one job per check each paid its own start, as two jobs they took 14 and 8
-  # minutes). `quick-a`, `quick-c` and `quick-d` are the former `expected-failure`,
+  # minutes). `quick-a`, `quick-c`, `quick-d` and `quick-f` are the former `expected-failure`,
   # `run-home` and `coverage` jobs, `quick-b` and `quick-e` the former
   # `hermetic-strict`, `dbg-mode` and `reproducibility`. Every step keeps its
   # own pass/fail: `if: ${{ !cancelled() }}` runs it after an earlier red step, so
@@ -1791,7 +1880,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-07
+      group: rb-ci-42
       queue: max
     permissions:
       contents: read
@@ -2216,7 +2305,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-08
+      group: rb-ci-21
       queue: max
     permissions:
       contents: read
@@ -2562,17 +2651,17 @@ jobs:
           grep -q "printed before hanging" "$log"
           grep -q "written to stderr before hanging" "$log"
           echo "OK: timed-out test's output reached its log"
-  # Quick checks, D: the hermetic canary of `expected-failure`, `run-home` and `coverage`.
+  # Quick checks, D: the hermetic canary of `expected-failure`, and `run-home`.
   quick-d:
     needs: changes
     if: needs.changes.outputs.dart == 'true'
-    name: quick-d (hermetic canary, run-home, coverage)
+    name: quick-d (hermetic canary, run-home)
     defaults:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-18
+      group: rb-ci-09
       queue: max
     permissions:
       contents: read
@@ -2609,6 +2698,27 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rules_dart/e2e/run_home
         run: ./run_home_test.sh
+  # Quick checks, F: the former `coverage` job (see `quick-a`).
+  quick-f:
+    needs: changes
+    if: needs.changes.outputs.dart == 'true'
+    name: quick-f (coverage)
+    defaults:
+      run:
+        working-directory: rules_dart
+    runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-39
+      queue: max
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable and verify Linux user namespaces
+        run: .github/scripts/enable_linux_sandbox.sh
+      - name: Let idle Bazel servers exit after a minute
+        run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
       - name: coverage / e2e/coverage - coverage run, then the fixture report check
         if: ${{ !cancelled() }}
         working-directory: rules_dart/e2e/coverage
@@ -2638,7 +2748,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-41
+      group: rb-ci-34
       queue: max
     permissions:
       contents: read
@@ -2913,7 +3023,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-01
+      group: rb-ci-42
       queue: max
     permissions:
       contents: read
@@ -2996,7 +3106,7 @@ jobs:
     # taken; xeon_route_test.py allows the missing `matrix.xeon` for this job only.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"02","2":"42","3":"02","4":"13","5":"40","6":"37"}')[format('{0}', matrix.part)] }}
+      group: rb-ci-${{ fromJSON('{"1":"33","2":"14","3":"17","4":"28","5":"32","6":"05"}')[format('{0}', matrix.part)] }}
       queue: max
     name: flake-sweep (part ${{ matrix.part }})
     strategy:
@@ -3004,7 +3114,7 @@ jobs:
       matrix:
         # The parts of the root workspace of the `test` job (ci_parts_test.py checks them here too):
         # one job took 20 min, the longest of a push run.
-        include:
+        include: &root-parts
           - part: 1
             targets: *root-rest
           - part: 2
@@ -3120,7 +3230,7 @@ jobs:
   pre-commit:
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-34
+      group: rb-ci-10
       queue: max
     timeout-minutes: 15
     steps:
@@ -3158,9 +3268,15 @@ jobs:
       run:
         working-directory: rules_dart
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: strict (part ${{ matrix.part }})
+    # The parts of the sweep (one job took 15 min, 2026-12-14).
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *root-parts
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-02
+      group: rb-ci-${{ fromJSON('{"1":"05","2":"28","3":"21","4":"01","5":"40","6":"17"}')[format('{0}', matrix.part)] }}
       queue: max
     timeout-minutes: 120
     continue-on-error: true
@@ -3182,7 +3298,11 @@ jobs:
             common --color=yes
             test --test_output=errors
       - name: Test under --config=strict
-        run: bazel test --config=strict //...
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          # shellcheck disable=SC2086 # TARGETS is a list of patterns
+          bazel test --config=strict -- $TARGETS
   # The root module's tests on the latest Bazel release candidate, so an
   # upstream regression shows up before the release. The lockfile format can
   # change between releases, so the lockfile is off. Never blocking:
@@ -3196,9 +3316,15 @@ jobs:
       run:
         working-directory: rules_dart
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: last_rc (part ${{ matrix.part }})
+    # The parts of the sweep (one job took 15 min, 2026-12-14).
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *root-parts
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-40
+      group: rb-ci-${{ fromJSON('{"1":"32","2":"34","3":"15","4":"27","5":"14","6":"33"}')[format('{0}', matrix.part)] }}
       queue: max
     timeout-minutes: 120
     continue-on-error: true
@@ -3223,7 +3349,11 @@ jobs:
       - name: Bazel version
         run: bazel version
       - name: Test on the last release candidate
-        run: bazel test --lockfile_mode=off //...
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          # shellcheck disable=SC2086 # TARGETS is a list of patterns
+          bazel test --lockfile_mode=off -- $TARGETS
   # MODULE.bazel and MODULE.bazel.lock must be what `bazel mod tidy` and a
   # lockfile refresh write: tidy the module, refresh the lockfile, check that
   # it is complete, then fail on any difference from the committed files.
@@ -3235,7 +3365,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-19
+      group: rb-ci-11
       queue: max
     timeout-minutes: 30
     steps:
@@ -3278,7 +3408,7 @@ jobs:
     if: needs.changes.outputs.dart != 'true' && needs.changes.outputs.lint == 'true'
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-43
+      group: rb-ci-39
       queue: max
     timeout-minutes: 30
     steps:
@@ -3309,7 +3439,7 @@ jobs:
     if: needs.changes.outputs.ops == 'true'
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-10
+      group: rb-ci-27
       queue: max
     timeout-minutes: 15
     permissions:
@@ -3340,6 +3470,7 @@ jobs:
       - quick-c
       - quick-d
       - quick-e
+      - quick-f
       - pre-commit
       - mod-tidy
       - flake-sweep

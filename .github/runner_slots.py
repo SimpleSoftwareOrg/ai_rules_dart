@@ -234,6 +234,18 @@ def gate_problems(workflows):
     return out
 
 
+def foreign_problems(workflows):
+    """A job on a slot that the table does not know makes every job of that slot wait, and no time here would show it."""
+    known = {(w, job_id) for w, names in pool({w: workflows.get(w, {"jobs": {}}) for w in ONLY})[0].items() for job_id, _, _ in names.values()}
+    out = []
+    for workflow, content in workflows.items():
+        for job_id, job in [("the workflow itself", content), *(content.get("jobs") or {}).items()]:
+            # GitHub does not tell the case of a group's letters apart.
+            if PREFIX in json.dumps(job.get("concurrency")).lower() and (workflow, job_id) not in known:
+                out.append(f"{workflow}: {job_id}: the {PREFIX} groups are only for the jobs of {' and '.join(ONLY)}, with a group that starts with {PREFIX}")
+    return out
+
+
 def write(table):
     workflows = load()
     jobs, problems = pool(workflows)
@@ -338,6 +350,16 @@ def selftest():
         ("two gates in one group", gates(("dart-release.yaml", "gate", "a"), ("flutter-release.yaml", "gate", "a")) != []),
         ("a job in the group of a gate", gates(("dart-release.yaml", "gate", "a"), ("x.yaml", "y", "a")) != []),
     ]
+    foreign = lambda w, group, where="jobs": foreign_problems({w: {"jobs": {"j": {"concurrency": {"group": group}}}} if where == "jobs" else {"concurrency": {"group": group}, "jobs": {}}})
+    cases += [
+        ("a job of CI on a slot", foreign("dart-ci.yaml", "rb-ci-01") == []),
+        ("a job elsewhere in its own group", foreign("dart-full.yaml", "rb-full-1") == []),
+        ("a job elsewhere on a slot", foreign("dart-full.yaml", "rb-ci-01") != []),
+        ("in other letters", foreign("dart-full.yaml", "RB-CI-01") != []),
+        ("in one branch of an expression", foreign("dart-full.yaml", "${{ matrix.x && 'rb-ci-01' || 'x' }}") != []),
+        ("the same in CI", foreign("dart-ci.yaml", "${{ matrix.x && 'rb-ci-01' || 'x' }}") != []),
+        ("a whole workflow on a slot", foreign("dart-full.yaml", "rb-ci-01", "workflow") != []),
+    ]
     return [name for name, passed in cases if not passed]
 
 
@@ -368,7 +390,8 @@ def main():
         table = json.load(open(TABLE, encoding="utf-8"))
     problems = [f"selftest: {name}" for name in selftest()]
     found, lines = check(load(), table)
-    found += gate_problems(load(sorted(f for f in os.listdir(WORKFLOWS) if f.endswith((".yaml", ".yml")))))
+    every = load(sorted(f for f in os.listdir(WORKFLOWS) if f.endswith((".yaml", ".yml"))))
+    found += gate_problems(every) + foreign_problems(every)
     print("\n".join(lines + ["FAIL " + p for p in problems + found]))
     if problems or found:
         print("To fix it: python3 .github/runner_slots.py --write")
