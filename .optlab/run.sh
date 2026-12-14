@@ -19,9 +19,13 @@ cpuprof() { # CPU samples of the server and of the workers during one more such 
 jfr() { # the server's own CPU by method: a Java profile through Bazel's --starlark_cpu_profile shows only Starlark, so use jcmd's thread dump sampling
   cd "$WS/k"; $BZ clean; local pid; pid=$($BZ info server_pid); ( for i in $(seq 1 60); do sudo -u "$USER" "$($BZ info java-home 2>/dev/null)/bin/jcmd" "$pid" Thread.print 2>/dev/null || break; sleep 0.3; done > "$OUT/threads.txt" ) & sleep 0.5; $BZ build //bin:kernel > /dev/null 2>&1; wait || true
   grep -A3 'RUNNABLE' "$OUT/threads.txt" | grep "at " | sort | uniq -c | sort -rn | head -40; }
+starlark() { # what is left of the analysis: Starlark by function, and Bazel's own phases
+  ws an "$HEAD" --layers 150; ws at "$HEAD" --layers 50 --tests 400; local n; for n in an at; do (cd "$WS/$n"; $BZ build --nobuild //... > /dev/null 2>&1; $BZ build --nobuild --define=w=1 //... > /dev/null 2>&1); prof $n //... 45
+    python3 "$LAB/prof.py" "$OUT/$n.trace.gz" /nonexistent | head -40; (cd "$WS/$n"; $BZ dump --rules 2>/dev/null | head -25; $BZ shutdown); done; }
 smoke tiny
 section big big
 section main main
 section cpuprof cpuprof big
 section threads jfr big
+section starlark starlark
 finish
