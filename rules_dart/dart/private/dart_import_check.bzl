@@ -140,11 +140,17 @@ def _declare_check(ctx, tool, runtime, request):
     ctx.actions.run(
         executable = runtime,
         arguments = [tool.path, args],
-        inputs = depset(direct = request.srcs + [tool]),
+        inputs = depset(direct = request.srcs),
+        tools = [runtime, tool],
         outputs = [stamp],
         mnemonic = "DartImportCheck",
         progress_message = "Checking Dart imports of %s" % label,
         use_default_shell_env = False,
+        # One small check per library: a worker saves the process and its sandbox.
+        execution_requirements = {
+            "supports-workers": "1",
+            "requires-worker-protocol": "proto",
+        },
         toolchain = "//dart:exec_tools_toolchain_type",
     )
     return stamp
