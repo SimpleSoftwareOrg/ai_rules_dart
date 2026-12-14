@@ -42,6 +42,7 @@ load("//dart/private:dart_link_check.bzl", "LINK_MODULES_ATTRS", "link_modules_c
 load("//dart/private:dart_test_runner.bzl", "DartTestRunnerMainInfo")
 load("//dart/private:executable_package.bzl", "EXECUTABLE_PACKAGE_ATTRS", "executable_hook_error", "executable_native_assets", "executable_package")
 load("//dart/private:package_files.bzl", "collect_transitive_package_files")
+load("//dart/private:target_abi.bzl", "DartTargetAbiInfo")
 load(
     "//dart/private/tools:compile_wrapper.bzl",
     "COMPILE_WRAPPER_ATTRS",
@@ -454,9 +455,7 @@ def _dart_binary_impl(ctx):
     # Determine output filename (Windows gets the `.exe` extension — see
     # `binary_output_basename`).
     compile_mode = binary_compile_mode(ctx)
-    is_windows = ctx.target_platform_has_constraint(
-        ctx.attr._os_windows[platform_common.ConstraintValueInfo],
-    )
+    is_windows = ctx.attr._target_abi[DartTargetAbiInfo].os == "windows"
     output = ctx.actions.declare_file(
         binary_output_basename(ctx.label.name, compile_mode, is_windows),
     )
