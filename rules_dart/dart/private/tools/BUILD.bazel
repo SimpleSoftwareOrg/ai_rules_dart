@@ -533,9 +533,11 @@ dart_binary(
     name = "copy_tree",
     srcs = ["coverage_map_expand.dart"],
     code_assets_from_deps = False,
-    compile_mode = "kernel",
+    compile_mode = "aot-snapshot",
     main = "copy_tree.dart",
     modular_kernel = False,
+    # `dartaotruntime` runs the raw snapshot, so it must stay the executable.
+    snapshot_launcher = False,
     visibility = ["//dart:__subpackages__"],
 )
 

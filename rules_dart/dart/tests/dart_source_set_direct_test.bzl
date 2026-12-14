@@ -26,7 +26,7 @@ def _dart_source_set_test(env, target):
     expect_inputs(action, [
         "dart/tests/lib/direct_model.dart",
         "dart/tests/lib/direct_schema.drift",
-        "*dart/private/tools/copy_tree.dill",
+        "*dart/private/tools/copy_tree.aot",
     ])
 
 def dart_source_set_direct_test_suite(name):
