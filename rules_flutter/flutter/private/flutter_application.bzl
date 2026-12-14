@@ -302,6 +302,33 @@ def _records_uses(ctx, flutter_sdk_info, is_debug):
     shake_icons = ctx.attr.tree_shake_icons and not is_debug
     return run_link_hooks or (shake_icons and flutter_sdk_info.line.icon_tree_shaker != "const_finder")
 
+_AotMappingInfo = provider(
+    doc = "Where one Android ABI's code assets are, for the AOT kernel.",
+    fields = {"manifest": "File: the native-assets mapping of the ABI."},
+)
+
+def _flutter_aot_mapping_impl(ctx):
+    return [_AotMappingInfo(manifest = flutter_code_assets(ctx).manifest)]
+
+# The manifests are one line each, as rules_dart's hook runner writes them.
+_MERGE_MAPPINGS = """out="$1"; shift; printf '{"format-version":[1,0,0],"native-assets":{' > "$out"; sep=
+for f in "$@"; do b="$(sed -e 's/^.*"native-assets":{//' -e 's/}}$//' "$f")"; if [ -n "$b" ]; then printf '%s%s' "$sep" "$b" >> "$out"; sep=,; fi; done
+printf '}}' >> "$out"
+"""
+
+def _merged_mapping(ctx):
+    """One native-assets mapping for every ABI: the Dart VM looks an asset up under the target it runs on."""
+    mappings = [target[_AotMappingInfo].manifest for target in ctx.attr.mappings]
+    merged = ctx.actions.declare_file(ctx.label.name + ".native_assets.json")
+    ctx.actions.run_shell(
+        command = _MERGE_MAPPINGS,
+        arguments = [merged.path] + [f.path for f in mappings],
+        inputs = mappings,
+        outputs = [merged],
+        mnemonic = "FlutterAotMapping",
+    )
+    return merged
+
 _AotKernelInfo = provider(
     doc = "The kernel of an Android AOT build, which every ABI's `gen_snapshot` reads.",
     fields = {
@@ -313,8 +340,6 @@ _AotKernelInfo = provider(
 
 def _flutter_aot_kernel_impl(ctx):
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
-    # Built once for every ABI, so without the code assets' mapping, which names one. The engine finds an
-    # app's code assets through the NativeAssetsManifest.json in its asset bundle.
     recorded_uses = None
     if _records_uses(ctx, flutter_sdk_info, False):
         recorded_uses = ctx.actions.declare_file(ctx.label.name + ".recorded_uses.json")
@@ -323,6 +348,7 @@ def _flutter_aot_kernel_impl(ctx):
         flutter_sdk_info = flutter_sdk_info,
         target = make_kernel_target(target_platform = _detect_application_platform(ctx).target_platform),
         inputs = make_kernel_inputs(
+            native_assets_manifest = _merged_mapping(ctx),
             track_widget_creation = ctx.attr.track_widget_creation and flutter_build_mode(ctx) != "release",
             recorded_uses = recorded_uses,
         ),
@@ -344,6 +370,15 @@ def _aot_kernel_transition_impl(_settings, _attr):
 # Every Android ABI's AOT build reads one kernel: that of the arm64 configuration.
 _aot_kernel_transition = transition(
     implementation = _aot_kernel_transition_impl,
+    inputs = [],
+    outputs = [_PLATFORMS],
+)
+
+def _aot_mappings_transition_impl(_settings, _attr):
+    return {abi: {_PLATFORMS: [android_platform_for_abi(abi)]} for abi in ("armeabi-v7a", "arm64-v8a", "x86_64")}
+
+_aot_mappings_transition = transition(
+    implementation = _aot_mappings_transition_impl,
     inputs = [],
     outputs = [_PLATFORMS],
 )
@@ -565,10 +600,24 @@ _APPLICATION_TOOLCHAINS = [
     config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
 ] + COPY_TO_DIRECTORY_TOOLCHAINS + layering_toolchains(MODULAR_KERNEL_TOOLCHAINS) + MODULAR_KERNEL_TOOLCHAINS
 
+flutter_aot_mapping = rule(
+    implementation = _flutter_aot_mapping_impl,
+    initializer = _flutter_application_initializer,
+    attrs = _APPLICATION_ATTRS,
+    toolchains = _APPLICATION_TOOLCHAINS,
+    doc = "The native-assets mapping of a `flutter_application` for one Android ABI.",
+)
+
 flutter_aot_kernel = rule(
     implementation = _flutter_aot_kernel_impl,
     initializer = _flutter_application_initializer,
-    attrs = _APPLICATION_ATTRS,
+    attrs = _APPLICATION_ATTRS | {
+        "mappings": attr.label(
+            doc = "The app's `flutter_aot_mapping`, built for each Android ABI.",
+            providers = [_AotMappingInfo],
+            cfg = _aot_mappings_transition,
+        ),
+    },
     toolchains = _APPLICATION_TOOLCHAINS,
     doc = "The AOT kernel of a `flutter_application`, compiled once for every Android ABI.",
 )
