@@ -8,7 +8,7 @@ survey() {
   say "## $tag"
   local t0=$SECONDS; prof "$ws" $tag-cold query 'labels(actual, @h0//:all)'; say "cold (network, SDK included): $((SECONDS - t0)) s; $(wc -l <"$SCR/$tag-cold.out") targets"
   local O; O=$(ob "$ws")
-  du -sm "$O"/external/* 2>/dev/null | sort -rn | head -25 | tee -a "$OUT/$tag-sizes.txt"
+  du -sm "$O"/external/* 2>/dev/null | sort -rn | head -25 | tee -a "$OUT/$tag-sizes.txt" || true
   for r in "$O"/external/*h0__*/; do echo "$(find "$r" -type f | wc -l) $(du -sk "$r" | cut -f1) $(basename "$r")"; done | sort -rn >"$OUT/$tag-spokes.txt"
   for m in "$O"/external/*.marker; do echo "$(grep -cE '^(FILE|DIRENTS|DIRTREE|ENV|REPO_MAPPING)' "$m" || true) $(basename "$m")"; done | sort -rn >"$OUT/$tag-markers.txt"
   cp "$(ls "$O"/external/@*h0__*.marker | head -1)" "$OUT/$tag-one.marker" || true
@@ -23,7 +23,7 @@ survey() {
     (cd "$ws" && bazel shutdown && bazel info release >/dev/null 2>&1)
     local a=$(date +%s.%N); prof "$ws" $tag-restart$i query 'labels(actual, @h0//:all)'; say "server restarted, nothing fetched: $(echo "$(date +%s.%N) - $a" | bc) s"
   done
-  local lock; lock=$(ls "$ws"/h0/pubspec.lock "$ws"/pubspec.lock 2>/dev/null | head -1)
+  local lock; lock="$ws/h0/pubspec.lock"; [ -f "$lock" ] || lock="$ws/pubspec.lock"
   for i in 1 2 3; do
     echo "# salt $i" >>"$lock"
     local a=$(date +%s.%N); prof "$ws" $tag-lockedit$i query 'labels(actual, @h0//:all)'; say "comment added to the lock: $(echo "$(date +%s.%N) - $a" | bc) s"
