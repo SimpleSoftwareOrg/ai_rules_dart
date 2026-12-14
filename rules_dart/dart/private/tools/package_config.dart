@@ -128,7 +128,10 @@ String buildPackageConfig(List<PackageRecord> records, String scheme) {
 
 /// [takePackageConfig], with the config written to the `--packages-file`.
 List<String>? materializePackageConfig(List<String> args, StringBuffer log) {
-  final taken = takePackageConfig(args, log);
+  final ({List<String> args, String? config})? taken = takePackageConfig(
+    args,
+    log,
+  );
   if (taken == null) return null;
   if (taken.config case final String config) {
     final int file = taken.args.indexOf(_packagesFlag);

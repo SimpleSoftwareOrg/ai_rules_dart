@@ -151,11 +151,8 @@ const _outlineDill = 'outline.dill';
 typedef _Undeclared = ({String reason, String file});
 
 class Request {
-  Request(List<String> args, {String? packageConfig})
-    : arguments = List.unmodifiable(args),
-      packageConfig = packageConfig == null
-          ? null
-          : utf8.encode(packageConfig) {
+  Request(List<String> args, {this.packageConfig})
+    : arguments = List.unmodifiable(args) {
     String value(int i) => i < args.length
         ? args[i]
         : throw FormatException('${args[i - 1]} needs a value.');
@@ -859,9 +856,16 @@ class Compiler {
     StringBuffer log,
   ) async {
     try {
-      final taken = takePackageConfig(rawArgs, log);
+      final ({List<String> args, String? config})? taken = takePackageConfig(
+        rawArgs,
+        log,
+      );
       if (taken == null) return 64;
-      final request = Request(taken.args, packageConfig: taken.config);
+      final String? config = taken.config;
+      final request = Request(
+        taken.args,
+        packageConfig: config == null ? null : utf8.encode(config),
+      );
       _timing?.subject = request.label.isNotEmpty
           ? request.label
           : '${request.output}';
@@ -1036,7 +1040,11 @@ class Compiler {
     final int code = await Compiler(
       timing: false,
       keepModuleMinSources: keepModuleMinSources,
-    )._attempt(Request(args), digests, log);
+    )._attempt(
+      Request(args, packageConfig: request.packageConfig),
+      digests,
+      log,
+    );
     if (code != 0) {
       return '$_tool: --verify-dep-edit: the compile from scratch of '
           '${request.output} failed (exit $code) where the seeded one '
