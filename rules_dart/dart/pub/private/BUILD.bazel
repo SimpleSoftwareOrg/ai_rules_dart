@@ -67,6 +67,7 @@ bzl_library(
     name = "pub_lock_hub",
     srcs = ["pub_lock_hub.bzl"],
     visibility = ["//visibility:public"],
+    deps = ["//dart/build_runner/private:versions"],
 )
 
 bzl_library(

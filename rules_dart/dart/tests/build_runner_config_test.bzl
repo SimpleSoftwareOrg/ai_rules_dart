@@ -12,12 +12,15 @@ configuration.
 The other test is about `package_deps_aspect`, which tells the runner which
 package of the closure depends on which: through `deps`, through a target with no
 package of its own, and for a rule that takes its packages another way.
+
+The last one is about the locks whose targets share what the analyzer computed.
 """
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartInfo")
 load("//dart:utils.bzl", "dart_package_identity")
 load("//dart/build_runner/private:build_runner.bzl", "PackageDepsInfo", "package_deps_aspect")
+load("//dart/build_runner/private:versions.bzl", "shares_analysis")
 load("//dart/private:dart_info.bzl", "dart_info", "dart_info_no_package")
 
 visibility(["//dart/tests/..."])
@@ -130,8 +133,26 @@ def _package_deps(name):
     _edges(name = name + "_edges", tags = ["manual"], deps = [":%s_top" % name])
     _package_deps_test(name = name, size = "small", target_under_test = ":" + name + "_edges")
 
+def _shares_analysis_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for build_runner, analyzer, shares in [
+        ("2.16.1", "14.1.0", True),
+        ("2.17.1", "14.7.0", True),
+        # Not known: older, newer, a pre-release, and a lock without analyzer.
+        ("2.15.2", "14.1.0", False),
+        ("2.16.1", "13.3.0", False),
+        ("2.17.2", "14.7.0", False),
+        ("2.17.1", "14.8.0", False),
+        ("2.17.1", "14.7.0-dev.1", False),
+        ("2.17.1", "", False),
+    ]:
+        asserts.equals(env, shares, shares_analysis(build_runner, analyzer), "%s with %s" % (build_runner, analyzer))
+    return unittest.end(env)
+
+_shares_analysis_test = unittest.make(_shares_analysis_test_impl)
+
 def build_runner_config_test_suite(name):
-    """What a `dart_build_runner` action is given: one SDK summary, and the packages' dependencies.
+    """What a `dart_build_runner` action is given, and which runner a lock gets.
 
     Args:
         name: The test suite name.
@@ -144,4 +165,8 @@ def build_runner_config_test_suite(name):
     )
     _one_summary_test(name = name + "_one_summary", target_under_test = ":" + name + "_collect", size = "small")
     _package_deps(name + "_package_deps")
-    native.test_suite(name = name, tests = [":" + name + "_one_summary", ":" + name + "_package_deps"])
+    _shares_analysis_test(name = name + "_shares_analysis", size = "small")
+    native.test_suite(
+        name = name,
+        tests = [":" + name + s for s in ("_one_summary", "_package_deps", "_shares_analysis")],
+    )

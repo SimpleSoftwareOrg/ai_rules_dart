@@ -1,30 +1,34 @@
 load("@rules_dart//dart:defs.bzl", "dart_test")
 
+exports_files(["own_analysis/pubspec.lock"])
+
 [
     dart_test(
         name = name,
         size = "medium",
         srcs = ["harness.dart"],
         data = [
-            "@pub_deps//:json_annotation",
-            "@pub_deps//:package_graph.json",
-            "@pub_deps//build_runner:runner",
-            "@pub_deps//build_runner:sdk_summary",
+            "@%s//:json_annotation" % hub,
+            "@%s//:package_graph.json" % hub,
+            "@%s//build_runner:runner" % hub,
+            "@%s//build_runner:sdk_summary" % hub,
         ],
         env = {
-            "JSON_ANNOTATION": "$(rlocationpaths @pub_deps//:json_annotation)",
-            "PACKAGE_GRAPH": "$(rlocationpath @pub_deps//:package_graph.json)",
-            "RUNNER": "$(rlocationpath @pub_deps//build_runner:runner)",
-            "SDK_SUMMARY": "$(rlocationpath @pub_deps//build_runner:sdk_summary)",
+            "ANALYSIS": analysis,
+            "JSON_ANNOTATION": "$(rlocationpaths @%s//:json_annotation)" % hub,
+            "PACKAGE_GRAPH": "$(rlocationpath @%s//:package_graph.json)" % hub,
+            "RUNNER": "$(rlocationpath @%s//build_runner:runner)" % hub,
+            "SDK_SUMMARY": "$(rlocationpath @%s//build_runner:sdk_summary)" % hub,
         },
-        main = name + ".dart",
+        main = main,
         deps = [
             "@pub_deps//:test",
             "@rules_dart//dart/runfiles",
         ],
     )
-    for name in [
-        "kept_state_test",
-        "undeclared_dep_test",
+    for name, main, hub, analysis in [
+        ("kept_state_test", "kept_state_test.dart", "pub_deps", "shared between targets"),
+        ("kept_state_own_analysis_test", "kept_state_test.dart", "own_analysis", "per target"),
+        ("undeclared_dep_test", "undeclared_dep_test.dart", "pub_deps", "shared between targets"),
     ]
 ]

@@ -35,3 +35,11 @@ pub.from_lock(
     lock = "//errors/none:pubspec.lock",
 )
 use_repo(pub, "none_build_runner", "old_build_runner")
+
+# A lock whose runner does not share the analysis between targets (see worker/).
+pub.from_lock(
+    name = "own_analysis",
+    isolated = True,
+    lock = "//worker:own_analysis/pubspec.lock",
+)
+use_repo(pub, "own_analysis")

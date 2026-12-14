@@ -21,6 +21,15 @@ the same bytes as `dart run build_runner build`.
 - The action runs as a persistent worker (mnemonic `DartBuildRunner`). The
   worker keeps `build_runner`'s build state per target, so an edit rebuilds only
   what `build_runner watch` would rebuild.
+- The targets a worker builds share what the analyzer computed for the packages
+  below them, for the versions of `build_runner` and `analyzer` known to allow
+  it. Any other lock builds the same files, only more slowly; see
+  [Limits](#limits).
+- An edit in a package runs the builders of every target above it, also when
+  only a function body changed. A builder may read any part of a library, and
+  `json_serializable`, for one, orders inherited fields by their position in
+  their files, which such an edit moves. Without the run, the file could differ
+  from the one `build_runner` writes.
 - Outputs are byte-equal to `dart run build_runner build`.
   `e2e/build_runner` checks this against checked-in references in
   `e2e/build_runner/reference`.
@@ -404,6 +413,9 @@ Other checks:
   [Gazelle](#gazelle) for where the prediction can be wrong.
 - Verified with `build_runner` 2.16.1 (rules_dart's e2e) and 2.17.1
   (rules_flutter's e2e). 2.8 to 2.15 are accepted but untested.
+- Targets share analysis with `build_runner` 2.16.1, 2.16.2 and 2.17.1 together
+  with `analyzer` 14.1.0 or 14.3.0 to 14.7.0. Each worker keeps up to 512 MB of
+  it per SDK summary.
 - Post-process builders that write new files are untested.
 
 ## Migration

@@ -9,6 +9,8 @@ instead, `@pkg//:pkg`, which is the one repository the name means in this
 build.
 """
 
+load("//dart/build_runner/private:versions.bzl", "shares_analysis")
+
 visibility(["//dart/..."])
 
 # The generic runner's sources, copied into the hub's `build_runner` package
@@ -18,6 +20,19 @@ _RUNNER_SOURCES = {
     "build_runner/lib/declared_paths.dart": Label("//dart/build_runner:runner/declared_paths.dart"),
     "build_runner/lib/runner.dart": Label("//dart/build_runner:runner/lib/runner.dart"),
 }
+
+# The runner's `lib/analysis.dart`, by whether the lock's versions are known to
+# share it between targets.
+_RUNNER_ANALYSIS = {
+    True: Label("//dart/build_runner:runner/shared_analysis.dart"),
+    False: Label("//dart/build_runner:runner/own_analysis.dart"),
+}
+
+def _runner_sources(package_graph, build_runner_version):
+    """The runner's sources for this lock, by their path in the hub."""
+    versions = {p["name"]: p["version"] for p in json.decode(package_graph)["packages"]}
+    shared = shares_analysis(build_runner_version, versions.get("analyzer", ""))
+    return _RUNNER_SOURCES | {"build_runner/lib/analysis.dart": _RUNNER_ANALYSIS[shared]}
 
 def pub_lock_hub_build_runner_content(hub_name, build_runner_version, builder_packages):
     """The hub's `build_runner/BUILD.bazel`, as a string.
@@ -148,7 +163,7 @@ exports_files(
             ctx.attr.build_runner_version,
             ctx.attr.builder_packages,
         ))
-        for path, label in _RUNNER_SOURCES.items():
+        for path, label in _runner_sources(ctx.attr.package_graph, ctx.attr.build_runner_version).items():
             # A copy, not a symlink: a repository that links to files outside
             # itself is not shared through the repository contents cache.
             ctx.file(path, ctx.read(label), executable = False)

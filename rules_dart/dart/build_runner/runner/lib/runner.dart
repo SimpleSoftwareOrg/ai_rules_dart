@@ -64,8 +64,6 @@ import 'package:build/build.dart';
 import 'package:build_runner/src/bootstrap/build_process_state.dart';
 import 'package:build_runner/src/build/build_result.dart';
 import 'package:build_runner/src/build/build_series.dart';
-import 'package:build_runner/src/build/resolver/analysis_driver_model.dart';
-import 'package:build_runner/src/build/resolver/resolvers_impl.dart';
 import 'package:build_runner/src/build_plan/build_filter.dart';
 import 'package:build_runner/src/build_plan/build_options.dart';
 import 'package:build_runner/src/build_plan/build_package.dart';
@@ -90,6 +88,7 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:watcher/watcher.dart' show ChangeType;
 import 'package:yaml/yaml.dart';
 
+import 'analysis.dart';
 import 'declared_paths.dart';
 
 /// Entry point called by the generated `entry.dart`.
@@ -250,7 +249,11 @@ class _Runner {
   final String _execRoot = Directory.current.path;
   late final Directory _scratch = _makeScratch();
 
-  /// The SDK summary currently under `.dart_tool/build_resolvers`.
+  /// What the targets know of each other's packages.
+  final _analysis = TargetAnalysis();
+
+  /// The path and digest of the SDK summary currently under
+  /// `.dart_tool/build_resolvers`.
   String? _seededSummary;
 
   /// Numbers the scratch directories of target states.
@@ -350,7 +353,10 @@ class _Runner {
       stderr: () => _BufferStdout(log),
     );
     if (request.timings) {
-      log.writeln('dart_build_runner: ${sw.elapsedMilliseconds} ms');
+      log.writeln(
+        'dart_build_runner: ${sw.elapsedMilliseconds} ms, analysis '
+        '${TargetAnalysis.isShared ? 'shared between targets' : 'per target'}',
+      );
     }
     return _Response(ok ? 0 : 1, log.toString());
   }
@@ -405,7 +411,7 @@ class _Runner {
         BuildFilter(Glob(_escape(root)), Glob(_escape(asset))),
     }.build();
 
-    BuildResult result;
+    final isNew = state == null;
     if (state == null) {
       state = await _TargetState.create(
         request: request,
@@ -414,20 +420,21 @@ class _Runner {
         scratch: p.join(_scratch.path, 'targets', '${_stateCount++}'),
         filters: filters,
         onLog: records.add,
-      );
-      await _seedSdkSummary(request);
-      result = await state.series.run(
-        {},
-        recentlyBootstrapped: true,
-        buildFilters: filters,
-      );
-    } else {
-      result = await state.series.run(
-        updates!,
-        recentlyBootstrapped: false,
-        buildFilters: filters,
+        resolversFor: (packages) => _analysis.resolversFor(
+          packages,
+          sdkSummary: request.sdkSummary!,
+          sdkSummaryDigest: digests?[request.sdkSummary],
+        ),
       );
     }
+    // Also for a kept state: its first build may not have read the summary, and
+    // another target may have put its own there since.
+    if (!TargetAnalysis.isShared) await _seedSdkSummary(request, digests);
+    final result = await state.series.run(
+      updates ?? {},
+      recentlyBootstrapped: isNew,
+      buildFilters: filters,
+    );
     state.digests = digests ?? const {};
     if (digests != null) {
       _targets[request.target!] = state;
@@ -516,9 +523,13 @@ class _Runner {
   /// Puts the request's SDK summary where `build_runner`'s
   /// `defaultSdkSummaryGenerator` looks for it, with the dependency file that
   /// generator writes beside it, so it is taken as fresh and not rebuilt.
-  Future<void> _seedSdkSummary(_Request request) async {
-    final summary = request.sdkSummary;
-    if (summary == null || summary == _seededSummary) return;
+  Future<void> _seedSdkSummary(
+    _Request request,
+    Map<String, String>? digests,
+  ) async {
+    final summary = request.sdkSummary!;
+    final seed = '$summary ${digests?[summary]}';
+    if (seed == _seededSummary) return;
     final dir = Directory(p.join('.dart_tool', 'build_resolvers'))
       ..createSync(recursive: true);
     final target = p.join(dir.path, 'sdk.sum');
@@ -549,7 +560,7 @@ class _Runner {
         'build_runner': packagePath('build_runner'),
       }),
     );
-    _seededSummary = summary;
+    _seededSummary = seed;
   }
 }
 
@@ -809,6 +820,7 @@ class _TargetState {
     required String scratch,
     required BuiltSet<BuildFilter> filters,
     required void Function(LogRecord) onLog,
+    required Resolvers Function(PackageConfig) resolversFor,
   }) async {
     final root = model.root;
     final fs = _DeclaredFilesystem();
@@ -911,10 +923,7 @@ class _TargetState {
         // Each target gets its own analysis driver: its package config is
         // the target's closure, and its driver keeps that closure analyzed
         // between this target's builds.
-        resolvers: ResolversImpl.custom(
-          packageConfig: PackageConfig(configPackages),
-          analysisDriverModel: AnalysisDriverModel(),
-        ),
+        resolvers: resolversFor(PackageConfig(configPackages)),
       ),
     );
     final plan = await BuildPlan.load(spec);
