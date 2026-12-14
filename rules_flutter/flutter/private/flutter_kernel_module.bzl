@@ -56,6 +56,7 @@ load(
     "//flutter/private:flutter_defines_files.bzl",
     "defines_transition",
     "entry_dart_env",
+    "fixes_up_flavour",
     "module_dart_env",
 )
 load(
@@ -1515,6 +1516,18 @@ def compile_flutter_modular_test_kernel(
         for dep in module_deps_of(ctx)
         if FlutterKernelModuleInfo in dep
     ]
+    if fixes_up_flavour(ctx):
+        # No base kernel: it holds the modules without the test's environment.
+        flavour = flavour_module_kernels(ctx, [dep[FlutterKernelModuleInfo] for dep in module_deps_of(ctx) if FlutterKernelModuleInfo in dep])
+        dep_kernels = [
+            struct(
+                transitive_koutlines = f.transitive_koutlines,
+                transitive_kmods = f.transitive_kmods,
+                cross_pkg_srcs = k.cross_pkg_srcs,
+                closure_excluded = k.closure_excluded,
+            )
+            for f, k in zip(flavour, dep_kernels)
+        ]
     entry = _compile_flutter_entry_module(
         ctx,
         tools,

@@ -78,7 +78,7 @@ load(
     "BUNDLE_ATTRS",
     "flutter_bundle",
 )
-load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "test_modules_transition")
+load("//flutter/private:flutter_defines_files.bzl", "SHARE_FLAVOUR_MODULES_ATTRS", "app_deps_transition", "test_modules_transition")
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "compile_flutter_modular_test_kernel",
@@ -451,7 +451,7 @@ _TEST_ATTRS = {
         "package_name",
         "track_widget_creation",
     )
-} | BUNDLE_ATTRS
+} | BUNDLE_ATTRS | SHARE_FLAVOUR_MODULES_ATTRS
 _TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],

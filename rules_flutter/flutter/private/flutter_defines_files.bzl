@@ -331,12 +331,13 @@ app_modules_transition = transition(
 )
 
 def _test_modules_impl(settings, attr):
-    return _target_settings(attr) | _module_platform(settings) | _MODULE_MODE
+    return (executable_defines_settings() if settings[_SHARE] else _target_settings(attr)) | _module_platform(settings) | _MODULE_MODE
 
-# `flutter_test.module_deps`: the configuration of a debug application's modules, with the test's own `defines`.
+# `flutter_test.module_deps`: the configuration of a debug application's modules. A test with its own `defines` fixes
+# them up as a flavour does.
 test_modules_transition = transition(
     implementation = _test_modules_impl,
-    inputs = [_PLATFORMS, _HOST_PLATFORM, _HOST_CPU] + _APPLE_PLATFORM_OPTIONS.keys(),
+    inputs = [_PLATFORMS, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _APPLE_PLATFORM_OPTIONS.keys(),
     outputs = _SETTINGS + [_MODE, _PLATFORMS] + _APPLE_PLATFORM_OPTIONS.keys(),
 )
 
