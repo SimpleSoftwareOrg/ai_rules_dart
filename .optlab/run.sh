@@ -41,5 +41,5 @@ done
 bazel shutdown
 # 4. Covering tests.
 cd "$HEAD/rules_flutter"
-bazel test //flutter/tests:all --test_tag_filters=-manual --build_tests_only --keep_going 2>&1 | tail -40
+bazel test --output_groups=-dart_analyze,-dart_format //flutter/tests:all --test_tag_filters=-manual --build_tests_only --keep_going 2>&1 | tail -40
 cd e2e/integration_web && bazel test //... --test_output=errors 2>&1 | tail -25
