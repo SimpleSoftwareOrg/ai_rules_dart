@@ -1775,7 +1775,7 @@ jobs:
     if: ${{ needs.changes.outputs.flutter == 'true' && needs.changes.outputs.windows == 'true' && needs.changes.outputs.others != 'false' }}
     runs-on: windows-latest
     concurrency:
-      group: rb-flutter-windows-${{ strategy.job-index }}
+      group: rb-flutter-windows-${{ (endsWith(format('{0}', strategy.job-index), '1') || endsWith(format('{0}', strategy.job-index), '3') || endsWith(format('{0}', strategy.job-index), '5') || endsWith(format('{0}', strategy.job-index), '7') || endsWith(format('{0}', strategy.job-index), '9')) && '1' || '0' }}
       queue: max
     timeout-minutes: 90
     # One runner per leg: one job of 17 min was the longest of a pull request (2026-12-13). In three legs
