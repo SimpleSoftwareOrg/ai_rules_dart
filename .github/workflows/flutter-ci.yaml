@@ -181,7 +181,7 @@ jobs:
     uses: ./.github/workflows/prebuilt-tools.yaml
     with:
       module: rules_flutter
-      ref: ${{ github.sha }}
+      sha: ${{ github.sha }}
       rehearse: true
   # An experiment, not a gate: do build hooks run on a Mac? The Apple refusal of
   # a hook, the replacements of sqlite3 and webcrypto and the objective_c

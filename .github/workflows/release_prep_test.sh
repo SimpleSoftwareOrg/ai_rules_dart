@@ -270,6 +270,7 @@ want_exit() { [ "$RC" -eq "$1" ] || fail "exit $RC, want $1"; }
 want_stderr() { grep -qF -- "$1" "$D/stderr" || fail "stderr lacks: $1"; }
 want_stdout() { grep -qF -- "$1" "$D/stdout" || fail "stdout lacks: $1"; }
 want_no_cliff() { [ ! -f "$D/cliff.calls" ] || fail "git-cliff was called: $(cat "$D/cliff.calls")"; }
+commits_of() { echo "$(git -C "$D/repo" rev-parse "refs/tags/$1^{commit}")..$(git -C "$D/repo" rev-parse "refs/tags/$2^{commit}")"; }
 want_no_archive() { [ -z "$(ls -A "$D/out")" ] && return 0; [ "$1" = keep ] || fail "files were written: $(ls "$D/out")"; }
 
 finish_case() {
@@ -314,10 +315,30 @@ fi
 [ "$(sort -u "$D/docs.dirs")" = "$D/repo/rules_dart" ] || fail "the docs were built in $(sort -u "$D/docs.dirs"), not in rules_dart/"
 grep -qF -- "--module=rules_dart --tag=rules_dart-v0.29.0" "$D/tool.calls" || fail "release tool call: $(cat "$D/tool.calls")"
 [ "$(cat "$D/tool.dir")" = "$D/repo/rules_dart/tools" ] || fail "the tool ran in $(cat "$D/tool.dir")"
-grep -qF -- "--config $D/repo/rules_dart/cliff.toml --strip header --tag rules_dart-v0.29.0 rules_dart-v0.28.9..rules_dart-v0.29.0" "$D/cliff.calls" ||
+grep -qF -- "--config $D/repo/rules_dart/cliff.toml --strip header --tag rules_dart-v0.29.0 $(commits_of rules_dart-v0.28.9 rules_dart-v0.29.0)" "$D/cliff.calls" ||
   fail "git-cliff call: $(cat "$D/cliff.calls")"
 grep -qF -- "--workdir $D/repo" "$D/cliff.calls" || fail "git-cliff does not work in the repository root"
 want_stdout "- a changelog entry"
+finish_case
+
+# A branch can have the name of the tag, and actions/checkout then takes the branch. Nothing of that
+# checkout is built, and the notes and the archive never follow a branch's name.
+start_case another_commit_is_checked_out
+git -C "$D/repo" checkout -q -b rules_dart-v0.29.0
+echo 'x = "other"' >"$D/repo/rules_dart/dart/defs.bzl"
+git -C "$D/repo" commit --no-verify -q -a -m other
+echo '[]' >"$D/releases.json"
+run_prep rules_dart-v0.29.0
+want_exit 1
+want_stderr "release_prep: the checkout is $(git -C "$D/repo" rev-parse HEAD), not $(git -C "$D/repo" rev-parse "refs/tags/rules_dart-v0.29.0^{commit}"), the commit of rules_dart-v0.29.0"
+[ ! -f "$D/tool.calls" ] || fail "the release tool of the other commit ran"
+want_no_archive
+finish_case
+start_case a_branch_is_no_tag
+git -C "$D/repo" branch rules_dart-v0.30.0
+run_prep rules_dart-v0.30.0
+want_exit 1
+want_stderr "release_prep: there is no tag rules_dart-v0.30.0"
 finish_case
 
 # Case 2: the same tag gives the same bytes (no file names or times in the
@@ -381,7 +402,7 @@ want_stdout 'urls = ["https://github.com/Mivr/ai_rules_dart/releases/download/ru
 want_stdout "integrity = \"$(integrity_of "$D/dart_asset")\""
 want_stdout 'strip_prefix = "rules_dart-0.28.9"'
 want_stdout 'strip_prefix = "rules_flutter-0.30.3"'
-grep -qF -- "rules_flutter/cliff.toml --strip header --tag rules_flutter-v0.30.3 rules_flutter-v0.30.2..rules_flutter-v0.30.3" "$D/cliff.calls" || fail "git-cliff call: $(cat "$D/cliff.calls")"
+grep -qF -- "rules_flutter/cliff.toml --strip header --tag rules_flutter-v0.30.3 $(commits_of rules_flutter-v0.30.2 rules_flutter-v0.30.3)" "$D/cliff.calls" || fail "git-cliff call: $(cat "$D/cliff.calls")"
 finish_case
 
 # Case 5: a digest that differs from the downloaded archive stops the release.
@@ -666,8 +687,8 @@ for m in dart flutter; do
   wf="$here/${m}-release.yaml"
   grep -qx '        id: gate' "$wf" || fail "$m-release.yaml: the gate step has no id: gate"
   grep -qF 'macos-proof: ${{ steps.gate.outputs.macos-proof }}' "$wf" || fail "$m-release.yaml: the gate job exports no macos-proof"
-  want="bazel_test_command: printf '%s\\n' \"\${{ needs.gate.outputs.macos-proof }}\" > .macos_proof && cd rules_$m && bazel build"
-  grep -qF -- "$want" "$wf" || fail "$m-release.yaml: bazel_test_command does not write .macos_proof before the build"
+  want="&& printf '%s\\n' \"\${{ needs.gate.outputs.macos-proof }}\" > .macos_proof && cd rules_$m && bazel build"
+  tr -s ' \n' ' ' <"$wf" | grep -qF -- "$want" || fail "$m-release.yaml: bazel_test_command does not write .macos_proof before the build"
 done
 finish_case
 

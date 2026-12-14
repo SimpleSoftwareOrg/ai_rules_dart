@@ -1,15 +1,20 @@
-"""Guard: PUBLISH_TOKEN, the maintainer's token of the environment `release`, and the jobs that hold it.
+"""Guard: PUBLISH_TOKEN, the maintainer's token of the environment `release`, and the jobs that hold it; and the
+commit that a release is built from.
 
 Every process of a job can read the job's secrets. So such a job runs no action, no checkout and no script of the
 repository, has no permission of its own, and takes from other jobs only values that they have checked; the one
 exception is publish-to-bcr, pinned to a commit and given a checked tag. The scripts of these jobs are in the YAML,
 because there is no checkout; they run here against a fake `gh`.
 
+A release is built from the commit that its tag names, handed on as a sha. A short name does not do: actions/checkout
+takes a branch before a tag, git takes a tag before a remote branch, and everybody with write access can make both.
+
 Run: python3 .github/release_token_test.py   (needs PyYAML, bash and jq; the pre-commit hook installs PyYAML)
 """
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -33,6 +38,7 @@ case "$*" in
   "api repos/o/r/git/ref/heads/main "*) f=main ;;
   "api repos/o/r/git/ref/heads/release/"*) f=branch ;;
   "api repos/o/r/pulls/3 "*) f=pull ;;
+  "api repos/o/r/compare/"*) f=compare ;;
   "api repos/o/r/pulls -f"*) f=opened ;;
   "api -X PUT repos/o/r/pulls/3/merge "*) f=merged ;;
   *) echo "fake gh: $*" >&2; exit 2 ;;
@@ -80,7 +86,7 @@ class Structure(unittest.TestCase):
                 self.assertEqual([s["uses"] for s in job["steps"] if "uses" in s], [])
                 self.assertEqual(job.get("permissions"), {})
                 for step in job["steps"]:
-                    self.assertNotRegex(step["run"], r"bazel|\.sh\b|curl|\$\{\{")
+                    self.assertNotRegex(step["run"].replace("MODULE[.]bazel", ""), r"bazel|\.sh\b|curl|\$\{\{")
 
     def test_they_take_no_input_directly(self):
         for wf, name, job in holders():
@@ -98,7 +104,7 @@ class Structure(unittest.TestCase):
                 self.assertNotIn("inputs.", json.dumps(publish))
                 # By a commit, so the registry would refuse its attestations.
                 self.assertIs(publish["with"]["attest"], False)
-                self.assertEqual(check["outputs"], {"tag": "${{ steps.check.outputs.tag }}"})
+                self.assertEqual(check["outputs"], {"tag": "${{ steps.check.outputs.tag }}", "outage": "${{ steps.check.outputs.outage }}"})
                 self.assertNotIn("environment", check)
                 self.assertNotIn("secrets.", json.dumps(check))
                 self.assertEqual(check["steps"][-1]["run"], f'bash .github/workflows/release_check.sh {module} "$TAG"')
@@ -121,6 +127,7 @@ class Token(unittest.TestCase):
         for name in PUBLISH:
             outputs = WORKFLOWS[name][True]["workflow_call"].get("outputs", {})
             self.assertEqual(outputs.get("attention", {}).get("value"), "${{ jobs.token.outputs.attention }}")
+            self.assertEqual(outputs.get("outage", {}).get("value"), "${{ jobs.check.outputs.outage }}")
 
 
 class Act(unittest.TestCase):
@@ -133,11 +140,45 @@ class Act(unittest.TestCase):
             "main": ref(MAIN), "branch": ref(SHA), "opened": {"html_url": "URL"}, "merged": {"message": "Merged"},
             "pull": {"state": "open", "draft": False, "base": {"ref": "main"}, "created_at": "2099-01-01T00:00:00Z",
                      "head": {"ref": BRANCH, "sha": SHA, "repo": {"full_name": "o/r"}}},
+            "compare": self.change("rules_flutter/MODULE.bazel", "rules_flutter/flutter/tests/dependency_floors.json"),
         }
         good.update(answers or {})
         good = {k: v for k, v in good.items() if v is not None}
         return run_step(step, {"GH_TOKEN": "t", "ACTION": "merge", "VERSION": "0.41.0", "SHA": SHA, "NUMBER": "3",
                                "BASE": MAIN, **env}, good)
+
+    @staticmethod
+    def change(*files, commits=1, status="modified"):
+        return {"ahead_by": commits, "files": [{"filename": f, "status": status} for f in files]}
+
+    def test_a_merge_only_changes_the_files_of_the_floor(self):
+        floor = "rules_flutter/MODULE.bazel"
+        for name, change in {
+            "a workflow": self.change(floor, ".github/workflows/dart-ci.yaml"), "a rule": self.change("rules_flutter/flutter/defs.bzl"),
+            "the other module": self.change("rules_dart/MODULE.bazel"), "a like name": self.change(f"x/{floor}"),
+            "a longer name": self.change(f"{floor}.lock"), "a second line": self.change(f"{floor}\n"),
+            "a new file": self.change(floor, status="added"), "a renamed file": self.change(floor, status="renamed"),
+            "two commits": self.change(floor, commits=2), "nothing": self.change(),
+            "more than the API lists": self.change(*[floor] * 300),
+        }.items():
+            with self.subTest(name):
+                code, output, log, calls = self.act({"compare": change})
+                self.assertEqual((code, self.writes(calls)), (0, []), log)
+                self.assertTrue(output.startswith("attention=not merged: https://github.com/o/r/pull/3 "), output)
+        code, _, _, calls = self.act({"compare": None})
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.writes(calls), [])
+        self.assertIn(f"repos/o/r/compare/{MAIN}...{SHA}", calls[-1]["args"])
+
+    def test_every_file_of_the_floor_is_known(self):
+        root = HERE.parent
+        files = set(re.findall(r"FloorSite\(\s*'([^']+)'", (root / "rules_dart/tools/release/lib/floor.dart").read_text()))
+        self.assertGreater(len(files), 3)
+        listed = subprocess.run(["git", "-C", root, "grep", "-l", 'bazel_dep(name = "ai_rules_dart", version', "--",
+                                 "rules_flutter/**/MODULE.bazel", "rules_flutter/MODULE.bazel"], capture_output=True, text=True, check=True)
+        files.update(listed.stdout.splitlines())
+        code, output, log, calls = self.act({"compare": self.change(*sorted(files))})
+        self.assertEqual((code, output, len(self.writes(calls))), (0, "", 1), log)
 
     @staticmethod
     def writes(calls):
@@ -212,6 +253,146 @@ class Act(unittest.TestCase):
                 self.assertTrue(output.startswith("attention="), output)
         code, _, _, _ = self.act({"merged": None})
         self.assertNotEqual(code, 0, "a refused merge is a failure, which counts")
+
+
+class Commit(unittest.TestCase):
+    """What a release is built from, when somebody with write access makes a branch or moves the tag."""
+
+    RELEASE = {"dart-release.yaml": "rules_dart", "flutter-release.yaml": "rules_flutter"}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.env = {"PATH": f"{self.root}/bin:{os.environ['PATH']}", "HOME": tmp.name, "GIT_CONFIG_NOSYSTEM": "1",
+                    **{f"GIT_{who}_{what}": "t" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}}
+        (self.root / "bin").mkdir()
+        (self.root / "bin/bazel").write_text(f'#!/bin/sh\necho "$PWD $*" >>{self.root}/bazel\n')
+        (self.root / "bin/bazel").chmod(0o755)
+        self.git("init", "-q", "--bare", "-b", "main", "origin")
+        self.git("init", "-q", "-b", "main", "clone")
+        for module in self.RELEASE.values():
+            (self.root / "clone" / module).mkdir()
+            (self.root / "clone" / module / "file").touch()
+        self.git("add", "-A", cwd="clone")
+        self.good = self.commit("good")
+        self.evil = self.commit("evil")
+
+    def git(self, *args, cwd="."):
+        return subprocess.run(["git", *args], cwd=self.root / cwd, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name):
+        self.git("commit", "-q", "--allow-empty", "-m", name, cwd="clone")
+        return self.git("rev-parse", "HEAD", cwd="clone")
+
+    def push(self, commit, ref):
+        self.git("push", "-q", "-f", self.root / "origin", f"{commit}:{ref}", cwd="clone")
+
+    def checkout(self, ref):
+        """As actions/checkout does it for a short name or a sha (its src/ref-helper.ts)."""
+        if (self.root / "job").exists():
+            shutil.rmtree(self.root / "job")
+        self.git("init", "-q", "job")
+        remote = self.root / "origin"
+        if re.fullmatch(r"[0-9a-f]{40}", ref):
+            self.git("fetch", "-q", "--depth=1", remote, ref, cwd="job")
+            self.git("checkout", "-q", ref, cwd="job")
+            return
+        self.git("fetch", "-q", "--depth=1", remote, f"+refs/heads/{ref}*:refs/remotes/origin/{ref}*",
+                 f"+refs/tags/{ref}*:refs/tags/{ref}*", cwd="job")
+        branch = self.git("branch", "--list", "--remote", f"origin/{ref}", cwd="job")
+        self.git("checkout", "-q", "--detach", f"refs/remotes/origin/{ref}" if branch else f"refs/tags/{ref}", cwd="job")
+
+    def bash(self, script, **env):
+        """Runs it in the checkout as the runner does. Returns (passed, step output, what bazel was asked)."""
+        for name in ("output", "bazel"):
+            (self.root / name).write_text("")
+        done = subprocess.run(["bash", "-e", "-c", script], cwd=self.root / "job", check=False, capture_output=True, text=True,
+                              env={**self.env, "GITHUB_OUTPUT": f"{self.root}/output", **env})
+        return done.returncode == 0, (self.root / "output").read_text(), (self.root / "bazel").read_text()
+
+    def build(self, name, tag, sha):
+        """The first command of the reusable workflow's build job, after its checkout of the tag."""
+        command = WORKFLOWS[name]["jobs"]["release"]["with"]["bazel_test_command"]
+        for expression, value in {"needs.gate.outputs.macos-proof": "proof", "needs.gate.outputs.sha": sha,
+                                  "inputs.tag_name || github.ref_name": tag}.items():
+            command = command.replace("${{ " + expression + " }}", value)
+        self.assertNotIn("${{", command)
+        return self.bash(f"{command} --disk_cache=a --repository_cache=b")
+
+    def test_the_build_job(self):
+        for name, module in self.RELEASE.items():
+            tag = f"{module}-v1.2.3"
+            self.push(self.good, f"refs/tags/{tag}")
+            self.checkout(tag)
+            with self.subTest(name):
+                passed, _, bazel = self.build(name, tag, self.good)
+                self.assertTrue(passed)
+                self.assertIn(f"/{module} build --nobuild //... --disk_cache=a --repository_cache=b", bazel)
+                self.assertEqual((self.root / "job/.macos_proof").read_text(), "proof\n")
+                self.assertEqual(self.build(name, tag, "")[::2], (False, ""), "the gate handed on nothing")
+            self.push(self.evil, f"refs/heads/{tag}")
+            self.checkout(tag)
+            with self.subTest(f"{name}: a branch with the name of the tag"):
+                self.assertEqual(self.git("rev-parse", "HEAD", cwd="job"), self.evil)
+                self.assertEqual(self.build(name, tag, self.good)[::2], (False, ""))
+            self.push("", f"refs/heads/{tag}")
+            self.push(self.evil, f"refs/tags/{tag}")
+            self.checkout(tag)
+            with self.subTest(f"{name}: the tag moved after the gate"):
+                self.assertEqual(self.build(name, tag, self.good)[::2], (False, ""))
+
+    def test_the_gate(self):
+        self.push(self.good, "refs/heads/main")
+        self.push(self.good, "refs/tags/x-v1.2.3")
+        self.push(self.evil, "refs/heads/x-v1.2.3")
+        self.push(self.evil, "refs/heads/x-v1.2.4")
+        self.git("clone", "-q", "origin", "job")
+        for name in self.RELEASE:
+            with self.subTest(name):
+                gate = WORKFLOWS[name]["jobs"]["gate"]
+                (step,) = [s for s in gate["steps"] if s.get("id") == "commit"]
+                self.assertEqual(self.bash(step["run"], TAG="x-v1.2.3", SHA=self.good)[:2], (True, f"sha={self.good}\n"))
+                for tag, sha in (("x-v1.2.3", self.evil), ("x-v1.2.3", "x-v1.2.3"), ("x-v1.2.3", ""), ("x-v1.2.4", self.evil)):
+                    self.assertEqual(self.bash(step["run"], TAG=tag, SHA=sha)[:2], (False, ""), (tag, sha))
+                (proof,) = [s for s in gate["steps"] if s.get("id") == "gate"]
+                self.assertEqual(proof["run"], 'bash .github/workflows/release_gate.sh "$TAG" "$SHA"')
+                self.assertEqual(proof["env"]["SHA"], "${{ steps.commit.outputs.sha }}")
+                self.assertEqual(gate["outputs"]["sha"], "${{ steps.commit.outputs.sha }}")
+
+    def test_the_tools(self):
+        self.push(self.good, "refs/heads/main")
+        self.push(self.evil, "refs/heads/x-v1.2.3")
+        for job_name, job in WORKFLOWS["prebuilt-tools.yaml"]["jobs"].items():
+            with self.subTest(job_name):
+                checkout, check = job["steps"][:2]
+                self.assertEqual(checkout["with"]["ref"], "${{ inputs.sha }}")
+                for ref, sha, want in ((self.good, self.good, True), ("x-v1.2.3", self.good, False), ("x-v1.2.3", "x-v1.2.3", False)):
+                    self.checkout(ref)
+                    self.assertIs(self.bash(check["run"], SHA=sha)[0], want, (ref, sha))
+
+    def test_the_commit_is_handed_on(self):
+        for name, module in self.RELEASE.items():
+            with self.subTest(name):
+                release, tag = WORKFLOWS[name], WORKFLOWS[name.replace("release", "tag")]
+                self.assertIs(release[True]["workflow_call"]["inputs"].get("sha", {}).get("required"), True)
+                self.assertEqual(release["jobs"]["tools"]["with"], {"module": module, "sha": "${{ inputs.sha || github.sha }}", "rehearse": False})
+                self.assertIn("gate", release["jobs"]["release"]["needs"])
+                self.assertEqual(tag["jobs"]["release"]["with"], {"tag_name": "${{ needs.tag.outputs.tag }}", "sha": "${{ needs.tag.outputs.sha }}"})
+                self.assertIn('echo "sha=$(git rev-parse "refs/tags/$tag^{commit}")"', tag["jobs"]["tag"]["steps"][-1]["run"])
+
+    def test_no_short_names(self):
+        for name, wf in WORKFLOWS.items():
+            for job in wf["jobs"].values():
+                for step in job.get("steps", []):
+                    if "actions/checkout@" in step.get("uses", ""):
+                        self.assertNotRegex(str(step.get("with", {}).get("ref")), r"tag|ref_name", name)
+        short = re.compile(r"""(?<!refs/remotes/)\borigin/(main\b|\$)|\bfetch\b[^|]*\sorigin "?(main\b|\$)|--heads\b|/commits/\$\{?TAG""")
+        for path in sorted((HERE / "workflows").iterdir()):
+            if path.suffix in (".yaml", ".yml", ".sh") and not path.name.endswith("_test.sh"):
+                for number, line in enumerate(path.read_text().splitlines(), 1):
+                    if not line.lstrip().startswith("#"):
+                        self.assertNotRegex(re.sub(r'\|\| die ".*', "", line), short, f"{path.name}:{number}: write refs/... in full")
 
 
 if __name__ == "__main__":

@@ -239,12 +239,14 @@ Future<void> _next(
     stderr.writeln('release: $to is already tagged ($pointsAt)');
     return;
   }
-  final String since =
+  final String from =
       options['since'] ??
       notesBase(
         module,
         options.containsKey('published') ? _published(options) : tags,
       );
+  // A branch can have the name of a tag, so a tag is named in full.
+  final since = module.versionOfTag(from) == null ? from : 'refs/tags/$from';
   final List<Commit> commits = await commitsTouching(
     root,
     since,

@@ -51,7 +51,10 @@ releases, `main` and the registry and keeps no state, so a run that failed half 
   a floor or for the registry, `release_check.sh` checks the form of its tag, that the commit is on `main`, and the
   attestation of its archive, which only the release workflow in a run on `main` can make. When the newest release or
   tag of a module does not pass, nothing at all is done until a person has looked. That includes the release of a tag
-  that was pushed by hand: cut the next version with the tag workflow, or delete it.
+  that was pushed by hand: see "Stop or undo" below for what to do.
+- **No answer is no verdict.** When GitHub or Sigstore cannot be reached, so that a release cannot be checked, the run
+  ends red, nothing is released or published, and the next run asks again. The issue names the outage only when the
+  workflow has not passed for a day. Nothing is wrong with the release then: do not delete it and do not cut another.
 - **What went wrong, or waits for a person,** is in one issue with the label `auto-release`, which the workflow opens,
   updates and closes. A step that failed 3 times in a row is not tried again until that issue is closed. No wait is
   silent for ever: changes that are on `main` for 5 days without a release are reported, and so is a floor pull request
@@ -69,17 +72,30 @@ To see the decision without acting (read calls only; `BCR_PUBLISH_ENABLED=true` 
    `gh api repos/Mivr/bazel-central-registry --jq .parent.full_name`.
 3. Release tags that nobody can move or delete, the administrators included: Settings > Rules > Rulesets > New tag
    ruleset, enforcement active, **no bypass**, target tags by pattern `rules_dart-v*` and `rules_flutter-v*`, rules
-   "Restrict updates" and "Restrict deletions". Without it somebody can move a tag while its release is built, and the
-   archive is then signed all the same. Leave "Restrict creations" off: it lets apps and roles through, not workflows,
-   so the tag workflows could not push their tags without a GitHub App of their own. The attestation is what keeps a
-   tag made by hand out. Check: `gh api repos/SimpleSoftwareOrg/ai_rules_dart/rulesets --jq '.[] | [.target,
-   .enforcement, .name] | @tsv'`.
-4. Settle who can write to this repository, before the token exists. The environment trusts what is on `main`, and the
-   ruleset of `main` asks for no approval and takes its four checks from any source: whoever can write can merge a
-   change to a workflow and read the secret with it. So either only people who may have the token keep write access
-   (Settings > Collaborators and teams), or the ruleset of `main` requires a code owner's review for `.github/`,
-   `.bcr/` and `rules_dart/tools/`. The floor pull request touches none of these and still merges by itself; but nobody
-   can approve their own pull request, so the owner's own changes there need a second code owner.
+   "Restrict updates" and "Restrict deletions". The release is built from the commit that was tagged and stops when the
+   tag moves before the build, but a tag that moves later would no longer name what was released. Leave "Restrict
+   creations" off: it lets apps and roles through, not workflows, so the tag workflows could not push their tags
+   without a GitHub App of their own. The attestation is what keeps a tag made by hand out. A second new ruleset keeps anybody from making a **branch** with the name of a release tag: New
+   branch ruleset, active, no bypass, the same two patterns, "Restrict creations" and "Restrict updates". The workflows
+   refuse to build from such a branch; with the ruleset nobody can hold up a release with one. Check: `gh api
+   repos/SimpleSoftwareOrg/ai_rules_dart/rulesets --jq '.[] | [.target, .enforcement, .name] | @tsv'`.
+4. Let only the administrators merge, before the token exists. The environment trusts what is on `main`, and the ruleset
+   of `main` asks for no approval and takes its four checks from any source: whoever can write could merge a change to a
+   workflow and read the secret with it. Settings > Rules > Rulesets > New branch ruleset, active, target the default
+   branch, the single rule "Restrict updates", and in the bypass list only the role "Repository admin" with "For pull
+   requests only". Leave the existing ruleset of `main` as it is, without a bypass: its checks then still hold for
+   `Mivr` too. **What it means for the others who can write:** they can push branches and open pull requests, but not
+   merge them; `Mivr`, what works as `Mivr` (the local agents, `PUBLISH_TOKEN`) and other administrators can. The floor
+   pull request still merges by itself. Two things to know:
+   - The Claude app merged most pull requests until 2026-12-13. If cloud sessions are to merge again, the app has to be
+     on the bypass list too.
+   - Nothing that works as `Mivr` may merge because a status is green: whoever can write can push to an open branch and
+     set all four. Merge only the commit that was reviewed, by its sha, and look who set `Agent review`.
+
+   Check it with a pull request before relying on it: `Mivr` can merge one through the API
+   (`gh api -X PUT repos/SimpleSoftwareOrg/ai_rules_dart/pulls/<n>/merge -f sha=<head>`), and somebody with write
+   access cannot. The alternative is that only people who may have the token keep write access (Settings >
+   Collaborators and teams).
 5. A classic personal access token of `Mivr` (github.com/settings/tokens > Generate new token (classic)) with the
    scopes `public_repo` and `workflow` and an expiry date; a fine-grained token cannot open pull requests on the
    registry. **What it is worth:** it can write to every public repository that `Mivr` can write to, workflows
@@ -94,7 +110,8 @@ To see the decision without acting (read calls only; `BCR_PUBLISH_ENABLED=true` 
 8. `gh variable set AUTO_RELEASE_ENABLED --body true`. Check: the next "Auto release" run; its `decide` job says what
    it chose and why. Watch the first floor pull request go through. `false` turns it off again; a release that already
    runs goes on.
-9. After a release of each module went through: `gh variable set BCR_PUBLISH_ENABLED --body true`.
+9. After an automatic release of each module went through, and a person compared its archive with the tagged commit:
+   `gh variable set BCR_PUBLISH_ENABLED --body true`.
 
 Without the token the releases still run: the issue then asks a person to open and merge the floor pull request, with
 the link, and says that the registry step was skipped.
@@ -248,9 +265,10 @@ the unpacked archive; a consumer workspace on `archive_override` blocks pasted f
 3. **Tag:** `gh workflow run dart-tag.yaml --ref main -f version=v0.29.0`. Do not push a tag by hand: that skips the
    checks of the tag job (on `main`, newer than the latest, not existing).
 4. **Automatic after the dispatch:** the tag job creates the annotated tag `rules_dart-v0.29.0` on the commit it
-   ran on and calls `dart-release.yaml`; its `gate` job waits for the proofs above; its `release` job (bazel-contrib's
-   reusable workflow) loads `rules_dart/` (`bazel build --nobuild //...`), runs `release_prep.sh`, uploads the
-   files, attests them and creates the GitHub release with the notes.
+   ran on and calls `dart-release.yaml`; its `gate` job checks that the tag names that commit and waits
+   for the proofs above; its `release` job (bazel-contrib's reusable workflow) stops unless the checkout is that
+   commit, loads `rules_dart/` (`bazel build --nobuild //...`), runs `release_prep.sh`, uploads the files,
+   attests them and creates the GitHub release with the notes.
 5. **A person checks the release:** it lists both archives and their attestations, and the notes start with an
    `archive_override` block. Paste that block into a fresh consumer (the README says how) and build.
 6. **Registry (the owner's decision).** `gh workflow run dart-publish.yaml --ref main -f tag_name=rules_dart-v0.29.0`
@@ -281,7 +299,7 @@ for Flutter's):
 - The `tools` job of `dart-release.yaml` (and `flutter-release.yaml`) runs on each host platform the SDK tables list
   (`linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`, `windows-x64`), on that platform's runner:
   `bazel run //release:release -- tools build --module=<module> --platform=<p> --out=<dir>` builds the set twice
-  from the tag, in two consumer workspaces of the checkout with separate output bases and no cache, and writes
+  from the tagged commit, in two consumer workspaces of the checkout with separate output bases and no cache, and writes
   `tools-<p>.tar.gz` (and, for rules_dart, `pub_scanner-<p>.tar.gz`) only when the two builds agree byte for byte,
   with a sidecar `tools-<p>.json`. When they
   differ it writes only the sidecar, listing the files that differed, and that platform ships nothing: it builds
@@ -405,6 +423,9 @@ must then hold `<tag>/<file>`.
      and the log has a link to open the pull request with; whoever opens it, the next run takes it from there.
    - A pull request that a person closed stays closed, and the issue says so: reopen it, or delete its branch to have
      it written again.
+   - After a tag pushed by hand there is no branch and no link: the release does not count as our own. Write the floor
+     by hand, below, when you have checked the release.
+   - When GitHub or Sigstore gave no answer about the release, the job fails and has done nothing: run it again.
    - A rerun does nothing and says so when `main` already has that floor (or a newer one) or the pull request is open;
      a branch left without a pull request is checked again and reused.
    - A failed `floor-pr` job turns the run of a good release red; read the job, the release is not affected.
@@ -439,6 +460,7 @@ must then hold `<tag>/<file>`.
 | Gate refused (a CI or Full run failed) | nothing runs after it | the tag stays without a release: fix on `main` and release the next number |
 | `release` job refused by GitHub's API rate limit (`release_prep.sh` asks anonymously: the reusable workflow passes it no token) | none needed: it waits for a reset at most an hour away (GitHub's limit window) (its log says `waiting <n> s for its reset`) and fails at once on a later one; `gh run cancel <run>` stops a wait | nothing was published: after the reset epoch its log names, `gh run rerun <run> --failed` |
 | GitHub release created | — | `gh release delete <tag> --yes` (the attestation entries stay in the public log); the tag stays, its number is used. A consumer that already pinned the archive keeps working; release the next number |
+| The issue says that a release "is not used", or that a tag is not on `main` (made by hand, or by somebody else) | nothing is released until it is settled | tag a version higher than it with the tag workflow, which works with the tag ruleset on; its release then counts. Or, when the number is absurd: switch the tag ruleset off, `gh release delete <tag> --cleanup-tag`, or `git push origin :refs/tags/<tag>` when there is no release, and switch the ruleset on again |
 | Registry pull request open | close it | a merged one is undone by yanking the version in the registry's `metadata.json`, not by deleting it |
 | Floor commit | `git revert` it before the `rules_flutter` tag | after the tag, release the next `rules_flutter` number |
 

@@ -271,7 +271,7 @@ jobs:
           echo "$n commit(s) on no branch of origin"
           [ "$n" -gt 0 ] || exit 0
           git bundle create "$out/commits.bundle" HEAD --not --remotes=origin
-          git format-patch -q -o "$out/patches" "$(git merge-base HEAD origin/main)..HEAD"
+          git format-patch -q -o "$out/patches" "$(git merge-base HEAD refs/remotes/origin/main)..HEAD"
           echo "found=true" >> "$GITHUB_OUTPUT"
       - name: Keep them as an artifact
         if: always() && steps.unpushed.outputs.found == 'true'

@@ -11,6 +11,10 @@ on:
       tag_name:
         required: true
         type: string
+      sha:
+        description: The commit that the caller tagged
+        required: true
+        type: string
   # Or, developers can manually push a tag from their clone
   push:
     tags:
@@ -55,6 +59,8 @@ jobs:
     # macOS-inert diff), else empty. The release job hands it to release_prep.sh.
     outputs:
       macos-proof: ${{ steps.gate.outputs.macos-proof }}
+      # The commit that the tag names and the gate proved.
+      sha: ${{ steps.commit.outputs.sha }}
     # The gate's deadline is 350 minutes: uncached CI takes ~25 minutes and the
     # uncached Full matrix ~60 minutes, with headroom for slow runners. The
     # timeout only bounds a hung gate past that deadline. GitHub caps jobs at
@@ -68,25 +74,36 @@ jobs:
           # ancestor's Full proof (release_gate.sh, step d); a shallow
           # checkout has no ancestors, and the gate says so and skips that step.
           fetch-depth: 0
+      # A release is built from a commit, never from a name: a branch may have the name of the tag,
+      # and a tag can move. When auto-release.yaml calls this through flutter-tag.yaml, github.sha is
+      # main's head, so the caller hands on the commit that it tagged; for a pushed tag github.sha is it.
+      - name: The tag names the commit to release
+        id: commit
+        env:
+          TAG: ${{ inputs.tag_name || github.ref_name }}
+          SHA: ${{ inputs.sha || github.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit: $SHA"; exit 1; }
+          tagged="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
+          [[ "$tagged" == "$SHA" ]] || { echo "::error::the tag $TAG is at $tagged, not at $SHA"; exit 1; }
+          echo "sha=$SHA" >>"$GITHUB_OUTPUT"
       - name: Reuse a nightly proof or run the uncached CI and Full workflows
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag_name || github.ref_name }}
-        # The tagged commit, from the tag: when auto-release.yaml calls
-        # this through flutter-tag.yaml, github.sha is main's head, not the tagged
-        # commit.
-        run: bash .github/workflows/release_gate.sh "$TAG" "$(gh api "repos/$REPO/commits/$TAG" --jq .sha)"
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: bash .github/workflows/release_gate.sh "$TAG" "$SHA"
   # The prebuilt tools of rules_flutter (see prebuilt-tools.yaml, which the CI
   # rehearsal calls too): on each host platform the SDK tables list, its own
-  # runner builds the tool set twice from the tag and uploads it only when the
+  # runner builds the tool set twice from the tagged commit and uploads it only when the
   # two builds agree byte for byte. A job that fails fails the release, which
   # needs this call: a platform may be absent, never wrong. The reusable
   # release workflow's build job downloads the artifacts, and release_prep.sh
   # writes the table into the module's archive.
   tools:
-    # No `needs: gate`: the tools build from the tag and publish nothing, so
+    # No `needs: gate`: the tools build from the commit and publish nothing, so
     # they run beside the gate (which can wait for a Full run for an hour)
     # instead of after it. `release` below still needs both, so a failed gate
     # still blocks the release and the finished tool archives are then unused.
@@ -94,7 +111,8 @@ jobs:
     uses: ./.github/workflows/prebuilt-tools.yaml
     with:
       module: rules_flutter
-      ref: ${{ inputs.tag_name || github.ref_name }}
+      # `gate` refuses the release when this is not the commit of the tag.
+      sha: ${{ inputs.sha || github.sha }}
       rehearse: false
   release:
     if: vars.RELEASES_ENABLED == 'true'
@@ -127,7 +145,15 @@ jobs:
       # is a sha and a URL, or empty (a blank file adds no line); release_prep.sh
       # rejects anything else by name. The reusable workflow appends cache flags to
       # this command, so the write comes first and `cd` stays in front of `bazel`.
-      bazel_test_command: printf '%s\n' "${{ needs.gate.outputs.macos-proof }}" > .macos_proof && cd rules_flutter && bazel build --nobuild //...
+      #
+      # Before all that: the reusable workflow checks out `tag_name`, and actions/checkout takes a
+      # branch of that name before the tag. This is the first thing that runs after the checkout, so
+      # nothing of another commit is run or uploaded. .github/release_token_test.py runs it.
+      bazel_test_command: >-
+        test "$(git rev-parse HEAD)" = "${{ needs.gate.outputs.sha }}"
+        && test "$(git rev-parse "refs/tags/${{ inputs.tag_name || github.ref_name }}^{commit}")" = "${{ needs.gate.outputs.sha }}"
+        && printf '%s\n' "${{ needs.gate.outputs.macos-proof }}" > .macos_proof
+        && cd rules_flutter && bazel build --nobuild //...
       # No setup-bazel caches: a tag ref's caches are never restored by any
       # later run; they only evict main's under the 10 GB repository limit.
       mount_bazel_caches: false

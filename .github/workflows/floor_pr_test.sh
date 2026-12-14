@@ -82,7 +82,7 @@ esac
 FAKE
 chmod +x "$work/bin/gh" "$work/bin/tool"
 export PATH="$work/bin:$PATH" FAKE_DATA="$work/data" REPO=o/r GH_TOKEN=workflow FAKE_RELEASES="$here/release_check_fake_gh.sh" FLOOR_TOOL="$work/bin/tool"
-export GITHUB_OUTPUT="$work/data/output"
+export GITHUB_OUTPUT="$work/data/output" RELEASE_CHECK_LIMIT=1 RELEASE_CHECK_PAUSE=0
 
 origin="$work/origin.git"
 clone="$work/clone"
@@ -156,6 +156,23 @@ check "subject" test "$(head -n 1 <<<"$msg")" = "chore(flutter): require ai_rule
 check "changelog trailer" grep -Fqx 'Changelog: Requires `ai_rules_dart` 0.41.0 or newer' <<<"$msg"
 check "bot author" test "$(git -C "$origin" log -1 --format=%an refs/heads/release/floor-0.41.0)" = "github-actions[bot]"
 check "floor written" test "$(git -C "$origin" show refs/heads/release/floor-0.41.0:rules_flutter/FLOOR)" = 0.41.0
+
+# What somebody with write access can push: tags that git takes before the branch main, and a branch
+# whose name ends like the floor branch's.
+on_main() { test "$(git -C "$origin" rev-parse "refs/heads/release/floor-0.41.0^")" = "$first"; }
+reset
+git -C "$clone" commit -q --allow-empty -m evil
+git -C "$clone" push -q origin HEAD:refs/tags/main HEAD:refs/tags/origin/main
+git -C "$clone" tag origin/main && git -C "$clone" tag main
+run "tags called main and origin/main" 0 "verdict: floor-only" 0.41.0
+check "the floor commit is on the branch main" on_main
+git -C "$clone" push -q origin :refs/tags/main :refs/tags/origin/main
+git -C "$clone" tag -d main origin/main >/dev/null
+reset
+git -C "$clone" push -q origin HEAD:refs/heads/x/refs/heads/release/floor-0.41.0 HEAD:refs/heads/x/release/floor-0.41.0
+run "another branch of a like name" 0 "verdict: floor-only" 0.41.0
+check "the floor branch is written all the same" on_main
+git -C "$clone" push -q origin :refs/heads/x/refs/heads/release/floor-0.41.0 :refs/heads/x/release/floor-0.41.0
 
 reset
 echo 0.41.0 >"$clone/rules_flutter/FLOOR"
@@ -410,9 +427,13 @@ check "no release: no branch" not remote_branch
 ready
 echo tag-push >"$work/data/release.rules_dart-v0.41.0"
 refused "a release made by hand" "no floor for rules_dart 0.41.0: .* has no attestation of this repository"
-ready
-echo down >"$work/data/release.rules_dart-v0.41.0"
-run "no answer about the release" 1 "HTTP 502" --merge 0.41.0
+for kind in down no-sigstore half-sigstore hang; do
+  ready
+  echo "$kind" >"$work/data/release.rules_dart-v0.41.0"
+  run "no answer about the release ($kind)" 1 "::error .*could not be checked, GitHub or Sigstore did not answer; run this job again" --merge 0.41.0
+  check "no answer ($kind): nothing else is said or asked for" \
+    test "$(cat "$work/data/output")" = "outage=the release rules_dart-v0.41.0 could not be checked: GitHub or Sigstore did not answer"
+done
 reset
 run "bad version" 1 "must look like 1.2.3" 0.41
 run "a version with a second line" 1 "must look like 1.2.3" $'0.41.0\nBASH_ENV=x'

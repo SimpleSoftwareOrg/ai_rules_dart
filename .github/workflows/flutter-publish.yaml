@@ -28,6 +28,9 @@ on:
       attention:
         description: What waits for a person, or empty
         value: ${{ jobs.token.outputs.attention }}
+      outage:
+        description: Why it failed, when GitHub or Sigstore gave no answer about the release
+        value: ${{ jobs.check.outputs.outage }}
   # In case of problems, let release engineers retry by manually dispatching
   # the workflow from the GitHub UI
   workflow_dispatch:
@@ -45,12 +48,12 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.check.outputs.tag }}
+      outage: ${{ steps.check.outputs.outage }}
     steps:
       - uses: actions/checkout@v7
         with:
+          # Without history and tags: the script fetches what it needs.
           ref: main
-          # release_check.sh asks whether the tag is on main.
-          fetch-depth: 0
           persist-credentials: false
       - id: check
         env:

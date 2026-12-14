@@ -11,11 +11,14 @@
 #                             succeeded is cleared, or noted when it set the output
 #                             `attention`. A skipped one keeps its count of failures, but what
 #                             waited for a person is cleared: `decide` asks for it no more.
+#                             One that failed with the output `outage` (GitHub or Sigstore gave no
+#                             answer) is no failure of ours: it counts nothing, and is noted only
+#                             when the workflow has not passed for a day.
 #                             Opens, updates or closes the issue. Comments when a job starts to
 #                             fail, not for each failure after it, and when a person is asked
 #                             for something new.
 #
-# Env: REPO (owner/name), GH_TOKEN, jq; `report` also RUN_URL and NEEDS.
+# Env: REPO (owner/name), GH_TOKEN, jq; `report` also RUN_URL and NEEDS. For the tests: NOW (seconds).
 set -o errexit -o nounset -o pipefail
 : "${REPO:?release_issue: REPO is required}"
 label=auto-release
@@ -44,10 +47,18 @@ case "${1:-}" in
 esac
 
 : "${NEEDS:?release_issue: NEEDS is required}" "${RUN_URL:?release_issue: RUN_URL is required}"
-new="$(jq -c --argjson old "$state" --arg url "$RUN_URL" '
+long=false
+if jq -e 'any(.[]; .result == "failure" and (.outputs.outage // "") != "")' <<<"$NEEDS" >/dev/null; then
+  long="$(gh api "repos/$REPO/actions/workflows/auto-release.yaml/runs?branch=main&status=success&per_page=1" \
+    --jq "(.workflow_runs[0].updated_at // \"1970-01-01T00:00:00Z\" | fromdateiso8601) < ${NOW:-$(date +%s)} - 86400")"
+  echo "release_issue: GitHub or Sigstore gave no answer; not passed for more than a day: $long"
+fi
+new="$(jq -c --argjson old "$state" --arg url "$RUN_URL" --argjson long "$long" '
   (.decide.result == "success") as $decided
   | reduce to_entries[] as {key: $job, value: $n} ($old;
-    if $n.result == "failure" or $n.result == "cancelled" then
+    if $n.result == "failure" and ($n.outputs.outage // "") != "" then
+      if $long then .[$job] = {failed: 0, text: "\($n.outputs.outage), and this workflow has not passed for more than a day. That says nothing against the release; nothing is released or published until it can be checked"} else . end
+    elif $n.result == "failure" or $n.result == "cancelled" then
       .[$job] = {failed: ((.[$job].failed // 0) + 1), text: "\($n.result): \($url)"}
     elif $n.result == "success" then
       if ($n.outputs.attention // "") != "" then .[$job] = {failed: 0, text: $n.outputs.attention} else del(.[$job]) end

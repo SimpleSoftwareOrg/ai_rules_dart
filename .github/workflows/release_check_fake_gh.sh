@@ -12,6 +12,12 @@
 #   replaced               the archive was replaced after it was signed
 #   old-name               signed before the repository moved
 #   down                   the API does not answer
+#   bad-bundle             the attestation is no JSON
+#   no-sigstore            Sigstore's servers do not answer, nor does GitHub's copy of its keys
+#   half-sigstore          Sigstore's servers do not answer, GitHub's do
+#   hang                   Sigstore's servers take the connection and never answer
+#   flaky                  as no-sigstore at the first call only
+# The messages are those of gh 2.106.0, each one provoked with the real rules_dart-v0.45.0.
 d="$FAKE_DATA"
 option() { # option <name> <args>...: the value after that option
   local want="$1" prev=""
@@ -43,14 +49,29 @@ case "$*" in
       --arg sha "$(checksum "$archive")" '$ARGS.named' >"$archive.intoto.jsonl"
     [ "$kind" != replaced ] || echo "something else" >"$archive"
     [ "$kind" != no-archive ] || rm "$archive"
+    [ "$kind" != bad-bundle ] || echo garbage >"$archive.intoto.jsonl"
     [ "$kind" != no-bundle ] || rm "$archive.intoto.jsonl" ;;
   "api repos/o/r --jq .id") echo 77 ;;
   "attestation verify "*)
+    kind="$(cat "$d/release.$(basename "$3" .tar.gz)")"
+    echo "$kind" >>"$d/verified"
+    [ "$kind" != flaky ] || [ "$(grep -c flaky "$d/verified")" -gt 1 ] || kind=no-sigstore
+    case "$kind" in
+      hang) exec sleep 30 ;;
+      no-sigstore) echo "error creating Sigstore verifier: no valid Sigstore verifiers could be initialized" >&2; exit 1 ;;
+      half-sigstore) printf '\nError: failed to choose verifier based on provided bundle issuer: public good verifier is not available (initialization may have failed)\n' >&2; exit 1 ;;
+      bad-bundle) printf "\nError: bundle content could not be parsed: invalid character 'g' looking for beginning of value\n" >&2; exit 1 ;;
+    esac
     jq -e --arg repo "$(option --repo "$@")" --arg ref "$(option --source-ref "$@")" \
       --arg workflow "$(option --signer-workflow "$@")" --arg sha "$(checksum "$3")" '
       select(.repo == $repo and .ref == $ref and .workflow == $workflow and .sha == $sha)
       | [{verificationResult: {signature: {certificate: {sourceRepositoryIdentifier: .id}},
           statement: {subject: [{name, digest: {sha256: .sha}}]}}}]' "$(option --bundle "$@")" ||
-      { echo "Error: verifying with issuer" >&2; exit 1; } ;;
+      { # gh looks at the signature and the signer first, then at the repository and the ref
+        if [ "$(jq -r .sha "$(option --bundle "$@")")" = "$(checksum "$3")" ] && [ "$kind" != other-workflow ]; then
+          printf '\nError: expected SourceRepositoryRef to be refs/heads/main, got refs/tags/x\n' >&2
+        else printf '\nError: verifying with issuer "sigstore.dev"\n' >&2; fi
+        exit 1
+      } ;;
   *) echo "fake gh: $*" >&2; exit 2 ;;
 esac

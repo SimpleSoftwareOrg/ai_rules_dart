@@ -13,8 +13,9 @@
 # and looks again at what can have changed since the proof (release_token_test.py runs the script).
 #
 # It merges only when auto-release.yaml calls it with `merge`; else a person does.
-# PUBLISH_TOKEN is in the environment `release`, which only main may use. After a tag pushed by
-# hand, or without the secret, the run has the link to open the pull request with.
+# PUBLISH_TOKEN is in the environment `release`, which only main may use. Without the secret the run
+# has the link to open the pull request with. After a tag pushed by hand there is no branch and no
+# link: release_check.sh refuses that release, and a person writes the floor (RELEASING.md step 7).
 name: Dart Floor PR
 on:
   workflow_call:
@@ -32,6 +33,9 @@ on:
       attention:
         description: What waits for a person, or empty
         value: ${{ jobs.act.outputs.attention || jobs.prove.outputs.attention }}
+      outage:
+        description: Why it failed, when GitHub or Sigstore gave no answer about the release
+        value: ${{ jobs.prove.outputs.outage }}
   workflow_dispatch:
     inputs:
       version:
@@ -66,13 +70,13 @@ jobs:
       number: ${{ steps.floor.outputs.number }}
       base: ${{ steps.floor.outputs.base }}
       attention: ${{ steps.floor.outputs.attention }}
+      outage: ${{ steps.floor.outputs.outage }}
     steps:
       # main's script and main's release tool. The floor branch is fetched, never checked out.
       - uses: actions/checkout@v7
         with:
+          # Without history and tags: the scripts fetch what they need.
           ref: main
-          # release_check.sh asks whether the tag is on main.
-          fetch-depth: 0
           # `git push` takes the token checkout stores; the script fetches main itself.
           persist-credentials: true
       - name: Enable Linux sandbox user namespaces
@@ -156,6 +160,12 @@ jobs:
               [ "${pull##* }" = false ] || attention "the floor pull request $url is open for more than a day: it or main changed each time before the merge"
               later "the pull request or main changed (${pull% *}, main $main)"
             fi
+            # The last look before a merge by an administrator: whatever the other job says, the change is
+            # one commit and touches only the files that `floor set` writes (rules_dart/tools/release/lib/floor.dart).
+            change="$(gh api "repos/$REPO/compare/$BASE...$SHA" --jq 'if .ahead_by == 1 and (.files | length > 0 and length < 300 and all(.[];
+              .status == "modified" and (.filename | test("\\Arules_flutter/(README[.]md|docs/(ARCHITECTURE|dependencies)[.]md|flutter/tests/dependency_floors[.]json|([^/]+/)*MODULE[.]bazel)\\z"))))
+              then "floor" else "other" end')"
+            [ "$change" = floor ] || attention "not merged: $url does not only change the floor; read it, and how it was proven"
             gh api -X PUT "repos/$REPO/pulls/$NUMBER/merge" -f merge_method=merge -f sha="$SHA" --jq .message
           else
             echo "::error::no such action"

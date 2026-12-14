@@ -97,16 +97,21 @@ Changelog: Requires \`ai_rules_dart\` $version or newer"
 floor_tool() { (cd "$repo/rules_dart/tools" && "${tool[@]}" "$@"); }
 
 [ -z "$(git -C "$repo" status --porcelain)" ] || die "the checkout has uncommitted changes"
-git -C "$repo" fetch -q origin "$baseref" || die "git fetch origin $baseref failed"
-base="$(git -C "$repo" rev-parse "origin/$baseref")"
+# Full names here and below: a tag called `main` or `origin/main` must not stand in for main.
+git -C "$repo" fetch -q --no-tags origin "+refs/heads/$baseref:refs/remotes/origin/$baseref" || die "git fetch origin $baseref failed"
+base="$(git -C "$repo" rev-parse "refs/remotes/origin/$baseref")"
 git -C "$repo" checkout -q --detach "$base"
 
 rc=0
 refusal="$(cd "$repo" && GITHUB_OUTPUT="" bash "$here/release_check.sh" rules_dart "rules_dart-v$version" 2>&1 >/dev/null)" || rc=$?
 case "$rc" in
   0) ;;
-  3) attention "no floor for rules_dart $version: $(tail -n 1 <<<"$refusal")" ;;
-  *) die "checking the release rules_dart-v$version failed: $refusal" ;;
+  3) attention "no floor for rules_dart $version: $(tail -n 1 <<<"$refusal"); if the release is right, write the floor by hand (RELEASING.md step 7)" ;;
+  *)
+    [ -z "${GITHUB_OUTPUT:-}" ] || echo "outage=the release rules_dart-v$version could not be checked: GitHub or Sigstore did not answer" >>"$GITHUB_OUTPUT"
+    echo "::error title=floor pull request::no floor yet: the release rules_dart-v$version could not be checked, GitHub or Sigstore did not answer; run this job again"
+    die "$refusal"
+    ;;
 esac
 
 current="$(floor_tool floor check --root="$repo")" ||
@@ -172,7 +177,7 @@ merge_pull() {
   head="$(jq -r .head <<<"$pull")"
   local redo="close it and delete the branch $branch, then the next run writes it again: $url"
   [ "$(jq -r .draft <<<"$pull")" = false ] || attention "the floor pull request is a draft, mark it ready: $url"
-  git -C "$repo" fetch -q origin "refs/heads/$branch" || die "git fetch origin $branch failed"
+  git -C "$repo" fetch -q --no-tags origin "refs/heads/$branch" || die "git fetch origin $branch failed"
   if [ "$(git -C "$repo" rev-parse FETCH_HEAD)" != "$head" ]; then
     waiting "its branch, which moved just now"
   fi
@@ -237,8 +242,9 @@ if [ -n "$pull" ]; then
 fi
 
 reused=false
-if git -C "$repo" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-  git -C "$repo" fetch -q origin "$branch" || die "git fetch origin $branch failed"
+heads="$(git -C "$repo" ls-remote origin "refs/heads/$branch")" || die "git ls-remote origin $branch failed"
+if grep -Eq "[[:space:]]refs/heads/${branch//./[.]}\$" <<<"$heads"; then # ls-remote also lists x/refs/heads/$branch
+  git -C "$repo" fetch -q --no-tags origin "refs/heads/$branch" || die "git fetch origin $branch failed"
   head="$(git -C "$repo" rev-parse FETCH_HEAD)"
   reused=true
   closed="$(jq -r --arg head "$head" 'select(.state == "closed" and (.merged | not) and .head == $head) | .url' <<<"$pulls" | head -n 1)"

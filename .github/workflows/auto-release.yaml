@@ -44,6 +44,7 @@ jobs:
       dart_tag: ${{ steps.decide.outputs.dart_tag }}
       flutter_tag: ${{ steps.decide.outputs.flutter_tag }}
       attention: ${{ steps.decide.outputs.attention }}
+      outage: ${{ steps.decide.outputs.outage }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -136,6 +137,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read # when this workflow last passed
       contents: read
       issues: write
     steps:

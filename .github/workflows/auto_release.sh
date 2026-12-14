@@ -13,6 +13,7 @@
 #   floor                  the rules_dart version whose floor commit main still lacks
 #   dart_tag, flutter_tag  the release to publish to the registry
 #   attention              what waits for a person
+#   outage                 only when it fails: GitHub or Sigstore gave no answer about a release
 #
 # The commit: the newest one on main since the module's last tag that is proven for both its CI and
 # its Full workflow. Proven for one workflow means:
@@ -73,13 +74,15 @@ newest() { sort -V | tail -n 1; }                                          # of 
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | newest)" = "$1" ]; } # newer <a> <b>
 days_since() { echo $((now / 86400 - $1 / 86400)); } # UTC calendar days since a time
 released() { sed -n "s/^$1-v//p" "$tmp/published"; } # versions of a module with a published release
-genuine() { # genuine <tag>: whether that release is our own; a person has to look when it is not
+# genuine <tag>: whether that release is our own; a person has to look when it is not. Without an answer
+# the script ends: nothing is done until the next run, and release_issue.sh says so after a day.
+genuine() {
   local rc=0 reason
   reason="$(cd "$repo" && GITHUB_OUTPUT="" bash "$here/release_check.sh" "${1%-v*}" "$1" 2>&1 >/dev/null)" || rc=$?
   [ "$rc" -ne 0 ] || return 0
   if [ "$rc" -ne 3 ]; then
     echo "$reason" >&2
-    echo "auto_release: checking the release $1 failed" >&2
+    output outage "the release $1 could not be checked: GitHub or Sigstore did not answer" >&2
     exit 1
   fi
   needs_person "the release $1 is not used: $(tail -n 1 <<<"$reason")"
@@ -101,8 +104,9 @@ held() { # held <job> <what>: true, and says so, when the job failed too often (
 }
 
 failures="$(bash "$here/release_issue.sh" state)"
-git -C "$repo" fetch -q --tags origin main
-git -C "$repo" rev-list --first-parent --max-count=400 origin/main >"$tmp/main"
+# Full names here and below: a branch or tag called `main` or `origin/main` must not stand in for main.
+git -C "$repo" fetch -q --tags origin "+refs/heads/main:refs/remotes/origin/main"
+git -C "$repo" rev-list --first-parent --max-count=400 refs/remotes/origin/main >"$tmp/main"
 gh api --paginate "repos/$REPO/releases?per_page=100" \
   --jq '.[] | select(.draft | not) | .tag_name | select(test("^rules_(dart|flutter)-v[0-9]+[.][0-9]+[.][0-9]+$"))' >"$tmp/published"
 
@@ -116,7 +120,7 @@ proven() {
         --jq '.workflow_runs[] | {sha: .head_sha, event, status, conclusion, at: .created_at}'
     done | jq -s . >"$tmp/$wf.json"
   done
-  git -C "$repo" rev-list --first-parent "$1-v$2..origin/main" | jq -Rrn \
+  git -C "$repo" rev-list --first-parent "refs/tags/$1-v$2..refs/remotes/origin/main" | jq -Rrn \
     --rawfile main "$tmp/main" \
     --slurpfile ci "$tmp/${1#rules_}-ci.json" --slurpfile full "$tmp/${1#rules_}-full.json" '
     ($main | split("\n") | to_entries | map({key: .value, value: .key}) | from_entries) as $place
@@ -174,8 +178,8 @@ trusted=true
 for m in rules_dart rules_flutter; do
   genuine "$m-v$(released "$m" | newest)" || trusted=false
   last="$(newest_tag "$m")"
-  if ! git -C "$repo" merge-base --is-ancestor "refs/tags/$m-v$last^{commit}" origin/main; then
-    needs_person "the newest tag $m-v$last is not on main: delete it"
+  if ! git -C "$repo" merge-base --is-ancestor "refs/tags/$m-v$last^{commit}" refs/remotes/origin/main; then
+    needs_person "the newest tag $m-v$last is not on main: tag a higher version with the tag workflow, or delete it while the tag ruleset is off (RELEASING.md, \"Stop or undo\")"
     trusted=false
   fi
 done
@@ -189,8 +193,8 @@ dart_at="$(tag_date "rules_dart-v$dart")"
 flutter_at="$(tag_date "rules_flutter-v$flutter")"
 dart_age="$(days_since "$dart_at")"
 flutter_age="$(days_since "$flutter_at")"
-flutter_floor="$(floor_at "rules_flutter-v$flutter")"
-main_floor="$(floor_at origin/main)"
+flutter_floor="$(floor_at "refs/tags/rules_flutter-v$flutter")"
+main_floor="$(floor_at refs/remotes/origin/main)"
 # rules_flutter's turn: no release of it has the floor of the newest rules_dart yet.
 order=(rules_dart rules_flutter)
 ! newer "$dart" "$flutter_floor" || order=(rules_flutter rules_dart)
@@ -200,7 +204,7 @@ overdue() {
   local old last entry
   last="$(newest_tag "$1")"
   [ "$(days_since "$(tag_date "$1-v$last")")" -gt 0 ] || return 0
-  old="$(git -C "$repo" rev-list --first-parent --max-count=1 --before="$((now - OVERDUE_DAYS * 86400))" origin/main "^$1-v$last")"
+  old="$(git -C "$repo" rev-list --first-parent --max-count=1 --before="$((now - OVERDUE_DAYS * 86400))" refs/remotes/origin/main "^refs/tags/$1-v$last")"
   [ -n "$old" ] || return 0
   entry="$(next_version "$1" "$old")"
   [ -z "$entry" ] || needs_person "$1 has changes that are on main for more than $OVERDUE_DAYS days without a release: $2"
@@ -277,7 +281,7 @@ registry_tag() { # registry_tag <module>: prints the tag to publish, or nothing
   else
     # The newest release whose rules_dart the registry serves. rules_dart may be ahead of it.
     for v in $(released rules_flutter | sort -Vr | head -n 20) ""; do
-      [ -z "$v" ] || ! serves rules_dart "$(floor_at "rules_flutter-v$v")" || break
+      [ -z "$v" ] || ! serves rules_dart "$(floor_at "refs/tags/rules_flutter-v$v")" || break
     done
     [ -n "$v" ] || { say "registry: rules_flutter: waits until the registry serves the rules_dart of its floor"; return 0; }
   fi

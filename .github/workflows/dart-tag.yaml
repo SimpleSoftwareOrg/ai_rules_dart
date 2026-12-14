@@ -45,6 +45,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      sha: ${{ steps.tag.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,7 +69,7 @@ jobs:
         # below calls it.
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::Run this on main, not $GITHUB_REF"; exit 1; }
-          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main"; exit 1; }
+          git merge-base --is-ancestor "$SHA" refs/remotes/origin/main || { echo "::error::$SHA is not on main"; exit 1; }
           # The tag of this module for the version, refused when it exists or
           # is not newer than the module's latest release (.github/release.json).
           tag=$(cd tools && bazel run --ui_event_filters=-info --noshow_progress --show_result=0 \
@@ -77,6 +78,7 @@ jobs:
             tag -a "$tag" -m "rules_dart $VERSION" "$SHA"
           git push origin "refs/tags/$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse "refs/tags/$tag^{commit}")" >> "$GITHUB_OUTPUT"
   release:
     if: vars.RELEASES_ENABLED == 'true'
     needs: tag
@@ -85,6 +87,7 @@ jobs:
     uses: ./.github/workflows/dart-release.yaml
     with:
       tag_name: ${{ needs.tag.outputs.tag }}
+      sha: ${{ needs.tag.outputs.sha }}
     secrets: inherit # PUBLISH_TOKEN of the environment `release`, for the floor-pr job
     permissions:
       contents: write

@@ -41,6 +41,8 @@ case "$*" in
   "api --paginate repos/o/r/releases"*)
     [ ! -f "$d/down" ] || { echo "HTTP 502" >&2; exit 1; }
     { jq -Rn '[inputs | {tag_name: ., draft: false}]' <"$d/releases"; } | jq -r "$filter" ;;
+  "api repos/o/r/actions/workflows/auto-release.yaml/runs?branch=main&status=success&per_page=1 "*)
+    jq -n --arg at "$(cat "$d/passed" 2>/dev/null)" '{workflow_runs: (if $at == "" then [] else [{updated_at: $at}] end)}' | jq -r "$filter" ;;
   "api repos/o/r/actions/workflows/"*)
     [ ! -f "$d/runsdown" ] || { echo "HTTP 502" >&2; exit 1; }
     wf="${2#repos/o/r/actions/workflows/}"
@@ -74,7 +76,7 @@ FAKE
 chmod +x "$work/bin/gh" "$work/bin/tool"
 export PATH="$work/bin:$PATH" FAKE_DATA="$work/data" REPO=o/r GH_TOKEN=x RELEASE_TOOL="$work/bin/tool"
 export FAKE_RELEASES="$here/release_check_fake_gh.sh"
-export BCR_URL="file://$work/bcr"
+export BCR_URL="file://$work/bcr" RELEASE_CHECK_LIMIT=1 RELEASE_CHECK_PAUSE=0
 
 # The clock: a day is an offset from day 0, 10:00 UTC.
 at() { echo $((1800000000 / 86400 * 86400 + $1 * 86400 + ${2:-10} * 3600)); } # at <day> [<hour>]
@@ -164,6 +166,12 @@ says "no nightly" "rules_flutter: no commit since v0.50.0 passed CI and Full wit
 nightly
 decide "only rules_flutter has changes" "rules_flutter v0.51.0 $(head) - - -"
 decide "the same question gets the same answer" "rules_flutter v0.51.0 $(head) - - -"
+# Anybody with write access can make a tag or a branch of any name, here on the commit of the release.
+before="$(git -C "$clone" rev-parse "refs/tags/rules_flutter-v0.50.0^{commit}")"
+git -C "$clone" push -q origin "$before:refs/tags/main" "$before:refs/tags/origin/main" "HEAD:refs/heads/rules_flutter-v0.50.0"
+decide "tags called main and origin/main are not main" "rules_flutter v0.51.0 $(head) - - -"
+git -C "$clone" push -q origin :refs/tags/main :refs/tags/origin/main :refs/heads/rules_flutter-v0.50.0
+git -C "$clone" tag -d main origin/main >/dev/null
 tag rules_flutter 0.51.0
 decide "its tag is there, the release runs" "- - - - - -"
 publish rules_flutter 0.51.0
@@ -328,7 +336,9 @@ git -C "$clone" checkout -q main
 fake "a release from a commit that is not on main" "the release rules_dart-v0.99.0 is not used: the commit of the tag rules_dart-v0.99.0 is not on main"
 BCR_PUBLISH_ENABLED=""
 sed -i.bak '/0.99.0/d' "$work/data/releases"
-fake "its tag alone" "the newest tag rules_dart-v0.99.0 is not on main: delete it"
+fake "its tag alone" "the newest tag rules_dart-v0.99.0 is not on main: tag a higher version with the tag workflow, or delete it while the tag ruleset is off"
+tag rules_dart 0.99.1
+decide "a higher version with the tag workflow settles it" "rules_flutter v0.51.0 $(head) - - -"
 for kind in tag-push replaced other-repo no-bundle; do
   fresh
   day=1
@@ -352,8 +362,15 @@ publish rules_dart '0.99.0$(id)'
 decide "names that are no version do not count" "rules_flutter v0.51.0 $(head) - - -"
 echo old-name >"$work/data/release.rules_flutter-v0.50.0"
 decide "a release from before the repository moved counts" "rules_flutter v0.51.0 $(head) - - -"
-echo down >"$work/data/release.rules_flutter-v0.50.0"
-if (cd "$clone" && NOW="$(at 1)" bash "$here/auto_release.sh" >/dev/null 2>&1); then bad "no answer about the release is an error"; else ok; fi
+for kind in down no-sigstore half-sigstore hang; do
+  echo "$kind" >"$work/data/release.rules_flutter-v0.50.0"
+  : >"$work/step"
+  if (cd "$clone" && GITHUB_OUTPUT="$work/step" NOW="$(at 1)" bash "$here/auto_release.sh" >/dev/null 2>&1); then
+    bad "no answer about the release is an error ($kind)"
+  else ok; fi
+  check "no answer ($kind): nothing is released, and no release is called a fake" \
+    test "$(cat "$work/step")" = "outage=the release rules_flutter-v0.50.0 could not be checked: GitHub or Sigstore did not answer"
+done
 
 # ---- Half way ----
 fresh
@@ -409,6 +426,18 @@ report "$wait" 7
 check "the same again says nothing" not grep -Eq "issue (edit|comment|close)" "$work/data/calls"
 report "$idle" 8
 check "asked for no more, as a person did it: closed" not test -f "$work/data/issue"
+# GitHub or Sigstore do not answer: no failure of ours, and told only when nothing has passed for a day.
+down='{"decide": {"result": "failure", "outputs": {"outage": "the release x could not be checked"}}, "floor": {"result": "skipped", "outputs": {}}}'
+echo 2027-01-01T00:00:00Z >"$work/data/passed"
+NOW=$((1798761600 + 86000)) report "$down" 8
+check "an outage: no issue on the first day" not test -f "$work/data/issue"
+NOW=$((1798761600 + 86500)) report "$down" 8
+check "an outage for a day is told, as an outage" grep -Fq -- '- **decide**: the release x could not be checked, and this workflow has not passed for more than a day.' "$work/data/issue"
+: >"$work/data/calls"
+NOW=$((1798761600 + 99000)) report "$down" 9
+check "an outage: told once" not grep -Eq "issue (edit|comment|close)" "$work/data/calls"
+report "$idle" 9
+check "an outage that is over: closed" not test -f "$work/data/issue"
 report "$wait" 9
 : >"$work/data/calls"
 report '{"decide": {"result": "failure", "outputs": {}}, "floor": {"result": "skipped", "outputs": {}}}' 10
