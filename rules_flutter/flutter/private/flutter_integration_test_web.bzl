@@ -59,7 +59,6 @@ load(
     "MANIFEST_JSON_TEMPLATE",
     "wasm_build",
 )
-load("//flutter/private:flutter_kernel_module.bzl", "flutter_kernel_module_aspect")
 load(
     "//flutter/private:flutter_web_compile.bzl",
     "flutter_dart2js_action",
@@ -397,7 +396,7 @@ _INTEGRATION_TEST_ATTRS = dict(COMMON_INTEGRATION_TEST_ATTRS)
 _INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
-    aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+    aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
 )
 _INTEGRATION_TEST_ATTRS["compiler"] = attr.string(
     doc = "Web compiler: 'dart2js' (default) or 'dart2wasm'.",

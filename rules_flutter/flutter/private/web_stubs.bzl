@@ -1,40 +1,15 @@
-"""Dart source generated for the web build: the `dart:ui_web` and
-`flutter_web_plugins` stubs and the bootstrap wrapper `main.dart`.
+"""Dart source generated for the web build: the
+`flutter_web_plugins` stub and the bootstrap wrapper `main.dart`.
 
 Split from `common.bzl`; pure string builders with no rule context.
 """
 
 visibility(["//flutter/..."])
 
-def _web_ui_web_head_lines():
-    """Imports, `bootstrapEngine` and handler stubs heading the `dart:ui_web` stub."""
-    return [
-        "// GENERATED — do not edit.",
-        "// ignore_for_file: type=lint",
-        "import 'dart:async';",
-        "import 'dart:ui' as ui;",
-        "",
-        "Future<void> bootstrapEngine({",
-        "  FutureOr<void> Function()? runApp,",
-        "  FutureOr<void> Function()? registerPlugins,",
-        "}) async {",
-        "  await registerPlugins?.call();",
-        "  await runApp?.call();",
-        "}",
-        "",
-        "void setPluginHandler(ui.PlatformMessageCallback handler) {}",
-        "",
-        "typedef EventListener = dynamic Function(Object event);",
-        "typedef PopStateListener = void Function(Object? state);",
-        "",
-    ]
-
 def _web_shared_navigation_lines():
     """Declares the `PlatformLocation`, `BrowserPlatformLocation` and `UrlStrategy` stubs.
 
-    Shared verbatim by the `dart:ui_web` and `flutter_web_plugins` stubs:
-    both stand in for web-only navigation types when compiling against a
-    platform without them.
+    The `flutter_web_plugins` stub stands in for web-only navigation types.
     """
     return [
         "abstract interface class PlatformLocation {",
@@ -97,39 +72,6 @@ def _web_shared_navigation_lines():
         "}",
         "",
     ]
-
-def _web_ui_web_tail_lines():
-    """The default `urlStrategy` and `HashUrlStrategy` closing the `dart:ui_web` stub."""
-    return [
-        "UrlStrategy? urlStrategy;",
-        "",
-        "class HashUrlStrategy extends UrlStrategy {",
-        "  const HashUrlStrategy([",
-        "    this._platformLocation = const BrowserPlatformLocation(),",
-        "  ]);",
-        "",
-        "  final PlatformLocation _platformLocation;",
-        "",
-        "  @override",
-        "  String getPath() => _platformLocation.hash;",
-        "}",
-        "",
-    ]
-
-def make_web_ui_web_stub_content():
-    """Generate a VM-compatible stub for `dart:ui_web` used during icon tree-shaking kernel compilation.
-
-    Provides the `dart:ui_web` entrypoints referenced by the web bootstrap
-    wrapper (`bootstrapEngine`) and by the real `package:flutter_web_plugins`
-    sources (`setPluginHandler` and the URL strategy / platform location types
-    re-exported by `src/navigation/url_strategy.dart`) for compiles against a
-    platform without `dart:ui_web`, which select it through the wrapper's
-    conditional import.
-
-    Returns:
-      The Dart source text of the stub library, as a single string.
-    """
-    return "\n".join(_web_ui_web_head_lines() + _web_shared_navigation_lines() + _web_ui_web_tail_lines())
 
 def _web_plugins_base_import_lines():
     """The `library` and `dart:` imports heading the `flutter_web_plugins` stub."""
@@ -277,7 +219,7 @@ def _web_plugins_messenger_lines():
     ]
 
 def _web_plugins_typedef_lines():
-    """The navigation listener typedefs shared with the `dart:ui_web` stub header."""
+    """The navigation listener typedefs of the plugins stub."""
     return [
         "typedef EventListener = dynamic Function(Object event);",
         "typedef PopStateListener = void Function(Object? state);",
@@ -339,7 +281,7 @@ def make_web_plugins_stub_content(has_flutter_services = False):
         _web_shared_navigation_lines() + _web_plugins_strategy_tail_lines(),
     )
 
-def make_web_wrapper_main_content(original_import, registrant_import = None, ui_web_stub_import = None):
+def make_web_wrapper_main_content(original_import, registrant_import = None):
     """Generate a web wrapper main.dart that uses ui_web.bootstrapEngine().
 
     Flutter web requires ui_web.bootstrapEngine() to properly initialize the
@@ -353,22 +295,16 @@ def make_web_wrapper_main_content(original_import, registrant_import = None, ui_
         original_import: Import URI for the original main.
         registrant_import: Optional relative import path for the generated
             registrant file. If None, plugin registration is a no-op.
-        ui_web_stub_import: Optional relative import path for a VM-compatible
-            `dart:ui_web` stub, conditionally selected when `dart.library.ui_web`
-            is absent (as in the `--target=flutter` icon tree-shaking kernel).
 
     Returns:
         String of Dart source code.
     """
-    ui_web_import = (
-        "import '%s' if (dart.library.ui_web) 'dart:ui_web' as ui_web;" % ui_web_stub_import if ui_web_stub_import else "import 'dart:ui_web' as ui_web;"
-    )
     lines = [
         "// GENERATED — do not edit.",
         "// Flutter web bootstrap script.",
         "// ignore_for_file: type=lint",
         "",
-        ui_web_import,
+        "import 'dart:ui_web' as ui_web;",
         "import 'dart:async';",
         "",
         "import '%s' as entrypoint;" % original_import,

@@ -27,7 +27,6 @@ load("//flutter/private:validation.bzl", "escape_html", "is_valid_web_compiler_r
 load(
     "//flutter/private:web_stubs.bzl",
     "make_web_plugins_stub_content",
-    "make_web_ui_web_stub_content",
 )
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 load(":action_content.bzl", "written_json")
@@ -1446,26 +1445,8 @@ def _web_sdk_repo_rewrite_and_build_test_impl(ctx):
     return unittest.end(env)
 
 def _web_stubs_api_surface_test_impl(ctx):
-    """`make_web_ui_web_stub_content` and `make_web_plugins_stub_content` cover the real `flutter_web_plugins` and `dart:ui_web` API surface."""
+    """`make_web_plugins_stub_content` covers the real `flutter_web_plugins` API surface."""
     env = unittest.begin(ctx)
-
-    ui_web = make_web_ui_web_stub_content()
-    for required in [
-        "Future<void> bootstrapEngine(",
-        "void setPluginHandler(ui.PlatformMessageCallback handler)",
-        "typedef EventListener =",
-        "typedef PopStateListener =",
-        "abstract interface class PlatformLocation",
-        "class BrowserPlatformLocation implements PlatformLocation",
-        "abstract class UrlStrategy",
-        "UrlStrategy? urlStrategy;",
-        "class HashUrlStrategy extends UrlStrategy",
-    ]:
-        asserts.true(
-            env,
-            required in ui_web,
-            "ui_web stub missing %r" % required,
-        )
 
     for has_services in (True, False):
         plugins_stub = make_web_plugins_stub_content(has_flutter_services = has_services)

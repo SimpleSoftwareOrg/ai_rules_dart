@@ -21,7 +21,7 @@ so we skip the frontend_server kernel compilation step used by desktop/mobile.
 """
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "MODULAR_KERNEL_TOOLCHAINS", "collect_packages", "collect_transitive_srcs", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity", "derive_lib_root", "generate_package_config")
+load("@rules_dart//dart:utils.bzl", "collect_packages", "collect_transitive_srcs", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity", "derive_lib_root", "generate_package_config")
 load("//flutter:providers.bzl", "FlutterNativeLibraryInfo")
 load(
     "//flutter/private:app_entrypoint.bzl",
@@ -43,7 +43,6 @@ load(
 )
 load("//flutter/private:flutter_bundle.bzl", "BUNDLE_ATTRS", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
-load("//flutter/private:flutter_kernel_module.bzl", "MODULAR_KERNEL_ATTRS", "flutter_kernel_module_aspect")
 load(
     "//flutter/private:flutter_web_compile.bzl",
     "flutter_dart2js_action",
@@ -71,7 +70,6 @@ load(
 load(
     "//flutter/private:web_stubs.bzl",
     "make_web_plugins_stub_content",
-    "make_web_ui_web_stub_content",
     "make_web_wrapper_main_content",
 )
 
@@ -205,9 +203,6 @@ def _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant):
     config_file = records_package_config(ctx, packages)
     all_srcs = all_srcs + [ctx.file.main]
 
-    ui_web_stub = ctx.actions.declare_file(ctx.label.name + "_ui_web_stub.dart")
-    ctx.actions.write(ui_web_stub, make_web_ui_web_stub_content())
-
     # An app without a web plugin imports the tool's no-op registrant, as
     # `flutter build web` always imports one.
     if registrant == None:
@@ -229,11 +224,10 @@ def _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant):
             wrapper_depth,
         ),
         registrant.basename,
-        ui_web_stub_import = ui_web_stub.basename,
     )
     ctx.actions.write(wrapper, wrapper_content)
     entrypoint = wrapper
-    all_srcs = all_srcs + [ctx.file.main, wrapper, ui_web_stub, registrant]
+    all_srcs = all_srcs + [wrapper, registrant]
     return struct(
         config_file = config_file,
         all_srcs = all_srcs,
@@ -691,9 +685,9 @@ _WEB_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
 _WEB_APPLICATION_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
-    aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+    aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
 )
-_WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS | LAYERING_CHECK_ATTRS | BUNDLE_ATTRS)
+_WEB_APPLICATION_ATTRS.update(LAYERING_CHECK_ATTRS | BUNDLE_ATTRS)
 
 # Reaches the analysis closure only — see `analyzable_info` in the impl. No
 # BUILD file names it and no compile action's inputs change.
@@ -981,6 +975,6 @@ build knows which served file is a native module.
         config_common.toolchain_type("@rules_flutter//flutter/private:font_subset_toolchain_type", mandatory = False),
         # The Material icons, and the fallback font a local CanvasKit bundles.
         config_common.toolchain_type("@rules_flutter//flutter/private:material_icons_toolchain_type", mandatory = False),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS + layering_toolchains(MODULAR_KERNEL_TOOLCHAINS) + MODULAR_KERNEL_TOOLCHAINS,
+    ] + COPY_TO_DIRECTORY_TOOLCHAINS + layering_toolchains([]),
     doc = "Builds a Flutter web application (WASM or JS) with all deployment artifacts.",
 )
