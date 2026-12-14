@@ -20,7 +20,7 @@ eligibility list is decided from Bazel's record of what each file is
 """
 
 load("//dart/private:common.bzl", "WINDOWS_CONSTRAINT_ATTR", "runfiles_path")
-load("//dart/private:dart_analyze_aspect.bzl", "DartFixOutputsInfo", "dart_analyze")
+load("//dart/private:dart_analyze_aspect.bzl", "DartFixOutputsInfo", "dart_fix_outputs")
 
 visibility(["//dart/..."])
 
@@ -78,7 +78,7 @@ dart_fix = rule(
                 "aspect checks for it."
             ),
             mandatory = True,
-            aspects = [dart_analyze],
+            aspects = [dart_fix_outputs],
         ),
         "_fix_applier": attr.label(
             doc = "Executable writing the computed fixes into the workspace sources under `bazel run`. Defaults to `//dart/private/tools:fix_applier`.",

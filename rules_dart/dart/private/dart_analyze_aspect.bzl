@@ -628,11 +628,12 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
     baseline = slice_target_baseline(ctx, srcs.name, opts.config, srcs.own_paths)
     sdk_summary = _embedder_sdk_summary(ctx) or ctx.file._sdk_summary
     if not summary_mode:
+        staged = _analyze_stage_all(ctx, info, srcs.entry, srcs.own, srcs.generated, srcs.name, opts.sdk_version, opts.config)
         if fallback_summary_ready(info, opts.sdk_version, _embedder_sdk_summary(ctx)):
             return depset([analyze_summaries(
                 ctx,
                 srcs.name,
-                srcs.staged,
+                staged,
                 depset(),
                 depset(),
                 sdk_summary,
@@ -640,7 +641,7 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
                 srcs.own_paths,
                 baseline,
             )]), False, None
-        return depset([_analyze(ctx, srcs.name, srcs.staged, opts.sdk_inputs, srcs.own_paths, baseline)]), False, None
+        return depset([_analyze(ctx, srcs.name, staged, opts.sdk_inputs, srcs.own_paths, baseline)]), False, None
 
     # Only the target's own files are staged: its dependencies come from
     # their summaries, so no closure is read and no closure edit reaches
@@ -844,7 +845,6 @@ def _dart_analyze_aspect_impl(target, ctx):
     name = ctx.label.name + ".dart_analyze"
     config = ctx.attr._config[DartAnalysisConfigInfo]
     sdk_version = ctx.toolchains[_TOOLCHAIN].dart_sdk_info.version
-    staged = _analyze_stage_all(ctx, info, entry, own, generated, name, sdk_version, config)
 
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
 
@@ -867,7 +867,7 @@ def _dart_analyze_aspect_impl(target, ctx):
     # per value.
     analyze_srcs = struct(
         name = name,
-        staged = staged,
+        entry = entry,
         own = own,
         generated = generated,
         own_paths = own_paths,
@@ -902,6 +902,28 @@ def _dart_analyze_aspect_impl(target, ctx):
         )
         groups["dart_format"] = depset([c.stamp for c in format_checks])
 
+    return [
+        OutputGroupInfo(
+            dart_analyzer_summaries = summary_outputs,
+            **groups
+        ),
+        DartAnalysisModeInfo(
+            summaries = summary_mode,
+            format_checks = format_checks,
+        ),
+    ]
+
+def _dart_fix_outputs_impl(target, ctx):
+    """Registers the fix action of a target, for `dart_fix` alone."""
+    if (DartInfo not in target and DartAnalyzableInfo not in target) or ctx.label.repo_name:
+        return []
+    info, entry, package_srcs = _analyze_target_info(target)
+    own, generated_by_path = _analyze_own_files(target, entry, package_srcs)
+    if own == None:
+        return []
+    dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
+    name = ctx.label.name + ".dart_analyze"
+
     # Write-back is limited to the target's own hand-written files, decided
     # from Bazel's record of what each file is rather than from its name:
     # `dart fix`'s built-in generated-file skip matches `*.g.dart` and nothing
@@ -909,21 +931,46 @@ def _dart_analyze_aspect_impl(target, ctx):
     fix_mismatch = kernel_sdk_mismatch_error(ctx.label, "_fix_tool", ctx.attr._fix_tool, dart_sdk_info.version)
     if fix_mismatch != None:
         fail(fix_mismatch)
-    fixes, manifest = _analyze_fix_outputs(ctx, name, staged, own_paths, sdk_inputs, dart_sdk_info)
+    fixes, manifest = _analyze_fix_outputs(
+        ctx,
+        name,
+        _analyze_stage_all(
+            ctx,
+            info,
+            entry,
+            own,
+            generated_by_path.values(),
+            name,
+            dart_sdk_info.version,
+            ctx.attr._config[DartAnalysisConfigInfo],
+        ),
+        sorted([f.short_path for f in own.values()]),
+        depset(
+            direct = [dart_sdk_info.dart],
+            transitive = [dart_sdk_info.analyze_files, dart_sdk_info.runtime_files],
+        ),
+        dart_sdk_info,
+    )
+    return [DartFixOutputsInfo(fixes = fixes, manifest = manifest)]
 
-    return [
-        OutputGroupInfo(
-            dart_analyzer_summaries = summary_outputs,
-            dart_fix_fixes = depset([fixes]),
-            dart_fix_manifest = depset([manifest]),
-            **groups
+dart_fix_outputs = aspect(
+    implementation = _dart_fix_outputs_impl,
+    attrs = {
+        "_config": attr.label(
+            doc = "Analysis configuration the fix action reads. Defaults to `//dart:analysis_config`.",
+            default = "//dart:analysis_config",
+            providers = [DartAnalysisConfigInfo],
         ),
-        DartFixOutputsInfo(fixes = fixes, manifest = manifest),
-        DartAnalysisModeInfo(
-            summaries = summary_mode,
-            format_checks = format_checks,
+        "_fix_tool": attr.label(
+            doc = "Executable computing `dart fix` edits for the staged project. Defaults to `//dart/private/tools:fix_runner`.",
+            default = "//dart/private/tools:fix_runner",
+            executable = True,
+            cfg = "exec",
         ),
-    ]
+    },
+    toolchains = [_TOOLCHAIN],
+    doc = "Computes the `dart fix` edits of a target's own files, for `dart_fix`.",
+)
 
 dart_analyze = aspect(
     implementation = _dart_analyze_aspect_impl,
@@ -968,12 +1015,6 @@ dart_analyze = aspect(
                 "own files. Defaults to `//dart/private/tools:baseline_slice`."
             ),
             default = "//dart/private/tools:baseline_slice",
-            executable = True,
-            cfg = "exec",
-        ),
-        "_fix_tool": attr.label(
-            doc = "Executable computing `dart fix` edits for the staged project. Defaults to `//dart/private/tools:fix_runner`.",
-            default = "//dart/private/tools:fix_runner",
             executable = True,
             cfg = "exec",
         ),

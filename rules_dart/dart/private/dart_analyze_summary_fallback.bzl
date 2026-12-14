@@ -83,11 +83,11 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
                      ([baseline] if baseline != None else []),
-            transitive = [staged.inputs, summaries, sdk_inputs] + session_inputs,
+            transitive = [staged.inputs, summaries] + launch.sdk_files + session_inputs,
         ),
         tools = depset(
             direct = launch.inputs,
-            transitive = [dart_sdk_info.runtime_files],
+            transitive = launch.runtime_files,
         ),
         outputs = [stamp, staged.dir],
         mnemonic = mnemonic,

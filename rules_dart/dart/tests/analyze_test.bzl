@@ -17,7 +17,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartAnalyzableInfo", "DartInfo")
 load("//dart/private:analyze_targets.bzl", "governing_options_paths")
 load("//dart/private:common.bzl", "WINDOWS_CONSTRAINT_ATTR", "noop_test_executable")
-load("//dart/private:dart_analyze_aspect.bzl", "DartAnalysisModeInfo", "DartFixOutputsInfo", "dart_analyze")
+load("//dart/private:dart_analyze_aspect.bzl", "DartAnalysisModeInfo", "DartFixOutputsInfo", "dart_analyze", "dart_fix_outputs")
 load("//dart/private:format_mode.bzl", "resolve_format_mode")
 
 visibility(["//dart/..."])
@@ -106,7 +106,7 @@ aspect_applies_test = analysistest.make(
         "expect_formatted": attr.bool(mandatory = True),
         "expect_fixable": attr.bool(mandatory = True),
     },
-    extra_target_under_test_aspects = [dart_analyze],
+    extra_target_under_test_aspects = [dart_analyze, dart_fix_outputs],
 )
 
 def _config_refused_test_impl(ctx):
