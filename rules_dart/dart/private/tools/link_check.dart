@@ -176,7 +176,11 @@ class _Lexer {
 }
 
 /// Every refused use in [source], the file shown as [path], in source order.
+///
+/// Every refused spelling holds `mirrors`, so a source without it, which is
+/// nearly every one, is not lexed.
 List<LinkHit> findMirrorsUses(String path, String source) {
+  if (!source.contains('mirrors')) return const [];
   final MaskedSource masked = maskSource(source);
   final List<(int, String)> found = [
     for (final RegExpMatch m in _importRe.allMatches(masked.code))
