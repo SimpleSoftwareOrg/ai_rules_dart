@@ -1,4 +1,6 @@
 # Helpers shared by the experiments of this lane. Sourced by run.sh.
+# setup-bazel names one output base for every workspace: A and B would share it.
+sed -i '/output_base/d' ~/.bazelrc
 OUT="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$OUT"
 SCR="$RUNNER_TEMP/lab"; mkdir -p "$SCR"
 export RC="$SCR/repocache"; mkdir -p "$RC"
