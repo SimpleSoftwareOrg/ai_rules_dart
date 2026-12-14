@@ -34,3 +34,17 @@ PREP="cd $T/ws && bazel shutdown && chmod -R u+w $D && rm -rf $D/flutter.flutter
 cd "$GITHUB_WORKSPACE"
 python3 "$AB" --name flutter_module_keep_256_or_0 --pairs 5 --warmup 0 --prep-a "$PREP && bazel info >/dev/null 2>&1" --prep-b "$PREP && bazel info > /dev/null 2>&1" \
   --a "cd $T/ws && bazel build //packages/pkg0:a_test" --b "cd $T/ws && bazel build //packages/pkg0:a_test --worker_extra_flag=DartKernel=--keep-module-min-sources=0"
+# 4. What a release that carried the compiled framework modules would save: both sides take the tools from one disk
+# cache, only B may take Dart kernels from it, and the workspace's own code is new in every round.
+DC="$T/dc"; cd "$T/ws"
+bazel clean; bazel test --disk_cache="$DC" //packages/pkg0:a_test 2>&1 | tail -3; bazel build --disk_cache="$DC" -c dbg //app:app 2>&1 | tail -2
+echo "modules of hosted and SDK packages, as a tar.gz:"
+for c in fastbuild dbg; do tar -C "$(dirname "$(readlink -f bazel-bin)" | sed "s/k8-[a-z]*$/k8-$c/")/bin/external" -cf - $(cd "$(dirname "$(readlink -f bazel-bin)" | sed "s/k8-[a-z]*$/k8-$c/")/bin/external" && find . \( -name '*.kmod' -o -name '*.koutline' \) -prune) 2>/dev/null | gzip -6 | wc -c || true; done
+NEW="cd $T/ws && echo \"// \$RANDOM\$RANDOM\" >> packages/pkg0/lib/src/f0.dart && bazel clean"
+NC="--modify_execution_info=^Dart(Kernel|Outline).*=+no-cache"
+cd "$GITHUB_WORKSPACE"
+python3 "$AB" --name first_test_with_compiled_framework --pairs 5 --warmup 0 --prep-a "$NEW" --prep-b "$NEW" \
+  --a "cd $T/ws && bazel test --disk_cache=$DC '$NC' //packages/pkg0:a_test" --b "cd $T/ws && bazel test --disk_cache=$DC //packages/pkg0:a_test"
+python3 "$AB" --name first_debug_app_with_compiled_framework --pairs 5 --warmup 0 --prep-a "$NEW" --prep-b "$NEW" \
+  --a "cd $T/ws && bazel build --disk_cache=$DC -c dbg '$NC' //app:app" --b "cd $T/ws && bazel build --disk_cache=$DC -c dbg //app:app"
+cd "$T/ws" && eval "$NEW" && bazel test --disk_cache="$DC" "$NC" //packages/pkg0:a_test 2>&1 | grep -i "processes\|passed"; eval "$NEW" && bazel test --disk_cache="$DC" //packages/pkg0:a_test 2>&1 | grep -i "processes\|passed"
