@@ -28,13 +28,13 @@ open(f, "w").write(s)
 PY
 gen small --libraries=30 --shape=deep
 gen mid --libraries=600 --shape=deep
-for a in $ARMS; do (cd "$W/$a-small" && bazel --host_jvm_args=-Xmx3500m build --noshow_progress --profile="$OUT/first-$a.gz" "--aspects=@rules_dart//dart:analyze.bzl%dart_analyze" --output_groups=+dart_analyze //... 2>&1 | tail -4); say "first lint, $a"; profile_table "$OUT/first-$a.gz"; done
+for a in $ARMS; do (cd "$W/$a-small" && bazel --host_jvm_args=-Xmx2500m build --noshow_progress --profile="$OUT/first-$a.gz" "--aspects=@rules_dart//dart:analyze.bzl%dart_analyze" --output_groups=+dart_analyze //... 2>&1 | tail -4); say "first lint, $a"; profile_table "$OUT/first-$a.gz"; done
 python3 "$F" first-lint-30 clean 8 base="$W/base-small" pre="$W/pre-small"
 for a in $ARMS; do (cd "$W/$a-small" && (cd bazel-bin && find . \( -name '*.sum' -o -name '*.analyzed' \) | sort | xargs sha256sum) > "$OUT/first-$a.txt"; bazel shutdown); done
 say "outputs: $(wc -l < "$OUT/first-base.txt"), $(diff "$OUT/first-base.txt" "$OUT/first-pre.txt" | grep -c '^[<>]' || true) lines differ"
 for a in base b1; do
   sed -i 's/options = \[":options"\])/options = [":options"], baseline = "analysis_baseline.json")/' "$W/$a-mid/BUILD.bazel"; echo '{}' > "$W/$a-mid/analysis_baseline.json"
-  (cd "$W/$a-mid" && bazel --host_jvm_args=-Xmx3500m build --noshow_progress --profile="$OUT/mid-$a.gz" "--aspects=@rules_dart//dart:analyze.bzl%dart_analyze" --output_groups=+dart_analyze //... 2>&1 | tail -4); say "600 libraries with a baseline, $a"; profile_table "$OUT/mid-$a.gz"
+  (cd "$W/$a-mid" && bazel --host_jvm_args=-Xmx2500m build --noshow_progress --profile="$OUT/mid-$a.gz" "--aspects=@rules_dart//dart:analyze.bzl%dart_analyze" --output_groups=+dart_analyze //... 2>&1 | tail -4); say "600 libraries with a baseline, $a"; profile_table "$OUT/mid-$a.gz"
 done
 python3 "$F" baseline-edit-600 baseline-edit 8 base="$W/base-mid" b1="$W/b1-mid"
 for a in base b1; do (cd "$W/$a-mid" && (cd bazel-bin && find . -name '*.baseline.json' | sort | xargs sha256sum) > "$OUT/slices-$a.txt"; bazel shutdown); done
