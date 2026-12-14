@@ -112,20 +112,3 @@ def _overlay_template_path(module_ctx, overlay_label, package_name, version, rel
         if tpl.exists:
             return tpl
     return None
-
-def overlay_replaces_spoke(module_ctx, overlay_roots, package_name, version):
-    """Whether an overlay supplies the package's top-level BUILD template.
-
-    Args:
-        module_ctx: The module extension context.
-        overlay_roots: Candidate overlay root labels, in precedence order.
-        package_name: The pub package the overlay belongs to.
-        version: The locked package version string.
-
-    Returns:
-        True when an overlay template exists for this package and version.
-    """
-    for root in overlay_roots:
-        if _overlay_template_path(module_ctx, root, package_name, version, "BUILD.bazel.tpl") != None:
-            return True
-    return False

@@ -739,8 +739,6 @@ def _overlay_template(ctx, root_label, package_name, version, lang_version, labe
             )
     return ""
 
-resolve_overlay_template = _overlay_template
-
 def _resolve_overlay(ctx, overlay_root_label, package_name, version, language_version, dep_labels):
     """Resolve the top-level BUILD.bazel.tpl overlay.
 
@@ -975,38 +973,6 @@ def _flutter_pub_git_package_impl(ctx):
     _generate_spoke(ctx)
     return ctx.repo_metadata(reproducible = True)
 
-def link_scoped_tree_bounded(ctx, node, repo_rel, package_name, package_realpath, workspace_realpath, linked, bound):
-    """Mirror one real source directory into the spoke, reporting leftovers.
-
-    Traversal core of the path-package link walk (the `ctx.symlink` /
-    `ctx.watch` calls are the only effects): unit tests drive it with a
-    small bound and a fake directory listing. Returns True when
-    directories are left unvisited, and the caller fails the fetch.
-
-    This is the case-sensitive entry point the walk tests pin; the fetch
-    itself builds a link scope (see `make_link_scope`) and runs
-    `mirror_tree_bounded` directly.
-
-    Args:
-        ctx: The path-package spoke's repository context.
-        node: The workspace-side source directory node.
-        repo_rel: The spoke-relative path the directory mirrors to.
-        package_name: The pub package linked, for refusals.
-        package_realpath: The resolved package directory, for cycle checks.
-        workspace_realpath: The resolved workspace root, for confinement.
-        linked: Dict of already-linked spoke paths, updated in place.
-        bound: Maximum directory pops; tests drive this small.
-
-    Returns:
-        True when directories are left unvisited at the bound.
-    """
-    scope = make_link_scope(package_name, package_realpath, workspace_realpath, False, linked)
-    seed = (str(node.realpath),)
-    result = mirror_tree_bounded(ctx, [(node, repo_rel, seed, repo_rel)], scope, bound)
-    if result.error:
-        fail(result.error)
-    return result.leftover
-
 def path_spoke_platform_dirs(plugin_block):
     """The platform directories the spoke generator reads for a plugin.
 
@@ -1129,21 +1095,6 @@ def _verify_spoke_deps(ctx, pubspec):
         fail(planned_err)
     return list(ctx.attr.deps)
 
-def spoke_dep_labels(deps):
-    """The spoke's dependency labels: its planned ones.
-
-    The Material icons a pubspec asks for with `uses-material-design` are
-    bundled by the app's asset tool from the Flutter root, not reached
-    through a dependency.
-
-    Args:
-        deps: The planned dependency labels.
-
-    Returns:
-        The labels.
-    """
-    return deps
-
 def _generate_spoke(ctx, pubspec_data = None):
     """Runs the shared spoke pipeline: pubspec in, BUILD content out.
 
@@ -1151,7 +1102,7 @@ def _generate_spoke(ctx, pubspec_data = None):
     side is built from its pinned Gradle model.
     """
     pubspec = _read_spoke_pubspec(ctx, pubspec_data)
-    dep_labels = spoke_dep_labels(_verify_spoke_deps(ctx, pubspec))
+    dep_labels = _verify_spoke_deps(ctx, pubspec)
 
     # Pre-compute the pub-asset attr inputs once. Used by either branch
     # below (plugin vs library).

@@ -1,21 +1,15 @@
 # Public pub cycle-planning API
 
-`//dart/pub:pub_scc.bzl` is the public entry point for the cycle planner, the
-lockfile facts cache and the verification decisions `pub.from_lock()` uses. A
+`//dart/pub:pub_scc.bzl` is the public entry point for the cycle planner
+and the verification decisions `pub.from_lock()` uses. A
 rule set with its own pub hub can load it instead of copying these modules:
 
 - planner: `compute_sccs`, `package_dep_graph`, `scc_repo_name`;
-- facts: `READER_SOURCE_LABELS`, `parser_schema`, `parser_texts_digest`,
-  `hosted_fact_key`, `git_fact_key`, `fact_deps_error`, `lookup_fact_deps`,
-  `split_scope_facts`, `record_scope_facts`, `scratch_pubspec_error`,
-  `scope_pubspec_path`;
+- pubspec check: `scratch_pubspec_error`, `scope_pubspec_path`;
 - verification: `scc_planned_deps_error`, `scc_member_deps_error`,
   `spoke_planned_deps_error`, `scc_members_connectivity_error`.
 
-`compute_sccs` is deterministic and returns singletons; facts are hints keyed
-by schema plus reader digest and verified against the real pubspec. To share
-facts with rules_dart, read the bytes of every `READER_SOURCE_LABELS` label in
-order and pass them to `parser_schema`.
+`compute_sccs` is deterministic and returns singletons.
 
 `//dart/pub:yaml.bzl` reads YAML the same way rules_dart does: `yaml_to_json`
 converts files with the pinned `yaml2json` in one process (from a module extension

@@ -21,118 +21,16 @@ load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//dart/pub:extensions.bzl", "plan_scope_sccs", "touch_scanner_runtime_label")
 load(
     "//dart/pub:pub_scc.bzl",
-    "fact_deps_error",
-    "git_fact_key",
-    "hosted_fact_key",
-    "lookup_fact_deps",
-    "parser_schema",
-    "parser_texts_digest",
-    "record_scope_facts",
     "scc_member_deps_error",
     "scc_members_connectivity_error",
     "scc_planned_deps_error",
     "scope_pubspec_path",
     "scratch_pubspec_error",
-    "split_scope_facts",
     "spoke_planned_deps_error",
 )
 load("//dart/tests:small_suite.bzl", "small_unittest_suite")
 
 visibility(["//dart/..."])
-
-_SHA = "fb0f1107cac15a5ea6ef0a6ef71a807b9e4267c713bb93e00e92d737cc8dbd8a"
-_OTHER_SHA = "307249ce4ff29d58a18e97f6345f539382eb9c9c29ecda628900f31de0443dd9"
-_REF = "1e4987ef30c1a6add32df283cefb81e798b4bed9"
-_OTHER_REF = "2f6098cf40d1b7bdd43ef384dfab82e809c5cee0"
-
-# The schema the key, split, and record tests share: fixed parser texts, so
-# the keys are deterministic and the binding tests pin the changes instead.
-_SCHEMA = parser_schema(["yaml2json.bzl test source", "pubspec_data.bzl test source"])
-
-def _hosted(version = "1.4.0", sha256 = _SHA):
-    return struct(version = version, sha256 = sha256, url = "https://pub.dev")
-
-def _git(ref = _REF, path = "pkgs/charcode"):
-    return struct(version = "1.4.0", url = "https://example.com/mono.git", resolved_ref = ref, path = path)
-
-def _hosted_key_test_impl(ctx):
-    env = unittest.begin(ctx)
-    asserts.equals(env, hosted_fact_key("meta", "1.19.0", _SHA, _SCHEMA), hosted_fact_key("meta", "1.19.0", _SHA, _SCHEMA), "same inputs give the same key")
-    asserts.true(env, hosted_fact_key("meta", "1.19.0", _SHA, _SCHEMA) != hosted_fact_key("meta", "1.20.0", _SHA, _SCHEMA), "a version bump is a miss")
-    asserts.true(env, hosted_fact_key("meta", "1.19.0", _SHA, _SCHEMA) != hosted_fact_key("meta", "1.19.0", _OTHER_SHA, _SCHEMA), "a sha256 bump is a miss")
-    asserts.true(env, hosted_fact_key("meta", "1.19.0", _SHA, _SCHEMA) != hosted_fact_key("path", "1.19.0", _SHA, _SCHEMA), "another package is another key")
-    asserts.true(env, hosted_fact_key("meta", "1.19.0", _SHA, _SCHEMA) != hosted_fact_key("meta", "1.19.0", _SHA, parser_schema(["other", "reader"])), "another reader is a miss")
-    return unittest.end(env)
-
-def _git_key_test_impl(ctx):
-    env = unittest.begin(ctx)
-    asserts.equals(env, git_fact_key("charcode", _REF, "pkgs/charcode", _SCHEMA), git_fact_key("charcode", _REF, "pkgs/charcode", _SCHEMA), "same inputs give the same key")
-    asserts.true(env, git_fact_key("charcode", _REF, "pkgs/charcode", _SCHEMA) != git_fact_key("charcode", _OTHER_REF, "pkgs/charcode", _SCHEMA), "a ref bump is a miss")
-    asserts.true(env, git_fact_key("charcode", _REF, "pkgs/charcode", _SCHEMA) != git_fact_key("charcode", _REF, "pkgs/other", _SCHEMA), "a path move is a miss")
-    asserts.true(env, git_fact_key("charcode", _REF, ".", _SCHEMA) != git_fact_key("charcode", _REF, "pkgs/charcode", _SCHEMA), "root and subdirectory paths differ")
-    return unittest.end(env)
-
-def _key_binding_test_impl(ctx):
-    env = unittest.begin(ctx)
-    asserts.equals(env, parser_schema(["a", "b"]), parser_schema(["a", "b"]), "the same parser texts give the same schema")
-    asserts.true(env, parser_schema(["a", "b"]) != parser_schema(["a!", "b"]), "a one-byte parser change re-keys every fact")
-    asserts.true(env, parser_schema(["a", "b"]) != parser_schema(["a", "b!"]), "a change in any digested file re-keys")
-    asserts.equals(env, parser_texts_digest(["x\r\ny"]), parser_texts_digest(["x\ny"]), "CRLF and LF digest alike")
-    asserts.equals(env, parser_texts_digest(["x\ry"]), parser_texts_digest(["x\ny"]), "a lone CR digests like LF")
-    asserts.true(env, hosted_fact_key("meta", "1.19.0", _SHA, _SCHEMA) != hosted_fact_key("meta", "1.19.0", _SHA, parser_schema(["a", "b"])), "a parser change is a miss for hosted keys too")
-    return unittest.end(env)
-
-def _split_full_facts_test_impl(ctx):
-    env = unittest.begin(ctx)
-    hosted = {"charcode": _hosted(), "meta": _hosted(version = "1.19.0", sha256 = _OTHER_SHA)}
-    git_pkgs = {"myapp": struct(version = "1.0.0", url = "https://example.com/mono.git", resolved_ref = _REF, path = ".")}
-    facts = {
-        hosted_fact_key("charcode", "1.4.0", _SHA, _SCHEMA): ["myapp"],
-        hosted_fact_key("meta", "1.19.0", _OTHER_SHA, _SCHEMA): [],
-        git_fact_key("myapp", _REF, ".", _SCHEMA): ["charcode"],
-    }
-    split = split_scope_facts(facts, hosted, git_pkgs, _SCHEMA)
-    asserts.equals(env, {}, split.hosted_miss, "full facts fetch no hosted package")
-    asserts.equals(env, {}, split.git_miss, "full facts fetch no git package")
-    asserts.equals(env, ["myapp"], split.deps["charcode"])
-    asserts.equals(env, [], split.deps["meta"])
-    asserts.equals(env, ["charcode"], split.deps["myapp"])
-    return unittest.end(env)
-
-def _split_one_bump_test_impl(ctx):
-    env = unittest.begin(ctx)
-    hosted = {"charcode": _hosted(sha256 = _OTHER_SHA), "meta": _hosted(version = "1.19.0", sha256 = _OTHER_SHA)}
-    git_pkgs = {"myapp": struct(version = "1.0.0", url = "https://example.com/mono.git", resolved_ref = _REF, path = ".")}
-    facts = {
-        hosted_fact_key("charcode", "1.4.0", _SHA, _SCHEMA): ["myapp"],
-        hosted_fact_key("meta", "1.19.0", _OTHER_SHA, _SCHEMA): [],
-        git_fact_key("myapp", _REF, ".", _SCHEMA): ["charcode"],
-    }
-    split = split_scope_facts(facts, hosted, git_pkgs, _SCHEMA)
-    asserts.equals(env, ["charcode"], sorted(split.hosted_miss.keys()), "only the bumped package is fetched")
-    asserts.equals(env, {}, split.git_miss)
-    asserts.true(env, "charcode" not in split.deps, "the bumped package has no hit deps")
-    asserts.equals(env, [], split.deps["meta"])
-    return unittest.end(env)
-
-def _split_no_facts_test_impl(ctx):
-    env = unittest.begin(ctx)
-    hosted = {"charcode": _hosted()}
-    git_pkgs = {"myapp": _git(path = ".")}
-    split = split_scope_facts({}, hosted, git_pkgs, _SCHEMA)
-    asserts.equals(env, ["charcode"], sorted(split.hosted_miss.keys()), "no facts fetch everything hosted")
-    asserts.equals(env, ["myapp"], sorted(split.git_miss.keys()), "no facts fetch everything git")
-    asserts.equals(env, {}, split.deps)
-    return unittest.end(env)
-
-def _split_git_bump_test_impl(ctx):
-    env = unittest.begin(ctx)
-    git_pkgs = {"myapp": _git(ref = _OTHER_REF, path = ".")}
-    facts = {git_fact_key("myapp", _REF, ".", _SCHEMA): ["charcode"]}
-    split = split_scope_facts(facts, {}, git_pkgs, _SCHEMA)
-    asserts.equals(env, ["myapp"], sorted(split.git_miss.keys()), "a ref bump is a miss")
-    asserts.equals(env, {}, split.hosted_miss)
-    return unittest.end(env)
 
 _DIO_DEPS = ["dio_web_adapter", "meta"]
 
@@ -187,48 +85,6 @@ def _names_stay_whole_test_impl(ctx):
     asserts.equals(env, [second, first], sorted(plan.members.keys()))
     asserts.equals(env, [second], plan.package_deps[first], "the plan records the whole name")
     asserts.equals(env, [first], plan.package_deps[second], "the plan records the quoted name")
-    return unittest.end(env)
-
-def _foreign_schema_ignored_test_impl(ctx):
-    env = unittest.begin(ctx)
-    hosted = {"charcode": _hosted()}
-    facts = {
-        "pub.scc.v0/hosted/charcode/1.4.0/%s" % _SHA: ["stale"],
-        "unrelated": ["x"],
-        hosted_fact_key("meta", "9.9.9", _SHA, _SCHEMA): ["y"],
-    }
-    split = split_scope_facts(facts, hosted, {}, _SCHEMA)
-    asserts.equals(env, ["charcode"], sorted(split.hosted_miss.keys()), "a foreign-schema fact is no hit")
-    recorded = {}
-    record_scope_facts(recorded, split, {"charcode": ["myapp"]})
-    asserts.equals(env, ["myapp"], recorded[hosted_fact_key("charcode", "1.4.0", _SHA, _SCHEMA)], "the planned package is recorded")
-    asserts.equals(env, [hosted_fact_key("charcode", "1.4.0", _SHA, _SCHEMA)], sorted(recorded.keys()), "foreign and stale entries are dropped from the returned facts")
-    return unittest.end(env)
-
-def _malformed_fact_test_impl(ctx):
-    env = unittest.begin(ctx)
-    key = hosted_fact_key("charcode", "1.4.0", _SHA, _SCHEMA)
-    for bad in ["myapp", 42, {"deps": ["myapp"]}, ["myapp", 42], [["myapp"]], None]:
-        err = fact_deps_error(key, bad)
-        asserts.true(env, err != None, "malformed value %r fails" % (bad,))
-        asserts.true(env, key in err, "the error names the key: %s" % err)
-    asserts.equals(env, None, fact_deps_error(key, ["myapp", "path"]), "a list of strings is valid")
-    asserts.equals(env, None, fact_deps_error(key, []), "an empty list is valid")
-    asserts.equals(env, ["myapp", "path"], lookup_fact_deps({key: ["path", "myapp"]}, key), "hits come back sorted")
-    asserts.equals(env, None, lookup_fact_deps({}, key), "a missing key is a miss")
-    return unittest.end(env)
-
-def _record_split_lookup_round_trip_test_impl(ctx):
-    env = unittest.begin(ctx)
-    key = hosted_fact_key("charcode", "1.4.0", _SHA, _SCHEMA)
-    recorded = {}
-    miss = split_scope_facts({}, {"charcode": _hosted()}, {}, _SCHEMA)
-    record_scope_facts(recorded, miss, {"charcode": ["myapp", "path"]})
-    asserts.equals(env, {key: ["myapp", "path"]}, recorded, "the miss records the parsed names under its key")
-    hit = split_scope_facts(recorded, {"charcode": _hosted()}, {}, _SCHEMA)
-    asserts.equals(env, {}, hit.hosted_miss, "the recorded fact is a hit")
-    asserts.equals(env, ["myapp", "path"], hit.deps["charcode"], "the split returns the recorded names")
-    asserts.equals(env, ["myapp", "path"], lookup_fact_deps(recorded, key), "the public lookup reads the recorded fact back")
     return unittest.end(env)
 
 def _verify_mismatch_message_test_impl(ctx):
@@ -364,15 +220,6 @@ def _spoke_fake_edge_test_impl(ctx):
     asserts.true(env, "facts" in git_err and "MODULE.bazel.lock" in git_err, "the error gives the lockfile recovery: %s" % git_err)
     return unittest.end(env)
 
-def _digest_position_weights_test_impl(ctx):
-    env = unittest.begin(ctx)
-    asserts.true(
-        env,
-        parser_texts_digest(["xAay"]) != parser_texts_digest(["xBBy"]),
-        "same-length texts sharing a Java hashCode still digest apart",
-    )
-    return unittest.end(env)
-
 def _check(package_name = "charcode", root = "/root/pkg", real = "/root/pkg/pubspec.yaml", exists = True, listed = False):
     return struct(
         package_name = package_name,
@@ -436,17 +283,8 @@ def _scanner_label_touch_test_impl(ctx):
     asserts.equals(env, Label("@dart_windows-x64//:bin/dartaotruntime.exe"), touch_scanner_runtime_label(struct(os = struct(name = "Windows", arch = "AMD64"))), "the touch names the Windows runtime the scan resolves")
     return unittest.end(env)
 
-_t0_test = unittest.make(_hosted_key_test_impl)
-_t1_test = unittest.make(_git_key_test_impl)
-_t2_test = unittest.make(_key_binding_test_impl)
-_t3_test = unittest.make(_split_full_facts_test_impl)
-_t4_test = unittest.make(_split_one_bump_test_impl)
-_t5_test = unittest.make(_split_no_facts_test_impl)
-_t6_test = unittest.make(_split_git_bump_test_impl)
 _t7_test = unittest.make(_plan_matches_parse_test_impl)
 _t8_test = unittest.make(_names_stay_whole_test_impl)
-_t9_test = unittest.make(_foreign_schema_ignored_test_impl)
-_t10_test = unittest.make(_malformed_fact_test_impl)
 _t11_test = unittest.make(_verify_match_test_impl)
 _t12_test = unittest.make(_verify_extra_planned_edge_test_impl)
 _t13_test = unittest.make(_verify_missing_planned_edge_test_impl)
@@ -458,29 +296,18 @@ _t18_test = unittest.make(_scratch_dangling_test_impl)
 _t19_test = unittest.make(_scratch_missing_test_impl)
 _t20_test = unittest.make(_scratch_root_link_test_impl)
 _t21_test = unittest.make(_verify_missing_plan_test_impl)
-_t22_test = unittest.make(_digest_position_weights_test_impl)
 _t23_test = unittest.make(_scanner_label_touch_test_impl)
 _t24_test = unittest.make(_spoke_match_test_impl)
 _t25_test = unittest.make(_spoke_dropped_edge_test_impl)
 _t26_test = unittest.make(_spoke_fake_edge_test_impl)
-_t27_test = unittest.make(_record_split_lookup_round_trip_test_impl)
 _t28_test = unittest.make(_verify_mismatch_message_test_impl)
 _t29_test = unittest.make(_scope_pubspec_path_test_impl)
 
 def pub_scc_facts_test_suite(name):
     small_unittest_suite(
         name,
-        _t0_test,
-        _t1_test,
-        _t2_test,
-        _t3_test,
-        _t4_test,
-        _t5_test,
-        _t6_test,
         _t7_test,
         _t8_test,
-        _t9_test,
-        _t10_test,
         _t11_test,
         _t12_test,
         _t13_test,
@@ -492,12 +319,10 @@ def pub_scc_facts_test_suite(name):
         _t19_test,
         _t20_test,
         _t21_test,
-        _t22_test,
         _t23_test,
         _t24_test,
         _t25_test,
         _t26_test,
-        _t27_test,
         _t28_test,
         _t29_test,
     )

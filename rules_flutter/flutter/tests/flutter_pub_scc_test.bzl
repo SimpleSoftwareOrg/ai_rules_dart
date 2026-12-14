@@ -26,7 +26,6 @@ load(
     "spoke_ios_pods",
 )
 load("//flutter/private:flutter_pub_cycle_breaks.bzl", "apply_cycle_breaks")
-load("//flutter/private:flutter_pub_package.bzl", "spoke_dep_labels")
 load(
     "//flutter/private:flutter_pub_path.bzl",
     "collect_path_deps",
@@ -58,13 +57,6 @@ def _spoke_dep_labels_routing_test_impl(ctx):
         "cycle_a": "@hub__scc__cycle_a__cycle_b//:cycle_a",
         "cycle_b": "@hub__scc__cycle_a__cycle_b//:cycle_b",
     }
-    asserts.equals(
-        env,
-        ["@hub//:cycle_a", "@hub//:other"],
-        spoke_dep_labels(["@hub//:cycle_a", "@hub//:other"]),
-    )
-    asserts.equals(env, ["@hub//:cycle_a"], spoke_dep_labels(["@hub//:cycle_a"]))
-
     pins = apple_swiftpm_pins(
         '{"pins": [], "version": 2}',
         None,
