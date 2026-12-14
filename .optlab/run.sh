@@ -6,7 +6,7 @@ R=$HEAD/rules_flutter/e2e/ios_plugin_matrix/ios/Runner.xcodeproj/project.xcworks
 P=flutter/tests/optlab_json
 N=200
 for d in "$BASE" "$HEAD"; do mkdir -p "$d/rules_flutter/$P"; python3 "$HEAD/.optlab/gen_json.py" "$R" 1 > "$d/rules_flutter/$P/BUILD.bazel"; done
-q() { (cd "$1/rules_flutter" && bazel query --output=build "//$P:$2" 2>"$W/err.txt" || { cat "$W/err.txt"; exit 1; }) | grep -v '^#'; }
+q() { (cd "$1/rules_flutter" && bazel --output_base="$RUNNER_TEMP/ob-$(basename "$1")" query --output=build "//$P:$2" 2>"$W/err.txt" || { cat "$W/err.txt"; exit 1; }) | grep -v '^#'; }
 for t in ok bad msg; do q "$BASE" $t > "$W/a.$t"; q "$HEAD" $t > "$W/b.$t"; done
 cmp "$W/a.ok" "$W/b.ok"; cmp "$W/a.bad" "$W/b.bad"
 say "Results of the three readers on valid input ($(wc -c < "$R") B Package.resolved, its checksum and product tables): identical. Accept/refuse on 26 malformed texts: identical."
@@ -17,7 +17,7 @@ set -euo pipefail
 # load.sh DIR N prep|run
 cd "\$1/rules_flutter"
 if [[ \$3 == prep ]]; then python3 "$HEAD/.optlab/gen_json.py" "$R" "\$2" > $P/BUILD.bazel; echo "# \$RANDOM\$RANDOM\$RANDOM" >> $P/BUILD.bazel
-else bazel query "//$P:msg" >/dev/null 2>&1; fi
+else bazel --output_base="$RUNNER_TEMP/ob-\$(basename "\$1")" query "//$P:msg" >/dev/null 2>&1; fi
 S
 L="bash $W/load.sh"
 python3 "$AB" --name "readers-x$N" --pairs 15 --warmup 3 --prep-a "$L $BASE $N prep" --a "$L $BASE $N run" --prep-b "$L $HEAD $N prep" --b "$L $HEAD $N run"
