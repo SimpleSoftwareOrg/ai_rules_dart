@@ -8,18 +8,25 @@ on:
 permissions:
   contents: read
 jobs:
-  fill:
-    name: fill (${{ matrix.os }})
+  prof:
+    name: prof (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-    defaults: {run: {shell: bash, working-directory: rules_dart}}
-    steps: &setup
+        include:
+          - {name: gazelle-linux, os: ubuntu-latest, dir: e2e/gazelle, run: "bazel test //:all"}
+          - {name: gazelle-win, os: windows-latest, dir: e2e/gazelle, run: "bazel test //:all"}
+          - {name: gazelle-run, os: ubuntu-latest, dir: e2e/gazelle, run: "bazel build //:gazelle"}
+          - {name: hooks, os: ubuntu-latest, dir: e2e/build_hooks, run: "bazel test //..."}
+          - {name: ext, os: ubuntu-latest, dir: e2e/ext_exemplar, run: "bazel test //..."}
+          - {name: smoke-win, os: windows-latest, dir: e2e/smoke, run: "bazel test //..."}
+    defaults: {run: {shell: bash}}
+    steps:
       - uses: actions/checkout@v7
       - if: runner.os == 'Linux'
+        working-directory: rules_dart
         run: .github/scripts/enable_linux_sandbox.sh
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
@@ -29,81 +36,29 @@ jobs:
           external-cache: false
           repository-cache: false
           cache-save: false
-          bazelrc: |
-            common --color=yes
-            common --enable_bzlmod=true
-      - if: runner.os == 'Linux'
-        run: |
-          mkdir -p /home/runner/.cache/bazel-disk
-          printf '\n%s\n' "build --disk_cache=/home/runner/.cache/bazel-disk" >> ~/.bazelrc
-          echo "DC=/home/runner/.cache/bazel-disk" >> "$GITHUB_ENV"
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force "D:/_bazel-disk" | Out-Null
-          Add-Content ~/.bazelrc "`nbuild --disk_cache=D:/_bazel-disk"
-          "DC=/d/_bazel-disk" >> $env:GITHUB_ENV
-      - run: bash ../.github/scripts/ci_fetch_resilience.sh "$HOME/.bazelrc"
-      - name: tools
-        if: github.job == 'fill'
-        run: |
-          set -x
-          export MSYS2_ARG_CONV_EXCL="*"
-          time (cd tools && bazel build //e2e_runner:e2e_runner && bazel shutdown)
-          time (bazel build //dart/runfiles/... && bazel shutdown)
-          time (cd e2e/smoke && bazel test //... && bazel shutdown)
-          time (cd e2e/gazelle && bazel run //:gazelle -- --help >/dev/null 2>&1; bazel shutdown)
-          time (cd dev && bazel build //... && bazel shutdown)
-          du -sm "$DC"; find "$DC" -type f | wc -l
-          time tar -C "$DC" -cf - . | zstd -T0 -3 -q -o "$RUNNER_TEMP/tools.tar.zst"
-          ls -l "$RUNNER_TEMP/tools.tar.zst"
-          find "$DC" -type f -size +5M -exec ls -l {} + | awk '{print "BIG",$5}' | sort -k2 -n -r | head -40
-      - if: github.job == 'fill'
-        uses: actions/upload-artifact@v4
-        with:
-          name: tools-${{ runner.os }}
-          path: ${{ runner.temp }}/tools.tar.zst
-          compression-level: 0
-          retention-days: 1
-      - name: everything in the root workspace
-        if: github.job == 'fill'
-        run: |
-          export MSYS2_ARG_CONV_EXCL="*"
-          bazel test //... || true
-          bazel shutdown
-          du -sm "$DC"; find "$DC" -type f | wc -l
-          time tar -C "$DC" -cf - . | zstd -T0 -3 -q -o "$RUNNER_TEMP/all.tar.zst"
-          ls -l "$RUNNER_TEMP/all.tar.zst"
-      - if: github.job == 'use'
-        uses: actions/download-artifact@v4
-        with:
-          name: tools-${{ runner.os }}
-          path: ${{ runner.temp }}/dl
-      - name: use
-        if: github.job == 'use'
+      - working-directory: rules_dart/${{ matrix.dir }}
         env:
-          WHAT: ${{ matrix.what }}
+          RUN: ${{ matrix.run }}
         run: |
-          set -x
           export MSYS2_ARG_CONV_EXCL="*"
-          time zstd -dc "$RUNNER_TEMP/dl/tools.tar.zst" | tar -C "$DC" -xf -
-          begin=$SECONDS
-          case "$WHAT" in
-            analysis) bazel test --test_output=errors -- //dart/private/tools:analysis_session_test //dart/private/tools:analysis_cache_test ;;
-            fixtures) bazel test --test_output=errors -- //dart/tests/... -//dart/tests:all -//dart/tests/cc_fixture/... -//dart/tests/import_check_export/... ;;
-            ext) cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/ext_exemplar --bazel=bazel ;;
-            gazelle) cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/gazelle --bazel=bazel --command=gazelle_up_to_date --command=gazelle_split_up_to_date --command=test_gazelle ;;
-          esac
-          echo "USED $WHAT $((SECONDS - begin)) s"
-  use:
-    name: use (${{ matrix.os }}, ${{ matrix.what }})
-    needs: fill
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        what: [analysis, fixtures, ext, gazelle]
-    defaults: {run: {shell: bash, working-directory: rules_dart}}
-    steps: *setup
+          P="$RUNNER_TEMP/p.json"
+          $RUN --profile="$P" --noslim_profile --experimental_profile_include_target_label || true
+          python3 - "$P" <<'PY'
+          import json,sys,collections,gzip
+          raw=open(sys.argv[1],"rb").read()
+          ev=json.loads(gzip.decompress(raw) if raw[:2]==b"\x1f\x8b" else raw)["traceEvents"]
+          tot=collections.Counter(); n=collections.Counter()
+          rows=[]; end=0
+          for e in ev:
+              if e.get("ph")!="X": continue
+              c=e.get("cat",""); d=e.get("dur",0)/1e6; t=e["ts"]/1e6
+              end=max(end,t+d)
+              if c=="action processing":
+                  m=e.get("args",{}).get("mnemonic","?"); tot[m]+=d; n[m]+=1
+                  if d>8: rows.append((d,t,m,e["name"][:90]))
+              elif c in ("critical path component",): print(f"CP {t:7.1f} {d:6.1f} {e['name'][:110]}")
+              elif d>8 and ("repo" in c.lower() or "fetch" in c.lower() or "phase" in c.lower()): print(f"{c:28} {t:7.1f} {d:6.1f} {e['name'][:110]}")
+          print("END",round(end,1))
+          for m,d in tot.most_common(25): print(f"SUM {d:7.1f} {n[m]:5} {m}")
+          for r in sorted(rows,reverse=True)[:40]: print("LONG %6.1f at %6.1f %s %s"%r)
+          PY
