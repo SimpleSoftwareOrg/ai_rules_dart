@@ -333,6 +333,8 @@ and no Gradle runs in a build. See [docs/android-model.md](docs/android-model.md
 
 ### iOS native (SwiftPM) dependencies
 
+An app whose plugins use SwiftPM packages is best built from a model that SwiftPM itself evaluated (`bazel run //:swiftpm_pin`, `flutter.pub(swiftpm_model = ...)`): it needs no digest by hand and builds packages that the reader below refuses, such as those with resources or binary targets. See [iOS plugins with Swift Package Manager](docs/swiftpm-user-guide.md). The rest of this section is the way without a model.
+
 An iOS app's SwiftPM pins (`ios/.../xcshareddata/swiftpm/Package.resolved`, versions 2 and 3) become one spoke repository per pin, holding the pinned sources and a BUILD file translated from the package's `Package.swift`:
 
 ```starlark
