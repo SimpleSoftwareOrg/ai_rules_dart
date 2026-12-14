@@ -44,7 +44,7 @@ import 'package:analyzer/src/dart/analysis/driver.dart';
 import 'package:analyzer/src/dart/analysis/driver_based_analysis_context.dart';
 import 'package:analyzer/src/dart/analysis/file_content_cache.dart';
 import 'package:analyzer/src/dart/analysis/file_state.dart'
-    show FileKind, FileState, LibraryFileKind, PartIncludeWithFile, PartFileKind;
+    show FileKind, FileState, LibraryFileKind, PartIncludeWithFile;
 import 'package:analyzer/src/dart/analysis/library_context.dart'
     show LibraryContext;
 import 'package:analyzer/src/dart/analysis/library_graph.dart'
@@ -1341,6 +1341,10 @@ typedef _SummaryOpened = ({
   final String packagesPath = p.normalize(p.absolute(args.single('packages')));
   final String packagesDir = p.dirname(packagesPath);
   final List<String> normSources = _normSources(sources, packagesDir);
+  final libUris = <String>[
+    for (var i = 0; i < normSources.length; i++)
+      if (!_isPart(normSources[i])) uris[i],
+  ];
   final String sdkPath = p.normalize(p.absolute(args.single('sdk')));
   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
   final summaryPaths = <String>[
@@ -1443,10 +1447,6 @@ typedef _SummaryOpened = ({
     );
     _giveSummaryManifests(driver);
   }
-  final libUris = <String>[
-    for (var i = 0; i < normSources.length; i++)
-      if (!_isPart(driver, normSources[i])) uris[i],
-  ];
   cache.timing?.lap('open');
   return (
     opened: (
@@ -1553,7 +1553,7 @@ Future<int> _finishStagedSummary(
   _prepareLibraryContext(driver);
   try {
     for (final path in normSources) {
-      if (!_isPart(driver, path)) loadLibrary(driver, path);
+      if (!_isPart(path)) loadLibrary(driver, path);
     }
   } on LinkFailure catch (e, stackTrace) {
     errSink
@@ -1963,10 +1963,15 @@ final class _FileAwareInSummaryUriResolver extends UriResolver {
   }
 }
 
-/// Whether the Dart file at [path] is a `part` of a library, rather than one,
-/// as [driver] parsed it.
-bool _isPart(AnalysisDriver driver, String path) =>
-    driver.fsState.getFileForPath(path).kind is PartFileKind;
+/// Whether the Dart file at [path] is a `part` of a library, rather than one.
+bool _isPart(String path) {
+  final CompilationUnit unit = parseString(
+    content: File(path).readAsStringSync(),
+    path: path,
+    throwIfDiagnostics: false,
+  ).unit;
+  return unit.directives.any((d) => d is PartOfDirective);
+}
 
 /// Resolves a `--source` argument against [project], normalizing separators
 /// and re-anchoring symlinked ancestor prefixes to [project].
@@ -3905,7 +3910,6 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
     final p.Context ctx = pathContext;
     final String norm = _norm(ctx, rawPath);
     if (ctx.style != p.context.style ||
-        allowedFiles.contains(norm) ||
         ctx.equals(primaryRoot, norm) ||
         ctx.isWithin(primaryRoot, norm)) {
       return norm;
