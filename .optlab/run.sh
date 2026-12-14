@@ -1,27 +1,17 @@
 #!/usr/bin/env bash
-# L2 run 2: what the aspect registers for every target. s1: summary actions without the SDK files an AOT tool does not read;
-# s3: the fix action in an aspect only dart_fix applies.
+# L2 clean-up: placement code of project_staging.bzl that only its own test called. Same actions before and after, tests green.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
-F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; export ARMS="base s1 s3"
-arm base; arm s1 s1; arm s3 s3
-gen big --libraries=2000 --shape=deep
-gen small --libraries=600 --shape=deep --lines=60000
-X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format)
-for a in $ARMS; do (cd "$W/$a-big" && for i in 1 2; do bazel --host_jvm_args=-Xmx3500m build --nobuild --noshow_progress --define=bench_salt=s$i "${X[@]}" //... 2>&1 | tail -3; done); done
-python3 "$F" analysis-2000 analysis 10 base="$W/base-big" s1="$W/s1-big" s3="$W/s3-big"
-say "actions registered for //l1/p1_0 with its closure:"
-for a in $ARMS; do (cd "$W/$a-big" && say "$a: $(bazel aquery --noshow_progress "${X[@]}" --output=summary 'deps(//l5/...)' 2>/dev/null | grep -E 'DartFix|DartAnaly|DartFormat|FileWrite|total' | tr '\n' ' ')"; bazel shutdown); done
-export GROUPS_=+dart_analyze
-for a in base s1; do (cd "$W/$a-small" && bazel --host_jvm_args=-Xmx3500m build --noshow_progress --profile="$OUT/cold-$a.gz" "${X[0]}" --output_groups=+dart_analyze //... 2>&1 | tail -4); say "cold $a"; profile_table "$OUT/cold-$a.gz"; done
-python3 "$F" restart-600 restart 7 base="$W/base-small" s1="$W/s1-small"
-python3 "$F" touch-all-600 touch-all 7 base="$W/base-small" s1="$W/s1-small"
-python3 "$F" noop-600 noop 7 base="$W/base-small" s1="$W/s1-small"
-# The same files come out, and nothing undeclared is read: the s1 actions once more, each in a sandbox of its own.
-for a in base s1; do (cd "$W/$a-small" && bazel shutdown && (cd bazel-bin && find . \( -name '*.sum' -o -name '*.summary.digest' -o -name '*.summary.unused_inputs' -o -name '*.analyzed' \) | sort | xargs sha256sum) > "$OUT/outputs-$a.txt"); done
-say "outputs: $(wc -l < "$OUT/outputs-base.txt") files, $(diff "$OUT/outputs-base.txt" "$OUT/outputs-s1.txt" | grep -c '^[<>]' || true) lines differ"
-(cd "$W/s1-small" && echo "// sandbox" >> l1/p1_0/lib/x.dart && bazel build --noshow_progress --strategy=DartAnalyze=linux-sandbox --strategy=DartAnalyzerSummary=linux-sandbox "${X[0]}" --output_groups=+dart_analyze --disk_cache= --define=x=1 //l0/... //l1/... 2>&1 | tail -5) | tee -a "$GITHUB_STEP_SUMMARY"
-for a in s1 s3; do
-  say "tests of $a"
-  (cd "$GITHUB_WORKSPACE/arm-$a/rules_dart" && bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("analy|aot_tools|fix", tests(//dart/tests:all))' 2>/dev/null | head -80) 2>&1 | tail -25; bazel shutdown) | tee -a "$GITHUB_STEP_SUMMARY" || true
+T='//dart/tests:all + //dart/tests/pc_fixture:all + //dart/tests/corpus:all + //dart/tests/format_run_fixture:all'
+for a in "$BASE" "$HEAD"; do
+  n=$(basename "$a"); cd "$a/rules_dart"
+  # Everything those rules register: command lines, inputs and the text of every written file.
+  Q="$(bazel query --noshow_progress "kind('dart_format|dart_web_application|dart_web_binary|_dart_web.* rule', $T)" 2> "$OUT/query-$n.err" || true)"
+  say "$n: $(echo "$Q" | wc -l) targets: $(echo $Q | head -c 600)"
+  bazel aquery --noshow_progress --include_param_files --include_file_write_contents --output=text "set($(echo $Q))" 2> "$OUT/aquery-$n.err" | sed -E 's/ActionKey: .*//' > "$OUT/aquery-$n.txt" || tail -5 "$OUT/aquery-$n.err"
+  say "$n: $(grep -c '^action ' "$OUT/aquery-$n.txt") actions, sha256 $(sha256sum < "$OUT/aquery-$n.txt" | head -c 16)"
 done
+diff "$OUT/aquery-base.txt" "$OUT/aquery-head.txt" | head -40 | tee -a "$GITHUB_STEP_SUMMARY" || true
+cd "$HEAD/rules_dart"
+bazel test --noshow_progress --keep_going $(bazel query --noshow_progress "filter('staging|format|web|layout|analy|fix', tests($T))" 2>/dev/null) 2>&1 | tail -70 | tee -a "$GITHUB_STEP_SUMMARY"
+wc -l "$BASE"/rules_dart/dart/private/{project_staging,analyze_targets}.bzl "$HEAD"/rules_dart/dart/private/{project_staging,analyze_targets}.bzl "$BASE"/rules_dart/dart/tests/project_staging_test.bzl "$HEAD"/rules_dart/dart/tests/project_staging_test.bzl

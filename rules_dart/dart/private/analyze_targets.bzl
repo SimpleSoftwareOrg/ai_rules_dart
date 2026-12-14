@@ -93,13 +93,12 @@ def _wrapper_options(excluded):
             lines.append('    - "%s"' % path)
     return "\n".join(lines) + "\n"
 
-def stage_config_project(ctx, config, packages, files, own, name, sdk_version, opts = None):
+def stage_config_project(ctx, config, name, sdk_version):
     """Stages a project holding every options file `config` lists.
 
-    The one place a project is laid out for options to be found in: the
-    `dart_analyze` aspect stages its target here, and `dart_format` stages the
-    same options here for `bazel run`, so a check and a run cannot see
-    different settings for the same file. Every listed `analysis_options.yaml`
+    `dart_format` stages the options here for `bazel run`, at the paths the
+    `dart_analyze` aspect's `project_layout` gives them, so a check and a run
+    cannot see different settings for the same file. Every listed `analysis_options.yaml`
     sits at its workspace path under `src/`, with the packages its `include:`s
     resolve against, and the wrapper above them all ends the walk up for
     options inside the project.
@@ -107,36 +106,18 @@ def stage_config_project(ctx, config, packages, files, own, name, sdk_version, o
     Args:
       ctx: The rule or aspect context (must carry `COPY_TO_DIRECTORY_TOOLCHAINS`).
       config: The `DartAnalysisConfigInfo` to stage.
-      packages: `DartPackageInfo` records the staged files need, besides the
-        config's own.
-      files: Files to stage besides the config's.
-      own: The Files being checked; everything else staged is excluded from
-        analysis, but for the options files above one of them.
       name: Prefix for the staged paths.
       sdk_version: The toolchain SDK's version, the staged SDK constraint of a
         package that states no `language_version`.
-      opts: `struct(copy_external, all_packages_named)` forwarded to
-        `stage_dart_project`. The aspect's actions pass
-        `(False, ...)`; `dart_format` keeps the `(True, False)` default by
-        passing None, since its project is read from runfiles. The
-        summary-mode analysis passes `all_packages_named = True`, whose
-        staged config must name every package of the closure even though
-        only the target's own files are staged.
 
     Returns:
       The `stage_dart_project` struct.
     """
-    copy_external = opts.copy_external if opts else True
-    all_packages_named = opts.all_packages_named if opts else False
-    packages = merge_package_records(packages + config.packages)
-    staged_files = files + config.files + config.options_files
-    own_paths = [f.short_path for f in own]
-    own_set = {f.path: True for f in own}
-
+    packages = merge_package_records(config.packages)
     staged = stage_dart_project(
         ctx,
         packages,
-        staged_files,
+        config.files + config.options_files,
         staging = struct(
             extra_proj_files = {
                 "pubspec.yaml": pubspec_stub(packages, sdk_version = sdk_version),
@@ -144,25 +125,10 @@ def stage_config_project(ctx, config, packages, files, own, name, sdk_version, o
             name = name,
             sdk_version = sdk_version,
         ),
-        copy_external = copy_external,
-        all_packages_named = all_packages_named,
     )
 
-    # Everything else under `src/` is there to resolve against, and excluded —
-    # except the options files above one of the own files. Their own
-    # diagnostics (an `include:` that does not resolve, an unknown lint)
-    # belong to every target whose files they may govern, and to no other.
-    governing = {
-        f.path: True
-        for f in config.options_files
-        if [p for p in own_paths if _is_under_dir(p, f.short_path.rpartition("/")[0])]
-    }
-    excluded = {}
-    for f in staged.src_files:
-        if f.short_path.startswith("../") or f.path in own_set or f.path in governing:
-            continue
-        excluded["src/" + f.short_path] = True
-    excluded = sorted(excluded.keys()) + staged.stub_paths
+    # Nothing here is checked, so all of `src/` is excluded.
+    excluded = sorted({"src/" + f.short_path: True for f in staged.src_files}.keys()) + staged.stub_paths
 
     options_file = ctx.actions.declare_file(name + ".proj/" + _OPTIONS_BASENAME)
     ctx.actions.write(output = options_file, content = _wrapper_options(excluded))
