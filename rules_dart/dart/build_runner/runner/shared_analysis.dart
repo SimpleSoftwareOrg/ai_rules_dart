@@ -2,7 +2,7 @@
 ///
 /// The pub hub copies this file to `build_runner/lib/analysis.dart` for a lock
 /// with a `build_runner` and an `analyzer` it is known to work with
-/// (`build_runner_shares_analysis` in `build_runner.bzl`), and
+/// (`shares_analysis` in `private/versions.bzl`), and
 /// `own_analysis.dart` for every other lock.
 library;
 
@@ -38,9 +38,17 @@ import 'package:pub_semver/pub_semver.dart';
 /// and linked. The analyzer keys it by content: the key of a library covers the
 /// text of its files, whether each exists, their URIs, language versions and
 /// features, and the same of every library below. So a target finds what another
-/// one computed only where it would compute the same. The exception is the
-/// SDK: the keys name its libraries and not what is in them, so each SDK
-/// summary has a store of its own.
+/// one computed where it would compute the same, with two exceptions:
+///
+/// - The SDK: the keys name its libraries and not what is in them, so each SDK
+///   summary has a store of its own.
+/// - A library with a `part` whose file is missing: the key covers the parts
+///   that are there and not which one is missing. If `a.dart` and `b.dart` are
+///   its parts, one of them is missing, and the same declarations move from one
+///   to the other, what was computed before the move is used after it, and a
+///   builder may order the members as before. Such a library does not compile,
+///   and the result is right again once it does. Nothing here can tell: a
+///   generated part is missing, too, until its builder has run.
 class TargetAnalysis {
   /// Whether targets use what was computed for another one.
   static const isShared = true;

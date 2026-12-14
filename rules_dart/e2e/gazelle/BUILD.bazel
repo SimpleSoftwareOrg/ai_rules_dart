@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")
 load("@rules_dart//dart:defs.bzl", "dart_test")
 
@@ -41,4 +42,14 @@ dart_test(
     data = _SAMPLES + [":gazelle_bin"],
     main = "gazelle_test.dart",
     deps = ["@rules_dart//dart/runfiles"],
+)
+
+# Fails when the lock moves to a `build_runner` or `analyzer` for which the
+# targets of a worker do not share what the analyzer computed.
+diff_test(
+    name = "shares_analysis_test",
+    size = "small",
+    failure_message = "rules_dart/e2e/gazelle/app/pubspec.lock has a `build_runner` or `analyzer` that is not listed in rules_dart/dart/build_runner/private/versions.bzl, so code generation is slower with it. How to check and add a version: rules_dart/docs/CHORES, section 'build_runner and analyzer Versions'.",
+    file1 = "@pub_deps//build_runner:lib/analysis.dart",
+    file2 = "@rules_dart//dart/build_runner:runner/shared_analysis.dart",
 )

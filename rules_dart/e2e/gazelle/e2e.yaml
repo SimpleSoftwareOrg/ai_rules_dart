@@ -27,4 +27,4 @@ commands:
   # `dart run build_runner build` (reference/app).
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 8
+    min_tests_executed: 9

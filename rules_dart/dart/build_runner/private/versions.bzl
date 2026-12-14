@@ -3,9 +3,9 @@
 visibility(["//dart/..."])
 
 # The versions `runner/shared_analysis.dart` is known to work with: it compiles
-# with them, and these analyzers key what they store by content. Before adding
-# an analyzer, read what `LibraryCycle`, `FileState` and `AnalysisDriver` put in
-# the keys. A list and not a range, so a new version is not taken on trust.
+# with them, and these analyzers key what they store by content. A list and not a
+# range, so a new version is not taken on trust. How to check and add one:
+# docs/CHORES.md, "build_runner and analyzer Versions".
 _SHARED_BUILD_RUNNER = ["2.16.1", "2.16.2", "2.17.1"]
 _SHARED_ANALYZER = ["14.1.0", "14.3.0", "14.4.0", "14.5.0", "14.6.0", "14.7.0"]
 

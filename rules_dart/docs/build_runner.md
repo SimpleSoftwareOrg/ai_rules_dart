@@ -416,6 +416,10 @@ Other checks:
 - Targets share analysis with `build_runner` 2.16.1, 2.16.2 and 2.17.1 together
   with `analyzer` 14.1.0 or 14.3.0 to 14.7.0. Each worker keeps up to 512 MB of
   it per SDK summary.
+- If a library names a `part` whose file is missing, and you move declarations
+  from another part into that file or back, a worker may keep the old order of
+  the generated members. Such a library does not compile; the file is right
+  again once every part is there.
 - Post-process builders that write new files are untested.
 
 ## Migration

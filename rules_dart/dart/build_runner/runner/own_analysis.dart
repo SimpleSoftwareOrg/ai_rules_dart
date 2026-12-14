@@ -2,7 +2,7 @@
 ///
 /// The pub hub copies this file to `build_runner/lib/analysis.dart` for a lock
 /// whose `build_runner` or `analyzer` is not one `shared_analysis.dart` is
-/// known to work with (`build_runner_shares_analysis` in `build_runner.bzl`).
+/// known to work with (`shares_analysis` in `private/versions.bzl`).
 library;
 
 import 'package:build/build.dart';

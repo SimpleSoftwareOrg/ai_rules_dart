@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@rules_dart//dart:defs.bzl", "build_runner_sdk_summary")
 
 # The SDK summary for packages that import Flutter: the Dart SDK plus the
@@ -7,4 +8,14 @@ build_runner_sdk_summary(
     embedder = "@flutter_sky_engine//:sky_engine",
     runner = "@build_deps//build_runner:runner",
     visibility = ["//visibility:public"],
+)
+
+# Fails when the lock moves to a `build_runner` or `analyzer` for which the
+# targets of a worker do not share what the analyzer computed.
+diff_test(
+    name = "shares_analysis_test",
+    size = "small",
+    failure_message = "rules_flutter/e2e/build_runner/go_router_pkg/pubspec.lock has a `build_runner` or `analyzer` that is not listed in rules_dart/dart/build_runner/private/versions.bzl, so code generation is slower with it. How to check and add a version: rules_dart/docs/CHORES, section 'build_runner and analyzer Versions'.",
+    file1 = "@build_deps//build_runner:lib/analysis.dart",
+    file2 = "@rules_dart//dart/build_runner:runner/shared_analysis.dart",
 )
