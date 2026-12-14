@@ -1,14 +1,14 @@
 // Generates a `package_config.json` for one kernel module from its closure's
 // package records, either through this binary or, as the module compiler does
-// for every library module, through `materializePackageConfig` on a worker
-// request.
+// for every library module, through `takePackageConfig` on a worker request.
 //
 // A chain of N `dart_library` targets used to format N package records into a
 // JSON string in Starlark once per target, then to run one process per target
 // to write it. The rule now passes the transitive records as `--record`
 // arguments of the module request (`args.add_all` with `map_each`, expanded at
-// execution) and the module worker writes the file it compiles against, so
-// analysis holds only a depset reference and no extra action runs.
+// execution) and the module worker keeps the config in memory for the compile,
+// so analysis holds only a depset reference, no extra action runs and no module
+// leaves a file as long as its closure behind.
 //
 // The bytes match `generate_stable_package_config` in `dart/private/common.bzl`
 // called with every package kept (as `kernel_package_config` calls it): one
@@ -25,8 +25,8 @@
 import 'dart:io';
 
 /// The record argument, once per package record in closure order. A worker
-/// request names its records with it too; the module compiler writes the file
-/// its `--packages-file` names from them.
+/// request names its records with it too; the module compiler reads the config
+/// they describe at the path its `--packages-file` names.
 const _recordFlag = '--record';
 
 /// The worker request's package config path.
@@ -90,14 +90,18 @@ String buildPackageConfig(List<PackageRecord> records, String scheme) {
       '${entries.join(',\n')}\n  ]\n}\n';
 }
 
-/// Removes the `--record` arguments from [args] and, when there were
-/// any, writes the `--packages-file` they describe, under the
-/// `--multi-root-scheme` the same request names.
+/// Removes the `--record` arguments from [args] and, when there were any,
+/// builds the config they describe, under the `--multi-root-scheme` the same
+/// request names.
 ///
-/// Returns the remaining arguments, or null with a message in [log] when
-/// records came without either flag. A request without records is returned
-/// untouched and no file is written.
-List<String>? materializePackageConfig(List<String> args, StringBuffer log) {
+/// Returns the remaining arguments and the config's content (null for a
+/// request without records, whose arguments are returned untouched), or null
+/// with a message in [log] when records came without `--packages-file`, the
+/// path they are read at, or without the scheme.
+({List<String> args, String? config})? takePackageConfig(
+  List<String> args,
+  StringBuffer log,
+) {
   final rest = <String>[];
   final records = <PackageRecord>[];
   for (var i = 0; i < args.length; i++) {
@@ -107,7 +111,7 @@ List<String>? materializePackageConfig(List<String> args, StringBuffer log) {
       rest.add(args[i]);
     }
   }
-  if (records.isEmpty) return args;
+  if (records.isEmpty) return (args: args, config: null);
   final int file = rest.indexOf(_packagesFlag);
   final int scheme = rest.indexOf(_schemeFlag);
   if (file < 0 ||
@@ -119,9 +123,18 @@ List<String>? materializePackageConfig(List<String> args, StringBuffer log) {
     );
     return null;
   }
-  File(rest[file + 1])
-      .writeAsStringSync(buildPackageConfig(records, rest[scheme + 1]));
-  return rest;
+  return (args: rest, config: buildPackageConfig(records, rest[scheme + 1]));
+}
+
+/// [takePackageConfig], with the config written to the `--packages-file`.
+List<String>? materializePackageConfig(List<String> args, StringBuffer log) {
+  final taken = takePackageConfig(args, log);
+  if (taken == null) return null;
+  if (taken.config case final String config) {
+    final int file = taken.args.indexOf(_packagesFlag);
+    File(taken.args[file + 1]).writeAsStringSync(config);
+  }
+  return taken.args;
 }
 
 /// Expands `@file` arguments, one record per line, as Bazel writes them.

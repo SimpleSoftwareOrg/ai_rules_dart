@@ -852,12 +852,13 @@ def _kmod_declare_outputs(ctx, output, packages, scheme, unused_inputs):
 
     `packages` is either the deduplicated record list (an executable's entry or
     a test fixture, written inline as before) or an `(own_records, transitive)`
-    pair (a library module, whose worker writes the file from request
-    arguments, so analysis never flattens the closure or formats the JSON in
-    Starlark and no action of its own runs).
+    pair (a library module, whose worker builds the config in memory from
+    request arguments, so analysis never flattens the closure or formats the
+    JSON in Starlark and no such file exists: `package_config` is None).
     """
-    package_config = ctx.actions.declare_file(output.basename + ".package_config.json", sibling = output)
+    package_config = None
     if type(packages) != "tuple":
+        package_config = ctx.actions.declare_file(output.basename + ".package_config.json", sibling = output)
         ctx.actions.write(output = package_config, content = kernel_package_config(packages, scheme = scheme))
     excluded = ctx.actions.declare_file(output.basename + ".vm_excluded.txt", sibling = output)
     if unused_inputs:
@@ -1004,9 +1005,12 @@ def _kmod_args(ctx, args, request):
     """
     args.add("--target", request.target)
     args.add("--dart-sdk-summary", request.platform)
-    args.add("--packages-file", request.package_config)
     if request.package_records != None:
+        # The path the worker reads the config it builds from the records at: no such file exists.
+        args.add("--packages-file", request.output.path + ".package_config.json")
         add_package_records(args, request.package_records)
+    else:
+        args.add("--packages-file", request.package_config)
     args.add("--multi-root", ".")
     args.add("--multi-root", ctx.bin_dir.path)
     args.add("--multi-root-scheme", request.scheme)
@@ -1208,7 +1212,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     if options.native_assets != None:
         direct_inputs.append(options.native_assets)
     if package_records == None:
-        # An inline-written config is an input; a worker-written one is an output.
+        # An inline-written config is an input; the worker builds the other in memory.
         direct_inputs.append(package_config)
     exec_tc = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN] if EXEC_TOOLS_TOOLCHAIN in ctx.toolchains else None
     mnemonic = kernel_mnemonic(inputs.sources)
@@ -1231,7 +1235,6 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         outputs = [outputs.output, excluded] + [f for f in [
             unused_inputs_list,
             outputs.koutline,
-            package_config if package_records != None else None,
         ] if f] + (library_digests.files if library_digests != None else []),
         unused_inputs_list = unused_inputs_list,
         mnemonic = mnemonic,

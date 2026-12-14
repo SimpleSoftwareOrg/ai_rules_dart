@@ -31,12 +31,13 @@ def _chain_no_config_action_test_impl(ctx):
     records = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--record"]
     names = [r.split("|")[0] for r in records]
     asserts.equals(env, sorted(ctx.attr.want_packages), sorted(names), "the module worker request names the packages its sources may import")
-    asserts.true(env, "--packages-file" in argv, "the module worker request names the config it writes")
+    asserts.true(env, "--packages-file" in argv, "the module worker request names the config it builds")
     outputs = [f.basename for f in kernel_actions[0].outputs.to_list()]
-    asserts.true(
+    asserts.equals(
         env,
-        [o for o in outputs if o.endswith(".package_config.json")] != [],
-        "the module action declares the package config as its output",
+        [],
+        [o for o in outputs if o.endswith(".package_config.json")],
+        "no module action writes a package config: the worker keeps it in memory",
     )
     return analysistest.end(env)
 
