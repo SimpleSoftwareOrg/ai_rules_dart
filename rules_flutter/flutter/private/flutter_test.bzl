@@ -284,9 +284,10 @@ def test_coverage_libraries(package_name, lib_root, main, srcs):
     return libraries
 
 def _flutter_test_run(ctx, artifacts, native_assets):
-    # The entrypoint's own `@Tags`, extracted at build time (see
-    # `extract_library_tags_action`): the runner injects them as the root
-    # group's metadata, so they inherit down to every test in the suite.
+    # The entrypoint's own `@Tags`, which the runner injects as the root group's
+    # metadata, so they inherit down to every test in the suite. The runner reads
+    # them off `main`; the JSON is for `flutter_prebuilt_test` only, so the action
+    # runs when the output group is asked for.
     library_tags = extract_library_tags_action(ctx, ctx.file.main)
 
     # The test run itself: the executable symlink, the `FLUTTER_TEST_*` env and
@@ -298,7 +299,7 @@ def _flutter_test_run(ctx, artifacts, native_assets):
             dill = artifacts.kernel_dill,
             base_dill = artifacts.base_dill,
             assets_dir = artifacts.flutter_assets,
-            library_tags = library_tags,
+            library_tags = ctx.file.main,
         ),
         selection = _make_test_selection(
             test_path = ctx.file.main.short_path,

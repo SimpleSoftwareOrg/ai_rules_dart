@@ -42,6 +42,7 @@ import 'dart:typed_data';
 import 'package:runfiles/runfiles.dart';
 
 import 'bazel_test_protocol.dart';
+import 'extract_library_tags.dart' show TagsParseException, extractLibraryTags;
 import 'flutter_test_coverage.dart' as coverage;
 import 'run_home.dart' as run_home;
 import 'test_support.dart';
@@ -207,12 +208,19 @@ void main(List<String> args) async {
     stderr.writeln('flutter_test runner: ${e.message}');
     exit(64);
   }
-  // The suite's library-level `@Tags`, extracted at build time: sent in the
-  // handshake below so the test isolate's root group carries them, as
-  // `test_core` sends `parseMetadata`'s result.
+  // The suite's library-level `@Tags`, read off the test's `main` here, or at
+  // build time for a prebuilt kernel: sent in the handshake below so the test
+  // isolate's root group carries them, as `test_core` sends `parseMetadata`'s
+  // result.
   final Set<String> libraryTags;
   try {
-    libraryTags = readLibraryTags(Platform.environment, r.rlocation);
+    final String? source = Platform.environment['FLUTTER_TEST_LIBRARY_TAGS'];
+    libraryTags = source != null && source.endsWith('.dart')
+        ? extractLibraryTags(File(r.rlocation(source)).readAsStringSync())
+        : readLibraryTags(Platform.environment, r.rlocation);
+  } on TagsParseException catch (e) {
+    stderr.writeln('flutter_test runner: $path:${e.line}: ${e.message}');
+    exit(64);
   } on FormatException catch (e) {
     stderr.writeln('flutter_test runner: ${e.message}');
     exit(64);
