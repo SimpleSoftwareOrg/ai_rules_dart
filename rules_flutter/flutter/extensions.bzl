@@ -417,6 +417,12 @@ def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_r
         flutter_version = selected,
         sdk_source = source_label,
     )
+    flutter_assets_tool_repo(
+        name = name + "_assets_tool_runtime",
+        flutter_version = selected,
+        sdk_source = source_label,
+        runtime_only = True,
+    )
     return struct(version = selected, local_path = "", source_label = source_label)
 
 def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, darwin_sdk):

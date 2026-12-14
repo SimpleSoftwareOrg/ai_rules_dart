@@ -627,6 +627,7 @@ def _write_engine_artifacts_build(
         exe_suffix = exe_suffix,
         linux_sysroot_attr = linux_sysroot_attr,
         prebuilt_tools = repr("@" + prebuilt_repo if prebuilt_repo else None),
+        assets_tool_files = "_runtime" if prebuilt_repo else "",
         prebuilt_assets_tool = repr("@%s//:assets_tool" % prebuilt_repo if prebuilt_repo else None),
         const_finder_attr = '    const_finder = ":%s",\n' % CONST_FINDER_FILE if const_finder else "",
     )
@@ -773,7 +774,7 @@ flutter_assets_tool(
     compile_files = ":compile_files",
     dart = "dart-sdk/bin/{dart_bin}",
     prebuilt = {prebuilt_assets_tool},
-    sources = "@{user_repo_name}_assets_tool//:sources",
+    sources = "@{user_repo_name}_assets_tool{assets_tool_files}//:sources",
     version = "{flutter_version}",
     visibility = ["//visibility:public"],
 )
