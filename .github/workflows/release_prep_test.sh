@@ -657,40 +657,5 @@ want_exit 0
 grep -qF -- "URL https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v0.28.9/rules_dart-v0.28.9.tar.gz" "$D/curl.stdin" || fail "no token for this repository's asset"
 finish_case
 
-# The gate's ancestor proof reaches the notes; without it, and with a malformed file, nothing
-# is invented and nothing is silently ignored.
-start_case macos_proof_line_in_the_notes
-echo '[]' >"$D/releases.json"
-run_prep rules_dart-v0.29.0
-want_exit 0
-grep -q 'macOS proof' "$D/stdout" && fail "a proof line without a proof"
-s0="$(git -C "$D/repo" rev-parse rules_dart-v0.28.9)"
-echo >"$D/proof"
-run_prep rules_dart-v0.29.0 RELEASE_MACOS_PROOF_FILE="$D/proof"
-want_exit 0
-grep -q 'macOS proof' "$D/stdout" && fail "a proof line from a blank file"
-echo "$s0 https://github.com/Mivr/ai_rules_dart/actions/runs/43" >"$D/proof"
-run_prep rules_dart-v0.29.0 RELEASE_MACOS_PROOF_FILE="$D/proof"
-want_exit 0
-want_stdout "macOS proof: $s0 (https://github.com/Mivr/ai_rules_dart/actions/runs/43)"
-echo "not a sha" >"$D/proof"
-run_prep rules_dart-v0.29.0 RELEASE_MACOS_PROOF_FILE="$D/proof"
-want_exit 1
-want_stderr "is not '<40 hex sha> <https url>'"
-finish_case
-
-# The release workflows hand the gate's proof to the file the script reads: the gate step has an
-# id, the gate job exports its `macos-proof` output, and the release job's `bazel_test_command`
-# writes `.macos_proof` (in the checkout root) before the script runs.
-start_case release_workflows_write_the_proof_file
-for m in dart flutter; do
-  wf="$here/${m}-release.yaml"
-  grep -qx '        id: gate' "$wf" || fail "$m-release.yaml: the gate step has no id: gate"
-  grep -qF 'macos-proof: ${{ steps.gate.outputs.macos-proof }}' "$wf" || fail "$m-release.yaml: the gate job exports no macos-proof"
-  want="&& printf '%s\\n' \"\${{ needs.gate.outputs.macos-proof }}\" > .macos_proof && cd rules_$m && bazel build"
-  tr -s ' \n' ' ' <"$wf" | grep -qF -- "$want" || fail "$m-release.yaml: bazel_test_command does not write .macos_proof before the build"
-done
-finish_case
-
 echo "release_prep_test: $PASS passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]

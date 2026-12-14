@@ -1,4 +1,7 @@
 name: Dart CI
+# A cold run, which restores no cache and runs every job of the release proof, says so in its title: release_gate.sh
+# takes no other run as a proof.
+run-name: "${{ (github.event_name == 'schedule' || inputs.uncached) && 'Dart CI (cold)' || '' }}"
 # Controls when the action will run.
 on:
   # Push runs only on main: a branch with a PR gets the pull_request run, and
@@ -13,13 +16,12 @@ on:
   # A `schedule` run never restores or saves any Bazel cache (see the
   # `schedule` branches on every cache input below), so this is the cold,
   # uncached run: every test job re-executes instead of replaying the disk
-  # cache. Tag runs (release dispatches), branch and PR pushes stay cached;
-  # `uncached` dispatches run cold too.
+  # cache. `uncached` dispatches run cold too.
   schedule:
     - cron: "0 9 * * *"
   # Allows you to run this workflow manually from the Actions tab. The release
-  # gate (release.yaml) dispatches it on a tag, with caches, when no passing
-  # nightly run exists. Pass `uncached: true` for a cold run.
+  # gate (release_gate.sh) dispatches it on a tag with `uncached: true`, a cold
+  # run, when no passing nightly run of the commit exists.
   workflow_dispatch:
     inputs:
       uncached:
@@ -107,7 +109,7 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
-          bazelisk-cache: true
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           disk-cache: false
           external-cache: false
           repository-cache: false
@@ -232,8 +234,8 @@ jobs:
   # that touches only the files `changes` lists as inert skips. Where the
   # comments above and below say "job `X`" for one of the merged names, read
   # "the steps of X".
-  # A tag run (release dispatch) runs every job, matrix entry and step below
-  # (with caches): no job skips work on a tag run that the nightly run does.
+  # A tag run (release dispatch) runs every job, matrix entry and step below:
+  # no job skips work on a tag run that the nightly run does.
   test:
     needs: changes
     if: needs.changes.outputs.dart == 'true'
@@ -491,18 +493,18 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
-          bazelisk-cache: true
-          # Branch, PR and tag runs restore every cache below (main pushes
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          # Branch and PR runs restore every cache below (main pushes
           # save). `schedule` runs and
           # `uncached` dispatches restore neither the Bazel disk cache nor
           # the external cache and save nothing, so every test really
-          # executes instead of replaying the disk cache. The
-          # content-addressed repository cache and the bazelisk cache still
-          # restore (every fetch is sha256-pinned).
+          # executes instead of replaying the disk cache. Nor do they restore
+          # the repository cache, whose unpacked repositories Bazel does not
+          # check again, or the bazelisk cache, whose Bazel nobody checks.
           # The disk cache is restored and saved by the steps below instead.
           disk-cache: false
           external-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          repository-cache: ${{ github.event_name != 'schedule' && (github.ref_type == 'tag' || !inputs.uncached) }}
+          repository-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           # Only main saves: a branch restores main's keys, and the gate's ci/
           # candidate saves duplicated them (7 GB on 2026-11-04), evicting main's
           # under the 10 GB repository cache limit.
@@ -1419,12 +1421,12 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
-          bazelisk-cache: true
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           # No disk cache (CI-01): the per-shard entries a main push saved
           # were evicted before the next run read them.
           disk-cache: false
           external-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          repository-cache: ${{ github.event_name != 'schedule' && (github.ref_type == 'tag' || !inputs.uncached) }}
+          repository-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
           cache-version: "3"
           bazelrc: |
@@ -1614,7 +1616,7 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
-          bazelisk-cache: true
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           # Always cold: this job's whole point is executing real macOS
           # actions, so it neither restores nor saves any Bazel cache.
           disk-cache: false
@@ -3029,7 +3031,7 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
-          bazelisk-cache: true
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           # No disk cache and no save (CI-01): `--nocache_test_results` runs
           # every test anyway, and a pull request's saved entries only evicted
           # the entries of main.
@@ -3138,7 +3140,7 @@ jobs:
           restore-keys: prek-v1|${{ runner.os }}|${{ runner.arch }}|${{ env.pythonLocation }}|
       - uses: j178/prek-action@v3.0.1
         with:
-          cache: ${{ github.event_name != 'pull_request' }}
+          cache: ${{ github.event_name == 'push' }}
           # Keep in step with prek in multitool.lock.json
           prek-version: 0.5.5
       # Owner decision 2026-12-14: at most 60 Linux-side and 20 macOS GitHub-hosted jobs at once in this
@@ -3171,7 +3173,7 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
-          bazelisk-cache: true
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           # The same cache policy as the `test` shards: `schedule` runs and
           # `uncached` dispatches restore no disk cache and save nothing.
           disk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached && 'strict' || false }}
@@ -3211,7 +3213,7 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
-          bazelisk-cache: true
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           # Cold on purpose: no disk cache built by another Bazel version.
           disk-cache: false
           repository-cache: false
@@ -3245,7 +3247,7 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
-          bazelisk-cache: true
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           disk-cache: false
           repository-cache: false
           cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
@@ -3288,7 +3290,7 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart/tools
-          bazelisk-cache: true
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           disk-cache: false
           repository-cache: false
           cache-save: false
