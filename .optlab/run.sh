@@ -10,8 +10,8 @@ cd rules_flutter
 Q='filter("swiftpm|apple|ios|macos|xtool|pods|settings", tests(//flutter/tests:all)) + tests(//tests/swiftpm_model/...) + tests(//flutter/private/apple_model/...) + filter("macho|xtool|plist|codesign|native_exe", tests(//flutter/private/tools:all))'
 T=$(bazel query "($Q) except attr(tags, '\bmanual\b', $Q)" 2>/dev/null)
 say "$(wc -w <<< "$T") test targets"
-ttest -k $T 2>&1 | tee "$OUT/test.log" | tail -40
-say "$(grep -E '^Executed|FAILED' "$OUT/test.log" | tr '\n' ';')"
+ttest --skip_incompatible_explicit_targets -k $T 2>&1 | tee "$OUT/dead-code-test.log" | tail -40
+say "$(grep -E '^Executed|FAILED' "$OUT/dead-code-test.log" | tr '\n' ';')"
 bazel build "${BZ[@]}" //flutter/private:swiftpm_resources //flutter/private:swiftpm_manifest //flutter/private:swiftpm_settings
 IOS="--config=linux_analysis --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64"
 P=""; for p in cloud_firestore firebase_auth firebase_core firebase_messaging google_maps_flutter_ios image_picker_ios webview_flutter_wkwebview url_launcher_ios permission_handler_apple; do P="$P + deps(@deps__$p//:${p}_apple_ios)"; done
