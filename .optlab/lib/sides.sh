@@ -3,6 +3,7 @@ export REAL_BAZEL="$(command -v bazel)"; mkdir -p "$RUNNER_TEMP/bin"
 cat > "$RUNNER_TEMP/bin/bazel" <<'W'
 #!/usr/bin/env bash
 r=$PWD; while [ "$r" != / ] && [ ! -e "$r/MODULE.bazel" ]; do r=$(dirname "$r"); done
-exec "$REAL_BAZEL" --output_base="$RUNNER_TEMP/ob-$(printf %s "$r" | md5sum | cut -c1-8)" "$@"
+ob="$RUNNER_TEMP/ob-$(printf %s "$r" | md5sum | cut -c1-8)"; printf %s "$r" > "$ob.ws"
+exec "$REAL_BAZEL" --output_base="$ob" "$@"
 W
 chmod +x "$RUNNER_TEMP/bin/bazel"; export PATH="$RUNNER_TEMP/bin:$PATH"
