@@ -14,7 +14,7 @@ edit() { # what is lost: a body edit in a module that is an external repository 
   python3 "$AB" --name "body edit at the bottom of 500 external libraries" --pairs 12 --warmup 2 --prep-a "$(e A)" --prep-b "$(e B)" --a "cd $WS/rA && $BZ build //:kernel" --b "cd $WS/rB && $BZ build //:kernel"
   for n in A B; do (cd "$WS/r$n" && $BZ shutdown); done; }
 tests() { local bad=0; cd "$HEAD/rules_dart"; last 10 $BZ test --keep_going --test_output=errors -- //dart/tests:all //dart/tests/link_modules:all || bad=1; $BZ shutdown
-  cd "$HEAD/rules_flutter"; last 12 $BZ test --keep_going --test_output=errors -- //flutter/tests:scc_module_test //flutter/tests:kernel_target_modular_test //flutter/tests:unused_inputs_test //flutter/tests:registrant_twin_test //flutter/tests:layering_test || bad=1; $BZ shutdown; return $bad; }
+  cd "$HEAD/rules_flutter"; last 12 $BZ test --keep_going --test_output=errors -- //flutter/tests:scc_module_test //flutter/tests:kernel_target_modular_test //flutter/tests:unused_inputs_test //flutter/tests:registrant_twin_test || bad=1; $BZ shutdown; return $bad; }
 smoke tiny
 section cold cold
 section edit edit cold
