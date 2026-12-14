@@ -1,13 +1,12 @@
-"""The SDK `flutter` module has a registrant twin, a helper swaps it in, and the swap links."""
+"""The SDK `flutter` module compiles with the constant registrant URI, no other module does, and the link holds it."""
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@rules_dart//dart:utils.bzl", "kernel_link_action")
 load("//flutter:utils.bzl", "FLUTTER_MODULAR_KERNEL_ATTRS", "FLUTTER_MODULAR_KERNEL_TOOLCHAINS")
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "FlutterKernelModuleInfo",
     "flutter_kernel_module_aspect",
-    "swap_flutter_registrant_twin",
 )
 
 visibility(["//flutter/tests/..."])
@@ -44,120 +43,56 @@ def _out(action):
     """The `.kmod` directory an action writes."""
     return [f.basename for f in action.outputs.to_list() if f.basename.endswith(".kmod")][0]
 
-def _input_paths(action):
-    """The action's input paths, the twin's output stem mapped to the plain one."""
-    return [f.path.replace(".flutter_registrant.", ".flutter.") for f in action.inputs.to_list()]
-
-def _without_own_digests(argv):
-    """`argv` without the flags that name the module's own library digests, which only the plain module writes."""
-    out = []
-    skip = False
-    for a in argv:
-        if skip:
-            skip = False
-            continue
-        if a in ["--output-library-digests", "--name-shards", "--library-digest"]:
-            skip = True
-            continue
-        out.append(a)
-    return out
-
-def _twin_impl(ctx):
-    """The SDK flutter package has a twin with the define; the plain module is unchanged."""
+def _define_impl(ctx):
+    """The SDK flutter package compiles once, with the define."""
     env = analysistest.begin(ctx)
     by_out = {_out(a): a for a in _compiles(env)}
-    asserts.equals(env, ["flutter.flutter.kmod", "flutter.flutter_registrant.kmod"], sorted(by_out.keys()))
-    plain = by_out.get("flutter.flutter.kmod")
-    twin = by_out.get("flutter.flutter_registrant.kmod")
-    if plain and twin:
-        asserts.equals(env, [], [a for a in plain.argv if _DEFINE in a], "the plain module takes no registrant define")
-        defines = [a for a in twin.argv if a.endswith(_DEFINE + _URI)]
-        asserts.equals(env, 1, len(defines), "the twin carries the define once")
-        rest = [a.replace(".flutter_registrant.", ".flutter.") for a in twin.argv if _DEFINE not in a]
-        asserts.true(env, "--output-library-digests" in plain.argv, "the plain module writes its library digests, which its dependants read")
-        asserts.false(env, "--output-library-digests" in twin.argv, "the twin, which no module compiles against, writes none")
-        asserts.equals(env, _without_own_digests(plain.argv), rest, "the twin differs from the plain module by the define and outputs")
-        asserts.equals(env, _input_paths(plain), _input_paths(twin), "the twin reads the plain module's inputs")
-        names = [f.basename for f in twin.outputs.to_list()]
-        asserts.true(env, not any([n.startswith("flutter.flutter.") for n in names]), "distinct outputs: %r" % names)
-    groups = analysistest.target_under_test(env)[OutputGroupInfo]
-    in_group = [f.basename for f in groups.flutter_registrant_twin.to_list()]
-    asserts.true(env, "flutter.flutter_registrant.kmod" in in_group, "the twin is in its output group: %r" % in_group)
-    default = [f.basename for f in analysistest.target_under_test(env)[DefaultInfo].files.to_list()]
-    asserts.true(env, not any(["registrant" in n for n in default]), "a default build does not build the twin")
+    asserts.equals(env, ["flutter.flutter.kmod"], by_out.keys(), "one module")
+    for action in by_out.values():
+        asserts.equals(env, 1, len([a for a in action.argv if a.endswith(_DEFINE + _URI)]), "the module carries the define once")
     return analysistest.end(env)
 
-def _no_twin_impl(ctx):
-    """A package other than the SDK flutter has no twin."""
+def _no_define_impl(ctx):
+    """A package other than the SDK flutter does not carry it."""
     env = analysistest.begin(ctx)
-    outs = [_out(a) for a in _compiles(env)]
-    asserts.equals(env, ["other.flutter.kmod"], outs, "only the SDK flutter package has a twin")
-    asserts.false(env, hasattr(analysistest.target_under_test(env)[OutputGroupInfo], "flutter_registrant_twin"))
+    by_out = {_out(a): a for a in _compiles(env)}
+    asserts.equals(env, ["other.flutter.kmod"], by_out.keys(), "one module")
+    for action in by_out.values():
+        asserts.equals(env, [], [a for a in action.argv if _DEFINE in a], "no registrant define")
     return analysistest.end(env)
 
-_twin_test = analysistest.make(
-    _twin_impl,
+_define_test = analysistest.make(
+    _define_impl,
     config_settings = _DBG,
     extra_target_under_test_aspects = [_inspect_aspect],
 )
-_no_twin_test = analysistest.make(
-    _no_twin_impl,
+_no_define_test = analysistest.make(
+    _no_define_impl,
     config_settings = _DBG,
     extra_target_under_test_aspects = [_inspect_aspect],
 )
-
-def _swap_impl(ctx):
-    """The helper swaps the plain module for the twin, and returns the closure unchanged without one."""
-    env = unittest.begin(ctx)
-    closure = depset(["a", "flutter", "b"], order = "postorder")
-    twins = depset([struct(plain = "flutter", kmod = "twin")])
-    asserts.equals(env, ["a", "twin", "b"], swap_flutter_registrant_twin(closure, twins).to_list())
-    asserts.true(env, swap_flutter_registrant_twin(closure, None) == closure, "no twins: unchanged")
-    asserts.true(env, swap_flutter_registrant_twin(closure, depset()) == closure, "empty twins: unchanged")
-    other = depset([struct(plain = "elsewhere", kmod = "twin")])
-    asserts.equals(env, ["a", "flutter", "b"], swap_flutter_registrant_twin(closure, other).to_list())
-    return unittest.end(env)
-
-_swap_test = unittest.make(_swap_impl)
 
 def _link_impl(ctx):
-    """Links the dependant over the plain closure and over the swapped one."""
-    info = ctx.attr.deps[0][FlutterKernelModuleInfo]
-    kernel = info.kernel_info
-    outs = {}
-    for name, closure in [
-        ("plain", kernel.transitive_kmods),
-        ("swapped", swap_flutter_registrant_twin(kernel.transitive_kmods, info.registrant_twins)),
-    ]:
-        outs[name] = ctx.actions.declare_file("%s.%s.dill" % (ctx.label.name, name))
-        kernel_link_action(ctx, closure, None, outs[name], seed_modules = [kernel.kmod])
-    return [
-        DefaultInfo(files = depset(outs.values())),
-        OutputGroupInfo(plain = depset([outs["plain"]]), swapped = depset([outs["swapped"]])),
-    ]
+    """Links the dependant over its closure."""
+    kernel = ctx.attr.deps[0][FlutterKernelModuleInfo].kernel_info
+    out = ctx.actions.declare_file(ctx.label.name + ".dill")
+    kernel_link_action(ctx, kernel.transitive_kmods, None, out, seed_modules = [kernel.kmod])
+    return [DefaultInfo(files = depset([out]))]
 
 _link = rule(
     implementation = _link_impl,
     attrs = FLUTTER_MODULAR_KERNEL_ATTRS,
     toolchains = FLUTTER_MODULAR_KERNEL_TOOLCHAINS,
-    doc = "Links the first dep twice: over its plain closure and over the one with the twin swapped in.",
+    doc = "Links the first dep over its closure.",
 )
 
 def registrant_twin_test_suite(name):
-    """Declares the registrant twin tests and the link fixture; the link check is `registrant_twin_link_test`.
+    """Declares the registrant define tests and the link fixture; the link check is `registrant_twin_link_test`.
 
     Args:
         name: The test_suite name.
     """
-    _twin_test(name = name + "_twin", target_under_test = _FIXTURE + "/flutter")
-    _no_twin_test(name = name + "_no_twin", target_under_test = _FIXTURE + "/other")
-    _swap_test(name = name + "_swap")
+    _define_test(name = name + "_define", target_under_test = _FIXTURE + "/flutter")
+    _no_define_test(name = name + "_no_define", target_under_test = _FIXTURE + "/other")
     _link(name = "registrant_twin_links", deps = [_FIXTURE + "/app"], tags = ["manual"])
-    for group in ["plain", "swapped"]:
-        native.filegroup(
-            name = "registrant_twin_" + group,
-            srcs = [":registrant_twin_links"],
-            output_group = group,
-            tags = ["manual"],
-        )
-    native.test_suite(name = name, tests = [name + "_twin", name + "_no_twin", name + "_swap"])
+    native.test_suite(name = name, tests = [name + "_define", name + "_no_define"])

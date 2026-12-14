@@ -33,8 +33,8 @@ load(
     "//flutter/private:flutter_kernel_module.bzl",
     "compile_flutter_modular_app_kernel",
     "flutter_closure_packages",
-    "flutter_closure_twins",
     "flutter_module_tools",
+    "flutter_module_tracked",
     "module_deps_of",
 )
 load("//flutter/private:native_sources.bzl", "native_sources_aspect")
@@ -348,27 +348,26 @@ def make_kernel_inputs(
 
 _CONSTANT_REGISTRANT_URI = "%s:///%s/plugin_registrant.dart" % (APP_SCHEME, AGENT_DIR)
 
-def _debug_module_shape(ctx, constant, reg, flags, twins):
+def _debug_module_shape(ctx, constant, reg, flags, tracked):
     """Fails when a debug Flutter program's own shape cannot ride the entry module.
 
-    The registrant compiles into the entry module under its constant URI, and the SDK `flutter`
-    module it replaces is the closure's registrant twin.
+    The registrant compiles into the entry module under its constant URI, which the SDK
+    `flutter` module names.
     Every frontend flag but `--track-widget-creation` has no module configuration, and that one
-    must match the twin's.
+    must match that module's (`tracked`, None when the closure holds no `flutter`).
     """
     reasons = []
     if reg.registrant:
         if not constant:
             reasons.append("its plugin registrant is not staged at the constant debug layout")
-        elif not twins:
-            reasons.append("its closure has no registrant twin of the SDK `flutter` module, which the plugin registrant needs: put `flutter` (or a library depending on it) under `deps`")
+        elif tracked == None:
+            reasons.append("its closure has no SDK `flutter` module, which the plugin registrant needs: put `flutter` (or a library depending on it) under `deps`")
         elif not (reg.location and reg.location.uri == _CONSTANT_REGISTRANT_URI):
             reasons.append("its plugin registrant is not at %s" % _CONSTANT_REGISTRANT_URI)
-    tracked = ["--track-widget-creation"] if twins and twins[0].tracked else []
     other = [f for f in flags.extra_frontend if f != "--track-widget-creation"]
     if other:
         reasons.append("frontend flag(s) %s cannot be given to a kernel module compile" % ", ".join(other))
-    elif twins and flags.extra_frontend != tracked:
+    elif tracked != None and bool(flags.extra_frontend) != tracked:
         reasons.append("`track_widget_creation` is %s, and its closure's modules were compiled with it %s" % (
             "on" if flags.extra_frontend else "off",
             "on" if tracked else "off",
@@ -455,8 +454,7 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
     # to build it. AOT (profile, release, `aot = True`) compiles the whole program.
     if plan.aot:
         return _compile_full_kernel(ctx, flutter_sdk_info, st, reg, flags, plan)
-    twins = flutter_closure_twins(ctx)
-    _debug_module_shape(ctx, constant, reg, flags, twins)
+    _debug_module_shape(ctx, constant, reg, flags, flutter_module_tracked(ctx))
     own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
     modular_tools = flutter_module_tools(ctx, flutter_sdk_info, own_files, st.packages, closure = st.closure)
     files = [reg.registrant, _registrant_lookup_anchor(ctx)] if reg.registrant else []
@@ -467,7 +465,7 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
         st.packages,
         plan.kernel_dill,
         plan.platform_dill,
-        struct(files = files, twins = twins, flags = flags.extra_frontend) if files else None,
+        struct(files = files, flags = flags.extra_frontend) if files else None,
         native_assets = plan.native_assets_manifest if plan.native_assets else None,
         fixes_up_flavour = fixes_up_flavour(ctx),
     )

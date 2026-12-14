@@ -1,9 +1,8 @@
-"""A debug `flutter_kernel_target` whose closure holds the registrant twin compiles modularly.
+"""A debug `flutter_kernel_target` with a plugin registrant compiles modularly.
 
-The entry module carries the staged registrant, and the link uses the twin in place of the plain SDK
-`flutter` module. A define stays modular: it is the configuration of the target's `deps`, so every
-dependency module compiles with it, and so does the entry. A closure without `flutter` (so without the
-twin, and with no plugin) links its modules too, and stages nothing at the constant layout.
+The entry module carries the staged registrant. A define stays modular: it is the configuration of the target's `deps`, so every
+dependency module compiles with it, and so does the entry. A closure without `flutter` (so with
+no plugin) links its modules too, and stages nothing at the constant layout.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -31,7 +30,7 @@ def _has_output(action, suffix):
     return any([f.basename.endswith(suffix) for f in action.outputs.to_list()])
 
 def assert_kernel_target_dbg_modular(env):
-    """Asserts a debug non-AOT `flutter_kernel_target` with the twin registers modules and one link.
+    """Asserts a debug non-AOT `flutter_kernel_target` registers modules and one link.
 
     Args:
         env: The analysis test environment.
@@ -47,11 +46,11 @@ def assert_kernel_target_dbg_modular(env):
             asserts.true(env, any([p.endswith(suffix) for p in paths]), "entry compiles %s: %s" % (suffix, paths))
     if links:
         paths = _paths(links[0])
-        asserts.true(env, any([".flutter_registrant.kmod" in p for p in paths]), "the link uses the twin: %s" % paths)
-        asserts.false(env, any([".flutter.flutter.kmod" in p for p in paths]), "the link drops the plain SDK module")
+        sdk = [p for p in paths if "registrant_twin_fixture/flutter/" in p and p.endswith(".kmod")]
+        asserts.equals(env, 1, len(sdk), "the link has the SDK module once: %s" % paths)
 
 def _no_flutter_impl(ctx):
-    """A closure without `flutter` (so no twin, and no plugin) links its modules, with nothing at the constant layout."""
+    """A closure without `flutter` (so no plugin) links its modules, with nothing at the constant layout."""
     env = analysistest.begin(ctx)
     asserts.equals(env, [], _by_mnemonic(env, "FlutterKernelCompile"), "no whole-program compile")
     asserts.equals(env, 1, len(_by_mnemonic(env, "DartKernelLink")), "one DartKernelLink")
@@ -90,8 +89,6 @@ def _source_reach_impl(ctx):
     asserts.equals(env, ["app.flutter.kmod"], names, "only the edited package's module reads its sources")
     link = _by_mnemonic(env, "DartKernelLink")[0]
     asserts.false(env, any(["app.dart" in p for p in _paths(link)]), "the link reads modules, not sources")
-    plain = [p for p in _paths(link) if p.endswith("flutter.flutter.kmod")]
-    asserts.equals(env, [], plain, "the plain SDK module is not linked")
     return analysistest.end(env)
 
 def _define_modular_impl(ctx):

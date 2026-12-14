@@ -283,19 +283,12 @@ stock_dev_files_test_suite(name = "stock_dev_files_test")
 
 unpinned_sdk_test_suite(name = "unpinned_sdk_test")
 
-# The twin and the plain module both link: the swapped dill holds the constant
-# registrant URI where the SDK constant is read, the plain one does not.
+# The link holds the constant registrant URI where the SDK constant is read.
 dart_test(
     name = "registrant_twin_link_test",
     size = "small",
-    data = [
-        ":registrant_twin_plain",
-        ":registrant_twin_swapped",
-    ],
-    env = {
-        "PLAIN_DILL": "$(rlocationpath :registrant_twin_plain)",
-        "SWAPPED_DILL": "$(rlocationpath :registrant_twin_swapped)",
-    },
+    data = [":registrant_twin_links"],
+    env = {"DILL": "$(rlocationpath :registrant_twin_links)"},
     main = "registrant_twin_link_test.dart",
     deps = [
         "@rules_dart//dart/runfiles",

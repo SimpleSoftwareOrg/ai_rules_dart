@@ -21,11 +21,7 @@ bool _holdsUri(String envVar) {
 }
 
 void main() {
-  test('the plain link does not hold the registrant URI', () {
-    expect(_holdsUri('PLAIN_DILL'), isFalse);
-  });
-
-  test('the link over the twin holds the constant registrant URI', () {
-    expect(_holdsUri('SWAPPED_DILL'), isTrue);
+  test('the link holds the constant registrant URI', () {
+    expect(_holdsUri('DILL'), isTrue);
   });
 }
