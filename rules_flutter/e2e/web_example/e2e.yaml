@@ -1,5 +1,10 @@
 schema: mivr-e2e-spec/1
+# Two commands, because CI runs each on a runner of its own: 15 web apps are compiled, up to a
+# minute of CPU each. `js` takes every target that test_targets.txt does not leave out.
 commands:
-  - name: test all targets
-    run: bazel test //... --test_output=errors
-    min_tests_executed: 12
+  - name: js
+    run: bazel test --target_pattern_file=test_targets.txt --test_output=errors
+    min_tests_executed: 7
+  - name: wasm
+    run: bazel test //:app_tuned //:app_wasm //:app_wasm_subpath //:tuned_build_test //:verify_compiler_flags_test //:verify_index_html_test //:verify_service_worker_test //:wasm_build_test //:wasm_subpath_build_test --test_output=errors
+    min_tests_executed: 6
