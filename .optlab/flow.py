@@ -31,7 +31,8 @@ def measure(ws):
         args = ["build"]
     elif flow == "noop": args = ["build"]
     else: sys.exit("unknown flow")
-    t = time.perf_counter(); r = bz(ws, *args, *ASPECT, "--noshow_progress", f"--profile={prof}", *TARGETS); wall = time.perf_counter() - t
+    if os.environ.get("CMD"): args[0] = os.environ["CMD"]
+    t = time.perf_counter(); r = bz(ws, *args, *([] if os.environ.get("CMD") else ASPECT), "--noshow_progress", f"--profile={prof}", *os.environ.get("FLAGS", "").replace("{ws}", ws).split(), *TARGETS); wall = time.perf_counter() - t
     ev = json.load(gzip.open(prof))["traceEvents"]; ph = [(e["name"], e["ts"] / 1e6) for e in ev if e.get("cat") == "build phase marker"]
     m = {"wall": wall}
     for k in os.environ.get("COUNT", "").split():  # actions that ran and their seconds
