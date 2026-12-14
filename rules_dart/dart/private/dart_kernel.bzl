@@ -71,7 +71,7 @@ load(
 )
 load("//dart/private:dart_info.bzl", "package_lib_prefix")
 load("//dart/private:entry_point.bzl", "entry_point_library", "entry_sources_from_library")
-load("//dart/private:kernel_exec_link.bzl", "exec_base_dill", "exec_link_closure")
+load("//dart/private:kernel_exec_link.bzl", "exec_base_dill")
 load(
     "//dart/private:kernel_library_state.bzl",
     "DartKernelCycleInfo",
@@ -1750,11 +1750,12 @@ def modular_executable_kernel(
     )
     base_dill = None
     base_keys = None
-    base_kmods = depset()
     if link.use_base_dill:
-        base_dill, base_keys, base_kmods = exec_base_dill(dep_kernels)
-    link_dep_closure = exec_link_closure(dep_closure, base_dill, base_keys, base_kmods)
-    kernel_link_action(ctx, link_dep_closure, entry, output, base_keys = base_keys, platform_dill = link.platform_dill)
+        base_dill, base_keys, _ = exec_base_dill(dep_kernels)
+
+    # The modules the base dill holds stay in the closure: the link skips every kernel `base_keys` names, and
+    # taking them out here would flatten and copy the closure once per test.
+    kernel_link_action(ctx, dep_closure, entry, output, base_keys = base_keys, platform_dill = link.platform_dill)
     return base_dill
 
 _TEST_API_BASE_PACKAGES = {
