@@ -176,8 +176,8 @@ fixture "$D/full.yaml.dispatched.json" "$dispatch_pass"
 run_gate
 want_exit 0
 want_dispatches 2
-want_dispatch "run ci.yaml --repo example/repo --ref $tag -f uncached=true"
-want_dispatch "run full.yaml --repo example/repo --ref $tag -f uncached=true"
+want_dispatch "run ci.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
+want_dispatch "run full.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
 finish_case
 
 start_case dispatch_fails
@@ -235,7 +235,7 @@ fixture "$D/ci.yaml.dispatched.json" "$dispatch_pass"
 run_gate
 want_exit 0
 want_dispatches 1
-want_dispatch "run ci.yaml --repo example/repo --ref $tag -f uncached=true"
+want_dispatch "run ci.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
 want_no_dispatch_for full.yaml
 finish_case
 
@@ -245,7 +245,7 @@ fixture "$D/full.yaml.dispatched.json" "$dispatch_pass"
 run_gate
 want_exit 0
 want_dispatches 1
-want_dispatch "run full.yaml --repo example/repo --ref $tag -f uncached=true"
+want_dispatch "run full.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
 want_no_dispatch_for ci.yaml
 want_output "release_gate: ci.yaml: cold run passed: schedule"
 finish_case
@@ -304,7 +304,7 @@ no_proof() {
     run_gate
     want_exit "$([ "$result" = success ] && echo 0 || echo 1)"
     want_dispatches 1
-    want_dispatch "run ci.yaml --repo example/repo --ref $tag -f uncached=true"
+    want_dispatch "run ci.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
     finish_case
   done
 }
@@ -329,6 +329,42 @@ no_proof partial_dispatch "$(mkrun 21 workflow_dispatch "$tag" "$sha" completed 
   "$(mkrun 22 workflow_dispatch "$tag" "$sha" completed success "Flutter Full (cold) (partial: x)")"
 no_proof schedule_of_another_branch "$(mkrun 12 schedule topic "$sha" completed success)"
 
+# The temporary tag on which the tag workflow gets the runs before it makes the tag.
+no_proof temporary_tag_of_another_commit "$(mkrun 21 workflow_dispatch "cold/rules_flutter-$other" "$sha" completed success)"
+no_proof temporary_tag_moved_to_another_commit "$(mkrun 21 workflow_dispatch "cold/rules_flutter-$sha" "$other" completed success)"
+no_proof push_of_a_temporary_tag "$(mkrun 21 push "cold/rules_flutter-$sha" "$sha" completed success "$cold")"
+for ref in "cold/rules_flutter-$sha" "refs/tags/cold/rules_flutter-$sha"; do
+  start_case "runs_from_before_the_tag_${ref%%/*}"
+  fixture "$D/ci.yaml.json" "$(mkrun 21 workflow_dispatch "$ref" "$sha" completed success)"
+  fixture "$D/full.yaml.json" "$(mkrun 22 workflow_dispatch "$ref" "$sha" completed success)"
+  run_gate
+  want_exit 0
+  want_dispatches 0
+  finish_case
+done
+
+# Without a green cold run the newest dispatch decides, not the order of the list: a newer one that runs is waited for,
+# and behind a newer one that failed an older one does not count.
+start_case newest_dispatch_wins_while_it_runs
+fixture "$D/ci.yaml.json" "$(mkrun 41 workflow_dispatch "$tag" "$sha" in_progress "")" "$(mkrun 40 workflow_dispatch main "$sha" completed failure)"
+fixture "$D/ci.yaml.at2.json" "$(mkrun 41 workflow_dispatch "$tag" "$sha" completed success)" "$(mkrun 40 workflow_dispatch main "$sha" completed failure)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)"
+run_gate
+want_exit 0
+want_dispatches 0
+finish_case
+for result in failure cancelled; do
+  start_case "newest_dispatch_wins_when_$result"
+  fixture "$D/ci.yaml.json" "$(mkrun 40 workflow_dispatch main "$sha" in_progress "")" "$(mkrun 41 workflow_dispatch "$tag" "$sha" completed "$result")"
+  fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)"
+  run_gate RELEASE_GATE_DEADLINE_MINUTES=0
+  want_exit 1
+  want_dispatches 0
+  want_output "runs/41 concluded '$result'"
+  want_output "gh run rerun 41 --failed"
+  finish_case
+done
+
 # The module's own workflow files are the default: this repository's runs are
 # listed under `flutter-ci.yaml` and `flutter-full.yaml`, not `ci.yaml` and `full.yaml`.
 start_case default_names_are_the_modules
@@ -349,8 +385,8 @@ fixture "$D/flutter-full.yaml.json"
 run_gate RELEASE_GATE_WORKFLOWS=
 want_exit 0
 want_dispatches 2
-want_dispatch "run flutter-ci.yaml --repo example/repo --ref $tag -f uncached=true"
-want_dispatch "run flutter-full.yaml --repo example/repo --ref $tag -f uncached=true"
+want_dispatch "run flutter-ci.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
+want_dispatch "run flutter-full.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
 finish_case
 
 start_case waiting_shows_the_runs_job_states
@@ -420,7 +456,7 @@ want_reruns 1
 want_dispatches 0
 want_output "job 'Conclusion' (145954733909): the fan-in job; set aside"
 want_output "job 'E2E Linux Android (gradle models 1)' (145939393894): runner lost ('The hosted runner lost communication with the server"
-want_output "reran the failed jobs of https://github.com/example/repo/actions/runs/13 (retry 1 of 2"
+want_output "reran the failed jobs of https://github.com/example/repo/actions/runs/13 (retry 1 of 1"
 finish_case
 
 infra_case lost_runner_is_rerun_and_the_gate_passes "$real_lost"
@@ -469,7 +505,7 @@ infra_case a_job_time_limit_is_retried_once "$time_limit"
 run_gate
 want_exit 0
 want_reruns 1
-want_output "exceeded its time limit: timeout, retrying once"
+want_output "exceeded its time limit: timeout"
 finish_case
 
 infra_case a_second_time_limit_is_real "$time_limit"
@@ -477,7 +513,7 @@ rm "$D/ci.yaml.afterrerun.json"
 run_gate RELEASE_GATE_APPEAR_SECONDS=1
 want_exit 1
 want_reruns 1
-want_output "hit its time limit again after a rerun: a real failure"
+want_output "already rerun 1 times"
 finish_case
 
 infra_case a_cancelled_job_in_a_failed_run_is_rerun "[]"
@@ -511,7 +547,7 @@ echo "$real_exit1" >"$D/annotations.145982597734.json"
 run_gate
 want_exit 0
 want_reruns 1
-want_output "job 'E2E Linux Android (integration_android)' (145973582602): exceeded its time limit: timeout, retrying once"
+want_output "job 'E2E Linux Android (integration_android)' (145973582602): exceeded its time limit: timeout"
 finish_case
 
 start_case shutdown_signal_in_a_run_a_person_cancelled_is_not_rerun
@@ -540,12 +576,12 @@ want_output "job 'full / Conclusion' (5098): the fan-in job; set aside"
 want_output "job 'Conclusion' (5099): the fan-in job; set aside"
 finish_case
 
-infra_case lost_runner_retries_are_capped_at_two "$real_lost"
+infra_case a_second_lost_runner_is_not_rerun "$real_lost"
 rm "$D/ci.yaml.afterrerun.json"
 run_gate RELEASE_GATE_APPEAR_SECONDS=1
 want_exit 1
-want_reruns 2
-want_output "already rerun 2 times"
+want_reruns 1
+want_output "already rerun 1 times"
 finish_case
 
 infra_case no_rerun_when_the_deadline_is_too_close "$real_lost"

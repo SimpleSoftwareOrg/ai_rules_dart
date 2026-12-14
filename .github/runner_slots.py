@@ -229,7 +229,9 @@ def gate_problems(workflows):
     out = []
     for name, jobs in users.items():
         gates = [j for j in jobs if j[1] == "gate" and j[0].endswith("-release.yaml")]
-        if gates and (len(jobs) > 1 or name == "None" or "${{" in name):
+        # The tag workflow's job `proof` is the same gate before the tag: it ends before the other one starts.
+        others = [j for j in jobs if j not in gates and j != (gates[0][0].replace("-release", "-tag"), "proof")] if gates else []
+        if gates and (others or len(gates) > 1 or name == "None" or "${{" in name):
             out.append(f"{gates[0][0]}: the group {name} of its gate must be its own, but has {', '.join('#'.join(j) for j in jobs)}")
     return out
 
@@ -348,6 +350,8 @@ def selftest():
     cases += [
         ("gates of their own", gates(("dart-release.yaml", "gate", "a"), ("flutter-release.yaml", "gate", "b"), ("x.yaml", "y", "c")) == []),
         ("two gates in one group", gates(("dart-release.yaml", "gate", "a"), ("flutter-release.yaml", "gate", "a")) != []),
+        ("the same gate before the tag", gates(("dart-release.yaml", "gate", "a"), ("dart-tag.yaml", "proof", "a")) == []),
+        ("the proof of the other module", gates(("dart-release.yaml", "gate", "a"), ("flutter-tag.yaml", "proof", "a")) != []),
         ("a job in the group of a gate", gates(("dart-release.yaml", "gate", "a"), ("x.yaml", "y", "a")) != []),
     ]
     foreign = lambda w, group, where="jobs": foreign_problems({w: {"jobs": {"j": {"concurrency": {"group": group}}}} if where == "jobs" else {"concurrency": {"group": group}, "jobs": {}}})

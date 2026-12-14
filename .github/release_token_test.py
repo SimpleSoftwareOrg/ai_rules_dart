@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -367,6 +368,118 @@ class Commit(Repository):
                 self.assertEqual(proof["run"], 'bash .github/workflows/release_gate.sh "$TAG" "$SHA"')
                 self.assertEqual(proof["env"]["SHA"], "${{ steps.commit.outputs.sha }}")
                 self.assertEqual(gate["outputs"]["sha"], "${{ steps.commit.outputs.sha }}")
+
+    def test_the_proof_before_the_tag(self):
+        self.push(self.good, "refs/heads/main")
+        self.push(self.evil, "refs/heads/topic")
+        self.git("clone", "-q", "origin", "job")
+        for name, module in self.RELEASE.items():
+            with self.subTest(name):
+                jobs = WORKFLOWS[name.replace("release", "tag")]["jobs"]
+                proof, tag = jobs["proof"], jobs["tag"]
+                (commit,) = [s for s in proof["steps"] if s.get("id") == "commit"]
+                (gate,) = [s for s in proof["steps"] if s.get("id") == "gate"]
+                good = {"GITHUB_REF": "refs/heads/main", "VERSION": "v1.2.3", "SHA": self.good}
+                self.assertEqual(self.bash(commit["run"], **good)[:2], (True, f"sha={self.good}\n"))
+                self.git("tag", f"{module}-v1.2.4", self.good, cwd="job")
+                for change in ({"GITHUB_REF": "refs/tags/main"}, {"SHA": self.evil}, {"SHA": "main"}, {"SHA": ""}, {"VERSION": "1.2.3"}, {"VERSION": "v1.2.4"}):
+                    self.assertEqual(self.bash(commit["run"], **{**good, **change})[:2], (False, ""), change)
+                # One commit from the dispatch to the tag: the same output feeds the gate and the tag.
+                self.assertEqual(commit["env"]["SHA"], "${{ inputs.sha || github.sha }}")
+                self.assertEqual(proof["outputs"], {"sha": "${{ steps.commit.outputs.sha }}"})
+                self.assertEqual(gate["env"]["SHA"], "${{ steps.commit.outputs.sha }}")
+                self.assertNotIn("continue-on-error", {**proof, **gate})
+                self.assertEqual(tag["needs"], "proof")
+                self.assertEqual(tag["if"], "vars.RELEASES_ENABLED == 'true'")
+                self.assertEqual(tag["steps"][-1]["env"]["SHA"], "${{ needs.proof.outputs.sha }}")
+                self.assertNotIn("inputs.sha", json.dumps(tag))
+
+    def test_the_temporary_tag(self):
+        """Only on the commit to prove, and gone with those of older proofs once this one passed."""
+        for module in self.RELEASE.values():
+            self.push(self.good, f"refs/tags/other-{module}")
+        self.push(self.good, "refs/heads/main")
+        self.push(self.evil, "refs/heads/topic")
+        # A gh that acts on the repository `origin`, and a gate that says what it was given and fails on demand.
+        fake = self.root / "bin/gh"
+        fake.write_text(f"""#!{sys.executable}
+import subprocess, sys
+git = lambda *a: subprocess.run(["git", "-C", "{self.root}/origin", *a], check=True, capture_output=True, text=True).stdout
+args = sys.argv[2:]
+method = args[args.index("-X") + 1] if "-X" in args else "GET"
+fields = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a in ("-f", "-F"))
+(path,) = [a for a in args if a.startswith("repos/o/r/git/")]
+path = path[len("repos/o/r/git/"):]
+if path == "refs":
+    git("update-ref", fields["ref"], fields["sha"], "0" * 40)
+elif path.startswith("matching-refs/"):
+    jq = args[args.index("--jq") + 1]
+    names = git("for-each-ref", "--format=%(refname)", "refs/tags").split()
+    body = "[" + ",".join('{{"ref":"' + n + '"}}' for n in names if n.startswith("refs/" + path[len("matching-refs/"):])) + "]"
+    sys.stdout.write(subprocess.run(["jq", "-r", jq], input=body, check=True, capture_output=True, text=True).stdout)
+elif method == "PATCH":
+    assert fields["force"] == "true"
+    git("update-ref", path, fields["sha"])
+elif method == "DELETE":
+    git("update-ref", "-d", path)
+else:
+    sys.exit("unknown call")
+""")
+        fake.chmod(0o755)
+        for name, module in self.RELEASE.items():
+            (gate,) = [s for s in WORKFLOWS[name.replace("release", "tag")]["jobs"]["proof"]["steps"] if s.get("id") == "gate"]
+            mine, old = f"refs/tags/cold/{module}-{self.good}", f"refs/tags/cold/{module}-{'1' * 40}"
+            others = {"refs/tags/other-rules_dart", "refs/tags/other-rules_flutter", f"refs/tags/cold/{module}-note", "refs/tags/cold/rules_x-" + "1" * 40}
+            # What stands there before: nothing, the right tag, an annotated right one, one on another commit.
+            for before in (None, self.good, "annotated", self.evil):
+                for passes in (True, False):
+                    with self.subTest(name, before=before, passes=passes):
+                        for ref in self.git("for-each-ref", "--format=%(refname)", "refs/tags", cwd="origin").split():
+                            self.git("update-ref", "-d", ref, cwd="origin")
+                        for ref in (*others, old):
+                            self.git("update-ref", ref, self.evil, cwd="origin")
+                        if before == "annotated":
+                            self.git("tag", "-a", "-m", "x", mine[len("refs/tags/"):], self.good, cwd="origin")
+                        elif before:
+                            self.git("update-ref", mine, before, cwd="origin")
+                        shutil.rmtree(self.root / "job", ignore_errors=True)
+                        self.git("clone", "-q", "origin", "job")
+                        script = self.root / "job/.github/workflows/release_gate.sh"
+                        script.parent.mkdir(parents=True)
+                        script.write_text(f'echo "$1 $2 $(git -C {self.root}/origin rev-parse "refs/tags/$1^{{commit}}")" >>"$GITHUB_OUTPUT"\nexit {0 if passes else 1}\n')
+                        passed, output, _ = self.bash(gate["run"], REPO="o/r", SHA=self.good)
+                        self.assertEqual((passed, output), (passes, f"cold/{module}-{self.good} {self.good} {self.good}\n"))
+                        left = set(self.git("for-each-ref", "--format=%(refname)", "refs/tags", cwd="origin").split())
+                        self.assertEqual(left, others if passes else others | {mine, old})
+
+    def test_a_release_has_the_newest_one_in_it(self):
+        newer = self.commit("newer")
+        self.push(newer, "refs/heads/main")
+        self.git("checkout", "-q", "-b", "side", self.good, cwd="clone")
+        self.push(self.commit("side"), "refs/heads/side")
+        for name, module in self.RELEASE.items():
+            steps = WORKFLOWS[name.replace("release", "tag")]["jobs"]["tag"]["steps"]
+            (order,) = [s for s in steps if s.get("id") == "order"]
+            self.assertLess(steps.index(order), [s.get("id") for s in steps].index("tag"))
+            self.assertEqual(order["env"], {"SHA": "${{ needs.proof.outputs.sha }}"})
+            self.assertNotIn("continue-on-error", order)
+            other = next(m for m in self.RELEASE.values() if m != module)
+            # (tags, whether the commit `evil`, between `good` and `newer`, may be released)
+            for tags, allowed in (
+                ({}, True),
+                ({f"{module}-v0.9.0": self.good}, True),
+                ({f"{module}-v0.9.0": self.evil}, True),
+                ({f"{module}-v0.9.0": newer}, False),
+                ({f"{module}-v0.9.0": self.good, f"{module}-v0.10.0": newer}, False),
+                ({f"{other}-v0.9.0": newer, f"{module}-v1.0.0-rc": newer, "v9.0.0": newer}, True),
+                ({f"{module}-v0.9.0": self.good, f"{module}-v9.0.0": "origin/side"}, True),
+            ):
+                with self.subTest(name, tags=tags):
+                    shutil.rmtree(self.root / "job", ignore_errors=True)
+                    self.git("clone", "-q", "origin", "job")
+                    for tag, at in tags.items():
+                        self.git("tag", "-a", "-m", "x", tag, at, cwd="job")
+                    self.assertEqual(self.bash(order["run"], SHA=self.evil)[0], allowed)
 
     def test_the_tools(self):
         self.push(self.good, "refs/heads/main")

@@ -22,7 +22,7 @@ mkdir -p "$HOME" "$TMPDIR" "$work/bin" "$work/data"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GITHUB_TOKEN GITHUB_STEP_SUMMARY GITHUB_OUTPUT
 
 # Fake gh: answers with the JSON the API would send, through the caller's --jq. data/releases: tag
-# names; data/runs.<workflow>: one "<sha> <event> <status> <conclusion> <created_at>" a line;
+# names; data/runs.<workflow>: one "<sha> <event> <status> <conclusion> <created_at> [<branch> <title>]" a line;
 # data/registry.<module>: its versions there; data/pulls: the registry pull requests; data/issue:
 # the open issue (release_issue.sh), which `issue create` and `issue edit` write.
 cat >"$work/bin/gh" <<'FAKE'
@@ -48,7 +48,7 @@ case "$*" in
     wf="${2#repos/o/r/actions/workflows/}"
     event="${wf#*event=}"
     { cat "$d/runs.${wf%%.yaml*}" 2>/dev/null || true; } | jq -Rn --arg e "${event%%&*}" '{workflow_runs: [inputs | split(" ")
-      | select(.[1] == $e) | {head_sha: .[0], event: .[1], status: .[2], conclusion: .[3], created_at: .[4]}]}' | jq "$filter" ;;
+      | select(.[1] == $e) | {head_sha: .[0], event: .[1], status: .[2], conclusion: .[3], created_at: .[4], head_branch: (.[5] // "main"), display_title: (.[6:] | join(" "))}]}' | jq "$filter" ;;
   "api repos/bazelbuild/bazel-central-registry/contents/modules/ai_"*)
     m="${2#*modules/ai_}"
     [ -f "$d/registry.${m%%/*}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
@@ -122,12 +122,12 @@ publish() { # publish <module> <version> [<kind>]: see release_check_fake_gh.sh 
 }
 release() { tag "$1" "$2"; publish "$1" "$2"; }
 n=0
-run() { # run <event> <workflow>...: a run on HEAD that ended with $result (success)
+run() { # run <event> <workflow>...: a run on HEAD that ended with $result (success); $extra is its branch and title
   local event="$1" wf
   shift
   for wf in "$@"; do
     n=$((n + 1))
-    echo "$(git -C "$clone" rev-parse HEAD) $event ${status:-completed} ${result-success} $(printf '2027-%06d' "$n")" >>"$work/data/runs.$wf"
+    echo "$(git -C "$clone" rev-parse HEAD) $event ${status:-completed} ${result-success} $(printf '2027-%06d' "$n")${extra:+ $extra}" >>"$work/data/runs.$wf"
   done
 }
 nightly() { run schedule dart-ci dart-full flutter-ci flutter-full; }
@@ -205,6 +205,34 @@ commit
 decide "a later push does not heal it" "- - - - - -"
 run schedule dart-ci dart-full
 decide "a later green nightly does" "rules_dart v0.45.0 $(head) - - -"
+
+# The cold runs that the tag workflow starts before it tags.
+for ended in failure cancelled; do
+  fresh
+  day=1
+  commit
+  older="$(head)"
+  nightly
+  commit
+  nightly
+  entry rules_dart 0.45.0
+  result=$ended extra="topic Dart Full (cold)" run workflow_dispatch dart-full
+  result=$ended extra="main Dart Full" run workflow_dispatch dart-full
+  result=$ended extra="cold/rules_dart-$older Dart Full (cold)" run workflow_dispatch dart-full
+  decide "a $ended dispatch that the gate does not read" "rules_dart v0.45.0 $(head) - - -"
+  status=in_progress result="" extra="cold/rules_dart-$(head) Dart Full (cold)" run workflow_dispatch dart-full
+  decide "a cold dispatch that still runs: the gate waits for it" "rules_dart v0.45.0 $(head) - - -"
+  result=$ended extra="cold/rules_dart-$(head) Dart Full (cold)" run workflow_dispatch dart-full
+  decide "a $ended cold dispatch rules out its commit and those before it" "- - - - - -"
+  commit
+  decide "a newer commit without nightlies is not proven" "- - - - - -"
+  nightly
+  decide "the next proven commit" "rules_dart v0.45.0 $(head) - - -"
+  result=$ended extra="main Dart CI (cold)" run workflow_dispatch dart-ci
+  decide "a $ended cold dispatch of CI on main" "- - - - - -"
+  extra="main Dart CI (cold)" run workflow_dispatch dart-ci
+  decide "a newer green one" "rules_dart v0.45.0 $(head) - - -"
+done
 
 # The nightlies of CI and Full on two commits (2026-12-13): the older of the two.
 fresh
