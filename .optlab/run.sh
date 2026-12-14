@@ -44,7 +44,7 @@ cd "$GITHUB_WORKSPACE"
 for c in own all; do
   python3 "$AB" --name "one_test_coverage_$c" --pairs 20 --warmup 1 --a "env -i PATH=$PATH bash $T/d_a/$c.sh" --b "env -i PATH=$PATH bash $T/d_b/$c.sh"
   say "$c: $(grep -c ^SF "$T/d_a/$c.lcov") files and $(grep -c ^DA "$T/d_a/$c.lcov") lines in A, $(grep -c ^SF "$T/d_b/$c.lcov") and $(grep -c ^DA "$T/d_b/$c.lcov") in B"
-  cmp "$T/d_a/$c.lcov" "$T/d_b/$c.lcov" && say "$c: LCOV identical" || diff "$T/d_a/$c.lcov" "$T/d_b/$c.lcov" | head -20
+  cmp "$T/d_a/$c.lcov" "$T/d_b/$c.lcov" && say "$c: LCOV identical" || diff "$T/d_a/$c.lcov" "$T/d_b/$c.lcov" | head -20 || true
 done
 for w in a b; do (cd "$T/ws_$w" && bazel shutdown); done
 # 5. Covering tests.
