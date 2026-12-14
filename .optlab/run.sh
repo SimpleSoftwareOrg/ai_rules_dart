@@ -1,5 +1,24 @@
 #!/usr/bin/env bash
-# The experiment. $BASE: checkout of the main commit this branch starts from. $HEAD: checkout of this branch.
-# $AB: the paired A/B timer. Put files to keep into $GITHUB_WORKSPACE/optlab-out, tables into $GITHUB_STEP_SUMMARY.
 set -euo pipefail
-python3 "$AB" --name self-test --pairs 5 --a "sleep 0.2" --b "sleep 0.1"
+T="$RUNNER_TEMP"; N=24
+for v in a b; do
+  repo="$BASE"; [ $v = b ] && repo="$HEAD"
+  python3 "$HEAD/.optlab/gen.py" "$T/ws_$v" "$repo" --packages $N --files 5
+  mkdir -p "$T/d_$v"; cp "$HEAD/.optlab/dump.sh" "$T/d_$v/"
+  cd "$T/ws_$v"
+  bazel test //packages/... 2>&1 | tail -5
+  bazel test //packages/pkg23:a_test --nocache_test_results --spawn_strategy=local --run_under="$T/d_$v/dump.sh" 2>&1 | tail -4
+  env -i PATH="$PATH" bash "$T/d_$v/replay.sh" 2>&1 | tail -3
+done
+echo "kernels:"; find -L "$T"/ws_b/bazel-bin/packages/pkg23/a_test.runfiles -name '*.dill' -printf '%s %P\n' | tee -a "$GITHUB_STEP_SUMMARY"
+df -T "$T" | tail -1
+A="env -i PATH=$PATH bash $T/d_a/replay.sh"; B="env -i PATH=$PATH bash $T/d_b/replay.sh"; P="env -i PATH=$PATH OPTLAB_NO_PROFILING=1 bash $T/d_b/replay.sh"
+cd "$GITHUB_WORKSPACE"
+python3 "$AB" --name one_test_runner_io --pairs 20 --warmup 2 --a "$A" --b "$B"
+python3 "$AB" --name one_test_no_profiling --pairs 20 --warmup 1 --a "$B" --b "$P"
+for v in a b; do strace -f -T -e trace=fsync,fdatasync -o "$T/st_$v" env -i PATH="$PATH" bash "$T/d_$v/replay.sh" >/dev/null 2>&1 || true; echo "fsync $v:"; grep sync "$T/st_$v" || true; done
+python3 "$AB" --name bazel_test_24_tests --pairs 10 --warmup 1 \
+  --a "cd $T/ws_a && bazel test //packages/... --nocache_test_results" --b "cd $T/ws_b && bazel test //packages/... --nocache_test_results"
+(cd "$T/ws_a" && bazel shutdown); (cd "$T/ws_b" && bazel shutdown)
+cd "$HEAD/rules_flutter"
+bazel test //flutter/private/tools:flutter_test_runner_test //flutter/tests/corpus/... //flutter/tests/dart_asset_fixture/... //flutter/tests/dbg_assert_fixture/... 2>&1 | tail -30

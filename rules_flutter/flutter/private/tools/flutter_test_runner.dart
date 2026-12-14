@@ -37,7 +37,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:runfiles/runfiles.dart';
 
@@ -355,10 +354,17 @@ Future<int> _runOnce(FlutterTestRun run) async {
     combinedDill = File(
       '${tmpDir.absolute.path}/flutter_test_${pid}_${DateTime.now().microsecondsSinceEpoch}.dill',
     );
-    final builder = BytesBuilder(copy: false)
-      ..add(File(run.dill).readAsBytesSync())
-      ..add(File(baseDill).readAsBytesSync());
-    combinedDill.writeAsBytesSync(builder.takeBytes(), flush: true);
+    // One part after the other, so no third copy of both is held, and without
+    // an fsync: only the tester on this machine reads the file, and the page
+    // cache serves it.
+    final RandomAccessFile sink = combinedDill.openSync(mode: FileMode.write);
+    try {
+      sink
+        ..writeFromSync(File(run.dill).readAsBytesSync())
+        ..writeFromSync(File(baseDill).readAsBytesSync());
+    } finally {
+      sink.closeSync();
+    }
     effectiveDill = combinedDill.path;
   }
   final _Harness harness = await _Harness.bind();
@@ -603,7 +609,8 @@ class _Harness {
         '--enable-software-rendering',
         '--skia-deterministic-rendering',
       ],
-      '--enable-dart-profiling',
+      if (Platform.environment['OPTLAB_NO_PROFILING'] == null)
+        '--enable-dart-profiling',
       '--non-interactive',
       '--use-test-fonts',
       '--disable-asset-fonts',
