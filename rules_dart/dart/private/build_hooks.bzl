@@ -65,6 +65,45 @@ hook_cc_toolchain = rule(
     doc = "Forwards the target's `CcToolchainInfo` when one is resolved.",
 )
 
+DartHookTargetInfo = provider(
+    doc = "The target platform a build or link hook runs for, in `package:code_assets` names.",
+    fields = {
+        "os": "str: the OS, or empty when the platform names none the hook protocol knows.",
+        "arch": "str: the architecture, or empty when the platform names none the hook protocol knows.",
+        "android_api": "int: the Android API level (`//dart:hook_android_api`).",
+    },
+)
+
+_HOOK_OS = {name: "@platforms//os:" + name for name in ("android", "ios", "macos", "linux", "windows")}
+_HOOK_ARCH = {"arm64": "aarch64", "x64": "x86_64", "arm": "armv7", "riscv64": "riscv64", "ia32": "x86_32"}
+
+def _hook_target_impl(ctx):
+    def first(prefix, names):
+        for name in names:
+            if ctx.target_platform_has_constraint(getattr(ctx.attr, prefix + name)[platform_common.ConstraintValueInfo]):
+                return name
+        return ""
+
+    return [DartHookTargetInfo(
+        os = first("_os_", _HOOK_OS),
+        arch = first("_arch_", _HOOK_ARCH),
+        android_api = ctx.attr._android_api[BuildSettingInfo].value,
+    )]
+
+# One target per configuration reads the constraints, so a library names one label only when it has a hook.
+hook_target_platform = rule(
+    implementation = _hook_target_impl,
+    attrs = {"_os_" + name: attr.label(default = label) for name, label in _HOOK_OS.items()} |
+            {"_arch_" + name: attr.label(default = "@platforms//cpu:" + cpu) for name, cpu in _HOOK_ARCH.items()} |
+            {"_android_api": attr.label(default = Label("//dart:hook_android_api"))},
+    doc = "Names the target platform of build and link hooks (`DartHookTargetInfo`).",
+)
+
+def _hook_target_default(hook_srcs):
+    if hook_srcs:
+        return Label("//dart/private:hook_target")
+    return None
+
 BUILD_HOOK_FRAGMENTS = ["cpp"]
 
 _BUILD_HOOK_OWN_ATTRS = {
@@ -95,29 +134,25 @@ _BUILD_HOOK_OWN_ATTRS = {
         cfg = "exec",
         executable = True,
     ),
-    "_hook_android_api": attr.label(
-        default = Label("//dart:hook_android_api"),
+    "_hook_target": attr.label(
+        default = _hook_target_default,
+        providers = [DartHookTargetInfo],
     ),
     "_hook_cc_toolchain": attr.label(
         default = _hook_cc_toolchain_default,
     ),
 }
 
-# The target constraints a hook run reads (`hook_target`).
+# The target a hook run builds for (`hook_target`), for a rule that always reads it.
 HOOK_TARGET_ATTRS = {
-    "_hook_os_android": attr.label(default = "@platforms//os:android"),
-    "_hook_os_ios": attr.label(default = "@platforms//os:ios"),
-    "_hook_os_macos": attr.label(default = "@platforms//os:macos"),
-    "_hook_os_linux": attr.label(default = "@platforms//os:linux"),
-    "_hook_os_windows": attr.label(default = "@platforms//os:windows"),
-    "_hook_cpu_arm64": attr.label(default = "@platforms//cpu:aarch64"),
-    "_hook_cpu_x64": attr.label(default = "@platforms//cpu:x86_64"),
-    "_hook_cpu_arm": attr.label(default = "@platforms//cpu:armv7"),
-    "_hook_cpu_riscv64": attr.label(default = "@platforms//cpu:riscv64"),
-    "_hook_cpu_x86_32": attr.label(default = "@platforms//cpu:x86_32"),
+    "_hook_target": attr.label(
+        default = Label("//dart/private:hook_target"),
+        providers = [DartHookTargetInfo],
+    ),
 }
 
-BUILD_HOOK_ATTRS = _BUILD_HOOK_OWN_ATTRS | HOOK_TARGET_ATTRS
+# A package without a hook, nearly every one, names none of the tools a hook run needs.
+BUILD_HOOK_ATTRS = _BUILD_HOOK_OWN_ATTRS
 
 def _consumer_hook_runner_default(code_assets_from_deps):
     """An executable reads its closure's hook outputs only when it takes them.
@@ -155,30 +190,17 @@ NATIVE_ASSETS_APP_ATTRS = {
 _IOS_TARGET_VERSION = "15"
 _MACOS_TARGET_VERSION = "13"
 
-def _has(ctx, attr_name):
-    return ctx.target_platform_has_constraint(getattr(ctx.attr, attr_name)[platform_common.ConstraintValueInfo])
-
 def hook_target(ctx):
     """The hook's target OS and architecture, in `package:code_assets` names.
 
     Args:
-      ctx: A rule context with `BUILD_HOOK_ATTRS`.
+      ctx: A rule context with `HOOK_TARGET_ATTRS`, or with `BUILD_HOOK_ATTRS` on a target that has a hook.
 
     Returns:
-      `struct(os, arch)`, either empty when the platform names no OS or CPU
-      the hook protocol knows.
+      The `DartHookTargetInfo`: `os` and `arch`, either empty when the platform names no OS or CPU
+      the hook protocol knows, and `android_api`.
     """
-    os = ""
-    for name in ("android", "ios", "macos", "linux", "windows"):
-        if _has(ctx, "_hook_os_" + name):
-            os = name
-            break
-    arch = ""
-    for name, value in (("arm64", "arm64"), ("x64", "x64"), ("arm", "arm"), ("riscv64", "riscv64"), ("x86_32", "ia32")):
-        if _has(ctx, "_hook_cpu_" + name):
-            arch = value
-            break
-    return struct(os = os, arch = arch)
+    return ctx.attr._hook_target[DartHookTargetInfo]
 
 def _quote(flags):
     return " ".join(["'%s'" % f.replace("'", "'\\''") for f in flags])
@@ -491,7 +513,7 @@ def add_target_args(ctx, args, target):
     args.add("--target-os", target.os)
     args.add("--target-arch", target.arch)
     if target.os == "android":
-        args.add("--android-api", str(ctx.attr._hook_android_api[BuildSettingInfo].value))
+        args.add("--android-api", str(target.android_api))
     elif target.os == "ios":
         args.add("--ios-sdk", "iphonesimulator" if target.arch == "x64" else "iphoneos")
         args.add("--ios-version", _IOS_TARGET_VERSION)
@@ -733,7 +755,7 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
     """
     hooks = package.hooks
     out = ctx.actions.declare_directory("%s/%s.link" % (name, package.package_name))
-    target_os = hook_target(ctx).os if hasattr(ctx.attr, "_hook_os_macos") else ""
+    target_os = hook_target(ctx).os if hasattr(ctx.attr, "_hook_target") else ""
     if target_os in APPLE_HOOK_OSES:
         # As for build hooks: not run on Apple OSes until proven on macOS CI.
         ctx.actions.run_shell(

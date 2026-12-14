@@ -1880,7 +1880,7 @@ def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
 
 def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, target):
     """Links the shared test base dill. Returns a struct with `base_dill`, `base_keys`, `base_kmods`, and `unseeded_base_kmods`, or None."""
-    if target == "vm" and hasattr(ctx.executable, "_kernel_link") and "test" in [package_name] + [r.package_name for r in own_records]:
+    if target == "vm" and getattr(ctx.executable, "_kernel_link", None) != None and "test" in [package_name] + [r.package_name for r in own_records]:
         base_dill = ctx.actions.declare_file(ctx.label.name + ".base.dill")
         base_keys = ctx.actions.declare_file(ctx.label.name + ".base.keys")
         seeded_dep_kmods = [

@@ -1,6 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_setting", "string_list_setting")
-load(":build_hooks.bzl", "hook_cc_toolchain")
+load(":build_hooks.bzl", "hook_cc_toolchain", "hook_target_platform")
 load(":build_settings.bzl", "no_dart_defines")
 load(":dart_analyze_aspect.bzl", "dart_analysis_config")
 load(":dart_analyzer_summary.bzl", "analyzer_sdk_summary")
@@ -430,6 +430,12 @@ bzl_library(
 # The target's C toolchain for build hooks, or nothing (`build_hooks.bzl`).
 hook_cc_toolchain(
     name = "hook_cc_toolchain",
+    visibility = ["//visibility:public"],
+)
+
+# The target platform of build hooks, read once per configuration (`build_hooks.bzl`).
+hook_target_platform(
+    name = "hook_target",
     visibility = ["//visibility:public"],
 )
 
