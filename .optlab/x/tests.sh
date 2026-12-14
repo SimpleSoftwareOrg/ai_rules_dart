@@ -2,7 +2,7 @@
 . "$LAB/lib.sh"; bad=0
 t() { # t NAME DIR TIMEOUT TARGETS...: runs the tests of one workspace
   local n=$1 d=$2 s=$3; shift 3; cd "$HEAD/$d"; local r=0; timeout "$s" $BZ test --keep_going "$@" > "$OUT/tests.$n.log" 2>&1 || r=$?
-  say "- tests $n: exit $r, $(grep -E '^Executed' "$OUT/tests.$n.log" | tail -1)"; [ $r = 0 ] || { bad=1; grep -E "FAILED|TIMEOUT|^ERROR" "$OUT/tests.$n.log" | cut -c1-300 | head -30 | tee -a "$GITHUB_STEP_SUMMARY"; tail -n 100 "$OUT/tests.$n.log"; }; $BZ shutdown; }
+  say "- tests $n: exit $r, $(grep -E '^Executed' "$OUT/tests.$n.log" | tail -1)"; [ $r = 0 ] || { bad=1; grep -E "FAILED|TIMEOUT|^ERROR" "$OUT/tests.$n.log" | cut -c1-300 | head -30 | tee -a "$GITHUB_STEP_SUMMARY" || true; tail -n 100 "$OUT/tests.$n.log"; }; $BZ shutdown; }
 t rules_dart rules_dart 1000 //dart/tests:all //dart/tests/link_modules:all //dart/tests/import_check_export:all //dart/private/tools:import_check_test //dart/private/tools:link_check_test //dart/private/tools/hook_runner:all //dart/pub/tests:all
 cd "$HEAD/rules_dart/e2e/layering_check"
 for x in user conditional; do if $BZ build //:$x > "$OUT/lay.$x.log" 2>&1; then say "- layering $x built, WRONG"; bad=1; else c=$(grep -c "package 'leaf' is not a direct dependency of //:$x" "$OUT/lay.$x.log" || true); say "- layering $x refused, $c expected messages"; [ "$c" -gt 0 ] || { bad=1; tail -n 40 "$OUT/lay.$x.log"; }; fi; done
