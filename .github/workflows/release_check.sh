@@ -76,7 +76,7 @@ id="$(timeout "$limit" gh api "repos/$REPO" --jq .id)"
 sha256="$(shasum -a 256 "$tmp/$archive" | cut -d ' ' -f 1)"
 # What gh 2.106 says when it did verify and the answer is no. It has one exit code for everything, so
 # any other text counts as no answer: the trusted keys come from Sigstore's servers at each call.
-NO='^Error: (expected [A-Za-z]+ to be |verifying with issuer |bundle content could not be parsed|error getting bundle version|invalid bundle)'
+NO='^Error: (expected [A-Za-z]+ to be |verifying with issuer |bundle content could not be parsed|error getting bundle version|invalid bundle|failed to get bundle issuer|no attestations found|.*: leaf certificate issuer is not recognized)'
 verify() { # verify <repository>: 0 yes, 1 no; ends the script after three tries without an answer
   local try
   for try in 1 2 3; do

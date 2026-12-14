@@ -13,6 +13,9 @@
 #   old-name               signed before the repository moved
 #   down                   the API does not answer
 #   bad-bundle             the attestation is no JSON
+#   bad-certificate        its certificate is none
+#   other-statement        it states something else than a build
+#   other-issuer           somebody else's certificate authority signed it
 #   no-sigstore            Sigstore's servers do not answer, nor does GitHub's copy of its keys
 #   half-sigstore          Sigstore's servers do not answer, GitHub's do
 #   hang                   Sigstore's servers take the connection and never answer
@@ -60,6 +63,9 @@ case "$*" in
       hang) exec sleep 30 ;;
       no-sigstore) echo "error creating Sigstore verifier: no valid Sigstore verifiers could be initialized" >&2; exit 1 ;;
       half-sigstore) printf '\nError: failed to choose verifier based on provided bundle issuer: public good verifier is not available (initialization may have failed)\n' >&2; exit 1 ;;
+      bad-certificate) printf '\nError: failed to get bundle issuer: leaf cert not found\n' >&2; exit 1 ;;
+      other-statement) printf '\nError: no attestations found with predicate type: https://slsa.dev/provenance/v1\n' >&2; exit 1 ;;
+      other-issuer) printf '\nError: failed to choose verifier based on provided bundle issuer: leaf certificate issuer is not recognized\n' >&2; exit 1 ;;
       bad-bundle) printf "\nError: bundle content could not be parsed: invalid character 'g' looking for beginning of value\n" >&2; exit 1 ;;
     esac
     jq -e --arg repo "$(option --repo "$@")" --arg ref "$(option --source-ref "$@")" \
