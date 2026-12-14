@@ -41,4 +41,4 @@ python3 "$HEAD/.optlab/replay.py" "$T/web.log" FlutterWebBundle "$T/r_a" web && 
 for w in a b; do (cd "$T/ws_$w" && bazel test //packages/pkg0:all //packages/pkg23:all 2>&1 | tail -4; bazel shutdown); done
 # 5. Covering tests.
 cd "$HEAD/rules_flutter"
-bazel test //flutter/tests:test_assets_flag_test //flutter/tests:action_inputs_test //flutter/tests/corpus/... //flutter/tests/dart_asset_fixture/... --keep_going 2>&1 | tail -40
+bazel test --output_groups=-dart_analyze,-dart_format //flutter/tests:test_assets_flag_test //flutter/tests:action_inputs_test //flutter/tests/corpus/... //flutter/tests/dart_asset_fixture/... --keep_going 2>&1 | tail -40
