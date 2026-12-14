@@ -19,7 +19,8 @@ declare; only `transitive_mid`, between them, depends on those.
 input (`glob`). Their targets are `manual`.
 
 `worker/` drives the runner itself over Bazel's worker protocol, several edits
-in one process, and compares it with a run without a worker.
+in one process, and compares it with a run without a worker. `own_analysis/` is
+a lock whose targets do not share what the analyzer computed.
 
 ## Regenerating the references
 

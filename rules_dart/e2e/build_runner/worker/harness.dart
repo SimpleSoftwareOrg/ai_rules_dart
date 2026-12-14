@@ -26,6 +26,12 @@ class Workspace {
   /// What the rule passes of the `deps` of the target and those below it.
   List<String> targetDeps;
 
+  /// Packages of [dependencies] that a target does not depend on at all.
+  final Map<String, Set<String>> withheld = {};
+
+  /// The SDK summary the targets are built with, if not the runner's own.
+  File? sdkSummary;
+
   final Runfiles _runfiles;
   final _files = <String, String>{};
 
@@ -55,6 +61,19 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
   json_serializable: ^6.15.2
 ''');
 
+  /// Writes an SDK summary to [to] that also has a `dart:ui` with this [text].
+  void writeSdkSummary(File to, String text) {
+    final embedder = Directory('${root.path}/embedder')..createSync();
+    File('${embedder.path}/ui.dart').writeAsStringSync(text);
+    final yaml = File('${embedder.path}/_embedder.yaml')
+      ..writeAsStringSync('embedded_libs:\n  "dart:ui": "ui.dart"\n');
+    final result = Process.runSync(_runner, [
+      ...['--emit-sdk-summary', to.path],
+      ...['--embedder', 'ui', '--embedder-yaml', yaml.path],
+    ], workingDirectory: root.path);
+    if (result.exitCode != 0) throw StateError('${result.stderr}');
+  }
+
   void delete() => root.deleteSync(recursive: true);
 
   /// The files an environment variable of the test target lists.
@@ -76,9 +95,19 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
     ),
   ).parent.parent.path;
 
+  List<String> _dependenciesOf(String package) => [
+    for (final name in dependencies)
+      if (!(withheld[package]?.contains(name) ?? false)) name,
+  ];
+
+  String get _sdkSummary => sdkSummary?.path ?? _runfile('SDK_SUMMARY');
+
   List<String> _inputs(String package) => [
     for (final path in _files.keys)
-      if ([package, ...dependencies].contains(path.split('/').first))
+      if ([
+        package,
+        ..._dependenciesOf(package),
+      ].contains(path.split('/').first))
         '${root.path}/$path',
     ..._jsonAnnotation,
   ];
@@ -86,12 +115,13 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
   File _output(String package) => File('${root.path}/out/$package.g.dart');
 
   List<String> _arguments(String package) => [
+    '--timings',
     ...['--target', '//$package:gen'],
     ...['--pubspec', '${root.path}/$package/pubspec.yaml'],
     ...['--bin-dir', '${root.path}/bin'],
     ...['--package-graph', _runfile('PACKAGE_GRAPH')],
-    ...['--sdk-summary', _runfile('SDK_SUMMARY')],
-    for (final name in dependencies) ...[
+    ...['--sdk-summary', _sdkSummary],
+    for (final name in _dependenciesOf(package)) ...[
       '--pkg',
       '$name=${root.path}/$name=3.13',
     ],
@@ -146,12 +176,11 @@ class Worker {
       json.encode({
         'arguments': _workspace._arguments(package),
         'inputs': [
-          for (final input in _workspace._inputs(package))
-            {
-              'path': input,
-              // Any text that changes with the file.
-              'digest': base64.encode(File(input).readAsBytesSync()),
-            },
+          for (final input in [
+            ..._workspace._inputs(package),
+            _workspace._sdkSummary,
+          ])
+            {'path': input, 'digest': _digest(File(input))},
         ],
       }),
     );
@@ -165,6 +194,15 @@ class Worker {
       answer['exitCode']! as int,
       answer['output']! as String,
     );
+  }
+
+  /// Any text that changes with the content of [file].
+  static String _digest(File file) {
+    var hash = 0;
+    for (final byte in file.readAsBytesSync()) {
+      hash = (hash * 31 + byte) & 0xffffffffffff;
+    }
+    return '$hash';
   }
 
   Future<void> close() async {
