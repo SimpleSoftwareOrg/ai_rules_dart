@@ -1759,34 +1759,6 @@ def modular_executable_kernel(
     kernel_link_action(ctx, link_dep_closure, entry, output, base_keys = base_keys, platform_dill = link.platform_dill)
     return base_dill
 
-_TEST_API_BASE_PACKAGES = {
-    "async": True,
-    "boolean_selector": True,
-    "collection": True,
-    "coverage": True,
-    "file": True,
-    "glob": True,
-    "matcher": True,
-    "meta": True,
-    "package_config": True,
-    "path": True,
-    "pool": True,
-    "source_maps": True,
-    "source_span": True,
-    "stack_trace": True,
-    "stream_channel": True,
-    "string_scanner": True,
-    "term_glyph": True,
-    "test": True,
-    "test_api": True,
-    "vm_service": True,
-    "yaml": True,
-}
-
-def _kmod_pkg_name(kmod):
-    name = kmod.basename
-    return name[:-len(".kmod")] if name.endswith(".kmod") else name
-
 def _lib_kernel_gate(ctx, opaque, rule_deps):
     """Returns (tools, deps, dep_kernels, env), or a reason string when no module is built.
 
@@ -1883,30 +1855,19 @@ def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, tar
     if target == "vm" and hasattr(ctx.executable, "_kernel_link") and "test" in [package_name] + [r.package_name for r in own_records]:
         base_dill = ctx.actions.declare_file(ctx.label.name + ".base.dill")
         base_keys = ctx.actions.declare_file(ctx.label.name + ".base.keys")
-        seeded_dep_kmods = [
-            k
-            for k in dep_closure.to_list()
-            if _kmod_pkg_name(k) in _TEST_API_BASE_PACKAGES
-        ]
-        seed_kmods = [kmod] + seeded_dep_kmods
-        unseeded_kmods = [
-            k
-            for k in dep_closure.to_list()
-            if _kmod_pkg_name(k) not in _TEST_API_BASE_PACKAGES
-        ]
         kernel_link_action(
             ctx,
             dep_closure,
             entry = None,
             output = base_dill,
-            seed_modules = seed_kmods,
+            seed_modules = [kmod],
             write_keys = base_keys,
         )
         return struct(
             base_dill = base_dill,
             base_keys = base_keys,
-            base_kmods = depset(seeded_dep_kmods),
-            unseeded_base_kmods = depset(unseeded_kmods),
+            base_kmods = depset(),
+            unseeded_base_kmods = depset(),
         )
     return None
 
