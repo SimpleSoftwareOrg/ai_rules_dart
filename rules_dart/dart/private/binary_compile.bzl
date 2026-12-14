@@ -261,10 +261,10 @@ def binary_compile(ctx, run):
         aot_link = not kernel,
     )
     if kernel_tools == None:
-        return _source_compile(ctx, run)
+        return _source_compile(ctx, run), False
     if not kernel:
         _linked_compile(ctx, run, kernel_tools)
-        return []
+        return [], True
     native_assets_yaml, code_asset_libs = _binary_native_assets(ctx, run)
     modular_executable_kernel(
         ctx,
@@ -278,4 +278,4 @@ def binary_compile(ctx, run):
         own_defines = ctx.attr.defines + flag_defines,
         native_assets = native_assets_yaml,
     )
-    return code_asset_libs
+    return code_asset_libs, True

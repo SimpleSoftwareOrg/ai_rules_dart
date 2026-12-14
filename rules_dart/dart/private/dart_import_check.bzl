@@ -263,7 +263,7 @@ target in another repository, one with no sources, one built with the
 unchanged run no action of their own.""",
 )
 
-def executable_import_check(ctx, own_record):
+def executable_import_check(ctx, own_record, linked = False):
     """Checks an executable's own sources and gathers the stamps below it.
 
     The result is the executable's `_validation` output group contents, so
@@ -274,6 +274,9 @@ def executable_import_check(ctx, own_record):
       ctx: The executable rule's context, carrying `_import_check`,
         `_refused_dart_libraries`, `main`, `srcs` and `deps`, and the exec
         tools toolchain.
+      linked: Whether the executable links the modules of every library below it. Each module compile ran the same
+        check with the same packages (`kernel_module_options(check_imports = True)`) and fails on a violation, so the
+        libraries' own check actions are left out of the validation.
       own_record: The executable's own `DartPackageInfo` (`executable_package`'s
         `record`), or `None` when it states no package.
 
@@ -295,4 +298,4 @@ def executable_import_check(ctx, own_record):
             own_packages = _own_packages([own_record] if own_record else [], ""),
             direct_packages = _direct_packages(ctx.attr.deps),
         )))
-    return depset(direct = stamps, transitive = _reached_stamps(ctx.attr.deps))
+    return depset(direct = stamps, transitive = [] if linked else _reached_stamps(ctx.attr.deps))
