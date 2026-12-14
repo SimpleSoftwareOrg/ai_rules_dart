@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:coverage/coverage.dart';
+import 'package:vm_service/vm_service.dart'
+    show Class, Func, FuncRef, Library, Obj, VmService;
 
 /// LCOV collection for `bazel coverage`, used by the `dart_test` launcher.
 ///
@@ -537,6 +539,7 @@ Future<_Collected> _collectFrom(
       exited,
     );
     final problems = <String>[];
+    final _CollectorService service = await _connect(uri);
     final Stdout realStderr = stderr;
     final Map<String, dynamic> json = await IOOverrides.runZoned(
       () => collect(
@@ -547,7 +550,7 @@ Future<_Collected> _collectFrom(
         scope,
         functionCoverage: true,
         branchCoverage: true,
-        timeout: _connectTimeout,
+        serviceOverrideForTesting: service,
       ),
       stderr: () => _ErrorTap(realStderr, problems),
     );
@@ -560,6 +563,89 @@ Future<_Collected> _collectFrom(
       problems: ['cannot collect from the VM service: $e'],
       inputs: null,
     );
+  }
+}
+
+/// A client of the VM service that asks for each object once, and for a
+/// function not at all when the library or class that lists it was read.
+///
+/// For every function `collect` asks for the function and then for its whole
+/// class, one request after the other. The list already holds each function's
+/// name, owner and location, which is all the collection reads of it.
+class _CollectorService extends VmService {
+  _CollectorService(super.inStream, super.writeMessage, {super.disposeHandler});
+
+  final _objects = <String, Future<Obj>>{};
+  final _functions = <String, FuncRef>{};
+
+  @override
+  Future<Obj> getObject(
+    String isolateId,
+    String objectId, {
+    int? offset,
+    int? count,
+    String? idZoneId,
+  }) {
+    final FuncRef? listed = _functions[objectId];
+    if (listed != null && listed.location != null) {
+      return Future.value(
+        Func(
+          id: listed.id,
+          name: listed.name,
+          owner: listed.owner,
+          isStatic: listed.isStatic,
+          isConst: listed.isConst,
+          implicit: listed.implicit,
+          isAbstract: listed.isAbstract,
+          isGetter: listed.isGetter,
+          isSetter: listed.isSetter,
+          location: listed.location,
+        ),
+      );
+    }
+    return _objects['$isolateId $objectId'] ??= _read(isolateId, objectId);
+  }
+
+  Future<Obj> _read(String isolateId, String objectId) async {
+    final Obj object = await super.getObject(isolateId, objectId);
+    final List<FuncRef>? functions = switch (object) {
+      Library(:final functions) || Class(:final functions) => functions,
+      _ => null,
+    };
+    for (final FuncRef function in functions ?? const []) {
+      if (function.id case final String id) _functions[id] = function;
+    }
+    return object;
+  }
+}
+
+/// Connects to the VM service at [uri], trying again until [_connectTimeout].
+Future<_CollectorService> _connect(Uri uri) async {
+  final String address = uri
+      .replace(
+        scheme: 'ws',
+        pathSegments: [
+          ...uri.pathSegments.where((segment) => segment.isNotEmpty),
+          'ws',
+        ],
+      )
+      .toString();
+  final waited = Stopwatch()..start();
+  while (true) {
+    try {
+      final WebSocket socket = await WebSocket.connect(
+        address,
+        compression: CompressionOptions.compressionOff,
+      );
+      return _CollectorService(
+        socket,
+        socket.add,
+        disposeHandler: socket.close,
+      );
+    } on Exception {
+      if (waited.elapsed > _connectTimeout) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
   }
 }
 
