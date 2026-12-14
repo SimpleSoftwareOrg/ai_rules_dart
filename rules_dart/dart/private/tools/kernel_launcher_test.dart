@@ -11,12 +11,12 @@ import 'kernel_launcher.dart'
         adjacentConfigFile,
         adoptJob,
         candidateConfigRlocations,
-        deleteScratchQuietly,
         disarmJob,
         exitStatus,
         forwardedSignals,
         missingFileMessage,
         stdinIsTerminal;
+import 'test_runner_workspace.dart' show deleteScratchQuietly;
 import 'windows_job.dart' show WindowsJob, WindowsJobException;
 
 /// The program the launcher starts in the signal tests: it binds a port,
