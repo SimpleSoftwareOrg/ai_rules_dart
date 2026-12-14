@@ -189,7 +189,8 @@ def covers(pattern, label):
 def is_test(label, build_text):
     """Whether the target of a root or sub package is a test, by its name or the rule that declares it."""
     name = label.partition(":")[2]
-    rule = re.findall(r'^([\w.]+)\((?:(?!^\)).)*?^\s+name = "%s"' % re.escape(name), build_text, flags=re.M | re.S)
+    # From the call nearest to the name: a one-line call before it, such as a `load`, ends at the next call.
+    rule = re.findall(r'^([\w.]+)\((?:(?!^\)|^[\w.]+\().)*?\bname = "%s"' % re.escape(name), build_text, flags=re.M | re.S)
     return re.search(r"tests?$", name) is not None or any("test" in r for r in rule)
 
 
@@ -289,8 +290,11 @@ def selftest():
     def jobs(*needs):
         return {"a": {}, "b": {}, "extra": {}, "conclusion": {"needs": list(needs)}}
 
+    build = 'load("//x:defs.bzl", "dart_test")\n\ndart_test(\n    name = "first",\n)\n\ngo_binary(\n    name = "bin",\n)\n\n'
+    build += 'dart_test(\n    name = "odd",\n)\n\nexports_files(["a"])\n\ndart_test(name = "short")\n'
+
     def spec(lines, other="bazel build //:all"):
-        files = {PATTERN_FILE: "\n".join(lines), "BUILD.bazel": 'go_binary(\n    name = "bin",\n)\n\ndart_test(\n    name = "odd",\n)\n'}
+        files = {PATTERN_FILE: "\n".join(lines), "BUILD.bazel": build}
         return spec_problems({"rest": f"bazel test --target_pattern_file={PATTERN_FILE}", "root": other}, files.get)
 
     cases = [
@@ -322,6 +326,8 @@ def selftest():
         ("a package left out and only built", spec(["//...", "-//:all"]), False),
         ("a test left out and only built", spec(["//...", "-//:a_test"]), False),
         ("a test of another name left out and only built", spec(["//...", "-//:odd"]), False),
+        ("a test right after a load left out and only built", spec(["//...", "-//:first"]), False),
+        ("a test on one line left out and only built", spec(["//...", "-//:short"]), False),
         ("a target of a package without a BUILD file", spec(["//...", "-//gone:bin"], "bazel build //gone:all"), False),
         ("a target left out and forgotten", spec(["//...", "-//:bin"], "bazel build //b"), False),
         ("a pattern file without //...", spec(["//a/..."]), False),

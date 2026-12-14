@@ -420,30 +420,32 @@ jobs:
           case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
           mkdir -p "$dir"
           printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
+      - name: bazel test //... (root unit tests)
+        run: bazel test //... --test_output=errors "--build_event_json_file=${RUNNER_TEMP}/unit_bep.json"
       # Default strategy selection must pick linux-sandbox: Bazel falls back to
-      # processwrapper-sandbox when the runner blocks user namespaces. Uncached
-      # on a scratch output base so at least one spawn really runs.
+      # processwrapper-sandbox when the runner blocks user namespaces. One test
+      # runs again without any cache, so at least one spawn is real; the tests of the step before count too.
       - name: Prove sandboxed actions run under linux-sandbox
         run: |
-          base="${RUNNER_TEMP}/sandbox_proof_base"
           bep="${RUNNER_TEMP}/sandbox_proof_bep.json"
-          trap 'bazel "--output_base=${base}" shutdown' EXIT
-          bazel "--output_base=${base}" test //flutter/private/tools:sha256_test --disk_cache= --nocache_test_results "--build_event_json_file=${bep}"
-          python3 - "$bep" <<'PY'
+          bazel test //flutter/private/tools:sha256_test --nocache_test_results "--build_event_json_file=${bep}"
+          python3 - "$bep" "${RUNNER_TEMP}/unit_bep.json" <<'PY'
           import json, sys
-          counts = {}
-          for line in open(sys.argv[1]):
-              summary = json.loads(line).get("buildMetrics", {}).get("actionSummary", {})
-              for runner in summary.get("runnerCount", []):
-                  counts[runner["name"]] = counts.get(runner["name"], 0) + int(runner.get("count", 0))
-          print("runnerCount:", counts)
-          if counts.get("processwrapper-sandbox", 0) != 0:
-              sys.exit("processwrapper-sandbox spawns: %d" % counts["processwrapper-sandbox"])
-          if counts.get("linux-sandbox", 0) < 1:
-              sys.exit("no linux-sandbox spawns")
+          for path in sys.argv[1:]:
+              counts = {}
+              for line in open(path):
+                  summary = json.loads(line).get("buildMetrics", {}).get("actionSummary", {})
+                  for runner in summary.get("runnerCount", []):
+                      counts[runner["name"]] = counts.get(runner["name"], 0) + int(runner.get("count", 0))
+              print(path, "runnerCount:", counts)
+              if not counts:
+                  sys.exit("no runnerCount")
+              if counts.get("processwrapper-sandbox", 0) != 0:
+                  sys.exit("processwrapper-sandbox spawns: %d" % counts["processwrapper-sandbox"])
+              # The first file only: every action of the other may come from a cache.
+              if path == sys.argv[1] and counts.get("linux-sandbox", 0) < 1:
+                  sys.exit("no linux-sandbox spawns")
           PY
-      - name: bazel test //... (root unit tests)
-        run: bazel test //... --test_output=errors
       # Lint-baseline red path: //flutter/tests/lint_baseline_fixture:red is a
       # manual flutter_library with one unbaselined avoid_print diagnostic.
       # Testing a library with no test targets exits 4 when dart_analyze
@@ -591,7 +593,16 @@ jobs:
     defaults:
       run:
         working-directory: rules_flutter
-    name: Flake sweep (root unit tests, pull requests)
+    name: Flake sweep (root unit tests, pull requests, part ${{ matrix.part }})
+    # Two runners (one took 10.6 min, 2026-12-14). Part 1 takes every package that part 2 does not name.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: 1
+            targets: //... -//flutter/tests/...
+          - part: 2
+            targets: //flutter/tests/...
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.flutter == 'true'
     runs-on: ubuntu-latest
@@ -624,11 +635,13 @@ jobs:
           case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
           mkdir -p "$dir"
           printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
-      - name: bazel test //... 5x flake sweep (root unit tests)
+      - name: bazel test 5x flake sweep (root unit tests)
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/flake_sweep.log"
-          bazel test //... --flaky_test_attempts=1 --runs_per_test=5 --runs_per_test_detects_flakes --nocache_test_results --test_tag_filters=-manual --test_output=errors 2>&1 | tee "$log"
+          bazel test --flaky_test_attempts=1 --runs_per_test=5 --runs_per_test_detects_flakes --nocache_test_results --test_tag_filters=-manual --test_output=errors -- $TARGETS 2>&1 | tee "$log"
           if grep -E '(^|[[:space:]])FLAKY([,[:space:]]|$)' "$log"; then
             echo "::error::a test was FLAKY across 5 runs"
             exit 1
@@ -865,10 +878,6 @@ jobs:
         timeout-minutes: 27
         if: matrix.leg == 'tools'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_hooks --bazel=bazel
-      - name: Run e2e/build_runner
-        timeout-minutes: 27
-        if: matrix.leg == 'tools'
-        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_runner --bazel=bazel
       - name: Run e2e/pub_sources
         timeout-minutes: 27
         if: matrix.leg == 'tools'
@@ -909,29 +918,6 @@ jobs:
           "--command=Flutter 3.50.1, the app's Dart program compiles on Linux, in release"
           "--command=Flutter 3.50.1, the app's Dart program compiles on Linux, in profile"
           "--command=a model written for another version of a plugin is refused"
-      # Apps that use no plugin, from locks with plugins the rules refuse on Apple targets (a macOS
-      # side without `swift_package_resolved`, a podspec with resources), and the README's
-      # own-registrant example: with a macOS execution platform, as on a Mac, they analyse and
-      # their tests pass, and each refusal fires where a build reaches the plugin, on both
-      # Flutter lines. The simulator builds run on Flutter Full's macOS leg.
-      - name: Run e2e/ios_lock_refusals (its Linux commands)
-        timeout-minutes: 27
-        if: matrix.leg == 'apple'
-        run: >
-          .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_lock_refusals --bazel=bazel
-          "--command=the apps without plugins analyse with a macOS execution platform"
-          "--command=the tests analyse with a macOS execution platform"
-          "--command=the tests pass on this host"
-          "--command=a wildcard build of the workspace with the README example succeeds on this host"
-          "--command=a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
-          "--command=an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
-          "--command=an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
-          "--command=Flutter 3.50.1, the tests pass on this host"
-          "--command=Flutter 3.50.1, the apps without plugins analyse with a macOS execution platform"
-          "--command=Flutter 3.50.1, the tests analyse with a macOS execution platform"
-          "--command=Flutter 3.50.1, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
-          "--command=Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
-          "--command=Flutter 3.50.1, an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
       # A plugin of the workspace taken by `path:` (docs/apple-model.md): e2e/ios_path_plugin's
       # graph analyses on both Flutter lines (the debug apps, one with every pod in its binary, and
       # the device app in release and profile), and its refusals fire by name: Info.plist entries,
@@ -1137,15 +1123,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - leg: integration_android
+          # Three app models with a build of their own, each tested on an emulator: two runners, by
+          # the commands of the spec (12.1 min as one leg, 2026-12-14).
+          - leg: integration_android apps
             shard: android-integration
             # No leg is routed to the Xeon (xeon_route_test.py); `false` keeps `matrix.xeon` defined.
             xeon: false
-            workspaces: integration_android
+            folders: e2e/integration_android
+            commands: build test
+            emulator: true
+            timeout: 40
+          - leg: integration_android sub
+            shard: android-integration
+            folders: e2e/integration_android
+            commands: build_sub test_sub drive_pass drive_fail
+            emulator: true
             timeout: 40
           - leg: aar_host
             shard: android-aar-host
-            workspaces: aar_host
+            folders: e2e/aar_host
+            emulator: true
             timeout: 30
           # The Gradle-model workspaces were one leg of nine workspaces run one
           # after another (1348 s median); five legs, one runner each, balanced
@@ -1155,26 +1152,26 @@ jobs:
           # exactly one leg.
           - leg: gradle models 1
             shard: android-models-1
-            workspaces: android_plugins android_agp8 android_model_red
+            folders: e2e/android_plugins e2e/android_agp8 e2e/android_model_red
             timeout: 40
           - leg: gradle models 2
             shard: android-models-2
-            workspaces: other_line stock_dev_loop
+            folders: e2e/other_line e2e/stock_dev_loop
             timeout: 40
           - leg: gradle models 3
             shard: android-models-3
-            workspaces: android_template android_gradle_fallback
+            folders: e2e/android_template e2e/android_gradle_fallback
             timeout: 35
           # The oldest listed line (Flutter 3.44.8, Dart 3.12.2), on a runner of its own: about as
           # long as other_line (377 s), which no other leg has room for.
           - leg: gradle models 4
             shard: android-models-4
-            workspaces: oldest_line
+            folders: e2e/oldest_line
             timeout: 35
           # Split from legs 1 and 2, which took 13 min each (2026-12-13).
           - leg: gradle models 5
             shard: android-models-5
-            workspaces: android_modules android_sharedprefs
+            folders: e2e/android_modules e2e/android_sharedprefs
             timeout: 35
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -1204,8 +1201,8 @@ jobs:
           # unchanged.
           bazelrc: |
             startup --host_jvm_args=-Xmx2g
-            build --local_resources=cpu=2
-            build --local_resources=memory=HOST_RAM*.3
+            build --local_resources=cpu=${{ matrix.emulator && '2' || '4' }}
+            build --local_resources=memory=HOST_RAM*${{ matrix.emulator && '.3' || '.6' }}
             # One emulator at a time (the workspace's .bazelrc allows two);
             # the user rc is read after it.
             test --local_test_jobs=1
@@ -1290,10 +1287,12 @@ jobs:
       # which explains the 10 minutes more than the longest healthy leg needs: a stall costs up to 7 min of silence
       # plus a rerun of the workspace (13 min at most in the 15 healthy legs of 2026-12-06). There is no boot rule: the
       # launcher fails a slow emulator boot itself at 300 s.
-      - name: Run the workspaces (${{ matrix.workspaces }})
+      - name: Run the workspaces (${{ matrix.folders }})
         timeout-minutes: 40
         env:
-          WORKSPACES: ${{ matrix.workspaces }}
+          FOLDERS: ${{ matrix.folders }}
+          # The commands of the spec this leg runs (all of them without it).
+          COMMANDS: ${{ matrix.commands }}
           GUARD_MIN_AVAIL_MB: "250"
           # Per workspace, the watchdog and its one rerun inside it: about twice the longest healthy workspace
           # (13 min), not the 25 min it bounded before the watchdog.
@@ -1310,9 +1309,11 @@ jobs:
           # One repeat per job (the state file is shared by its workspaces); see android_stall_watchdog.sh.
           export STALL_RETRY_STATE="${RUNNER_TEMP}/android_stall_retry"
           rm -f "$STALL_RETRY_STATE"
-          for ws in $WORKSPACES; do
-            echo "::group::e2e/$ws"
-            SUMMARY_LABEL="$ws" .github/scripts/with_resource_sampler.sh .github/scripts/android_stall_watchdog.sh "$runner" --workspace="e2e/$ws" --bazel=bazel
+          only=()
+          for name in $COMMANDS; do only+=("--command=$name"); done
+          for ws in $FOLDERS; do
+            echo "::group::$ws"
+            SUMMARY_LABEL="${ws#e2e/}" .github/scripts/with_resource_sampler.sh .github/scripts/android_stall_watchdog.sh "$runner" --workspace="$ws" --bazel=bazel ${only[@]+"${only[@]}"}
             echo "::endgroup::"
           done
       # What the host holds when the leg ends, failed, cancelled or timed out: the step's own
@@ -1661,7 +1662,7 @@ jobs:
       - name: Lockfile holds on Windows
         if: matrix.leg == 'hello_world'
         working-directory: rules_flutter/e2e/hello_world
-        run: bazel build --nobuild --build_tests_only --lockfile_mode=error //...
+        run: bazel --output_user_root=C:/b build --nobuild --build_tests_only --lockfile_mode=error //...
       # `--keep_going` and `!cancelled()`: a failure no longer hides the ones
       # behind it. Every target that can build builds and tests, and the next
       # workspace runs after a red one, so one run lists every Windows
@@ -1812,6 +1813,33 @@ jobs:
             echo "e2e/repro_canary: canary outputs are equal across distinct output bases ($sum_a)" >&2
             exit 1
           fi
+      # Apps that use no plugin, from locks with plugins the rules refuse on Apple targets (a macOS
+      # side without `swift_package_resolved`, a podspec with resources), and the README's
+      # own-registrant example: with a macOS execution platform, as on a Mac, they analyse and
+      # their tests pass, and each refusal fires where a build reaches the plugin, on both
+      # Flutter lines. The simulator builds run on Flutter Full's macOS leg.
+      - name: Run e2e/ios_lock_refusals (its Linux commands)
+        timeout-minutes: 27
+        if: ${{ !cancelled() }}
+        run: >
+          .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_lock_refusals --bazel=bazel
+          "--command=the apps without plugins analyse with a macOS execution platform"
+          "--command=the tests analyse with a macOS execution platform"
+          "--command=the tests pass on this host"
+          "--command=a wildcard build of the workspace with the README example succeeds on this host"
+          "--command=a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
+          "--command=an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
+          "--command=Flutter 3.50.1, the tests pass on this host"
+          "--command=Flutter 3.50.1, the apps without plugins analyse with a macOS execution platform"
+          "--command=Flutter 3.50.1, the tests analyse with a macOS execution platform"
+          "--command=Flutter 3.50.1, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
+          "--command=Flutter 3.50.1, an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side"
+      - name: Run e2e/build_runner
+        timeout-minutes: 27
+        if: ${{ !cancelled() }}
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_runner --bazel=bazel
       - uses: dart-lang/setup-dart@v1
         if: ${{ !cancelled() }}
       # `-x runfiles`: those tests read fixtures through the runfiles tree,
