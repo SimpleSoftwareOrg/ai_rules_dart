@@ -40,7 +40,7 @@ const closureDir = 'closure';
 /// The dependency modules of one request: the directories it declares, then
 /// the modules those carry that no declared directory is.
 class InputModules {
-  InputModules(this.dirs, this.carrier, this.ids);
+  InputModules(this.dirs, this.carrier, this.ids, this.indexes);
 
   /// Every module directory the compile reads, declared ones first.
   final List<String> dirs;
@@ -52,6 +52,9 @@ class InputModules {
   /// The SHA-256 of the `outline.dill` of each carried module (hex), which
   /// its directory is named by.
   final Map<String, String> ids;
+
+  /// The index of each declared directory, null when it has none.
+  final Map<String, Map<String, dynamic>?> indexes;
 
   /// The modules read from [declared]: itself, and what it carries.
   List<String> carriedBy(String declared) => [
@@ -65,13 +68,17 @@ class InputModules {
 /// directory carries, is read from that one. Declared directories come first
 /// in the order given, then carried ones in the order their carriers name
 /// them, so the result does not depend on anything but the request.
-InputModules expandInputModules(List<String> declared) {
+/// [readIndex] reads the index of a declared directory.
+InputModules expandInputModules(
+  List<String> declared, {
+  Map<String, dynamic>? Function(String dir) readIndex = readModuleIndex,
+}) {
   final dirs = List<String>.of(declared);
   final carrier = <String, String>{for (final dir in declared) dir: dir};
   final ids = <String, String>{};
   final seen = <String>{};
   final indexes = <String, Map<String, dynamic>?>{
-    for (final String dir in declared) dir: readModuleIndex(dir),
+    for (final String dir in declared) dir: readIndex(dir),
   };
   final bool carries = indexes.values.any((index) => index?['closure'] != null);
   for (final dir in declared) {
@@ -100,7 +107,7 @@ InputModules expandInputModules(List<String> declared) {
       ids[nested] = id;
     }
   }
-  return InputModules(dirs, carrier, ids);
+  return InputModules(dirs, carrier, ids, indexes);
 }
 
 /// The index of the module directory [dir], or null when it has none.

@@ -1062,6 +1062,33 @@ class Compiler {
     };
   }
 
+  /// The module indexes read, by their digest, for the requests to come:
+  /// nearly every module has the same few (no source left out). Read only.
+  final Map<String, Map<String, dynamic>> _indexes = {};
+  static const _maxIndexes = 4096;
+
+  /// The index of the module directory [dir] and its digest, read from disk
+  /// only when the worker has not parsed one with the digest Bazel gives.
+  ({String digest, Map<String, dynamic> index}) _readIndex(
+    String dir,
+    Map<String, Uint8List> digests,
+  ) {
+    final path = '$dir/index.json';
+    final Uint8List? given = digests[path];
+    Uint8List? bytes;
+    final String digest = String.fromCharCodes(
+      given ?? sha256Of(bytes = File(path).readAsBytesSync()),
+    );
+    final Map<String, dynamic>? kept = _indexes.remove(digest);
+    final Map<String, dynamic> index =
+        kept ??
+        jsonDecode(utf8.decode(bytes ?? File(path).readAsBytesSync()))
+            as Map<String, dynamic>;
+    _indexes[digest] = index;
+    if (_indexes.length > _maxIndexes) _indexes.remove(_indexes.keys.first);
+    return (digest: digest, index: index);
+  }
+
   List<int> _digest(String path, Map<String, Uint8List> digests) =>
       digests[path] ??
       (persistent ? sha256Of(File(path).readAsBytesSync()) : const [0]);
@@ -1089,16 +1116,27 @@ class Compiler {
     // Each source a dependency module left out, by its key: the module's
     // directory and the reason it gave.
     final depLeftOut = <String, ({String dir, String reason})>{};
-    // Each dependency module's index, as read: a kept module is kept by it.
+    // The digest of each dependency module's index: a kept module is kept by
+    // it.
     final indexes = <String>[];
+    Map<String, dynamic> readIndex(String dir) {
+      final ({String digest, Map<String, dynamic> index}) read = _readIndex(
+        dir,
+        digests,
+      );
+      indexes.add(read.digest);
+      return read.index;
+    }
+
     // The declared directories, and the modules their outlines carry.
-    final InputModules depModules = expandInputModules(r.inputModules);
+    final InputModules depModules = expandInputModules(
+      r.inputModules,
+      readIndex: readIndex,
+    );
     final parsedIndexes = <String, Map<String, dynamic>>{};
     for (final String dir in depModules.dirs) {
-      final String text = File('$dir/index.json').readAsStringSync();
-      indexes.add(text);
-      final index = parsedIndexes[dir] =
-          jsonDecode(text) as Map<String, dynamic>;
+      final Map<String, dynamic> index = parsedIndexes[dir] =
+          depModules.indexes[dir] ?? readIndex(dir);
       if (index['outline'] case final String name) {
         final Uri uri = outlineOf[dir] = _fileUri('$dir/$name');
         declared.add(uri);
