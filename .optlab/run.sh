@@ -95,6 +95,12 @@ wrapper() {
   done
 }
 
+firstbuild() { # what the AOT form of the copy tool adds to a first build: the tool is compiled from source, it is not prebuilt
+  need ga gb; local t=@rules_dart//dart/private/tools:copy_tree
+  for v in a b; do (cd "$T/g$v"; bz build $t); done
+  $AB --name e4_first_build_of_the_tool --pairs 7 --prep-a "cd $T/ga && bazel clean" --prep-b "cd $T/gb && bazel clean" --a "cd $T/ga && bazel build $t" --b "cd $T/gb && bazel build $t"
+}
+
 ph() { for v in "$@"; do { echo "### phases of $v, every request since the start"; echo '```'; phases "$(cd "$T/$v"; bazel info output_base 2>/dev/null)" | grep -A3 module_compiler; echo '```'; } | tee -a "$SUM"; done; }
 cat > "$T/tag.py" <<'PY'
 import glob, sys, time
@@ -139,7 +145,9 @@ down() { local w; for w in "$@"; do [ ! -d "$w" ] || (cd "$w" && bazel shutdown)
 section "E1: link check" linkcheck
 section "E1: dart against dartvm" dartvm
 section "E6: compile wrapper" wrapper
-down "$T/ga" "$T/gb" "$T/ha" "$T/hb"
+down "$T/ha" "$T/hb"
+section "E4: first build of the copy tool" firstbuild
+down "$T/ga" "$T/gb"
 section "E1 E4 E5 E6: tests of the changes together" checks
 down "$HEAD/rules_dart"
 arm main "$BASE" $G; arm e12 "$T/r-e12" $G
