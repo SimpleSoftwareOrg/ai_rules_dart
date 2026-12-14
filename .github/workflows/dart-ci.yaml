@@ -277,7 +277,6 @@ jobs:
             xeon_memory: HOST_RAM*.3
             xeon_heap: 2g
             xeon_worker_mb: 2048
-            cache: test-linux-1
             folders: |
               .
             targets: &root-rest >-
@@ -301,14 +300,12 @@ jobs:
             xeon_memory: HOST_RAM*.1
             xeon_heap: 1200m
             xeon_worker_mb: 1300
-            cache: test-linux-2
             folders: |
               dev
           # The e2e folders, three at a time, longest first.
           - os: ubuntu-latest
             shard: 3
             parallelism: 3
-            cache: test-linux-3
             folders: |
               e2e/web_app
               e2e/smoke
@@ -321,7 +318,6 @@ jobs:
           - os: ubuntu-latest
             shard: 4
             parallelism: 3
-            cache: test-linux-4
             folders: |
               e2e/codegen
               e2e/link_hook
@@ -329,7 +325,6 @@ jobs:
           - os: ubuntu-latest
             shard: 5
             parallelism: 3
-            cache: test-linux-5
             folders: |
               e2e/pub_lock_scc
               e2e/pub_lock_upgrade
@@ -340,7 +335,6 @@ jobs:
           - os: ubuntu-latest
             shard: 6
             parallelism: 3
-            cache: test-linux-6
             folders: |
               tools
               e2e/isolated_hub
@@ -353,7 +347,6 @@ jobs:
             parallelism: 2
             cpu: 2
             memory: HOST_RAM*.3
-            cache: test-linux-18
             folders: |
               e2e/build_runner
               e2e/hello_world
@@ -362,7 +355,6 @@ jobs:
             parallelism: 2
             cpu: 2
             memory: HOST_RAM*.3
-            cache: test-linux-7
             folders: |
               e2e/sdk_coupling
               e2e/other_sdk
@@ -371,7 +363,6 @@ jobs:
             parallelism: 2
             cpu: 2
             memory: HOST_RAM*.3
-            cache: test-linux-19
             folders: |
               e2e/root_sdk_pin
               e2e/oldest_sdk
@@ -384,7 +375,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.6
             heap: 3g
-            cache: test-linux-8
             folders: |
               e2e/gazelle
             commands: gazelle_up_to_date gazelle_split_up_to_date test_gazelle
@@ -394,7 +384,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.6
             heap: 3g
-            cache: test-linux-9
             folders: |
               e2e/gazelle
             commands: split_modules_build split_program_runs split_importer_runs test
@@ -404,7 +393,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.6
             heap: 3g
-            cache: test-linux-16
             folders: |
               e2e/ext_exemplar
             commands: build_gazelle
@@ -414,7 +402,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.6
             heap: 3g
-            cache: test-linux-17
             folders: |
               e2e/ext_exemplar
             commands: test
@@ -423,7 +410,6 @@ jobs:
             parallelism: 2
             cpu: 2
             memory: HOST_RAM*.3
-            cache: test-linux-10
             folders: |
               e2e/build_hooks
               e2e/kernel_dep_shape
@@ -435,7 +421,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-linux-11
             folders: |
               .
             targets: &root-analysis-tests >-
@@ -449,7 +434,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-linux-12
             folders: |
               .
             targets: &root-snapshot-tests >-
@@ -463,7 +447,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-linux-13
             folders: |
               .
             targets: &root-tools >-
@@ -480,7 +463,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-linux-14
             folders: |
               .
             targets: &root-native >-
@@ -492,7 +474,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-linux-15
             folders: |
               .
             targets: &root-fixtures >-
@@ -510,27 +491,16 @@ jobs:
         with:
           module-root: rules_dart
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          # Branch and PR runs restore every cache below (main pushes
-          # save). `schedule` runs and
-          # `uncached` dispatches restore neither the Bazel disk cache nor
-          # the external cache and save nothing, so every test really
-          # executes instead of replaying the disk cache. Nor do they restore
-          # the repository cache, whose unpacked repositories Bazel does not
-          # check again, or the bazelisk cache, whose Bazel nobody checks.
-          # The disk cache is restored and saved by the steps below instead.
+          # Only Bazel itself comes from a cache. The repository cache (1.5 GB) won about as much time as its
+          # restore took, and on a push to main every job packed it, for up to 114 s on Windows (2026-12-14).
           disk-cache: false
-          external-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          repository-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          external-cache: false
+          repository-cache: false
           # Only main saves: a branch restores main's keys, and the gate's ci/
           # candidate saves duplicated them (7 GB on 2026-11-04), evicting main's
           # under the 10 GB repository cache limit.
           cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
-          # Rotates setup-bazel's cache keys (repository, external,
-          # bazelisk; the disk cache has its own steps). setup-bazel skips the post-job save for any cache whose
-          # key restored with an exact hit, so a key saved by a failed or
-          # partial run stays stale forever and every later run misses against
-          # it. Bump this after a sharding change or a poisoned key; the next
-          # run is cold once, then its post-job saves write complete entries.
+          # Part of the key of the cached Bazel: bump it after a poisoned entry.
           cache-version: "3"
           bazelrc: |
             common --announce_rc
@@ -565,52 +535,14 @@ jobs:
             build --worker_max_instances=${{ runner.environment == 'github-hosted' && '4' || '2' }}
             build --experimental_total_worker_memory_limit_mb=${{ runner.environment == 'github-hosted' && '0' || (fromJSON(toJSON(matrix)).xeon_worker_mb || '1000') }}
             build --experimental_shrink_worker_pool=${{ runner.environment == 'github-hosted' && 'false' || 'true' }}
-            # Disk-cache garbage collection (flags checked against
-            # `bazel help build` at 9.3.0). Disk is not the limit: an
-            # ubuntu-latest runner starts with ~86 GB free (was ~14 GB when
-            # this cap was set). The 4G cap keeps the cache, and so its
-            # restore and save time, from growing run over run. Entries
-            # unused for 7d are dropped. GC runs when a
-            # server has been idle for 5m. The cache keys and `cache-version`
-            # are unchanged: an oversized restored cache is trimmed by GC.
+            # The disk cache below lives as long as the job. `bazel help build` at 9.3.0 knows the flags; the
+            # collection runs when a server has been idle for 5 minutes.
             build --experimental_disk_cache_gc_max_size=4G
             build --experimental_disk_cache_gc_max_age=7d
             build --experimental_disk_cache_gc_idle_delay=5m
-      # The Bazel disk cache, one per shard (`matrix.cache`). setup-bazel's own
-      # disk cache never re-saved a key that already existed, and its key only
-      # changed with MODULE and BUILD files, so a shard's cache went stale as
-      # sources changed: on 2026-11-16 about 700 actions per Linux shard missed
-      # it (the sb-ws remote cache had been hiding that). Each run now restores
-      # the newest entry under the shard's prefix, and a main push saves a new
-      # entry under its own run's key at the end of the job, then prunes the
-      # shard's older entries, so the cache follows main. The legacy
-      # setup-bazel entries (same path, so same cache version) are the last
-      # fallback until the first main push saves. Schedule and `uncached`
-      # runs neither restore nor save.
-      # 2026-12-05 (CI-01): the main-push save and prune steps are gone. Every
-      # restore of the latest main runs missed (the ~30 entries one push wrote
-      # were evicted by the 10 GB repository cap before the next run read them,
-      # measured on the runs of 2026-12-02 and 2026-12-05), so the saves cost a
-      # step per job and pushed the entries that do help out. The restore stays
-      # (it costs seconds and finds an entry if a remote cache job writes one
-      # later).
-      - name: Set disk cache key
-        if: github.event_name != 'schedule' && !inputs.uncached
-        shell: bash
-        run: |
-          key="rd-disk-${{ runner.os }}-${{ matrix.cache }}-${{ hashFiles('rules_dart/MODULE.bazel', 'rules_dart/MODULE.bazel.lock') }}"
-          echo "DISK_CACHE_KEY=$key" >> "$GITHUB_ENV"
-          echo "DISK_CACHE_SAVE_KEY=$key-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_ENV"
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ matrix.os == 'windows-latest' && 'D:/_bazel-disk' || '/home/runner/.cache/bazel-disk' }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: |
-            rd-disk-${{ runner.os }}-${{ matrix.cache }}-
-            rd-disk-${{ runner.os }}-test-${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}-
-            setup-bazel-3-${{ matrix.os == 'windows-latest' && 'win32' || 'linux' }}-x64-disk-${{ matrix.cache }}-
+      # A disk cache that the folders of one job share. No job saves or restores it: the entries one push wrote
+      # were evicted by the 10 GB cap before the next run read them (2026-12-05). Schedule and `uncached` runs
+      # build without it.
       - name: Point Bazel at the disk cache
         if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'ubuntu-latest'
         run: |
@@ -1042,12 +974,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          # The files hashed into this workflow's cache keys (`hashFiles` below): only main saves
-          # the caches, so a push that changes one never skips. push_skip_test.sh checks this
-          # list against every `hashFiles` call of the file.
-          PUSH_SKIP_CACHE_KEYS: |
-            rules_dart/MODULE.bazel
-            rules_dart/MODULE.bazel.lock
         shell: bash
         run: |
           dart=true
@@ -1147,7 +1073,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-windows-1
             folders: |
               .
             targets: *root-rest
@@ -1158,21 +1083,18 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.6
             heap: 3g
-            cache: test-windows-2
             folders: |
               e2e/gazelle
             commands: gazelle_up_to_date gazelle_split_up_to_date test_gazelle
           - os: windows-latest
             shard: 3
             parallelism: 3
-            cache: test-windows-3
             folders: |
               e2e/smoke
               e2e/dart_test
           - os: windows-latest
             shard: 21
             parallelism: 3
-            cache: test-windows-21
             folders: |
               e2e/hello_world
               e2e/library_deps
@@ -1181,7 +1103,6 @@ jobs:
           - os: windows-latest
             shard: 4
             parallelism: 3
-            cache: test-windows-4
             folders: |
               e2e/codegen
               e2e/fix
@@ -1192,21 +1113,18 @@ jobs:
             parallelism: 2
             cpu: 2
             memory: HOST_RAM*.3
-            cache: test-windows-5
             folders: |
               e2e/sdk_coupling
               e2e/other_sdk
           - os: windows-latest
             shard: 6
             parallelism: 3
-            cache: test-windows-6
             folders: |
               e2e/root_sdk_pin
               e2e/oldest_sdk
           - os: windows-latest
             shard: 7
             parallelism: 3
-            cache: test-windows-7
             folders: |
               e2e/pub_lock_scc
               e2e/pub_lock
@@ -1214,7 +1132,6 @@ jobs:
           - os: windows-latest
             shard: 8
             parallelism: 3
-            cache: test-windows-8
             folders: |
               e2e/pub_lock_git
               e2e/isolated_hub
@@ -1228,7 +1145,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.6
             heap: 3g
-            cache: test-windows-9
             folders: |
               e2e/ext_exemplar
             commands: build_gazelle
@@ -1238,7 +1154,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.6
             heap: 3g
-            cache: test-windows-22
             folders: |
               e2e/ext_exemplar
             commands: test
@@ -1247,7 +1162,6 @@ jobs:
             parallelism: 2
             cpu: 2
             memory: HOST_RAM*.3
-            cache: test-windows-10
             folders: |
               e2e/web_app
               e2e/link_hook
@@ -1258,7 +1172,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-windows-11
             folders: |
               .
             # Three parts on Windows, with shards 19 and 23: together 13 min there, 6 on Linux.
@@ -1270,7 +1183,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-windows-23
             folders: |
               .
             # //dart/tests/cc_fixture only builds here, and `bazel test` fails on patterns without a test.
@@ -1283,7 +1195,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-windows-12
             folders: |
               .
             targets: *root-snapshot-tests
@@ -1293,7 +1204,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-windows-13
             folders: |
               .
             targets: *root-tools
@@ -1303,7 +1213,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-windows-14
             folders: |
               .
             # Two parts on Windows, with shard 23: 7.7 min together.
@@ -1315,7 +1224,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-windows-15
             folders: |
               .
             # Two parts on Windows, with shard 20: 9.1 min together.
@@ -1335,7 +1243,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-windows-20
             folders: |
               .
             targets: >-
@@ -1350,7 +1257,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.6
             heap: 3g
-            cache: test-windows-16
             folders: |
               dev
           - os: windows-latest
@@ -1359,7 +1265,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.6
             heap: 3g
-            cache: test-windows-17
             folders: |
               tools
           - os: windows-latest
@@ -1368,7 +1273,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.6
             heap: 3g
-            cache: test-windows-18
             folders: |
               e2e/gazelle
             commands: split_modules_build split_program_runs split_importer_runs test
@@ -1378,7 +1282,6 @@ jobs:
             cpu: 4
             memory: HOST_RAM*.7
             heap: 4g
-            cache: test-windows-19
             folders: |
               .
             targets: //dart/tests:all -//dart/tests/import_check_export/...
@@ -1511,11 +1414,10 @@ jobs:
         with:
           module-root: rules_dart
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          # No disk cache (CI-01): the per-shard entries a main push saved
-          # were evicted before the next run read them.
+          # As in the `test` job: only Bazel itself.
           disk-cache: false
-          external-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          repository-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          external-cache: false
+          repository-cache: false
           cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
           cache-version: "3"
           bazelrc: |
@@ -3142,12 +3044,10 @@ jobs:
         with:
           module-root: rules_dart
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          # No disk cache and no save (CI-01): `--nocache_test_results` runs
-          # every test anyway, and a pull request's saved entries only evicted
-          # the entries of main.
+          # As in the `test` job: only Bazel itself.
           disk-cache: false
-          external-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          repository-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          external-cache: false
+          repository-cache: false
           cache-save: false
           cache-version: "3"
           bazelrc: |
@@ -3290,9 +3190,7 @@ jobs:
         with:
           module-root: rules_dart
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          # The same cache policy as the `test` shards: `schedule` runs and
-          # `uncached` dispatches restore no disk cache and save nothing.
-          disk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached && 'strict' || false }}
+          disk-cache: false
           repository-cache: false
           cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
           bazelrc: |
