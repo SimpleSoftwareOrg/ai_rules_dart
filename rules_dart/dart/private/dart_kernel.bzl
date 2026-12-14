@@ -1594,11 +1594,12 @@ def shared_source_scan_needed(dep_infos, own_paths):
 def _clean_entry_needs_scan(sources, keys):
     """Whether a clean closure's entry still needs the cross-package scan.
 
-    `_cyclic_source_paths` finds nothing to add for a clean closure when the
-    entry has one source that lies in no closure package's `lib/`: every
-    package then has one owner, each owner's sources map to its own package,
-    and the executable names no package of its own. Any other entry takes the
-    scan, which gives the precise answer.
+    A clean closure has one owner per package, so each module was compiled
+    with every library its sources can import, and none is left to the entry.
+    Only an own file of the entry that lies in a closure package's `lib/` can
+    be what a module lacked; such an entry takes the scan, which gives the
+    precise answer. How many sources the entry has does not matter: a test's
+    bootstrap and its `main` lie outside every `lib/`.
 
     Args:
       sources: The entry's `struct(uri, file)` list.
@@ -1607,12 +1608,7 @@ def _clean_entry_needs_scan(sources, keys):
     Returns:
       True when the scan has to run.
     """
-    if not sources:
-        # The entry compiles no file of its own (its `main` is a library's).
-        return False
-    if len(sources) != 1:
-        return True
-    return _clean_own_in_lib([sources[0].file.short_path], keys)
+    return _clean_own_in_lib([s.file.short_path for s in sources], keys)
 
 def _closure_scan(dep_kernels):
     """The closure ownership an executable checks, flattened once.
