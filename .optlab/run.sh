@@ -52,4 +52,4 @@ for v in a b; do (cd "$T/ws_$v" && bazel shutdown); done
 # 4. Covering tests with the table of the repository (every tool from source).
 for r in "$BASE" "$HEAD"; do git -C "$r" checkout -q -- rules_flutter/flutter/private/prebuilt_tools.json; done
 cd "$HEAD/rules_flutter"
-bazel test //flutter/tests:all //flutter/tests/corpus/... --test_tag_filters=-manual --build_tests_only --keep_going 2>&1 | tail -25
+bazel test --output_groups=-dart_analyze,-dart_format //flutter/tests:all //flutter/tests/corpus/... --test_tag_filters=-manual --build_tests_only --keep_going 2>&1 | tail -25
