@@ -7,7 +7,7 @@ See https://docs.bazel.build/versions/main/skylark/deploying.html#dependencies
 load("//flutter/private:android_headless_runtime_repo.bzl", "android_headless_runtime_repo")
 load("//flutter/private:artifact_urls.bzl", "android_engine_artifact_path", "dart_sdk_artifact_path", "desktop_engine_artifact_path", "engine_artifact_url", "gen_snapshot_cross_artifact_path", "host_artifacts_path", "ios_engine_artifact_path", "require_sha256")
 load("//flutter/private:chrome_headless_shell_repo.bzl", "chrome_headless_shell_repo")
-load("//flutter/private:download.bzl", "pinned_download_and_extract")
+load("//flutter/private:download.bzl", "pinned_downloads_and_extract")
 load("//flutter/private:engine_helpers.bzl", "PLATFORM_PREFIX_TO_OS", "WINDOWS_CPP_CLIENT_WRAPPER_FILES", "cpp_client_wrapper_artifact_path", "dart_binary_name", "dartaotruntime_binary_name", "engine_arch_for_os", "engine_filegroup_for_os", "gen_snapshot_host_platform")
 load(
     "//flutter/private:engine_repo_files.bzl",
@@ -250,18 +250,25 @@ def _flutter_engine_artifacts_impl(repository_ctx):
         )
     engine_base_url = getattr(repository_ctx.attr, "engine_base_url", "")
 
-    # 1. Download the Flutter-bundled Dart SDK for this host.
     dart_sdk_path = dart_sdk_artifact_path(platform)
-    dart_sdk_sha256 = repository_ctx.attr.dart_sdk_sha256
-    if not dart_sdk_sha256:
-        dart_sdk_sha256 = flutter_artifact_sha256(flutter_version, dart_sdk_path)
-    pinned_download_and_extract(
-        repository_ctx,
-        url = engine_artifact_url(engine_revision, dart_sdk_path, engine_base_url),
-        sha256 = require_sha256(dart_sdk_sha256, dart_sdk_path),
-        stripPrefix = "dart-sdk",
-        output = "dart-sdk",
-    )
+    host_tools_path = host_artifacts_path(platform)
+    pins = [
+        # The Flutter-bundled Dart SDK for this host.
+        (dart_sdk_path, repository_ctx.attr.dart_sdk_sha256, "dart-sdk", "dart-sdk"),
+        # Host tools (frontend_server, flutter_tester, icudtl.dat, impellerc, debug gen_snapshot).
+        (host_tools_path, repository_ctx.attr.host_tools_sha256, "host-tools", ""),
+        # The patched SDK (debug platform kernel dills).
+        ("flutter_patched_sdk.zip", repository_ctx.attr.patched_sdk_sha256, "patched-sdk", ""),
+    ]
+    pinned_downloads_and_extract(repository_ctx, [
+        struct(
+            url = engine_artifact_url(engine_revision, path, engine_base_url),
+            sha256 = require_sha256(sha256 or flutter_artifact_sha256(flutter_version, path), path),
+            output = output,
+            strip_prefix = strip_prefix,
+        )
+        for path, sha256, output, strip_prefix in pins
+    ])
 
     # The SDK's own version, which rules_dart's dart_toolchain needs. Read it
     # from the archive rather than a table, so it cannot drift from the bits.
@@ -269,29 +276,6 @@ def _flutter_engine_artifacts_impl(repository_ctx):
     if not dart_version_path.exists:
         fail("dart-sdk/version is missing from the Dart SDK archive for {}; cannot declare its Dart toolchain".format(platform))
     dart_version = repository_ctx.read(dart_version_path).strip()
-
-    # 2. Download host tools (frontend_server, flutter_tester, icudtl.dat, impellerc, debug gen_snapshot).
-    host_tools_path = host_artifacts_path(platform)
-    host_tools_sha256 = repository_ctx.attr.host_tools_sha256
-    if not host_tools_sha256:
-        host_tools_sha256 = flutter_artifact_sha256(flutter_version, host_tools_path)
-    pinned_download_and_extract(
-        repository_ctx,
-        url = engine_artifact_url(engine_revision, host_tools_path, engine_base_url),
-        sha256 = require_sha256(host_tools_sha256, host_tools_path),
-        output = "host-tools",
-    )
-
-    # 3. Download the patched SDK (debug platform kernel dills).
-    patched_sdk_sha256 = repository_ctx.attr.patched_sdk_sha256
-    if not patched_sdk_sha256:
-        patched_sdk_sha256 = flutter_artifact_sha256(flutter_version, "flutter_patched_sdk.zip")
-    pinned_download_and_extract(
-        repository_ctx,
-        url = engine_artifact_url(engine_revision, "flutter_patched_sdk.zip", engine_base_url),
-        sha256 = require_sha256(patched_sdk_sha256, "flutter_patched_sdk.zip"),
-        output = "patched-sdk",
-    )
 
     _write_engine_artifacts_build(
         repository_ctx,
@@ -627,6 +611,7 @@ def _write_engine_artifacts_build(
         exe_suffix = exe_suffix,
         linux_sysroot_attr = linux_sysroot_attr,
         prebuilt_tools = repr("@" + prebuilt_repo if prebuilt_repo else None),
+        assets_sources = "_runtime" if prebuilt_repo else "",
         prebuilt_assets_tool = repr("@%s//:assets_tool" % prebuilt_repo if prebuilt_repo else None),
         const_finder_attr = '    const_finder = ":%s",\n' % CONST_FINDER_FILE if const_finder else "",
     )
@@ -773,7 +758,7 @@ flutter_assets_tool(
     compile_files = ":compile_files",
     dart = "dart-sdk/bin/{dart_bin}",
     prebuilt = {prebuilt_assets_tool},
-    sources = "@{user_repo_name}_assets_tool//:sources",
+    sources = "@{user_repo_name}_assets_tool{assets_sources}//:sources",
     version = "{flutter_version}",
     visibility = ["//visibility:public"],
 )
