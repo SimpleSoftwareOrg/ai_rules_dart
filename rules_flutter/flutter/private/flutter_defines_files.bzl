@@ -273,6 +273,9 @@ _APPLE_PLATFORM_OPTIONS = {
     "//command_line_option:minimum_os_version": None,
 }
 _HOST_PLATFORM = "//command_line_option:host_platform"
+
+# `flutter_android_bundle`'s transition sets it to "off" for the native libraries; no Dart action reads it.
+_DYNAMIC_MODE = "//command_line_option:dynamic_mode"
 _HOST_CPU = "//command_line_option:host_cpu"
 
 # The Android ABIs' platforms: a debug kernel names no ABI either, so the three ABIs of a split APK share every module.
@@ -292,15 +295,15 @@ def _is_android_platform(settings):
     return platforms[0] in _ANDROID_PLATFORMS
 
 def _platform_unchanged(settings):
-    return {_PLATFORMS: settings[_PLATFORMS]} | {k: settings[k] for k in _APPLE_PLATFORM_OPTIONS}
+    return {k: settings[k] for k in [_PLATFORMS, _DYNAMIC_MODE] + _APPLE_PLATFORM_OPTIONS.keys()}
 
 def _module_platform(settings):
     """The platform options of the module graph: the host platform for every Apple and Android platform, else unchanged."""
     if _is_android_platform(settings):
-        return _platform_unchanged(settings) | {_PLATFORMS: [settings[_HOST_PLATFORM]]}
+        return _platform_unchanged(settings) | {_PLATFORMS: [settings[_HOST_PLATFORM]], _DYNAMIC_MODE: "default"}
     if not _is_apple_platform(settings):
         return _platform_unchanged(settings)
-    neutral = {_PLATFORMS: [settings[_HOST_PLATFORM]]} | _APPLE_PLATFORM_OPTIONS
+    neutral = {_PLATFORMS: [settings[_HOST_PLATFORM]], _DYNAMIC_MODE: settings[_DYNAMIC_MODE]} | _APPLE_PLATFORM_OPTIONS
     neutral["//command_line_option:cpu"] = settings[_HOST_CPU]
     return neutral
 
@@ -322,8 +325,8 @@ def _app_modules_impl(settings, attr):
 # edge keeps the configuration of `deps`.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
-    inputs = [_MODE, _PLATFORMS, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _APPLE_PLATFORM_OPTIONS.keys(),
-    outputs = _SETTINGS + [_PLATFORMS] + _APPLE_PLATFORM_OPTIONS.keys(),
+    inputs = [_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_PLATFORMS, _DYNAMIC_MODE] + _APPLE_PLATFORM_OPTIONS.keys(),
 )
 
 SHARE_FLAVOUR_MODULES_ATTRS = {

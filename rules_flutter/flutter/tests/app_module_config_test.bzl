@@ -198,14 +198,14 @@ _opt_test = analysistest.make(
     config_settings = {"//command_line_option:compilation_mode": "opt"},
 )
 
-# What `flutter_android_bundle`'s transition sets for one ABI: the platform (the rest is the caller's).
+# What `flutter_android_bundle`'s transition sets for one ABI (the rest is the caller's).
 def _android_platform_impl(_settings, attr):
-    return {"//command_line_option:platforms": [attr.platform]}
+    return {"//command_line_option:platforms": [attr.platform], "//command_line_option:dynamic_mode": "off"}
 
 _android_platform = transition(
     implementation = _android_platform_impl,
     inputs = [],
-    outputs = ["//command_line_option:platforms"],
+    outputs = ["//command_line_option:platforms", "//command_line_option:dynamic_mode"],
 )
 
 _on_android = rule(
@@ -228,6 +228,7 @@ def _android_debug_test_impl(ctx):
     native = str(Label(_NATIVE))
     arm64 = b["_app_module_config_dev_android_arm64"]
     asserts.true(env, len(arm64.kmods) > 0, "the probe's closure must compile modules")
+    asserts.equals(env, b["_app_module_config_dev"].kmods, arm64.kmods, "the Android build must compile the modules of the host's")
     for abi in ["arm", "x64"]:
         other = b["_app_module_config_dev_android_" + abi]
         asserts.equals(env, arm64.kmods, other.kmods, "the %s build must compile the modules of the arm64 build" % abi)
@@ -289,7 +290,7 @@ def app_module_config_test_suite(name):
         build = "_app_module_config_dev_android_" + abi
         _on_android(name = build, probe = ":_app_module_config_dev", platform = platform, tags = ["manual"])
         android.append(":" + build)
-    _compare(name = "_app_module_config_android_compare", builds = android, tags = ["manual"])
+    _compare(name = "_app_module_config_android_compare", builds = android + [":_app_module_config_dev"], tags = ["manual"])
     _android_debug_test(name = name + "_android_debug_shares_modules", target_under_test = ":_app_module_config_android_compare")
     _android_opt_test(name = name + "_android_opt_one_closure", target_under_test = ":_app_module_config_android_compare")
     _compare(name = "_app_module_config_compare", builds = builds, tags = ["manual"])
