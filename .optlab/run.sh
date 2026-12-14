@@ -6,12 +6,12 @@ set -euo pipefail
 tree v1 63fef4923; tree v2 5ed708901; V="$RUNNER_TEMP/v"
 G="--layers 25 --files 20 --tests 200"
 ws plainA "$BASE" $G; ws plainB "$V/v1" $G; ws idA "$BASE" $G --identity; ws idB "$V/v2" $G --identity
-for n in plainA plainB idA idB; do (cd "$WS/$n" && $BZ build --nobuild //...) 2>&1 | tail -3; done
-python3 "$AB" --name "analysis, 500 libraries of 20 files, 200 package:test tests" --pairs 8 --a "$(analyze plainA)" --b "$(analyze plainB)"
-python3 "$AB" --name "the same, tests state their package" --pairs 8 --a "$(analyze idA)" --b "$(analyze idB)"
-for n in plainA plainB idA idB; do say "- heap after gc $n: $(heap $n)"; done
-prof plainA; prof idA; prof idB
-for n in plainA plainB; do (cd "$WS/$n" && $BZ shutdown); done
+for n in plainA plainB; do (cd "$WS/$n" && $BZ build --nobuild //...) 2>&1 | tail -3; done
+python3 "$AB" --name "E1a analysis, 500 libraries of 20 files, 200 tests with a runner" --pairs 12 --warmup 2 --a "$(analyze plainA)" --b "$(analyze plainB)"
+for n in plainA plainB; do prof $n //... 12; fresh_heap $n; done
+for n in idA idB; do (cd "$WS/$n" && $BZ build --nobuild //...) 2>&1 | tail -3; done
+python3 "$AB" --name "E1b the same, tests state their package" --pairs 12 --warmup 2 --a "$(analyze idA)" --b "$(analyze idB)"
+for n in idA idB; do prof $n //... 12; fresh_heap $n; done
 # Same outputs: ten tests run in both, every output file compared.
 T=$(for t in 0 25 50 75 100 125 150 175 199; do (cd "$WS/idA" && grep -rl "\"t${t}_test\"" --include=BUILD.bazel l*/ | sed "s|/BUILD.bazel|:t${t}_test|;s|^|//|"); done)
 for n in idA idB; do (cd "$WS/$n" && $BZ test --disk_cache="$RUNNER_TEMP/dc" $T 2>&1 | tail -14
@@ -32,6 +32,7 @@ for n in idA idB; do (cd "$WS/$n" && $BZ shutdown); done
 ws surv "$BASE" --layers 50 --bin
 (cd "$WS/surv"; $BZ build --disk_cache="$RUNNER_TEMP/dc" //l0/... 2>&1 | tail -2
  $BZ build --profile="$OUT/surv.trace.gz" //bin:kernel 2>&1 | tail -4; say "- heap surv: $(heap surv)"
+ say '#### Actions of //bin:kernel'; say '```'; $BZ aquery --output=summary 'deps(//bin:kernel)' 2>/dev/null | sed -n '/Mnemonics/,/^$/p' | tee -a "$GITHUB_STEP_SUMMARY"; say '```'
  say '#### Output bytes by kind, 1,000 one-file libraries'; say '```'
  find -L bazel-out/*/bin/l* bazel-out/*/bin/bin -type f -printf '%s %p\n' | python3 -c "
 import sys,re,collections; c=collections.Counter(); n=collections.Counter()
