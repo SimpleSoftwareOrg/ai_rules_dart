@@ -96,3 +96,26 @@ def pinned_download_and_extract(ctx, *, sha256, **kwargs):
     _check_no_smuggled_digest(kwargs, url, "pinned_download_and_extract")
     _check_pinned_sha256(sha256, url, "pinned_download_and_extract")
     return ctx.download_and_extract(sha256 = sha256, **kwargs)
+
+
+def pinned_downloads_and_extract(ctx, archives):
+    """Fetches several archives at once and extracts each, failing closed on a bad digest.
+
+    Args:
+        ctx: A repository_ctx to fetch with.
+        archives: List of `struct(url, sha256, output, strip_prefix)`; each URL ends in the
+            archive's own extension.
+    """
+    tokens = []
+    for i, archive in enumerate(archives):
+        _check_pinned_sha256(archive.sha256, archive.url, "pinned_downloads_and_extract")
+        base = archive.url.split("/")[-1]
+        extension = ".zip" if base.endswith(".zip") else ".tar.gz"
+        path = "_archive_%d%s" % (i, extension)
+        tokens.append((archive, path, ctx.download(url = archive.url, output = path, sha256 = archive.sha256, block = False)))
+    for archive, path, token in tokens:
+        result = token.wait()
+        if result.sha256 != archive.sha256:
+            fail("checksum mismatch fetching '%s': checksum was %s but wanted %s" % (archive.url, result.sha256, archive.sha256))
+        ctx.extract(path, output = archive.output, stripPrefix = archive.strip_prefix)
+        ctx.delete(path)
