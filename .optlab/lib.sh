@@ -47,3 +47,12 @@ SECTIONS=()
 section() { local n=$1 f=$2 s=$SECONDS rc; echo "## $n" | tee -a "$SUM"; set +e; (set -euo pipefail; "$f"); rc=$?; set -e; SECTIONS+=("| $n | $([ $rc = 0 ] && echo ok || echo "FAILED ($rc)") | $((SECONDS-s)) s |"); echo "section $n ended with $rc" | tee -a "$SUM"; }
 sections() { { echo "## verdict of each experiment"; echo "| section | result | time |"; echo "|---|---|---|"; printf '%s\n' "${SECTIONS[@]}"; } | tee -a "$SUM"; ! printf '%s\n' "${SECTIONS[@]}" | grep -q FAILED; }
 edit() { echo "cd $1 && python3 -c \"import re,time;p='l0/p0_0/lib/x.dart';s=open(p).read();s=re.sub(r'(int f\\(int x\\) \\{)( /\\*e\\d+\\*/ print\\(\\d+\\);)?',lambda m:m.group(1)+' /*e%d*/ print(%d);'%(time.time_ns(),time.time_ns()),s,count=1);open(p,'w').write(s)\""; }
+# Digests of every file Bazel built below DIR... of a workspace, into FILE. The targets are built in a transitioned
+# configuration, so the directory comes from cquery, not from `bazel info bazel-bin`. Too few files is a failure: an
+# empty comparison proves nothing.
+digests() { # file, least number of files, workspace, target, "flags", dir...
+  local out=$1 least=$2 ws=$3 target=$4 flags=$5; shift 5
+  (cd "$ws"; f=$(bazel cquery "$target" $flags --output=files 2>/dev/null | grep '^bazel-out/' | head -1); b=${f%%/bin/*}/bin; cd "$(bazel info execution_root 2>/dev/null)/$b"; echo "$ws: $b"
+   find "$@" -type f ! -path '*.runfiles/*' ! -name '*.params' ! -name '*runfiles_manifest' ! -name MANIFEST | sort | xargs -d '\n' sha256sum > "$out")
+  local n; n=$(wc -l < "$out"); echo "  $n files"; [ "$n" -ge "$least" ] || { echo "only $n files to compare, expected $least"; return 1; }
+}

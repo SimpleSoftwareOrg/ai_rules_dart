@@ -63,8 +63,11 @@ copytool() {
   $AB --name e4_forty_source_sets --pairs 10 --prep-a "$(touchall a)" --prep-b "$(touchall b)" --a "cd $T/ga && bazel build //sets:all" --b "cd $T/gb && bazel build //sets:all"
   $AB --name e4_coverage_build_body_edit --pairs 10 --prep-a "$(edit "$T/ga")" --prep-b "$(edit "$T/gb")" --a "cd $T/ga && bazel build $C" --b "cd $T/gb && bazel build $C"
   cp "$T/ga/l0/p0_0/lib/x.dart" "$T/gb/l0/p0_0/lib/x.dart"; cp -r "$T/ga/sets/." "$T/gb/sets/"
-  for v in a b; do (cd "$T/g$v"; bazel build //sets:all $C --profile="$OUT/cov_$v.gz" 2>&1 | tail -1; cd "$(bazel info bazel-bin --collect_code_coverage --instrumentation_filter=// 2>/dev/null)"; { find -L sets -type f; find -L tests -name '*coverage_map.json'; } | sort | xargs sha256sum > "$T/sets_$v"); { echo "coverage build after a body edit, arm $v"; prof "$OUT/cov_$v.gz"; } | tee -a "$SUM"; done
-  cmp "$T/sets_a" "$T/sets_b"; echo "E4 outputs identical: $(wc -l < "$T/sets_a") files, $(grep -c coverage_map "$T/sets_a") of them coverage maps" | tee -a "$SUM"
+  for v in a b; do (cd "$T/g$v"; bazel build $C --profile="$OUT/cov_$v.gz" 2>&1 | tail -1); { echo "coverage build after a body edit, arm $v"; prof "$OUT/cov_$v.gz"; } | tee -a "$SUM"
+    digests "$T/maps_$v" 20 "$T/g$v" //tests:t0_test "--collect_code_coverage --instrumentation_filter=//" tests
+    (cd "$T/g$v"; bazel build //sets:all 2>&1 | tail -1); digests "$T/sets_$v" 400 "$T/g$v" //sets:s0_set "" sets; done
+  grep coverage_map "$T/maps_a" > "$T/m_a"; grep coverage_map "$T/maps_b" > "$T/m_b"; [ "$(wc -l < "$T/m_a")" -ge 20 ]
+  cmp "$T/m_a" "$T/m_b"; cmp "$T/sets_a" "$T/sets_b"; echo "E4 outputs identical: $(wc -l < "$T/sets_a") staged files, $(wc -l < "$T/m_a") coverage maps" | tee -a "$SUM"
 }
 capture() { # arm, workspace: runs the wrapper action once, then $T/wrap-ARM-N.sh repeats it with gen_kernel replaced by a copy of its output
   local v=$1 n=$2 w=$3
