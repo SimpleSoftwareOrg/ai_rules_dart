@@ -1810,7 +1810,7 @@ Future<String> unusedSummaryInputs(
     final String? key = digest == null || digest.isEmpty
         ? null
         : String.fromCharCodes(digest);
-    List<String>? uris = _bundleUris[key];
+    List<String>? uris = _urisByDigest[key];
     if (uris == null) {
       uris = [
         for (final PackageBundleLibrary l in PackageBundleReader(
@@ -1818,8 +1818,8 @@ Future<String> unusedSummaryInputs(
         ).libraries) ...[l.uriStr, for (final u in l.units) u.uriStr],
       ];
       if (key != null) {
-        if (_bundleUris.length >= _maxBundleUris) _bundleUris.clear();
-        _bundleUris[key] = uris;
+        if (_urisByDigest.length >= _maxBundleUris) _urisByDigest.clear();
+        _urisByDigest[key] = uris;
       }
     }
     if (uris.isEmpty) return '';
@@ -1830,7 +1830,7 @@ Future<String> unusedSummaryInputs(
 
 /// The URIs a summary file holds, by the digest Bazel sent of it: the same
 /// dependency summaries come back with every request of a worker.
-final Map<String, List<String>> _bundleUris = {};
+final Map<String, List<String>> _urisByDigest = {};
 const int _maxBundleUris = 20000;
 
 /// The libraries [factory] has read into elements or linked.
