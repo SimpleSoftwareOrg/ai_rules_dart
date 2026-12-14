@@ -375,6 +375,9 @@ final class SaltedByteStore implements ByteStore {
   /// Entries [get] found.
   int hits = 0;
 
+  /// Those of them made from more than one file's bytes.
+  int resultHits = 0;
+
   /// Entries [get] did not find, or was not allowed to return.
   int misses = 0;
 
@@ -419,6 +422,7 @@ final class SaltedByteStore implements ByteStore {
       misses++;
     } else {
       hits++;
+      if (!key.endsWith(_unlinkedSuffix)) resultHits++;
       if (checksRequirements(key)) sawRequirements?.call(key, value);
     }
     return value;
@@ -764,6 +768,35 @@ final class SummaryRecords {
   }
 }
 
+/// The URIs of the libraries the analyze requests of each salt read, the most
+/// recent salts only: a request given entries of earlier ones of its salt read
+/// what they did.
+final class LibrariesRead {
+  static const int _maxSalts = 512;
+
+  final Map<String, Set<String>> _bySalt = {};
+
+  /// What requests with [salt] read so far, to add to.
+  ///
+  /// A salt seen for the first time since its set was dropped has entries
+  /// nothing here accounts for, so a dropped salt is remembered as unknown.
+  Set<String> of(String salt) {
+    final Set<String> read =
+        _bySalt.remove(salt) ?? (_dropped.contains(salt) ? {'*'} : {});
+    _bySalt[salt] = read;
+    while (_bySalt.length > _maxSalts) {
+      final String oldest = _bySalt.keys.first;
+      _bySalt.remove(oldest);
+      _dropped.add(oldest);
+    }
+    return read;
+  }
+
+  final Set<String> _dropped = {};
+
+  void clear() => _bySalt.clear();
+}
+
 /// What a worker keeps between requests, and how it checks itself.
 final class AnalysisCache {
   AnalysisCache({
@@ -791,6 +824,9 @@ final class AnalysisCache {
   /// The unused-inputs lists of summary requests that linked from source.
   final SummarizeMemo summarizeMemo = SummarizeMemo();
 
+  /// The libraries analyze requests read.
+  final LibrariesRead librariesRead = LibrariesRead();
+
   /// Whether every cached request is checked against an uncached run.
   final bool verify;
 
@@ -802,6 +838,7 @@ final class AnalysisCache {
   Future<void> clear() async {
     store.clear();
     summarizeMemo.clear();
+    librariesRead.clear();
     summaryRecords.clear();
     await sessions?.close();
   }

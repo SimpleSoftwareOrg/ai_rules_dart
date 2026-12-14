@@ -333,6 +333,122 @@ void main() {
     expect(cached.printed, contains('undefined_function'));
   });
 
+  group('analyze --unused-inputs-out', () {
+    /// Writes base, mid (which extends it) and other, with [base] as base's
+    /// source, and returns their summaries.
+    Future<List<String>> summaries(String base) async {
+      String sum(String name) => p.join(tmp.path, name, '$name.sum');
+      final sources = <String, (String, List<String>)>{
+        'base': (base, const []),
+        'mid': (
+          "import 'package:base/x.dart';\nclass Mid extends Base {}\n",
+          const ['base'],
+        ),
+        'other': ('int o() => 1;\n', const []),
+      };
+      for (final MapEntry(key: String name, value: (String text, deps))
+          in sources.entries) {
+        final _Run r = await run(
+          summarizeArgs(
+            name,
+            {'x.dart': text},
+            summaries: [for (final d in deps) sum(d)],
+            deps: deps,
+          ),
+        );
+        expect(r.code, 0, reason: r.printed);
+      }
+      return [for (final String name in sources.keys) sum(name)];
+    }
+
+    const base = 'class Base { int f() => 1; }\n';
+    final Map<String, String> user = {
+      'u.dart': "import 'package:mid/x.dart';\nint use() => Mid().f();\n",
+      'v.dart': 'int v() => 1;\n',
+    };
+    List<String> args(
+      String name,
+      Map<String, String> files,
+      List<String> sums,
+    ) => [
+      ...analyzeArgs(
+        name,
+        files,
+        summaries: sums,
+        deps: ['base', 'mid', 'other'],
+      ),
+      '--unused-inputs-out',
+      p.join(tmp.path, '$name.analyzed.unused'),
+    ];
+    List<String> unused(_Run r) => [
+      for (final String line in utf8
+          .decode(r.files.values.last!)
+          .split('\n')
+          .where((l) => l.isNotEmpty))
+        p.basename(line),
+    ];
+
+    test('lists the summary no library of was read', () async {
+      final List<String> sums = await summaries(base);
+      final _Run r = await run(args('list', user, sums));
+      expect(r.code, 0, reason: r.printed);
+      expect(unused(r), ['other.sum']);
+    });
+
+    test('names what results from the store had read', () async {
+      final cache = AnalysisCache(maxBytes: 256 << 20);
+      final List<String> sums = await summaries(base);
+      expect(unused(await run(args('kept', user, sums), cache: cache)), [
+        'other.sum',
+      ]);
+      // u.dart, the only one to read mid and base, is not resolved again.
+      final _Run r = await run(
+        args('kept', {...user, 'v.dart': 'int v() => 2;\n'}, sums),
+        cache: cache,
+      );
+      expect(unused(r), ['other.sum']);
+      // A listed summary changed no result; one not listed may.
+      final _Run broken = await run(
+        args(
+          'kept',
+          user,
+          await summaries("class Base { String f() => ''; }\n"),
+        ),
+        cache: cache,
+      );
+      expect(broken.code, isNot(0));
+      expect(unused(broken), ['other.sum']);
+    });
+
+    test('is empty for results another worker stored', () async {
+      final dir = Directory(p.join(tmp.path, 'unused_disk'))..createSync();
+      AnalysisCache open() => AnalysisCache(
+        maxBytes: 256 << 20,
+        disk: DiskTier(dir.path, maxBytes: 64 << 20),
+      );
+      final List<String> sums = await summaries(base);
+      final AnalysisCache first = open();
+      expect(unused(await run(args('disk', user, sums), cache: first)), [
+        'other.sum',
+      ]);
+      await first.store.disk!.flush();
+      final _Run r = await run(args('disk', user, sums), cache: open());
+      expect(r.code, 0, reason: r.printed);
+      expect(unused(r), isEmpty);
+    });
+
+    test('is empty while an import has no library', () async {
+      final List<String> sums = await summaries(base);
+      final _Run doc = await run(
+        args('docs', {
+          'u.dart':
+              "/// @docImport 'package:other/missing.dart';\nlibrary;\n",
+        }, sums),
+      );
+      expect(unused(doc), isEmpty);
+    });
+  });
+
   test(
     'a summary after a body edit reuses the linked bundles and the unused list',
     () async {

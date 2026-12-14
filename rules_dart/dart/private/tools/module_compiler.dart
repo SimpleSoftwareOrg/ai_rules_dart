@@ -172,11 +172,6 @@ class Request {
           defineFiles.add(value(++i));
         case '--input-kmod':
           inputModules.add(value(++i));
-        case '--input-kmods-file':
-          final String path = inputModulesFile = value(++i);
-          inputModules.addAll(
-            File(path).readAsLinesSync().where((line) => line.isNotEmpty),
-          );
         case '--write-closure':
           writeClosure = true;
         case '--static-outline':
@@ -351,11 +346,6 @@ class Request {
 
   /// The outline directory of each dependency module.
   final List<String> inputModules = [];
-
-  /// The file that names them (`--input-kmods-file`), or null. A module that
-  /// left nothing out names it as unused: a module that joins the closure
-  /// and that it did not need changes nothing.
-  String? inputModulesFile;
 
   /// Whether the outline carries the modules it reaches, so a dependant
   /// declares only the outlines of its direct dependencies (see
@@ -1759,7 +1749,6 @@ class Compiler {
           .carriedBy(dir)
           .any((d) => d != dir && needed.contains(outlineOf[d]));
       _writeUnused(r, [
-        ?r.inputModulesFile,
         for (final String dir in r.inputModules)
           ..._unusedOfModule(
             dir,
