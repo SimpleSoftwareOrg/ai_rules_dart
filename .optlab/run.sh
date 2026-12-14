@@ -1,25 +1,36 @@
 #!/usr/bin/env bash
-# Which actions each everyday edit reruns on main, and with the closure of a module in a list the compile marks as unread (variant B).
-export LAB="$HEAD/.optlab" SMOKE_LIMIT=780 SECTION_LIMIT=700
-. "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ
-G="--layers 25 --files 3 --tests 40 --bin"
-tiny() { for a in A B; do v=$BASE; [ $a = A ] || v=$HEAD; ws s$a "$v" --layers 3 --files 3 --tests 2 --bin
-  python3 "$LAB/edits.py" smoke-$a "$WS/s$a" "$BZ" --only "comment at,not imported,UNREAD"; (cd "$WS/s$a" && $BZ shutdown); done; }
-A() { ws A "$BASE" $G; python3 "$LAB/edits.py" main "$WS/A" "$BZ"; }
-B() { ws B "$HEAD" $G; python3 "$LAB/edits.py" closure-list "$WS/B" "$BZ"; }
-same() { for n in A B; do (cd "$WS/$n"; find -L bazel-out/*/bin/l*/ bazel-out/*/bin/bin -type f \( -path '*.kmod/*' -o -path '*.koutline/*' -o -path '*.klib/*' -o -name '*.dill' \) | sort | xargs sha256sum > "$OUT/$n.sha"); done
-  python3 "$LAB/same.py" "closure list" "$OUT/A.sha" "$OUT/B.sha"; }
-pairs() { # a leaf gains a package, and loses it again: both directions are timed
-  for n in A B; do (cd "$WS/$n" && $BZ shutdown); done
-  python3 "$AB" --name "a leaf gains or loses a package, bin kernel, 500 libraries" --pairs 12 --warmup 2 --prep-a "python3 $LAB/toggle.py $WS/A" --prep-b "python3 $LAB/toggle.py $WS/B" --a "cd $WS/A && $BZ build //bin:kernel" --b "cd $WS/B && $BZ build //bin:kernel"
-  b() { echo "cd $WS/$1 && $BZ build --@rules_dart//dart:extra_dart_defines=N=\$RANDOM\$RANDOM //bin:kernel"; }
-  python3 "$AB" --name "all 500 modules recompiled, bin kernel" --pairs 6 --warmup 1 --a "$(b A)" --b "$(b B)"
-  python3 "$AB" --name "analysis of everything" --pairs 10 --warmup 2 --a "$(analyze A)" --b "$(analyze B)"; for n in A B; do (cd "$WS/$n" && $BZ shutdown); done; }
-lint() { ws L "$BASE" --layers 10 --files 3 --tests 20 --bin; python3 "$LAB/edits.py" main "$WS/L" "$BZ" --lint; }
+# All that grows with a module's closure in one file the compile marks as unread (B), against main (A): libraries, test entries, Flutter modules.
+export LAB="$HEAD/.optlab" SMOKE_LIMIT=600 SECTION_LIMIT=900
+. "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ; D='--@rules_dart//dart:extra_dart_defines=N=$RANDOM$RANDOM'
+n() { python3 - "$1" "$2" <<'P' | tee -a "$GITHUB_STEP_SUMMARY"
+import collections, json, sys
+t = open(sys.argv[1]).read(); d = json.JSONDecoder(); i = 0; c = collections.Counter()
+while t[i:].strip():
+    while t[i].isspace(): i += 1
+    e, i = d.raw_decode(t, i); c[e.get("mnemonic")] += 1
+print(f"- {sys.argv[2]}: " + (", ".join(f"{m} {n}" for m, n in c.most_common()) or "no spawn"))
+P
+}
+count() { # WS NAME FLAGS...: the spawns of a leaf's new package, and of its removal
+  local w=$1 m=$2; shift 2; for i in gains loses; do python3 "$LAB/toggle.py" "$WS/$w"; (cd "$WS/$w"; last 3 $BZ build --execution_log_json_file="$RUNNER_TEMP/x.json" "$@"); n "$RUNNER_TEMP/x.json" "$m, the leaf $i a package"; done; }
+tiny() { for s in A B; do v=$BASE; [ $s = A ] || v=$HEAD; ws s$s "$v" --layers 3 --files 3 --tests 8 --bin; ws i$s "$v" --layers 3 --files 3 --tests 8 --bin --identity
+    for w in s i; do (cd "$WS/$w$s"; last 3 $BZ build --disk_cache="$RUNNER_TEMP/dc" //...); count $w$s "tiny $w$s" //...; (cd "$WS/$w$s"; last 5 $BZ test //...; $BZ shutdown); done; done; }
+dart() { for s in A B; do v=$BASE; [ $s = A ] || v=$HEAD; ws $s "$v" --layers 25 --files 3 --tests 100 --bin; (cd "$WS/$s"; last 3 $BZ build --disk_cache="$RUNNER_TEMP/dc" //...); count $s "500 libraries, 100 tests, 2 binaries, $s" //...
+    (cd "$WS/$s"; find -L bazel-out/*/bin/l*/ bazel-out/*/bin/bin -type f \( -path '*.kmod/*' -o -path '*.koutline/*' -o -path '*.klib/*' -o -name '*.dill' \) | sort | xargs sha256sum > "$OUT/$s.sha"); done
+  python3 "$LAB/same.py" "libraries, tests and binaries after the edits" "$OUT/A.sha" "$OUT/B.sha"
+  t() { echo "python3 $LAB/toggle.py $WS/$1"; }; b() { echo "cd $WS/$1 && $BZ build ${*:2}"; }
+  python3 "$AB" --name "a leaf gains or loses a package, 500 libraries, 100 tests, 2 binaries" --pairs 10 --warmup 2 --prep-a "$(t A)" --prep-b "$(t B)" --a "$(b A //...)" --b "$(b B //...)"
+  python3 "$AB" --name "the same, one test" --pairs 10 --warmup 2 --prep-a "$(t A)" --prep-b "$(t B)" --a "$(b A //l24/p24_0/...)" --b "$(b B //l24/p24_0/...)"
+  python3 "$AB" --name "everything recompiled" --pairs 5 --warmup 1 --a "$(b A $D //...)" --b "$(b B $D //...)"
+  python3 "$AB" --name "analysis" --pairs 10 --warmup 2 --a "$(analyze A)" --b "$(analyze B)"; for s in A B; do say "- heap after gc, $s: $(heap $s)"; (cd "$WS/$s" && $BZ shutdown); done; }
+flutter() { [ -e "$HEAD/rules_dart/tools/.bazelversion" ] || cp "$HEAD/rules_dart/.bazelversion" "$HEAD/rules_dart/tools/"
+  for s in A B; do v=$BASE; [ $s = A ] || v=$HEAD; (cd "$HEAD/rules_dart/tools"; last 1 bazel --output_base="$RUNNER_TEMP/tooling" run //perf:bench -- generate --libraries=300 --lines=30000 --flutter --repo="$v" --out="$WS/f$s"); done; (cd "$HEAD/rules_dart/tools"; bazel --output_base="$RUNNER_TEMP/tooling" shutdown)
+  for s in A B; do (cd "$WS/f$s"; last 3 $BZ build -c dbg --disk_cache="$RUNNER_TEMP/dc" //app:app); count f$s "Flutter app of 300 libraries, $s" -c dbg //app:app
+    (cd "$WS/f$s"; find -L bazel-out/*-dbg*/bin/l*/ bazel-out/*-dbg*/bin/app -type f \( -path '*.kmod/*' -o -path '*.koutline/*' -o -name '*.dill' -o -name 'kernel_blob.bin' \) | sort | xargs sha256sum > "$OUT/f$s.sha"); done
+  python3 "$LAB/same.py" "Flutter app after the edits" "$OUT/fA.sha" "$OUT/fB.sha"
+  python3 "$AB" --name "a leaf gains or loses a package, Flutter app of 300 libraries" --pairs 8 --warmup 2 --prep-a "$(t fA)" --prep-b "$(t fB)" --a "$(b fA -c dbg //app:app)" --b "$(b fB -c dbg //app:app)"; for s in A B; do (cd "$WS/f$s" && $BZ shutdown); done; }
+t() { echo "python3 $LAB/toggle.py $WS/$1"; }; b() { echo "cd $WS/$1 && $BZ build ${*:2}"; }
 smoke tiny
-section main A
-section list B
-section same same main list
-section pairs pairs main list
-section lint lint
+section dart dart
+section flutter flutter
 finish
