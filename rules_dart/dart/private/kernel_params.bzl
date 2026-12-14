@@ -105,7 +105,8 @@ def kernel_module_inputs(
         packages,
         dep_kmods,
         extra_inputs = None,
-        dep_library_digests = ()):
+        dep_library_digests = (),
+        list_closure = False):
     """What a module compile reads: its own sources and its closure.
 
     Args:
@@ -126,6 +127,9 @@ def kernel_module_inputs(
         digest of each library of it the compile did not use: an edit to the
         outline of one of its libraries reruns only the dependants that use
         that library. Only for a compile that writes an unused-inputs list.
+      list_closure: Whether `dep_kmods` reach the compile in a file that its unused-inputs list names, in place
+        of arguments, so a package that joins the closure does not rerun it. Only where the arguments state
+        everything else that decides the module: its own and direct packages, with the layering check on.
 
     Returns:
       A struct with those fields.
@@ -136,6 +140,7 @@ def kernel_module_inputs(
         dep_kmods = dep_kmods,
         extra_inputs = extra_inputs,
         dep_library_digests = dep_library_digests,
+        list_closure = list_closure,
     )
 
 def kernel_module_options(
