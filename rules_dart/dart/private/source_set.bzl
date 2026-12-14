@@ -118,9 +118,9 @@ def assemble_source_dir(
 
     copy_tc = ctx.toolchains[_COPY_TOOLCHAIN_TYPE]
     ctx.actions.run(
-        executable = copy_tc.dart,
-        arguments = [copy_tc.copy_tree.path, args],
-        inputs = depset(direct = [copy_tc.copy_tree] + srcs, transitive = [copy_tc.runtime_files]),
+        executable = copy_tc.launch.executable,
+        arguments = copy_tc.launch.prefix + [args],
+        inputs = depset(direct = copy_tc.launch.inputs + srcs),
         outputs = [dst] + ([origin_map] if origin_map != None else []),
         mnemonic = "DartCopyTree",
         progress_message = "Copying files to directory %{output}",

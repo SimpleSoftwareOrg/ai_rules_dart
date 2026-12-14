@@ -140,11 +140,11 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages):
         args.add_all(srcs, map_each = _file_record, expand_directories = True)
     copy_tc = ctx.toolchains[_COPY_TOOLCHAIN_TYPE]
     ctx.actions.run(
-        executable = copy_tc.dart,
-        arguments = [copy_tc.copy_tree.path, args],
+        executable = copy_tc.launch.executable,
+        arguments = copy_tc.launch.prefix + [args],
         inputs = depset(
-            direct = [copy_tc.copy_tree] + own_files,
-            transitive = [copy_tc.runtime_files, maps, dep_srcs],
+            direct = copy_tc.launch.inputs + own_files,
+            transitive = [maps, dep_srcs],
         ),
         outputs = [out],
         mnemonic = "DartCoverageMap",
