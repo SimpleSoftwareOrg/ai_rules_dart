@@ -320,8 +320,15 @@ class IosPlatformLauncher implements PlatformLauncher {
 
   /// Resolves the app directory to install: an `.app` directory is used as it
   /// is, an `.ipa` file is extracted into the test's temp dir.
+  ///
+  /// The runfiles tree may hold the directory as links to its files; the
+  /// directory they lead to is the one to install.
   String _resolveAppDir() {
-    if (Directory(appPath).existsSync()) return appPath;
+    if (Directory(appPath).existsSync()) {
+      final plist = File('$appPath/Info.plist');
+      if (!plist.existsSync()) return appPath;
+      return File(plist.resolveSymbolicLinksSync()).parent.path;
+    }
     if (!File(appPath).existsSync()) {
       throw StateError(
         'iOS simulator app not found at "$appPath": '

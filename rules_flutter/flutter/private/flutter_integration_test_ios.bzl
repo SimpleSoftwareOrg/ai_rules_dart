@@ -296,7 +296,7 @@ _IOS_INTEGRATION_TEST_ATTRS = {
     "app": attr.label(
         mandatory = True,
         allow_files = True,
-        doc = "The simulator-debug iOS app (an `.ipa`) to install on the simulator.",
+        doc = "The simulator-debug iOS app (an `.app` directory or an `.ipa`) to install on the simulator.",
     ),
     "ios_bundle_id": attr.string(
         mandatory = True,
@@ -380,10 +380,10 @@ def _flutter_ios_integration_test_impl(ctx):
     package_name = ctx.attr.package_name or ctx.label.name
     lib_root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
 
-    ipa_files = [f for f in ctx.files.app if f.path.endswith(".ipa")]
+    ipa_files = [f for f in ctx.files.app if f.path.endswith(".ipa") or f.path.endswith(".app")]
     if not ipa_files:
         fail(
-            "flutter_integration_test %s: expected an .ipa from %s, got %s" % (
+            "flutter_integration_test %s: expected an .app directory or an .ipa from %s, got %s" % (
                 ctx.label.name,
                 ctx.attr.app.label,
                 [f.short_path for f in ctx.files.app],
@@ -544,6 +544,7 @@ def assemble_ios_integration_test(
     ios_sim_debug_app(
         name = "__%s_sim_debug" % name,
         app = ":__%s_ios" % name,
+        app_directory = True,
         tags = helper_tags,
         visibility = ["//visibility:private"],
         target_compatible_with = _MACOS_ONLY,

@@ -152,13 +152,16 @@ def _bundle_id_default_test_impl(ctx):
 
 def _transition_settings_test_impl(ctx):
     env = unittest.begin(ctx)
-    expected = dict(_DBG)
-    expected["//command_line_option:ios_multi_cpus"] = ["sim_arm64"]
-    asserts.equals(
-        env,
-        expected,
-        ios_sim_debug_transition_impl({}, None),
-    )
+    tree_outputs = str(Label("@rules_apple//apple/build_settings:use_tree_artifacts_outputs"))
+    for asked, incoming, want in ((False, False, False), (True, False, True), (False, True, True)):
+        expected = dict(_DBG)
+        expected["//command_line_option:ios_multi_cpus"] = ["sim_arm64"]
+        expected[tree_outputs] = want
+        asserts.equals(
+            env,
+            expected,
+            ios_sim_debug_transition_impl({tree_outputs: incoming}, struct(app_directory = asked)),
+        )
     return unittest.end(env)
 
 def _app_kwarg_keys_test_impl(ctx):
