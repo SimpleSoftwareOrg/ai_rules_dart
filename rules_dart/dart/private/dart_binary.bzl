@@ -12,6 +12,7 @@ load(
     "EXTRA_DART_DEFINES_ATTR",
     "LINK_MODULES_SETTING",
     "REFUSED_DART_LIBRARIES_ATTR",
+    "VM_PRODUCT_SETTING",
     "auto_binary_setting_for_mode",
     "binary_compile_mode",
     "exec_tool_reset",
@@ -512,20 +513,21 @@ def _binary_defines_transition_impl(settings, attr):
     )
     links = attr.modular_kernel and (
         mode == "kernel" or
-        (mode in ("exe", "aot-snapshot") and resolve_link_modules(attr.link_modules, settings[LINK_MODULES_SETTING]))
+        (mode in ("exe", "aot-snapshot", "jit-snapshot") and resolve_link_modules(attr.link_modules, settings[LINK_MODULES_SETTING]))
     )
     if not links:
-        return executable_defines_settings([])
+        return executable_defines_settings([]) | {VM_PRODUCT_SETTING: settings[VM_PRODUCT_SETTING]}
 
     # A kernel binary's `-D` flags in `dart_compile_flags` are defines too,
     # after `defines`, as the source compile orders them.
     flag_defines = kernel_flag_defines(attr.dart_compile_flags)[0] if mode == "kernel" else []
-    return executable_defines_settings(attr.defines + flag_defines)
+    product = {VM_PRODUCT_SETTING: False if mode == "jit-snapshot" else settings[VM_PRODUCT_SETTING]}
+    return executable_defines_settings(attr.defines + flag_defines) | product
 
 _binary_defines_transition = transition(
     implementation = _binary_defines_transition_impl,
-    inputs = [AUTO_BINARY_MODE_SETTING, LINK_MODULES_SETTING, "//command_line_option:compilation_mode"],
-    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+    inputs = [AUTO_BINARY_MODE_SETTING, LINK_MODULES_SETTING, VM_PRODUCT_SETTING, "//command_line_option:compilation_mode"],
+    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING],
 )
 
 # The attributes `dart_binary` shares with the other executable rules, merged into one dict.

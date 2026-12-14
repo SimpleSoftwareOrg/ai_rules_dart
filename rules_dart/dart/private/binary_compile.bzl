@@ -85,8 +85,9 @@ def _modular_kernel_mode(ctx, compile_mode):
     unless the build sets `--enable-asserts` (the `dbg` compilation mode: the
     front end drops `assert`s while it builds a module) or the modules were
     compiled with `dart.vm.product` false (`dart_test`'s configuration).
-    `jit-snapshot` trains from the kernel of its source compile and stays on
-    sources.
+    `jit-snapshot` trains from the linked kernel of modules compiled with
+    `dart.vm.product` false, the answer the VM that runs it gives (its `deps`
+    edge sets that).
 
     Args:
       ctx: The `dart_binary` rule context.
@@ -99,6 +100,9 @@ def _modular_kernel_mode(ctx, compile_mode):
         return False
     if compile_mode == "kernel":
         return True
+    if compile_mode == "jit-snapshot":
+        windows = ctx.toolchains["//dart:toolchain_type"].dart_sdk_info.dart.basename.endswith(".exe")
+        return binary_link_modules(ctx) and not windows and not get_compilation_mode_flags(ctx, compile_mode)
     if compile_mode not in ("exe", "aot-snapshot") or not binary_link_modules(ctx):
         return False
     if not library_vm_product(ctx):
@@ -226,6 +230,41 @@ def _linked_compile(ctx, run, kernel_tools):
         toolchain_type = run.toolchain_type,
     )
 
+def _linked_jit_compile(ctx, run, kernel_tools):
+    """Links the modules and trains the app-JIT snapshot on that kernel.
+
+    Args:
+      ctx: The rule context.
+      run: The `struct` `binary_compile` takes.
+      kernel_tools: The struct from `find_kernel_module_tools`.
+    """
+    linked = ctx.actions.declare_file(ctx.label.name + ".linked.dill")
+    modular_executable_kernel(
+        ctx,
+        kernel_tools,
+        entry_sources(run.own_files),
+        run.own.packages,
+        [dep[DartKernelInfo] for dep in ctx.attr.deps],
+        linked,
+        kernel_compile_settings(product = False),
+        kernel_link_options(),
+        own_defines = ctx.attr.defines,
+    )
+    dart_compile_action(
+        ctx = ctx,
+        dart_sdk_info = run.dart_sdk_info,
+        cfg = _compile_cfg(ctx, run, struct(
+            main = linked,
+            srcs = [],
+            package_config = None,
+            main_path = None,
+            defines = [],
+            native_assets_yaml = None,
+            linked_kernel = None,
+        )),
+        toolchain_type = run.toolchain_type,
+    )
+
 def binary_compile(ctx, run):
     """Compiles a binary. Returns the code-asset libs.
 
@@ -262,6 +301,9 @@ def binary_compile(ctx, run):
     )
     if kernel_tools == None:
         return _source_compile(ctx, run)
+    if run.compile_mode == "jit-snapshot":
+        _linked_jit_compile(ctx, run, kernel_tools)
+        return []
     if not kernel:
         _linked_compile(ctx, run, kernel_tools)
         return []
