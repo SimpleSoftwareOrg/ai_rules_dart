@@ -797,7 +797,6 @@ dart_binary(
 dart_binary(
     name = "import_check",
     srcs = [
-        "kernel_module_import_check.dart",
         "lib/layering_message.dart",
         "lib/worker_protocol.dart",
         "//dart/guard:lib/directive_guard.dart",
@@ -822,7 +821,6 @@ dart_binary(
     name = "link_check",
     srcs = [
         "import_check.dart",
-        "kernel_module_import_check.dart",
         "lib/layering_message.dart",
         "lib/worker_protocol.dart",
         "//dart/guard:lib/directive_guard.dart",
@@ -841,7 +839,6 @@ dart_test(
     size = "small",
     srcs = [
         "import_check.dart",
-        "kernel_module_import_check.dart",
         "lib/layering_message.dart",
         "lib/worker_protocol.dart",
         "link_check.dart",
@@ -859,7 +856,6 @@ dart_test(
     size = "small",
     srcs = [
         "import_check.dart",
-        "kernel_module_import_check.dart",
         "lib/layering_message.dart",
         "lib/worker_protocol.dart",
         "//dart/guard:lib/directive_guard.dart",

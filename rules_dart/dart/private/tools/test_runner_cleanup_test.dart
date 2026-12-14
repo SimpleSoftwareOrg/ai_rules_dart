@@ -2,8 +2,12 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import 'test_runner.dart' show deleteScratchQuietly, materializeWorkspace;
-import 'test_runner_workspace.dart' show parseManifestLine, workspaceInPlace;
+import 'test_runner_workspace.dart'
+    show
+        deleteScratchQuietly,
+        materializeWorkspace,
+        parseManifestLine,
+        workspaceInPlace;
 
 void main() {
   group('deleteScratchQuietly', () {
