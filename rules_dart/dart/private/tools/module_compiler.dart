@@ -3317,11 +3317,27 @@ class Compiler {
         final Set<Library> plain = ownSet.difference(whole);
         final builder = BytesBuilder(copy: false);
         if (plain.isNotEmpty) {
-          builder.add(_serialize(component, plain.contains, sources: false));
+          builder.add(
+            _serializeGroup(
+              component,
+              order.where(plain.contains).toList(),
+              whole: false,
+              problems: component.problemsAsJson,
+            ),
+          );
         }
         if (whole.isNotEmpty) {
           builder.add(
-            _serialize(component, whole.contains, textless: ownFiles),
+            _withTextless(
+              component,
+              ownFiles,
+              () => _serializeGroup(
+                component,
+                order.where(whole.contains).toList(),
+                whole: true,
+                problems: component.problemsAsJson,
+              ),
+            ),
           );
         }
         bytes = builder.takeBytes();
@@ -4021,10 +4037,10 @@ Uint8List _serialize(
 
 /// Runs [body] with the source of each file of [textless] in [component]
 /// emptied of its text, its line starts kept, and restores them after.
-void _withTextless(
+T _withTextless<T>(
   Component component,
   Iterable<Uri> textless,
-  void Function() body,
+  T Function() body,
 ) {
   final Map<Uri, Source> table = component.uriToSource;
   final saved = <Uri, Source>{};
@@ -4039,7 +4055,7 @@ void _withTextless(
     )..constantCoverageConstructors = source.constantCoverageConstructors;
   }
   try {
-    body();
+    return body();
   } finally {
     table.addAll(saved);
   }
@@ -4066,13 +4082,14 @@ Uint8List _serializeGroup(
   Component component,
   List<Library> libraries, {
   bool? whole,
+  List<String>? problems,
   List<_SourceEntry>? seen,
 }) {
   final sub = Component(
     nameRoot: component.root,
     libraries: libraries,
     uriToSource: component.uriToSource,
-  )..problemsAsJson = whole == null ? component.problemsAsJson : null;
+  )..problemsAsJson = whole == null ? component.problemsAsJson : problems;
   // Metadata the front end attached to the component itself is written
   // with the component's own node.
   final moved = <MetadataRepository<dynamic>>[];
