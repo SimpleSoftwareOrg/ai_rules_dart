@@ -219,9 +219,10 @@ public final class ToolsTest {
     List<String> args = new ArrayList<>(List.of("--out", tmp.resolve("merged.json").toString()));
     for (String t : targets) {
       Path dir = Files.createDirectories(tmp.resolve("na/" + t));
-      Files.writeString(dir.resolve("NativeAssetsManifest.json"),
+      Path manifest = dir.resolve("NativeAssetsManifest.json");
+      Files.writeString(manifest,
           "{\"format-version\":[1,0,0],\"native-assets\":{\"" + t + "\":{\"package:jni/jni.dart\":[\"relative\",\"libdartjni.so\"]}}}");
-      args.add(dir.toString());
+      args.add(manifest.toString());
     }
     ByteArrayOutputStream err = new ByteArrayOutputStream();
     check(Apk.nativeAssets(args, new PrintStream(err)) == 0, "nativeassets fails: " + err);
@@ -232,7 +233,7 @@ public final class ToolsTest {
     check(assets.keySet().size() == targets.length, "the merged manifest lists nothing else: " + merged);
     Path none = Files.createDirectories(tmp.resolve("na/none"));
     try {
-      Apk.nativeAssets(List.of("--out", tmp.resolve("x.json").toString(), none.toString()), new PrintStream(err));
+      Apk.nativeAssets(List.of("--out", tmp.resolve("x.json").toString(), none.resolve("NativeAssetsManifest.json").toString()), new PrintStream(err));
       check(false, "a payload without a manifest fails");
     } catch (java.io.IOException e) {
       check(e.getMessage().contains("NativeAssetsManifest.json"), "the failure names the file: " + e.getMessage());

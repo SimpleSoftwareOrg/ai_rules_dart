@@ -41,7 +41,7 @@ def make_runner_flags(compile_flags = [], link_flags = [], defines = []):
         defines = defines,
     )
 
-def make_runner_extras(additional_srcs = [], system_libraries = [], system_include_dirs = [], additional_inputs = []):
+def make_runner_extras(additional_srcs = [], system_libraries = [], system_include_dirs = [], additional_inputs = [], additional_link_inputs = None):
     """The per-platform extras beyond the runner's own sources and the engine.
 
     Args:
@@ -52,6 +52,7 @@ def make_runner_extras(additional_srcs = [], system_libraries = [], system_inclu
             toolchain's own sysroot ever joins the `-l` search path.
         system_include_dirs: System include directories passed to cc_common.compile(system_includes=...).
         additional_inputs: Additional input files (e.g., sysroot files).
+        additional_link_inputs: The link's own additional inputs; None: those of the compile.
 
     Returns:
         A struct with `additional_srcs`, `system_libraries`,
@@ -62,6 +63,7 @@ def make_runner_extras(additional_srcs = [], system_libraries = [], system_inclu
         system_libraries = system_libraries,
         system_include_dirs = system_include_dirs,
         additional_inputs = additional_inputs,
+        additional_link_inputs = additional_link_inputs,
     )
 
 def compile_and_link_runner(ctx, name, srcs, engine, flags, extras):
@@ -154,7 +156,7 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras):
         linking_contexts = [engine_linking_context],
         user_link_flags = flags.link_flags,
         output_type = "executable",
-        additional_inputs = depset(extras.additional_inputs),
+        additional_inputs = depset(extras.additional_inputs if extras.additional_link_inputs == None else extras.additional_link_inputs),
     )
 
     return linking_outputs.executable

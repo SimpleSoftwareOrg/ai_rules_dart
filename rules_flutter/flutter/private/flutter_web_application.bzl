@@ -38,7 +38,6 @@ load(
     "FLUTTER_DEPS_DOC",
     "KERNEL_COMPILE_ATTRS",
     "merge_dart_defines",
-    "resolve_exec_dart_vm",
     "resolve_flutter_sdk_info",
 )
 load("//flutter/private:flutter_bundle.bzl", "BUNDLE_ATTRS", write_web_bundle = "flutter_web_bundle")
@@ -452,13 +451,11 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
             "copy_dirs": [{"src": tool_dir.path, "dst": "."}],
             "extracts": extracts,
         }))
-        exec_dart, dart_vm_files = resolve_exec_dart_vm(ctx, flutter_sdk_info)
         ctx.actions.run(
-            executable = exec_dart,
-            arguments = [ctx.executable._bundle_tool.path, "--config", config.path],
+            executable = ctx.executable._bundle_tool,
+            arguments = ["--config", config.path],
             inputs = depset(
-                direct = [tool_dir, config, ctx.executable._bundle_tool] + native_module_files + program.dart2js_dirs[:1],
-                transitive = [dart_vm_files],
+                direct = [tool_dir, config] + native_module_files + program.dart2js_dirs[:1],
             ),
             outputs = [output_dir] + ([dump_info_file] if dump_info_file else []),
             mnemonic = "FlutterWebNativeModules",

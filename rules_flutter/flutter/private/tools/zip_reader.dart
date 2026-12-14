@@ -1,8 +1,6 @@
 /// Deterministic ZIP archive readers.
 ///
-/// Decodes the archives written by `zip_writer.dart`: full inflation into
-/// `ZipEntry` values, or raw header-only reads into `ZipRawEntry` values
-/// for splicing without recompression.
+/// Decodes the archives written by `zip_writer.dart` into `ZipEntry` values.
 
 import 'dart:convert';
 import 'dart:io';
@@ -21,7 +19,6 @@ import 'zip_writer.dart'
 typedef _CentralRecord = ({
   String path,
   int method,
-  int flags,
   int crc,
   int compressedSize,
   int uncompressedSize,
@@ -242,9 +239,8 @@ String decodeZipEntryName(List<int> nameBytes, int flags, int recordOffset) {
 }
 
 /// Applies the ZIP64 extended information extra field (`0x0001`) to 32-bit
-/// size/offset markers, returning the resolved values and whether the field
-/// was present.
-({int uncompressedSize, int compressedSize, int localOffset, bool found})
+/// size/offset markers, returning the resolved values.
+({int uncompressedSize, int compressedSize, int localOffset})
 _applyZip64ExtraField(
   ByteData bd,
   int extraStart,
@@ -279,7 +275,6 @@ _applyZip64ExtraField(
         uncompressedSize: uncompressedSize,
         compressedSize: compressedSize,
         localOffset: localOffset,
-        found: true,
       );
     }
     extraPos += 4 + dataSize;
@@ -288,43 +283,19 @@ _applyZip64ExtraField(
     uncompressedSize: uncompressedSize,
     compressedSize: compressedSize,
     localOffset: localOffset,
-    found: false,
   );
 }
 
-/// How strictly a central-directory record is validated while parsing.
-///
-/// The inflating reader is lenient (archives with trailing data descriptors
-/// and 64-bit sizes it never needs still read); the raw reader is strict
-/// (it refuses anything below the ZIP32 limits it cannot represent).
-class _CentralParseOptions {
-  const _CentralParseOptions({
-    required this.checkBounds,
-    required this.flagsOverride,
-    required this.strictZip64,
-  });
-
-  final bool checkBounds;
-  final int? flagsOverride;
-  final bool strictZip64;
-}
-
 /// Parses one central-directory record at [pos] with ZIP64 size resolution.
-///
-/// [options] selects the header checks, the flags value, and the ZIP64 policy
-/// of the caller; everything else is shared.
 _CentralRecord _parseCentralRecord(
   ByteData bd,
   Uint8List zipBytes,
   int pos,
-  _CentralParseOptions options,
 ) {
-  if ((options.checkBounds && pos + 46 > zipBytes.length) ||
-      bd.getUint32(pos, Endian.little) != 0x02014b50) {
+  if (bd.getUint32(pos, Endian.little) != 0x02014b50) {
     throw FormatException('Invalid central directory header at $pos.');
   }
-  final int rawFlags = bd.getUint16(pos + 8, Endian.little);
-  final int flags = options.flagsOverride ?? rawFlags;
+  final int flags = bd.getUint16(pos + 8, Endian.little);
   final int method = bd.getUint16(pos + 10, Endian.little);
   final int crc = bd.getUint32(pos + 16, Endian.little);
   int compressedSize = bd.getUint32(pos + 20, Endian.little);
@@ -335,14 +306,9 @@ _CentralRecord _parseCentralRecord(
   final int externalAttrs = bd.getUint32(pos + 38, Endian.little);
   int localOffset = bd.getUint32(pos + 42, Endian.little);
 
-  if (options.checkBounds && pos + 46 + nameLen > zipBytes.length) {
-    throw FormatException('Invalid central directory header at $pos.');
-  }
-  // The name decodes by the flags actually on disk: the inflated reader's
-  // flags override only silences bit 3 for payload handling, never the name.
   final String path = decodeZipEntryName(
     zipBytes.sublist(pos + 46, pos + 46 + nameLen),
-    rawFlags,
+    flags,
     pos,
   );
 
@@ -352,7 +318,6 @@ _CentralRecord _parseCentralRecord(
     final int extraStart = pos + 46 + nameLen;
     final ({
       int compressedSize,
-      bool found,
       int localOffset,
       int uncompressedSize,
     })
@@ -367,22 +332,11 @@ _CentralRecord _parseCentralRecord(
     uncompressedSize = resolved.uncompressedSize;
     compressedSize = resolved.compressedSize;
     localOffset = resolved.localOffset;
-    if (options.strictZip64 &&
-        !resolved.found &&
-        (uncompressedSize == zip64Limit32 ||
-            compressedSize == zip64Limit32 ||
-            localOffset == zip64Limit32)) {
-      throw FormatException(
-        'ZIP64 entry "$path" has no ZIP64 extra field; 64-bit sizes are '
-        'not supported here.',
-      );
-    }
   }
 
   return (
     path: path,
     method: method,
-    flags: flags,
     crc: crc,
     compressedSize: compressedSize,
     uncompressedSize: uncompressedSize,
@@ -391,21 +345,6 @@ _CentralRecord _parseCentralRecord(
     nextPos: pos + 46 + nameLen + extraLen + commentLen,
   );
 }
-
-_CentralRecord _parseInflatedCentralRecord(
-  ByteData bd,
-  Uint8List zipBytes,
-  int pos,
-) => _parseCentralRecord(
-  bd,
-  zipBytes,
-  pos,
-  const _CentralParseOptions(
-    checkBounds: false,
-    flagsOverride: 0,
-    strictZip64: false,
-  ),
-);
 
 /// Inflates one entry's payload, verifying checksums for large streaming
 /// entries without holding them inflated in memory.
@@ -530,7 +469,7 @@ List<ZipEntry> readZipEntries(Uint8List zipBytes) {
   final entries = <ZipEntry>[];
   int pos = located.cdOffset;
   for (var i = 0; i < located.entryCount; i++) {
-    final _CentralRecord central = _parseInflatedCentralRecord(
+    final _CentralRecord central = _parseCentralRecord(
       bd,
       zipBytes,
       pos,
@@ -553,150 +492,6 @@ List<ZipEntry> readZipEntries(Uint8List zipBytes) {
         isSymlink: flags.isSymlink,
       ),
     );
-  }
-  return entries;
-}
-
-/// A ZIP entry's on-disk payload, without inflating.
-///
-/// Unlike [readZipEntries], this never inflates deflated data and never drops
-/// large entries: [rawData] is a view onto [zipBytes] holding the entry's
-/// bytes exactly as stored (deflated bytes when [method] is 8), so entries of
-/// any size below the ZIP32 limits can be copied through (for example a
-/// stored native library spliced from one archive into another).
-class ZipRawEntry {
-  /// Archive path, UTF-8 decoded from the central directory.
-  final String path;
-
-  /// Compression method: 0 (stored) or 8 (deflated).
-  final int method;
-
-  /// CRC-32 of the uncompressed data, from the central directory.
-  final int crc;
-
-  /// Uncompressed byte length, with the ZIP64 extra field applied.
-  final int uncompressedSize;
-
-  /// The entry's bytes as stored: uncompressed content when [method] is 0,
-  /// deflated content when [method] is 8. A view onto the input buffer.
-  final Uint8List rawData;
-  final bool isDirectory;
-
-  const ZipRawEntry({
-    required this.path,
-    required this.method,
-    required this.crc,
-    required this.uncompressedSize,
-    required this.rawData,
-    required this.isDirectory,
-  });
-}
-
-/// Reads the central directory of [zipBytes], returning each entry's raw
-/// payload without inflating.
-///
-/// Refuses archives without a readable extra field where a 64-bit size marker
-/// appears (writers that need 64-bit sizes must emit the ZIP64 extra fields
-/// [encodeDeterministicZip] emits), encrypted entries, and unsupported
-/// compression methods. Entries with data descriptors (bit 3) read fine: the
-/// central record carries the authoritative sizes. Anything else below the
-/// ZIP32 limits reads, at any size.
-_CentralRecord _parseRawCentralRecord(
-  ByteData bd,
-  Uint8List zipBytes,
-  int pos,
-) => _parseCentralRecord(
-  bd,
-  zipBytes,
-  pos,
-  const _CentralParseOptions(
-    checkBounds: true,
-    flagsOverride: null,
-    strictZip64: true,
-  ),
-);
-
-ZipRawEntry _materializeRawEntry(
-  ByteData bd,
-  Uint8List zipBytes,
-  _CentralRecord central,
-) {
-  if (central.method != 0 && central.method != 8) {
-    throw UnsupportedError(
-      'Unsupported ZIP compression method ${central.method} for "${central.path}".',
-    );
-  }
-  if ((central.flags & 0x01) != 0) {
-    throw FormatException(
-      'Encrypted ZIP entries are not supported: ${central.path}.',
-    );
-  }
-  if (central.localOffset + 30 > zipBytes.length ||
-      bd.getUint32(central.localOffset, Endian.little) != 0x04034b50) {
-    throw FormatException(
-      'Invalid local file header at ${central.localOffset}.',
-    );
-  }
-  final int localNameLen = bd.getUint16(
-    central.localOffset + 26,
-    Endian.little,
-  );
-  final int localExtraLen = bd.getUint16(
-    central.localOffset + 28,
-    Endian.little,
-  );
-  final int dataStart = central.localOffset + 30 + localNameLen + localExtraLen;
-  if (dataStart + central.compressedSize > zipBytes.length) {
-    throw FormatException(
-      'ZIP entry "${central.path}" overruns the archive '
-      '(offset $dataStart, size ${central.compressedSize}).',
-    );
-  }
-  final rawPayload = Uint8List.sublistView(
-    zipBytes,
-    dataStart,
-    dataStart + central.compressedSize,
-  );
-
-  final int unixMode = (central.externalAttrs >>> 16) & 0xFFFF;
-  final int fileType = unixMode & 0xF000;
-  final bool isDir = central.path.endsWith('/') || fileType == 0x4000;
-  return ZipRawEntry(
-    path: central.path,
-    method: central.method,
-    crc: central.crc,
-    uncompressedSize: central.uncompressedSize,
-    rawData: rawPayload,
-    isDirectory: isDir,
-  );
-}
-
-/// Reads the central directory of [zipBytes], returning each entry's raw
-/// payload without inflating.
-///
-/// Refuses archives without a readable extra field where a 64-bit size marker
-/// appears (writers that need 64-bit sizes must emit the ZIP64 extra fields
-/// [encodeDeterministicZip] emits), encrypted entries, and unsupported
-/// compression methods. Entries with data descriptors (bit 3) read fine: the
-/// central record carries the authoritative sizes. Anything else below the
-/// ZIP32 limits reads, at any size.
-List<ZipRawEntry> readZipRawEntries(Uint8List zipBytes) {
-  final bd = ByteData.sublistView(zipBytes);
-  final int eocdOffset = findEocdOffset(zipBytes);
-  final ({int cdOffset, int entryCount}) located = _applyZip64Locator(
-    bd,
-    zipBytes,
-    eocdOffset,
-    bd.getUint16(eocdOffset + 10, Endian.little),
-    bd.getUint32(eocdOffset + 16, Endian.little),
-  );
-
-  final entries = <ZipRawEntry>[];
-  int pos = located.cdOffset;
-  for (var i = 0; i < located.entryCount; i++) {
-    final _CentralRecord central = _parseRawCentralRecord(bd, zipBytes, pos);
-    pos = central.nextPos;
-    entries.add(_materializeRawEntry(bd, zipBytes, central));
   }
   return entries;
 }

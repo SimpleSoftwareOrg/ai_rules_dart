@@ -16,7 +16,7 @@ without relying on any host `ar`, `xz`, or `unzip` binaries.
 """
 
 load(":artifact_urls.bzl", "require_sha256")
-load(":download.bzl", "pinned_download_and_extract")
+load(":download.bzl", "extract_debs", "pinned_download_and_extract", "start_debs")
 
 visibility(["//flutter/..."])
 
@@ -215,6 +215,8 @@ def _chrome_headless_shell_repo_impl(repository_ctx):
         platform = platform,
     )
 
+    # The packages come while the browser does.
+    debs = start_debs(repository_ctx, spec.runtime_debs)
     pinned_download_and_extract(
         repository_ctx,
         url = spec.browser_url,
@@ -223,19 +225,7 @@ def _chrome_headless_shell_repo_impl(repository_ctx):
         output = "browser",
     )
 
-    for deb in spec.runtime_debs:
-        tmp_dir = "_deb_" + deb.name
-        pinned_download_and_extract(
-            repository_ctx,
-            url = deb.url,
-            sha256 = deb.sha256,
-            output = tmp_dir,
-        )
-        repository_ctx.extract(
-            archive = tmp_dir + "/data.tar.xz",
-            output = "sysroot",
-        )
-        repository_ctx.delete(tmp_dir)
+    extract_debs(repository_ctx, debs)
 
     repository_ctx.file("fonts/fonts.conf", _FONTS_CONF)
     repository_ctx.file("BUILD.bazel", _BUILD_CONTENT)
