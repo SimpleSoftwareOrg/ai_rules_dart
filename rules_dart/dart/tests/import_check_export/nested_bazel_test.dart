@@ -111,7 +111,12 @@ void main() {
     final List<String> lines = const LineSplitter().convert(report);
     expect(lines, isNot(contains('line 50')));
     expect(lines, containsAll(<String>['line 51', 'line 150']));
-    expect(await isRunning(int.parse(File(pidFile).readAsStringSync())), false);
+    final int server = int.parse(
+      RegExp(r'the server \(pid (\d+)\)').firstMatch(report)!.group(1)!,
+    );
+    expect(await isRunning(server), false);
+    // The next client would try to kill the server this file names.
+    expect(File(pidFile).existsSync(), false);
   });
 
   test('output held open by an unknown process is not waited for', () async {

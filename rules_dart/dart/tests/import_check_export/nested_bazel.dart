@@ -95,9 +95,8 @@ Future<ProcessResult> runNestedBazel(
     final state = exitCode == null
         ? 'the client was still running'
         : 'the client had exited with $exitCode, but its output was still open';
-    final int? server = int.tryParse(
-      _read(File(p.join(outputBase, 'server', 'server.pid.txt'))).trim(),
-    );
+    final pidFile = File(p.join(outputBase, 'server', 'server.pid.txt'));
+    final int? server = int.tryParse(_read(pidFile).trim());
     if (server != null && !Platform.isWindows) {
       // The JVM answers with a thread dump in `jvm.out`.
       Process.killPid(server, ProcessSignal.sigquit);
@@ -111,6 +110,17 @@ Future<ProcessResult> runNestedBazel(
     while (serverRuns && waited.elapsed < _killWait) {
       serverRuns = await isRunning(server!);
     }
+    // On Linux, the next client takes a killed server that is not reaped yet
+    // for a running one, and fails if it is reaped before the client kills it.
+    // Without this file the client looks for no server to kill.
+    String? pidFileLeft;
+    if (server != null && !serverRuns) {
+      try {
+        pidFile.deleteSync();
+      } on FileSystemException catch (e) {
+        pidFileLeft = '$e';
+      }
+    }
     // A process this did not find may hold the output open for ever.
     await ended.timeout(_grace, onTimeout: () {});
     await out.cancel();
@@ -120,6 +130,7 @@ Future<ProcessResult> runNestedBazel(
         'Nested Bazel command not done after ${limit.inSeconds} s: $state.',
         'Killed the client and the server (pid ${server ?? 'unknown'}).',
         if (serverRuns) 'The server still runs.',
+        ?pidFileLeft,
         'command: $executable ${args.join(' ')}',
         'directory: ${workingDirectory ?? Directory.current.path}',
         '--- stdout\n$out',
