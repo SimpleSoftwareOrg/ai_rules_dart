@@ -630,7 +630,7 @@ Future<_CollectorService> _connect(Uri uri) async {
         ],
       )
       .toString();
-  final DateTime deadline = DateTime.now().add(_connectTimeout);
+  final waited = Stopwatch()..start();
   while (true) {
     try {
       final WebSocket socket = await WebSocket.connect(
@@ -643,7 +643,7 @@ Future<_CollectorService> _connect(Uri uri) async {
         disposeHandler: socket.close,
       );
     } on Exception {
-      if (DateTime.now().isAfter(deadline)) rethrow;
+      if (waited.elapsed > _connectTimeout) rethrow;
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
   }
