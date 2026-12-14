@@ -1,0 +1,12 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 7225b38af..dc0ac2330 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -3910,6 +3910,7 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
+     final p.Context ctx = pathContext;
+     final String norm = _norm(ctx, rawPath);
+     if (ctx.style != p.context.style ||
++        allowedFiles.contains(norm) ||
+         ctx.equals(primaryRoot, norm) ||
+         ctx.isWithin(primaryRoot, norm)) {
+       return norm;
