@@ -12,7 +12,7 @@ Two more packages, `importer` and `second`: the Objective-C target `Importer` of
 module(name = "rules_flutter_swiftpm_model_reader")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "0.44.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "0.45.0", repo_name = "rules_dart")
 bazel_dep(name = "rules_apple", version = "5.2.0")
 bazel_dep(name = "rules_swift", version = "3.5.0")
 bazel_dep(name = "apple_support", version = "2.2.0")
