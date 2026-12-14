@@ -1399,6 +1399,8 @@ def android_model_app(
         symbol_parts.append(target)
     dart_zip = []
     dart_files = {}
+    kernel = {}
+    kernel_zip = []
     dart_payload = False
     native_dir_parts = []
     if application:
@@ -1443,8 +1445,7 @@ def android_model_app(
                     visibility = visibility,
                 )
         first = "%s_bundle_%s" % (name, dart_abis[0].replace("-", "_"))
-        rdf_output_group(name = name + "_flutter_assets", src = ":" + first, group = "flutter_assets")
-        trees = {":" + name + "_flutter_assets": "assets/flutter_assets"}
+        trees = {":" + name + "_app_flutter_assets": "assets/flutter_assets"}
 
         # The payload is the first ABI's, but its native-assets manifest lists that build's target only
         # (`android_arm`); the app's lists the targets of every ABI it ships, as a stock build writes it.
@@ -1459,13 +1460,24 @@ def android_model_app(
                 assets.append(":%s_app_flutter_assets_%s" % (name, abi.replace("-", "_")))
             rdf_native_assets(name = name + "_native_assets_manifest", assets = assets, tool = hub + "tool_once")
             files = {":" + name + "_native_assets_manifest": "assets/flutter_assets/NativeAssetsManifest.json"}
-        rdf_zip_part(name = name + "_dart", trees = trees, files = files, release = not debuggable, tool = hub + "tool")
-        dart_zip = [":" + name + "_dart"]
+        snapshots = {}
         if debuggable:
             for g in ("kernel_blob", "vm_snapshot", "isolate_snapshot"):
                 rdf_output_group(name = "%s_debug_%s" % (name, g), src = ":" + first, group = "debug_" + g)
+            snapshots = {
+                ":" + name + "_debug_vm_snapshot": "assets/flutter_assets/vm_snapshot_data",
+                ":" + name + "_debug_isolate_snapshot": "assets/flutter_assets/isolate_snapshot_data",
+            }
             dart_files = files
             dart_payload = True
+
+            # The kernel goes into the APK from where it is: the assets and the snapshots, which are
+            # compressed, stay one zip part that no Dart edit makes again.
+            kernel = {":" + name + "_debug_kernel_blob": "assets/flutter_assets/kernel_blob.bin"}
+            rdf_zip_part(name = name + "_dart_kernel", files = kernel, tool = hub + "tool")
+            kernel_zip = [":" + name + "_dart_kernel"]
+        rdf_zip_part(name = name + "_dart", trees = trees, files = files | snapshots, release = not debuggable, tool = hub + "tool")
+        dart_zip = [":" + name + "_dart"]
 
     # The native libraries of the projects Gradle builds (gradle_fallback), from their AARs.
     fallback_jni = [q for q, _ in rt_projects if model["projects"][q].get("gradle_fallback")]
@@ -1555,6 +1567,7 @@ def android_model_app(
             resources = [res_of[o.suffix]],
             dex = dex + desugared,
             native_libs = native_libs,
+            stored_files = kernel,
             zips = dart_zip + [":" + name + "_assets"] + aar_parts + native_dir_parts,
             abis = o.abis,
             visibility = visibility,
@@ -1614,7 +1627,7 @@ def android_model_app(
         dex = dex + desugared,
         native_libs = all_native,
         native_compress = bool(legacy_jni),
-        zips = dart_zip + [":" + name + "_assets"] + aar_parts + native_dir_parts,
+        zips = dart_zip + kernel_zip + [":" + name + "_assets"] + aar_parts + native_dir_parts,
         no_splits = [d for d, key in (("ABI", "abi_split"), ("SCREEN_DENSITY", "density_split"), ("LANGUAGE", "language_split")) if bundle_options.get(key) == False],
         store_archive = bundle_options.get("store_archive") != False,
         uncompressed_globs = bundle_options.get("uncompressed_globs") or [],
