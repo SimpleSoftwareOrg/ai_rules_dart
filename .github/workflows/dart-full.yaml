@@ -586,6 +586,9 @@ jobs:
               failed=1
             fi
           }
+          # Built first: a test that runs beside the compilers takes up to four times as long, and
+          # the next step judges the run times.
+          bazel build -- $TARGETS || failed=1
           sweep dart --test_lang_filters=dart --test_arg=--test-randomize-ordering-seed=random
           sweep other --test_lang_filters=-dart
           exit "$failed"
