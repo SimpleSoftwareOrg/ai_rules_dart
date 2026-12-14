@@ -56,7 +56,7 @@ If `flutter build` works for you, here is what Bazel adds:
 
 ### MODULE.bazel
 
-`ai_rules_flutter` is released from [`Mivr/ai_rules_dart`](https://github.com/Mivr/ai_rules_dart), the repository that holds both modules, together with `ai_rules_dart`, which it builds on. Each module has its own tags and releases: `rules_flutter-v<version>` and `rules_dart-v<version>`. The notes of a `rules_flutter` release carry the block below with the archives' real versions and `integrity` hashes. Take both modules from that release with `archive_override` in your root `MODULE.bazel`:
+`ai_rules_flutter` is released from [`Mivr/ai_rules_dart`](https://github.com/Mivr/ai_rules_dart), the repository that holds both modules, together with `ai_rules_dart`, which it builds on. Each module has its own tags and releases: `rules_flutter-v<version>` and `rules_dart-v<version>`. The notes of a `rules_flutter` release carry the block below with the archives' real versions and `integrity` hashes. Take both modules from that release with `archive_override` in your root `MODULE.bazel`; `<version>` is the `rules_flutter` release, `<dart-version>` the `rules_dart` release its notes name:
 
 ```starlark
 bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")
@@ -71,9 +71,9 @@ archive_override(
 
 archive_override(
     module_name = "ai_rules_dart",
-    urls = ["https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v0.28.3/rules_dart-v0.28.3.tar.gz"],
+    urls = ["https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v<dart-version>/rules_dart-v<dart-version>.tar.gz"],
     integrity = "<sha256-... from the release notes>",
-    strip_prefix = "rules_dart-0.28.3",
+    strip_prefix = "rules_dart-<dart-version>",
 )
 
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
@@ -332,6 +332,8 @@ and any Maven coordinate work, because Gradle resolved them. No Gradle file is r
 and no Gradle runs in a build. See [docs/android-model.md](docs/android-model.md).
 
 ### iOS native (SwiftPM) dependencies
+
+An app whose plugins use SwiftPM packages is best built from a model that SwiftPM itself evaluated (`bazel run //:swiftpm_pin`, `flutter.pub(swiftpm_model = ...)`): it needs no digest by hand and builds packages that the reader below refuses, such as those with resources or binary targets. See [iOS plugins with Swift Package Manager](docs/swiftpm-user-guide.md). The rest of this section is the way without a model.
 
 An iOS app's SwiftPM pins (`ios/.../xcshareddata/swiftpm/Package.resolved`, versions 2 and 3) become one spoke repository per pin, holding the pinned sources and a BUILD file translated from the package's `Package.swift`:
 

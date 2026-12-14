@@ -312,13 +312,14 @@ of the library. `embed_in_code` files are not in the bundle: a `genrule` writes 
 (`PackageResources`), so a change to one recompiles, by design.
 
 A target with a `process`ed `.xcassets`, `.storyboard`, `.xib`, `.xcstrings`, Core Data model,
-`.xcmappingmodel`, `.intentdefinition`, `.metal` or Core ML model gets its bundle from rules_apple's
+`.xcmappingmodel`, `.metal` or `.mlmodel` gets its bundle from rules_apple's
 `apple_resource_bundle` (actool, ibtool, momc and the others), with `Assets.car`, `.storyboardc`, `.nib`,
 `.momd` and `<lang>.lproj/*.strings` in it. That bundle flattens its files, so such a target is refused
-if it also has a `copy` resource or a localized file outside an `<lang>.lproj` directory; the message says
+if it also has a `copy` resource, a `.h` resource or a localized file outside an `<lang>.lproj` directory; the message says
 why. A target without such a file keeps `swiftpm_resource_bundle` and its actions.
 
-Refused (the target fails at analysis, naming the file): a resource that does not exist; two resources that go to the same place. The files SwiftPM
+Refused (the target fails at analysis, naming the file): a resource that does not exist; two resources that go to the same place; an
+`.intentdefinition` or `.mlpackage`, which that bundle has no action for. The files SwiftPM
 finds without a `resources:` entry are in the model, because the pin writes `describe`'s list.
 
 ### The pin step (slice 2)
@@ -347,8 +348,7 @@ table above says; targets, products and packages the plugins do not reach are le
   absolute path or the checkout/cache/plugin directory anywhere in the output.
 - **Limits.** The plugins' own targets are in the model only for their resources (`own`, schema 2);
   their code is not (only the products they ask of packages). `describe` of a checkout can resolve that package's own dependencies once, on a cold cache.
-  A target with a resource that `process` compiles in stock (asset catalogs, storyboards, `.xcstrings`, Core Data
-  models, `.metal`) is refused by name, not built without it. The cache key does not hold the Swift
+  The pin writes every resource `describe` lists; which of them build is the reader's to say ("Resources" above). The cache key does not hold the Swift
   toolchain's other state (SDK, Xcode build); a pin on another Xcode with the same Swift version reuses the record.
 
 ### Staleness check on Linux

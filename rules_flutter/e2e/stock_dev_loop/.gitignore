@@ -12,5 +12,3 @@ local.properties
 /.run/
 /bazel-*
 .bazelrc.user
-# Not committed (the program never commits a MODULE.bazel.lock).
-/MODULE.bazel.lock

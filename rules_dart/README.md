@@ -446,10 +446,11 @@ keep working with no cycle in the target graph.
 rules_dart includes a [Gazelle](https://github.com/bazelbuild/bazel-gazelle)
 plugin that generates `BUILD.bazel` files from your Dart source tree.
 
-Add `gazelle` to your `MODULE.bazel`:
+Add `gazelle` to your `MODULE.bazel`, at the version that the `bazel_dep` on `gazelle` in
+[rules_dart's own `MODULE.bazel`](MODULE.bazel) names, or a newer one (an older one resolves to that version anyway):
 
 ```starlark
-bazel_dep(name = "gazelle", version = "0.50.0")
+bazel_dep(name = "gazelle", version = "<version>")
 ```
 
 Then create a root `BUILD.bazel` with the Gazelle targets:

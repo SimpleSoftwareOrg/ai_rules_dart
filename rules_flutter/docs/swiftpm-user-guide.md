@@ -89,12 +89,51 @@ pods extension, with the plugin and the fix: [swiftpm-model.md, "Mixed mode"](sw
 on the simulator and refuses a plugin put in the wrong file. A plugin whose pod has another name than the
 plugin is not caught by that comparison.
 
-## What is refused, and what is not built
+## What is built
 
-The pin refuses rather than guesses (the list is in [swiftpm-model.md](swiftpm-model.md#the-pin-step-slice-2)):
-a build-configuration condition, a target or setting kind the model cannot hold, a package from a local
-path, an absolute path in the output, and a target with a resource that stock compiles (asset catalogs,
-storyboards, `.xcstrings`, Core Data models, `.metal`).
+- **Resources of a package's target** go into `<Package>_<Target>.bundle`, as in stock: plain files, localized
+  files, privacy manifests, and what stock compiles: asset catalogs, storyboards, `.xib`, `.xcstrings`, Core Data
+  models and their mapping models, `.metal` and `.mlmodel`, which `rules_apple` compiles. `e2e/swiftpm_model_reader`
+  compares one bundle per compiled kind with what `xcodebuild` puts in it, and `stripe_ios` in
+  `e2e/ios_plugin_matrix` is a plugin whose package has asset catalogs.
+- **A plugin's own resource bundle**, with the plugin's `PrivacyInfo.xcprivacy` in it, when the plugin's own
+  `Package.swift` declares resources (`firebase_messaging` in `e2e/ios_spm_model`). It needs a model of schema 2,
+  which the pin writes; a model of schema 1 is refused with the request to pin again.
+- **Binary targets of a package** (`.binaryTarget(url:, checksum:)`), static and dynamic, from the URL and the
+  checksum of the manifest. `cloud_firestore` and `sentry_flutter` in the matrix use them.
+
+## What is refused
+
+The message names the package or plugin and the reason. The details are in
+[swiftpm-model.md](swiftpm-model.md#resources-slice-5).
+
+The pin refuses, and writes no model, for:
+
+- a build-configuration condition (`.when(configuration: ...)`), or a setting kind the model cannot hold;
+- a plugin that reaches a target of a kind the model cannot hold (a macro, a system library);
+- a binary target without a `url` (`.binaryTarget(path:)`);
+- a package pinned from a local path, or an absolute path in the output.
+
+The build refuses a package's target, when an app reaches it, for:
+
+- `unsafeFlags`;
+- an `.intentdefinition` or `.mlpackage` resource, which `rules_apple` does not compile in a bundle;
+- a resource that stock compiles in the same target as a `copy` resource, a `.h` resource, or a localized file
+  outside an `.lproj` directory;
+- a resource that does not exist, or two resources with one place in the bundle.
+
+A plugin is refused, where an iOS build reaches it, when:
+
+- its podspec declares vendored frameworks or libraries, or resources other than a privacy manifest, or has syntax
+  the rules' reader cannot follow. The podspec is read also when the plugin has a `Package.swift`.
+  `flutter_inappwebview_ios`, which has only a podspec, is the one plugin of the fourteen in
+  `e2e/ios_plugin_matrix` that is refused beside a SwiftPM model: `declares resources
+  ('Storyboards/**/*.storyboard'), which rules_flutter does not build for plugins`. The message names the way
+  out, an overlay for the plugin's BUILD file (`flutter.plugin_overlays`);
+- its own `Package.swift` reaches a `binaryTarget`;
+- its own `Package.swift` declares a package dependency or several targets, and is in a form the rules' reader
+  cannot translate: `unsafeFlags`, a build-configuration condition or a setting such as `interoperabilityMode`, for
+  example. The plugin's own code is not in the model: the rules read it from the plugin's manifest.
 
 ## Limits
 
