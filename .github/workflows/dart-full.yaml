@@ -81,6 +81,9 @@ jobs:
     # CI_LINUX_RUNNER is `xeon` (ops/ci-runner/README.md); unset, or a pull request from a
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
+    concurrency:
+      group: rb-nightly-3
+      queue: max
     # A cold e2e/coverage coverage run, then a cold root-workspace coverage run
     # of //dart/runfiles; healthy runs finish well inside this. The last_green
     # step below has its own limit and adds the e2e workspaces.
@@ -247,6 +250,9 @@ jobs:
   dedupe:
     name: macOS already proven on this commit
     runs-on: ubuntu-slim
+    concurrency:
+      group: rb-tiny-route
+      queue: max
     timeout-minutes: 10
     permissions:
       actions: read
@@ -294,6 +300,9 @@ jobs:
     needs: [dedupe, route]
     if: needs.dedupe.outputs.skip-macos != 'true'
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    concurrency:
+      group: rb-mac-dart-full
+      queue: max
     # Cold nightly and `uncached` runs need the headroom. GitHub caps jobs at
     # 6 h.
     timeout-minutes: 120
@@ -561,6 +570,9 @@ jobs:
     # CI_LINUX_RUNNER is `xeon` (ops/ci-runner/README.md); unset, or a pull request from a
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
+    concurrency:
+      group: rb-nightly-4
+      queue: max
     # A cold build of the root workspace plus ten runs of every test, with
     # headroom for a slow night. GitHub caps jobs at 6 h.
     timeout-minutes: 240

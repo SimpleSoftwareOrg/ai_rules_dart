@@ -61,6 +61,9 @@ jobs:
           - platform: windows-x64
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
+    concurrency:
+      group: rb-tools-${{ strategy.job-index }}
+      queue: max
     timeout-minutes: 60
     # A rehearsal never turns the run red; a release does.
     continue-on-error: ${{ inputs.rehearse }}
@@ -141,6 +144,9 @@ jobs:
     needs: build
     continue-on-error: true
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-misc-release
+      queue: max
     timeout-minutes: 90
     env:
       MODULE: ${{ inputs.module }}

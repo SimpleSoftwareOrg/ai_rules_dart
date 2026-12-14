@@ -158,6 +158,9 @@ jobs:
   dedupe:
     name: macOS plan (legs to run, already proven on this commit)
     runs-on: ubuntu-slim
+    concurrency:
+      group: rb-tiny-route
+      queue: max
     timeout-minutes: 10
     permissions:
       actions: read
@@ -314,6 +317,9 @@ jobs:
     needs: [dedupe, route]
     if: needs.dedupe.outputs.count != '0'
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    concurrency:
+      group: rb-mac-flutter-full-${{ endsWith(format('{0}', strategy.job-index), '1') && '1' || endsWith(format('{0}', strategy.job-index), '2') && '2' || endsWith(format('{0}', strategy.job-index), '3') && '3' || endsWith(format('{0}', strategy.job-index), '4') && '4' || endsWith(format('{0}', strategy.job-index), '5') && '5' || endsWith(format('{0}', strategy.job-index), '6') && '6' || endsWith(format('{0}', strategy.job-index), '7') && '7' || endsWith(format('{0}', strategy.job-index), '8') && '8' || endsWith(format('{0}', strategy.job-index), '9') && '9' || '0' }}
+      queue: max
     # The core legs finish in about 20 to 35 minutes cold; the nightly legs rebuild
     # every workspace from scratch. The ceiling is only a guard.
     timeout-minutes: ${{ matrix.timeout }}
@@ -2522,6 +2528,9 @@ jobs:
     # On the Xeon runners while the repository variable CI_LINUX_RUNNER is `xeon`
     # (ops/ci-runner/README.md); unset, or a pull request from a fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
+    concurrency:
+      group: rb-nightly-3
+      queue: max
     # Cold nightly and `uncached` runs rebuild the APK actions from scratch; fork
     # policy caps every job at 300 minutes on the free runners, and a cold
     # leg takes under an hour.
@@ -2701,6 +2710,9 @@ jobs:
     name: E2E Android under linux-sandbox (dev-only, ubuntu-latest)
     if: github.event_name == 'workflow_dispatch' && inputs.android_linux_sandbox
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-nightly-4
+      queue: max
     continue-on-error: true
     timeout-minutes: 90
     steps:
@@ -2731,6 +2743,9 @@ jobs:
       # "true" for a partial run (a dispatch with `legs`): never a proof.
       partial: ${{ needs.dedupe.outputs.partial }}
     runs-on: ubuntu-slim
+    concurrency:
+      group: rb-tiny-conclusion
+      queue: max
     timeout-minutes: 10
     steps:
       # Unmistakable: the summary and the `partial` output say so, and the run is titled `partial: ...`.

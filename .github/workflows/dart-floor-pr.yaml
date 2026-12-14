@@ -57,6 +57,9 @@ jobs:
   prove:
     if: vars.RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-misc-release
+      queue: max
     timeout-minutes: 30
     permissions:
       actions: read # the runs on the pull request's head
@@ -104,6 +107,9 @@ jobs:
     needs: prove
     if: needs.prove.outputs.action != ''
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-misc-release
+      queue: max
     timeout-minutes: 5
     environment: ${{ github.ref == 'refs/heads/main' && 'release' || '' }}
     permissions: {}

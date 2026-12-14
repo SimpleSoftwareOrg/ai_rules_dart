@@ -73,6 +73,9 @@ jobs:
       self_hosted: true
       when_busy: hosted
   run:
+    concurrency:
+      group: rb-agent-run-${{ (endsWith(format('{0}', github.run_number), '1') || endsWith(format('{0}', github.run_number), '3') || endsWith(format('{0}', github.run_number), '5') || endsWith(format('{0}', github.run_number), '7') || endsWith(format('{0}', github.run_number), '9')) && '1' || '0' }}
+      queue: max
     needs: route
     # `!cancelled()`, not `always()`: with that, a cancelled run that still waits for its runner goes on.
     if: "!cancelled() && vars.AGENTS_ENABLED == 'true' && (needs.route.result == 'success' || needs.route.result == 'skipped')"

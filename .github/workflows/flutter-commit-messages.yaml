@@ -15,6 +15,9 @@ jobs:
         working-directory: rules_flutter
     name: Commit messages
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-misc-commits
+      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7

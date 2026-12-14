@@ -42,6 +42,9 @@ jobs:
     permissions:
       contents: write # allow create tag
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-misc-release
+      queue: max
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.tag.outputs.tag }}

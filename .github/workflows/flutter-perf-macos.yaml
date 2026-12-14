@@ -48,6 +48,9 @@ jobs:
     # A fork has no macOS minutes to spend on a nightly.
     if: ${{ github.event_name != 'schedule' || github.repository == 'Mivr/ai_rules_dart' }}
     runs-on: macos-latest
+    concurrency:
+      group: rb-mac-misc-2
+      queue: max
     timeout-minutes: 45
     steps:
       - name: Checkout bench tooling

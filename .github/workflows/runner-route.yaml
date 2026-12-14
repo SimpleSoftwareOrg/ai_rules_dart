@@ -43,6 +43,9 @@ permissions: {}
 jobs:
   route:
     runs-on: ubuntu-slim
+    concurrency:
+      group: rb-tiny-route
+      queue: max
     timeout-minutes: 2
     # To read the run's creation time and the jobs of active runs (the caller's route job must
     # grant `actions: read`).
