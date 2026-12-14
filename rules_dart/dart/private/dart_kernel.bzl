@@ -1108,7 +1108,7 @@ def kernel_keep_args(mnemonic):
     """
     return ["--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES] if mnemonic == "DartKernelBig" else []
 
-def write_closure_file(ctx, output, dep_kmods, records = None):
+def write_closure_file(ctx, output, dep_kmods, records = None, defines = []):
     """Writes the arguments of a module compile that grow with its closure to a file. Returns the File.
 
     As arguments of the action they would be part of its key, so a package that joins the closure anywhere below
@@ -1123,6 +1123,8 @@ def write_closure_file(ctx, output, dep_kmods, records = None):
       records: The depset of the closure's package records, or None when the action's arguments name every record.
         The record that decides the language version of an own source must be an argument too: an outline holds
         the version of the libraries it describes, and nothing but the argument holds the module's own.
+      defines: The `NAME=value` environment of the compile. Its front end records each read of it, and a compile
+        with one counts the file as used: every other module is the same bytes whatever they are.
     """
     closure_file = ctx.actions.declare_file(output.basename + ".closure", sibling = output)
     lines = ctx.actions.args()
@@ -1130,6 +1132,7 @@ def write_closure_file(ctx, output, dep_kmods, records = None):
     if records != None:
         add_package_records(lines, ([], records))
     lines.add_all(dep_kmods, before_each = "--input-kmod", expand_directories = False)
+    lines.add_all(defines, format_each = "-D%s")
     ctx.actions.write(closure_file, lines)
     return closure_file
 
@@ -1200,7 +1203,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     package_records = inputs.packages if type(inputs.packages) == "tuple" else None
     closure_list = None
     if getattr(inputs, "list_closure", False) and unused_inputs_list != None:
-        closure_list = write_closure_file(ctx, outputs.output, inputs.dep_kmods, package_records[1])
+        closure_list = write_closure_file(ctx, outputs.output, inputs.dep_kmods, package_records[1], options.defines)
         package_records = (package_records[0], depset())
 
     args = ctx.actions.args()
@@ -1212,7 +1215,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         package_records = package_records,
         target = settings.target,
         product = settings.product,
-        defines = options.defines,
+        defines = options.defines if closure_list == None else [],
         define_file = options.define_file,
         extra_frontend_flags = settings.extra_frontend_flags,
         scheme = settings.scheme,

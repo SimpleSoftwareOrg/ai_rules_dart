@@ -1777,8 +1777,11 @@ class Compiler {
       bool carriesNeeded(String dir) => depModules
           .carriedBy(dir)
           .any((d) => d != dir && needed.contains(outlineOf[d]));
+      // The file also holds the defines: a compile that read nothing of its
+      // environment is the same bytes under any other.
+      final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
       _writeUnused(r, [
-        ?r.inputModulesFile,
+        if (!envRead) ?r.inputModulesFile,
         for (final String dir in r.inputModules)
           ..._unusedOfModule(
             dir,

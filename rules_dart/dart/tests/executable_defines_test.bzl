@@ -50,6 +50,17 @@ _ModulesInfo = provider(
 # The actions below an executable that run a Dart tool.
 _TOOL_MNEMONICS = ["DartKernel", "DartImportCheck", "DartKernelLink"]
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _modules_aspect_impl(target, ctx):
     deps = getattr(ctx.rule.attr, "deps", [])
     kmods = []
@@ -63,7 +74,7 @@ def _modules_aspect_impl(target, ctx):
         kmods.append(target[DartKernelInfo].kmod.path)
         for action in target.actions:
             if action.mnemonic == "DartKernel":
-                argv.append((str(target.label), " ".join([a for a in action.argv if a.startswith("-D") and not a.startswith("-Ddart.vm.")])))
+                argv.append((str(target.label), " ".join([a for a in _request_argv(target.actions, action) if a.startswith("-D") and not a.startswith("-Ddart.vm.")])))
 
                 # `dartaotruntime <module compiler> ...`: the tool is the
                 # first argument.
@@ -156,7 +167,7 @@ def _modular_entry_test_impl(ctx):
     entries = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(entries), "one entry module compile, got %s" % mnemonics)
     if entries:
-        defines = [a for a in entries[0].argv if a.startswith("-D") and not a.startswith("-Ddart.vm.")]
+        defines = [a for a in _request_argv(analysistest.target_actions(env), entries[0]) if a.startswith("-D") and not a.startswith("-Ddart.vm.")]
         asserts.equals(env, ["-DA=1", "-DB=2"], defines, "the entry must take the canonical defines")
     return analysistest.end(env)
 

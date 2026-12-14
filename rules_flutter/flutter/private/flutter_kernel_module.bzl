@@ -307,7 +307,7 @@ def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
         read = read + extra_inputs.to_list()
     return sources, package_config, _module_roots(ctx, read), records
 
-def _kernel_module_base_args(ctx, output, package_config, roots, records, platform, options):
+def _kernel_module_base_args(ctx, output, package_config, roots, records, platform, options, defines):
     """The module compiler flags naming the target, the platform and the defines.
 
     Args:
@@ -319,7 +319,8 @@ def _kernel_module_base_args(ctx, output, package_config, roots, records, platfo
             package config in memory from, or None when it is written at analysis.
         platform: The platform `.dill` File the module compiles against.
         options: struct with the compile options: `target`, `scheme`,
-            `defines`, `define_file` and `extra_frontend_flags`.
+            `define_file` and `extra_frontend_flags`.
+        defines: The `NAME=value` defines, unless the closure file holds them.
     """
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
@@ -341,7 +342,7 @@ def _kernel_module_base_args(ctx, output, package_config, roots, records, platfo
     define_file = getattr(options, "define_file", None)
     if define_file != None:
         args.add("--define-file", define_file)
-    args.add_all(options.defines, format_each = "-D%s")
+    args.add_all(defines, format_each = "-D%s")
     args.add_all(options.extra_frontend_flags)
     return args
 
@@ -584,7 +585,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     # reruns nothing that does not read it. Not for a per-flavour fix-up, whose arguments name its closure anyway.
     closure_file = None
     if records != None and unused_inputs_list != None and not module.extra_inputs and getattr(module, "fixup", None) == None:
-        closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1])
+        closure_file = write_closure_file(ctx, module.output, module.dep_kmods, records[1], options.defines)
         records = (records[0], depset())
 
     args = _kernel_module_base_args(
@@ -595,6 +596,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         records = records,
         platform = platform,
         options = options,
+        defines = options.defines if closure_file == None else [],
     )
     _kernel_module_source_args(
         args = args,
