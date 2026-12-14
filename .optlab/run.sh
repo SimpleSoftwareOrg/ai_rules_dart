@@ -1,25 +1,17 @@
 #!/usr/bin/env bash
-# Gazelle's directive parser and the staged-directive guard: less work per line and per directive.
+# The staged-directive guard: less work per directive. And what reading the runfiles metadata costs.
 set -euo pipefail
 . "$GITHUB_WORKSPACE/head/.optlab/lib.sh"
 mk_dart "$SCR/w" "$BASE" "$BASE/rules_dart/e2e/build_runner/pubspec.lock"
 (cd "$SCR/w" && bazel query 'labels(actual, @h0//:all)' >/dev/null)
 O=$(ob "$SCR/w"); SDK=$(ls -d "$O"/external/*dart+dart_linux-x64)
-for v in ga gb stage; do mkdir -p "$SCR/$v"; done
+mkdir -p "$SCR/stage"
 for d in "$O"/external/*pub+h0__*; do
   n=${d##*__}; [ -d "$d/lib" ] || continue
-  for v in ga gb; do mkdir -p "$SCR/$v/packages/$n"; cp -rL "$d/lib" "$SCR/$v/packages/$n/"; chmod -R u+w "$SCR/$v/packages/$n"; printf 'name: %s\nenvironment:\n  sdk: ^3.10.0\n' "$n" >"$SCR/$v/packages/$n/pubspec.yaml"; done
   mkdir -p "$SCR/stage/$n"; cp -rL "$d/lib" "$SCR/stage/$n/"
 done
-find "$SCR/ga" -name 'BUILD*' -delete; find "$SCR/gb" -name 'BUILD*' -delete
-say "source tree: $(find "$SCR/ga" -name '*.dart' | wc -l) Dart files, $(find "$SCR/ga" -name '*.dart' -print0 | xargs -0 cat | wc -lc | xargs) (lines, bytes), $(find "$SCR/ga" -type d | wc -l) directories"
-for v in a:"$BASE" b:"$HEAD"; do
-  (cd "${v#*:}/rules_dart/e2e/gazelle" && full "gazelle_bin_${v%%:*}" bazel build --lockfile_mode=off //:gazelle_bin && cp -L "$(bazel cquery --lockfile_mode=off --output=files //:gazelle_bin 2>/dev/null | head -1)" "$SCR/gz.${v%%:*}")
-  : >"$SCR/g${v%%:*}/MODULE.bazel"; printf '# gazelle:dart_build_runner off\n' >"$SCR/g${v%%:*}/BUILD.bazel"
-  (cd "$SCR/g${v%%:*}" && full "gazelle_update_${v%%:*}" "$SCR/gz.${v%%:*}" update -repo_root "$SCR/g${v%%:*}")
-done
-same "$SCR/ga" "$SCR/gb" "the trees Gazelle wrote"; say "$(find "$SCR/ga" -name BUILD.bazel | wc -l) BUILD files, $(cat $(find "$SCR/ga" -name BUILD.bazel) | wc -l) lines"
-ab --name "gazelle update, nothing to change" --pairs 12 --a "cd $SCR/ga && $SCR/gz.a update -repo_root $SCR/ga" --b "cd $SCR/gb && $SCR/gz.b update -repo_root $SCR/gb"
+say "staged tree: $(find "$SCR/stage" -name '*.dart' | wc -l) Dart files, $(find "$SCR/stage" -name '*.dart' -print0 | xargs -0 cat | wc -lc | xargs) (lines, bytes)"
+[ "$(find "$SCR/stage" -name '*.dart' | wc -l)" -gt 1000 ]
 cat >"$SCR/bench.dart" <<'E'
 import 'dart:io';
 import 'GUARD';
@@ -63,5 +55,4 @@ E
 RD=$(ls -d "$SCR"/w/bazel-bin/t/t*.runfiles | head -1)
 for i in 1 2 3; do say "Runfiles.create() with the runfiles of that test, five times in one process: $(RUNFILES_DIR="$RD" "$SCR/rf")"; done
 (cd "$SCR/w" && bazel shutdown)
-tests_ab dart_tests rules_dart '//gazelle/... + //dart/...' 'gazelle|guard|runfiles'
-tests_ab e2e_gazelle rules_dart/e2e/gazelle //:all 'gazelle_test'
+tests_ab dart_tests rules_dart '//dart/...' 'guard|runfiles'
