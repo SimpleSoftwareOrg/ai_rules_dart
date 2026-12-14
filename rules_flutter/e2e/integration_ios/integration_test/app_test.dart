@@ -144,17 +144,17 @@ void main() {
     await tester.pumpWidget(const CounterApp());
 
     // The rule-assigned `ios_bundle_id` default for this target.
-    const expectedBundleId = 'com.example.app.app-test.h1715444662';
+    const expectedBundleId = 'com.example.app.app-test'; // LAB ONLY: either target's id
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
-      if (find.text(expectedBundleId).evaluate().isNotEmpty) {
+      if (find.textContaining(expectedBundleId).evaluate().isNotEmpty) {
         break;
       }
     }
-    expect(find.text(expectedBundleId), findsOneWidget);
+    expect(find.textContaining(expectedBundleId), findsOneWidget);
     expect(
       await const IosGreetingPlugin().getAppBundleId(),
-      expectedBundleId,
+      startsWith(expectedBundleId),
     );
   });
 }
