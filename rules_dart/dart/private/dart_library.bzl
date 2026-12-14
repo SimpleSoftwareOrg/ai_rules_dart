@@ -509,9 +509,13 @@ def _dart_library_impl(ctx):
         OutputGroupInfo(hook_kernel = depset([hooks.build_kernel] if hooks != None and hooks.build_kernel != None else [])),
     ] + _own_kernel_providers(ctx, info)
 
-def _kernel_link_default(package_name, package, members):
-    """Only `package:test` links a base kernel. A name the attribute does not state may still be `test`."""
-    if package_name in ("", "test") or package or members:
+def _kernel_link_default(package_name, members):
+    """Only `package:test` links a base kernel. A name the attribute does not state may still be `test`.
+
+    `package` excludes `package_name`, so a library that sets it arrives here with an empty name. It must not be a
+    parameter: Bazel cannot compute a default that depends on a label attribute without a value.
+    """
+    if package_name in ("", "test") or members:
         return Label("@rules_dart_tools//:kernel_link")
     return None
 
