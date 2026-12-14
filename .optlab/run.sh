@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# The experiment. $BASE: checkout of the main commit this branch starts from. $HEAD: checkout of this branch.
-# $AB: the paired A/B timer. Put files to keep into $GITHUB_WORKSPACE/optlab-out, tables into $GITHUB_STEP_SUMMARY.
+# E5: clean-up of uncalled, duplicate and forwarding helpers in the tools: the tools' tests stay green.
 set -euo pipefail
-python3 "$AB" --name self-test --pairs 5 --a "sleep 0.2" --b "sleep 0.1"
+. "$HEAD/.optlab/lib.sh"
+git -C "$HEAD" diff --shortstat "$(git -C "$BASE" rev-parse HEAD)" -- rules_dart | tee -a "$SUM"
+cd "$HEAD/rules_dart"
+bazel test --build_tests_only //dart/private/tools/... //dart/tests/link_modules:all 2>&1 | grep -v '^\[' | tail -70 | tee -a "$SUM"
