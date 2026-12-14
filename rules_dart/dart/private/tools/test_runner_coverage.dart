@@ -491,6 +491,7 @@ class CoverageSession {
     if (json == null || inputs == null) {
       return _failed(vmCode, collected.problems.join('; '));
     }
+    _labMark('vm gone');
     final LcovResult result = lcovFromCoverage(
       coverageJson: json,
       uriMap: inputs.uriMap,
@@ -501,6 +502,7 @@ class CoverageSession {
     final String? error = result.error;
     if (error != null) return _failed(vmCode, error);
     File(_config.output).writeAsStringSync(result.lcov);
+    _labMark('written, ${result.lcov.length} chars; map ${inputs.uriMap.length}');
     return vmCode;
   }
 
@@ -537,6 +539,11 @@ Future<_Collected> _collect(CoverageConfig config, Process vm) async {
   return collected;
 }
 
+final _lab = Stopwatch()..start();
+final _labOf = <String, (int, int)>{};
+void _labMark(String what) =>
+    stderr.writeln('COVTIME ${_lab.elapsedMilliseconds} ms $what');
+
 Future<_Collected> _collectFrom(
   CoverageConfig config,
   Future<int> exited,
@@ -548,9 +555,11 @@ Future<_Collected> _collectFrom(
       File(config.serviceInfoPath),
       exited,
     );
+    _labMark('service uri');
     final problems = <String>[];
     final _CollectorService service = await _connect(uri);
     final Stdout realStderr = stderr;
+    _labMark('connected, scope ${scope.length}');
     final Map<String, dynamic> json = await IOOverrides.runZoned(
       () => collect(
         uri,
@@ -564,6 +573,7 @@ Future<_Collected> _collectFrom(
       ),
       stderr: () => _ErrorTap(realStderr, problems),
     );
+    _labMark('collected; objects (count, ms from request to answer) $_labOf');
     return (json: json, problems: problems, inputs: inputs);
   } on CoverageFailure catch (e) {
     return (json: null, problems: [e.message], inputs: null);
@@ -604,6 +614,7 @@ class _CollectorService extends VmService {
     List<String>? libraryFilters,
     List<String>? librariesAlreadyCompiled,
   }) async {
+    _labMark('report asked');
     final SourceReport report = await super.getSourceReport(
       isolateId,
       reports,
@@ -615,6 +626,7 @@ class _CollectorService extends VmService {
       libraryFilters: libraryFilters,
       librariesAlreadyCompiled: librariesAlreadyCompiled,
     );
+    _labMark('report read: ${report.ranges?.length} ranges, ${report.scripts?.length} scripts');
     for (final ScriptRef script in report.scripts ?? const []) {
       _askAhead(isolateId, script.id);
     }
@@ -656,7 +668,10 @@ class _CollectorService extends VmService {
   }
 
   Future<Obj> _read(String isolateId, String objectId) async {
+    final int asked = _lab.elapsedMicroseconds;
     final Obj object = await super.getObject(isolateId, objectId);
+    final (int n, int t) = _labOf[object.type] ?? (0, 0);
+    _labOf[object.type] = (n + 1, t + (_lab.elapsedMicroseconds - asked));
     switch (object) {
       case Script(:final library):
         _askAhead(isolateId, library?.id);
