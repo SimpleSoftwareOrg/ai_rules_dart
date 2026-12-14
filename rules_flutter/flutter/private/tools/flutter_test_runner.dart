@@ -154,7 +154,17 @@ Map<String, dynamic> _shuffleGroup(Map<String, dynamic> group, Random random) {
   };
 }
 
+final Stopwatch _since = Stopwatch()..start();
+
+/// Lab only: prints when a phase of the run ended.
+void _mark(String phase) {
+  if (Platform.environment['OPTLAB_MARKS'] != null) {
+    stderr.writeln('MARK $phase ${_since.elapsedMicroseconds}');
+  }
+}
+
 void main(List<String> args) async {
+  _mark('started');
   final r = Runfiles.create();
 
   final bool updateGoldens;
@@ -222,6 +232,7 @@ void main(List<String> args) async {
   final String? shardStatus = Platform.environment['TEST_SHARD_STATUS_FILE'];
   if (shardStatus != null) File(shardStatus).writeAsStringSync('');
 
+  _mark('inputs found');
   exitCode = await _runOnce(
     FlutterTestRun(
       tester: files.tester,
@@ -355,12 +366,17 @@ Future<int> _runOnce(FlutterTestRun run) async {
     combinedDill = File(
       '${tmpDir.absolute.path}/flutter_test_${pid}_${DateTime.now().microsecondsSinceEpoch}.dill',
     );
-    final builder = BytesBuilder(copy: false)
-      ..add(File(run.dill).readAsBytesSync())
-      ..add(File(baseDill).readAsBytesSync());
-    combinedDill.writeAsBytesSync(builder.takeBytes(), flush: true);
+    final RandomAccessFile sink = combinedDill.openSync(mode: FileMode.write);
+    try {
+      sink
+        ..writeFromSync(File(run.dill).readAsBytesSync())
+        ..writeFromSync(File(baseDill).readAsBytesSync());
+    } finally {
+      sink.closeSync();
+    }
     effectiveDill = combinedDill.path;
   }
+  _mark('kernel joined');
   final _Harness harness = await _Harness.bind();
   try {
     return await harness.run(run, effectiveDill);
@@ -497,6 +513,7 @@ class _Harness {
       workingDirectory: run.workingDirectory,
     );
 
+    _mark('tester spawned');
     // Capture flutter_tester output so engine errors are visible. In coverage
     // mode we also need to scan stdout for the VM service URI.
     final vmServiceUriCompleter = Completer<Uri>();
@@ -507,9 +524,11 @@ class _Harness {
     if (coverageService.failed) return 1;
     final Uri? coverageVmServiceUri = coverageService.uri;
 
+    if (enableVmService) _mark('vm service found');
     // Wait for the bootstrap to dial back.
     final int? dialBackExit = await _settleDialBack();
     if (dialBackExit != null) return dialBackExit;
+    _mark('tester dialled back');
 
     // Default channel handler — receives the suite tree plus print/error
     // events. We resolve `suiteReady` once the bootstrap finishes registering
@@ -529,8 +548,10 @@ class _Harness {
       onTimeout: () => null,
     );
 
+    _mark('suite loaded');
     final results = _Results();
     await _driveSelectedTests(root, run.selection, run.seed, results);
+    _mark('tests run');
     await _writeXmlReport(run.xmlOutput, results, run.testPath);
 
     // Collect coverage before tearing the tester down — the isolate must still
@@ -546,6 +567,7 @@ class _Harness {
       stderr.writeln('flutter_test (coverage): $coverageError');
     }
 
+    _mark('report written');
     // Politely shut down: tell RemoteListener to close, then close the
     // WebSocket. The bootstrap's `socket.map(...).pipe(sink)` and
     // `socket.addStream(...)` both terminate on socket close, draining the
@@ -554,6 +576,7 @@ class _Harness {
     // we'd block on the tester-exit timeout for every test run.
     _send(0, {'type': 'close'});
     final _Shutdown shutdown = await _shutdownTester();
+    _mark('tester gone');
 
     stdout.writeln(results.summary());
 
@@ -894,6 +917,12 @@ class _Harness {
   /// `-1` is a real exit value. Track the timeout kill explicitly instead.
   Future<_Shutdown> _shutdownTester() async {
     final WebSocket? ws = _ws;
+    if (Platform.environment['OPTLAB_KILL'] != null) {
+      // As `flutter test` ends its tester, once every result is in.
+      _process!.kill(ProcessSignal.sigkill);
+      await _process!.exitCode;
+      return (killedAfterTimeout: false, testerExit: 0);
+    }
     if (ws != null) await teardownQuietly(ws.close);
     var killedAfterTimeout = false;
     final int testerExit = await _process!.exitCode.timeout(
