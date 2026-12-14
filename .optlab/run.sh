@@ -3,7 +3,7 @@
 set -euo pipefail
 . "$HEAD/.optlab/lib.sh"
 cd "$HEAD/rules_dart"
-bazel test //dart/private/tools:test_runner_test //dart/private/tools:test_runner_cleanup_test //dart/private/tools:test_runner_coverage_test //dart/private/tools:link_check_test //dart/tests/link_modules/... --build_tests_only 2>&1 | grep -v 'PASSED in\|^\[' | tail -25 | tee -a "$SUM"
+tests //dart/private/tools:test_runner_test //dart/private/tools:test_runner_cleanup_test //dart/private/tools:test_runner_coverage_test //dart/private/tools:link_check_test //dart/tests/link_modules/...
 bazel shutdown
 many() { python3 - "$1" <<'PY'
 import os,sys,glob

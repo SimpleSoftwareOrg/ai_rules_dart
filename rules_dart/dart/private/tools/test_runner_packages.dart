@@ -72,7 +72,7 @@ Map<String, String> _manifestLibDirs(
   List<String> manifest,
 ) {
   final dirs = <String, String>{};
-  for (final String line in manifest) {
+  for (final line in manifest) {
     final ({String path, String real})? entry = parseManifestLine(line);
     if (entry == null) continue;
     final String key = entry.path;
