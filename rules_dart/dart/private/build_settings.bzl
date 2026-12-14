@@ -300,12 +300,12 @@ native_defines_reset = transition(
     outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
 )
 
-_VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
+VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
 _IS_EXEC = "//command_line_option:is exec configuration"
-_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, _VM_PRODUCT_SETTING]
+_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING]
 
 def _tool_defaults():
-    return executable_defines_settings() | {_VM_PRODUCT_SETTING: True}
+    return executable_defines_settings() | {VM_PRODUCT_SETTING: False}
 
 def _tool_reset_impl(_settings, _attr):
     return _tool_defaults()

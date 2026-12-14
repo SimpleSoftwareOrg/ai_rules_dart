@@ -1,0 +1,97 @@
+diff --git a/rules_dart/dart/private/BUILD.bazel b/rules_dart/dart/private/BUILD.bazel
+index 65cd4608e..a59574a29 100644
+--- a/rules_dart/dart/private/BUILD.bazel
++++ b/rules_dart/dart/private/BUILD.bazel
+@@ -36,12 +36,13 @@ alias(
+     visibility = ["//visibility:public"],
+ )
+ 
+-# The `dart.vm.product` value library modules compile with. `dart_test` transitions
+-# it to `False`, as `dart test` runs on the non-product VM; kernel binaries keep
+-# `True`. A library shared by both compiles once per value.
++# The `dart.vm.product` value library modules compile with. `False`, as `dart test`
++# runs on the non-product VM, so libraries, tests and the analysis of both share one
++# configuration; a binary that links modules sets `True` on its `deps` edge. A
++# library both a test and such a binary reach compiles once per value.
+ bool_setting(
+     name = "vm_product",
+-    build_setting_default = True,
++    build_setting_default = False,
+     tags = ["manual"],
+     visibility = ["//visibility:public"],
+ )
+diff --git a/rules_dart/dart/private/binary_compile.bzl b/rules_dart/dart/private/binary_compile.bzl
+index 45a686fdb..d2da49b2f 100644
+--- a/rules_dart/dart/private/binary_compile.bzl
++++ b/rules_dart/dart/private/binary_compile.bzl
+@@ -20,7 +20,7 @@ load(
+ )
+ load("//dart/private:dart_test_runner.bzl", "DartTestRunnerMainInfo")
+ load("//dart/private:executable_package.bzl", "executable_packages")
+-load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options", "library_vm_product")
++load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options")
+ load("//dart/private:source_set.bzl", "executable_inputs")
+ load("//dart/private/tools:compile_wrapper.bzl", "compile_wrapper_inputs")
+ 
+@@ -101,8 +101,6 @@ def _modular_kernel_mode(ctx, compile_mode):
+         return True
+     if compile_mode not in ("exe", "aot-snapshot") or not binary_link_modules(ctx):
+         return False
+-    if not library_vm_product(ctx):
+-        return False
+     return "--enable-asserts" not in get_compilation_mode_flags(ctx, compile_mode)
+ 
+ def _compile_cfg(ctx, run, inputs):
+diff --git a/rules_dart/dart/private/build_settings.bzl b/rules_dart/dart/private/build_settings.bzl
+index 7cd5085f7..e37fb4351 100644
+--- a/rules_dart/dart/private/build_settings.bzl
++++ b/rules_dart/dart/private/build_settings.bzl
+@@ -300,12 +300,12 @@ native_defines_reset = transition(
+     outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+ )
+ 
+-_VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
++VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
+ _IS_EXEC = "//command_line_option:is exec configuration"
+-_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, _VM_PRODUCT_SETTING]
++_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING]
+ 
+ def _tool_defaults():
+-    return executable_defines_settings() | {_VM_PRODUCT_SETTING: True}
++    return executable_defines_settings() | {VM_PRODUCT_SETTING: False}
+ 
+ def _tool_reset_impl(_settings, _attr):
+     return _tool_defaults()
+diff --git a/rules_dart/dart/private/dart_binary.bzl b/rules_dart/dart/private/dart_binary.bzl
+index 2641d8e42..d29f0ee92 100644
+--- a/rules_dart/dart/private/dart_binary.bzl
++++ b/rules_dart/dart/private/dart_binary.bzl
+@@ -12,6 +12,7 @@ load(
+     "EXTRA_DART_DEFINES_ATTR",
+     "LINK_MODULES_SETTING",
+     "REFUSED_DART_LIBRARIES_ATTR",
++    "VM_PRODUCT_SETTING",
+     "auto_binary_setting_for_mode",
+     "binary_compile_mode",
+     "exec_tool_reset",
+@@ -515,17 +516,17 @@ def _binary_defines_transition_impl(settings, attr):
+         (mode in ("exe", "aot-snapshot") and resolve_link_modules(attr.link_modules, settings[LINK_MODULES_SETTING]))
+     )
+     if not links:
+-        return executable_defines_settings([])
++        return executable_defines_settings([]) | {VM_PRODUCT_SETTING: False}
+ 
+     # A kernel binary's `-D` flags in `dart_compile_flags` are defines too,
+     # after `defines`, as the source compile orders them.
+     flag_defines = kernel_flag_defines(attr.dart_compile_flags)[0] if mode == "kernel" else []
+-    return executable_defines_settings(attr.defines + flag_defines)
++    return executable_defines_settings(attr.defines + flag_defines) | {VM_PRODUCT_SETTING: True}
+ 
+ _binary_defines_transition = transition(
+     implementation = _binary_defines_transition_impl,
+     inputs = [AUTO_BINARY_MODE_SETTING, LINK_MODULES_SETTING, "//command_line_option:compilation_mode"],
+-    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
++    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, VM_PRODUCT_SETTING],
+ )
+ 
+ # The attributes `dart_binary` shares with the other executable rules, merged into one dict.
