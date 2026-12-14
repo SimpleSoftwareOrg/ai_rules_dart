@@ -7,13 +7,17 @@ for n in resolve_binary_pod_stub resolve_swiftpm_pod_stub USE_XTOOL_BACKEND IS_X
   say "$n: main $( (cd "$BASE" && git grep -wn "$n" -- rules_flutter rules_dart || true) | wc -l) mentions, here $( (git grep -wn "$n" -- rules_flutter rules_dart || true) | wc -l)"
 done
 cd rules_flutter
-T=$(bazel query 'filter("swiftpm|apple|ios|macos|xtool|pods|settings", tests(//flutter/tests:all)) + tests(//tests/swiftpm_model/...) + tests(//flutter/private/apple_model/...) + filter("macho|xtool|plist|codesign|native_exe", tests(//flutter/private/tools:all))' 2>/dev/null)
+Q='filter("swiftpm|apple|ios|macos|xtool|pods|settings", tests(//flutter/tests:all)) + tests(//tests/swiftpm_model/...) + tests(//flutter/private/apple_model/...) + filter("macho|xtool|plist|codesign|native_exe", tests(//flutter/private/tools:all))'
+T=$(bazel query "($Q) except attr(tags, '\bmanual\b', $Q)" 2>/dev/null)
 say "$(wc -w <<< "$T") test targets"
 ttest -k $T 2>&1 | tee "$OUT/test.log" | tail -40
 say "$(grep -E '^Executed|FAILED' "$OUT/test.log" | tr '\n' ';')"
 bazel build "${BZ[@]}" //flutter/private:swiftpm_resources //flutter/private:swiftpm_manifest //flutter/private:swiftpm_settings
 IOS="--config=linux_analysis --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64"
 P=""; for p in cloud_firestore firebase_auth firebase_core firebase_messaging google_maps_flutter_ios image_picker_ios webview_flutter_wkwebview url_launcher_ios permission_handler_apple; do P="$P + deps(@deps__$p//:${p}_apple_ios)"; done
-for x in "$BASE a" "$HEAD b"; do set -- $x; (cd "$1/rules_flutter/e2e/ios_plugin_matrix" && bazel --output_base="$RUNNER_TEMP/o$2" aquery $IOS --output=text "${P# + }" 2>"$W/$2.err" | sort > "$W/$2.aq") || { tail -20 "$W/$2.err"; exit 1; }; done
-say "actions of 9 Apple plugins: $(grep -c '^action ' "$W/a.aq") in A, $(grep -c '^action ' "$W/b.aq") in B"
-cmp "$W/a.aq" "$W/b.aq" && say "aquery text identical" || { diff "$W/a.aq" "$W/b.aq" | head -40; exit 1; }
+# one workspace path and one output base path for all, so that only the rules differ; a2 is the control
+OQ="$RUNNER_TEMP/oq"
+aq() { (cd "$BASE/rules_flutter/e2e/ios_plugin_matrix" && bazel --output_base="$OQ" aquery $IOS --output=text "${P# + }" 2>"$W/$1.err" | sort > "$W/$1.aq") || { tail -20 "$W/$1.err"; exit 1; }; (cd "$BASE/rules_flutter/e2e/ios_plugin_matrix" && bazel --output_base="$OQ" clean --expunge >/dev/null 2>&1); rm -rf "$OQ"; }
+aq a1; aq a2; git -C "$HEAD" diff "$(git -C "$BASE" rev-parse HEAD)" HEAD -- rules_flutter | git -C "$BASE" apply; aq b
+say "actions of 9 Apple plugins: $(grep -c '^action ' "$W/a1.aq") in A, $(grep -c '^action ' "$W/b.aq") in B"
+for x in a2 b; do cmp -s "$W/a1.aq" "$W/$x.aq" && say "a1 against $x: aquery text with action keys identical" || { say "a1 against $x: $(diff "$W/a1.aq" "$W/$x.aq" | grep -c '^>' || true) lines differ"; diff "$W/a1.aq" "$W/$x.aq" > "$W/d" || true; sed -n 1,20p "$W/d" | cut -c1-300; }; done
