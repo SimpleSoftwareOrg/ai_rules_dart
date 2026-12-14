@@ -124,13 +124,16 @@ The build refuses a package's target, when an app reaches it, for:
 
 A plugin is refused, where an iOS build reaches it, when:
 
-- its podspec declares resources other than a privacy manifest. The podspec is read also when the plugin has a
-  `Package.swift`. `flutter_inappwebview_ios`, which has only a podspec, is the one plugin of the fourteen in
+- its podspec declares vendored frameworks or libraries, or resources other than a privacy manifest, or has syntax
+  the rules' reader cannot follow. The podspec is read also when the plugin has a `Package.swift`.
+  `flutter_inappwebview_ios`, which has only a podspec, is the one plugin of the fourteen in
   `e2e/ios_plugin_matrix` that is refused beside a SwiftPM model: `declares resources
   ('Storyboards/**/*.storyboard'), which rules_flutter does not build for plugins`. The message names the way
   out, an overlay for the plugin's BUILD file (`flutter.plugin_overlays`);
-- its own `Package.swift` reaches a `binaryTarget`, or declares several targets in a form the rules' reader cannot
-  translate. The plugin's own code is not in the model: the rules read it from the plugin's manifest.
+- its own `Package.swift` reaches a `binaryTarget`;
+- its own `Package.swift` declares a package dependency or several targets, and is in a form the rules' reader
+  cannot translate: `unsafeFlags`, a build-configuration condition or a setting such as `interoperabilityMode`, for
+  example. The plugin's own code is not in the model: the rules read it from the plugin's manifest.
 
 ## Limits
 
