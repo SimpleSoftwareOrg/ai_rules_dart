@@ -9,7 +9,7 @@ tiny() { local a; for a in A B; do ws s$a "$(v $a)" --layers 3 --files 3 --tests
   python3 "$LAB/edits.py" smoke-$a "$WS/s$a" "$BZ" --lint --only "new public,body of a public"; (cd "$WS/s$a" && $BZ shutdown); done; }
 A() { ws A "$BASE" --layers 10 --files 3 --tests 20 --bin; python3 "$LAB/edits.py" main "$WS/A" "$BZ" --lint --only "$EDITS"; }
 B() { ws B "$HEAD" --layers 10 --files 3 --tests 20 --bin; python3 "$LAB/edits.py" unused-list "$WS/B" "$BZ" --lint --only "$EDITS"; }
-EDITS="body of a public,body of a private,new public,new private,const nobody,const one,new file and its,new import of a declared,new dependency in BUILD, imported"; export EDITS
+EDITS="doc comment,body of a public,body of a private,new public,new private,const nobody,const one,new file and its,new import of a declared,new dependency in BUILD, imported"; export EDITS
 pairs() { local n; for n in A B; do (cd "$WS/$n" && $BZ shutdown); done
   python3 "$AB" --name "lint after a new or removed public function in a leaf, 200 libraries" --pairs 12 --warmup 3 --prep-a "python3 $LAB/flip.py $WS/A" --prep-b "python3 $LAB/flip.py $WS/B" --a "cd $WS/A && $BZ build $X //..." --b "cd $WS/B && $BZ build $X //..."; }
 breaks() { # a change that breaks the users of the leaf fails in both arms, with the same findings; a body edit in a user keeps it so

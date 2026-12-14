@@ -74,7 +74,7 @@ def row(name, r):
     w, ran, had, idle, an, pr = r; n, h = sum(ran.values()), sum(had.values()); rows.append(dict(edit=name, wall=w, ran=ran, had=had, idle={k: v[:400] for k, v in idle.items()}, analyzed=an, processes=pr))
     line = f"| {name} | {w:.1f} s | {n} | {h} | {show(ran)} | {show(ran - had)} | {an} |"; print(line, "\n   ", pr, flush=True); return line
 t = [f"### {arm}{', with the lint aspect' if lint else ''}", "", "| edit | wall | spawns run | had to | run | ran for nothing | analysis |", "|---|---|---|---|---|---|---|"]
-print("first build:", row("first build", build(["--disk_cache=" + os.environ["RUNNER_TEMP"] + "/dc"]))); rows.clear()
+print("first build:", row("first build", build())); rows.clear()
 for name, f in E:
     if only and not any(o in name for o in only): continue
     ch = f(); old = {p: (rd(p) if os.path.exists(p) else None) for p in ch}
