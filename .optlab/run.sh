@@ -19,7 +19,7 @@ pairs() { python3 "$HEAD/.optlab/abn.py" "coverage_$1" "$2" 1 "ahead=$(cov "b$1"
 p60() { pairs 60 15; down a60 b60 c60; }
 p600() { mk a600 "$T/r-nine" 600; mk b600 "$T/r-ahead" 600; mk c600 "$HEAD" 600; pairs 600 8; down a600 b600 c600; }
 plain() { # a test without package:test
-  local v; for v in b c; do gen "$T/${v}pl" "$([ $v = b ] && echo "$T/r-ahead" || echo "$HEAD")" --libraries=60 --lines=15000 > "$OUT/logs/gen-${v}pl.log" 2>&1; (cd "$T/${v}pl"; bz build --disk_cache="$T/dc" //tests:t0_test; last 2 bash -c "$(cov "${v}pl")"; find / -name 'dds_aot*' -path '*bin/snapshots*' 2>/dev/null | head -2); done
+  local v; for v in b c; do gen "$T/${v}pl" "$([ $v = b ] && echo "$T/r-ahead" || echo "$HEAD")" --libraries=60 --lines=15000 > "$OUT/logs/gen-${v}pl.log" 2>&1; (cd "$T/${v}pl"; bz build --disk_cache="$T/dc" //tests:t0_test; last 2 bash -c "$(cov "${v}pl")"); done
   python3 "$HEAD/.optlab/abn.py" coverage_plain_60 15 1 "ahead=$(cov bpl)" "nodds=$(cov cpl)"; same bpl cpl
 }
 checks() { cd "$HEAD/rules_dart"; local p=//dart/private/tools; tests $p:test_runner_test $p:test_runner_coverage_test $p:test_runner_cleanup_test $(bazel query 'tests(//dart/tests/coverage_map_fixture/...) except attr(tags, manual, //dart/tests/coverage_map_fixture/...)' 2>/dev/null); }
