@@ -603,6 +603,8 @@ class _Harness {
         '--enable-software-rendering',
         '--skia-deterministic-rendering',
       ],
+      // A test is one short isolate, and Bazel runs one per core: no threads for the collector.
+      '--enable-serial-gc',
       '--enable-dart-profiling',
       '--non-interactive',
       '--use-test-fonts',
