@@ -26,16 +26,19 @@ simctl_cleanup() {
 # fails with "No such process" can have started the app all the same, the next one then finds it running, and what the
 # app wrote once at its start is older than that next try.
 # Sets `simctl_app_pid` (a process of the simulator is a process of the host) and `simctl_launched_at` (`SECONDS` at
-# the end of the try that worked) for the steps below.
+# the end of the try that worked) for the steps below, and `simctl_up_at`, when the app was first known to be up: the
+# launch, until `simctl_wait_for_log` finds its line.
 simctl_launch_time=""
 simctl_app_pid=""
 simctl_launched_at=0
+simctl_up_at=0
 simctl_launch() {
   local device="$1" bundle_id="$2" out="$3" tries="${SIMCTL_LAUNCH_TRIES:-5}" delay="${SIMCTL_LAUNCH_DELAY:-3}" try
   simctl_launch_time="$(date '+%Y-%m-%d %H:%M:%S')"
   for ((try = 1; try <= tries; try++)); do
     if xcrun simctl launch "$device" "$bundle_id" > "$out" 2> "$out.err"; then
       simctl_launched_at=$SECONDS
+      simctl_up_at=$SECONDS
       simctl_app_pid="$(sed -n "s/^$bundle_id: \([0-9][0-9]*\)\$/\1/p" "$out")"
       [ -n "$simctl_app_pid" ] || fail "simctl launch $bundle_id printed no process id: $(tr '\n' ' ' < "$out")"
       return 0
@@ -49,9 +52,11 @@ simctl_launch() {
 # Whether the app that `simctl_launch` started is running.
 simctl_app_runs() { kill -0 "$simctl_app_pid" 2> /dev/null; }
 
-# The app must be running now, and not before SIMCTL_SETTLE seconds (10) after its launch. $1 bundle id.
+# The app must still be running SIMCTL_SETTLE seconds (10) after its launch, or after its line when
+# `simctl_wait_for_log` ran: on a busy host an app can need most of 10 seconds to start, and a crash soon after that
+# must count. $1 bundle id.
 simctl_check_running() {
-  local bundle_id="$1" left=$((${SIMCTL_SETTLE:-10} - (SECONDS - simctl_launched_at)))
+  local bundle_id="$1" left=$((${SIMCTL_SETTLE:-10} - (SECONDS - simctl_up_at)))
   [ "$left" -le 0 ] || sleep "$left"
   simctl_app_runs || fail "$bundle_id (pid $simctl_app_pid) is not running $((SECONDS - simctl_launched_at)) s after its launch"
 }
@@ -88,7 +93,10 @@ simctl_wait_for_log() {
     simctl_log_show "$device" "$out" " AND eventMessage CONTAINS \"$text\""
     waited=$((SECONDS - simctl_launched_at))
     echo "log query $try (since $simctl_launch_time) took $((SECONDS - began)) s, $waited s after the launch" >&2
-    grep -q -F "$text" "$out" && return 0
+    if grep -q -F "$text" "$out"; then
+      simctl_up_at=$SECONDS
+      return 0
+    fi
     [ "$runs" = running ] && [ "$waited" -lt "$deadline" ] || break
     sleep "$delay"
   done

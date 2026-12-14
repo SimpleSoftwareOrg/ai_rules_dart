@@ -25,7 +25,7 @@ class _Result {
 /// before the launch returns (`diesAtQuery` 0) or at that log query. `logLine` is when the app wrote its Firebase
 /// line: at the `launch` that worked, at the `first` try (which started the app although it failed), or long before
 /// (`old`); or another process wrote it, at the launch (`foreign`). The log shows it from query `lineAtQuery` on;
-/// the query `hangsAtQuery` never ends by itself. `settle` is how long the app must stay up, in seconds. `delay` is the time between two tries, in seconds,
+/// the query `hangsAtQuery` never ends by itself. `settle` is how long the app must stay up, `logDelay` the time between two queries, in seconds. `delay` is the time between two tries, in seconds,
 /// `deadline` that of the wait for the line.
 Future<_Result> _run(
   String steps, {
@@ -35,6 +35,7 @@ Future<_Result> _run(
   int? hangsAtQuery,
   int deadline = 20,
   int settle = 0,
+  int logDelay = 0,
   bool bootedBefore = false,
   String logLine = 'launch',
   int delay = 0,
@@ -99,7 +100,7 @@ esac
         'PATH': '${dir.path}/bin:${Platform.environment['PATH']}',
         'SIMCTL_LAUNCH_DELAY': '$delay',
         'SIMCTL_SETTLE': '$settle',
-        'SIMCTL_LOG_DELAY': '0',
+        'SIMCTL_LOG_DELAY': '$logDelay',
         'SIMCTL_LOG_DEADLINE': '$deadline',
         'SIMCTL_LOG_QUERY_LIMIT': '${hangsAtQuery == null ? 60 : 1}',
       },
@@ -287,7 +288,8 @@ void main() {
     expect(r.out, contains('FOUND'));
   });
 
-  // The line is there at once, so only the rest of the settle time sees the crash.
+  // A slow start: the line is there when the settle time since the launch is over, and the app goes after it. The
+  // time counts from the line.
   test(
     'an app that goes after its line, within the settle time, is refused',
     () async {
@@ -297,7 +299,9 @@ void main() {
         '\nsimctl_check_running dev.test.app\n'
         'echo STARTED',
         failures: 0,
-        settle: 5,
+        lineAtQuery: 2,
+        logDelay: 3,
+        settle: 3,
       );
       expect(r.code, isNot(0));
       expect(r.out, contains('FOUND'));
