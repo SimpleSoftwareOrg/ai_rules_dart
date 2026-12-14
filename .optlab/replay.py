@@ -57,7 +57,7 @@ def capture(o):
         s = stats[a["mnemonic"]]; s[0] += 1; s[1] += len(ins); s[2] += sum(len(x) + 1 for x in params[0]["arguments"])
         reqs.append({"mnemonic": a["mnemonic"], "args": params[0]["arguments"], "outs": outs, "trees": [x for x in outs if x in trees], "inputs": ins,
                      "launch": [x for x in a["arguments"] if not x.startswith("@")],
-                     "env": {e["key"]: e["value"] for e in a.get("environmentVariables", [])}})
+                     "env": {e["key"]: e.get("value", "") for e in a.get("environmentVariables", [])}})
     order = {"DartAnalyzerSummary": 0, "DartAnalyzerSummaryBig": 0}
     reqs.sort(key=lambda r: (order.get(r["mnemonic"], 1), sum(x == "--summary" for x in r["args"]), r["outs"][0]))
     json.dump(reqs, open(o.out, "w"))
@@ -190,7 +190,7 @@ def run(o):
             d = [y - x for x, y in zip(a, b)]; win = sum(v < 0 for v in d); nz = [v for v in d if v]; k = len(nz)
             e = max(win, k - win); pv = min(1, 2 * sum(math.comb(k, j) for j in range(e, k + 1)) / 2 ** k) if k else 1
             q = st.quantiles(a, n=4) if len(a) > 1 else [a[0]] * 3
-            rows.append(f"| {n} | {m} | {st.median(b):.3f} | {st.median(d):+.3f} | {100 * st.median(d) / st.median(a):+.1f}% | {q[2] - q[0]:.3f} | {win}/{len(d)} | {pv:.3f} |")
+            rows.append(f"| {n} | {m} | {st.median(b):.3f} | {st.median(d):+.3f} | {100 * st.median(d) / (st.median(a) or 1):+.1f}% | {q[2] - q[0]:.3f} | {win}/{len(d)} | {pv:.3f} |")
     rows.append("")
     for n in names:
         bad = sum(c != 0 for c, _ in S[n][-1]["codes"])
