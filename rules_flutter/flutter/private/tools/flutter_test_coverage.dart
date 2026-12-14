@@ -47,9 +47,10 @@ Future<String> collectCoverage(Uri httpUri, List<String> libraries) async {
         'isolateId': id,
         'reports': const ['Coverage'],
         'forceCompile': true,
+        'reportLines': true,
         if (libraries.isNotEmpty) 'libraryFilters': libraries,
       });
-      await _formatLcov(report, lines, rpc, id);
+      _formatLcov(report, lines);
     }
     return lines.join('\n');
   } finally {
@@ -112,57 +113,37 @@ class _VmServiceRpc {
   }
 }
 
-Map<int, int> _buildTokenToLineMap(List<dynamic> tokenPosTable) {
-  final map = <int, int>{};
-  for (final entry in tokenPosTable) {
-    final row = entry as List;
-    if (row.isEmpty) continue;
-    final line = row[0] as int;
-    for (var i = 1; i < row.length; i += 2) {
-      map[row[i] as int] = line;
-    }
-  }
-  return map;
-}
-
-Future<void> _formatLcov(
-  Map<String, dynamic> report,
-  List<String> lines,
-  _VmServiceRpc rpc,
-  String isolateId,
-) async {
+void _formatLcov(Map<String, dynamic> report, List<String> lines) {
   final List<dynamic> scripts = (report['scripts'] as List?) ?? const [];
   final List<dynamic> ranges = (report['ranges'] as List?) ?? const [];
 
-  final scriptInfo = <int, ({String id, String uri})>{};
+  final scriptUris = <int, String>{};
   for (var i = 0; i < scripts.length; i++) {
     final Map<String, dynamic> s = (scripts[i] as Map).cast<String, dynamic>();
-    scriptInfo[i] = (id: s['id'] as String, uri: s['uri'] as String);
+    scriptUris[i] = s['uri'] as String;
   }
 
   final perScript = <int, ({List<int> hits, List<int> misses})>{};
-  _accumulateTokenCoverage(ranges, scriptInfo, perScript);
+  _accumulateLineCoverage(ranges, scriptUris, perScript);
 
   for (final MapEntry<int, ({List<int> hits, List<int> misses})> entry
       in perScript.entries) {
-    final ({String id, String uri}) info = scriptInfo[entry.key]!;
-    await _renderScriptCoverage(info, entry.value, rpc, isolateId, lines);
+    _renderScriptCoverage(scriptUris[entry.key]!, entry.value, lines);
   }
 }
 
-/// Folds a source report's raw token hits/misses per script, skipping
+/// Folds a source report's hit and missed lines per script, skipping
 /// `dart:` SDK scripts, which carry no user code to attribute.
-void _accumulateTokenCoverage(
+void _accumulateLineCoverage(
   List<dynamic> ranges,
-  Map<int, ({String id, String uri})> scriptInfo,
+  Map<int, String> scriptUris,
   Map<int, ({List<int> hits, List<int> misses})> perScript,
 ) {
   for (final range in ranges) {
     final scriptIndex = (range as Map)['scriptIndex'] as int?;
     if (scriptIndex == null) continue;
-    final ({String id, String uri})? info = scriptInfo[scriptIndex];
-    if (info == null) continue;
-    if (info.uri.startsWith('dart:')) continue;
+    final String? uri = scriptUris[scriptIndex];
+    if (uri == null || uri.startsWith('dart:')) continue;
     final Map<String, dynamic>? coverage = (range['coverage'] as Map?)
         ?.cast<String, dynamic>();
     if (coverage == null) continue;
@@ -175,45 +156,23 @@ void _accumulateTokenCoverage(
   }
 }
 
-/// Resolves one script's tokens to lines and appends its LCOV record.
-///
-/// Not guarded: a `getObject` that fails drops this script's every line
-/// from the report while the surrounding records still look complete, so
-/// the loss has to reach the caller. `tokenPosTable` being absent is the
-/// one silent skip left, and it is a documented-optional field rather than
-/// a failure — a script that reports no token table has no line numbers to
-/// attribute hits to.
-Future<void> _renderScriptCoverage(
-  ({String id, String uri}) info,
-  ({List<int> hits, List<int> misses}) tokens,
-  _VmServiceRpc rpc,
-  String isolateId,
+/// Appends one script's LCOV record. A line with a hit anywhere is a hit.
+void _renderScriptCoverage(
+  String uri,
+  ({List<int> hits, List<int> misses}) covered,
   List<String> lines,
-) async {
-  final Map<String, dynamic> script = await rpc.call('getObject', {
-    'isolateId': isolateId,
-    'objectId': info.id,
-  });
-  final table = script['tokenPosTable'] as List?;
-  if (table == null) return;
-  final Map<int, int> tokenToLine = _buildTokenToLineMap(table);
-
+) {
   final lineHits = <int, int>{};
-  for (final int t in tokens.hits) {
-    final int? line = tokenToLine[t];
-    if (line != null) lineHits[line] = (lineHits[line] ?? 0) + 1;
+  for (final int line in covered.hits) {
+    lineHits[line] = (lineHits[line] ?? 0) + 1;
   }
-  for (final int t in tokens.misses) {
-    final int? line = tokenToLine[t];
-    if (line != null) lineHits.putIfAbsent(line, () => 0);
+  for (final int line in covered.misses) {
+    lineHits.putIfAbsent(line, () => 0);
   }
 
   if (lineHits.isEmpty) return;
 
-  String path = info.uri;
-  if (path.startsWith('file://')) path = Uri.parse(path).toFilePath();
-
-  lines.add('SF:$path');
+  lines.add('SF:${uri.startsWith('file://') ? Uri.parse(uri).toFilePath() : uri}');
   final List<MapEntry<int, int>> sorted = lineHits.entries.toList()
     ..sort((a, b) => a.key.compareTo(b.key));
   for (final lh in sorted) {
