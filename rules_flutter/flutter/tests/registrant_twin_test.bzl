@@ -35,6 +35,17 @@ _inspect_aspect = aspect(
     doc = "Exposes the actions of the target, the kernel module aspect's among them.",
 )
 
+def _request_argv(actions, action):
+    """A module compile's request: its `argv`, then the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _compiles(env):
     """The module compiles registered for the target under test."""
     actions = analysistest.target_under_test(env)[_ActionsInfo].actions
@@ -70,8 +81,9 @@ def _twin_impl(ctx):
     plain = by_out.get("flutter.flutter.kmod")
     twin = by_out.get("flutter.flutter_registrant.kmod")
     if plain and twin:
-        asserts.equals(env, [], [a for a in plain.argv if _DEFINE in a], "the plain module takes no registrant define")
-        defines = [a for a in twin.argv if a.endswith(_DEFINE + _URI)]
+        actions = analysistest.target_under_test(env)[_ActionsInfo].actions
+        asserts.equals(env, [], [a for a in _request_argv(actions, plain) if _DEFINE in a], "the plain module takes no registrant define")
+        defines = [a for a in _request_argv(actions, twin) if a.endswith(_DEFINE + _URI)]
         asserts.equals(env, 1, len(defines), "the twin carries the define once")
         rest = [a.replace(".flutter_registrant.", ".flutter.") for a in twin.argv if _DEFINE not in a]
         asserts.true(env, "--output-library-digests" in plain.argv, "the plain module writes its library digests, which its dependants read")

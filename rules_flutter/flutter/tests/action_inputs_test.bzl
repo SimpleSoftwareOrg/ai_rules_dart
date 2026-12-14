@@ -25,6 +25,17 @@ visibility(["//flutter/tests/..."])
 _PACKAGE = "inputs_fixture"
 _MAIN = "lib/language_version_main.dart"
 
+def _request_argv(actions, action):
+    """A module compile's request: its `argv`, then the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _find_action(env, mnemonics):
     found = [a for a in analysistest.target_actions(env) if a.mnemonic in mnemonics]
     asserts.equals(
@@ -111,7 +122,7 @@ def _flutter_test_defines_modular_test_impl(ctx):
     """A `flutter_test` with its own `defines` stays modular: its `deps` compile with them, and so does its entry."""
     env = analysistest.begin(ctx)
     entry = _find_action(env, ["DartKernel"])
-    asserts.true(env, "-DFOO=1" in entry.argv, "expected -DFOO=1 in the entry compile, got %s" % entry.argv)
+    asserts.true(env, "-DFOO=1" in _request_argv(analysistest.target_actions(env), entry), "expected -DFOO=1 in the entry compile, got %s" % entry.argv)
     modular_links = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernelLink"]
     asserts.equals(env, 1, len(modular_links), "a flutter_test with own defines must link modularly")
     whole_program = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterKernelCompile"]
