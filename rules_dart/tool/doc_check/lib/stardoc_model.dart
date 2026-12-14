@@ -1,7 +1,6 @@
 /// Typed views over the `stardoc_output.proto` messages the checker needs.
 ///
-/// Field numbers follow Bazel 9.3.0's `stardoc_output.proto`, the copy
-/// vendored beside this package and pinned by its sha256 in the tests.
+/// Field numbers follow `src/main/protobuf/stardoc_output.proto` of Bazel 9.3.0.
 library;
 
 import 'dart:typed_data';

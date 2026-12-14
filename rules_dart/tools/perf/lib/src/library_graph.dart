@@ -126,9 +126,6 @@ final class LibraryGraph {
   /// All files of the package.
   int get fileCount => files.values.fold(0, (a, b) => a + b);
 
-  /// Distinct import and export edges between libraries.
-  int get edgeCount => _succ.values.fold(0, (a, s) => a + s.length);
-
   /// The strongly connected components, dependencies first (Tarjan, iterative).
   List<List<String>> sccs() {
     final index = <String, int>{};

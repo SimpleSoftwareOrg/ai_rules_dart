@@ -1,6 +1,6 @@
 /// Typed views over the `stardoc_output.proto` `ModuleInfo` message, the
-/// binaryproto `starlark_doc_extract` writes. Field numbers follow the
-/// vendored `stardoc_output.proto`.
+/// binaryproto `starlark_doc_extract` writes. Field numbers follow
+/// `src/main/protobuf/stardoc_output.proto` of Bazel 9.3.0.
 library;
 
 import 'dart:typed_data';

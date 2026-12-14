@@ -9,7 +9,6 @@ exports_files([
     "allowlist.txt",
     "doc_check_docs_test.dart",
     "shared_phrasings.txt",
-    "stardoc_output.proto",
 ])
 
 _LIB = [

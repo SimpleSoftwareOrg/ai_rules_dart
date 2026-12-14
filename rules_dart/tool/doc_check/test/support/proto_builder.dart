@@ -1,6 +1,6 @@
 /// A tiny protobuf encoder that builds `ModuleInfo` fixtures for the tests.
 ///
-/// It mirrors the field numbers of the vendored `stardoc_output.proto` and
+/// It mirrors the field numbers of Bazel's `stardoc_output.proto` and
 /// encodes only what the fixtures need.
 library;
 
