@@ -21,8 +21,11 @@ import 'package:rules_dart_guard/directive_guard.dart';
 ///
 /// Named distinctly from the manifest-free `pruneOrphanedStagedFiles` in
 /// `analyze_runner` and `fix_runner`, which prune a different tree shape.
-Set<String>? pruneStagedSrcFiles(String project) {
-  _pruneExtpkgs(project);
+///
+/// With [prune] off nothing is deleted: for a tree the caller has just laid
+/// out itself, which holds what its manifests list.
+Set<String>? pruneStagedSrcFiles(String project, {bool prune = true}) {
+  if (prune) _pruneExtpkgs(project);
 
   final srcDir = Directory(p.join(project, 'src'));
   if (!srcDir.existsSync()) return null;
@@ -40,7 +43,7 @@ Set<String>? pruneStagedSrcFiles(String project) {
     for (final line in lines)
       p.normalize(p.absolute(p.join(srcDir.path, line))),
   };
-  pruneUnlistedUnder(srcDir.path, allowedPaths);
+  if (prune) pruneUnlistedUnder(srcDir.path, allowedPaths);
   return allowedPaths;
 }
 

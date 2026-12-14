@@ -1,0 +1,83 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 7225b38af..d2d285628 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -449,6 +449,7 @@ Future<int> runSingleRequest(
+   }
+   try {
+     timing?.lap('layout');
++    _laidOutHere = laidOut.project != null;
+     return await _runMode(
+       laidOut.args,
+       outSink: outSink,
+@@ -1372,13 +1373,16 @@ typedef _SummaryOpened = ({
+           p.join(depsDir, p.split(p.relative(s, from: depsDir)).first, 'lib'),
+         ),
+   };
+-  _pruneSummarizeTree(
+-    sourceRoot: sourceRoot,
+-    libRoot: libRoot,
+-    depLibRoots: depLibRoots,
+-    normSourceSet: normSourceSet,
+-    normDepSources: normDepSources,
+-  );
++  // A request with a stage directory was laid out by `_layOutSummary`, anew.
++  if (args.optional('stage-dir') == null) {
++    _pruneSummarizeTree(
++      sourceRoot: sourceRoot,
++      libRoot: libRoot,
++      depLibRoots: depLibRoots,
++      normSourceSet: normSourceSet,
++      normDepSources: normDepSources,
++    );
++  }
+   if (!_checkSummarizeDirectives(sourceRoot, errSink)) {
+     return (opened: null, code: _failed);
+   }
+@@ -3285,6 +3289,10 @@ String _absNorm(String path) => absoluteInputPath(path, _cwd);
+ String get _cwd => _requestCwd ??= p.current;
+ String? _requestCwd;
+ 
++/// Whether the project of the request being answered was laid out by this
++/// process, for this request. The worker answers one request at a time.
++bool _laidOutHere = false;
++
+ /// The staged project an analyze request checks, after pruning and guarding.
+ ///
+ /// Returns null after reporting staged sources that read off-host.
+@@ -3296,7 +3304,7 @@ _Prepared? _prepareProject(AnalyzerArgs args, {required StringSink errSink}) {
+   final _BaselineRead baseline = _readBaseline(args, errSink: errSink);
+   if (baseline.failed) return null;
+   final Set<String>? allowedSrcPaths =
+-      pruneStagedSrcFiles(project) ??
++      pruneStagedSrcFiles(project, prune: !_laidOutHere) ??
+       explicitAllowedSources(args.all('summary'), explicitSources);
+   // No staged source may read the host (see `_summarize`): the default
+   // summary-mode analysis never ran the directive guard, so a climbing
+diff --git a/rules_dart/dart/private/tools/lib/worker_tool_fs.dart b/rules_dart/dart/private/tools/lib/worker_tool_fs.dart
+index 103bac11f..9883fd625 100644
+--- a/rules_dart/dart/private/tools/lib/worker_tool_fs.dart
++++ b/rules_dart/dart/private/tools/lib/worker_tool_fs.dart
+@@ -21,8 +21,11 @@ import 'package:rules_dart_guard/directive_guard.dart';
+ ///
+ /// Named distinctly from the manifest-free `pruneOrphanedStagedFiles` in
+ /// `analyze_runner` and `fix_runner`, which prune a different tree shape.
+-Set<String>? pruneStagedSrcFiles(String project) {
+-  _pruneExtpkgs(project);
++///
++/// With [prune] off nothing is deleted: for a tree the caller has just laid
++/// out itself, which holds what its manifests list.
++Set<String>? pruneStagedSrcFiles(String project, {bool prune = true}) {
++  if (prune) _pruneExtpkgs(project);
+ 
+   final srcDir = Directory(p.join(project, 'src'));
+   if (!srcDir.existsSync()) return null;
+@@ -40,7 +43,7 @@ Set<String>? pruneStagedSrcFiles(String project) {
+     for (final line in lines)
+       p.normalize(p.absolute(p.join(srcDir.path, line))),
+   };
+-  pruneUnlistedUnder(srcDir.path, allowedPaths);
++  if (prune) pruneUnlistedUnder(srcDir.path, allowedPaths);
+   return allowedPaths;
+ }
+ 

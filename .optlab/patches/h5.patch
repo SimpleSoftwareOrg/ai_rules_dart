@@ -1,0 +1,90 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 7225b38af..02d66055e 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -74,7 +74,7 @@ import 'package:analyzer/src/summary2/linked_element_factory.dart'
+     show LinkedElementFactory;
+ // ignore: implementation_imports
+ import 'package:analyzer/src/summary2/package_bundle_format.dart'
+-    show PackageBundleReader;
++    show PackageBundleLibrary, PackageBundleReader;
+ import 'package:crypto/crypto.dart' show sha256;
+ import 'package:path/path.dart' as p;
+ import 'package:pub_semver/pub_semver.dart' show Version;
+@@ -1580,6 +1580,7 @@ Future<int> _finishStagedSummary(
+         : (String unused) => analysisCache!.summarizeMemo.put(memoKey!, unused),
+     summaryArgs: args.all('summary'),
+     summaryProvider: boundedProvider,
++    digests: cache.inputDigests,
+     loaded: loaded,
+     links: store?.requirementEntries,
+     timing: cache.timing,
+@@ -1716,6 +1717,7 @@ Future<Uint8List> _buildBundle(
+   void Function(String unused)? onUnused,
+   List<String> summaryArgs = const [],
+   fs.ResourceProvider? summaryProvider,
++  Map<String, Uint8List> digests = const {},
+   Set<String>? loaded,
+   Map<String, Uint8List>? links,
+   WorkerTiming? timing,
+@@ -1742,6 +1744,7 @@ Future<Uint8List> _buildBundle(
+             summaryArgs,
+             summaryProvider!,
+             loaded: loaded,
++            digests: digests,
+           );
+       if (knownUnused == null) onUnused?.call(unused);
+       File(unusedOut).writeAsStringSync(unused);
+@@ -1782,6 +1785,7 @@ Future<String> unusedSummaryInputs(
+   List<String> summaryArgs,
+   fs.ResourceProvider provider, {
+   Set<String>? loaded,
++  Map<String, Uint8List> digests = const {},
+ }) async {
+   final Set<String> read = loaded ?? {};
+   read.addAll([
+@@ -1797,20 +1801,34 @@ Future<String> unusedSummaryInputs(
+   }
+   final lines = <String>[];
+   for (final arg in summaryArgs) {
+-    final reader = PackageBundleReader(
+-      provider.getFile(p.normalize(p.absolute(arg))).readAsBytesSync(),
+-    );
+-    if (reader.libraries.isEmpty) return '';
+-    final bool used = reader.libraries.any(
+-      (l) =>
+-          read.contains(l.uriStr) ||
+-          l.units.any((u) => read.contains(u.uriStr)),
+-    );
+-    if (!used) lines.add('$arg\n');
++    final String path = _absNorm(arg);
++    final Uint8List? digest = digests[path];
++    final String? key = digest == null || digest.isEmpty
++        ? null
++        : String.fromCharCodes(digest);
++    List<String>? uris = _bundleUris[key];
++    if (uris == null) {
++      uris = [
++        for (final PackageBundleLibrary l in PackageBundleReader(
++          provider.getFile(path).readAsBytesSync(),
++        ).libraries) ...[l.uriStr, for (final u in l.units) u.uriStr],
++      ];
++      if (key != null) {
++        if (_bundleUris.length >= _maxBundleUris) _bundleUris.clear();
++        _bundleUris[key] = uris;
++      }
++    }
++    if (uris.isEmpty) return '';
++    if (!uris.any(read.contains)) lines.add('$arg\n');
+   }
+   return lines.join();
+ }
+ 
++/// The URIs a summary file holds, by the digest Bazel sent of it: the same
++/// dependency summaries come back with every request of a worker.
++final Map<String, List<String>> _bundleUris = {};
++const int _maxBundleUris = 20000;
++
+ /// The libraries [factory] has read into elements or linked.
+ List<LibraryElementImpl> _loadedLibraries(LinkedElementFactory factory) => [
+   for (final reference in factory.rootReference.children)

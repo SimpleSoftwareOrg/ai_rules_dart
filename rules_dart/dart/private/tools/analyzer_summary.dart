@@ -44,7 +44,7 @@ import 'package:analyzer/src/dart/analysis/driver.dart';
 import 'package:analyzer/src/dart/analysis/driver_based_analysis_context.dart';
 import 'package:analyzer/src/dart/analysis/file_content_cache.dart';
 import 'package:analyzer/src/dart/analysis/file_state.dart'
-    show FileKind, FileState, LibraryFileKind, PartIncludeWithFile;
+    show FileKind, FileState, LibraryFileKind, PartIncludeWithFile, PartFileKind;
 import 'package:analyzer/src/dart/analysis/library_context.dart'
     show LibraryContext;
 import 'package:analyzer/src/dart/analysis/library_graph.dart'
@@ -74,7 +74,7 @@ import 'package:analyzer/src/summary2/linked_element_factory.dart'
     show LinkedElementFactory;
 // ignore: implementation_imports
 import 'package:analyzer/src/summary2/package_bundle_format.dart'
-    show PackageBundleReader;
+    show PackageBundleLibrary, PackageBundleReader;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 import 'package:pub_semver/pub_semver.dart' show Version;
@@ -449,6 +449,7 @@ Future<int> runSingleRequest(
   }
   try {
     timing?.lap('layout');
+    _laidOutHere = laidOut.project != null;
     return await _runMode(
       laidOut.args,
       outSink: outSink,
@@ -1341,10 +1342,6 @@ typedef _SummaryOpened = ({
   final String packagesPath = p.normalize(p.absolute(args.single('packages')));
   final String packagesDir = p.dirname(packagesPath);
   final List<String> normSources = _normSources(sources, packagesDir);
-  final libUris = <String>[
-    for (var i = 0; i < normSources.length; i++)
-      if (!_isPart(normSources[i])) uris[i],
-  ];
   final String sdkPath = p.normalize(p.absolute(args.single('sdk')));
   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
   final summaryPaths = <String>[
@@ -1372,13 +1369,16 @@ typedef _SummaryOpened = ({
           p.join(depsDir, p.split(p.relative(s, from: depsDir)).first, 'lib'),
         ),
   };
-  _pruneSummarizeTree(
-    sourceRoot: sourceRoot,
-    libRoot: libRoot,
-    depLibRoots: depLibRoots,
-    normSourceSet: normSourceSet,
-    normDepSources: normDepSources,
-  );
+  // A request with a stage directory was laid out by `_layOutSummary`, anew.
+  if (args.optional('stage-dir') == null) {
+    _pruneSummarizeTree(
+      sourceRoot: sourceRoot,
+      libRoot: libRoot,
+      depLibRoots: depLibRoots,
+      normSourceSet: normSourceSet,
+      normDepSources: normDepSources,
+    );
+  }
   if (!_checkSummarizeDirectives(sourceRoot, errSink)) {
     return (opened: null, code: _failed);
   }
@@ -1447,6 +1447,10 @@ typedef _SummaryOpened = ({
     );
     _giveSummaryManifests(driver);
   }
+  final libUris = <String>[
+    for (var i = 0; i < normSources.length; i++)
+      if (!_isPart(driver, normSources[i])) uris[i],
+  ];
   cache.timing?.lap('open');
   return (
     opened: (
@@ -1553,7 +1557,7 @@ Future<int> _finishStagedSummary(
   _prepareLibraryContext(driver);
   try {
     for (final path in normSources) {
-      if (!_isPart(path)) loadLibrary(driver, path);
+      if (!_isPart(driver, path)) loadLibrary(driver, path);
     }
   } on LinkFailure catch (e, stackTrace) {
     errSink
@@ -1580,6 +1584,7 @@ Future<int> _finishStagedSummary(
         : (String unused) => analysisCache!.summarizeMemo.put(memoKey!, unused),
     summaryArgs: args.all('summary'),
     summaryProvider: boundedProvider,
+    digests: cache.inputDigests,
     loaded: loaded,
     links: store?.requirementEntries,
     timing: cache.timing,
@@ -1716,6 +1721,7 @@ Future<Uint8List> _buildBundle(
   void Function(String unused)? onUnused,
   List<String> summaryArgs = const [],
   fs.ResourceProvider? summaryProvider,
+  Map<String, Uint8List> digests = const {},
   Set<String>? loaded,
   Map<String, Uint8List>? links,
   WorkerTiming? timing,
@@ -1742,6 +1748,7 @@ Future<Uint8List> _buildBundle(
             summaryArgs,
             summaryProvider!,
             loaded: loaded,
+            digests: digests,
           );
       if (knownUnused == null) onUnused?.call(unused);
       File(unusedOut).writeAsStringSync(unused);
@@ -1782,6 +1789,7 @@ Future<String> unusedSummaryInputs(
   List<String> summaryArgs,
   fs.ResourceProvider provider, {
   Set<String>? loaded,
+  Map<String, Uint8List> digests = const {},
 }) async {
   final Set<String> read = loaded ?? {};
   read.addAll([
@@ -1797,19 +1805,33 @@ Future<String> unusedSummaryInputs(
   }
   final lines = <String>[];
   for (final arg in summaryArgs) {
-    final reader = PackageBundleReader(
-      provider.getFile(p.normalize(p.absolute(arg))).readAsBytesSync(),
-    );
-    if (reader.libraries.isEmpty) return '';
-    final bool used = reader.libraries.any(
-      (l) =>
-          read.contains(l.uriStr) ||
-          l.units.any((u) => read.contains(u.uriStr)),
-    );
-    if (!used) lines.add('$arg\n');
+    final String path = _absNorm(arg);
+    final Uint8List? digest = digests[path];
+    final String? key = digest == null || digest.isEmpty
+        ? null
+        : String.fromCharCodes(digest);
+    List<String>? uris = _bundleUris[key];
+    if (uris == null) {
+      uris = [
+        for (final PackageBundleLibrary l in PackageBundleReader(
+          provider.getFile(path).readAsBytesSync(),
+        ).libraries) ...[l.uriStr, for (final u in l.units) u.uriStr],
+      ];
+      if (key != null) {
+        if (_bundleUris.length >= _maxBundleUris) _bundleUris.clear();
+        _bundleUris[key] = uris;
+      }
+    }
+    if (uris.isEmpty) return '';
+    if (!uris.any(read.contains)) lines.add('$arg\n');
   }
   return lines.join();
 }
+
+/// The URIs a summary file holds, by the digest Bazel sent of it: the same
+/// dependency summaries come back with every request of a worker.
+final Map<String, List<String>> _bundleUris = {};
+const int _maxBundleUris = 20000;
 
 /// The libraries [factory] has read into elements or linked.
 List<LibraryElementImpl> _loadedLibraries(LinkedElementFactory factory) => [
@@ -1963,15 +1985,10 @@ final class _FileAwareInSummaryUriResolver extends UriResolver {
   }
 }
 
-/// Whether the Dart file at [path] is a `part` of a library, rather than one.
-bool _isPart(String path) {
-  final CompilationUnit unit = parseString(
-    content: File(path).readAsStringSync(),
-    path: path,
-    throwIfDiagnostics: false,
-  ).unit;
-  return unit.directives.any((d) => d is PartOfDirective);
-}
+/// Whether the Dart file at [path] is a `part` of a library, rather than one,
+/// as [driver] parsed it.
+bool _isPart(AnalysisDriver driver, String path) =>
+    driver.fsState.getFileForPath(path).kind is PartFileKind;
 
 /// Resolves a `--source` argument against [project], normalizing separators
 /// and re-anchoring symlinked ancestor prefixes to [project].
@@ -3285,6 +3302,10 @@ String _absNorm(String path) => absoluteInputPath(path, _cwd);
 String get _cwd => _requestCwd ??= p.current;
 String? _requestCwd;
 
+/// Whether the project of the request being answered was laid out by this
+/// process, for this request. The worker answers one request at a time.
+bool _laidOutHere = false;
+
 /// The staged project an analyze request checks, after pruning and guarding.
 ///
 /// Returns null after reporting staged sources that read off-host.
@@ -3296,7 +3317,7 @@ _Prepared? _prepareProject(AnalyzerArgs args, {required StringSink errSink}) {
   final _BaselineRead baseline = _readBaseline(args, errSink: errSink);
   if (baseline.failed) return null;
   final Set<String>? allowedSrcPaths =
-      pruneStagedSrcFiles(project) ??
+      pruneStagedSrcFiles(project, prune: !_laidOutHere) ??
       explicitAllowedSources(args.all('summary'), explicitSources);
   // No staged source may read the host (see `_summarize`): the default
   // summary-mode analysis never ran the directive guard, so a climbing
@@ -3910,6 +3931,7 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
     final p.Context ctx = pathContext;
     final String norm = _norm(ctx, rawPath);
     if (ctx.style != p.context.style ||
+        allowedFiles.contains(norm) ||
         ctx.equals(primaryRoot, norm) ||
         ctx.isWithin(primaryRoot, norm)) {
       return norm;
