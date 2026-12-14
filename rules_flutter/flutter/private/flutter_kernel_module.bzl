@@ -1134,12 +1134,12 @@ def swap_flutter_registrant_twin(closure, twins):
     return depset([swap.get(f, f) for f in closure.to_list()], order = "postorder")
 
 def _flutter_kernel_module_aspect_impl(target, ctx):
-    # The application's aspect (it takes `track_widget_creation`) compiles modules only in a debug build: a profile
-    # or release app compiles whole-program AOT. Its outputs carry an `.app_debug` stem so they never collide with
+    # The aspect of an application and a `flutter_test` (it takes `track_widget_creation`) compiles modules in
+    # `fastbuild`, where both put their modules (`_MODULE_MODE`). Its outputs carry an `.app_debug` stem so they never collide with
     # the `flutter_test` aspect's outputs for a library both reach in one configuration.
     app = hasattr(ctx.attr, "track_widget_creation")
     tracked = getattr(ctx.attr, "track_widget_creation", False)
-    if DartInfo not in target or (app and ctx.var["COMPILATION_MODE"] != "dbg"):
+    if DartInfo not in target or (app and ctx.var["COMPILATION_MODE"] != "fastbuild"):
         return _no_flutter_kernel_module()
 
     # A target that stands for a library (a merged pub cycle's member, a pub `test` package) is that library's
@@ -1508,11 +1508,11 @@ def compile_flutter_modular_test_kernel(
         ))
 
     # A `main` a library in `deps` lists comes from that library's module; the bootstrap imports it.
-    sources = entry_sources_from_library(sources, entry_point_library(ctx.file.main, ctx.attr.deps))
+    sources = entry_sources_from_library(sources, entry_point_library(ctx.file.main, module_deps_of(ctx)))
 
     dep_kernels = [
         dep[FlutterKernelModuleInfo].kernel_info
-        for dep in ctx.attr.deps
+        for dep in module_deps_of(ctx)
         if FlutterKernelModuleInfo in dep
     ]
     entry = _compile_flutter_entry_module(
@@ -1523,6 +1523,7 @@ def compile_flutter_modular_test_kernel(
         dep_kernels,
         ctx.label.name + ".flutter_entry.kmod",
         flutter_sdk_info.platform_kernel_dill,
+        [TRACK_WIDGET_CREATION_FLAG] if getattr(ctx.attr, "track_widget_creation", False) else [],
         native_assets = native_assets,
     )
     return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output)

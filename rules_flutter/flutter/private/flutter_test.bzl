@@ -78,13 +78,14 @@ load(
     "BUNDLE_ATTRS",
     "flutter_bundle",
 )
-load("//flutter/private:flutter_defines_files.bzl", "defines_transition")
+load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "test_modules_transition")
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "compile_flutter_modular_test_kernel",
+    "flutter_app_kernel_module_aspect",
     "flutter_closure_packages",
-    "flutter_kernel_module_aspect",
     "flutter_module_tools",
+    "module_deps_of",
 )
 load(
     "//flutter/private:flutter_test_common.bzl",
@@ -165,7 +166,7 @@ def _flutter_test_sources(ctx, closure):
     # `package:flutter_test`.
     lib_root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
     bootstrap = ctx.actions.declare_file(ctx.label.name + "_bootstrap.dart")
-    entry_point = entry_point_library(ctx.file.main, ctx.attr.deps)
+    entry_point = entry_point_library(ctx.file.main, module_deps_of(ctx))
     test_import = entry_point.uri if entry_point != None else app_main_location(ctx.attr.package_name, lib_root, ctx.file.main).uri
 
     # The project's `flutter_test_config.dart` nearest the test, which
@@ -417,7 +418,7 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
 
 def _flutter_test_impl(ctx):
     flutter_sdk_info = _flutter_test_sdk_info(ctx)
-    closure = flutter_closure_packages(ctx.attr.deps)
+    closure = flutter_closure_packages(module_deps_of(ctx))
     _check_flutter_test_deps(ctx, closure)
 
     native_assets = _flutter_test_native_assets(ctx)
@@ -448,15 +449,21 @@ _TEST_ATTRS = {
         "language_version",
         "_extra_dart_defines",
         "package_name",
+        "track_widget_creation",
     )
 } | BUNDLE_ATTRS
 _TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
-    aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT],
-    # The test's own `defines` are the configuration of its `deps`, so every module compiles with them and the
-    # test stays modular.
-    cfg = defines_transition,
+    aspects = [LAYERING_CHECK_ASPECT],
+    cfg = app_deps_transition,
+)
+_TEST_ATTRS["module_deps"] = attr.label_list(
+    doc = "Set to `deps` by the rule; leave it unset. The edge the test's modules compile on: a debug " +
+          "application's, so both share every module, with the test's own `defines`.",
+    providers = [DartInfo],
+    aspects = [flutter_app_kernel_module_aspect],
+    cfg = test_modules_transition,
 )
 
 # Standard `data` attr — files made available at test runtime via runfiles.
@@ -574,8 +581,12 @@ _TEST_ATTRS["_sky_engine"] = attr.label(
     providers = [DartInfo],
 )
 
+def _flutter_test_initializer(deps = None, **_kwargs):
+    return {"module_deps": deps}
+
 flutter_test = rule(
     implementation = _flutter_test_impl,
+    initializer = _flutter_test_initializer,
     attrs = _TEST_ATTRS,
     test = True,
     toolchains = [

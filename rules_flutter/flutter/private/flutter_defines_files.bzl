@@ -306,12 +306,16 @@ def _module_platform(settings):
 
 _SHARE = str(Label("//flutter:share_flavour_modules"))
 
+# The one compilation mode debug modules compile in, for applications and tests: a module's bytes do not depend on
+# the mode, its output path does. `fastbuild` is what `bazel test` uses, so a test's closure is configured once.
+_MODULE_MODE = {_MODE: "fastbuild"}
+
 def _app_modules_impl(settings, attr):
     if str(settings[_MODE]) != "dbg":
-        return executable_defines_settings() | _platform_unchanged(settings)
+        return executable_defines_settings() | _platform_unchanged(settings) | {_MODE: settings[_MODE]}
     if settings[_SHARE]:
-        return executable_defines_settings() | _module_platform(settings)
-    return _target_settings(attr) | _module_platform(settings)
+        return executable_defines_settings() | _module_platform(settings) | _MODULE_MODE
+    return _target_settings(attr) | _module_platform(settings) | _MODULE_MODE
 
 # `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile
 # without the app's defines, flavor and `dart_defines`, so every flavour shares them, and the app fixes each up
@@ -323,7 +327,17 @@ def _app_modules_impl(settings, attr):
 app_modules_transition = transition(
     implementation = _app_modules_impl,
     inputs = [_MODE, _PLATFORMS, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _APPLE_PLATFORM_OPTIONS.keys(),
-    outputs = _SETTINGS + [_PLATFORMS] + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_MODE, _PLATFORMS] + _APPLE_PLATFORM_OPTIONS.keys(),
+)
+
+def _test_modules_impl(settings, attr):
+    return _target_settings(attr) | _module_platform(settings) | _MODULE_MODE
+
+# `flutter_test.module_deps`: the configuration of a debug application's modules, with the test's own `defines`.
+test_modules_transition = transition(
+    implementation = _test_modules_impl,
+    inputs = [_PLATFORMS, _HOST_PLATFORM, _HOST_CPU] + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_MODE, _PLATFORMS] + _APPLE_PLATFORM_OPTIONS.keys(),
 )
 
 SHARE_FLAVOUR_MODULES_ATTRS = {
