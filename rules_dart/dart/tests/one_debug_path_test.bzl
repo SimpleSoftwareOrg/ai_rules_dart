@@ -94,9 +94,13 @@ refused_unpinned_sdk_test = analysistest.make(
     },
 )
 
+def _is_product_module(action):
+    """Whether `action` makes the product variant of a library's module, not the one tests link."""
+    return not [f for f in action.outputs.to_list() if "/_test_vm/" in f.path]
+
 def _source_dir_impl(ctx):
     env = analysistest.begin(ctx)
-    kernels = _mnemonics(env, "DartKernel")
+    kernels = [a for a in _mnemonics(env, "DartKernel") if _is_product_module(a)]
     asserts.equals(env, 1, len(kernels), "the library compiles one module")
     for action in kernels:
         argv = action.argv
