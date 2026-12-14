@@ -1,53 +1,106 @@
 #!/usr/bin/env bash
+# H25: what a release that carried the compiled modules of package:flutter and its closure would save, weigh and need.
 set -euo pipefail
 sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which two workspaces would share
-T="$RUNNER_TEMP"; OUT="$GITHUB_WORKSPACE/optlab-out"; S="$GITHUB_STEP_SUMMARY"
-python3 "$HEAD/.optlab/gen.py" "$T/ws" "$BASE" --packages 2 --files 5
-cd "$T/ws"; OB=$(bazel info output_base 2>/dev/null)
-bazel build //packages/pkg0:a_test 2>&1 | tail -3
-D="bazel-bin/external/ai_rules_flutter++flutter+deps__flutter"
-ls "$D"; du -shL "$D"/flutter.flutter.kmod "$D"/flutter.flutter.koutline; find -L "$D"/flutter.flutter.kmod -type f | wc -l
-again() { bazel shutdown; chmod -R u+w "$D"; rm -rf "$D"/flutter.flutter*; }
-# 1. What a release that carried the compiled framework modules would save: both sides take the tools from one disk
-# cache, only B may take Dart kernels from it, and the workspace's own code is new in every round.
-DC="$T/dc"; cd "$T/ws"
-bazel clean; bazel test --disk_cache="$DC" //packages/pkg0:a_test 2>&1 | tail -3; bazel build --disk_cache="$DC" -c dbg //app:app 2>&1 | tail -2
-echo "modules of hosted and SDK packages, as a tar.gz:"
-for c in fastbuild dbg; do tar -C "$(dirname "$(readlink -f bazel-bin)" | sed "s/k8-[a-z]*$/k8-$c/")/bin/external" -cf - $(cd "$(dirname "$(readlink -f bazel-bin)" | sed "s/k8-[a-z]*$/k8-$c/")/bin/external" && find . \( -name '*.kmod' -o -name '*.koutline' \) -prune) 2>/dev/null | gzip -6 | wc -c || true; done
-NEW="cd $T/ws && echo \"// \$RANDOM\$RANDOM\" >> packages/pkg0/lib/src/f0.dart && bazel clean"
+export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY"; export DC="$T/dc" W="$T/ws"
+. "$L/sections.sh"
 NC="--modify_execution_info=^Dart(Kernel|Outline).*=+no-cache"
-cd "$GITHUB_WORKSPACE"
-python3 "$AB" --name first_test_with_compiled_framework --pairs 5 --warmup 0 --prep-a "$NEW" --prep-b "$NEW" \
-  --a "cd $T/ws && bazel test --disk_cache=$DC '$NC' //packages/pkg0:a_test" --b "cd $T/ws && bazel test --disk_cache=$DC //packages/pkg0:a_test"
-python3 "$AB" --name first_debug_app_with_compiled_framework --pairs 5 --warmup 0 --prep-a "$NEW" --prep-b "$NEW" \
-  --a "cd $T/ws && bazel build --disk_cache=$DC -c dbg '$NC' //app:app" --b "cd $T/ws && bazel build --disk_cache=$DC -c dbg //app:app"
-cd "$T/ws" && eval "$NEW" && bazel test --disk_cache="$DC" "$NC" //packages/pkg0:a_test 2>&1 | grep -i "processes\|passed"; eval "$NEW" && bazel test --disk_cache="$DC" //packages/pkg0:a_test 2>&1 | grep -i "processes\|passed"
-# The rest explores the compile itself; a failure there does not undo what is above.
-set +e; cd "$T/ws"; bazel build //packages/pkg0:a_test 2>&1 | tail -1
-# 2. The phases of the compile of `package:flutter`, from the worker's own timing line.
-for f in 256 0; do
-  again; rm -f "$OB"/bazel-workers/*.log
-  /usr/bin/time -v bazel build //packages/pkg0:a_test --worker_extra_flag=DartKernel=--worker-timing --worker_extra_flag=DartKernel=--keep-module-min-sources=$f 2>&1 | grep "Elapsed\|wall" | tail -2
-  echo "== keep-module-min-sources=$f"; grep -h "flutter" "$OB"/bazel-workers/*DartKernel*.log | cut -c1-1500 | head -5
-  for p in $(pgrep -f 'module_compiler'); do echo "worker $p RSS $(grep VmRSS /proc/$p/status)"; done
-done
-# 3. Once more outside Bazel, with a CPU profile.
-again
-bazel build -s --strategy=DartKernel=local --spawn_strategy=local //packages/pkg0:a_test > "$T/s.log" 2>&1 || { tail -40 "$T/s.log"; exit 1; }
-python3 "$HEAD/.optlab/replay.py" "$T/s.log" DartKernel "$T" fl "SUBCOMMAND: # @@ai_rules_flutter++flutter+deps__flutter//:flutter"
-cat "$T/fl.sh" | tail -8 | cut -c1-600; tr '\n' ' ' < "$T/fl.params" | cut -c1-200; grep -v "^org\|\.dart\|^--input-source\|^--source" "$T/fl.params" | sort | uniq -c | sort -rn | cut -c1-200 | head -40
-run() { chmod -R u+w "$OB/execroot/_main/$D" 2>/dev/null || true; (time bash "$T/fl.sh" "$@") 2>&1 | tail -12; }
-run --worker-timing || true
-export RULES_DART_WORKER_TIMING=1
-sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" > "$T/apt.log" 2>&1 || tail -3 "$T/apt.log"
-echo 0 | sudo tee /proc/sys/kernel/perf_event_paranoid /proc/sys/kernel/kptr_restrict > /dev/null
-perf record -F 250 -g -o "$T/perf.data" bash "$T/fl.sh" 2>&1 | tail -3 || true
-echo "== self"; perf report -i "$T/perf.data" --no-children -g none --stdio 2>/dev/null | grep -v '^#' | head -70 || true
-echo "== with callees"; perf report -i "$T/perf.data" --children -g none --stdio 2>/dev/null | grep -v '^#' | head -140 | cut -c1-200 || true
-# 4. Does the worker gain anything by keeping the module of a package no edit reaches?
-export -f again 2>/dev/null || true
-PREP="cd $T/ws && bazel shutdown && chmod -R u+w $D && rm -rf $D/flutter.flutter*"
-cd "$GITHUB_WORKSPACE"
-python3 "$AB" --name flutter_module_keep_256_or_0 --pairs 5 --warmup 0 --prep-a "$PREP && bazel info >/dev/null 2>&1" --prep-b "$PREP && bazel info > /dev/null 2>&1" \
-  --a "cd $T/ws && bazel build //packages/pkg0:a_test" --b "cd $T/ws && bazel build //packages/pkg0:a_test --worker_extra_flag=DartKernel=--keep-module-min-sources=0"
-exit 0
+TEST=//packages/pkg0:a_test; APP=//app:app; DEF=--@rules_flutter//flutter:extra_dart_defines=LAB=1
+
+workspace() { # OUT [FLUTTER LINE]
+  python3 "$L/gen.py" "$1" "$BASE" --packages 2 --files 5 ${2:+--flutter "$2"}
+  python3 - "$1" <<'P'
+import re, sys
+for path, rule, name, add in (("packages/pkg0/BUILD.bazel", "flutter_test", "a_test", "env_test"), ("app/BUILD.bazel", "flutter_application", "app", "env_app")):
+    p = f"{sys.argv[1]}/{path}"; s = open(p).read()
+    m = re.search(rf'^{rule}\(\n    name = "{name}",\n.*?^\)\n', s, re.M | re.S)
+    open(p, "w").write(s + "\n" + m[0].replace(f'name = "{name}",', f'name = "{add}",\n    defines = ["LAB=1"],'))
+P
+}
+# TITLE test|app BASELINE|- SAVE|- FLAGS/TARGET...: a build after `bazel clean` against the disk cache: which kernel actions ran, which bytes came out.
+modules() {
+  local title="$1" kind="$2" base="$3" save="$4"; shift 4
+  cd "$W"; bazel clean > /dev/null 2>&1
+  last 1 bazel build --disk_cache="$DC" --remote_download_outputs=all --execution_log_json_file="$T/x.json" "$@"
+  python3 "$L/reuse.py" "$title" "$T/x.json" | tee -a "$S"
+  local args=("$title" "$(bazel info output_path 2> /dev/null)" "$kind")
+  [ "$base" = - ] || args+=("$base"); [ "$save" = - ] || args+=(--save "$save")
+  python3 "$L/modules.py" "${args[@]}" | tee -a "$S"
+}
+
+check() {
+  python3 "$AB" --name smoke_ab --pairs 2 --warmup 0 --a true --b true > /dev/null
+  workspace "$W"; workspace "$T/ws_3.50.1" 3.50.1; workspace "$T/ws_3.44.8" 3.44.8
+  bash "$L/new.sh" "$W" keep
+  d="$T/stub/k8/bin/external/r+flutter+deps__flutter/flutter.flutter.kmod"; mkdir -p "$d"; echo x > "$d/1.dill"
+  python3 "$L/modules.py" stub "$T/stub" test --save "$T/stub.json"; python3 "$L/modules.py" stub "$T/stub" test "$T/stub.json"
+  echo '{"mnemonic":"DartKernel","listedOutputs":["bazel-out/k8/bin/external/d/flutter.flutter.kmod"],"cacheHit":true}' > "$T/stub.log"
+  python3 "$L/reuse.py" stub "$T/stub.log"
+  cd "$W"
+  last 1 bazel build --nobuild "$TEST" //packages/pkg0:env_test
+  last 1 bazel build --nobuild "$NC" "$DEF" --disk_cache="$DC" --remote_download_outputs=all "$TEST"
+  last 1 bazel build --nobuild -c dbg "$APP" //app:env_app
+}
+first_builds() {
+  modules "3.47.7 test" test - "$T/test.json" "$TEST"
+  modules "3.47.7 debug app" app - "$T/app.json" -c dbg "$APP"
+  cd "$W"; last 2 bazel test --disk_cache="$DC" "$TEST"
+}
+# Both sides take the tools from the disk cache; only B may take Dart kernels, and only the framework's are there.
+timing() { # NAME COMMAND FLAGS/TARGET...
+  local name="$1" f="$2 --disk_cache=$DC ${*:3}" v
+  for v in a b; do
+    bash "$L/new.sh" "$W" > /dev/null 2>&1; cd "$W"
+    if [ $v = a ]; then last 2 bazel $f "$NC" --execution_log_json_file="$T/x.json"; else last 2 bazel $f --execution_log_json_file="$T/x.json"; fi
+    python3 "$L/reuse.py" "$name, side $v" "$T/x.json" | tee -a "$S"
+  done
+  cd "$GITHUB_WORKSPACE"
+  python3 "$AB" --name "$name" --pairs 5 --warmup 0 --prep-a "bash $L/new.sh $W" --prep-b "bash $L/new.sh $W" \
+    --a "cd $W && bazel $f '$NC'" --b "cd $W && bazel $f"
+}
+time_test() { timing first_test_with_compiled_framework test "$TEST"; }
+time_app() { timing first_debug_app_with_compiled_framework build -c dbg "$APP"; }
+reuse_code() { bash "$L/new.sh" "$W" > /dev/null 2>&1; modules "test, all own code new" test "$T/test.json" - "$TEST"; }
+reuse_mode() {
+  modules "test -c dbg" test "$T/test.json" - -c dbg "$TEST"
+  modules "test -c opt" test "$T/test.json" - -c opt "$TEST"
+}
+reuse_defines() {
+  modules "test with the define on the command line" test "$T/test.json" - "$DEF" "$TEST"
+  modules "test with the define in its defines" test "$T/test.json" - //packages/pkg0:env_test
+  modules "app with the define in its defines" app "$T/app.json" - -c dbg //app:env_app
+}
+reuse_platform() { # an application for another target platform, where one can be analysed on this host
+  local p; cd "$W"
+  for p in linux_arm64 android_arm64 macos_arm64 windows_x64; do
+    if bazel build --nobuild -c dbg --platforms=@rules_flutter//flutter/platforms:$p "$APP" > "$T/p.log" 2>&1; then
+      modules "app for $p" app "$T/app.json" - -c dbg --platforms=@rules_flutter//flutter/platforms:$p "$APP"
+    else echo "app for $p: not analysed on this host: $(grep -m1 ERROR "$T/p.log" | cut -c1-300)" | tee -a "$S"; fi
+  done
+}
+reuse_hub() { # the name that the user gives the pub hub is part of every path
+  cd "$W"; sed -i 's/name = "deps", lock/name = "pubs", lock/; s/"deps", "flutter_toolchains"/"pubs", "flutter_toolchains"/' MODULE.bazel
+  sed -i 's/@deps\/\//@pubs\/\//' packages/*/BUILD.bazel app/BUILD.bazel
+  modules "test, pub hub of another name" test "$T/test.json" - "$TEST"
+}
+line() { # FLUTTER LINE
+  (cd "$W" && bazel shutdown); W="$T/ws_$1"
+  modules "$1 test" test "$T/test.json" - "$TEST"
+  modules "$1 debug app" app "$T/app.json" - -c dbg "$APP"
+  cd "$W"; bazel shutdown
+}
+line_350() { line 3.50.1; }
+line_344() { line 3.44.8; }
+
+smoke check
+section first_builds first_builds
+section time_test time_test first_builds
+section time_app time_app first_builds
+section reuse_code reuse_code first_builds
+section reuse_mode reuse_mode first_builds
+section reuse_defines reuse_defines first_builds
+section line_350 line_350 first_builds
+section line_344 line_344 first_builds
+section reuse_platform reuse_platform first_builds
+section reuse_hub reuse_hub first_builds
+finish
