@@ -7,7 +7,7 @@ bazel build "${BZ[@]}" @flutter_ios_engine//:Flutter_xcframework_debug @flutter_
 EXT="$(bazel info output_base)/external"
 XI=$(ls -d "$EXT"/*flutter_ios_engine_debug/Flutter.xcframework | head -1)
 find -L "$EXT" -maxdepth 6 -name "FlutterMacOS*framework" -prune -exec du -sm {} + || true
-XM=$(bazel cquery "${BZ[@]}" --output=files @flutter_macos_engine//:engine_debug_library 2>/dev/null | grep -oE '^.*FlutterMacOS\.(xc)?framework' | head -1); XM="$(bazel info execution_root)/$XM"; ls -la "$XM" || true
+XM=$(bazel cquery "${BZ[@]}" --output=files @flutter_macos_engine//:engine_debug_library 2>/dev/null | sed -nE 's#^(.*FlutterMacOS\.(xc)?framework).*#\1#p' | sort -u | sed -n 1p); XM="$(bazel info execution_root)/$XM"; ls -la "$XM" || true
 K=$(find -L "$EXT" -name "*.dill" -printf "%s %p\n" 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2 || true)
 say "kernel stand-in: ${K##*/} $(stat -Lc %s "$K") bytes; engines: iOS $(du -Lsm "$XI" | cut -f1) MB (all slices), macOS $(du -Lsm "$XM" | cut -f1) MB"
 mkdir -p "$W/fa"; for i in $(seq 200); do head -c 20000 /dev/urandom > "$W/fa/asset$i.png"; done
