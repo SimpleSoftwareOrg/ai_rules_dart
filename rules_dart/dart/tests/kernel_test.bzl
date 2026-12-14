@@ -1069,13 +1069,13 @@ def _library_digests_test_impl(ctx):
 
     # The module writes one digest per source, keyed by the source's path,
     # the list of them, its exported extensions, and its exported names in
-    # the fewest shards (16) for a module of two sources.
-    for out in [".libraries", ".extensions", ".names/0", ".names/15", pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"]:
+    # one shard for a module of two sources.
+    for out in [".libraries", ".extensions", ".names/0", pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"]:
         asserts.true(env, pkg + "/part_lib.klib/" + out in outputs, "the module action declares part_lib.klib/" + out)
-    asserts.false(env, pkg + "/part_lib.klib/.names/16" in outputs, "16 name shards, no more")
+    asserts.false(env, pkg + "/part_lib.klib/.names/1" in outputs, "one name shard, no more")
     asserts.true(env, "--output-library-digests" in argv, "the module action writes its library digests")
     at = argv.index("--name-shards") if "--name-shards" in argv else -1
-    asserts.true(env, at >= 0 and argv[at + 1] == "16", "the module action names how many name shards it writes")
+    asserts.true(env, at >= 0 and argv[at + 1] == "1", "the module action names how many name shards it writes")
     keys = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--library-digest"]
     asserts.equals(env, [pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"], keys, "one key per source")
 
