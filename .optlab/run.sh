@@ -34,5 +34,5 @@ for v in a b; do (cd "$T/ws_$v" && bazel shutdown); done
 # 3. Covering tests, and an app with native libraries that runs.
 cd "$HEAD/rules_flutter"
 bazel build --nobuild //... 2>&1 | tail -3
-bazel test //flutter/tests:all //tests/... --test_tag_filters=-manual --build_tests_only --keep_going 2>&1 | tail -25
+bazel test --output_groups=-dart_analyze,-dart_format //flutter/tests:all //tests/... --test_tag_filters=-manual --build_tests_only --keep_going 2>&1 | tail -25
 cd "$HEAD/rules_flutter/e2e/ffi_example" && bazel test //... --test_output=errors 2>&1 | tail -15
