@@ -26,7 +26,7 @@ PY
 }
 V="--tool nine=$T/bin/nine.aot --tool carriers=$T/bin/carriers.aot"
 all() { R $V --name warm2400 --every=8 --rounds=10 --extra=--worker-timing pass; }
-deep() { R $V --name deep2400 --match='^//l(2[5-9])/' --every=6 --rounds=12 --extra=--worker-timing pass; }
+deep() { R $V --name deep2400 --match='^//l1[01][0-9]/' --every=6 --rounds=12 --extra=--worker-timing pass; }
 phase() { # sums of the write phase per variant, from the workers' own lines
   python3 - "$OUT" <<'PY' | tee -a "$SUM"
 import glob, re, sys, collections
