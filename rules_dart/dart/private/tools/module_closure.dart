@@ -56,11 +56,12 @@ class InputModules {
   /// The index of each declared directory, null when it has none.
   final Map<String, Map<String, dynamic>?> indexes;
 
-  /// The modules read from [declared]: itself, and what it carries.
-  List<String> carriedBy(String declared) => [
-    for (final String dir in dirs)
-      if (carrier[dir] == declared) dir,
-  ];
+  /// The declared directories that carry a module [test] holds for.
+  Set<String> carriersOf(bool Function(String dir) test) => {
+    for (final MapEntry(key: String dir, value: String declared)
+        in carrier.entries)
+      if (dir != declared && test(dir)) declared,
+  };
 }
 
 /// The module directories [declared] and the modules they carry, each module

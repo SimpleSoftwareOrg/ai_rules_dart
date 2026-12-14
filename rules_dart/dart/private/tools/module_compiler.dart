@@ -1789,18 +1789,19 @@ class Compiler {
       // A declared directory also stands for the modules it carries and the
       // compile read: it is used when one of them is, and then what its own
       // library digests say of its own libraries is not the whole of it.
-      bool carriesNeeded(String dir) => depModules
-          .carriedBy(dir)
-          .any((d) => d != dir && needed.contains(outlineOf[d]));
+      final Set<String> carriesNeeded = depModules.carriersOf(
+        (String dir) => needed.contains(outlineOf[dir]),
+      );
       _writeUnused(r, [
         for (final String dir in r.inputModules)
           ..._unusedOfModule(
             dir,
             r.inputLibraryDigests[dir],
             listed[dir],
-            needed: needed.contains(outlineOf[dir]) || carriesNeeded(dir),
+            needed:
+                needed.contains(outlineOf[dir]) || carriesNeeded.contains(dir),
             readStaged: (stagedOf[dir] ?? const []).any(files.read.contains),
-            used: carriesNeeded(dir) ? null : used[dir],
+            used: carriesNeeded.contains(dir) ? null : used[dir],
           ),
         if (r.entry)
           for (final String path in r.inputSources.toSet())
