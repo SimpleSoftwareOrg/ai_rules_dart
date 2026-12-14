@@ -592,7 +592,7 @@ class LinuxPlatformLauncher implements PlatformLauncher {
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
   <dir>${sysrootFontsDir.path}</dir>
-  <cachedir>${scratch.path}/fontconfig-cache</cachedir>
+  <cachedir>${Platform.environment['OPTLAB_FCACHE'] ?? '${scratch.path}/fontconfig-cache'}</cachedir>
 </fontconfig>
 ''');
     return localFontsConf.path;
@@ -695,6 +695,7 @@ class LinuxPlatformLauncher implements PlatformLauncher {
 
     final String display = await _bootXvfb(patchedXvfb, xvfbArgs, xvfbEnv);
     _displayNumber = display;
+    _mark('xvfb');
 
     final String harnessUrl = binding.url;
     final Map<String, String> declaredEnv = decodeDeclaredEnv(
@@ -836,6 +837,9 @@ Future<int> runIntegrationSuite(
   }
 }
 
+final Stopwatch _clock = Stopwatch()..start();
+void _mark(String what) => stderr.writeln('MARK $what ${_clock.elapsedMilliseconds}');
+
 class _IntegrationHarness {
   _IntegrationHarness({
     required HttpServer server,
@@ -882,6 +886,7 @@ class _IntegrationHarness {
     _process?.kill(ProcessSignal.sigkill);
     await teardownQuietly(() => _server.close(force: true));
     await _launcher.dispose();
+    _mark('disposed');
   }
 
   /// Serves the harness HTTP endpoint: upgrades the bootstrap's dial-back
@@ -1067,6 +1072,7 @@ class _IntegrationHarness {
   Future<void> _shutdownTarget() async {
     _send(0, {'type': 'close'});
     await teardownQuietly(() async => await _ws?.close());
+    _mark('socket-closed');
 
     _process?.kill(ProcessSignal.sigkill);
     await _process!.exitCode.timeout(
@@ -1082,14 +1088,17 @@ class _IntegrationHarness {
     required String? xmlOutput,
     required String? bazelTestTimeout,
   }) async {
+    _mark('run');
     _serveHttp();
 
     final processLogs = <String>[];
     final int? launchExit = await _launchTarget(processLogs);
     if (launchExit != null) return launchExit;
+    _mark('target-started');
 
     final int? dialBackExit = await _settleTargetDialBack(processLogs);
     if (dialBackExit != null) return dialBackExit;
+    _mark('dialed-back');
 
     final results = _Results();
     final suiteReady = Completer<Map<String, dynamic>?>();
@@ -1105,6 +1114,7 @@ class _IntegrationHarness {
       onTimeout: () => null,
     );
 
+    _mark('suite-ready');
     if (root != null) {
       await _driveSelectedTests(root, selection, results, ceiling);
     } else {
@@ -1114,12 +1124,14 @@ class _IntegrationHarness {
       }
     }
 
+    _mark('tests-done');
     if (xmlOutput != null) {
       await File(xmlOutput)
           .writeAsString(junitXml(results.cases, suiteName: testPath));
     }
 
     await _shutdownTarget();
+    _mark('target-gone');
 
     stdout.writeln(results.summary());
     return results.hasFailure ? 1 : 0;
