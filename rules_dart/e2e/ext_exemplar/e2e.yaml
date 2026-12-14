@@ -1,5 +1,11 @@
 schema: mivr-e2e-spec/1
 commands:
+  # The root package: gazelle with the Dart language, which needs the Go
+  # toolchain, and the analysis options. It has no tests. CI runs this command
+  # and the other one on two runners.
+  - name: build_gazelle
+    run: bazel build //:all
+  # Every other package (`//... -//:all`).
   - name: test
-    run: bazel test --test_output=errors //...
+    run: bazel test --test_output=errors --target_pattern_file=subpackages.txt
     min_tests_executed: 4

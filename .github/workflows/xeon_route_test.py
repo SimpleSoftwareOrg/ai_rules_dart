@@ -22,7 +22,7 @@ fails = []
 # flake-sweep has no matrix; its Xeon branch is dead once #165 (flake-sweep off pull requests) merges.
 MATRIX_EXEMPT = {("dart-ci.yaml", "flake-sweep")}
 # The routed set of dart-ci.yaml: job -> (matrix entries, entries with `xeon: true`).
-ROUTED = {"test": (5, 2), "e2e-floor": (4, 1)}
+ROUTED = {"test": (17, 2), "e2e-floor": (10, 1)}
 
 
 def fail(msg):

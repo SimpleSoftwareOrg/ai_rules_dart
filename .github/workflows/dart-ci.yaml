@@ -163,8 +163,9 @@ jobs:
       legs: ${{ inputs.full }}
   # The e2e workspaces (plus `.`, `dev`, `tools` and `.github/workflows`) used
   # to run as one CI job per (OS, folder): ~90 jobs whose macOS third queued
-  # behind the 5 macOS slots the account had then. Linux and Windows now run as 6
-  # shard jobs sharing one Bazel disk cache per shard: one cache restore and
+  # behind the 5 macOS slots the account had then. Linux and Windows now run as
+  # shard jobs, cut by measured time so that a cold one takes 5 to 8 minutes (there
+  # is capacity for all of them at once since December 2026), each sharing one Bazel disk cache per shard: one cache restore and
   # one Bazelisk install per job instead of one per folder. Push CI runs a
   # single macOS smoke job (`mac-smoke`); the macOS coverage that Linux and
   # Windows do not already prove runs in the `full.yaml` pre-release workflow.
@@ -195,7 +196,7 @@ jobs:
   # (plus its nested red-by-design `cycle` workspace),
   # e2e/hermetic_canary.
   # e2e/kernel_dep_shape is red by design in part, so it runs in `test` (Linux
-  # shard 4) through the e2e runner: its spec holds the refusal cases and the
+  # shard 10) through the e2e runner: its spec holds the refusal cases and the
   # `api` edit cases, and the `e2e-floor` job repeats it. No step of
   # `expected-failure` covers it.
   # e2e/pub_workspace runs in `test` (Linux shard 5); its spec's
@@ -215,17 +216,18 @@ jobs:
   # and e2e/codegen also run in `hermetic-strict` under the H1 flag set.
   # e2e/other_sdk selects the listed line that is not the default (the default
   # is the customers' line, Dart 3.13.5; it selects 3.14.1) and runs in Linux
-  # shard 3 and Windows shard 3, and in `full.yaml`'s macOS leg: those are the
+  # shard 7 and Windows shard 5, and in `full.yaml`'s macOS leg: those are the
   # three hosts whose 3.14.1 archives only a run there fetches.
   # e2e/oldest_sdk selects the oldest listed line, Dart 3.12.2 (the Dart of
   # Flutter 3.44.8), whose module compiler builds with its own front-end calls
   # and whose analysis is the SDK's own; it runs beside e2e/other_sdk on the
   # same three hosts, for the same reason.
   # No e2e workspace is left without a job.
-  # Job map after the CI-09 merge: `expected-failure`, `run-home` and `coverage`
-  # are steps of `quick-a`; `hermetic-strict`, `dbg-mode` and `reproducibility`
-  # are steps of `quick-b` (each step is named `<old job> / <old step>`); the
-  # five Windows `test` shards are the job `test-windows`, which a pull request
+  # Job map after the CI-09 merge: `expected-failure` is steps of `quick-a` and
+  # `quick-c`, its hermetic canary one of `quick-d`, as are `run-home` and
+  # `coverage`; `hermetic-strict` is `quick-b`, `dbg-mode` and `reproducibility` are
+  # `quick-e` (each step is named `<old job> / <old step>`); the Windows `test`
+  # shards are the job `test-windows`, which a pull request
   # that touches only the files `changes` lists as inert skips. Where the
   # comments above and below say "job `X`" for one of the merged names, read
   # "the steps of X".
@@ -252,11 +254,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The root workspace alone, at the runner's four cores: its 19k
-          # actions are CPU-bound (CI-04c: 601 s solo at 4 CPUs on a 4-CPU
-          # container, critical path 155 s), and at `cpu=1` beside seven other
-          # folders it took 15 to 27 min. The Corpus, lint and consumer-query
-          # steps below follow this shard.
+          # The root workspace, in parts (`targets`, Bazel target patterns): `bazel test //...` alone took
+          # 14 min cold on the runner's four cores, with a critical path of 3. Shard 1 tests `//...` less
+          # the patterns the other parts name, so a new package lands there; root_parts_test.py checks
+          # that every pattern a part leaves out is tested by another one. The lint and
+          # consumer-query steps below follow shard 1, the Corpus steps the part with //dart/tests/corpus.
           - os: ubuntu-latest
             shard: 1
             xeon: true
@@ -272,6 +274,10 @@ jobs:
             cache: test-linux-1
             folders: |
               .
+            targets: &root-rest >-
+              //...
+              -//dart/private/tools/...
+              -//dart/tests/...
           # `dev` alone, on all four cores (its critical path is the Go
           # toolchain and gazelle compile: 364 s of 533 s at `cpu=2` on run
           # 48815037023). It used to share the shard with `.github/workflows`,
@@ -292,17 +298,16 @@ jobs:
             cache: test-linux-2
             folders: |
               dev
+          # The e2e folders, three at a time, longest first.
           - os: ubuntu-latest
             shard: 3
             parallelism: 3
             cache: test-linux-3
             folders: |
-              e2e/gazelle
-              e2e/ext_exemplar
               e2e/web_app
               e2e/smoke
-              e2e/library_deps
               e2e/dart_test
+              e2e/library_deps
               e2e/pub_lock_git
               e2e/pub_lock_cross_module
               e2e/pub_lock_dedup
@@ -312,35 +317,166 @@ jobs:
             parallelism: 3
             cache: test-linux-4
             folders: |
-              e2e/pub_lock_upgrade
-              e2e/build_hooks
-              e2e/sdk_coupling
+              e2e/codegen
               e2e/link_hook
               e2e/fix
-              e2e/codegen
-              e2e/root_sdk_pin
-              e2e/other_sdk
-              e2e/oldest_sdk
-              e2e/kernel_dep_shape
-              e2e/closed_outlines
           - os: ubuntu-latest
             shard: 5
             parallelism: 3
             cache: test-linux-5
             folders: |
               e2e/pub_lock_scc
+              e2e/pub_lock_upgrade
+              e2e/pub_deps
               e2e/pub_sources
-              e2e/build_runner
               e2e/pub_workspace
               e2e/pub_lock
-              e2e/dart_test_pkg
-              e2e/hello_world
-              e2e/isolated_hub
-              e2e/analysis
-              e2e/analyze_composition
-              e2e/cross_compile
+          - os: ubuntu-latest
+            shard: 6
+            parallelism: 3
+            cache: test-linux-6
+            folders: |
+              e2e/build_runner
               tools
-              e2e/pub_deps
+              e2e/hello_world
+              e2e/analysis
+              e2e/isolated_hub
+              e2e/cross_compile
+              e2e/dart_test_pkg
+              e2e/analyze_composition
+          - os: ubuntu-latest
+            shard: 7
+            parallelism: 3
+            cache: test-linux-7
+            folders: |
+              e2e/sdk_coupling
+              e2e/root_sdk_pin
+              e2e/oldest_sdk
+              e2e/other_sdk
+          # The two folders that build the Go toolchain and gazelle took 8 to 13 min alone on four cores: the
+          # commands of their specs (`commands`) run on two runners each, the ones that need Go on one.
+          # root_parts_test.py checks that every command of the spec is in one of them.
+          - os: ubuntu-latest
+            shard: 8
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
+            cache: test-linux-8
+            folders: |
+              e2e/gazelle
+            commands: gazelle_up_to_date gazelle_split_up_to_date test_gazelle
+          - os: ubuntu-latest
+            shard: 9
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
+            cache: test-linux-9
+            folders: |
+              e2e/gazelle
+            commands: split_modules_build split_program_runs split_importer_runs test
+          - os: ubuntu-latest
+            shard: 16
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
+            cache: test-linux-16
+            folders: |
+              e2e/ext_exemplar
+            commands: build_gazelle
+          - os: ubuntu-latest
+            shard: 17
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
+            cache: test-linux-17
+            folders: |
+              e2e/ext_exemplar
+            commands: test
+          - os: ubuntu-latest
+            shard: 10
+            parallelism: 2
+            cpu: 2
+            memory: HOST_RAM*.3
+            cache: test-linux-10
+            folders: |
+              e2e/build_hooks
+              e2e/kernel_dep_shape
+              e2e/closed_outlines
+          # The other parts of the root workspace.
+          - os: ubuntu-latest
+            shard: 11
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-linux-11
+            folders: |
+              .
+            targets: &root-analysis-tests >-
+              //dart/private/tools:analysis_session_test
+              //dart/private/tools:analysis_cache_test
+              //dart/tests:all
+          - os: ubuntu-latest
+            shard: 12
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-linux-12
+            folders: |
+              .
+            targets: &root-snapshot-tests >-
+              //dart/private/tools:app_jit_snapshot_test
+              //dart/private/tools:analyzer_summary_excludes_test
+              //dart/private/tools:analyzer_summary_test
+              //dart/private/tools:module_compiler_test
+          - os: ubuntu-latest
+            shard: 13
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-linux-13
+            folders: |
+              .
+            targets: &root-tools >-
+              //dart/private/tools/...
+              -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:analysis_cache_test
+              -//dart/private/tools:app_jit_snapshot_test
+              -//dart/private/tools:analyzer_summary_excludes_test
+              -//dart/private/tools:analyzer_summary_test
+              -//dart/private/tools:module_compiler_test
+          - os: ubuntu-latest
+            shard: 14
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-linux-14
+            folders: |
+              .
+            targets: &root-native >-
+              //dart/tests/cc_fixture/...
+              //dart/tests/import_check_export/...
+          - os: ubuntu-latest
+            shard: 15
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-linux-15
+            folders: |
+              .
+            targets: &root-fixtures >-
+              //dart/tests/...
+              -//dart/tests:all
+              -//dart/tests/cc_fixture/...
+              -//dart/tests/import_check_export/...
     # The steps are shared with `test-windows` below (YAML anchor): they branch on `matrix.os`.
     steps: &test-steps
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -498,6 +634,9 @@ jobs:
         env:
           FOLDERS: ${{ matrix.folders }}
           PARALLELISM: ${{ matrix.parallelism }}
+          # The part of the root workspace a shard tests; every other folder is tested whole.
+          TARGETS: ${{ matrix.targets || '//...' }}
+          COMMANDS: ${{ matrix.commands }}
         # Explicit bash: the default shell is PowerShell on Windows, where the
         # wave below is not valid; Windows still runs it under bash.
         shell: bash
@@ -540,6 +679,9 @@ jobs:
           # wait for each other's cached build. That server has no idle limit
           # and is shut down once every folder has finished.
           runner_base="$outbasedir/_e2e_runner"
+          # `commands` of the shard: the commands of the folder's spec it runs (all without it).
+          only=()
+          for name in $COMMANDS; do only+=("--command=$name"); done
           bazel_home() {
             if [ -f "$ws/$1/e2e.yaml" ]; then echo "$ws/tools"; else echo "$ws/$1"; fi
           }
@@ -552,9 +694,10 @@ jobs:
             (
               cd "$(bazel_home "$1")" &&
               if [ -f "$ws/$1/e2e.yaml" ]; then
-                MSYS2_ARG_CONV_EXCL="*" bazel --output_base="$runner_base" run //e2e_runner:e2e_runner -- --workspace="../$1" --bazel=bazel
+                MSYS2_ARG_CONV_EXCL="*" bazel --output_base="$runner_base" run //e2e_runner:e2e_runner -- --workspace="../$1" --bazel=bazel ${only[@]+"${only[@]}"}
               else
-                bazel "${idle[@]}" --output_base="$outbasedir/$slug" test --test_output=errors //...
+                # shellcheck disable=SC2086 # TARGETS is a list of patterns
+                MSYS2_ARG_CONV_EXCL="*" bazel "${idle[@]}" --output_base="$outbasedir/$slug" test --test_output=errors -- $TARGETS
               fi
             )
           }
@@ -679,11 +822,11 @@ jobs:
       # The corpus instantiates every public rule and macro in one package;
       # it builds, analyses and runs them.
       - name: Memory report (before Corpus tests)
-        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 15
         shell: bash
         run: .github/scripts/ci_mem_report.sh "before Corpus tests"
       - name: Corpus tests
-        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 15
         shell: bash
         # This server runs alone: it may use 70% of host RAM. It is shut down
         # when the command ends, whatever the command's status was.
@@ -698,7 +841,7 @@ jobs:
           bazel --max_idle_secs=60 shutdown || echo "::warning::bazel shutdown failed after Corpus tests"
           exit "$status"
       - name: Memory report (after Corpus tests)
-        if: always() && matrix.os == 'ubuntu-latest' && matrix.shard == 1
+        if: always() && matrix.os == 'ubuntu-latest' && matrix.shard == 15
         shell: bash
         run: .github/scripts/ci_mem_report.sh "after Corpus tests"
       # The ban-list lint reads the checked-in sources of both modules and fails
@@ -826,7 +969,7 @@ jobs:
   # The list is default-deny: a path it does not name runs the jobs. A skipped
   # job counts as passing in `conclusion` (only `failure` and `cancelled` fail
   # it), and a failed `changes` fails it. `windows` is the same answer: the
-  # five `test-windows` shards follow it. The one thing a Flutter-only change can
+  # `test-windows` shards follow it. The one thing a Flutter-only change can
   # break here is the ban-list lint (it reads both modules' sources, which test
   # shard 1 runs): `ban-list-lint` below runs it when `dart` is false and `lint`
   # is true.
@@ -967,6 +1110,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The root workspace in the same parts as on Linux (`targets`): whole, its 19k actions took
+          # 17 min on the runner's four cores.
           - os: windows-latest
             shard: 1
             parallelism: 1
@@ -974,74 +1119,194 @@ jobs:
             memory: HOST_RAM*.7
             heap: 4g
             cache: test-windows-1
-            # The root workspace alone: with other folders running beside it
-            # on the same runner its 19k actions take 3x longer, which sets
-            # the whole run's wall time. Alone it gets the runner's four
-            # cores (it ran at `cpu=1` before).
             folders: |
               .
+            targets: *root-rest
+          # The commands of its spec on two runners, as on Linux.
           - os: windows-latest
             shard: 2
-            parallelism: 2
-            cpu: 2
-            memory: HOST_RAM*.3
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
             cache: test-windows-2
-            # e2e/gazelle (15.5 min at `cpu=1` on run 47530377273, the longest
-            # folder of the old shard 3) and e2e/link_hook, two servers at two
-            # cores each.
             folders: |
               e2e/gazelle
-              e2e/link_hook
+            commands: gazelle_up_to_date gazelle_split_up_to_date test_gazelle
           - os: windows-latest
             shard: 3
             parallelism: 3
             cache: test-windows-3
             folders: |
-              e2e/ext_exemplar
-              e2e/web_app
               e2e/smoke
-              e2e/library_deps
               e2e/dart_test
-              e2e/pub_lock_git
-              e2e/pub_lock_cross_module
-              e2e/pub_lock_dedup
+              e2e/library_deps
               e2e/guard_reuse
+              e2e/analyze_composition
           - os: windows-latest
             shard: 4
             parallelism: 3
             cache: test-windows-4
             folders: |
               e2e/codegen
-              tools
               e2e/fix
-              e2e/analyze_composition
               e2e/cross_compile
               e2e/pub_deps
-              e2e/pub_lock_upgrade
-              dev
           - os: windows-latest
             shard: 5
-            parallelism: 3
+            parallelism: 2
+            cpu: 2
+            memory: HOST_RAM*.3
             cache: test-windows-5
             folders: |
               e2e/sdk_coupling
+              e2e/other_sdk
+          - os: windows-latest
+            shard: 6
+            parallelism: 3
+            cache: test-windows-6
+            folders: |
+              e2e/root_sdk_pin
+              e2e/oldest_sdk
+              e2e/hello_world
+          - os: windows-latest
+            shard: 7
+            parallelism: 3
+            cache: test-windows-7
+            folders: |
               e2e/pub_lock_scc
               e2e/pub_lock
-              e2e/other_sdk
-              e2e/oldest_sdk
-              e2e/root_sdk_pin
-              e2e/dart_test_pkg
-              e2e/hello_world
+              e2e/pub_lock_upgrade
+          - os: windows-latest
+            shard: 8
+            parallelism: 3
+            cache: test-windows-8
+            folders: |
+              e2e/pub_lock_git
               e2e/isolated_hub
+              e2e/pub_lock_cross_module
+              e2e/dart_test_pkg
+              e2e/pub_lock_dedup
               e2e/analysis
+          - os: windows-latest
+            shard: 9
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
+            cache: test-windows-9
+            folders: |
+              e2e/ext_exemplar
+          - os: windows-latest
+            shard: 10
+            parallelism: 2
+            cpu: 2
+            memory: HOST_RAM*.3
+            cache: test-windows-10
+            folders: |
+              e2e/web_app
+              e2e/link_hook
+          # The other parts of the root workspace.
+          - os: windows-latest
+            shard: 11
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-windows-11
+            folders: |
+              .
+            # Two parts on Windows, with shard 19: together 10 min there, 6 on Linux.
+            targets: >-
+              //dart/private/tools:analysis_session_test
+              //dart/private/tools:analysis_cache_test
+          - os: windows-latest
+            shard: 12
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-windows-12
+            folders: |
+              .
+            targets: *root-snapshot-tests
+          - os: windows-latest
+            shard: 13
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-windows-13
+            folders: |
+              .
+            targets: *root-tools
+          - os: windows-latest
+            shard: 14
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-windows-14
+            folders: |
+              .
+            targets: *root-native
+          - os: windows-latest
+            shard: 15
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-windows-15
+            folders: |
+              .
+            targets: *root-fixtures
+          - os: windows-latest
+            shard: 16
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
+            cache: test-windows-16
+            folders: |
+              dev
+          - os: windows-latest
+            shard: 17
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
+            cache: test-windows-17
+            folders: |
+              tools
+          - os: windows-latest
+            shard: 18
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.6
+            heap: 3g
+            cache: test-windows-18
+            folders: |
+              e2e/gazelle
+            commands: split_modules_build split_program_runs split_importer_runs test
+          - os: windows-latest
+            shard: 19
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            cache: test-windows-19
+            folders: |
+              .
+            targets: //dart/tests:all
     steps: *test-steps
   # The e2e workspaces again, under the oldest Bazel the module supports
-  # (`bazel_compatibility` in MODULE.bazel). The four shards below split the
+  # (`bazel_compatibility` in MODULE.bazel). The shards below split the
   # Linux `test` shards' folders that have an `e2e.yaml` (the others have no
   # runner pass to repeat) by measured cost, not by the `test` shard they sit
   # in: with one floor shard per `test` shard the third took 20 min against 5
   # and 7 for the other two. The first step fails when a Linux `test` folder
-  # with an `e2e.yaml` is in no floor shard or in two. The `test` job's pass (the
+  # with an `e2e.yaml` is in no floor shard (root_parts_test.py: or in two,
+  # unless they split its commands). The `test` job's pass (the
   # `.bazelversion` version) is not repeated here. The runner's own build
   # stays on the tools module's Bazel; the staged copy of each workspace takes
   # the version pinned in its `.bazelversion`. The pinned version is printed
@@ -1066,55 +1331,73 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Folders run three at a time, longest first, so the long ones never start last.
-          # Weights from the result timestamps of PR #203's run (2026-12-11), in minutes:
-          # gazelle 15, ext_exemplar 10, codegen 6, link_hook 6, analyze_composition 5,
-          # pub_deps 5, other_sdk 5, and 3 to 4 for the rest. Shard 3 held 57 of them and
-          # took 21 min while shard 1 took 11; gazelle started fourth. Shards now hold 35
-          # to 45 and gazelle starts first.
+          # Folders run three at a time, longest first, so the long ones never start last; the two that
+          # build the Go toolchain and gazelle run on two runners each, as in `test`.
           - shard: 1
-            # ext_exemplar alone takes ~10 min (run 47505343619).
+            cpu: 4
             folders: |
               e2e/ext_exemplar
-              e2e/codegen
-              e2e/link_hook
-              e2e/guard_reuse
-              e2e/web_app
-              e2e/smoke
-              e2e/pub_lock_git
+            commands: test
           - shard: 2
+            cpu: 2
             folders: |
-              e2e/analyze_composition
-              e2e/library_deps
-              e2e/dart_test
-              e2e/sdk_coupling
               e2e/build_hooks
-              e2e/fix
-              e2e/kernel_dep_shape
               e2e/closed_outlines
+              e2e/kernel_dep_shape
           - shard: 3
             xeon: true
+            cpu: 4
             folders: |
               e2e/gazelle
-              e2e/pub_deps
-              e2e/other_sdk
-              e2e/root_sdk_pin
-              e2e/oldest_sdk
-              e2e/pub_lock_dedup
-              e2e/pub_lock_cross_module
+            commands: gazelle_up_to_date gazelle_split_up_to_date test_gazelle
           - shard: 4
             folders: |
               e2e/pub_lock_upgrade
               e2e/pub_workspace
               e2e/pub_lock
+              e2e/pub_deps
               e2e/pub_lock_scc
+              e2e/pub_sources
+          - shard: 5
+            folders: |
+              e2e/codegen
+              e2e/link_hook
+              e2e/smoke
+              e2e/web_app
+              e2e/pub_lock_git
+              e2e/guard_reuse
+          - shard: 6
+            folders: |
+              e2e/other_sdk
+              e2e/root_sdk_pin
+              e2e/oldest_sdk
+              e2e/pub_lock_cross_module
+              e2e/pub_lock_dedup
+          - shard: 7
+            folders: |
+              e2e/sdk_coupling
+              e2e/analyze_composition
+              e2e/library_deps
+              e2e/dart_test
+              e2e/fix
               e2e/dart_test_pkg
               e2e/analysis
+          - shard: 8
+            folders: |
               e2e/hello_world
-              e2e/pub_sources
-              e2e/isolated_hub
               e2e/build_runner
+              e2e/isolated_hub
               e2e/cross_compile
+          - shard: 9
+            cpu: 4
+            folders: |
+              e2e/gazelle
+            commands: split_modules_build split_program_runs split_importer_runs test
+          - shard: 10
+            cpu: 4
+            folders: |
+              e2e/ext_exemplar
+            commands: build_gazelle
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces
@@ -1138,7 +1421,7 @@ jobs:
             # Xeon slot (8 GB): 3 servers x (0.75 GB heap + 0.65 GB scheduled (8%) + 0.78 GB workers) +
             # 1 GB off-heap = 7.5 GB; workers: at most 2 per key and a total RSS bound per server.
             startup --host_jvm_args=-Xmx${{ runner.environment == 'github-hosted' && '2g' || '768m' }}
-            build --local_resources=cpu=1
+            build --local_resources=cpu=${{ matrix.cpu || 1 }}
             build --local_resources=memory=${{ runner.environment == 'github-hosted' && 'HOST_RAM*.15' || 'HOST_RAM*.08' }}
             build --worker_max_instances=${{ runner.environment == 'github-hosted' && '4' || '2' }}
             build --experimental_total_worker_memory_limit_mb=${{ runner.environment == 'github-hosted' && '0' || '780' }}
@@ -1166,6 +1449,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           FOLDERS: ${{ matrix.folders }}
+          COMMANDS: ${{ matrix.commands }}
         shell: bash
         run: |
           ws="$GITHUB_WORKSPACE/rules_dart"
@@ -1174,13 +1458,14 @@ jobs:
           rm -rf "$logdir"
           mkdir -p "$logdir"
           matrix="$(yq -o=json . ../.github/workflows/dart-ci.yaml)"
-          # Every Linux `test` folder with an e2e.yaml is in exactly one floor
-          # shard: a folder added to `test` needs an entry in this matrix.
+          # Every Linux `test` folder with an e2e.yaml is in a floor shard: a folder
+          # added to `test` needs an entry in this matrix. (That none is in two, except
+          # with its commands split, is checked by root_parts_test.py.)
           want="$(jq -r '.jobs.test.strategy.matrix.include[] | select(.os == "ubuntu-latest") | .folders' <<< "$matrix" |
             while IFS= read -r folder; do
               if [ -n "$folder" ] && [ -f "$ws/$folder/e2e.yaml" ]; then echo "$folder"; fi
-            done | sort)"
-          have="$(jq -r '.jobs["e2e-floor"].strategy.matrix.include[].folders' <<< "$matrix" | grep -v '^$' | sort || true)"
+            done | sort -u)"
+          have="$(jq -r '.jobs["e2e-floor"].strategy.matrix.include[].folders' <<< "$matrix" | grep -v '^$' | sort -u || true)"
           if [ "$want" != "$have" ]; then
             echo "::error::the e2e-floor matrix and the Linux test shards disagree on the e2e.yaml folders (< test only, > floor only):"
             diff <(printf '%s\n' "$want") <(printf '%s\n' "$have") || true
@@ -1244,11 +1529,17 @@ jobs:
           runner_bin="$ws/tools/$runner_bin"
           ( cd "$ws/tools" && bazel --output_base="$runner_base" shutdown ) >>"$runner_log" 2>&1 ||
             echo "::warning::bazel shutdown failed for the e2e runner server"
+          # `commands` of the shard, as in the `test` job, and the version check added above.
+          only=()
+          if [ -n "$COMMANDS" ]; then
+            only=("--command=bazel version")
+            for name in $COMMANDS; do only+=("--command=$name"); done
+          fi
           # shellcheck disable=SC2329 # called through retry_on_fetch_failure
           floor_cmd() {
             (
               cd "$ws/tools" &&
-              "$runner_bin" --workspace="../$2" --bazel=bazel
+              "$runner_bin" --workspace="../$2" --bazel=bazel ${only[@]+"${only[@]}"}
             )
           }
           run_one() {
@@ -1447,9 +1738,11 @@ jobs:
             echo "::endgroup::"
           done
           exit "$fail"
-  # Quick checks, A: the former `expected-failure`, `run-home` and `coverage` jobs
-  # as steps of one job (CI-09: ~16 hosted jobs per PR queued behind the 20-slot
-  # limit, and each paid ~1 min of runner start and checkout). Every step keeps its
+  # Quick checks, A to E: many small checks as steps of a few jobs of 4 to 6 minutes
+  # (as one job per check each paid its own start, as two jobs they took 14 and 8
+  # minutes). `quick-a`, `quick-c` and `quick-d` are the former `expected-failure`,
+  # `run-home` and `coverage` jobs, `quick-b` and `quick-e` the former
+  # `hermetic-strict`, `dbg-mode` and `reproducibility`. Every step keeps its
   # own pass/fail: `if: ${{ !cancelled() }}` runs it after an earlier red step, so
   # one failure does not hide the others, and the job is red if any step is. The
   # step names carry the old job name. Their comments follow, from the old jobs:
@@ -1472,7 +1765,7 @@ jobs:
   quick-a:
     needs: changes
     if: needs.changes.outputs.dart == 'true'
-    name: quick-a (expected-failure, run-home, coverage)
+    name: quick-a (expected-failure, resolution and fetch)
     defaults:
       run:
         working-directory: rules_dart
@@ -1888,6 +2181,22 @@ jobs:
           fi
           bazel build //:dynamic_app_assets 2>&1 | grep -q "a Glyph is constructed at run time"
           echo "OK: link hook failure reported"
+  # Quick checks, C: the `expected-failure` steps of the analyzer, the formatter and `dart_test`.
+  quick-c:
+    needs: changes
+    if: needs.changes.outputs.dart == 'true'
+    name: quick-c (expected-failure, analysis and tests)
+    defaults:
+      run:
+        working-directory: rules_dart
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable and verify Linux user namespaces
+        run: .github/scripts/enable_linux_sandbox.sh
+      - name: Let idle Bazel servers exit after a minute
+        run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
       # Each target in e2e/analysis_failure is expected red under the
       # `dart_analyze` aspect, which its `.bazelrc` applies under `bazel test`.
       # `check` builds one, expects the build to fail, and greps its output
@@ -2223,6 +2532,22 @@ jobs:
           grep -q "printed before hanging" "$log"
           grep -q "written to stderr before hanging" "$log"
           echo "OK: timed-out test's output reached its log"
+  # Quick checks, D: the hermetic canary of `expected-failure`, `run-home` and `coverage`.
+  quick-d:
+    needs: changes
+    if: needs.changes.outputs.dart == 'true'
+    name: quick-d (hermetic canary, run-home, coverage)
+    defaults:
+      run:
+        working-directory: rules_dart
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable and verify Linux user namespaces
+        run: .github/scripts/enable_linux_sandbox.sh
+      - name: Let idle Bazel servers exit after a minute
+        run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
       # The hermeticity canary reads an undeclared host file: it builds with
       # the default sandbox (where `/` stays readable) and must fail under
       # the strict hermetic Linux sandbox with the minimal mount set. The
@@ -2268,15 +2593,11 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rules_dart/e2e/coverage
         run: bazel --max_idle_secs=60 run //:lcov_check_ruleset -- "$RUNNER_TEMP/ruleset_coverage_report.dat"
-  # Quick checks, B: the former `hermetic-strict`, `dbg-mode` and `reproducibility`
-  # jobs as steps of one job, for the reasons given at `quick-a`.
-  # - dbg-mode: `dart compile kernel` rejects `--enable-asserts`, so dbg-mode flags
-  #   are chosen per compile mode. hello_world builds all four dart_binary modes;
-  #   dart_test exercises the kernel test path end-to-end.
+  # Quick checks, B: the former `hermetic-strict` job (see `quick-a`).
   quick-b:
     needs: changes
     if: needs.changes.outputs.dart == 'true'
-    name: quick-b (hermetic-strict, dbg-mode, reproducibility)
+    name: quick-b (hermetic-strict)
     defaults:
       run:
         working-directory: rules_dart
@@ -2539,6 +2860,25 @@ jobs:
               sys.exit(1)
           print("OK: no --action_env in the strict command lines")
           PY
+  # Quick checks, E: the former `dbg-mode` and `reproducibility` jobs (see `quick-a`).
+  # - dbg-mode: `dart compile kernel` rejects `--enable-asserts`, so dbg-mode flags
+  #   are chosen per compile mode. hello_world builds all four dart_binary modes;
+  #   dart_test exercises the kernel test path end-to-end.
+  quick-e:
+    needs: changes
+    if: needs.changes.outputs.dart == 'true'
+    name: quick-e (dbg-mode, reproducibility)
+    defaults:
+      run:
+        working-directory: rules_dart
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable and verify Linux user namespaces
+        run: .github/scripts/enable_linux_sandbox.sh
+      - name: Let idle Bazel servers exit after a minute
+        run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
       - name: dbg-mode / hello_world — build all compile modes under -c dbg
         if: ${{ !cancelled() }}
         working-directory: rules_dart/e2e/hello_world
@@ -2610,6 +2950,25 @@ jobs:
     # Dead since #165: this job no longer runs on pull requests, so the Xeon branch is never
     # taken; xeon_route_test.py allows the missing `matrix.xeon` for this job only.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
+    name: flake-sweep (part ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The parts of the root workspace of the `test` job (root_parts_test.py checks them here too):
+        # one job took 20 min, the longest of a push run.
+        include:
+          - part: 1
+            targets: *root-rest
+          - part: 2
+            targets: *root-analysis-tests
+          - part: 3
+            targets: *root-snapshot-tests
+          - part: 4
+            targets: *root-tools
+          - part: 5
+            targets: *root-native
+          - part: 6
+            targets: *root-fixtures
     # Two runs of every test (CI-04: five runs took 19 of this job's 20-25 min). A pull request
     # runs no sweep any more (see above); the nightly and tag runs of dart-full.yaml sweep ten
     # times. A hung test still fails the job instead of holding the runner for
@@ -2645,16 +3004,20 @@ jobs:
         run: ../.github/scripts/ci_remote_cache.sh rules_dart
       - name: Sweep every test twice
         shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
           sweep() {
-            bazel test //... \
+            # shellcheck disable=SC2086 # TARGETS is a list of patterns
+            bazel test \
               --flaky_test_attempts=1 \
               --runs_per_test=2 \
               --runs_per_test_detects_flakes \
               --nocache_test_results \
               --test_tag_filters=-manual \
               --test_output=errors \
-              --build_event_json_file="$RUNNER_TEMP/flake_sweep.json"
+              --build_event_json_file="$RUNNER_TEMP/flake_sweep.json" \
+              -- $TARGETS
           }
           set +e
           # The Xeon leg keeps the console for the cache report; the hosted leg runs as before.
@@ -2903,6 +3266,9 @@ jobs:
       - format-hermeticity
       - quick-a
       - quick-b
+      - quick-c
+      - quick-d
+      - quick-e
       - pre-commit
       - mod-tidy
       - flake-sweep
