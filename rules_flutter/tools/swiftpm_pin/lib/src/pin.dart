@@ -127,8 +127,8 @@ class Pin {
     if (fileSha(rootResolved) != resolvedHash) {
       File(app.resolved).copySync(rootResolved);
     }
-    log('resolving the packages of the plugins (swift package resolve)');
-    await swift.package(generated, scratch, ['resolve']);
+    // `show-dependencies` resolves and checks out what is missing before it prints the graph.
+    log('resolving the packages of the plugins (swift package show-dependencies)');
     final Object? tree = jsonDecode(
       await swift.package(generated, scratch, [
         'show-dependencies',

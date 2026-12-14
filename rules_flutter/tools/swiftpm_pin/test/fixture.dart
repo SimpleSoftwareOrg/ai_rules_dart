@@ -47,11 +47,9 @@ if [ "$1" = "--version" ]; then
 fi
 dir="$3"; scratch="$5"; sub="$6"
 case "$sub" in
-  resolve)
+  show-dependencies)
     mkdir -p "$scratch"
     [ -d "$scratch/checkouts" ] || cp -R "$STUB_CHECKOUTS" "$scratch/checkouts"
-    ;;
-  show-dependencies)
     sed -e "s#@SCRATCH@#$scratch#g" -e "s#@APP@#$STUB_APP#g" "$STUB_DATA/deps.json"
     ;;
   dump-package|describe)
@@ -119,7 +117,7 @@ class Fixture {
     Directory(p.dirname(resolved)).createSync(recursive: true);
     File(p.join(data, 'Package.resolved')).copySync(resolved);
 
-    // What `swift package resolve` checks out.
+    // What `swift package show-dependencies` checks out.
     for (final (String name, List<String> files) in [
       (
         'LibA',
