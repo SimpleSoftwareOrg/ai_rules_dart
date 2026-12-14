@@ -64,7 +64,6 @@ load(":macos_test.bzl", "macos_apple_plugin_test_suite", "macos_test_suite")
 load(":maven_urls_test.bzl", "maven_urls_test_suite")
 load(":modular_api_test.bzl", "modular_api_test_suite")
 load(":native_assets_test.bzl", "native_assets_test_suite")
-load(":native_sources_test.bzl", "native_sources_test_suite")
 load(":objc_drift_test.bzl", "objc_drift_test_suite")
 load(":path_package_test.bzl", "path_package_test_suite")
 load(":pinned_build_golden_test.bzl", "pinned_build_golden_test")
@@ -356,8 +355,6 @@ xtool_hub_toolchains_test_suite(name = "xtool_hub_toolchains_test")
 xtool_static_xcframework_test_suite(name = "xtool_static_xcframework_test")
 
 native_assets_test_suite(name = "native_assets_test")
-
-native_sources_test_suite(name = "native_sources_test")
 
 modular_api_test_suite(name = "modular_api_test")
 

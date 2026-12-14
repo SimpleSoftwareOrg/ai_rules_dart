@@ -150,7 +150,6 @@ bzl_library(
         ":flutter_info",
         ":flutter_kernel_module",
         ":flutter_library",
-        ":native_sources",
         ":plugin_registrant",
         ":validation",
         "//flutter:providers",
@@ -331,7 +330,6 @@ bzl_library(
         ":flutter_info",
         ":flutter_kernel_module",
         ":layering_check",
-        ":native_sources",
         "//flutter:providers",
         "@apple_support//lib:apple_support",
         "@bazel_skylib//lib:dicts",
@@ -629,7 +627,6 @@ bzl_library(
         ":flutter_kernel_module",
         ":flutter_linux_application",
         ":layering_check",
-        ":native_sources",
         ":plugin_registrant",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
@@ -650,7 +647,6 @@ bzl_library(
         ":flutter_integration_test_ios",
         ":flutter_kernel_module",
         ":layering_check",
-        ":native_sources",
         "//flutter:providers",
         "//flutter/private/android_model:rules",
         "@rules_dart//dart:providers",
@@ -903,7 +899,6 @@ bzl_library(
         ":flutter_desktop_plugin_info",
         ":flutter_info",
         ":flutter_library",
-        ":native_sources",
         "//flutter:providers",
         "@rules_apple//apple:providers",
         "@rules_cc//cc/common",
@@ -1620,12 +1615,6 @@ bzl_library(
         "@rules_apple//apple:versioning",
         "@rules_swift//swift",
     ],
-)
-
-bzl_library(
-    name = "native_sources",
-    srcs = ["native_sources.bzl"],
-    visibility = ["//visibility:public"],
 )
 
 bzl_library(

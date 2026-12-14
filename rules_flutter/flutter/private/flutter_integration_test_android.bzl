@@ -70,10 +70,6 @@ load(
     "flutter_kernel_module_aspect",
 )
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "LAYERING_CHECK_TOOLCHAINS")
-load(
-    "//flutter/private:native_sources.bzl",
-    "native_sources_aspect",
-)
 load("//flutter/private/android_model:rules.bzl", "RdfApkInfo")
 
 visibility(["//flutter/..."])
@@ -289,7 +285,6 @@ _ANDROID_INTEGRATION_APP_ATTRS["deps"] = attr.label_list(
 )
 _ANDROID_INTEGRATION_APP_ATTRS["native_deps"] = attr.label_list(
     doc = "Native shared library targets (cc_library) for dart:ffi bundled into lib/.",
-    aspects = [native_sources_aspect],
 )
 
 # The app is built like a `flutter_application`, so it takes `defines_files`

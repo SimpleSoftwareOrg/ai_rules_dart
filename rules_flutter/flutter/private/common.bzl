@@ -8,7 +8,7 @@ flutter_application, flutter_android_bundle, and flutter_ios_application.
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs", "derive_lib_root", "hook_errors", _COPY_TO_DIRECTORY_TOOLCHAINS = "COPY_TO_DIRECTORY_TOOLCHAINS")
-load("//flutter:providers.bzl", "FlutterNativeLibraryInfo", _resolve_exec_dart = "resolve_exec_dart", _resolve_exec_dart_vm = "resolve_exec_dart_vm", _resolve_flutter_sdk_info = "resolve_flutter_sdk_info")
+load("//flutter:providers.bzl", _resolve_exec_dart = "resolve_exec_dart", _resolve_exec_dart_vm = "resolve_exec_dart_vm", _resolve_flutter_sdk_info = "resolve_flutter_sdk_info")
 load("//flutter/private:app_entrypoint.bzl", "AGENT_DIR", "APP_SCHEME", "agent_layout_path", "app_scheme_location", "compile_kernel_package_config", "resolve_kernel_entrypoint", "synthesize_app_package")
 load(
     "//flutter/private:flutter_compile.bzl",
@@ -37,7 +37,6 @@ load(
     "flutter_module_tools",
     "module_deps_of",
 )
-load("//flutter/private:native_sources.bzl", "native_sources_aspect")
 load("//flutter/private:plugin_registrant.bzl", "generate_dart_plugin_registrant")
 load("//flutter/private:validation.bzl", _detect_target_platform = "detect_target_platform")
 
@@ -134,35 +133,6 @@ def collect_native_libs(native_deps):
         # lint-allow: depset-flatten a `native_deps` target's own output files, not a Dart closure
         libs.extend([f for f in dep[DefaultInfo].files.to_list() if f.extension in ("so", "dylib", "dll")])
     return libs
-
-def collect_binding_contracts(native_deps):
-    """Pair each `native_deps` entry's libraries with its declared binding contract.
-
-    Only a `flutter_native_library` wrapper declares one. A bare shared library
-    contributes a pair with an empty contract rather than being left out: "this
-    library has nothing describing its bindings" is the state the dev tool has to
-    be able to name, and a library missing from the map would read as a library
-    that is not bundled.
-
-    Args:
-        native_deps: The `native_deps` targets, wrapped or bare.
-
-    Returns:
-        List of `struct(library = File, contract = tuple[File])`, one per shared
-        library.
-    """
-    pairs = []
-    for dep in native_deps:
-        if FlutterNativeLibraryInfo in dep:
-            # lint-allow: depset-flatten one `flutter_native_library`'s own contract files, not a Dart closure
-            contract = tuple(dep[FlutterNativeLibraryInfo].binding_contract.to_list())
-
-            # lint-allow: depset-flatten one `flutter_native_library`'s own libraries, not a Dart closure
-            for lib in dep[FlutterNativeLibraryInfo].libraries.to_list():
-                pairs.append(struct(library = lib, contract = contract))
-        else:
-            pairs.extend([struct(library = f, contract = ()) for f in collect_native_libs([dep])])
-    return pairs
 
 def _kernel_source_inputs(ctx):
     """Collect the kernel compile's sources and synthesize the app package.
@@ -893,7 +863,6 @@ FLUTTER_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
     ),
     "native_deps": attr.label_list(
         doc = "cc_library targets providing shared libraries for dart:ffi.",
-        aspects = [native_sources_aspect],
     ),
     "obfuscate": attr.bool(
         doc = "If True, obfuscate Dart symbols in the AOT output. Pair with split_debug_info to produce a symbol map for deobfuscation.",

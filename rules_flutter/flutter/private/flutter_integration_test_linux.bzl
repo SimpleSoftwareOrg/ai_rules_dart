@@ -67,10 +67,6 @@ load(
 )
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT")
 load(
-    "//flutter/private:native_sources.bzl",
-    "native_sources_aspect",
-)
-load(
     "//flutter/private:plugin_registrant.bzl",
     "generate_native_plugin_registrant",
     "generate_native_plugin_registrant_header",
@@ -328,7 +324,6 @@ _LINUX_INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
 )
 _LINUX_INTEGRATION_TEST_ATTRS["native_deps"] = attr.label_list(
     doc = "Native shared library targets (cc_library) for dart:ffi bundled into lib/.",
-    aspects = [native_sources_aspect],
 )
 _LINUX_INTEGRATION_TEST_ATTRS["gtk_app_id"] = attr.string(
     doc = "GTK application identifier for the Linux test runner.",
