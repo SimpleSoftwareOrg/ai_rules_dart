@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# L2: the analyzer tool's worker on a deep graph, request by request. h1: no second parse for `part of`; h2: no symlink walk per
-# declared summary; h8a: the links above a path resolved once per request; h8b: and the answer per path kept; h3: no pruning of a tree it has just laid out; h5: keeps what a dependency summary holds by its digest; h1235: all.
+# L2: what each part of the faster analyzer worker adds. all: links above a path resolved once per request (links), no second parse
+# for `part of` (1), no symlink walk for declared inputs (2), no pruning of a tree just laid out (3), what a dependency summary
+# holds kept by digest (5). noN: all without that part. The baseline of the table is `all`.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
 export ARMS=base
 arm base
-build_tool base; build_tool h8a h8a; build_tool h8b h8b
+build_tool base; for a in all links no1 no2 no3 no5; do build_tool $a $a; done
 (cd "$BASE/rules_dart" && bazel shutdown)
 gen deep --libraries=200 --shape=deep
 cd "$RUNNER_TEMP/ws/base-deep"
@@ -15,12 +16,7 @@ bazel aquery --noshow_progress "${X[@]}" --include_param_files --output=jsonprot
 E=$(bazel info execution_root 2>/dev/null); R="$RUNNER_TEMP/deep.json"
 python3 "$REPLAY" capture --aquery="$RUNNER_TEMP/aq.json" --execroot="$E" --out="$R" | tee -a "$GITHUB_STEP_SUMMARY"
 bazel shutdown; cd "$GITHUB_WORKSPACE"
-ARM=(); for a in base h8a h8b; do [ -f "$TOOLS/$a.aot" ] && ARM+=(--arm "$a=$TOOLS/$a.aot") || true; done
-python3 "$REPLAY" run --name deep-200 --requests="$R" --execroot="$E" --flag=--worker-timing --rounds=5 --budget=620 "${ARM[@]}"
-arm h8b h8b
-(cd arm-h8b/rules_dart && bazel build --noshow_progress --keep_going //dart/private/tools:all > "$OUT/lint.txt" 2>&1 || true; grep -E 'invalid_use_of_internal|unused_import|^ERROR|^INFO: Build' "$OUT/lint.txt" | cut -c1-400 | head -12 || true; bazel shutdown) | tee -a "$GITHUB_STEP_SUMMARY"
-sudo apt-get install -y -qq "linux-tools-$(uname -r)" > /dev/null 2>&1 || true
-sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 || true
-perf --version || exit 0
-python3 "$REPLAY" perf --name perf-summary --requests="$R" --execroot="$E" --arm p="$TOOLS/h8b.aot" --mnemonics 'DartAnalyzerSummary(Big)?' || true
-python3 "$REPLAY" perf --name perf-analyze --requests="$R" --execroot="$E" --arm p="$TOOLS/h8b.aot" --mnemonics 'DartAnalyze(Big)?' || true
+ARM=(); for a in all links no1 no2 no3 no5; do [ -f "$TOOLS/$a.aot" ] && ARM+=(--arm "$a=$TOOLS/$a.aot") || true; done
+python3 "$REPLAY" run --name parts-200 --requests="$R" --execroot="$E" --flag=--worker-timing --rounds=8 --budget=600 "${ARM[@]}"
+# Main against links alone and all, two rounds only: the pairs are in runs 49398391547 and worker-links.
+python3 "$REPLAY" run --name main-links-200 --requests="$R" --execroot="$E" --flag=--worker-timing --rounds=2 --warmup=0 --arm "base=$TOOLS/base.aot" --arm "links=$TOOLS/links.aot"

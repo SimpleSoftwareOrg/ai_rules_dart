@@ -1,0 +1,275 @@
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -21,7 +21,6 @@
+ import 'package:analyzer/dart/analysis/features.dart';
+ import 'package:analyzer/dart/analysis/results.dart';
+ import 'package:analyzer/dart/analysis/utilities.dart';
+-import 'package:analyzer/dart/ast/ast.dart';
+ import 'package:analyzer/dart/element/element.dart';
+ import 'package:analyzer/dart/sdk/build_sdk_summary.dart';
+ import 'package:analyzer/diagnostic/diagnostic.dart';
+@@ -44,7 +43,7 @@
+ import 'package:analyzer/src/dart/analysis/driver_based_analysis_context.dart';
+ import 'package:analyzer/src/dart/analysis/file_content_cache.dart';
+ import 'package:analyzer/src/dart/analysis/file_state.dart'
+-    show FileKind, FileState, LibraryFileKind, PartIncludeWithFile;
++    show FileKind, FileState, LibraryFileKind, PartFileKind, PartIncludeWithFile;
+ import 'package:analyzer/src/dart/analysis/library_context.dart'
+     show LibraryContext;
+ import 'package:analyzer/src/dart/analysis/library_graph.dart'
+@@ -421,6 +420,9 @@
+ }) async {
+   _ensureLintRulesRegistered();
+   _requestCwd = null;
++  _resolvedDirectories.clear();
++  _aliases.clear();
++  _request++;
+   if (args.isEmpty) {
+     return _usageError(errSink, 'a mode is required: `summarize` or `analyze`');
+   }
+@@ -449,6 +451,7 @@
+   }
+   try {
+     timing?.lap('layout');
++    _laidOutHere = laidOut.project != null;
+     return await _runMode(
+       laidOut.args,
+       outSink: outSink,
+@@ -581,13 +584,11 @@
+   return root;
+ }
+ 
++/// [targetPath] as a path under [rootDir], when it names a file there through
++/// another name of that directory; null when it does not.
+ String? _reanchorThroughSymlink(String rootDir, String targetPath) {
+-  final String resolvedRoot;
+-  try {
+-    resolvedRoot = p.normalize(Directory(rootDir).resolveSymbolicLinksSync());
+-  } on FileSystemException {
+-    return null;
+-  }
++  final String? resolvedRoot = _resolvedDirectory(rootDir);
++  if (resolvedRoot == null) return null;
+   if (p.equals(resolvedRoot, targetPath)) {
+     return rootDir;
+   }
+@@ -596,25 +597,63 @@
+       p.join(rootDir, p.relative(targetPath, from: resolvedRoot)),
+     );
+   }
+-  String cur = p.dirname(targetPath);
+-  while (true) {
+-    try {
+-      final String resolvedCur = p.normalize(
+-        Directory(cur).resolveSymbolicLinksSync(),
+-      );
+-      if (p.equals(resolvedCur, resolvedRoot)) {
+-        return p.normalize(p.join(rootDir, p.relative(targetPath, from: cur)));
++  final String? alias = _aliasAbove(p.dirname(targetPath), resolvedRoot);
++  return alias == null
++      ? null
++      : p.normalize(p.join(rootDir, p.relative(targetPath, from: alias)));
++}
++
++/// The nearest of [directory] and the directories above it that is
++/// [resolvedRoot] under any name, or null.
++String? _aliasAbove(String directory, String resolvedRoot) {
++  final Map<String, String?> known = _aliases[resolvedRoot] ??= {};
++  final passed = <String>[];
++  String? found;
++  for (String cur = directory; ;) {
++    if (known.containsKey(cur)) {
++      found = known[cur];
++      break;
++    }
++    // A missing directory is asked again: only the ones above it are known.
++    if (_resolvedDirectory(cur) case final String resolved) {
++      passed.add(cur);
++      if (p.equals(resolved, resolvedRoot)) {
++        found = cur;
++        break;
+       }
+-    } on FileSystemException {
+-      // Keep walking up until an existing ancestor is found or root is reached.
+     }
+     final String parent = p.dirname(cur);
+     if (parent == cur) break;
+     cur = parent;
+   }
+-  return null;
++  for (final dir in passed) {
++    known[dir] = found;
++  }
++  return found;
++}
++
++/// [directory] without links, or null when it does not exist.
++String? _resolvedDirectory(String directory) {
++  final String? known = _resolvedDirectories[directory];
++  if (known != null) return known;
++  try {
++    return _resolvedDirectories[directory] = p.normalize(
++      Directory(directory).resolveSymbolicLinksSync(),
++    );
++  } on FileSystemException {
++    return null;
++  }
+ }
+ 
++/// What the request being answered found out about directories. Every package
++/// of a closure asks for the same ones, and the links among a request's inputs
++/// do not change while it is answered.
++final Map<String, String> _resolvedDirectories = {};
++final Map<String, Map<String, String?>> _aliases = {};
++
++/// Counts the requests, for what a provider keeps no longer than one.
++int _request = 0;
++
+ /// Writes the summary of one package's libraries.
+ ///
+ /// With `--stage-dir`, the request lays out its own sources first, inside
+@@ -1341,10 +1380,6 @@
+   final String packagesPath = p.normalize(p.absolute(args.single('packages')));
+   final String packagesDir = p.dirname(packagesPath);
+   final List<String> normSources = _normSources(sources, packagesDir);
+-  final libUris = <String>[
+-    for (var i = 0; i < normSources.length; i++)
+-      if (!_isPart(normSources[i])) uris[i],
+-  ];
+   final String sdkPath = p.normalize(p.absolute(args.single('sdk')));
+   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
+   final summaryPaths = <String>[
+@@ -1372,13 +1407,16 @@
+           p.join(depsDir, p.split(p.relative(s, from: depsDir)).first, 'lib'),
+         ),
+   };
+-  _pruneSummarizeTree(
+-    sourceRoot: sourceRoot,
+-    libRoot: libRoot,
+-    depLibRoots: depLibRoots,
+-    normSourceSet: normSourceSet,
+-    normDepSources: normDepSources,
+-  );
++  // A request with a stage directory was laid out by `_layOutSummary`, anew.
++  if (args.optional('stage-dir') == null) {
++    _pruneSummarizeTree(
++      sourceRoot: sourceRoot,
++      libRoot: libRoot,
++      depLibRoots: depLibRoots,
++      normSourceSet: normSourceSet,
++      normDepSources: normDepSources,
++    );
++  }
+   if (!_checkSummarizeDirectives(sourceRoot, errSink)) {
+     return (opened: null, code: _failed);
+   }
+@@ -1447,6 +1485,10 @@
+     );
+     _giveSummaryManifests(driver);
+   }
++  final libUris = <String>[
++    for (var i = 0; i < normSources.length; i++)
++      if (!_isPart(driver, normSources[i])) uris[i],
++  ];
+   cache.timing?.lap('open');
+   return (
+     opened: (
+@@ -1553,7 +1595,7 @@
+   _prepareLibraryContext(driver);
+   try {
+     for (final path in normSources) {
+-      if (!_isPart(path)) loadLibrary(driver, path);
++      if (!_isPart(driver, path)) loadLibrary(driver, path);
+     }
+   } on LinkFailure catch (e, stackTrace) {
+     errSink
+@@ -1963,15 +2005,10 @@
+   }
+ }
+ 
+-/// Whether the Dart file at [path] is a `part` of a library, rather than one.
+-bool _isPart(String path) {
+-  final CompilationUnit unit = parseString(
+-    content: File(path).readAsStringSync(),
+-    path: path,
+-    throwIfDiagnostics: false,
+-  ).unit;
+-  return unit.directives.any((d) => d is PartOfDirective);
+-}
++/// Whether the Dart file at [path] is a `part` of a library, rather than one,
++/// as [driver] parsed it.
++bool _isPart(AnalysisDriver driver, String path) =>
++    driver.fsState.getFileForPath(path).kind is PartFileKind;
+ 
+ /// Resolves a `--source` argument against [project], normalizing separators
+ /// and re-anchoring symlinked ancestor prefixes to [project].
+@@ -3284,6 +3321,10 @@
+ /// URI parse, and a 20,000-file request makes 20,000 paths absolute.
+ String get _cwd => _requestCwd ??= p.current;
+ String? _requestCwd;
++
++/// Whether the project of the request being answered was laid out by this
++/// process, for this request. The worker answers one request at a time.
++bool _laidOutHere = false;
+ 
+ /// The staged project an analyze request checks, after pruning and guarding.
+ ///
+@@ -3296,7 +3337,7 @@
+   final _BaselineRead baseline = _readBaseline(args, errSink: errSink);
+   if (baseline.failed) return null;
+   final Set<String>? allowedSrcPaths =
+-      pruneStagedSrcFiles(project) ??
++      pruneStagedSrcFiles(project, prune: !_laidOutHere) ??
+       explicitAllowedSources(args.all('summary'), explicitSources);
+   // No staged source may read the host (see `_summarize`): the default
+   // summary-mode analysis never ran the directive guard, so a climbing
+@@ -3905,11 +3946,24 @@
+     'BUILD.bazel',
+     'MODULE.bazel',
+   };
++
++  /// The answers of [_resolveToPrimaryRoot] in request [_resolvedIn].
++  final Map<String, String> _resolved = {};
++  int _resolvedIn = -1;
+ 
+   String _resolveToPrimaryRoot(String rawPath) {
++    if (_resolvedIn != _request) {
++      _resolved.clear();
++      _resolvedIn = _request;
++    }
++    return _resolved[rawPath] ??= _findInPrimaryRoot(rawPath);
++  }
++
++  String _findInPrimaryRoot(String rawPath) {
+     final p.Context ctx = pathContext;
+     final String norm = _norm(ctx, rawPath);
+     if (ctx.style != p.context.style ||
++        allowedFiles.contains(norm) ||
+         ctx.equals(primaryRoot, norm) ||
+         ctx.isWithin(primaryRoot, norm)) {
+       return norm;
+--- a/rules_dart/dart/private/tools/lib/worker_tool_fs.dart
++++ b/rules_dart/dart/private/tools/lib/worker_tool_fs.dart
+@@ -21,8 +21,11 @@
+ ///
+ /// Named distinctly from the manifest-free `pruneOrphanedStagedFiles` in
+ /// `analyze_runner` and `fix_runner`, which prune a different tree shape.
+-Set<String>? pruneStagedSrcFiles(String project) {
+-  _pruneExtpkgs(project);
++///
++/// With [prune] off nothing is deleted: for a tree the caller has just laid
++/// out itself, which holds what its manifests list.
++Set<String>? pruneStagedSrcFiles(String project, {bool prune = true}) {
++  if (prune) _pruneExtpkgs(project);
+ 
+   final srcDir = Directory(p.join(project, 'src'));
+   if (!srcDir.existsSync()) return null;
+@@ -40,7 +43,7 @@
+     for (final line in lines)
+       p.normalize(p.absolute(p.join(srcDir.path, line))),
+   };
+-  pruneUnlistedUnder(srcDir.path, allowedPaths);
++  if (prune) pruneUnlistedUnder(srcDir.path, allowedPaths);
+   return allowedPaths;
+ }
+ 
