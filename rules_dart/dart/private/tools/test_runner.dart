@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:runfiles/runfiles.dart';
 
@@ -445,10 +444,16 @@ _Precompiled _preparePrecompiled({
       combinedPath.length - suffix.length,
     );
     combined = File(combinedPath);
-    final builder = BytesBuilder(copy: false)
-      ..add(File(dill).readAsBytesSync());
-    if (baseDill != null) builder.add(File(baseDill).readAsBytesSync());
-    combined.writeAsBytesSync(builder.takeBytes(), flush: true);
+    // Scratch that dies with the run: written straight through, never synced.
+    final RandomAccessFile out = combined.openSync(mode: FileMode.writeOnly);
+    try {
+      out.writeFromSync(File(dill).readAsBytesSync());
+      if (baseDill != null) {
+        out.writeFromSync(File(baseDill).readAsBytesSync());
+      }
+    } finally {
+      out.closeSync();
+    }
     // The suite's code-asset libraries sit in the precompiled directory, and
     // its kernel names them relative to itself: they come along.
     final String original = dill.substring(0, dill.length - suffix.length);

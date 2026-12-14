@@ -113,7 +113,7 @@ void writePackageConfig(File target, String json) {
   target.parent.createSync(recursive: true);
   // Named for this process: shards of one test share a runfiles tree.
   final partial = File('${target.path}.$pid.partial');
-  partial.writeAsStringSync(json, flush: true);
+  partial.writeAsStringSync(json);
   partial.renameSync(target.path);
 }
 
