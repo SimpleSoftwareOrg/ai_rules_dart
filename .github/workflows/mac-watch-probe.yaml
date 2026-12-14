@@ -1,0 +1,42 @@
+# Throwaway: how does a job end whose runner is away? No self-hosted runner is used: `no-such-runner-ci-speed` has none.
+name: mac-watch-probe
+on:
+  push:
+    branches: [ci/speed-watch-queued-exp, ci/speed-watch-frozen-exp]
+permissions:
+  actions: read
+jobs:
+  stuck-queued:
+    if: github.ref_name == 'ci/speed-watch-queued-exp'
+    runs-on: [self-hosted, no-such-runner-ci-speed]
+    concurrency: {group: "watch-${{ github.run_id }}", cancel-in-progress: true}
+    continue-on-error: true
+    steps: [{run: echo never}]
+  stuck-frozen:
+    if: github.ref_name == 'ci/speed-watch-frozen-exp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency: {group: "watch-${{ github.run_id }}", cancel-in-progress: true}
+    continue-on-error: true
+    steps:
+      - name: Freeze this VM's own runner process, as a machine that dies
+        run: |
+          (sleep 20; sudo pkill -STOP -f Runner.Listener; sudo pkill -STOP -f Runner.Worker) >/dev/null 2>&1 &
+          sleep 1500
+  watcher:
+    runs-on: ubuntu-slim
+    steps: [{run: sleep 90; date -u}]
+  release:
+    needs: watcher
+    runs-on: ubuntu-slim
+    concurrency: {group: "watch-${{ github.run_id }}", cancel-in-progress: true}
+    steps: [{run: date -u}]
+  hosted:
+    needs: watcher
+    runs-on: ubuntu-latest
+    steps: [{run: echo the fallback tests}]
+  conclusion:
+    needs: [stuck-queued, stuck-frozen, hosted, release]
+    if: always()
+    runs-on: ubuntu-slim
+    steps: [{run: "date -u; echo '${{ toJSON(needs) }}'"}]
