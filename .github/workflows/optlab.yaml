@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest # L3, L6, L7 may say macos-26
     # An existing group of .github/runner-budget.json's count, so the 60/20 cap holds. Do not change it.
     concurrency:
-      group: rb-full-2
+      group: rb-agent-dispatch
       queue: max
     timeout-minutes: 45
     steps:
