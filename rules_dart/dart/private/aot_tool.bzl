@@ -50,8 +50,7 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
             built_by,
             dart_sdk_info.version,
         ))
-    named = getattr(dart_sdk_info, "kernel_module_files", None)
-    runtime = named.dartaotruntime if named != None else _find_runtime(sdk_files)
+    runtime = _find_runtime(sdk_files)
     if runtime == None:
         fail(("%s: `%s` is an AOT snapshot and needs `dartaotruntime`, which the Dart SDK %s at %s " +
               "does not provide (target platform %s); the kernel form is not used as a fallback.") % (
