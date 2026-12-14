@@ -36,4 +36,4 @@ PY
 mkdir -p "$T/h"; cd "$GITHUB_WORKSPACE"; for n in 16 64; do /usr/bin/time -v bash "$T/k$n.sh" 2>&1 | grep -E "Maximum resident|Elapsed" | sed "s/^/gen_kernel $n MB: /" | tee -a "$SUM"; done
 cmp "$T/k16.dill" "$T/k64.dill" && echo "gen_kernel outputs identical, $(stat -c %s "$T/k16.dill") bytes" | tee -a "$SUM"
 $AB --name gen_kernel_16_64 --pairs 10 --a "bash $T/k16.sh" --b "bash $T/k64.sh"
-cd "$HEAD/rules_dart"; bazel test //dart/tests:kernel_test 2>&1 | tail -5 | tee -a "$SUM"
+cd "$HEAD/rules_dart"; tests //dart/tests:kernel_test
