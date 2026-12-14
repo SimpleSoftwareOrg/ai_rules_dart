@@ -39,6 +39,7 @@ import 'package:package_config/package_config.dart';
 
 import 'hook_c_compiler.dart';
 import 'hook_file_system.dart';
+import 'unused_inputs.dart';
 
 Future<void> main(List<String> arguments) async {
   if (arguments.isEmpty) {
@@ -94,6 +95,8 @@ ArgParser _hookParser() => ArgParser()
   ..addMultiOption('build-assets', splitCommas: false)
   ..addOption('recorded-uses')
   ..addMultiOption('declare', splitCommas: false)
+  ..addMultiOption('input', splitCommas: false)
+  ..addOption('unused-inputs')
   ..addOption('out', mandatory: true);
 
 ArgParser _compileParser() => ArgParser()
@@ -104,6 +107,8 @@ ArgParser _compileParser() => ArgParser()
   ..addOption('bin-root', mandatory: true)
   ..addMultiOption('record', splitCommas: false)
   ..addOption('script', mandatory: true)
+  ..addMultiOption('input', splitCommas: false)
+  ..addOption('unused-inputs')
   ..addOption('out', mandatory: true);
 
 /// Compiles a hook to kernel as its own action: the kernel then depends only
@@ -139,6 +144,7 @@ Future<int> _compileHook(ArgResults args) async {
         binRoot: args['bin-root'] as String,
         out: out,
         script: args['script'] as String,
+        depfile: '$out.work/depfile',
       ),
       environment: {'HOME': work.path},
       includeParentEnvironment: false,
@@ -147,8 +153,13 @@ Future<int> _compileHook(ArgResults args) async {
       stderr
         ..write(result.stdout)
         ..write(result.stderr);
+      return result.exitCode;
     }
-    return result.exitCode;
+    _writeUnusedInputs(
+      args,
+      depfileInputs(File('$out.work/depfile').readAsStringSync()),
+    );
+    return 0;
   } finally {
     work.deleteSync(recursive: true);
   }
@@ -166,6 +177,7 @@ List<String> genKernelArguments({
   required String binRoot,
   required String out,
   required String script,
+  String? depfile,
 }) => [
   genKernel,
   '--platform',
@@ -179,10 +191,23 @@ List<String> genKernelArguments({
   '--filesystem-root',
   binRoot,
   '-Ddart.vm.product=true',
+  if (depfile != null) ...['--depfile', depfile],
   '-o',
   out,
   script,
 ];
+
+/// Writes the `--unused-inputs` file: each `--input` that is not in [used].
+void _writeUnusedInputs(ArgResults args, Iterable<String> used) {
+  final list = args['unused-inputs'] as String?;
+  if (list == null) return;
+  final List<String> unused = unusedInputs(
+    args['input'] as List<String>,
+    used,
+    Directory.current.absolute.path,
+  );
+  File(list).writeAsStringSync(unused.map((path) => '$path\n').join());
+}
 
 ArgParser _manifestParser() => ArgParser()
   ..addOption('target', mandatory: true)
@@ -365,6 +390,10 @@ Future<int> _runHook(String hook, ArgResults args) async {
       );
       return 1;
     }
+    _writeUnusedInputs(args, [
+      for (final Object? path in (json['dependencies'] as List?) ?? const [])
+        path! as String,
+    ]);
     _writeAssetDirectory(json, out, packageName);
     return _copyDeclaredDataAssets(
       json,

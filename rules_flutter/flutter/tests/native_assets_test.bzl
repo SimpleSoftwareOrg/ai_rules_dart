@@ -100,7 +100,7 @@ def _hook_library_impl(ctx):
     for action in runs:
         asserts.true(env, "build" in action.argv, "the runner's build command: %s" % action.argv)
         outputs = [f.basename for f in action.outputs.to_list()]
-        asserts.equals(env, ["hook_library.hook"], outputs, "the hook output directory")
+        asserts.equals(env, ["hook_library.hook", "hook_library.hook.unused_inputs"], outputs, "the hook output directory, and the sources the hook did not read")
     return analysistest.end(env)
 
 # Pinned to Linux: on an Apple target the hook neither compiles nor runs
