@@ -30,6 +30,7 @@ load("//dart/private:dart_binary.bzl", _dart_binary = "dart_binary")
 load("//dart/private:dart_code_asset.bzl", _dart_code_asset = "dart_code_asset")
 load("//dart/private:dart_fix.bzl", _dart_fix = "dart_fix")
 load("//dart/private:dart_format.bzl", _dart_format = "dart_format")
+load("//dart/private:build_settings.bzl", "OPTLAB_HUB_KEYS")
 load("//dart/private:dart_library.bzl", _dart_library = "dart_library")
 load("//dart/private:dart_link_hook.bzl", _dart_link_hook = "dart_link_hook")
 load("//dart/private:dart_package_member.bzl", _dart_package_member = "dart_package_member")
@@ -58,6 +59,8 @@ def dart_library(name, **kwargs):
       **kwargs: The `dart_library` rule's attributes.
     """
     project_language_version(kwargs, project_of(PROJECTS))
+    if "++flutter+" in native.repository_name():
+        kwargs["env_keys"] = OPTLAB_HUB_KEYS
     _dart_library(name = name, **kwargs)
 
 def dart_binary(name, **kwargs):

@@ -300,6 +300,55 @@ native_defines_reset = transition(
     outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
 )
 
+def _read_env_impl(settings, attr):
+    defines = settings[EXECUTABLE_DEFINES_SETTING]
+    if defines and "*" not in attr.env_keys and str(settings[EXECUTABLE_DEFINES_FILE_SETTING]) == _NO_DEFINES_FILE:
+        defines = [d for d in defines if d.partition("=")[0] in attr.env_keys]
+    return {
+        EXECUTABLE_DEFINES_SETTING: defines,
+        EXECUTABLE_DEFINES_FILE_SETTING: settings[EXECUTABLE_DEFINES_FILE_SETTING],
+    }
+
+# The incoming transition of a library: out of the executable's environment it keeps the keys the library's
+# closure reads, so a library that reads none of an executable's defines is the same one for every executable.
+# The keys of a library must hold those of each library below it: then whichever way a program reaches a
+# library, it reaches it in one configuration. Values of a defines file are not known here: they stay.
+read_env = transition(
+    implementation = _read_env_impl,
+    inputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+)
+
+READ_ENV_ATTRS = {
+    "env_keys": attr.string_list(
+        doc = "The Dart environment keys (`String.fromEnvironment` and the like) that this package and the ones below it read; `*` for not known.",
+        default = ["*"],
+    ),
+    "_allowlist_function_transition": attr.label(
+        doc = "Function-transition allowlist.",
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
+}
+
+# OPTLAB prototype: a fixed list for every package of a Flutter hub. For real, the repository rule of a package
+# scans its sources and adds the keys of its dependencies' repositories.
+OPTLAB_HUB_KEYS = [
+    "FLUTTER_APP_FLAVOR",
+    "FLUTTER_BUILD_NAME",
+    "FLUTTER_BUILD_NUMBER",
+    "FLUTTER_CHANNEL",
+    "FLUTTER_DART_VERSION",
+    "FLUTTER_ENABLED_FEATURE_FLAGS",
+    "FLUTTER_ENGINE_REVISION",
+    "FLUTTER_FRAMEWORK_REVISION",
+    "FLUTTER_GIT_URL",
+    "FLUTTER_VERSION",
+    "flutter.dart_plugin_registrant",
+    "flutter.memory_allocations",
+    "flutter.inspector.structuredErrors",
+    "flutter.benchmarks.force_disable_snapshot",
+]
+
 _VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
 _IS_EXEC = "//command_line_option:is exec configuration"
 _TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, _VM_PRODUCT_SETTING]

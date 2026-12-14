@@ -50,6 +50,7 @@ artifacts:
 """
 
 load("@flutter_projects//:index.bzl", "PROJECTS")
+load("@rules_dart//dart:utils.bzl", "OPTLAB_HUB_KEYS")
 load("//flutter/private:flutter_aot_target.bzl", _flutter_aot_target = "flutter_aot_target")
 load("//flutter/private:flutter_application.bzl", _flutter_application = "flutter_application")
 load("//flutter/private:flutter_bundle.bzl", "project_pub_packages", _flutter_pub_packages = "flutter_pub_packages")
@@ -157,6 +158,8 @@ def flutter_library(name, **kwargs):
             kwargs["data"] = data + pubspec
     project_language_version(kwargs, PROJECTS)
     l10n_attach(name, kwargs, PROJECTS)
+    if "++flutter+" in native.repository_name():
+        kwargs["env_keys"] = OPTLAB_HUB_KEYS
     _flutter_library(name = name, **kwargs)
 
 flutter_native_library = _flutter_native_library
