@@ -103,3 +103,13 @@ tests_ab() {
 }
 # same A B WHAT: says that two files or trees are identical; anything else makes the run red.
 same() { if diff -r "$1" "$2" >"$OUT/same.diff" 2>&1; then say "$3: identical"; else bad "$3: A and B differ"; head -20 "$OUT/same.diff" | cut -c1-300; fi; }
+# format_head SDK: formats the Dart files this branch changes, before anything is built from them. The patch is printed and kept, to be committed as it is.
+# The same formatter and language version must leave main's copy of each file alone, or the settings are wrong.
+format_head() {
+  local lv f; lv=$(cut -d. -f1,2 "$1/version"); say "formatter: Dart $(cat "$1/version"), language version $lv"
+  for f in $(git -C "$HEAD" diff --name-only --diff-filter=M "$(git -C "$BASE" rev-parse HEAD)" HEAD -- 'rules_*.dart'); do
+    "$1/bin/dart" format --output=none --set-exit-if-changed --language-version="$lv" "$BASE/$f" || { bad "the formatter changes main's $f"; return 0; }
+    "$1/bin/dart" format --language-version="$lv" "$HEAD/$f"
+  done
+  git -C "$HEAD" diff -- 'rules_*.dart' | tee "$OUT/format.patch"; say "format.patch: $(wc -l <"$OUT/format.patch") lines"
+}

@@ -366,10 +366,8 @@ bool _isDecimal(String text) =>
     text.codeUnits.every((int u) => u >= 0x30 && u <= 0x39);
 
 /// The offset-walk tar scan state: the input cursor, and the pending and
-/// global name records. One instance scans one tar stream. The default
-/// constructor preloads whole bytes (end of input from the start, exactly the
-/// old whole-buffer scan); [_TarScan.streaming] starts empty and suspends
-/// until fed.
+/// global name records. One instance scans one tar stream: it starts empty and
+/// suspends until fed.
 class _TarScan {
   final _Cursor _cursor = _Cursor();
   bool _finished = false;

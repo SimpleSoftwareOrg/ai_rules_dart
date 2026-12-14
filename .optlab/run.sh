@@ -4,8 +4,9 @@ set -euo pipefail
 . "$GITHUB_WORKSPACE/head/.optlab/lib.sh"
 DL="$BASE/rules_dart/e2e/build_runner/pubspec.lock"; FL="$BASE/rules_flutter/e2e/android_plugins/pubspec.lock"
 mk_dart "$SCR/a" "$BASE" "$DL"; mk_dart "$SCR/b" "$HEAD" "$DL"; mk_flutter "$SCR/f" "$BASE" "$FL"
-for v in a b f; do (cd "$SCR/$v" && bazel query 'labels(actual, @h0//:all)' >/dev/null); done
 OA=$(ob "$SCR/a"); OB=$(ob "$SCR/b")
+(cd "$SCR/a" && bazel query 'labels(actual, @h0//:all)' >/dev/null); format_head "$(ls -d "$OA"/external/*dart+dart_linux-x64)"
+for v in b f; do (cd "$SCR/$v" && bazel query 'labels(actual, @h0//:all)' >/dev/null); done
 apart "$SCR/a" "$SCR/b"
 sc() { ls "$1"/external/*dart_pub_scanner/scanner; }
 SA=$(sc "$OA"); SB=$(sc "$OB"); RT=$(ls "$OA"/external/*dart+dart_linux-x64/bin/dartaotruntime)
