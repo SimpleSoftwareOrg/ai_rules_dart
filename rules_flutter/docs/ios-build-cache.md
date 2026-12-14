@@ -1,4 +1,24 @@
-# A cache for the iOS build
+# A fast first iOS or macOS build
+
+## Two settings that make the first build shorter
+
+In the `.bazelrc` of your workspace:
+
+```
+# apple_support lists every header below Xcode in a module map, which every C, C++ and Objective-C
+# compile of a Mac reads, for the `layering_check` feature of C++ targets. Without the list:
+common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
+# rules_swift's worker and its C++ libraries, which a first build compiles, without optimisation:
+build --host_per_file_copt=.*/(abseil-cpp|rules_swift|protobuf|nlohmann_json|upb|zlib)[^/]*/.*\.(cc|cpp|c)$@-O0,-g0
+```
+
+A build of one `swift_library` from nothing, on a GitHub `macos-26` runner (3 CPUs): 464 s with neither,
+58 s with the first, 44 s with both. The outputs are the same files, and an edit takes as long as before.
+The first line gives up one check: a C++ target with `features = ["layering_check"]` is no longer checked
+on a Mac. The feature is off by default. Set the lines from the first build on: adding them later
+builds the tools once more.
+
+## A cache for the iOS build
 
 The first clean iOS build in a new output base compiles the Swift worker (`swift_library`'s worker from
 rules_swift, with its C++ dependencies) from source. The release archives

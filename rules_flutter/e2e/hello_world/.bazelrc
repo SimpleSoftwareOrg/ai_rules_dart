@@ -9,6 +9,10 @@ common --tool_java_runtime_version=remotejdk_25
 common --@rules_flutter//flutter:extra_dart_defines=E2E_FLAG=from_flag
 common --@rules_flutter//flutter:extra_dart_defines=E2E_WINNER=flag
 
+# A shorter first build on a Mac: docs/ios-build-cache.md.
+common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
+build --host_per_file_copt=.*/(abseil-cpp|rules_swift|protobuf|nlohmann_json|upb|zlib)[^/]*/.*\.(cc|cpp|c)$@-O0,-g0
+
 try-import %workspace%/.bazelrc.user
 
 # `dart analyze` and the `dart format` check run as an aspect over every Dart
