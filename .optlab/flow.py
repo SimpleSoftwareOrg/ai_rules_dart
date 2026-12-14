@@ -5,7 +5,7 @@ name, flow, rounds = sys.argv[1], sys.argv[2], int(sys.argv[3]); arms = [a.split
 ASPECT = ["--aspects=@rules_dart//dart:analyze.bzl%dart_analyze", "--output_groups=" + os.environ.get("GROUPS_", "+dart_analyze,+dart_format")]
 TARGETS = os.environ.get("TARGETS", "//...").split()
 def bz(ws, *a, check=True):
-    r = subprocess.run(["bazel", "--host_jvm_args=-Xmx3500m", *a], cwd=ws, capture_output=True, text=True)
+    r = subprocess.run(["bazel", "--host_jvm_args=-Xmx2500m", *a], cwd=ws, capture_output=True, text=True)
     if check and r.returncode: print(r.stderr[-4000:]); sys.exit(f"bazel {a[0]} failed in {ws}")
     return r
 n = [0]
