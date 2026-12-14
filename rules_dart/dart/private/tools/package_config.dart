@@ -29,6 +29,9 @@ import 'dart:io';
 /// they describe at the path its `--packages-file` names.
 const _recordFlag = '--record';
 
+/// A file of the arguments that grow with the closure: its records and outlines.
+const _closureFlag = '--closure-file';
+
 /// The worker request's package config path.
 const _packagesFlag = '--packages-file';
 
@@ -104,13 +107,23 @@ String buildPackageConfig(List<PackageRecord> records, String scheme) {
 ) {
   final rest = <String>[];
   final records = <PackageRecord>[];
-  for (var i = 0; i < args.length; i++) {
-    if (args[i] == _recordFlag && i + 1 < args.length) {
-      records.add(parsePackageRecord(args[++i]));
-    } else {
-      rest.add(args[i]);
+  void take(List<String> args) {
+    for (var i = 0; i < args.length; i++) {
+      if (args[i] == _recordFlag && i + 1 < args.length) {
+        records.add(parsePackageRecord(args[++i]));
+      } else {
+        rest.add(args[i]);
+        // The closure's own arguments are in a file, which stays named: the
+        // compile says whether it counts as used.
+        if (args[i] == _closureFlag && i + 1 < args.length) {
+          rest.add(args[++i]);
+          take(File(args[i]).readAsLinesSync());
+        }
+      }
     }
   }
+
+  take(args);
   if (records.isEmpty) return (args: args, config: null);
   final int file = rest.indexOf(_packagesFlag);
   final int scheme = rest.indexOf(_schemeFlag);

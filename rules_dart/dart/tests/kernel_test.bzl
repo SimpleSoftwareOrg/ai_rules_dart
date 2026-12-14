@@ -1095,6 +1095,17 @@ _library_digests_test = analysistest.make(
     config_settings = pruned_inputs_settings(),
 )
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _outline_publish_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
@@ -1103,7 +1114,7 @@ def _outline_publish_test_impl(ctx):
     # The compile writes the outline to a private directory...
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
-    argv = kernel_actions[0].argv
+    argv = _request_argv(actions, kernel_actions[0])
     at = argv.index("--output-outline") if "--output-outline" in argv else -1
     asserts.true(env, at >= 0 and argv[at + 1].endswith(pkg + "/part_lib.koutline.raw"), "the compile writes the outline to <name>.koutline.raw")
 
@@ -1135,7 +1146,7 @@ def _closed_outline_test_impl(ctx):
     env = analysistest.begin(ctx)
     kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
-    argv = kernel_actions[0].argv
+    argv = _request_argv(analysistest.target_actions(env), kernel_actions[0])
     pkg = "dart/tests/closed_outline_fixture"
     kmods = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--input-kmod"]
     declared = [f.short_path for f in kernel_actions[0].inputs.to_list()]

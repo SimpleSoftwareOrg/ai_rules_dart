@@ -101,6 +101,7 @@ load(
     _no_kernel_module = "no_kernel_module",
     _package_of_source = "package_of_source",
     _shared_source_scan_needed = "shared_source_scan_needed",
+    _write_closure_file = "write_closure_file",
 )
 load(
     "//dart/private:dart_library.bzl",
@@ -252,6 +253,7 @@ dep_kernels_or_none = _dep_kernels_or_none
 no_kernel_module = _no_kernel_module
 kernel_module_action = _kernel_module_action
 kernel_link_action = _kernel_link_action
+write_closure_file = _write_closure_file
 library_kernel_info = _library_kernel_info
 modular_executable_kernel = _modular_executable_kernel
 modular_executable_tools = _modular_executable_tools

@@ -403,6 +403,17 @@ _inspect_aspect = aspect(
     doc = "Exposes the actions of the target, the kernel module aspect's among them.",
 )
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _library_digests_test_impl(ctx):
     """The aspect's module of `:a` writes its library digests and reads those of `:b`, `:c` and `:d`."""
     env = analysistest.begin(ctx)
@@ -419,7 +430,7 @@ def _library_digests_test_impl(ctx):
     if not compiles or digests == None:
         return analysistest.end(env)
     action = compiles[0]
-    argv = action.argv
+    argv = _request_argv(target[_ActionsInfo].actions, action)
     asserts.false(env, "--write-closure" in argv, "a module writes no closure unless closed outlines are on")
     asserts.equals(env, None, getattr(target[FlutterKernelModuleInfo].kernel_info, "outline_inputs", None), "it sets no outline_inputs")
 
@@ -479,7 +490,7 @@ def _closed_outlines_test_impl(ctx):
     asserts.equals(env, 1, len(compiles), "the aspect compiles one module of :a")
     if not compiles:
         return analysistest.end(env)
-    argv = compiles[0].argv
+    argv = _request_argv(target[_ActionsInfo].actions, compiles[0])
     asserts.true(env, "--write-closure" in argv, "the compile writes its closure: %s" % argv)
     kmods = sorted([argv[i + 1].split("/")[-1] for i in range(len(argv) - 1) if argv[i] == "--input-kmod"])
     asserts.equals(env, ["b.flutter.koutline", "c.flutter.koutline", "d.flutter.koutline"], kmods, "it names the direct dependencies' outlines only")

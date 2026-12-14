@@ -20,6 +20,17 @@ def _chain_modular_test_impl(ctx):
 
 _chain_modular_test = analysistest.make(_chain_modular_test_impl)
 
+def _request_argv(actions, action):
+    """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`, which the worker reads in place."""
+    argv = action.argv
+    if "--closure-file" not in argv:
+        return argv
+    path = argv[argv.index("--closure-file") + 1]
+    for a in actions:
+        if a.content != None and [f for f in a.outputs.to_list() if f.path == path]:
+            return argv + a.content.split("\n")
+    fail("no action writes %s" % path)
+
 def _chain_no_config_action_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
@@ -27,7 +38,7 @@ def _chain_no_config_action_test_impl(ctx):
     asserts.equals(env, 0, len(config_actions), "no process per library writes the package config")
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "the library registers one module action")
-    argv = kernel_actions[0].argv
+    argv = _request_argv(actions, kernel_actions[0])
     records = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--record"]
     names = [r.split("|")[0] for r in records]
     asserts.equals(env, sorted(ctx.attr.want_packages), sorted(names), "the module worker request names the packages its sources may import")

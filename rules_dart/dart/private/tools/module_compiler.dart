@@ -173,11 +173,8 @@ class Request {
           defineFiles.add(value(++i));
         case '--input-kmod':
           inputModules.add(value(++i));
-        case '--input-kmods-file':
-          final String path = inputModulesFile = value(++i);
-          inputModules.addAll(
-            File(path).readAsLinesSync().where((line) => line.isNotEmpty),
-          );
+        case '--closure-file':
+          inputModulesFile = value(++i);
         case '--write-closure':
           writeClosure = true;
         case '--static-outline':
@@ -357,7 +354,7 @@ class Request {
   /// The outline directory of each dependency module.
   final List<String> inputModules = [];
 
-  /// The file that names them (`--input-kmods-file`), or null. A module that
+  /// The file that names them and the package records (`--closure-file`, read by `takePackageConfig`), or null. A module that
   /// left nothing out names it as unused: a module that joins the closure
   /// and that it did not need changes nothing.
   String? inputModulesFile;
