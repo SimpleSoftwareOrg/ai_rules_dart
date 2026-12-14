@@ -1,5 +1,6 @@
 # Helpers of lane L2. One repository cache for all servers; the rules checkout is $BASE (arms: patches applied to it, built, reverted).
 OUT="$GITHUB_WORKSPACE/optlab-out"; REPLAY="$HEAD/.optlab/replay.py"; TOOLS="$RUNNER_TEMP/tools"; mkdir -p "$TOOLS" "$OUT"
+sed -i '/output_base/d' ~/.bazelrc  # one output base per workspace: setup-bazel names one for all
 echo "common --repository_cache=$RUNNER_TEMP/repo-cache" >> ~/.bazelrc
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
 # build_tool ARM [PATCH...]: the analyzer_summary snapshot of main with the patches, as $TOOLS/ARM.aot
