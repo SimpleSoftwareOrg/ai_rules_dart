@@ -48,35 +48,53 @@ Map<String, String> stagedLibDirs(
   required RunfilesView runfiles,
 }) {
   final dirs = <String, String>{};
+  final String? tree = runfiles.directory;
+  // The manifest is read once for all the packages the tree does not hold.
+  Map<String, String>? listed;
   for (final root in roots) {
     if (dirs.containsKey(root.name)) continue;
     final String rpath = libRunfilesPath(root, workspace);
-    final String? dir = _lookupLibDir(rpath, runfiles);
+    final candidate = '$tree/$rpath';
+    final String? dir = tree != null && Directory(candidate).existsSync()
+        ? candidate
+        : (listed ??= _manifestLibDirs({
+            for (final root in roots) libRunfilesPath(root, workspace),
+          }, runfiles.manifest))[rpath];
     if (dir != null) dirs[root.name] = dir;
   }
   return dirs;
 }
 
-String? _lookupLibDir(String rpath, RunfilesView runfiles) {
-  final String? tree = runfiles.directory;
-  if (tree != null) {
-    final candidate = '$tree/$rpath';
-    if (Directory(candidate).existsSync()) return candidate;
-  }
-  final below = '$rpath/';
-  for (final String line in runfiles.manifest) {
+/// The real directory of each of the `lib/` runfiles paths [wanted] that
+/// [manifest] lists, or lists a file below, by the first such entry.
+Map<String, String> _manifestLibDirs(
+  Set<String> wanted,
+  List<String> manifest,
+) {
+  final dirs = <String, String>{};
+  for (final String line in manifest) {
     final ({String path, String real})? entry = parseManifestLine(line);
     if (entry == null) continue;
     final String key = entry.path;
     final String real = entry.real;
-    if (key == rpath && Directory(real).existsSync()) return real;
-    if (key.startsWith(below) && key.length > below.length) {
+    if (wanted.contains(key) &&
+        !dirs.containsKey(key) &&
+        Directory(real).existsSync()) {
+      dirs[key] = real;
+    }
+    for (
+      int at = key.indexOf('/lib/');
+      at >= 0;
+      at = key.indexOf('/lib/', at + 1)
+    ) {
+      final String lib = key.substring(0, at + 4);
+      final int suffix = key.length - lib.length - 1;
+      if (suffix == 0 || !wanted.contains(lib)) continue;
       // The real path ends in the same suffix as the key below `lib/`.
-      final int suffix = key.length - below.length;
-      return real.substring(0, real.length - suffix - 1);
+      dirs[lib] ??= real.substring(0, real.length - suffix - 1);
     }
   }
-  return null;
+  return dirs;
 }
 
 /// The `package_config.json` text mapping each package in [libDirs] to its
