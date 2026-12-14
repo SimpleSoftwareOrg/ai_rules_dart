@@ -237,20 +237,15 @@ class Pin {
       for (final Evaluated e in results.values)
         if (e.manifest != null) e.identity: e.manifest,
     };
-    for (final String name in plugins.keys.toList()..sort()) {
+    final evaluatedPlugins =
+        <String, ({Map<String, Object?> dump, Map<String, Object?>? own})>{};
+    final List<String> pluginNames = plugins.keys.toList()..sort();
+    await _pool(pluginNames, jobs, (String name) async {
       final String dir = plugins[name]!;
-      final root = '$pubRootPrefix$name';
-      roots[root] = p.relative(dir, from: pluginDirs[name]);
-      final List<String> files = manifestFilesIn(dir);
-      for (final file in files) {
-        manifests['$root/${p.join(roots[root]! as String, file)}'] = fileSha(
-          p.join(dir, file),
-        );
-      }
       final key = sha256
           .convert(
             utf8.encode(
-              'plugin|v3|$toolVersion|$name|${files.map((f) => '$f=${fileSha(p.join(dir, f))}').join(',')}|$hostKey',
+              'plugin|v3|$toolVersion|$name|${manifestFilesIn(dir).map((f) => '$f=${fileSha(p.join(dir, f))}').join(',')}|$hostKey',
             ),
           )
           .toString();
@@ -275,6 +270,22 @@ class Pin {
         cache.writeAsStringSync(jsonEncode({'dump': dump, 'own': own}));
         evaluatedCount++;
       }
+      evaluatedPlugins[name] = (dump: dump, own: own);
+    });
+    for (final String name in pluginNames) {
+      final String dir = plugins[name]!;
+      final root = '$pubRootPrefix$name';
+      roots[root] = p.relative(dir, from: pluginDirs[name]);
+      final List<String> files = manifestFilesIn(dir);
+      for (final file in files) {
+        manifests['$root/${p.join(roots[root]! as String, file)}'] = fileSha(
+          p.join(dir, file),
+        );
+      }
+      final ({Map<String, Object?> dump, Map<String, Object?>? own}) evaluated =
+          evaluatedPlugins[name]!;
+      final Map<String, Object?> dump = evaluated.dump;
+      final Map<String, Object?>? own = evaluated.own;
       wanted[name] = _pluginProducts(dump);
       pluginPackageNames.add('${dump['name']}'.toLowerCase());
       if (own != null) ownPackages[name] = own;
