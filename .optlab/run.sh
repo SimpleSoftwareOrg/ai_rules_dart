@@ -14,4 +14,4 @@ say "outputs: $(wc -l < "$OUT/outputs-base.txt") files, $(diff "$OUT/outputs-bas
 # Nothing undeclared is read: the same actions, each in a sandbox of its own.
 (cd "$W/s1-small" && bazel clean && bazel build --noshow_progress --strategy=DartAnalyze=linux-sandbox --strategy=DartAnalyzerSummary=linux-sandbox "${X[@]}" //l0/... //l1/... 2>&1 | grep -E 'ERROR|error|INFO' | tail -8; bazel shutdown) | tee -a "$GITHUB_STEP_SUMMARY"
 cd "$GITHUB_WORKSPACE/arm-s13/rules_dart"; say "tests of s1 and s3 together"
-bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("analy|aot_tools|fix", tests(//dart/tests/...))' 2>/dev/null | head -100) 2>&1 | grep -vE ' PASSED in ' | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
+bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("analy|aot_tools|fix", tests(//dart/tests/...) except attr(tags, "manual", tests(//dart/tests/...)))' 2>/dev/null | head -100) 2>&1 | grep -vE ' PASSED in ' | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
