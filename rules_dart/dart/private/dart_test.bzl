@@ -37,9 +37,9 @@ load(
     "dart_kernel_module_aspect",
     "entry_source_uri",
     "entry_sources",
+    "linked_kernels",
     "modular_executable_kernel",
     "modular_executable_tools",
-    "test_vm_kernel",
 )
 load("//dart/private:dart_test_runner.bzl", "DartTestKernelInfo")
 load(
@@ -336,7 +336,7 @@ def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, use_
         tools,
         entry_sources(entry_files + ctx.files.srcs),
         own.packages,
-        [test_vm_kernel(dep[DartKernelInfo]) for dep in ctx.attr.deps],
+        linked_kernels(ctx.attr.deps),
         dill,
         kernel_compile_settings(product = False),
         kernel_link_options(use_base_dill = use_base_dill),
@@ -520,6 +520,11 @@ custom executor) without loading their native libraries at runtime: no build hoo
     "_allowlist_function_transition": attr.label(
         doc = "Allowlist target permitting the Starlark function transition this rule applies. Defaults to `@bazel_tools//tools/allowlists/function_transition_allowlist`.",
         default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
+    "kernel_vm": attr.string(
+        doc = "Read by the module aspect: a test links modules compiled with `dart.vm.product` false.",
+        default = "test",
+        values = ["test"],
     ),
 } | _TEST_COMMON_ATTRS
 

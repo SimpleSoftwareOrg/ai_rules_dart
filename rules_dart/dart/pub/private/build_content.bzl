@@ -45,6 +45,7 @@ dart_test_runner_main(name = "test_runner_main")
 dart_binary(
     name = "test_runner",
     compile_mode = "kernel",
+    kernel_vm = "test",
     main = ":test_runner_main",
     deps = [":{library}"],
 )
@@ -233,6 +234,7 @@ dart_test_runner_main(name = "test_runner_main")
 dart_binary(
     name = "test_runner",
     compile_mode = "kernel",
+    kernel_vm = "test",
     main = ":test_runner_main",
     deps = ["{merged}"],
 )

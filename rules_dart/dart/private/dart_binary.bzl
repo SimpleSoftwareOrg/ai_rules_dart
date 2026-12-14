@@ -608,6 +608,11 @@ The `dart compile` mode. Determines the output format:
             default = "exe",
             values = ["exe", "aot-snapshot", "kernel", "jit-snapshot", "auto"],
         ),
+        "kernel_vm": attr.string(
+            doc = "Which library modules a linking binary takes: `product`, or `test` (`dart.vm.product` false), for the `package:test` runner, which shares them with the tests it runs.",
+            default = "product",
+            values = ["product", "test"],
+        ),
         "dart_compile_flags": attr.string_list(
             doc = """\
 Extra compiler flags, appended after the compilation-mode defaults so they can override them (e.g., `--extra-gen-snapshot-options=--optimization_level=3`).
