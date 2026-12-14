@@ -127,12 +127,17 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages):
       The `<name>.coverage_map.json` File.
     """
     out = ctx.actions.declare_file(ctx.label.name + ".coverage_map.json")
+    unused = ctx.actions.declare_file(ctx.label.name + ".coverage_map.unused")
     maps = forward_origins(ctx.attr.deps).maps
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
     args.add("--coverage-map")
     args.add(out.path)
+
+    # The map names the sources and holds nothing of what is in them, so the
+    # action runs again when a source comes or goes, not when one is edited.
+    args.add("--unused-inputs", unused)
     args.add_all(packages, map_each = _package_record)
     args.add_all(maps, before_each = "--origin-map")
     for srcs in [dep_srcs, own_files]:
@@ -146,7 +151,8 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages):
             direct = copy_tc.launch.inputs + own_files,
             transitive = [maps, dep_srcs],
         ),
-        outputs = [out],
+        outputs = [out, unused],
+        unused_inputs_list = unused,
         mnemonic = "DartCoverageMap",
         progress_message = "Mapping coverage sources of %{label}",
         toolchain = _COPY_TOOLCHAIN_TYPE,

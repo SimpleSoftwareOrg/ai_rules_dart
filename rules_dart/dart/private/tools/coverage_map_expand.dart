@@ -7,6 +7,8 @@
 // `dart/private/coverage_map.bzl` writes, after the `--coverage-map` tag:
 //
 //   <out>                                  where to write the finished map
+//   --unused-inputs <file>                 where to list the sources outside every
+//                                          `--dir`: named here, never opened
 //   --package <name> <prefix> <lib_root>   a package the compile resolves against;
 //                                          <prefix> is its `lib/` short path
 //   --origin-map <file>                    a `dart_source_set` origin map, once per set
@@ -75,9 +77,13 @@ class CoverageMapRequest {
     required this.originMaps,
     required this.dirs,
     required this.files,
+    this.unusedInputs,
   });
 
   final String out;
+
+  /// Where to list the declared sources the map does not depend on, or null.
+  final String? unusedInputs;
   final List<PackageRoot> packages;
   final List<String> originMaps;
   final List<SourceDir> dirs;
@@ -99,9 +105,12 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
   final originMaps = <String>[];
   final dirs = <SourceDir>[];
   final files = <MemberFile>[];
+  String? unusedInputs;
   while (i < lines.length) {
     final String tag = next();
     switch (tag) {
+      case '--unused-inputs':
+        unusedInputs = next();
       case '--package':
         packages.add(
           PackageRoot(name: next(), libPrefix: next(), libRoot: next()),
@@ -130,6 +139,7 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
     originMaps: originMaps,
     dirs: dirs,
     files: files,
+    unusedInputs: unusedInputs,
   );
 }
 
@@ -257,6 +267,7 @@ void writeCoverageMap(List<String> lines) {
       plainEntries(packages: request.packages, files: request.files),
     );
     File(request.out).writeAsStringSync(jsonEncode(entries));
+    _writeUnusedInputs(request, request.files);
     return;
   }
   final origins = <String, String>{};
@@ -273,6 +284,15 @@ void writeCoverageMap(List<String> lines) {
     ...expandDirectories(dirs: request.dirs, files: inDir, origins: origins),
   };
   File(request.out).writeAsStringSync(jsonEncode(entries));
+  _writeUnusedInputs(request, plain);
+}
+
+void _writeUnusedInputs(CoverageMapRequest request, List<MemberFile> files) {
+  if (request.unusedInputs case final String path) {
+    File(path).writeAsStringSync([
+      for (final MemberFile file in files) '${file.path}\n',
+    ].join());
+  }
 }
 
 /// [map] in key order, which is how the analysis-time `json.encode` wrote the
