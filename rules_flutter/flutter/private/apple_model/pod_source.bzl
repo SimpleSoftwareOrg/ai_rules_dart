@@ -32,12 +32,15 @@ def _drop_build_files(ctx, top):
         directory = todo.pop()
         here = str(directory.realpath)
         for child in directory.readdir():
+            named = child.basename in _BUILD_FILES
+            if not named and not child.is_dir:
+                continue
             if str(child.realpath) != here + "/" + child.basename:
                 # A symbolic link: what it names is walked where it lies, or is not of this source.
                 continue
             if child.is_dir:
                 todo.append(child)
-            elif child.basename in _BUILD_FILES:
+            else:
                 ctx.delete(child)
     fail("apple_model: %s holds more directories than these rules walk" % ctx.name)
 
@@ -87,6 +90,10 @@ def _pod_source_impl(ctx):
 
     ctx.file("model.bzl", "MODEL = json.decode(%s)\n" % repr(ctx.attr.spec))
     ctx.file("BUILD.bazel", _BUILD.format(model = ctx.attr.model))
+
+    # Pinned by hash or commit, so one extraction serves every output base. A podspec's own script
+    # (`prepare_command`) can read anything, so its result is not shared.
+    return ctx.repo_metadata(reproducible = not any([pod["features"].get("prepare_command") for pod in spec["pods"].values()]))
 
 pod_source = repository_rule(
     doc = "One source of the pin (an archive, a git commit or a pub archive) and the targets of its pods.",
