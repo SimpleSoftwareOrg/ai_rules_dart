@@ -1,37 +1,52 @@
 #!/usr/bin/env bash
-# Survey: where the time of a pub fetch and of an extension re-evaluation goes.
+# Repositories that never enter Bazel's repo contents cache: Maven artifacts of the Android model, pub cycles, the hub index, yaml2json.
 set -euo pipefail
 . "$GITHUB_WORKSPACE/head/.optlab/lib.sh"
-prof() { (cd "$1" && shift && local n="$1" && shift && bazel "$@" --profile="$OUT/$n.profile.gz" >"$SCR/$n.out" 2>"$SCR/$n.err" || { tail -50 "$SCR/$n.err"; exit 1; }; grep -iE "elapsed|Evaluat" "$SCR/$n.err" | tail -2 || true); }
-survey() {
-  local tag="$1" ws="$2"
-  say "## $tag"
-  local t0=$SECONDS; prof "$ws" $tag-cold query 'labels(actual, @h0//:all)'; say "cold (network, SDK included): $((SECONDS - t0)) s; $(wc -l <"$SCR/$tag-cold.out") targets"
-  local O; O=$(ob "$ws")
-  du -sm "$O"/external/* 2>/dev/null | sort -rn | head -25 | tee -a "$OUT/$tag-sizes.txt" || true
-  for r in "$O"/external/*h0__*/; do echo "$(find "$r" -type f | wc -l) $(du -sk "$r" | cut -f1) $(basename "$r")"; done | sort -rn >"$OUT/$tag-spokes.txt"
-  for m in "$O"/external/*.marker; do echo "$(grep -cE '^(FILE|DIRENTS|DIRTREE|ENV|REPO_MAPPING)' "$m" || true) $(basename "$m")"; done | sort -rn >"$OUT/$tag-markers.txt"
-  cp "$(ls "$O"/external/@*h0__*.marker | head -1)" "$OUT/$tag-one.marker" || true
-  cp "$ws/MODULE.bazel.lock" "$OUT/$tag-MODULE.bazel.lock"
-  say "spokes: $(wc -l <"$OUT/$tag-spokes.txt"), files $(awk '{s+=$1} END{print s}' "$OUT/$tag-spokes.txt"), KB $(awk '{s+=$2} END{print s}' "$OUT/$tag-spokes.txt"); lockfile $(wc -c <"$ws/MODULE.bazel.lock") bytes; markers $(wc -l <"$OUT/$tag-markers.txt") with $(awk '{s+=$1} END{print s}' "$OUT/$tag-markers.txt") recorded inputs"
-  for i in 1 2 3; do
-    (cd "$ws" && bazel shutdown); chmod -R u+w "$O"/external/*h0__* ; rm -rf "$O"/external/*h0__* "$O"/external/@*h0__*
-    (cd "$ws" && bazel info release >/dev/null 2>&1)
-    local a=$(date +%s.%N); prof "$ws" $tag-spokes$i query 'labels(actual, @h0//:all)'; say "spokes again, archives in the repository cache: $(echo "$(date +%s.%N) - $a" | bc) s"
-  done
-  for i in 1 2 3; do
-    (cd "$ws" && bazel shutdown && bazel info release >/dev/null 2>&1)
-    local a=$(date +%s.%N); prof "$ws" $tag-restart$i query 'labels(actual, @h0//:all)'; say "server restarted, nothing fetched: $(echo "$(date +%s.%N) - $a" | bc) s"
-  done
-  local lock; lock="$ws/h0/pubspec.lock"; [ -f "$lock" ] || lock="$ws/pubspec.lock"
-  for i in 1 2 3; do
-    echo "# salt $i" >>"$lock"
-    local a=$(date +%s.%N); prof "$ws" $tag-lockedit$i query 'labels(actual, @h0//:all)'; say "comment added to the lock: $(echo "$(date +%s.%N) - $a" | bc) s"
-  done
-  local a=$(date +%s.%N); prof "$ws" $tag-noop query 'labels(actual, @h0//:all)'; say "no-op: $(echo "$(date +%s.%N) - $a" | bc) s"
-  (cd "$ws" && bazel shutdown)
+. "$HEAD/.optlab/sections.sh"
+T="$HEAD/.optlab/life.py"; E=rules_flutter/e2e/android_plugins; CC="$SCR/rc"; DC="$SCR/dc"
+sdk() { RUNNER_OS=Linux NDK_VERSION=28.2.13676358 PACKAGES="platforms;android-34 platforms;android-35 platforms;android-36 build-tools;36.0.0" ATTEMPT_SECONDS=300 ATTEMPTS=2 bash "$BASE/rules_flutter/.github/actions/android-ndk/install.sh"; }
+conf() { # DIR OUTPUT_BASE: Bazel's own default for the contents cache (inside the repository cache), one repository cache for both sides
+  printf 'startup --output_base=%s\ncommon --repository_cache=%s\ncommon --noshow_progress --disk_cache=\ncommon --downloader_config=%s\n' "$2" "$CC" "$BASE/rules_flutter/.github/actions/android-ndk/maven-mirror.cfg" >"$1/.bazelrc.user"; }
+A="$BASE/$E"; B="$HEAD/$E"; OA="$SCR/ob-a"; OB="$SCR/ob-b"
+AN="build --nobuild -c dbg //:app_apk"
+wipe() { (cd "$1" && bazel shutdown) >/dev/null 2>&1 || true; chmod -R u+w "$2" 2>/dev/null || true; rm -rf "$2"; }
+cat >"$SCR/wipe.sh" <<'P'
+(cd "$1" && bazel shutdown) >/dev/null 2>&1 || true; chmod -R u+w "$2" 2>/dev/null || true; rm -rf "$2"; sync
+P
+size() { du -sm "$1/external" 2>/dev/null | cut -f1; }
+fill() { # both caches filled once, then what a new output base does on each side
+  local v d o; for v in a b; do [ $v = a ] && { d="$A"; o="$OA"; } || { d="$B"; o="$OB"; }
+    conf "$d" "$o"; (cd "$d" && full "fill-$v" bazel $AN); say "$v: repository cache $(du -sm "$CC" | cut -f1) MB, contents cache $(du -sm "$CC/contents" 2>/dev/null | cut -f1) MB"
+    wipe "$d" "$o"; echo '{}' >"$SCR/m0"
+    (cd "$d" && full "new-$v" bazel $AN --noslim_profile --experimental_profile_include_target_label --profile="$OUT/new-$v.gz"); python3 "$T" marks "$o" "$SCR/m-$v"
+    python3 "$T" row "$v: new output base, warm caches" - "$SCR/m0" "$SCR/m-$v" "$OUT/new-$v.gz" | cut -c1-900; say "$v: external/ of the new output base: $(size "$o") MB"
+    python3 - "$SCR/m-$v" <<'P'
+import collections,json,re,sys
+m=json.load(open(sys.argv[1])); c=collections.Counter((re.sub(r"(maven_|dart_pub__|_maven_artifact|\+android_model\+).*",r"\1",k),v[1]) for k,v in m.items())
+for (k,l),n in c.most_common(25): print(f"  {n:4d} {'link into the cache' if l else 'own directory'} {k}")
+P
+  done; apart "$A" "$B"
 }
-mk_dart "$SCR/d" "$BASE" "$BASE/rules_dart/e2e/build_runner/pubspec.lock"
-mk_flutter "$SCR/f" "$BASE" "$BASE/rules_flutter/e2e/android_plugins/pubspec.lock"
-survey dart "$SCR/d"
-survey flutter "$SCR/f"
+speed() {
+  ab --name "e2e/android_plugins, new output base, warm caches, analyse the debug APK" --pairs 8 --warmup 1 --prep-a "bash $SCR/wipe.sh $A $OA" --prep-b "bash $SCR/wipe.sh $B $OB" --a "cd $A && bazel $AN" --b "cd $B && bazel $AN"
+}
+contents() { # every repository of both sides, followed through its link
+  local v o; for v in a b; do [ $v = a ] && o="$OA" || o="$OB"
+    (cd "$o/external" && for r in $(ls -d *android_model+* *dart_yaml2json* *flutter_pub_hubs* *pub_scc* 2>/dev/null | grep -v '\.marker$' | grep -v '+android_model$' | sort); do echo "$r $(cd "$r" && find -L . -type f -printf '%m %p\n' -exec sha256sum {} \; | sort | sha256sum)"; done) >"$SCR/c.$v"; done
+  say "$(wc -l <"$SCR/c.a") repositories compared"; same "$SCR/c.a" "$SCR/c.b" "repository contents and file modes"
+  for v in a b; do [ $v = a ] && o="$A" || o="$B"; (cd "$o" && bazel aquery -c dbg --output=text //:app_apk) 2>"$OUT/aq-$v.log" | sed "s#$SCR/ob-$v#OB#g;s#$GITHUB_WORKSPACE/\(base\|head\)#R#g" >"$SCR/aq.$v"; done; say "action graph: $(grep -c '^action ' "$SCR/aq.a") actions"; same "$SCR/aq.a" "$SCR/aq.b" "action graph"
+}
+apk() { # the APK of each side; the disk cache shows whether B's actions are A's
+  local v d; for v in a b; do [ $v = a ] && d="$A" || d="$B"; (cd "$d" && full "apk-$v" bazel build -c dbg --disk_cache="$DC" //:app_apk); grep -E "processes?:" "$OUT/apk-$v.log" | tail -1
+    (cd "$d" && for f in $(bazel cquery -c dbg --output=files //:app_apk 2>/dev/null); do echo "$(basename "$f") $(sha256sum <"$f")"; done) >"$SCR/apk.$v"; done
+  cat "$SCR/apk.a"; same "$SCR/apk.a" "$SCR/apk.b" "APK"; (cd "$A" && bazel shutdown); (cd "$B" && bazel shutdown)
+}
+units() { tests_ab flutter rules_flutter //flutter/tests/... 'scc|hubs|android_model|pub_package'; (cd "$HEAD/rules_flutter/e2e/pub_scc" && last 40 bazel test --lockfile_mode=off //... && bazel shutdown); }
+smoke_() { python3 -m py_compile "$T"; sdk; }
+SMOKE_LIMIT=400 smoke smoke_
+section fill fill
+section speed speed fill
+section contents contents fill
+section units units
+section apk apk fill
+finish

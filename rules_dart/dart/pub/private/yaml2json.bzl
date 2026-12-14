@@ -95,6 +95,7 @@ def _yaml2json_repository_impl(rctx):
         executable = True,
     )
     rctx.file("BUILD.bazel", 'exports_files(["%s"])\n' % exe)
+    return rctx.repo_metadata(reproducible = True)
 
 yaml2json_repository = repository_rule(
     implementation = _yaml2json_repository_impl,

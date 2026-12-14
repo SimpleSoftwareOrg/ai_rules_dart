@@ -74,6 +74,7 @@ exports_files({exe})
         ctx.file("BUILD.bazel", """package(default_visibility = ["//visibility:public"])
 filegroup(name = "jar", srcs = ["file/{f}"])
 {extra}""".format(f = f, extra = extra))
+    return ctx.repo_metadata(reproducible = True)
 
 maven_artifact = repository_rule(
     doc = "One Maven artifact of the pin, by its sha256, from the first of `urls` that has it.",

@@ -401,6 +401,9 @@ def _flutter_pub_scc_package_impl(ctx):
     apple_aliases = _emit_scc_member_builds(ctx, member_names, parsed)
     _emit_scc_root_build(ctx, member_names, apple_aliases)
 
+    # A path member is linked from the workspace, whose files change under the repository.
+    return ctx.repo_metadata(reproducible = not [m for m in members if m["source"] == "path"])
+
 flutter_pub_scc_package = repository_rule(
     implementation = _flutter_pub_scc_package_impl,
     attrs = {
