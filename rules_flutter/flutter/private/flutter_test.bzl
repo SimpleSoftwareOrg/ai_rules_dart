@@ -450,6 +450,11 @@ _TEST_ATTRS = {
         "package_name",
     )
 } | BUNDLE_ATTRS
+_TEST_ATTRS["_tester_shaders"] = attr.label(
+    doc = "A bundle of nothing for `flutter_tester`: the framework's shaders, compiled once.",
+    default = Label("//flutter/private:tester_shaders"),
+    allow_single_file = True,
+)
 _TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
@@ -545,7 +550,7 @@ _TEST_ATTRS["_library_tags_tool"] = LIBRARY_TAGS_TOOL_ATTR
 _TEST_ATTRS["_tool"] = attr.label(
     doc = "The test runner binary that hosts the `package:test` protocol " +
           "and drives `flutter_tester`, built for the exec configuration.",
-    default = Label("//flutter/private/tools:flutter_test_runner"),
+    default = Label("@rules_flutter_tools//:flutter_test_runner"),
     cfg = "exec",
 )
 

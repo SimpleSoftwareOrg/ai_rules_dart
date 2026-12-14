@@ -1,6 +1,7 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
+load(":flutter_test_assets.bzl", "flutter_test_assets")
 
 # The arm64 simulator platform add-to-app xcframeworks build their simulator
 # slice from. The public `//flutter/platforms` set predates Apple silicon
@@ -1324,6 +1325,13 @@ bzl_library(
         ":local_sdk",
         ":repo_metadata",
     ],
+)
+
+# The framework's shaders compiled for `flutter_tester`, once for every test.
+flutter_test_assets(
+    name = "tester_shaders",
+    package_name = "tester_shaders",
+    visibility = ["//visibility:public"],
 )
 
 # The default of `//flutter:test_assets`: no shared tree, so each test bundles its own.

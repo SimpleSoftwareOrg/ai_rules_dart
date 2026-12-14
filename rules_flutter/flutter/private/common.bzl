@@ -84,7 +84,7 @@ def check_hook_errors(label, deps, records = None):
 # the JSON to the runner, which injects them as the root group's metadata.
 LIBRARY_TAGS_TOOL_ATTR = attr.label(
     doc = "Build-time tool that extracts the test entrypoint's `@Tags` into JSON for the runner.",
-    default = Label("//flutter/private/tools:extract_library_tags"),
+    default = Label("@rules_flutter_tools//:extract_library_tags"),
     executable = True,
     cfg = "exec",
 )
@@ -810,13 +810,13 @@ def flutter_build_mode(ctx):
 KERNEL_COMPILE_ATTRS = {
     "_kernel_filter_tool": attr.label(
         doc = "Guard tool that runs the kernel compile only after its sources pass the declared-inputs check.",
-        default = Label("//flutter/private/tools:kernel_filter"),
+        default = Label("@rules_flutter_tools//:kernel_filter"),
         executable = True,
         cfg = "exec",
     ),
     "_web_guard_tool": attr.label(
         doc = "Guard tool that runs the web compile confined to its staged sources.",
-        default = Label("//flutter/private/tools:web_guard"),
+        default = Label("@rules_flutter_tools//:web_guard"),
         executable = True,
         cfg = "exec",
     ),

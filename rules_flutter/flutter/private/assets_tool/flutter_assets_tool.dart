@@ -70,6 +70,9 @@ ArgParser get _parser => ArgParser()
   ..addMultiOption('engine', splitCommas: false)
   // `<path under shader_lib/>=<file>`: impellerc's include files.
   ..addMultiOption('shader-lib', splitCommas: false)
+  // The `shaders/` directory of a bundle of the same platform, which holds the
+  // framework's own shaders compiled: they are copied, not compiled again.
+  ..addOption('framework-shaders')
   // `<path under the project>=<file>`: the project's own files.
   ..addMultiOption('project-file', splitCommas: false)
   // `<name>=<root directory>=<language version>`: every package of the
@@ -214,6 +217,12 @@ Future<int> _run(String command, ArgResults args) async {
     dartBinary: dartBinary,
     transformers: _pairs(args.multiOption('transformer'), _abs),
     fontSubset: artifacts.getArtifactPath(Artifact.fontSubset),
+    impellerc: artifacts.getHostArtifact(HostArtifact.impellerc).path,
+    frameworkSources: fs.path.join(flutterRoot.path, 'packages', 'flutter'),
+    frameworkShaders: switch (args.option('framework-shaders')) {
+      null => null,
+      final String directory => _abs(directory),
+    },
   );
   final Directory project = _stageProject(
     fs,
@@ -1240,6 +1249,9 @@ class _TransformerShim implements ProcessManager {
     required this.dartBinary,
     required this.transformers,
     required this.fontSubset,
+    required this.impellerc,
+    required this.frameworkSources,
+    this.frameworkShaders,
   });
 
   final ProcessManager _delegate;
@@ -1248,6 +1260,44 @@ class _TransformerShim implements ProcessManager {
 
   /// The font-subset the icon tree shaker starts.
   final String fontSubset;
+
+  /// The shader compiler, and the staged `packages/flutter`.
+  final String impellerc;
+  final String frameworkSources;
+
+  /// The compiled shaders of the framework by base name, or null to compile them.
+  final String? frameworkShaders;
+
+  /// The result of compiling a framework shader that is compiled already: the
+  /// file is copied to where the command writes it. Null for another command.
+  io.ProcessResult? _compiledShader(List<Object> command) {
+    final String? shaders = frameworkShaders;
+    if (shaders == null || '${command.first}' != impellerc) {
+      return null;
+    }
+    String? input;
+    String? output;
+    for (final Object argument in command) {
+      if ('$argument'.startsWith('--input=')) {
+        input = '$argument'.substring('--input='.length);
+      } else if ('$argument'.startsWith('--sl=')) {
+        output = '$argument'.substring('--sl='.length);
+      }
+    }
+    if (input == null || output == null) {
+      return null;
+    }
+    const path = LocalFileSystem();
+    if (!path.path.isWithin(frameworkSources, input)) {
+      return null;
+    }
+    final file = io.File(path.path.join(shaders, path.path.basename(input)));
+    if (!file.existsSync()) {
+      return null;
+    }
+    io.File(output).writeAsBytesSync(file.readAsBytesSync());
+    return io.ProcessResult(0, 0, '', '');
+  }
 
   List<Object> _map(List<Object> command) {
     if (command.length < 3 ||
@@ -1297,15 +1347,17 @@ class _TransformerShim implements ProcessManager {
     bool runInShell = false,
     Encoding? stdoutEncoding = io.systemEncoding,
     Encoding? stderrEncoding = io.systemEncoding,
-  }) => _delegate.run(
-    _map(command),
-    workingDirectory: workingDirectory,
-    environment: environment,
-    includeParentEnvironment: includeParentEnvironment,
-    runInShell: runInShell,
-    stdoutEncoding: stdoutEncoding,
-    stderrEncoding: stderrEncoding,
-  );
+  }) async =>
+      _compiledShader(command) ??
+      await _delegate.run(
+        _map(command),
+        workingDirectory: workingDirectory,
+        environment: environment,
+        includeParentEnvironment: includeParentEnvironment,
+        runInShell: runInShell,
+        stdoutEncoding: stdoutEncoding,
+        stderrEncoding: stderrEncoding,
+      );
 
   @override
   io.ProcessResult runSync(
