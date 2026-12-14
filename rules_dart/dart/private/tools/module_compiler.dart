@@ -530,7 +530,18 @@ class _AwaitForFinder extends RecursiveVisitor {
 /// system for it each time.
 final Uri _base = Uri.base;
 
-Uri _fileUri(String path) => _base.resolveUri(Uri.file(path));
+/// The URI of each path asked for, for the requests to come: a module of a
+/// deep graph names hundreds of inputs, nearly all of them named before, and a
+/// URI keeps its hash code and its text once they are computed.
+final Map<String, Uri> _fileUris = {};
+const _maxFileUris = 65536;
+
+Uri _fileUri(String path) {
+  final Uri? known = _fileUris[path];
+  if (known != null) return known;
+  if (_fileUris.length >= _maxFileUris) _fileUris.clear();
+  return _fileUris[path] = _base.resolveUri(Uri.file(path));
+}
 
 /// Serves only the files a request declares, and records which it read.
 class _DeclaredFileSystem implements FileSystem {
@@ -1115,6 +1126,7 @@ class Compiler {
     // Each dependency module: its outline, and the sources it left out, which
     // an entry compiles from source when it reaches them.
     final outlineOf = <String, Uri>{};
+    final outlinePaths = <String>[];
     final stagedOf = <String, List<Uri>>{};
     final stagedRoots = <Uri>[];
     // Each source a dependency module left out, by its key: the module's
@@ -1142,13 +1154,15 @@ class Compiler {
       final Map<String, dynamic> index = parsedIndexes[dir] =
           depModules.indexes[dir] ?? readIndex(dir);
       if (index['outline'] case final String name) {
-        final Uri uri = outlineOf[dir] = _fileUri('$dir/$name');
+        final path = '$dir/$name';
+        outlinePaths.add(path);
+        final Uri uri = outlineOf[dir] = _fileUri(path);
         declared.add(uri);
         // A carried module is named by its digest: no file to hash.
         final String? id = depModules.ids[dir];
         inputDigests[uri] = id != null
             ? _unhex(id)
-            : _digest('$dir/$name', digests);
+            : _digest(path, digests);
       }
       final List<String> staged = (index['excluded'] as List).cast<String>();
       final reasons = (index['reasons'] as Map<String, dynamic>?) ?? const {};
@@ -1167,8 +1181,7 @@ class Compiler {
       }
     }
     // The output must not depend on the order the build names the inputs in.
-    final List<Uri> outlines = outlineOf.values.toList()
-      ..sort((a, b) => '$a'.compareTo('$b'));
+    final List<Uri> outlines = (outlinePaths..sort()).map(_fileUri).toList();
     final files = _DeclaredFileSystem(declared);
     // A staged source comes first, as the copy its own module compiled from.
     final fileSystem = MultiRootFileSystem(r.scheme, [
