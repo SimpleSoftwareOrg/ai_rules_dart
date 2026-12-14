@@ -340,6 +340,10 @@ def build_runner_targets(name, hub, version, builder_packages):
         # As `build_runner` compiles its own build script: a JIT runner spends
         # the first seconds of every worker compiling the analyzer.
         compile_mode = "aot-snapshot",
+        # From sources: nothing else uses the exec modules of a hundred
+        # packages, and only a whole-program compile leaves out a library that
+        # imports `dart:mirrors` and that no builder reaches (`matcher` has one).
+        link_modules = False,
         visibility = ["//visibility:public"],
         deps = [":runner_lib"] + ["//:" + p for p in sorted(builder_packages.keys())],
     )
