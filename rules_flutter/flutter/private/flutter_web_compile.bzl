@@ -401,12 +401,13 @@ def make_dart2wasm_request(compile, options, output_wasm, output_mjs, output_sou
         output_recorded_uses = output_recorded_uses,
         write_resources = False,
         output_dir = None,
+        kernel_dir = None,
         web_compile_tool = compile.web_compile_tool,
         web_compile_inputs = compile.web_compile_inputs,
         web_guard_tool = compile.web_guard_tool,
     )
 
-def make_dart2js_request(compile, options, renderer, output_dir):
+def make_dart2js_request(compile, options, renderer, output_dir, kernel_dir = None):
     """Builds the dart2js compile request from the gathered values.
 
     Args:
@@ -418,6 +419,9 @@ def make_dart2js_request(compile, options, renderer, output_dir):
             fallback's fixed `"canvaskit"` under a dart2wasm compile).
         output_dir: Output directory (declare_directory). dart2js writes
             main.dart.js and any *.part.js files here.
+        kernel_dir: The output directory of `flutter_dart2js_cfe_action` for the
+            same program, whose `app.dill` dart2js compiles instead of reading
+            the sources again, as `flutter build web` does; or None.
 
     Returns:
         The `req` struct `flutter_dart2js_action` takes.
@@ -448,6 +452,7 @@ def make_dart2js_request(compile, options, renderer, output_dir):
         output_recorded_uses = None,
         write_resources = compile.record_uses,
         output_dir = output_dir,
+        kernel_dir = kernel_dir,
         web_compile_tool = compile.web_compile_tool,
         web_compile_inputs = compile.web_compile_inputs,
         web_guard_tool = compile.web_guard_tool,
@@ -496,6 +501,7 @@ def make_dart2js_cfe_request(compile, renderer, output_dir):
         output_recorded_uses = None,
         write_resources = False,
         output_dir = output_dir,
+        kernel_dir = None,
         web_compile_tool = compile.web_compile_tool,
         web_compile_inputs = compile.web_compile_inputs,
         web_guard_tool = compile.web_guard_tool,
@@ -511,7 +517,7 @@ def _sandbox_env(dart, writable_dir):
         env["HOME"] = writable_dir
     return env
 
-def _write_web_inputs_manifest(ctx, scope, compile_sources, allowed_reads):
+def _write_web_inputs_manifest(ctx, scope, compile_sources, allowed_reads, kernel = None):
     """Writes the declared-inputs manifest a web compile is checked against.
 
     The manifest lists the declared sources, then a `# allowed-reads` marker,
@@ -531,6 +537,7 @@ def _write_web_inputs_manifest(ctx, scope, compile_sources, allowed_reads):
             (`main.dart.wasm`) repeats across every bundle in the package.
         compile_sources: The declared main and source `File`s.
         allowed_reads: A depset of the other declared `File`s the compiler may read.
+        kernel: The path of the kernel dart2js compiles instead of sources, or None.
 
     Returns:
         The manifest `File`.
@@ -540,6 +547,8 @@ def _write_web_inputs_manifest(ctx, scope, compile_sources, allowed_reads):
     content.set_param_file_format("multiline")
     content.add_all(compile_sources, expand_directories = False)
     content.add("# allowed-reads")
+    if kernel:
+        content.add(kernel)
     content.add_all(allowed_reads, expand_directories = False)
     ctx.actions.write(manifest, content)
     return manifest
@@ -563,7 +572,7 @@ def _web_read_set(ctx, req, scope, platform_dill, transitive_inputs):
         `in_place_roots` the wrapper mounts (empty without a wrapper);
         `manifest` is None when neither the wrapper nor the guard runs.
     """
-    compile_sources = [req.main_dart] + req.srcs
+    compile_sources = [] if req.kernel_dir != None else [req.main_dart] + req.srcs
     if req.web_compile_tool == None and req.web_guard_tool == None:
         return struct(compile_sources = compile_sources, roots = [], manifest = None)
     manifest = _write_web_inputs_manifest(
@@ -571,6 +580,7 @@ def _web_read_set(ctx, req, scope, platform_dill, transitive_inputs):
         scope,
         compile_sources,
         depset([req.package_config, platform_dill] + req.web_sdk_files, transitive = transitive_inputs),
+        kernel = req.kernel_dir.path + "/app.dill" if req.kernel_dir != None else None,
     )
     roots = in_place_roots(ctx, compile_sources) if req.web_compile_tool != None else []
     return struct(compile_sources = compile_sources, roots = roots, manifest = manifest)
@@ -807,9 +817,12 @@ def flutter_dart2js_action(ctx, req):
 
     # Output into the directory — dart2js writes main.dart.js + *.part.js here.
     args.add("-o", req.output_dir.path + "/main.dart.js")
-    args.add(req.main_dart)
-
-    direct_inputs = _web_compile_direct_inputs(req, req.dart2js_platform_dill)
+    if req.kernel_dir != None:
+        args.add(req.kernel_dir.path + "/app.dill")
+        direct_inputs = [req.kernel_dir, req.package_config, req.dart2js_platform_dill] + req.web_compile_inputs
+    else:
+        args.add(req.main_dart)
+        direct_inputs = _web_compile_direct_inputs(req, req.dart2js_platform_dill)
     if req.web_compile_tool != None:
         direct_inputs.append(req.web_compile_tool)
     _web_guarded_run(

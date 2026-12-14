@@ -701,7 +701,10 @@ List<String> buildDart2JsSnapshotArgs({
   required List<String> rootUris,
   required String normMainDart,
 }) {
-  final entryUri = 'org-dartlang-app:///$normMainDart';
+  // A kernel is a file of its own, not a library under the app scheme.
+  final String entryUri = normMainDart.endsWith('.dill')
+      ? normMainDart
+      : 'org-dartlang-app:///$normMainDart';
   return <String>[
     for (final a in forwardArgs)
       if (a.startsWith('--packages=')) '--packages=$rewrittenPkgPath' else a,
@@ -860,7 +863,9 @@ String? _compileDart2Js(_WebCompileRequest req, {required String? outJs}) {
       cwdPrefix,
       rewrittenPkgPath,
     );
-    final String relMain = _toAppSchemeRelPath(req.mainDart!);
+    final String relMain = req.mainDart!.endsWith('.dill')
+        ? req.mainDart!.replaceAll(r'\', '/')
+        : _toAppSchemeRelPath(req.mainDart!);
     jsArgs = buildDart2JsSnapshotArgs(
       forwardArgs: req.forwardArgs,
       rewrittenPkgPath: rewrittenPkgPath,
