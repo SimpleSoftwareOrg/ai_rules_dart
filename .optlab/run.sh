@@ -4,7 +4,7 @@ set -euo pipefail
 . "$HEAD/.optlab/lib.sh"
 V1=$T/v1; git -C "$HEAD" worktree add --detach "$V1" b481dd95c4894dfa4c7971a7482fb075806757af >/dev/null
 cd "$HEAD/rules_dart"
-bazel test //dart/private/tools:module_compiler_test //dart/private/tools:module_closure_test //dart/private/tools:kernel_link_test 2>&1 | tail -6 | tee -a "$SUM"
+tests //dart/private/tools:module_compiler_test //dart/private/tools:module_closure_test //dart/private/tools:kernel_link_test
 bazel shutdown
 AB="python3 $AB"; DEF=--@rules_dart//dart:extra_dart_defines
 gen "$T/g0" "$BASE" --libraries=600 --lines=150000 --package-test; gen "$T/g1" "$V1" --libraries=600 --lines=150000 --package-test; gen "$T/g2" "$HEAD" --libraries=600 --lines=150000 --package-test
