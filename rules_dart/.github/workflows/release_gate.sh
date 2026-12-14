@@ -285,7 +285,8 @@ while true; do
         continue
       fi
       if [ -z "${dispatched_at[i]}" ]; then
-        gh workflow run "$wf" --repo "$REPO" --ref "$tag" -f uncached=true
+        # The full name: a branch may have the same short one.
+        gh workflow run "$wf" --repo "$REPO" --ref "refs/tags/$tag" -f uncached=true
         echo "release_gate: $wf: dispatched a cold run on $tag ($sha)"
         dispatched_at[i]="$(date +%s)"
       elif [ "$(date +%s)" -ge $(( dispatched_at[i] + appear_seconds )) ]; then

@@ -160,13 +160,31 @@ To see the decision without acting (read calls only; `BCR_PUBLISH_ENABLED=true` 
    that have the cold titles (#363); an older commit cannot be released. `gh run list --workflow dart-ci.yaml --event
    schedule --limit 3 --json displayTitle,conclusion,headSha` (and the other three) must show `… (cold)` and `success`.
    Then `gh variable set AUTO_RELEASE_ENABLED --body true`. Check: the next "Auto release" run; its `decide` job says what
-   it chose and why. Watch the first floor pull request go through. `false` turns it off again; a release that already
-   runs goes on.
+   it chose and why. Watch the first release ([below](#the-first-automatic-release)). `false` turns it off again; a
+   release that already runs goes on.
 9. After an automatic release of each module went through, and a person compared its archive with the tagged commit:
    `gh variable set BCR_PUBLISH_ENABLED --body true`.
 
 Without the token the releases still run: the issue then asks a person to open and merge the floor pull request, with
 the link, and says that the registry step was skipped.
+
+### The first automatic release
+
+What a person watches, in this order, in the "Auto release" run that has chosen something. `S` is the commit and `V` the
+version that its `decide` job names.
+
+1. Within 5 minutes of the start of the job `proof`: the tag `cold/<module>-S` exists, and a CI and a Full run titled
+   `… (cold)` are in the list of runs, on that tag and on the commit `S`. (A nightly on `S` itself takes the place of
+   either; without both, the job says `cold run passed` at once.)
+2. How long these runs wait for runners. The job gives up after 350 minutes; the pages of the two runs show what is queued.
+3. `proof` is green: the tag `cold/<module>-S` is gone, and only then the version tag comes.
+4. The tag `<module>-V` is on `S`: `git fetch --tags && git rev-parse '<module>-V^{commit}'`.
+5. The second gate (the job `gate` of the release) ends in about a minute. It says `cold run passed` with the links of the
+   same two runs, and never `dispatched`.
+6. The release is there with its files and attestations. After one of `rules_dart` the floor pull request opens and merges
+   by itself, and the next "Auto release" run goes on with `rules_flutter`.
+
+If one of these is different, turn it off (`gh variable set AUTO_RELEASE_ENABLED --body false`) and see "Stop or undo".
 
 ## Where CI runs
 
@@ -203,8 +221,12 @@ one of Full that are green:
   release's, a run with caches, a partial run, or a run on another commit.
 - **Before the tag.** The job `proof` of the tag workflow runs the gate before it tags, so a red run costs no version
   number. Where a cold run of `S` is missing, it makes the temporary tag, starts the run there (GitHub dispatches only on
-  a branch or a tag, and `main` moves on) and deletes the tag when both are green. The gate after the tag finds the same
-  runs. After a tag pushed by hand only that second gate runs.
+  a branch or a tag, and `main` moves on) and deletes the tag when both are green, with the temporary tags that failed
+  proofs of the module left. The gate after the tag finds the same runs. After a tag pushed by hand only that second gate
+  runs.
+- **Upwards only.** The tag job refuses a commit that does not have the module's newest release in it (a tag that is not on
+  `main` does not count). So when a person releases a lower version from a newer commit while the proof of an automatic
+  release waits, the automatic one fails without a tag, and the next run works out a new version and commit.
 - **How long.** The job waits for the runs it started, up to 350 minutes. `S` is
   seldom the commit of both nightlies, so that is the normal case: about 45 minutes for `rules_dart` and an hour for
   `rules_flutter` (Full decides; CI takes 20 to 30), and up to two hours while other runs hold the runners, as right after
@@ -273,8 +295,9 @@ one of Full that are green:
     module's tag exists already, its number is used: take the next one.
   - *Cancelled, a lost runner after the one retry, an outage:* `gh run rerun <id> --failed` (without `--failed` when no
     job of it had started), wait until it is green, then `gh run rerun <run of the tag workflow> --failed`. Or start a
-    newer one: `gh workflow run <module>-ci.yaml --ref <ref> -f uncached=true`, or `<module>-full.yaml`, where `<ref>` is
-    the module's tag, else `cold/<module>-S`, which stays until the runs are green. Do not leave out `uncached`.
+    newer one: `gh workflow run <module>-ci.yaml --ref refs/tags/<tag> -f uncached=true`, or `<module>-full.yaml`, where
+    `<tag>` is the module's tag, else `cold/<module>-S`, which stays until a proof of the module passes. Do not leave out
+    `uncached`.
   - *An automatic release that nobody looks after* goes on with the next proven commit, usually a day later. After 3
     failures in a row it stops until its issue is closed.
 - The tag job and the gate do not look at macOS or Windows: reading those jobs is a person's step.
@@ -503,7 +526,7 @@ must then hold `<tag>/<file>`.
 | Where it is | How to stop | How to undo |
 |---|---|---|
 | Before the tag | leave `RELEASES_ENABLED` unset, or `gh variable delete RELEASES_ENABLED` | nothing was done |
-| `proof` waiting, no tag yet | `gh run cancel <run>`; the cold runs go on, cancel them too | `git push origin :refs/tags/cold/<module>-<sha>` |
+| `proof` waiting, no tag yet | `gh run cancel <run>`; the cold runs go on, cancel them too | `git push origin :refs/tags/cold/<module>-<sha>`, or leave it to the next proof that passes |
 | Tag job ran, gate waiting | `gh run cancel <run>`; set the variable to `false` | nothing: the tag has no release, and its number stays used (the tag ruleset refuses to delete it) |
 | Gate refused (a CI or Full run failed) | nothing runs after it | the tag stays without a release: fix on `main` and release the next number |
 | `release` job refused by GitHub's API rate limit (`release_prep.sh` asks anonymously: the reusable workflow passes it no token) | none needed: it waits for a reset at most an hour away (GitHub's limit window) (its log says `waiting <n> s for its reset`) and fails at once on a later one; `gh run cancel <run>` stops a wait | nothing was published: after the reset epoch its log names, `gh run rerun <run> --failed` |

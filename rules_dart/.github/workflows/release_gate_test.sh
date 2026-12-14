@@ -176,8 +176,8 @@ fixture "$D/full.yaml.dispatched.json" "$dispatch_pass"
 run_gate
 want_exit 0
 want_dispatches 2
-want_dispatch "run ci.yaml --repo example/repo --ref $tag -f uncached=true"
-want_dispatch "run full.yaml --repo example/repo --ref $tag -f uncached=true"
+want_dispatch "run ci.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
+want_dispatch "run full.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
 finish_case
 
 start_case dispatch_fails
@@ -235,7 +235,7 @@ fixture "$D/ci.yaml.dispatched.json" "$dispatch_pass"
 run_gate
 want_exit 0
 want_dispatches 1
-want_dispatch "run ci.yaml --repo example/repo --ref $tag -f uncached=true"
+want_dispatch "run ci.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
 want_no_dispatch_for full.yaml
 finish_case
 
@@ -245,7 +245,7 @@ fixture "$D/full.yaml.dispatched.json" "$dispatch_pass"
 run_gate
 want_exit 0
 want_dispatches 1
-want_dispatch "run full.yaml --repo example/repo --ref $tag -f uncached=true"
+want_dispatch "run full.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
 want_no_dispatch_for ci.yaml
 want_output "release_gate: ci.yaml: cold run passed: schedule"
 finish_case
@@ -304,7 +304,7 @@ no_proof() {
     run_gate
     want_exit "$([ "$result" = success ] && echo 0 || echo 1)"
     want_dispatches 1
-    want_dispatch "run ci.yaml --repo example/repo --ref $tag -f uncached=true"
+    want_dispatch "run ci.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
     finish_case
   done
 }
@@ -385,8 +385,8 @@ fixture "$D/dart-full.yaml.json"
 run_gate RELEASE_GATE_WORKFLOWS=
 want_exit 0
 want_dispatches 2
-want_dispatch "run dart-ci.yaml --repo example/repo --ref $tag -f uncached=true"
-want_dispatch "run dart-full.yaml --repo example/repo --ref $tag -f uncached=true"
+want_dispatch "run dart-ci.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
+want_dispatch "run dart-full.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
 finish_case
 
 start_case waiting_shows_the_runs_job_states
