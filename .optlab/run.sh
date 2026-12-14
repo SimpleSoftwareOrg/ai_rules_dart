@@ -3,7 +3,7 @@
 set -uo pipefail
 RT="$RUNNER_TEMP"; OUT="$GITHUB_WORKSPACE/optlab-out"; REPO="$HEAD"; MAIN=$(git -C "$BASE" rev-parse HEAD); bad=""
 mkdir -p "$RT/dc" "$RT/rc"
-for v in pod-source dead-code json-check zsign-resources; do
+for v in dead-code zsign-resources; do
   export BASE="$GITHUB_WORKSPACE/a-$v" HEAD="$GITHUB_WORKSPACE/b-$v" RUNNER_TEMP="$RT/$v"; export AB="$HEAD/.optlab/ab.py"
   git -C "$REPO" worktree add -q --detach "$BASE" "$MAIN" && git -C "$REPO" worktree add -q --detach "$HEAD" "origin/optlab/L6/$v" || { bad="$bad $v"; continue; }
   mkdir -p "$RUNNER_TEMP"; ln -s "$RT/dc" "$RUNNER_TEMP/dc"; ln -s "$RT/rc" "$RUNNER_TEMP/rc"
