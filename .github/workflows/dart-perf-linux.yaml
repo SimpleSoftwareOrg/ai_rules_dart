@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       head_ref:
-        description: "Git ref under measurement"
+        description: "Git ref under measurement; on main a commit of main, else start the workflow on the branch"
         required: true
         type: string
       flows:
@@ -51,6 +51,14 @@ jobs:
           ref: ${{ inputs.head_ref }}
           path: rules-head
           fetch-depth: 0
+      - name: On main only commits of main
+        # A run on main can write to the Actions cache that CI restores from, and the commit's code runs
+        # here. To measure a branch, start the workflow on it: `--ref <branch> -f head_ref=<branch>`.
+        if: github.ref == 'refs/heads/main'
+        working-directory: rules-head
+        run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main ||
+            { echo "::error::$(git rev-parse HEAD) is not on main: start this workflow on the branch to measure, not on main"; exit 1; }
       - name: Run the bench
         env:
           FLOWS: ${{ inputs.flows }}

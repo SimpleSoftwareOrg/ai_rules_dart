@@ -52,6 +52,10 @@ releases, `main` and the registry and keeps no state, so a run that failed half 
   attestation of its archive, which only the release workflow in a run on `main` can make. When the newest release or
   tag of a module does not pass, nothing at all is done until a person has looked. That includes the release of a tag
   that was pushed by hand: see "Stop or undo" below for what to do.
+- **No cache.** The jobs that choose, tag, build or publish a release, and the one that proves the floor, restore no
+  cache: whoever can write can get code to run in the cache scope of `main` and leave a false Bazel there. CI and Full
+  do restore caches, and the gate takes their runs as proof, so the perf workflows refuse to run anything on `main` that
+  is not on `main`; start them on the branch to measure.
 - **No answer is no verdict.** When GitHub or Sigstore cannot be reached, so that a release cannot be checked, the run
   ends red, nothing is released or published, and the next run asks again. The issue names the outage only when the
   workflow has not passed for a day. Nothing is wrong with the release then: do not delete it and do not cut another.
@@ -70,23 +74,61 @@ To see the decision without acting (read calls only; `BCR_PUBLISH_ENABLED=true` 
    prints `main` and nothing else.
 2. The fork `Mivr/bazel-central-registry` of `bazelbuild/bazel-central-registry`. Check:
    `gh api repos/Mivr/bazel-central-registry --jq .parent.full_name`.
-3. Release tags that nobody can move or delete, the administrators included: Settings > Rules > Rulesets > New tag
-   ruleset, enforcement active, **no bypass**, target tags by pattern `rules_dart-v*` and `rules_flutter-v*`, rules
-   "Restrict updates" and "Restrict deletions". The release is built from the commit that was tagged and stops when the
-   tag moves before the build, but a tag that moves later would no longer name what was released. Leave "Restrict
-   creations" off: it lets apps and roles through, not workflows, so the tag workflows could not push their tags
-   without a GitHub App of their own. The attestation is what keeps a tag made by hand out. A second new ruleset keeps anybody from making a **branch** with the name of a release tag: New
-   branch ruleset, active, no bypass, the same two patterns, "Restrict creations" and "Restrict updates". The workflows
-   refuse to build from such a branch; with the ruleset nobody can hold up a release with one. Check: `gh api
-   repos/SimpleSoftwareOrg/ai_rules_dart/rulesets --jq '.[] | [.target, .enforcement, .name] | @tsv'`.
-4. Let only the administrators merge, before the token exists. The environment trusts what is on `main`, and the ruleset
-   of `main` asks for no approval and takes its four checks from any source: whoever can write could merge a change to a
-   workflow and read the secret with it. Settings > Rules > Rulesets > New branch ruleset, active, target the default
-   branch, the single rule "Restrict updates", and in the bypass list only the role "Repository admin" with "For pull
-   requests only". Leave the existing ruleset of `main` as it is, without a bypass: its checks then still hold for
-   `Mivr` too. **What it means for the others who can write:** they can push branches and open pull requests, but not
-   merge them; `Mivr`, what works as `Mivr` (the local agents, `PUBLISH_TOKEN`) and other administrators can. The floor
-   pull request still merges by itself. Two things to know:
+3. Three rulesets, next to the one `main` has, which stays as it is and without a bypass, so that its checks hold for
+   `Mivr` too. For each: save the JSON as `ruleset.json`, then
+   `gh api -X POST repos/SimpleSoftwareOrg/ai_rules_dart/rulesets --input ruleset.json` (or Settings > Rules > Rulesets >
+   New ruleset > Import a ruleset).
+
+   **A, before the token exists: only administrators merge into `main`.** The environment trusts what is on `main`, and
+   the ruleset of `main` asks for no approval and takes its four checks from any source: whoever can write could merge a
+   change to a workflow and read the secret with it. `actor_id` 5 is the role "Repository admin".
+
+   ```json
+   {
+     "name": "main: only administrators merge",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+     "rules": [{"type": "update"}],
+     "bypass_actors": [{"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"}]
+   }
+   ```
+
+   **B, before `AUTO_RELEASE_ENABLED`: nobody moves or deletes a release tag,** the administrators included. The release
+   is built from the commit that was tagged and stops when the tag moves before the build, but a tag that moves later
+   would no longer name what was released. It does not restrict creations: that rule lets apps and roles through, not
+   workflows, so the tag workflows could not push their tags without a GitHub App of their own. The attestation is what
+   keeps a tag made by hand out.
+
+   ```json
+   {
+     "name": "release tags: never moved or deleted",
+     "target": "tag",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["refs/tags/rules_dart-v*", "refs/tags/rules_flutter-v*"], "exclude": []}},
+     "rules": [{"type": "update"}, {"type": "deletion"}],
+     "bypass_actors": []
+   }
+   ```
+
+   **C, with B: no branch has the name of a release tag.** The workflows refuse to build from such a branch; with the
+   ruleset nobody can hold up a release with one.
+
+   ```json
+   {
+     "name": "no branch with the name of a release tag",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["refs/heads/rules_dart-v*", "refs/heads/rules_flutter-v*"], "exclude": []}},
+     "rules": [{"type": "creation"}, {"type": "update"}],
+     "bypass_actors": []
+   }
+   ```
+
+   Check: `gh api repos/SimpleSoftwareOrg/ai_rules_dart/rulesets --jq '.[] | [.target, .enforcement, .name] | @tsv'`.
+4. **What ruleset A means for the others who can write:** they can push branches and open pull requests, but not merge
+   them; `Mivr`, what works as `Mivr` (the local agents, `PUBLISH_TOKEN`) and other administrators can. The floor pull
+   request still merges by itself. Two things to know:
    - The Claude app merged most pull requests until 2026-12-13. If cloud sessions are to merge again, the app has to be
      on the bypass list too.
    - Nothing that works as `Mivr` may merge because a status is green: whoever can write can push to an open branch and
@@ -94,7 +136,7 @@ To see the decision without acting (read calls only; `BCR_PUBLISH_ENABLED=true` 
 
    Check it with a pull request before relying on it: `Mivr` can merge one through the API
    (`gh api -X PUT repos/SimpleSoftwareOrg/ai_rules_dart/pulls/<n>/merge -f sha=<head>`), and somebody with write
-   access cannot. The alternative is that only people who may have the token keep write access (Settings >
+   access cannot. The alternative to A is that only people who may have the token keep write access (Settings >
    Collaborators and teams).
 5. A classic personal access token of `Mivr` (github.com/settings/tokens > Generate new token (classic)) with the
    scopes `public_repo` and `workflow` and an expiry date; a fine-grained token cannot open pull requests on the

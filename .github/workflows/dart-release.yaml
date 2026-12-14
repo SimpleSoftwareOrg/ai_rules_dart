@@ -15,6 +15,10 @@ on:
         description: The commit that the caller tagged
         required: true
         type: string
+    outputs:
+      outage:
+        description: Why the floor pull request failed after a good release, when GitHub or Sigstore gave no answer
+        value: ${{ jobs.floor-pr.outputs.outage }}
   # Or, developers can manually push a tag from their clone
   push:
     tags:

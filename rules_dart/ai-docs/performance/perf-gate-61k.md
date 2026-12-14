@@ -145,7 +145,9 @@ so a real 15 % regression is seen), a flow with 8 % spread to 24 %. The floor sc
    issue also names the last earlier night on which no flow at all was red or suspect (`all_pass`), as that. The open
    issue is found by its exact title among the open issues (a search qualifier cannot match `61k:`). A night with
    nothing red and an open issue comments and closes it. Two red nights in a row are one issue with two comments.
-4. **Guards.** `report=true` is refused unless `head_ref=main`, before anything is measured, so a branch cannot
+4. **Guards.** A run on `main` measures only commits of `main`, without `bazelrc_lines` and `arms`: its job can write to
+   the Actions cache that CI restores from. To measure a branch or flags, start the workflow on a branch
+   (`--ref <branch>`). `report=true` is refused unless `head_ref=main`, before anything is measured, so a branch cannot
    enter the baseline. The history step (`perf_gate_history.sh`) fails when `gh run list` fails (a 403 would
    otherwise give an empty history and a silent "collecting" every night) and skips only a run whose artifact has
    expired. It reads COMPLETED runs, not successful ones: a night with a confirmed-red flow ends in failure, and reading only successes would store nothing for any flow while one is red, freezing every baseline and keeping every suspect from being confirmed. While `app61k.pinned.json` is empty the summary says "No pinned references: creep not checked". The issue closes only when every flow it names passed tonight (a noisy, collecting or suspect night does not close it). The job has `actions: read`, and `shell: bash` (pipefail) for every step.

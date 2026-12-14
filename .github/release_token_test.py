@@ -1,5 +1,5 @@
 """Guard: PUBLISH_TOKEN, the maintainer's token of the environment `release`, and the jobs that hold it; and the
-commit that a release is built from.
+commit that a release is built from; and that nothing from a cache gets into it.
 
 Every process of a job can read the job's secrets. So such a job runs no action, no checkout and no script of the
 repository, has no permission of its own, and takes from other jobs only values that they have checked; the one
@@ -122,6 +122,10 @@ class Token(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertTrue(output.startswith("attention=x-v1.2.3 is not published to the registry: "), output)
                 self.assertIn("::warning", log)
+
+    def test_the_issue_gets_the_outage_of_the_floor_job(self):
+        for name, job in (("dart-floor-pr.yaml", "prove"), ("dart-release.yaml", "floor-pr"), ("dart-tag.yaml", "release")):
+            self.assertEqual(WORKFLOWS[name][True]["workflow_call"]["outputs"]["outage"]["value"], f"${{{{ jobs.{job}.outputs.outage }}}}")
 
     def test_the_issue_gets_it(self):
         for name in PUBLISH:
@@ -255,8 +259,8 @@ class Act(unittest.TestCase):
         self.assertNotEqual(code, 0, "a refused merge is a failure, which counts")
 
 
-class Commit(unittest.TestCase):
-    """What a release is built from, when somebody with write access makes a branch or moves the tag."""
+class Repository(unittest.TestCase):
+    """An origin with a good and an evil commit, and a checkout `job` of it."""
 
     RELEASE = {"dart-release.yaml": "rules_dart", "flutter-release.yaml": "rules_flutter"}
 
@@ -319,6 +323,10 @@ class Commit(unittest.TestCase):
             command = command.replace("${{ " + expression + " }}", value)
         self.assertNotIn("${{", command)
         return self.bash(f"{command} --disk_cache=a --repository_cache=b")
+
+
+class Commit(Repository):
+    """What a release is built from, when somebody with write access makes a branch or moves the tag."""
 
     def test_the_build_job(self):
         for name, module in self.RELEASE.items():
@@ -393,6 +401,71 @@ class Commit(unittest.TestCase):
                 for number, line in enumerate(path.read_text().splitlines(), 1):
                     if not line.lstrip().startswith("#"):
                         self.assertNotRegex(re.sub(r'\|\| die ".*', "", line), short, f"{path.name}:{number}: write refs/... in full")
+
+
+class Cache(unittest.TestCase):
+    """Code of somebody with write access can run in main's cache scope, and bazelisk starts whatever it finds there."""
+
+    RELEASE = ("auto-release", "dart-tag", "flutter-tag", "dart-release", "flutter-release", "prebuilt-tools",
+               "dart-floor-pr", "dart-publish", "flutter-publish")
+    # Each looked through at its pin: without inputs none of them restores anything.
+    ACTIONS = {"actions/checkout", "actions/upload-artifact", "actions/download-artifact", "bazel-contrib/setup-bazel"}
+    WORKFLOWS = {"bazel-contrib/.github/.github/workflows/release_ruleset.yaml", "bazel-contrib/publish-to-bcr/.github/workflows/publish.yaml"}
+
+    def test_a_release_restores_none(self):
+        for name in self.RELEASE:
+            for job_name, job in WORKFLOWS[f"{name}.yaml"]["jobs"].items():
+                with self.subTest(f"{name}: {job_name}"):
+                    if "uses" in job:
+                        called = job["uses"].split("@")[0]
+                        self.assertTrue(called in self.WORKFLOWS or Path(called).stem in self.RELEASE, called)
+                        if "release_ruleset" in called:
+                            self.assertIs(job["with"]["mount_bazel_caches"], False)
+                        continue
+                    for step in job["steps"]:
+                        self.assertNotRegex(step.get("run", ""), r"actions/caches|ACTIONS_(CACHE|RESULTS)_URL|--(disk|remote)_cache")
+                        if "uses" not in step:
+                            continue
+                        self.assertIn(step["uses"].split("@")[0], self.ACTIONS)
+                        if "setup-bazel" in step["uses"]:
+                            self.assertRegex(step["uses"], r"@[0-9a-f]{40}$")
+                            self.assertLessEqual(set(step.get("with", {})), {"module-root"})
+
+
+class CacheScope(Repository):
+    """A run on main measures only what is on main: its jobs can write to the cache that CI restores from."""
+
+    # They run a pull request's commit on main by design, and only with AGENTS_ENABLED; no release job reads their cache.
+    AGENTS = {"agent-review.yaml"}
+
+    def test_perf(self):
+        self.push(self.good, "refs/heads/main")
+        self.push(self.evil, "refs/heads/evil")
+        self.push(self.evil, "refs/tags/main")
+        self.push(self.evil, "refs/tags/origin/main")
+        found = set()
+        for name, wf in WORKFLOWS.items():
+            if "workflow_dispatch" not in wf[True]:
+                continue
+            for job in wf["jobs"].values():
+                steps = job.get("steps", [])
+                for step, after in zip(steps, [*steps[1:], {}]):
+                    given = step.get("with", {})
+                    if "actions/checkout@" not in step.get("uses", "") or "inputs." not in str(given.get("ref")) or name in self.AGENTS:
+                        continue
+                    found.add(name)
+                    with self.subTest(name):
+                        self.assertEqual(given["fetch-depth"], 0)
+                        self.assertEqual(after.get("if"), "github.ref == 'refs/heads/main'")
+                        self.assertEqual(after.get("working-directory"), given.get("path"))
+                        for commit, want in ((self.good, True), (self.evil, False)):
+                            if (self.root / "job").exists():
+                                shutil.rmtree(self.root / "job")
+                            self.git("clone", "-q", "origin", "job")
+                            self.git("checkout", "-q", "--detach", commit, cwd="job")
+                            self.assertIs(self.bash(after["run"])[0], want, commit)
+        self.assertEqual(found, {"dart-perf-61k.yaml", "dart-perf-linux.yaml", "dart-perf-scale-linux.yaml",
+                                 "flutter-perf-linux.yaml", "flutter-perf-macos.yaml"})
 
 
 if __name__ == "__main__":

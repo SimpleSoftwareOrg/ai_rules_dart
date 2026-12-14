@@ -87,8 +87,8 @@ jobs:
           [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$SHA" ]] ||
             { echo "::error::the checkout is $(git rev-parse HEAD), not the commit '$SHA'"; exit 1; }
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
-        with:
-          bazelisk-cache: true
+        # No cache of any kind in a job that leads to a release (.github/release_token_test.py): code that
+        # ran in main's cache scope can have put anything there, a false Bazel included.
       - name: Build the tool set twice and compare
         # The release tool lives in rules_dart/tools; the set it builds is the
         # module's, from this checkout.
