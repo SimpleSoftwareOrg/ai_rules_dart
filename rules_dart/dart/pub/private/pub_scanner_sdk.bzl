@@ -13,7 +13,7 @@ name a consumer gives this module. `ctx.path` reads an SDK file without
 the scan invocation, never bytes in a repository's output.
 """
 
-load("//dart/private:toolchains_repo.bzl", "PLATFORMS")
+load("//dart/private:platforms.bzl", "PLATFORMS")
 
 visibility(["//dart/..."])
 

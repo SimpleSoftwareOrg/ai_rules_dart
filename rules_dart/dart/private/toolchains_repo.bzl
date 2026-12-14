@@ -17,6 +17,7 @@ This guidance tells us how to avoid that: we put the toolchain targets in the al
 with only the toolchain attribute pointing into the platform-specific repositories.
 """
 
+load("//dart/private:platforms.bzl", _PLATFORMS = "PLATFORMS")
 load(
     "//dart/private:versions.bzl",
     "CROSS_DARTAOTRUNTIME_VERSIONS",
@@ -25,54 +26,7 @@ load(
 
 visibility(["//dart/..."])
 
-# HOST platforms: those we download an SDK for and can run a build on. Each key
-# is both the download-URL slug and the `versions.bzl` checksum key:
-# https://storage.googleapis.com/dart-archive/channels/stable/release/{version}/sdk/dartsdk-{platform}-release.zip
-# Every entry costs one SHA-256 per pinned version, so add one only for a
-# platform Bazel itself ships a release for. Cross-compilation destinations go
-# in `TARGET_ONLY_PLATFORMS` instead.
-PLATFORMS = {
-    "macos-arm64": struct(
-        compatible_with = [
-            "@platforms//os:macos",
-            "@platforms//cpu:aarch64",
-        ],
-        dart_os = "macos",
-        dart_arch = "arm64",
-    ),
-    "macos-x64": struct(
-        compatible_with = [
-            "@platforms//os:macos",
-            "@platforms//cpu:x86_64",
-        ],
-        dart_os = "macos",
-        dart_arch = "x64",
-    ),
-    "linux-x64": struct(
-        compatible_with = [
-            "@platforms//os:linux",
-            "@platforms//cpu:x86_64",
-        ],
-        dart_os = "linux",
-        dart_arch = "x64",
-    ),
-    "linux-arm64": struct(
-        compatible_with = [
-            "@platforms//os:linux",
-            "@platforms//cpu:aarch64",
-        ],
-        dart_os = "linux",
-        dart_arch = "arm64",
-    ),
-    "windows-x64": struct(
-        compatible_with = [
-            "@platforms//os:windows",
-            "@platforms//cpu:x86_64",
-        ],
-        dart_os = "windows",
-        dart_arch = "x64",
-    ),
-}
+PLATFORMS = _PLATFORMS
 
 # Cross-compilation destinations with no SDK download and no host support.
 # Cross-compilation reuses the HOST SDK's frontend with pinned per-pair

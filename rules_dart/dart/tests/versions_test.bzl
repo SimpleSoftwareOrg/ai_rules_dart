@@ -3,7 +3,8 @@ See https://bazel.build/rules/testing#testing-starlark-utilities
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//dart/private:versions.bzl", "TOOL_VERSIONS", "semver_gt")
+load("//dart/private:semver.bzl", "semver_gt")
+load("//dart/private:versions.bzl", "TOOL_VERSIONS")
 load(":small_suite.bzl", "small_unittest_suite")
 
 visibility(["//dart/..."])

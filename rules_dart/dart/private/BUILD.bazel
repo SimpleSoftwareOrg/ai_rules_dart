@@ -634,8 +634,21 @@ bzl_library(
     srcs = ["toolchains_repo.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":platforms",
         ":versions",
     ],
+)
+
+bzl_library(
+    name = "platforms",
+    srcs = ["platforms.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "semver",
+    srcs = ["semver.bzl"],
+    visibility = ["//visibility:public"],
 )
 
 bzl_library(
@@ -687,7 +700,7 @@ bzl_library(
     name = "apple_hook_replacements",
     srcs = ["apple_hook_replacements.bzl"],
     visibility = ["//visibility:public"],
-    deps = [":versions"],
+    deps = [":semver"],
 )
 
 bzl_library(
