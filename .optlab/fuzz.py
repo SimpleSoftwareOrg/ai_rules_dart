@@ -10,7 +10,7 @@ def hostile():
         if rnd.random() < .04: n = rnd.choice(["../x", "/etc/x", "a/../../x"])
         ti = tarfile.TarInfo(n)
         k = rnd.random()
-        if k < .05: ti.type = tarfile.SYMTYPE; ti.linkname = rnd.choice(["../b", "b", "../../b", "/etc", "x" * 150])
+        if k < .05: ti.type = tarfile.SYMTYPE; ti.linkname = rnd.choice(["../b", "b", "../../b", "/etc", "x" * (90 if t.format == tarfile.USTAR_FORMAT else 150)])
         elif k < .07: ti.type = tarfile.LNKTYPE; ti.linkname = "a/0"
         d = b""
         if ti.type == tarfile.REGTYPE:
