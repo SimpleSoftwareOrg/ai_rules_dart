@@ -59,7 +59,7 @@ compare() { # REPO NAME PAIRS
   python3 "$AB" --name "$name cold network" --pairs "$pairs" --warmup 0 \
     --prep-a "$SCR/reset.sh $SCR/a $OA $repo drop" --prep-b "$SCR/reset.sh $SCR/b $OB $repo drop" \
     --a "cd $SCR/a && bazel fetch --repo=@@$repo" --b "cd $SCR/b && bazel fetch --repo=@@$repo"
-  python3 "$AB" --name "$name archives cached" --pairs "$pairs" --warmup 0 \
+  python3 "$AB" --name "$name archives cached" --pairs 8 --warmup 0 \
     --prep-a "$SCR/reset.sh $SCR/a $OA $repo keep" --prep-b "$SCR/reset.sh $SCR/b $OB $repo keep" \
     --a "cd $SCR/a && bazel fetch --repo=@@$repo" --b "cd $SCR/b && bazel fetch --repo=@@$repo"
   for v in a b; do (cd "$SCR/$v" && bazel shutdown); done
@@ -97,6 +97,30 @@ python3 "$AB" --name "asset tool repository of a release's user, cold network" -
   --prep-a "$SCR/reset.sh $SCR/a $OA $RA drop" --prep-b "$SCR/reset.sh $SCR/b $OB $RB drop" \
   --a "cd $SCR/a && bazel fetch --repo=@@$RA" --b "cd $SCR/b && bazel fetch --repo=@@$RB"
 for v in a b; do (cd "$SCR/$v" && bazel shutdown); done
-git -C "$HEAD" checkout -q -- rules_flutter/flutter/private/prebuilt_tools.json
-cd "$HEAD/rules_flutter" && T=$(bazel query --lockfile_mode=off 'filter("download|prebuilt|assets_tool|extension|repositor|toolchain|version", tests(//flutter/tests/...))' 2>/dev/null) && bazel test --lockfile_mode=off --keep_going $T 2>&1 | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
-cd "$HEAD/rules_dart" && T=$(bazel query --lockfile_mode=off 'filter("module_compiler|download|toolchain|version", tests(//dart/tests/...))' 2>/dev/null) && bazel test --lockfile_mode=off --keep_going $T 2>&1 | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
+# The whole first build of that user: is the repository on its critical path?
+cat >"$SCR/first.sh" <<'E'
+#!/usr/bin/env bash
+set -euo pipefail
+(cd "$1" && bazel clean --expunge >/dev/null 2>&1)
+for s in $(cat "$2"); do rm -rf "$(cat "$1.rc")/content_addressable/sha256/$s"; done
+E
+chmod +x "$SCR/first.sh"
+python3 "$AB" --name "first build and test of a release's user, only the asset tool archives uncached" --pairs 5 --warmup 0 \
+  --prep-a "$SCR/first.sh $SCR/a $SCR/asset.shas" --prep-b "$SCR/first.sh $SCR/b $SCR/asset.shas" \
+  --a "cd $SCR/a && bazel test //app:t" --b "cd $SCR/b && bazel test //app:t"
+for v in a b; do (cd "$SCR/$v" && bazel shutdown); done
+# The same tests on both sides, with whole logs: an error that only B has fails the run.
+for R in "$BASE" "$HEAD"; do git -C "$R" checkout -q -- rules_flutter/flutter/private/prebuilt_tools.json; done
+bad=0
+tests() { # MODULE PATTERN FILTER
+  local v R; for v in a b; do [ $v = a ] && R="$BASE" || R="$HEAD"
+    (cd "$R/$1" && bazel test --lockfile_mode=off --keep_going $(bazel query --lockfile_mode=off "filter('$3', tests($2))" 2>/dev/null)) >"$OUT/tests-$1-$v.log" 2>&1 && rc=0 || rc=$?
+    say "$1 tests, $v: exit $rc; $(grep -E '^Executed' "$OUT/tests-$1-$v.log" | tail -1)"
+    grep -E '^ERROR|FAILED|^FAIL' "$OUT/tests-$1-$v.log" | sed "s#$R##g" | sort -u >"$OUT/errors-$1-$v.txt" || true
+    head -8 "$OUT/errors-$1-$v.txt" | cut -c1-400 | tee -a "$GITHUB_STEP_SUMMARY"; (cd "$R/$1" && bazel shutdown)
+  done
+  eval "$1_rc=$rc"; [ "$rc" = 0 ] || bad=1
+}
+tests rules_flutter //flutter/tests/... 'download|prebuilt|assets_tool|extension|repositor|toolchain|version'
+tests rules_dart //dart/tests/... 'module_compiler|download|toolchain|version'
+exit $bad
