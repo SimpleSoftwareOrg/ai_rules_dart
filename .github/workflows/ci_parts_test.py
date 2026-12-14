@@ -11,7 +11,8 @@ WORKFLOWS below says, per workflow file, what to check; a workflow that splits a
   folders  jobs whose matrix lists workspaces (`folders`):
              - every workspace of the module (a directory with a MODULE.bazel) is in the matrix, or is named as
                absent with a reason, so one that is dropped or never added is an error on each platform;
-               (A job whose matrix is not meant to have them all has None for the exceptions.)
+               (A job whose matrix is not meant to have them all has None for the exceptions, and may
+               have entries without `folders`, whose workspaces its steps name.)
              - a workspace that is in no matrix at all is named with the job whose steps run it, or with the
                other workflow file that names it (`elsewhere`);
              - a folder is in one shard, or every shard that has it names commands of its spec (`commands`);
@@ -92,14 +93,14 @@ WORKFLOWS = {
     "flutter-ci.yaml": {
         "module": "rules_flutter",
         "not_needed": {"prebuilt-tools": DISPATCH, "apple-hooks": DISPATCH, "strict": NEXT_BAZEL, "last_rc": NEXT_BAZEL},
-        "targets": {"flake-sweep": "part"},
-        "folders": {"e2e-linux-android": (None, None)},
+        "targets": {"unit-tests": "part", "flake-sweep": "part"},
+        "folders": {"e2e-linux-android": (None, None), "e2e-linux-small": (None, None)},
         "elsewhere": {
             ".": "unit-tests",
             "e2e/android_example": "flutter-full.yaml",
             "e2e/apple_pin": "e2e-linux-small",
             "e2e/build_hooks": "e2e-linux-small",
-            "e2e/build_runner": "quick",
+            "e2e/build_runner": "e2e-linux-small",
             "e2e/codegen": "e2e-linux-app",
             "e2e/cross_compile_example": "e2e-linux-examples",
             "e2e/digest_mismatch": "unit-tests",
@@ -114,7 +115,7 @@ WORKFLOWS = {
             "e2e/integration_web": "e2e-linux-integration",
             "e2e/ios_example": "flutter-full.yaml",
             "e2e/ios_framework": "flutter-full.yaml",
-            "e2e/ios_lock_refusals": "quick",
+            "e2e/ios_lock_refusals": "e2e-linux-small",
             "e2e/ios_mixed": "flutter-full.yaml",
             "e2e/ios_path_plugin": "e2e-linux-small",
             "e2e/ios_plugin_matrix": "flutter-full.yaml",
@@ -137,7 +138,6 @@ WORKFLOWS = {
             "e2e/run_home": "e2e-linux-integration",
             "e2e/smoke": "e2e-linux-small",
             "e2e/swiftpm_model_reader": "e2e-linux-small",
-            "e2e/web_example": "e2e-linux-small",
             "e2e/windows_example": "e2e-windows",
             "e2e/xtool_sdk_invalid": "unit-tests",
         },
@@ -345,8 +345,12 @@ def check(name, conf):
     fails += [f"parts_of_others: {w} is no workspace" for w in conf["parts_of_others"] if w not in found]
     matrices = {}
     for job, (os_name, _) in conf["folders"].items():
-        include = [e for e in jobs[job]["strategy"]["matrix"]["include"] if e.get("os") == os_name]
-        if len(include) != len(jobs[job]["strategy"]["matrix"]["include"]):
+        entries = jobs[job]["strategy"]["matrix"]["include"]
+        if conf["folders"][job][1] is None:
+            # The workspaces of the other entries are named by their steps (`elsewhere`).
+            entries = [e for e in entries if "folders" in e]
+        include = [e for e in entries if e.get("os") == os_name]
+        if len(include) != len(entries):
             fails.append(f"{job}: an entry is not for {os_name}")
         matrices[job] = {f for e in include for f in e["folders"].split()}
         fails += [f"{job}: {p}" for p in command_problems(include, lambda f: list(read_spec(module / f)))]
