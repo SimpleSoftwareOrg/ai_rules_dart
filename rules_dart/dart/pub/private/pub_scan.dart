@@ -87,18 +87,42 @@ class _NeedMore implements Exception {
   const _NeedMore();
 }
 
-/// A byte cursor over the tar stream: preloaded whole (in-memory scan) or fed
-/// chunk by chunk (file scan). Positions past the buffered bytes suspend the
-/// walk until more input arrives, or fail it closed at end of input. Consumed
-/// input is compacted away, so skipped entry data is never kept.
+/// Unread input bytes at [pos] to [end] of [bytes]: appending copies each byte
+/// once on average, and consumed bytes are dropped on the way.
+class _Input {
+  Uint8List bytes = Uint8List(0);
+  int pos = 0;
+  int end = 0;
+
+  void add(List<int> chunk) {
+    if (end + chunk.length > bytes.length) {
+      final int rest = end - pos;
+      final int need = rest + chunk.length;
+      final Uint8List target = 2 * need > bytes.length
+          ? Uint8List(2 * need)
+          : bytes;
+      target.setRange(0, rest, bytes, pos);
+      bytes = target;
+      pos = 0;
+      end = rest;
+    }
+    bytes.setRange(end, end + chunk.length, chunk);
+    end += chunk.length;
+  }
+}
+
+/// A byte cursor over the tar stream, fed chunk by chunk. Positions past the
+/// buffered bytes suspend the walk until more input arrives, or fail it closed
+/// at end of input. Entry data that is skipped is never copied.
 class _Cursor {
-  _Cursor(this._buf);
-  List<int> _buf;
+  final _Input _in = _Input();
   bool eof = false;
-  int _pos = 0;
+
+  /// Bytes still to skip that have not arrived.
+  int _skip = 0;
 
   /// True when [n] bytes are readable at the cursor.
-  bool ready(int n) => _pos + n <= _buf.length;
+  bool ready(int n) => _skip == 0 && _in.pos + n <= _in.end;
 
   /// Requires [n] readable bytes at the cursor: suspends the walk when more
   /// input may still arrive, or fails it closed at end of input with the same
@@ -110,26 +134,31 @@ class _Cursor {
   }
 
   /// Reads one byte at [offset] past the cursor. Callers ensure readiness.
-  int byte(int offset) => _buf[_pos + offset];
+  int byte(int offset) => _in.bytes[_in.pos + offset];
 
   /// Copies [n] bytes at [offset] past the cursor. Callers ensure readiness.
-  List<int> slice(int offset, int n) =>
-      _buf.sublist(_pos + offset, _pos + offset + n);
+  Uint8List slice(int offset, int n) =>
+      _in.bytes.sublist(_in.pos + offset, _in.pos + offset + n);
 
-  /// Advances past [n] bytes. Consumed input is dropped by the next [add],
-  /// so skipped entry data is never kept.
-  void advance(int n) => _pos += n;
-
-  /// Appends streamed input, dropping consumed bytes first. The cursor may
-  /// stand past the buffered bytes (entry data is skipped, never fetched),
-  /// so only buffered bytes are dropped and the cursor keeps its offset.
-  void add(List<int> chunk) {
-    if (_pos >= 65536) {
-      final int drop = _pos < _buf.length ? _pos : _buf.length;
-      _buf = _buf.sublist(drop);
-      _pos -= drop;
+  /// Advances past [n] bytes, which need not have arrived.
+  void advance(int n) {
+    final int buffered = _in.end - _in.pos;
+    if (n <= buffered) {
+      _in.pos += n;
+    } else {
+      _in.pos = _in.end;
+      _skip += n - buffered;
     }
-    _buf.addAll(chunk);
+  }
+
+  /// Appends streamed input, without the bytes that are to be skipped.
+  void add(Uint8List chunk) {
+    if (_skip >= chunk.length) {
+      _skip -= chunk.length;
+      return;
+    }
+    _in.add(_skip == 0 ? chunk : Uint8List.sublistView(chunk, _skip));
+    _skip = 0;
   }
 }
 
@@ -342,8 +371,7 @@ bool _isDecimal(String text) =>
 /// old whole-buffer scan); [_TarScan.streaming] starts empty and suspends
 /// until fed.
 class _TarScan {
-  _TarScan.streaming() : _cursor = _Cursor(<int>[]);
-  final _Cursor _cursor;
+  final _Cursor _cursor = _Cursor();
   bool _finished = false;
   String? _pname;
   String? _plink;
@@ -357,7 +385,7 @@ class _TarScan {
   bool get finished => _finished;
 
   /// Feeds one streamed chunk and walks as far as possible.
-  _Refusal? pumpAfter(List<int> chunk) {
+  _Refusal? pumpAfter(Uint8List chunk) {
     _cursor.add(chunk);
     return pump();
   }
@@ -497,8 +525,10 @@ class _TarScan {
   }
 }
 
+/// CRC-32 tables for eight bytes at a time: entry `256 * k + b` is the CRC of
+/// byte `b` followed by `k` zero bytes.
 final Uint32List _crcTable = () {
-  final t = Uint32List(256);
+  final t = Uint32List(8 * 256);
   for (var i = 0; i < 256; i++) {
     var c = i;
     for (var j = 0; j < 8; j++) {
@@ -506,16 +536,41 @@ final Uint32List _crcTable = () {
     }
     t[i] = c;
   }
+  for (var i = 256; i < t.length; i++) {
+    t[i] = (t[i - 256] >>> 8) ^ t[t[i - 256] & 0xFF];
+  }
   return t;
 }();
 
-int _crc32(List<int> bytes) {
-  var c = 0xFFFFFFFF;
-  for (final b in bytes) {
-    c = _crcTable[(c ^ b) & 0xFF] ^ (c >>> 8);
+/// Continues the CRC register [crc] over bytes [start] to [end] of [bytes].
+int _crcUpdate(int crc, Uint8List bytes, int start, int end) {
+  final Uint32List t = _crcTable;
+  var c = crc;
+  var i = start;
+  for (; i + 8 <= end; i += 8) {
+    c ^=
+        bytes[i] |
+        (bytes[i + 1] << 8) |
+        (bytes[i + 2] << 16) |
+        (bytes[i + 3] << 24);
+    c =
+        t[1792 + (c & 0xFF)] ^
+        t[1536 + ((c >>> 8) & 0xFF)] ^
+        t[1280 + ((c >>> 16) & 0xFF)] ^
+        t[1024 + (c >>> 24)] ^
+        t[768 + bytes[i + 4]] ^
+        t[512 + bytes[i + 5]] ^
+        t[256 + bytes[i + 6]] ^
+        t[bytes[i + 7]];
   }
-  return ~c;
+  for (; i < end; i++) {
+    c = t[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  }
+  return c;
 }
+
+int _crc32(Uint8List bytes) =>
+    ~_crcUpdate(0xFFFFFFFF, bytes, 0, bytes.length);
 
 final Uint8List _codeOrder = base64Decode('EBESAAgHCQYKBQsEDAMNAg4BDw==');
 
@@ -600,8 +655,7 @@ final _HuffmanTree _fixedDistTree = _HuffmanTree.build(
 enum _S { sniff, tar, hdr, blk, strd, dyn, huff, trlr, tail, done }
 
 class _ArchiveScanner {
-  List<int> _buf = <int>[];
-  int _pos = 0;
+  final _Input _in = _Input();
   int _bitBuf = 0;
   int _bitCount = 0;
   bool _eof = false;
@@ -611,13 +665,16 @@ class _ArchiveScanner {
   _TarScan? _walk;
   _Refusal? _refusal;
 
-  final _window = Uint8List(32768);
-  int _windowPos = 0;
   int _memberBytes = 0;
   int _crc = 0xFFFFFFFF;
 
-  final _outBuf = Uint8List(8192);
+  /// Inflated bytes: the walk and the CRC take them in blocks of [_block], and
+  /// the 32 KiB before [_outPos] stay for back references.
+  static const _block = 8192;
+  static const _history = 32768;
+  final _out = Uint8List(_history + 8 * _block);
   int _outPos = 0;
+  int _blockStart = 0;
   int _bFinal = 0;
   int _storedLen = -1;
   _HuffmanTree? _litTree;
@@ -630,11 +687,11 @@ class _ArchiveScanner {
 
   bool _needBits(int n) {
     while (_bitCount < n) {
-      if (_pos >= _buf.length) {
+      if (_in.pos >= _in.end) {
         if (_eof) _unscannable(_badDeflate);
         return false;
       }
-      _bitBuf |= _buf[_pos++] << _bitCount;
+      _bitBuf |= _in.bytes[_in.pos++] << _bitCount;
       _bitCount += 8;
     }
     return true;
@@ -657,7 +714,7 @@ class _ArchiveScanner {
 
   bool _needBytes(int n, [String msg = _badDeflate]) {
     _align();
-    if (_buf.length - _pos >= n - (_bitCount ~/ 8)) return true;
+    if (_in.end - _in.pos >= n - (_bitCount ~/ 8)) return true;
     if (_eof) _unscannable(msg);
     return false;
   }
@@ -665,7 +722,7 @@ class _ArchiveScanner {
   int _readByte() {
     if (_bitCount >= 8) return _readBits(8);
     _align();
-    return _buf[_pos++];
+    return _in.bytes[_in.pos++];
   }
 
   int _readUint32() =>
@@ -676,35 +733,40 @@ class _ArchiveScanner {
 
   int _byteAt(int offset) {
     _align();
-    return _buf[_pos + offset];
+    return _in.bytes[_in.pos + offset];
   }
 
   _Refusal? _emitByte(int b) {
-    _outBuf[_outPos++] = b;
-    _window[_windowPos] = b;
-    _windowPos = (_windowPos + 1) & 0x7FFF;
+    _out[_outPos++] = b;
     _memberBytes++;
-    _crc = _crcTable[(_crc ^ b) & 0xFF] ^ (_crc >>> 8);
-    return _outPos == _outBuf.length ? _flushOut() : null;
+    return _outPos - _blockStart == _block ? _flushOut() : null;
   }
 
   _Refusal? _flushOut() {
-    if (_outPos == 0) return _refusal;
-    final int count = _outPos;
-    _outPos = 0;
+    final int start = _blockStart;
+    final int end = _outPos;
+    if (start == end) return _refusal;
+    _crc = _crcUpdate(_crc, _out, start, end);
     if (_walk != null && !_walk!.finished) {
-      final _Refusal? r = _walk!.pumpAfter(_outBuf.sublist(0, count));
+      final _Refusal? r = _walk!.pumpAfter(
+        Uint8List.sublistView(_out, start, end),
+      );
       if (r != null) _refusal = r;
     }
+    if (end + _block > _out.length) {
+      _out.setRange(0, _history, _out, end - _history);
+      _outPos = _history;
+    }
+    _blockStart = _outPos;
     return _refusal;
   }
 
   bool _sniff() {
     if (!_needBytes(1, 'the archive is empty')) return false;
-    _walk ??= _TarScan.streaming();
+    _walk ??= _TarScan();
     if (_byteAt(0) != 31) {
       _state = _S.tar;
-    } else if (_buf.length - _pos < 2) {
+    } else if (_in.end - _in.pos < 2) {
       if (!_eof) return false;
       _state = _S.tar;
     } else {
@@ -717,8 +779,9 @@ class _ArchiveScanner {
   /// [from], or -1 when the terminator has not arrived yet. Nothing is
   /// consumed, so a header split across chunks resumes at the same position.
   int _headerTextEnd(int from) {
-    final int nul = _buf.indexOf(0, _pos + from);
-    if (nul >= 0) return nul - _pos + 1;
+    for (int i = _in.pos + from; i < _in.end; i++) {
+      if (_in.bytes[i] == 0) return i - _in.pos + 1;
+    }
     if (_eof) _unscannable('a gzip header is truncated');
     return -1;
   }
@@ -750,14 +813,13 @@ class _ArchiveScanner {
     if ((flg & 2) != 0) {
       if (!_needBytes(end + 2, 'a gzip header is truncated')) return false;
       final int crc16 = _byteAt(end) | (_byteAt(end + 1) << 8);
-      if (crc16 != (_crc32(_buf.sublist(_pos, _pos + end)) & 0xFFFF)) {
+      if (crc16 != (_crc32(Uint8List.sublistView(_in.bytes, _in.pos, _in.pos + end)) & 0xFFFF)) {
         _unscannable('a gzip member has a bad header');
       }
       end += 2;
     }
-    _pos += end;
+    _in.pos += end;
     _memberBytes = 0;
-    _windowPos = 0;
     _crc = 0xFFFFFFFF;
     _state = _S.blk;
     return true;
@@ -790,8 +852,21 @@ class _ArchiveScanner {
       _storedLen = len;
     }
     while (_storedLen > 0) {
-      if (!_needBytes(1) || _emitByte(_readByte()) != null) return false;
-      _storedLen--;
+      if (!_needBytes(1)) return false;
+      if (_bitCount > 0) {
+        _storedLen--;
+        if (_emitByte(_readByte()) != null) return false;
+        continue;
+      }
+      int n = _storedLen;
+      if (n > _in.end - _in.pos) n = _in.end - _in.pos;
+      if (n > _blockStart + _block - _outPos) n = _blockStart + _block - _outPos;
+      _out.setRange(_outPos, _outPos + n, _in.bytes, _in.pos);
+      _in.pos += n;
+      _outPos += n;
+      _memberBytes += n;
+      _storedLen -= n;
+      if (_outPos - _blockStart == _block && _flushOut() != null) return false;
     }
     _storedLen = -1;
     _state = _bFinal == 1 ? _S.trlr : _S.blk;
@@ -870,17 +945,103 @@ class _ArchiveScanner {
   }
 
   bool _copyWindow(int length, int distance) {
-    if (distance > _memberBytes || distance > 32768) _unscannable(_badDeflate);
-    int srcPos = (_windowPos - distance) & 0x7FFF;
+    if (distance > _memberBytes || distance > _history) {
+      _unscannable(_badDeflate);
+    }
     for (var i = 0; i < length; i++) {
-      if (_emitByte(_window[srcPos]) != null) return false;
-      srcPos = (srcPos + 1) & 0x7FFF;
+      if (_emitByte(_out[_outPos - distance]) != null) return false;
     }
     return true;
   }
 
+  /// Decodes symbols as [_readHuffman] does, without its calls per bit field
+  /// and per byte, while the input holds any whole symbol (two 32-bit reads)
+  /// and the output block has room for the longest copy. Everything else (the
+  /// end of a block, a bad symbol, the end of the buffered input) is left to
+  /// [_readHuffman].
+  void _readHuffmanFast() {
+    final int inEnd = _in.end - 8;
+    final int outEnd = _blockStart + _block - 258;
+    final _HuffmanTree dist = _distTree!;
+    if (_in.pos > inEnd || _outPos > outEnd || dist.maxBits == 0) return;
+    final Uint32List litTable = _litTree!.table;
+    final Uint32List distTable = dist.table;
+    final int litMask = (1 << _litTree!.maxBits) - 1;
+    final int distMask = (1 << dist.maxBits) - 1;
+    final Uint8List out = _out;
+    final words = ByteData.sublistView(_in.bytes);
+    final int memberStart = _outPos - _memberBytes;
+    int pos = _in.pos;
+    int acc = _bitBuf;
+    int bits = _bitCount;
+    int op = _outPos;
+    while (pos <= inEnd && op <= outEnd) {
+      if (bits < 32) {
+        acc |= words.getUint32(pos, Endian.little) << bits;
+        pos += 4;
+        bits += 32;
+      }
+      final int entry = litTable[acc & litMask];
+      final int sym = entry >> 8;
+      if (sym < 256) {
+        acc >>= entry & 0xFF;
+        bits -= entry & 0xFF;
+        out[op++] = sym;
+        continue;
+      }
+      if (sym == 256 || sym > 285) break;
+      acc >>= entry & 0xFF;
+      bits -= entry & 0xFF;
+      final int i = sym - 257;
+      int length;
+      if (i < 8) {
+        length = i + 3;
+      } else if (i == 28) {
+        length = 258;
+      } else {
+        final int extra = (i - 4) >> 2;
+        length = ((4 | (i & 3)) << extra) + 3 + (acc & ((1 << extra) - 1));
+        acc >>= extra;
+        bits -= extra;
+      }
+      if (bits < 32) {
+        acc |= words.getUint32(pos, Endian.little) << bits;
+        pos += 4;
+        bits += 32;
+      }
+      final int distEntry = distTable[acc & distMask];
+      final int distSym = distEntry >> 8;
+      if (distSym > 29) _unscannable(_badDeflate);
+      acc >>= distEntry & 0xFF;
+      bits -= distEntry & 0xFF;
+      int distance;
+      if (distSym < 4) {
+        distance = distSym + 1;
+      } else {
+        final int extra = (distSym - 2) >> 1;
+        distance =
+            ((2 | (distSym & 1)) << extra) + 1 + (acc & ((1 << extra) - 1));
+        acc >>= extra;
+        bits -= extra;
+      }
+      if (distance > op - memberStart || distance > _history) {
+        _unscannable(_badDeflate);
+      }
+      final int stop = op + length;
+      for (int from = op - distance; op < stop; from++) {
+        out[op++] = out[from];
+      }
+    }
+    _memberBytes += op - _outPos;
+    _outPos = op;
+    _in.pos = pos;
+    _bitBuf = acc;
+    _bitCount = bits;
+  }
+
   bool _readHuffman() {
     while (true) {
+      _readHuffmanFast();
       if (!_needBits(48)) return false;
       final int sym = _litTree!.decode(_peek, _consume);
       if (sym < 256) {
@@ -912,7 +1073,7 @@ class _ArchiveScanner {
 
   bool _readTail() {
     _align();
-    while (_pos < _buf.length) {
+    while (_in.pos < _in.end) {
       final int b = _byteAt(0);
       if (_tailNul || b == 0) {
         if (_readByte() != 0 && _tailNul) _unscannable(_badDeflate);
@@ -931,9 +1092,9 @@ class _ArchiveScanner {
   }
 
   bool _stepTar() {
-    if (_pos < _buf.length) {
-      final List<int> chunk = _buf.sublist(_pos);
-      _pos = _buf.length;
+    if (_in.pos < _in.end) {
+      final chunk = Uint8List.sublistView(_in.bytes, _in.pos, _in.end);
+      _in.pos = _in.end;
       final _Refusal? refusal = _walk!.pumpAfter(chunk);
       if (refusal != null) {
         _refusal = refusal;
@@ -968,11 +1129,7 @@ class _ArchiveScanner {
   }
 
   _Refusal? add(List<int> chunk) {
-    if (_pos >= 65536) {
-      _buf = _buf.sublist(_pos);
-      _pos = 0;
-    }
-    _buf.addAll(chunk);
+    _in.add(chunk);
     return _pump();
   }
 
