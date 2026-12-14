@@ -10,7 +10,7 @@ non-issue. The launcher does write a runtime package config for
 """
 
 load("//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
-load("//dart/private:build_hooks.bzl", "NATIVE_ASSETS_CONSUMER_ATTRS", "native_assets_manifest")
+load("//dart/private:build_hooks.bzl", "native_assets_manifest")
 load(
     "//dart/private:build_settings.bzl",
     "EXTRA_DART_DEFINES_ATTR",
@@ -485,7 +485,6 @@ _test_vm_transition = transition(
 _TEST_COMMON_ATTRS = (
     WINDOWS_CONSTRAINT_ATTR |
     DART_ABI_CONSTRAINT_ATTRS |
-    NATIVE_ASSETS_CONSUMER_ATTRS |
     EXTRA_DART_DEFINES_ATTR |
     REFUSED_DART_LIBRARIES_ATTR |
     MODULAR_KERNEL_ATTRS |

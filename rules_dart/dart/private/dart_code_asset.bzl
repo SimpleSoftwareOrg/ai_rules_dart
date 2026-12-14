@@ -23,6 +23,7 @@ guessing at them.
 
 load("@rules_cc//cc/common:cc_shared_library_info.bzl", "CcSharedLibraryInfo")
 load("//dart:providers.bzl", "CODE_ASSET_LINK_MODES", "DartCodeAssetInfo")
+load("//dart/private:build_hooks.bzl", "HOOK_RUNNER_ATTRS")
 
 visibility(["//dart/..."])
 
@@ -189,6 +190,7 @@ def _dart_code_asset_impl(ctx):
             dynamic_library = dynamic_library,
             system_uri = system_uri,
             files = (index,) + ((dynamic_library,) if dynamic_library != None else ()),
+            runner = ctx.executable._hook_runner,
         ),
     ]
 
@@ -249,7 +251,7 @@ extension — must pin the file's version and sha256.""",
             doc = "Platform constraint probed at analysis time to detect Windows, whose unregistered host C toolchain needs a dedicated error. Defaults to `@platforms//os:windows`.",
             default = "@platforms//os:windows",
         ),
-    },
+    } | HOOK_RUNNER_ATTRS,
     provides = [DartCodeAssetInfo],
     doc = "Binds a native dynamic library — a Bazel-built `cc_shared_library` or a pinned prebuilt file — to a Dart code-asset id, for a `dart_library`'s `code_assets` (or a `dart_test`/`dart_binary`'s).",
 )

@@ -3,7 +3,6 @@
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:providers.bzl", "DartCodeAssetInfo", "DartCompileInfo", "DartInfo", "DartRecordedUsesInfo")
 load("//dart/private:binary_compile.bzl", "binary_compile", "kernel_flag_defines")
-load("//dart/private:build_hooks.bzl", "NATIVE_ASSETS_CONSUMER_ATTRS")
 load(
     "//dart/private:build_settings.bzl",
     "AUTO_BINARY_MODE_SETTING",
@@ -530,7 +529,7 @@ _binary_defines_transition = transition(
 
 # The attributes `dart_binary` shares with the other executable rules, merged into one dict.
 _SHARED_BINARY_ATTRS = dict(
-    DART_ABI_CONSTRAINT_ATTRS | NATIVE_ASSETS_CONSUMER_ATTRS,
+    DART_ABI_CONSTRAINT_ATTRS,
     **dict(
         COMPILE_WRAPPER_ATTRS,
         **dict(

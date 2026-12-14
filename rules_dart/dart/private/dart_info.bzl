@@ -197,6 +197,7 @@ def dart_info(
         link_hook = link_hook,
         hooks = hooks.record if hooks != None else None,
         hook_error = "",
+        native_assets_runner = _native_assets_runner(own_assets, hooks),
     )
 
     return _merged_dart_info(
@@ -217,6 +218,22 @@ def dart_info(
             ),
         ] if own_package_files else [],
     )
+
+def _native_assets_runner(own_assets, hooks):
+    """The hook runner a package's own code assets came with, or None."""
+    if hooks != None and hooks.build_output != None:
+        return hooks.runner
+    for asset in own_assets:
+        if getattr(asset, "runner", None) != None:
+            return asset.runner
+    return None
+
+def _first_runner(packages, dep_infos):
+    for source in packages + dep_infos:
+        runner = getattr(source, "native_assets_runner", None)
+        if runner != None:
+            return runner
+    return None
 
 def dart_info_no_package(deps = []):
     """Builds a `DartInfo` for a target that contributes no Dart package.
@@ -467,6 +484,7 @@ def derived_package_info(pkg, lib_root = None, native_assets = None, link_hook =
         link_hook = getattr(pkg, "link_hook", None) if link_hook == None else link_hook,
         hooks = getattr(pkg, "hooks", None),
         hook_error = getattr(pkg, "hook_error", "") if hook_error == None else hook_error,
+        native_assets_runner = getattr(pkg, "native_assets_runner", None),
     )
 
 def _merged_dart_info(
@@ -558,6 +576,7 @@ def _merged_dart_info(
                 if hasattr(info, "transitive_native_assets")
             ],
         ),
+        native_assets_runner = _first_runner(list(packages), dep_infos),
         # Optional for readers, like the two fields above: a dependency built
         # without it leaves this target without it, and readers then take
         # their precise path. See `closure_facts.bzl`.

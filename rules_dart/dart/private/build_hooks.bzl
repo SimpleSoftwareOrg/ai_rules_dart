@@ -26,6 +26,7 @@ actions; nor does a pubspec edit outside the package's own
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain", "use_cc_toolchain")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
 load("//dart/private:common.bzl", "STABLE_SCHEME", "find_sdk_kernel_tools", "stable_entry_path")
 
 # rules_flutter loads this file. A package specification naming another
@@ -119,36 +120,37 @@ HOOK_TARGET_ATTRS = {
 
 BUILD_HOOK_ATTRS = _BUILD_HOOK_OWN_ATTRS | HOOK_TARGET_ATTRS
 
-def _consumer_hook_runner_default(code_assets_from_deps):
-    """An executable reads its closure's hook outputs only when it takes them.
-
-    The rule set's own tools, the hook runner among them, set
-    `code_assets_from_deps = False`, so none of them depends on the runner.
-    """
-    if code_assets_from_deps:
-        return Label("//dart/private/tools/hook_runner")
-    return None
-
-# What a Dart executable or test needs to turn its closure's hook outputs into
-# the native-assets manifest (`native_assets_manifest`).
-NATIVE_ASSETS_CONSUMER_ATTRS = {
+# The hook runner for a rule that always owns a code asset (`dart_code_asset`).
+HOOK_RUNNER_ATTRS = {
     "_hook_runner": attr.label(
-        doc = "The hook runner, which writes the native-assets manifest from the hook outputs of the closure. Unset when `code_assets_from_deps = False`.",
-        default = _consumer_hook_runner_default,
-        cfg = "exec",
-        executable = True,
-    ),
-}
-
-# The same for a rule that is never a dependency of the hook runner.
-NATIVE_ASSETS_APP_ATTRS = {
-    "_hook_runner": attr.label(
-        doc = "The hook runner, which writes the native-assets manifest from the hook outputs of the closure.",
+        doc = "The hook runner, which writes the native-assets manifest of the executables this asset reaches.",
         default = Label("//dart/private/tools/hook_runner"),
         cfg = "exec",
         executable = True,
     ),
 }
+
+# What a rule that writes the manifest adds to its `attrs`: nothing, since the
+# runner comes with the assets (`DartInfo.native_assets_runner`). Kept for rule
+# sets that name it.
+NATIVE_ASSETS_APP_ATTRS = {}
+
+def _assets_runner(ctx):
+    """The hook runner that came with the code assets of `ctx`'s closure.
+
+    An executable names no runner itself: the runner is a Dart program built
+    from some twenty pub packages, which every executable would then load and
+    analyse, with or without a code asset.
+    """
+    for dep in ctx.attr.deps:
+        runner = getattr(dep[DartInfo], "native_assets_runner", None)
+        if runner != None:
+            return runner
+    for asset in getattr(ctx.attr, "code_assets", []):
+        runner = getattr(asset[DartCodeAssetInfo], "runner", None)
+        if runner != None:
+            return runner
+    fail("%s: a code asset of the closure names no hook runner: build its provider with `dart_info()` or `dart_code_asset`." % ctx.label)
 
 # flutter_tools' values (`targetIOSVersion`, `targetMacOSVersion`); the
 # Android API level is the app's minSdk, a build setting.
@@ -441,6 +443,7 @@ def declare_hooks(ctx, own_srcs, own_resources):
     return struct(
         build_output = ctx.actions.declare_directory(ctx.label.name + ".hook") if ctx.file.build_hook else None,
         build_kernel = ctx.actions.declare_file(ctx.label.name + ".hook_build.dill") if ctx.file.build_hook else None,
+        runner = ctx.executable._hook_runner,
         record = struct(
             inputs = inputs,
             user_defines = user_defines,
@@ -650,7 +653,7 @@ def native_assets_manifest(ctx, assets, target, name, style = "relative", relati
     own `KernelAssets`), and copies each bundled library into one directory.
 
     Args:
-      ctx: A rule context with `_hook_runner` and the exec tools toolchain.
+      ctx: A rule context with the `deps` (and `code_assets`) the assets come from and the exec tools toolchain.
       assets: depset of the closure's native-asset Files
         (`DartInfo.transitive_native_assets`).
       target: The `<os>_<arch>` the app runs on.
@@ -675,7 +678,7 @@ def native_assets_manifest(ctx, assets, target, name, style = "relative", relati
       (None when `bundle` is false).
     """
     sdk = exec_sdk(ctx)
-    launch = runner_launch(ctx, sdk)
+    launch = runner_launch(ctx, sdk, _assets_runner(ctx))
     manifest = ctx.actions.declare_file(name + (".native_assets.json" if format == "flutter" else ".native_assets.yaml"))
     outputs = [manifest]
     args = ctx.actions.args()

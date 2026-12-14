@@ -53,6 +53,7 @@ forwarded silently discards every dependency's values.""",
         "transitive_package_files": "depset[File]: The runtime `data` files of this library and all transitive deps. Runfiles-only: never in `DefaultInfo.files`, `transitive_resources`, or an action's inputs. Optional: a producer built against a rules_dart predating the field omits it; read it with `getattr(..., depset())`.",
         "transitive_packages": "depset[DartPackageInfo]: Package records for this library and all transitive deps.",
         "transitive_native_assets": "depset[File]: The native assets of this library and all transitive deps: each build hook's output directory (the hook runner's `assets.json` and the files the hook produced), and each `dart_code_asset`'s `.assets.json` with its library. An executable turns them into its native-assets manifest. Carried beside `transitive_packages` because a depset of providers cannot be turned back into files for action inputs.",
+        "native_assets_runner": "File or None: The hook runner's snapshot, from the first package of the closure that owns a native asset; None when the closure has none. The executable's manifest action runs it.",
         "closure_facts": "struct or None: Small facts about the closure, merged from the dependencies' facts where the provider is built, so a consumer need not walk `transitive_packages` to learn them: the closure's root packages, Flutter embedder files, whether any record has native assets or a root inside another package's `lib/`, the labels merged, and a depset naming the owner of each package name and root. None when a dependency carries none. Optional: read it with `getattr(..., None)`; a reader without it takes the path that walks the closure. Internal to rules_dart: its shape may change.",
     },
 )
@@ -95,6 +96,7 @@ DartPackageInfo = provider(
         "link_hook": "File or None: The package's `hook/link.dart`, which `dart_link_hook` runs. Optional; `None` when the package has none, and absent from a record built by a producer predating the field.",
         "hooks": "struct or None: What running this package's link hook needs, set when it has a hook: `inputs` (tuple[File]: the package's files a hook reads), `user_defines` (File or None: its `hooks.user_defines` slice), `pubspec` (str: the pubspec those come from) and `network` (bool). Optional; internal to rules_dart.",
         "hook_error": "str: Why this package's build hook cannot run here (a member of a merged pub dependency cycle), or empty. An executable reaching the package fails with it. Optional.",
+        "native_assets_runner": "File or None: The hook runner's snapshot, when the package owns native assets (`DartInfo.native_assets_runner`). Optional.",
     },
 )
 
@@ -182,6 +184,7 @@ code assets of a package's build hook.""",
         "dynamic_library": "File or None: The dynamic library (`.so`/`.dylib`/`.dll`) the asset resolves to. Set only for `dynamic_loading_bundle`; `None` otherwise.",
         "system_uri": "str: System library URI (e.g. `libsqlite3.so.0`) for `dynamic_loading_system`. Empty string otherwise.",
         "files": "tuple[File]: The asset in the form a build hook's output takes: an `.assets.json` (the hook runner's result JSON, naming the library relative to itself) and the library. What a library owning the asset carries in `DartPackageInfo.native_assets`.",
+        "runner": "File: The hook runner's snapshot, which writes an executable's native-assets manifest from `files`.",
     },
 )
 
