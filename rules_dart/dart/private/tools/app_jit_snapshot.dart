@@ -2418,15 +2418,6 @@ List<String> verifyGenKernelReads({
     fsRoots: fsRoots,
     declaredKeys: declaredKeys,
   );
-  // The import URIs the packages define: every declared key under its
-  // multi-root spelling and its `package:` spellings (one per package whose
-  // root directory holds the key).
-  final Set<String> depImportUris = _depImportUris(
-    declaredKeys: declaredKeys,
-    multiRootPrefix: multiRootPrefix,
-    packageKeyPrefixes: packageKeyPrefixes,
-  );
-
   // An unparsable library or canonical-name table fails closed like an
   // unparsable source table: the compile produced bytes whose reads cannot be
   // verified. (An empty component is not unparsable: with no library nodes the
@@ -2447,7 +2438,6 @@ List<String> verifyGenKernelReads({
   }
   if (libraries == null || canonicalRoots == null) return errors;
   final ref = _ReferenceChecker(
-    depImportUris: depImportUris,
     multiRootPrefix: multiRootPrefix,
     fsRoots: fsRoots,
     packageKeyPrefixes: packageKeyPrefixes,
@@ -2472,39 +2462,17 @@ List<String> verifyGenKernelReads({
   return errors;
 }
 
-// The import URIs the packages define: every declared key under its
-// multi-root spelling and its `package:` spellings (one per package whose
-// root directory holds the key).
-Set<String> _depImportUris({
-  required Set<String> declaredKeys,
-  required String multiRootPrefix,
-  required Map<String, String> packageKeyPrefixes,
-}) {
-  return <String>{
-    for (final key in declaredKeys) ...[
-      '$multiRootPrefix$key',
-      for (final entry in packageKeyPrefixes.entries)
-        if (entry.value.isEmpty ||
-            key == entry.value ||
-            key.startsWith('${entry.value}/'))
-          'package:${entry.key}/${entry.value.isEmpty ? key : key.substring(entry.value.length + 1)}',
-    ],
-  };
-}
-
 // Decides whether one library-table reference names a declared input, a
 // `dart:` library, or a package: the source table already verified the file
 // read, and a resolvable spelling of a declared file passes.
 final class _ReferenceChecker {
   _ReferenceChecker({
-    required this.depImportUris,
     required this.multiRootPrefix,
     required this.fsRoots,
     required this.packageKeyPrefixes,
     required this.declaredKeys,
   });
 
-  final Set<String> depImportUris;
   final String multiRootPrefix;
   final List<String> fsRoots;
   final Map<String, String> packageKeyPrefixes;
@@ -2515,7 +2483,6 @@ final class _ReferenceChecker {
     // A bare identifier names no file: only a URI- or path-shaped reference
     // can name one.
     if (!reference.contains(':') && !reference.contains('/')) return true;
-    if (depImportUris.contains(reference)) return true;
     if (reference.startsWith('dart:') ||
         reference.startsWith('data:') ||
         reference.startsWith('org-dartlang-sdk:') ||
