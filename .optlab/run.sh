@@ -30,6 +30,13 @@ for v in a:"$BASE" b:"$HEAD"; do
   for i in 1 2 3; do say "guard ${v%%:*}: $("$SCR/guard.${v%%:*}" "$SCR/stage" 2>&1 >"$SCR/viol.${v%%:*}")"; done
 done
 same "$SCR/viol.a" "$SCR/viol.b" "$(wc -l <"$SCR/viol.a") diagnostics of the guard"
+# Directives that try to leave the tree, 25 in each file: both guards must refuse exactly the same ones.
+python3 "$HEAD/.optlab/hostile.py" "$SCR/hostile" 4000; ln -s hostile "$SCR/hostile-link"
+for r in hostile hostile-link "hostile/lib hostile/p/lib/" "./hostile//"; do
+  for v in a b; do (cd "$SCR" && ./guard.$v $r >"$SCR/hv.$v" 2>"$SCR/hv.$v.err") || { bad "guard $v stops on: $r"; tail -20 "$SCR/hv.$v.err"; }; done
+  [ "$(wc -l <"$SCR/hv.a")" -gt 1000 ] || bad "the hostile tree gives too few diagnostics"
+  same "$SCR/hv.a" "$SCR/hv.b" "$(wc -l <"$SCR/hv.a") diagnostics for 4000 hostile files, roots: $r"
+done
 ab --name "guard over the staged tree" --pairs 15 --a "$SCR/guard.a $SCR/stage" --b "$SCR/guard.b $SCR/stage"
 # How large the runfiles metadata of a test with many packages is.
 mkdir -p "$SCR/w/t"; cat >"$SCR/w/t/BUILD.bazel" <<'E'
