@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# C3: main against the nine patches of lane L3 together (377, 378, 392, 393, 394, 754, 755, 772, 774), on the graph and with the edits of the bench flows
+# C9, the rest of C3: main against the nine patches of lane L3 together (377, 378, 392, 393, 394, 754, 755, 772, 774), on the graph and with the edits of the bench flows
 # dart.body.500k, dart.api.500k and dart.test.500k (2,000 libraries, 500,000 lines, 20 tests), and one coverage run (240 libraries).
 set -euo pipefail
 export SECTION_LIMIT=600 SMOKE_LIMIT=600
@@ -15,7 +15,7 @@ make_big() { mk main "$BASE" --libraries=2000 --lines=500000 --package-test; mk 
 c() { echo "python3 $E $T/$1 $2 && cd $T/$1 && bazel $3 $4"; }
 body() { python3 "$N" dart_body_500k 12 2 "main=$(c main body build //tests:t0_test)" "nine=$(c nine body build //tests:t0_test)"; }
 tst() { python3 "$N" dart_test_500k 10 2 "main=$(c main body "test --test_output=errors" //tests:all)" "nine=$(c nine body "test --test_output=errors" //tests:all)"; }
-api() { python3 "$N" dart_api_500k 6 1 "main=$(c main api build //tests:t0_test)" "nine=$(c nine api build //tests:t0_test)"; free -m; ps -eo rss,args --sort=-rss | head -14 | cut -c1-160; }
+api() { python3 "$N" dart_api_500k 16 2 "main=$(c main api build //tests:t0_test)" "nine=$(c nine api build //tests:t0_test)"; free -m; ps -eo rss,args --sort=-rss | head -14 | cut -c1-160; }
 same() { # what the two builds leave, from the same text
   local v; for v in main nine; do python3 "$E" "$T/$v" none; (cd "$T/$v"; bz build //tests:all); digests "$T/sums-$v" 2000 "$T/$v" //tests:t0_test "" .; done
   python3 - "$T/sums-main" "$T/sums-nine" <<'PY' | tee -a "$SUM"
@@ -29,22 +29,18 @@ for k, v in sorted(C.items(), key=lambda x: -sum(x[1]))[:40]: print(f"| {k} | " 
 for p in sorted(p for p in a if p in b and a[p] != b[p])[:12]: print("- differs:", p)
 PY
 }
-cov() { # one coverage run each
-  local v s r f; for v in main nine; do (cd "$T/$v"; bazel shutdown); done
+C="--instrumentation_filter=^// --instrument_test_targets=false --nocache_test_results"
+cc() { echo "cd $T/$1 && bazel coverage $C --test_output=errors --test_timeout=200 //tests:t0_test"; }
+lc() { local r f; r=$(cd "$T/$1" && bazel info output_path 2>/dev/null); f=$(find "$r"/*/testlogs/tests/t0_test/ -name coverage.dat -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-); cat "$f" > "$T/lcov-$1"; echo "$1: $(grep -c '^SF:' "$T/lcov-$1") files, $(grep -c '^DA:' "$T/lcov-$1") lines of code"; }
+cov() {
+  local v; for v in main nine; do (cd "$T/$v"; bazel shutdown); done
   mk m240 "$BASE" --libraries=240 --lines=60000 --package-test; mk n240 "$HEAD" --libraries=240 --lines=60000 --package-test
-  for v in m240 n240 m240 n240; do cd "$T/$v"; bazel build //tests:t0_test > /dev/null 2>&1; s=$(date +%s%N)
-    timeout 200 bazel coverage --instrumentation_filter='^//' --instrument_test_targets=false --nocache_test_results --test_output=errors --test_timeout=180 //tests:t0_test > "$OUT/logs/cov-$v.log" 2>&1 || { tail -30 "$OUT/logs/cov-$v.log"; return 1; }
-    echo "coverage $v: $(( ($(date +%s%N)-s)/1000000 )) ms" | tee -a "$SUM"
-    r=$(bazel info output_path 2>/dev/null); f=$(find "$r"/*/testlogs/tests/t0_test/ -name coverage.dat -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-); cp -L "$f" "$T/lcov-$v"; done
-  grep -c '^SF:' "$T/lcov-m240"; cmp "$T/lcov-m240" "$T/lcov-n240" && echo "LCOV identical" | tee -a "$SUM"
+  python3 "$N" coverage_240 6 1 "main=$(cc m240)" "nine=$(cc n240)"
+  lc m240; lc n240; cmp "$T/lcov-m240" "$T/lcov-n240" && echo "LCOV identical" | tee -a "$SUM"
 }
 checks() { cd "$HEAD/rules_dart"; local p=//dart/private/tools; tests $p:module_compiler_test $p:module_closure_test $p:kernel_link_test $p:kernel_launcher_test $p:test_runner_test $p:test_runner_cleanup_test $p:test_runner_coverage_test $p:link_check_test $p:import_check_test $p:app_jit_snapshot_test $p:app_jit_snapshot_guard_test //dart/tests:kernel_test //dart/tests/link_modules:all; }
 smoke small
-section build make_big
-section body body build
-section test tst build
-section same same build
-section api api build
 section coverage cov
-section tests checks
+section build make_big
+section api api build
 finish
