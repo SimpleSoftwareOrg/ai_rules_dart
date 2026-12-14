@@ -23,7 +23,7 @@ commands:
         - 'symbol +[FGMGoogleMapsPlugin registerWithRegistrar:]'
         - 'registrant names FLTFirebaseCorePlugin'
         - 'registrant names FGMGoogleMapsPlugin'
-  - name: the app starts on the simulator and stays up
+  - name: the app starts on the simulator, FirebaseCore answers, and the app stays up
     os: [macos]
     run: bazel run //:check_app -- start
     expect:
