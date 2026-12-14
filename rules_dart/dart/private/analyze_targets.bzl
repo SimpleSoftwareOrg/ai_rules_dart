@@ -5,7 +5,8 @@ module holds the helpers they call, including the project staging that
 `dart_format` shares for `bazel run`.
 """
 
-load("//dart/private:common.bzl", "kernel_sdk_mismatch_error", "merge_package_records", "writable_home_env")
+load("//dart/private:aot_tool.bzl", "aot_tool_launch")
+load("//dart/private:common.bzl", "merge_package_records", "writable_home_env")
 load("//dart/private:dart_analyzer_summary.bzl", "DartAnalyzerSummaryInfo", "closure_attrs")
 load("//dart/private:project_staging.bzl", "pubspec_stub", "stage_dart_project")
 
@@ -185,14 +186,7 @@ def _run_baseline_tool(ctx, dart_sdk_info, config_label, baseline, out, args, ac
     Returns:
       None.
     """
-    mismatch = kernel_sdk_mismatch_error(
-        ctx.label,
-        "_baseline_tool",
-        ctx.attr._baseline_tool,
-        dart_sdk_info.version,
-    )
-    if mismatch != None:
-        fail(mismatch)
+    launch = aot_tool_launch(ctx, "_baseline_tool", dart_sdk_info, dart_sdk_info.analyze_files)
 
     # One `--file` per checked file: a target of thousands overflows a
     # command line, so the arguments always go through a params file.
@@ -203,13 +197,10 @@ def _run_baseline_tool(ctx, dart_sdk_info, config_label, baseline, out, args, ac
     args.add("--baseline-display", baseline.short_path)
     args.add("--out", out)
     ctx.actions.run(
-        executable = dart_sdk_info.dart,
-        arguments = [ctx.executable._baseline_tool.path, args],
-        inputs = depset(direct = [ctx.executable._baseline_tool, baseline]),
-        tools = depset(
-            direct = [ctx.executable._baseline_tool, dart_sdk_info.dart],
-            transitive = [dart_sdk_info.runtime_files],
-        ),
+        executable = launch.executable,
+        arguments = launch.prefix + [args],
+        inputs = depset(direct = launch.inputs + [baseline]),
+        tools = depset(direct = launch.inputs, transitive = [dart_sdk_info.runtime_files]),
         outputs = [out],
         mnemonic = action.mnemonic,
         progress_message = action.progress_message,

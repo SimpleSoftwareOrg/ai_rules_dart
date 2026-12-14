@@ -17,6 +17,10 @@ def measure(ws):
         if flow == "cold-touch": bz(ws, "shutdown")
         for f in glob.glob(f"{ws}/{os.environ['TOUCH']}"): open(f, "a").write(f"// {n[0]}\n")
         args = ["build"]
+    elif flow == "baseline-edit":
+        json.dump({**{f"legacy/lib/f{i}.dart": {"comment_references": 2, "public_member_api_docs": 5} for i in range(120)}, "legacy/lib/edited.dart": {"comment_references": n[0]}}, open(f"{ws}/analysis_baseline.json", "w"))
+        args = ["build"]
+    elif flow == "clean": bz(ws, "clean"); args = ["build"]
     elif flow == "touch-all":
         for f in glob.glob(f"{ws}/l*/*/lib/x.dart") + glob.glob(f"{ws}/l*/lib/x.dart"): open(f, "a").write(f"// {n[0]}\n")
         args = ["build"]
