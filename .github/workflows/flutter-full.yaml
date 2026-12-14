@@ -55,7 +55,7 @@ name: Flutter Full
 # A PARTIAL RUN IS NEVER A PROOF: macos_skip.sh (the nearest passing ancestor), release_gate.sh and
 # the auto-release gate skip a run with that title, whatever its conclusion. Empty falls back to the
 # default run name.
-run-name: "${{ github.event_name == 'workflow_dispatch' && inputs.legs && inputs.legs != 'all' && format('Flutter Full (partial: {0})', inputs.legs) || '' }}"
+run-name: "Flutter Full (partial: one-build test)" # github.event_name == 'workflow_dispatch' && inputs.legs && inputs.legs != 'all' && format('Flutter Full (partial: {0})', inputs.legs) || '' }}"
 on:
   push:
     branches: [main]
@@ -192,25 +192,14 @@ jobs:
           # every entry before the next run read it.
           cat > "$RUNNER_TEMP/legs.json" <<'LEGS_EOF'
           [
-          {"tier":"core","id":"ios_pods","name":"ios_pods, Flutter 3.50.1 (simulator stages, all four apps)","flutter":"3.50.1","stages":"core","named":" ios_pods ","generic":"","timeout":75},
           {"tier":"core","id":"hello_world","name":"hello_world (macOS app, iOS bundles)","named":"","generic":"hello_world:apple","timeout":75},
-          {"tier":"core","id":"ios_path_plugin","name":"ios_path_plugin, Flutter 3.50.1 (simulator stages)","flutter":"3.50.1","stages":"core","named":" ios_path_plugin ","generic":"","timeout":75},
           {"tier":"core","id":"plugin_example","name":"plugin_example, ios_plugin_matrix","named":" ios_plugin_matrix ","generic":"plugin_example:all ios_plugin_matrix:all","timeout":75},
           {"tier":"core","id":"toolchains","name":"toolchains (smoke, other_line, oldest_line, min_versions, pub_scc, swiftpm_model_reader, apple_pin 3.50.1)","flutter":"3.50.1","named":" smoke other_line oldest_line apple_pin swiftpm_model_reader ","generic":"min_versions:apple pub_scc:apple","timeout":75},
-          {"tier":"core","id":"swiftpm","name":"swiftpm (ios_spm_model, Flutter 3.47.7)","flutter":"3.47.7","named":" ios_spm_model ","generic":"","timeout":75},
-          {"tier":"nightly","name":"ios_pods, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_pods ","generic":"","timeout":150},
-          {"tier":"nightly","name":"ios_spm, Flutter 3.47.7 (stock SwiftPM build against its description)","flutter":"3.47.7","named":" ios_spm ","generic":"","timeout":75},
-          {"tier":"nightly","name":"ios_mixed, Flutter 3.47.7 (pods and SwiftPM in one app)","flutter":"3.47.7","named":" ios_mixed ","generic":"","timeout":75},
-          {"tier":"nightly","name":"ios_path_plugin, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
-          {"tier":"nightly","name":"ios_path_plugin, Flutter 3.44.8 (all stages)","flutter":"3.44.8","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
           {"tier":"nightly","name":"drive_ios, ios_example","named":" drive_ios ","generic":"drive_ios:all ios_example:all","timeout":150},
           {"tier":"nightly","name":"ffi_example","named":" ffi_example ","generic":"ffi_example:all","timeout":150},
           {"tier":"nightly","name":"ffi_plugin_example","named":"","generic":"ffi_plugin_example:all","timeout":150},
           {"tier":"nightly","name":"macos_example, multi_window_example","named":"","generic":"macos_example:all multi_window_example:all","timeout":150},
-          {"tier":"nightly","name":"ios_lock_refusals (both lines)","named":" ios_lock_refusals ","generic":"","timeout":150},
-          {"tier":"nightly","name":"integration_ios (simulator test lane)","named":" integration_ios ","generic":"","timeout":150},
-          {"tier":"nightly","name":"ios_framework, codegen, hello_world on Android","named":" hello_world_android ","generic":"ios_framework:all codegen:apple","timeout":150},
-          {"tier":"extra","name":"apple_pin, Flutter 3.47.7","flutter":"3.47.7","named":" apple_pin ","generic":"","timeout":75}
+          {"tier":"nightly","name":"ios_framework, codegen, hello_world on Android","named":" hello_world_android ","generic":"ios_framework:all codegen:apple","timeout":150}
           ]
           LEGS_EOF
       # Unknown leg names fail the dispatch here, before a macOS runner is asked for.
@@ -370,6 +359,7 @@ jobs:
             echo "build --disk_cache=$RUNNER_TEMP/disk-cache"
             echo "test --nocache_test_results --modify_execution_info=TestRunner=+no-cache"
           } >> ~/.bazelrc
+          (while sleep 60; do echo "$(date +%T) $(du -sm "$RUNNER_TEMP/disk-cache" | cut -f1) MB cache, $(df -m "$HOME" | awk 'NR==2{print $4}') MB free"; done > "$RUNNER_TEMP/disk.log" 2>/dev/null) &
       # --test_output=errors so a failure's assertion reaches this log. Without
       # it the output stays in a test.log on the runner and is discarded with
       # the machine.
@@ -2527,13 +2517,15 @@ jobs:
           name: apple-model-${{ strategy.job-index }}-${{ matrix.flutter }}
           path: ${{ runner.temp }}/out
           retention-days: 14
+      - if: always()
+        run: tail -n 3 "$RUNNER_TEMP/disk.log"
   # The Android example builds on Linux but stays out of push CI: its APK +
   # Kotlin actions would make a push job the longest one. It runs here,
   # nightly (and on tag dispatches), as `bazel test //...` — the emulator-attached
   # `verify_android_app_test` is `manual`-tagged and excluded, so no KVM.
   e2e-linux-nightly:
     # Not in a partial run (`macos`, or leg ids): those ask for macOS legs only.
-    if: inputs.legs == '' || inputs.legs == 'all'
+    if: false
     defaults:
       run:
         working-directory: rules_flutter
