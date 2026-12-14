@@ -101,8 +101,9 @@ def _dart_test_impl(ctx):
         coverage_map = _coverage_map(ctx, executable_packages(own))
         coverage_files.append(coverage_map)
         env["RULES_DART_COVERAGE_MAP"] = runfiles_path(coverage_map, workspace_name)
-    generated_list = write_generated_list(ctx, ctx.files.srcs + [ctx.file.main], ctx.attr.deps)
-    env["RULES_DART_COVERAGE_GENERATED"] = runfiles_path(generated_list, workspace_name)
+        generated_list = write_generated_list(ctx, ctx.files.srcs + [ctx.file.main], ctx.attr.deps)
+        coverage_files.append(generated_list)
+        env["RULES_DART_COVERAGE_GENERATED"] = runfiles_path(generated_list, workspace_name)
     runner_files = []
     if runner:
         # The runner reads the test file for its annotations (`@TestOn`,
@@ -147,7 +148,7 @@ def _dart_test_impl(ctx):
     # whole SDK.
     runfiles = ctx.runfiles(
         files = (
-            [dill, generated_list, package_roots] + coverage_files + kernel.runtime_libs +
+            [dill, package_roots] + coverage_files + kernel.runtime_libs +
             runner_files + ctx.files.data + ctx.files.pubspec
         ),
         transitive_files = depset(
