@@ -420,6 +420,9 @@ Future<int> runSingleRequest(
 }) async {
   _ensureLintRulesRegistered();
   _requestCwd = null;
+  _resolvedDirectories.clear();
+  _aliases.clear();
+  _request++;
   if (args.isEmpty) {
     return _usageError(errSink, 'a mode is required: `summarize` or `analyze`');
   }
@@ -581,13 +584,11 @@ String inferSummarizeRoot(
   return root;
 }
 
+/// [targetPath] as a path under [rootDir], when it names a file there through
+/// another name of that directory; null when it does not.
 String? _reanchorThroughSymlink(String rootDir, String targetPath) {
-  final String resolvedRoot;
-  try {
-    resolvedRoot = p.normalize(Directory(rootDir).resolveSymbolicLinksSync());
-  } on FileSystemException {
-    return null;
-  }
+  final String? resolvedRoot = _resolvedDirectory(rootDir);
+  if (resolvedRoot == null) return null;
   if (p.equals(resolvedRoot, targetPath)) {
     return rootDir;
   }
@@ -596,24 +597,62 @@ String? _reanchorThroughSymlink(String rootDir, String targetPath) {
       p.join(rootDir, p.relative(targetPath, from: resolvedRoot)),
     );
   }
-  String cur = p.dirname(targetPath);
-  while (true) {
-    try {
-      final String resolvedCur = p.normalize(
-        Directory(cur).resolveSymbolicLinksSync(),
-      );
-      if (p.equals(resolvedCur, resolvedRoot)) {
-        return p.normalize(p.join(rootDir, p.relative(targetPath, from: cur)));
+  final String? alias = _aliasAbove(p.dirname(targetPath), resolvedRoot);
+  return alias == null
+      ? null
+      : p.normalize(p.join(rootDir, p.relative(targetPath, from: alias)));
+}
+
+/// The nearest of [directory] and the directories above it that is
+/// [resolvedRoot] under any name, or null.
+String? _aliasAbove(String directory, String resolvedRoot) {
+  final Map<String, String?> known = _aliases[resolvedRoot] ??= {};
+  final passed = <String>[];
+  String? found;
+  for (String cur = directory; ;) {
+    if (known.containsKey(cur)) {
+      found = known[cur];
+      break;
+    }
+    // A missing directory is asked again: only the ones above it are known.
+    if (_resolvedDirectory(cur) case final String resolved) {
+      passed.add(cur);
+      if (p.equals(resolved, resolvedRoot)) {
+        found = cur;
+        break;
       }
-    } on FileSystemException {
-      // Keep walking up until an existing ancestor is found or root is reached.
     }
     final String parent = p.dirname(cur);
     if (parent == cur) break;
     cur = parent;
   }
-  return null;
+  for (final dir in passed) {
+    known[dir] = found;
+  }
+  return found;
 }
+
+/// [directory] without links, or null when it does not exist.
+String? _resolvedDirectory(String directory) {
+  final String? known = _resolvedDirectories[directory];
+  if (known != null) return known;
+  try {
+    return _resolvedDirectories[directory] = p.normalize(
+      Directory(directory).resolveSymbolicLinksSync(),
+    );
+  } on FileSystemException {
+    return null;
+  }
+}
+
+/// What the request being answered found out about directories. Every package
+/// of a closure asks for the same ones, and the links among a request's inputs
+/// do not change while it is answered.
+final Map<String, String> _resolvedDirectories = {};
+final Map<String, Map<String, String?>> _aliases = {};
+
+/// Counts the requests, for what a provider keeps no longer than one.
+int _request = 0;
 
 /// Writes the summary of one package's libraries.
 ///
@@ -3926,7 +3965,19 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
     'MODULE.bazel',
   };
 
+  /// The answers of [_resolveToPrimaryRoot] in request [_resolvedIn].
+  final Map<String, String> _resolved = {};
+  int _resolvedIn = -1;
+
   String _resolveToPrimaryRoot(String rawPath) {
+    if (_resolvedIn != _request) {
+      _resolved.clear();
+      _resolvedIn = _request;
+    }
+    return _resolved[rawPath] ??= _findInPrimaryRoot(rawPath);
+  }
+
+  String _findInPrimaryRoot(String rawPath) {
     final p.Context ctx = pathContext;
     final String norm = _norm(ctx, rawPath);
     if (ctx.style != p.context.style ||
