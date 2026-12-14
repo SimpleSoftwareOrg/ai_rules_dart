@@ -199,7 +199,7 @@ List<List<int>> rebaseComponent(
 
   // The source table: each entry is its URI, its text, its line starts (delta encoded), its
   // import URI and the constructors of its constant coverage; then the offset of each entry.
-  final table = _Writer();
+  final table = _Writer((constantTable - sourceTable) * 2 + 1024);
   final src = _Reader(c, sourceTable);
   final int count = src.uint32();
   table.uint32(count);
@@ -339,46 +339,62 @@ class _Reader {
 }
 
 class _Writer {
-  final BytesBuilder _b = BytesBuilder(copy: false);
+  _Writer([int capacity = 1 << 10]) : _b = Uint8List(capacity);
 
-  int get length => _b.length;
+  Uint8List _b;
+  int length = 0;
+
+  void _room(int n) {
+    if (length + n <= _b.length) return;
+    var size = _b.length * 2;
+    while (size < length + n) {
+      size *= 2;
+    }
+    _b = Uint8List(size)..setRange(0, length, _b);
+  }
 
   void uint30(int v) {
     if (v < 0 || v >> 30 != 0) {
       throw KernelFormatException('value $v too large');
     }
+    _room(4);
     if (v < 0x80) {
-      _b.addByte(v);
+      _b[length++] = v;
     } else if (v < 0x4000) {
-      _b
-        ..addByte((v >> 8) | 0x80)
-        ..addByte(v & 0xFF);
+      _b[length++] = (v >> 8) | 0x80;
+      _b[length++] = v & 0xFF;
     } else {
-      _b
-        ..addByte((v >> 24) | 0xC0)
-        ..addByte((v >> 16) & 0xFF)
-        ..addByte((v >> 8) & 0xFF)
-        ..addByte(v & 0xFF);
+      _b[length++] = (v >> 24) | 0xC0;
+      _b[length++] = (v >> 16) & 0xFF;
+      _b[length++] = (v >> 8) & 0xFF;
+      _b[length++] = v & 0xFF;
     }
   }
 
-  void uint32(int v) => _b
-    ..addByte((v >> 24) & 0xFF)
-    ..addByte((v >> 16) & 0xFF)
-    ..addByte((v >> 8) & 0xFF)
-    ..addByte(v & 0xFF);
+  void uint32(int v) {
+    _room(4);
+    _b[length++] = (v >> 24) & 0xFF;
+    _b[length++] = (v >> 16) & 0xFF;
+    _b[length++] = (v >> 8) & 0xFF;
+    _b[length++] = v & 0xFF;
+  }
 
-  void bytes(List<int> b) => _b.add(b);
+  void bytes(List<int> b) {
+    _room(b.length);
+    _b.setRange(length, length + b.length, b);
+    length += b.length;
+  }
 
   void zeros(int n) {
-    if (n > 0) _b.add(Uint8List(n));
+    _room(n);
+    length += n;
   }
 
   void string(String s) {
     final List<int> b = utf8.encode(s);
     uint30(b.length);
-    _b.add(b);
+    bytes(b);
   }
 
-  Uint8List takeBytes() => _b.takeBytes();
+  Uint8List takeBytes() => Uint8List.sublistView(_b, 0, length);
 }
