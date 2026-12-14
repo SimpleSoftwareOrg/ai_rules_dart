@@ -102,8 +102,8 @@ targets:
 | `outs`              | Required. The generated files to build, relative to the Dart package root (`lib/src/user.g.dart`). Each must be a file `build_runner build` writes. Files of `build_to: cache` builders stay inside the action; do not list them.     |
 | `runner`            | Required. The lock's runner, `@<hub>//build_runner`.                                                                                                                                                                                  |
 | `srcs`              | The package's own files. Defaults to every file of the package except `outs` and BUILD files: what the builders see in a stock build. With a smaller list, a builder that searches the package and could match a left-out file fails. |
-| `deps`              | The package's dependencies, as for its `dart_library`.                                                                                                                                                                                |
-| `data`              | Other files the build reads. Use it for the `pubspec.yaml` and `build.yaml` of a dependency that is your own package, so its builders and options apply as in a stock build.                                                          |
+| `deps`              | The package's dependencies, as for its `dart_library`. The builders see these packages and all packages below them; a `pubspec.yaml` in `data` is not needed for that.                                                                |
+| `data`              | Other files the build reads. Use it for the `build.yaml` of a dependency that is your own package, and for its `pubspec.yaml` if that names a builder package its `deps` do not: builders and options then apply as in a stock build. |
 | `pubspec`           | The package's `pubspec.yaml`. Defaults to `pubspec.yaml`. Its directory is the package root, in this Bazel package or below it.                                                                                                       |
 | `sdk_summary`       | A `build_runner_sdk_summary`, for a package that imports Flutter. Defaults to the runner's plain Dart one.                                                                                                                            |
 | `build_runner_args` | `build_runner build` flags: `--release`, `--define=<builder>=<option>=<value>`, `--config=<name>`.                                                                                                                                    |
@@ -116,7 +116,7 @@ A dependency that is your own package and has its own `build.yaml`:
 dart_build_runner(
     name = "gen",
     outs = ["lib/injection.config.dart"],
-    data = ["//pkgs/injectable_micro:pubspec.yaml"],
+    data = ["//pkgs/injectable_micro:build.yaml"],
     runner = "@pub_deps//build_runner",
     deps = ["//pkgs/injectable_micro", "@pub_deps//:get_it", "@pub_deps//:injectable"],
 )
@@ -335,7 +335,8 @@ Where the guess can be wrong:
   package the test does not import) are not in `deps` until the file is
   checked in; the strict dependency check names the missing package.
 - A first-party dependency's `pubspec.yaml` and `build.yaml` are not passed
-  as `data`.
+  as `data`. The builders still see the package and everything it depends on;
+  add the `build.yaml` yourself if the package has one.
 - A package is taken for a Flutter one when one of its files imports
   `package:flutter` or `package:flutter_test`; one that reaches Flutter only
   through another package gets no `sdk_summary` (see below).
@@ -380,6 +381,14 @@ package, so the action fails:
 
 ```text
 A builder searched package my_pkg for `<glob>`, which matches `<path>` (generated from `lib/src/service.dart`), and `lib/src/service.dart` is not an input of this target. Add it to `srcs`.
+```
+
+A package whose files are inputs, but that neither a `pubspec.yaml` nor the
+`deps` of a target below this one name as a dependency (a rule of your own that
+returns `DartInfo` and takes the package through another attribute):
+
+```text
+The files of package `core` are inputs, but nothing says which package depends on it, so the builders would not see them. Add `core` to the `dependencies` in the `pubspec.yaml` of `app`, or add the `pubspec.yaml` of the package that depends on it to `data`.
 ```
 
 A package that depends on Flutter, with no `sdk_summary`:

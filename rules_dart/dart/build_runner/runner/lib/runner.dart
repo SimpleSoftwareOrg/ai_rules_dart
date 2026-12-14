@@ -14,6 +14,9 @@
 ///                                   is the package root
 ///   --pkg <name>=<dir>=<version>    where a dependency's files live, and its
 ///                                   language version (may be empty)
+///   --dep <name>=<name>             a package and one it depends on, as the
+///                                   `deps` of their targets say; an empty
+///                                   first name is the package being built
 ///   --bin-dir <path>                Bazel's output directory: each package
 ///                                   directory is also looked up below it
 ///   --package-graph <path>          the lock's package graph, as pub writes
@@ -132,6 +135,10 @@ class _Request {
   final inputs = <String>[];
   final outputs = <String, String>{};
   final undeclared = <String>[];
+
+  /// Package name to the packages its targets' `deps` name; the package being
+  /// built is the empty name.
+  final targetDeps = <String, List<String>>{};
   final buildRunnerArgs = <String>[];
   bool timings = false;
 
@@ -197,6 +204,10 @@ class _Request {
           }
           r.packageDirs.add(_PackageDir(parts[0], abs(parts[1])));
           if (parts[2].isNotEmpty) r.languageVersions[parts[0]] = parts[2];
+        case '--dep':
+          final parts = value.split('=');
+          if (parts.length != 2) throw ArgumentError('--dep wants <name>=<name>');
+          r.targetDeps.putIfAbsent(parts[0], () => []).add(parts[1]);
         default:
           throw ArgumentError('Unknown argument: $a');
       }
@@ -369,7 +380,13 @@ class _Runner {
     Map<String, String>? digests,
     StringBuffer log,
   ) async {
-    final model = _PackageModel.load(request, buildYamls);
+    final _PackageModel model;
+    try {
+      model = _PackageModel.load(request, buildYamls);
+    } on _UnreachedPackages catch (e) {
+      log.writeln(e);
+      return false;
+    }
     final root = model.root;
 
     var state = _targets.remove(request.target);
@@ -636,8 +653,9 @@ class _PackageModel {
       ];
     }
 
-    // Packages outside the lock (the user's own) state their dependencies in
-    // their pubspec; the root's dev dependencies count, as in pub's graph.
+    // Packages outside the lock (the user's own, Flutter's) state their
+    // dependencies in their pubspec when it is an input, else in the `deps` of
+    // their targets; the root's dev dependencies count, as in pub's graph.
     List<String> pubspecDeps(Map<Object?, Object?> spec, {required bool dev}) => [
       ...((spec['dependencies'] as Map?)?.keys.cast<String>() ?? const []),
       if (dev)
@@ -654,10 +672,11 @@ class _PackageModel {
       if (!dependencies.containsKey(name)) {
         final text = inputText(name, 'pubspec.yaml');
         dependencies[name] = text == null
-            ? const []
+            ? [...?request.targetDeps[name]]
             : pubspecDeps(loadYaml(text) as Map, dev: false);
       }
     }
+    _reachAll(request, root, dependencies, assets);
 
     // A package's own build.yaml when it is an input (the root's, or a
     // dependency of the user's given in `data`), else the one captured from
@@ -684,6 +703,66 @@ class _PackageModel {
       buildYamls,
       rootConfigYamls,
     );
+  }
+}
+
+/// Makes every package of [assets] one that [root] leads to in [dependencies].
+///
+/// `build_runner` leaves the others out, and what they declare is then missing
+/// from the generated files without a message. A dependency that only a
+/// target's `deps` name (a pubspec forgot it) is added to the package that has
+/// it there; the rest fail.
+void _reachAll(
+  _Request request,
+  String root,
+  Map<String, List<String>> dependencies,
+  Map<String, AssetId> assets,
+) {
+  final reached = <String>{};
+  final queue = [root];
+  void reach() {
+    while (queue.isNotEmpty) {
+      final name = queue.removeLast();
+      if (reached.add(name)) queue.addAll(dependencies[name] ?? const []);
+    }
+  }
+
+  reach();
+  final seen = <String>{};
+  final pending = Queue.of([root]);
+  while (pending.isNotEmpty) {
+    final name = pending.removeFirst();
+    if (!seen.add(name)) continue;
+    for (final dep in request.targetDeps[name == root ? '' : name] ?? const <String>[]) {
+      if (!reached.contains(dep)) {
+        dependencies.putIfAbsent(name, () => []).add(dep);
+        queue.add(dep);
+        reach();
+      }
+      pending.add(dep);
+    }
+  }
+
+  final lost = {
+    for (final id in assets.values)
+      if (!reached.contains(id.package)) id.package,
+  }.toList()..sort();
+  if (lost.isNotEmpty) throw _UnreachedPackages(root, lost);
+}
+
+/// Packages among the inputs that nothing says the root package depends on.
+class _UnreachedPackages implements Exception {
+  final String root;
+  final List<String> names;
+  _UnreachedPackages(this.root, this.names);
+
+  @override
+  String toString() {
+    final list = names.map((n) => '`$n`').join(', ');
+    return 'The files of package $list are inputs, but nothing says which '
+        'package depends on it, so the builders would not see them. Add '
+        '$list to the `dependencies` in the `pubspec.yaml` of `$root`, or add '
+        'the `pubspec.yaml` of the package that depends on it to `data`.';
   }
 }
 
@@ -909,11 +988,6 @@ class _TargetState {
       if (id.path == 'pubspec.yaml' ||
           RegExp(r'^build(\.[^/]+)?\.yaml$').hasMatch(id.path)) {
         return null;
-      }
-      // A package the pubspecs do not lead to is not in the build: no builder
-      // can read its files, and `build_runner` refuses a change in it.
-      if (!plan.buildSpec.buildPackages.packages.containsKey(id.package)) {
-        continue;
       }
       changes.add(
         AssetChange(

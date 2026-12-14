@@ -10,6 +10,8 @@ under `reference/<package>/` (`stock_reference_test` in `reference.bzl`, one
 `injectable_generator` (including a micro-package dependency, `injectable_micro`),
 `retrofit_generator` and `riverpod_generator`, all of them in one package
 (`combined`), `--release` (`json_release`) and `--define` (`json_define`).
+`transitive_model` generates code from what `transitive_core` and a pub package
+declare; only `transitive_mid`, between them, depends on those.
 
 `errors/` holds the failures `e2e.yaml` expects: a lock with build_runner 2.7.0
 (`old`), a lock without build_runner (`none`), an output no builder writes

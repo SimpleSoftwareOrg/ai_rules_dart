@@ -1,0 +1,13 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "transitive_mid",
+    package_name = "transitive_mid",
+    srcs = glob(["lib/**/*.dart"]),
+    language_version = "3.13",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkgs/transitive_core",
+        "@pub_deps//:injectable",
+    ],
+)
