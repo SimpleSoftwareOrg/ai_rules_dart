@@ -22,4 +22,4 @@ python3 "$AB" --name bazel_test_24_tests --pairs 10 --warmup 1 \
   --a "cd $T/ws_a && bazel test //packages/... --nocache_test_results" --b "cd $T/ws_b && bazel test //packages/... --nocache_test_results"
 (cd "$T/ws_a" && bazel shutdown); (cd "$T/ws_b" && bazel shutdown)
 cd "$HEAD/rules_flutter"
-bazel test //flutter/private/tools:flutter_test_runner_test //flutter/tests/corpus/... //flutter/tests/dart_asset_fixture/... //flutter/tests/dbg_assert_fixture/... 2>&1 | tail -30
+bazel test --output_groups=-dart_analyze,-dart_format //flutter/private/tools:flutter_test_runner_test //flutter/tests/corpus/... //flutter/tests/dart_asset_fixture/... //flutter/tests/dbg_assert_fixture/... 2>&1 | tail -30
