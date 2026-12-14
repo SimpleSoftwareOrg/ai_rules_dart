@@ -5,6 +5,7 @@ aapt2, fetched by hash) or comes from the Android SDK (`android.jar`, the NDK's 
 here loads `rules_android`.
 """
 
+load("@rules_java//java/common:java_common.bzl", "java_common")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 
 RdfDexInfo = provider(
@@ -558,6 +559,23 @@ def _rdf_r_jar_impl(ctx):
         DefaultInfo(files = depset([out])),
         JavaInfo(output_jar = out, compile_jar = out, neverlink = ctx.attr.mode != "app"),
     ]
+
+def _rdf_jars_impl(ctx):
+    return [
+        DefaultInfo(files = depset(ctx.files.jars)),
+        java_common.merge([JavaInfo(output_jar = jar, compile_jar = jar, neverlink = ctx.attr.neverlink) for jar in ctx.files.jars]),
+    ]
+
+rdf_jars = rule(
+    doc = """Jars of the pin as a Java dependency: `java_import` without the interface jars.
+
+    An interface jar spares a dependant a compile when only bodies change; a pinned jar never changes.""",
+    implementation = _rdf_jars_impl,
+    attrs = {
+        "jars": attr.label_list(allow_files = [".jar"], mandatory = True),
+        "neverlink": attr.bool(),
+    },
+)
 
 rdf_r_jar = rule(
     doc = """R classes as bytecode, written by AGP's own writer.

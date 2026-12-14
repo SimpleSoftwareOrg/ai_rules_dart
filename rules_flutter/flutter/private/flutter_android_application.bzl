@@ -76,8 +76,6 @@ _android_platform_transition = transition(
     ],
 )
 
-android_platform_transition = _android_platform_transition
-
 def _copy_assets_with_kernel(ctx, flutter_assets, kernel_dill, flutter_sdk_info):
     """Copy flutter_assets and add kernel_blob.bin + VM snapshots for debug mode.
 
@@ -133,7 +131,7 @@ def _bundle_release_groups(ctx):
     if OutputGroupInfo not in ctx.attr.application:
         return groups
     app_groups = ctx.attr.application[OutputGroupInfo]
-    for name in ("debug_info", "obfuscation_map", "android_plugins"):
+    for name in ("debug_info", "obfuscation_map", "android_plugins", "native_assets_manifest"):
         if hasattr(app_groups, name):
             groups[name] = getattr(app_groups, name)
     return groups

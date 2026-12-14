@@ -20,6 +20,7 @@ load(
 )
 load(
     "//flutter/private:app_entrypoint.bzl",
+    "agent_layout_path",
     "app_scheme_location",
     "compile_kernel_package_config",
     "synthesize_app_package",
@@ -37,6 +38,7 @@ load(
     "extract_library_tags_action",
     "flutter_build_mode",
     "merge_dart_defines",
+    "registrant_lookup_anchor",
     "resolve_flutter_sdk_info",
 )
 load(
@@ -69,6 +71,9 @@ load(
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "MODULAR_KERNEL_ATTRS",
+    "compile_flutter_modular_app_kernel",
+    "flutter_closure_twins",
+    "flutter_module_tools",
 )
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ATTRS", "layering_check_integration")
 load(
@@ -148,6 +153,7 @@ def integration_test_dart_sources(ctx, setup, platform, content):
         ctx,
         plugins.all_plugins,
         target_platform = platform,
+        declared_path = agent_layout_path(ctx, "plugin_registrant.dart") if setup.is_debug else None,
     )
     registrant_location = app_scheme_location(registrant) if registrant else None
     bootstrap_location = app_scheme_location(bootstrap)
@@ -168,7 +174,9 @@ def integration_test_dart_sources(ctx, setup, platform, content):
     return struct(
         bootstrap = bootstrap,
         bootstrap_location = bootstrap_location,
+        own_files = [setup.main_file] + [f for f in setup.extra_srcs if f != setup.main_file],
         package_config = pc,
+        packages = packages,
         plugins = plugins,
         registrant = registrant,
         registrant_location = registrant_location,
@@ -368,6 +376,43 @@ def integration_test_recorded_uses(ctx, flutter_sdk_info, is_debug):
     if flutter_sdk_info.line.icon_tree_shaker == "const_finder":
         return None
     return ctx.actions.declare_file(ctx.label.name + ".recorded_uses.json")
+
+def integration_test_modular_kernel(ctx, setup, sources, native_assets):
+    """Compiles a debug test app's entry module and links it with its closure's modules.
+
+    As a debug `flutter_application` is built: an edit recompiles the module it is in and the
+    entry module, not the program.
+
+    Args:
+        ctx: The rule context of the rule implementation that calls this helper.
+        setup: The `integration_test_common_setup` struct of a debug build.
+        sources: The `integration_test_dart_sources` struct.
+        native_assets: The `integration_test_native_assets` struct.
+
+    Returns:
+        The linked kernel `.dill` File.
+    """
+    tools = flutter_module_tools(ctx, setup.sdk, sources.own_files, sources.packages)
+    files = [sources.registrant, registrant_lookup_anchor(ctx)] if sources.registrant else []
+    kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
+    compile_flutter_modular_app_kernel(
+        ctx,
+        tools,
+        setup.lib_root,
+        sources.packages,
+        kernel_dill,
+        setup.sdk.platform_kernel_dill,
+        struct(
+            files = files,
+            twins = flutter_closure_twins(ctx) if files else [],
+            flags = ["--track-widget-creation"] if ctx.attr.track_widget_creation else [],
+        ),
+        native_assets = native_assets.manifest if native_assets.any else None,
+        own = sources.own_files,
+        bootstrap = sources.bootstrap,
+        package_name = setup.package_name,
+    )
+    return kernel_dill
 
 def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, mode, recorded_uses = None):
     """Runs the kernel compile the dart:io test rules share.

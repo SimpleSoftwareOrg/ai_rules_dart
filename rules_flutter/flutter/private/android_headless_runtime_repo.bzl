@@ -14,7 +14,7 @@ or `xz` binaries.
 """
 
 load(":artifact_urls.bzl", "require_sha256")
-load(":download.bzl", "pinned_download_and_extract")
+load(":download.bzl", "extract_debs", "pinned_download_start", "start_debs")
 
 visibility(["//flutter/..."])
 
@@ -279,32 +279,28 @@ def _android_headless_runtime_repo_impl(repository_ctx):
         ),
     )
 
-    pinned_download_and_extract(
-        repository_ctx,
-        url = spec.emulator_url,
-        sha256 = spec.emulator_sha256,
-        output = "sdk",
-    )
+    emulator = pinned_download_start(repository_ctx, url = spec.emulator_url, sha256 = spec.emulator_sha256, output = "_emulator.zip")
+    platform_tools = pinned_download_start(repository_ctx, url = spec.platform_tools_url, sha256 = spec.platform_tools_sha256, output = "_platform_tools.zip")
+    system_image = pinned_download_start(repository_ctx, url = spec.system_image_url, sha256 = spec.system_image_sha256, output = "_system_image.zip")
+    debs = start_debs(repository_ctx, spec.runtime_debs)
+
+    emulator.wait()
+    repository_ctx.extract(archive = "_emulator.zip", output = "sdk")
+    repository_ctx.delete("_emulator.zip")
     for prune_path in _EMULATOR_PRUNE_PATHS:
         repository_ctx.delete(prune_path)
 
-    pinned_download_and_extract(
-        repository_ctx,
-        url = spec.platform_tools_url,
-        sha256 = spec.platform_tools_sha256,
-        output = "sdk",
-    )
+    platform_tools.wait()
+    repository_ctx.extract(archive = "_platform_tools.zip", output = "sdk")
+    repository_ctx.delete("_platform_tools.zip")
 
     sysimg_output = "sdk/system-images/android-{}/{}".format(
         repository_ctx.attr.system_image_api_level,
         repository_ctx.attr.system_image_tag,
     )
-    pinned_download_and_extract(
-        repository_ctx,
-        url = spec.system_image_url,
-        sha256 = spec.system_image_sha256,
-        output = sysimg_output,
-    )
+    system_image.wait()
+    repository_ctx.extract(archive = "_system_image.zip", output = sysimg_output)
+    repository_ctx.delete("_system_image.zip")
 
     # The emulator checks for platforms/android-<api>/build.prop under
     # ANDROID_SDK_ROOT when resolving AVD target metadata.
@@ -313,19 +309,7 @@ def _android_headless_runtime_repo_impl(repository_ctx):
         "ro.build.version.sdk={}\n".format(repository_ctx.attr.system_image_api_level),
     )
 
-    for deb in spec.runtime_debs:
-        tmp_dir = "_deb_" + deb.name
-        pinned_download_and_extract(
-            repository_ctx,
-            url = deb.url,
-            sha256 = deb.sha256,
-            output = tmp_dir,
-        )
-        repository_ctx.extract(
-            archive = tmp_dir + "/data.tar.xz",
-            output = "sysroot",
-        )
-        repository_ctx.delete(tmp_dir)
+    extract_debs(repository_ctx, debs)
 
     repository_ctx.file("BUILD.bazel", _BUILD_CONTENT)
     return repository_ctx.repo_metadata(reproducible = True)

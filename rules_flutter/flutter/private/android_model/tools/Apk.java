@@ -7,6 +7,11 @@
 package rules_flutter.android;
 
 import com.android.apksig.ApkSigner;
+import com.android.apksig.ApkSignerEngine;
+import com.android.apksig.DefaultApkSignerEngine;
+import com.android.apksig.util.DataSource;
+import com.android.apksig.util.DataSources;
+import com.android.apksig.util.RunnablesExecutor;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.File;
@@ -139,7 +144,14 @@ final class Apk {
     private int count = 0;
 
     ZipWriter(Path out) throws IOException {
-      ch = FileChannel.open(out, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+      ch = FileChannel.open(out, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+    }
+
+    private ApkSignerEngine engine;
+
+    /** Puts the APK Signature Scheme blocks of `engine` (no JAR signature) before the central directory when the file is closed. */
+    void signWith(ApkSignerEngine engine) {
+      this.engine = engine;
     }
 
     boolean has(String name) {
@@ -151,21 +163,28 @@ final class Apk {
       while (b.hasRemaining()) ch.write(b);
     }
 
+    /** Stored data starts at a multiple of `align`; the padding is an extra field, as zipalign and
+     *  AGP's packager write it (header 0xd935: the alignment, then zeros). */
+    private int extra(int nameLength, int method, int align) {
+      if (method != 0 || align <= 1) return 0;
+      long data = pos + 30 + nameLength;
+      int pad = (int) ((align - (data % align)) % align);
+      if (pad > 0) {
+        while (pad < 6) pad += align;
+      }
+      return pad;
+    }
+
+    private int headerSize(String name, int method, int align) {
+      int n = name.getBytes(StandardCharsets.UTF_8).length;
+      return 30 + n + extra(n, method, align);
+    }
+
     private void header(String name, int method, long crc, long csize, long usize, int align) throws IOException {
       if (names.put(name, true) != null) throw new IOException("duplicate entry " + name);
       byte[] n = name.getBytes(StandardCharsets.UTF_8);
       int flags = n.length == name.length() ? 0 : 0x0800;
-      // Stored data starts at a multiple of `align`; the padding is an extra field, as zipalign and
-      // AGP's packager write it (header 0xd935: the alignment, then zeros).
-      int extra = 0;
-      if (method == 0 && align > 1) {
-        long data = pos + 30 + n.length;
-        int pad = (int) ((align - (data % align)) % align);
-        if (pad > 0) {
-          while (pad < 6) pad += align;
-          extra = pad;
-        }
-      }
+      int extra = extra(n.length, method, align);
       ByteBuffer h = ByteBuffer.allocate(30 + n.length + extra).order(ByteOrder.LITTLE_ENDIAN);
       h.putInt(0x04034b50).putShort((short) 20).putShort((short) flags).putShort((short) method);
       h.putShort((short) DOS_TIME).putShort((short) DOS_DATE);
@@ -216,43 +235,64 @@ final class Apk {
       ch.position(pos);
     }
 
-    /** Adds a file from disk, stored and aligned, without reading it into memory. */
+    /** Adds a file from disk, stored and aligned, reading it once: the content first, then the header with its CRC. */
     void store(String name, Path file, int align) throws IOException {
       try (FileChannel src = FileChannel.open(file, StandardOpenOption.READ)) {
         long size = src.size();
+        long start = pos;
+        long data = start + headerSize(name, 0, align);
         CRC32 crc = new CRC32();
-        ByteBuffer buf = ByteBuffer.allocate(1 << 20);
         long at = 0;
         while (at < size) {
-          buf.clear();
-          int r = src.read(buf, at);
-          if (r < 0) break;
-          crc.update(buf.array(), 0, r);
+          COPY.clear();
+          int r = src.read(COPY, at);
+          if (r < 0) throw new IOException("short copy from " + file);
+          COPY.flip();
+          crc.update(COPY.duplicate());
+          for (long to = data + at; COPY.hasRemaining();) to += ch.write(COPY, to);
           at += r;
         }
         header(name, 0, crc.getValue(), size, size, align);
-        long from = 0;
-        while (from < size) {
-          long n = src.transferTo(from, size - from, ch);
-          if (n <= 0) throw new IOException("short copy from " + file);
-          from += n;
-        }
         pos += size;
         ch.position(pos);
       }
     }
 
+    private final ByteBuffer COPY = ByteBuffer.allocateDirect(1 << 20);
+
     @Override
     public void close() throws IOException {
       byte[] cd = central.toByteArray();
+      long entriesEnd = pos;
+      if (engine != null) {
+        try {
+          DataSource entries = DataSources.asDataSource(ch, 0, entriesEnd);
+          ApkSignerEngine.OutputApkSigningBlockRequest2 request =
+              engine.outputZipSections2(entries, DataSources.asDataSource(ByteBuffer.wrap(cd)), DataSources.asDataSource(eocd(cd.length, entriesEnd)));
+          if (request != null) {
+            ch.position(pos);
+            write(ByteBuffer.allocate(request.getPaddingSizeBeforeApkSigningBlock()));
+            write(ByteBuffer.wrap(request.getApkSigningBlock()));
+            request.done();
+          }
+          engine.outputDone();
+          engine.close();
+        } catch (java.security.GeneralSecurityException | com.android.apksig.apk.ApkFormatException e) {
+          throw new IOException("cannot sign", e);
+        }
+      }
       long cdOffset = pos;
       write(ByteBuffer.wrap(cd));
+      write(eocd(cd.length, cdOffset));
+      ch.close();
+    }
+
+    private ByteBuffer eocd(int cdSize, long cdOffset) {
       ByteBuffer e = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN);
       e.putInt(0x06054b50).putShort((short) 0).putShort((short) 0).putShort((short) count).putShort((short) count);
-      e.putInt(cd.length).putInt((int) cdOffset).putShort((short) 0);
+      e.putInt(cdSize).putInt((int) cdOffset).putShort((short) 0);
       e.flip();
-      write(e);
-      ch.close();
+      return e;
     }
   }
 
@@ -435,8 +475,8 @@ final class Apk {
   static int nativeAssets(List<String> args, java.io.PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
     com.google.gson.JsonObject merged = null;
-    for (String dir : a.rest) {
-      Path file = Paths.get(dir, "NativeAssetsManifest.json");
+    for (String manifest : a.rest) {
+      Path file = Paths.get(manifest);
       if (!Files.isRegularFile(file)) throw new IOException(file + " does not exist: the Dart payload has no native-assets manifest");
       com.google.gson.JsonObject m = com.google.gson.JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
       if (merged == null) {
@@ -666,16 +706,33 @@ final class Apk {
     Patterns merges = new Patterns(a.all("--merge"));
     Patterns jniExcludes = new Patterns(a.all("--jni-exclude"));
     Patterns jniPickFirsts = new Patterns(a.all("--jni-pick-first"));
+    // Without a JAR signature (API 24 and later) nothing inside the archive depends on the key: the
+    // signing block is computed from the file just written and goes into it, with no second copy.
+    boolean inPlace = !a.has("--unsigned") && !a.has("--v1");
     List<ZipIn> open = new ArrayList<>();
     try {
-      try (ZipWriter z = new ZipWriter(unsigned)) {
+      try (ZipWriter z = new ZipWriter(inPlace ? out : unsigned)) {
+        if (inPlace) {
+          ApkSigner.SignerConfig c = signer(a.one("--keystore"), a.one("--ks-pass"), a.one("--key-alias"), a.one("--key-pass"));
+          ApkSignerEngine engine = new DefaultApkSignerEngine.Builder(
+              List.of(new DefaultApkSignerEngine.SignerConfig.Builder("CERT", c.getPrivateKey(), c.getCertificates()).build()),
+              Integer.parseInt(a.one("--min-sdk")))
+              .setV1SigningEnabled(false)
+              .setV2SigningEnabled(!a.has("--no-v2"))
+              .setV3SigningEnabled(a.has("--v3"))
+              .setDebuggableApkPermitted(true)
+              .setOtherSignersSignaturesPreserved(false)
+              .build();
+          engine.setExecutor(RunnablesExecutor.MULTI_THREADED);
+          z.signWith(engine);
+        }
         for (String spec : a.all("--entry")) {
           int eq = spec.indexOf('=');
           z.add(spec.substring(0, eq), Files.readAllBytes(Paths.get(spec.substring(eq + 1))), level, 4);
         }
         for (String spec : a.all("--stored-entry")) {
           int eq = spec.indexOf('=');
-          z.add(spec.substring(0, eq), Files.readAllBytes(Paths.get(spec.substring(eq + 1))), STORE, 4);
+          z.store(spec.substring(0, eq), Paths.get(spec.substring(eq + 1)), 4);
         }
         int dex = 0;
         boolean dexStore = a.has("--dex-store");
@@ -750,6 +807,7 @@ final class Apk {
     } finally {
       for (ZipIn in : open) in.close();
     }
+    if (inPlace) return;
     if (a.has("--unsigned")) {
       // Signed outside the build (see Sign.java): the aligned, unsigned APK is the build's output.
       Files.move(unsigned, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);

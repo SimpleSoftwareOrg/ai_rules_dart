@@ -13,7 +13,7 @@ Extracted entirely via Bazel's built-in JVM archive extractors (`ar`/`.deb` +
 """
 
 load(":artifact_urls.bzl", "require_sha256")
-load(":download.bzl", "pinned_download_and_extract")
+load(":download.bzl", "extract_debs", "start_debs")
 
 visibility(["//flutter/..."])
 
@@ -237,19 +237,8 @@ filegroup(
 def _linux_headless_runtime_repo_impl(repository_ctx):
     spec = validate_linux_headless_runtime_downloads()
 
-    for deb in spec.runtime_debs:
-        tmp_dir = "_deb_" + deb.name
-        pinned_download_and_extract(
-            repository_ctx,
-            url = deb.url,
-            sha256 = deb.sha256,
-            output = tmp_dir,
-        )
-        repository_ctx.extract(
-            archive = tmp_dir + "/data.tar.xz",
-            output = "sysroot",
-        )
-        repository_ctx.delete(tmp_dir)
+    debs = start_debs(repository_ctx, spec.runtime_debs)
+    extract_debs(repository_ctx, debs)
 
     repository_ctx.file("fonts/fonts.conf", _FONTS_CONF)
     repository_ctx.file("BUILD.bazel", _BUILD_CONTENT)
