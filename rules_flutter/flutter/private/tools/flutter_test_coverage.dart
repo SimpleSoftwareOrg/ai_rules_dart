@@ -124,7 +124,7 @@ Future<String> _collectOverHttp(Uri httpUri, List<String> libraries) async {
         'reports': '[Coverage]',
         'forceCompile': 'true',
         'reportLines': 'true',
-        if (libraries.isNotEmpty) 'libraryFilters': '[${libraries.join(',')}]',
+        if (libraries.isNotEmpty) 'libraryFilters': '[${libraries.join(', ')}]',
       });
       coverageMark?.call('source report');
       _formatLcov(report, lines);
