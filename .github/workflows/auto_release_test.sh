@@ -1,0 +1,385 @@
+#!/usr/bin/env bash
+# Tests auto_release.sh and release_issue.sh against a fake `gh`, a fake release tool and a real git
+# repository with a local origin. Offline, seconds.
+set -o errexit -o nounset -o pipefail
+export LC_ALL=C
+unset CDPATH
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+work="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$work"' EXIT
+PASS=0
+FAILS=0
+ok() { PASS=$((PASS + 1)); }
+bad() {
+  FAILS=$((FAILS + 1))
+  echo "FAIL $*"
+}
+
+export HOME="$work/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$work/gitconfig" TMPDIR="$work/tmp"
+mkdir -p "$HOME" "$TMPDIR" "$work/bin" "$work/data"
+: >"$GIT_CONFIG_GLOBAL"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GITHUB_TOKEN GITHUB_STEP_SUMMARY GITHUB_OUTPUT
+
+# Fake gh: answers with the JSON the API would send, through the caller's --jq. data/releases: tag
+# names; data/runs.<workflow>: one "<sha> <event> <status> <conclusion> <created_at>" a line;
+# data/registry.<module>: its versions there; data/pulls: the registry pull requests; data/issue:
+# the open issue (release_issue.sh), which `issue create` and `issue edit` write.
+cat >"$work/bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+d="$FAKE_DATA"
+echo "$*" >>"$d/calls"
+filter=.
+body=""
+prev=""
+for a in "$@"; do
+  case "$prev" in --jq) filter="$a" ;; --body-file) body="$a" ;; esac
+  prev="$a"
+done
+case "$*" in
+  "api --paginate repos/o/r/releases"*)
+    [ ! -f "$d/down" ] || { echo "HTTP 502" >&2; exit 1; }
+    { jq -Rn '[inputs | {tag_name: ., draft: false}]' <"$d/releases"; } | jq -r "$filter" ;;
+  "api repos/o/r/actions/workflows/"*)
+    [ ! -f "$d/runsdown" ] || { echo "HTTP 502" >&2; exit 1; }
+    wf="${2#repos/o/r/actions/workflows/}"
+    event="${wf#*event=}"
+    { cat "$d/runs.${wf%%.yaml*}" 2>/dev/null || true; } | jq -Rn --arg e "${event%%&*}" '{workflow_runs: [inputs | split(" ")
+      | select(.[1] == $e) | {head_sha: .[0], event: .[1], status: .[2], conclusion: .[3], created_at: .[4]}]}' | jq "$filter" ;;
+  "api repos/bazelbuild/bazel-central-registry/contents/modules/ai_"*)
+    m="${2#*modules/ai_}"
+    [ -f "$d/registry.${m%%/*}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    jq -Rn '{versions: [inputs]}' <"$d/registry.${m%%/*}" ;;
+  "pr list --repo bazelbuild/bazel-central-registry --author Mivr --state all"*) cat "$d/pulls" 2>/dev/null || echo '[]' ;;
+  "issue list"*) if [ -f "$d/issue" ]; then
+      jq -Rs '[{number: 9, body: ., author: {login: "app/github-actions"}}]' <"$d/issue"
+    else echo '[]'; fi ;;
+  "label create"*) ;;
+  "issue create"* | "issue edit"*) cp "$body" "$d/issue" ;;
+  "issue comment"*) ;;
+  "issue close"*) rm "$d/issue" ;;
+  *) echo "fake gh: $*" >&2; exit 2 ;;
+esac
+FAKE
+# Fake release tool: `next` prints data/next.<module>, the version of an unreleased entry, if any;
+# nothing for data/base, the commit of the releases every test starts from.
+cat >"$work/bin/tool" <<'FAKE'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in --module=*) m="${a#--module=}" ;; --to=*) to="${a#--to=}" ;; esac; done
+[ "$1" = next ] || exit 2
+[ "$to" != "$(cat "$FAKE_DATA/base")" ] || exit 0
+cat "$FAKE_DATA/next.$m" 2>/dev/null || true
+FAKE
+chmod +x "$work/bin/gh" "$work/bin/tool"
+export PATH="$work/bin:$PATH" FAKE_DATA="$work/data" REPO=o/r GH_TOKEN=x RELEASE_TOOL="$work/bin/tool"
+export BCR_URL="file://$work/bcr"
+
+# The clock: a day is an offset from day 0, 10:00 UTC.
+at() { echo $((1800000000 / 86400 * 86400 + $1 * 86400 + ${2:-10} * 3600)); } # at <day> [<hour>]
+
+origin="$work/origin.git"
+clone="$work/clone"
+git init -q --bare -b main "$origin"
+# fresh: a repository with rules_dart 0.44.0 and rules_flutter 0.50.0 on it, both released on day 0
+fresh() {
+  rm -rf "$clone" "$work/bcr"
+  rm -f "$work"/data/*
+  git init -q -b main "$clone"
+  git -C "$clone" config user.email t@example.invalid
+  git -C "$clone" config user.name t
+  git -C "$clone" remote add origin "$origin"
+  git -C "$origin" for-each-ref --format='delete %(refname)' | git -C "$origin" update-ref --stdin
+  mkdir -p "$clone/rules_flutter" "$clone/rules_dart/tools"
+  touch "$clone/rules_dart/tools/.keep"
+  : >"$work/data/releases"
+  day=0
+  commit 0.43.0
+  release rules_dart 0.44.0
+  commit 0.44.0
+  nightly
+  head >"$work/data/base"
+  release rules_flutter 0.50.0
+}
+commit() { # commit [<floor>]: the next commit of main, HEAD
+  [ -z "${1:-}" ] || echo "bazel_dep(name = \"ai_rules_dart\", version = \"$1\", repo_name = \"rules_dart\")" >"$clone/rules_flutter/MODULE.bazel"
+  date >>"$clone/log"
+  git -C "$clone" add -A
+  GIT_COMMITTER_DATE="$(at "$day") +0000" git -C "$clone" commit -q --allow-empty -m "commit of day $day"
+  git -C "$clone" push -q origin HEAD:main
+  run push dart-ci dart-full flutter-ci flutter-full
+}
+tag() { # tag <module> <version> [<hour>]
+  GIT_COMMITTER_DATE="$(at "$day" "${3:-10}") +0000" git -C "$clone" tag -a "$1-v$2" -m x
+  git -C "$clone" push -q origin "refs/tags/$1-v$2"
+}
+publish() { echo "$1-v$2" >>"$work/data/releases"; }
+release() { tag "$1" "$2"; publish "$1" "$2"; }
+n=0
+run() { # run <event> <workflow>...: a run on HEAD that ended with $result (success)
+  local event="$1" wf
+  shift
+  for wf in "$@"; do
+    n=$((n + 1))
+    echo "$(git -C "$clone" rev-parse HEAD) $event ${status:-completed} ${result-success} $(printf '2027-%06d' "$n")" >>"$work/data/runs.$wf"
+  done
+}
+nightly() { run schedule dart-ci dart-full flutter-ci flutter-full; }
+entry() { echo "v$2" >"$work/data/next.$1"; } # an unreleased Changelog entry: the next version
+head() { git -C "$clone" rev-parse HEAD; }
+
+# decide <name> <want>: want is "module version sha floor dart_tag flutter_tag", "-" for empty
+decide() {
+  local name="$1" want="$2" got rc=0
+  out="$(cd "$clone" && NOW="$(at "$day" "${hour:-12}")" bash "$here/auto_release.sh" 2>"$work/log")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    bad "$name: exit $rc: $(cat "$work/log")"
+    return 0
+  fi
+  got="$(for k in module version sha floor dart_tag flutter_tag; do sed -n "s/^$k=//p" <<<"$out" | sed 's/^$/-/'; done | tr '\n' ' ')"
+  if [ "$got" != "$want " ]; then bad "$name: got '$got', want '$want': $(cat "$work/log")"; else ok; fi
+}
+says() { if grep -Eq -- "$2" "$work/log"; then ok; else bad "$1: the log does not say /$2/: $(cat "$work/log")"; fi; }
+check() {
+  local name="$1"
+  shift
+  if "$@"; then ok; else bad "$name"; fi
+}
+not() { ! "$@"; }
+
+# ---- Which commit ----
+fresh
+decide "nothing new" "- - - - - -"
+says "one a day" "rules_flutter: v0.50.0 was tagged today"
+day=1
+decide "no commit since the release" "- - - - - -"
+commit
+entry rules_flutter 0.51.0
+decide "no nightly has seen the commit" "- - - - - -"
+says "no nightly" "rules_flutter: no commit since v0.50.0 passed CI and Full with their nightlies"
+nightly
+decide "only rules_flutter has changes" "rules_flutter v0.51.0 $(head) - - -"
+decide "the same question gets the same answer" "rules_flutter v0.51.0 $(head) - - -"
+tag rules_flutter 0.51.0
+decide "its tag is there, the release runs" "- - - - - -"
+publish rules_flutter 0.51.0
+commit
+nightly
+decide "no second release that day" "- - - - - -"
+day=2
+decide "the next one a day later" "rules_flutter v0.51.0 $(head) - - -"
+
+# Last night (2026-12-14): green pushes, a green Dart CI nightly, a red Dart Full nightly.
+fresh
+day=1
+commit
+good="$(head)"
+nightly
+entry rules_dart 0.45.0
+commit
+run schedule dart-ci
+result=failure run schedule dart-full
+decide "a red nightly: the last commit with green ones" "rules_dart v0.45.0 $good - - -"
+fresh
+day=1
+commit
+commit
+run schedule dart-ci
+result=failure run schedule dart-full
+entry rules_dart 0.45.0
+decide "a red nightly rules out every commit since the last green one" "- - - - - -"
+says "red" "rules_dart: no unreleased Changelog entry up to $(cut -c1-9 "$work/data/base")"
+commit
+decide "a later push does not heal it" "- - - - - -"
+run schedule dart-ci dart-full
+decide "a later green nightly does" "rules_dart v0.45.0 $(head) - - -"
+
+# The nightlies of CI and Full on two commits (2026-12-13): the older of the two.
+fresh
+day=1
+entry rules_flutter 0.51.0
+commit
+older="$(head)"
+run schedule flutter-ci
+commit
+run schedule flutter-full
+decide "two nightlies on two commits" "rules_flutter v0.51.0 $older - - -"
+fresh
+day=1
+entry rules_flutter 0.51.0
+result=failure commit
+nightly
+decide "a red push run under green nightlies" "- - - - - -"
+fresh
+day=1
+entry rules_flutter 0.51.0
+result=cancelled commit
+nightly
+decide "a superseded push run counts as none" "rules_flutter v0.51.0 $(head) - - -"
+status=in_progress result="" run schedule flutter-full
+decide "a nightly that still runs" "- - - - - -"
+
+# ---- The order ----
+fresh
+day=1
+commit
+nightly
+entry rules_dart 0.45.0
+entry rules_flutter 0.51.0
+first="$(head)"
+decide "both have changes: rules_dart first" "rules_dart v0.45.0 $first - - -"
+release rules_dart 0.45.0
+rm "$work/data/next.rules_dart"
+decide "then the floor" "- - - 0.45.0 - -"
+commit 0.45.0
+decide "the floor is on main, no nightly has seen it" "- - - - - -"
+day=2
+commit
+nightly
+entry rules_dart 0.46.0
+decide "rules_flutter with that floor, before the next rules_dart" "rules_flutter v0.51.0 $(head) - - -"
+release rules_flutter 0.51.0
+decide "then rules_dart, the same day" "rules_dart v0.46.0 $(head) - - -"
+release rules_dart 0.46.0
+decide "and its floor" "- - - 0.46.0 - -"
+
+# rules_flutter stays red: rules_dart waits 3 days, not for ever.
+fresh
+day=1
+entry rules_dart 0.45.0
+entry rules_flutter 0.51.0
+commit
+nightly
+release rules_dart 0.45.0
+commit 0.45.0
+for day in 2 3; do
+  commit
+  run schedule dart-ci dart-full
+  result=failure run schedule flutter-full
+  decide "day $day: rules_dart waits for rules_flutter" "- - - - - -"
+done
+says "waits" "rules_dart: waits for a rules_flutter release with the floor 0.45.0 \(day 2 of 3\)"
+day=4
+decide "day 4: it goes" "rules_dart v0.45.0 $(head) - - -"
+
+# rules_dart stays red with an unreleased change: the same for rules_flutter.
+fresh
+entry rules_dart 0.45.0
+entry rules_flutter 0.51.0
+for day in 1 2; do
+  commit
+  run schedule flutter-ci flutter-full
+  result=failure run schedule dart-full
+  decide "day $day: rules_flutter lets rules_dart go first" "- - - - - -"
+done
+says "waits" "rules_flutter: an unreleased change of rules_dart goes first \(day 2 of 3\)"
+day=3
+decide "day 3: rules_flutter goes" "rules_flutter v0.51.0 $(head) - - -"
+
+# ---- Half way ----
+fresh
+day=1
+commit
+nightly
+entry rules_dart 0.45.0
+tag rules_dart 0.45.0 23
+day=2
+commit
+nightly
+hour=1 decide "a tag of last night without a release may still run" "- - - - - -"
+says "may still run" "rules_dart: the release of v0.45.0 may still run"
+entry rules_dart 0.46.0
+decide "later it was refused: the next number, from a newer commit" "rules_dart v0.46.0 $(head) - - -"
+touch "$work/data/down"
+if (cd "$clone" && NOW="$(at 2)" bash "$here/auto_release.sh" >/dev/null 2>&1); then bad "no answer from the API is an error"; else ok; fi
+rm "$work/data/down"
+touch "$work/data/runsdown"
+if (cd "$clone" && NOW="$(at 2)" bash "$here/auto_release.sh" >/dev/null 2>&1); then bad "no answer about the runs is an error"; else ok; fi
+rm "$work/data/runsdown"
+
+# ---- The issue, and three failures in a row ----
+report() { NEEDS="$1" RUN_URL="https://run/$2" bash "$here/release_issue.sh" report >/dev/null; }
+failed='{"decide": {"result": "success", "outputs": {"attention": ""}}, "dart": {"result": "failure", "outputs": {}}, "flutter": {"result": "skipped", "outputs": {}}}'
+good='{"decide": {"result": "success", "outputs": {}}, "dart": {"result": "success", "outputs": {}}}'
+idle='{"decide": {"result": "success", "outputs": {}}, "dart": {"result": "skipped", "outputs": {}}}'
+report "$idle" 0
+check "nothing to report: no issue" not test -f "$work/data/issue"
+report "$failed" 1
+check "a failure opens the issue" grep -Fq -- '- **dart** failed 1 time(s) in a row: failure: https://run/1' "$work/data/issue"
+: >"$work/data/calls"
+report "$idle" 2
+check "a skipped job changes nothing" not grep -Eq "issue (edit|comment|close)" "$work/data/calls"
+report "$failed" 3
+check "the next one updates it" grep -Fq 'failed 2 time(s) in a row: failure: https://run/3' "$work/data/issue"
+check "and comments" grep -q "^issue comment 9 " "$work/data/calls"
+decide "two failures: again" "rules_dart v0.46.0 $(head) - - -"
+report "$failed" 4
+decide "three failures: held" "- - - - - -"
+says "held" "rules_dart: held, it failed 3 times in a row"
+cp "$work/data/issue" "$work/issue3"
+rm "$work/data/issue"
+decide "a person closed the issue: again" "rules_dart v0.46.0 $(head) - - -"
+cp "$work/issue3" "$work/data/issue"
+report "$good" 5
+check "a success closes it" not test -f "$work/data/issue"
+wait='{"floor": {"result": "success", "outputs": {"attention": "open it at https://x/compare/main...b?expand=1"}}}'
+report "$wait" 6
+check "something waits for a person" grep -Fq -- '- **floor**: open it at https://x/compare/main...b?expand=1' "$work/data/issue"
+: >"$work/data/calls"
+report "$wait" 7
+check "the same again says nothing" not grep -Eq "issue (edit|comment|close)" "$work/data/calls"
+echo "a person emptied the body" >"$work/data/issue"
+decide "a body without the state counts as no failure" "rules_dart v0.46.0 $(head) - - -"
+
+# ---- The registry ----
+export BCR_PUBLISH_ENABLED=true
+serve() { mkdir -p "$work/bcr/modules/ai_rules_dart/$1" && touch "$work/bcr/modules/ai_rules_dart/$1/source.json"; }
+pulls() { # pulls [<tag> <state> <isDraft>]...
+  local list='[]'
+  while [ "$#" -ge 3 ]; do
+    list="$(jq -c --arg t "$1" --arg s "$2" --argjson d "$3" '. + [{headRefName: ("ai_m-" + $t), state: $s, isDraft: $d, url: ("https://bcr/" + $t)}]' <<<"$list")"
+    shift 3
+  done
+  echo "$list" >"$work/data/pulls"
+}
+attention() { sed -n 's/^attention=//p' <<<"$out"; }
+fresh
+decide "first entry: rules_dart alone" "- - - - rules_dart-v0.44.0 -"
+says "flutter waits" "registry: rules_flutter: waits until the registry serves"
+pulls rules_dart-v0.44.0 OPEN true
+decide "its draft is open" "- - - - - -"
+check "the owner is told, with the link" test "$(attention)" = "registry: rules_dart: https://bcr/rules_dart-v0.44.0 is a draft: read it and mark it ready, which is your approval"
+pulls rules_dart-v0.44.0 MERGED false
+decide "merged, not listed yet" "- - - - - -"
+echo 0.44.0 >"$work/data/registry.rules_dart"
+decide "listed, not served yet" "- - - - - -"
+serve 0.44.0
+decide "served: rules_flutter" "- - - - - rules_flutter-v0.50.0"
+pulls rules_flutter-v0.50.0 OPEN false rules_dart-v0.44.0 MERGED false
+decide "waits for the registry" "- - - - - -"
+pulls rules_flutter-v0.50.0 CLOSED false
+decide "closed without a merge: not opened again" "- - - - - -"
+says "no second" "registry: rules_flutter: the pull request of 0.50.0 was merged or closed"
+pulls
+echo 0.50.0 >"$work/data/registry.rules_flutter"
+decide "both are there" "- - - - - -"
+# rules_dart 0.45.0 is out and on its way, rules_flutter 0.51.0 needs it and 0.50.1 does not
+day=1
+commit
+release rules_flutter 0.50.1
+release rules_dart 0.45.0
+commit 0.45.0
+day=2
+commit
+release rules_flutter 0.51.0
+pulls rules_dart-v0.45.0 OPEN true
+decide "the newest rules_flutter whose rules_dart is served" "- - - - - rules_flutter-v0.50.1"
+report '{"registry-flutter": {"result": "failure", "outputs": {}}}' 1
+report '{"registry-flutter": {"result": "failure", "outputs": {}}}' 2
+report '{"registry-flutter": {"result": "failure", "outputs": {}}}' 3
+decide "three failures: held" "- - - - - -"
+export BCR_PUBLISH_ENABLED=""
+decide "the switch is off" "- - - - - -"
+says "off" "registry: off"
+
+echo "auto_release_test: $PASS passed, $FAILS failed"
+[ "$FAILS" -eq 0 ]

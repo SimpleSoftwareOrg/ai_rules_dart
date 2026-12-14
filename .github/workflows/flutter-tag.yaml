@@ -21,8 +21,8 @@ on:
         description: Version to release, as vMAJOR.MINOR.PATCH (e.g. v0.30.3); the tag is rules_flutter-<version>
         required: true
         type: string
-  # flutter-auto-release.yaml calls this with the version `release next` chose and
-  # the main commit that both CI and Full passed on.
+  # auto-release.yaml calls this with the version `release next` chose and
+  # the main commit that CI and Full passed on, their nightlies included.
   workflow_call:
     inputs:
       version:

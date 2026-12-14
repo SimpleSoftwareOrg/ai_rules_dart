@@ -26,7 +26,7 @@ expect() {
 
 # --- dart: the other module and its workflows are inert, everything else is not -------------
 expect "dart: flutter-only PR" dart 0 inert $'rules_flutter/flutter/defs.bzl\nrules_flutter/e2e/hello_world/BUILD.bazel\n.github/workflows/flutter-ci.yaml'
-expect "dart: release workflows" dart 0 inert $'.github/workflows/dart-release.yaml\n.github/workflows/dart-floor-pr.yaml\n.github/workflows/floor_pr.sh\n.github/workflows/floor_pr_test.sh'
+expect "dart: release workflows" dart 0 inert $'.github/workflows/dart-release.yaml\n.github/workflows/auto-release.yaml\n.github/workflows/auto_release.sh\n.github/workflows/release_issue.sh\n.github/workflows/dart-floor-pr.yaml\n.github/workflows/floor_pr.sh\n.github/workflows/floor_pr_test.sh'
 expect "dart: macos classifiers incl. legs" dart 0 inert $'.github/macos_relevance_legs.sh\n.github/macos_relevance_legs.txt\n.github/macos_relevance_legs_test.sh\n.github/macos_inert_paths.txt'
 expect "dart: ops and root notes" dart 0 inert $'ops/ci-runner/Dockerfile\nRELEASING.md\nREADME.md\n.bcr/metadata.json'
 expect "dart: the agent pipeline" dart 0 inert $'.github/agents/policy.md\n.github/agents/review.md\n.github/workflows/agent-dispatch.yaml\n.github/workflows/agent-run.yaml\n.github/workflows/agent-review.yaml\n.github/workflows/runner-route.yaml'

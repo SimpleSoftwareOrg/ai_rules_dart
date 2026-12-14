@@ -31,7 +31,7 @@ jobs:
   # on that commit still in progress, waited for; or a `workflow_dispatch` on
   # the tag, which the gate dispatches when none exists yet. Dispatched runs run
   # every job with the caches a pull request gets; only the nightly and
-  # `uncached` dispatches run cold. A release flutter-auto-release.yaml starts
+  # `uncached` dispatches run cold. A release auto-release.yaml starts
   # finds both proofs already there. The gate judges each run's current status
   # on every poll, and it fails closed: a failed or cancelled run, a dispatched
   # run that never appears, or no passing run within the deadline blocks the
@@ -74,7 +74,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag_name || github.ref_name }}
-        # The tagged commit, from the tag: when flutter-auto-release.yaml calls
+        # The tagged commit, from the tag: when auto-release.yaml calls
         # this through flutter-tag.yaml, github.sha is main's head, not the tagged
         # commit.
         run: bash .github/workflows/release_gate.sh "$TAG" "$(gh api "repos/$REPO/commits/$TAG" --jq .sha)"

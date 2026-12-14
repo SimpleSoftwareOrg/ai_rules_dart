@@ -21,8 +21,8 @@ on:
         description: Version to release, as vMAJOR.MINOR.PATCH (e.g. v0.29.0); the tag is rules_dart-<version>
         required: true
         type: string
-  # dart-auto-release.yaml calls this with the version `release next` chose and
-  # the main commit that both CI and Full passed on.
+  # auto-release.yaml calls this with the version `release next` chose and
+  # the main commit that CI and Full passed on, their nightlies included.
   workflow_call:
     inputs:
       version:
@@ -85,6 +85,7 @@ jobs:
     uses: ./.github/workflows/dart-release.yaml
     with:
       tag_name: ${{ needs.tag.outputs.tag }}
+    secrets: inherit # PUBLISH_TOKEN of the environment `release`, for the floor-pr job
     permissions:
       contents: write
       id-token: write
@@ -94,5 +95,5 @@ jobs:
       # The gate job also reads a failed job's annotations to tell a lost runner from a real failure. A called
       # workflow cannot ask for more than this job grants, so without it the run fails at startup.
       checks: read
-      # Its floor-pr job opens the floor pull request.
-      pull-requests: write
+      # Its floor-pr job looks for the floor pull request.
+      pull-requests: read
