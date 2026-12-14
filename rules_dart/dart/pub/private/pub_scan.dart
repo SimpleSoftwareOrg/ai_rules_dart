@@ -961,7 +961,8 @@ class _ArchiveScanner {
   /// [_readHuffman].
   void _readHuffmanFast() {
     final int inEnd = _in.end - 8;
-    final int outEnd = _blockStart + _block - 258;
+    // One byte short of a full block: only [_emitByte] flushes one.
+    final int outEnd = _blockStart + _block - 259;
     final _HuffmanTree dist = _distTree!;
     if (_in.pos > inEnd || _outPos > outEnd || dist.maxBits == 0) return;
     final Uint32List litTable = _litTree!.table;
