@@ -1,0 +1,23 @@
+load("@rules_dart//dart:defs.bzl", "dart_test")
+
+dart_test(
+    name = "undeclared_dep_test",
+    size = "medium",
+    data = [
+        "@pub_deps//:json_annotation",
+        "@pub_deps//:package_graph.json",
+        "@pub_deps//build_runner:runner",
+        "@pub_deps//build_runner:sdk_summary",
+    ],
+    env = {
+        "JSON_ANNOTATION": "$(rlocationpaths @pub_deps//:json_annotation)",
+        "PACKAGE_GRAPH": "$(rlocationpath @pub_deps//:package_graph.json)",
+        "RUNNER": "$(rlocationpath @pub_deps//build_runner:runner)",
+        "SDK_SUMMARY": "$(rlocationpath @pub_deps//build_runner:sdk_summary)",
+    },
+    main = "undeclared_dep_test.dart",
+    deps = [
+        "@pub_deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
+)
