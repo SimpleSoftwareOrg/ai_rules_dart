@@ -509,6 +509,12 @@ def _dart_library_impl(ctx):
         OutputGroupInfo(hook_kernel = depset([hooks.build_kernel] if hooks != None and hooks.build_kernel != None else [])),
     ] + _own_kernel_providers(ctx, info)
 
+def _kernel_link_default(package_name, package, members):
+    """Only `package:test` links a base kernel. A name the attribute does not state may still be `test`."""
+    if package_name in ("", "test") or package or members:
+        return Label("@rules_dart_tools//:kernel_link")
+    return None
+
 dart_library = rule(
     implementation = _dart_library_impl,
     attrs = {
@@ -579,7 +585,14 @@ package, as pub requires.""",
         "version": attr.string(
             doc = "The package's own version, as resolved by pub (e.g. `2.2.0`). Set automatically by `pub.package()` / `pub.from_lock()`; leave it empty on hand-written targets, which have no resolved version to state. Its only use is agreement checking: when one package name arrives twice — two pub hubs each supplying `ffi`, say — a build whose two records name different versions would otherwise compile against whichever came first in dependency order, silently ignoring the other. Two *known*, differing versions fail the build; an empty one never conflicts.",
         ),
-    } | PACKAGE_IDENTITY_ATTRS | KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | BUILD_HOOK_ATTRS,
+    } | PACKAGE_IDENTITY_ATTRS | KERNEL_MODULE_ATTRS | {
+        "_kernel_link": attr.label(
+            doc = "The tool that links the shared base kernel of `package:test`, for a library that may be that package.",
+            default = _kernel_link_default,
+            executable = True,
+            cfg = "exec",
+        ),
+    } | EXTRA_DART_DEFINES_ATTR | BUILD_HOOK_ATTRS,
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     fragments = BUILD_HOOK_FRAGMENTS,
     doc = "Collects Dart sources and propagates dependency information via `DartInfo`. Consumers co-locate generated sources. A package with a build hook (`build_hook`) runs it, through the Dart SDK's hook runner, for each target an app depending on it is built for.",
