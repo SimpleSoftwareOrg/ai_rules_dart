@@ -1,11 +1,12 @@
 name: Save the Bazel disk cache of a CI leg
 description: >-
   Saves ~/.cache/bazel-disk of a Linux e2e leg under a key of its own (the restore key's prefix plus the run id
-  and attempt), then deletes the shard's older entries on this ref, so a restore always finds one complete entry and
-  the repository's 10 GB Actions cache holds one entry per leg. Meant for pushes to main only (the caller says so in
-  its `if`). It never fails the job: a save that did not happen is a warning and the older entries stay.
-  Needs `actions: write` for the prune, and the env of the leg's "Set disk cache key" step (DISK_CACHE_KEY,
-  DISK_CACHE_DIR, DISK_CACHE_SHARD).
+  and attempt), then keeps only the entry of the newest run of the shard on this ref, so a restore always finds one
+  complete entry and the repository's 10 GB Actions cache holds one entry per leg. Newest by run id, not by the time
+  of the save: pushes to main run side by side, and an older commit may finish last. Meant for pushes to main only
+  (the caller says so in its `if`). It never fails the job: a save that did not happen is a warning and the older
+  entries stay. Needs `actions: write` for the prune, and the env of the leg's "Set disk cache key" step
+  (DISK_CACHE_KEY, DISK_CACHE_DIR, DISK_CACHE_SHARD).
 runs:
   using: composite
   steps:
@@ -32,5 +33,5 @@ runs:
           exit 0
         fi
         echo "saved $SAVE_KEY: $(gh api "$list" --jq '.actions_caches[] | select(.key == env.SAVE_KEY and .ref == env.REF) | (.size_in_bytes / 1048576 | floor | tostring) + " MiB"')"
-        ids=$(PREFIX="$prefix" CREATED="$created" gh api "$list" --jq '.actions_caches[] | select((.key | startswith(env.PREFIX)) and .key != env.SAVE_KEY and .ref == env.REF and .created_at < env.CREATED) | .id')
+        ids=$(PREFIX="$prefix" gh api "$list" --jq '[.actions_caches[] | select((.key | startswith(env.PREFIX)) and .ref == env.REF)] | sort_by(.key | split("-")[-2:] | map(tonumber)) | .[:-1][].id')
         for id in $ids; do gh api -X DELETE "repos/$REPO/actions/caches/$id" > /dev/null || echo "::warning::could not delete cache $id"; done

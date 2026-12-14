@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Guards the disk-cache saves of flutter-ci.yaml (CI-QUEUE5): every job that restores a disk cache saves it on a push
-# to main (or is exempt here, with a reason), and the save action's prune step deletes only the older entries of its
+# to main (or is exempt here, with a reason), and the save action's prune step keeps only the newest run's entry of its
 # own shard on the same ref (run against a fake `gh`). Offline, seconds.
 set -o errexit -o nounset -o pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,20 +56,24 @@ cat > "$tmp/list.json" <<'J'
  {"id": 7, "key": "ff-disk-Linux-linux-app-old-300-1", "ref": "refs/heads/main", "created_at": "2026-12-05T09:00:00Z", "size_in_bytes": 1},
  {"id": 6, "key": "ff-disk-Linux-linux-app-abc-450-1", "ref": "refs/pull/1/merge", "created_at": "2026-12-06T08:00:00Z", "size_in_bytes": 1},
  {"id": 4, "key": "ff-disk-Linux-linux-small-tools-abc-300-1", "ref": "refs/heads/main", "created_at": "2026-12-05T08:00:00Z", "size_in_bytes": 1},
- {"id": 5, "key": "ff-disk-Linux-linux-app-zzz-600-1", "ref": "refs/heads/main", "created_at": "2026-12-06T11:00:00Z", "size_in_bytes": 1}
+ {"id": 5, "key": "ff-disk-Linux-linux-app-zzz-500-2", "ref": "refs/heads/main", "created_at": "2026-12-06T09:30:00Z", "size_in_bytes": 1}
 ]}
 J
-: > "$tmp/deletes"
-FAKE_LIST="$tmp/list.json" FAKE_DELETES="$tmp/deletes" PATH="$tmp/bin:$PATH" REPO=o/r REF=refs/heads/main SAVE_KEY=ff-disk-Linux-linux-app-abc-500-1 \
-  DISK_CACHE_KEY=ff-disk-Linux-linux-app-abc GH_TOKEN=x bash -e "$tmp/prune.sh" > "$tmp/out" 2>&1 || bad "prune step failed: $(cat "$tmp/out")"
-# The fake ignores the server-side `?key=` filter, so only the jq filter protects entry 4 (another leg, older, same ref).
-# Older entries of this shard on main: 8 and 7; not 6 (other ref), not 5 (newer), not 4 (another shard).
-got="$(sed 's#.*/##' "$tmp/deletes" | sort | paste -sd, -)"
-[ "$got" = "7,8" ] || bad "prune deleted [$got], want 7 and 8 only (4 is another leg: it must survive)"
+prune() { # prune <run>-<attempt>: the ids it deletes
+  : > "$tmp/deletes"
+  FAKE_LIST="$tmp/list.json" FAKE_DELETES="$tmp/deletes" PATH="$tmp/bin:$PATH" REPO=o/r REF=refs/heads/main SAVE_KEY="ff-disk-Linux-linux-app-$1" \
+    DISK_CACHE_KEY=ff-disk-Linux-linux-app-abc GH_TOKEN=x bash -e "$tmp/prune.sh" > "$tmp/out" 2>&1 || bad "prune step failed: $(cat "$tmp/out")"
+  sed 's#.*/##' "$tmp/deletes" | sort | paste -sd, -
+}
+# The fake ignores the server-side `?key=` filter, so only the jq filter protects entry 4 (another shard) and 6 (another ref).
+# The entry of the newest run stays (500, second attempt: 5), whoever saves and whenever it was saved: run 500 saves entry 9
+# last, and run 400 saving after it would take its own entry away, not the newer one.
+for key in zzz-500-2 abc-500-1 abc-400-1; do
+  got="$(prune "$key")"
+  [ "$got" = "7,8,9" ] || bad "prune after $key deleted [$got], want 7, 8 and 9"
+done
 grep -q 'MiB' "$tmp/out" || bad "prune does not report the saved size: $(cat "$tmp/out")"
-: > "$tmp/deletes"
-FAKE_LIST="$tmp/list.json" FAKE_DELETES="$tmp/deletes" PATH="$tmp/bin:$PATH" REPO=o/r REF=refs/heads/main SAVE_KEY=ff-disk-Linux-linux-app-abc-999-1 \
-  DISK_CACHE_KEY=ff-disk-Linux-linux-app-abc GH_TOKEN=x bash -e "$tmp/prune.sh" > "$tmp/out" 2>&1 || true
+prune abc-999-1 > /dev/null
 [ ! -s "$tmp/deletes" ] || bad "prune deleted entries although this run's entry was not saved"
 grep -q 'was not saved' "$tmp/out" || bad "prune does not warn when the save did not happen"
 if [ "$fails" -eq 0 ]; then echo "disk_cache_save_test: ok"; else echo "disk_cache_save_test: $fails failed"; exit 1; fi

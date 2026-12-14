@@ -370,6 +370,17 @@ for wf in dart-ci flutter-ci; do
 done
 : "$repo_root"
 
+# Every push to main has a concurrency group of its own: a shared group holds a push back behind the run before and
+# replaces it when the next one comes, so its commit is never tested.
+for wf in dart-ci flutter-ci; do
+  group="$(awk '/^concurrency:/ {on=1; next} /^[a-z]/ {on=0} on && /^  group:/' "$here/$wf.yaml")"
+  # shellcheck disable=SC2016 # the braces are the workflow's
+  case "$group" in
+    *"main' && format('::{0}', github.run_id) || '' }}" | *"main' && format('::{0}', github.run_id) || ''}}") ok ;;
+    *) bad "$wf.yaml: runs on main share a concurrency group: $group" ;;
+  esac
+done
+
 # A doubt after the module's own verdict leaves skip=false as the only answer: the classifier calls the
 # diff inert for dart and fails for lint.
 d0="$(commit_at .github/ci_scope.sh 'cat >/dev/null; [ "$1" != lint ] || exit 2; echo inert')"
