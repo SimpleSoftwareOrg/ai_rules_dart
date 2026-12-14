@@ -85,6 +85,7 @@ load(
     "validate_config_baseline",
     _stage_config_project = "stage_config_project",
 )
+load("//dart/private:aot_tool.bzl", "aot_tool_launch")
 load("//dart/private:closure_facts.bzl", "facts_of", "lib_roots_of", "owner_fields", "owner_index", "root_key", "roots_containing")
 load("//dart/private:common.bzl", "kernel_sdk_mismatch_error", "owned_package_records", "writable_home_env")
 load("//dart/private:dart_analyze_summary_fallback.bzl", "analyze_summaries", "fallback_summary_ready")
@@ -550,9 +551,7 @@ def _format(ctx, name, layout, own_paths, language_version):
     SDK's `dart format` CLI, `compile_files` are included as well.
     """
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
-    mismatch = kernel_sdk_mismatch_error(ctx.label, "_format_tool", ctx.attr._format_tool, dart_sdk_info.version)
-    if mismatch != None:
-        fail(mismatch)
+    launch = aot_tool_launch(ctx, "_format_tool", dart_sdk_info, dart_sdk_info.analyze_files)
     mode = resolve_format_mode(dart_sdk_info.version, language_version)
     sdk_transitive = [dart_sdk_info.runtime_files]
     if not mode.in_process:
@@ -580,11 +579,11 @@ def _format(ctx, name, layout, own_paths, language_version):
     args.add("--language-version", mode.language_version)
     env = writable_home_env(dart_sdk_info.dart, stamp)
     ctx.actions.run(
-        executable = dart_sdk_info.dart,
-        arguments = [ctx.executable._format_tool.path, args],
-        inputs = depset(direct = [ctx.executable._format_tool, manifest], transitive = [staged.inputs, sdk_inputs]),
+        executable = launch.executable,
+        arguments = launch.prefix + [args],
+        inputs = depset(direct = launch.inputs + [manifest], transitive = [staged.inputs, sdk_inputs]),
         tools = depset(
-            direct = [ctx.executable._format_tool, dart_sdk_info.dart],
+            direct = launch.inputs,
             transitive = [dart_sdk_info.runtime_files],
         ),
         outputs = [stamp, staged.dir],

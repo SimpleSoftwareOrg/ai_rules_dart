@@ -1,0 +1,181 @@
+diff --git a/rules_dart/dart/private/dart_analyze_aspect.bzl b/rules_dart/dart/private/dart_analyze_aspect.bzl
+index 84a5d9002..edf815774 100644
+--- a/rules_dart/dart/private/dart_analyze_aspect.bzl
++++ b/rules_dart/dart/private/dart_analyze_aspect.bzl
+@@ -85,6 +85,7 @@ load(
+     "validate_config_baseline",
+     _stage_config_project = "stage_config_project",
+ )
++load("//dart/private:aot_tool.bzl", "aot_tool_launch")
+ load("//dart/private:closure_facts.bzl", "facts_of", "lib_roots_of", "owner_fields", "owner_index", "root_key", "roots_containing")
+ load("//dart/private:common.bzl", "kernel_sdk_mismatch_error", "owned_package_records", "writable_home_env")
+ load("//dart/private:dart_analyze_summary_fallback.bzl", "analyze_summaries", "fallback_summary_ready")
+@@ -550,9 +551,7 @@ def _format(ctx, name, layout, own_paths, language_version):
+     SDK's `dart format` CLI, `compile_files` are included as well.
+     """
+     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
+-    mismatch = kernel_sdk_mismatch_error(ctx.label, "_format_tool", ctx.attr._format_tool, dart_sdk_info.version)
+-    if mismatch != None:
+-        fail(mismatch)
++    launch = aot_tool_launch(ctx, "_format_tool", dart_sdk_info, dart_sdk_info.analyze_files)
+     mode = resolve_format_mode(dart_sdk_info.version, language_version)
+     sdk_transitive = [dart_sdk_info.runtime_files]
+     if not mode.in_process:
+@@ -580,11 +579,11 @@ def _format(ctx, name, layout, own_paths, language_version):
+     args.add("--language-version", mode.language_version)
+     env = writable_home_env(dart_sdk_info.dart, stamp)
+     ctx.actions.run(
+-        executable = dart_sdk_info.dart,
+-        arguments = [ctx.executable._format_tool.path, args],
+-        inputs = depset(direct = [ctx.executable._format_tool, manifest], transitive = [staged.inputs, sdk_inputs]),
++        executable = launch.executable,
++        arguments = launch.prefix + [args],
++        inputs = depset(direct = launch.inputs + [manifest], transitive = [staged.inputs, sdk_inputs]),
+         tools = depset(
+-            direct = [ctx.executable._format_tool, dart_sdk_info.dart],
++            direct = launch.inputs,
+             transitive = [dart_sdk_info.runtime_files],
+         ),
+         outputs = [stamp, staged.dir],
+diff --git a/rules_dart/dart/private/tools/BUILD.bazel b/rules_dart/dart/private/tools/BUILD.bazel
+index ac9148df1..46b7a9c56 100644
+--- a/rules_dart/dart/private/tools/BUILD.bazel
++++ b/rules_dart/dart/private/tools/BUILD.bazel
+@@ -610,9 +610,11 @@ dart_binary(
+         "project_layout.dart",
+     ],
+     code_assets_from_deps = False,
+-    compile_mode = "kernel",
++    compile_mode = "aot-snapshot",
+     main = "format_runner.dart",
+     modular_kernel = False,
++    # Run by `dartaotruntime` on the raw snapshot (see `aot_tool.bzl`).
++    snapshot_launcher = False,
+     visibility = ["//dart:__subpackages__"],
+     deps = [
+         ":worker_protocol",
+diff --git a/rules_dart/dart/private/tools/format_runner.dart b/rules_dart/dart/private/tools/format_runner.dart
+index d4264bc88..c413df3ca 100644
+--- a/rules_dart/dart/private/tools/format_runner.dart
++++ b/rules_dart/dart/private/tools/format_runner.dart
+@@ -17,6 +17,7 @@
+ import 'dart:async';
+ import 'dart:convert';
+ import 'dart:io';
++import 'dart:typed_data';
+ 
+ import 'package:dart_style/dart_style.dart';
+ // ignore: implementation_imports
+@@ -54,7 +55,12 @@ Future<void> _runPersistentWorker() async {
+     var code = 1;
+     try {
+       final List<String> expanded = expandParamFiles(request.arguments);
+-      code = await runFormatRequest(expanded, outSink: output, errSink: output);
++      code = await runFormatRequest(
++        expanded,
++        outSink: output,
++        errSink: output,
++        digests: request.inputs,
++      );
+     } on Object catch (e, st) {
+       // A worker must answer every request, so this stays broad; the error
+       // goes to the work response and to stderr (Bazel keeps worker stderr
+@@ -227,6 +233,7 @@ Future<int> runFormatRequest(
+   List<String> args, {
+   required StringSink outSink,
+   required StringSink errSink,
++  Map<String, Uint8List> digests = const {},
+ }) async {
+   // The project may be named by a layout manifest: built here, before
+   // anything reads it, and removed afterwards.
+@@ -241,7 +248,12 @@ Future<int> runFormatRequest(
+     return 1;
+   }
+   try {
+-    return await _runFormat(laidOut.args, outSink: outSink, errSink: errSink);
++    return await _runFormat(
++      laidOut.args,
++      outSink: outSink,
++      errSink: errSink,
++      digests: digests,
++    );
+   } finally {
+     if (laidOut.project case final String project) removeLayout(project);
+   }
+@@ -251,6 +263,7 @@ Future<int> _runFormat(
+   List<String> args, {
+   required StringSink outSink,
+   required StringSink errSink,
++  required Map<String, Uint8List> digests,
+ }) async {
+   final _FormatArgs? parsed = _parseFormatArgs(args, errSink: errSink);
+   if (parsed == null) return 64;
+@@ -302,6 +315,7 @@ Future<int> _runFormat(
+     ),
+     projectRoot: projectRoot,
+     errBuf: errBuf,
++    digests: digests,
+   );
+ 
+   final stopwatch = Stopwatch()..start();
+@@ -424,9 +438,9 @@ List<String>? _readFormatManifest({
+ }
+ 
+ /// The files this process found already formatted, by path: the options key
+-/// and the text it checked. A file whose text and options match its entry is
+-/// formatted, as it was then; the formatter is the same for the life of the
+-/// process. A worker checks the files of a target again on every edit of one,
++/// and the digest Bazel sent of the text it checked. A file whose digest and
++/// options match its entry is formatted, as it was then; the formatter is the
++/// same for the life of the process. A worker checks the files of a target again on every edit of one,
+ /// and this skips the others. Holds at most [_maxKnownClean] entries.
+ final Map<String, String> _knownClean = <String, String>{};
+ 
+@@ -446,8 +460,25 @@ class _FormatSession {
+     required this.fileSystem,
+     required this.projectRoot,
+     required this.errBuf,
++    required this.digests,
+   });
+ 
++  /// The digest Bazel sent of each input, by exec path; empty in a one-shot run.
++  final Map<String, Uint8List> digests;
++  late final String _execRootPrefix = '${Directory.current.path}/';
++
++  /// What identifies the bytes of the staged [path]: the digest of the input
++  /// its link names, or null when Bazel sent none.
++  String? _digestOf(String path) {
++    if (digests.isEmpty || !FileSystemEntity.isLinkSync(path)) return null;
++    final String target = Link(path).targetSync();
++    if (!target.startsWith(_execRootPrefix)) return null;
++    final Uint8List? digest = digests[target.substring(_execRootPrefix.length)];
++    return digest == null || digest.isEmpty
++        ? null
++        : String.fromCharCodes(digest);
++  }
++
+   final _BoundedFileSystem fileSystem;
+   final String projectRoot;
+   final StringBuffer errBuf;
+@@ -486,8 +517,11 @@ class _FormatSession {
+         ...opts.experimentFlags,
+       ].join('\t');
+       try {
++        final String? digest = _digestOf(file.path);
++        if (digest != null && _knownClean[file.path] == '$known\n$digest') {
++          continue;
++        }
+         final String text = file.readAsStringSync();
+-        if (_knownClean[file.path] == '$known\n$text') continue;
+         final String? probe = _probeForSdkOverride(text, sdkLanguageVersion);
+         if (probe != null) {
+           formatter.formatSource(SourceCode(probe, uri: file.path));
+@@ -501,7 +535,7 @@ class _FormatSession {
+           _knownClean.remove(file.path);
+         } else {
+           if (_knownClean.length >= _maxKnownClean) _knownClean.clear();
+-          _knownClean[file.path] = '$known\n$text';
++          if (digest != null) _knownClean[file.path] = '$known\n$digest';
+         }
+       } on FormatterException catch (err) {
+         errBuf.writeln(err.message(color: false));

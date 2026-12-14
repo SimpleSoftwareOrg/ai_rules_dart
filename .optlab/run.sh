@@ -1,27 +1,33 @@
 #!/usr/bin/env bash
-# L2 run 2: what the aspect registers for every target. s1: summary actions without the SDK files an AOT tool does not read;
-# s3: the fix action in an aspect only dart_fix applies.
+# L2: the format check's worker. fa: AOT snapshot instead of JIT kernel; fd: knows a clean file by the digest Bazel sent, not its text; fad: both.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
-F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; export ARMS="base s1 s3"
-arm base; arm s1 s1; arm s3 s3
-gen big --libraries=2000 --shape=deep
-gen small --libraries=600 --shape=deep --lines=60000
-X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format)
-for a in $ARMS; do (cd "$W/$a-big" && for i in 1 2; do bazel --host_jvm_args=-Xmx3500m build --nobuild --noshow_progress --define=bench_salt=s$i "${X[@]}" //... 2>&1 | tail -3; done); done
-python3 "$F" analysis-2000 analysis 10 base="$W/base-big" s1="$W/s1-big" s3="$W/s3-big"
-say "actions registered for //l1/p1_0 with its closure:"
-for a in $ARMS; do (cd "$W/$a-big" && say "$a: $(bazel aquery --noshow_progress "${X[@]}" --output=summary 'deps(//l5/...)' 2>/dev/null | grep -E 'DartFix|DartAnaly|DartFormat|FileWrite|total' | tr '\n' ' ')"; bazel shutdown); done
-export GROUPS_=+dart_analyze
-for a in base s1; do (cd "$W/$a-small" && bazel --host_jvm_args=-Xmx3500m build --noshow_progress --profile="$OUT/cold-$a.gz" "${X[0]}" --output_groups=+dart_analyze //... 2>&1 | tail -4); say "cold $a"; profile_table "$OUT/cold-$a.gz"; done
-python3 "$F" restart-600 restart 7 base="$W/base-small" s1="$W/s1-small"
-python3 "$F" touch-all-600 touch-all 7 base="$W/base-small" s1="$W/s1-small"
-python3 "$F" noop-600 noop 7 base="$W/base-small" s1="$W/s1-small"
-# The same files come out, and nothing undeclared is read: the s1 actions once more, each in a sandbox of its own.
-for a in base s1; do (cd "$W/$a-small" && bazel shutdown && (cd bazel-bin && find . \( -name '*.sum' -o -name '*.summary.digest' -o -name '*.summary.unused_inputs' -o -name '*.analyzed' \) | sort | xargs sha256sum) > "$OUT/outputs-$a.txt"); done
-say "outputs: $(wc -l < "$OUT/outputs-base.txt") files, $(diff "$OUT/outputs-base.txt" "$OUT/outputs-s1.txt" | grep -c '^[<>]' || true) lines differ"
-(cd "$W/s1-small" && echo "// sandbox" >> l1/p1_0/lib/x.dart && bazel build --noshow_progress --strategy=DartAnalyze=linux-sandbox --strategy=DartAnalyzerSummary=linux-sandbox "${X[0]}" --output_groups=+dart_analyze --disk_cache= --define=x=1 //l0/... //l1/... 2>&1 | tail -5) | tee -a "$GITHUB_STEP_SUMMARY"
-for a in s1 s3; do
+FL="$HEAD/.optlab/flow.py"
+arm base; arm fa fa; arm fd fd; arm fad fad
+for a in base fa fd fad; do
+  (cd "$GITHUB_WORKSPACE/arm-$a/rules_dart" && bazel build --noshow_progress --profile="$OUT/tool-$a.gz" //dart/private/tools:format_runner 2>&1 | grep -E 'ERROR|Elapsed|format_runner' ; ls -l bazel-bin/dart/private/tools/ | grep format_runner; cp -L bazel-bin/dart/private/tools/format_runner.$([[ $a = fa* ]] && echo aot || echo dill) "$TOOLS/$a.tool"; chmod u+w "$TOOLS/$a.tool")
+  say "tool $a: $(stat -c %s "$TOOLS/$a.tool") bytes"; profile_table "$OUT/tool-$a.gz"
+  (cd "$GITHUB_WORKSPACE/arm-$a/rules_dart" && [ "$a" = base ] || bazel shutdown)
+done
+cd "$GITHUB_WORKSPACE/arm-base/rules_dart"
+A=(--aspects=//dart:analyze.bzl%dart_analyze --output_groups=dart_format); T='//dart/...'
+bazel build --noshow_progress -k "${A[@]}" "$T" 2>&1 | tail -4
+bazel aquery --noshow_progress "${A[@]}" --include_param_files --output=jsonproto "mnemonic('DartFormat', deps($T))" > "$RUNNER_TEMP/aq.json" 2> "$RUNNER_TEMP/aq.err" || { tail -5 "$RUNNER_TEMP/aq.err"; exit 1; }
+X=$(bazel info execution_root 2>/dev/null); R="$RUNNER_TEMP/fmt.json"
+python3 "$REPLAY" capture --aquery="$RUNNER_TEMP/aq.json" --execroot="$X" --out="$R" --mnemonics=DartFormat | tee -a "$GITHUB_STEP_SUMMARY"
+bazel shutdown
+RT=$(python3 -c "import json,sys; print(json.load(open('$R'))[0]['launch'][0])"); AR="$(dirname "$RT")/dartaotruntime"; ls -l "$X/$AR"
+cd "$GITHUB_WORKSPACE"
+ARM=(--arm "base=$RT::$TOOLS/base.tool" --arm "fa=$AR::$TOOLS/fa.tool" --arm "fd=$RT::$TOOLS/fd.tool" --arm "fad=$AR::$TOOLS/fad.tool")
+python3 "$REPLAY" run --name format-all --requests="$R" --execroot="$X" --rounds=10 --again=1 "${ARM[@]}"
+python3 "$REPLAY" run --name format-first-request --requests="$R" --execroot="$X" --rounds=10 --limit=1 "${ARM[@]}"
+# The same through Bazel: the tests of the tools edited, their format check alone, with a fresh server and workers, then with warm ones.
+export RULES= GROUPS_=dart_format TARGETS=//dart/private/tools:all TOUCH='dart/private/tools/*_test.dart'
+W=(base="$GITHUB_WORKSPACE/arm-base/rules_dart" fa="$GITHUB_WORKSPACE/arm-fa/rules_dart" fad="$GITHUB_WORKSPACE/arm-fad/rules_dart")
+say "$(ls $GITHUB_WORKSPACE/arm-base/rules_dart/dart/private/tools/*_test.dart | wc -l) test files, $(cat $GITHUB_WORKSPACE/arm-base/rules_dart/dart/private/tools/*_test.dart | wc -l) lines"
+python3 "$FL" format-cold cold-touch 8 "${W[@]}"
+python3 "$FL" format-warm warm-touch 10 "${W[@]}"
+for a in fa fad; do
   say "tests of $a"
-  (cd "$GITHUB_WORKSPACE/arm-$a/rules_dart" && bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("analy|aot_tools|fix", tests(//dart/tests:all))' 2>/dev/null | head -80) 2>&1 | tail -25; bazel shutdown) | tee -a "$GITHUB_STEP_SUMMARY" || true
+  (cd "$GITHUB_WORKSPACE/arm-$a/rules_dart" && git checkout -q -- dart/private/tools/*_test.dart; bazel test --noshow_progress --keep_going -- //dart/private/tools:format_runner_test $(bazel query --noshow_progress 'filter("format|analyze_aspect|worker", tests(//dart/tests:all))' 2>/dev/null | head -60) 2>&1 | tail -30; bazel shutdown) | tee -a "$GITHUB_STEP_SUMMARY" || true
 done

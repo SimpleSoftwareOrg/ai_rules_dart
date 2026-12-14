@@ -7,7 +7,7 @@ build_tool() {
   local arm=$1; shift; cd "$BASE"
   for p in "$@"; do git apply "$HEAD/.optlab/patches/$p.patch"; done
   (cd rules_dart && bazel build --noshow_progress //dart/private/tools:analyzer_summary 2>&1 | tail -4 &&
-    cp -L "$(bazel cquery --noshow_progress --output=files //dart/private/tools:analyzer_summary 2>/dev/null | grep -E '\.aot$' | head -1)" "$TOOLS/$arm.aot")
+    cp -L bazel-bin/dart/private/tools/analyzer_summary.aot "$TOOLS/$arm.aot")
   git checkout -q -- . ; chmod u+w "$TOOLS/$arm.aot"; say "tool $arm: $(stat -c %s "$TOOLS/$arm.aot") bytes"
 }
 # phases PROFILE: seconds of the action time by mnemonic
@@ -23,15 +23,4 @@ for e in ev:
 print("phases:", ", ".join(f"{n} @{t:.1f}s" for n, t in ph)); print("\n| mnemonic | actions | seconds |\n|---|---|---|")
 for k, (n, s) in sorted(m.items(), key=lambda x: -x[1][1])[:20]: print(f"| {k} | {n} | {s:.1f} |")
 PY
-}
-# arm NAME [PATCH...]: a checkout of main with the patches, at $GITHUB_WORKSPACE/arm-NAME
-arm() {
-  local n=$1; shift; git -C "$BASE" worktree add -q --detach "$GITHUB_WORKSPACE/arm-$n" HEAD
-  for p in "$@"; do git -C "$GITHUB_WORKSPACE/arm-$n" apply "$HEAD/.optlab/patches/$p.patch"; done
-}
-# gen NAME ARGS...: one generated workspace per arm in $ARMS, at $RUNNER_TEMP/ws/ARM-NAME
-gen() {
-  local n=$1 a; shift; cp "$BASE/rules_dart/.bazelversion" "$BASE/rules_dart/tools/.bazelversion"
-  for a in $ARMS; do (cd "$BASE/rules_dart/tools" && bazel run --noshow_progress //perf:bench -- generate "$@" --out="$RUNNER_TEMP/ws/$a-$n" --repo="$GITHUB_WORKSPACE/arm-$a" 2>&1 | tail -1); done
-  (cd "$BASE/rules_dart/tools" && bazel shutdown)
 }

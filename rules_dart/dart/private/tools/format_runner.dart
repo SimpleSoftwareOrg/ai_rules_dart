@@ -17,6 +17,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dart_style/dart_style.dart';
 // ignore: implementation_imports
@@ -54,7 +55,12 @@ Future<void> _runPersistentWorker() async {
     var code = 1;
     try {
       final List<String> expanded = expandParamFiles(request.arguments);
-      code = await runFormatRequest(expanded, outSink: output, errSink: output);
+      code = await runFormatRequest(
+        expanded,
+        outSink: output,
+        errSink: output,
+        digests: request.inputs,
+      );
     } on Object catch (e, st) {
       // A worker must answer every request, so this stays broad; the error
       // goes to the work response and to stderr (Bazel keeps worker stderr
@@ -227,6 +233,7 @@ Future<int> runFormatRequest(
   List<String> args, {
   required StringSink outSink,
   required StringSink errSink,
+  Map<String, Uint8List> digests = const {},
 }) async {
   // The project may be named by a layout manifest: built here, before
   // anything reads it, and removed afterwards.
@@ -241,7 +248,12 @@ Future<int> runFormatRequest(
     return 1;
   }
   try {
-    return await _runFormat(laidOut.args, outSink: outSink, errSink: errSink);
+    return await _runFormat(
+      laidOut.args,
+      outSink: outSink,
+      errSink: errSink,
+      digests: digests,
+    );
   } finally {
     if (laidOut.project case final String project) removeLayout(project);
   }
@@ -251,6 +263,7 @@ Future<int> _runFormat(
   List<String> args, {
   required StringSink outSink,
   required StringSink errSink,
+  required Map<String, Uint8List> digests,
 }) async {
   final _FormatArgs? parsed = _parseFormatArgs(args, errSink: errSink);
   if (parsed == null) return 64;
@@ -302,6 +315,7 @@ Future<int> _runFormat(
     ),
     projectRoot: projectRoot,
     errBuf: errBuf,
+    digests: digests,
   );
 
   final stopwatch = Stopwatch()..start();
@@ -424,9 +438,9 @@ List<String>? _readFormatManifest({
 }
 
 /// The files this process found already formatted, by path: the options key
-/// and the text it checked. A file whose text and options match its entry is
-/// formatted, as it was then; the formatter is the same for the life of the
-/// process. A worker checks the files of a target again on every edit of one,
+/// and the digest Bazel sent of the text it checked. A file whose digest and
+/// options match its entry is formatted, as it was then; the formatter is the
+/// same for the life of the process. A worker checks the files of a target again on every edit of one,
 /// and this skips the others. Holds at most [_maxKnownClean] entries.
 final Map<String, String> _knownClean = <String, String>{};
 
@@ -446,7 +460,24 @@ class _FormatSession {
     required this.fileSystem,
     required this.projectRoot,
     required this.errBuf,
+    required this.digests,
   });
+
+  /// The digest Bazel sent of each input, by exec path; empty in a one-shot run.
+  final Map<String, Uint8List> digests;
+  late final String _execRootPrefix = '${Directory.current.path}/';
+
+  /// What identifies the bytes of the staged [path]: the digest of the input
+  /// its link names, or null when Bazel sent none.
+  String? _digestOf(String path) {
+    if (digests.isEmpty || !FileSystemEntity.isLinkSync(path)) return null;
+    final String target = Link(path).targetSync();
+    if (!target.startsWith(_execRootPrefix)) return null;
+    final Uint8List? digest = digests[target.substring(_execRootPrefix.length)];
+    return digest == null || digest.isEmpty
+        ? null
+        : String.fromCharCodes(digest);
+  }
 
   final _BoundedFileSystem fileSystem;
   final String projectRoot;
@@ -486,8 +517,11 @@ class _FormatSession {
         ...opts.experimentFlags,
       ].join('\t');
       try {
+        final String? digest = _digestOf(file.path);
+        if (digest != null && _knownClean[file.path] == '$known\n$digest') {
+          continue;
+        }
         final String text = file.readAsStringSync();
-        if (_knownClean[file.path] == '$known\n$text') continue;
         final String? probe = _probeForSdkOverride(text, sdkLanguageVersion);
         if (probe != null) {
           formatter.formatSource(SourceCode(probe, uri: file.path));
@@ -501,7 +535,7 @@ class _FormatSession {
           _knownClean.remove(file.path);
         } else {
           if (_knownClean.length >= _maxKnownClean) _knownClean.clear();
-          _knownClean[file.path] = '$known\n$text';
+          if (digest != null) _knownClean[file.path] = '$known\n$digest';
         }
       } on FormatterException catch (err) {
         errBuf.writeln(err.message(color: false));
