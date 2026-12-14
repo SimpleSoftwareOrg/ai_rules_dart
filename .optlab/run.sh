@@ -19,7 +19,9 @@ for s in both tests; do
      du -sh "$D.cache")
   done
   export FLAGS="--disk_cache={ws}.cache --noremote_upload_local_results"
-  BUDGET=330 python3 "$F" "clean-lint-$s" clean 8 base="$W/base-$s" two="$W/two-$s"
-  if [ $s = both ]; then CMD=test BUDGET=200 python3 "$F" "clean-test-$s" clean 6 base="$W/base-$s" two="$W/two-$s"; fi
+  BUDGET=260 python3 "$F" "clean-lint-$s" clean 8 base="$W/base-$s" two="$W/two-$s"
+  if [ $s = both ]; then CMD=test BUDGET=150 python3 "$F" "clean-test-$s" clean 6 base="$W/base-$s" two="$W/two-$s"; fi
   for a in base two; do (cd "$W/$a-$s" && bazel shutdown); done
 done
+cd "$HEAD/rules_dart"; say "the 12 tests that counted one module per library, and the product tests"
+bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("kernel_test|modular_chain|layering|srcs_dir_module|link_modules|foreign_tool", tests(//dart/tests/...))' 2>/dev/null) 2>&1 | grep -vE ' PASSED in ' | tail -25 | tee -a "$GITHUB_STEP_SUMMARY"
