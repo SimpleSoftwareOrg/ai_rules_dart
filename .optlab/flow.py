@@ -17,6 +17,15 @@ def measure(ws):
         if flow == "cold-touch": bz(ws, "shutdown")
         for f in glob.glob(f"{ws}/{os.environ['TOUCH']}"): open(f, "a").write(f"// {n[0]}\n")
         args = ["build"]
+    elif flow == "baseline-edit":
+        json.dump({**{f"legacy/lib/f{i}.dart": {"comment_references": 2, "public_member_api_docs": 5} for i in range(120)}, "legacy/lib/edited.dart": {"comment_references": n[0]}}, open(f"{ws}/analysis_baseline.json", "w"))
+        args = ["build"]
+    elif flow == "clean": bz(ws, "clean"); args = ["build"]
+    elif flow == "clean": bz(ws, "clean"); args = ["build"]
+    elif flow in ("api-edit", "body-edit"):
+        f = f"{ws}/{os.environ['EDIT']}"; t0 = open(f).read().split("\n// optlab\n")[0]
+        open(f, "w").write(t0 + "\n// optlab\n" + (f"int optlab{n[0]}() => 1;\n" if flow == "api-edit" else f"int optlab() {{ return {n[0]}; }}\n"))
+        args = ["build"]
     elif flow == "touch-all":
         for f in glob.glob(f"{ws}/l*/*/lib/x.dart") + glob.glob(f"{ws}/l*/lib/x.dart"): open(f, "a").write(f"// {n[0]}\n")
         args = ["build"]
@@ -25,6 +34,8 @@ def measure(ws):
     t = time.perf_counter(); r = bz(ws, *args, *ASPECT, "--noshow_progress", f"--profile={prof}", *TARGETS); wall = time.perf_counter() - t
     ev = json.load(gzip.open(prof))["traceEvents"]; ph = [(e["name"], e["ts"] / 1e6) for e in ev if e.get("cat") == "build phase marker"]
     m = {"wall": wall}
+    for k in os.environ.get("COUNT", "").split():  # actions that ran and their seconds
+        d = [e.get("dur", 0) / 1e6 for e in ev if e.get("cat") == "action processing" and e.get("args", {}).get("mnemonic") == k]; m["n " + k] = len(d); m["s " + k] = sum(d)
     for (a, x), (_, y) in zip(ph, ph[1:] + [("end", max(e["ts"] + e.get("dur", 0) for e in ev if "ts" in e) / 1e6)]):
         if a.startswith("Load and analyze"): m["analysis"] = y - x
         if a.startswith(("Prepare", "Build artifacts")): m["execution"] = m.get("execution", 0) + y - x
@@ -32,11 +43,13 @@ def measure(ws):
     s = [l for l in r.stderr.splitlines() if "processes" in l or "aspect application" in l]
     return m, s
 S = {a: [] for a, _ in arms}; last = {}
+T0 = time.perf_counter(); BUDGET = float(os.environ.get('BUDGET', '1e9'))
 for i in range(rounds):
+    if time.perf_counter() - T0 > BUDGET: print('time budget used up'); break
     for a, ws in (arms if i % 2 == 0 else arms[::-1]):
         m, last[a] = measure(ws); S[a].append(m); print(i, a, {k: round(v, 2) for k, v in m.items()}, flush=True)
 base = arms[0][0]
-rows = [f"### {name}: {flow}, {rounds} alternating rounds", "", f"| arm | metric | median | difference to {base} (median of pairs) | change | IQR of {base} | better in | sign test p |", "|---|---|---|---|---|---|---|---|"]
+rows = [f"### {name}: {flow}, {len(S[base])} alternating rounds", "", f"| arm | metric | median | difference to {base} (median of pairs) | change | IQR of {base} | better in | sign test p |", "|---|---|---|---|---|---|---|---|"]
 for a, _ in arms:
     for k in S[base][0]:
         x, y = [m[k] for m in S[base]], [m[k] for m in S[a]]
