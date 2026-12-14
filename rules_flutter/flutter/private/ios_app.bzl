@@ -14,7 +14,7 @@ load("@rules_apple//apple:ios.bzl", "ios_application")
 load("@rules_apple//apple:resources.bzl", "apple_resource_group")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_swift//swift:swift.bzl", "swift_library")
-load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION")
+load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION", _ios_engine_xcframework = "ios_engine_xcframework")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load(
     "//flutter/private:flutter_ios_application.bzl",
@@ -58,20 +58,6 @@ _DEVICE_CAPABILITIES = [
     "</plist>",
 ]
 
-def _engine_xcframework_select():
-    """Selects the Flutter.xcframework engine for the active compilation mode.
-
-    Debug (-c dbg): JIT engine (simulator). Profile (-c opt with
-    `//flutter:profile`): the profile AOT engine (device). Release (-c opt /
-    default): AOT engine (device). The labels resolve through rules_flutter's
-    own repo mapping, so a consumer needs none of these repos in `use_repo`.
-    """
-    return select({
-        Label("@rules_flutter//flutter/private:dbg"): [Label("@flutter_ios_engine//:Flutter_xcframework_debug")],
-        Label("@rules_flutter//flutter/private:profile"): [Label("@flutter_ios_engine_profile//:Flutter_xcframework")],
-        "//conditions:default": [Label("@flutter_ios_engine//:Flutter_xcframework")],
-    })
-
 # rule_test_coverage: no-actions
 def flutter_ios_engine(name, backend = "rules_apple", **kwargs):
     """Imports the Flutter.xcframework engine, auto-selecting debug or release.
@@ -92,7 +78,7 @@ def flutter_ios_engine(name, backend = "rules_apple", **kwargs):
     if backend == "rules_apple":
         apple_dynamic_xcframework_import(
             name = name,
-            xcframework_imports = _engine_xcframework_select(),
+            xcframework_imports = _ios_engine_xcframework(),
             tags = tags,
             **kwargs
         )
@@ -100,7 +86,7 @@ def flutter_ios_engine(name, backend = "rules_apple", **kwargs):
         _flutter_darwin_xcframework_import(
             name = name,
             framework_name = "Flutter",
-            xcframework_imports = _engine_xcframework_select(),
+            xcframework_imports = _ios_engine_xcframework(),
             tags = tags,
             **kwargs
         )

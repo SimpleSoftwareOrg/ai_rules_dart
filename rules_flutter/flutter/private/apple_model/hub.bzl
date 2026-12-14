@@ -7,6 +7,7 @@ aggregate target of the Podfile (`Pods-Runner`), and `defs.bzl` with the pin's `
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_xcframework_import")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_swift//swift:swift.bzl", "swift_interop_hint")
+load("//flutter/private:constants.bzl", "ios_engine_xcframework")
 load(":flags.bzl", "by_configuration", "cc_words")
 
 def _apple_model_error_impl(ctx):
@@ -35,14 +36,6 @@ framework_module_maps = rule(
     },
 )
 
-def _engine_xcframework():
-    # As `flutter_ios_engine`: the JIT engine for a debug build, the profile or release AOT engine else.
-    return select({
-        Label("//flutter/private:dbg"): [Label("@flutter_ios_engine//:Flutter_xcframework_debug")],
-        Label("//flutter/private:profile"): [Label("@flutter_ios_engine_profile//:Flutter_xcframework")],
-        "//conditions:default": [Label("@flutter_ios_engine//:Flutter_xcframework")],
-    })
-
 def engine_pod(name):
     """The engine as the pod `Flutter`, whose podspec is a placeholder the Flutter tool writes.
 
@@ -53,8 +46,8 @@ def engine_pod(name):
     Args:
         name: The pod's name, `Flutter`.
     """
-    apple_dynamic_xcframework_import(name = name, xcframework_imports = _engine_xcframework())
-    framework_module_maps(name = name + ".modules.files", frameworks = _engine_xcframework())
+    apple_dynamic_xcframework_import(name = name, xcframework_imports = ios_engine_xcframework())
+    framework_module_maps(name = name + ".modules.files", frameworks = ios_engine_xcframework())
     swift_interop_hint(name = name + ".modules.hint", suppressed = True)
     objc_library(name = name + ".modules", hdrs = [":" + name + ".modules.files"], aspect_hints = [":" + name + ".modules.hint"])
 

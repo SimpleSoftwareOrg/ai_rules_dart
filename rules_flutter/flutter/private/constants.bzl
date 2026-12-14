@@ -29,3 +29,15 @@ ANDROID_ABI_FOR_ARCH = {
     "arm64": "arm64-v8a",
     "x64": "x86_64",
 }
+
+def ios_engine_xcframework():
+    """The Flutter.xcframework of the build's mode: debug (JIT), profile or release (AOT).
+
+    The labels resolve through this module's repo mapping, so a consumer needs none of these repos in
+    `use_repo`.
+    """
+    return select({
+        Label("//flutter/private:dbg"): [Label("@flutter_ios_engine//:Flutter_xcframework_debug")],
+        Label("//flutter/private:profile"): [Label("@flutter_ios_engine_profile//:Flutter_xcframework")],
+        "//conditions:default": [Label("@flutter_ios_engine//:Flutter_xcframework")],
+    })
