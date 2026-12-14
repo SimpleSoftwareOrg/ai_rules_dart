@@ -260,7 +260,7 @@ FLUTTER_KERNEL_COMPILE_ATTRS = {
     "_kernel_filter_tool": attr.label(
         doc = "The kernel-filter guard the compile runs through (checks " +
               "directives before, verifies the read set after).",
-        default = Label("//flutter/private/tools:kernel_filter"),
+        default = Label("@rules_flutter_tools//:kernel_filter"),
         executable = True,
         cfg = "exec",
     ),
