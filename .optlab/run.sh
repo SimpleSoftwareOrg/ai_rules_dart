@@ -40,4 +40,4 @@ BUDGET=150 python3 "$F" baseline-edit-300 baseline-edit 10 base="$W/base-mid" b1
 for a in base b1; do (cd "$W/$a-mid" && (cd bazel-bin && find . -name '*.baseline.json' | sort | xargs sha256sum) > "$OUT/slices-$a.txt"; bazel shutdown); done
 say "slices: $(wc -l < "$OUT/slices-base.txt"), $(diff "$OUT/slices-base.txt" "$OUT/slices-b1.txt" | grep -c '^[<>]' || true) lines differ"
 cd "$GITHUB_WORKSPACE/arm-b1/rules_dart"; say "tests of b1"
-bazel test --noshow_progress --keep_going -- //dart/private/tools:baseline_slice_test $(bazel query --noshow_progress 'filter("baseline|analysis_config|analyze", tests(//dart/tests/...))' 2>/dev/null | head -80) 2>&1 | grep -vE ' PASSED in ' | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
+bazel test --noshow_progress --keep_going -- //dart/private/tools:baseline_slice_test $(bazel query --noshow_progress 'filter("baseline|analysis_config|analyze", tests(//dart/tests/...) except attr(tags, "manual", tests(//dart/tests/...)))' 2>/dev/null | head -80) 2>&1 | grep -vE ' PASSED in ' | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
