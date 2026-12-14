@@ -108,10 +108,13 @@ class CoverageConfig {
 
   /// The VM flags that make the VM collectable: it serves on a free port,
   /// writes the URI it chose to [serviceInfoPath], holds every isolate at exit
-  /// until it has been collected, and records branch coverage.
+  /// until it has been collected, and records branch coverage. There is one
+  /// client, so the Dart Development Service, a process of its own between the
+  /// VM and its clients that shares one VM among several, is not started.
   List<String> get vmFlags => [
     '--pause-isolates-on-exit',
     '--enable-vm-service=0',
+    '--no-dds',
     '--branch-coverage',
     '--write-service-info=$serviceInfoPath',
   ];
