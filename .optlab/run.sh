@@ -4,7 +4,7 @@ set -euo pipefail
 . "$HEAD/.optlab/sections.sh"
 export OUT="$GITHUB_WORKSPACE/optlab-out" L="$HEAD/.optlab" E="$HEAD/rules_flutter/e2e/integration_ios"
 echo "$(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(xcodebuild -version | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
-B() { (cd "$E"; bazel --output_base="$RUNNER_TEMP/ob" "$@" --color=no --curses=no --incompatible_exclude_starlark_flags_from_exec_config); } # as dart/consumer.bazelrc, or the transition's flag builds every tool again
+B() { (cd "$E"; bazel --output_base="$RUNNER_TEMP/ob" "$@" --color=no --curses=no --incompatible_exclude_starlark_flags_from_exec_config --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0 '--host_per_file_copt=.*/(abseil-cpp|rules_swift|protobuf|nlohmann_json|upb|zlib)[^/]*/.*[.](cc|cpp|c)$@-O0,-g0'); } # a short first build; as dart/consumer.bazelrc, or the transition's flag builds every tool again
 quiet() { local f="$OUT/$1.log"; shift; "$@" > "$f" 2>&1 || { grep -nE 'ERROR|error:|FAIL' "$f" | sed -n 1,20p; tail -80 "$f"; return 1; }; }
 now() { python3 -c 'import time; print(time.time())'; }
 first() { # what the second configuration costs is the second build
