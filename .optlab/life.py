@@ -59,7 +59,7 @@ for i in range(reps + 1):
         add(f"{n}: test-setup.sh around /bin/true", run([s.root + "/external/bazel_tools/tools/test/test-setup.sh", "/bin/true"], {**s.env, "RUNTEST_PRESERVE_CWD": "1"}, s.cwd))
         s.use("/bin/true"); add(f"{n}: launcher, the VM replaced by /bin/true", run([s.bin], s.env, s.cwd, ok=range(256))); s.use(None)
         add(f"{n}: the VM alone, whole test", run([s.real] + s.argv, {**s.env, "DART_TEST_CONFIG": s.tmp + "/none"}, s.cwd))
-        if s.runner and s.runner.endswith((".jit", ".snapshot")): add(f"{n}: the VM, runner --version", run([s.real, s.runner, "--version"], clean, s.cwd))
+        if s.runner and s.runner.endswith((".jit", ".snapshot")): add(f"{n}: the VM, runner --help", run([s.real, s.runner, "--help"], clean, s.cwd, ok=range(256)))
         add(f"{n}: launcher and VM", run([s.bin], s.env, s.cwd))
     add("VM: empty main from a kernel", run([d0.real, f"{T}/hello.dill"], clean, T))
 say(f"\n### phases of one test, {reps} repetitions\n\n| phase | wall ms, median | IQR | CPU ms, median |\n|---|---|---|---|")
