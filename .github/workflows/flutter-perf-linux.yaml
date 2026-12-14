@@ -27,6 +27,9 @@ permissions:
 jobs:
   bench:
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-misc-perf
+      queue: max
     timeout-minutes: 300
     steps:
       - name: Checkout bench tooling

@@ -18,11 +18,15 @@ jobs:
   report:
     name: Jobs over their time
     runs-on: ubuntu-slim
+    concurrency:
+      group: rb-tiny-route
+      queue: max
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          # With the files of .github itself (runner_slots.py).
           sparse-checkout: .github/scripts
       - name: Report
         env:
@@ -30,3 +34,9 @@ jobs:
           REPO: ${{ github.repository }}
           HOURS: ${{ inputs.hours || '24' }}
         run: python3 .github/scripts/ci_part_times.py --hours "$HOURS"
+      - name: Do the test slots still fit the times?
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/runner_slots.py --report
