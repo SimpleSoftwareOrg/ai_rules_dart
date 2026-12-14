@@ -1,0 +1,329 @@
+diff --git a/rules_dart/dart/private/build_hooks.bzl b/rules_dart/dart/private/build_hooks.bzl
+index db9e026fe..7520cef3a 100644
+--- a/rules_dart/dart/private/build_hooks.bzl
++++ b/rules_dart/dart/private/build_hooks.bzl
+@@ -441,6 +441,7 @@ def declare_hooks(ctx, own_srcs, own_resources):
+     return struct(
+         build_output = ctx.actions.declare_directory(ctx.label.name + ".hook") if ctx.file.build_hook else None,
+         build_kernel = ctx.actions.declare_file(ctx.label.name + ".hook_build.dill") if ctx.file.build_hook else None,
++        own_dart = [f for f in own_srcs if f.extension == "dart"],
+         record = struct(
+             inputs = inputs,
+             user_defines = user_defines,
+@@ -469,12 +470,19 @@ def _compile_hook(ctx, launch, sdk, records, dart_closure, script, kernel, packa
+     args.add_all(records, map_each = _record_arg, before_each = "--record")
+     args.add("--script", STABLE_SCHEME + ":///" + stable_entry_path(ctx, script.path))
+     args.add("--out", kernel)
++
++    # The compile names the sources it did not read, so an edit of one, such as
++    # the package's own `lib/`, which its hook seldom imports, reruns nothing.
++    unused = ctx.actions.declare_file(kernel.basename + ".unused_inputs", sibling = kernel)
++    args.add("--unused-inputs", unused)
++    args.add_all(dart_closure, before_each = "--input")
+     ctx.actions.run(
+         executable = launch.executable,
+         arguments = [launch.tool.path, "compile", args],
+         inputs = depset([launch.tool, script], transitive = [dart_closure, sdk.compile_files]),
+         tools = [launch.executable],
+-        outputs = [kernel],
++        outputs = [kernel, unused],
++        unused_inputs_list = unused,
+         mnemonic = "DartHookCompile",
+         progress_message = "Compiling %s of %s" % (script.short_path.rpartition("/")[2], package_name),
+         toolchain = Label("//dart:exec_tools_toolchain_type"),
+@@ -618,6 +626,13 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
+         args.add("--path", "/usr/bin")
+     args.add("--out", out.path)
+ 
++    # A hook declares the files it read (`output.dependencies`), and the stock
++    # runner reruns it only for those. The package's own Dart sources under
++    # `lib/` it did not declare are named as unused.
++    unused = ctx.actions.declare_file(ctx.label.name + ".hook.unused_inputs")
++    args.add("--unused-inputs", unused)
++    args.add_all(hooks.own_dart, before_each = "--input")
++
+     ctx.actions.run(
+         executable = launch.executable,
+         arguments = [launch.tool.path, "build", args],
+@@ -627,7 +642,8 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
+             transitive = [sdk.runtime_files] + toolchain_files,
+         ),
+         tools = [launch.executable],
+-        outputs = [out],
++        outputs = [out, unused],
++        unused_inputs_list = unused,
+         mnemonic = "DartBuildHook",
+         progress_message = "Running the build hook of %s" % package.package_name,
+         execution_requirements = hook_execution_requirements(hooks.record.network),
+diff --git a/rules_dart/dart/private/tools/hook_runner/BUILD.bazel b/rules_dart/dart/private/tools/hook_runner/BUILD.bazel
+index 8e505cab9..dda0f2e53 100644
+--- a/rules_dart/dart/private/tools/hook_runner/BUILD.bazel
++++ b/rules_dart/dart/private/tools/hook_runner/BUILD.bazel
+@@ -19,6 +19,7 @@ dart_binary(
+     srcs = [
+         "hook_c_compiler.dart",
+         "hook_file_system.dart",
++        "unused_inputs.dart",
+     ],
+     code_assets_from_deps = False,
+     compile_mode = "aot-snapshot",
+@@ -67,3 +68,15 @@ dart_test(
+         "@ext_pub_deps//:test",
+     ],
+ )
++
++# Which inputs of a hook action Bazel may ignore when they change.
++dart_test(
++    name = "unused_inputs_test",
++    size = "small",
++    srcs = ["unused_inputs.dart"],
++    main = "unused_inputs_test.dart",
++    deps = [
++        "@ext_pub_deps//:path",
++        "@ext_pub_deps//:test",
++    ],
++)
+diff --git a/rules_dart/dart/private/tools/hook_runner/hook_runner.dart b/rules_dart/dart/private/tools/hook_runner/hook_runner.dart
+index 7d4050db1..249af8346 100644
+--- a/rules_dart/dart/private/tools/hook_runner/hook_runner.dart
++++ b/rules_dart/dart/private/tools/hook_runner/hook_runner.dart
+@@ -39,6 +39,7 @@ import 'package:package_config/package_config.dart';
+ 
+ import 'hook_c_compiler.dart';
+ import 'hook_file_system.dart';
++import 'unused_inputs.dart';
+ 
+ Future<void> main(List<String> arguments) async {
+   if (arguments.isEmpty) {
+@@ -94,6 +95,8 @@ ArgParser _hookParser() => ArgParser()
+   ..addMultiOption('build-assets', splitCommas: false)
+   ..addOption('recorded-uses')
+   ..addMultiOption('declare', splitCommas: false)
++  ..addMultiOption('input', splitCommas: false)
++  ..addOption('unused-inputs')
+   ..addOption('out', mandatory: true);
+ 
+ ArgParser _compileParser() => ArgParser()
+@@ -104,6 +107,8 @@ ArgParser _compileParser() => ArgParser()
+   ..addOption('bin-root', mandatory: true)
+   ..addMultiOption('record', splitCommas: false)
+   ..addOption('script', mandatory: true)
++  ..addMultiOption('input', splitCommas: false)
++  ..addOption('unused-inputs')
+   ..addOption('out', mandatory: true);
+ 
+ /// Compiles a hook to kernel as its own action: the kernel then depends only
+@@ -139,6 +144,7 @@ Future<int> _compileHook(ArgResults args) async {
+         binRoot: args['bin-root'] as String,
+         out: out,
+         script: args['script'] as String,
++        depfile: '$out.work/depfile',
+       ),
+       environment: {'HOME': work.path},
+       includeParentEnvironment: false,
+@@ -147,8 +153,13 @@ Future<int> _compileHook(ArgResults args) async {
+       stderr
+         ..write(result.stdout)
+         ..write(result.stderr);
++      return result.exitCode;
+     }
+-    return result.exitCode;
++    _writeUnusedInputs(
++      args,
++      depfileInputs(File('$out.work/depfile').readAsStringSync()),
++    );
++    return 0;
+   } finally {
+     work.deleteSync(recursive: true);
+   }
+@@ -166,6 +177,7 @@ List<String> genKernelArguments({
+   required String binRoot,
+   required String out,
+   required String script,
++  String? depfile,
+ }) => [
+   genKernel,
+   '--platform',
+@@ -179,11 +191,24 @@ List<String> genKernelArguments({
+   '--filesystem-root',
+   binRoot,
+   '-Ddart.vm.product=true',
++  if (depfile != null) ...['--depfile', depfile],
+   '-o',
+   out,
+   script,
+ ];
+ 
++/// Writes the `--unused-inputs` file: each `--input` that is not in [used].
++void _writeUnusedInputs(ArgResults args, Iterable<String> used) {
++  final list = args['unused-inputs'] as String?;
++  if (list == null) return;
++  final List<String> unused = unusedInputs(
++    args['input'] as List<String>,
++    used,
++    Directory.current.absolute.path,
++  );
++  File(list).writeAsStringSync(unused.map((path) => '$path\n').join());
++}
++
+ ArgParser _manifestParser() => ArgParser()
+   ..addOption('target', mandatory: true)
+   ..addMultiOption('assets', splitCommas: false)
+@@ -365,6 +390,10 @@ Future<int> _runHook(String hook, ArgResults args) async {
+       );
+       return 1;
+     }
++    _writeUnusedInputs(args, [
++      for (final Object? path in (json['dependencies'] as List?) ?? const [])
++        path! as String,
++    ]);
+     _writeAssetDirectory(json, out, packageName);
+     return _copyDeclaredDataAssets(
+       json,
+diff --git a/rules_dart/dart/private/tools/hook_runner/unused_inputs.dart b/rules_dart/dart/private/tools/hook_runner/unused_inputs.dart
+new file mode 100644
+index 000000000..6cef3579a
+--- /dev/null
++++ b/rules_dart/dart/private/tools/hook_runner/unused_inputs.dart
+@@ -0,0 +1,62 @@
++// Which inputs of a hook action it did not read, for Bazel's
++// `unused_inputs_list`: an edit of one of them reruns nothing.
++import 'dart:io';
++
++import 'package:path/path.dart' as p;
++
++/// The files a Ninja depfile names after its target: names are separated by
++/// spaces, and a space or a backslash of a name is escaped by a backslash.
++Set<String> depfileInputs(String depfile) {
++  final int colon = depfile.indexOf(': ');
++  if (colon < 0) return const {};
++  final files = <String>{};
++  final name = StringBuffer();
++  void end() {
++    if (name.isNotEmpty) files.add('$name');
++    name.clear();
++  }
++
++  final String text = depfile.substring(colon + 2);
++  for (var i = 0; i < text.length; i++) {
++    final String c = text[i];
++    if (c == r'\' && i + 1 < text.length) {
++      name.write(text[++i]);
++    } else if (c == ' ' || c == '\n' || c == '\r') {
++      end();
++    } else {
++      name.write(c);
++    }
++  }
++  end();
++  return files;
++}
++
++/// The [inputs] that are none of [used] and under no directory of [used].
++///
++/// A path of either list is relative to [cwd] or absolute. An input counts as
++/// used by its own path or by the file it links to (a sandbox holds links).
++/// Where [used] is empty, nothing is known, so no input is unused.
++List<String> unusedInputs(
++  Iterable<String> inputs,
++  Iterable<String> used,
++  String cwd, {
++  String Function(String path)? resolve,
++}) {
++  String full(String path) => p.normalize(p.join(cwd, path));
++  final Set<String> read = {for (final path in used) full(path)};
++  if (read.isEmpty) return const [];
++  bool isRead(String path) {
++    for (var at = path; ; at = p.dirname(at)) {
++      if (read.contains(at)) return true;
++      if (p.dirname(at) == at) return false;
++    }
++  }
++
++  final String Function(String) real =
++      resolve ?? (path) => File(path).resolveSymbolicLinksSync();
++  return [
++    for (final input in inputs)
++      if (!isRead(full(input)) && !isRead(p.normalize(real(full(input)))))
++        input,
++  ];
++}
+diff --git a/rules_dart/dart/private/tools/hook_runner/unused_inputs_test.dart b/rules_dart/dart/private/tools/hook_runner/unused_inputs_test.dart
+new file mode 100644
+index 000000000..fbd9d939d
+--- /dev/null
++++ b/rules_dart/dart/private/tools/hook_runner/unused_inputs_test.dart
+@@ -0,0 +1,47 @@
++import 'package:test/test.dart';
++
++import 'unused_inputs.dart';
++
++void main() {
++  test('a depfile names its files after the target, escapes undone', () {
++    expect(
++      depfileInputs('out.dill: /x/a.dart /x/with\\ space.dart c\\\\d.dart\n'),
++      {'/x/a.dart', '/x/with space.dart', r'c\d.dart'},
++    );
++    expect(depfileInputs(''), isEmpty);
++  });
++
++  List<String> unused(
++    List<String> used, {
++    Map<String, String> links = const {},
++  }) => unusedInputs(
++    ['pkg/lib/a.dart', 'pkg/lib/src/b.dart'],
++    used,
++    '/exec',
++    resolve: (path) => links[path] ?? path,
++  );
++
++  test('an input nothing read is unused', () {
++    expect(unused(['/exec/pkg/lib/a.dart']), ['pkg/lib/src/b.dart']);
++    expect(unused(['pkg/src/x.c']), ['pkg/lib/a.dart', 'pkg/lib/src/b.dart']);
++  });
++
++  test('an input under a directory that was read is used', () {
++    expect(unused(['/exec/pkg/lib/src/']), ['pkg/lib/a.dart']);
++    expect(unused(['/exec/pkg']), isEmpty);
++  });
++
++  test('an input read through the file it links to is used', () {
++    expect(
++      unused(
++        ['/src/b.dart'],
++        links: {'/exec/pkg/lib/src/b.dart': '/src/b.dart'},
++      ),
++      ['pkg/lib/a.dart'],
++    );
++  });
++
++  test('where nothing is known to be read, no input is unused', () {
++    expect(unused([]), isEmpty);
++  });
++}
+diff --git a/rules_dart/dart/pub/tests/propagation_test.bzl b/rules_dart/dart/pub/tests/propagation_test.bzl
+index 592c46912..96ea4c463 100644
+--- a/rules_dart/dart/pub/tests/propagation_test.bzl
++++ b/rules_dart/dart/pub/tests/propagation_test.bzl
+@@ -331,7 +331,7 @@ def _spoke_runs_build_hook_test_impl(ctx):
+         if p.package_name == ctx.attr.package_name
+     ]
+     asserts.equals(env, 1, len(own))
+-    asserts.equals(env, runs[0].outputs.to_list(), list(package_native_assets(own[0])))
++    asserts.equals(env, [f for f in runs[0].outputs.to_list() if f.is_directory], list(package_native_assets(own[0])))
+     return analysistest.end(env)
+ 
+ spoke_runs_build_hook_test = analysistest.make(
+diff --git a/rules_flutter/flutter/tests/native_assets_test.bzl b/rules_flutter/flutter/tests/native_assets_test.bzl
+index 92c51d6d1..bd0db3f04 100644
+--- a/rules_flutter/flutter/tests/native_assets_test.bzl
++++ b/rules_flutter/flutter/tests/native_assets_test.bzl
+@@ -100,7 +100,7 @@ def _hook_library_impl(ctx):
+     for action in runs:
+         asserts.true(env, "build" in action.argv, "the runner's build command: %s" % action.argv)
+         outputs = [f.basename for f in action.outputs.to_list()]
+-        asserts.equals(env, ["hook_library.hook"], outputs, "the hook output directory")
++        asserts.equals(env, ["hook_library.hook", "hook_library.hook.unused_inputs"], outputs, "the hook output directory, and the sources the hook did not read")
+     return analysistest.end(env)
+ 
+ # Pinned to Linux: on an Apple target the hook neither compiles nor runs

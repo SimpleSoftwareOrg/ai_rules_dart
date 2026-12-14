@@ -1,0 +1,268 @@
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index 55a040768..a1eea77d3 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -78,6 +78,7 @@ load(
+     "LAYERING_FEATURE",
+     "add_package_records",
+     "direct_packages",
++    "edge_pairs",
+     "lib_has_cross",
+     "lib_kernel_base",
+     "lib_kernel_facade",
+@@ -88,6 +89,7 @@ load(
+     "lib_owns_compatible",
+     "library_module_inputs",
+     "own_packages",
++    "owned_pairs",
+ )
+ load(
+     "//dart/private:kernel_params.bzl",
+@@ -1606,12 +1608,12 @@ def _closure_scan(dep_kernels):
+ 
+     def edges():
+         if "edges" not in memo:
+-            memo["edges"] = edges_depset.to_list()
++            memo["edges"] = edge_pairs(edges_depset)
+         return memo["edges"]
+ 
+     return struct(
+         kernels = dep_kernels,
+-        owned = depset(transitive = [k.owned for k in dep_kernels]).to_list(),
++        owned = owned_pairs(depset(transitive = [k.owned for k in dep_kernels])),
+         edges = edges,
+     )
+ 
+diff --git a/rules_dart/dart/private/kernel_library_state.bzl b/rules_dart/dart/private/kernel_library_state.bzl
+index 1d4c15a1c..c9a1080e6 100644
+--- a/rules_dart/dart/private/kernel_library_state.bzl
++++ b/rules_dart/dart/private/kernel_library_state.bzl
+@@ -278,6 +278,36 @@ def _lib_direct_duplicates(own_records, deps):
+             seen[rec.package_name] = True
+     return len(seen) < count
+ 
++def owned_pairs(owned):
++    """The `(label, short_path)` of each source in a `DartKernelInfo.owned` depset.
++
++    Args:
++      owned: The depset of `(Label, sources)` entries, one per library.
++
++    Returns:
++      A list of `(str, str)` pairs.
++    """
++    pairs = []
++
++    # lint-allow: depset-flatten the one reader of the field; callers flatten only a closure they must scan
++    for label, srcs in owned.to_list():
++        name = str(label)
++        pairs.extend([(name, f.short_path) for f in srcs])
++    return pairs
++
++def edge_pairs(edges):
++    """The `(label, dep_label)` of each dependency in a `DartKernelInfo.edges` depset.
++
++    Args:
++      edges: The depset of `(Label, dependency Labels)` entries, one per library.
++
++    Returns:
++      A list of `(str, str)` pairs.
++    """
++
++    # lint-allow: depset-flatten the one reader of the field; callers flatten only a closure they must scan
++    return [(str(label), str(dep)) for label, deps in edges.to_list() for dep in deps]
++
+ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
+     """The closure depsets a library module links against.
+ 
+@@ -315,11 +345,11 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
+         ),
+         upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels]),
+         owned = depset(
+-            [(str(ctx.label), f.short_path) for f in own_srcs],
++            [(ctx.label, tuple(own_srcs))] if own_srcs else [],
+             transitive = [k.owned for k in dep_kernels],
+         ),
+         edges = depset(
+-            [(str(ctx.label), str(dep.label)) for dep in deps],
++            [(ctx.label, tuple([dep.label for dep in deps]))] if deps else [],
+             transitive = [k.edges for k in dep_kernels],
+         ),
+     )
+@@ -389,8 +419,8 @@ def lib_kernel_graph(ctx, deps, dep_kernels, own_srcs, records, pkgs):
+         owned = closures.owned,
+         edges = closures.edges,
+         pkgs = pkgs,
+-        owned_list = closures.owned.to_list() if need_graph else [],
+-        edges_list = closures.edges.to_list() if need_graph else [],
++        owned_list = owned_pairs(closures.owned) if need_graph else [],
++        edges_list = edge_pairs(closures.edges) if need_graph else [],
+         need_graph = need_graph,
+         has_upstream_cross_pkg = has_upstream_cross_pkg,
+     )
+diff --git a/rules_dart/dart/providers.bzl b/rules_dart/dart/providers.bzl
+index 64a1e4491..fc1f61b1f 100644
+--- a/rules_dart/dart/providers.bzl
++++ b/rules_dart/dart/providers.bzl
+@@ -256,8 +256,8 @@ fails, naming the library and `not_modular`.""",
+         "not_modular": "str or None: why the closure is not modular, naming the library that compiles no module. None when it is modular.",
+         "closure_excluded": "depset[File]: the `.vm_excluded.txt` sidecar of this library's module and of every module it links against: each lists the sources its module left out for the target, and why. A report; no compile reads it.",
+         "cross_pkg_srcs": "depset[File]: transitive `.dart` sources needed only when a cross-package cycle excludes sources from modular compilation.",
+-        "owned": "depset[(str, str)]: a `(label, short_path)` for each source of this library and of every library it depends on. An executable finds a source that two libraries list, see `duplicated_source`.",
+-        "edges": "depset[(str, str)]: a `(label, dep_label)` for each `dart_library` this library and every library it depends on names as a dependency. Read with `owned`, to tell a source two libraries list one under the other from two that do not depend on each other.",
++        "owned": "depset[(Label, tuple[File])]: the sources of this library and of every library it depends on, one entry per library, which `owned_pairs` lists as `(label, short_path)`. An executable finds a source that two libraries list, see `duplicated_source`.",
++        "edges": "depset[(Label, tuple[Label])]: the dependencies this library and every library it depends on name, one entry per library, which `edge_pairs` lists as `(label, dep_label)`. Read with `owned`, to tell a source two libraries list one under the other from two that do not depend on each other.",
+         "base_dill": "File or None: optional pre-linked shared base `.dill` (e.g. for `package:test` or `package:flutter_test`) carried by this closure.",
+         "base_keys": "File or None: the `.keys` manifest listing the `<kmod>:<dill>` SCCs already present in `base_dill`.",
+         "base_kmods": "depset[File]: `.kmod` directories fully seeded into `base_dill`.",
+diff --git a/rules_dart/dart/utils.bzl b/rules_dart/dart/utils.bzl
+index cff704fe9..fe1ab112b 100644
+--- a/rules_dart/dart/utils.bzl
++++ b/rules_dart/dart/utils.bzl
+@@ -136,6 +136,8 @@ load(
+ load(
+     "//dart/private:kernel_library_state.bzl",
+     _add_package_records = "add_package_records",
++    _edge_pairs = "edge_pairs",
++    _owned_pairs = "owned_pairs",
+ )
+ load(
+     "//dart/private:kernel_params.bzl",
+@@ -274,6 +276,10 @@ kernel_packages_consistent = _kernel_packages_consistent
+ # `package_config.json` from them, keeping the first record of each name, so
+ # analysis neither flattens the closure nor formats its config.
+ add_package_records = _add_package_records
++
++# The `(label, short_path)` pairs and `(label, dep_label)` pairs of `DartKernelInfo.owned` and `.edges`.
++owned_pairs = _owned_pairs
++edge_pairs = _edge_pairs
+ first_per_package = _first_per_package
+ duplicated_source = _duplicated_source
+ duplicated_source_message = _duplicated_source_message
+diff --git a/rules_dart/tools/inventory/debt.json b/rules_dart/tools/inventory/debt.json
+index 9040229d9..17dbd0d03 100644
+--- a/rules_dart/tools/inventory/debt.json
++++ b/rules_dart/tools/inventory/debt.json
+@@ -32,8 +32,6 @@
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"for f in collect_transitive_srcs(deps).to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"for f in dart_sdk_info.compile_files.to_list():","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"for k in dep_closure.to_list()","count":2},
+-    {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"memo[\"edges\"] = edges_depset.to_list()","count":1},
+-    {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"owned = depset(transitive = [k.owned for k in dep_kernels]).to_list(),","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"raw = depset(transitive = [dep[DartInfo].transitive_packages for dep in deps if DartInfo in dep]).to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"records = depset(transitive = [dep[DartInfo].transitive_packages for dep in ctx.attr.deps]).to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"return edges.to_list()","count":1},
+@@ -46,11 +44,9 @@
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/executable_package.bzl","key":"if record in dep[DartInfo].transitive_packages.to_list():","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_exec_link.bzl","key":"[f for f in dep_closure.to_list() if f.path not in pruned_paths],","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_exec_link.bzl","key":"pruned_paths = {f.path: True for f in base_kmods.to_list()}","count":1},
+-    {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"edges_list = closures.edges.to_list() if need_graph else [],","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"for f in k.transitive_kmods.to_list():","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"for f in member[DefaultInfo].files.to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"k_unseeded = getattr(k, \"unseeded_base_kmods\", depset()).to_list()","count":1},
+-    {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"owned_list = closures.owned.to_list() if need_graph else [],","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"records = owned if owned and has_sources else dep[DartInfo].transitive_packages.to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/package_config.bzl","key":"collect_transitive_resources(ctx.attr.deps).to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/package_config.bzl","key":"collect_transitive_srcs(ctx.attr.deps).to_list() +","count":1},
+diff --git a/rules_flutter/flutter/private/flutter_kernel_module.bzl b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+index efed6ac3a..3158f45f1 100644
+--- a/rules_flutter/flutter/private/flutter_kernel_module.bzl
++++ b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+@@ -28,6 +28,7 @@ load(
+     "derive_lib_root",
+     "duplicated_source_message",
+     "duplicated_source_owners",
++    "edge_pairs",
+     "entry_point_library",
+     "entry_sources_from_library",
+     "kernel_keep_args",
+@@ -38,6 +39,7 @@ load(
+     "library_module_source",
+     "no_kernel_module",
+     "owned_package_records",
++    "owned_pairs",
+     "package_of_source",
+     "shared_source_scan_needed",
+     _DART_MODULAR_KERNEL_ATTRS = "MODULAR_KERNEL_ATTRS",
+@@ -735,11 +737,11 @@ def _modular_dep_closures(target, dep_kernels, rule_deps, own_srcs):
+     upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels])
+     cross_pkg_srcs = depset(transitive = [k.cross_pkg_srcs for k in dep_kernels])
+     owned = depset(
+-        [(str(target.label), f.short_path) for f in own_srcs],
++        [(target.label, tuple(own_srcs))] if own_srcs else [],
+         transitive = [k.owned for k in dep_kernels],
+     )
+     edges = depset(
+-        [(str(target.label), str(dep.label)) for dep in rule_deps],
++        [(target.label, tuple([dep.label for dep in rule_deps]))] if rule_deps else [],
+         transitive = [k.edges for k in dep_kernels],
+     )
+     return dep_closure, dep_outline_closure, upstream_excluded, cross_pkg_srcs, owned, edges
+@@ -1424,7 +1426,7 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
+     own_owned = [(str(ctx.label), f.short_path) for f in own_files]
+ 
+     # lint-allow: depset-flatten a failing program only: the message names a library owning a source under the root
+-    find_owner = lambda root: _root_owner(own_owned, root) or _root_owner(owned.to_list(), root)
++    find_owner = lambda root: _root_owner(own_owned, root) or _root_owner(owned_pairs(owned), root)
+ 
+     # A dependency that compiles no module has said why (a two-roots conflict under it among the reasons), and
+     # carries no owned sources to name the roots by: its reason stands alone.
+@@ -1436,8 +1438,8 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
+             )
+             break
+ 
+-    # Read only when a source has two owners (`duplicated_source_owners` takes a depset).
+-    edges = depset(transitive = [k.edges for k in dep_kernels])
++    # Read only when a source has two owners (`duplicated_source_owners` takes a function).
++    edges = lambda: edge_pairs(depset(transitive = [k.edges for k in dep_kernels]))
+ 
+     # A `main` that a library in `deps` lists is that library's: the entry takes it from the library's module.
+     main = own_files[0] if own_files else None
+@@ -1449,7 +1451,7 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
+     # source in a closure package's `lib/`, expands every source of the closure.
+     if shared_source_scan_needed([dep[DartInfo] if DartInfo in dep else None for dep in deps], own_paths):
+         # lint-allow: depset-flatten terminal: a program whose closure is not clean checks once that no source has two owners
+-        owned_list = owned.to_list()
++        owned_list = owned_pairs(owned)
+         if not _no_shared_source(own_paths, owned_list):
+             duplicate = duplicated_source_owners(own_paths, owned_list, edges)
+     if duplicate != None:
+diff --git a/rules_flutter/flutter/tests/scc_module_test.bzl b/rules_flutter/flutter/tests/scc_module_test.bzl
+index 6a0bf3584..218516200 100644
+--- a/rules_flutter/flutter/tests/scc_module_test.bzl
++++ b/rules_flutter/flutter/tests/scc_module_test.bzl
+@@ -66,7 +66,7 @@ def _merged_impl(ctx):
+             asserts.true(env, path in inputs, "the module reads %s" % path)
+     kernel = analysistest.target_under_test(env)[FlutterKernelModuleInfo].kernel_info
+     asserts.true(env, kernel.modular, "the merged cycle is modular: %s" % getattr(kernel, "not_modular", None))
+-    owners = {label: True for label, _path in kernel.owned.to_list()}
++    owners = {str(label): True for label, _srcs in kernel.owned.to_list()}
+     asserts.equals(env, 1, len(owners), "one owner for every source: %s" % owners.keys())
+     asserts.true(env, all([label.endswith("scc_module_fixture:merged") for label in owners]), "the owner is the merged library: %s" % owners.keys())
+     return analysistest.end(env)
+diff --git a/rules_flutter/tests/rules_testing/header_only_kernel_info_test.bzl b/rules_flutter/tests/rules_testing/header_only_kernel_info_test.bzl
+index 9e9ea8253..aa80baeb0 100644
+--- a/rules_flutter/tests/rules_testing/header_only_kernel_info_test.bzl
++++ b/rules_flutter/tests/rules_testing/header_only_kernel_info_test.bzl
+@@ -3,7 +3,7 @@
+ A `dart_library` with no `srcs` compiles nothing, so `flutter_kernel_module_aspect`
+ forwards its dependencies' closure through `DartKernelInfo` values that carry no
+ module of their own (`kmod == None`) but keep every dependency's `owned`
+-`(label, short_path)` entries. Those entries feed the duplicate-source check of
++`(label, sources)` entries. Those entries feed the duplicate-source check of
+ every library above it, so dropping them, or giving the header a module, must
+ fail here.
+ """
+@@ -16,11 +16,11 @@ visibility(["//tests/..."])
+ 
+ def _owned_paths(info):
+     """The `short_path` of every owned entry of a `DartKernelInfo`."""
+-    return [path for (_label, path) in info.owned.to_list()]
++    return [f.short_path for (_label, srcs) in info.owned.to_list() for f in srcs]
+ 
+ def _owned_labels(info):
+     """The label string of every owned entry of a `DartKernelInfo`."""
+-    return [label for (label, _path) in info.owned.to_list()]
++    return [str(label) for (label, _srcs) in info.owned.to_list()]
+ 
+ def _header_only_info_impl(env, target):
+     """The kernel info of a source-less target holds no module and the dependency's owned entry."""

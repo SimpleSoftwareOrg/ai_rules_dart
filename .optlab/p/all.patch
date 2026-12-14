@@ -1,0 +1,1761 @@
+diff --git a/rules_dart/dart/private/BUILD.bazel b/rules_dart/dart/private/BUILD.bazel
+index f1dd773e9..4fb64f7d2 100644
+--- a/rules_dart/dart/private/BUILD.bazel
++++ b/rules_dart/dart/private/BUILD.bazel
+@@ -1,6 +1,6 @@
+ load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+ load("@bazel_skylib//rules:common_settings.bzl", "bool_setting", "string_list_setting")
+-load(":build_hooks.bzl", "hook_cc_toolchain")
++load(":build_hooks.bzl", "hook_cc_toolchain", "hook_target_platform")
+ load(":build_settings.bzl", "no_dart_defines")
+ load(":dart_analyze_aspect.bzl", "dart_analysis_config")
+ load(":dart_analyzer_summary.bzl", "analyzer_sdk_summary")
+@@ -435,6 +435,12 @@ hook_cc_toolchain(
+     visibility = ["//visibility:public"],
+ )
+ 
++# The target platform of build hooks, read once per configuration (`build_hooks.bzl`).
++hook_target_platform(
++    name = "hook_target",
++    visibility = ["//visibility:public"],
++)
++
+ bzl_library(
+     name = "build_hooks",
+     srcs = ["build_hooks.bzl"],
+diff --git a/rules_dart/dart/private/binary_compile.bzl b/rules_dart/dart/private/binary_compile.bzl
+index 45a686fdb..d8c131233 100644
+--- a/rules_dart/dart/private/binary_compile.bzl
++++ b/rules_dart/dart/private/binary_compile.bzl
+@@ -17,10 +17,11 @@ load(
+     "entry_sources",
+     "modular_executable_kernel",
+     "modular_executable_tools",
++    "test_vm_kernel",
+ )
+ load("//dart/private:dart_test_runner.bzl", "DartTestRunnerMainInfo")
+ load("//dart/private:executable_package.bzl", "executable_packages")
+-load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options", "library_vm_product")
++load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options")
+ load("//dart/private:source_set.bzl", "executable_inputs")
+ load("//dart/private/tools:compile_wrapper.bzl", "compile_wrapper_inputs")
+ 
+@@ -83,8 +84,7 @@ def _modular_kernel_mode(ctx, compile_mode):
+     JIT answers and the `dart:mirrors` diagnostic is lost. A linking target
+     links the modules and runs the AOT whole-program steps over that kernel,
+     unless the build sets `--enable-asserts` (the `dbg` compilation mode: the
+-    front end drops `assert`s while it builds a module) or the modules were
+-    compiled with `dart.vm.product` false (`dart_test`'s configuration).
++    front end drops `assert`s while it builds a module).
+     `jit-snapshot` trains from the kernel of its source compile and stays on
+     sources.
+ 
+@@ -101,8 +101,6 @@ def _modular_kernel_mode(ctx, compile_mode):
+         return True
+     if compile_mode not in ("exe", "aot-snapshot") or not binary_link_modules(ctx):
+         return False
+-    if not library_vm_product(ctx):
+-        return False
+     return "--enable-asserts" not in get_compilation_mode_flags(ctx, compile_mode)
+ 
+ def _compile_cfg(ctx, run, inputs):
+@@ -261,21 +259,22 @@ def binary_compile(ctx, run):
+         aot_link = not kernel,
+     )
+     if kernel_tools == None:
+-        return _source_compile(ctx, run)
++        return _source_compile(ctx, run), False
+     if not kernel:
+         _linked_compile(ctx, run, kernel_tools)
+-        return []
++        return [], True
+     native_assets_yaml, code_asset_libs = _binary_native_assets(ctx, run)
+     modular_executable_kernel(
+         ctx,
+         kernel_tools,
+         entry_sources(run.own_files),
+         run.own.packages,
+-        [dep[DartKernelInfo] for dep in ctx.attr.deps],
++        # The `package:test` runner shares the modules of the tests it runs.
++        [test_vm_kernel(dep[DartKernelInfo]) if DartTestRunnerMainInfo in ctx.attr.main else dep[DartKernelInfo] for dep in ctx.attr.deps],
+         run.output,
+         kernel_compile_settings(),
+         kernel_link_options(),
+         own_defines = ctx.attr.defines + flag_defines,
+         native_assets = native_assets_yaml,
+     )
+-    return code_asset_libs
++    return code_asset_libs, True
+diff --git a/rules_dart/dart/private/build_hooks.bzl b/rules_dart/dart/private/build_hooks.bzl
+index db9e026fe..8f8b84da9 100644
+--- a/rules_dart/dart/private/build_hooks.bzl
++++ b/rules_dart/dart/private/build_hooks.bzl
+@@ -65,6 +65,45 @@ hook_cc_toolchain = rule(
+     doc = "Forwards the target's `CcToolchainInfo` when one is resolved.",
+ )
+ 
++DartHookTargetInfo = provider(
++    doc = "The target platform a build or link hook runs for, in `package:code_assets` names.",
++    fields = {
++        "os": "str: the OS, or empty when the platform names none the hook protocol knows.",
++        "arch": "str: the architecture, or empty when the platform names none the hook protocol knows.",
++        "android_api": "int: the Android API level (`//dart:hook_android_api`).",
++    },
++)
++
++_HOOK_OS = {name: "@platforms//os:" + name for name in ("android", "ios", "macos", "linux", "windows")}
++_HOOK_ARCH = {"arm64": "aarch64", "x64": "x86_64", "arm": "armv7", "riscv64": "riscv64", "ia32": "x86_32"}
++
++def _hook_target_impl(ctx):
++    def first(prefix, names):
++        for name in names:
++            if ctx.target_platform_has_constraint(getattr(ctx.attr, prefix + name)[platform_common.ConstraintValueInfo]):
++                return name
++        return ""
++
++    return [DartHookTargetInfo(
++        os = first("_os_", _HOOK_OS),
++        arch = first("_arch_", _HOOK_ARCH),
++        android_api = ctx.attr._android_api[BuildSettingInfo].value,
++    )]
++
++# One target per configuration reads the constraints, so a library names one label only when it has a hook.
++hook_target_platform = rule(
++    implementation = _hook_target_impl,
++    attrs = {"_os_" + name: attr.label(default = label) for name, label in _HOOK_OS.items()} |
++            {"_arch_" + name: attr.label(default = "@platforms//cpu:" + cpu) for name, cpu in _HOOK_ARCH.items()} |
++            {"_android_api": attr.label(default = Label("//dart:hook_android_api"))},
++    doc = "Names the target platform of build and link hooks (`DartHookTargetInfo`).",
++)
++
++def _hook_target_default(hook_srcs):
++    if hook_srcs:
++        return Label("//dart/private:hook_target")
++    return None
++
+ BUILD_HOOK_FRAGMENTS = ["cpp"]
+ 
+ _BUILD_HOOK_OWN_ATTRS = {
+@@ -95,29 +134,25 @@ _BUILD_HOOK_OWN_ATTRS = {
+         cfg = "exec",
+         executable = True,
+     ),
+-    "_hook_android_api": attr.label(
+-        default = Label("//dart:hook_android_api"),
++    "_hook_target": attr.label(
++        default = _hook_target_default,
++        providers = [DartHookTargetInfo],
+     ),
+     "_hook_cc_toolchain": attr.label(
+         default = _hook_cc_toolchain_default,
+     ),
+ }
+ 
+-# The target constraints a hook run reads (`hook_target`).
++# The target a hook run builds for (`hook_target`), for a rule that always reads it.
+ HOOK_TARGET_ATTRS = {
+-    "_hook_os_android": attr.label(default = "@platforms//os:android"),
+-    "_hook_os_ios": attr.label(default = "@platforms//os:ios"),
+-    "_hook_os_macos": attr.label(default = "@platforms//os:macos"),
+-    "_hook_os_linux": attr.label(default = "@platforms//os:linux"),
+-    "_hook_os_windows": attr.label(default = "@platforms//os:windows"),
+-    "_hook_cpu_arm64": attr.label(default = "@platforms//cpu:aarch64"),
+-    "_hook_cpu_x64": attr.label(default = "@platforms//cpu:x86_64"),
+-    "_hook_cpu_arm": attr.label(default = "@platforms//cpu:armv7"),
+-    "_hook_cpu_riscv64": attr.label(default = "@platforms//cpu:riscv64"),
+-    "_hook_cpu_x86_32": attr.label(default = "@platforms//cpu:x86_32"),
++    "_hook_target": attr.label(
++        default = Label("//dart/private:hook_target"),
++        providers = [DartHookTargetInfo],
++    ),
+ }
+ 
+-BUILD_HOOK_ATTRS = _BUILD_HOOK_OWN_ATTRS | HOOK_TARGET_ATTRS
++# A package without a hook, nearly every one, names none of the tools a hook run needs.
++BUILD_HOOK_ATTRS = _BUILD_HOOK_OWN_ATTRS
+ 
+ def _consumer_hook_runner_default(code_assets_from_deps):
+     """An executable reads its closure's hook outputs only when it takes them.
+@@ -155,30 +190,17 @@ NATIVE_ASSETS_APP_ATTRS = {
+ _IOS_TARGET_VERSION = "15"
+ _MACOS_TARGET_VERSION = "13"
+ 
+-def _has(ctx, attr_name):
+-    return ctx.target_platform_has_constraint(getattr(ctx.attr, attr_name)[platform_common.ConstraintValueInfo])
+-
+ def hook_target(ctx):
+     """The hook's target OS and architecture, in `package:code_assets` names.
+ 
+     Args:
+-      ctx: A rule context with `BUILD_HOOK_ATTRS`.
++      ctx: A rule context with `HOOK_TARGET_ATTRS`, or with `BUILD_HOOK_ATTRS` on a target that has a hook.
+ 
+     Returns:
+-      `struct(os, arch)`, either empty when the platform names no OS or CPU
+-      the hook protocol knows.
++      The `DartHookTargetInfo`: `os` and `arch`, either empty when the platform names no OS or CPU
++      the hook protocol knows, and `android_api`.
+     """
+-    os = ""
+-    for name in ("android", "ios", "macos", "linux", "windows"):
+-        if _has(ctx, "_hook_os_" + name):
+-            os = name
+-            break
+-    arch = ""
+-    for name, value in (("arm64", "arm64"), ("x64", "x64"), ("arm", "arm"), ("riscv64", "riscv64"), ("x86_32", "ia32")):
+-        if _has(ctx, "_hook_cpu_" + name):
+-            arch = value
+-            break
+-    return struct(os = os, arch = arch)
++    return ctx.attr._hook_target[DartHookTargetInfo]
+ 
+ def _quote(flags):
+     return " ".join(["'%s'" % f.replace("'", "'\\''") for f in flags])
+@@ -441,6 +463,7 @@ def declare_hooks(ctx, own_srcs, own_resources):
+     return struct(
+         build_output = ctx.actions.declare_directory(ctx.label.name + ".hook") if ctx.file.build_hook else None,
+         build_kernel = ctx.actions.declare_file(ctx.label.name + ".hook_build.dill") if ctx.file.build_hook else None,
++        own_dart = [f for f in own_srcs if f.extension == "dart"],
+         record = struct(
+             inputs = inputs,
+             user_defines = user_defines,
+@@ -469,12 +492,19 @@ def _compile_hook(ctx, launch, sdk, records, dart_closure, script, kernel, packa
+     args.add_all(records, map_each = _record_arg, before_each = "--record")
+     args.add("--script", STABLE_SCHEME + ":///" + stable_entry_path(ctx, script.path))
+     args.add("--out", kernel)
++
++    # The compile names the sources it did not read, so an edit of one, such as
++    # the package's own `lib/`, which its hook seldom imports, reruns nothing.
++    unused = ctx.actions.declare_file(kernel.basename + ".unused_inputs", sibling = kernel)
++    args.add("--unused-inputs", unused)
++    args.add_all(dart_closure, before_each = "--input")
+     ctx.actions.run(
+         executable = launch.executable,
+         arguments = [launch.tool.path, "compile", args],
+         inputs = depset([launch.tool, script], transitive = [dart_closure, sdk.compile_files]),
+         tools = [launch.executable],
+-        outputs = [kernel],
++        outputs = [kernel, unused],
++        unused_inputs_list = unused,
+         mnemonic = "DartHookCompile",
+         progress_message = "Compiling %s of %s" % (script.short_path.rpartition("/")[2], package_name),
+         toolchain = Label("//dart:exec_tools_toolchain_type"),
+@@ -491,7 +521,7 @@ def add_target_args(ctx, args, target):
+     args.add("--target-os", target.os)
+     args.add("--target-arch", target.arch)
+     if target.os == "android":
+-        args.add("--android-api", str(ctx.attr._hook_android_api[BuildSettingInfo].value))
++        args.add("--android-api", str(target.android_api))
+     elif target.os == "ios":
+         args.add("--ios-sdk", "iphonesimulator" if target.arch == "x64" else "iphoneos")
+         args.add("--ios-version", _IOS_TARGET_VERSION)
+@@ -618,6 +648,13 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
+         args.add("--path", "/usr/bin")
+     args.add("--out", out.path)
+ 
++    # A hook declares the files it read (`output.dependencies`), and the stock
++    # runner reruns it only for those. The package's own Dart sources under
++    # `lib/` it did not declare are named as unused.
++    unused = ctx.actions.declare_file(ctx.label.name + ".hook.unused_inputs")
++    args.add("--unused-inputs", unused)
++    args.add_all(hooks.own_dart, before_each = "--input")
++
+     ctx.actions.run(
+         executable = launch.executable,
+         arguments = [launch.tool.path, "build", args],
+@@ -627,7 +664,8 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
+             transitive = [sdk.runtime_files] + toolchain_files,
+         ),
+         tools = [launch.executable],
+-        outputs = [out],
++        outputs = [out, unused],
++        unused_inputs_list = unused,
+         mnemonic = "DartBuildHook",
+         progress_message = "Running the build hook of %s" % package.package_name,
+         execution_requirements = hook_execution_requirements(hooks.record.network),
+@@ -733,7 +771,7 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
+     """
+     hooks = package.hooks
+     out = ctx.actions.declare_directory("%s/%s.link" % (name, package.package_name))
+-    target_os = hook_target(ctx).os if hasattr(ctx.attr, "_hook_os_macos") else ""
++    target_os = hook_target(ctx).os if hasattr(ctx.attr, "_hook_target") else ""
+     if target_os in APPLE_HOOK_OSES:
+         # As for build hooks: not run on Apple OSes until proven on macOS CI.
+         ctx.actions.run_shell(
+diff --git a/rules_dart/dart/private/dart_binary.bzl b/rules_dart/dart/private/dart_binary.bzl
+index 2641d8e42..1ded59e1b 100644
+--- a/rules_dart/dart/private/dart_binary.bzl
++++ b/rules_dart/dart/private/dart_binary.bzl
+@@ -226,7 +226,7 @@ def _binary_output_groups(ctx, result):
+       `OutputGroupInfo` exposing the raw compiled file and, when it exists,
+       the split symbols file.
+     """
+-    checks = [executable_import_check(ctx, result.own.record), link_modules_check(ctx, result.compile_mode)]
++    checks = [executable_import_check(ctx, result.own.record, linked = result.linked), link_modules_check(ctx, result.compile_mode)]
+     validation = depset(transitive = checks)
+     if result.debug_info == None:
+         return OutputGroupInfo(snapshot = depset([result.output]), _validation = validation)
+@@ -473,20 +473,22 @@ def _dart_binary_impl(ctx):
+     # place, so the compile action can write both.
+     optional_outputs = _binary_optional_outputs(ctx, compile_mode)
+ 
++    code_asset_libs, linked = binary_compile(ctx, struct(
++        dart_sdk_info = dart_sdk_info,
++        toolchain_type = _binary_sdk_toolchain_type(ctx),
++        own = own,
++        own_files = own_files,
++        output = output,
++        compile_mode = compile_mode,
++        optional_outputs = optional_outputs,
++        native_assets = native_assets,
++    ))
+     result = struct(
+         output = output,
+         compile_mode = compile_mode,
+         dart_sdk_info = dart_sdk_info,
+-        code_asset_libs = binary_compile(ctx, struct(
+-            dart_sdk_info = dart_sdk_info,
+-            toolchain_type = _binary_sdk_toolchain_type(ctx),
+-            own = own,
+-            own_files = own_files,
+-            output = output,
+-            compile_mode = compile_mode,
+-            optional_outputs = optional_outputs,
+-            native_assets = native_assets,
+-        )),
++        code_asset_libs = code_asset_libs,
++        linked = linked,
+         recorded_uses_info = optional_outputs.recorded_uses_info,
+         debug_info = optional_outputs.debug_info,
+         own = own,
+diff --git a/rules_dart/dart/private/dart_import_check.bzl b/rules_dart/dart/private/dart_import_check.bzl
+index 375424646..f81db70e3 100644
+--- a/rules_dart/dart/private/dart_import_check.bzl
++++ b/rules_dart/dart/private/dart_import_check.bzl
+@@ -140,11 +140,17 @@ def _declare_check(ctx, tool, runtime, request):
+     ctx.actions.run(
+         executable = runtime,
+         arguments = [tool.path, args],
+-        inputs = depset(direct = request.srcs + [tool]),
++        inputs = depset(direct = request.srcs),
++        tools = [runtime, tool],
+         outputs = [stamp],
+         mnemonic = "DartImportCheck",
+         progress_message = "Checking Dart imports of %s" % label,
+         use_default_shell_env = False,
++        # One small check per library: a worker saves the process and its sandbox.
++        execution_requirements = {
++            "supports-workers": "1",
++            "requires-worker-protocol": "proto",
++        },
+         toolchain = "//dart:exec_tools_toolchain_type",
+     )
+     return stamp
+@@ -263,7 +269,7 @@ target in another repository, one with no sources, one built with the
+ unchanged run no action of their own.""",
+ )
+ 
+-def executable_import_check(ctx, own_record):
++def executable_import_check(ctx, own_record, linked = False):
+     """Checks an executable's own sources and gathers the stamps below it.
+ 
+     The result is the executable's `_validation` output group contents, so
+@@ -274,6 +280,9 @@ def executable_import_check(ctx, own_record):
+       ctx: The executable rule's context, carrying `_import_check`,
+         `_refused_dart_libraries`, `main`, `srcs` and `deps`, and the exec
+         tools toolchain.
++      linked: Whether the executable links the modules of every library below it. Each module compile ran the same
++        check with the same packages (`kernel_module_options(check_imports = True)`) and fails on a violation, so the
++        libraries' own check actions are left out of the validation.
+       own_record: The executable's own `DartPackageInfo` (`executable_package`'s
+         `record`), or `None` when it states no package.
+ 
+@@ -295,4 +304,4 @@ def executable_import_check(ctx, own_record):
+             own_packages = _own_packages([own_record] if own_record else [], ""),
+             direct_packages = _direct_packages(ctx.attr.deps),
+         )))
+-    return depset(direct = stamps, transitive = _reached_stamps(ctx.attr.deps))
++    return depset(direct = stamps, transitive = [] if linked else _reached_stamps(ctx.attr.deps))
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index 55a040768..68da922f6 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -77,7 +77,8 @@ load(
+     "DartKernelCycleInfo",
+     "LAYERING_FEATURE",
+     "add_package_records",
+-    "direct_packages",
++    "direct_package_records",
++    "edge_pairs",
+     "lib_has_cross",
+     "lib_kernel_base",
+     "lib_kernel_facade",
+@@ -88,6 +89,7 @@ load(
+     "lib_owns_compatible",
+     "library_module_inputs",
+     "own_packages",
++    "owned_pairs",
+ )
+ load(
+     "//dart/private:kernel_params.bzl",
+@@ -820,6 +822,17 @@ def dep_kernels_or_none(deps):
+         out.append(dep[DartKernelInfo])
+     return out
+ 
++def test_vm_kernel(info):
++    """The `DartKernelInfo` a test links for a dependency: compiled with `dart.vm.product` false.
++
++    Args:
++      info: The `DartKernelInfo` a dependency provides.
++
++    Returns:
++      Its `test_vm` variant, or `info` when it has none.
++    """
++    return getattr(info, "test_vm", None) or info
++
+ def no_kernel_module(reason = None):
+     """The `DartKernelInfo` of a library that compiles no module and is not modular.
+ 
+@@ -872,11 +885,14 @@ def _kmod_declare_outputs(ctx, output, packages, scheme, unused_inputs):
+ def _name_shards(sources):
+     """How many shards a module of `sources` source files writes its exported names in.
+ 
+-    The smallest power of two at least `sources`, from 16 to 4096: a name the
+-    module adds reruns a dependant only when the name's shard holds a name the
+-    dependant looks up, so more shards rerun fewer dependants, and each is a
+-    file of the module and an input of each dependant.
++    One below 16 sources: a file looks up tens of names, so it hits nearly every
++    shard of a few, and each shard is a file of the module and an input of each
++    dependant. From 16 sources the smallest power of two at least `sources`, up
++    to 4096: a name the module adds reruns a dependant only when the name's
++    shard holds a name the dependant looks up, so many shards rerun fewer.
+     """
++    if sources < 16:
++        return 1
+     shards = 16
+     for _ in range(8):
+         if shards >= sources or shards >= 4096:
+@@ -1501,7 +1517,8 @@ def modular_executable_tools(
+     # The executable's entry compile reads the same closure: hand the one
+     # flattened copy over with the tools, so `modular_executable_kernel` does
+     # not flatten it again.
+-    return struct(closure_scan = scan, clean_closure = closure, entry_point = entry_point, **_struct_fields(tools))
++    clean = struct(records = closure.records, keys = closure.keys, own_record = own_record) if closure != None else None
++    return struct(closure_scan = scan, clean_closure = clean, entry_point = entry_point, **_struct_fields(tools))
+ 
+ def _struct_fields(value):
+     """The fields of a struct as a dict, for rebuilding it with one more field."""
+@@ -1564,11 +1581,12 @@ def shared_source_scan_needed(dep_infos, own_paths):
+ def _clean_entry_needs_scan(sources, keys):
+     """Whether a clean closure's entry still needs the cross-package scan.
+ 
+-    `_cyclic_source_paths` finds nothing to add for a clean closure when the
+-    entry has one source that lies in no closure package's `lib/`: every
+-    package then has one owner, each owner's sources map to its own package,
+-    and the executable names no package of its own. Any other entry takes the
+-    scan, which gives the precise answer.
++    A clean closure has one owner per package, so each module was compiled
++    with every library its sources can import, and none is left to the entry.
++    Only an own file of the entry that lies in a closure package's `lib/` can
++    be what a module lacked; such an entry takes the scan, which gives the
++    precise answer. How many sources the entry has does not matter: a test's
++    bootstrap and its `main` lie outside every `lib/`.
+ 
+     Args:
+       sources: The entry's `struct(uri, file)` list.
+@@ -1577,12 +1595,7 @@ def _clean_entry_needs_scan(sources, keys):
+     Returns:
+       True when the scan has to run.
+     """
+-    if not sources:
+-        # The entry compiles no file of its own (its `main` is a library's).
+-        return False
+-    if len(sources) != 1:
+-        return True
+-    return _clean_own_in_lib([sources[0].file.short_path], keys)
++    return _clean_own_in_lib([s.file.short_path for s in sources], keys)
+ 
+ def _closure_scan(dep_kernels):
+     """The closure ownership an executable checks, flattened once.
+@@ -1606,12 +1619,12 @@ def _closure_scan(dep_kernels):
+ 
+     def edges():
+         if "edges" not in memo:
+-            memo["edges"] = edges_depset.to_list()
++            memo["edges"] = edge_pairs(edges_depset)
+         return memo["edges"]
+ 
+     return struct(
+         kernels = dep_kernels,
+-        owned = depset(transitive = [k.owned for k in dep_kernels]).to_list(),
++        owned = owned_pairs(depset(transitive = [k.owned for k in dep_kernels])),
+         edges = edges,
+     )
+ 
+@@ -1720,7 +1733,8 @@ def modular_executable_kernel(
+         # would have, so the worker gets the same `--record` arguments from
+         # the depset that it would from the list. A clean closure with no
+         # record has an empty index.
+-        entry_packages = ([], clean.records) if clean.keys else []
++        own = [clean.own_record] if clean.own_record != None else []
++        entry_packages = (own, clean.records) if own or clean.keys else []
+     else:
+         entry_packages = (packages, depset()) if packages else packages
+     entry = ctx.actions.declare_directory(ctx.label.name + ".entry.kmod")
+@@ -1878,11 +1892,11 @@ def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
+         for f in own_srcs
+     ]
+ 
+-def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, target):
++def _lib_kernel_seed_base(ctx, name, dep_closure, kmod, package_name, own_records, target):
+     """Links the shared test base dill. Returns a struct with `base_dill`, `base_keys`, `base_kmods`, and `unseeded_base_kmods`, or None."""
+-    if target == "vm" and hasattr(ctx.executable, "_kernel_link") and "test" in [package_name] + [r.package_name for r in own_records]:
+-        base_dill = ctx.actions.declare_file(ctx.label.name + ".base.dill")
+-        base_keys = ctx.actions.declare_file(ctx.label.name + ".base.keys")
++    if target == "vm" and getattr(ctx.executable, "_kernel_link", None) != None and "test" in [package_name] + [r.package_name for r in own_records]:
++        base_dill = ctx.actions.declare_file(name + ".base.dill")
++        base_keys = ctx.actions.declare_file(name + ".base.keys")
+         seeded_dep_kmods = [
+             k
+             for k in dep_closure.to_list()
+@@ -1974,6 +1988,10 @@ def library_kernel_info(ctx, library, compile, options):
+     The module is declared only here. Nothing builds it until an executable links
+     it, so a library reached only through AOT binaries compiles no module at all.
+ 
++    A `vm` library registers its module twice, with `dart.vm.product` true and,
++    in `DartKernelInfo.test_vm`, false: a test and a binary share every other
++    action of the library in one configuration.
++
+     Args:
+       ctx: The `dart_library` rule or aspect context.
+       library: The struct from `library_kernel_sources()`: the library's
+@@ -1986,10 +2004,28 @@ def library_kernel_info(ctx, library, compile, options):
+     Returns:
+       A `DartKernelInfo`.
+     """
++    info = _library_kernel(ctx, library, compile, options)
++    if not info.modular or compile.target != "vm" or not compile.product:
++        return info
++    test_compile = kernel_compile_settings(
++        target = compile.target,
++        platform_dill = compile.platform_dill,
++        scheme = compile.scheme,
++        extra_frontend_flags = compile.extra_frontend_flags,
++        product = False,
++    )
++    fields = {n: getattr(info, n) for n in dir(info) if n not in ("to_json", "to_proto", "test_vm")}
++    return DartKernelInfo(test_vm = _library_kernel(ctx, library, test_compile, options, test_vm = True), **fields)
++
++def _library_kernel(ctx, library, compile, options, test_vm = False):
++    """One variant of `library_kernel_info`; `test_vm` is the one a test links."""
++    name = ("_test_vm/" if test_vm else "") + ctx.label.name
+     gated = _lib_kernel_gate(ctx, options.opaque, options.rule_deps)
+     if type(gated) == "string":
+         return no_kernel_module(gated)
+     tools, deps, dep_kernels, env = gated
++    if test_vm:
++        dep_kernels = [test_vm_kernel(k) for k in dep_kernels]
+     for k in dep_kernels:
+         if not k.modular:
+             return no_kernel_module(getattr(k, "not_modular", None))
+@@ -2013,7 +2049,7 @@ def library_kernel_info(ctx, library, compile, options):
+     if not library.own_srcs:
+         return lib_kernel_facade(graph, bases, cross_pkg_srcs)
+ 
+-    kmod = ctx.actions.declare_directory(ctx.label.name + ".kmod")
++    kmod = ctx.actions.declare_directory(name + ".kmod")
+     closed = library_closed_outlines(ctx)
+ 
+     # An external module (another repository) is declared in full by every
+@@ -2023,20 +2059,28 @@ def library_kernel_info(ctx, library, compile, options):
+ 
+     # The compile writes the outline to a private directory and a copy action
+     # publishes it as the directory dependants declare: see `publish_outline`.
+-    koutline_raw = ctx.actions.declare_directory(ctx.label.name + ".koutline.raw")
+-    koutline = ctx.actions.declare_directory(ctx.label.name + ".koutline")
++    koutline_raw = ctx.actions.declare_directory(name + ".koutline.raw")
++    koutline = ctx.actions.declare_directory(name + ".koutline")
+     sources = _lib_kernel_sources(library.package_name, library.lib_root, library.own_srcs, own_records, graph.pkgs)
+ 
+     # Only the rule's own module, which writes an unused-inputs list, writes
+     # and reads library digests: the aspect's fallback compile is registered
+     # by several evaluations, which must declare the same outputs.
+-    library_digests = declare_library_digests(ctx, ctx.label.name, koutline, library.own_srcs) if options.unused_inputs else None
++    library_digests = declare_library_digests(ctx, name, koutline, library.own_srcs) if options.unused_inputs else None
++
++    # With the layering check on, a module's sources name only its own packages and those of its direct
++    # dependencies, so its package config holds these alone. What it reaches through them is in their outlines.
++    check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name
++    direct_records = direct_package_records(deps)
++    module_packages = state.module_packages
++    if check_imports and type(module_packages) == "tuple" and not dep_cross_pkg_srcs:
++        module_packages = (own_records, direct_records)
+     excluded = kernel_module_action(
+         ctx,
+         tools,
+         kernel_module_inputs(
+             sources = sources,
+-            packages = state.module_packages,
++            packages = module_packages,
+             dep_kmods = depset(transitive = [graph.dep_outline_inputs, graph.dep_static_outlines]) if closed and not static else graph.dep_outline_closure,
+             extra_inputs = dep_cross_pkg_srcs,
+             dep_library_digests = dep_library_digests(dep_kernels) if options.unused_inputs else (),
+@@ -2052,16 +2096,16 @@ def library_kernel_info(ctx, library, compile, options):
+             defines = env.defines,
+             define_file = env.define_file,
+             droppable = True,
+-            check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name,
++            check_imports = check_imports,
+             target_label = "//%s:%s" % (ctx.label.package, ctx.label.name),
+             own_packages = own_packages(own_records, library.package_name),
+-            direct_packages = direct_packages(deps),
++            direct_packages = sorted([record.package_name for record in direct_records]),
+             refused_libraries = ctx.attr._refused_dart_libraries[BuildSettingInfo].value if hasattr(ctx.attr, "_refused_dart_libraries") else (),
+         ),
+         compile,
+     )
+     publish_outline(ctx, koutline_raw, koutline)
+-    seeded = _lib_kernel_seed_base(ctx, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
++    seeded = _lib_kernel_seed_base(ctx, name, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
+     if seeded != None:
+         bases = seeded
+     return DartKernelInfo(
+@@ -2110,7 +2154,7 @@ def _dart_kernel_module_aspect_impl(target, ctx):
+             own_record = inputs.own_record,
+             own_records = inputs.own_records,
+         ),
+-        kernel_compile_settings(product = ctx.attr._vm_product[BuildSettingInfo].value),
++        kernel_compile_settings(),
+         library_kernel_options(
+             opaque = inputs.opaque_reason,
+             rule_deps = inputs.rule_deps,
+diff --git a/rules_dart/dart/private/dart_library.bzl b/rules_dart/dart/private/dart_library.bzl
+index 996fa1ecc..99d48bf10 100644
+--- a/rules_dart/dart/private/dart_library.bzl
++++ b/rules_dart/dart/private/dart_library.bzl
+@@ -30,7 +30,6 @@ load(
+     "kernel_compile_settings",
+     "library_kernel_options",
+     "library_kernel_sources",
+-    "library_vm_product",
+ )
+ 
+ # `//docs` extracts the rule's attribute docs (the macro of `//dart:defs.bzl` has none).
+@@ -225,7 +224,7 @@ def _own_kernel_providers(ctx, info):
+             own_record = module_inputs.own_record,
+             own_records = module_inputs.own_records,
+         ),
+-        kernel_compile_settings(product = library_vm_product(ctx)),
++        kernel_compile_settings(),
+         library_kernel_options(
+             opaque = module_inputs.opaque_reason,
+             rule_deps = module_inputs.rule_deps,
+@@ -509,6 +508,16 @@ def _dart_library_impl(ctx):
+         OutputGroupInfo(hook_kernel = depset([hooks.build_kernel] if hooks != None and hooks.build_kernel != None else [])),
+     ] + _own_kernel_providers(ctx, info)
+ 
++def _kernel_link_default(package_name, members):
++    """Only `package:test` links a base kernel. A name the attribute does not state may still be `test`.
++
++    `package` excludes `package_name`, so a library that sets it arrives here with an empty name. It must not be a
++    parameter: Bazel cannot compute a default that depends on a label attribute without a value.
++    """
++    if package_name in ("", "test") or members:
++        return Label("@rules_dart_tools//:kernel_link")
++    return None
++
+ dart_library = rule(
+     implementation = _dart_library_impl,
+     attrs = {
+@@ -579,7 +588,14 @@ package, as pub requires.""",
+         "version": attr.string(
+             doc = "The package's own version, as resolved by pub (e.g. `2.2.0`). Set automatically by `pub.package()` / `pub.from_lock()`; leave it empty on hand-written targets, which have no resolved version to state. Its only use is agreement checking: when one package name arrives twice — two pub hubs each supplying `ffi`, say — a build whose two records name different versions would otherwise compile against whichever came first in dependency order, silently ignoring the other. Two *known*, differing versions fail the build; an empty one never conflicts.",
+         ),
+-    } | PACKAGE_IDENTITY_ATTRS | KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | BUILD_HOOK_ATTRS,
++    } | PACKAGE_IDENTITY_ATTRS | KERNEL_MODULE_ATTRS | {
++        "_kernel_link": attr.label(
++            doc = "The tool that links the shared base kernel of `package:test`, for a library that may be that package.",
++            default = _kernel_link_default,
++            executable = True,
++            cfg = "exec",
++        ),
++    } | EXTRA_DART_DEFINES_ATTR | BUILD_HOOK_ATTRS,
+     toolchains = MODULAR_KERNEL_TOOLCHAINS,
+     fragments = BUILD_HOOK_FRAGMENTS,
+     doc = "Collects Dart sources and propagates dependency information via `DartInfo`. Consumers co-locate generated sources. A package with a build hook (`build_hook`) runs it, through the Dart SDK's hook runner, for each target an app depending on it is built for.",
+diff --git a/rules_dart/dart/private/dart_test.bzl b/rules_dart/dart/private/dart_test.bzl
+index e25462079..f1b6d20da 100644
+--- a/rules_dart/dart/private/dart_test.bzl
++++ b/rules_dart/dart/private/dart_test.bzl
+@@ -39,6 +39,7 @@ load(
+     "entry_sources",
+     "modular_executable_kernel",
+     "modular_executable_tools",
++    "test_vm_kernel",
+ )
+ load("//dart/private:dart_test_runner.bzl", "DartTestKernelInfo")
+ load(
+@@ -177,7 +178,7 @@ def _dart_test_impl(ctx):
+             dependency_attributes = ["deps", "data"],
+             extensions = ["dart"],
+         ),
+-        OutputGroupInfo(_validation = executable_import_check(ctx, own.record)),
++        OutputGroupInfo(_validation = executable_import_check(ctx, own.record, linked = True)),
+     ]
+ 
+ def _coverage_map(ctx, packages):
+@@ -335,7 +336,7 @@ def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, use_
+         tools,
+         entry_sources(entry_files + ctx.files.srcs),
+         own.packages,
+-        [dep[DartKernelInfo] for dep in ctx.attr.deps],
++        [test_vm_kernel(dep[DartKernelInfo]) for dep in ctx.attr.deps],
+         dill,
+         kernel_compile_settings(product = False),
+         kernel_link_options(use_base_dill = use_base_dill),
+@@ -473,15 +474,6 @@ void main(List<String> _, SendPort sendPort) {{
+ }}
+ """
+ 
+-def _test_vm_transition_impl(_settings, _attr):
+-    return {"//dart/private:vm_product": False}
+-
+-_test_vm_transition = transition(
+-    implementation = _test_vm_transition_impl,
+-    inputs = [],
+-    outputs = ["//dart/private:vm_product"],
+-)
+-
+ _TEST_COMMON_ATTRS = (
+     WINDOWS_CONSTRAINT_ATTR |
+     DART_ABI_CONSTRAINT_ATTRS |
+@@ -533,7 +525,6 @@ custom executor) without loading their native libraries at runtime: no build hoo
+ 
+ dart_test = rule(
+     implementation = _dart_test_impl,
+-    cfg = _test_vm_transition,
+     attrs = _SHARED_TEST_ATTRS | {
+         "data": attr.label_list(
+             doc = "Additional files needed at runtime. These are added to runfiles so they can be resolved via `Runfiles.rlocation()`.",
+@@ -604,7 +595,6 @@ told where a runfile is (resolve it with `Runfiles.rlocation()`).""",
+ 
+ dart_test_kernel = rule(
+     implementation = _dart_test_kernel_impl,
+-    cfg = _test_vm_transition,
+     attrs = _SHARED_TEST_ATTRS | {
+         "deps": attr.label_list(
+             doc = "`dart_library` targets this test depends on, compiled with the test's `defines` as for `dart_test`.",
+diff --git a/rules_dart/dart/private/executable_package.bzl b/rules_dart/dart/private/executable_package.bzl
+index 5b75d9d0b..7e40b5849 100644
+--- a/rules_dart/dart/private/executable_package.bzl
++++ b/rules_dart/dart/private/executable_package.bzl
+@@ -20,7 +20,17 @@ pure, so each can be tested by calling it.
+ """
+ 
+ load("//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
+-load("//dart/private:closure_facts.bzl", "clean_closure", "facts_of", "name_key")
++load(
++    "//dart/private:closure_facts.bzl",
++    "clean_closure",
++    "closure_facts",
++    "facts_of",
++    "name_key",
++    "owner_fields",
++    "owner_index",
++    "root_key",
++    "roots_containing",
++)
+ load(
+     "//dart/private:common.bzl",
+     "PACKAGE_IDENTITY_ATTRS",
+@@ -236,6 +246,51 @@ def _reached_through(deps):
+ 
+     return find
+ 
++def _stated_clean_closure(deps, record, own_paths):
++    """The clean closure of an executable that states its package, when the two fit.
++
++    They fit when the closure holds neither the package's name nor its root,
++    or holds both as one record that states what the executable does. Then
++    `executable_package_error` finds nothing and the merged record list is the
++    executable's own record followed by the closure's others. Anything else
++    returns None, and the caller takes the list, which names what is wrong.
++
++    Args:
++      deps: The `deps` targets.
++      record: The executable's own `DartPackageInfo`.
++      own_paths: The `short_path` of each of its own sources.
++
++    Returns:
++      The `closure` struct of `executable_package`, or None.
++    """
++    root = record.lib_root
++    facts = closure_facts(None, [], [], [dep[DartInfo] for dep in deps], [])
++    clean = clean_closure(facts)
++    if clean == None or "lib" in root.split("/"):
++        return None
++    has_name = name_key(record.package_name) in clean.keys
++    if has_name != (root_key(root) in clean.keys):
++        return None
++    if has_name:
++        theirs = owner_fields(owner_index(facts).index[name_key(record.package_name)])
++        if theirs.lib_root != root or theirs.language_version != record.language_version:
++            return None
++    elif not root and facts.root_names:
++        return None
++    for path in own_paths:
++        if not _in_root(path, root):
++            return None
++        for inner in roots_containing(path):
++            if inner == root:
++                break
++            if root_key(inner) in clean.keys:
++                return None
++    return struct(
++        records = depset(transitive = [dep[DartInfo].transitive_packages for dep in deps]),
++        keys = clean.keys,
++        facts = facts,
++    )
++
+ def executable_package(ctx, own_srcs):
+     """Resolves an executable's package, checks it, and builds what it provides.
+ 
+@@ -281,8 +336,6 @@ def executable_package(ctx, own_srcs):
+             analyzable = analyzable,
+         )
+ 
+-    dep_packages = depset(transitive = [dep[DartInfo].transitive_packages for dep in ctx.attr.deps]).to_list()
+-
+     identity = resolve_package_identity(ctx)
+     name = derive_package_name(identity.package_name, ctx.label.package, ctx.label.name)
+     root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
+@@ -321,6 +374,12 @@ def executable_package(ctx, own_srcs):
+         ),
+     ).transitive_packages.to_list()[0]
+ 
++    closure = _stated_clean_closure(ctx.attr.deps, record, [f.short_path for f in own_srcs])
++    if closure != None:
++        return struct(record = record, packages = None, closure = closure, analyzable = analyzable)
++
++    # lint-allow: depset-flatten terminal executable whose closure is not clean, or whose package does not fit it: the check names the record
++    dep_packages = depset(transitive = [dep[DartInfo].transitive_packages for dep in ctx.attr.deps]).to_list()
+     err = executable_package_error(
+         ctx.label,
+         record,
+@@ -357,7 +416,8 @@ def executable_packages(own):
+         return own.packages
+ 
+     # lint-allow: depset-flatten terminal: only the whole-program compile and the coverage map need the record list
+-    return own.closure.records.to_list()
++    records = own.closure.records.to_list()
++    return records if own.record == None else merge_package_records([own.record] + records)
+ 
+ def executable_package_set(own):
+     """The executable's package records for an `Args.add_all`: a list or a depset.
+@@ -371,7 +431,9 @@ def executable_package_set(own):
+     """
+     if own.packages != None:
+         return own.packages
+-    return own.closure.records
++    if own.record == None:
++        return own.closure.records
++    return depset([own.record], transitive = [own.closure.records], order = "preorder")
+ 
+ def executable_has_package(own, package_name):
+     """Whether the executable's closure holds a package of the given name.
+@@ -384,7 +446,7 @@ def executable_has_package(own, package_name):
+       A bool.
+     """
+     if own.closure != None:
+-        return name_key(package_name) in own.closure.keys
++        return name_key(package_name) in own.closure.keys or (own.record != None and own.record.package_name == package_name)
+     return any([pkg.package_name == package_name for pkg in own.packages])
+ 
+ def executable_hook_error(label, own):
+diff --git a/rules_dart/dart/private/kernel_library_state.bzl b/rules_dart/dart/private/kernel_library_state.bzl
+index 1d4c15a1c..68012815c 100644
+--- a/rules_dart/dart/private/kernel_library_state.bzl
++++ b/rules_dart/dart/private/kernel_library_state.bzl
+@@ -278,6 +278,36 @@ def _lib_direct_duplicates(own_records, deps):
+             seen[rec.package_name] = True
+     return len(seen) < count
+ 
++def owned_pairs(owned):
++    """The `(label, short_path)` of each source in a `DartKernelInfo.owned` depset.
++
++    Args:
++      owned: The depset of `(Label, sources)` entries, one per library.
++
++    Returns:
++      A list of `(str, str)` pairs.
++    """
++    pairs = []
++
++    # lint-allow: depset-flatten the one reader of the field; callers flatten only a closure they must scan
++    for label, srcs in owned.to_list():
++        name = str(label)
++        pairs.extend([(name, f.short_path) for f in srcs])
++    return pairs
++
++def edge_pairs(edges):
++    """The `(label, dep_label)` of each dependency in a `DartKernelInfo.edges` depset.
++
++    Args:
++      edges: The depset of `(Label, dependency Labels)` entries, one per library.
++
++    Returns:
++      A list of `(str, str)` pairs.
++    """
++
++    # lint-allow: depset-flatten the one reader of the field; callers flatten only a closure they must scan
++    return [(str(label), str(dep)) for label, deps in edges.to_list() for dep in deps]
++
+ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
+     """The closure depsets a library module links against.
+ 
+@@ -315,11 +345,11 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
+         ),
+         upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels]),
+         owned = depset(
+-            [(str(ctx.label), f.short_path) for f in own_srcs],
++            [(ctx.label, tuple(own_srcs))] if own_srcs else [],
+             transitive = [k.owned for k in dep_kernels],
+         ),
+         edges = depset(
+-            [(str(ctx.label), str(dep.label)) for dep in deps],
++            [(ctx.label, tuple([dep.label for dep in deps]))] if deps else [],
+             transitive = [k.edges for k in dep_kernels],
+         ),
+     )
+@@ -389,8 +419,8 @@ def lib_kernel_graph(ctx, deps, dep_kernels, own_srcs, records, pkgs):
+         owned = closures.owned,
+         edges = closures.edges,
+         pkgs = pkgs,
+-        owned_list = closures.owned.to_list() if need_graph else [],
+-        edges_list = closures.edges.to_list() if need_graph else [],
++        owned_list = owned_pairs(closures.owned) if need_graph else [],
++        edges_list = edge_pairs(closures.edges) if need_graph else [],
+         need_graph = need_graph,
+         has_upstream_cross_pkg = has_upstream_cross_pkg,
+     )
+@@ -569,16 +599,16 @@ def lib_kernel_facade(graph, bases, cross_pkg_srcs):
+ # The Bazel feature that turns strict layering off.
+ LAYERING_FEATURE = "dart_layering_check"
+ 
+-def direct_packages(deps):
+-    """The package names a target may import through its direct dependencies.
++def direct_package_records(deps):
++    """The records of the packages a target may import through its direct dependencies.
+ 
+     Args:
+       deps: The direct dependency targets.
+ 
+     Returns:
+-      A sorted list of package names.
++      A list of `DartPackageInfo` records, the first of each package name.
+     """
+-    names = {}
++    by_name = {}
+     for dep in deps:
+         if DartInfo not in dep:
+             continue
+@@ -586,8 +616,19 @@ def direct_packages(deps):
+         has_sources = bool(dep[DefaultInfo].files)
+         records = owned if owned and has_sources else dep[DartInfo].transitive_packages.to_list()
+         for record in records:
+-            names[record.package_name] = True
+-    return sorted(names)
++            by_name.setdefault(record.package_name, record)
++    return by_name.values()
++
++def direct_packages(deps):
++    """The package names a target may import through its direct dependencies.
++
++    Args:
++      deps: The direct dependency targets.
++
++    Returns:
++      A sorted list of package names.
++    """
++    return sorted([record.package_name for record in direct_package_records(deps)])
+ 
+ def own_packages(own_records, package_name):
+     """The package names a target's own sources may import: the packages it owns.
+diff --git a/rules_dart/dart/private/test_package_roots.bzl b/rules_dart/dart/private/test_package_roots.bzl
+index 285f0aa53..40ea55597 100644
+--- a/rules_dart/dart/private/test_package_roots.bzl
++++ b/rules_dart/dart/private/test_package_roots.bzl
+@@ -35,6 +35,6 @@ def write_package_roots(ctx, packages):
+ 
+     # The records are no Files, so there is nothing to expand; saying so keeps
+     # analysis from scanning a record depset for directories.
+-    lines.add_all(packages, map_each = _root_line, expand_directories = False)
++    lines.add_all(packages, map_each = _root_line, expand_directories = False, uniquify = True)
+     ctx.actions.write(output = roots, content = lines)
+     return roots
+diff --git a/rules_dart/dart/private/tools/BUILD.bazel b/rules_dart/dart/private/tools/BUILD.bazel
+index ac9148df1..27517b8f8 100644
+--- a/rules_dart/dart/private/tools/BUILD.bazel
++++ b/rules_dart/dart/private/tools/BUILD.bazel
+@@ -800,6 +800,7 @@ dart_binary(
+         "kernel_module_import_check.dart",
+         "lib/layering_message.dart",
+         "lib/worker_protocol.dart",
++        "lib/worker_serve.dart",
+         "//dart/guard:lib/directive_guard.dart",
+     ],
+     code_assets_from_deps = False,
+@@ -825,6 +826,7 @@ dart_binary(
+         "kernel_module_import_check.dart",
+         "lib/layering_message.dart",
+         "lib/worker_protocol.dart",
++        "lib/worker_serve.dart",
+         "//dart/guard:lib/directive_guard.dart",
+     ],
+     code_assets_from_deps = False,
+@@ -844,6 +846,7 @@ dart_test(
+         "kernel_module_import_check.dart",
+         "lib/layering_message.dart",
+         "lib/worker_protocol.dart",
++        "lib/worker_serve.dart",
+         "link_check.dart",
+         "//dart/guard:lib/directive_guard.dart",
+     ],
+@@ -862,6 +865,7 @@ dart_test(
+         "kernel_module_import_check.dart",
+         "lib/layering_message.dart",
+         "lib/worker_protocol.dart",
++        "lib/worker_serve.dart",
+         "//dart/guard:lib/directive_guard.dart",
+     ],
+     main = "import_check_test.dart",
+diff --git a/rules_dart/dart/private/tools/hook_runner/BUILD.bazel b/rules_dart/dart/private/tools/hook_runner/BUILD.bazel
+index 8e505cab9..dda0f2e53 100644
+--- a/rules_dart/dart/private/tools/hook_runner/BUILD.bazel
++++ b/rules_dart/dart/private/tools/hook_runner/BUILD.bazel
+@@ -19,6 +19,7 @@ dart_binary(
+     srcs = [
+         "hook_c_compiler.dart",
+         "hook_file_system.dart",
++        "unused_inputs.dart",
+     ],
+     code_assets_from_deps = False,
+     compile_mode = "aot-snapshot",
+@@ -67,3 +68,15 @@ dart_test(
+         "@ext_pub_deps//:test",
+     ],
+ )
++
++# Which inputs of a hook action Bazel may ignore when they change.
++dart_test(
++    name = "unused_inputs_test",
++    size = "small",
++    srcs = ["unused_inputs.dart"],
++    main = "unused_inputs_test.dart",
++    deps = [
++        "@ext_pub_deps//:path",
++        "@ext_pub_deps//:test",
++    ],
++)
+diff --git a/rules_dart/dart/private/tools/hook_runner/hook_runner.dart b/rules_dart/dart/private/tools/hook_runner/hook_runner.dart
+index 7d4050db1..249af8346 100644
+--- a/rules_dart/dart/private/tools/hook_runner/hook_runner.dart
++++ b/rules_dart/dart/private/tools/hook_runner/hook_runner.dart
+@@ -39,6 +39,7 @@ import 'package:package_config/package_config.dart';
+ 
+ import 'hook_c_compiler.dart';
+ import 'hook_file_system.dart';
++import 'unused_inputs.dart';
+ 
+ Future<void> main(List<String> arguments) async {
+   if (arguments.isEmpty) {
+@@ -94,6 +95,8 @@ ArgParser _hookParser() => ArgParser()
+   ..addMultiOption('build-assets', splitCommas: false)
+   ..addOption('recorded-uses')
+   ..addMultiOption('declare', splitCommas: false)
++  ..addMultiOption('input', splitCommas: false)
++  ..addOption('unused-inputs')
+   ..addOption('out', mandatory: true);
+ 
+ ArgParser _compileParser() => ArgParser()
+@@ -104,6 +107,8 @@ ArgParser _compileParser() => ArgParser()
+   ..addOption('bin-root', mandatory: true)
+   ..addMultiOption('record', splitCommas: false)
+   ..addOption('script', mandatory: true)
++  ..addMultiOption('input', splitCommas: false)
++  ..addOption('unused-inputs')
+   ..addOption('out', mandatory: true);
+ 
+ /// Compiles a hook to kernel as its own action: the kernel then depends only
+@@ -139,6 +144,7 @@ Future<int> _compileHook(ArgResults args) async {
+         binRoot: args['bin-root'] as String,
+         out: out,
+         script: args['script'] as String,
++        depfile: '$out.work/depfile',
+       ),
+       environment: {'HOME': work.path},
+       includeParentEnvironment: false,
+@@ -147,8 +153,13 @@ Future<int> _compileHook(ArgResults args) async {
+       stderr
+         ..write(result.stdout)
+         ..write(result.stderr);
++      return result.exitCode;
+     }
+-    return result.exitCode;
++    _writeUnusedInputs(
++      args,
++      depfileInputs(File('$out.work/depfile').readAsStringSync()),
++    );
++    return 0;
+   } finally {
+     work.deleteSync(recursive: true);
+   }
+@@ -166,6 +177,7 @@ List<String> genKernelArguments({
+   required String binRoot,
+   required String out,
+   required String script,
++  String? depfile,
+ }) => [
+   genKernel,
+   '--platform',
+@@ -179,11 +191,24 @@ List<String> genKernelArguments({
+   '--filesystem-root',
+   binRoot,
+   '-Ddart.vm.product=true',
++  if (depfile != null) ...['--depfile', depfile],
+   '-o',
+   out,
+   script,
+ ];
+ 
++/// Writes the `--unused-inputs` file: each `--input` that is not in [used].
++void _writeUnusedInputs(ArgResults args, Iterable<String> used) {
++  final list = args['unused-inputs'] as String?;
++  if (list == null) return;
++  final List<String> unused = unusedInputs(
++    args['input'] as List<String>,
++    used,
++    Directory.current.absolute.path,
++  );
++  File(list).writeAsStringSync(unused.map((path) => '$path\n').join());
++}
++
+ ArgParser _manifestParser() => ArgParser()
+   ..addOption('target', mandatory: true)
+   ..addMultiOption('assets', splitCommas: false)
+@@ -365,6 +390,10 @@ Future<int> _runHook(String hook, ArgResults args) async {
+       );
+       return 1;
+     }
++    _writeUnusedInputs(args, [
++      for (final Object? path in (json['dependencies'] as List?) ?? const [])
++        path! as String,
++    ]);
+     _writeAssetDirectory(json, out, packageName);
+     return _copyDeclaredDataAssets(
+       json,
+diff --git a/rules_dart/dart/private/tools/hook_runner/unused_inputs.dart b/rules_dart/dart/private/tools/hook_runner/unused_inputs.dart
+new file mode 100644
+index 000000000..6cef3579a
+--- /dev/null
++++ b/rules_dart/dart/private/tools/hook_runner/unused_inputs.dart
+@@ -0,0 +1,62 @@
++// Which inputs of a hook action it did not read, for Bazel's
++// `unused_inputs_list`: an edit of one of them reruns nothing.
++import 'dart:io';
++
++import 'package:path/path.dart' as p;
++
++/// The files a Ninja depfile names after its target: names are separated by
++/// spaces, and a space or a backslash of a name is escaped by a backslash.
++Set<String> depfileInputs(String depfile) {
++  final int colon = depfile.indexOf(': ');
++  if (colon < 0) return const {};
++  final files = <String>{};
++  final name = StringBuffer();
++  void end() {
++    if (name.isNotEmpty) files.add('$name');
++    name.clear();
++  }
++
++  final String text = depfile.substring(colon + 2);
++  for (var i = 0; i < text.length; i++) {
++    final String c = text[i];
++    if (c == r'\' && i + 1 < text.length) {
++      name.write(text[++i]);
++    } else if (c == ' ' || c == '\n' || c == '\r') {
++      end();
++    } else {
++      name.write(c);
++    }
++  }
++  end();
++  return files;
++}
++
++/// The [inputs] that are none of [used] and under no directory of [used].
++///
++/// A path of either list is relative to [cwd] or absolute. An input counts as
++/// used by its own path or by the file it links to (a sandbox holds links).
++/// Where [used] is empty, nothing is known, so no input is unused.
++List<String> unusedInputs(
++  Iterable<String> inputs,
++  Iterable<String> used,
++  String cwd, {
++  String Function(String path)? resolve,
++}) {
++  String full(String path) => p.normalize(p.join(cwd, path));
++  final Set<String> read = {for (final path in used) full(path)};
++  if (read.isEmpty) return const [];
++  bool isRead(String path) {
++    for (var at = path; ; at = p.dirname(at)) {
++      if (read.contains(at)) return true;
++      if (p.dirname(at) == at) return false;
++    }
++  }
++
++  final String Function(String) real =
++      resolve ?? (path) => File(path).resolveSymbolicLinksSync();
++  return [
++    for (final input in inputs)
++      if (!isRead(full(input)) && !isRead(p.normalize(real(full(input)))))
++        input,
++  ];
++}
+diff --git a/rules_dart/dart/private/tools/hook_runner/unused_inputs_test.dart b/rules_dart/dart/private/tools/hook_runner/unused_inputs_test.dart
+new file mode 100644
+index 000000000..fbd9d939d
+--- /dev/null
++++ b/rules_dart/dart/private/tools/hook_runner/unused_inputs_test.dart
+@@ -0,0 +1,47 @@
++import 'package:test/test.dart';
++
++import 'unused_inputs.dart';
++
++void main() {
++  test('a depfile names its files after the target, escapes undone', () {
++    expect(
++      depfileInputs('out.dill: /x/a.dart /x/with\\ space.dart c\\\\d.dart\n'),
++      {'/x/a.dart', '/x/with space.dart', r'c\d.dart'},
++    );
++    expect(depfileInputs(''), isEmpty);
++  });
++
++  List<String> unused(
++    List<String> used, {
++    Map<String, String> links = const {},
++  }) => unusedInputs(
++    ['pkg/lib/a.dart', 'pkg/lib/src/b.dart'],
++    used,
++    '/exec',
++    resolve: (path) => links[path] ?? path,
++  );
++
++  test('an input nothing read is unused', () {
++    expect(unused(['/exec/pkg/lib/a.dart']), ['pkg/lib/src/b.dart']);
++    expect(unused(['pkg/src/x.c']), ['pkg/lib/a.dart', 'pkg/lib/src/b.dart']);
++  });
++
++  test('an input under a directory that was read is used', () {
++    expect(unused(['/exec/pkg/lib/src/']), ['pkg/lib/a.dart']);
++    expect(unused(['/exec/pkg']), isEmpty);
++  });
++
++  test('an input read through the file it links to is used', () {
++    expect(
++      unused(
++        ['/src/b.dart'],
++        links: {'/exec/pkg/lib/src/b.dart': '/src/b.dart'},
++      ),
++      ['pkg/lib/a.dart'],
++    );
++  });
++
++  test('where nothing is known to be read, no input is unused', () {
++    expect(unused([]), isEmpty);
++  });
++}
+diff --git a/rules_dart/dart/private/tools/import_check.dart b/rules_dart/dart/private/tools/import_check.dart
+index 774a08a1d..251474910 100644
+--- a/rules_dart/dart/private/tools/import_check.dart
++++ b/rules_dart/dart/private/tools/import_check.dart
+@@ -28,11 +28,13 @@
+ 
+ import 'dart:convert';
+ import 'dart:io';
++import 'dart:typed_data';
+ 
+ // ignore: avoid_relative_lib_imports, reason: compiled in place through `srcs`.
+ import '../../guard/lib/directive_guard.dart';
+ import 'kernel_module_import_check.dart';
+-import 'lib/worker_protocol.dart' show expandParamFiles;
++import 'lib/worker_protocol.dart' show WorkerRequest, expandParamFiles;
++import 'lib/worker_serve.dart';
+ 
+ export 'kernel_module_import_check.dart';
+ 
+@@ -177,30 +179,50 @@ ImportCheckRequest _request(ImportCheckArgs args) {
+   return (label: args.label, allowedPackages: args.packages, sources: sources);
+ }
+ 
+-/// Runs the check over [argv], whose `@<params>` arguments are expanded.
++/// Runs the check over [argv], whose `@<params>` arguments are expanded, and
++/// writes what it found to stderr.
+ int run(List<String> argv) {
++  final WorkResult result = check(argv);
++  if (result.output.isNotEmpty) stderr.writeln(result.output);
++  return result.exitCode;
++}
++
++/// Runs the check over [argv] and answers the exit code and what it found.
++WorkResult check(List<String> argv) {
+   final ImportCheckArgs args;
+   try {
+     args = parseArgs(expandParamFiles(argv));
+   } on FormatException catch (e) {
+-    stderr.writeln('$_tool: ${e.message}');
+-    return 64;
++    return (exitCode: 64, output: '$_tool: ${e.message}');
+   } on FileSystemException catch (e) {
+-    stderr.writeln('$_tool: cannot read ${e.path}: ${e.message}');
+-    return 64;
++    return (
++      exitCode: 64,
++      output: '$_tool: cannot read ${e.path}: ${e.message}',
++    );
+   }
+   final ImportCheckRequest request = _request(args);
+   final List<String> lines = checkDirectives(request, args.refused);
+   if (lines.isNotEmpty) {
+-    stderr.writeln(lines.join('\n'));
+-    return 1;
++    return (exitCode: 1, output: lines.join('\n'));
+   }
+   final out = File(args.output);
+   out.parent.createSync(recursive: true);
+   out.writeAsStringSync('');
+-  return 0;
++  return (exitCode: 0, output: '');
+ }
+ 
+-void main(List<String> argv) {
+-  exitCode = run(argv);
++Future<void> main(List<String> argv) async {
++  if (!argv.contains('--persistent_worker')) {
++    exitCode = run(argv);
++    return;
++  }
++  await serveWorker(
++    input: stdin,
++    output: stdout,
++    maxConcurrent: 1,
++    handle: (Uint8List frame, _) async =>
++        check(WorkerRequest.read(frame).arguments),
++  );
++  await stdout.flush();
++  exit(0);
+ }
+diff --git a/rules_dart/dart/providers.bzl b/rules_dart/dart/providers.bzl
+index 64a1e4491..e540b1117 100644
+--- a/rules_dart/dart/providers.bzl
++++ b/rules_dart/dart/providers.bzl
+@@ -245,6 +245,7 @@ Read off any `dart_library`, and forwarded by a target that wraps one (see
+ depends on a target that does not provide it, or whose closure is not modular,
+ fails, naming the library and `not_modular`.""",
+     fields = {
++        "test_vm": "`DartKernelInfo` or None: the same library compiled with `dart.vm.product` false, as a test runs. Registered beside this one and built only when a test links it. None for a library with no module of its own kind (a custom provider), whose modules serve a test too.",
+         "kmod": "File or None: this library's module, a directory of one kernel per component of its sources and an `index.json` that lists them. None for a façade with no sources of its own, and when no module is compiled.",
+         "koutline": "File or None: this library's outline directory: `outline.dill` (the module without executable code, which a dependent compiles against), the sources the module left out under `sources/`, and an `index.json` naming both. It is a copy of what the module compile wrote (`DartOutlineStable`), so a rewrite with equal bytes leaves it, and every dependent, unchanged. None for a façade with no sources of its own, and when no module is compiled.",
+         "library_digests": "struct or None: the digest of each library of this library's module, which a dependant's unused-inputs list names when it did not use that library, and the names the module exports, in shards a dependant's list names when it looks none of their names up: `koutline` (the outline directory they digest), `root` (the directory path they sit under), `keys` (each source's key), `shards` (how many name shards), `files` (each digest, `.libraries`, which lists them, each name shard and `.extensions`) and `inputs` (a depset of `files`). None when the module writes none.",
+@@ -256,8 +257,8 @@ fails, naming the library and `not_modular`.""",
+         "not_modular": "str or None: why the closure is not modular, naming the library that compiles no module. None when it is modular.",
+         "closure_excluded": "depset[File]: the `.vm_excluded.txt` sidecar of this library's module and of every module it links against: each lists the sources its module left out for the target, and why. A report; no compile reads it.",
+         "cross_pkg_srcs": "depset[File]: transitive `.dart` sources needed only when a cross-package cycle excludes sources from modular compilation.",
+-        "owned": "depset[(str, str)]: a `(label, short_path)` for each source of this library and of every library it depends on. An executable finds a source that two libraries list, see `duplicated_source`.",
+-        "edges": "depset[(str, str)]: a `(label, dep_label)` for each `dart_library` this library and every library it depends on names as a dependency. Read with `owned`, to tell a source two libraries list one under the other from two that do not depend on each other.",
++        "owned": "depset[(Label, tuple[File])]: the sources of this library and of every library it depends on, one entry per library, which `owned_pairs` lists as `(label, short_path)`. An executable finds a source that two libraries list, see `duplicated_source`.",
++        "edges": "depset[(Label, tuple[Label])]: the dependencies this library and every library it depends on name, one entry per library, which `edge_pairs` lists as `(label, dep_label)`. Read with `owned`, to tell a source two libraries list one under the other from two that do not depend on each other.",
+         "base_dill": "File or None: optional pre-linked shared base `.dill` (e.g. for `package:test` or `package:flutter_test`) carried by this closure.",
+         "base_keys": "File or None: the `.keys` manifest listing the `<kmod>:<dill>` SCCs already present in `base_dill`.",
+         "base_kmods": "depset[File]: `.kmod` directories fully seeded into `base_dill`.",
+diff --git a/rules_dart/dart/pub/tests/propagation_test.bzl b/rules_dart/dart/pub/tests/propagation_test.bzl
+index 592c46912..96ea4c463 100644
+--- a/rules_dart/dart/pub/tests/propagation_test.bzl
++++ b/rules_dart/dart/pub/tests/propagation_test.bzl
+@@ -331,7 +331,7 @@ def _spoke_runs_build_hook_test_impl(ctx):
+         if p.package_name == ctx.attr.package_name
+     ]
+     asserts.equals(env, 1, len(own))
+-    asserts.equals(env, runs[0].outputs.to_list(), list(package_native_assets(own[0])))
++    asserts.equals(env, [f for f in runs[0].outputs.to_list() if f.is_directory], list(package_native_assets(own[0])))
+     return analysistest.end(env)
+ 
+ spoke_runs_build_hook_test = analysistest.make(
+diff --git a/rules_dart/dart/tests/kernel_test.bzl b/rules_dart/dart/tests/kernel_test.bzl
+index cd8c399c3..621639767 100644
+--- a/rules_dart/dart/tests/kernel_test.bzl
++++ b/rules_dart/dart/tests/kernel_test.bzl
+@@ -1035,12 +1035,16 @@ def _entry_unused_inputs_test_impl(ctx):
+ 
+ _entry_unused_inputs_test = analysistest.make(_entry_unused_inputs_test_impl)
+ 
++def _is_product_module(action):
++    """Whether `action` makes the product variant of a library's module, not the one tests link."""
++    return not [f for f in action.outputs.to_list() if "/_test_vm/" in f.path]
++
+ def _library_unused_inputs_test_impl(ctx):
+     env = analysistest.begin(ctx)
+     target = analysistest.target_under_test(env)
+     actions = analysistest.target_actions(env)
+ 
+-    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
++    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel" and _is_product_module(a)]
+     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
+     kernel_out_basenames = [f.basename for f in kernel_actions[0].outputs.to_list()]
+     asserts.true(
+@@ -1056,7 +1060,7 @@ def _library_digests_test_impl(ctx):
+     env = analysistest.begin(ctx)
+     actions = analysistest.target_actions(env)
+ 
+-    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
++    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel" and _is_product_module(a)]
+     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
+     action = kernel_actions[0]
+     argv = action.argv
+@@ -1065,13 +1069,13 @@ def _library_digests_test_impl(ctx):
+ 
+     # The module writes one digest per source, keyed by the source's path,
+     # the list of them, its exported extensions, and its exported names in
+-    # the fewest shards (16) for a module of two sources.
+-    for out in [".libraries", ".extensions", ".names/0", ".names/15", pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"]:
++    # one shard for a module of two sources.
++    for out in [".libraries", ".extensions", ".names/0", pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"]:
+         asserts.true(env, pkg + "/part_lib.klib/" + out in outputs, "the module action declares part_lib.klib/" + out)
+-    asserts.false(env, pkg + "/part_lib.klib/.names/16" in outputs, "16 name shards, no more")
++    asserts.false(env, pkg + "/part_lib.klib/.names/1" in outputs, "one name shard, no more")
+     asserts.true(env, "--output-library-digests" in argv, "the module action writes its library digests")
+     at = argv.index("--name-shards") if "--name-shards" in argv else -1
+-    asserts.true(env, at >= 0 and argv[at + 1] == "16", "the module action names how many name shards it writes")
++    asserts.true(env, at >= 0 and argv[at + 1] == "1", "the module action names how many name shards it writes")
+     keys = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--library-digest"]
+     asserts.equals(env, [pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"], keys, "one key per source")
+ 
+@@ -1101,14 +1105,14 @@ def _outline_publish_test_impl(ctx):
+     pkg = "dart/tests/part_sources_fixture/same_pkg"
+ 
+     # The compile writes the outline to a private directory...
+-    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
++    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel" and _is_product_module(a)]
+     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
+     argv = kernel_actions[0].argv
+     at = argv.index("--output-outline") if "--output-outline" in argv else -1
+     asserts.true(env, at >= 0 and argv[at + 1].endswith(pkg + "/part_lib.koutline.raw"), "the compile writes the outline to <name>.koutline.raw")
+ 
+     # ...and one copy action publishes it, from the raw directory alone.
+-    copies = [a for a in actions if a.mnemonic == "DartOutlineStable"]
++    copies = [a for a in actions if a.mnemonic == "DartOutlineStable" and _is_product_module(a)]
+     asserts.equals(env, 1, len(copies), "dart_library registers one DartOutlineStable copy action")
+     if copies:
+         ins = [f.short_path for f in copies[0].inputs.to_list()]
+@@ -1133,7 +1137,7 @@ _outline_publish_test = analysistest.make(_outline_publish_test_impl)
+ 
+ def _closed_outline_test_impl(ctx):
+     env = analysistest.begin(ctx)
+-    kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel"]
++    kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel" and _is_product_module(a)]
+     asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
+     argv = kernel_actions[0].argv
+     pkg = "dart/tests/closed_outline_fixture"
+@@ -1200,20 +1204,23 @@ def _library_product_test_impl(ctx):
+     env = analysistest.begin(ctx)
+     actions = analysistest.target_actions(env)
+     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+-    asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
+-    _assert_vm_product(env, kernel_actions[0], ctx.attr.expect_product, "dart_library module action")
++    asserts.equals(env, 2, len(kernel_actions), "dart_library registers a product and a test DartKernel module action")
++    in_test = [a for a in kernel_actions if [f for f in a.outputs.to_list() if "/_test_vm/" in f.path]]
++    chosen = [a for a in kernel_actions if a not in in_test] if ctx.attr.expect_product else in_test
++    asserts.equals(env, 1, len(chosen), "one module action of the kind")
++    _assert_vm_product(env, chosen[0], ctx.attr.expect_product, "dart_library module action")
+     return analysistest.end(env)
+ 
+ _library_product_attrs = {"expect_product": attr.bool()}
+ 
+-# The module of a library in a `dart_test` closure: `dart_test` sets the flag.
++# The module of a library that a `dart_test` links.
+ _library_in_test_product_test = analysistest.make(
+     _library_product_test_impl,
+     attrs = _library_product_attrs,
+-    config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
++    config_settings = pruned_inputs_settings(),
+ )
+ 
+-# The module of a library in a kernel binary closure: the flag's default.
++# The module of a library that a kernel binary links.
+ _library_in_binary_product_test = analysistest.make(
+     _library_product_test_impl,
+     attrs = _library_product_attrs,
+diff --git a/rules_dart/dart/tests/layering_check_test.bzl b/rules_dart/dart/tests/layering_check_test.bzl
+index b40d854ee..86a841929 100644
+--- a/rules_dart/dart/tests/layering_check_test.bzl
++++ b/rules_dart/dart/tests/layering_check_test.bzl
+@@ -34,10 +34,14 @@ def _check_actions(env):
+     target = analysistest.target_under_test(env)
+     return [a for a in target[LayeringActionsInfo].actions if a.mnemonic == "DartImportCheck"]
+ 
++def _is_product_module(action):
++    """Whether `action` makes the product variant of a library's module, not the one tests link."""
++    return not [f for f in action.outputs.to_list() if "/_test_vm/" in f.path]
++
+ def _kernel_actions(env):
+     """The `DartKernel` actions registered on the target under test."""
+     target = analysistest.target_under_test(env)
+-    return [a for a in target[LayeringActionsInfo].actions if a.mnemonic == "DartKernel"]
++    return [a for a in target[LayeringActionsInfo].actions if a.mnemonic == "DartKernel" and _is_product_module(a)]
+ 
+ def _assert_reads(env, ctx, action, what):
+     """Checks that `action` reads `expect_srcs` and none of `forbid_srcs`."""
+diff --git a/rules_dart/dart/tests/link_modules/link_modules_test.bzl b/rules_dart/dart/tests/link_modules/link_modules_test.bzl
+index 8e3f8919e..690de3dae 100644
+--- a/rules_dart/dart/tests/link_modules/link_modules_test.bzl
++++ b/rules_dart/dart/tests/link_modules/link_modules_test.bzl
+@@ -106,7 +106,7 @@ _dbg_test = analysistest.make(
+     config_settings = pruned_inputs_settings({"//command_line_option:compilation_mode": "dbg"}),
+ )
+ _test_config_test = analysistest.make(
+-    _source_checked_impl,
++    _linked_impl,
+     config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
+ )
+ 
+diff --git a/rules_dart/dart/tests/modular_chain_test.bzl b/rules_dart/dart/tests/modular_chain_test.bzl
+index 313da5dba..9ab62add1 100644
+--- a/rules_dart/dart/tests/modular_chain_test.bzl
++++ b/rules_dart/dart/tests/modular_chain_test.bzl
+@@ -1,7 +1,7 @@
+ """A three-library chain stays modular and links every module.
+ 
+ Each level of a `dart_library` chain compiles its own sources into a module
+-against a package config naming the whole closure. The test pins that shape:
++against a package config naming its own and its direct dependencies' packages. The test pins that shape:
+ every level provides a modular kernel and the entry's link consumes all three
+ module directories, in dependency order.
+ """
+@@ -20,18 +20,21 @@ def _chain_modular_test_impl(ctx):
+ 
+ _chain_modular_test = analysistest.make(_chain_modular_test_impl)
+ 
++def _is_product_module(action):
++    """Whether `action` makes the product variant of a library's module, not the one tests link."""
++    return not [f for f in action.outputs.to_list() if "/_test_vm/" in f.path]
++
+ def _chain_no_config_action_test_impl(ctx):
+     env = analysistest.begin(ctx)
+     actions = analysistest.target_actions(env)
+     config_actions = [a for a in actions if a.mnemonic == "DartPackageConfig"]
+     asserts.equals(env, 0, len(config_actions), "no process per library writes the package config")
+-    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
++    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel" and _is_product_module(a)]
+     asserts.equals(env, 1, len(kernel_actions), "the library registers one module action")
+     argv = kernel_actions[0].argv
+     records = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--record"]
+     names = [r.split("|")[0] for r in records]
+-    for want in ctx.attr.want_packages:
+-        asserts.true(env, want in names, "the module worker request names package %s" % want)
++    asserts.equals(env, sorted(ctx.attr.want_packages), sorted(names), "the module worker request names the packages its sources may import")
+     asserts.true(env, "--packages-file" in argv, "the module worker request names the config it writes")
+     outputs = [f.basename for f in kernel_actions[0].outputs.to_list()]
+     asserts.true(
+@@ -87,7 +90,7 @@ def modular_chain_test_suite(name):
+     for level, want in {
+         "leaf": ["chain_leaf"],
+         "mid": ["chain_mid", "chain_leaf"],
+-        "top": ["chain_top", "chain_mid", "chain_leaf"],
++        "top": ["chain_top", "chain_mid"],
+     }.items():
+         _chain_no_config_action_test(
+             name = name + "_" + level + "_no_config_action_test",
+diff --git a/rules_dart/dart/tests/one_debug_path_test.bzl b/rules_dart/dart/tests/one_debug_path_test.bzl
+index b13520aba..8337d1239 100644
+--- a/rules_dart/dart/tests/one_debug_path_test.bzl
++++ b/rules_dart/dart/tests/one_debug_path_test.bzl
+@@ -94,9 +94,13 @@ refused_unpinned_sdk_test = analysistest.make(
+     },
+ )
+ 
++def _is_product_module(action):
++    """Whether `action` makes the product variant of a library's module, not the one tests link."""
++    return not [f for f in action.outputs.to_list() if "/_test_vm/" in f.path]
++
+ def _source_dir_impl(ctx):
+     env = analysistest.begin(ctx)
+-    kernels = _mnemonics(env, "DartKernel")
++    kernels = [a for a in _mnemonics(env, "DartKernel") if _is_product_module(a)]
+     asserts.equals(env, 1, len(kernels), "the library compiles one module")
+     for action in kernels:
+         argv = action.argv
+diff --git a/rules_dart/dart/utils.bzl b/rules_dart/dart/utils.bzl
+index cff704fe9..fe1ab112b 100644
+--- a/rules_dart/dart/utils.bzl
++++ b/rules_dart/dart/utils.bzl
+@@ -136,6 +136,8 @@ load(
+ load(
+     "//dart/private:kernel_library_state.bzl",
+     _add_package_records = "add_package_records",
++    _edge_pairs = "edge_pairs",
++    _owned_pairs = "owned_pairs",
+ )
+ load(
+     "//dart/private:kernel_params.bzl",
+@@ -274,6 +276,10 @@ kernel_packages_consistent = _kernel_packages_consistent
+ # `package_config.json` from them, keeping the first record of each name, so
+ # analysis neither flattens the closure nor formats its config.
+ add_package_records = _add_package_records
++
++# The `(label, short_path)` pairs and `(label, dep_label)` pairs of `DartKernelInfo.owned` and `.edges`.
++owned_pairs = _owned_pairs
++edge_pairs = _edge_pairs
+ first_per_package = _first_per_package
+ duplicated_source = _duplicated_source
+ duplicated_source_message = _duplicated_source_message
+diff --git a/rules_dart/tools/inventory/debt.json b/rules_dart/tools/inventory/debt.json
+index 9040229d9..17dbd0d03 100644
+--- a/rules_dart/tools/inventory/debt.json
++++ b/rules_dart/tools/inventory/debt.json
+@@ -32,8 +32,6 @@
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"for f in collect_transitive_srcs(deps).to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"for f in dart_sdk_info.compile_files.to_list():","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"for k in dep_closure.to_list()","count":2},
+-    {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"memo[\"edges\"] = edges_depset.to_list()","count":1},
+-    {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"owned = depset(transitive = [k.owned for k in dep_kernels]).to_list(),","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"raw = depset(transitive = [dep[DartInfo].transitive_packages for dep in deps if DartInfo in dep]).to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"records = depset(transitive = [dep[DartInfo].transitive_packages for dep in ctx.attr.deps]).to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/dart_kernel.bzl","key":"return edges.to_list()","count":1},
+@@ -46,11 +44,9 @@
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/executable_package.bzl","key":"if record in dep[DartInfo].transitive_packages.to_list():","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_exec_link.bzl","key":"[f for f in dep_closure.to_list() if f.path not in pruned_paths],","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_exec_link.bzl","key":"pruned_paths = {f.path: True for f in base_kmods.to_list()}","count":1},
+-    {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"edges_list = closures.edges.to_list() if need_graph else [],","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"for f in k.transitive_kmods.to_list():","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"for f in member[DefaultInfo].files.to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"k_unseeded = getattr(k, \"unseeded_base_kmods\", depset()).to_list()","count":1},
+-    {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"owned_list = closures.owned.to_list() if need_graph else [],","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/kernel_library_state.bzl","key":"records = owned if owned and has_sources else dep[DartInfo].transitive_packages.to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/package_config.bzl","key":"collect_transitive_resources(ctx.attr.deps).to_list()","count":1},
+     {"rule":"depset-flatten","file":"rules_dart/dart/private/package_config.bzl","key":"collect_transitive_srcs(ctx.attr.deps).to_list() +","count":1},
+diff --git a/rules_flutter/flutter/private/flutter_kernel_module.bzl b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+index efed6ac3a..3158f45f1 100644
+--- a/rules_flutter/flutter/private/flutter_kernel_module.bzl
++++ b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+@@ -28,6 +28,7 @@ load(
+     "derive_lib_root",
+     "duplicated_source_message",
+     "duplicated_source_owners",
++    "edge_pairs",
+     "entry_point_library",
+     "entry_sources_from_library",
+     "kernel_keep_args",
+@@ -38,6 +39,7 @@ load(
+     "library_module_source",
+     "no_kernel_module",
+     "owned_package_records",
++    "owned_pairs",
+     "package_of_source",
+     "shared_source_scan_needed",
+     _DART_MODULAR_KERNEL_ATTRS = "MODULAR_KERNEL_ATTRS",
+@@ -735,11 +737,11 @@ def _modular_dep_closures(target, dep_kernels, rule_deps, own_srcs):
+     upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels])
+     cross_pkg_srcs = depset(transitive = [k.cross_pkg_srcs for k in dep_kernels])
+     owned = depset(
+-        [(str(target.label), f.short_path) for f in own_srcs],
++        [(target.label, tuple(own_srcs))] if own_srcs else [],
+         transitive = [k.owned for k in dep_kernels],
+     )
+     edges = depset(
+-        [(str(target.label), str(dep.label)) for dep in rule_deps],
++        [(target.label, tuple([dep.label for dep in rule_deps]))] if rule_deps else [],
+         transitive = [k.edges for k in dep_kernels],
+     )
+     return dep_closure, dep_outline_closure, upstream_excluded, cross_pkg_srcs, owned, edges
+@@ -1424,7 +1426,7 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
+     own_owned = [(str(ctx.label), f.short_path) for f in own_files]
+ 
+     # lint-allow: depset-flatten a failing program only: the message names a library owning a source under the root
+-    find_owner = lambda root: _root_owner(own_owned, root) or _root_owner(owned.to_list(), root)
++    find_owner = lambda root: _root_owner(own_owned, root) or _root_owner(owned_pairs(owned), root)
+ 
+     # A dependency that compiles no module has said why (a two-roots conflict under it among the reasons), and
+     # carries no owned sources to name the roots by: its reason stands alone.
+@@ -1436,8 +1438,8 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
+             )
+             break
+ 
+-    # Read only when a source has two owners (`duplicated_source_owners` takes a depset).
+-    edges = depset(transitive = [k.edges for k in dep_kernels])
++    # Read only when a source has two owners (`duplicated_source_owners` takes a function).
++    edges = lambda: edge_pairs(depset(transitive = [k.edges for k in dep_kernels]))
+ 
+     # A `main` that a library in `deps` lists is that library's: the entry takes it from the library's module.
+     main = own_files[0] if own_files else None
+@@ -1449,7 +1451,7 @@ def flutter_module_tools(ctx, flutter_sdk_info, own_files, packages, what = None
+     # source in a closure package's `lib/`, expands every source of the closure.
+     if shared_source_scan_needed([dep[DartInfo] if DartInfo in dep else None for dep in deps], own_paths):
+         # lint-allow: depset-flatten terminal: a program whose closure is not clean checks once that no source has two owners
+-        owned_list = owned.to_list()
++        owned_list = owned_pairs(owned)
+         if not _no_shared_source(own_paths, owned_list):
+             duplicate = duplicated_source_owners(own_paths, owned_list, edges)
+     if duplicate != None:
+diff --git a/rules_flutter/flutter/tests/native_assets_test.bzl b/rules_flutter/flutter/tests/native_assets_test.bzl
+index 92c51d6d1..bd0db3f04 100644
+--- a/rules_flutter/flutter/tests/native_assets_test.bzl
++++ b/rules_flutter/flutter/tests/native_assets_test.bzl
+@@ -100,7 +100,7 @@ def _hook_library_impl(ctx):
+     for action in runs:
+         asserts.true(env, "build" in action.argv, "the runner's build command: %s" % action.argv)
+         outputs = [f.basename for f in action.outputs.to_list()]
+-        asserts.equals(env, ["hook_library.hook"], outputs, "the hook output directory")
++        asserts.equals(env, ["hook_library.hook", "hook_library.hook.unused_inputs"], outputs, "the hook output directory, and the sources the hook did not read")
+     return analysistest.end(env)
+ 
+ # Pinned to Linux: on an Apple target the hook neither compiles nor runs
+diff --git a/rules_flutter/flutter/tests/scc_module_test.bzl b/rules_flutter/flutter/tests/scc_module_test.bzl
+index 6a0bf3584..218516200 100644
+--- a/rules_flutter/flutter/tests/scc_module_test.bzl
++++ b/rules_flutter/flutter/tests/scc_module_test.bzl
+@@ -66,7 +66,7 @@ def _merged_impl(ctx):
+             asserts.true(env, path in inputs, "the module reads %s" % path)
+     kernel = analysistest.target_under_test(env)[FlutterKernelModuleInfo].kernel_info
+     asserts.true(env, kernel.modular, "the merged cycle is modular: %s" % getattr(kernel, "not_modular", None))
+-    owners = {label: True for label, _path in kernel.owned.to_list()}
++    owners = {str(label): True for label, _srcs in kernel.owned.to_list()}
+     asserts.equals(env, 1, len(owners), "one owner for every source: %s" % owners.keys())
+     asserts.true(env, all([label.endswith("scc_module_fixture:merged") for label in owners]), "the owner is the merged library: %s" % owners.keys())
+     return analysistest.end(env)
+diff --git a/rules_flutter/tests/rules_testing/header_only_kernel_info_test.bzl b/rules_flutter/tests/rules_testing/header_only_kernel_info_test.bzl
+index 9e9ea8253..aa80baeb0 100644
+--- a/rules_flutter/tests/rules_testing/header_only_kernel_info_test.bzl
++++ b/rules_flutter/tests/rules_testing/header_only_kernel_info_test.bzl
+@@ -3,7 +3,7 @@
+ A `dart_library` with no `srcs` compiles nothing, so `flutter_kernel_module_aspect`
+ forwards its dependencies' closure through `DartKernelInfo` values that carry no
+ module of their own (`kmod == None`) but keep every dependency's `owned`
+-`(label, short_path)` entries. Those entries feed the duplicate-source check of
++`(label, sources)` entries. Those entries feed the duplicate-source check of
+ every library above it, so dropping them, or giving the header a module, must
+ fail here.
+ """
+@@ -16,11 +16,11 @@ visibility(["//tests/..."])
+ 
+ def _owned_paths(info):
+     """The `short_path` of every owned entry of a `DartKernelInfo`."""
+-    return [path for (_label, path) in info.owned.to_list()]
++    return [f.short_path for (_label, srcs) in info.owned.to_list() for f in srcs]
+ 
+ def _owned_labels(info):
+     """The label string of every owned entry of a `DartKernelInfo`."""
+-    return [label for (label, _path) in info.owned.to_list()]
++    return [str(label) for (label, _srcs) in info.owned.to_list()]
+ 
+ def _header_only_info_impl(env, target):
+     """The kernel info of a source-less target holds no module and the dependency's owned entry."""

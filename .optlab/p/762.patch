@@ -1,0 +1,127 @@
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index 55a040768..88a114fe7 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -77,7 +77,7 @@ load(
+     "DartKernelCycleInfo",
+     "LAYERING_FEATURE",
+     "add_package_records",
+-    "direct_packages",
++    "direct_package_records",
+     "lib_has_cross",
+     "lib_kernel_base",
+     "lib_kernel_facade",
+@@ -2031,12 +2031,20 @@ def library_kernel_info(ctx, library, compile, options):
+     # and reads library digests: the aspect's fallback compile is registered
+     # by several evaluations, which must declare the same outputs.
+     library_digests = declare_library_digests(ctx, ctx.label.name, koutline, library.own_srcs) if options.unused_inputs else None
++
++    # With the layering check on, a module's sources name only its own packages and those of its direct
++    # dependencies, so its package config holds these alone. What it reaches through them is in their outlines.
++    check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name
++    direct_records = direct_package_records(deps)
++    module_packages = state.module_packages
++    if check_imports and type(module_packages) == "tuple" and not dep_cross_pkg_srcs:
++        module_packages = (own_records, direct_records)
+     excluded = kernel_module_action(
+         ctx,
+         tools,
+         kernel_module_inputs(
+             sources = sources,
+-            packages = state.module_packages,
++            packages = module_packages,
+             dep_kmods = depset(transitive = [graph.dep_outline_inputs, graph.dep_static_outlines]) if closed and not static else graph.dep_outline_closure,
+             extra_inputs = dep_cross_pkg_srcs,
+             dep_library_digests = dep_library_digests(dep_kernels) if options.unused_inputs else (),
+@@ -2052,10 +2060,10 @@ def library_kernel_info(ctx, library, compile, options):
+             defines = env.defines,
+             define_file = env.define_file,
+             droppable = True,
+-            check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name,
++            check_imports = check_imports,
+             target_label = "//%s:%s" % (ctx.label.package, ctx.label.name),
+             own_packages = own_packages(own_records, library.package_name),
+-            direct_packages = direct_packages(deps),
++            direct_packages = sorted([record.package_name for record in direct_records]),
+             refused_libraries = ctx.attr._refused_dart_libraries[BuildSettingInfo].value if hasattr(ctx.attr, "_refused_dart_libraries") else (),
+         ),
+         compile,
+diff --git a/rules_dart/dart/private/kernel_library_state.bzl b/rules_dart/dart/private/kernel_library_state.bzl
+index 1d4c15a1c..f0ae304c1 100644
+--- a/rules_dart/dart/private/kernel_library_state.bzl
++++ b/rules_dart/dart/private/kernel_library_state.bzl
+@@ -569,16 +569,16 @@ def lib_kernel_facade(graph, bases, cross_pkg_srcs):
+ # The Bazel feature that turns strict layering off.
+ LAYERING_FEATURE = "dart_layering_check"
+ 
+-def direct_packages(deps):
+-    """The package names a target may import through its direct dependencies.
++def direct_package_records(deps):
++    """The records of the packages a target may import through its direct dependencies.
+ 
+     Args:
+       deps: The direct dependency targets.
+ 
+     Returns:
+-      A sorted list of package names.
++      A list of `DartPackageInfo` records, the first of each package name.
+     """
+-    names = {}
++    by_name = {}
+     for dep in deps:
+         if DartInfo not in dep:
+             continue
+@@ -586,8 +586,19 @@ def direct_packages(deps):
+         has_sources = bool(dep[DefaultInfo].files)
+         records = owned if owned and has_sources else dep[DartInfo].transitive_packages.to_list()
+         for record in records:
+-            names[record.package_name] = True
+-    return sorted(names)
++            by_name.setdefault(record.package_name, record)
++    return by_name.values()
++
++def direct_packages(deps):
++    """The package names a target may import through its direct dependencies.
++
++    Args:
++      deps: The direct dependency targets.
++
++    Returns:
++      A sorted list of package names.
++    """
++    return sorted([record.package_name for record in direct_package_records(deps)])
+ 
+ def own_packages(own_records, package_name):
+     """The package names a target's own sources may import: the packages it owns.
+diff --git a/rules_dart/dart/tests/modular_chain_test.bzl b/rules_dart/dart/tests/modular_chain_test.bzl
+index 313da5dba..fc6ecd6db 100644
+--- a/rules_dart/dart/tests/modular_chain_test.bzl
++++ b/rules_dart/dart/tests/modular_chain_test.bzl
+@@ -1,7 +1,7 @@
+ """A three-library chain stays modular and links every module.
+ 
+ Each level of a `dart_library` chain compiles its own sources into a module
+-against a package config naming the whole closure. The test pins that shape:
++against a package config naming its own and its direct dependencies' packages. The test pins that shape:
+ every level provides a modular kernel and the entry's link consumes all three
+ module directories, in dependency order.
+ """
+@@ -30,8 +30,7 @@ def _chain_no_config_action_test_impl(ctx):
+     argv = kernel_actions[0].argv
+     records = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--record"]
+     names = [r.split("|")[0] for r in records]
+-    for want in ctx.attr.want_packages:
+-        asserts.true(env, want in names, "the module worker request names package %s" % want)
++    asserts.equals(env, sorted(ctx.attr.want_packages), sorted(names), "the module worker request names the packages its sources may import")
+     asserts.true(env, "--packages-file" in argv, "the module worker request names the config it writes")
+     outputs = [f.basename for f in kernel_actions[0].outputs.to_list()]
+     asserts.true(
+@@ -87,7 +86,7 @@ def modular_chain_test_suite(name):
+     for level, want in {
+         "leaf": ["chain_leaf"],
+         "mid": ["chain_mid", "chain_leaf"],
+-        "top": ["chain_top", "chain_mid", "chain_leaf"],
++        "top": ["chain_top", "chain_mid"],
+     }.items():
+         _chain_no_config_action_test(
+             name = name + "_" + level + "_no_config_action_test",

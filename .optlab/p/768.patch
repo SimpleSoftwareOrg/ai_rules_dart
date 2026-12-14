@@ -1,0 +1,139 @@
+diff --git a/rules_dart/dart/private/dart_import_check.bzl b/rules_dart/dart/private/dart_import_check.bzl
+index 375424646..14b08585c 100644
+--- a/rules_dart/dart/private/dart_import_check.bzl
++++ b/rules_dart/dart/private/dart_import_check.bzl
+@@ -140,11 +140,17 @@ def _declare_check(ctx, tool, runtime, request):
+     ctx.actions.run(
+         executable = runtime,
+         arguments = [tool.path, args],
+-        inputs = depset(direct = request.srcs + [tool]),
++        inputs = depset(direct = request.srcs),
++        tools = [runtime, tool],
+         outputs = [stamp],
+         mnemonic = "DartImportCheck",
+         progress_message = "Checking Dart imports of %s" % label,
+         use_default_shell_env = False,
++        # One small check per library: a worker saves the process and its sandbox.
++        execution_requirements = {
++            "supports-workers": "1",
++            "requires-worker-protocol": "proto",
++        },
+         toolchain = "//dart:exec_tools_toolchain_type",
+     )
+     return stamp
+diff --git a/rules_dart/dart/private/tools/BUILD.bazel b/rules_dart/dart/private/tools/BUILD.bazel
+index ac9148df1..27517b8f8 100644
+--- a/rules_dart/dart/private/tools/BUILD.bazel
++++ b/rules_dart/dart/private/tools/BUILD.bazel
+@@ -800,6 +800,7 @@ dart_binary(
+         "kernel_module_import_check.dart",
+         "lib/layering_message.dart",
+         "lib/worker_protocol.dart",
++        "lib/worker_serve.dart",
+         "//dart/guard:lib/directive_guard.dart",
+     ],
+     code_assets_from_deps = False,
+@@ -825,6 +826,7 @@ dart_binary(
+         "kernel_module_import_check.dart",
+         "lib/layering_message.dart",
+         "lib/worker_protocol.dart",
++        "lib/worker_serve.dart",
+         "//dart/guard:lib/directive_guard.dart",
+     ],
+     code_assets_from_deps = False,
+@@ -844,6 +846,7 @@ dart_test(
+         "kernel_module_import_check.dart",
+         "lib/layering_message.dart",
+         "lib/worker_protocol.dart",
++        "lib/worker_serve.dart",
+         "link_check.dart",
+         "//dart/guard:lib/directive_guard.dart",
+     ],
+@@ -862,6 +865,7 @@ dart_test(
+         "kernel_module_import_check.dart",
+         "lib/layering_message.dart",
+         "lib/worker_protocol.dart",
++        "lib/worker_serve.dart",
+         "//dart/guard:lib/directive_guard.dart",
+     ],
+     main = "import_check_test.dart",
+diff --git a/rules_dart/dart/private/tools/import_check.dart b/rules_dart/dart/private/tools/import_check.dart
+index 774a08a1d..251474910 100644
+--- a/rules_dart/dart/private/tools/import_check.dart
++++ b/rules_dart/dart/private/tools/import_check.dart
+@@ -28,11 +28,13 @@
+ 
+ import 'dart:convert';
+ import 'dart:io';
++import 'dart:typed_data';
+ 
+ // ignore: avoid_relative_lib_imports, reason: compiled in place through `srcs`.
+ import '../../guard/lib/directive_guard.dart';
+ import 'kernel_module_import_check.dart';
+-import 'lib/worker_protocol.dart' show expandParamFiles;
++import 'lib/worker_protocol.dart' show WorkerRequest, expandParamFiles;
++import 'lib/worker_serve.dart';
+ 
+ export 'kernel_module_import_check.dart';
+ 
+@@ -177,30 +179,50 @@ ImportCheckRequest _request(ImportCheckArgs args) {
+   return (label: args.label, allowedPackages: args.packages, sources: sources);
+ }
+ 
+-/// Runs the check over [argv], whose `@<params>` arguments are expanded.
++/// Runs the check over [argv], whose `@<params>` arguments are expanded, and
++/// writes what it found to stderr.
+ int run(List<String> argv) {
++  final WorkResult result = check(argv);
++  if (result.output.isNotEmpty) stderr.writeln(result.output);
++  return result.exitCode;
++}
++
++/// Runs the check over [argv] and answers the exit code and what it found.
++WorkResult check(List<String> argv) {
+   final ImportCheckArgs args;
+   try {
+     args = parseArgs(expandParamFiles(argv));
+   } on FormatException catch (e) {
+-    stderr.writeln('$_tool: ${e.message}');
+-    return 64;
++    return (exitCode: 64, output: '$_tool: ${e.message}');
+   } on FileSystemException catch (e) {
+-    stderr.writeln('$_tool: cannot read ${e.path}: ${e.message}');
+-    return 64;
++    return (
++      exitCode: 64,
++      output: '$_tool: cannot read ${e.path}: ${e.message}',
++    );
+   }
+   final ImportCheckRequest request = _request(args);
+   final List<String> lines = checkDirectives(request, args.refused);
+   if (lines.isNotEmpty) {
+-    stderr.writeln(lines.join('\n'));
+-    return 1;
++    return (exitCode: 1, output: lines.join('\n'));
+   }
+   final out = File(args.output);
+   out.parent.createSync(recursive: true);
+   out.writeAsStringSync('');
+-  return 0;
++  return (exitCode: 0, output: '');
+ }
+ 
+-void main(List<String> argv) {
+-  exitCode = run(argv);
++Future<void> main(List<String> argv) async {
++  if (!argv.contains('--persistent_worker')) {
++    exitCode = run(argv);
++    return;
++  }
++  await serveWorker(
++    input: stdin,
++    output: stdout,
++    maxConcurrent: 1,
++    handle: (Uint8List frame, _) async =>
++        check(WorkerRequest.read(frame).arguments),
++  );
++  await stdout.flush();
++  exit(0);
+ }
