@@ -89,7 +89,7 @@ ab() {
 tests_ab() {
   local n="$1" v R t rc
   for v in a b; do [ $v = a ] && R="$BASE" || R="$HEAD"
-    t=$(cd "$R/$2" && bazel query --lockfile_mode=off "filter('$4', tests($3))" 2>"$OUT/$n-$v.query.log") || true
+    t=$(cd "$R/$2" && bazel query --lockfile_mode=off "filter('$4', attr(tags, '^((?!manual).)*\$', tests($3)))" 2>"$OUT/$n-$v.query.log") || true
     [ -n "$t" ] || { bad "$n, $v: no test matches"; tail -100 "$OUT/$n-$v.query.log"; continue; }
     rc=0; (cd "$R/$2" && full "$n-$v" bazel test --lockfile_mode=off --keep_going $t) || rc=$?
     say "$n, $v: exit $rc, $(grep -E '^Executed' "$OUT/$n-$v.log" | tail -1)"
