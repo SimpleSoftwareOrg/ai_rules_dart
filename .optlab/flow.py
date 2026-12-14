@@ -21,7 +21,6 @@ def measure(ws):
         json.dump({**{f"legacy/lib/f{i}.dart": {"comment_references": 2, "public_member_api_docs": 5} for i in range(120)}, "legacy/lib/edited.dart": {"comment_references": n[0]}}, open(f"{ws}/analysis_baseline.json", "w"))
         args = ["build"]
     elif flow == "clean": bz(ws, "clean"); args = ["build"]
-    elif flow == "clean": bz(ws, "clean"); args = ["build"]
     elif flow in ("api-edit", "body-edit"):
         f = f"{ws}/{os.environ['EDIT']}"; t0 = open(f).read().split("\n// optlab\n")[0]
         open(f, "w").write(t0 + "\n// optlab\n" + (f"int optlab{n[0]}() => 1;\n" if flow == "api-edit" else f"int optlab() {{ return {n[0]}; }}\n"))
