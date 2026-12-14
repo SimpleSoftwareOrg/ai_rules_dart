@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Android: one multiplexed worker on warm edits; R8 without wasted work; where the app bundle and the native symbols spend their time.
+ANDROID=1; source "$HEAD/.optlab/lib/driver.sh"
+part multiplex multiplex 1000
+part r8-lean - 1000
+part bundle-profile - 400
+finish
