@@ -1,32 +1,27 @@
 #!/usr/bin/env bash
-# L2 run 1: what the worker of the analyzer tool spends its time on, and the first fixes of it.
+# L2 run 2: what the aspect registers for every target. s1: summary actions without the SDK files an AOT tool does not read;
+# s3: the fix action in an aspect only dart_fix applies.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
-ASPECT=(--aspects=//dart:analyze.bzl%dart_analyze)
-cd "$BASE/rules_dart"
-say "## Cold build of the tool"
-bazel build --noshow_progress --profile="$OUT/tool.profile.gz" //dart/private/tools:analyzer_summary 2>&1 | tail -3
-profile_table "$OUT/tool.profile.gz"
-build_tool base
-build_tool h1 h1
-build_tool h2 h2
-build_tool h12 h12
-cd "$BASE/rules_dart"
-T=(//dart/private/tools/... //dart/lints/... //dart/guard/...)
-say "## Corpus: rules_dart's own tools"
-bazel build --noshow_progress -k "${ASPECT[@]}" --output_groups=dart_analyze --profile="$OUT/corpus.profile.gz" "${T[@]}" 2>&1 | tail -5
-profile_table "$OUT/corpus.profile.gz"
-bazel aquery --noshow_progress "${ASPECT[@]}" --include_param_files --output=jsonproto "mnemonic('DartAnaly.*', deps(set(${T[*]})))" > "$RUNNER_TEMP/aq.json" 2> "$RUNNER_TEMP/aq.err" || { tail -5 "$RUNNER_TEMP/aq.err"; exit 1; }
-ls -la "$RUNNER_TEMP/aq.json"
-X=$(bazel info execution_root 2>/dev/null); R="$RUNNER_TEMP/requests.json"
-python3 "$REPLAY" capture --aquery="$RUNNER_TEMP/aq.json" --execroot="$X" --out="$R" | tee -a "$GITHUB_STEP_SUMMARY"
-bazel shutdown
-cd "$GITHUB_WORKSPACE"
-python3 "$REPLAY" run --name all --requests="$R" --execroot="$X" --flag=--worker-timing --rounds=6 \
-  --arm base="$TOOLS/base.aot" --arm h1="$TOOLS/h1.aot" --arm h2="$TOOLS/h2.aot" --arm h12="$TOOLS/h12.aot" --arm trim="$TOOLS/base.aot" \
-  --drop 'trim=dart_sdk.*/(lib/.*|bin/(dart|dartvm|snapshots/.*|resources/.*|utils/.*))$'
-sudo apt-get install -y -qq "linux-tools-$(uname -r)" > /dev/null 2>&1 || sudo apt-get install -y -qq linux-tools-azure > /dev/null 2>&1 || true
-sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 || true
-perf --version || exit 0
-python3 "$REPLAY" perf --name perf-summary --requests="$R" --execroot="$X" --arm p="$TOOLS/base.aot" --mnemonics 'DartAnalyzerSummary(Big)?' || true
-python3 "$REPLAY" perf --name perf-analyze --requests="$R" --execroot="$X" --arm p="$TOOLS/base.aot" --mnemonics 'DartAnalyze(Big)?' || true
+F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; export ARMS="base s1 s3"
+arm base; arm s1 s1; arm s3 s3
+gen big --libraries=2000 --shape=deep
+gen small --libraries=600 --shape=deep --lines=60000
+X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format)
+for a in $ARMS; do (cd "$W/$a-big" && for i in 1 2; do bazel --host_jvm_args=-Xmx3500m build --nobuild --noshow_progress --define=bench_salt=s$i "${X[@]}" //... 2>&1 | tail -3; done); done
+python3 "$F" analysis-2000 analysis 10 base="$W/base-big" s1="$W/s1-big" s3="$W/s3-big"
+say "actions registered for //l1/p1_0 with its closure:"
+for a in $ARMS; do (cd "$W/$a-big" && say "$a: $(bazel aquery --noshow_progress "${X[@]}" --output=summary 'deps(//l5/...)' 2>/dev/null | grep -E 'DartFix|DartAnaly|DartFormat|FileWrite|total' | tr '\n' ' ')"; bazel shutdown); done
+export GROUPS_=+dart_analyze
+for a in base s1; do (cd "$W/$a-small" && bazel --host_jvm_args=-Xmx3500m build --noshow_progress --profile="$OUT/cold-$a.gz" "${X[0]}" --output_groups=+dart_analyze //... 2>&1 | tail -4); say "cold $a"; profile_table "$OUT/cold-$a.gz"; done
+python3 "$F" restart-600 restart 7 base="$W/base-small" s1="$W/s1-small"
+python3 "$F" touch-all-600 touch-all 7 base="$W/base-small" s1="$W/s1-small"
+python3 "$F" noop-600 noop 7 base="$W/base-small" s1="$W/s1-small"
+# The same files come out, and nothing undeclared is read: the s1 actions once more, each in a sandbox of its own.
+for a in base s1; do (cd "$W/$a-small" && bazel shutdown && (cd bazel-bin && find . \( -name '*.sum' -o -name '*.summary.digest' -o -name '*.summary.unused_inputs' -o -name '*.analyzed' \) | sort | xargs sha256sum) > "$OUT/outputs-$a.txt"); done
+say "outputs: $(wc -l < "$OUT/outputs-base.txt") files, $(diff "$OUT/outputs-base.txt" "$OUT/outputs-s1.txt" | grep -c '^[<>]' || true) lines differ"
+(cd "$W/s1-small" && echo "// sandbox" >> l1/p1_0/lib/x.dart && bazel build --noshow_progress --strategy=DartAnalyze=linux-sandbox --strategy=DartAnalyzerSummary=linux-sandbox "${X[0]}" --output_groups=+dart_analyze --disk_cache= --define=x=1 //l0/... //l1/... 2>&1 | tail -5) | tee -a "$GITHUB_STEP_SUMMARY"
+for a in s1 s3; do
+  say "tests of $a"
+  (cd "$GITHUB_WORKSPACE/arm-$a/rules_dart" && bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("analy|aot_tools|fix", tests(//dart/tests:all))' 2>/dev/null | head -80) 2>&1 | tail -25; bazel shutdown) | tee -a "$GITHUB_STEP_SUMMARY" || true
+done

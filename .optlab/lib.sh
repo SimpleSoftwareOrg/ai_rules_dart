@@ -24,3 +24,14 @@ print("phases:", ", ".join(f"{n} @{t:.1f}s" for n, t in ph)); print("\n| mnemoni
 for k, (n, s) in sorted(m.items(), key=lambda x: -x[1][1])[:20]: print(f"| {k} | {n} | {s:.1f} |")
 PY
 }
+# arm NAME [PATCH...]: a checkout of main with the patches, at $GITHUB_WORKSPACE/arm-NAME
+arm() {
+  local n=$1; shift; git -C "$BASE" worktree add -q --detach "$GITHUB_WORKSPACE/arm-$n" HEAD
+  for p in "$@"; do git -C "$GITHUB_WORKSPACE/arm-$n" apply "$HEAD/.optlab/patches/$p.patch"; done
+}
+# gen NAME ARGS...: one generated workspace per arm in $ARMS, at $RUNNER_TEMP/ws/ARM-NAME
+gen() {
+  local n=$1 a; shift; cp "$BASE/rules_dart/.bazelversion" "$BASE/rules_dart/tools/.bazelversion"
+  for a in $ARMS; do (cd "$BASE/rules_dart/tools" && bazel run --noshow_progress //perf:bench -- generate "$@" --out="$RUNNER_TEMP/ws/$a-$n" --repo="$GITHUB_WORKSPACE/arm-$a" 2>&1 | tail -1); done
+  (cd "$BASE/rules_dart/tools" && bazel shutdown)
+}
