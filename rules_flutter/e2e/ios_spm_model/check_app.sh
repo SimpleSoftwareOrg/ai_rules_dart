@@ -190,22 +190,21 @@ start() {
   simctl_boot "$device"
   xcrun simctl install "$device" "$app"
   simctl_launch "$device" "$bundle_id" "$work/launch.txt"
-  simctl_check_running "$device" "$bundle_id"
-  # The line is written once, at launch: look from the launch, not from the last two minutes.
-  local found=1
-  simctl_log_since_launch "$device" app '[FirebaseCore]' "$work/log.txt" || found=0
+  # FirebaseCore's own fact: its plugin's registration asks for the default options, and the app has no
+  # GoogleService-Info.plist. Not any line of `[FirebaseCore]`: the messaging plugin makes it write another
+  # (I-COR000005). Firebase writes its log from a queue of background priority, so on a busy host the line can come
+  # minutes after the registration.
+  local code='[FirebaseCore][I-COR000012]' found=1
+  simctl_wait_for_log "$device" app "$code" "$work/log.txt" || found=0
+  [ "$found" = 0 ] || simctl_check_running "$bundle_id"
   xcrun simctl terminate "$device" "$bundle_id" || true
   if [ "$found" = 0 ]; then
-    # Everything the app logged since its launch, to tell "Firebase did not run" from "the log is slow".
-    xcrun simctl spawn "$device" log show --start "$simctl_launch_time" --style compact --predicate 'process == "app"' > "$work/log_all.txt" 2>&1 || true
-    echo "first lines of the log since the launch ($simctl_launch_time):" >&2
-    head -n 20 "$work/log_all.txt" >&2
-    echo "last lines:" >&2
-    tail -n 5 "$work/log_all.txt" "$work/log.txt.err" >&2
-    fail "FirebaseCore wrote no log line since the launch at $simctl_launch_time: its plugin did not start"
+    echo "lines of Firebase: $(grep -F '[com.google.firebase' "$work/log.txt.all" || echo none)" >&2
+    # shellcheck disable=SC2154 # simctl_wait_for_log sets it
+    fail "FirebaseCore did not answer: $simctl_log_why"
   fi
   echo "started and running; FirebaseCore answered:"
-  grep -F '[FirebaseCore]' "$work/log.txt" | head -2 | cut -c1-200
+  grep -F "$code" "$work/log.txt" | head -1 | cut -c1-200
 }
 
 check="${1:?usage: check_app.sh symbols|bundles|closure|actions|build|again|start}"

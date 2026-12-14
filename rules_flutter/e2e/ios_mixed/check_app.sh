@@ -121,7 +121,7 @@ start() {
   simctl_boot "$device"
   xcrun simctl install "$device" "$app"
   simctl_launch "$device" "$bundle_id" "$work/launch.txt"
-  simctl_check_running "$device" "$bundle_id"
+  simctl_check_running "$bundle_id"
   xcrun simctl terminate "$device" "$bundle_id" || true
   echo "started and running 10 seconds after its launch, with both plugins registered"
 }

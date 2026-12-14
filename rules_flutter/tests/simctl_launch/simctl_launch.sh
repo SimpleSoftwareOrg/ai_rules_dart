@@ -22,15 +22,22 @@ simctl_cleanup() {
 # handle"). Retries up to SIMCTL_LAUNCH_TRIES times (5), SIMCTL_LAUNCH_DELAY seconds apart (3), printing each failure
 # with simctl's message. $1 device, $2 bundle id, $3 file for simctl's output of the launch that worked.
 # Sets `simctl_launch_time` (the host's clock, the format of `log show --start`) just before the first try, so that
-# `simctl_log_since_launch` looks from the launch and not from the time of its query. Not before each try: a try that
+# `simctl_wait_for_log` looks from the launch and not from the time of its query. Not before each try: a try that
 # fails with "No such process" can have started the app all the same, the next one then finds it running, and what the
 # app wrote once at its start is older than that next try.
+# Sets `simctl_app_pid` (a process of the simulator is a process of the host) and `simctl_launched_at` (`SECONDS` at
+# the end of the try that worked) for the steps below.
 simctl_launch_time=""
+simctl_app_pid=""
+simctl_launched_at=0
 simctl_launch() {
   local device="$1" bundle_id="$2" out="$3" tries="${SIMCTL_LAUNCH_TRIES:-5}" delay="${SIMCTL_LAUNCH_DELAY:-3}" try
   simctl_launch_time="$(date '+%Y-%m-%d %H:%M:%S')"
   for ((try = 1; try <= tries; try++)); do
     if xcrun simctl launch "$device" "$bundle_id" > "$out" 2> "$out.err"; then
+      simctl_launched_at=$SECONDS
+      simctl_app_pid="$(sed -n "s/^$bundle_id: \([0-9][0-9]*\)\$/\1/p" "$out")"
+      [ -n "$simctl_app_pid" ] || fail "simctl launch $bundle_id printed no process id: $(tr '\n' ' ' < "$out")"
       return 0
     fi
     echo "simctl launch failed (try $try of $tries): $(tr '\n' ' ' < "$out.err")" >&2
@@ -39,29 +46,50 @@ simctl_launch() {
   fail "simctl launch $bundle_id failed $tries times: $(tr '\n' ' ' < "$out.err")"
 }
 
-# The app must still be running SIMCTL_SETTLE seconds (10) after its launch. $1 device, $2 bundle id.
+# Whether the app that `simctl_launch` started is running.
+simctl_app_runs() { kill -0 "$simctl_app_pid" 2> /dev/null; }
+
+# The app must be running now, and not before SIMCTL_SETTLE seconds (10) after its launch. $1 bundle id.
 simctl_check_running() {
-  local device="$1" bundle_id="$2" running
-  sleep "${SIMCTL_SETTLE:-10}"
-  running="$(xcrun simctl spawn "$device" launchctl list)"
-  grep -q -F "UIKitApplication:$bundle_id" <<< "$running" || fail "$bundle_id is not running 10 seconds after its launch"
+  local bundle_id="$1" left=$((${SIMCTL_SETTLE:-10} - (SECONDS - simctl_launched_at)))
+  [ "$left" -le 0 ] || sleep "$left"
+  simctl_app_runs || fail "$bundle_id (pid $simctl_app_pid) is not running $((SECONDS - simctl_launched_at)) s after its launch"
 }
 
-# Looks for the log line of the app that holds $3 (a fixed string) in the unified log since its launch (`simctl_launch`
-# must have run). Asks up to SIMCTL_LOG_TRIES times (4), SIMCTL_LOG_DELAY seconds apart (5), as the log of a device
-# that has just booted may not hold the line yet; the window starts at the launch, so a slow device does not lose a
-# line that was written once. $1 device, $2 process name, $3 text, $4 file for the answer of the last query.
-# Prints how long each query took; returns 1 when no query found the line.
-simctl_log_since_launch() {
-  local device="$1" process="$2" text="$3" out="$4" tries="${SIMCTL_LOG_TRIES:-4}" delay="${SIMCTL_LOG_DELAY:-5}" try began
-  [ -n "$simctl_launch_time" ] || fail "simctl_log_since_launch ran before simctl_launch"
-  for ((try = 1; try <= tries; try++)); do
+# Waits for the log line of the app that holds $3 (a fixed string), in the unified log since its launch
+# (`simctl_launch` must have run): asks every SIMCTL_LOG_DELAY seconds (5) until the line is there, the app is gone, or
+# SIMCTL_LOG_DEADLINE seconds (600) have passed since the launch. A number of queries is no limit to use: how long a
+# line takes depends on the load of the host (a library may write it from a background queue, which a busy host runs
+# last). $1 device, $2 process name, $3 text, $4 file for the answer of the last query.
+# Returns 1 without the line, and then `simctl_log_why` says how long it waited, whether the app was running and how
+# much it logged; $4.all holds everything the app logged since the launch, its first and last lines are printed.
+simctl_log_why=""
+simctl_wait_for_log() {
+  local device="$1" process="$2" text="$3" out="$4" deadline="${SIMCTL_LOG_DEADLINE:-600}" delay="${SIMCTL_LOG_DELAY:-5}"
+  local try began waited runs lines
+  [ -n "$simctl_launch_time" ] || fail "simctl_wait_for_log ran before simctl_launch"
+  for ((try = 1; ; try++)); do
     began=$SECONDS
+    # Asked before the query: a line that the app wrote before it went is then in the answer.
+    runs="running"
+    simctl_app_runs || runs="gone"
     xcrun simctl spawn "$device" log show --start "$simctl_launch_time" --style compact \
       --predicate "process == \"$process\" AND eventMessage CONTAINS \"$text\"" > "$out" 2> "$out.err" || true
-    echo "log query $try of $tries (since $simctl_launch_time) took $((SECONDS - began)) s" >&2
+    waited=$((SECONDS - simctl_launched_at))
+    echo "log query $try (since $simctl_launch_time) took $((SECONDS - began)) s, $waited s after the launch" >&2
     grep -q -F "$text" "$out" && return 0
-    [ "$try" -ge "$tries" ] || sleep "$delay"
+    [ "$runs" = running ] && [ "$waited" -lt "$deadline" ] || break
+    sleep "$delay"
   done
+  # Everything the app logged since its launch, to tell "it did not run" from "the log is slow".
+  xcrun simctl spawn "$device" log show --start "$simctl_launch_time" --style compact \
+    --predicate "process == \"$process\"" > "$out.all" 2>&1 || true
+  lines="$(grep -c -F " ${process}[$simctl_app_pid:" "$out.all" || true)"
+  echo "first lines of the log since the launch ($simctl_launch_time):" >&2
+  head -n 20 "$out.all" >&2
+  echo "last lines:" >&2
+  tail -n 5 "$out.all" "$out.err" >&2
+  # shellcheck disable=SC2034 # the caller reads it
+  simctl_log_why="no log line with '$text' $waited s after the launch at $simctl_launch_time ($try queries, deadline $deadline s); the app (pid $simctl_app_pid) was $runs and had logged $lines lines"
   return 1
 }

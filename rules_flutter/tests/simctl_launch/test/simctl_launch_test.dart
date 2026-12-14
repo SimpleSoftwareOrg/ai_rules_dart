@@ -21,19 +21,28 @@ class _Result {
 }
 
 /// Runs `steps` (a bash snippet) with the helper sourced and a stub `xcrun`; `launch` fails `failures` times
-/// (-1: always) with "No such process", then works. `running` is what `launchctl list` prints. `logLine` is
-/// when the app wrote its Firebase line: at the `launch` that worked, at the `first` try (which started the app
-/// although it failed), or long before (`old`). `delay` is the time between two tries, in seconds.
+/// (-1: always) with "No such process", then works. The app is a real process, a `sleep`: it stays up, or is killed
+/// before the launch returns (`diesAtQuery` 0) or at that log query. `logLine` is when the app wrote its Firebase
+/// line: at the `launch` that worked, at the `first` try (which started the app although it failed), or long before
+/// (`old`); the log shows it from query `lineAtQuery` on. `delay` is the time between two tries, in seconds,
+/// `deadline` that of the wait for the line.
 Future<_Result> _run(
   String steps, {
   required int failures,
-  String running = 'UIKitApplication:dev.test.app',
+  int? diesAtQuery,
+  int lineAtQuery = 1,
+  int deadline = 60,
   bool bootedBefore = false,
   String logLine = 'launch',
   int delay = 0,
 }) async {
   final Directory dir = Directory.systemTemp.createTempSync('simctl_launch');
   final bootedState = bootedBefore ? 'Booted' : 'Shutdown';
+  final Process app = await Process.start('sleep', ['300']);
+  if (diesAtQuery == 0) {
+    app.kill();
+    await app.exitCode;
+  }
   try {
     Directory('${dir.path}/bin').createSync();
     final stub = File('${dir.path}/bin/xcrun')
@@ -45,17 +54,20 @@ case "\$2" in
     [ \$n -gt 1 ] || date '+%Y-%m-%d %H:%M:%S' > "${dir.path}/first"
     if [ $failures -lt 0 ] || [ \$n -le $failures ]; then echo "No such process (try \$n)" >&2; exit 3; fi
     date '+%Y-%m-%d %H:%M:%S' > "${dir.path}/launched"
-    echo "dev.test.app: 123" ;;
+    echo "dev.test.app: ${app.pid}" ;;
   spawn)
     if [ "\$4" = log ]; then
-      # `log show --start T`: the Firebase line, shown only when T is at or before its stamp.
+      # `log show --start T`: the Firebase line, shown only when T is at or before its stamp. The query without a
+      # text (everything the app logged) shows a line of its own.
+      case "\$*" in *CONTAINS*) ;; *) echo "now app[${app.pid}:2] other line"; exit 0 ;; esac
+      q=\$(cat "${dir.path}/queries" 2>/dev/null || echo 0); q=\$((q + 1)); echo \$q > "${dir.path}/queries"
+      [ \$q -ne ${diesAtQuery ?? -1} ] || kill ${app.pid}
+      [ \$q -ge $lineAtQuery ] || exit 0
       start=""; while [ \$# -gt 0 ]; do [ "\$1" = --start ] && start="\$2"; shift; done
       ts="2000-01-01 00:00:00"; [ "$logLine" = launch ] && ts=\$(cat "${dir.path}/launched")
       [ "$logLine" = first ] && ts=\$(cat "${dir.path}/first")
       [ -n "\$start" ] && ! [[ "\$start" > "\$ts" ]] && echo "\$ts app[1:2] [FirebaseCore] configured"
-      exit 0
-    fi
-    echo "$running" ;;
+    fi ;;
   list) echo "    iPhone (dev) ($bootedState)" ;;
   shutdown) echo "\$3" >> "${dir.path}/shutdowns" ;;
   boot | bootstatus | install | terminate) ;;
@@ -81,6 +93,7 @@ esac
         'SIMCTL_LAUNCH_DELAY': '$delay',
         'SIMCTL_SETTLE': '0',
         'SIMCTL_LOG_DELAY': '0',
+        'SIMCTL_LOG_DEADLINE': '$deadline',
       },
     );
     final count = File('${dir.path}/launches');
@@ -93,6 +106,7 @@ esac
           : <String>[],
     );
   } finally {
+    app.kill();
     dir.deleteSync(recursive: true);
   }
 }
@@ -100,13 +114,13 @@ esac
 const String _start =
     'simctl_boot dev\n'
     'simctl_launch dev dev.test.app "\$work/launch.txt"\n'
-    'simctl_check_running dev dev.test.app\n'
+    'simctl_check_running dev.test.app\n'
     'echo STARTED';
 
 const String _log =
     'simctl_boot dev\n'
     'simctl_launch dev dev.test.app "\$work/launch.txt"\n'
-    'simctl_log_since_launch dev app "[FirebaseCore]" "\$work/log.txt" || fail "no line since the launch"\n'
+    'simctl_wait_for_log dev app "[FirebaseCore]" "\$work/log.txt" || fail "\$simctl_log_why"\n'
     'echo FOUND';
 
 void main() {
@@ -144,13 +158,15 @@ void main() {
       final _Result r = await _run(
         _start,
         failures: 0,
-        running: 'UIKitApplication:other',
+        diesAtQuery: 0,
       );
       expect(r.code, isNot(0));
       expect(r.launches, 1);
       expect(
         r.out,
-        contains('dev.test.app is not running 10 seconds after its launch'),
+        matches(
+          r'FAIL: dev\.test\.app \(pid \d+\) is not running \d+ s after its launch',
+        ),
       );
     },
   );
@@ -182,7 +198,7 @@ void main() {
       final _Result r = await _run(_log, failures: 2);
       expect(r.code, 0, reason: r.out);
       expect(r.out, contains('FOUND'));
-      expect(r.out, contains('log query 1 of 4 (since '));
+      expect(r.out, contains('log query 1 (since '));
     },
   );
 
@@ -200,13 +216,59 @@ void main() {
     expect(r.out, contains('FOUND'));
   });
 
-  test('a line from before the launch does not count', () async {
-    for (final failures in [0, 2]) {
-      final _Result r = await _run(_log, failures: failures, logLine: 'old');
+  // A busy host: Firebase's line came 44 s after the launch, and once not in 150 s.
+  test(
+    'a line that comes late is waited for, and the wait ends with it',
+    () async {
+      final _Result r = await _run(_log, failures: 0, lineAtQuery: 12);
+      expect(r.code, 0, reason: r.out);
+      expect(r.out, contains('FOUND'));
+      expect(r.out, contains('log query 12 (since '));
+      expect(r.out, isNot(contains('log query 13')));
+    },
+  );
+
+  test(
+    'without the line the deadline ends the wait, and the message says what it saw',
+    () async {
+      for (final failures in [0, 2]) {
+        // A line from before the launch does not count.
+        final _Result r = await _run(
+          _log,
+          failures: failures,
+          logLine: 'old',
+          deadline: 2,
+        );
+        expect(r.code, isNot(0));
+        expect(r.out, isNot(contains('FOUND')));
+        expect(
+          r.out,
+          matches(
+            r"FAIL: no log line with '\[FirebaseCore\]' [2-9] s after the launch at \S+ \S+ "
+            r'\(\d+ queries, deadline 2 s\); the app \(pid \d+\) was running and had logged 1 lines',
+          ),
+        );
+        expect(r.out, contains('other line'));
+      }
+    },
+  );
+
+  test(
+    'an app that goes while the check waits ends the wait at once',
+    () async {
+      final _Result r = await _run(
+        _log,
+        failures: 0,
+        lineAtQuery: 1000000,
+        diesAtQuery: 3,
+      );
       expect(r.code, isNot(0));
-      expect(r.out, contains('log query 4 of 4'));
-      expect(r.out, contains('FAIL: no line since the launch'));
-      expect(r.out, isNot(contains('FOUND')));
-    }
-  });
+      expect(
+        r.out,
+        matches(
+          r'FAIL: no log line .* deadline 60 s\); the app \(pid \d+\) was gone',
+        ),
+      );
+    },
+  );
 }

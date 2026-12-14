@@ -21,7 +21,7 @@ An iOS app with `firebase_core` 5.1.0 and `firebase_messaging` 17.0.1, built thr
 |---|---|
 | `bazel run //:check_app -- symbols` | `FirebaseCore`'s symbols are in the binary, both plugins' `register` are, the runner's registrant names both |
 | `bazel run //:check_app -- bundles` | the app holds the bundles of stock's app (`../ios_spm/expected_description.txt`) for the packages both have, `<package name>_<target>.bundle`, and the same privacy manifest in each (15) |
-| `bazel run //:check_app -- start` | the app boots on the simulator, is still running 10 seconds later, and FirebaseCore logs |
+| `bazel run //:check_app -- start` | the app boots on the simulator, is still running 10 seconds later, and FirebaseCore logs what its plugin's registration asks of it (waits up to 10 minutes for the line, and ends when it is there) |
 | `bazel run //:check_app -- closure` | every compile, archive and link action of the packages belongs to a target the plugins reach (16 targets of 5 packages) |
 | `bazel run //:check_app -- actions` | the action count of each mnemonic is within `actions_budget.txt` |
 | the `same build again` command | the same build again: 1 action (the first build of the spec ran in an empty output base) |
