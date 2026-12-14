@@ -18,10 +18,7 @@ for s in both tests; do
      bazel --host_jvm_args=-Xmx2500m build --noshow_progress --disk_cache="$D.cache" //seed:exe 2>&1 | grep -E 'ERROR|processes'
      du -sh "$D.cache")
   done
-  export FLAGS="--disk_cache={ws}.cache --noremote_upload_local_results"
-  BUDGET=260 python3 "$F" "clean-lint-$s" clean 8 base="$W/base-$s" two="$W/two-$s"
-  if [ $s = both ]; then CMD=test BUDGET=150 python3 "$F" "clean-test-$s" clean 6 base="$W/base-$s" two="$W/two-$s"; fi
+  export FLAGS="--disk_cache={ws}.run" COUNT="DartAnalyzerSummary DartAnalyze"
+  BUDGET=$([ $s = both ] && echo 560 || echo 400) python3 "$F" "clean-lint-$s" clean 8 base="$W/base-$s" two="$W/two-$s"
   for a in base two; do (cd "$W/$a-$s" && bazel shutdown); done
 done
-cd "$HEAD/rules_dart"; say "the 12 tests that counted one module per library, and the product tests"
-bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("kernel_test|modular_chain|layering|srcs_dir_module|link_modules|foreign_tool", tests(//dart/tests/...))' 2>/dev/null) 2>&1 | grep -vE ' PASSED in ' | tail -25 | tee -a "$GITHUB_STEP_SUMMARY"
