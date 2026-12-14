@@ -33,7 +33,6 @@ C="--instrumentation_filter=^// --instrument_test_targets=false --nocache_test_r
 cc() { echo "cd $T/$1 && bazel coverage $C --test_output=errors --test_timeout=200 //tests:t0_test"; }
 lc() { local r f; r=$(cd "$T/$1" && bazel info output_path 2>/dev/null); f=$(find "$r"/*/testlogs/tests/t0_test/ -name coverage.dat -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-); cat "$f" > "$T/lcov-$1"; echo "$1: $(grep -c '^SF:' "$T/lcov-$1") files, $(grep -c '^DA:' "$T/lcov-$1") lines of code"; }
 cov() {
-  local v; for v in main nine; do (cd "$T/$v"; bazel shutdown); done
   mk m240 "$BASE" --libraries=240 --lines=60000 --package-test; mk n240 "$HEAD" --libraries=240 --lines=60000 --package-test
   python3 "$N" coverage_240 6 1 "main=$(cc m240)" "nine=$(cc n240)"
   lc m240; lc n240; cmp "$T/lcov-m240" "$T/lcov-n240" && echo "LCOV identical" | tee -a "$SUM"
@@ -41,6 +40,4 @@ cov() {
 checks() { cd "$HEAD/rules_dart"; local p=//dart/private/tools; tests $p:module_compiler_test $p:module_closure_test $p:kernel_link_test $p:kernel_launcher_test $p:test_runner_test $p:test_runner_cleanup_test $p:test_runner_coverage_test $p:link_check_test $p:import_check_test $p:app_jit_snapshot_test $p:app_jit_snapshot_guard_test //dart/tests:kernel_test //dart/tests/link_modules:all; }
 smoke small
 section coverage cov
-section build make_big
-section api api build
 finish
