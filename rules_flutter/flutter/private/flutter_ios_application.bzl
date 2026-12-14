@@ -151,24 +151,12 @@ def _patch_ios_app_binary(
         toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
     )
 
-def _copy_ios_framework_assets(ctx, flutter_assets, framework_assets):
-    """Copies flutter_assets into the framework."""
-    ctx.actions.run(
-        executable = ctx.executable._macho_edit,
-        arguments = [
-            "copy-assets",
-            "--src",
-            flutter_assets.path,
-            "--dst",
-            framework_assets.path,
-        ],
-        inputs = depset(
-            direct = [flutter_assets, ctx.executable._macho_edit],
-        ),
-        outputs = [framework_assets],
-        mnemonic = "FlutterIOSCopyAssets",
-        progress_message = "Copying flutter_assets into App.framework",
-        toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+def _link_ios_framework_assets(ctx, flutter_assets, framework_assets):
+    """Puts flutter_assets under the framework's path: a link, since no file of it changes."""
+    ctx.actions.symlink(
+        output = framework_assets,
+        target_file = flutter_assets,
+        progress_message = "Linking flutter_assets into App.framework",
     )
 
 def _stub_ios_app_binary(ctx, framework_binary, stub_arch, vtool_platform, minimum_os_version):
@@ -209,7 +197,7 @@ def _assemble_ios_debug_assets(
         kernel_dill,
         framework_assets,
         split_assets):
-    """Copies flutter_assets and adds kernel_blob.bin + VM snapshots.
+    """Puts kernel_blob.bin and the VM snapshots with flutter_assets: in a copy, or as links beside it when split.
 
     The vm_isolate_snapshot.bin and isolate_snapshot.bin are required for
     the Dart VM to bootstrap the kernel service isolate, which enables
@@ -224,10 +212,23 @@ def _assemble_ios_debug_assets(
         split_assets: Whether debug assets are split out of the framework.
 
     Returns:
-        The kernel_blob.bin file if split_assets, or None.
+        The files to place beside the split assets: the kernel blob and the VM snapshots.
+        Empty when the framework keeps its assets.
     """
     vm_snapshot = flutter_sdk_info.vm_isolate_snapshot
     iso_snapshot = flutter_sdk_info.isolate_snapshot
+
+    if split_assets:
+        _link_ios_framework_assets(ctx, flutter_assets, framework_assets)
+        return [
+            _split_ios_debug_file(ctx, name, source)
+            for name, source in (
+                ("kernel_blob.bin", kernel_dill),
+                ("vm_snapshot_data", vm_snapshot),
+                ("isolate_snapshot_data", iso_snapshot),
+            )
+            if source
+        ]
 
     copy_args = [
         "copy-assets",
@@ -238,10 +239,7 @@ def _assemble_ios_debug_assets(
     ]
     copy_inputs = [flutter_assets, ctx.executable._macho_edit]
 
-    kernel_blob = None
-    if split_assets:
-        kernel_blob = _split_ios_kernel_blob(ctx, kernel_dill)
-    elif kernel_dill:
+    if kernel_dill:
         copy_args.extend(["--kernel-blob", kernel_dill.path])
         copy_inputs.append(kernel_dill)
 
@@ -261,23 +259,26 @@ def _assemble_ios_debug_assets(
         progress_message = "Assembling debug App.framework with kernel and VM snapshots",
         toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
     )
-    return kernel_blob
+    return []
 
-def _split_ios_kernel_blob(ctx, kernel_dill):
-    """Exposes kernel_blob.bin at its own path for split debug assets.
+def _split_ios_debug_file(ctx, name, source):
+    """Exposes one file of the debug assets at its own path, beside the split directory.
+
+    The app bundle places it into flutter_assets, so an edit of it runs no action over the assets.
 
     Args:
         ctx: The rule context.
-        kernel_dill: The compiled Dart kernel dill file.
+        name: The file's name in flutter_assets.
+        source: The file.
 
     Returns:
-        The declared kernel_blob.bin output file.
+        The declared link to it.
     """
-    kernel_blob = ctx.actions.declare_file("%s/kernel/flutter_assets/kernel_blob.bin" % ctx.label.name)
-    ctx.actions.symlink(output = kernel_blob, target_file = kernel_dill)
-    return kernel_blob
+    out = ctx.actions.declare_file("%s/kernel/flutter_assets/%s" % (ctx.label.name, name))
+    ctx.actions.symlink(output = out, target_file = source)
+    return out
 
-def _ios_framework_result(ctx, framework_files, framework_binary, split_assets, kernel_blob = None):
+def _ios_framework_result(ctx, framework_files, framework_binary, split_assets, split_files = []):
     """Builds the App.framework providers for the assembled files.
 
     Args:
@@ -287,13 +288,13 @@ def _ios_framework_result(ctx, framework_files, framework_binary, split_assets, 
         split_assets: The debug assets directory moved out of the framework, or
             None when the framework keeps its assets. It is published as the
             `flutter_assets` output group so an app can place it at its root.
-        kernel_blob: The debug kernel blob file moved out of the framework, or
-            None when the framework keeps its assets or for an AOT build.
+        split_files: The debug kernel blob and VM snapshots, which go beside
+            `split_assets`.
 
     Returns:
         The target's providers.
     """
-    assets = [a for a in [split_assets, kernel_blob] if a]
+    assets = ([split_assets] if split_assets else []) + split_files
     return [
         DefaultInfo(files = depset(framework_files)),
         OutputGroupInfo(flutter_assets = depset(assets)),
@@ -389,7 +390,7 @@ def _flutter_ios_framework_impl(ctx):
 
     ctx.actions.write(framework_plist, _APP_FRAMEWORK_INFO_PLIST.format(minimum_os_version = minimum_os_version))
 
-    kernel_blob = None
+    split_files = []
 
     if app_info.aot_output:
         # Release mode: AOT binary + flutter_assets.
@@ -401,7 +402,7 @@ def _flutter_ios_framework_impl(ctx):
             minimum_os_version,
             app_info.aot_strip,
         )
-        _copy_ios_framework_assets(ctx, flutter_assets, framework_assets)
+        _link_ios_framework_assets(ctx, flutter_assets, framework_assets)
     else:
         # Debug mode: stub binary + flutter_assets with kernel_blob.bin.
         target_arch = apple_support.target_arch_from_rule_ctx(ctx)
@@ -413,7 +414,7 @@ def _flutter_ios_framework_impl(ctx):
             vtool_platform,
             minimum_os_version,
         )
-        kernel_blob = _assemble_ios_debug_assets(
+        split_files = _assemble_ios_debug_assets(
             ctx,
             flutter_sdk_info,
             flutter_assets,
@@ -430,7 +431,7 @@ def _flutter_ios_framework_impl(ctx):
         framework_files,
         framework_binary,
         framework_assets if split_assets else None,
-        kernel_blob,
+        split_files,
     )
 
 flutter_ios_framework = rule(
