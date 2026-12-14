@@ -17,9 +17,9 @@ cd "$BASE/rules_flutter/e2e/hello_world"
 bazel --output_base="$RUNNER_TEMP/ob-\$s" build -c dbg --disk_cache="$RUNNER_TEMP/dc" --repository_cache="$RUNNER_TEMP/rc" --symlink_prefix="$W/\$s-" \${F[@]+"\${F[@]}"} "\$@" $T
 S
 try() { "$@" > "$OUT/last.log" 2>&1 || { tail -100 "$OUT/last.log"; exit 1; }; }
-for s in a b; do t0=$(date +%s); try bash "$W/b.sh" $s; say "first build $s: $(( $(date +%s) - t0 )) s"; ls -la "$W/$s-bin/" | grep hello_world_macos | tee -a "$GITHUB_STEP_SUMMARY"; done
+for s in a b; do t0=$(date +%s); try bash "$W/b.sh" $s; say "first build $s: $(( $(date +%s) - t0 )) s"; done
 # the two apps: contents, links, signatures, start
-mkdir -p "$W/xa"; ditto -x -k "$W/a-bin/hello_world_macos.zip" "$W/xa"; AA=$(find "$W/xa" -maxdepth 1 -name "*.app"); BB=$(find "$W/b-bin/" -maxdepth 1 -name "*.app"); mkdir -p "$W/xb"; cp -R "$BB" "$W/xb/"; BC="$W/xb/$(basename "$BB")"; chmod -R u+w "$BC"
+mkdir -p "$W/xa"; ditto -x -k "$W/a-bin/hello_world_macos.zip" "$W/xa"; AA=$(find "$W/xa" -maxdepth 1 -name "*.app"); BB=$(find "$W/b-bin/hello_world_macos_archive-root/" -maxdepth 2 -name "*.app" | sed -n 1p); [[ -d "$AA" && -d "$BB" ]] || { find "$W/b-bin/hello_world_macos_archive-root/" "$W/xa" -maxdepth 3; exit 1; }; echo "A $AA; B $BB"; mkdir -p "$W/xb"; cp -R "$BB" "$W/xb/"; BC="$W/xb/$(basename "$BB")"; chmod -R u+w "$BC"
 lst() { (cd "$1" && find . -type l -exec sh -c 'echo "link $1 -> $(readlink "$1")"' _ {} \; ; cd "$1" && find . -type f -exec shasum -a 256 {} +; cd "$1" && find . -type f -perm -u+x | sed 's/^/exec /') | sort > "$2"; }
 lst "$AA" "$W/a.lst"; lst "$BC" "$W/b.lst"
 say "app: $(du -sm "$AA" | cut -f1) MB in A, $(du -sm "$BC" | cut -f1) MB in B; links $(grep -c ^link "$W/a.lst" || true) and $(grep -c ^link "$W/b.lst" || true); list $(wc -l < "$W/a.lst") and $(wc -l < "$W/b.lst") lines"
