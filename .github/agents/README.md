@@ -24,8 +24,9 @@ Merging is GitHub auto-merge: the reviewer turns it on, and GitHub merges once t
 checks pass (`Dart CI conclusion`, `Flutter CI conclusion`, `PR commit messages`, `Agent review`).
 A draft on `claude/issue-N` (one that waits for the pull requests it builds on) gets no review and
 no heavy CI jobs; its required checks stay missing. Marking it ready for review starts both.
-Releasing is the existing auto-release (`*-auto-release.yaml`, behind `AUTO_RELEASE_ENABLED`),
-and the rules_dart floor PR it opens is reviewed and merged like any other PR.
+Releasing is `auto-release.yaml` (behind `AUTO_RELEASE_ENABLED`; `RELEASING.md`, Automatic releases).
+It also merges the rules_dart floor PR: `floor_pr.sh` proves that the diff is exactly the floor
+change, and that proof stands for the review of this one kind of PR. A review that ran anyway counts.
 
 ## Labels (the state of an issue)
 
@@ -45,4 +46,5 @@ hosted `macos-26`). `agent:untrusted` marks an issue whose author is not in
   `AGENT_MAX_PARALLEL` (heavy runs at once, default 2), `AGENT_MAX_FIXES` (default 5),
   `MAC_RUNNER_HEARTBEAT` (written by the Mac mini, see `ops/mac-runner/`).
 - Settings: auto-merge allowed; the `main` ruleset (PRs only, the four required checks, no
-  force push, no deletion) and the `rules_*-v*` tag ruleset (only the release workflows).
+  force push, no deletion) and a tag ruleset for `rules_dart-v*` and `rules_flutter-v*`: updates and
+  deletions restricted, no bypass (`RELEASING.md`, Automatic releases, step 3).

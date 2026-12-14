@@ -1,29 +1,36 @@
 # Publish a release of rules_dart to the Bazel Central Registry: opens a pull
 # request against bazelbuild/bazel-central-registry from the fork named below.
 #
-# Nothing calls this after a release: whether a registry pull request is opened
-# is a person's decision. Dispatch it by hand, naming the tag:
-#   gh workflow run dart-publish.yaml -f tag_name=rules_dart-v0.29.0
+# auto-release.yaml calls this after a release when BCR_PUBLISH_ENABLED is `true`. By hand, on main:
+#   gh workflow run dart-publish.yaml --ref main -f tag_name=rules_dart-v0.29.0
 #
 # The templates are `.bcr/rules_dart/` at the repository root (one folder per
 # module), and `module_roots` and `tag_prefix` below make the action read
 # them and take the version from the tag: `rules_dart-v0.29.0` is 0.29.0.
+# The templates are main's, not the tag's: a wrong one is corrected without a new release.
+#
+# The token is PUBLISH_TOKEN of the environment `release`, which only main may use. The name is
+# not free: publish-to-bcr's job reads `secrets.publish_token` in the environment it is given.
+# Without the secret the `token` job says so and nothing is published.
+#
+# The tag comes from outside (anybody with write access can dispatch this), and publish-to-bcr writes
+# it into the environment and the shell of the job with the token. So the `check` job, which has no
+# token, matches it and checks that the release is our own, and only its output is passed on.
 # Off until the repository variable RELEASES_ENABLED is `true`.
 name: Dart Publish to BCR
 on:
-  # Kept callable, so a later release workflow may call it after the release.
   workflow_call:
     inputs:
       tag_name:
         required: true
         type: string
-    secrets:
-      publish_token:
-        required: true
-      # Fallback token a caller may pass through; without it the expression
-      # below can only resolve the repository secret on manual dispatch.
-      BCR_PUBLISH_TOKEN:
-        required: false
+    outputs:
+      attention:
+        description: What waits for a person, or empty
+        value: ${{ jobs.token.outputs.attention }}
+      outage:
+        description: Why it failed, when GitHub or Sigstore gave no answer about the release
+        value: ${{ jobs.check.outputs.outage }}
   # In case of problems, let release engineers retry by manually dispatching
   # the workflow from the GitHub UI
   workflow_dispatch:
@@ -33,26 +40,81 @@ on:
         required: true
         type: string
 jobs:
-  publish:
+  check:
     if: vars.RELEASES_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      outage: ${{ steps.check.outputs.outage }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Without history and tags: the script fetches what it needs.
+          ref: main
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag_name }}
+        run: bash .github/workflows/release_check.sh rules_dart "$TAG"
+  token:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    permissions: {}
+    outputs:
+      there: ${{ steps.token.outputs.there }}
+      attention: ${{ steps.token.outputs.attention }}
+    steps:
+      - id: token
+        env:
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          if [ -n "$PUBLISH_TOKEN" ]; then
+            echo "there=true" >>"$GITHUB_OUTPUT"
+          else
+            text="$TAG is not published to the registry: the environment 'release' has no secret PUBLISH_TOKEN (RELEASING.md)"
+            echo "::warning title=registry skipped::$text"
+            echo "attention=$text" >>"$GITHUB_OUTPUT"
+            echo "Skipped: $text" >>"$GITHUB_STEP_SUMMARY"
+          fi
+  publish:
+    needs: [check, token]
+    if: needs.token.outputs.there == 'true'
     # No timeout-minutes here: GitHub rejects it on jobs that call a reusable
     # workflow.
-    uses: bazel-contrib/publish-to-bcr/.github/workflows/publish.yaml@v1.5.1
+    # Pinned to a commit, because this job holds the token.
+    uses: bazel-contrib/publish-to-bcr/.github/workflows/publish.yaml@1ae09341a6014e9bea052879c42392ac6b8b632c # v1.7.0
     with:
-      tag_name: ${{ inputs.tag_name }}
+      tag_name: ${{ needs.check.outputs.tag }}
       # The version is the tag without this prefix, and only the module rooted
       # at rules_dart/ is published for this tag.
       tag_prefix: rules_dart-v
       module_roots: rules_dart
-      # Opens the PR as a draft; marking it "ready for review" triggers BCR
-      # auto-approval. This is the default, made explicit for visibility.
+      templates_ref: main
+      environment: release
+      # The registry's check takes an attestation only from a reusable workflow that was called by a
+      # vX.Y.Z tag, and we call this one and the one that signs the archive by commit. It does not ask
+      # for attestations (its docs/attestations.md: optional). Once a version there has them, every
+      # later one must.
+      attest: false
+      # The token's owner is the module's maintainer in the registry, which takes a pull request of
+      # a maintainer as approved as soon as it is no draft. So a draft it stays until the maintainer
+      # has read it and marks it ready: that click is the review the registry asks for.
       draft: true
-      # GitHub repository which is a fork of the upstream where the Pull Request will be opened.
+      # The fork of the registry that the branch is pushed to; it belongs to the token's owner.
       registry_fork: Mivr/bazel-central-registry
+      # The default is whoever started this run, who may be an App that has signed no CLA.
+      author_name: Mivr
+      author_email: 19507580+Mivr@users.noreply.github.com
     permissions:
-      attestations: write
-      contents: write
-      id-token: write
+      contents: read
     secrets:
-      # Necessary to push to the BCR fork, and to open a pull request against a registry
-      publish_token: ${{ secrets.publish_token || secrets.BCR_PUBLISH_TOKEN }}
+      # Empty here, where no environment is set: the called job gets the environment's value.
+      publish_token: ${{ secrets.PUBLISH_TOKEN }}

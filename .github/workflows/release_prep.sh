@@ -39,6 +39,10 @@ fi
 
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
+# The tagged commit. From here on only this commit is named, and it has to be what is checked out:
+# a branch can have the name of the tag, and the tools and the docs are built from the checkout.
+COMMIT="$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}")" || die "there is no tag ${TAG}"
+[[ "$(git rev-parse HEAD)" == "$COMMIT" ]] || die "the checkout is $(git rev-parse HEAD), not ${COMMIT}, the commit of ${TAG}"
 OUT="${RELEASE_OUT:-$PWD}"
 REPO="${GITHUB_REPOSITORY:-Mivr/ai_rules_dart}"
 PREFIX="${MODULE}-${VERSION}"
@@ -65,7 +69,7 @@ integrity_of() {
 # tree of a directory is not a commit, and `export-subst` (the stamp in
 # rules_dart/BUILD.bazel) expands only for a commit.
 # NB: what is left out of the archive is configured in <module>/.gitattributes.
-git rev-parse --verify --quiet "${TAG}:${MODULE}" >/dev/null ||
+git rev-parse --verify --quiet "${COMMIT}:${MODULE}" >/dev/null ||
   die "tag ${TAG} has no ${MODULE}/ directory"
 
 # The prebuilt tools (`<module>/<table>`, see
@@ -96,13 +100,13 @@ TOOLS_NOTE="$(cd "$TOOLS" && bazel run "${quiet[@]}" //release:release -- tools 
 # The table goes in after `git archive`, as one more entry with the commit's
 # time, mode and owner the archive's own files have: `--add-virtual-file`
 # puts the path of a subdirectory run in front of a virtual file's path.
-(cd "$ROOT/$MODULE" && git archive --format=tar --prefix="${PREFIX}/" "$TAG") >"$TMP/module.tar"
+(cd "$ROOT/$MODULE" && git archive --format=tar --prefix="${PREFIX}/" "$COMMIT") >"$TMP/module.tar"
 STAGE="$TMP/table_stage"
 mkdir -p "$STAGE/${PREFIX}/$(dirname "$TABLE_PATH")"
 cp "$TMP/prebuilt_tools.json" "$STAGE/${PREFIX}/${TABLE_PATH}"
 tar --append --file="$TMP/module.tar" --directory="$STAGE" --format=ustar \
   --owner=0 --group=0 --numeric-owner --mode=0664 \
-  --mtime="@$(git log -1 --format=%ct "${TAG}^{commit}")" "${PREFIX}/${TABLE_PATH}"
+  --mtime="@$(git log -1 --format=%ct "$COMMIT")" "${PREFIX}/${TABLE_PATH}"
 gzip -n <"$TMP/module.tar" >"$OUT/$ARCHIVE"
 INTEGRITY="$(integrity_of "$OUT/$ARCHIVE")"
 
@@ -238,7 +242,7 @@ rate_limit_wait() {
 
 snippet_flutter() {
   local floor dart_tag dart_archive dart_prefix hex digest
-  floor="$(git show "${TAG}:${MODULE}/MODULE.bazel" |
+  floor="$(git show "${COMMIT}:${MODULE}/MODULE.bazel" |
     sed -n 's/^bazel_dep(name = "ai_rules_dart", version = "\([^"]*\)".*/\1/p' | head -n 1)"
   [[ -n "$floor" ]] || die "no ai_rules_dart bazel_dep in ${TAG}:${MODULE}/MODULE.bazel"
   dart_tag="rules_dart-v${floor}"
@@ -316,7 +320,10 @@ git fetch "${fetch_args[@]}" origin || die "git fetch --tags failed"
 BASE="$(cd "$TOOLS" && bazel run "${quiet[@]}" //release:release -- base \
   --module="$MODULE" --tag="$TAG" --published="$PUBLISHED")" ||
   die "cannot find where the notes of ${TAG} start"
-git rev-parse --verify --quiet "${BASE}^{commit}" >/dev/null ||
+# A tag, or the commit of the module's last release before it moved here.
+BASE_REF="$BASE"
+[[ "$BASE" != rules_* ]] || BASE_REF="refs/tags/$BASE"
+BASE_COMMIT="$(git rev-parse --verify --quiet "${BASE_REF}^{commit}")" ||
   die "the notes of ${TAG} start at ${BASE}, which is not in the repository history"
 # The generated API docs, for the registry, see
 # https://github.com/bazelbuild/bazel-central-registry/issues/5593
@@ -348,4 +355,4 @@ fi
 # git-cliff comes from rules_multitool in the tools/ module of rules_dart; the
 # work directory is the repository, the configuration the module's own.
 (cd "$TOOLS" && bazel run "${quiet[@]}" @multitool//tools/git-cliff -- \
-  --workdir "$ROOT" --config "$ROOT/$MODULE/cliff.toml" --strip header --tag "$TAG" "${BASE}..${TAG}")
+  --workdir "$ROOT" --config "$ROOT/$MODULE/cliff.toml" --strip header --tag "$TAG" "${BASE_COMMIT}..${COMMIT}")

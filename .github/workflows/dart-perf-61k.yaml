@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       head_ref:
-        description: "Git ref under measurement (default: main)"
+        description: "Git ref under measurement (default: main); on main a commit of main, else start the workflow on the branch"
         required: false
         default: main
         type: string
@@ -84,11 +84,24 @@ jobs:
         run: |
           echo "::error title=report needs main::report=true is only for head_ref=main (got '$HEAD_REF'): its night would enter the baseline" >&2
           exit 1
+      - name: Refuse extra flags on main
+        # Bazel flags can bring in code from anywhere (--registry), see the next but one step.
+        if: ${{ github.ref == 'refs/heads/main' && (inputs.bazelrc_lines != '' || inputs.arms != '') }}
+        run: |
+          echo "::error::bazelrc_lines and arms are for a run on a branch: start this workflow on it, not on main" >&2
+          exit 1
       - name: Checkout the rules under measurement
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ inputs.head_ref }}
           fetch-depth: 0
+      - name: On main only commits of main
+        # A run on main can write to the Actions cache that CI restores from, and the commit's code runs
+        # here. To measure a branch, start the workflow on it: `--ref <branch> -f head_ref=<branch>`.
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main ||
+            { echo "::error::$(git rev-parse HEAD) is not on main: start this workflow on the branch to measure, not on main"; exit 1; }
       - name: Record the commit and the host
         run: |
           echo "PERF_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"

@@ -21,8 +21,8 @@ on:
         description: Version to release, as vMAJOR.MINOR.PATCH (e.g. v0.30.3); the tag is rules_flutter-<version>
         required: true
         type: string
-  # flutter-auto-release.yaml calls this with the version `release next` chose and
-  # the main commit that both CI and Full passed on.
+  # auto-release.yaml calls this with the version `release next` chose and
+  # the main commit that CI and Full passed on, their nightlies included.
   workflow_call:
     inputs:
       version:
@@ -45,6 +45,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      sha: ${{ steps.tag.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,11 +54,10 @@ jobs:
       - name: Enable Linux sandbox user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        # No cache of any kind in a job that leads to a release (.github/release_token_test.py): code that
+        # ran in main's cache scope can have put anything there, a false Bazel included.
         with:
           module-root: rules_dart/tools
-          bazelisk-cache: true
-          repository-cache: true
-          cache-save: false
       - name: The floor on rules_dart is a published release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,7 +81,7 @@ jobs:
         # below calls it.
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::Run this on main, not $GITHUB_REF"; exit 1; }
-          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main"; exit 1; }
+          git merge-base --is-ancestor "$SHA" refs/remotes/origin/main || { echo "::error::$SHA is not on main"; exit 1; }
           # The tag of this module for the version, refused when it exists or
           # is not newer than the module's latest release (.github/release.json).
           # The tool is rules_dart/tools' (one copy for both modules).
@@ -91,6 +91,7 @@ jobs:
             tag -a "$tag" -m "rules_flutter $VERSION" "$SHA"
           git push origin "refs/tags/$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse "refs/tags/$tag^{commit}")" >> "$GITHUB_OUTPUT"
   release:
     if: vars.RELEASES_ENABLED == 'true'
     needs: tag
@@ -99,6 +100,7 @@ jobs:
     uses: ./.github/workflows/flutter-release.yaml
     with:
       tag_name: ${{ needs.tag.outputs.tag }}
+      sha: ${{ needs.tag.outputs.sha }}
     permissions:
       contents: write
       id-token: write

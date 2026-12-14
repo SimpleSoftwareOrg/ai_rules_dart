@@ -1,0 +1,152 @@
+# The automatic releases of rules_dart and rules_flutter: at most one a day of each, the floor
+# commit between them, and their registry pull requests. RELEASING.md, "Automatic releases", says
+# what it waits for; the header of auto_release.sh has the rules.
+#
+# Each run asks auto_release.sh what is next, worked out from the tags, the releases, main and the
+# registry, and does that. It keeps no state, so it may run at any time and as often as it likes:
+# a CI or Full run that ends starts it, and the schedule does when none has ended for a while.
+# Nothing of the event is used.
+#
+# Off until both repository variables RELEASES_ENABLED and AUTO_RELEASE_ENABLED are `true`; the
+# registry part also needs BCR_PUBLISH_ENABLED. A version by hand is "Dart Tag a Release" and
+# "Flutter Tag a Release", as without this workflow.
+name: Auto release
+on:
+  workflow_run:
+    workflows: ["Dart CI", "Dart Full matrix", "Flutter CI", "Flutter Full", "PR commit messages"]
+    types: [completed]
+    # The floor branch: its pull request is merged when its checks are done.
+    branches: [main, "release/floor-*"]
+  schedule:
+    - cron: "40 */4 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  # One at a time, never cancelled: a release runs inside its run, and the next run, which waits
+  # here, then finds its tag.
+  group: auto-release
+  cancel-in-progress: false
+jobs:
+  decide:
+    if: vars.RELEASES_ENABLED == 'true' && vars.AUTO_RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+    outputs:
+      module: ${{ steps.decide.outputs.module }}
+      version: ${{ steps.decide.outputs.version }}
+      sha: ${{ steps.decide.outputs.sha }}
+      floor: ${{ steps.decide.outputs.floor }}
+      dart_tag: ${{ steps.decide.outputs.dart_tag }}
+      flutter_tag: ${{ steps.decide.outputs.flutter_tag }}
+      attention: ${{ steps.decide.outputs.attention }}
+      outage: ${{ steps.decide.outputs.outage }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          # Every tag and the history between them.
+          fetch-depth: 0
+      - name: Enable Linux sandbox user namespaces
+        run: rules_dart/.github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        # No cache of any kind in a job that leads to a release (.github/release_token_test.py): code that
+        # ran in main's cache scope can have put anything there, a false Bazel included.
+        with:
+          module-root: rules_dart/tools
+      - name: What is next
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BCR_PUBLISH_ENABLED: ${{ vars.BCR_PUBLISH_ENABLED }}
+        run: bash .github/workflows/auto_release.sh
+  dart:
+    needs: decide
+    if: needs.decide.outputs.module == 'rules_dart'
+    uses: ./.github/workflows/dart-tag.yaml
+    with:
+      version: ${{ needs.decide.outputs.version }}
+      sha: ${{ needs.decide.outputs.sha }}
+    secrets: inherit # PUBLISH_TOKEN of the environment `release`, for the floor pull request
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      actions: write
+      # The release gate reads a failed job's annotations (see the tag workflow's release job).
+      checks: read
+      # What dart-floor-pr.yaml asks for, which dart-release.yaml calls.
+      pull-requests: read
+      statuses: write
+  flutter:
+    needs: decide
+    if: needs.decide.outputs.module == 'rules_flutter'
+    uses: ./.github/workflows/flutter-tag.yaml
+    with:
+      version: ${{ needs.decide.outputs.version }}
+      sha: ${{ needs.decide.outputs.sha }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      actions: write
+      checks: read
+  # Opens the floor pull request when dart-release.yaml's own job did not, and merges it once
+  # floor_pr.sh has proven it.
+  floor:
+    needs: decide
+    if: needs.decide.outputs.floor != ''
+    uses: ./.github/workflows/dart-floor-pr.yaml
+    with:
+      version: ${{ needs.decide.outputs.floor }}
+      merge: true
+    secrets: inherit # PUBLISH_TOKEN of the environment `release`
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+      statuses: write
+  registry-dart:
+    needs: decide
+    if: needs.decide.outputs.dart_tag != ''
+    uses: ./.github/workflows/dart-publish.yaml
+    with:
+      tag_name: ${{ needs.decide.outputs.dart_tag }}
+    secrets: inherit
+    permissions:
+      contents: read
+  registry-flutter:
+    needs: decide
+    if: needs.decide.outputs.flutter_tag != ''
+    uses: ./.github/workflows/flutter-publish.yaml
+    with:
+      tag_name: ${{ needs.decide.outputs.flutter_tag }}
+    secrets: inherit
+    permissions:
+      contents: read
+  # Failures, and what waits for a person, in one issue.
+  report:
+    needs: [decide, dart, flutter, floor, registry-dart, registry-flutter]
+    if: always() && needs.decide.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # when this workflow last passed
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash .github/workflows/release_issue.sh report

@@ -44,7 +44,9 @@ inert_both() {
     .bcr/* | LICENSE | renovate.json | README.md | RELEASING.md) return 0 ;;
     ops/*) return 0 ;;
     .github/workflows/*-release.yaml | .github/workflows/*-tag.yaml | .github/workflows/*-publish.yaml) return 0 ;;
-    .github/workflows/*-auto-release.yaml | .github/workflows/*-commit-messages.yaml) return 0 ;;
+    .github/workflows/*-commit-messages.yaml) return 0 ;;
+    .github/workflows/auto_release.sh | .github/workflows/auto_release_test.sh | .github/workflows/release_issue.sh) return 0 ;;
+    .github/workflows/release_check*.sh | .github/release_token_test.py) return 0 ;;
     .github/workflows/dart-perf-*.yaml | .github/workflows/flutter-perf-*.yaml) return 0 ;;
     .github/workflows/dart-floor-pr.yaml | .github/workflows/floor_pr.sh | .github/workflows/floor_pr_test.sh) return 0 ;;
     .github/workflows/release_prep.sh | .github/workflows/release_prep_test.sh) return 0 ;;

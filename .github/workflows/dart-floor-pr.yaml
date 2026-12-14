@@ -2,18 +2,20 @@
 # of rules_flutter on ai_rules_dart moves to the released version. dart-release.yaml calls this
 # as its last job, so it runs only when the `release` job of the same run succeeded (a final
 # job, not a `workflow_run`: it gets the exact tag, runs on every route to a release - tag
-# push, dart-tag.yaml, dart-auto-release.yaml - and needs no event parsing). Run it by hand
+# push, dart-tag.yaml, auto-release.yaml - and needs no event parsing). Run it by hand
 # (Actions > "Dart Floor PR" > Run workflow on main) to retry, or with `dry_run` to see the verdict.
 #
-# The work is .github/workflows/floor_pr.sh (tested by floor_pr_test.sh). It never merges: a
-# person merges the pull request. It uses the workflow's GITHUB_TOKEN with job-level
-# permissions only; no personal access token exists for this. Two consequences of that token:
-#  - a pull request opened with it starts no `pull_request` workflow, and neither does the push
-#    of its branch, so the script dispatches flutter-ci.yaml on the branch (hence `actions:
-#    write`). The run belongs to the branch's head sha and shows on the pull request.
-#  - the repository setting "Allow GitHub Actions to create and approve pull requests"
-#    (Settings > Actions > General) must be on. When it is off the job pushes the branch,
-#    dispatches CI, says so and fails: open the pull request by hand from the compare link in the log.
+# Two jobs. `prove` runs .github/workflows/floor_pr.sh (tested by floor_pr_test.sh), which builds the
+# release tool with Bazel, and has only the workflow's own token. `act` has PUBLISH_TOKEN, the
+# maintainer's: GitHub Actions may not open pull requests here, and a merge by its own token would
+# start no CI on main. Every process of a job can read that job's secrets, so `act` runs nothing but
+# `gh` and jq: no checkout, no action, no cache, no Bazel. It takes only values it has checked itself,
+# and looks again at what can have changed since the proof (release_token_test.py runs the script).
+#
+# It merges only when auto-release.yaml calls it with `merge`; else a person does.
+# PUBLISH_TOKEN is in the environment `release`, which only main may use. Without the secret the run
+# has the link to open the pull request with. After a tag pushed by hand there is no branch and no
+# link: release_check.sh refuses that release, and a person writes the floor (RELEASING.md step 7).
 name: Dart Floor PR
 on:
   workflow_call:
@@ -22,6 +24,18 @@ on:
         description: The released rules_dart version or tag (0.41.0, v0.41.0 or rules_dart-v0.41.0)
         required: true
         type: string
+      merge:
+        description: Also merge the pull request once it is proven
+        required: false
+        default: false
+        type: boolean
+    outputs:
+      attention:
+        description: What waits for a person, or empty
+        value: ${{ jobs.act.outputs.attention || jobs.prove.outputs.attention }}
+      outage:
+        description: Why it failed, when GitHub or Sigstore gave no answer about the release
+        value: ${{ jobs.prove.outputs.outage }}
   workflow_dispatch:
     inputs:
       version:
@@ -40,35 +54,119 @@ concurrency:
   group: dart-floor-pr
   cancel-in-progress: false
 jobs:
-  floor-pr:
+  prove:
     if: vars.RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
+      actions: read # the runs on the pull request's head
       contents: write # push release/floor-<version>
-      pull-requests: write # open the pull request
-      actions: write # dispatch flutter-ci.yaml on the branch
+      pull-requests: read
+      statuses: write # `Agent review` on the proven commit
+    outputs:
+      action: ${{ steps.floor.outputs.action }}
+      version: ${{ steps.floor.outputs.version }}
+      sha: ${{ steps.floor.outputs.sha }}
+      number: ${{ steps.floor.outputs.number }}
+      base: ${{ steps.floor.outputs.base }}
+      attention: ${{ steps.floor.outputs.attention }}
+      outage: ${{ steps.floor.outputs.outage }}
     steps:
+      # main's script and main's release tool. The floor branch is fetched, never checked out.
       - uses: actions/checkout@v7
         with:
+          # Without history and tags: the scripts fetch what they need.
           ref: main
           # `git push` takes the token checkout stores; the script fetches main itself.
           persist-credentials: true
       - name: Enable Linux sandbox user namespaces
         run: rules_dart/.github/scripts/enable_linux_sandbox.sh
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        # No cache of any kind in a job that leads to a release (.github/release_token_test.py): code that
+        # ran in main's cache scope can have put anything there, a false Bazel included.
         with:
           module-root: rules_dart/tools
-          bazelisk-cache: true
-          repository-cache: true
-          cache-save: false
-      - name: Open the floor pull request
+      - name: Write or prove the floor commit
+        id: floor
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
+          MERGE: ${{ inputs.merge }}
         run: |
           args=()
           [ "$DRY_RUN" != true ] || args+=(--dry-run)
+          [ "$MERGE" != true ] || args+=(--merge)
           bash .github/workflows/floor_pr.sh "${args[@]}" "$VERSION"
+  act:
+    needs: prove
+    if: needs.prove.outputs.action != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ github.ref == 'refs/heads/main' && 'release' || '' }}
+    permissions: {}
+    outputs:
+      attention: ${{ steps.act.outputs.attention }}
+    steps:
+      - name: Open or merge the floor pull request
+        id: act
+        env:
+          GH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+          REPO: ${{ github.repository }}
+          ACTION: ${{ needs.prove.outputs.action }}
+          VERSION: ${{ needs.prove.outputs.version }}
+          SHA: ${{ needs.prove.outputs.sha }}
+          NUMBER: ${{ needs.prove.outputs.number }}
+          BASE: ${{ needs.prove.outputs.base }}
+        run: |
+          set -o errexit -o nounset -o pipefail
+          attention() {
+            echo "::warning title=floor pull request::$*"
+            echo "attention=$*" >>"$GITHUB_OUTPUT"
+            exit 0
+          }
+          later() { # something changed since the proof: the next run proves it again
+            echo "::notice title=floor pull request::$*: nothing done, the next run looks again"
+            exit 0
+          }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::no version"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit"; exit 1; }
+          branch="release/floor-$VERSION"
+          if [ "$ACTION" = open ]; then
+            by_hand="open it at https://github.com/$REPO/compare/main...$branch?expand=1"
+            [ -n "$GH_TOKEN" ] || attention "the branch $branch is pushed and checked, but there is no PUBLISH_TOKEN to open its pull request with: $by_hand"
+            head="$(gh api "repos/$REPO/git/ref/heads/$branch" --jq .object.sha)" || attention "PUBLISH_TOKEN cannot read the branch $branch (expired?): $by_hand"
+            [ "$head" = "$SHA" ] || later "the branch $branch moved"
+            body="Moves the \`ai_rules_dart\` floor of rules_flutter to $VERSION, the release \`rules_dart-v$VERSION\`.
+
+          Opened automatically by the release workflow (\`.github/workflows/dart-floor-pr.yaml\`, RELEASING.md step 7) with a token of the maintainer, not by hand. With the automatic releases on, the workflow merges it too, when its checks have passed and \`floor verify\` has proven the head commit again.
+
+          Verdict of \`floor verify\` on $SHA: exactly what \`floor set $VERSION\` writes on \`main\`, nothing else."
+            gh api "repos/$REPO/pulls" -f title="chore(flutter): require ai_rules_dart $VERSION" -f head="$branch" -f base=main \
+              -f body="$body" --jq .html_url || attention "the branch $branch is pushed and checked, but opening its pull request failed (is PUBLISH_TOKEN valid?): $by_hand"
+          elif [ "$ACTION" = merge ]; then
+            [[ "$NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::no pull request"; exit 1; }
+            [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit of main"; exit 1; }
+            url="https://github.com/$REPO/pull/$NUMBER"
+            [ -n "$GH_TOKEN" ] || attention "proven, but there is no PUBLISH_TOKEN to merge it with: merge $url by hand"
+            # GitHub itself refuses when the head moves after this; nothing checks the base for us.
+            pull="$(gh api "repos/$REPO/pulls/$NUMBER" --jq '[.state, .draft, .base.ref, .head.repo.full_name, .head.ref, .head.sha, now - (.created_at | fromdateiso8601) > 86400] | map(tostring) | join(" ")')" ||
+              attention "proven, but PUBLISH_TOKEN cannot read it (expired?): merge $url by hand"
+            main="$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)"
+            if [ "${pull% *}" != "open false main $REPO $branch $SHA" ] || [ "$main" != "$BASE" ]; then
+              [ "${pull##* }" = false ] || attention "the floor pull request $url is open for more than a day: it or main changed each time before the merge"
+              later "the pull request or main changed (${pull% *}, main $main)"
+            fi
+            # The last look before a merge by an administrator: whatever the other job says, the change is
+            # one commit and touches only the files that `floor set` writes (rules_dart/tools/release/lib/floor.dart).
+            change="$(gh api "repos/$REPO/compare/$BASE...$SHA" --jq 'if .ahead_by == 1 and (.files | length > 0 and length < 300 and all(.[];
+              .status == "modified" and (.filename | test("\\Arules_flutter/(README[.]md|docs/(ARCHITECTURE|dependencies)[.]md|flutter/tests/dependency_floors[.]json|([^/]+/)*MODULE[.]bazel)\\z"))))
+              then "floor" else "other" end')"
+            [ "$change" = floor ] || attention "not merged: $url does not only change the floor; read it, and how it was proven"
+            gh api -X PUT "repos/$REPO/pulls/$NUMBER/merge" -f merge_method=merge -f sha="$SHA" --jq .message
+          else
+            echo "::error::no such action"
+            exit 1
+          fi

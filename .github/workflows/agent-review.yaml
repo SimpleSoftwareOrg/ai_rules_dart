@@ -80,17 +80,17 @@ jobs:
           head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
           [ "$head" = "$SHA" ] || { echo "::error::PR head is $head, not $SHA; a newer review will run"; exit 1; }
           base=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .base.ref)
-          git fetch -q origin "$base"
+          git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base"
           # The change under review is what merging this commit does to the base branch. The three-dot
           # diff is not that for a branch that merged another one: with several merge bases git picks
           # one, and #274 showed 239 files where a merge changed 95.
           # Status 1 is a conflict: the branch cannot merge as it is, and its next commit is reviewed
           # again. Any other status is an error, and no scope is better than a wrong one.
-          rc=0; tree=$(git merge-tree --write-tree "origin/$base" HEAD) || rc=$?
+          rc=0; tree=$(git merge-tree --write-tree "refs/remotes/origin/$base" HEAD) || rc=$?
           case "$rc" in
-            0) change=("origin/$base" "$tree") ;;
+            0) change=("refs/remotes/origin/$base" "$tree") ;;
             1) echo "::warning::the branch conflicts with $base; reviewing its three-dot diff"
-               change=("origin/$base...HEAD") ;;
+               change=("refs/remotes/origin/$base...HEAD") ;;
             *) echo "::error::git merge-tree failed ($rc)"; exit 1 ;;
           esac
           mkdir -p "$GITHUB_WORKSPACE/review"

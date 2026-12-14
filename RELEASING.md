@@ -2,7 +2,8 @@
 
 How a release of `rules_dart` and `rules_flutter` is cut from this repository. Each module has its own tag line,
 its own release and its own registry entry. `rules_dart` goes first; then the floor of `rules_flutter` on it is set
-by a commit; then `rules_flutter` goes.
+by a commit; then `rules_flutter` goes. `auto-release.yaml` does all of it by itself when it is on ([Automatic
+releases](#automatic-releases)); the numbered steps are the same route by hand.
 
 | | `rules_dart` | `rules_flutter` |
 |---|---|---|
@@ -10,10 +11,10 @@ by a commit; then `rules_flutter` goes.
 | Continues | `v0.28.3` | `v0.30.2` (a release of the old `Mivr/ai_rules_flutter`) |
 | Release files | `rules_dart-v0.29.0.tar.gz`, `.docs.tar.gz`, one `.intoto.jsonl` attestation each | the same, `rules_flutter-v…` |
 | Archive holds | `rules_dart/` only, under `rules_dart-0.29.0/`, `MODULE.bazel` at its top | `rules_flutter/` only |
-| Workflows | `dart-tag.yaml` → `dart-release.yaml`; `dart-publish.yaml` by hand | `flutter-…` the same four |
+| Workflows | `dart-tag.yaml` → `dart-release.yaml`; `dart-publish.yaml` | `flutter-…` the same three |
 | Registry templates | `.bcr/rules_dart/` | `.bcr/rules_flutter/` |
 
-The version numbers are not in this file: the owner chooses them for each release. The first tag of a module must
+The version numbers are not in this file: the owner chooses them for a release by hand, `release next` for an automatic one. The first tag of a module must
 be newer than its baseline in `.github/release.json` (`v0.28.3`, `v0.30.2`), which stands for the releases made
 before the modules moved here; after that the module's own tags count. A tag whose release the gate refused stays
 used: `rules_dart-v0.29.1` is the next number, never `v0.29.0` again.
@@ -24,12 +25,138 @@ Every job that tags, releases or publishes runs only when the repository variabl
 (Settings > Secrets and variables > Actions > Variables; `gh variable set RELEASES_ENABLED --body true`). Unset,
 every run of these workflows shows its jobs skipped. Two more switches stay separate:
 
-- `AUTO_RELEASE_ENABLED` (with `RELEASES_ENABLED`) lets `dart-auto-release.yaml` and `flutter-auto-release.yaml` tag
-  a commit by themselves after CI and Full pass. Leave it off for the first releases: `rules_flutter` must not be
-  released before its floor commit.
-- Publishing to the Bazel Central Registry is never called by a release. It is dispatched by hand (below), and needs
-  the secret `BCR_PUBLISH_TOKEN` (a classic personal access token, name only here). Publishing `dart/runfiles` to
-  pub.dev was removed from the release workflow on 2026-10-15 and is not part of this.
+- `AUTO_RELEASE_ENABLED` (with `RELEASES_ENABLED`) starts the automatic releases, below.
+- `BCR_PUBLISH_ENABLED` (with both) lets them open the pull requests on the Bazel Central Registry too.
+
+Publishing `dart/runfiles` to pub.dev was removed from the release workflow on 2026-10-15 and is not part of this.
+
+## Automatic releases
+
+`auto-release.yaml` runs after every CI and Full run on `main` and every four hours, asks
+`.github/workflows/auto_release.sh` for the next step, and does it. The script works the step out from the tags, the
+releases, `main` and the registry and keeps no state, so a run that failed half way or ran twice changes nothing.
+
+- **When.** At most one release per module and (UTC) day, when a commit since the last one has a `Changelog:` entry
+  other than `skip`. It is cut from the newest commit that CI and Full passed on *with their nightlies*: the nightly
+  ran on that commit, or the nightlies before and after it are both green (a nightly sees only one commit a day, and
+  those of CI and Full often not the same one). A release by hand may take a commit without that, as before.
+- **Order.** `rules_dart`, its floor pull request, then `rules_flutter` from a proven commit that has that floor; the
+  next `rules_dart` waits until `rules_flutter` has had its turn, and `rules_flutter` lets unreleased changes of
+  `rules_dart` go first. Either waits at most 3 days for the other.
+- **The floor pull request** (step 7) is merged by the workflow once it is proven.
+- **The registry.** The newest release of each module gets a pull request there, one open at a time per module, and
+  `rules_flutter` only when the registry serves the `ai_rules_dart` its floor names. It is opened as a draft and waits
+  for the maintainer (step 6).
+- **Only its own releases count.** Anybody with write access can make a tag and a release. Before a release is used, for
+  a floor or for the registry, `release_check.sh` checks the form of its tag, that the commit is on `main`, and the
+  attestation of its archive, which only the release workflow in a run on `main` can make. When the newest release or
+  tag of a module does not pass, nothing at all is done until a person has looked. That includes the release of a tag
+  that was pushed by hand: see "Stop or undo" below for what to do.
+- **No cache.** The jobs that choose, tag, build or publish a release, and the one that proves the floor, restore no
+  cache: whoever can write can get code to run in the cache scope of `main` and leave a false Bazel there. CI and Full
+  do restore caches, and the gate takes their runs as proof, so the perf workflows refuse to run anything on `main` that
+  is not on `main`; start them on the branch to measure.
+- **No answer is no verdict.** When GitHub or Sigstore cannot be reached, so that a release cannot be checked, the run
+  ends red, nothing is released or published, and the next run asks again. The issue names the outage only when the
+  workflow has not passed for a day. Nothing is wrong with the release then: do not delete it and do not cut another.
+- **What went wrong, or waits for a person,** is in one issue with the label `auto-release`, which the workflow opens,
+  updates and closes. A step that failed 3 times in a row is not tried again until that issue is closed. No wait is
+  silent for ever: changes that are on `main` for 5 days without a release are reported, and so is a floor pull request
+  that is open for a day.
+
+To see the decision without acting (read calls only; `BCR_PUBLISH_ENABLED=true` adds the registry):
+`GH_TOKEN=... REPO=SimpleSoftwareOrg/ai_rules_dart bash .github/workflows/auto_release.sh`.
+
+**Set up once, by the owner, in this order.**
+
+1. The environment `release` (Settings > Environments), deployable from the branch `main` only. Check:
+   `gh api repos/SimpleSoftwareOrg/ai_rules_dart/environments/release/deployment-branch-policies --jq '.branch_policies[].name'`
+   prints `main` and nothing else.
+2. The fork `Mivr/bazel-central-registry` of `bazelbuild/bazel-central-registry`. Check:
+   `gh api repos/Mivr/bazel-central-registry --jq .parent.full_name`.
+3. Three rulesets, next to the one `main` has, which stays as it is and without a bypass, so that its checks hold for
+   `Mivr` too. For each: save the JSON as `ruleset.json`, then
+   `gh api -X POST repos/SimpleSoftwareOrg/ai_rules_dart/rulesets --input ruleset.json` (or Settings > Rules > Rulesets >
+   New ruleset > Import a ruleset).
+
+   **A, before the token exists: only administrators merge into `main`.** The environment trusts what is on `main`, and
+   the ruleset of `main` asks for no approval and takes its four checks from any source: whoever can write could merge a
+   change to a workflow and read the secret with it. `actor_id` 5 is the role "Repository admin".
+
+   ```json
+   {
+     "name": "main: only administrators merge",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+     "rules": [{"type": "update"}],
+     "bypass_actors": [{"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"}]
+   }
+   ```
+
+   **B, before `AUTO_RELEASE_ENABLED`: nobody moves or deletes a release tag,** the administrators included. The release
+   is built from the commit that was tagged and stops when the tag moves before the build, but a tag that moves later
+   would no longer name what was released. It does not restrict creations: that rule lets apps and roles through, not
+   workflows, so the tag workflows could not push their tags without a GitHub App of their own. The attestation is what
+   keeps a tag made by hand out.
+
+   ```json
+   {
+     "name": "release tags: never moved or deleted",
+     "target": "tag",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["refs/tags/rules_dart-v*", "refs/tags/rules_flutter-v*"], "exclude": []}},
+     "rules": [{"type": "update"}, {"type": "deletion"}],
+     "bypass_actors": []
+   }
+   ```
+
+   **C, with B: no branch has the name of a release tag.** The workflows refuse to build from such a branch; with the
+   ruleset nobody can hold up a release with one.
+
+   ```json
+   {
+     "name": "no branch with the name of a release tag",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["refs/heads/rules_dart-v*", "refs/heads/rules_flutter-v*"], "exclude": []}},
+     "rules": [{"type": "creation"}, {"type": "update"}],
+     "bypass_actors": []
+   }
+   ```
+
+   Check: `gh api repos/SimpleSoftwareOrg/ai_rules_dart/rulesets --jq '.[] | [.target, .enforcement, .name] | @tsv'`.
+4. **What ruleset A means for the others who can write:** they can push branches and open pull requests, but not merge
+   them; `Mivr`, what works as `Mivr` (the local agents, `PUBLISH_TOKEN`) and other administrators can. The floor pull
+   request still merges by itself. Two things to know:
+   - The Claude app merged most pull requests until 2026-12-13. If cloud sessions are to merge again, the app has to be
+     on the bypass list too.
+   - Nothing that works as `Mivr` may merge because a status is green: whoever can write can push to an open branch and
+     set all four. Merge only the commit that was reviewed, by its sha, and look who set `Agent review`.
+
+   Check it with a pull request before relying on it: `Mivr` can merge one through the API
+   (`gh api -X PUT repos/SimpleSoftwareOrg/ai_rules_dart/pulls/<n>/merge -f sha=<head>`), and somebody with write
+   access cannot. The alternative to A is that only people who may have the token keep write access (Settings >
+   Collaborators and teams).
+5. A classic personal access token of `Mivr` (github.com/settings/tokens > Generate new token (classic)) with the
+   scopes `public_repo` and `workflow` and an expiry date; a fine-grained token cannot open pull requests on the
+   registry. **What it is worth:** it can write to every public repository that `Mivr` can write to, workflows
+   included, not only to this one and the fork. If the list of tokens offers "Configure SSO" for it, authorize it for
+   `SimpleSoftwareOrg`.
+6. The token as the secret `PUBLISH_TOKEN` of that environment, not of the repository:
+   `gh secret set PUBLISH_TOKEN --env release --repo SimpleSoftwareOrg/ai_rules_dart`, which asks for the value. Check:
+   `gh secret list --env release --repo SimpleSoftwareOrg/ai_rules_dart` names it, and `gh secret list` without
+   `--env` does not.
+7. The Google CLA for `19507580+Mivr@users.noreply.github.com`, the author of the registry commits
+   (cla.developers.google.com). Check: the `cla/google` check of the first registry pull request.
+8. `gh variable set AUTO_RELEASE_ENABLED --body true`. Check: the next "Auto release" run; its `decide` job says what
+   it chose and why. Watch the first floor pull request go through. `false` turns it off again; a release that already
+   runs goes on.
+9. After an automatic release of each module went through, and a person compared its archive with the tagged commit:
+   `gh variable set BCR_PUBLISH_ENABLED --body true`.
+
+Without the token the releases still run: the issue then asks a person to open and merge the floor pull request, with
+the link, and says that the registry step was skipped.
 
 ## Where CI runs
 
@@ -50,9 +177,8 @@ Dart CI on the branch, hosted runners, not just the sweep).
 
 ## Before the first tag
 
-The owner decides: the merge of the pull request to `main`; the version of each release; whether the registry pull
-requests are opened; whether `dart/runfiles` goes to pub.dev. A tag is made on `main`, on a commit that is
-already on it.
+For a release by hand the owner decides: the version; whether the registry pull request is opened; whether
+`dart/runfiles` goes to pub.dev. A tag is made on `main`, on a commit that is already on it.
 
 Check, for the commit `S` to tag (`gh run list --workflow dart-ci.yaml --commit S --json event,conclusion,url`):
 
@@ -114,8 +240,7 @@ Check, for the commit `S` to tag (`gh run list --workflow dart-ci.yaml --commit 
   those legs and no Linux job, so a check of one change runs nothing it does not need. A name that is no
   core leg fails the first job (`full_legs.sh`) before any Mac is asked for. **A partial run is never a proof.** Its run is
   titled `Flutter Full (partial: <legs>)`, the `Conclusion` job writes a PARTIAL RUN line to the summary and sets its
-  `partial` output, and `macos_skip.sh` (the nearest passing ancestor, and the nightly's skip), `release_gate.sh` and
-  `flutter-auto-release.yaml` leave every run with that title out, whatever its conclusion. A release still needs a whole
+  `partial` output, and `macos_skip.sh` (the nearest passing ancestor, and the nightly's skip) and `release_gate.sh` leave every run with that title out, whatever its conclusion. A release still needs a whole
   run on the tagged commit: the gate dispatches one when it finds none. `legs=macos` (what Flutter CI's `full` call passes)
   is partial too.
 - **The notes name the proof.** `dart-release.yaml` and `flutter-release.yaml` pass the gate's `macos-proof` output
@@ -139,7 +264,7 @@ Check, for the commit `S` to tag (`gh run list --workflow dart-ci.yaml --commit 
   Every failed job must be infrastructure for a rerun. No rerun starts with fewer than 30 minutes
   (`RELEASE_GATE_RETRY_MIN_MINUTES`) left before the 350-minute deadline. A failed push or nightly run on the tagged
   commit gets the same treatment before the gate dispatches a second run. Every decision is in the gate's log. To see the
-  decision without acting: `GH_TOKEN=... REPO=Mivr/ai_rules_dart bash rules_<module>/.github/workflows/release_gate.sh
+  decision without acting: `GH_TOKEN=... REPO=SimpleSoftwareOrg/ai_rules_dart bash rules_<module>/.github/workflows/release_gate.sh
   --dry-run <tag> <sha>` makes the read calls and says which job ids it would rerun.
 - **Manual recovery** for what the retry does not cover (the retries ran out, the deadline was too close, the gate
   failed in seconds because the latest run on the commit is red): rerun the failed jobs of the red run
@@ -174,7 +299,7 @@ the unpacked archive; a consumer workspace on `archive_override` blocks pasted f
 
 1. **Choose the version.** `cd rules_dart/tools && bazel run //release:release -- latest --module=rules_dart` prints
    the latest (`v0.28.3` until the first tag). With the list of published tags
-   (`gh api --paginate repos/Mivr/ai_rules_dart/releases --jq '.[] | select(.draft|not) | .tag_name' > published`),
+   (`gh api --paginate repos/SimpleSoftwareOrg/ai_rules_dart/releases --jq '.[] | select(.draft|not) | .tag_name' > published`),
    `bazel run //release:release -- next --module=rules_dart --to=S --published=$PWD/published` prints the version the
    commits suggest (`feat` or `!` bumps the minor). Preview the notes:
    `bazel run //changelog:changelog -- --tag rules_dart-v0.29.0`. A commit that touches both modules is in both notes.
@@ -182,16 +307,25 @@ the unpacked archive; a consumer workspace on `archive_override` blocks pasted f
 3. **Tag:** `gh workflow run dart-tag.yaml --ref main -f version=v0.29.0`. Do not push a tag by hand: that skips the
    checks of the tag job (on `main`, newer than the latest, not existing).
 4. **Automatic after the dispatch:** the tag job creates the annotated tag `rules_dart-v0.29.0` on the commit it
-   ran on and calls `dart-release.yaml`; its `gate` job waits for the proofs above; its `release` job (bazel-contrib's
-   reusable workflow) loads `rules_dart/` (`bazel build --nobuild //...`), runs `release_prep.sh`, uploads the
-   files, attests them and creates the GitHub release with the notes.
+   ran on and calls `dart-release.yaml`; its `gate` job checks that the tag names that commit and waits
+   for the proofs above; its `release` job (bazel-contrib's reusable workflow) stops unless the checkout is that
+   commit, loads `rules_dart/` (`bazel build --nobuild //...`), runs `release_prep.sh`, uploads the files,
+   attests them and creates the GitHub release with the notes.
 5. **A person checks the release:** it lists both archives and their attestations, and the notes start with an
    `archive_override` block. Paste that block into a fresh consumer (the README says how) and build.
-6. **Registry (the owner's decision).** `gh workflow run dart-publish.yaml -f tag_name=rules_dart-v0.29.0` opens a
-   draft pull request against `bazelbuild/bazel-central-registry` from the fork `Mivr/bazel-central-registry`, with
-   the entry for `rules_dart/` only (`module_roots: rules_dart`, `tag_prefix: rules_dart-v`, templates in
-   `.bcr/rules_dart/`). Mark it ready for review, wait for the registry's presubmit, and for the registry to serve
-   the version (a merged pull request is not a served module: resolve it from a clean consumer).
+6. **Registry (the owner's decision).** `gh workflow run dart-publish.yaml --ref main -f tag_name=rules_dart-v0.29.0`
+   opens a draft pull request against `bazelbuild/bazel-central-registry` from the fork `Mivr/bazel-central-registry`,
+   with the entry for `rules_dart/` only (`module_roots: rules_dart`, `tag_prefix: rules_dart-v`, templates in
+   `.bcr/rules_dart/` on `main`). It needs `PUBLISH_TOKEN` ([set up](#automatic-releases)); without it the run says
+   that it skipped. A job without the token first checks the tag and the release (`release_check.sh`). The entry
+   carries **no attestations**: the registry's check takes them only from reusable workflows that were called by a
+   `vX.Y.Z` tag, and the two we call are pinned to commits, because one of them holds the token. The registry does not
+   ask for them (its `docs/attestations.md`), but once a version there has them every later one must, so keep `attest:
+   false` until the release workflow is called by a tag too. The GitHub releases keep theirs. **The maintainer reads
+   it and marks it ready, for each version:** the registry takes that click as the maintainer's approval, so the
+   workflow never does it. The first entry of a module also needs a registry maintainer's review. Then wait for the
+   registry's presubmit, and for the registry to serve the version (a merged pull request is not a served module:
+   resolve it from a clean consumer).
 
 ## Prebuilt tools
 
@@ -207,7 +341,7 @@ for Flutter's):
 - The `tools` job of `dart-release.yaml` (and `flutter-release.yaml`) runs on each host platform the SDK tables list
   (`linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`, `windows-x64`), on that platform's runner:
   `bazel run //release:release -- tools build --module=<module> --platform=<p> --out=<dir>` builds the set twice
-  from the tag, in two consumer workspaces of the checkout with separate output bases and no cache, and writes
+  from the tagged commit, in two consumer workspaces of the checkout with separate output bases and no cache, and writes
   `tools-<p>.tar.gz` (and, for rules_dart, `pub_scanner-<p>.tar.gz`) only when the two builds agree byte for byte,
   with a sidecar `tools-<p>.json`. When they
   differ it writes only the sidecar, listing the files that differed, and that platform ships nothing: it builds
@@ -311,20 +445,29 @@ must then hold `<tag>/<file>`.
 
 7. **Automatic: the floor pull request.** The last job of `dart-release.yaml` (`floor-pr`, which calls
    `dart-floor-pr.yaml`) runs once the `release` job has published `rules_dart-v0.29.0`. It runs
-   `.github/workflows/floor_pr.sh 0.29.0`: `floor set 0.29.0` on `main`, a commit `chore(flutter): require
-   ai_rules_dart 0.29.0` with the trailer `Changelog: Requires `ai_rules_dart` 0.29.0 or newer`, a check by
-   `floor verify` that the commit is exactly that change, the branch `release/floor-0.29.0`, the pull request, and a
-   dispatch of `flutter-ci.yaml` on the branch. **A person merges the pull request; the workflow never does.**
+   `.github/workflows/floor_pr.sh 0.29.0`: a check that the release is our own, `floor set 0.29.0` on `main`, a commit
+   `chore(flutter): require ai_rules_dart 0.29.0` with the trailer `Changelog: Requires `ai_rules_dart` 0.29.0 or
+   newer`, a check by `floor verify` that the commit is exactly that change, the branch `release/floor-0.29.0` and the
+   pull request. With the automatic releases on, `auto-release.yaml` merges it (`floor_pr.sh --merge`); else a person
+   does. A second job with `PUBLISH_TOKEN` opens and merges it; it runs nothing but `gh`, because whatever runs in a
+   job can read the job's secrets, and looks again at the branch, the pull request and `main` first.
    - `floor verify --base=REF --head=REF X.Y.Z` writes the floor on a copy of `rules_flutter/` as REF has it and
      demands that the head changes exactly those files, as ordinary modified files, with exactly those bytes. A stray
      line or file fails it, the job refuses before it pushes anything, and nothing is opened.
-   - It uses the workflow's `GITHUB_TOKEN` (job permissions `contents`, `pull-requests`, `actions`: `write`); there is
-     no personal access token. A pull request opened with that token starts no `pull_request` workflow, and neither
-     does its branch's push, so the job dispatches Flutter CI on the branch itself; the run shows on the pull request.
-     Flutter Full is not dispatched: the merge commit's push to `main` runs it, and a floor commit is macOS-inert
-     (`.github/macos_inert_paths.txt`, shape `floor`), so the release gate takes the ancestor's Full proof. The
-     repository setting Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests" must be on.
-     If it is off, the job pushes the branch, dispatches CI and fails with a compare link: open the pull request there.
+   - Before the merge everything is proven again, on the head commit, with the tool of `main`: one commit with the
+     written message on top of `main`, `floor verify` on it and on what the merge makes of `main`, and a green
+     `pull_request` run of each workflow behind the required checks, the newest one, with no other pull request of the
+     branch into another base (GitHub does not say which one started a run). That proof stands for the agent's review
+     of this one kind of change, so the script sets `Agent review` itself. The header of `floor_pr.sh` has the
+     details.
+   - `PUBLISH_TOKEN` opens and merges it, so GitHub shows both as done by `Mivr`: GitHub Actions may not open pull
+     requests here, and a merge by its own token would start no CI on `main`. Without the token the branch is pushed
+     and the log has a link to open the pull request with; whoever opens it, the next run takes it from there.
+   - A pull request that a person closed stays closed, and the issue says so: reopen it, or delete its branch to have
+     it written again.
+   - After a tag pushed by hand there is no branch and no link: the release does not count as our own. Write the floor
+     by hand, below, when you have checked the release.
+   - When GitHub or Sigstore gave no answer about the release, the job fails and has done nothing: run it again.
    - A rerun does nothing and says so when `main` already has that floor (or a newer one) or the pull request is open;
      a branch left without a pull request is checked again and reused.
    - A failed `floor-pr` job turns the run of a good release red; read the job, the release is not affected.
@@ -355,19 +498,22 @@ must then hold `<tag>/<file>`.
 | Where it is | How to stop | How to undo |
 |---|---|---|
 | Before the tag | leave `RELEASES_ENABLED` unset, or `gh variable delete RELEASES_ENABLED` | nothing was done |
-| Tag job ran, gate waiting | `gh run cancel <run>`; set the variable to `false` | `git push origin :refs/tags/<tag>`. The tag has no release; its number stays used |
+| Tag job ran, gate waiting | `gh run cancel <run>`; set the variable to `false` | nothing: the tag has no release, and its number stays used (the tag ruleset refuses to delete it) |
 | Gate refused (a CI or Full run failed) | nothing runs after it | the tag stays without a release: fix on `main` and release the next number |
 | `release` job refused by GitHub's API rate limit (`release_prep.sh` asks anonymously: the reusable workflow passes it no token) | none needed: it waits for a reset at most an hour away (GitHub's limit window) (its log says `waiting <n> s for its reset`) and fails at once on a later one; `gh run cancel <run>` stops a wait | nothing was published: after the reset epoch its log names, `gh run rerun <run> --failed` |
-| GitHub release created | — | `gh release delete <tag> --cleanup-tag --yes` (the attestation entries stay in the public log). A consumer that already pinned the archive keeps working; release the next number |
+| GitHub release created | — | `gh release delete <tag> --yes` (the attestation entries stay in the public log); the tag stays, its number is used. A consumer that already pinned the archive keeps working; release the next number |
+| The issue says that a release "is not used", or that a tag is not on `main` (made by hand, or by somebody else) | nothing is released until it is settled | tag a version higher than it with the tag workflow, which works with the tag ruleset on; its release then counts. Or, when the number is absurd: switch the tag ruleset off, `gh release delete <tag> --cleanup-tag`, or `git push origin :refs/tags/<tag>` when there is no release, and switch the ruleset on again |
 | Registry pull request open | close it | a merged one is undone by yanking the version in the registry's `metadata.json`, not by deleting it |
 | Floor commit | `git revert` it before the `rules_flutter` tag | after the tag, release the next `rules_flutter` number |
 
 ## What a rehearsal cannot show
 
-Nothing here has run in GitHub Actions: the tag job, the gate with the new names, the reusable workflow at this
-layout, the attestations, the upload, the `publish-to-bcr` action with `module_roots`, the registry's presubmit on
-Windows and macOS and with Bazel 9.0.0 and `rolling`, and whether the actions' token may create a tag of this
-shape under the repository's rules. The first real tag is the first proof of those; watch it. For the prebuilt
-tools, only a real release shows: the `tools` job on the macOS, Windows and Linux arm64 runners (and whether each
-platform's builds are reproducible there), the upload of the job artifacts into the reusable workflow's build job,
-and a consumer on each of those platforms that builds no tool.
+The registry has no entry of either module yet, so these have not run: the `publish-to-bcr` action with `module_roots`
+and `PUBLISH_TOKEN`, and the registry's presubmit on Linux and Windows (its test module passes on macOS arm64 with
+Bazel 9.0.0, 9.x and `rolling` for `rules_dart` 0.45.0 and `rules_flutter` 0.50.0; `rules_dart` 0.44.0 and older fail
+there, issue 191). So the first that can be published are `rules_dart` 0.45.0, without attestations (the registry's
+own check refuses those of its archive), and the first `rules_flutter` with a floor of 0.45.0 or newer. Nor has
+`auto-release.yaml`: its scripts are tested offline and read the real repository, and its first run is the first proof
+of the YAML; watch it. For the prebuilt tools, only a real release shows: the `tools` job on the macOS, Windows and
+Linux arm64 runners (and whether each platform's builds are reproducible there), the upload of the job artifacts into
+the reusable workflow's build job, and a consumer on each of those platforms that builds no tool.

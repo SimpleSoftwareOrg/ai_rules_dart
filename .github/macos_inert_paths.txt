@@ -62,6 +62,11 @@ inert both .github/workflows/release_prep.sh
 inert both .github/workflows/release_prep_test.sh
 inert both .github/workflows/floor_pr.sh
 inert both .github/workflows/floor_pr_test.sh
+inert both .github/workflows/auto_release.sh
+inert both .github/workflows/auto_release_test.sh
+inert both .github/workflows/release_issue.sh
+inert both .github/workflows/release_check*.sh
+inert both .github/release_token_test.py
 inert both rules_dart/.github/workflows/release_gate.sh
 inert both rules_dart/.github/workflows/release_gate_test.sh
 inert both rules_flutter/.github/workflows/release_gate.sh
