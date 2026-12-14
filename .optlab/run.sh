@@ -5,6 +5,7 @@ set -euo pipefail
 mk_dart "$SCR/w" "$BASE" "$BASE/rules_dart/e2e/build_runner/pubspec.lock"
 (cd "$SCR/w" && bazel query 'labels(actual, @h0//:all)' >/dev/null)
 O=$(ob "$SCR/w"); SDK=$(ls -d "$O"/external/*dart+dart_linux-x64)
+format_head "$SDK"
 mkdir -p "$SCR/stage"
 for d in "$O"/external/*pub+h0__*; do
   n=${d##*__}; [ -d "$d/lib" ] || continue
