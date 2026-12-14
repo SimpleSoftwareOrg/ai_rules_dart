@@ -105,7 +105,7 @@ import 'package:front_end/src/api_prototype/file_system.dart';
 import 'package:front_end/src/api_prototype/incremental_kernel_generator.dart'
     show IncrementalCompilerResult;
 import 'package:front_end/src/api_unstable/compiler_state.dart'
-    show WorkerInputComponent;
+    show WorkerInputComponent, digestsEqual;
 import 'package:front_end/src/api_unstable/bazel_worker.dart' as fe;
 import 'package:kernel/ast.dart';
 import 'package:kernel/binary/ast_to_binary.dart';
@@ -1353,7 +1353,10 @@ class Compiler {
       final errors = <fe.CfeDiagnosticMessage>[];
       final fe.InitializedCompilerState? kept = moduleId != null
           ? module?.state
-          : _states.remove(stateKey);
+          : _withOutlines(_states.remove(stateKey), [
+              platform,
+              ...outlines,
+            ], inputDigests);
       // What the front end had loaded of each input, to count what it loads.
       final List<Object?>? before = timing == null
           ? null
@@ -1419,7 +1422,7 @@ class Compiler {
         );
         timing.lap('init');
       }
-      _keepOneOutlinePerLibrary(state, [platform, ...outlines]);
+      if (moduleId == null) _keepOutlines(state);
       state.options.onDiagnostic = (fe.CfeDiagnosticMessage message) {
         fe.printDiagnosticMessage(message, out.writeln);
         if (message.severity == fe.CfeSeverity.error) errors.add(message);
@@ -2040,7 +2043,6 @@ class Compiler {
             RecordingDefines(r.defines),
             trackNeededDillLibraries: true,
           );
-      _keepOneOutlinePerLibrary(state, [platform, ...outlines, ...seeds]);
       final compiler = state.incrementalCompiler!;
       final List<Uri> entries = [
         // The libraries, not the sources: a part file is not an entry.
@@ -3770,7 +3772,50 @@ class _ReferencedDecls extends RecursiveVisitor {
   }
 }
 
-/// Keeps the front end's cache of loaded outlines at one outline per library.
+/// Every outline a front end has loaded, with the one that holds each library.
+typedef _Outlines = ({Map<Uri, WorkerInputComponent> loaded, Map<Uri, Uri> of});
+
+/// The outlines each front end of the worker keeps, for as long as it lives.
+final _outlines = Expando<_Outlines>();
+
+/// [kept] with the outlines of [inputs] only, of all its front end has loaded.
+///
+/// The front end walks every library of every outline it is given back, twice
+/// for each request, so a worker that has served a thousand modules walked a
+/// thousand outlines for a module with one dependency.
+fe.InitializedCompilerState? _withOutlines(
+  fe.InitializedCompilerState? kept,
+  List<Uri> inputs,
+  Map<Uri, List<int>> digests,
+) {
+  if (kept == null) return null;
+  final _Outlines? all = _outlines[kept.incrementalCompiler!];
+  if (all == null) return kept;
+  final cache = <Uri, WorkerInputComponent>{
+    for (final Uri uri in inputs) uri: ?all.loaded[uri],
+  };
+  // The owner of each library is only read when an outline is loaded.
+  final bool loads = inputs.any(
+    (Uri uri) => !digestsEqual(cache[uri]?.digest, digests[uri]),
+  );
+  return fe.InitializedCompilerState(
+    kept.options,
+    kept.processedOpts,
+    workerInputCache: cache,
+    workerInputCacheLibs: {
+      if (loads)
+        for (final MapEntry(key: Uri uri, value: input) in cache.entries)
+          for (final Library library in input.component.libraries)
+            library.importUri: uri,
+    },
+    incrementalCompiler: kept.incrementalCompiler,
+    tags: kept.tags,
+    libraryToInputDill: kept.libraryToInputDill,
+  );
+}
+
+/// Keeps the outlines [state]'s front end loaded for this request beside those
+/// it had, one per library.
 ///
 /// Every outline the front end loads binds the shared references of its
 /// libraries (one per class, member and library, by canonical name) to its
@@ -3783,49 +3828,38 @@ class _ReferencedDecls extends RecursiveVisitor {
 /// check operator used on a null value" in `visitInternalSuperInitializer`;
 /// "No class info for ..." in the class hierarchy).
 ///
-/// The front end means to evict the older outline when it loads one that
-/// defines the same library, by the owner it records for each library
-/// (`InitializedCompilerState.workerInputCacheLibs`). But when it evicts one,
-/// it records no owner for the library it loaded
-/// (`initializeIncrementalCompiler` in the SDK's
+/// A worker sees one library under several URIs whenever a build has one
+/// module in two configurations with the same target and environment
+/// (`bazel-out/k8-dbg` and `bazel-out/k8-dbg-ST-<hash>`; a tool's module and
+/// the target's), and Bazel hands such requests to one worker in any order.
+/// The front end evicts the older outline itself only among those it is given
+/// and not every time (`initializeIncrementalCompiler` in the SDK's
 /// `pkg/front_end/lib/src/api_unstable/modular_incremental_compilation.dart`,
-/// the same at 3.13.5 and on `main` in November 2026), so the next outline of
-/// that library, loaded from a third URI, evicts nothing. A worker sees one
-/// library under several URIs whenever a build has one module in two
-/// configurations with the same target and environment (`bazel-out/k8-dbg`
-/// and `bazel-out/k8-dbg-ST-<hash>`; a tool's module and the target's), and
-/// Bazel hands such requests to one worker in any order.
-///
-/// So after every initialization: each cached outline that is not an input
-/// of this request and defines a library an input defines is dropped (the
-/// inputs own the references now), and the owner of every cached library is
-/// recorded again from what stays.
-void _keepOneOutlinePerLibrary(
-  fe.InitializedCompilerState state,
-  List<Uri> inputs,
-) {
-  final cache = state.workerInputCache!;
-  final Set<Uri> current = inputs.toSet();
-  final defined = <Uri>{
-    for (final Uri uri in current)
-      if (cache[uri] case final input?)
-        for (final Library library in input.component.libraries)
-          library.importUri,
-  };
-  cache.removeWhere(
-    (Uri uri, input) =>
-        !current.contains(uri) &&
-        input.component.libraries.any(
-          (Library library) => defined.contains(library.importUri),
-        ),
+/// the same at 3.13.5 and on `main` in November 2026), so it is done here: an
+/// outline that holds a library of one that was just loaded is dropped.
+void _keepOutlines(fe.InitializedCompilerState state) {
+  final _Outlines all = _outlines[state.incrementalCompiler!] ??= (
+    loaded: {},
+    of: {},
   );
-  state.workerInputCacheLibs!
-    ..clear()
-    ..addAll({
-      for (final MapEntry(key: Uri uri, value: input) in cache.entries)
-        for (final Library library in input.component.libraries)
-          library.importUri: uri,
-    });
+  void drop(Uri uri) {
+    final WorkerInputComponent? old = all.loaded.remove(uri);
+    if (old == null) return;
+    for (final Library library in old.component.libraries) {
+      if (all.of[library.importUri] == uri) all.of.remove(library.importUri);
+    }
+  }
+
+  for (final MapEntry(key: Uri uri, value: input)
+      in state.workerInputCache!.entries) {
+    if (identical(all.loaded[uri], input)) continue;
+    drop(uri);
+    for (final Library library in input.component.libraries) {
+      if (all.of[library.importUri] case final Uri older) drop(older);
+      all.of[library.importUri] = uri;
+    }
+    all.loaded[uri] = input;
+  }
 }
 
 /// [path] with `/` between its segments, as Bazel writes an exec path on

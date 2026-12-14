@@ -196,7 +196,7 @@ copies: storing those once needs a different mechanism (Bazel cannot declare fil
 ## Limits and what is next
 
 - The carried copies live at a path of their carrier, so a worker that sees one module through two carriers parses it
-  twice and evicts the older copy (`_keepOneOutlinePerLibrary`). A worker-owned content-addressed copy would give each
+  twice and evicts the older copy (`_keepOutlines`). A worker-owned content-addressed copy would give each
   module one path; not done.
 - Disk and clean-build cost grow with the length of the signature-reach chain (below). It is zero where no signature
   names a dependency.
