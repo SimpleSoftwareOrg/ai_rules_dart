@@ -78,6 +78,7 @@ load(
     "LAYERING_FEATURE",
     "add_package_records",
     "direct_packages",
+    "edge_pairs",
     "lib_has_cross",
     "lib_kernel_base",
     "lib_kernel_facade",
@@ -88,6 +89,7 @@ load(
     "lib_owns_compatible",
     "library_module_inputs",
     "own_packages",
+    "owned_pairs",
 )
 load(
     "//dart/private:kernel_params.bzl",
@@ -1606,12 +1608,12 @@ def _closure_scan(dep_kernels):
 
     def edges():
         if "edges" not in memo:
-            memo["edges"] = edges_depset.to_list()
+            memo["edges"] = edge_pairs(edges_depset)
         return memo["edges"]
 
     return struct(
         kernels = dep_kernels,
-        owned = depset(transitive = [k.owned for k in dep_kernels]).to_list(),
+        owned = owned_pairs(depset(transitive = [k.owned for k in dep_kernels])),
         edges = edges,
     )
 
