@@ -10,7 +10,7 @@ names the project and the feature (`_problems`).
 """
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("@rules_java//java:defs.bzl", "java_binary", "java_import", "java_library", "java_plugin")
+load("@rules_java//java:defs.bzl", "java_binary", "java_library", "java_plugin")
 load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain", "kt_kotlinc_options", "kt_ksp_plugin")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
 load("//flutter/private:flutter_android_application.bzl", "flutter_android_bundle")
@@ -27,6 +27,7 @@ load(
     "rdf_dex_archive",
     "rdf_dex_merge",
     "rdf_gradle_aar",
+    "rdf_jars",
     "rdf_l8",
     "rdf_manifest_merge",
     "rdf_native_assets",
@@ -678,7 +679,7 @@ def android_model_hub_targets(name, model, info):
     # The Android SDK: platforms and the NDK's strip.
     sdks = {p["compile_sdk"]: True for p in model["projects"].values()}
     for s in sdks:
-        java_import(name = "android_jar_" + s, jars = ["sdk/platforms/%s/android.jar" % s], neverlink = True)
+        rdf_jars(name = "android_jar_" + s, jars = ["sdk/platforms/%s/android.jar" % s], neverlink = True)
     native.exports_files(["sdk/platforms/%s/android.jar" % s for s in sdks])
     for s in sdks:
         native.filegroup(
@@ -712,7 +713,7 @@ def android_model_hub_targets(name, model, info):
             if module not in tool_modules:
                 tool_modules[module] = True
                 tool_jars.append(_artifact_jar(a))
-    java_import(name = "tool_libs", jars = tool_jars)
+    rdf_jars(name = "tool_libs", jars = tool_jars)
     java_library(
         name = "tool_lib",
         srcs = [Label("//flutter/private/android_model/tools:" + s) for s in _TOOL_SOURCES],
@@ -790,7 +791,7 @@ def android_model_hub_targets(name, model, info):
         repo = "@" + artifact_repo(path)
         aar = a.get("aar")
         if _has_jar(a):
-            java_import(name = t, jars = [repo + "//:jar"])
+            rdf_jars(name = t, jars = [repo + "//:jar"])
             for config, vs in configs.items():
                 av = vs[0]
                 rdf_dex(
