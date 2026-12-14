@@ -140,13 +140,9 @@ def _compile(added, runs, **kw):
     )
     options = struct(
         defines = [],
-        exclude_non_sources = True,
         droppable = kwargs["droppable"],
         target = "flutter",
         platform_dill = None,
-        libraries_json = None,
-        libraries_platform = None,
-        extra_libraries = [],
         scheme = APP_SCHEME,
         extra_frontend_flags = [],
         unused_inputs = kwargs["unused_inputs"],

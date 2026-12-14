@@ -2,31 +2,6 @@
 
 visibility(["//flutter/..."])
 
-def is_valid_bundle_id(bundle_id):
-    """Check if a bundle_id is a well-formed reverse-DNS identifier.
-
-    Requires at least 2 dot-separated segments, no leading/trailing dots,
-    no consecutive dots, and only alphanumeric, '.', and '-' characters.
-
-    Args:
-        bundle_id: The bundle identifier string to check.
-
-    Returns:
-        True if the bundle_id is valid, False otherwise.
-    """
-    if len(bundle_id) == 0:
-        return False
-    if bundle_id[0] == "." or bundle_id[-1] == ".":
-        return False
-    if ".." in bundle_id:
-        return False
-    if "." not in bundle_id:
-        return False
-    for c in bundle_id.elems():
-        if not (c.isalpha() or c.isdigit() or c in ".-"):
-            return False
-    return True
-
 # Swift keywords that cannot be used bare as a module name. `import <keyword>`
 # and `<keyword>.SomeClass` both fail to parse, so a target so named would
 # produce a runner that cannot be imported or referenced from an Info.plist.

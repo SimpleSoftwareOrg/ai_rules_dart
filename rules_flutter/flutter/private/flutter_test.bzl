@@ -64,7 +64,6 @@ load(
 load("//flutter/private:code_assets.bzl", "FLUTTER_CODE_ASSETS_ATTRS", "flutter_code_assets")
 load(
     "//flutter/private:common.bzl",
-    "COPY_TO_DIRECTORY_TOOLCHAINS",
     "FLUTTER_APPLICATION_ATTRS",
     "FLUTTER_DEPS_DOC",
     "LIBRARY_TAGS_TOOL_ATTR",
@@ -580,7 +579,7 @@ flutter_test = rule(
     test = True,
     toolchains = [
         "@rules_flutter//flutter:toolchain_type",
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS + [
+    ] + [
         t
         for t in LAYERING_CHECK_TOOLCHAINS
         if t not in MODULAR_KERNEL_TOOLCHAINS

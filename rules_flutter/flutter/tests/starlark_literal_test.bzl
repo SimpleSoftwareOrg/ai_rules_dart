@@ -19,10 +19,7 @@ load(
 )
 load(
     "//flutter/private:starlark_literal.bzl",
-    "check_spoke_file_name",
     "decode_starlark_escapes",
-    "spoke_file_name_error",
-    "spoke_file_name_problem",
     "starlark_string_literal",
 )
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
@@ -49,83 +46,6 @@ def _literal_round_trip_test_impl(ctx):
     return unittest.end(env)
 
 literal_round_trip_test = unittest.make(_literal_round_trip_test_impl)
-
-def _odd_name_error_names_all_three_test_impl(ctx):
-    """Each refused class names the package, the declaring entry, the file."""
-    env = unittest.begin(ctx)
-
-    for entry, bad in [
-        ("assets/", "assets/a:b.txt"),
-        ("assets/", "assets/back\\slash.txt"),
-        ("assets/", "assets/both\"and\\mix.txt"),
-        ("assets/", "assets/has\nnewline.txt"),
-        ("assets/", "assets/has\rcarriage.txt"),
-        ("assets/", "assets/has\ttab.txt"),
-        ("assets/", "/leading/slash.txt"),
-        ("assets/", "assets//double/slash.txt"),
-        ("assets/", "assets/./dot/seg.txt"),
-        ("assets/", "assets/../up/seg.txt"),
-        ("assets/", "trailing/slash/"),
-        ("assets/", ""),
-    ]:
-        err = spoke_file_name_error("mypkg", entry, bad)
-        asserts.true(env, "mypkg" in err, err)
-        asserts.true(env, entry in err, err)
-        asserts.true(env, starlark_string_literal(bad) in err, err)
-
-    return unittest.end(env)
-
-odd_name_error_names_all_three_test = unittest.make(
-    _odd_name_error_names_all_three_test_impl,
-)
-
-def _refused_classes_fail_closed_test_impl(ctx):
-    """The check refuses each Bazel-rejected class and passes the rest."""
-    env = unittest.begin(ctx)
-
-    for bad in [
-        "assets/a:b.txt",
-        "assets/back\\slash.txt",
-        "assets/both\"and\\mix.txt",
-        "assets/has\nnewline.txt",
-        "assets/has\rcarriage.txt",
-        "assets/has\ttab.txt",
-        "/leading/slash.txt",
-        "assets//double/slash.txt",
-        "assets/./dot/seg.txt",
-        "assets/../up/seg.txt",
-        "trailing/slash/",
-        "",
-    ]:
-        asserts.true(env, spoke_file_name_problem(bad) != "", bad)
-    for good in ['assets/say"hi.txt', "assets/note.txt", "."]:
-        asserts.equals(env, "", spoke_file_name_problem(good), good)
-
-    return unittest.end(env)
-
-refused_classes_fail_closed_test = unittest.make(
-    _refused_classes_fail_closed_test_impl,
-)
-
-def _ordinary_name_passes_test_impl(ctx):
-    """Bazel-accepted names (including quotes) pass the fetch-time check."""
-    env = unittest.begin(ctx)
-
-    for good in [
-        "assets/note.txt",
-        'assets/say"hi.txt',
-        ".",
-        "assets/100%.txt",
-        "assets/star*name.txt",
-        "assets/space name.txt",
-        "assets/$HOME.txt",
-        "assets/café.txt",
-    ]:
-        asserts.equals(env, None, check_spoke_file_name("p", "assets/", good), good)
-
-    return unittest.end(env)
-
-ordinary_name_passes_test = unittest.make(_ordinary_name_passes_test_impl)
 
 def _odd_names_render_escaped_test_impl(ctx):
     """A quote name renders escaped in generated spokes, never spliced raw.
@@ -251,9 +171,6 @@ def starlark_literal_test_suite(name):
     small_unittest_suite(
         name,
         literal_round_trip_test,
-        odd_name_error_names_all_three_test,
-        refused_classes_fail_closed_test,
-        ordinary_name_passes_test,
         odd_names_render_escaped_test,
         decode_simple_escapes_test,
         decode_code_point_escapes_test,

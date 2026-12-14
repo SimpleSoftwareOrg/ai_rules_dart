@@ -27,7 +27,6 @@ load(
 )
 load(
     "//flutter/private:common.bzl",
-    "COPY_TO_DIRECTORY_TOOLCHAINS",
     "FLUTTER_DEPS_DOC",
     "merge_dart_defines",
     "resolve_flutter_sdk_info",
@@ -484,6 +483,12 @@ _INTEGRATION_TEST_ATTRS["_web_sdk"] = attr.label(
     default = Label("@flutter_web_sdk//:web_sdk"),
     cfg = "exec",
 )
+_INTEGRATION_TEST_ATTRS["_web_guard_tool"] = attr.label(
+    doc = "Guard tool that runs the web compile confined to its staged sources.",
+    default = Label("//flutter/private/tools:web_guard"),
+    executable = True,
+    cfg = "exec",
+)
 _INTEGRATION_TEST_ATTRS["_web_template_tool"] = attr.label(
     doc = "The `web_template` tool that substitutes the web bootstrap templates.",
     default = Label("//flutter/private/tools:web_template"),
@@ -515,7 +520,7 @@ _flutter_integration_test = rule(
             "@rules_flutter//flutter/private:material_icons_toolchain_type",
             mandatory = False,
         ),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS + MODULAR_KERNEL_TOOLCHAINS,
+    ] + MODULAR_KERNEL_TOOLCHAINS,
     doc = "Compiles a Flutter app with an in-app integration test and runs it on the web platform.",
 )
 

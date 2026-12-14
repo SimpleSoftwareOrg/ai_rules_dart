@@ -650,26 +650,3 @@ flutter_pub_packages = rule(
         ),
     },
 )
-
-def bundle_shader_sources(ctx):
-    """The app's own shaders, for the dev tool: `{bundle key: [workspace path]}`.
-
-    A shader the pubspec lists is a `.frag` among `pubspec_srcs`; its bundle
-    key is its path under the project directory, as the Flutter tool keys it.
-    The dev tool watches these and has the app reload a shader that changed.
-
-    Args:
-      ctx: The rule context; its rule has `BUNDLE_ATTRS`.
-
-    Returns:
-      The bundle-key-to-source-paths map.
-    """
-    if not ctx.file.pubspec:
-        return {}
-    project = _dir_short_path(ctx.file.pubspec)
-    prefix = project + "/" if project else ""
-    return {
-        f.short_path[len(prefix):]: [f.short_path] if f.is_source and not f.short_path.startswith("../") else []
-        for f in ctx.files.pubspec_srcs
-        if f.extension == "frag" and f.short_path.startswith(prefix)
-    }

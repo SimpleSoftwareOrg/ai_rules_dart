@@ -311,61 +311,6 @@ def make_macos_registrant_content(plugins):
     lines.append("")
     return "\n".join(lines)
 
-def make_android_registrant_content(plugins, java_package = "io.flutter.plugins"):
-    """Generate Java source for Android plugin registration.
-
-    Mirrors `flutter pub get`'s `GeneratedPluginRegistrant.java`. Each
-    plugin's Java/Kotlin class is registered against the FlutterEngine
-    by constructing it and adding it to the engine's plugin set. The
-    fully-qualified class name comes from `flutter.plugin.platforms.
-    android.package` + `pluginClass`.
-
-    Args:
-        plugins: List of plugin structs (must include `package` and
-            `plugin_class` from _collect_native_plugins for "android").
-        java_package: Java package for the GeneratedPluginRegistrant
-            class itself. Defaults to `io.flutter.plugins` to match
-            flutter_tools' convention.
-
-    Returns:
-        String of Java source code for GeneratedPluginRegistrant.java.
-    """
-    native_plugins = _ensure_native_plugins(plugins, "android")
-    lines = [
-        "// GENERATED — do not edit.",
-        "package %s;" % java_package,
-        "",
-        "import androidx.annotation.Keep;",
-        "import androidx.annotation.NonNull;",
-        "import io.flutter.Log;",
-        "import io.flutter.embedding.engine.FlutterEngine;",
-        "",
-        "@Keep",
-        "public final class GeneratedPluginRegistrant {",
-        '  private static final String TAG = "GeneratedPluginRegistrant";',
-        "  public static void registerWith(@NonNull FlutterEngine flutterEngine) {",
-    ]
-    for p in native_plugins:
-        # A guessed package names a class that does not exist, and the
-        # registrant then fails to compile saying only that.
-        java_pkg = getattr(p, "package", "")
-        if not java_pkg:
-            fail(
-                "plugin %s registers %s on Android but names no Java " % (p.name, p.plugin_class) +
-                "package: set `android_package` on its flutter_plugin (or " +
-                "`android.package` in `plugin_platforms_json`).",
-            )
-        fqcn = "%s.%s" % (java_pkg, p.plugin_class)
-        lines.append("    try {")
-        lines.append("      flutterEngine.getPlugins().add(new %s());" % fqcn)
-        lines.append("    } catch (Exception e) {")
-        lines.append('      Log.e(TAG, "Error registering plugin %s, %s", e);' % (p.name, fqcn))
-        lines.append("    }")
-    lines.append("  }")
-    lines.append("}")
-    lines.append("")
-    return "\n".join(lines)
-
 def make_ios_registrant_content(plugins):
     """Generate Swift source for iOS native plugin registration.
 
@@ -561,20 +506,6 @@ import Flutter
 }
 """
 
-_EMPTY_ANDROID_REGISTRANT = """\
-// GENERATED — no native plugins.
-package io.flutter.plugins;
-
-import androidx.annotation.Keep;
-import androidx.annotation.NonNull;
-import io.flutter.embedding.engine.FlutterEngine;
-
-@Keep
-public final class GeneratedPluginRegistrant {
-  public static void registerWith(@NonNull FlutterEngine flutterEngine) {}
-}
-"""
-
 _LINUX_REGISTRANT_HEADER = """\
 #ifndef GENERATED_PLUGIN_REGISTRANT_
 #define GENERATED_PLUGIN_REGISTRANT_
@@ -625,7 +556,7 @@ def generate_native_plugin_registrant(ctx, plugins, target_platform, exclude_plu
         ctx: The rule context of the rule implementation that calls this helper.
         plugins: List of plugin structs.
         target_platform: Platform string ("linux", "windows", "macos",
-            "ios", "android").
+            "ios").
         exclude_plugins: Plugin module names to omit from the registrant.
             A name that is not a native plugin for the platform is an
             error, listing the valid names.
@@ -648,19 +579,10 @@ def generate_native_plugin_registrant(ctx, plugins, target_platform, exclude_plu
     elif target_platform == "ios":
         content = make_ios_registrant_content(native_plugins) if native_plugins else _EMPTY_IOS_REGISTRANT
         ext = ".swift"
-    elif target_platform == "android":
-        content = make_android_registrant_content(native_plugins) if native_plugins else _EMPTY_ANDROID_REGISTRANT
-
-        # Android needs the file in a `io/flutter/plugins/` subdir, the
-        # Java package layout; the caller places it accordingly.
-        ext = ".java"
     else:
         return None
 
-    if target_platform == "android":
-        registrant = ctx.actions.declare_file(ctx.label.name + "/io/flutter/plugins/GeneratedPluginRegistrant.java")
-    else:
-        registrant = ctx.actions.declare_file(ctx.label.name + "_native_plugin_registrant" + ext)
+    registrant = ctx.actions.declare_file(ctx.label.name + "_native_plugin_registrant" + ext)
     ctx.actions.write(registrant, content)
     return registrant
 

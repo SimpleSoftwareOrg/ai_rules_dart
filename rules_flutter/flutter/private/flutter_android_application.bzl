@@ -76,8 +76,6 @@ _android_platform_transition = transition(
     ],
 )
 
-android_platform_transition = _android_platform_transition
-
 def _copy_assets_with_kernel(ctx, flutter_assets, kernel_dill, flutter_sdk_info):
     """Copy flutter_assets and add kernel_blob.bin + VM snapshots for debug mode.
 

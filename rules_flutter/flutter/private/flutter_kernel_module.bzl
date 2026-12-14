@@ -853,13 +853,9 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
     return struct(
         defines = env.defines + extra_defines,
         define_file = env.flagfile,
-        exclude_non_sources = True,
         droppable = droppable,
         target = "flutter",
         platform_dill = platform_dill,
-        libraries_json = None,
-        libraries_platform = None,
-        extra_libraries = ["ui", "nativewrappers"],
         scheme = APP_SCHEME,
         extra_frontend_flags = frontend_flags,
         native_assets = native_assets,

@@ -8,7 +8,7 @@ flutter_application, flutter_android_bundle, and flutter_ios_application.
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs", "derive_lib_root", "hook_errors", _COPY_TO_DIRECTORY_TOOLCHAINS = "COPY_TO_DIRECTORY_TOOLCHAINS")
-load("//flutter:providers.bzl", "FlutterNativeLibraryInfo", _resolve_exec_dart = "resolve_exec_dart", _resolve_exec_dart_vm = "resolve_exec_dart_vm", _resolve_flutter_sdk_info = "resolve_flutter_sdk_info")
+load("//flutter:providers.bzl", "FlutterNativeLibraryInfo", _resolve_exec_dart_vm = "resolve_exec_dart_vm", _resolve_flutter_sdk_info = "resolve_flutter_sdk_info")
 load("//flutter/private:app_entrypoint.bzl", "AGENT_DIR", "APP_SCHEME", "agent_layout_path", "app_scheme_location", "compile_kernel_package_config", "resolve_kernel_entrypoint", "synthesize_app_package")
 load(
     "//flutter/private:flutter_compile.bzl",
@@ -45,7 +45,6 @@ visibility(["//flutter/..."])
 
 COPY_TO_DIRECTORY_TOOLCHAINS = _COPY_TO_DIRECTORY_TOOLCHAINS
 detect_target_platform = _detect_target_platform
-resolve_exec_dart = _resolve_exec_dart
 resolve_exec_dart_vm = _resolve_exec_dart_vm
 resolve_flutter_sdk_info = _resolve_flutter_sdk_info
 DEFINES_FILES_APPLICATION_ATTRS = _DEFINES_FILES_APPLICATION_ATTRS
@@ -677,47 +676,6 @@ def android_elf_machine_for_abi(abi):
     """
     return _android_abi(abi).elf_machine
 
-def host_target_arch(ctx, flutter_sdk_info):
-    """Best-effort target architecture string for Native Assets.
-
-    The toolchain's `target_arch` is set on cross-compilation toolchains
-    but empty for native builds. For native builds we infer from
-    `bin_dir` path. Returns one of `arm64`, `x64`, `arm`, or "" if
-    unknown. The empty string causes the Native Assets manifest to omit
-    the target section, which is still valid for the engine.
-
-    Args:
-      ctx: Rule context — used only for `ctx.bin_dir`.
-      flutter_sdk_info: `FlutterSdkInfo` from the toolchain. Carries the
-        `target_arch` field, which when set wins over the heuristic.
-
-    Returns:
-      A lowercase architecture string (`arm64`, `x64`, `arm`) or "" when
-      neither the toolchain nor the bin_dir hint at a known arch.
-    """
-    if flutter_sdk_info.target_arch:
-        return flutter_sdk_info.target_arch
-
-    # Heuristic: parse the bazel-out output dir for cpu hints. The bin_dir
-    # path looks like `bazel-out/<cpu>-<mode>/bin`. Match the same `cpu`
-    # values rules_flutter assumes elsewhere. Windows cpu names put the
-    # arch first (`x64_windows`, `arm64_windows`), so match those before
-    # the suffix-style patterns.
-    bin_dir = ctx.bin_dir.path
-    if "arm64_windows" in bin_dir:
-        return "arm64"
-    if "x64_windows" in bin_dir:
-        return "x64"
-    if "darwin_arm64" in bin_dir or "_arm64" in bin_dir:
-        return "arm64"
-    if "darwin_x86_64" in bin_dir or "_x86_64" in bin_dir or "_amd64" in bin_dir or "k8" in bin_dir:
-        return "x64"
-    if "darwin_x64" in bin_dir or "_x64" in bin_dir:
-        return "x64"
-    if "armv7" in bin_dir or "arm-" in bin_dir:
-        return "arm"
-    return ""
-
 # Shared platform constraint attrs used by rules that need to check target platform.
 PLATFORM_CONSTRAINT_ATTRS = {
     "_macos_constraint": attr.label(
@@ -741,7 +699,7 @@ PLATFORM_CONSTRAINT_ATTRS = {
         default = "@platforms//os:android",
     ),
     # CPU alongside OS, read from the resolved platform rather than parsed
-    # out of `ctx.bin_dir` the way `host_target_arch` still does.
+    # out of `ctx.bin_dir`.
     "_arm64_constraint": attr.label(
         doc = "ARM64 CPU constraint value, matched against the target platform alongside the OS.",
         default = "@platforms//cpu:arm64",
@@ -811,12 +769,6 @@ KERNEL_COMPILE_ATTRS = {
     "_kernel_filter_tool": attr.label(
         doc = "Guard tool that runs the kernel compile only after its sources pass the declared-inputs check.",
         default = Label("//flutter/private/tools:kernel_filter"),
-        executable = True,
-        cfg = "exec",
-    ),
-    "_web_guard_tool": attr.label(
-        doc = "Guard tool that runs the web compile confined to its staged sources.",
-        default = Label("//flutter/private/tools:web_guard"),
         executable = True,
         cfg = "exec",
     ),

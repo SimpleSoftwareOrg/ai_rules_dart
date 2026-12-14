@@ -22,7 +22,6 @@ load(
 )
 load(
     "//flutter/private:common.bzl",
-    "COPY_TO_DIRECTORY_TOOLCHAINS",
     "FLUTTER_DEPS_DOC",
     "compute_desktop_bundle_copies",
     "make_desktop_bundle_artifacts",
@@ -400,7 +399,7 @@ _flutter_linux_integration_test = rule(
             "@rules_dart//dart:exec_tools_toolchain_type",
             mandatory = False,
         ),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS + MODULAR_KERNEL_TOOLCHAINS,
+    ] + MODULAR_KERNEL_TOOLCHAINS,
     doc = "Compiles a Flutter Linux desktop app with an in-app integration test and runs it headlessly under Xvfb.",
 )
 

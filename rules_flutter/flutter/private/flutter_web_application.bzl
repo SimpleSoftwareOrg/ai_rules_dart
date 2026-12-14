@@ -694,6 +694,12 @@ _WEB_APPLICATION_ATTRS["deps"] = attr.label_list(
     aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
 )
 _WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS | LAYERING_CHECK_ATTRS | BUNDLE_ATTRS)
+_WEB_APPLICATION_ATTRS["_web_guard_tool"] = attr.label(
+    doc = "Guard tool that runs the web compile confined to its staged sources.",
+    default = Label("//flutter/private/tools:web_guard"),
+    executable = True,
+    cfg = "exec",
+)
 
 # Reaches the analysis closure only — see `analyzable_info` in the impl. No
 # BUILD file names it and no compile action's inputs change.

@@ -739,8 +739,6 @@ def _overlay_template(ctx, root_label, package_name, version, lang_version, labe
             )
     return ""
 
-resolve_overlay_template = _overlay_template
-
 def _resolve_overlay(ctx, overlay_root_label, package_name, version, language_version, dep_labels):
     """Resolve the top-level BUILD.bazel.tpl overlay.
 

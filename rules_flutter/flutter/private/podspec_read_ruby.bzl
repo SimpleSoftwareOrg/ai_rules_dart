@@ -455,18 +455,6 @@ def _step_code(ctx):
     ctx["at_bol"] = False
     _scan_word_or_punct(ctx)
 
-def lex_podspec(content):
-    """Tokenize a `.podspec` file into a flat list of line-stamped tokens.
-
-    Args:
-        content: Full `.podspec` text string.
-
-    Returns:
-        List of token structs with `kind`, `text`, `raw`, `line`, `start`,
-        `end`, `interp`, and `words`.
-    """
-    return lex_podspec_checked(content).tokens
-
 def lex_podspec_checked(content):
     """Tokenize a `.podspec` file and report any construct left open at end of input.
 
@@ -474,7 +462,7 @@ def lex_podspec_checked(content):
         content: Full `.podspec` text string.
 
     Returns:
-        `struct(tokens, error)`: the token list (see `lex_podspec`) and either
+        `struct(tokens, error)`: the token list (`kind`, `text`, `raw`, `line`, `start`, `end`, `interp`, `words`) and either
         `None` or `struct(what, line)` naming the first unterminated string,
         regex, percent literal, heredoc, or `=begin` block comment.
     """

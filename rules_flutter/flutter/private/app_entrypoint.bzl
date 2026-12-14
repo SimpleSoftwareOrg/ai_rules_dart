@@ -137,20 +137,6 @@ def in_place_roots(ctx, files):
         roots[location.root] = True
     return roots.keys() + ["."]
 
-def with_root(roots, root):
-    """`roots` with `root` appended unless it is None or already there.
-
-    Args:
-        roots: Exec-root-relative directories (`""` for the exec root).
-        root: One more, or None.
-
-    Returns:
-        A new list: `roots` followed by `root` when `root` is set and not already present.
-    """
-    if root == None or root in roots:
-        return list(roots)
-    return list(roots) + [root]
-
 def app_main_location(package_name, lib_root, main):
     """The URI the app's `main` is compiled under, everywhere it is compiled.
 
@@ -661,41 +647,6 @@ def app_main_package_uri(package_name, lib_root, main_short_path):
     if not rel:
         return None
     return "package:%s/%s" % (package_name, rel)
-
-def app_scheme_sources(package_name, lib_root, main, srcs):
-    """The files the dev loop reloads under `APP_SCHEME`, by workspace path.
-
-    Empty for a `main` with a `package:` URI. Otherwise the `main` and every
-    first-party source in `srcs` outside the package's `lib/` — the only files
-    outside a package the app can read, since the build's compile sees nothing
-    it does not declare. The dev loop keys an edit to one of them by this URI;
-    without the list, an edit to a file outside every `lib/` maps to nothing
-    and a reload drops it.
-
-    Only source files in this repository: a generated file is rewritten by a
-    build, not edited, and a file in another repository is not in the
-    workspace the dev loop watches.
-
-    Args:
-        package_name: The app's Dart package name, or `""`.
-        lib_root: The app's library root, from `derive_lib_root`.
-        main: The app's `main` `File`.
-        srcs: The app's own `srcs` `File`s.
-
-    Returns:
-        A list of `{"path": <workspace-relative path>, "uri": <APP_SCHEME URI>}`.
-    """
-    if app_main_package_uri(package_name, lib_root, main.short_path):
-        return []
-    prefix = package_lib_prefix(lib_root)
-    out = []
-    for f in [main] + [s for s in srcs if s != main]:
-        if not f.is_source or f.short_path.startswith("../"):
-            continue
-        if package_name and f.short_path.startswith(prefix):
-            continue
-        out.append({"path": f.short_path, "uri": app_scheme_location(f).uri})
-    return out
 
 def resolve_kernel_entrypoint(ctx, package_name, lib_root):
     """Resolve the application kernel entrypoint: the user's own `main`.

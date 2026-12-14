@@ -28,7 +28,6 @@ load(
 )
 load(
     "//flutter/private:common.bzl",
-    "COPY_TO_DIRECTORY_TOOLCHAINS",
     "DEFINES_FILES_APPLICATION_ATTRS",
     "FLUTTER_DEPS_DOC",
     "KERNEL_COMPILE_ATTRS",
@@ -368,7 +367,7 @@ _flutter_android_integration_app = rule(
             "@rules_dart//dart:exec_tools_toolchain_type",
             mandatory = False,
         ),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS + MODULAR_KERNEL_TOOLCHAINS,
+    ] + MODULAR_KERNEL_TOOLCHAINS,
     doc = "Compiles a Flutter Android application with an in-app integration test bootstrap.",
 )
 

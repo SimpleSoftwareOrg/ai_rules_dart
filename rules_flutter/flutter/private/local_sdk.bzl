@@ -343,24 +343,6 @@ def copy_local_file(repository_ctx, sdk_bin, src, dst, what, executable):
     if result.return_code != 0:
         fail(copy_failed_message(src, what, result.stderr.strip()))
 
-def copy_local_text_file(repository_ctx, src, dst_rel, what):
-    """Stages one UTF-8 text SDK file as a repo-owned copy in pure Starlark.
-
-    For trimmed SDK fixtures that carry no bundled Dart VM. The source is
-    watched, so an SDK edit refetches the repository.
-
-    Args:
-        repository_ctx: The repository rule context.
-        src: Absolute source path string inside the local SDK.
-        dst_rel: Destination path relative to the repository root.
-        what: Human-readable description for the failure message.
-    """
-    src_path = repository_ctx.path(src)
-    if not src_path.exists:
-        fail(missing_local_file_message(src, what))
-    repository_ctx.watch(src_path)
-    repository_ctx.file(dst_rel, repository_ctx.read(src_path), executable = False)
-
 def _stage_sdk_snapshots(repository_ctx, sdk_bin, sdk_snapshots):
     """Stages the Dart `bin/snapshots` directory: symlinks plus one copy.
 
