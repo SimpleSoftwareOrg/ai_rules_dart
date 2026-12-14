@@ -4405,11 +4405,14 @@ Future<void> main(List<String> argv) async {
   var depEditRule = 'used';
   var depEditClosurePercent = 50;
   final rest = <String>[];
+  String? recordTo;
   final args = argv.toList();
   final bool timing = takeWorkerTiming(args);
   for (final String arg in args) {
     if (arg == '--persistent_worker') {
       persistent = true;
+    } else if (arg.startsWith('--record-frames=')) {
+      recordTo = arg.substring('--record-frames='.length);
     } else if (arg == '--dep-edit-seed') {
       depEditSeed = true;
     } else if (arg == '--verify-dep-edit') {
@@ -4472,6 +4475,11 @@ Future<void> main(List<String> argv) async {
       output: stdout,
       maxConcurrent: 1,
       handle: (Uint8List frame, _) async {
+        if (recordTo != null) {
+          File(
+            '$recordTo/${DateTime.now().microsecondsSinceEpoch}-$pid.bin',
+          ).writeAsBytesSync(frame);
+        }
         final request = WorkerRequest.read(frame);
         final log = StringBuffer();
         final int code = await compiler.compile(
