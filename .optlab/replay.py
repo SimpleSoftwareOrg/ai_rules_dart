@@ -161,10 +161,13 @@ def run(o):
     reqs = json.load(open(o.requests)); o.runtime = o.runtime or reqs[0]["launch"][0]; execroot = o.execroot
     if o.mnemonics: reqs = [r for r in reqs if re.fullmatch(o.mnemonics, r["mnemonic"])]
     if o.limit: reqs = reqs[: o.limit]
+    if o.again: reqs = reqs + [dict(r, mnemonic=r["mnemonic"] + "-again") for r in reqs] * o.again
     arms = [a.split("=", 1) for a in o.arm]; names = [a for a, _ in arms]
     drop = dict(x.split("=", 1) for x in o.drop)
     cmd = {}
-    for n, tool in arms: cmd[n] = [os.path.join(execroot, o.runtime), tool] + o.flag
+    for n, tool in arms:
+        rt, _, t = tool.rpartition("::")
+        cmd[n] = [os.path.join(execroot, rt or o.runtime), t] + o.flag
     fr = {n: frames(reqs, n, drop.get(n)) for n in names}
     S = {n: [] for n in names}; os.makedirs("optlab-out", exist_ok=True)
     for i in range(o.rounds + o.warmup):
@@ -226,5 +229,5 @@ for nm in ("run", "perf"):
     r = sub.add_parser(nm); r.add_argument("--name", required=True); r.add_argument("--requests", required=True); r.add_argument("--execroot", required=True)
     r.add_argument("--runtime"); r.add_argument("--arm", action="append", required=True); r.add_argument("--flag", action="append", default=[])
     r.add_argument("--drop", action="append", default=[]); r.add_argument("--rounds", type=int, default=5); r.add_argument("--warmup", type=int, default=1)
-    r.add_argument("--mnemonics"); r.add_argument("--limit", type=int, default=0)
+    r.add_argument("--mnemonics"); r.add_argument("--again", type=int, default=0); r.add_argument("--limit", type=int, default=0)
 o = p.parse_args(); {"capture": capture, "run": run, "perf": perf}[o.mode](o)

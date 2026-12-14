@@ -87,7 +87,8 @@ def add_project_files(kwargs, attr, files):
     value = kwargs.get(attr, [])
     if type(value) == "list":
         named = {native.package_relative_label(v) if type(v) == "string" else v: True for v in value}
-        files = [f for f in files if native.package_relative_label(f) not in named]
+        if named:
+            files = [f for f in files if native.package_relative_label(f) not in named]
         if files:
             kwargs[attr] = value + files
     else:
@@ -104,6 +105,16 @@ _NOT_IN_LABEL = (":", "\\", "\177")
 
 def _labelable(name):
     return not [c for c in name.elems() if c < " " or c in _NOT_IN_LABEL]
+
+# Every character `_labelable` refuses, the ones below a space included.
+_REFUSED = list(_NOT_IN_LABEL) + list("\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037".elems())
+
+def _labelable_names(names):
+    """The names a label can hold: one search of all of them together, and one per name only if it hits."""
+    text = "/".join(names)
+    if not [c for c in _REFUSED if c in text]:
+        return names
+    return [n for n in names if _labelable(n)]
 
 def _printable(name):
     # As Bazel's own message spells a character a label cannot hold. A
@@ -137,10 +148,12 @@ def project_test_tree(config = None):
     configs = []
     if config:
         configs = native.glob([config, "test/**/" + config], exclude = hidden, allow_empty = True)
+    test_data = _labelable_names(found)
+    test_configs = _labelable_names(configs)
     return struct(
-        test_data = [f for f in found if _labelable(f)],
-        test_configs = [f for f in configs if _labelable(f)],
-        unlabelable = sorted([_printable(f) for f in found + configs if not _labelable(f)]),
+        test_data = test_data,
+        test_configs = test_configs,
+        unlabelable = [] if len(test_data) + len(test_configs) == len(found) + len(configs) else sorted([_printable(f) for f in found + configs if not _labelable(f)]),
     )
 
 # A helper of the macros, not a macro of its own.

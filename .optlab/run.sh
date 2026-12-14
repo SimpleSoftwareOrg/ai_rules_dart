@@ -1,27 +1,33 @@
 #!/usr/bin/env bash
-# L2 run 2: what the aspect registers for every target. s1: summary actions without the SDK files an AOT tool does not read;
-# s3: the fix action in an aspect only dart_fix applies.
+# L2: small analysis and loading costs. sr: the AOT runtime from the toolchain's field, not a search of ~480 files per action;
+# s47: no .format_manifest action and no copy toolchain on the aspect; p1: the default fixtures' names checked in one search; small: all.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
-F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; export ARMS="base s1 s3"
-arm base; arm s1 s1; arm s3 s3
+F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; export ARMS="base sr s47 small"
+arm base; arm sr sr; arm s47 s47; arm small small
 gen big --libraries=2000 --shape=deep
-gen small --libraries=600 --shape=deep --lines=60000
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format)
 for a in $ARMS; do (cd "$W/$a-big" && for i in 1 2; do bazel --host_jvm_args=-Xmx3500m build --nobuild --noshow_progress --define=bench_salt=s$i "${X[@]}" //... 2>&1 | tail -3; done); done
-python3 "$F" analysis-2000 analysis 10 base="$W/base-big" s1="$W/s1-big" s3="$W/s3-big"
-say "actions registered for //l1/p1_0 with its closure:"
-for a in $ARMS; do (cd "$W/$a-big" && say "$a: $(bazel aquery --noshow_progress "${X[@]}" --output=summary 'deps(//l5/...)' 2>/dev/null | grep -E 'DartFix|DartAnaly|DartFormat|FileWrite|total' | tr '\n' ' ')"; bazel shutdown); done
-export GROUPS_=+dart_analyze
-for a in base s1; do (cd "$W/$a-small" && bazel --host_jvm_args=-Xmx3500m build --noshow_progress --profile="$OUT/cold-$a.gz" "${X[0]}" --output_groups=+dart_analyze //... 2>&1 | tail -4); say "cold $a"; profile_table "$OUT/cold-$a.gz"; done
-python3 "$F" restart-600 restart 7 base="$W/base-small" s1="$W/s1-small"
-python3 "$F" touch-all-600 touch-all 7 base="$W/base-small" s1="$W/s1-small"
-python3 "$F" noop-600 noop 7 base="$W/base-small" s1="$W/s1-small"
-# The same files come out, and nothing undeclared is read: the s1 actions once more, each in a sandbox of its own.
-for a in base s1; do (cd "$W/$a-small" && bazel shutdown && (cd bazel-bin && find . \( -name '*.sum' -o -name '*.summary.digest' -o -name '*.summary.unused_inputs' -o -name '*.analyzed' \) | sort | xargs sha256sum) > "$OUT/outputs-$a.txt"); done
-say "outputs: $(wc -l < "$OUT/outputs-base.txt") files, $(diff "$OUT/outputs-base.txt" "$OUT/outputs-s1.txt" | grep -c '^[<>]' || true) lines differ"
-(cd "$W/s1-small" && echo "// sandbox" >> l1/p1_0/lib/x.dart && bazel build --noshow_progress --strategy=DartAnalyze=linux-sandbox --strategy=DartAnalyzerSummary=linux-sandbox "${X[0]}" --output_groups=+dart_analyze --disk_cache= --define=x=1 //l0/... //l1/... 2>&1 | tail -5) | tee -a "$GITHUB_STEP_SUMMARY"
-for a in s1 s3; do
-  say "tests of $a"
-  (cd "$GITHUB_WORKSPACE/arm-$a/rules_dart" && bazel test --noshow_progress --keep_going -- $(bazel query --noshow_progress 'filter("analy|aot_tools|fix", tests(//dart/tests:all))' 2>/dev/null | head -80) 2>&1 | tail -25; bazel shutdown) | tee -a "$GITHUB_STEP_SUMMARY" || true
+python3 "$F" analysis-2000 analysis 10 base="$W/base-big" sr="$W/sr-big" s47="$W/s47-big" small="$W/small-big"
+for a in $ARMS; do (cd "$W/$a-big"; bazel shutdown); done
+# p1: a package of 300 tests with the default fixtures, 1000 files under test/.
+for a in base small; do
+  D="$GITHUB_WORKSPACE/arm-$a/rules_dart/dart/tests/optlab_pd"; mkdir -p "$D"
+  for i in $(seq 1 50); do mkdir -p "$D/test/widgets/goldens/screen_$i"; for j in $(seq 1 20); do echo x > "$D/test/widgets/goldens/screen_$i/state_number_$j.png"; done; done
+  cat > "$D/bench.bzl" <<'PY'
+load("//dart/private:project_defaults.bzl", "project_test_files")
+def tests(n):
+    for i in range(n):
+        kw = {}
+        project_test_files(kw, struct(name = "x"), "dart_test")
+        native.filegroup(name = "t%d" % i, data = kw["data"])
+PY
+  printf 'load(":bench.bzl", "tests")\ntests(300)\n' > "$D/BUILD.bazel"
 done
+Q() { echo "cd $GITHUB_WORKSPACE/arm-$1/rules_dart && bazel query --noshow_progress //dart/tests/optlab_pd:all 2>/dev/null | sha256sum > $RUNNER_TEMP/q-$1"; }
+P() { echo "echo '# x' >> $GITHUB_WORKSPACE/arm-$1/rules_dart/dart/tests/optlab_pd/BUILD.bazel"; }
+python3 "$AB" --name load-300-tests-1000-fixtures --pairs 12 --warmup 2 --prep-a "$(P base)" --prep-b "$(P small)" --a "$(Q base)" --b "$(Q small)"
+cat "$RUNNER_TEMP"/q-*
+(cd "$GITHUB_WORKSPACE/arm-base/rules_dart" && bazel shutdown)
+cd "$GITHUB_WORKSPACE/arm-small/rules_dart"; say "tests with all of them"
+bazel test --noshow_progress --keep_going -- //dart/private/tools:format_runner_test $(bazel query --noshow_progress 'filter("format|analy|aot_tool|project|fix", tests(//dart/tests/...))' 2>/dev/null | grep -v optlab_pd | head -120) 2>&1 | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"

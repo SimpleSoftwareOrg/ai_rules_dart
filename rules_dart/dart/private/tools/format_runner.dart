@@ -263,6 +263,7 @@ Future<int> _runFormat(
   final List<String>? files = _readFormatManifest(
     project: project,
     manifest: parsed.manifest,
+    listed: parsed.files,
     allowedSrcPaths: allowedSrcPaths,
     errSink: errSink,
   );
@@ -331,7 +332,8 @@ typedef _FormatArgs = ({
   String? dart,
   String? sdkVersion,
   String project,
-  String manifest,
+  String? manifest,
+  List<String> files,
   String stamp,
   String languageVersion,
 });
@@ -347,6 +349,7 @@ _FormatArgs? _parseFormatArgs(
   String? manifest;
   String? stamp;
   String? languageVersion;
+  final files = <String>[];
   for (var i = 0; i < args.length; i++) {
     final String arg = args[i];
     if (arg.isEmpty) continue;
@@ -359,6 +362,8 @@ _FormatArgs? _parseFormatArgs(
         project = args[++i];
       case '--manifest':
         manifest = args[++i];
+      case '--file':
+        files.add(args[++i]);
       case '--stamp':
         stamp = args[++i];
       case '--language-version':
@@ -369,7 +374,7 @@ _FormatArgs? _parseFormatArgs(
     }
   }
   if (project == null ||
-      manifest == null ||
+      (manifest == null && files.isEmpty) ||
       stamp == null ||
       languageVersion == null) {
     errSink.writeln(
@@ -383,6 +388,7 @@ _FormatArgs? _parseFormatArgs(
     sdkVersion: sdkVersion,
     project: project,
     manifest: manifest,
+    files: files,
     stamp: stamp,
     languageVersion: languageVersion,
   );
@@ -393,12 +399,15 @@ _FormatArgs? _parseFormatArgs(
 /// Returns null after reporting the problem.
 List<String>? _readFormatManifest({
   required String project,
-  required String manifest,
+  required String? manifest,
+  required List<String> listed,
   required Set<String>? allowedSrcPaths,
   required StringSink errSink,
 }) {
-  final List<String> files = File(manifest)
-      .readAsLinesSync()
+  final List<String> files = [
+        ...listed,
+        if (manifest != null) ...File(manifest).readAsLinesSync(),
+      ]
       .where((l) => l.trim().isNotEmpty)
       .map((l) => _join(project, l.trim()))
       .toList();

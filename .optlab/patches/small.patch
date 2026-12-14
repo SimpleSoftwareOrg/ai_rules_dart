@@ -1,0 +1,186 @@
+diff --git a/rules_dart/dart/private/aot_tool.bzl b/rules_dart/dart/private/aot_tool.bzl
+index 57a332155..050dab88f 100644
+--- a/rules_dart/dart/private/aot_tool.bzl
++++ b/rules_dart/dart/private/aot_tool.bzl
+@@ -50,7 +50,8 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
+             built_by,
+             dart_sdk_info.version,
+         ))
+-    runtime = _find_runtime(sdk_files)
++    named = getattr(dart_sdk_info, "kernel_module_files", None)
++    runtime = named.dartaotruntime if named != None else _find_runtime(sdk_files)
+     if runtime == None:
+         fail(("%s: `%s` is an AOT snapshot and needs `dartaotruntime`, which the Dart SDK %s at %s " +
+               "does not provide (target platform %s); the kernel form is not used as a fallback.") % (
+diff --git a/rules_dart/dart/private/dart_analyze_aspect.bzl b/rules_dart/dart/private/dart_analyze_aspect.bzl
+index 84a5d9002..78f9d2020 100644
+--- a/rules_dart/dart/private/dart_analyze_aspect.bzl
++++ b/rules_dart/dart/private/dart_analyze_aspect.bzl
+@@ -106,7 +106,6 @@ load(
+ )
+ load("//dart/private:format_mode.bzl", _resolve_format_mode = "resolve_format_mode")
+ load("//dart/private:project_layout.bzl", "add_layout_args", "layout_directory", "project_layout")
+-load("//dart/private:source_set.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS")
+ 
+ visibility(["//dart/..."])
+ 
+@@ -558,11 +557,6 @@ def _format(ctx, name, layout, own_paths, language_version):
+     if not mode.in_process:
+         sdk_transitive = [dart_sdk_info.compile_files, dart_sdk_info.runtime_files]
+     sdk_inputs = depset(direct = [dart_sdk_info.dart], transitive = sdk_transitive)
+-    manifest = ctx.actions.declare_file(name + ".format_manifest")
+-    ctx.actions.write(
+-        output = manifest,
+-        content = "".join(["src/%s\n" % p for p in own_paths]),
+-    )
+     stamp = ctx.actions.declare_file(name + ".formatted")
+     staged = layout_directory(ctx, layout, "format." + (language_version or "latest"))
+     args = ctx.actions.args()
+@@ -571,7 +565,7 @@ def _format(ctx, name, layout, own_paths, language_version):
+     args.add("--dart", dart_sdk_info.dart)
+     args.add("--sdk-version", dart_sdk_info.version)
+     add_layout_args(args, staged)
+-    args.add("--manifest", manifest)
++    args.add_all(own_paths, before_each = "--file", format_each = "src/%s")
+     args.add("--stamp", stamp)
+ 
+     # Always explicit — `resolve_format_mode` resolves `""`/`"latest"` to the
+@@ -582,7 +576,7 @@ def _format(ctx, name, layout, own_paths, language_version):
+     ctx.actions.run(
+         executable = dart_sdk_info.dart,
+         arguments = [ctx.executable._format_tool.path, args],
+-        inputs = depset(direct = [ctx.executable._format_tool, manifest], transitive = [staged.inputs, sdk_inputs]),
++        inputs = depset(direct = [ctx.executable._format_tool], transitive = [staged.inputs, sdk_inputs]),
+         tools = depset(
+             direct = [ctx.executable._format_tool, dart_sdk_info.dart],
+             transitive = [dart_sdk_info.runtime_files],
+@@ -984,6 +978,6 @@ dart_analyze = aspect(
+             cfg = "exec",
+         ),
+     },
+-    toolchains = [_TOOLCHAIN] + COPY_TO_DIRECTORY_TOOLCHAINS,
++    toolchains = [_TOOLCHAIN],
+     doc = "Runs `dart analyze` and `dart format` on a Dart target's own files; see `@rules_dart//dart:analyze.bzl`.",
+ )
+diff --git a/rules_dart/dart/private/project_defaults.bzl b/rules_dart/dart/private/project_defaults.bzl
+index bd8a289cf..a3ee6a106 100644
+--- a/rules_dart/dart/private/project_defaults.bzl
++++ b/rules_dart/dart/private/project_defaults.bzl
+@@ -87,7 +87,8 @@ def add_project_files(kwargs, attr, files):
+     value = kwargs.get(attr, [])
+     if type(value) == "list":
+         named = {native.package_relative_label(v) if type(v) == "string" else v: True for v in value}
+-        files = [f for f in files if native.package_relative_label(f) not in named]
++        if named:
++            files = [f for f in files if native.package_relative_label(f) not in named]
+         if files:
+             kwargs[attr] = value + files
+     else:
+@@ -105,6 +106,16 @@ _NOT_IN_LABEL = (":", "\\", "\177")
+ def _labelable(name):
+     return not [c for c in name.elems() if c < " " or c in _NOT_IN_LABEL]
+ 
++# Every character `_labelable` refuses, the ones below a space included.
++_REFUSED = list(_NOT_IN_LABEL) + list("\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037".elems())
++
++def _labelable_names(names):
++    """The names a label can hold: one search of all of them together, and one per name only if it hits."""
++    text = "/".join(names)
++    if not [c for c in _REFUSED if c in text]:
++        return names
++    return [n for n in names if _labelable(n)]
++
+ def _printable(name):
+     # As Bazel's own message spells a character a label cannot hold. A
+     # control character's `repr` (`\x01`) is not a Starlark escape.
+@@ -137,10 +148,12 @@ def project_test_tree(config = None):
+     configs = []
+     if config:
+         configs = native.glob([config, "test/**/" + config], exclude = hidden, allow_empty = True)
++    test_data = _labelable_names(found)
++    test_configs = _labelable_names(configs)
+     return struct(
+-        test_data = [f for f in found if _labelable(f)],
+-        test_configs = [f for f in configs if _labelable(f)],
+-        unlabelable = sorted([_printable(f) for f in found + configs if not _labelable(f)]),
++        test_data = test_data,
++        test_configs = test_configs,
++        unlabelable = [] if len(test_data) + len(test_configs) == len(found) + len(configs) else sorted([_printable(f) for f in found + configs if not _labelable(f)]),
+     )
+ 
+ # A helper of the macros, not a macro of its own.
+diff --git a/rules_dart/dart/private/tools/format_runner.dart b/rules_dart/dart/private/tools/format_runner.dart
+index d4264bc88..0eafddb67 100644
+--- a/rules_dart/dart/private/tools/format_runner.dart
++++ b/rules_dart/dart/private/tools/format_runner.dart
+@@ -263,6 +263,7 @@ Future<int> _runFormat(
+   final List<String>? files = _readFormatManifest(
+     project: project,
+     manifest: parsed.manifest,
++    listed: parsed.files,
+     allowedSrcPaths: allowedSrcPaths,
+     errSink: errSink,
+   );
+@@ -331,7 +332,8 @@ typedef _FormatArgs = ({
+   String? dart,
+   String? sdkVersion,
+   String project,
+-  String manifest,
++  String? manifest,
++  List<String> files,
+   String stamp,
+   String languageVersion,
+ });
+@@ -347,6 +349,7 @@ _FormatArgs? _parseFormatArgs(
+   String? manifest;
+   String? stamp;
+   String? languageVersion;
++  final files = <String>[];
+   for (var i = 0; i < args.length; i++) {
+     final String arg = args[i];
+     if (arg.isEmpty) continue;
+@@ -359,6 +362,8 @@ _FormatArgs? _parseFormatArgs(
+         project = args[++i];
+       case '--manifest':
+         manifest = args[++i];
++      case '--file':
++        files.add(args[++i]);
+       case '--stamp':
+         stamp = args[++i];
+       case '--language-version':
+@@ -369,7 +374,7 @@ _FormatArgs? _parseFormatArgs(
+     }
+   }
+   if (project == null ||
+-      manifest == null ||
++      (manifest == null && files.isEmpty) ||
+       stamp == null ||
+       languageVersion == null) {
+     errSink.writeln(
+@@ -383,6 +388,7 @@ _FormatArgs? _parseFormatArgs(
+     sdkVersion: sdkVersion,
+     project: project,
+     manifest: manifest,
++    files: files,
+     stamp: stamp,
+     languageVersion: languageVersion,
+   );
+@@ -393,12 +399,15 @@ _FormatArgs? _parseFormatArgs(
+ /// Returns null after reporting the problem.
+ List<String>? _readFormatManifest({
+   required String project,
+-  required String manifest,
++  required String? manifest,
++  required List<String> listed,
+   required Set<String>? allowedSrcPaths,
+   required StringSink errSink,
+ }) {
+-  final List<String> files = File(manifest)
+-      .readAsLinesSync()
++  final List<String> files = [
++        ...listed,
++        if (manifest != null) ...File(manifest).readAsLinesSync(),
++      ]
+       .where((l) => l.trim().isNotEmpty)
+       .map((l) => _join(project, l.trim()))
+       .toList();

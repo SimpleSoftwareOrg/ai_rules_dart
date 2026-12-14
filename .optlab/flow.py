@@ -2,7 +2,7 @@
 """Paired Bazel flows over one generated workspace per arm: `flow.py NAME FLOW ROUNDS ARM=WORKSPACE...`."""
 import glob, gzip, json, math, os, re, statistics as st, subprocess, sys, time
 name, flow, rounds = sys.argv[1], sys.argv[2], int(sys.argv[3]); arms = [a.split("=", 1) for a in sys.argv[4:]]
-ASPECT = ["--aspects=@rules_dart//dart:analyze.bzl%dart_analyze", "--output_groups=" + os.environ.get("GROUPS_", "+dart_analyze,+dart_format")]
+ASPECT = ["--aspects=" + os.environ.get("RULES", "@rules_dart") + "//dart:analyze.bzl%dart_analyze", "--output_groups=" + os.environ.get("GROUPS_", "+dart_analyze,+dart_format")]
 TARGETS = os.environ.get("TARGETS", "//...").split()
 def bz(ws, *a, check=True):
     r = subprocess.run(["bazel", "--host_jvm_args=-Xmx3500m", *a], cwd=ws, capture_output=True, text=True)
@@ -13,6 +13,10 @@ def measure(ws):
     n[0] += 1; prof = f"{ws}/.prof.gz"
     if flow == "analysis": args = ["build", "--nobuild", f"--define=bench_salt=r{n[0]}"]
     elif flow == "restart": bz(ws, "shutdown"); args = ["build"]
+    elif flow in ("cold-touch", "warm-touch"):
+        if flow == "cold-touch": bz(ws, "shutdown")
+        for f in glob.glob(f"{ws}/{os.environ['TOUCH']}"): open(f, "a").write(f"// {n[0]}\n")
+        args = ["build"]
     elif flow == "touch-all":
         for f in glob.glob(f"{ws}/l*/*/lib/x.dart") + glob.glob(f"{ws}/l*/lib/x.dart"): open(f, "a").write(f"// {n[0]}\n")
         args = ["build"]

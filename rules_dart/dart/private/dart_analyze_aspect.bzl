@@ -106,7 +106,6 @@ load(
 )
 load("//dart/private:format_mode.bzl", _resolve_format_mode = "resolve_format_mode")
 load("//dart/private:project_layout.bzl", "add_layout_args", "layout_directory", "project_layout")
-load("//dart/private:source_set.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS")
 
 visibility(["//dart/..."])
 
@@ -558,11 +557,6 @@ def _format(ctx, name, layout, own_paths, language_version):
     if not mode.in_process:
         sdk_transitive = [dart_sdk_info.compile_files, dart_sdk_info.runtime_files]
     sdk_inputs = depset(direct = [dart_sdk_info.dart], transitive = sdk_transitive)
-    manifest = ctx.actions.declare_file(name + ".format_manifest")
-    ctx.actions.write(
-        output = manifest,
-        content = "".join(["src/%s\n" % p for p in own_paths]),
-    )
     stamp = ctx.actions.declare_file(name + ".formatted")
     staged = layout_directory(ctx, layout, "format." + (language_version or "latest"))
     args = ctx.actions.args()
@@ -571,7 +565,7 @@ def _format(ctx, name, layout, own_paths, language_version):
     args.add("--dart", dart_sdk_info.dart)
     args.add("--sdk-version", dart_sdk_info.version)
     add_layout_args(args, staged)
-    args.add("--manifest", manifest)
+    args.add_all(own_paths, before_each = "--file", format_each = "src/%s")
     args.add("--stamp", stamp)
 
     # Always explicit — `resolve_format_mode` resolves `""`/`"latest"` to the
@@ -582,7 +576,7 @@ def _format(ctx, name, layout, own_paths, language_version):
     ctx.actions.run(
         executable = dart_sdk_info.dart,
         arguments = [ctx.executable._format_tool.path, args],
-        inputs = depset(direct = [ctx.executable._format_tool, manifest], transitive = [staged.inputs, sdk_inputs]),
+        inputs = depset(direct = [ctx.executable._format_tool], transitive = [staged.inputs, sdk_inputs]),
         tools = depset(
             direct = [ctx.executable._format_tool, dart_sdk_info.dart],
             transitive = [dart_sdk_info.runtime_files],
@@ -984,6 +978,6 @@ dart_analyze = aspect(
             cfg = "exec",
         ),
     },
-    toolchains = [_TOOLCHAIN] + COPY_TO_DIRECTORY_TOOLCHAINS,
+    toolchains = [_TOOLCHAIN],
     doc = "Runs `dart analyze` and `dart format` on a Dart target's own files; see `@rules_dart//dart:analyze.bzl`.",
 )
