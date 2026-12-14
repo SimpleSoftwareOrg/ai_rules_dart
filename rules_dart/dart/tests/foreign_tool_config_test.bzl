@@ -1,6 +1,6 @@
-"""Analysis test: a test's closure builds tools that are not Dart in the plain exec configuration.
+"""Analysis test: a linking binary's closure builds tools that are not Dart in the plain exec configuration.
 
-`dart_test` compiles its closure with `dart.vm.product` off, a build setting. The
+A binary that links modules compiles its closure with `dart.vm.product` on, a build setting. The
 Dart tools reset it themselves, but a tool of other rules below the closure (the
 Swift worker of `rules_swift`, with all of Abseil) cannot: if the setting reached
 the exec configuration, an app and its tests would build each such tool twice.
@@ -26,11 +26,11 @@ def _foreign_tool_config_test_impl(ctx):
 
 _foreign_tool_config_test = analysistest.make(
     _foreign_tool_config_test_impl,
-    config_settings = {str(Label("//dart/private:vm_product")): False},
+    config_settings = {str(Label("//dart/private:vm_product")): True},
 )
 
 def foreign_tool_config_test_suite(name):
-    """The configuration of a tool that is no Dart tool, below a test.
+    """The configuration of a tool that is no Dart tool, below a linking binary.
 
     Args:
         name: The name of the test.

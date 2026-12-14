@@ -70,26 +70,13 @@ def _link_modules_setting_for_binary(compile_mode, link_modules, modular_kernel)
     """
     return Label("//dart:link_modules") if _links_for_binary(compile_mode, link_modules, modular_kernel) else None
 
-def _vm_product_for_binary(compile_mode, link_modules, modular_kernel):
-    """The computed default of `_vm_product`: the build setting, only for a binary that may link.
-
-    Args:
-      compile_mode: The `dart_binary`'s `compile_mode`.
-      link_modules: The `dart_binary`'s `link_modules`.
-      modular_kernel: The `dart_binary`'s `modular_kernel`.
-
-    Returns:
-      The setting's label, or `None`.
-    """
-    return Label("//dart/private:vm_product") if _links_for_binary(compile_mode, link_modules, modular_kernel) else None
-
 LINK_MODULES_ATTRS = {
     "link_modules": attr.bool(
         default = True,
         doc = """Whether `compile_mode` `exe` and `aot-snapshot` link per-library kernel modules instead of compiling from sources. On by default; `--@rules_dart//dart:link_modules=false` turns it off for every binary.
 
 On, an eligible target (the rules of `modular_kernel`: no `dart_compile_flags` or \
-`code_assets`, no package split, not the `dbg` compilation mode, `dart.vm.product` true) \
+`code_assets`, no package split, not the `dbg` compilation mode) \
 compiles each library to a module, links them, and runs the whole-program steps over the \
 linked kernel with no `.dart` source as an input: a body edit recompiles one module. An \
 ineligible target silently takes the source path, as `kernel` mode does.
@@ -113,11 +100,6 @@ naming it; comments are skipped. A name built at run time is out of reach. Set \
     "_link_modules_setting": attr.label(
         doc = "The `//dart:link_modules` build setting, which turns the linked path off for every binary. Resolved only for a binary that may link.",
         default = _link_modules_setting_for_binary,
-        providers = [BuildSettingInfo],
-    ),
-    "_vm_product": attr.label(
-        doc = "The `//dart/private:vm_product` build setting: an opted-in binary links modules only while it is `True`, the `dart.vm.product` value the modules compiled with. Resolved only when `link_modules` is set.",
-        default = _vm_product_for_binary,
         providers = [BuildSettingInfo],
     ),
 }

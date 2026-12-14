@@ -15,7 +15,7 @@ visibility(["//dart/..."])
 
 VM_PRODUCT_ATTR = {
     "_vm_product": attr.label(
-        doc = "The `//dart/private:vm_product` build setting: the `dart.vm.product` value library modules compile with. `dart_test` transitions it to `False`.",
+        doc = "The `//dart/private:vm_product` build setting: the `dart.vm.product` value library modules compile with. `False`, as a test runs, unless a binary that links modules set it to `True` on its `deps`.",
         default = Label("//dart/private:vm_product"),
         providers = [BuildSettingInfo],
     ),
@@ -47,7 +47,7 @@ def library_vm_product(ctx):
       ctx: A rule or aspect context carrying `VM_PRODUCT_ATTR`.
 
     Returns:
-      `True` unless a `dart_test` configuration set the flag to `False`.
+      `False` unless a binary that links modules set the flag to `True`.
     """
     return ctx.attr._vm_product[BuildSettingInfo].value
 

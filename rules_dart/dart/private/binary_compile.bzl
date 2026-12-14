@@ -20,7 +20,7 @@ load(
 )
 load("//dart/private:dart_test_runner.bzl", "DartTestRunnerMainInfo")
 load("//dart/private:executable_package.bzl", "executable_packages")
-load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options", "library_vm_product")
+load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options")
 load("//dart/private:source_set.bzl", "executable_inputs")
 load("//dart/private/tools:compile_wrapper.bzl", "compile_wrapper_inputs")
 
@@ -83,8 +83,7 @@ def _modular_kernel_mode(ctx, compile_mode):
     JIT answers and the `dart:mirrors` diagnostic is lost. A linking target
     links the modules and runs the AOT whole-program steps over that kernel,
     unless the build sets `--enable-asserts` (the `dbg` compilation mode: the
-    front end drops `assert`s while it builds a module) or the modules were
-    compiled with `dart.vm.product` false (`dart_test`'s configuration).
+    front end drops `assert`s while it builds a module).
     `jit-snapshot` trains from the kernel of its source compile and stays on
     sources.
 
@@ -100,8 +99,6 @@ def _modular_kernel_mode(ctx, compile_mode):
     if compile_mode == "kernel":
         return True
     if compile_mode not in ("exe", "aot-snapshot") or not binary_link_modules(ctx):
-        return False
-    if not library_vm_product(ctx):
         return False
     return "--enable-asserts" not in get_compilation_mode_flags(ctx, compile_mode)
 

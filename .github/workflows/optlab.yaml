@@ -1,0 +1,35 @@
+name: Optlab L2
+# Throwaway measurement branches of the optimisation backlog; never merged. Triggered only by a push of such a branch.
+on:
+  push:
+    branches: ["optlab/L2/**"]
+permissions:
+  contents: read
+jobs:
+  lab:
+    if: ${{ !contains(github.event.head_commit.message, '[no lab]') }}
+    runs-on: ubuntu-latest # L3, L6, L7 may say macos-26
+    # An existing group of .github/runner-budget.json's count, so the 60/20 cap holds. Do not change it.
+    concurrency:
+      group: rb-tools-linux
+      queue: max
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: {path: head, fetch-depth: 0, persist-credentials: false}
+      - name: Base checkout
+        run: git -C head worktree add --detach "$GITHUB_WORKSPACE/base" "$(git -C head merge-base HEAD origin/main)"
+      - name: Enable and verify Linux user namespaces
+        if: runner.os == 'Linux'
+        run: head/rules_dart/.github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with: {bazelisk-cache: false, disk-cache: false, external-cache: false, repository-cache: false, cache-save: false}
+      - name: Experiment
+        run: |
+          export BASE="$GITHUB_WORKSPACE/base" HEAD="$GITHUB_WORKSPACE/head" AB="$GITHUB_WORKSPACE/head/.optlab/ab.py"
+          mkdir -p optlab-out
+          echo "base $(git -C base rev-parse HEAD), head $(git -C head rev-parse HEAD), $(uname -sm), $(getconf _NPROCESSORS_ONLN) CPUs" | tee -a "$GITHUB_STEP_SUMMARY"
+          bash head/.optlab/run.sh
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: {name: optlab, path: optlab-out, if-no-files-found: ignore, retention-days: 90}
