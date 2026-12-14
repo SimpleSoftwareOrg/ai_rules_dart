@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Android release: one AOT kernel and asset bundle for all ABIs, second round (the first hit the time limit of its part).
+# Android release: one AOT kernel and asset bundle for all ABIs, also for apps with code assets.
 ANDROID=1; source "$HEAD/.optlab/lib/driver.sh"
-part abi-share2 android-abi-share 1300
-part abi-fallback android-abi-share 400
-part tests-android android-abi-share 600
+part abi-share3 android-abi-share-all 1000
+part abi-runtime abi-share-ia 400
+part tests-android android-abi-share-all 500
 finish
