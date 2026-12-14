@@ -270,12 +270,8 @@ jobs:
     timeout-minutes: 60
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
-      DISK_CACHE_SHARD: macos-a
     steps:
       - uses: actions/checkout@v7
-      - name: Set disk cache key
-        run: |
-          echo "DISK_CACHE_KEY=ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-${{ hashFiles('rules_flutter/MODULE.bazel', 'rules_flutter/MODULE.bazel.lock', 'rules_flutter/e2e/*/MODULE.bazel', 'rules_flutter/flutter/private/versions.bzl') }}" >> "$GITHUB_ENV"
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
@@ -283,14 +279,6 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -348,12 +336,8 @@ jobs:
     timeout-minutes: 60
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
-      DISK_CACHE_SHARD: macos-b
     steps:
       - uses: actions/checkout@v7
-      - name: Set disk cache key
-        run: |
-          echo "DISK_CACHE_KEY=ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-${{ hashFiles('rules_flutter/MODULE.bazel', 'rules_flutter/MODULE.bazel.lock', 'rules_flutter/e2e/*/MODULE.bazel', 'rules_flutter/flutter/private/versions.bzl') }}" >> "$GITHUB_ENV"
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
@@ -361,14 +345,6 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -407,14 +383,10 @@ jobs:
     timeout-minutes: 150
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
-      DISK_CACHE_SHARD: linux-unit
     steps:
       - uses: actions/checkout@v7
       - name: Enable Linux sandbox user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
-      - name: Set disk cache key
-        run: |
-          echo "DISK_CACHE_KEY=ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-${{ hashFiles('rules_flutter/MODULE.bazel', 'rules_flutter/MODULE.bazel.lock', 'rules_flutter/e2e/*/MODULE.bazel', 'rules_flutter/flutter/private/versions.bzl') }}" >> "$GITHUB_ENV"
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
@@ -422,14 +394,6 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -642,14 +606,10 @@ jobs:
     timeout-minutes: 90
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
-      DISK_CACHE_SHARD: linux-unit
     steps:
       - uses: actions/checkout@v7
       - name: Enable Linux sandbox user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
-      - name: Set disk cache key
-        run: |
-          echo "DISK_CACHE_KEY=ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-${{ hashFiles('rules_flutter/MODULE.bazel', 'rules_flutter/MODULE.bazel.lock', 'rules_flutter/e2e/*/MODULE.bazel', 'rules_flutter/flutter/private/versions.bzl') }}" >> "$GITHUB_ENV"
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
@@ -657,13 +617,6 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
-      - name: Restore disk cache
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -732,22 +685,11 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        continue-on-error: true
-        uses: actions/cache/restore@v4
+      - name: Restore the disk cache that main saved
+        uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: |
-            ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
-            ff-disk-${{ runner.os }}-linux-app-
-      - name: Point Bazel at the disk cache
-        run: |
-          dir="${{ env.DISK_CACHE_DIR }}"
-          case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
-          mkdir -p "$dir"
-          printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
+          restore: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          fallback: ff-disk-${{ runner.os }}-linux-app-
       - name: Wait for the Android packages
         if: matrix.leg == 'hello_world'
         uses: ./rules_flutter/.github/actions/android-ndk
@@ -862,7 +804,6 @@ jobs:
       GUARD_MIN_AVAIL_MB: "250"
       WITH_TIMEOUT: "1500"
       DISK_CACHE_DIR: ~/.cache/bazel-disk
-      DISK_CACHE_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
@@ -870,9 +811,6 @@ jobs:
           when: ${{ matrix.leg == 'tools' && 'start' || 'never' }}
       - name: Enable Linux sandbox user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
-      - name: Set disk cache key
-        run: |
-          echo "DISK_CACHE_KEY=ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-${{ hashFiles('rules_flutter/MODULE.bazel', 'rules_flutter/MODULE.bazel.lock', 'rules_flutter/e2e/*/MODULE.bazel', 'rules_flutter/flutter/private/versions.bzl') }}" >> "$GITHUB_ENV"
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
@@ -880,14 +818,6 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1161,22 +1091,11 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        continue-on-error: true
-        uses: actions/cache/restore@v4
+      - name: Restore the disk cache that main saved
+        uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: |
-            ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
-            ff-disk-${{ runner.os }}-linux-integration-
-      - name: Point Bazel at the disk cache
-        run: |
-          dir="${{ env.DISK_CACHE_DIR }}"
-          case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
-          mkdir -p "$dir"
-          printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
+          restore: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          fallback: ff-disk-${{ runner.os }}-linux-integration-
       - name: Wait for the Android packages
         if: matrix.leg == 'min_versions, run_home'
         uses: ./rules_flutter/.github/actions/android-ndk
@@ -1380,25 +1299,13 @@ jobs:
             # One emulator at a time (the workspace's .bazelrc allows two);
             # the user rc is read after it.
             test --local_test_jobs=1
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        continue-on-error: true
-        uses: actions/cache/restore@v4
+      - name: Restore the disk cache that main saved
+        uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          # Falls back to the integration shard's key, which held these
-          # workspaces before they moved here, until main saves this shard.
-          restore-keys: |
-            ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
-            ff-disk-${{ runner.os }}-linux-android
-            ff-disk-${{ runner.os }}-linux-integration-
-      - name: Point Bazel at the disk cache
+          restore: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          fallback: ff-disk-${{ runner.os }}-linux-integration-
+      - name: Report the emulator's boot times
         run: |
-          dir="${{ env.DISK_CACHE_DIR }}"
-          case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
-          mkdir -p "$dir"
-          printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
           # Each emulator boot appends its time to this file (the launcher's report); the summary
           # step below prints it. The e2e workspaces' Bazel runs read ~/.bazelrc.
           printf '\n%s\n' "test --test_env=FLUTTER_INTEGRATION_TEST_ANDROID_BOOT_REPORT=${RUNNER_TEMP}/android_boot.txt" >> ~/.bazelrc
@@ -1548,14 +1455,10 @@ jobs:
     timeout-minutes: 60
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
-      DISK_CACHE_SHARD: linux-examples
     steps:
       - uses: actions/checkout@v7
       - name: Enable Linux sandbox user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
-      - name: Set disk cache key
-        run: |
-          echo "DISK_CACHE_KEY=ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-${{ hashFiles('rules_flutter/MODULE.bazel', 'rules_flutter/MODULE.bazel.lock', 'rules_flutter/e2e/*/MODULE.bazel', 'rules_flutter/flutter/private/versions.bzl') }}" >> "$GITHUB_ENV"
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_flutter
@@ -1563,14 +1466,6 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1789,16 +1684,11 @@ jobs:
         leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line]
     env:
       DISK_CACHE_DIR: D:/_bazel-disk
-      DISK_CACHE_SHARD: windows-${{ startsWith(matrix.leg, 'hello_world') && 'hello_world' || matrix.leg }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./rules_flutter/.github/actions/android-ndk
         with:
           when: ${{ matrix.leg == 'windows_example' && 'never' || 'start' }}
-      - name: Set disk cache key
-        shell: bash
-        run: |
-          echo "DISK_CACHE_KEY=ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-${{ hashFiles('rules_flutter/MODULE.bazel', 'rules_flutter/MODULE.bazel.lock', 'rules_flutter/e2e/*/MODULE.bazel', 'rules_flutter/flutter/private/versions.bzl') }}" >> "$GITHUB_ENV"
       # The output base setup-bazel sets (D:/_bazel) takes precedence over the Windows step's
       # --output_user_root and is as short.
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
@@ -1808,14 +1698,6 @@ jobs:
           cache-save: ${{ matrix.leg == 'other_line' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
-      - name: Restore disk cache
-        if: github.event_name != 'schedule' && !inputs.uncached
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.DISK_CACHE_DIR }}
-          key: ${{ env.DISK_CACHE_KEY }}
-          restore-keys: ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
       # PowerShell, so ~/.bazelrc is the same file setup-bazel wrote (unlike
       # Git Bash, whose home can differ).
       - name: Point Bazel at the disk cache
