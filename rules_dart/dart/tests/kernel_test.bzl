@@ -1209,7 +1209,7 @@ def _library_product_test_impl(ctx):
 _library_product_attrs = {"expect_product": attr.bool()}
 
 # The module a library registers for itself. A test's is registered by
-# `dart_kernel_module_aspect`, below the test alone.
+# `dart_test_module_aspect`, below the test alone.
 _library_in_binary_product_test = analysistest.make(
     _library_product_test_impl,
     attrs = _library_product_attrs,
