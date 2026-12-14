@@ -3,7 +3,7 @@
 
 N flutter_library packages (pkgI depends on pkgI-1 and pkgI-2), F widget files each, one widget flutter_test per
 package without a pubspec, an app (//app:app, with pubspec and A png assets) and a web app (//app:web)."""
-import argparse, os, shutil, struct, zlib
+import argparse, os, random, shutil, struct, zlib
 p = argparse.ArgumentParser(); p.add_argument("out"); p.add_argument("repo")
 p.add_argument("--packages", type=int, default=24); p.add_argument("--files", type=int, default=5); p.add_argument("--assets", type=int, default=20)
 a = p.parse_args(); out = os.path.abspath(a.out); repo = os.path.abspath(a.repo)
@@ -87,7 +87,7 @@ flutter_test(
 ''')
 def png(n):
     c = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
-    raw = b"".join(b"\0" + os.urandom(256 * 3) for _ in range(64))
+    raw = b"".join(b"\0" + random.Random(n).randbytes(256 * 3) for _ in range(64))
     return b"\x89PNG\r\n\x1a\n" + c(b"IHDR", struct.pack(">IIBBBBB", 256, 64, 8, 2, 0, 0, 0)) + c(b"IDAT", zlib.compress(raw)) + c(b"IEND", b"")
 for k in range(a.assets): w(f"app/assets/i{k}.png", png(k))
 last = a.packages - 1
