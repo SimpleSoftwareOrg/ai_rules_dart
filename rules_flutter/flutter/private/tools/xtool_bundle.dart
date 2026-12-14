@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'code_resources.dart' show writeCodeResources;
+import 'macho_parse.dart' show buildLcRpath;
 import 'plist_info.dart' show InfoPlistRequest, buildInfoPlist;
 import 'xtool_framework.dart'
     show
@@ -228,21 +229,6 @@ _Scan _scanMachOLoadCommands(
   return (existingRpaths: existingRpaths, minPayloadOffset: minPayloadOffset);
 }
 
-/// Encodes an `LC_RPATH` load command for [rpath]; shared with the stub runner generator.
-Uint8List encodeMachORpathCommand(String rpath) {
-  final Uint8List pathBytes = utf8.encode(rpath);
-  const headerSize = 12;
-  final int unpadded = headerSize + pathBytes.length + 1;
-  final int cmdSize = (unpadded + 7) & ~7;
-  final bytes = Uint8List(cmdSize);
-  final bd = ByteData.sublistView(bytes);
-  bd.setUint32(0, 0x8000001c, Endian.little); // LC_RPATH
-  bd.setUint32(4, cmdSize, Endian.little);
-  bd.setUint32(8, headerSize, Endian.little); // path offset
-  bytes.setRange(headerSize, headerSize + pathBytes.length, pathBytes);
-  return bytes;
-}
-
 void _appendMissingRpaths(
   File execFile,
   Uint8List bytes,
@@ -286,7 +272,7 @@ void _ensureExecutableRpaths(File execFile, {required bool isMacOS}) {
   ];
   final List<Uint8List> missingRpaths = [
     for (final rp in requiredRpaths)
-      if (!scan.existingRpaths.contains(rp)) encodeMachORpathCommand(rp),
+      if (!scan.existingRpaths.contains(rp)) buildLcRpath(rp).bytes,
   ];
   if (missingRpaths.isEmpty) return;
   _appendMissingRpaths(

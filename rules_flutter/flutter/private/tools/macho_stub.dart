@@ -195,7 +195,7 @@ Uint8List generateStubMachO({
 
   // Compute deterministic UUID from the binary content (with UUID bytes zeroed),
   // formatted as an RFC 4122 v5 UUID (matching ld64 / ld64.lld).
-  _stampStubUuid(out, uuidDataOffset);
+  stampStubUuid(out, uuidDataOffset);
 
   return out;
 }
@@ -308,7 +308,7 @@ void _writeStubHeader(Uint8List out, _StubHeader header) {
 }
 
 /// Stamps the content-derived UUID at [uuidDataOffset] (or skips when absent).
-void _stampStubUuid(Uint8List out, int uuidDataOffset) {
+void stampStubUuid(Uint8List out, int uuidDataOffset) {
   if (uuidDataOffset < 0) return;
   final Uint8List digest = sha256(out);
   final uuid = Uint8List.fromList(digest.sublist(0, 16));

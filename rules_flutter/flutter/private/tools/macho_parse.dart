@@ -119,21 +119,39 @@ LoadCommand buildLcIdDylib(
   int timestamp = 2,
   int currentVersion = 0x00010000,
   int compatibilityVersion = 0x00010000,
-}) {
+}) => _buildDylibCommand(
+  lcIdDylib,
+  installName,
+  timestamp,
+  currentVersion,
+  compatibilityVersion,
+);
+
+/// Builds an 8-byte-aligned `LC_LOAD_DYLIB` load command, version 1.0.0.
+LoadCommand buildLcLoadDylib(String installName) =>
+    _buildDylibCommand(lcLoadDylib, installName, 2, 0x00010000, 0x00010000);
+
+LoadCommand _buildDylibCommand(
+  int cmd,
+  String installName,
+  int timestamp,
+  int currentVersion,
+  int compatibilityVersion,
+) {
   final Uint8List strBytes = utf8.encode(installName);
   // dylib_command is 24 bytes header + string + NUL + padding to 8-byte boundary.
   final int unalignedSize = 24 + strBytes.length + 1;
   final int cmdsize = (unalignedSize + 7) & ~7;
   final buf = Uint8List(cmdsize);
   final bd = ByteData.sublistView(buf);
-  bd.setUint32(0, lcIdDylib, Endian.little);
+  bd.setUint32(0, cmd, Endian.little);
   bd.setUint32(4, cmdsize, Endian.little);
   bd.setUint32(8, 24, Endian.little); // name.offset = 24
   bd.setUint32(12, timestamp, Endian.little);
   bd.setUint32(16, currentVersion, Endian.little);
   bd.setUint32(20, compatibilityVersion, Endian.little);
   buf.setRange(24, 24 + strBytes.length, strBytes);
-  return LoadCommand(lcIdDylib, buf);
+  return LoadCommand(cmd, buf);
 }
 
 /// Builds an 8-byte-aligned `LC_RPATH` load command.
