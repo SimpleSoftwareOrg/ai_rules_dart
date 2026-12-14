@@ -3,12 +3,12 @@
 # s47: no .format_manifest action and no copy toolchain on the aspect; p1: the default fixtures' names checked in one search; small: all.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
-F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; export ARMS="base sr s47 small"
-arm base; arm sr sr; arm s47 s47; arm small small
+F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; export ARMS="base small"
+arm base; arm small small
 gen big --libraries=2000 --shape=deep
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format)
 for a in $ARMS; do (cd "$W/$a-big" && for i in 1 2; do bazel --host_jvm_args=-Xmx2500m build --nobuild --noshow_progress --define=bench_salt=s$i "${X[@]}" //... 2>&1 | tail -3; done); done
-python3 "$F" analysis-2000 analysis 10 base="$W/base-big" sr="$W/sr-big" s47="$W/s47-big" small="$W/small-big"
+BUDGET=200 python3 "$F" analysis-2000 analysis 14 base="$W/base-big" small="$W/small-big"
 for a in $ARMS; do (cd "$W/$a-big"; bazel shutdown); done
 # p1: a package of 300 tests with the default fixtures, 1000 files under test/.
 for a in base small; do
@@ -30,4 +30,4 @@ python3 "$AB" --name load-300-tests-1000-fixtures --pairs 12 --warmup 2 --prep-a
 cat "$RUNNER_TEMP"/q-*
 (cd "$GITHUB_WORKSPACE/arm-base/rules_dart" && bazel shutdown)
 cd "$GITHUB_WORKSPACE/arm-small/rules_dart"; say "tests with all of them"
-bazel test --noshow_progress --keep_going -- //dart/private/tools:format_runner_test $(bazel query --noshow_progress 'filter("format|analy|aot_tool|project|fix", tests(//dart/tests/...))' 2>/dev/null | grep -v optlab_pd | head -120) 2>&1 | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
+bazel test --noshow_progress --keep_going -- //dart/private/tools:format_runner_test $(bazel query --noshow_progress 'filter("format|analy|aot_tool|project|fix", tests(//dart/tests/...))' 2>/dev/null | grep -v optlab_pd | head -120) 2>&1 | grep -vE ' PASSED in ' | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
