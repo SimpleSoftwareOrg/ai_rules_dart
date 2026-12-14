@@ -1,0 +1,111 @@
+diff --git a/rules_dart/dart/private/binary_compile.bzl b/rules_dart/dart/private/binary_compile.bzl
+index 45a686fdb..024c65481 100644
+--- a/rules_dart/dart/private/binary_compile.bzl
++++ b/rules_dart/dart/private/binary_compile.bzl
+@@ -261,10 +261,10 @@ def binary_compile(ctx, run):
+         aot_link = not kernel,
+     )
+     if kernel_tools == None:
+-        return _source_compile(ctx, run)
++        return _source_compile(ctx, run), False
+     if not kernel:
+         _linked_compile(ctx, run, kernel_tools)
+-        return []
++        return [], True
+     native_assets_yaml, code_asset_libs = _binary_native_assets(ctx, run)
+     modular_executable_kernel(
+         ctx,
+@@ -278,4 +278,4 @@ def binary_compile(ctx, run):
+         own_defines = ctx.attr.defines + flag_defines,
+         native_assets = native_assets_yaml,
+     )
+-    return code_asset_libs
++    return code_asset_libs, True
+diff --git a/rules_dart/dart/private/dart_binary.bzl b/rules_dart/dart/private/dart_binary.bzl
+index 2641d8e42..1ded59e1b 100644
+--- a/rules_dart/dart/private/dart_binary.bzl
++++ b/rules_dart/dart/private/dart_binary.bzl
+@@ -226,7 +226,7 @@ def _binary_output_groups(ctx, result):
+       `OutputGroupInfo` exposing the raw compiled file and, when it exists,
+       the split symbols file.
+     """
+-    checks = [executable_import_check(ctx, result.own.record), link_modules_check(ctx, result.compile_mode)]
++    checks = [executable_import_check(ctx, result.own.record, linked = result.linked), link_modules_check(ctx, result.compile_mode)]
+     validation = depset(transitive = checks)
+     if result.debug_info == None:
+         return OutputGroupInfo(snapshot = depset([result.output]), _validation = validation)
+@@ -473,20 +473,22 @@ def _dart_binary_impl(ctx):
+     # place, so the compile action can write both.
+     optional_outputs = _binary_optional_outputs(ctx, compile_mode)
+ 
++    code_asset_libs, linked = binary_compile(ctx, struct(
++        dart_sdk_info = dart_sdk_info,
++        toolchain_type = _binary_sdk_toolchain_type(ctx),
++        own = own,
++        own_files = own_files,
++        output = output,
++        compile_mode = compile_mode,
++        optional_outputs = optional_outputs,
++        native_assets = native_assets,
++    ))
+     result = struct(
+         output = output,
+         compile_mode = compile_mode,
+         dart_sdk_info = dart_sdk_info,
+-        code_asset_libs = binary_compile(ctx, struct(
+-            dart_sdk_info = dart_sdk_info,
+-            toolchain_type = _binary_sdk_toolchain_type(ctx),
+-            own = own,
+-            own_files = own_files,
+-            output = output,
+-            compile_mode = compile_mode,
+-            optional_outputs = optional_outputs,
+-            native_assets = native_assets,
+-        )),
++        code_asset_libs = code_asset_libs,
++        linked = linked,
+         recorded_uses_info = optional_outputs.recorded_uses_info,
+         debug_info = optional_outputs.debug_info,
+         own = own,
+diff --git a/rules_dart/dart/private/dart_import_check.bzl b/rules_dart/dart/private/dart_import_check.bzl
+index 375424646..c5dcf8fb0 100644
+--- a/rules_dart/dart/private/dart_import_check.bzl
++++ b/rules_dart/dart/private/dart_import_check.bzl
+@@ -263,7 +263,7 @@ target in another repository, one with no sources, one built with the
+ unchanged run no action of their own.""",
+ )
+ 
+-def executable_import_check(ctx, own_record):
++def executable_import_check(ctx, own_record, linked = False):
+     """Checks an executable's own sources and gathers the stamps below it.
+ 
+     The result is the executable's `_validation` output group contents, so
+@@ -274,6 +274,9 @@ def executable_import_check(ctx, own_record):
+       ctx: The executable rule's context, carrying `_import_check`,
+         `_refused_dart_libraries`, `main`, `srcs` and `deps`, and the exec
+         tools toolchain.
++      linked: Whether the executable links the modules of every library below it. Each module compile ran the same
++        check with the same packages (`kernel_module_options(check_imports = True)`) and fails on a violation, so the
++        libraries' own check actions are left out of the validation.
+       own_record: The executable's own `DartPackageInfo` (`executable_package`'s
+         `record`), or `None` when it states no package.
+ 
+@@ -295,4 +298,4 @@ def executable_import_check(ctx, own_record):
+             own_packages = _own_packages([own_record] if own_record else [], ""),
+             direct_packages = _direct_packages(ctx.attr.deps),
+         )))
+-    return depset(direct = stamps, transitive = _reached_stamps(ctx.attr.deps))
++    return depset(direct = stamps, transitive = [] if linked else _reached_stamps(ctx.attr.deps))
+diff --git a/rules_dart/dart/private/dart_test.bzl b/rules_dart/dart/private/dart_test.bzl
+index e25462079..f76485660 100644
+--- a/rules_dart/dart/private/dart_test.bzl
++++ b/rules_dart/dart/private/dart_test.bzl
+@@ -177,7 +177,7 @@ def _dart_test_impl(ctx):
+             dependency_attributes = ["deps", "data"],
+             extensions = ["dart"],
+         ),
+-        OutputGroupInfo(_validation = executable_import_check(ctx, own.record)),
++        OutputGroupInfo(_validation = executable_import_check(ctx, own.record, linked = True)),
+     ]
+ 
+ def _coverage_map(ctx, packages):

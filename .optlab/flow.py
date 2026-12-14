@@ -44,6 +44,7 @@ def measure(ws):
         if a.startswith(("Prepare", "Build artifacts")): m["execution"] = m.get("execution", 0) + y - x
     if flow == "analysis": m["heap_mb"] = float(re.sub("[^0-9]", "", bz(ws, "info", "used-heap-size-after-gc").stdout))
     s = [l for l in r.stderr.splitlines() if "processes" in l or "aspect application" in l]
+    if flow == "clean": bz(ws, "clean")  # its idle workers go too
     return m, s
 S = {a: [] for a, _ in arms}; last = {}
 T0 = time.perf_counter(); BUDGET = float(os.environ.get('BUDGET', '1e9'))
