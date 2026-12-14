@@ -910,6 +910,11 @@ class _TargetState {
           RegExp(r'^build(\.[^/]+)?\.yaml$').hasMatch(id.path)) {
         return null;
       }
+      // A package the pubspecs do not lead to is not in the build: no builder
+      // can read its files, and `build_runner` refuses a change in it.
+      if (!plan.buildSpec.buildPackages.packages.containsKey(id.package)) {
+        continue;
+      }
       changes.add(
         AssetChange(
           id,

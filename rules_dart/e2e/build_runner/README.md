@@ -16,6 +16,9 @@ under `reference/<package>/` (`stock_reference_test` in `reference.bzl`, one
 (`missing`), and a builder that searches the package for a file that is not an
 input (`glob`). Their targets are `manual`.
 
+`worker/` drives the runner itself over Bazel's worker protocol, several edits
+in one process, and compares it with a run without a worker.
+
 ## Regenerating the references
 
 After changing `pubspec.lock` or a package's sources, regenerate the references
