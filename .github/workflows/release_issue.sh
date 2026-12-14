@@ -57,7 +57,7 @@ new="$(jq -c --argjson old "$state" --arg url "$RUN_URL" --argjson long "$long" 
   (.decide.result == "success") as $decided
   | reduce to_entries[] as {key: $job, value: $n} ($old;
     if $n.result == "failure" and ($n.outputs.outage // "") != "" then
-      if $long then .[$job] = {failed: 0, text: "\($n.outputs.outage), and this workflow has not passed for more than a day. That says nothing against the release; nothing is released or published until it can be checked"} else . end
+      if $long then .[$job] = {failed: 0, text: "\($n.outputs.outage), and this workflow has not passed for more than a day. Nothing is released or published until it can be checked. If both are up, look at who made the release and its files"} else . end
     elif $n.result == "failure" or $n.result == "cancelled" then
       .[$job] = {failed: ((.[$job].failed // 0) + 1), text: "\($n.result): \($url)"}
     elif $n.result == "success" then

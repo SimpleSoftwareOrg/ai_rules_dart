@@ -58,7 +58,9 @@ releases, `main` and the registry and keeps no state, so a run that failed half 
   is not on `main`; start them on the branch to measure.
 - **No answer is no verdict.** When GitHub or Sigstore cannot be reached, so that a release cannot be checked, the run
   ends red, nothing is released or published, and the next run asks again. The issue names the outage only when the
-  workflow has not passed for a day. Nothing is wrong with the release then: do not delete it and do not cut another.
+  workflow has not passed for a day. That is no reason to delete the release or to cut another, and no proof that it is
+  good: if GitHub and Sigstore are both up, look at who made the release and its files. A made-up attestation is a
+  refusal, not an outage.
 - **What went wrong, or waits for a person,** is in one issue with the label `auto-release`, which the workflow opens,
   updates and closes. A step that failed 3 times in a row is not tried again until that issue is closed. No wait is
   silent for ever: changes that are on `main` for 5 days without a release are reported, and so is a floor pull request
@@ -75,7 +77,8 @@ To see the decision without acting (read calls only; `BCR_PUBLISH_ENABLED=true` 
 2. The fork `Mivr/bazel-central-registry` of `bazelbuild/bazel-central-registry`. Check:
    `gh api repos/Mivr/bazel-central-registry --jq .parent.full_name`.
 3. Three rulesets, next to the one `main` has, which stays as it is and without a bypass, so that its checks hold for
-   `Mivr` too. For each: save the JSON as `ruleset.json`, then
+   `Mivr` too. They exist since 2026-12-14: A is 29470862, B 29470845, C 29470846. To make one again: save the JSON as
+   `ruleset.json`, then
    `gh api -X POST repos/SimpleSoftwareOrg/ai_rules_dart/rulesets --input ruleset.json` (or Settings > Rules > Rulesets >
    New ruleset > Import a ruleset).
 
@@ -134,10 +137,11 @@ To see the decision without acting (read calls only; `BCR_PUBLISH_ENABLED=true` 
    - Nothing that works as `Mivr` may merge because a status is green: whoever can write can push to an open branch and
      set all four. Merge only the commit that was reviewed, by its sha, and look who set `Agent review`.
 
-   Check it with a pull request before relying on it: `Mivr` can merge one through the API
-   (`gh api -X PUT repos/SimpleSoftwareOrg/ai_rules_dart/pulls/<n>/merge -f sha=<head>`), and somebody with write
-   access cannot. The alternative to A is that only people who may have the token keep write access (Settings >
-   Collaborators and teams).
+   Merge through the API: `gh api -X PUT repos/SimpleSoftwareOrg/ai_rules_dart/pulls/<n>/merge -f sha=<head>`.
+   `gh pr merge` gives up without `--admin` when GitHub calls the pull request `BLOCKED`, which is to be expected under
+   A, and `--admin` would also pass over what else blocks it. Check with the first pull request that `Mivr` can merge
+   that way and somebody with write access cannot. The alternative to A is that only people who may have the token keep
+   write access (Settings > Collaborators and teams).
 5. A classic personal access token of `Mivr` (github.com/settings/tokens > Generate new token (classic)) with the
    scopes `public_repo` and `workflow` and an expiry date; a fine-grained token cannot open pull requests on the
    registry. **What it is worth:** it can write to every public repository that `Mivr` can write to, workflows

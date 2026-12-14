@@ -433,6 +433,7 @@ NOW=$((1798761600 + 86000)) report "$down" 8
 check "an outage: no issue on the first day" not test -f "$work/data/issue"
 NOW=$((1798761600 + 86500)) report "$down" 8
 check "an outage for a day is told, as an outage" grep -Fq -- '- **decide**: the release x could not be checked, and this workflow has not passed for more than a day.' "$work/data/issue"
+check "an outage for a day: no word that the release is good" grep -Fq "look at who made the release and its files" "$work/data/issue"
 : >"$work/data/calls"
 NOW=$((1798761600 + 99000)) report "$down" 9
 check "an outage: told once" not grep -Eq "issue (edit|comment|close)" "$work/data/calls"
