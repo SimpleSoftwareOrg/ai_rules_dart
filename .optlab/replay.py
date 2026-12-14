@@ -107,7 +107,15 @@ def parse_response(b):
             i += l
     return code, out
 
-def frames(reqs, arm, drop):
+def own_packages(args):
+    """The arguments with a --package-record only for the packages an --own-root names."""
+    own = {v.split("\t")[0] for k, v in zip(args, args[1:]) if k == "--own-root"}; out = []; i = 0
+    while i < len(args):
+        if args[i] == "--package-record" and own and args[i + 1].split("\t")[0] not in own: i += 2; continue
+        out.append(args[i]); i += 1
+    return out
+
+def frames(reqs, arm, drop, own=False):
     """The request bytes of one arm, its outputs moved under _optlab/<arm>; `drop` leaves matching inputs out."""
     res = []
     for r in reqs:
@@ -117,7 +125,7 @@ def frames(reqs, arm, drop):
                 at = x.find(p)
                 if at >= 0: return x[:at] + f"_optlab/{arm}/" + x[at:]
             return x
-        msg = b"".join(field(1, move(a).encode()) for a in r["args"])
+        msg = b"".join(field(1, move(a).encode()) for a in (own_packages(r["args"]) if own else r["args"]))
         msg += b"".join(field(2, field(1, p.encode()) + field(2, h.encode())) for p, h in r["inputs"] if not (drop and re.search(drop, p)))
         res.append(varint(len(msg)) + msg)
     return res
@@ -173,7 +181,7 @@ def run(o):
     for n, tool in arms:
         rt, _, t = tool.rpartition("::")
         cmd[n] = [os.path.join(execroot, rt or o.runtime), t] + o.flag
-    fr = {n: frames(reqs, n, drop.get(n)) for n in names}
+    fr = {n: frames(reqs, n, drop.get(n), n in o.own) for n in names}
     S = {n: [] for n in names}; os.makedirs("optlab-out", exist_ok=True)
     T0 = time.perf_counter()
     for i in range(o.rounds + o.warmup):
@@ -237,5 +245,5 @@ for nm in ("run", "perf"):
     r = sub.add_parser(nm); r.add_argument("--name", required=True); r.add_argument("--requests", required=True); r.add_argument("--execroot", required=True)
     r.add_argument("--runtime"); r.add_argument("--arm", action="append", required=True); r.add_argument("--flag", action="append", default=[])
     r.add_argument("--drop", action="append", default=[]); r.add_argument("--rounds", type=int, default=5); r.add_argument("--warmup", type=int, default=1)
-    r.add_argument("--mnemonics"); r.add_argument("--budget", type=float, default=0); r.add_argument("--again", type=int, default=0); r.add_argument("--limit", type=int, default=0); r.add_argument("--last", type=int, default=0)
+    r.add_argument("--mnemonics"); r.add_argument("--budget", type=float, default=0); r.add_argument("--again", type=int, default=0); r.add_argument("--limit", type=int, default=0); r.add_argument("--last", type=int, default=0); r.add_argument("--own", action="append", default=[])
 o = p.parse_args(); {"capture": capture, "run": run, "perf": perf}[o.mode](o)

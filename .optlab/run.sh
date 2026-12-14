@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # L2: two small parts of the faster analyzer worker at a larger closure (400 libraries, the 120 requests with the most summaries):
 # no1 parses every source a second time for `part of`, no5 reads every dependency summary again for the list of unused inputs.
-# links: without both, and without the shortcut for declared inputs. The last step drops the SDK files from the requests.
+# links: without both, and without the shortcut for declared inputs. The last step sends the same requests without the
+# SDK files (nosdk), and with a package config that names only the packages of the target itself (ownpkgs).
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
 export ARMS=base
@@ -17,5 +18,5 @@ E=$(bazel info execution_root 2>/dev/null); R="$RUNNER_TEMP/deep.json"
 python3 "$REPLAY" capture --aquery="$RUNNER_TEMP/aq.json" --execroot="$E" --out="$R" | tee -a "$GITHUB_STEP_SUMMARY"
 bazel shutdown; cd "$GITHUB_WORKSPACE"
 ARM=(); for a in all links no1 no5; do ARM+=(--arm "$a=$TOOLS/$a.aot"); done
-python3 "$REPLAY" run --name parts-400-largest --requests="$R" --execroot="$E" --flag=--worker-timing --mnemonics=DartAnalyzerSummary --last=120 --rounds=12 --budget=420 "${ARM[@]}"
-python3 "$REPLAY" run --name sdk-inputs-400-largest --requests="$R" --execroot="$E" --flag=--worker-timing --mnemonics=DartAnalyzerSummary --last=120 --rounds=10 --budget=150 --arm "all=$TOOLS/all.aot" --arm "nosdk=$TOOLS/all.aot" --drop 'nosdk=external/[^/]*dart_linux-x64/(?!bin/dartaotruntime)'
+python3 "$REPLAY" run --name parts-400-largest --requests="$R" --execroot="$E" --flag=--worker-timing --mnemonics=DartAnalyzerSummary --last=120 --rounds=12 --budget=360 "${ARM[@]}"
+python3 "$REPLAY" run --name fewer-inputs-400-largest --requests="$R" --execroot="$E" --flag=--worker-timing --mnemonics=DartAnalyzerSummary --last=120 --rounds=10 --budget=240 --arm "all=$TOOLS/all.aot" --arm "nosdk=$TOOLS/all.aot" --arm "ownpkgs=$TOOLS/all.aot" --drop 'nosdk=external/[^/]*dart_linux-x64/(?!bin/dartaotruntime)' --own=ownpkgs
