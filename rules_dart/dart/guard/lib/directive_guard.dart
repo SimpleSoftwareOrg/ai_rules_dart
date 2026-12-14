@@ -1592,7 +1592,7 @@ typedef _StagedRef = ({String tool, String path, ScanRef ref, String from});
 /// and any URI resolving to no file at all (a `//` authority, a fragment, or
 /// a decoded `/`) are refused too. A relative target inside [roots] is
 /// refused unless the file exists in the staged tree when
-/// [requireTargetsExist] holds: the front end may read an absolute host path
+/// [exists] is given: the front end may read an absolute host path
 /// the scanner sees as a relative staged path, so only a staged file backs a
 /// declared input.
 String? _stagedRefViolation(
