@@ -1,0 +1,32 @@
+# Once a day: which jobs of the CI and Full workflows grew past their time (.github/scripts/ci_part_times.py).
+# A report in the run's summary; nothing waits on it and a slow job does not make it red.
+name: CI part times
+on:
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: How many hours back
+        required: false
+        default: "24"
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  report:
+    name: Jobs over their time
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HOURS: ${{ inputs.hours || '24' }}
+        run: python3 .github/scripts/ci_part_times.py --hours "$HOURS"
