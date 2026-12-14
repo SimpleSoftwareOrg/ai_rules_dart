@@ -30,4 +30,4 @@ python3 "$AB" --name load-300-tests-1000-fixtures --pairs 12 --warmup 2 --prep-a
 cat "$RUNNER_TEMP"/q-*
 (cd "$GITHUB_WORKSPACE/arm-base/rules_dart" && bazel shutdown)
 cd "$GITHUB_WORKSPACE/arm-small/rules_dart"; say "tests with all of them"
-bazel test --noshow_progress --keep_going -- //dart/private/tools:format_runner_test $(bazel query --noshow_progress 'filter("format|analy|aot_tool|project|fix", tests(//dart/tests/...))' 2>/dev/null | grep -v optlab_pd | head -120) 2>&1 | grep -vE ' PASSED in ' | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
+bazel test --noshow_progress --keep_going -- //dart/private/tools:format_runner_test $(bazel query --noshow_progress 'filter("format|analy|aot_tool|project|fix", tests(//dart/tests/...) except attr(tags, "manual", tests(//dart/tests/...)))' 2>/dev/null | grep -v optlab_pd | head -120) 2>&1 | grep -vE ' PASSED in ' | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
