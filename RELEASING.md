@@ -39,7 +39,9 @@ releases, `main` and the registry and keeps no state, so a run that failed half 
 - **When.** At most one release per module and (UTC) day, when a commit since the last one has a `Changelog:` entry
   other than `skip`. It is cut from the newest commit that CI and Full passed on *with their nightlies*: the nightly
   ran on that commit, or the nightlies before and after it are both green (a nightly sees only one commit a day, and
-  those of CI and Full often not the same one). A release by hand may take a commit without that, as before.
+  those of CI and Full often not the same one). The gate then asks for a cold run of that very commit, so a release
+  that does not hit the commit of a nightly waits for one (see "Before the first tag"). A release by hand may take a
+  commit without the nightlies around it, but not without the cold run.
 - **Order.** `rules_dart`, its floor pull request, then `rules_flutter` from a proven commit that has that floor; the
   next `rules_dart` waits until `rules_flutter` has had its turn, and `rules_flutter` lets unreleased changes of
   `rules_dart` go first. Either waits at most 3 days for the other.
@@ -53,9 +55,9 @@ releases, `main` and the registry and keeps no state, so a run that failed half 
   tag of a module does not pass, nothing at all is done until a person has looked. That includes the release of a tag
   that was pushed by hand: see "Stop or undo" below for what to do.
 - **No cache.** The jobs that choose, tag, build or publish a release, and the one that proves the floor, restore no
-  cache: whoever can write can get code to run in the cache scope of `main` and leave a false Bazel there. CI and Full
-  do restore caches, and the gate takes their runs as proof, so the perf workflows refuse to run anything on `main` that
-  is not on `main`; start them on the branch to measure.
+  cache: whoever can write can get code to run in the cache scope of `main` and leave a false Bazel there. The gate
+  takes only cold runs of CI and Full as proof, which restore none either. Pushes and pull requests do restore caches,
+  so the perf workflows refuse to run anything on `main` that is not on `main`; start them on the branch to measure.
 - **No answer is no verdict.** When GitHub or Sigstore cannot be reached, so that a release cannot be checked, the run
   ends red, nothing is released or published, and the next run asks again. The issue names the outage only when the
   workflow has not passed for a day. That is no reason to delete the release or to cut another, and no proof that it is
@@ -169,13 +171,12 @@ Two repository variables, unset by default (hosted runners), send a few Linux jo
 `flake-sweep-nightly`, which a release's gate reads, and `CI_PR_RUNNER=xeon` for two Dart jobs (`test` shard 1 and
 `e2e-floor` shard 3) and the two Flutter Android legs (`integration_android`, `gradle models 1`) of same-repository
 pull requests. Fork pull requests never run there. If the Xeons are down, release runs queue: `gh variable set
-CI_LINUX_RUNNER --body hosted` (or `gh variable delete CI_LINUX_RUNNER`) and re-run the queued jobs.
+CI_LINUX_RUNNER --body hosted` (or `gh variable delete CI_LINUX_RUNNER`) and re-run the queued jobs. A cold run on a Xeon
+uses no remote cache, but it does read the downloads that the host keeps.
 
 The Dart `flake-sweep` (two runs of every test) runs on pushes to main, not on pull requests: in two weeks of pull
 request runs it never failed while the test shards were green, and it was the longest job. A new flake shows within
-hours of the merge, and the nightly and tag `flake-sweep-nightly` (ten runs) is the one a release's gate reads. A
-push run of a sha contains the sweep, so a flaky failure turns that sha's Dart CI run red and the release gate
-refuses that sha until the sweep job is re-run; a green re-run heals it (no sha is released on a red sweep). To
+hours of the merge, and the nightly and tag `flake-sweep-nightly` (ten runs) is the one a release's gate reads. To
 sweep a branch before merging: `gh workflow run dart-ci.yaml --ref <branch> -f flake_sweep=true` (this runs the whole
 Dart CI on the branch, hosted runners, not just the sweep).
 
@@ -184,13 +185,26 @@ Dart CI on the branch, hosted runners, not just the sweep).
 For a release by hand the owner decides: the version; whether the registry pull request is opened; whether
 `dart/runfiles` goes to pub.dev. A tag is made on `main`, on a commit that is already on it.
 
-Check, for the commit `S` to tag (`gh run list --workflow dart-ci.yaml --commit S --json event,conclusion,url`):
+For the commit `S` to tag, the gate (`rules_<module>/.github/workflows/release_gate.sh`) wants a **cold run** of CI and
+one of Full that are green:
 
-- `Dart CI` and `Dart Full matrix` each have a run on `S` that is a push to `main`, a nightly, or a dispatch, with
-  conclusion `success`. The gate (`rules_dart/.github/workflows/release_gate.sh`) takes exactly that; when one is
-  missing it dispatches it on the tag and waits (up to 350 minutes), so a missing run costs time, not a mistake.
+- **What counts.** A run titled `Dart CI (cold)`, `Dart Full (cold)`, `Flutter CI (cold)` or `Flutter Full (cold)` on `S`
+  itself: the nightly, or a dispatch with `uncached=true` on `main` or on the tag. Such a run restores no cache at all,
+  Bazelisk's included, and runs every job of the proof. (`gh run list --workflow dart-ci.yaml --commit S --json
+  event,displayTitle,conclusion,url` shows them.)
+- **What does not.** A push to `main`: it restores caches, and it skips its jobs when the pull request had passed them on
+  the same files. A pull request chooses what is in its cache, so it could save a false result, revert that commit, pass
+  from the cache, and have the push and then the gate believe it. Nor a pull request, a branch, a tag that is not this
+  release's, a run with caches, a partial run, or a run on another commit.
+- **How long.** When there is no cold run of `S`, the gate starts both on the tag and waits, up to 350 minutes. `S` is
+  seldom the commit of both nightlies, so that is the normal case: about 45 minutes for `rules_dart` and an hour for
+  `rules_flutter` (Full decides; CI takes 20 to 30), and up to two hours while other runs hold the runners, as right after
+  a merge. The gate does not wait for the runs of the merge itself.
+- **To wait before the tag instead,** while `S` is the head of `main`: `gh workflow run dart-ci.yaml --ref main -f
+  uncached=true` and the same for `dart-full.yaml`. A red run then costs no version number.
+- A commit older than the cold titles (2026-12-14) cannot be released: its runs do not have them.
 - The macOS legs run on GitHub-hosted runners (at most 50 macOS jobs at once for the organization), in tiers. On a push to
-  `main` and on a dispatch on the tag, `Dart Full` runs `test-macos` and `Flutter Full` runs its five `core` legs of
+  `main` and on a dispatch, `Dart Full` runs `test-macos` and `Flutter Full` runs its five `core` legs of
   `e2e-macos` (newest Flutter line, simulator stages): that is the release proof. The nightly adds eight `nightly` legs
   (the older Flutter line with every stage, lock refusals, FFI, the macOS apps, add-to-app, Android on a Mac host); they are not a gate,
   but a red nightly is read as one. A dispatch with `-f macos_legs=nightly` or `-f macos_legs=all` runs them on any
@@ -198,28 +212,16 @@ Check, for the commit `S` to tag (`gh run list --workflow dart-ci.yaml --commit 
   bundles` and `macOS toolchain resolution` of `Flutter CI` run only on a dispatch
   (`gh workflow run flutter-ci.yaml --ref main -f full=macos`; `-f macos_legs=all` for the nightly legs too). Read each
   run's `conclusion` job: it lists what must be green.
-- **Delta proof (Full only).** When `S` has no usable Full run (superseded and cancelled by a later push, or never
-  run), the gate does not dispatch at once. It walks the first-parent history of `S` (at most 50 commits) to the
-  nearest commit `S0` with a passing nightly or main-push Full run, and accepts that run when
-  `.github/macos_relevance.sh S0 S --module dart|flutter` exits 0: every path changed between them is listed as inert in
-  `.github/macos_inert_paths.txt` (docs and Markdown, the other module, e2e workspaces no core macOS leg runs, and a
-  floor commit of the exact shape `floor set` writes). The list is default-deny and derived from a Bazel query of what the
-  macOS legs load: Android-only changes under `flutter/private/android_model` are NOT inert, because the rules load them.
-  The log and the job summary name both commits ("macOS proof: S0"), the gate writes them to its step output
-  `macos-proof` (`<S0> <run url>`), and `release_prep.sh` prints a "macOS proof: S0 (url)" line in the release notes when
-  it finds them in `.macos_proof` (or `RELEASE_MACOS_PROOF_FILE`). The gate never uses it when a run on `S` itself
-  failed, when the checkout is shallow, or for CI (Linux and Windows CI stay exact per commit). What this moves: a macOS
-  regression hidden in a commit the list calls inert is found by the nightly (which never skips), at most a day later. The
-  consequence for `rules_flutter` after a `rules_dart` release: the floor commit only needs its own CI green, not a new
-  Full run. Edit the inert list only with a query that shows the path is not an input of the legs.
-- **Inert pushes skip macOS (Dart and Flutter Full).** The same classifier runs in `dart-full.yaml`'s `dedupe` job
-  (`.github/workflows/macos_skip.sh`): on a push to `main` it skips `test-macos` when the newest first-parent ancestor
-  `S0` whose push run passed `test-macos` differs from the pushed commit only by inert paths, and writes `proof-of: S0` to
+- **Inert pushes skip macOS (Dart and Flutter Full).** `dart-full.yaml`'s `dedupe` job asks `.github/macos_relevance.sh`
+  (through `.github/workflows/macos_skip.sh`), and on a push to `main` it skips `test-macos` when the newest first-parent
+  ancestor `S0` whose push run passed `test-macos` differs from the pushed commit only by inert paths, and writes `proof-of: S0` to
   the job summary. `flutter-full.yaml`'s `dedupe` job runs the same script with `--module flutter`: an inert push gets an
-  empty core macOS matrix (the Linux jobs still run) and, on the nightly, the core legs run on any commit no push run
-  passed them on. The nightly skips its macOS job only behind a push run whose macOS job really passed, so it never
-  rests on a skipped one. Dispatches and calls always run macOS. A gate that reuses such a push run therefore proves the
-  Linux legs on the sha and macOS through `S0`; a macOS regression hidden in an inert path is found by the nightly.
+  empty core macOS matrix (the Linux jobs still run). What is inert is listed in `.github/macos_inert_paths.txt` (docs and
+  Markdown, the other module, e2e workspaces no core macOS leg runs, and a floor commit of the exact shape `floor set`
+  writes). The list is default-deny and derived from a Bazel query of what the macOS legs load: Android-only changes
+  under `flutter/private/android_model` are NOT inert, because the rules load them. Edit it only with a query that shows
+  the path is not an input of the legs. Nightlies, dispatches and calls always run macOS, so a macOS regression hidden in
+  an inert path is found by the nightly, and by the cold run of a release.
 - **Per-leg runs (Flutter Full).** A relevant push does not run all five `core` legs. The `dedupe` job judges each leg on its
   own (`macos_skip.sh` in per-leg mode with `.github/macos_relevance_legs.sh`): the classifier first drops what no core
   leg can see, then `.github/macos_relevance_legs.txt` names which leg a remaining path feeds (a workspace's own tree
@@ -228,28 +230,16 @@ Check, for the commit `S` to tag (`gh run list --workflow dart-ci.yaml --commit 
   root files and the workflow itself, runs every leg. A leg the diff does not touch is skipped only when the nearest
   first-parent ancestor (at most 50) whose push run passed THAT leg's own job differs from the commit by paths inert for it;
   a leg an ancestor skipped is not passed there, so the walk goes on to an older run where the job really ran. The job
-  summary lists `proof-of: <sha>` per skipped leg. The nightly runs every core leg no push run on the commit passed, so a
-  partial push run never lets it skip a leg. Edit `macos_relevance_legs.txt` only with the `bazel query` that shows the
-  workspace's graph does not reach the path (the header names the query).
-- **The gate and a partial push run.** `release_gate.sh` reuses any successful push run on the tagged commit and judges it
-  as a whole, as it already does for a run whose matrix `macos_skip.sh` emptied. That stays correct with per-leg runs:
-  every leg a push run skipped rests on an ancestor run where that leg's job passed and whose diff to the commit is inert
-  for the leg, chained through earlier partial runs (inertness composes along the chain, and a leg no run ever executed has
-  no proof, so it runs). What it adds to the delta-proof risk is only the finer list: a leg-specific regression hidden in a
-  path `macos_relevance_legs.txt` assigns to other legs is found by the nightly. Step d (the ancestor proof) is unchanged:
-  it accepts a partial ancestor run because the diff from it to the tag is inert for every leg. If you do not want the gate
-  to rest on a partial run, dispatch Flutter Full on the tag (it always runs every leg).
+  summary lists `proof-of: <sha>` per skipped leg. The nightly runs every core leg. Edit `macos_relevance_legs.txt` only
+  with the `bazel query` that shows the workspace's graph does not reach the path (the header names the query).
 - **Verification dispatches pass `legs` (Flutter Full).** `gh workflow run flutter-full.yaml --ref <branch> -f legs=toolchains`
   (comma separated core leg ids: `ios_pods`, `hello_world`, `ios_path_plugin`, `plugin_example`, `toolchains`) runs only
   those legs and no Linux job, so a check of one change runs nothing it does not need. A name that is no
   core leg fails the first job (`full_legs.sh`) before any Mac is asked for. **A partial run is never a proof.** Its run is
   titled `Flutter Full (partial: <legs>)`, the `Conclusion` job writes a PARTIAL RUN line to the summary and sets its
-  `partial` output, and `macos_skip.sh` (the nearest passing ancestor, and the nightly's skip) and `release_gate.sh` leave every run with that title out, whatever its conclusion. A release still needs a whole
-  run on the tagged commit: the gate dispatches one when it finds none. `legs=macos` (what Flutter CI's `full` call passes)
+  `partial` output, and `macos_skip.sh` (the nearest passing ancestor) and `release_gate.sh` leave every run with that
+  title out, whatever its conclusion. A release still needs a whole run on the tagged commit. `legs=macos` (what Flutter CI's `full` call passes)
   is partial too.
-- **The notes name the proof.** `dart-release.yaml` and `flutter-release.yaml` pass the gate's `macos-proof` output
-  (`<S0> <run url>`, empty when the gate used the commit's own run) to the reusable release workflow's
-  `bazel_test_command`, which writes it to `.macos_proof` in the checkout root before `release_prep.sh` runs.
 - While the gate waits for a run it prints the run's job states (done, running, queued, and the queued job names), so a
   deadline hit (350 minutes) shows whether the run was stuck for a macOS runner; a timeout also writes a job summary line.
 - **Infrastructure failures.** When a required run fails, the gate reads the annotations of each failed job (the
@@ -266,7 +256,7 @@ Check, for the commit `S` to tag (`gh run list --workflow dart-ci.yaml --commit 
     canceled." without a runner-lost or shutdown annotation, a run a person cancelled, a run whose only failed job is the
     fan-in.
   Every failed job must be infrastructure for a rerun. No rerun starts with fewer than 30 minutes
-  (`RELEASE_GATE_RETRY_MIN_MINUTES`) left before the 350-minute deadline. A failed push or nightly run on the tagged
+  (`RELEASE_GATE_RETRY_MIN_MINUTES`) left before the 350-minute deadline. A failed nightly on the tagged
   commit gets the same treatment before the gate dispatches a second run. Every decision is in the gate's log. To see the
   decision without acting: `GH_TOKEN=... REPO=SimpleSoftwareOrg/ai_rules_dart bash rules_<module>/.github/workflows/release_gate.sh
   --dry-run <tag> <sha>` makes the read calls and says which job ids it would rerun.

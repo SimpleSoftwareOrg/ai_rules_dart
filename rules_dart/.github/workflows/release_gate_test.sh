@@ -70,15 +70,17 @@ esac
 FAKE
 chmod +x "$work/bin/gh"
 
-# mkrun <id> <event> <headBranch> <headSha> <status> <conclusion or "">
+# mkrun <id> <event> <headBranch> <headSha> <status> <conclusion or ""> [title]: the title of a nightly and of a
+# dispatch is that of a cold run unless given.
 mkrun() {
-  local created
+  local created title
   created="$(printf '2026-11-04T00:%02d:00Z' "$1")"
+  case "$2" in schedule | workflow_dispatch) title="Dart Full (cold)" ;; *) title="fix: a commit" ;; esac
   jq -nc --argjson id "$1" --arg event "$2" --arg branch "$3" --arg sha "$4" \
-    --arg status "$5" --arg conclusion "$6" --arg created "$created" '{
+    --arg status "$5" --arg conclusion "$6" --arg created "$created" --arg title "${7:-$title}" '{
       databaseId: $id, createdAt: $created, status: $status,
       conclusion: (if $conclusion == "" then null else $conclusion end),
-      event: $event, headBranch: $branch, headSha: $sha,
+      event: $event, headBranch: $branch, headSha: $sha, displayTitle: $title,
       url: ("https://github.com/example/repo/actions/runs/" + ($id | tostring))}'
 }
 
@@ -112,7 +114,6 @@ fail() {
 # run_gate [VAR=value ...]: runs the gate on the fixtures; sets RC.
 run_gate() {
   RC=0
-  cd "${GATE_CWD:-$PWD}"
   env PATH="$work/bin:$PATH" FAKE_GH_DIR="$D" GH_TOKEN=test REPO=example/repo \
     RELEASE_GATE_POLL_SECONDS=0 RELEASE_GATE_WORKFLOWS="ci.yaml full.yaml" "$@" bash "$gate" "$tag" "$sha" >"$D/out" 2>&1 || RC=$?
   cd "$here"
@@ -165,8 +166,8 @@ fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)"
 run_gate
 want_exit 0
 want_dispatches 0
-want_output "release_gate: ci.yaml: reusing nightly run https://github.com/example/repo/actions/runs/11"
-want_output "release_gate: full.yaml: reusing nightly run https://github.com/example/repo/actions/runs/12"
+want_output "release_gate: ci.yaml: cold run passed: schedule https://github.com/example/repo/actions/runs/11"
+want_output "release_gate: full.yaml: cold run passed: schedule https://github.com/example/repo/actions/runs/12"
 finish_case
 
 start_case no_runs_dispatched_and_pass
@@ -175,8 +176,8 @@ fixture "$D/full.yaml.dispatched.json" "$dispatch_pass"
 run_gate
 want_exit 0
 want_dispatches 2
-want_dispatch "run ci.yaml --repo example/repo --ref $tag"
-want_dispatch "run full.yaml --repo example/repo --ref $tag"
+want_dispatch "run ci.yaml --repo example/repo --ref $tag -f uncached=true"
+want_dispatch "run full.yaml --repo example/repo --ref $tag -f uncached=true"
 finish_case
 
 start_case dispatch_fails
@@ -234,7 +235,7 @@ fixture "$D/ci.yaml.dispatched.json" "$dispatch_pass"
 run_gate
 want_exit 0
 want_dispatches 1
-want_dispatch "run ci.yaml --repo example/repo --ref $tag"
+want_dispatch "run ci.yaml --repo example/repo --ref $tag -f uncached=true"
 want_no_dispatch_for full.yaml
 finish_case
 
@@ -244,9 +245,9 @@ fixture "$D/full.yaml.dispatched.json" "$dispatch_pass"
 run_gate
 want_exit 0
 want_dispatches 1
-want_dispatch "run full.yaml --repo example/repo --ref $tag"
+want_dispatch "run full.yaml --repo example/repo --ref $tag -f uncached=true"
 want_no_dispatch_for ci.yaml
-want_output "release_gate: ci.yaml: reusing nightly run"
+want_output "release_gate: ci.yaml: cold run passed: schedule"
 finish_case
 
 start_case dispatched_run_never_completes_times_out
@@ -271,56 +272,62 @@ want_exit 1
 want_output "did not appear"
 finish_case
 
-start_case main_push_runs_reused
-fixture "$D/ci.yaml.json" "$(mkrun 31 push main "$sha" completed success)"
-fixture "$D/full.yaml.json" "$(mkrun 32 push main "$sha" completed success)"
+start_case dispatches_on_main_are_reused
+fixture "$D/ci.yaml.json" "$(mkrun 21 workflow_dispatch main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 22 workflow_dispatch main "$sha" completed success)"
 run_gate
 want_exit 0
 want_dispatches 0
-want_output "release_gate: ci.yaml: reusing main push run https://github.com/example/repo/actions/runs/31"
-want_output "release_gate: full.yaml: reusing main push run https://github.com/example/repo/actions/runs/32"
 finish_case
 
-start_case main_push_in_progress_is_waited_for
-fixture "$D/ci.yaml.json" "$(mkrun 31 push main "$sha" completed success)"
-fixture "$D/full.yaml.json" "$(mkrun 32 push main "$sha" in_progress "")"
-fixture "$D/full.yaml.at2.json" "$(mkrun 32 push main "$sha" completed success)"
+start_case nightly_in_progress_is_waited_for
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" in_progress "")"
+fixture "$D/full.yaml.at2.json" "$(mkrun 12 schedule main "$sha" completed success)"
 run_gate
 want_exit 0
 want_dispatches 0
-want_output "release_gate: full.yaml: waiting for run https://github.com/example/repo/actions/runs/32 on this commit"
+want_output "release_gate: full.yaml: waiting for run https://github.com/example/repo/actions/runs/12 on this commit"
 finish_case
 
-start_case push_on_another_branch_does_not_count
-fixture "$D/ci.yaml.json" "$(mkrun 31 push ci/candidate "$sha" completed success)"
-fixture "$D/full.yaml.json" "$(mkrun 32 push main "$sha" completed success)"
-fixture "$D/ci.yaml.dispatched.json" "$dispatch_pass"
-run_gate
-want_exit 0
-want_dispatches 1
-want_dispatch "run ci.yaml --repo example/repo --ref $tag"
-want_no_dispatch_for full.yaml
-finish_case
-
-start_case failed_main_push_falls_back_to_a_dispatch
-fixture "$D/ci.yaml.json" "$(mkrun 31 push main "$sha" completed failure)"
-fixture "$D/full.yaml.json" "$(mkrun 32 push main "$sha" completed success)"
-fixture "$D/ci.yaml.dispatched.json" "$dispatch_pass"
-run_gate
-want_exit 0
-want_dispatches 1
-want_dispatch "run ci.yaml --repo example/repo --ref $tag"
-finish_case
-
-start_case main_push_on_other_sha_does_not_count
-fixture "$D/ci.yaml.json" "$(mkrun 31 push main "$other" completed success)"
-fixture "$D/full.yaml.json" "$(mkrun 32 push main "$other" in_progress "")"
-fixture "$D/ci.yaml.dispatched.json" "$dispatch_pass"
-fixture "$D/full.yaml.dispatched.json" "$dispatch_pass"
-run_gate
-want_exit 0
-want_dispatches 2
-finish_case
+# --- Runs that prove nothing ----------------------------------------------------------------------------------------
+# no_proof <name> <run JSON...>: with these runs of CI listed for the tagged commit the gate starts a cold run on the
+# tag, and that one decides.
+no_proof() {
+  local name="$1" result
+  shift
+  for result in success failure; do
+    start_case "${name}_then_cold_$result"
+    fixture "$D/ci.yaml.json" "$@"
+    fixture "$D/ci.yaml.dispatched.json" "$@" "$(mkrun 50 workflow_dispatch "$tag" "$sha" completed "$result")"
+    fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)"
+    run_gate
+    want_exit "$([ "$result" = success ] && echo 0 || echo 1)"
+    want_dispatches 1
+    want_dispatch "run ci.yaml --repo example/repo --ref $tag -f uncached=true"
+    finish_case
+  done
+}
+cold="Dart CI (cold)"
+# A pull request leaves a false entry in its cache and reverts that commit; its next run is green from the cache, so the
+# push of the merge skips its jobs and is green too.
+no_proof poisoned_cache "$(mkrun 30 pull_request topic "$sha" completed success)" "$(mkrun 31 push main "$sha" completed success)"
+no_proof push_to_main_in_progress "$(mkrun 31 push main "$sha" in_progress "")"
+no_proof failed_push_to_main "$(mkrun 31 push main "$sha" completed failure)"
+# A title is proof only together with the event and the commit: a push is titled by its commit's subject, a pull request
+# by its author, and the workflow file of a branch says what its author likes.
+no_proof push_titled_cold "$(mkrun 31 push main "$sha" completed success "$cold")"
+no_proof pull_request_titled_cold "$(mkrun 30 pull_request main "$sha" completed success "$cold")"
+no_proof branch_push "$(mkrun 31 push topic "$sha" completed success "$cold")"
+no_proof branch_dispatch "$(mkrun 21 workflow_dispatch topic "$sha" completed success)"
+no_proof branch_named_like_the_tag "$(mkrun 21 workflow_dispatch "$tag" "$other" completed success)"
+no_proof tag_named_main "$(mkrun 21 workflow_dispatch main "$other" completed success)"
+no_proof branch_named_like_mains_ref "$(mkrun 21 workflow_dispatch refs/heads/main "$sha" completed success)"
+# A dispatch with caches, and one that ran only some legs.
+no_proof dispatch_with_caches "$(mkrun 21 workflow_dispatch "$tag" "$sha" completed success "Dart CI")"
+no_proof partial_dispatch "$(mkrun 21 workflow_dispatch "$tag" "$sha" completed success "Flutter Full (partial: Flutter Full (cold)")" \
+  "$(mkrun 22 workflow_dispatch "$tag" "$sha" completed success "Flutter Full (cold) (partial: x)")"
+no_proof schedule_of_another_branch "$(mkrun 12 schedule topic "$sha" completed success)"
 
 # The module's own workflow files are the default: this repository's runs are
 # listed under `dart-ci.yaml` and `dart-full.yaml`, not `ci.yaml` and `full.yaml`.
@@ -330,8 +337,8 @@ fixture "$D/dart-full.yaml.json" "$(mkrun 12 schedule main "$sha" completed succ
 run_gate RELEASE_GATE_WORKFLOWS=
 want_exit 0
 want_dispatches 0
-want_output "release_gate: dart-ci.yaml: reusing nightly run"
-want_output "release_gate: dart-full.yaml: reusing nightly run"
+want_output "release_gate: dart-ci.yaml: cold run passed: schedule"
+want_output "release_gate: dart-full.yaml: cold run passed: schedule"
 finish_case
 
 start_case default_names_dispatch_the_modules
@@ -342,136 +349,19 @@ fixture "$D/dart-full.yaml.json"
 run_gate RELEASE_GATE_WORKFLOWS=
 want_exit 0
 want_dispatches 2
-want_dispatch "run dart-ci.yaml --repo example/repo --ref $tag"
-want_dispatch "run dart-full.yaml --repo example/repo --ref $tag"
+want_dispatch "run dart-ci.yaml --repo example/repo --ref $tag -f uncached=true"
+want_dispatch "run dart-full.yaml --repo example/repo --ref $tag -f uncached=true"
 finish_case
 
-# --- proof on an ancestor with a macOS-inert diff (Full only) -----------------------------------------
-# A real repository: c0 <- c1 <- c2. The gate runs in it with the repository's classifier.
-relevance="$(cd "$here/../../../.github" && pwd)/macos_relevance.sh"
-repo="$work/repo"
-git init -q "$repo"
-git -C "$repo" config user.email t@example.invalid
-git -C "$repo" config user.name t
-commit_at() { # commit_at <path> <content>: commits the file; prints the sha
-  mkdir -p "$repo/$(dirname "$1")"
-  printf '%s\n' "$2" >"$repo/$1"
-  git -C "$repo" add -A
-  git -C "$repo" commit -q -m "$1"
-  git -C "$repo" rev-parse HEAD
-}
-c0="$(commit_at rules_dart/dart/defs.bzl a)"
-c1="$(commit_at README.md b)"
-c2="$(commit_at rules_flutter/docs/x.txt c)"
-commit_at rules_dart/dart/defs.bzl d >/dev/null
-c4="$(commit_at README.md e)"
-saved_sha="$sha"
-dp() { mkrun 21 workflow_dispatch "$tag" "$1" completed success; }
-ancestor_ci() { fixture "$D/ci.yaml.json" "$(mkrun 41 push main "$1" completed success)"; }
-ancestor_gate() { # ancestor_gate <sha> [VAR=value...]: gate on a commit of the fixture repository
-  sha="$1"
-  shift
-  GATE_CWD="$repo" run_gate RELEASE_GATE_RELEVANCE="$relevance" RELEASE_GATE_MODULE=dart "$@"
-}
-
-start_case ancestor_inert_diff_is_accepted
-fixture "$D/full.yaml.json" "$(mkrun 42 push main "$c2" completed cancelled)"
-fixture "$D/full.yaml.$c0.json" "$(mkrun 43 push main "$c0" completed success)"
-ancestor_ci "$c2"
-ancestor_gate "$c2"
-want_exit 0
-want_dispatches 0
-want_output "macOS proof from ancestor $c0 (https://github.com/example/repo/actions/runs/43)"
-finish_case
-
-start_case ancestor_summary_is_written
-fixture "$D/full.yaml.json"
-fixture "$D/full.yaml.$c0.json" "$(mkrun 43 push main "$c0" completed success)"
-ancestor_ci "$c2"
-ancestor_gate "$c2" GITHUB_STEP_SUMMARY="$D/summary" GITHUB_OUTPUT="$D/output"
-want_exit 0
-grep -qF "macOS proof: $c0" "$D/summary" || fail "summary lacks the macOS proof line"
-grep -qxF "macos-proof=$c0 https://github.com/example/repo/actions/runs/43" "$D/output" || fail "the step output lacks macos-proof"
-finish_case
-
-start_case ancestor_after_a_relevant_diff_is_refused
-fixture "$D/full.yaml.json"
-fixture "$D/full.yaml.$c2.json" "$(mkrun 44 push main "$c2" completed success)"
-fixture "$D/full.yaml.dispatched.json" "$(dp "$c4")"
-ancestor_ci "$c4"
-ancestor_gate "$c4"
-want_exit 0
-want_dispatches 1
-want_dispatch "run full.yaml --repo example/repo --ref $tag"
-want_output "is relevant to the macOS legs (1 paths, first: rules_dart/dart/defs.bzl)"
-finish_case
-
-start_case ancestor_run_failed_is_refused
-fixture "$D/full.yaml.json"
-fixture "$D/full.yaml.$c0.json"
-fixture "$D/full.yaml.$c1.json" "$(mkrun 45 push main "$c1" completed failure)"
-fixture "$D/full.yaml.dispatched.json" "$(dp "$c2")"
-ancestor_ci "$c2"
-ancestor_gate "$c2"
-want_exit 0
-want_dispatches 1
-want_output "no ancestor proof"
-finish_case
-
-start_case failed_run_on_the_sha_blocks_the_ancestor_proof
-fixture "$D/full.yaml.json" "$(mkrun 46 push main "$c2" completed failure)"
-fixture "$D/full.yaml.$c0.json" "$(mkrun 43 push main "$c0" completed success)"
-fixture "$D/full.yaml.dispatched.json" "$(dp "$c2")"
-ancestor_ci "$c2"
-ancestor_gate "$c2"
-want_exit 0
-want_dispatches 1
-want_output "no ancestor proof: a run on this commit failed"
-finish_case
-
-start_case ancestor_proof_is_not_used_for_ci
-fixture "$D/ci.yaml.json"
-fixture "$D/ci.yaml.$c0.json" "$(mkrun 47 push main "$c0" completed success)"
-fixture "$D/ci.yaml.dispatched.json" "$(dp "$c2")"
-fixture "$D/full.yaml.json" "$(mkrun 48 push main "$c2" completed success)"
-ancestor_gate "$c2"
-want_exit 0
-want_dispatches 1
-want_dispatch "run ci.yaml --repo example/repo --ref $tag"
-finish_case
-
-start_case ancestor_walk_is_bounded
-fixture "$D/full.yaml.json"
-fixture "$D/full.yaml.$c0.json" "$(mkrun 43 push main "$c0" completed success)"
-fixture "$D/full.yaml.dispatched.json" "$(dp "$c2")"
-ancestor_ci "$c2"
-ancestor_gate "$c2" RELEASE_GATE_ANCESTORS=1
-want_exit 0
-want_dispatches 1
-want_output "no ancestor proof within 1 commits"
-finish_case
-
-start_case missing_classifier_is_said
-fixture "$D/full.yaml.json"
-fixture "$D/full.yaml.dispatched.json" "$(dp "$c2")"
-ancestor_ci "$c2"
-ancestor_gate "$c2" RELEASE_GATE_RELEVANCE="$work/none.sh"
-want_exit 0
-want_dispatches 1
-want_output "none.sh does not exist"
-finish_case
-
-sha="$saved_sha"
 start_case waiting_shows_the_runs_job_states
-fixture "$D/ci.yaml.json" "$(mkrun 31 push main "$sha" completed success)"
-fixture "$D/full.yaml.json" "$(mkrun 32 push main "$sha" in_progress "")"
-fixture "$D/full.yaml.at2.json" "$(mkrun 32 push main "$sha" completed success)"
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 32 schedule main "$sha" in_progress "")"
+fixture "$D/full.yaml.at2.json" "$(mkrun 32 schedule main "$sha" completed success)"
 echo '{"jobs":[{"name":"test-macos (shard 1)","status":"queued"},{"name":"coverage","status":"in_progress"},{"name":"lint","status":"completed"},{"name":"sweep","status":"pending"}]}' >"$D/jobs.json"
 run_gate
 want_exit 0
 want_output "run 32: 1 jobs done, 1 running, 2 queued (queued: test-macos (shard 1), sweep)"
 finish_case
-sha="$saved_sha"
 
 # --- Infrastructure failures (REL-01) -------------------------------------------------------------------------
 # Annotations recorded from the real runs of 2026-12-06 (API JSON of check-runs/<job id>/annotations):
@@ -518,8 +408,8 @@ infra_case() {
 
 # The real pair of run 47601709901: the lost-runner leg plus the failed fan-in job.
 start_case real_incident_pair_is_rerun
-fixture "$D/ci.yaml.json" "$(mkrun 13 push main "$sha" completed failure)"
-fixture "$D/ci.yaml.afterrerun.json" "$(mkrun 13 push main "$sha" completed success)"
+fixture "$D/ci.yaml.json" "$(mkrun 13 schedule main "$sha" completed failure)"
+fixture "$D/ci.yaml.afterrerun.json" "$(mkrun 13 schedule main "$sha" completed success)"
 fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)"
 jobs_json "E2E Linux Android (gradle models 1):145939393894:failure" "Conclusion:145954733909:failure" >"$D/jobs.json"
 echo "$real_lost" >"$D/annotations.145939393894.json"
@@ -674,6 +564,16 @@ want_exit 0
 want_reruns 0
 want_dispatches 0
 want_output "dry-run: ci.yaml: would run 'gh run rerun 22 --failed' (failed job ids to rerun: 5001;"
+finish_case
+
+start_case dry_run_without_a_cold_run_says_so_and_dispatches_nothing
+fixture "$D/ci.yaml.json" "$(mkrun 31 push main "$sha" completed success)"
+run_gate RELEASE_GATE_DRY_RUN=1
+want_exit 0
+want_dispatches 0
+want_output "dry-run: ci.yaml: no cold run of 111111111111 to judge; would dispatch one on $tag"
+want_output "dry-run: full.yaml: no cold run"
+if grep -q "passed for" "$D/out"; then fail "says passed"; fi
 finish_case
 
 echo "release_gate_test: $PASS passed, $FAILS failed"

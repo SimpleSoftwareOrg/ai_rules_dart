@@ -27,11 +27,11 @@ for job in e2e-linux-app e2e-linux-integration; do
   awk -v n="  $job:" '$0 == n {f=1; print; next} f && /^  [A-Za-z0-9_-]+:$/ {exit} f {print}' "$wf" | grep -q disk-cache-save || bad "$job lost its disk cache save"
 done
 # Pull requests must not SAVE prek environments (about 30 entries of 91 MB held 2.7 GB of the 10 GB cap) but may restore
-# the newest main entry: the action's own cache is off on pull requests, an actions/cache/restore (never a save) stands in.
+# the newest main entry: the action's own cache is off on pull requests (and on cold runs), an actions/cache/restore (never a save) stands in.
 # flutter-ci.yaml runs no prek (dart-ci.yaml's pre-commit job covers both modules).
 for f in dart-ci; do
   block="$(grep -B12 -A3 'j178/prek-action' "$here/$f.yaml")"
-  grep -q "cache: \${{ github.event_name != 'pull_request' }}" <<<"$block" || bad "$f.yaml: the prek step saves its cache on pull requests"
+  grep -q "cache: \${{ github.event_name == 'push' }}" <<<"$block" || bad "$f.yaml: the prek step's own cache is on outside pushes to main"
   grep -q 'actions/cache/restore@v4' <<<"$block" || bad "$f.yaml: pull requests do not restore the prek environment"
   grep -q 'restore-keys: prek-v1|' <<<"$block" || bad "$f.yaml: the prek restore does not use the action's key prefix"
   grep -q "actions/cache/save" <<<"$block" && bad "$f.yaml: a prek save step"

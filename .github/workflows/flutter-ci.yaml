@@ -8,11 +8,10 @@
 # with a restore of the newest Bazel disk-cache entry of the shard (see CACHES).
 # The nightly schedule run executes the same jobs uncached (no disk-cache
 # restore and no save of any kind).
-# A release pushes no tag run. The release gate (release.yaml) reuses this
+# A release pushes no tag run. The release gate (release_gate.sh) reuses this
 # workflow's passing nightly run on the tagged commit when there is one.
-# Otherwise it dispatches this workflow on the tag, which runs every job below
-# with the same caches as a pull request. Only the
-# nightly and `uncached` dispatches run cold.
+# Otherwise it dispatches this workflow on the tag with `uncached: true`. Only
+# the nightly and `uncached` dispatches run cold.
 #
 # One checkout holds both modules: every workspace below takes `rules_dart/`,
 # the sibling directory, through a committed `local_path_override`. A
@@ -87,6 +86,9 @@ permissions:
   actions: write
   contents: read
 name: Flutter CI
+# A cold run, which restores no cache and runs every job of the release proof, says so in its title: release_gate.sh
+# takes no other run as a proof.
+run-name: "${{ (github.event_name == 'schedule' || inputs.uncached) && 'Flutter CI (cold)' || '' }}"
 on:
   # Push runs only on main: a branch with a PR gets the pull_request run, and
   # a stacked PR (based on another branch) gets one too, so a branch push run

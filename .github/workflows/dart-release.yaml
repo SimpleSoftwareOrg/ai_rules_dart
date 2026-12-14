@@ -31,16 +31,12 @@ permissions:
   # their runs.
   actions: write
 jobs:
-  # Releases reuse proof instead of replaying tests. A tag push starts no CI or
-  # Full run. For each of dart-ci.yaml and dart-full.yaml, release_gate.sh takes
-  # the first of: a successful run on the tagged commit that is a nightly
-  # `schedule`, a push to main (Full runs on every push to main) or a
-  # `workflow_dispatch` on the tag, reused as it is; a nightly or main-push run
-  # on that commit still in progress, waited for; or a `workflow_dispatch` on
-  # the tag, which the gate dispatches when none exists yet. Dispatched runs run
-  # every job with the caches a pull request gets; only the nightly and
-  # `uncached` dispatches run cold. A release auto-release.yaml starts
-  # finds both proofs already there. The gate judges each run's current status
+  # A tag push starts no CI or Full run. For each of dart-ci.yaml and
+  # dart-full.yaml, release_gate.sh wants a cold run (no cache, every job) on
+  # the tagged commit: its nightly, or a dispatch on the tag with
+  # `uncached: true`, which the gate starts when there is neither. A push to main
+  # is no proof: it restores caches and may have skipped jobs on the strength of
+  # a pull request's run. The gate judges each run's current status
   # on every poll, and it fails closed: a failed or cancelled run, a dispatched
   # run that never appears, or no passing run within the deadline blocks the
   # release.
@@ -63,10 +59,7 @@ jobs:
       actions: write
       checks: read
       contents: read
-    # `<S0> <run url>` when the gate took an ancestor's Full run as the macOS proof (a
-    # macOS-inert diff), else empty. The release job hands it to release_prep.sh.
     outputs:
-      macos-proof: ${{ steps.gate.outputs.macos-proof }}
       # The commit that the tag names and the gate proved.
       sha: ${{ steps.commit.outputs.sha }}
     # The gate's deadline is 350 minutes: uncached CI takes ~25 minutes and the
@@ -78,9 +71,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          # The gate walks the tagged commit's first-parent history for an
-          # ancestor's Full proof (release_gate.sh, step d); a shallow
-          # checkout has no ancestors, and the gate says so and skips that step.
+          # The tag, and main's history, which must hold the tagged commit.
           fetch-depth: 0
       # A release is built from a commit, never from a name: a branch may have the name of the tag,
       # and a tag can move. When auto-release.yaml calls this through dart-tag.yaml, github.sha is
@@ -94,8 +85,9 @@ jobs:
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit: $SHA"; exit 1; }
           tagged="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
           [[ "$tagged" == "$SHA" ]] || { echo "::error::the tag $TAG is at $tagged, not at $SHA"; exit 1; }
+          git merge-base --is-ancestor "$SHA" refs/remotes/origin/main || { echo "::error::$SHA is not on main"; exit 1; }
           echo "sha=$SHA" >>"$GITHUB_OUTPUT"
-      - name: Reuse a nightly proof or run the uncached CI and Full workflows
+      - name: A cold CI run and a cold Full run of the commit passed (else start them)
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -154,20 +146,12 @@ jobs:
       # cold build. The module is a directory of the repository: there is no
       # MODULE.bazel at the root.
       #
-      # The command also writes the gate's macOS proof to `.macos_proof` in the
-      # checkout root, where release_prep.sh (run next, in the same job, from the
-      # root) finds it and prints a "macOS proof:" line in the notes. The gate output
-      # is a sha and a URL, or empty (a blank file adds no line); release_prep.sh
-      # rejects anything else by name. The reusable workflow appends cache flags to
-      # this command, so the write comes first and `cd` stays in front of `bazel`.
-      #
-      # Before all that: the reusable workflow checks out `tag_name`, and actions/checkout takes a
+      # The command's two tests come first: the reusable workflow checks out `tag_name`, and actions/checkout takes a
       # branch of that name before the tag. This is the first thing that runs after the checkout, so
       # nothing of another commit is run or uploaded. .github/release_token_test.py runs it.
       bazel_test_command: >-
         test "$(git rev-parse HEAD)" = "${{ needs.gate.outputs.sha }}"
         && test "$(git rev-parse "refs/tags/${{ inputs.tag_name || github.ref_name }}^{commit}")" = "${{ needs.gate.outputs.sha }}"
-        && printf '%s\n' "${{ needs.gate.outputs.macos-proof }}" > .macos_proof
         && cd rules_dart && bazel build --nobuild //...
       # No setup-bazel caches: a tag ref's caches are never restored by any
       # later run; they only evict main's under the 10 GB repository limit.

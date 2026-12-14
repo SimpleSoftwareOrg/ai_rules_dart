@@ -25,8 +25,8 @@
 #           legs already give in part (FFI, the macOS apps, add-to-app, codegen,
 #           Android on a Mac host).
 #   extra   only a dispatch with `macos_legs` all: apple_pin on the older line.
-# A nightly skips its core legs on a commit a main push run already passed
-# and its nightly legs on a commit an earlier nightly passed (the `dedupe` job).
+# A nightly runs every core leg, and skips its nightly legs on a commit an
+# earlier nightly passed (the `dedupe` job).
 # Its macOS legs plus push CI's Linux jobs
 # cover everything ci.yaml's deferred macOS jobs run (hello_world's and
 # min_versions' Apple targets, plugin_example's mixed plugin, pub_scc's iOS
@@ -34,11 +34,10 @@
 # pub_scc's portable targets in e2e-linux-app and e2e-linux-examples), so a push
 # CI run plus a Full run on the same commit prove as much as a dispatch of both.
 # Triggered on every push to main (one run at a time, newest commit wins:
-# see `concurrency`), nightly, or manually. A release reuses a passing main
-# push or nightly run of this workflow on the tagged commit, or dispatches it
-# on the tag (with caches) before publishing (see the gate job in
-# release.yaml); auto-release.yaml releases each main commit both pass on. The
-# release proof is the core legs; the nightly legs are not a release gate.
+# see `concurrency`), nightly, or manually. A release reuses a passing nightly
+# run of this workflow on the tagged commit, or dispatches it on the tag with
+# `uncached: true` before publishing (see release_gate.sh). The release proof
+# is the core legs; the nightly legs are not a release gate.
 #
 # WHAT IS CACHED: the macOS legs restore the content-addressed repository
 # cache (and the bazelisk cache), since every fetch through them is sha256-pinned
@@ -55,7 +54,9 @@ name: Flutter Full
 # A PARTIAL RUN IS NEVER A PROOF: macos_skip.sh (the nearest passing ancestor), release_gate.sh and
 # the auto-release gate skip a run with that title, whatever its conclusion. Empty falls back to the
 # default run name.
-run-name: "${{ github.event_name == 'workflow_dispatch' && inputs.legs && inputs.legs != 'all' && format('Flutter Full (partial: {0})', inputs.legs) || '' }}"
+# A cold run of the whole proof (the nightly, an `uncached` dispatch with the core legs) says so in its title:
+# release_gate.sh takes no other run as a proof.
+run-name: "${{ inputs.legs && inputs.legs != 'all' && format('Flutter Full (partial: {0})', inputs.legs) || (github.event_name == 'schedule' || inputs.uncached && inputs.macos_legs != 'nightly') && 'Flutter Full (cold)' || '' }}"
 on:
   push:
     branches: [main]
@@ -134,8 +135,7 @@ jobs:
   #             .github/macos_relevance.sh calls inert for `--module flutter` (floor commits,
   #             docs, the other module, workspaces macOS does not run: see
   #             .github/macos_inert_paths.txt). The matrix is then empty, the Linux jobs
-  #             still run, and the job summary says `proof-of: S0`. The release gate takes
-  #             such a push run as it takes any other (it reads the ancestor proof itself).
+  #             still run, and the job summary says `proof-of: S0`.
   #             Each core leg is judged on its own (PER-LEG MODE of macos_skip.sh and
   #             .github/macos_relevance_legs.sh): a push that touches only one workspace's
   #             tree (rules_flutter/e2e/<workspace>/**) runs only the legs that build it,
@@ -144,13 +144,10 @@ jobs:
   #             rules_dart/dart/**), this workflow and any path .github/macos_relevance_legs.txt
   #             does not name run every leg (default-deny). The job summary says
   #             `proof-of: S0` for each skipped leg and the `run-legs` output lists the rest.
-  #   schedule  runs each core leg no push run on the same commit passed (a push run that
-  #             skipped a leg, as inert or as another leg's workspace, never lets the nightly
-  #             skip it too): the nightly is the coverage that never skips.
+  #   schedule  runs every core leg: the nightly is the cold proof that a release needs.
   # Tiers:
   #   core    every push to main (the legs its diff touches, unless skipped as above), every tag
-  #           and every dispatch (all legs); on a nightly the legs no push run passed on the
-  #           same SHA.
+  #           and every dispatch and nightly (all legs).
   #   nightly the schedule; on a dispatch with `macos_legs` nightly or all. Not on
   #           a nightly when an earlier nightly passed on the same SHA.
   #   extra   only a dispatch with `macos_legs` all.
@@ -256,8 +253,6 @@ jobs:
           skip_nightly=false
           case "$EVENT" in
             schedule)
-              # macos_skip.sh: a push run on this commit passed its core legs.
-              skip_core=$SKIP
               # An earlier nightly that passed on this SHA ran the nightly legs (or skipped them
               # because one before it did).
               n=$(gh run list --repo "$REPO" --workflow flutter-full.yaml --commit "$SHA" --event schedule --status success --limit 20 \
