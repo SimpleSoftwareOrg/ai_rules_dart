@@ -51,7 +51,7 @@ def _dart_format_test(env, target):
     copy = action_of(env, target, "DartCopyTree")
     copy.argv().contains_at_least(["--workspace", "--file"])
     copy.argv().contains_predicate(matching.str_endswith("dart_format_direct_subject.proj/src"))
-    expect_inputs(copy, ["analysis_options.yaml", "*dart/private/tools/copy_tree.dill"])
+    expect_inputs(copy, ["analysis_options.yaml", "*dart/private/tools/copy_tree.aot"])
 
 def dart_format_direct_test_suite(name):
     """Declares the direct test of `dart_format`.
