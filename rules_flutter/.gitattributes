@@ -32,3 +32,13 @@
 # release_prep.sh, after `git archive`; the checkout's empty one
 # stays out, so the archive holds one.
 /flutter/private/prebuilt_tools.json export-ignore
+
+# Tests, their data and the maintainers' tools: no rule, macro or extension names them.
+/flutter/tests/ export-ignore
+/tests/ export-ignore
+/docs/swiftpm-model-data/ export-ignore
+/tools/doc_check/ export-ignore
+/tools/e2e_runner/ export-ignore
+/tools/repo_contents_cache/ export-ignore
+/tools/update_flutter_version/ export-ignore
+/tools/vm/ export-ignore
