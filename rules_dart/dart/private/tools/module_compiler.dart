@@ -165,7 +165,7 @@ class Request {
         case '--packages-file':
           packages = value(++i);
         case '--multi-root':
-          roots.add(Uri.base.resolveUri(Uri.directory(value(++i))));
+          roots.add(_base.resolveUri(Uri.directory(value(++i))));
         case '--multi-root-scheme':
           scheme = value(++i);
         case '--define-file':
@@ -526,7 +526,11 @@ class _AwaitForFinder extends RecursiveVisitor {
   }
 }
 
-Uri _fileUri(String path) => Uri.base.resolveUri(Uri.file(path));
+/// The working directory, which a worker never leaves: `Uri.base` asks the
+/// system for it each time.
+final Uri _base = Uri.base;
+
+Uri _fileUri(String path) => _base.resolveUri(Uri.file(path));
 
 /// Serves only the files a request declares, and records which it read.
 class _DeclaredFileSystem implements FileSystem {
@@ -1062,6 +1066,33 @@ class Compiler {
     };
   }
 
+  /// The module indexes read, by their digest, for the requests to come:
+  /// nearly every module has the same few (no source left out). Read only.
+  final Map<String, Map<String, dynamic>> _indexes = {};
+  static const _maxIndexes = 4096;
+
+  /// The index of the module directory [dir] and its digest, read from disk
+  /// only when the worker has not parsed one with the digest Bazel gives.
+  ({String digest, Map<String, dynamic> index}) _readIndex(
+    String dir,
+    Map<String, Uint8List> digests,
+  ) {
+    final path = '$dir/index.json';
+    final Uint8List? given = digests[path];
+    Uint8List? bytes;
+    final String digest = String.fromCharCodes(
+      given ?? sha256Of(bytes = File(path).readAsBytesSync()),
+    );
+    final Map<String, dynamic>? kept = _indexes.remove(digest);
+    final Map<String, dynamic> index =
+        kept ??
+        jsonDecode(utf8.decode(bytes ?? File(path).readAsBytesSync()))
+            as Map<String, dynamic>;
+    _indexes[digest] = index;
+    if (_indexes.length > _maxIndexes) _indexes.remove(_indexes.keys.first);
+    return (digest: digest, index: index);
+  }
+
   List<int> _digest(String path, Map<String, Uint8List> digests) =>
       digests[path] ??
       (persistent ? sha256Of(File(path).readAsBytesSync()) : const [0]);
@@ -1089,16 +1120,27 @@ class Compiler {
     // Each source a dependency module left out, by its key: the module's
     // directory and the reason it gave.
     final depLeftOut = <String, ({String dir, String reason})>{};
-    // Each dependency module's index, as read: a kept module is kept by it.
+    // The digest of each dependency module's index: a kept module is kept by
+    // it.
     final indexes = <String>[];
+    Map<String, dynamic> readIndex(String dir) {
+      final ({String digest, Map<String, dynamic> index}) read = _readIndex(
+        dir,
+        digests,
+      );
+      indexes.add(read.digest);
+      return read.index;
+    }
+
     // The declared directories, and the modules their outlines carry.
-    final InputModules depModules = expandInputModules(r.inputModules);
+    final InputModules depModules = expandInputModules(
+      r.inputModules,
+      readIndex: readIndex,
+    );
     final parsedIndexes = <String, Map<String, dynamic>>{};
     for (final String dir in depModules.dirs) {
-      final String text = File('$dir/index.json').readAsStringSync();
-      indexes.add(text);
-      final index = parsedIndexes[dir] =
-          jsonDecode(text) as Map<String, dynamic>;
+      final Map<String, dynamic> index = parsedIndexes[dir] =
+          depModules.indexes[dir] ?? readIndex(dir);
       if (index['outline'] case final String name) {
         final Uri uri = outlineOf[dir] = _fileUri('$dir/$name');
         declared.add(uri);
@@ -1117,7 +1159,7 @@ class Compiler {
         );
       }
       if (r.entry && staged.isNotEmpty) {
-        stagedRoots.add(Uri.base.resolveUri(Uri.directory('$dir/sources')));
+        stagedRoots.add(_base.resolveUri(Uri.directory('$dir/sources')));
         stagedOf[dir] = [
           for (final String key in staged) _fileUri('$dir/sources/$key'),
         ];
@@ -1162,7 +1204,9 @@ class Compiler {
     if (moduleId != null) {
       final List<int> packagesDigest = _digest(r.packages!, digests);
       moduleKey = _moduleKey(r, inputDigests, indexes, packagesDigest);
-      ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
+      if (depEditSeed) {
+        ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
+      }
       // A module that leaves a library out compiles twice, which a kept
       // state does not do: it is compiled as every other module is.
       if (_unkeepable[moduleId] == moduleKey) moduleId = null;
@@ -3549,8 +3593,15 @@ const _extensionsFile = '.extensions';
 String _lines(Set<String> lines) =>
     (lines.toList()..sort()).map((line) => '$line\n').join();
 
-String _hex(List<int> bytes) =>
-    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+String _hex(List<int> bytes) {
+  const digits = '0123456789abcdef';
+  final out = Uint8List(bytes.length * 2);
+  for (var i = 0; i < bytes.length; i++) {
+    out[2 * i] = digits.codeUnitAt(bytes[i] >> 4);
+    out[2 * i + 1] = digits.codeUnitAt(bytes[i] & 15);
+  }
+  return String.fromCharCodes(out);
+}
 
 List<int> _unhex(String hex) => [
   for (var i = 0; i < hex.length; i += 2)
@@ -4651,11 +4702,12 @@ String _moduleKey(
   add('state');
   add(r.stateKey);
   add('digests');
-  final List<Uri> inputs = inputDigests.keys.toList()
-    ..sort((a, b) => '$a'.compareTo('$b'));
-  for (final Uri input in inputs) {
+  final List<(String, List<int>)> inputs = [
+    for (final MapEntry(:key, :value) in inputDigests.entries) ('$key', value),
+  ]..sort((a, b) => a.$1.compareTo(b.$1));
+  for (final (String input, List<int> digest) in inputs) {
     add(input);
-    add(_hex(inputDigests[input]!));
+    add(_hex(digest));
   }
   add('indexes');
   indexes.forEach(add);
