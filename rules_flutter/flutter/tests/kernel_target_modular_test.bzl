@@ -48,7 +48,8 @@ def assert_kernel_target_dbg_modular(env):
     if links:
         paths = _paths(links[0])
         asserts.true(env, any([".flutter_registrant.kmod" in p for p in paths]), "the link uses the twin: %s" % paths)
-        asserts.false(env, any([".flutter.flutter.kmod" in p for p in paths]), "the link drops the plain SDK module")
+        modules = [".flutter_registrant." in p for p in paths if "registrant_twin_fixture/flutter/" in p and p.endswith(".kmod")]
+        asserts.equals(env, [True, False], modules, "the twin comes before the plain SDK module, so the link takes its library: %s" % paths)
 
 def _no_flutter_impl(ctx):
     """A closure without `flutter` (so no twin, and no plugin) links its modules, with nothing at the constant layout."""
@@ -90,8 +91,6 @@ def _source_reach_impl(ctx):
     asserts.equals(env, ["app.flutter.kmod"], names, "only the edited package's module reads its sources")
     link = _by_mnemonic(env, "DartKernelLink")[0]
     asserts.false(env, any(["app.dart" in p for p in _paths(link)]), "the link reads modules, not sources")
-    plain = [p for p in _paths(link) if p.endswith("flutter.flutter.kmod")]
-    asserts.equals(env, [], plain, "the plain SDK module is not linked")
     return analysistest.end(env)
 
 def _define_modular_impl(ctx):

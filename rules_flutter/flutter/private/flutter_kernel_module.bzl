@@ -99,6 +99,10 @@ def module_deps_of(ctx):
 # The one define the twin adds: the debug build's constant registrant URI.
 _TWIN_DEFINE = "flutter.dart_plugin_registrant=%s:///%s/plugin_registrant.dart" % (APP_SCHEME, AGENT_DIR)
 
+# The one library of the SDK `flutter` package that reads the define. It imports nothing and no library of the
+# package imports it, so the twin is this library alone.
+_TWIN_LIBRARY = "package:flutter/src/dart_plugin_registrant.dart"
+
 MODULAR_KERNEL_ATTRS = _DART_MODULAR_KERNEL_ATTRS | {
     "_extra_dart_defines": attr.label(
         doc = "The //flutter:extra_dart_defines build setting, appended after the target's own `defines`.",
@@ -877,7 +881,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
             `sources` (the target's own `struct(uri, file)` sources),
             `records` (the package records), `dep_outline_closure`
             `upstream_excluded`, `frontend_flags` and `dep_library_digests`.
-        twin: Whether to compile the registrant twin: same inputs, distinct outputs, one more define.
+        twin: Whether to compile the registrant twin: `spec` of the one library, distinct outputs, one more define.
 
     Returns:
         `(kmod, koutline, excluded, library_digests, part)`. The twin, which no
@@ -1059,8 +1063,20 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
     )
     twin = None
     twin_part = None
-    if package_name == "flutter":
-        twin_kmod, twin_koutline, twin_excluded, _, twin_part = _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, True)
+    twin_sources = [s for s in sources if s.uri == _TWIN_LIBRARY] if package_name == "flutter" else []
+    if twin_sources:
+        twin_spec = struct(
+            target_name = target_name,
+            sources = twin_sources,
+            records = job.records,
+            dep_outline_closure = depset(),
+            closed_outline = False,
+            upstream_excluded = depset(),
+            frontend_flags = job.frontend_flags,
+            dep_library_digests = [],
+            record_env = job.recipes != None,
+        )
+        twin_kmod, twin_koutline, twin_excluded, _, twin_part = _compile_main_kmod(ctx, tools, flutter_sdk_info, twin_spec, True)
         twin = struct(
             plain = kmod,
             kmod = twin_kmod,
@@ -1113,7 +1129,10 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
     ] + ([OutputGroupInfo(flutter_registrant_twin = depset([twin.kmod, twin.koutline, twin.excluded]))] if twin else [])
 
 def swap_flutter_registrant_twin(closure, twins):
-    """Returns `closure` with the plain SDK `flutter` module replaced by its registrant twin.
+    """Returns `closure` with the registrant twin of the SDK `flutter` module before the plain module.
+
+    The link takes a library from the first module that defines it: the twin's one library from the twin, every
+    other from the plain module.
 
     Args:
         closure: A depset of module `.kmod` Files (a `DartKernelInfo.transitive_kmods`).
@@ -1131,7 +1150,7 @@ def swap_flutter_registrant_twin(closure, twins):
     swap = {t.plain: t.kmod for t in twins.to_list()}
 
     # lint-allow: depset-flatten terminal: a debug application links its closure with the twin swapped in, once
-    return depset([swap.get(f, f) for f in closure.to_list()], order = "postorder")
+    return depset([m for f in closure.to_list() for m in ([swap[f], f] if f in swap else [f])], order = "postorder")
 
 def _flutter_kernel_module_aspect_impl(target, ctx):
     # The application's aspect (it takes `track_widget_creation`) compiles modules only in a debug build: a profile
@@ -1627,7 +1646,7 @@ def flavour_module_kernels(ctx, infos):
         plain = _flavour_fixup(ctx, node, node.plain, env, dep_outlines, deps)
         twin = None
         if node.twin != None:
-            fixed = _flavour_fixup(ctx, node, node.twin, env, dep_outlines, deps)
+            fixed = _flavour_fixup(ctx, node, node.twin, env, depset(), [])
             twin = struct(plain = plain.kmod, kmod = fixed.kmod, koutline = fixed.koutline, excluded = fixed.excluded, tracked = node.twin_tracked)
         done[node.id] = struct(
             transitive_koutlines = depset(order = "postorder", direct = [plain.koutline], transitive = [dep_outlines]),

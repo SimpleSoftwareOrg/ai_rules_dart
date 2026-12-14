@@ -4,6 +4,6 @@ import 'package:flutter/flutter.dart';
 class RegistrantTwinPlugin {
   /// Called from the generated registrant.
   static void registerWith() {
-    registrantUri.length;
+    flutterName.length;
   }
 }

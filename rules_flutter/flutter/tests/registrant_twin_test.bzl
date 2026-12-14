@@ -1,4 +1,4 @@
-"""The SDK `flutter` module has a registrant twin, a helper swaps it in, and the swap links."""
+"""The SDK `flutter` module has a registrant twin, a helper puts it before the plain module, and that links."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@rules_dart//dart:utils.bzl", "kernel_link_action")
@@ -44,23 +44,9 @@ def _out(action):
     """The `.kmod` directory an action writes."""
     return [f.basename for f in action.outputs.to_list() if f.basename.endswith(".kmod")][0]
 
-def _input_paths(action):
-    """The action's input paths, the twin's output stem mapped to the plain one."""
-    return [f.path.replace(".flutter_registrant.", ".flutter.") for f in action.inputs.to_list()]
-
-def _without_own_digests(argv):
-    """`argv` without the flags that name the module's own library digests, which only the plain module writes."""
-    out = []
-    skip = False
-    for a in argv:
-        if skip:
-            skip = False
-            continue
-        if a in ["--output-library-digests", "--name-shards", "--library-digest"]:
-            skip = True
-            continue
-        out.append(a)
-    return out
+def _library_names(action):
+    """The names of the fixture package's sources among the action's inputs."""
+    return sorted([f.basename for f in action.inputs.to_list() if "registrant_twin_fixture/flutter/lib/" in f.path])
 
 def _twin_impl(ctx):
     """The SDK flutter package has a twin with the define; the plain module is unchanged."""
@@ -73,11 +59,10 @@ def _twin_impl(ctx):
         asserts.equals(env, [], [a for a in plain.argv if _DEFINE in a], "the plain module takes no registrant define")
         defines = [a for a in twin.argv if a.endswith(_DEFINE + _URI)]
         asserts.equals(env, 1, len(defines), "the twin carries the define once")
-        rest = [a.replace(".flutter_registrant.", ".flutter.") for a in twin.argv if _DEFINE not in a]
         asserts.true(env, "--output-library-digests" in plain.argv, "the plain module writes its library digests, which its dependants read")
         asserts.false(env, "--output-library-digests" in twin.argv, "the twin, which no module compiles against, writes none")
-        asserts.equals(env, _without_own_digests(plain.argv), rest, "the twin differs from the plain module by the define and outputs")
-        asserts.equals(env, _input_paths(plain), _input_paths(twin), "the twin reads the plain module's inputs")
+        asserts.equals(env, ["dart_plugin_registrant.dart", "flutter.dart"], _library_names(plain), "the plain module compiles the whole package")
+        asserts.equals(env, ["dart_plugin_registrant.dart"], _library_names(twin), "the twin compiles the one library that reads the define")
         names = [f.basename for f in twin.outputs.to_list()]
         asserts.true(env, not any([n.startswith("flutter.flutter.") for n in names]), "distinct outputs: %r" % names)
     groups = analysistest.target_under_test(env)[OutputGroupInfo]
@@ -107,11 +92,11 @@ _no_twin_test = analysistest.make(
 )
 
 def _swap_impl(ctx):
-    """The helper swaps the plain module for the twin, and returns the closure unchanged without one."""
+    """The helper puts the twin before the plain module, and returns the closure unchanged without one."""
     env = unittest.begin(ctx)
     closure = depset(["a", "flutter", "b"], order = "postorder")
     twins = depset([struct(plain = "flutter", kmod = "twin")])
-    asserts.equals(env, ["a", "twin", "b"], swap_flutter_registrant_twin(closure, twins).to_list())
+    asserts.equals(env, ["a", "twin", "flutter", "b"], swap_flutter_registrant_twin(closure, twins).to_list())
     asserts.true(env, swap_flutter_registrant_twin(closure, None) == closure, "no twins: unchanged")
     asserts.true(env, swap_flutter_registrant_twin(closure, depset()) == closure, "empty twins: unchanged")
     other = depset([struct(plain = "elsewhere", kmod = "twin")])
