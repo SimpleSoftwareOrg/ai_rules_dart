@@ -5,7 +5,17 @@ import 'dart:io';
 
 import 'package:coverage/coverage.dart';
 import 'package:vm_service/vm_service.dart'
-    show Class, Func, FuncRef, Library, Obj, VmService;
+    show
+        Class,
+        ClassRef,
+        Func,
+        FuncRef,
+        Library,
+        Obj,
+        Script,
+        ScriptRef,
+        SourceReport,
+        VmService;
 
 /// LCOV collection for `bazel coverage`, used by the `dart_test` launcher.
 ///
@@ -572,11 +582,50 @@ Future<_Collected> _collectFrom(
 /// For every function `collect` asks for the function and then for its whole
 /// class, one request after the other. The list already holds each function's
 /// name, owner and location, which is all the collection reads of it.
+///
+/// `collect` waits for each answer before it asks the next question. Every
+/// object it will ask for follows from the source report, so they are all asked
+/// for when the report arrives, and the VM and this process work side by side.
 class _CollectorService extends VmService {
   _CollectorService(super.inStream, super.writeMessage, {super.disposeHandler});
 
   final _objects = <String, Future<Obj>>{};
   final _functions = <String, FuncRef>{};
+
+  @override
+  Future<SourceReport> getSourceReport(
+    String isolateId,
+    List<String> reports, {
+    String? scriptId,
+    int? tokenPos,
+    int? endTokenPos,
+    bool? forceCompile,
+    bool? reportLines,
+    List<String>? libraryFilters,
+    List<String>? librariesAlreadyCompiled,
+  }) async {
+    final SourceReport report = await super.getSourceReport(
+      isolateId,
+      reports,
+      scriptId: scriptId,
+      tokenPos: tokenPos,
+      endTokenPos: endTokenPos,
+      forceCompile: forceCompile,
+      reportLines: reportLines,
+      libraryFilters: libraryFilters,
+      librariesAlreadyCompiled: librariesAlreadyCompiled,
+    );
+    for (final ScriptRef script in report.scripts ?? const []) {
+      _askAhead(isolateId, script.id);
+    }
+    return report;
+  }
+
+  /// Asks for an object without waiting. An error reaches the collection when
+  /// it asks for the same object.
+  void _askAhead(String isolateId, String? objectId) {
+    if (objectId != null) getObject(isolateId, objectId).ignore();
+  }
 
   @override
   Future<Obj> getObject(
@@ -608,6 +657,14 @@ class _CollectorService extends VmService {
 
   Future<Obj> _read(String isolateId, String objectId) async {
     final Obj object = await super.getObject(isolateId, objectId);
+    switch (object) {
+      case Script(:final library):
+        _askAhead(isolateId, library?.id);
+      case Library(:final classes):
+        for (final ClassRef type in classes ?? const []) {
+          _askAhead(isolateId, type.id);
+        }
+    }
     final List<FuncRef>? functions = switch (object) {
       Library(:final functions) || Class(:final functions) => functions,
       _ => null,
