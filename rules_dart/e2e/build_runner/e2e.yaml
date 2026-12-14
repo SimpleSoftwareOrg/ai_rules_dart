@@ -8,7 +8,7 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "has build_runner 2.7.0; `dart_build_runner` supports build_runner 2.8.0 and later."
+        - "has build_runner 2.16.0; `dart_build_runner` supports build_runner 2.16.1 and later."
   - name: no_build_runner
     run: bazel build //errors/none:gen
     expect:

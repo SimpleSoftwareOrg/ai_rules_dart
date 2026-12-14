@@ -36,9 +36,9 @@ BuildRunnerSdkSummaryInfo = provider(
     },
 )
 
-# The oldest `build_runner` the runner supports: 2.8.0 moved the engine the
-# runner calls into `build_runner` itself.
-MIN_BUILD_RUNNER = (2, 8, 0)
+# The oldest `build_runner` the runner compiles with. It calls the engine's
+# internal libraries, which older versions lack or declare differently.
+MIN_BUILD_RUNNER = (2, 16, 1)
 
 def _version_tuple(version):
     """`2.16.1` as `(2, 16, 1)`; a pre-release sorts below its release."""
