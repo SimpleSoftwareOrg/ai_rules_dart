@@ -246,7 +246,7 @@ jobs:
     # entry, event and fork pull request runs on `matrix.os`.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || matrix.os }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"39","2":"01","3":"17","4":"42","5":"20","6":"38","7":"31","8":"06","9":"02","16":"23","17":"14","10":"33","11":"42","12":"22","13":"32","14":"36","15":"29"}')[format('{0}', matrix.shard)] }}
+      group: rb-ci-${{ fromJSON('{"1":"26","2":"37","3":"05","4":"07","5":"33","6":"15","18":"03","7":"31","19":"14","8":"04","9":"05","16":"17","17":"20","10":"25","11":"43","12":"15","13":"37","14":"36","15":"06"}')[format('{0}', matrix.shard)] }}
       queue: max
     permissions:
       contents: read
@@ -1125,7 +1125,7 @@ jobs:
     if: needs.changes.outputs.windows == 'true'
     runs-on: ${{ matrix.os }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"15","2":"03","3":"24","4":"09","5":"35","6":"10","7":"11","8":"28","9":"04","10":"20","11":"43","12":"32","13":"27","14":"22","15":"21","16":"34","17":"37","18":"25","19":"19"}')[format('{0}', matrix.shard)] }}
+      group: rb-ci-${{ fromJSON('{"1":"40","2":"01","3":"13","21":"33","4":"24","5":"16","6":"39","7":"29","8":"18","9":"31","22":"08","10":"38","11":"09","23":"25","12":"30","13":"19","14":"32","15":"35","20":"10","16":"14","17":"11","18":"23","19":"28"}')[format('{0}', matrix.shard)] }}
       queue: max
     permissions:
       contents: read
@@ -1407,7 +1407,7 @@ jobs:
     # shard 3), at most as many as the PR slots of the Xeon host (ops/ci-runner/README.md).
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || 'ubuntu-latest' }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"12","2":"40","3":"16","4":"13","5":"08","6":"30","7":"26","8":"05","9":"37","10":"13"}')[format('{0}', matrix.shard)] }}
+      group: rb-ci-${{ fromJSON('{"1":"12","2":"28","12":"36","3":"02","4":"21","5":"07","6":"27","7":"41","8":"22","11":"17","9":"38","10":"43"}')[format('{0}', matrix.shard)] }}
       queue: max
     timeout-minutes: 120
     env:
@@ -1805,7 +1805,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"forest runfiles":"43","manifest runfiles":"41"}')[format('{0}', matrix.name)] }}
+      group: rb-ci-${{ fromJSON('{"forest runfiles":"29","manifest runfiles":"30"}')[format('{0}', matrix.name)] }}
       queue: max
     timeout-minutes: 30
     # Eight combinations of runfiles layout and execution strategy, as two
@@ -1880,7 +1880,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-07
+      group: rb-ci-42
       queue: max
     permissions:
       contents: read
@@ -2305,7 +2305,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-08
+      group: rb-ci-21
       queue: max
     permissions:
       contents: read
@@ -2661,7 +2661,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-18
+      group: rb-ci-09
       queue: max
     permissions:
       contents: read
@@ -2707,6 +2707,9 @@ jobs:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
+    concurrency:
+      group: rb-ci-39
+      queue: max
     permissions:
       contents: read
     timeout-minutes: 60
@@ -2745,7 +2748,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-41
+      group: rb-ci-34
       queue: max
     permissions:
       contents: read
@@ -3020,7 +3023,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-01
+      group: rb-ci-42
       queue: max
     permissions:
       contents: read
@@ -3103,7 +3106,7 @@ jobs:
     # taken; xeon_route_test.py allows the missing `matrix.xeon` for this job only.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"02","2":"42","3":"02","4":"13","5":"40","6":"37"}')[format('{0}', matrix.part)] }}
+      group: rb-ci-${{ fromJSON('{"1":"33","2":"14","3":"17","4":"28","5":"32","6":"05"}')[format('{0}', matrix.part)] }}
       queue: max
     name: flake-sweep (part ${{ matrix.part }})
     strategy:
@@ -3227,7 +3230,7 @@ jobs:
   pre-commit:
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-34
+      group: rb-ci-10
       queue: max
     timeout-minutes: 15
     steps:
@@ -3273,7 +3276,7 @@ jobs:
         include: *root-parts
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-02
+      group: rb-ci-${{ fromJSON('{"1":"05","2":"28","3":"21","4":"01","5":"40","6":"17"}')[format('{0}', matrix.part)] }}
       queue: max
     timeout-minutes: 120
     continue-on-error: true
@@ -3321,7 +3324,7 @@ jobs:
         include: *root-parts
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-40
+      group: rb-ci-${{ fromJSON('{"1":"32","2":"34","3":"15","4":"27","5":"14","6":"33"}')[format('{0}', matrix.part)] }}
       queue: max
     timeout-minutes: 120
     continue-on-error: true
@@ -3362,7 +3365,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-19
+      group: rb-ci-11
       queue: max
     timeout-minutes: 30
     steps:
@@ -3405,7 +3408,7 @@ jobs:
     if: needs.changes.outputs.dart != 'true' && needs.changes.outputs.lint == 'true'
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-43
+      group: rb-ci-39
       queue: max
     timeout-minutes: 30
     steps:
@@ -3436,7 +3439,7 @@ jobs:
     if: needs.changes.outputs.ops == 'true'
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-10
+      group: rb-ci-27
       queue: max
     timeout-minutes: 15
     permissions:

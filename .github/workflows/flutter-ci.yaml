@@ -400,7 +400,7 @@ jobs:
             targets: //flutter/tests/...
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"34","2":"01"}')[format('{0}', matrix.part)] }}
+      group: rb-ci-${{ fromJSON('{"1":"38","2":"42"}')[format('{0}', matrix.part)] }}
       queue: max
     timeout-minutes: 150
     env:
@@ -635,7 +635,7 @@ jobs:
     if: github.event_name == 'pull_request' && needs.changes.outputs.flutter == 'true'
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"40","2":"02"}')[format('{0}', matrix.part)] }}
+      group: rb-ci-${{ fromJSON('{"1":"14","2":"32"}')[format('{0}', matrix.part)] }}
       queue: max
     timeout-minutes: 90
     env:
@@ -698,7 +698,7 @@ jobs:
             shard: linux-codegen
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"hello_world":"03","codegen":"19"}')[format('{0}', matrix.leg)] }}
+      group: rb-ci-${{ fromJSON('{"hello_world":"15","codegen":"21"}')[format('{0}', matrix.leg)] }}
       queue: max
     # Lost runners, 2026-12-03 to 05 (check-run annotation "lost communication with the
     # server", 50-56 min, no log): 5 of ~1500 Flutter CI job runs, on this job, `E2E Linux
@@ -824,7 +824,7 @@ jobs:
     name: E2E Linux small (${{ matrix.leg }})
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"tools":"33","ffi":"04","web js":"09","web wasm":"30","smoke":"16","apple":"24","apple_pin":"08","refusals":"27"}')[format('{0}', matrix.leg)] }}
+      group: rb-ci-${{ fromJSON('{"tools":"12","ffi":"25","web js":"40","web wasm":"22","smoke":"37","apple":"06","apple_pin":"11","refusals":"23"}')[format('{0}', matrix.leg)] }}
       queue: max
     timeout-minutes: 60
     # Runner-loss guard: see `e2e-linux-app`.
@@ -1134,7 +1134,7 @@ jobs:
             shard: linux-min-versions
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"web, linux":"38","min_versions, run_home":"05"}')[format('{0}', matrix.leg)] }}
+      group: rb-ci-${{ fromJSON('{"web, linux":"01","min_versions, run_home":"43"}')[format('{0}', matrix.leg)] }}
       queue: max
     timeout-minutes: 90
     env:
@@ -1247,7 +1247,7 @@ jobs:
     # on ubuntu-latest. To move a leg, add or remove its `xeon: true` line.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || 'ubuntu-latest' }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"integration_android app":"14","integration_android flavored":"11","integration_android sub":"15","aar_host":"28","gradle models 1":"07","gradle models 7":"31","gradle models 2":"39","gradle models 8":"06","gradle models 3":"36","gradle models 4":"12","gradle models 9":"18","gradle models 5":"25","gradle models 6":"20","gradle models 10":"41"}')[format('{0}', matrix.leg)] }}
+      group: rb-ci-${{ fromJSON('{"integration_android app":"04","integration_android flavored":"08","integration_android sub":"16","aar_host":"19","gradle models 1":"03","gradle models 7":"27","gradle models 2":"30","gradle models 8":"09","gradle models 3":"41","gradle models 4":"02","gradle models 9":"36","gradle models 5":"24","gradle models 6":"07","gradle models 10":"39"}')[format('{0}', matrix.leg)] }}
       queue: max
     # Per leg (`timeout` in the matrix): the longest passing run of each leg in 2026-11-23..12-06
     # was integration_android 18.9 min, gradle models 1/2/3 18.1/21.7/15.2, aar_host 10.6 (p95
@@ -1541,7 +1541,7 @@ jobs:
         leg: [linux_example, "cross_compile_example, pub_scc"]
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"linux_example":"10","cross_compile_example, pub_scc":"43"}')[format('{0}', matrix.leg)] }}
+      group: rb-ci-${{ fromJSON('{"linux_example":"20","cross_compile_example, pub_scc":"31"}')[format('{0}', matrix.leg)] }}
       queue: max
     timeout-minutes: 60
     env:
@@ -1775,7 +1775,7 @@ jobs:
     if: ${{ needs.changes.outputs.flutter == 'true' && needs.changes.outputs.windows == 'true' && needs.changes.outputs.others != 'false' }}
     runs-on: windows-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"hello_world":"26","hello_world android":"23","hello_world lockfile":"29","windows_example":"35","other_line":"17","oldest_line":"21"}')[format('{0}', matrix.leg)] }}
+      group: rb-ci-${{ fromJSON('{"hello_world":"13","hello_world android":"35","hello_world lockfile":"29","windows_example":"26","other_line":"18","oldest_line":"34"}')[format('{0}', matrix.leg)] }}
       queue: max
     timeout-minutes: 90
     # One runner per leg: one job of 17 min was the longest of a pull request (2026-12-13). In three legs
@@ -1951,7 +1951,7 @@ jobs:
     name: Quick checks (lockfile tidy, repo contents cache, Dart tool tests, reproducibility)
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-32
+      group: rb-ci-10
       queue: max
     timeout-minutes: 60
     steps:
@@ -2070,7 +2070,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-42
+      group: rb-ci-23
       queue: max
     timeout-minutes: 60
     continue-on-error: true
@@ -2108,7 +2108,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-37
+      group: rb-ci-32
       queue: max
     timeout-minutes: 90
     continue-on-error: true
