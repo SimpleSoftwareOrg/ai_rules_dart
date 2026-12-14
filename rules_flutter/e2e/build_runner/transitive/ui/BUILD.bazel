@@ -1,0 +1,13 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+flutter_library(
+    name = "ui",
+    package_name = "transitive_ui",
+    srcs = glob(["lib/**/*.dart"]),
+    language_version = "3.13",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//transitive/core",
+        "@deps//:flutter",
+    ],
+)

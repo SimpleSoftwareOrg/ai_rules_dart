@@ -15,3 +15,6 @@ workspace:
   - pkgs/mockito_pkg
   - pkgs/retrofit_pkg
   - pkgs/riverpod_pkg
+  - pkgs/transitive_core
+  - pkgs/transitive_mid
+  - pkgs/transitive_model

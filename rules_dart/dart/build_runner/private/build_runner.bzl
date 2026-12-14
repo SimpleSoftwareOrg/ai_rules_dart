@@ -11,9 +11,11 @@ written by `build_runner_targets` below), so the builders, their versions and
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("//dart:providers.bzl", "DartInfo")
 load("//dart/private:build_settings.bzl", "tool_reset")
+load("//dart/private:common.bzl", "owned_package_records")
 load("//dart/private:dart_analyzer_summary.bzl", "embedder_in_closure")
 load("//dart/private:dart_binary.bzl", _dart_binary = "dart_binary")
 load("//dart/private:dart_library.bzl", _dart_library = "dart_library")
+load("//dart/private:kernel_library_state.bzl", "direct_packages")
 
 visibility("public")
 
@@ -333,6 +335,46 @@ def build_runner_targets(name, hub, version, builder_packages):
         visibility = ["//visibility:public"],
     )
 
+PackageDepsInfo = provider(
+    doc = "Which package depends on which in a target's closure, as its targets' `deps` say.",
+    fields = {
+        "edges": "depset[str]: `<package>=<package it depends on>`.",
+    },
+)
+
+def _package_deps_aspect_impl(target, ctx):
+    if DartInfo not in target:
+        return []
+    deps = getattr(ctx.rule.attr, "deps", [])
+    deps = [d for d in (deps if type(deps) == "list" else [deps]) if type(d) == "Target" and DartInfo in d]
+    library = getattr(ctx.rule.attr, "library", None)
+    if type(library) == "Target" and DartInfo in library:
+        deps = deps + [library]
+    owned = [record.package_name for record in owned_package_records(target[DartInfo])]
+    if not owned:
+        direct = []
+    elif deps:
+        direct = direct_packages(deps)
+    else:
+        # The packages below a rule that takes them another way (a generator's
+        # runtime library, an attribute of its own): each may be a direct one.
+        # lint-allow: depset-flatten only for a target with no Dart `deps`, whose closure is its own package or a generator's runtime
+        direct = [record.package_name for record in target[DartInfo].transitive_packages.to_list()]
+    return [PackageDepsInfo(edges = depset(
+        ["%s=%s" % (name, dep) for name in owned for dep in direct + owned if dep != name],
+        transitive = [d[PackageDepsInfo].edges for d in deps if PackageDepsInfo in d],
+    ))]
+
+package_deps_aspect = aspect(
+    implementation = _package_deps_aspect_impl,
+    attr_aspects = ["deps", "library"],
+    doc = """Collects which package of a closure depends on which, for `dart_build_runner`.
+
+`build_runner` sees the packages the root package's `pubspec.yaml` leads to. A
+lock's packages state their dependencies in the hub's package graph; for every
+other one (the user's own, Flutter's) the `deps` of its targets say it.""",
+)
+
 def _exec_dir(lib_root):
     # `lib_root` is short_path-based: an external repository's short paths
     # are `../<repo>/...` and its exec paths `external/<repo>/...`.
@@ -405,6 +447,13 @@ def _dart_build_runner_impl(ctx):
 
     packages = depset(transitive = [i.transitive_packages for i in dep_infos])
     args.add_all(packages, map_each = _pkg_arg, before_each = "--pkg", uniquify = True)
+
+    # The package's own name is in its pubspec, which only the runner reads.
+    args.add_all(["=" + name for name in direct_packages(ctx.attr.deps)], before_each = "--dep")
+    args.add_all(
+        depset(transitive = [d[PackageDepsInfo].edges for d in ctx.attr.deps]),
+        before_each = "--dep",
+    )
     package_inputs = depset(
         ctx.files.srcs + ctx.files.data + [pubspec],
         transitive = [i.transitive_srcs for i in dep_infos] +
@@ -437,7 +486,7 @@ dart_build_runner_rule = rule(
     attrs = {
         "srcs": attr.label_list(allow_files = True),
         "outs": attr.output_list(mandatory = True, allow_empty = False),
-        "deps": attr.label_list(providers = [DartInfo]),
+        "deps": attr.label_list(providers = [DartInfo], aspects = [package_deps_aspect]),
         "data": attr.label_list(allow_files = True),
         "pubspec": attr.label(mandatory = True, allow_single_file = True),
         "runner": attr.label(mandatory = True, providers = [BuildRunnerInfo], cfg = "exec"),
@@ -489,10 +538,12 @@ def dart_build_runner(
         except `outs` and BUILD files, which is what the builders see in a
         stock build. With a smaller list, a builder that searches the package
         (`findAssets`) and could match a file left out fails the action.
-      deps: The package's dependencies, as for its `dart_library`.
-      data: Other files the build reads: the `pubspec.yaml` and `build.yaml`
-        of a dependency that is the user's own package, so builders apply
-        to it as they do in a stock build.
+      deps: The package's dependencies, as for its `dart_library`. The
+        builders see these packages and all packages below them.
+      data: Other files the build reads: the `build.yaml` of a dependency that
+        is the user's own package, and its `pubspec.yaml` when that names a
+        builder package its `deps` do not, so builders apply to it as they do
+        in a stock build.
       pubspec: The package's `pubspec.yaml`; its directory is the package
         root, in this Bazel package or below it.
       sdk_summary: A `build_runner_sdk_summary`, for a package that imports

@@ -1,0 +1,11 @@
+name: transitive_model
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.13.0
+dependencies:
+  json_annotation: ^4.12.0
+  transitive_mid: any
+dev_dependencies:
+  build_runner: ^2.16.1
+  json_serializable: ^6.15.2

@@ -14,6 +14,9 @@
 ///                                   is the package root
 ///   --pkg <name>=<dir>=<version>    where a dependency's files live, and its
 ///                                   language version (may be empty)
+///   --dep <name>=<name>             a package and one it depends on, as the
+///                                   `deps` of their targets say; an empty
+///                                   first name is the package being built
 ///   --bin-dir <path>                Bazel's output directory: each package
 ///                                   directory is also looked up below it
 ///   --package-graph <path>          the lock's package graph, as pub writes
@@ -132,6 +135,10 @@ class _Request {
   final inputs = <String>[];
   final outputs = <String, String>{};
   final undeclared = <String>[];
+
+  /// Package name to the packages its targets' `deps` name; the package being
+  /// built is the empty name.
+  final targetDeps = <String, List<String>>{};
   final buildRunnerArgs = <String>[];
   bool timings = false;
 
@@ -197,6 +204,10 @@ class _Request {
           }
           r.packageDirs.add(_PackageDir(parts[0], abs(parts[1])));
           if (parts[2].isNotEmpty) r.languageVersions[parts[0]] = parts[2];
+        case '--dep':
+          final parts = value.split('=');
+          if (parts.length != 2) throw ArgumentError('--dep wants <name>=<name>');
+          r.targetDeps.putIfAbsent(parts[0], () => []).add(parts[1]);
         default:
           throw ArgumentError('Unknown argument: $a');
       }
@@ -373,10 +384,10 @@ class _Runner {
     final root = model.root;
 
     var state = _targets.remove(request.target);
-    final changes = state == null || digests == null
+    final updates = state == null || digests == null
         ? null
-        : state.changesTo(request, digests, model);
-    if (changes == null && state != null) {
+        : await state.updatesFor(request, digests, model);
+    if (updates == null && state != null) {
       await state.series.close();
       state = null;
     }
@@ -411,10 +422,8 @@ class _Runner {
         buildFilters: filters,
       );
     } else {
-      state.updateInputs(model);
-      final filtered = await state.series.filterChanges(changes!);
       result = await state.series.run(
-        {for (final c in filtered.accepted) c.id},
+        updates!,
         recentlyBootstrapped: false,
         buildFilters: filters,
       );
@@ -636,8 +645,9 @@ class _PackageModel {
       ];
     }
 
-    // Packages outside the lock (the user's own) state their dependencies in
-    // their pubspec; the root's dev dependencies count, as in pub's graph.
+    // Packages outside the lock (the user's own, Flutter's) state their
+    // dependencies in their pubspec when it is an input, else in the `deps` of
+    // their targets; the root's dev dependencies count, as in pub's graph.
     List<String> pubspecDeps(Map<Object?, Object?> spec, {required bool dev}) => [
       ...((spec['dependencies'] as Map?)?.keys.cast<String>() ?? const []),
       if (dev)
@@ -654,10 +664,11 @@ class _PackageModel {
       if (!dependencies.containsKey(name)) {
         final text = inputText(name, 'pubspec.yaml');
         dependencies[name] = text == null
-            ? const []
+            ? [...?request.targetDeps[name]]
             : pubspecDeps(loadYaml(text) as Map, dev: false);
       }
     }
+    _reachAll(request, root, dependencies, dirs.keys, builderYamls.keys);
 
     // A package's own build.yaml when it is an input (the root's, or a
     // dependency of the user's given in `data`), else the one captured from
@@ -684,6 +695,64 @@ class _PackageModel {
       buildYamls,
       rootConfigYamls,
     );
+  }
+}
+
+/// Makes every package of [packages] one that [root] leads to in [dependencies].
+///
+/// `build_runner` leaves the others out, and what they declare is then missing
+/// from the generated files without a message. A dependency that only a
+/// target's `deps` name (a pubspec forgot it) is added to the package that has
+/// it there, and a package nothing says anything about to [root].
+///
+/// Which packages [root] itself depends on also decides which builders run on
+/// it (`auto_apply: dependents`), and for that its pubspec counts, as in a stock
+/// build. So a package of [builderPackages] is added to another one instead.
+void _reachAll(
+  _Request request,
+  String root,
+  Map<String, List<String>> dependencies,
+  Iterable<String> packages,
+  Iterable<String> builderPackages,
+) {
+  final reached = <String>{};
+  void reach(String from) {
+    final queue = [from];
+    while (queue.isNotEmpty) {
+      final name = queue.removeLast();
+      if (reached.add(name)) queue.addAll(dependencies[name] ?? const []);
+    }
+  }
+
+  void add(String dep, {required String to}) {
+    if (reached.contains(dep)) return;
+    final package = to == root && builderPackages.contains(dep)
+        ? reached.firstWhere(
+            (name) => name != root && dependencies.containsKey(name),
+            orElse: () => root,
+          )
+        : to;
+    dependencies.putIfAbsent(package, () => []).add(dep);
+    reach(dep);
+  }
+
+  reach(root);
+  final seen = <String>{};
+  final pending = Queue.of([root]);
+  while (pending.isNotEmpty) {
+    final name = pending.removeFirst();
+    if (!seen.add(name)) continue;
+    for (final dep in [
+      if (name == root) ...?request.targetDeps[''],
+      // Of the root: what another target of the same package depends on.
+      ...?request.targetDeps[name],
+    ]) {
+      add(dep, to: name);
+      pending.add(dep);
+    }
+  }
+  for (final name in packages.toList()..sort()) {
+    add(name, to: root);
   }
 }
 
@@ -886,9 +955,35 @@ class _TargetState {
     assets = model.assets;
   }
 
+  /// Points this state at the inputs of [request] and returns the assets the
+  /// next build has to look at again, or `null` when it cannot build on the
+  /// previous one.
+  ///
+  /// `build_runner` leaves out the changes that cannot count in its own `watch`.
+  /// An edit it leaves out is in a file whose content nothing has read, or whose
+  /// content is what the build wrote there. An added or removed file that it
+  /// leaves out is different: the state goes on saying whether the file exists.
+  /// A source that imports the file later would then find it missing, or a
+  /// builder would still find it in a search, so such a state is dropped.
+  Future<Set<AssetId>?> updatesFor(
+    _Request request,
+    Map<String, String> newDigests,
+    _PackageModel model,
+  ) async {
+    final changes = _changesTo(request, newDigests, model);
+    if (changes == null) return null;
+    updateInputs(model);
+    final filtered = await series.filterChanges(changes);
+    final accepted = {for (final c in filtered.accepted) c.id};
+    final lost = changes.any(
+      (c) => c.type != ChangeType.MODIFY && !accepted.contains(c.id),
+    );
+    return lost ? null : accepted;
+  }
+
   /// The asset changes from the previous request to [request], or `null`
   /// when the previous state cannot be built on.
-  List<AssetChange>? changesTo(
+  List<AssetChange>? _changesTo(
     _Request request,
     Map<String, String> newDigests,
     _PackageModel model,
@@ -909,11 +1004,6 @@ class _TargetState {
       if (id.path == 'pubspec.yaml' ||
           RegExp(r'^build(\.[^/]+)?\.yaml$').hasMatch(id.path)) {
         return null;
-      }
-      // A package the pubspecs do not lead to is not in the build: no builder
-      // can read its files, and `build_runner` refuses a change in it.
-      if (!plan.buildSpec.buildPackages.packages.containsKey(id.package)) {
-        continue;
       }
       changes.add(
         AssetChange(

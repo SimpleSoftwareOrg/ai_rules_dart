@@ -8,9 +8,17 @@ builds the summary once more and the one runner worker is handed a summary at
 each configuration's path. The test reaches one generated file on its own and
 through a test with `defines`, and wants one summary path, in the plain exec
 configuration.
+
+The other test is about `package_deps_aspect`, which tells the runner which
+package of the closure depends on which: through `deps`, through a target with no
+package of its own, and for a rule that takes its packages another way.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("//dart:providers.bzl", "DartInfo")
+load("//dart:utils.bzl", "dart_package_identity")
+load("//dart/build_runner/private:build_runner.bzl", "PackageDepsInfo", "package_deps_aspect")
+load("//dart/private:dart_info.bzl", "dart_info", "dart_info_no_package")
 
 visibility(["//dart/tests/..."])
 
@@ -51,8 +59,79 @@ def _one_summary_test_impl(ctx):
 
 _one_summary_test = analysistest.make(_one_summary_test_impl)
 
+def _fake_library_impl(ctx):
+    deps = ctx.attr.deps + ctx.attr.runtime
+    if not ctx.attr.package_name:
+        return [dart_info_no_package(deps = deps)]
+    return [
+        DefaultInfo(files = depset(ctx.files.srcs)),
+        dart_info(
+            label = ctx.label,
+            package = dart_package_identity(
+                package_name = ctx.attr.package_name,
+                language_version = "",
+                lib_root = ctx.label.package + "/" + ctx.attr.package_name,
+            ),
+            deps = deps,
+            srcs = ctx.files.srcs,
+        ),
+    ]
+
+_fake_library = rule(
+    implementation = _fake_library_impl,
+    attrs = {
+        "deps": attr.label_list(providers = [DartInfo]),
+        "package_name": attr.string(),
+        "runtime": attr.label_list(providers = [DartInfo]),
+        "srcs": attr.label_list(allow_files = True),
+    },
+)
+
+def _edges_impl(ctx):
+    return [PackageDepsInfo(edges = depset(transitive = [d[PackageDepsInfo].edges for d in ctx.attr.deps]))]
+
+_edges = rule(
+    implementation = _edges_impl,
+    attrs = {"deps": attr.label_list(aspects = [package_deps_aspect])},
+)
+
+def _package_deps_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    edges = analysistest.target_under_test(env)[PackageDepsInfo].edges.to_list()
+
+    # `top` depends on `mid` through a target with no package, below which
+    # every package counts as a direct one, as in the import check.
+    asserts.equals(
+        env,
+        ["generated=runtime", "mid=core", "top=core", "top=generated", "top=mid"],
+        sorted(edges),
+    )
+    return analysistest.end(env)
+
+_package_deps_test = analysistest.make(_package_deps_test_impl)
+
+def _package_deps(name):
+    for package, deps, runtime in [
+        ("core", [], []),
+        ("runtime", [], []),
+        ("mid", ["core"], []),
+        ("generated", [], ["runtime"]),
+        ("", ["mid"], []),
+        ("top", ["", "generated"], []),
+    ]:
+        _fake_library(
+            name = "%s_%s" % (name, package or "facade"),
+            package_name = package,
+            srcs = ["%s/lib/%s.dart" % (package, package)] if package else [],
+            runtime = [":%s_%s" % (name, d) for d in runtime],
+            tags = ["manual"],
+            deps = [":%s_%s" % (name, d or "facade") for d in deps],
+        )
+    _edges(name = name + "_edges", tags = ["manual"], deps = [":%s_top" % name])
+    _package_deps_test(name = name, size = "small", target_under_test = ":" + name + "_edges")
+
 def build_runner_config_test_suite(name):
-    """One SDK summary for a generated file reached on its own and through a test with `defines`.
+    """What a `dart_build_runner` action is given: one SDK summary, and the packages' dependencies.
 
     Args:
         name: The test suite name.
@@ -64,4 +143,5 @@ def build_runner_config_test_suite(name):
         tags = ["manual"],
     )
     _one_summary_test(name = name + "_one_summary", target_under_test = ":" + name + "_collect", size = "small")
-    native.test_suite(name = name, tests = [":" + name + "_one_summary"])
+    _package_deps(name + "_package_deps")
+    native.test_suite(name = name, tests = [":" + name + "_one_summary", ":" + name + "_package_deps"])

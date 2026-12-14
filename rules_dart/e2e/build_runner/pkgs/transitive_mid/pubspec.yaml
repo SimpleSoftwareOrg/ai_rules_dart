@@ -1,0 +1,8 @@
+name: transitive_mid
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.13.0
+dependencies:
+  injectable: ^3.0.0
+  transitive_core: any
