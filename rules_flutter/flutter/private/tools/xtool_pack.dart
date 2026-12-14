@@ -460,6 +460,7 @@ class _BundleArgState {
   var isolatedEnv = false;
   final declaredEnvVars = <String>{};
   String? tempDirPath;
+  var storeArchive = false;
   String? outputArchivePath;
   String? outputAppDirPath;
 
@@ -492,6 +493,8 @@ class _BundleArgState {
           throw ArgumentError('Expected KEY=VALUE for --define, got "$kv".');
         }
         defines[kv.substring(0, eq)] = kv.substring(eq + 1);
+      case '--store-archive':
+        storeArchive = true;
       case '--isolated-env':
         isolatedEnv = true;
       case '--declared-env':
@@ -625,6 +628,7 @@ class _BundleArgState {
       certificatePasswordFilePath: certificatePasswordFilePath,
       certificatePasswordEnv: certificatePasswordEnv,
       tempDirPath: tempDirPath,
+      storeArchive: storeArchive,
       outputArchivePath: outputArchivePath,
       outputAppDirPath: outputAppDirPath,
       environment: _buildResolvedEnv(),

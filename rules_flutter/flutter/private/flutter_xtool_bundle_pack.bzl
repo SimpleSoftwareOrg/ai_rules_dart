@@ -368,6 +368,8 @@ def _xtool_bundle_base_args(ctx, platform, app_name, executable_file, archive_fi
     args.add("--temp-dir", archive_file.path + ".tmp")
     args.add("--output-archive", archive_file.path)
     args.add("--output-app-dir", app_dir.path)
+    if ctx.var["COMPILATION_MODE"] == "dbg":
+        args.add("--store-archive")
     return args
 
 def _add_xtool_env_args(ctx, args, archive_file):

@@ -49,6 +49,9 @@ class BundleConfig {
   final String? outputArchivePath;
   final String? outputAppDirPath;
   final String? tempDirPath;
+
+  /// Writes the archive's entries stored instead of deflated (debug builds).
+  final bool storeArchive;
   final Map<String, String>? environment;
 
   const BundleConfig({
@@ -74,6 +77,7 @@ class BundleConfig {
     this.outputArchivePath,
     this.outputAppDirPath,
     this.tempDirPath,
+    this.storeArchive = false,
     this.environment,
   });
 }
@@ -551,6 +555,10 @@ class _BundleAssembly {
         _embedFrameworkDir(fwDir);
       }
     }
+    // The archive holds everything under [tempDir]: leave nothing but the app.
+    if (frameworksScratch.existsSync()) {
+      frameworksScratch.deleteSync(recursive: true);
+    }
   }
 
   _Staged _stageFrameworkDir(Directory fwDir) {
@@ -563,7 +571,12 @@ class _BundleAssembly {
       fwFileName.length - '.framework'.length,
     );
     final destFwDir = Directory('${frameworksDir.path}/$fwFileName');
-    copyDirectorySync(fwDir, destFwDir, dereferenceSymlinks: false);
+    if (fwDir.path.startsWith('${frameworksScratch.path}/') &&
+        !destFwDir.existsSync()) {
+      fwDir.renameSync(destFwDir.path);
+    } else {
+      copyDirectorySync(fwDir, destFwDir, dereferenceSymlinks: false);
+    }
     return (dir: destFwDir, fileName: fwFileName, name: fwName);
   }
 
@@ -752,6 +765,7 @@ class _BundleAssembly {
       final Uint8List zipBytes = createDeterministicZipFromDirectory(
         tempDir,
         executablePaths: executablePaths,
+        storeOnly: config.storeArchive,
       );
       final outArchive = File(config.outputArchivePath!);
       outArchive.parent.createSync(recursive: true);

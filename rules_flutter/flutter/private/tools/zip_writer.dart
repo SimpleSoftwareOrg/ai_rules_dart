@@ -117,9 +117,10 @@ class ZipEntry {
 Uint8List createDeterministicZipFromDirectory(
   Directory rootDir, {
   Set<String> executablePaths = const {},
+  bool storeOnly = false,
 }) {
   final entries = <ZipEntry>[];
-  _collectZipEntries(entries, rootDir, '', executablePaths);
+  _collectZipEntries(entries, rootDir, '', executablePaths, storeOnly);
   return encodeDeterministicZip(entries);
 }
 
@@ -162,6 +163,7 @@ void _collectZipEntries(
   Directory dir,
   String relPrefix,
   Set<String> executablePaths,
+  bool storeOnly,
 ) {
   final List<FileSystemEntity> children = dir.listSync(followLinks: false)
     ..sort((a, b) => a.path.compareTo(b.path));
@@ -181,12 +183,12 @@ void _collectZipEntries(
       entries.add(
         ZipEntry(path: '$relPath/', data: Uint8List(0), isDirectory: true),
       );
-      _collectZipEntries(entries, entity, relPath, executablePaths);
+      _collectZipEntries(entries, entity, relPath, executablePaths, storeOnly);
     } else if (entity is File) {
       // File modes are determined strictly from the entry role via
       // executablePaths, never from host filesystem stat.mode bits.
       final bool isExec = executablePaths.contains(relPath);
-      if (entity.lengthSync() > streamingFileThreshold) {
+      if (!storeOnly && entity.lengthSync() > streamingFileThreshold) {
         entries.add(_streamingZipEntry(entity, relPath, isExec));
       } else {
         entries.add(
@@ -194,6 +196,7 @@ void _collectZipEntries(
             path: relPath,
             data: entity.readAsBytesSync(),
             isExecutable: isExec,
+            storeOnly: storeOnly,
           ),
         );
       }
