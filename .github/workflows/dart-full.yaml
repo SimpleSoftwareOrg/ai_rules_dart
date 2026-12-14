@@ -23,7 +23,7 @@ name: Dart Full matrix
 # workspace ten times on Linux, the cases in random order, to catch a test
 # that fails only now and then or only in some order. It is not push coverage
 # repeated, so it lives here, on the nightly schedule and dispatches only.
-# The `coverage` job's last_green step is nightly and dispatch only too.
+# The `last-green` job is nightly and dispatch only too.
 on:
   push:
     branches: [main]
@@ -82,9 +82,8 @@ jobs:
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
     # A cold e2e/coverage coverage run, then a cold root-workspace coverage run
-    # of //dart/runfiles; healthy runs finish well inside this. The last_green
-    # step below has its own limit and adds the e2e workspaces.
-    timeout-minutes: 200
+    # of //dart/runfiles; healthy runs finish well inside this.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces
@@ -113,21 +112,40 @@ jobs:
       - name: e2e/coverage - ruleset report check
         working-directory: rules_dart/e2e/coverage
         run: bazel --max_idle_secs=60 run //:lcov_check_ruleset -- "$RUNNER_TEMP/ruleset_coverage_report.dat"
-      # The e2e workspaces under Bazel's last_green build, so an upstream
-      # regression shows up before the release. Like ci.yaml's `last_rc` it
-      # never blocks: a red workspace is a `::warning::` naming the folder,
-      # and neither this step nor the job fails because of it. The folders are
-      # the Linux `test` shards' of ci.yaml that have an `e2e.yaml`, each once
-      # (a spec whose commands two shards share runs whole here); each
-      # staged copy takes the version written to its `.bazelversion`.
-      # Nightly and dispatched runs only (CI-05): the step took 24 of this
-      # job's 31 min on every push to main and nothing waited on its result.
-      # A red workspace is now first seen by the nightly (at most a day later).
+  # The e2e workspaces under Bazel's last_green build, so an upstream
+  # regression shows up before the release. Like ci.yaml's `last_rc` it
+  # never blocks: a red workspace is a `::warning::` naming the folder,
+  # and the job does not fail because of it. The folders are
+  # the Linux `test` shards' of ci.yaml that have an `e2e.yaml`, each once
+  # (a spec whose commands two shards share runs whole here); each
+  # staged copy takes the version written to its `.bazelversion`.
+  # Each part takes every PARTS-th folder of the list (one job took 33 min).
+  # Nightly and dispatched runs only (CI-05): nothing waits on its result.
+  # A red workspace is now first seen by the nightly (at most a day later).
+  last-green:
+    if: inputs.legs != 'macos' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    defaults:
+      run:
+        working-directory: rules_dart
+    name: last_green (part ${{ matrix.part }}, never blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 160
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Enable and verify Linux user namespaces
+        run: .github/scripts/enable_linux_sandbox.sh
       - name: e2e workspaces on last_green (never blocking)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         timeout-minutes: 150
         shell: bash
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
         run: |
           ws="$GITHUB_WORKSPACE/rules_dart"
           logdir="${RUNNER_TEMP}/last-green-logs"
@@ -136,8 +154,9 @@ jobs:
           mkdir -p "$logdir"
           folders=""
           while IFS= read -r folder; do
-            [ -f "$ws/$folder/e2e.yaml" ] && folders="$folders$folder"$'\n'
-          done < <(yq -o=json . ../.github/workflows/dart-ci.yaml | jq -r '.jobs.test.strategy.matrix.include[] | select(.os == "ubuntu-latest") | .folders' | awk 'NF && !seen[$0]++')
+            folders="$folders$folder"$'\n'
+          done < <(yq -o=json . ../.github/workflows/dart-ci.yaml | jq -r '.jobs.test.strategy.matrix.include[] | select(.os == "ubuntu-latest") | .folders' |
+            while IFS= read -r folder; do if [ -f "$ws/$folder/e2e.yaml" ]; then echo "$folder"; fi; done | awk -v part="$PART" -v parts="$PARTS" 'NF && !seen[$0]++ && ++n % parts == part - 1')
           if [ -z "$folders" ]; then
             echo "::warning::no folder with an e2e.yaml found for the last_green run"
             exit 0
@@ -270,30 +289,14 @@ jobs:
           WORKFLOW: dart-full.yaml
           MACOS_JOBS: test-macos
         run: bash .github/workflows/macos_skip.sh
-  # macOS jobs run on the Mac mini while it is online (a fresh heartbeat), else on hosted macOS:
-  # runner-route.yaml. Pull requests never take it.
-  route:
-    permissions:
-      actions: read
-    uses: ./.github/workflows/runner-route.yaml
-    with:
-      macos: true
-      hosted: macos-latest
-      # Pushes to main only: the Mac mini runs only main's workflows (ops/mac-runner/README.md),
-      # and the nightly, dispatch and release-gate runs stay cold on hosted (its output bases
-      # persist between jobs, so they would replay test results).
-      self_hosted: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      # Not behind an agent, which holds the Mac mini for as long as it works, and not in front of the
-      # next one: a pull request waits for that, and nothing waits for this run.
-      when_busy: hosted
   test-macos:
     defaults:
       run:
         working-directory: rules_dart
     name: test-macos (shard ${{ matrix.shard }})
-    needs: [dedupe, route]
+    needs: dedupe
     if: needs.dedupe.outputs.skip-macos != 'true'
-    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    runs-on: macos-latest
     # Cold nightly and `uncached` runs need the headroom. GitHub caps jobs at
     # 6 h.
     timeout-minutes: 120
@@ -301,226 +304,139 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Eight runners, the folders of one job one after another (one runner took 35 min, 2026-12-14).
+          # `darwin`: `<folder> [patterns]`, as above; with `keep`, a job takes the tests under the
+          # patterns (`in`) or the other ones (`out`), so the two jobs of `.` together run all.
+          # - .: cc fixtures, the webcrypto and sqlite3 code assets, link modules and cross fixtures,
+          #   plus the action tools' and runfiles' own tests (darwin paths and sandbox).
           - shard: 1
-            parallelism: 3
-            cache: full-macos-1
-            # Longest first, so the long folders never start last.
-            # - e2e/link_hook: native assets through link hooks, Apple linker.
-            # - e2e/gazelle: Go gazelle binary linked by apple_support's cc.
-            # - e2e/cross_compile: exe and AOT for four Linux targets from a
-            #   darwin host.
-            # - e2e/hello_world: the plain macOS host smoke: darwin toolchain
-            #   resolution, every compile mode built and run, split debug info.
-            # - e2e/sdk_coupling: the darwin exec-tools toolchains registered
-            #   by name beside a different target SDK.
-            # - e2e/root_sdk_pin: the darwin archive of a pinned SDK that is
-            #   not the default (3.14.0).
-            # - e2e/other_sdk: the darwin archive of the listed line that is
-            #   not the default (Dart 3.14.1), tests, analysis and format check.
-            # - e2e/oldest_sdk: the darwin archive of the oldest listed line
-            #   (Dart 3.12.2), its module compiler, tests and AOT binary.
-            folders: |
-              e2e/link_hook
-              e2e/gazelle
-              e2e/cross_compile
-              e2e/hello_world
-              e2e/sdk_coupling
-              e2e/root_sdk_pin
-              e2e/other_sdk
-              e2e/oldest_sdk
-            # - .: cc fixtures, the webcrypto and sqlite3 code assets, link
-            #   modules and cross fixtures, plus the action tools' and
-            #   runfiles' own tests (darwin paths and sandbox).
-            # - e2e/ext_exemplar: sqlite3 and webcrypto over FFI and its
-            #   own dylib; its codegen tests are portable.
-            darwin_folders: |
-              . //dart/private/tools/... //dart/runfiles/...
-              e2e/ext_exemplar
+            darwin: . //dart/private/tools/... //dart/runfiles/...
+            keep: in
+          - shard: 2
+            darwin: . //dart/private/tools/... //dart/runfiles/...
+            keep: out
+          # - e2e/gazelle: Go gazelle binary linked by apple_support's cc.
+          - shard: 3
+            folders: e2e/gazelle
+            commands: gazelle_up_to_date gazelle_split_up_to_date test_gazelle
+          - shard: 4
+            folders: e2e/gazelle
+            commands: split_modules_build split_program_runs split_importer_runs test
+          # - e2e/ext_exemplar: sqlite3 and webcrypto over FFI and its own dylib; its codegen tests
+          #   are portable.
+          # - e2e/link_hook: native assets through link hooks, Apple linker.
+          - shard: 5
+            darwin: e2e/ext_exemplar
+            folders: e2e/link_hook
+          # - e2e/hello_world: the plain macOS host smoke: darwin toolchain resolution, every compile
+          #   mode built and run, split debug info.
+          # - e2e/cross_compile: exe and AOT for four Linux targets from a darwin host.
+          - shard: 6
+            folders: e2e/hello_world e2e/cross_compile
+          # - e2e/other_sdk: the darwin archive of the listed line that is not the default (Dart
+          #   3.14.1), tests, analysis and format check.
+          # - e2e/root_sdk_pin: the darwin archive of a pinned SDK that is not the default (3.14.0).
+          - shard: 7
+            folders: e2e/other_sdk e2e/root_sdk_pin
+          # - e2e/oldest_sdk: the darwin archive of the oldest listed line (Dart 3.12.2), its module
+          #   compiler, tests and AOT binary.
+          # - e2e/sdk_coupling: the darwin exec-tools toolchains registered by name beside a
+          #   different target SDK.
+          - shard: 8
+            folders: e2e/oldest_sdk e2e/sdk_coupling
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
           bazelisk-cache: true
-          # Manual dispatches without `uncached: true`, tag runs included,
-          # restore caches. `schedule`
-          # runs restore neither the Bazel disk cache nor the external cache
-          # and save nothing, so every test really executes instead of
-          # replaying the disk cache. The content-addressed repository cache
-          # and the bazelisk cache still restore (every fetch is
-          # sha256-pinned).
-          disk-cache: ${{ runner.environment != 'self-hosted' && github.event_name != 'schedule' && !inputs.uncached && matrix.cache || false }}
-          external-cache: ${{ runner.environment != 'self-hosted' && github.event_name != 'schedule' && !inputs.uncached }}
-          repository-cache: ${{ runner.environment != 'self-hosted' && github.event_name != 'schedule' && (github.ref_type == 'tag' || !inputs.uncached) }}
-          # No saves (CI-01): the 6.3 GB darwin repository entry and the disk
-          # cache entry a main push wrote filled the 10 GB repository cap and
-          # evicted the Linux entries, and `Post Run setup-bazel` took 152 s
-          # (median) of every macOS job to write them. Restores stay.
+          # No cache but Bazel itself: a release may rest on this run, and no run saved one for it.
+          disk-cache: false
+          external-cache: false
+          repository-cache: false
           cache-save: false
           cache-version: "1"
           bazelrc: |
             common --announce_rc
             common --color=yes
             common --enable_bzlmod=true
-            # Memory bounds: a shard runs PARALLELISM=3 folders at once (see
-            # the Test step). By default every server grows its JVM heap to
-            # ~1/4 of host RAM and schedules actions as if it owned the whole
-            # machine, so concurrent cold servers exhaust a 4-CPU/16 GB runner
-            # and the job dies on a shutdown signal (exit 143). Per server:
-            # heap 2 GB (3 x 2 = 6 GB, was ~3 x 4 = 12 GB), 1 CPU (3 of 4
-            # cores), scheduled RAM 15% of host RAM (3 x 15% = 45%, ~7.2 GB of
-            # 16 GB): heaps plus scheduled actions stay near ~13 GB, leaving
-            # room for the OS, the Bazel clients and JVM off-heap.
-            # HOST-relative so smaller runners (macOS) scale the same
-            # fractions. Scheduling limits only: action keys are unchanged, so
-            # cache warmth is unaffected.
+            # 7 GB of RAM and one server per folder: a small heap, and a server ends when its folder has.
             startup --host_jvm_args=-Xmx2g
-            build --local_resources=cpu=1
-            build --local_resources=memory=HOST_RAM*.15
-      # On the Mac mini (ops/mac-runner/) the caches live on its SSD between jobs, so it restores
-      # none from the Actions cache. The sandbox must be able to write the SSD's .TemporaryItems,
-      # where macOS puts the temporary files of a volume that is not the boot volume.
-      - name: Use the Mac mini's own caches
-        if: runner.environment == 'self-hosted'
-        run: |
-          printf '\n%s\n' "common --repository_cache=$HOME/.cache/bazel-repo" >> ~/.bazelrc
-          # The disk cache too, as the hosted runs restore one; schedule and `uncached` runs, none.
-          if [ "${{ github.event_name }}" != schedule ] && [ "${{ inputs.uncached }}" != true ]; then
-            printf '\n%s\n' "build --disk_cache=$HOME/.cache/bazel-disk" >> ~/.bazelrc
-          fi
-          volume="$(df "$HOME" | awk 'NR == 2 {print $NF}')"
-          case "$volume" in
-            / | /System/Volumes/Data) ;;
-            *) printf '\n%s\n' "common --sandbox_writable_path=$volume/.TemporaryItems" >> ~/.bazelrc ;;
-          esac
-          cat ~/.bazelrc
+            startup --max_idle_secs=60
       - name: Test
         env:
           FOLDERS: ${{ matrix.folders }}
-          DARWIN_FOLDERS: ${{ matrix.darwin_folders }}
-          PARALLELISM: ${{ matrix.parallelism }}
+          DARWIN: ${{ matrix.darwin }}
+          KEEP: ${{ matrix.keep }}
+          # The commands of the folder's spec this job runs (all of them without it).
+          COMMANDS: ${{ matrix.commands }}
         shell: bash
         run: |
-          ws="${GITHUB_WORKSPACE//\\//}/rules_dart"
+          ws="$GITHUB_WORKSPACE/rules_dart"
           # Per-folder logs live under RUNNER_TEMP so the upload step below
           # can ship them even when this step fails or the job is killed.
           logdir="${RUNNER_TEMP}/shard-logs"
           rm -rf "$logdir"
           mkdir -p "$logdir"
-          # One Bazel server per folder (see run_one below): without this the
-          # folders share the output base setup-bazel pins, so each folder
-          # waits on "Another command holds the output base lock" and kills
-          # the previous folder's server. The disk and repository caches stay
-          # shared, so cache warmth is unaffected.
+          # One Bazel server per folder, so no folder replaces another one's output base.
           outbasedir="${RUNNER_TEMP}/bazel-servers"
-          # Every entry: the darwin folders (longest) first, then the rest.
-          # A darwin entry is `<folder> [extra patterns]`; a plain one is
-          # `<folder>`.
-          entries="$(printf '%s\n' "$DARWIN_FOLDERS" | sed '/^[[:space:]]*$/d; s/^/darwin /')"$'\n'"$(printf '%s\n' "$FOLDERS" | sed '/^[[:space:]]*$/d; s/^/all /')"
-          # Pin the Bazel version in every folder, as the old per-folder
-          # Configure step did.
-          while read -r scope folder extra; do
-            [ -z "$folder" ] && continue
-            echo "9.3.0" > "$ws/$folder/.bazelversion"
-          done <<< "$entries"
+          only=()
+          for name in $COMMANDS; do only+=("--command=$name"); done
           # The darwin-relevant tests of a workspace: every test that depends
           # on C/C++ code, a code asset, a link hook or a cross-compile
           # `platform`, plus every test under the extra patterns. Manual
           # targets stay out, as `//...` leaves them out.
           darwin_query() {
             q='tests(rdeps(//..., kind("^cc_|dart_code_asset|dart_link_hook|^platform ", deps(//...))))'
-            for p in $1; do
-              q="$q + tests($p)"
-            done
+            extra=""
+            for p in "$@"; do extra="$extra${extra:+ + }tests($p)"; done
+            case "$KEEP" in
+              in) q="$extra" ;;
+              out) q="($q) except ($extra)" ;;
+              "") q="$q${extra:+ + $extra}" ;;
+              *) return 1 ;;
+            esac
             printf '%s\n' "($q) except attr(tags, \"\\bmanual\\b\", //...)"
           }
-          # A plain folder with an e2e.yaml runs through the e2e runner,
-          # built and started from tools/ with its own Bazel server (the runner
-          # stages a copy of the workspace and picks its own output base for
-          # it); one without a spec runs `bazel test //...` itself. A darwin
-          # folder tests only what darwin_query finds, and fails when the
-          # query fails or finds nothing.
-          run_one() {
-            scope="$1"
-            folder="$2"
-            extra="$3"
-            slug="$(printf '%s' "$folder" | tr '/.' '_')"
-            if (
-              if [ "$scope" = darwin ]; then
-                cd "$ws/$folder" &&
-                bazel --output_base="$outbasedir/$slug" query --output=label "$(darwin_query "$extra")" >"$logdir/$slug.targets" &&
-                echo "darwin-scoped tests ($(wc -l <"$logdir/$slug.targets" | tr -d ' ')):" &&
-                cat "$logdir/$slug.targets" &&
-                [ -s "$logdir/$slug.targets" ] &&
-                bazel --output_base="$outbasedir/$slug" test --test_output=errors --target_pattern_file="$logdir/$slug.targets"
-              elif [ -f "$ws/$folder/e2e.yaml" ]; then
-                cd "$ws/tools" &&
-                bazel --output_base="$outbasedir/$slug" run //e2e_runner:e2e_runner -- --workspace="../$folder" --bazel=bazel
-              else
-                cd "$ws/$folder" &&
-                bazel --output_base="$outbasedir/$slug" test --test_output=errors //...
-              fi
-            ) >"$logdir/$slug.log" 2>&1; then
-              echo 0 >"$logdir/$slug.status"
+          # A folder of `folders` with an e2e.yaml runs through the e2e runner,
+          # built and started from tools/ (the runner stages a copy of the
+          # workspace and picks its own output base for it); one without a spec
+          # runs `bazel test //...` itself. A darwin folder tests only what
+          # darwin_query finds, and fails when the query fails or finds nothing.
+          run_darwin() {
+            folder="$1"
+            shift
+            cd "$ws/$folder" &&
+              bazel --output_base="$base" query --output=label "$(darwin_query "$@")" >"$logdir/$slug.targets" &&
+              echo "darwin-scoped tests ($(wc -l <"$logdir/$slug.targets" | tr -d ' ')):" &&
+              cat "$logdir/$slug.targets" &&
+              [ -s "$logdir/$slug.targets" ] &&
+              bazel --output_base="$base" test --test_output=errors --target_pattern_file="$logdir/$slug.targets"
+          }
+          run_folder() {
+            if [ -f "$ws/$1/e2e.yaml" ]; then
+              cd "$ws/tools" &&
+                bazel --output_base="$outbasedir/_e2e_runner" run //e2e_runner:e2e_runner -- --workspace="../$1" --bazel=bazel ${only[@]+"${only[@]}"}
             else
-              echo 1 >"$logdir/$slug.status"
+              cd "$ws/$1" && bazel --output_base="$base" test --test_output=errors //...
             fi
           }
-          running=0
-          # Folders already printed by print_done below.
-          printed=""
-          # Print the log of every finished folder not printed yet.
-          print_done() {
-            while read -r scope folder extra; do
-              [ -z "$folder" ] && continue
-              slug="$(printf '%s' "$folder" | tr '/.' '_')"
-              case " $printed " in
-                *" $slug "*) continue ;;
-              esac
-              if [ -f "$logdir/$slug.status" ]; then
-                echo "===== $folder (exit $(cat "$logdir/$slug.status")) ====="
-                cat "$logdir/$slug.log"
-                printed="$printed $slug "
-              fi
-            done <<< "$entries"
-          }
-          # Block until at least one more folder finishes, then stream the
-          # newly finished logs. Polling (not `wait -n`) so this also runs
-          # under macOS bash 3.2.
-          wait_one() {
-            before=0
-            for s in "$logdir"/*.status; do
-              [ -f "$s" ] || continue
-              before=$((before + 1))
-            done
-            while true; do
-              print_done
-              have=0
-              for s in "$logdir"/*.status; do
-                [ -f "$s" ] || continue
-                have=$((have + 1))
-              done
-              [ "$have" -gt "$before" ] && return 0
-              sleep 10
-            done
-          }
-          while read -r scope folder extra; do
-            [ -z "$folder" ] && continue
-            run_one "$scope" "$folder" "$extra" &
-            running=$((running + 1))
-            if [ "$running" -ge "$PARALLELISM" ]; then
-              wait_one
-              running=$((running - 1))
-            fi
-          done <<< "$entries"
-          wait
-          print_done
           fail=0
-          while read -r scope folder extra; do
-            [ -z "$folder" ] && continue
-            slug="$(printf '%s' "$folder" | tr '/.' '_')"
-            [ "$(cat "$logdir/$slug.status")" = 0 ] || fail=1
-          done <<< "$entries"
+          # one <function> <folder> [patterns]: every folder runs, also after a red one.
+          one() {
+            slug="$(printf '%s' "$2" | tr '/.' '_')"
+            base="$outbasedir/$slug"
+            echo "9.3.0" > "$ws/$2/.bazelversion"
+            echo "===== $2 ====="
+            rc=0
+            ("$@") 2>&1 | tee "$logdir/$slug.log" || rc=1
+            echo "===== $2 (exit $rc) ====="
+            [ "$rc" = 0 ] || fail=1
+          }
+          # Unquoted: a folder and its patterns are words.
+          if [ -n "$DARWIN" ]; then one run_darwin $DARWIN; fi
+          for folder in $FOLDERS; do one run_folder "$folder"; done
+          [ -n "$DARWIN$FOLDERS" ] || { echo "ERROR: the job has no folder"; exit 1; }
           exit "$fail"
       # Ship the per-folder logs even when the Test step fails or the job is
       # killed, so a dead shard still leaves its evidence for diagnosis.
@@ -561,9 +477,51 @@ jobs:
     # CI_LINUX_RUNNER is `xeon` (ops/ci-runner/README.md); unset, or a pull request from a
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
-    # A cold build of the root workspace plus ten runs of every test, with
+    # A cold build of the part's targets plus ten runs of every test, with
     # headroom for a slow night. GitHub caps jobs at 6 h.
-    timeout-minutes: 240
+    timeout-minutes: 120
+    name: flake-sweep-nightly (part ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The parts of dart-ci.yaml's `flake-sweep`; ci_parts_test.py checks that no target falls between two.
+        include:
+          - part: 1
+            targets: >-
+              //...
+              -//dart/private/tools/...
+              -//dart/tests/...
+          - part: 2
+            targets: >-
+              //dart/private/tools:analysis_session_test
+              //dart/private/tools:analysis_cache_test
+              //dart/tests:all
+              -//dart/tests/import_check_export/...
+          - part: 3
+            targets: >-
+              //dart/private/tools:app_jit_snapshot_test
+              //dart/private/tools:analyzer_summary_excludes_test
+              //dart/private/tools:analyzer_summary_test
+              //dart/private/tools:module_compiler_test
+          - part: 4
+            targets: >-
+              //dart/private/tools/...
+              -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:analysis_cache_test
+              -//dart/private/tools:app_jit_snapshot_test
+              -//dart/private/tools:analyzer_summary_excludes_test
+              -//dart/private/tools:analyzer_summary_test
+              -//dart/private/tools:module_compiler_test
+          - part: 5
+            targets: >-
+              //dart/tests/cc_fixture/...
+              //dart/tests/import_check_export/...
+          - part: 6
+            targets: >-
+              //dart/tests/...
+              -//dart/tests:all
+              -//dart/tests/cc_fixture/...
+              -//dart/tests/import_check_export/...
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces
@@ -583,15 +541,32 @@ jobs:
             common --enable_bzlmod=true
       - name: Sweep every test ten times
         shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
           failed=0
-          # One sweep over the root workspace's non-`manual` tests; its build
+          # The non-`manual` tests of this part, and which of them are `dart_test` targets: a part that
+          # has none of one kind skips that sweep, which would exit 4.
+          words="$(printf '%s\n' $TARGETS)"
+          keep="$(grep -v '^-' <<<"$words" | paste -sd+ -)"
+          drop="$(sed -n 's/^-//p' <<<"$words" | paste -sd+ -)"
+          all="tests($keep)${drop:+ except tests($drop)}"
+          all="($all) except attr(tags, \"\\bmanual\\b\", $keep)"
+          bazel query --output=label "kind(\"^dart_test rule\", $all)" >"$RUNNER_TEMP/sweep_dart.txt"
+          bazel query --output=label "($all) except kind(\"^dart_test rule\", $all)" >"$RUNNER_TEMP/sweep_other.txt"
+          wc -l "$RUNNER_TEMP"/sweep_*.txt
+          # One sweep over the non-`manual` tests of this part; its build
           # events go to flake_nightly_<name>.json for the check below.
           sweep() {
             name="$1"
             shift
+            : >"$RUNNER_TEMP/flake_nightly_$name.json"
+            if ! [ -s "$RUNNER_TEMP/sweep_$name.txt" ]; then
+              echo "no $name test in this part"
+              return
+            fi
             set +e
-            bazel test //... \
+            bazel test \
               --flaky_test_attempts=1 \
               --runs_per_test=10 \
               --runs_per_test_detects_flakes \
@@ -600,7 +575,7 @@ jobs:
               --test_tag_filters=-manual \
               --test_output=errors \
               --build_event_json_file="$RUNNER_TEMP/flake_nightly_$name.json" \
-              "$@"
+              "$@" -- $TARGETS
             status=$?
             set -e
             if [ "$status" -eq 4 ]; then

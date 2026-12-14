@@ -19,6 +19,7 @@ WORKFLOWS below says, per workflow file, what to check; a workflow that splits a
                together these name every command of the e2e.yaml, each once, and no other.
   legs     a step or job with `if: matrix.x == 'y'` (x: leg, part or shard)
            names a value that the matrix has: another one never runs.
+  kept     entries with the same folder in the named key: one, or one `keep: in` and one `keep: out` for the same patterns.
   specs    a command that reads its targets from a file (`--target_pattern_file`) leaves out only what another
            command of the spec tests, or, for a target that is no test, builds. Or the file is a list that a
            `bazel query` of the spec writes: then one list has the targets whose label matches, another is `//...`
@@ -150,6 +151,15 @@ WORKFLOWS = {
             "e2e/ios_plugin_matrix/google_sign_in_app",
         ],
     },
+    "dart-full.yaml": {
+        # No `conclusion`: the release gate reads the run's own.
+        "not_needed": None,
+        "module": "rules_dart",
+        "targets": {"flake-sweep-nightly": "part"},
+        # The folders that macOS leaves to Linux are listed above `test-macos` with the reasons.
+        "specs_of": ["test-macos"],
+        "kept": {"test-macos": "darwin"},
+    },
     "flutter-full.yaml": {
         "not_needed": {
             "route": "e2e-macos needs it: without it that job does not pass",
@@ -270,6 +280,21 @@ def command_problems(include, spec_names):
     return out
 
 
+def kept_problems(include, key):
+    """Entries of one value of `key`: one without `keep`, or exactly one `in` and one `out`."""
+    groups = {}
+    for e in include:
+        if key in e:
+            groups.setdefault(e[key].split()[0], []).append((e[key], e.get("keep")))
+    out = []
+    for folder, es in groups.items():
+        if len(es) == 1 and es[0][1] is None:
+            continue
+        if sorted(str(k) for _, k in es) != ["in", "out"] or len({text for text, _ in es}) != 1 or len(es[0][0].split()) < 2:
+            out.append(f"{folder}: expected one job, or one `in` and one `out` with the same patterns, got {es}")
+    return out
+
+
 def covers(pattern, label):
     return pattern in ("//...", label) or pattern.endswith(":all") and pattern[:-3] == label.partition(":")[0] + ":"
 
@@ -354,7 +379,14 @@ def read_spec(folder):
 def check(name, conf):
     """All problems of one workflow file."""
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))["jobs"]
-    fails = needs_problems(jobs, conf["not_needed"]) + leg_problems(jobs)
+    fails = leg_problems(jobs)
+    if conf["not_needed"] is not None:
+        fails += needs_problems(jobs, conf["not_needed"])
+    for job in conf.get("specs_of", []):
+        include = [{"folders": "", **e} for e in jobs[job]["strategy"]["matrix"]["include"]]
+        fails += [f"{job}: {p}" for p in command_problems(include, lambda f: list(read_spec(ROOT / conf["module"] / f)))]
+    for job, key in conf.get("kept", {}).items():
+        fails += [f"{job}: {p}" for p in kept_problems(jobs[job]["strategy"]["matrix"]["include"], key)]
     for job, key in conf.get("targets", {}).items():
         include = jobs[job]["strategy"]["matrix"]["include"]
         if len({e[key] for e in include}) != len(include):
@@ -464,6 +496,9 @@ def selftest():
         ("a folder twice", command_problems(shards(("a", None), ("a", None)), names), False),
         ("a whole folder and a part", command_problems(shards(("a", "x y"), ("a", None)), names), False),
         ("commands for two folders", command_problems(shards(("a b", "x y")), names), False),
+        ("in and out", kept_problems([{"d": ". //a", "keep": "in"}, {"d": ". //a", "keep": "out"}, {"d": "e"}], "d"), True),
+        ("no out", kept_problems([{"d": ". //a", "keep": "in"}], "d"), False),
+        ("in and out of other patterns", kept_problems([{"d": ". //a", "keep": "in"}, {"d": ". //b", "keep": "out"}], "d"), False),
         ("a binary left out and built", spec(["//...", "-//:bin"]), True),
         ("a package left out and tested", spec(["//...", "-//:all"], "bazel test //:all"), True),
         ("a package left out and only built", spec(["//...", "-//:all"]), False),
