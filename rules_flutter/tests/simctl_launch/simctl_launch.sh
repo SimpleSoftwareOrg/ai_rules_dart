@@ -56,16 +56,28 @@ simctl_check_running() {
   simctl_app_runs || fail "$bundle_id (pid $simctl_app_pid) is not running $((SECONDS - simctl_launched_at)) s after its launch"
 }
 
-# Waits for the log line of the app that holds $3 (a fixed string), in the unified log since its launch
+# What the app that `simctl_launch` started wrote to the unified log since the launch. $1 device, $2 file for the lines
+# ($2.err for the messages of `log`), $3 more of the predicate. By process id, not by name: another app on the device
+# can have the same name. A query that hangs is stopped after SIMCTL_LOG_QUERY_LIMIT seconds (120); macOS has no
+# `timeout`, and the alarm outlives the `exec`.
+simctl_log_show() {
+  local limit="${SIMCTL_LOG_QUERY_LIMIT:-120}"
+  perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$limit" \
+    xcrun simctl spawn "$1" log show --start "$simctl_launch_time" --style compact \
+    --predicate "processIdentifier == $simctl_app_pid${3:-}" > "$2" 2> "$2.err" ||
+    [ $? -ne 142 ] || echo "a log query was stopped after $limit s" >&2
+}
+
+# Waits for the log line of the app that holds $2 (a fixed string), in the unified log since its launch
 # (`simctl_launch` must have run): asks every SIMCTL_LOG_DELAY seconds (5) until the line is there, the app is gone, or
 # SIMCTL_LOG_DEADLINE seconds (600) have passed since the launch. A number of queries is no limit to use: how long a
 # line takes depends on the load of the host (a library may write it from a background queue, which a busy host runs
-# last). $1 device, $2 process name, $3 text, $4 file for the answer of the last query.
+# last). $1 device, $2 text, $3 file for the answer of the last query.
 # Returns 1 without the line, and then `simctl_log_why` says how long it waited, whether the app was running and how
-# much it logged; $4.all holds everything the app logged since the launch, its first and last lines are printed.
+# much it logged; $3.all holds everything the app logged since the launch, its first and last lines are printed.
 simctl_log_why=""
 simctl_wait_for_log() {
-  local device="$1" process="$2" text="$3" out="$4" deadline="${SIMCTL_LOG_DEADLINE:-600}" delay="${SIMCTL_LOG_DELAY:-5}"
+  local device="$1" text="$2" out="$3" deadline="${SIMCTL_LOG_DEADLINE:-600}" delay="${SIMCTL_LOG_DELAY:-5}"
   local try began waited runs lines
   [ -n "$simctl_launch_time" ] || fail "simctl_wait_for_log ran before simctl_launch"
   for ((try = 1; ; try++)); do
@@ -73,8 +85,7 @@ simctl_wait_for_log() {
     # Asked before the query: a line that the app wrote before it went is then in the answer.
     runs="running"
     simctl_app_runs || runs="gone"
-    xcrun simctl spawn "$device" log show --start "$simctl_launch_time" --style compact \
-      --predicate "process == \"$process\" AND eventMessage CONTAINS \"$text\"" > "$out" 2> "$out.err" || true
+    simctl_log_show "$device" "$out" " AND eventMessage CONTAINS \"$text\""
     waited=$((SECONDS - simctl_launched_at))
     echo "log query $try (since $simctl_launch_time) took $((SECONDS - began)) s, $waited s after the launch" >&2
     grep -q -F "$text" "$out" && return 0
@@ -82,13 +93,12 @@ simctl_wait_for_log() {
     sleep "$delay"
   done
   # Everything the app logged since its launch, to tell "it did not run" from "the log is slow".
-  xcrun simctl spawn "$device" log show --start "$simctl_launch_time" --style compact \
-    --predicate "process == \"$process\"" > "$out.all" 2>&1 || true
-  lines="$(grep -c -F " ${process}[$simctl_app_pid:" "$out.all" || true)"
+  simctl_log_show "$device" "$out.all"
+  lines="$(grep -c -F "[$simctl_app_pid:" "$out.all" || true)"
   echo "first lines of the log since the launch ($simctl_launch_time):" >&2
   head -n 20 "$out.all" >&2
   echo "last lines:" >&2
-  tail -n 5 "$out.all" "$out.err" >&2
+  tail -n 5 "$out.all" "$out.err" "$out.all.err" >&2
   # shellcheck disable=SC2034 # the caller reads it
   simctl_log_why="no log line with '$text' $waited s after the launch at $simctl_launch_time ($try queries, deadline $deadline s); the app (pid $simctl_app_pid) was $runs and had logged $lines lines"
   return 1

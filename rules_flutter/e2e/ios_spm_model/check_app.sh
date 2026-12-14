@@ -195,7 +195,7 @@ start() {
   # (I-COR000005). Firebase writes its log from a queue of background priority, so on a busy host the line can come
   # minutes after the registration.
   local code='[FirebaseCore][I-COR000012]' found=1
-  simctl_wait_for_log "$device" app "$code" "$work/log.txt" || found=0
+  simctl_wait_for_log "$device" "$code" "$work/log.txt" || found=0
   [ "$found" = 0 ] || simctl_check_running "$bundle_id"
   xcrun simctl terminate "$device" "$bundle_id" || true
   if [ "$found" = 0 ]; then

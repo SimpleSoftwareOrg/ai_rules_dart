@@ -24,14 +24,17 @@ class _Result {
 /// (-1: always) with "No such process", then works. The app is a real process, a `sleep`: it stays up, or is killed
 /// before the launch returns (`diesAtQuery` 0) or at that log query. `logLine` is when the app wrote its Firebase
 /// line: at the `launch` that worked, at the `first` try (which started the app although it failed), or long before
-/// (`old`); the log shows it from query `lineAtQuery` on. `delay` is the time between two tries, in seconds,
+/// (`old`); or another process wrote it, at the launch (`foreign`). The log shows it from query `lineAtQuery` on;
+/// the query `hangsAtQuery` never ends by itself. `settle` is how long the app must stay up, in seconds. `delay` is the time between two tries, in seconds,
 /// `deadline` that of the wait for the line.
 Future<_Result> _run(
   String steps, {
   required int failures,
   int? diesAtQuery,
   int lineAtQuery = 1,
-  int deadline = 60,
+  int? hangsAtQuery,
+  int deadline = 20,
+  int settle = 0,
   bool bootedBefore = false,
   String logLine = 'launch',
   int delay = 0,
@@ -62,11 +65,15 @@ case "\$2" in
       case "\$*" in *CONTAINS*) ;; *) echo "now app[${app.pid}:2] other line"; exit 0 ;; esac
       q=\$(cat "${dir.path}/queries" 2>/dev/null || echo 0); q=\$((q + 1)); echo \$q > "${dir.path}/queries"
       [ \$q -ne ${diesAtQuery ?? -1} ] || kill ${app.pid}
+      [ \$q -ne ${hangsAtQuery ?? -1} ] || exec sleep 100
       [ \$q -ge $lineAtQuery ] || exit 0
+      # The predicate may name the process that the line must come from.
+      writer=${logLine == 'foreign' ? 1 : app.pid}
+      case "\$*" in *"processIdentifier == \$writer "*) ;; *processIdentifier*) exit 0 ;; esac
       start=""; while [ \$# -gt 0 ]; do [ "\$1" = --start ] && start="\$2"; shift; done
-      ts="2000-01-01 00:00:00"; [ "$logLine" = launch ] && ts=\$(cat "${dir.path}/launched")
+      ts="2000-01-01 00:00:00"; case "$logLine" in launch | foreign) ts=\$(cat "${dir.path}/launched") ;; esac
       [ "$logLine" = first ] && ts=\$(cat "${dir.path}/first")
-      [ -n "\$start" ] && ! [[ "\$start" > "\$ts" ]] && echo "\$ts app[1:2] [FirebaseCore] configured"
+      [ -n "\$start" ] && ! [[ "\$start" > "\$ts" ]] && echo "\$ts app[\$writer:2] [FirebaseCore] configured"
     fi ;;
   list) echo "    iPhone (dev) ($bootedState)" ;;
   shutdown) echo "\$3" >> "${dir.path}/shutdowns" ;;
@@ -91,9 +98,10 @@ esac
       environment: <String, String>{
         'PATH': '${dir.path}/bin:${Platform.environment['PATH']}',
         'SIMCTL_LAUNCH_DELAY': '$delay',
-        'SIMCTL_SETTLE': '0',
+        'SIMCTL_SETTLE': '$settle',
         'SIMCTL_LOG_DELAY': '0',
         'SIMCTL_LOG_DEADLINE': '$deadline',
+        'SIMCTL_LOG_QUERY_LIMIT': '${hangsAtQuery == null ? 60 : 1}',
       },
     );
     final count = File('${dir.path}/launches');
@@ -120,7 +128,7 @@ const String _start =
 const String _log =
     'simctl_boot dev\n'
     'simctl_launch dev dev.test.app "\$work/launch.txt"\n'
-    'simctl_wait_for_log dev app "[FirebaseCore]" "\$work/log.txt" || fail "\$simctl_log_why"\n'
+    'simctl_wait_for_log dev "[FirebaseCore]" "\$work/log.txt" || fail "\$simctl_log_why"\n'
     'echo FOUND';
 
 void main() {
@@ -253,6 +261,56 @@ void main() {
     },
   );
 
+  // e2e/ios_mixed is an app of the same name, with FirebaseCore, on the same device.
+  test('a line that another process wrote does not count', () async {
+    final _Result r = await _run(
+      _log,
+      failures: 0,
+      logLine: 'foreign',
+      deadline: 1,
+    );
+    expect(r.code, isNot(0));
+    expect(r.out, isNot(contains('FOUND')));
+    expect(r.out, contains("FAIL: no log line with '[FirebaseCore]'"));
+  });
+
+  test('a query that hangs is stopped, and the next one is asked', () async {
+    final _Result r = await _run(
+      _log,
+      failures: 0,
+      hangsAtQuery: 1,
+      lineAtQuery: 2,
+    );
+    expect(r.code, 0, reason: r.out);
+    expect(r.out, contains('a log query was stopped after 1 s'));
+    expect(r.out, contains('log query 2 (since '));
+    expect(r.out, contains('FOUND'));
+  });
+
+  // The line is there at once, so only the rest of the settle time sees the crash.
+  test(
+    'an app that goes after its line, within the settle time, is refused',
+    () async {
+      final _Result r = await _run(
+        '$_log\n'
+        r'(sleep 1; kill "$simctl_app_pid") &'
+        '\nsimctl_check_running dev.test.app\n'
+        'echo STARTED',
+        failures: 0,
+        settle: 5,
+      );
+      expect(r.code, isNot(0));
+      expect(r.out, contains('FOUND'));
+      expect(
+        r.out,
+        matches(
+          r'FAIL: dev\.test\.app \(pid \d+\) is not running \d+ s after its launch',
+        ),
+      );
+      expect(r.out, isNot(contains('STARTED')));
+    },
+  );
+
   test(
     'an app that goes while the check waits ends the wait at once',
     () async {
@@ -266,7 +324,7 @@ void main() {
       expect(
         r.out,
         matches(
-          r'FAIL: no log line .* deadline 60 s\); the app \(pid \d+\) was gone',
+          r'FAIL: no log line .* deadline 20 s\); the app \(pid \d+\) was gone',
         ),
       );
     },
