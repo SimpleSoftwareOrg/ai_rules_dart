@@ -6,12 +6,12 @@ for s in "A $BASE" "B $HEAD"; do set -- $s; ws $1 $2 --layers 20 --bin; done
 b() { echo "cd $WS/$1 && $BZ build --@rules_dart//dart:extra_dart_defines=N=\$RANDOM\$RANDOM //bin:$2"; }
 for n in A B; do for t in kernel exe; do (cd "$WS/$n" && $BZ build --disk_cache="$RUNNER_TEMP/dc" //bin:$t 2>&1 | tail -3); done; done
 for i in 1 2 3; do for n in A B; do cpu "all modules recompiled, 400 libraries, //bin:kernel, $n" "$(b $n kernel)"; done; done
-python3 "$AB" --name "all modules recompiled, 400 libraries, //bin:kernel" --pairs 7 --warmup 0 --a "$(b A kernel)" --b "$(b B kernel)"
-python3 "$AB" --name "the same, //bin:exe (fastbuild, linked modules)" --pairs 5 --warmup 0 --a "$(b A exe)" --b "$(b B exe)"
+python3 "$AB" --name "all modules recompiled, 400 libraries, bin kernel" --pairs 7 --warmup 0 --a "$(b A kernel)" --b "$(b B kernel)"
+python3 "$AB" --name "the same, bin exe (fastbuild, linked modules)" --pairs 5 --warmup 0 --a "$(b A exe)" --b "$(b B exe)"
 for n in A B; do (cd "$WS/$n"; for t in kernel exe; do $BZ build //bin:$t 2>/dev/null; cp -L bazel-bin/bin/$([ $t = exe ] && echo exe || echo kernel.dill) "$RUNNER_TEMP/$n.$t"; done); done
 for t in kernel exe; do cmp "$RUNNER_TEMP/A.$t" "$RUNNER_TEMP/B.$t" && say "- //bin:$t identical"; done
 e() { echo "printf '\nvoid e() { print(%s); }\n' \$RANDOM\$RANDOM > $WS/$1/l0/p0_0/lib/e.dart; sed -i '/e.dart/d' $WS/$1/l0/p0_0/lib/x.dart; sed -i \"1i export 'e.dart';\" $WS/$1/l0/p0_0/lib/x.dart"; }
-python3 "$AB" --name "body edit of a leaf, //bin:kernel" --pairs 12 --warmup 2 --prep-a "$(e A)" --prep-b "$(e B)" --a "cd $WS/A && $BZ build //bin:kernel" --b "cd $WS/B && $BZ build //bin:kernel"
+python3 "$AB" --name "body edit of a leaf, bin kernel" --pairs 12 --warmup 2 --prep-a "$(e A)" --prep-b "$(e B)" --a "cd $WS/A && $BZ build //bin:kernel" --b "cd $WS/B && $BZ build //bin:kernel"
 for n in A B; do (cd "$WS/$n" && $BZ shutdown); done
 # A violation below a linking executable is still refused, by the module compile, with the same line.
 python3 - "$WS" <<'P'
