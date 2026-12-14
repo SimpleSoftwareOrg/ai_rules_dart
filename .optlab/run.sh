@@ -4,7 +4,7 @@ set -euo pipefail
 . "$HEAD/.optlab/lib.sh"
 cd "$HEAD/rules_dart"
 TESTS=$(bazel query 'filter("coverage|source_set|copy_tree|dart_format_direct|srcs_dir", tests(//dart/...))' 2>/dev/null); echo "$TESTS"
-bazel test --build_tests_only $TESTS 2>&1 | grep -v '^\[' | tail -40 | tee -a "$SUM"
+tests $TESTS
 bazel shutdown
 sets() { python3 - "$1" <<'PY'
 import os,sys
