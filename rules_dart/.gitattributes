@@ -24,7 +24,8 @@ examples export-ignore
 # The development tools are nested modules no consumer can name (REPO.bazel ignores them); the checkout's
 # `.bazelrc` imports the two presets.
 /tools/* export-ignore
-/tools/*.bazelrc -export-ignore
+/tools/preset.bazelrc -export-ignore
+/tools/strict.bazelrc -export-ignore
 
 # The e2e workspaces are checked out only for development. The archive keeps
 # `e2e/smoke`, which the registry entry (`.bcr/rules_dart/presubmit.yml` at the
