@@ -129,7 +129,7 @@ import 'module_closure.dart';
 import 'module_env.dart';
 import 'module_lru.dart';
 import 'module_outline.dart';
-import 'package_config.dart' show materializePackageConfig;
+import 'package_config.dart' show takePackageConfig;
 
 const _tool = 'module_compiler';
 const _entryDill = 'entry.dill';
@@ -151,7 +151,11 @@ const _outlineDill = 'outline.dill';
 typedef _Undeclared = ({String reason, String file});
 
 class Request {
-  Request(List<String> args) : arguments = List.unmodifiable(args) {
+  Request(List<String> args, {String? packageConfig})
+    : arguments = List.unmodifiable(args),
+      packageConfig = packageConfig == null
+          ? null
+          : utf8.encode(packageConfig) {
     String value(int i) => i < args.length
         ? args[i]
         : throw FormatException('${args[i - 1]} needs a value.');
@@ -337,6 +341,10 @@ class Request {
   String target = 'vm';
   String? platform;
   String? packages;
+
+  /// The content of [packages] when the request states it in records: the
+  /// compile reads it from memory, and no such file exists.
+  final Uint8List? packageConfig;
   String scheme = 'org-dartlang-root';
   final List<Uri> roots = [];
   final List<String> defineFiles = [];
@@ -841,9 +849,9 @@ class Compiler {
     StringBuffer log,
   ) async {
     try {
-      final List<String>? args = materializePackageConfig(rawArgs, log);
-      if (args == null) return 64;
-      final request = Request(args);
+      final taken = takePackageConfig(rawArgs, log);
+      if (taken == null) return 64;
+      final request = Request(taken.args, packageConfig: taken.config);
       _timing?.subject = request.label.isNotEmpty
           ? request.label
           : '${request.output}';
@@ -1128,6 +1136,9 @@ class Compiler {
     final List<Uri> outlines = outlineOf.values.toList()
       ..sort((a, b) => '$a'.compareTo('$b'));
     final files = _DeclaredFileSystem(declared);
+    if (r.packageConfig case final Uint8List config) {
+      files.memory[_fileUri(r.packages!)] = config;
+    }
     // A staged source comes first, as the copy its own module compiled from.
     final fileSystem = MultiRootFileSystem(r.scheme, [
       ...stagedRoots,
@@ -1160,7 +1171,10 @@ class Compiler {
     final changed = <Uri>{};
     var changedSources = 0;
     if (moduleId != null) {
-      final List<int> packagesDigest = _digest(r.packages!, digests);
+      final Uint8List? config = r.packageConfig;
+      final List<int> packagesDigest = config != null
+          ? sha256Of(config)
+          : _digest(r.packages!, digests);
       moduleKey = _moduleKey(r, inputDigests, indexes, packagesDigest);
       ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
       // A module that leaves a library out compiles twice, which a kept

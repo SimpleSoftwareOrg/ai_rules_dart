@@ -286,13 +286,14 @@ def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
     so no action stages them. `packages` is either a record list (an entry
     module: its program flattened the closure once and the config is written
     here) or an `(own_records, transitive)` pair (a library module: the module
-    compiler writes the config from `--record` arguments, expanded from the
-    depset when the action runs). `records` is that pair, or None.
+    compiler builds the config in memory from `--record` arguments, expanded from the
+    depset when the action runs; `package_config` is None). `records` is that pair, or None.
     """
     sources = _dedup_module_sources(sources)
-    package_config = ctx.actions.declare_file(output.basename + ".package_config.json", sibling = output)
     records = packages if type(packages) == "tuple" else None
+    package_config = None
     if records == None:
+        package_config = ctx.actions.declare_file(output.basename + ".package_config.json", sibling = output)
         ctx.actions.write(
             output = package_config,
             content = kernel_package_config(packages, scheme = scheme),
@@ -305,15 +306,16 @@ def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
         read = read + extra_inputs.to_list()
     return sources, package_config, _module_roots(ctx, read), records
 
-def _kernel_module_base_args(ctx, package_config, roots, records, platform, options):
+def _kernel_module_base_args(ctx, output, package_config, roots, records, platform, options):
     """The module compiler flags naming the target, the platform and the defines.
 
     Args:
         ctx: The rule or aspect context.
-        package_config: The `--packages-file` package config File.
+        output: The module directory, beside which the config the compiler builds is named.
+        package_config: The `--packages-file` package config File, or None with `records`.
         roots: The `--multi-root` directories from `_module_roots`.
         records: An `(own_records, transitive)` pair the compiler writes the
-            package config from, or None when it is written at analysis.
+            package config in memory from, or None when it is written at analysis.
         platform: The platform `.dill` File the module compiles against.
         options: struct with the compile options: `target`, `scheme`,
             `defines`, `define_file` and `extra_frontend_flags`.
@@ -324,9 +326,12 @@ def _kernel_module_base_args(ctx, package_config, roots, records, platform, opti
 
     args.add("--target", options.target)
     args.add("--dart-sdk-summary", platform)
-    args.add("--packages-file", package_config)
     if records != None:
+        # The path the compiler reads the config it builds from the records at: no such file exists.
+        args.add("--packages-file", output.path + ".package_config.json")
         add_package_records(args, records)
+    else:
+        args.add("--packages-file", package_config)
     args.add_all(roots, before_each = "--multi-root")
     args.add("--multi-root-scheme", options.scheme)
 
@@ -572,6 +577,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
 
     args = _kernel_module_base_args(
         ctx = ctx,
+        output = module.output,
         package_config = package_config,
         roots = roots,
         records = records,
@@ -600,10 +606,9 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         if f != None
     ]
 
-    # A config written at analysis is an input; one the compiler writes from `--record` is an output.
+    # A config written at analysis is an input; the compiler builds the other in memory from `--record`.
     if records == None:
         direct_inputs = [package_config] + direct_inputs
-    config_outputs = [package_config] if records != None else []
 
     mnemonic = kernel_mnemonic(module.sources)
     ctx.actions.run(
@@ -621,7 +626,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
                          ([fixup.inputs] if fixup != None else []),
         ),
         tools = [tools.dartaotruntime, tools.module_compiler],
-        outputs = [module.output, excluded] + config_outputs + _optional_kernel_outputs(module, unused_inputs_list) +
+        outputs = [module.output, excluded] + _optional_kernel_outputs(module, unused_inputs_list) +
                   ([env_record] if env_record != None else []) + ([fixup.marker] if fixup != None else []),
         unused_inputs_list = unused_inputs_list,
         mnemonic = mnemonic,

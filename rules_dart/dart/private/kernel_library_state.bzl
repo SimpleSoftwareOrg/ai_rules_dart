@@ -121,8 +121,8 @@ def _package_record_flag(pkg):
 def add_package_records(args, packages):
     """Adds a module's package records to its worker request. Returns None.
 
-    The module worker writes the module's `package_config.json` from these
-    arguments before it compiles, so no action of its own does. The records
+    The module worker builds the module's `package_config.json` in memory
+    from these arguments before it compiles, so no action writes one. The records
     reach the request as `--record` arguments over the transitive
     depset, expanded at execution, so per-target analysis holds no list and
     formats no JSON string no matter how large the closure grows. The bytes
