@@ -55,7 +55,7 @@ for a, _ in arms:
         if a == base: rows.append(f"| {a} | {k} | {st.median(x):.2f} | | | | | |"); continue
         d = [v - u for u, v in zip(x, y)]; nz = [v for v in d if v]; K = len(nz); w = sum(v < 0 for v in d); e = max(w, K - w)
         p = min(1, 2 * sum(math.comb(K, j) for j in range(e, K + 1)) / 2 ** K) if K else 1; q = st.quantiles(x, n=4)
-        rows.append(f"| {a} | {k} | {st.median(y):.2f} | {st.median(d):+.2f} | {100 * st.median(d) / st.median(x):+.1f}% | {q[2] - q[0]:.2f} | {w}/{len(d)} | {p:.3f} |")
+        rows.append(f"| {a} | {k} | {st.median(y):.2f} | {st.median(d):+.2f} | {100 * st.median(d) / (st.median(x) or 1):+.1f}% | {q[2] - q[0]:.2f} | {w}/{len(d)} | {p:.3f} |")
 for a in last: rows.append(f"\n- {a}: " + " / ".join(last[a]))
 t = "\n".join(rows) + "\n"; print(t)
 if os.environ.get("GITHUB_STEP_SUMMARY"): open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(t + "\n")
