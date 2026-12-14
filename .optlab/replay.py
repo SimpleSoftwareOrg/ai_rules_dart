@@ -15,6 +15,7 @@ p = argparse.ArgumentParser(); a = p.add_argument
 a("--worker", required=True); a("--cwd", required=True); a("--frames", required=True); a("--tool", action="append", default=[])
 a("mode"); a("--rounds", type=int, default=5); a("--match", default=""); a("--every", type=int, default=1); a("--frame", default="")
 a("--sizes", default="1,2,4"); a("--seconds", type=float, default=8); a("--pidfile"); a("--out", default="optlab-out"); a("--name", default="replay")
+a("--vm", action="append", default=[], help="VARIANT:flags of the VM, before the tool")
 a("--extra", action="append", default=[], help="startup flag, or VARIANT:flag"); a("--warm", type=int, default=1)
 o = p.parse_args(); TICK = os.sysconf("SC_CLK_TCK"); os.makedirs(o.out, exist_ok=True)
 tools = dict(t.split("=", 1) for t in o.tool); base = json.load(open(o.worker))["argv"]
@@ -51,6 +52,8 @@ class Worker:
     def __init__(s, variant, log=None):
         argv = list(base)
         if variant in tools: argv[next(i for i, x in enumerate(argv) if x.endswith('.aot'))] = tools[variant]
+        for x in o.vm:
+            if x.split(":", 1)[0] == variant: argv[1:1] = x.split(":", 1)[1].split()
         argv += [e.split(":", 1)[1] if ":" in e else e for e in o.extra if ":" not in e or e.split(":", 1)[0] == variant]
         Worker.n += 1; s.logname = log or f"{o.out}/{o.name}-{variant}-{Worker.n}.log"; s.log = open(s.logname, "w")
         s.p = subprocess.Popen(argv, cwd=o.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=s.log, bufsize=0)
@@ -125,6 +128,23 @@ elif o.mode == "pool":
             if bad: sys.exit(bad[0])
             R[str(n)].append(time.perf_counter() - t); C[str(n)].append(sum(w.cpu() for w in W)); M[str(n)].append(sum(w.mem()["VmRSS"] for w in W)); [w.close() for w in W]
     table(f"{o.name}: {len(fs)} requests from cold, by number of workers, wall", R); table(f"{o.name}: the same, CPU", C); table(f"{o.name}: the same, resident memory of all workers", M, "MB")
+elif o.mode == "poolv":
+    n = int(o.sizes); fs = (pick(o.match) if o.match else frames)[::o.every]; R = {v: [] for v in names}; C = {v: [] for v in names}; M = {v: [] for v in names}
+    for r in range(o.rounds + 1):
+        k = r % len(names)
+        for v in names[k:] + names[:k]:
+            q = queue.SimpleQueue(); [q.put(f) for f in fs]; t = time.perf_counter(); W = [Worker(v, log=f"{o.out}/{o.name}-{v}-{i}.log") for i in range(n)]; bad = []
+            def run(w):
+                try:
+                    while True: w.ask(q.get_nowait())
+                except queue.Empty: pass
+                except BaseException as e: bad.append(str(e))
+            T = [threading.Thread(target=run, args=(w,)) for w in W]; [x.start() for x in T]; [x.join() for x in T]
+            if bad: sys.exit(bad[0])
+            d = time.perf_counter() - t
+            if r: R[v].append(d); C[v].append(sum(w.cpu() for w in W)); M[v].append(sum(w.mem()["VmRSS"] for w in W))
+            [w.close() for w in W]
+    table(f"{o.name}: {len(fs)} requests from cold, {n} workers, wall", R); table(f"{o.name}: the same, CPU", C); table(f"{o.name}: the same, resident memory", M, "MB")
 elif o.mode == "loop":
     w = Worker(names[0]); fs = pick(o.match); fs = fs if o.match == "." else fs[:40]
     if not fs: sys.exit("nothing matches " + o.match)
