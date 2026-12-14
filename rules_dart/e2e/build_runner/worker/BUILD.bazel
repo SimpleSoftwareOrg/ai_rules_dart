@@ -24,6 +24,7 @@ load("@rules_dart//dart:defs.bzl", "dart_test")
         ],
     )
     for name in [
+        "kept_state_test",
         "undeclared_dep_test",
     ]
 ]

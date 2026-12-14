@@ -390,10 +390,10 @@ class _Runner {
     final root = model.root;
 
     var state = _targets.remove(request.target);
-    final changes = state == null || digests == null
+    final updates = state == null || digests == null
         ? null
-        : state.changesTo(request, digests, model);
-    if (changes == null && state != null) {
+        : await state.updatesFor(request, digests, model);
+    if (updates == null && state != null) {
       await state.series.close();
       state = null;
     }
@@ -428,10 +428,8 @@ class _Runner {
         buildFilters: filters,
       );
     } else {
-      state.updateInputs(model);
-      final filtered = await state.series.filterChanges(changes!);
       result = await state.series.run(
-        {for (final c in filtered.accepted) c.id},
+        updates!,
         recentlyBootstrapped: false,
         buildFilters: filters,
       );
@@ -965,9 +963,35 @@ class _TargetState {
     assets = model.assets;
   }
 
+  /// Points this state at the inputs of [request] and returns the assets the
+  /// next build has to look at again, or `null` when it cannot build on the
+  /// previous one.
+  ///
+  /// `build_runner` leaves out the changes that cannot count in its own `watch`.
+  /// An edit it leaves out is in a file whose content nothing has read, or whose
+  /// content is what the build wrote there. An added or removed file that it
+  /// leaves out is different: the state goes on saying whether the file exists.
+  /// A source that imports the file later would then find it missing, or a
+  /// builder would still find it in a search, so such a state is dropped.
+  Future<Set<AssetId>?> updatesFor(
+    _Request request,
+    Map<String, String> newDigests,
+    _PackageModel model,
+  ) async {
+    final changes = _changesTo(request, newDigests, model);
+    if (changes == null) return null;
+    updateInputs(model);
+    final filtered = await series.filterChanges(changes);
+    final accepted = {for (final c in filtered.accepted) c.id};
+    final lost = changes.any(
+      (c) => c.type != ChangeType.MODIFY && !accepted.contains(c.id),
+    );
+    return lost ? null : accepted;
+  }
+
   /// The asset changes from the previous request to [request], or `null`
   /// when the previous state cannot be built on.
-  List<AssetChange>? changesTo(
+  List<AssetChange>? _changesTo(
     _Request request,
     Map<String, String> newDigests,
     _PackageModel model,
