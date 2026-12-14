@@ -197,7 +197,7 @@ jobs:
   # shard 10) through the e2e runner: its spec holds the refusal cases and the
   # `api` edit cases, and the `e2e-floor` job repeats it. No step of
   # `expected-failure` covers it.
-  # e2e/pub_workspace runs in `test` (Linux shard 5); its spec's
+  # e2e/pub_workspace runs in `test` (Linux shard 4); its spec's
   # expected-failure command runs only under the e2e runner, not in that job.
   # e2e/pub_scanner_intruder is green but needs its scanner built explicitly,
   # so it runs in a step there too.
@@ -318,11 +318,6 @@ jobs:
               e2e/codegen
               e2e/link_hook
               e2e/fix
-          - os: ubuntu-latest
-            shard: 5
-            parallelism: 3
-            cache: test-linux-5
-            folders: |
               e2e/pub_lock_scc
               e2e/pub_lock_upgrade
               e2e/pub_deps
@@ -428,28 +423,11 @@ jobs:
             cache: test-linux-12
             folders: |
               .
-            targets: &root-snapshot-tests >-
-              //dart/private/tools:app_jit_snapshot_test
-              //dart/private/tools:analyzer_summary_excludes_test
-              //dart/private/tools:analyzer_summary_test
-              //dart/private/tools:module_compiler_test
-          - os: ubuntu-latest
-            shard: 13
-            parallelism: 1
-            cpu: 4
-            memory: HOST_RAM*.7
-            heap: 4g
-            cache: test-linux-13
-            folders: |
-              .
-            targets: &root-tools >-
+            # Windows and the sweep take these in two parts (`root-snapshot-tests`, `root-tools`).
+            targets: >-
               //dart/private/tools/...
               -//dart/private/tools:analysis_session_test
               -//dart/private/tools:analysis_cache_test
-              -//dart/private/tools:app_jit_snapshot_test
-              -//dart/private/tools:analyzer_summary_excludes_test
-              -//dart/private/tools:analyzer_summary_test
-              -//dart/private/tools:module_compiler_test
           - os: ubuntu-latest
             shard: 14
             parallelism: 1
@@ -1173,6 +1151,8 @@ jobs:
             parallelism: 3
             cache: test-windows-7
             folders: |
+              e2e/web_app
+              e2e/link_hook
               e2e/pub_lock_scc
               e2e/pub_lock
               e2e/pub_lock_upgrade
@@ -1203,9 +1183,8 @@ jobs:
             memory: HOST_RAM*.3
             cache: test-windows-10
             folders: |
-              e2e/web_app
-              e2e/link_hook
-          # The other parts of the root workspace.
+              dev
+              tools
           - os: windows-latest
             shard: 11
             parallelism: 1
@@ -1228,7 +1207,11 @@ jobs:
             cache: test-windows-12
             folders: |
               .
-            targets: *root-snapshot-tests
+            targets: &root-snapshot-tests >-
+              //dart/private/tools:app_jit_snapshot_test
+              //dart/private/tools:analyzer_summary_excludes_test
+              //dart/private/tools:analyzer_summary_test
+              //dart/private/tools:module_compiler_test
           - os: windows-latest
             shard: 13
             parallelism: 1
@@ -1238,7 +1221,14 @@ jobs:
             cache: test-windows-13
             folders: |
               .
-            targets: *root-tools
+            targets: &root-tools >-
+              //dart/private/tools/...
+              -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:analysis_cache_test
+              -//dart/private/tools:app_jit_snapshot_test
+              -//dart/private/tools:analyzer_summary_excludes_test
+              -//dart/private/tools:analyzer_summary_test
+              -//dart/private/tools:module_compiler_test
           - os: windows-latest
             shard: 14
             parallelism: 1
@@ -1259,24 +1249,6 @@ jobs:
             folders: |
               .
             targets: *root-fixtures
-          - os: windows-latest
-            shard: 16
-            parallelism: 1
-            cpu: 4
-            memory: HOST_RAM*.6
-            heap: 3g
-            cache: test-windows-16
-            folders: |
-              dev
-          - os: windows-latest
-            shard: 17
-            parallelism: 1
-            cpu: 4
-            memory: HOST_RAM*.6
-            heap: 3g
-            cache: test-windows-17
-            folders: |
-              tools
           - os: windows-latest
             shard: 18
             parallelism: 1
@@ -1357,6 +1329,11 @@ jobs:
               e2e/pub_deps
               e2e/pub_lock_scc
               e2e/pub_sources
+              e2e/other_sdk
+              e2e/root_sdk_pin
+              e2e/oldest_sdk
+              e2e/pub_lock_cross_module
+              e2e/pub_lock_dedup
           - shard: 5
             folders: |
               e2e/codegen
@@ -1365,15 +1342,6 @@ jobs:
               e2e/web_app
               e2e/pub_lock_git
               e2e/guard_reuse
-          - shard: 6
-            folders: |
-              e2e/other_sdk
-              e2e/root_sdk_pin
-              e2e/oldest_sdk
-              e2e/pub_lock_cross_module
-              e2e/pub_lock_dedup
-          - shard: 7
-            folders: |
               e2e/sdk_coupling
               e2e/analyze_composition
               e2e/library_deps
@@ -1692,24 +1660,15 @@ jobs:
   format-hermeticity:
     needs: changes
     if: needs.changes.outputs.dart == 'true'
-    name: format-hermeticity (${{ matrix.name }})
+    name: format-hermeticity
     defaults:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Eight combinations of runfiles layout and execution strategy, as two
-    # jobs of four (each combination takes about 2 min, and one job apiece
-    # cost the runner start and checkout eight times). Each combination is
-    # attempted even when an earlier one failed.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: forest runfiles
-            flags: ""
-          - name: manifest runfiles
-            flags: "--noenable_runfiles"
+    # Eight combinations of runfiles layout and execution strategy, in one job
+    # (about 4 min together: runners are scarcer than that). Each combination
+    # is attempted even when an earlier one failed.
     steps:
       - uses: actions/checkout@v7
       - name: Enable and verify Linux user namespaces
@@ -1717,14 +1676,14 @@ jobs:
       - name: Let idle Bazel servers exit after a minute
         run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
       - name: analysis and the analysis_failure canary under every execution strategy
-        env:
-          RUNFILES_FLAGS: ${{ matrix.flags }}
         shell: bash
         run: |
           fail=0
+          # Every strategy with a runfiles forest, then every one with the manifest alone.
+          for runfiles in "" "--noenable_runfiles"; do
           for variant in "unsandboxed worker|" "standalone|--spawn_strategy=standalone" "worker-sandboxed|--worker_sandboxing" "analyze sandboxed|--strategy=DartAnalyze=sandboxed"; do
-            label="${variant%%|*}"
-            flags="$RUNFILES_FLAGS ${variant#*|}"
+            label="${variant%%|*}${runfiles:+, manifest runfiles}"
+            flags="$runfiles ${variant#*|}"
             read -r -a flag_args <<< "$flags"
             case "$flags" in
               *--worker_sandboxing*) flag_args+=(--noworker_multiplex) ;;
@@ -1735,6 +1694,7 @@ jobs:
             echo "::group::analysis_failure canary - $label"
             (cd e2e/analysis_failure && bazel build "${flag_args[@]}" --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //:clean_lib) || { echo "::error::analysis_failure canary failed: $label"; fail=1; }
             echo "::endgroup::"
+          done
           done
           exit "$fail"
   # Quick checks, A to E: many small checks as steps of a few jobs of 4 to 6 minutes
