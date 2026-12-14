@@ -1,6 +1,58 @@
 #!/usr/bin/env bash
-# The experiment. $BASE: checkout of the main commit this branch starts from. $HEAD: checkout of this branch.
-# $AB: the paired A/B timer. Put files to keep into $GITHUB_WORKSPACE/optlab-out, tables into $GITHUB_STEP_SUMMARY.
+# flutter_tester started from an isolate snapshot that already holds the framework (the base kernel), instead of loading 23 MB of kernel per test.
 set -euo pipefail
 sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which two workspaces would share
-python3 "$AB" --name self-test --pairs 5 --a "sleep 0.2" --b "sleep 0.1"
+export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY"; export D="$T/d" N="$T/snap" W="$T/ws"
+. "$L/sections.sh"
+check() {
+  python3 "$AB" --name smoke_ab --pairs 2 --warmup 0 --a true --b true > /dev/null
+  python3 "$L/gen.py" "$W" "$HEAD" --packages 24 --files 5; mkdir -p "$D" "$N"; cp "$L/dump.sh" "$D/"
+  cd "$W"; last 1 bazel build --nobuild //packages/...
+}
+build() {
+  cd "$W"; last 3 bazel test //packages/...
+  last 3 bazel test //packages/pkg23:a_test --nocache_test_results --spawn_strategy=local --run_under="$D/dump.sh"
+  env -i PATH="$PATH" bash "$D/replay.sh" 2>&1 | tail -8
+  grep -oE '"?FLUTTER_TEST_[A-Z_]*=.*' "$D/replay.sh" | cut -c1-200
+  E="$(bazel info output_base 2> /dev/null)/external"; find "$E" \( -name 'gen_snapshot*' -o -name 'flutter_tester*' -o -name 'platform_strong.dill' -o -name '*isolate_snapshot*' \) -printf '%s %p\n' | tee "$T/files"
+  find -L bazel-bin/external -name '*flutter_base.dill' -printf '%s %p\n' | head -2 | tee "$T/base"
+}
+snapshot() {
+  local R gs pl base; R="$(sed -n "s/^cd '\(.*\)'$/\1/p" "$D/replay.sh")"
+  pl="$(grep -m1 'platform_strong.dill' "$T/files" | cut -d' ' -f2)"; base="$(readlink -f "$W/$(head -1 "$T/base" | cut -d' ' -f2)")"
+  cat "$pl" "$base" > "$N/all.dill"; ls -l "$N/all.dill"
+  for gs in $(grep 'gen_snapshot' "$T/files" | cut -d' ' -f2); do
+    [ -x "$gs" ] || continue
+    echo "--- $gs"; "$gs" --help 2>&1 | head -60 || true
+    echo "flags that name a trace or a feedback:"; strings "$gs" | grep -E "^(load|save)_[a-z_]*(trace|feedback)" | sort -u | head
+    /usr/bin/time -f '%e s %M kB' "$gs" --snapshot_kind=core --enable_mirrors=false --enable_asserts --snapshot_data="$N/data.bin" --snapshot_text="$N/text.bin" "$N/all.dill" 2>&1 | tail -12 || true
+    if [ -s "$N/data.bin" ]; then echo "$gs" > "$N/gs"; break; fi
+  done
+  ls -l "$N"; test -s "$N/data.bin"
+  # The wrapper stands for a runner that passes these five flags; with no base kernel named, the runner hands the test's own kernel over as it is.
+  local tester; tester="$(grep 'flutter_tester$' "$T/files" | head -1 | cut -d' ' -f2)"
+  printf '#!/bin/sh\nexec %s --snapshot-asset-path=%s --vm-snapshot-data=data.bin --vm-snapshot-instr=text.bin --isolate-snapshot-data=data.bin --isolate-snapshot-instr=text.bin "$@"\n' "$tester" "$N" > "$N/flutter_tester"; chmod +x "$N/flutter_tester"
+  printf '#!/bin/sh\nexec %s "$@"\n' "$tester" > "$N/plain_tester"; chmod +x "$N/plain_tester"
+  sed -E "s#^(declare -x|export) FLUTTER_TEST_TESTER=.*#export FLUTTER_TEST_TESTER=$N/plain_tester#" "$D/replay.sh" > "$D/a.sh"
+  sed -E "s#^(declare -x|export) FLUTTER_TEST_TESTER=.*#export FLUTTER_TEST_TESTER=$N/flutter_tester#; /^(declare -x|export) FLUTTER_TEST_BASE_DILL=/d" "$D/replay.sh" > "$D/b.sh"
+  diff "$D/a.sh" "$D/b.sh" || true
+  echo "=== a"; env -i PATH="$PATH" bash "$D/a.sh" 2>&1 | tail -15
+  echo "=== b"; env -i PATH="$PATH" bash "$D/b.sh" 2>&1 | tail -40
+}
+timing() {
+  python3 "$AB" --name one_test_from_a_framework_snapshot --pairs 20 --warmup 2 --a "env -i PATH=$PATH bash $D/a.sh" --b "env -i PATH=$PATH bash $D/b.sh"
+  for v in a b; do /usr/bin/time -f "$v: %e s, user %U, sys %S, %M kB" env -i PATH="$PATH" bash "$D/$v.sh" 2>&1 | tail -1 | tee -a "$S"; done
+}
+trace() { # does a snapshot with compiled code help more? Only looked into: what the binaries offer.
+  local gs; gs="$(cat "$N/gs")"; strings "$gs" | grep -iE "core.?jit|app.?jit|compilation_trace|type_feedback" | sort -u | head -40
+  strings "$(grep 'flutter_tester$' "$T/files" | head -1 | cut -d' ' -f2)" | grep -iE "compilation_trace|type_feedback|dart-flags|app-jit" | sort -u | head -20
+  "$gs" --snapshot_kind=core-jit --enable_mirrors=false --enable_asserts --snapshot_data="$N/jd.bin" --snapshot_text="$N/jt.bin" "$N/all.dill" 2>&1 | tail -5 || true
+  "$gs" --snapshot_kind=core-jit --enable_mirrors=false --enable_asserts --vm_snapshot_data="$N/jvd.bin" --vm_snapshot_instructions="$N/jvt.bin" --isolate_snapshot_data="$N/jd.bin" --isolate_snapshot_instructions="$N/jt.bin" "$N/all.dill" 2>&1 | tail -5 || true
+  ls -l "$N"
+}
+smoke check
+section build build
+section snapshot snapshot build
+section timing timing snapshot
+section trace trace snapshot
+finish
