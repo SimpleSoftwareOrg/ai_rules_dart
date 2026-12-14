@@ -1,0 +1,10 @@
+//...
+-//:app_tuned
+-//:app_wasm
+-//:app_wasm_subpath
+-//:tuned_build_test
+-//:verify_compiler_flags_test
+-//:verify_index_html_test
+-//:verify_service_worker_test
+-//:wasm_build_test
+-//:wasm_subpath_build_test

@@ -1,12 +1,15 @@
 schema: mivr-e2e-spec/1
 commands:
+  # Flutter CI runs these on three runners, one per app model: `build` and `test` take what
+  # test_targets.txt names, `//...` without the two models that the other commands take.
+  #
   # Build first, and let Bazel's persistent workers (two JVMs of about 1.3 GB:
   # dex and R8) exit with the build. The tests then boot the emulator (qemu,
   # about 3 GB resident) without those JVMs and without bundles still building
   # beside it: on a 16 GB runner the two overlapped, used memory reached 15.5 GB
   # and runs of this workspace have lost their runner at the first emulator
   # test, with no log.
-  - name: build all targets, then release the workers
+  - name: build
     # At most two worker JVMs at a time (the default is four of each mnemonic,
     # about 1.3 GB each) while four bundles build: the passing run of this leg
     # peaked at 8 GB of swap and a load of 22 in this phase.
@@ -17,20 +20,34 @@ commands:
     # anonymous memory at the peak). Bazel ends idle workers beyond a 3 GB total
     # (`--experimental_shrink_worker_pool`): the peak is 5.2 GB, and the build
     # takes as long (592 s without, 600 s with).
-    run: bazel build //... --worker_quit_after_build --worker_max_instances=2 --experimental_total_worker_memory_limit_mb=3072 --experimental_shrink_worker_pool
-  - name: test all targets
+    run: bazel build --target_pattern_file=test_targets.txt --worker_quit_after_build --worker_max_instances=2 --experimental_total_worker_memory_limit_mb=3072 --experimental_shrink_worker_pool
+  - name: test
     # The emulator needs /dev/kvm, which only a Linux host has.
     os: [linux]
-    run: bazel test //... --test_output=errors
-    min_tests_executed: 4
-  - name: Android emulator passing driver
+    run: bazel test --target_pattern_file=test_targets.txt --test_output=errors
+    min_tests_executed: 1
+  - name: build_flavored
+    run: bazel build //apps/flavored/... --worker_quit_after_build --worker_max_instances=2 --experimental_total_worker_memory_limit_mb=3072 --experimental_shrink_worker_pool
+  - name: test_flavored
+    # The emulator needs /dev/kvm, which only a Linux host has.
+    os: [linux]
+    run: bazel test //apps/flavored/... --test_output=errors
+    min_tests_executed: 2
+  - name: build_sub
+    run: bazel build //apps/sub/... --worker_quit_after_build --worker_max_instances=2 --experimental_total_worker_memory_limit_mb=3072 --experimental_shrink_worker_pool
+  - name: test_sub
+    # The emulator needs /dev/kvm, which only a Linux host has.
+    os: [linux]
+    run: bazel test //apps/sub/... --test_output=errors
+    min_tests_executed: 1
+  - name: drive_pass
     # The emulator needs /dev/kvm, which only a Linux host has.
     os: [linux]
     run: bazel test //apps/sub:drive_pass_test --test_output=errors
     expect:
       exit_code: 0
       test_log_contains: DRIVE_PASS_OK
-  - name: Android emulator failing driver
+  - name: drive_fail
     # The emulator needs /dev/kvm, which only a Linux host has.
     os: [linux]
     run: bazel test //apps/sub:drive_fail_test --test_output=errors
