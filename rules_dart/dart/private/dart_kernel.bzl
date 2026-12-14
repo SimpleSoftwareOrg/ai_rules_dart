@@ -1512,7 +1512,8 @@ def modular_executable_tools(
     # The executable's entry compile reads the same closure: hand the one
     # flattened copy over with the tools, so `modular_executable_kernel` does
     # not flatten it again.
-    return struct(closure_scan = scan, clean_closure = closure, entry_point = entry_point, **_struct_fields(tools))
+    clean = struct(records = closure.records, keys = closure.keys, own_record = own_record) if closure != None else None
+    return struct(closure_scan = scan, clean_closure = clean, entry_point = entry_point, **_struct_fields(tools))
 
 def _struct_fields(value):
     """The fields of a struct as a dict, for rebuilding it with one more field."""
@@ -1575,11 +1576,12 @@ def shared_source_scan_needed(dep_infos, own_paths):
 def _clean_entry_needs_scan(sources, keys):
     """Whether a clean closure's entry still needs the cross-package scan.
 
-    `_cyclic_source_paths` finds nothing to add for a clean closure when the
-    entry has one source that lies in no closure package's `lib/`: every
-    package then has one owner, each owner's sources map to its own package,
-    and the executable names no package of its own. Any other entry takes the
-    scan, which gives the precise answer.
+    A clean closure has one owner per package, so each module was compiled
+    with every library its sources can import, and none is left to the entry.
+    Only an own file of the entry that lies in a closure package's `lib/` can
+    be what a module lacked; such an entry takes the scan, which gives the
+    precise answer. How many sources the entry has does not matter: a test's
+    bootstrap and its `main` lie outside every `lib/`.
 
     Args:
       sources: The entry's `struct(uri, file)` list.
@@ -1588,12 +1590,7 @@ def _clean_entry_needs_scan(sources, keys):
     Returns:
       True when the scan has to run.
     """
-    if not sources:
-        # The entry compiles no file of its own (its `main` is a library's).
-        return False
-    if len(sources) != 1:
-        return True
-    return _clean_own_in_lib([sources[0].file.short_path], keys)
+    return _clean_own_in_lib([s.file.short_path for s in sources], keys)
 
 def _closure_scan(dep_kernels):
     """The closure ownership an executable checks, flattened once.
@@ -1731,7 +1728,8 @@ def modular_executable_kernel(
         # would have, so the worker gets the same `--record` arguments from
         # the depset that it would from the list. A clean closure with no
         # record has an empty index.
-        entry_packages = ([], clean.records) if clean.keys else []
+        own = [clean.own_record] if clean.own_record != None else []
+        entry_packages = (own, clean.records) if own or clean.keys else []
     else:
         entry_packages = (packages, depset()) if packages else packages
     entry = ctx.actions.declare_directory(ctx.label.name + ".entry.kmod")

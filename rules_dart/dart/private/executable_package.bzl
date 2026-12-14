@@ -20,7 +20,17 @@ pure, so each can be tested by calling it.
 """
 
 load("//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
-load("//dart/private:closure_facts.bzl", "clean_closure", "facts_of", "name_key")
+load(
+    "//dart/private:closure_facts.bzl",
+    "clean_closure",
+    "closure_facts",
+    "facts_of",
+    "name_key",
+    "owner_fields",
+    "owner_index",
+    "root_key",
+    "roots_containing",
+)
 load(
     "//dart/private:common.bzl",
     "PACKAGE_IDENTITY_ATTRS",
@@ -236,6 +246,51 @@ def _reached_through(deps):
 
     return find
 
+def _stated_clean_closure(deps, record, own_paths):
+    """The clean closure of an executable that states its package, when the two fit.
+
+    They fit when the closure holds neither the package's name nor its root,
+    or holds both as one record that states what the executable does. Then
+    `executable_package_error` finds nothing and the merged record list is the
+    executable's own record followed by the closure's others. Anything else
+    returns None, and the caller takes the list, which names what is wrong.
+
+    Args:
+      deps: The `deps` targets.
+      record: The executable's own `DartPackageInfo`.
+      own_paths: The `short_path` of each of its own sources.
+
+    Returns:
+      The `closure` struct of `executable_package`, or None.
+    """
+    root = record.lib_root
+    facts = closure_facts(None, [], [], [dep[DartInfo] for dep in deps], [])
+    clean = clean_closure(facts)
+    if clean == None or "lib" in root.split("/"):
+        return None
+    has_name = name_key(record.package_name) in clean.keys
+    if has_name != (root_key(root) in clean.keys):
+        return None
+    if has_name:
+        theirs = owner_fields(owner_index(facts).index[name_key(record.package_name)])
+        if theirs.lib_root != root or theirs.language_version != record.language_version:
+            return None
+    elif not root and facts.root_names:
+        return None
+    for path in own_paths:
+        if not _in_root(path, root):
+            return None
+        for inner in roots_containing(path):
+            if inner == root:
+                break
+            if root_key(inner) in clean.keys:
+                return None
+    return struct(
+        records = depset(transitive = [dep[DartInfo].transitive_packages for dep in deps]),
+        keys = clean.keys,
+        facts = facts,
+    )
+
 def executable_package(ctx, own_srcs):
     """Resolves an executable's package, checks it, and builds what it provides.
 
@@ -281,8 +336,6 @@ def executable_package(ctx, own_srcs):
             analyzable = analyzable,
         )
 
-    dep_packages = depset(transitive = [dep[DartInfo].transitive_packages for dep in ctx.attr.deps]).to_list()
-
     identity = resolve_package_identity(ctx)
     name = derive_package_name(identity.package_name, ctx.label.package, ctx.label.name)
     root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
@@ -321,6 +374,12 @@ def executable_package(ctx, own_srcs):
         ),
     ).transitive_packages.to_list()[0]
 
+    closure = _stated_clean_closure(ctx.attr.deps, record, [f.short_path for f in own_srcs])
+    if closure != None:
+        return struct(record = record, packages = None, closure = closure, analyzable = analyzable)
+
+    # lint-allow: depset-flatten terminal executable whose closure is not clean, or whose package does not fit it: the check names the record
+    dep_packages = depset(transitive = [dep[DartInfo].transitive_packages for dep in ctx.attr.deps]).to_list()
     err = executable_package_error(
         ctx.label,
         record,
@@ -357,7 +416,8 @@ def executable_packages(own):
         return own.packages
 
     # lint-allow: depset-flatten terminal: only the whole-program compile and the coverage map need the record list
-    return own.closure.records.to_list()
+    records = own.closure.records.to_list()
+    return records if own.record == None else merge_package_records([own.record] + records)
 
 def executable_package_set(own):
     """The executable's package records for an `Args.add_all`: a list or a depset.
@@ -371,7 +431,9 @@ def executable_package_set(own):
     """
     if own.packages != None:
         return own.packages
-    return own.closure.records
+    if own.record == None:
+        return own.closure.records
+    return depset([own.record], transitive = [own.closure.records], order = "preorder")
 
 def executable_has_package(own, package_name):
     """Whether the executable's closure holds a package of the given name.
@@ -384,7 +446,7 @@ def executable_has_package(own, package_name):
       A bool.
     """
     if own.closure != None:
-        return name_key(package_name) in own.closure.keys
+        return name_key(package_name) in own.closure.keys or (own.record != None and own.record.package_name == package_name)
     return any([pkg.package_name == package_name for pkg in own.packages])
 
 def executable_hook_error(label, own):
