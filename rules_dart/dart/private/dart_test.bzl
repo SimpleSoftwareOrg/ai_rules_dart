@@ -34,7 +34,7 @@ load(
     "DartKernelInfo",
     "MODULAR_KERNEL_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
-    "dart_kernel_module_aspect",
+    "dart_test_module_aspect",
     "entry_source_uri",
     "entry_sources",
     "linked_kernels",
@@ -521,11 +521,6 @@ custom executor) without loading their native libraries at runtime: no build hoo
         doc = "Allowlist target permitting the Starlark function transition this rule applies. Defaults to `@bazel_tools//tools/allowlists/function_transition_allowlist`.",
         default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
     ),
-    "kernel_vm": attr.string(
-        doc = "Read by the module aspect: a test links modules compiled with `dart.vm.product` false.",
-        default = "test",
-        values = ["test"],
-    ),
 } | _TEST_COMMON_ATTRS
 
 dart_test = rule(
@@ -538,7 +533,7 @@ dart_test = rule(
         "deps": attr.label_list(
             doc = "`dart_library` targets this test depends on. The test's `defines` are the environment every module of this closure compiles with, so two tests with equal `defines` share every module.",
             providers = [DartInfo],
-            aspects = [dart_kernel_module_aspect, dart_import_check_aspect],
+            aspects = [dart_test_module_aspect, dart_import_check_aspect],
             cfg = executable_defines_transition,
         ),
         "env": attr.string_dict(
@@ -604,7 +599,7 @@ dart_test_kernel = rule(
         "deps": attr.label_list(
             doc = "`dart_library` targets this test depends on, compiled with the test's `defines` as for `dart_test`.",
             providers = [DartInfo],
-            aspects = [dart_kernel_module_aspect],
+            aspects = [dart_test_module_aspect],
             cfg = executable_defines_transition,
         ),
     },
