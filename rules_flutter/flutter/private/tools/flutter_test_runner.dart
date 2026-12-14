@@ -392,6 +392,9 @@ Future<int> _runOnce(FlutterTestRun run) async {
 class _Harness {
   _Harness._(this._server);
 
+  /// The connection the coverage collection uses, opened while the suite loads.
+  Future<coverage.CoverageConnection>? _coverageConnection;
+
   final HttpServer _server;
   Process? _process;
 
@@ -525,6 +528,15 @@ class _Harness {
     final Uri? coverageVmServiceUri = coverageService.uri;
 
     if (enableVmService) _mark('vm service found');
+    coverage.coverageMark = _mark;
+    if (coverageVmServiceUri != null &&
+        Platform.environment['OPTLAB_COV'] == 'early') {
+      // A failure reaches the collection below, which awaits it.
+      _coverageConnection = coverage.CoverageConnection.open(
+        coverageVmServiceUri,
+        warm: true,
+      )..ignore();
+    }
     // Wait for the bootstrap to dial back.
     final int? dialBackExit = await _settleDialBack();
     if (dialBackExit != null) return dialBackExit;
@@ -562,6 +574,7 @@ class _Harness {
       coverageVmServiceUri: coverageVmServiceUri,
       coverageOutput: run.coverageOutput,
       coverageLibraries: run.coverageLibraries,
+      connection: _coverageConnection,
     );
     if (coverageError != null) {
       stderr.writeln('flutter_test (coverage): $coverageError');
@@ -870,6 +883,7 @@ class _Harness {
     required Uri? coverageVmServiceUri,
     required String? coverageOutput,
     required List<String> coverageLibraries,
+    required Future<coverage.CoverageConnection>? connection,
   }) async {
     final coverageFile = coverageOutput;
     if (!enableVmService ||
@@ -879,7 +893,11 @@ class _Harness {
     }
     try {
       final String lcov = await coverage
-          .collectCoverage(coverageVmServiceUri, coverageLibraries)
+          .collectCoverage(
+            coverageVmServiceUri,
+            coverageLibraries,
+            connection: connection,
+          )
           .timeout(
             coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),
           );
