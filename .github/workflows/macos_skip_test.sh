@@ -132,17 +132,11 @@ case_ walk_limit_runs_macos false "" "no ancestor within 1 commits" "$c4" push M
 reset
 case_ no_proof_runs_macos false "" "no ancestor within 1 commits" "$c2" push MACOS_SKIP_ANCESTORS=1
 
-# Nightly, dispatch and workflow_call: dispatches never skip; the nightly skips only behind a push
-# run whose macOS job passed.
+# The nightly and dispatches never skip, not even behind a push run whose macOS job passed.
 reset
 passing "$c5" 18
 case_ dispatch_never_skips false "" "a workflow_dispatch run always runs it" "$c5" workflow_dispatch
-case_ nightly_after_real_push_pass_skips true "" "push run 18 on" "$c5" schedule
-reset
-passing "$c5" 19 skipped
-case_ nightly_after_skipped_push_runs_macos false "" "no push run on" "$c5" schedule
-reset
-case_ nightly_without_push_run_runs_macos false "" "no push run on" "$c5" schedule
+case_ nightly_never_skips false "" "a schedule run always runs it" "$c5" schedule
 
 # Flutter Full: the same script with --module flutter and the matrix legs named `macOS core (...)`.
 # A run whose matrix was empty (an inert push) has only the plan job and is no proof.
@@ -165,11 +159,6 @@ flutter flutter_leg_failed_is_no_proof false "" "macOS runs" "$c2" push
 reset
 passing_flutter "$c1" 23 "$legs_none"
 flutter empty_matrix_run_is_no_proof false "" "macOS runs" "$c2" push
-# The nightly never rests on a push run that skipped its legs, and runs them behind none.
-flutter flutter_nightly_after_empty_matrix_runs_legs false "" "no push run on" "$c1" schedule
-reset
-passing_flutter "$c5" 24 "$legs_ok"
-flutter flutter_nightly_after_real_push_skips true "" "push run 24 on" "$c5" schedule
 # A relevant Flutter path between proof and head runs the legs.
 reset
 passing_flutter "$c5" 25 "$legs_ok"
@@ -256,17 +245,10 @@ perleg leg_inert_head_skips_all true "" "$p4" "macOS skipped: every leg rests on
 reset
 passing_flutter "$p0" 35 "$every_job"
 perleg leg_walk_limit false "$all_legs" "" "no ancestor within 1 commits" "$p5" push MACOS_SKIP_ANCESTORS=1
-# The nightly: a leg is skipped only behind a push run on the same commit that passed that leg.
-reset
-passing_flutter "$p1" 36 "$(jobs_of success 'hello world' 'ios pods')"
-perleg leg_nightly_runs_the_legs_no_push_passed false "ios_path_plugin plugin_example toolchains swiftpm" "" "macOS leg hello_world skipped: a push run on $p1" "$p1" schedule
+# The nightly and dispatches run every leg, whatever a push run passed.
 reset
 passing_flutter "$p1" 37 "$every_job"
-perleg leg_nightly_skips_when_all_passed true "" "" "macOS leg toolchains skipped: a push run" "$p1" schedule
-reset
-passing_flutter "$p1" 38 "$legs_none"
-perleg leg_nightly_after_empty_matrix_runs_all false "$all_legs" "" "macOS legs without a push pass" "$p1" schedule
-# Dispatches run every leg.
+perleg leg_nightly_runs_all false "$all_legs" "" "a schedule run always runs it" "$p1" schedule
 perleg leg_dispatch_runs_all false "$all_legs" "" "a workflow_dispatch run always runs it" "$p1" workflow_dispatch
 # Doubt runs every leg: a failing API, a missing classifier, a missing per-leg classifier, a shallow checkout.
 reset
@@ -300,10 +282,8 @@ perleg leg_plumbing_head_skips_every_leg true "" "$p5" "macOS skipped: every leg
 # 1. A leg's own workflow file beside the plumbing runs every leg (ios_pods among them).
 q3="$(commit_at .github/workflows/flutter-full.yaml changed)"
 perleg leg_plumbing_then_full_workflow_runs_all false "$all_legs" "" "macOS runs: $all_legs" "$q3" push
-# 2. The nightly runs the legs no push run on its commit passed, and a dispatch (a tag's release run) runs all.
-reset
-passing_flutter "$q1" 52 "$legs_none"
-perleg leg_plumbing_nightly_runs_all false "$all_legs" "" "macOS legs without a push pass" "$q1" schedule
+# 2. The nightly and a dispatch (a tag's release run) run every leg.
+perleg leg_plumbing_nightly_runs_all false "$all_legs" "" "a schedule run always runs it" "$q1" schedule
 perleg leg_plumbing_dispatch_runs_all false "$all_legs" "" "a workflow_dispatch run always runs it" "$q2" workflow_dispatch
 # 3. No classifier at that commit (a base without it): every leg runs.
 reset
@@ -324,10 +304,6 @@ perleg plain_title_control_skips true "" "$p1" "macOS skipped" "$p2" push
 printf '[{"databaseId": 61, "headBranch": "main", "displayTitle": "Flutter Full (partial: toolchains)"}, {"databaseId": 62, "headBranch": "main", "displayTitle": "Flutter Full"}]\n' >"$work/data/runs.$p1"
 printf '{"jobs": %s}\n' "$every_job" >"$work/data/jobs.62"
 perleg partial_beside_real_run_uses_the_real_one true "" "$p1" "macOS skipped" "$p2" push
-# The nightly does not count a partial run's passed legs either.
-printf '[{"databaseId": 61, "headBranch": "main", "displayTitle": "Flutter Full (partial: toolchains)"}]\n' >"$work/data/runs.$p2"
-printf '{"jobs": %s}\n' "$every_job" >"$work/data/jobs.61"
-perleg partial_run_is_no_nightly_proof false "$all_legs" "" "macOS legs without a push pass" "$p2" schedule
 # Whole-job mode (Dart Full): the same rule.
 reset
 printf '[{"databaseId": 63, "headBranch": "main", "displayTitle": "Dart Full matrix"}]\n' >"$work/data/runs.$c1"

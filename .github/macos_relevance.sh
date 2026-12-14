@@ -17,8 +17,7 @@
 # (the `ai_rules_dart` version line; the floor table's floor/current/resolved lines).
 # Renames count as a delete and an add, so both paths are judged.
 #
-# Used by the release gates (release_gate.sh: a Full proof on an ancestor whose diff to
-# the tagged commit is inert) and by the Full workflows' dedupe jobs.
+# Used by the Full workflows' dedupe jobs (macos_skip.sh).
 set -o errexit -o nounset -o pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

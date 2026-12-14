@@ -318,8 +318,7 @@ class Repository(unittest.TestCase):
     def build(self, name, tag, sha):
         """The first command of the reusable workflow's build job, after its checkout of the tag."""
         command = WORKFLOWS[name]["jobs"]["release"]["with"]["bazel_test_command"]
-        for expression, value in {"needs.gate.outputs.macos-proof": "proof", "needs.gate.outputs.sha": sha,
-                                  "inputs.tag_name || github.ref_name": tag}.items():
+        for expression, value in {"needs.gate.outputs.sha": sha, "inputs.tag_name || github.ref_name": tag}.items():
             command = command.replace("${{ " + expression + " }}", value)
         self.assertNotIn("${{", command)
         return self.bash(f"{command} --disk_cache=a --repository_cache=b")
@@ -337,7 +336,6 @@ class Commit(Repository):
                 passed, _, bazel = self.build(name, tag, self.good)
                 self.assertTrue(passed)
                 self.assertIn(f"/{module} build --nobuild //... --disk_cache=a --repository_cache=b", bazel)
-                self.assertEqual((self.root / "job/.macos_proof").read_text(), "proof\n")
                 self.assertEqual(self.build(name, tag, "")[::2], (False, ""), "the gate handed on nothing")
             self.push(self.evil, f"refs/heads/{tag}")
             self.checkout(tag)
@@ -355,6 +353,7 @@ class Commit(Repository):
         self.push(self.good, "refs/tags/x-v1.2.3")
         self.push(self.evil, "refs/heads/x-v1.2.3")
         self.push(self.evil, "refs/heads/x-v1.2.4")
+        self.push(self.evil, "refs/tags/x-v1.2.5")
         self.git("clone", "-q", "origin", "job")
         for name in self.RELEASE:
             with self.subTest(name):
@@ -363,6 +362,7 @@ class Commit(Repository):
                 self.assertEqual(self.bash(step["run"], TAG="x-v1.2.3", SHA=self.good)[:2], (True, f"sha={self.good}\n"))
                 for tag, sha in (("x-v1.2.3", self.evil), ("x-v1.2.3", "x-v1.2.3"), ("x-v1.2.3", ""), ("x-v1.2.4", self.evil)):
                     self.assertEqual(self.bash(step["run"], TAG=tag, SHA=sha)[:2], (False, ""), (tag, sha))
+                self.assertEqual(self.bash(step["run"], TAG="x-v1.2.5", SHA=self.evil)[:2], (False, ""), "not on main")
                 (proof,) = [s for s in gate["steps"] if s.get("id") == "gate"]
                 self.assertEqual(proof["run"], 'bash .github/workflows/release_gate.sh "$TAG" "$SHA"')
                 self.assertEqual(proof["env"]["SHA"], "${{ steps.commit.outputs.sha }}")
@@ -430,6 +430,41 @@ class Cache(unittest.TestCase):
                         if "setup-bazel" in step["uses"]:
                             self.assertRegex(step["uses"], r"@[0-9a-f]{40}$")
                             self.assertLessEqual(set(step.get("with", {})), {"module-root"})
+
+    # What release_gate.sh takes as a cold run: the title that each workflow gives itself.
+    UNCACHED = "(github.event_name == 'schedule' || inputs.uncached%s) && '%s (cold)' || ''"
+    COLD = {"dart-ci": UNCACHED % ("", "Dart CI"), "dart-full": UNCACHED % ("", "Dart Full"), "flutter-ci": UNCACHED % ("", "Flutter CI"),
+            "flutter-full": "inputs.legs && inputs.legs != 'all' && format('Flutter Full (partial: {0})', inputs.legs) || "
+                            + UNCACHED % (" && inputs.macos_legs != 'nightly'", "Flutter Full")}
+    # Neither restores anything: looked through at what the workflows give them.
+    COLD_ACTIONS = {"dart-lang/setup-dart", "actions/setup-python", "./rules_flutter/.github/actions/android-ndk",
+                    "./rules_flutter/.github/actions/disk-report", "./rules_flutter/.github/actions/free-disk"}
+    # False on the nightly and on an `uncached` dispatch.
+    NOT_COLD = re.compile(r"""(\$\{\{ )?(runner\.environment != 'self-hosted' && )?(github\.event_name != 'schedule' && !inputs\.uncached"""
+                          r"""( && [\w.']+ \|\| false)?|github\.event_name == '(push|pull_request)'( && [^|]+)?)( \}\})?""")
+
+    def test_a_cold_run_restores_none(self):
+        for name, title in self.COLD.items():
+            wf = WORKFLOWS[f"{name}.yaml"]
+            self.assertEqual(wf["run-name"], "${{ " + title + " }}")
+            for job_name, job in wf["jobs"].items():
+                for step in job.get("steps", []):
+                    action, given = step.get("uses", "").split("@")[0], step.get("with", {})
+                    if not action or action in self.ACTIONS | self.COLD_ACTIONS and "setup-bazel" not in action:
+                        continue
+                    with self.subTest(f"{name}: {job_name}: {action}"):
+                        if "actions/cache" in action or action.endswith("/disk-cache-save"):
+                            if "save" not in action:
+                                self.assertIsNotNone(self.NOT_COLD.fullmatch(step.get("if") or job.get("if", "")))
+                            continue
+                        if action.endswith("/disk-cache-restore"):
+                            self.assertIsNotNone(self.NOT_COLD.fullmatch(str(given.get("restore"))), given)
+                            continue
+                        self.assertIn(action, {"bazel-contrib/setup-bazel", "j178/prek-action"})
+                        self.assertIn("cache" if "prek" in action else "module-root", given)
+                        for key, value in given.items():
+                            if key.endswith("cache") and value is not False:
+                                self.assertIsNotNone(self.NOT_COLD.fullmatch(str(value)), f"{key}: {value}")
 
 
 class CacheScope(Repository):

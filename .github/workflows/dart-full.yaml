@@ -1,21 +1,21 @@
 # Mivr/ai_rules_dart workflow (moved from the frozen Mivr/rules_dart fork on 2026-10-28).
 name: Dart Full matrix
+# A cold run, which restores no cache and runs every job of the release proof, says so in its title: release_gate.sh
+# takes no other run as a proof.
+run-name: "${{ (github.event_name == 'schedule' || inputs.uncached) && 'Dart Full (cold)' || '' }}"
 # Pre-release coverage: the macOS work push CI (ci.yaml) does not run, cut to
 # what Linux and Windows do not already prove (see `test-macos`). Linux and
 # Windows keep full coverage on every push, so they are not repeated here.
-# A release passes on a main push or nightly run of this workflow on the
-# tagged commit, or on a dispatch of it on the tag (see release.yaml); auto-release.yaml releases each main commit that
-# both this and ci.yaml pass on.
+# A release passes on a nightly run of this workflow on the tagged commit or on
+# an `uncached` dispatch of it on the tag (see release_gate.sh).
 # Triggers: every push to main (one run at a time, newest commit wins: see
 # `concurrency`), the nightly schedule and manual dispatch (the release gate
-# dispatches it on a tag, with caches).
+# dispatches it on a tag with `uncached: true`).
 # `schedule` runs and `uncached` dispatches are UNCACHED (see the cache inputs below): no
-# Bazel disk cache and no external cache is restored and nothing is saved, so
-# every test really executes instead of replaying the disk cache; only the
-# content-addressed repository cache and the bazelisk cache restore (every
-# fetch is sha256-pinned). Branch pushes never trigger this workflow; pass
+# cache of any kind is restored and nothing is saved, so every test really
+# executes instead of replaying the disk cache. Branch pushes never trigger this workflow; pass
 # `uncached: true` to a manual dispatch for a cold run. A tag run (release dispatch)
-# runs every job, matrix entry and step below, with caches: no job skips work on
+# runs every job, matrix entry and step below: no job skips work on
 # a tag run that the nightly `schedule` run does. It has no 7-minute target. Its
 # macOS work is one job (two shards of every folder took 53 + 37 min on
 # the v0.28.3 tag).
@@ -241,12 +241,9 @@ jobs:
   # S0 whose push run passed `test-macos` differs from this commit only by paths
   # .github/macos_relevance.sh calls inert for `--module dart` (floor commits, docs, the other
   # module, e2e workspaces macOS does not run: see .github/macos_inert_paths.txt); the job
-  # summary says `proof-of: S0`. The release gate takes such a run as it takes any push run.
-  # The nightly's macOS job duplicates a main-push run of this workflow when one has already
-  # passed `test-macos` on the same commit (Full runs on every push to main). The nightly then skips its macOS job; its Linux jobs still run
-  # cold. It skips only behind a push run whose macOS job really passed, so a push run that
-  # skipped macOS as inert never lets the nightly skip too: the nightly is the coverage that
-  # never skips. Dispatches (the release gate's too) and calls always run macOS.
+  # summary says `proof-of: S0`. The nightly never skips it: it is the cold proof that a
+  # release needs, and the push run may have restored a cache or run on the Mac mini. Nor do
+  # dispatches (the release gate's) and calls.
   dedupe:
     name: macOS already proven on this commit
     runs-on: ubuntu-slim
@@ -312,7 +309,6 @@ jobs:
         include:
           - shard: 1
             parallelism: 3
-            cache: full-macos-1
             # Longest first, so the long folders never start last.
             # - e2e/link_hook: native assets through link hooks, Apple linker.
             # - e2e/gazelle: Go gazelle binary linked by apple_support's cc.
@@ -350,21 +346,13 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
-          bazelisk-cache: true
-          # Manual dispatches without `uncached: true`, tag runs included,
-          # restore caches. `schedule`
-          # runs restore neither the Bazel disk cache nor the external cache
-          # and save nothing, so every test really executes instead of
-          # replaying the disk cache. The content-addressed repository cache
-          # and the bazelisk cache still restore (every fetch is
-          # sha256-pinned).
-          disk-cache: ${{ runner.environment != 'self-hosted' && github.event_name != 'schedule' && !inputs.uncached && matrix.cache || false }}
-          external-cache: ${{ runner.environment != 'self-hosted' && github.event_name != 'schedule' && !inputs.uncached }}
-          repository-cache: ${{ runner.environment != 'self-hosted' && github.event_name != 'schedule' && (github.ref_type == 'tag' || !inputs.uncached) }}
-          # No saves (CI-01): the 6.3 GB darwin repository entry and the disk
-          # cache entry a main push wrote filled the 10 GB repository cap and
-          # evicted the Linux entries, and `Post Run setup-bazel` took 152 s
-          # (median) of every macOS job to write them. Restores stay.
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          # Only Bazel itself comes from a cache. Nothing has saved the others since CI-01: the 6.3 GB darwin
+          # repository entry and the disk cache entry of a main push filled the 10 GB of the repository, and
+          # writing them took 152 s (median) of every macOS job.
+          disk-cache: false
+          external-cache: false
+          repository-cache: false
           cache-save: false
           cache-version: "1"
           bazelrc: |
@@ -583,9 +571,9 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         with:
           module-root: rules_dart
-          bazelisk-cache: true
+          bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
           disk-cache: false
-          external-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+          external-cache: false
           repository-cache: false
           cache-save: false
           cache-version: "1"

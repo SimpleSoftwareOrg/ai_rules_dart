@@ -6,21 +6,17 @@
 # doubt (shallow checkout, classifier error, failed API call) says so on stderr and answers
 # `skip=false`, so macOS runs. Only a usage error fails the step.
 #
-#   schedule  skip when a push run of this workflow on the same main commit passed its macOS
-#             job(s) for real (a push run that itself skipped them does not count: the nightly
-#             is the coverage that never skips).
 #   push      skip when the nearest first-parent ancestor S0 on main (at most
 #             MACOS_SKIP_ANCESTORS, default 50) whose push run passed its macOS job(s) differs
 #             from this commit only by paths `.github/macos_relevance.sh S0 HEAD --module
 #             $MODULE` calls inert. The walk stops at the first relevant diff.
-#   other     (workflow_dispatch, workflow_call, tags) never skips.
+#   other     (schedule, workflow_dispatch, workflow_call, tags) never skips: a nightly is the cold proof that a release
+#             needs, and a push run may have restored caches or run on the Mac mini.
 #
 # PER-LEG MODE (Flutter Full): with MACOS_LEGS_JSON set the same rules apply to each leg on its own.
 #   MACOS_LEGS_JSON  JSON array of {"id": <leg id>, "job": <exact job name of the leg>}
 #   MACOS_LEG_PATHS  the per-leg classifier (default: macos_relevance_legs.sh next to the
 #                    classifier)
-#   schedule  a leg is skipped when a push run of this workflow on the same main commit passed
-#             THAT leg's job for real.
 #   push      walking the ancestors, a leg is skipped when the nearest ancestor whose push run
 #             passed that leg's job differs from this commit only by paths the per-leg classifier
 #             calls inert for it; a leg whose diff is relevant, or that finds no such ancestor,
@@ -129,29 +125,6 @@ finish_legs() {
   exit 0
 }
 
-# schedule_legs: the nightly runs the legs no push run on this commit passed.
-schedule_legs() {
-  local passed rc=0 run="" id
-  passed="$(passed_legs "$SHA")" || rc=$?
-  [ "$rc" -eq 0 ] || run_macos "listing the push runs of $SHA failed"
-  for id in $leg_ids; do
-    if grep -qx "$id" <<<"$passed"; then
-      summary "macOS leg $id skipped: a push run on $SHA already passed it"
-    else
-      run="${run:+$run }$id"
-    fi
-  done
-  [ -z "$run" ] || summary "macOS legs without a push pass on $SHA: $run"
-  if [ -n "$run" ]; then
-    emit run-legs "$run"
-    emit skip false
-  else
-    emit run-legs ""
-    emit skip true
-  fi
-  exit 0
-}
-
 # push_legs <classifier> <legs helper>: walk the ancestors judging every leg on its own.
 push_legs() {
   local relevance="$1" helper="$2" pending=($leg_ids) run="" proofs="" n=0 s rc out sel cand passed id
@@ -187,23 +160,7 @@ push_legs() {
   finish_legs "$run" "$proofs"
 }
 
-case "$EVENT" in
-  schedule)
-    if [ -n "$leg_ids" ]; then schedule_legs; fi
-    rc=0
-    id="$(passing_push_run "$SHA")" || rc=$?
-    [ "$rc" -eq 0 ] || run_macos "listing the push runs of $SHA failed"
-    if [ -n "$id" ]; then
-      summary "macOS skipped: push run $id on $SHA already passed it"
-      emit skip true
-    else
-      run_macos "no push run on $SHA passed it"
-    fi
-    exit 0
-    ;;
-  push) ;;
-  *) run_macos "a $EVENT run always runs it" ;;
-esac
+[ "$EVENT" = push ] || run_macos "a $EVENT run always runs it"
 
 git rev-parse --git-dir >/dev/null 2>&1 || run_macos "no git checkout (the dedupe job needs fetch-depth: 0)"
 [ "$(git rev-parse --is-shallow-repository)" = false ] || run_macos "the checkout is shallow (the dedupe job needs fetch-depth: 0)"

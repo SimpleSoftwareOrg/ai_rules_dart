@@ -38,10 +38,12 @@ alias(
 
 # The `dart.vm.product` value library modules compile with. `dart_test` transitions
 # it to `False`, as `dart test` runs on the non-product VM; kernel binaries keep
-# `True`. A library shared by both compiles once per value.
+# `True`. A library shared by both compiles once per value. Not in the exec
+# configuration (`scope`): a tool below a test is the tool below the app.
 bool_setting(
     name = "vm_product",
     build_setting_default = True,
+    scope = "target",
     tags = ["manual"],
     visibility = ["//visibility:public"],
 )

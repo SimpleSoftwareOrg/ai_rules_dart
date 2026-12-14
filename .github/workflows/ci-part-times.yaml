@@ -9,7 +9,7 @@ on:
       hours:
         description: How many hours back
         required: false
-        default: "24"
+        default: "30"
         type: string
 permissions:
   actions: read
@@ -32,7 +32,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          HOURS: ${{ inputs.hours || '24' }}
+          # GitHub starts the schedules hours late, each by its own amount: 24 hours could miss a nightly.
+          HOURS: ${{ inputs.hours || '30' }}
         run: python3 .github/scripts/ci_part_times.py --hours "$HOURS"
       - name: Do the test slots still fit the times?
         if: always()
