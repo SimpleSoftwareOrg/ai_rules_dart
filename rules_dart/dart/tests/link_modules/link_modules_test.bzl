@@ -106,7 +106,7 @@ _dbg_test = analysistest.make(
     config_settings = pruned_inputs_settings({"//command_line_option:compilation_mode": "dbg"}),
 )
 _test_config_test = analysistest.make(
-    _source_checked_impl,
+    _linked_impl,
     config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
 )
 

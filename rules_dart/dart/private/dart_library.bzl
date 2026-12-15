@@ -30,7 +30,6 @@ load(
     "kernel_compile_settings",
     "library_kernel_options",
     "library_kernel_sources",
-    "library_vm_product",
 )
 
 # `//docs` extracts the rule's attribute docs (the macro of `//dart:defs.bzl` has none).
@@ -225,7 +224,7 @@ def _own_kernel_providers(ctx, info):
             own_record = module_inputs.own_record,
             own_records = module_inputs.own_records,
         ),
-        kernel_compile_settings(product = library_vm_product(ctx)),
+        kernel_compile_settings(),
         library_kernel_options(
             opaque = module_inputs.opaque_reason,
             rule_deps = module_inputs.rule_deps,
@@ -334,7 +333,7 @@ def _multi_package_library_impl(ctx):
         resources = own_resources,
         package_files = package_file_records,
     )
-    kernel_providers = _own_kernel_providers(ctx, info)
+    kernel_providers = []  # registered by `dart_vm_module_aspect` below a Dart executable
 
     return [
         DefaultInfo(
@@ -507,7 +506,7 @@ def _dart_library_impl(ctx):
         # `filegroup`'s `output_group`): a check that it is the same on every
         # machine reads it, and nothing builds it otherwise.
         OutputGroupInfo(hook_kernel = depset([hooks.build_kernel] if hooks != None and hooks.build_kernel != None else [])),
-    ] + _own_kernel_providers(ctx, info)
+    ]
 
 dart_library = rule(
     implementation = _dart_library_impl,
