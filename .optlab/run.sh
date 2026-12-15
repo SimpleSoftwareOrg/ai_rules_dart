@@ -1,41 +1,61 @@
 #!/usr/bin/env bash
-# L3 h16 (7th agent): end to end in Bazel, clean lint of 1,000 one-file libraries, 7 alternating rounds (h10's 5 pairs drifted).
-# gate = all7 + #862 + #863 + #874 + knob; lt = gate + every L3 change filed or commented (#895 once once2 rr + once3, #890 pub,
-# #896 salt, #897 dead, #901 norm). Outputs compared.
+# L3 h17 (7th agent): mk.patch: the store's request salt and summary identity hash each summary line's own SHA-256
+# (32 bytes, kept per path and digest) instead of the line (~150 bytes): SHA-256 compute was 31 % of a deep store-on
+# summary request in h14 perf. Changes the keys (salt format -3). Store on. Base lf = gate + once once2 rr once3 pub salt
+# dead norm; lfm = lf + mk. Replay of the 300 deepest DartAnalyzerSummary and DartAnalyze requests at 1,000 one-file
+# libraries; tests on stack + gatetests + lf + mk.
 set -euo pipefail
-export SECTION_LIMIT=1500 SMOKE_LIMIT=300
+export SECTION_LIMIT=900 SMOKE_LIMIT=300
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
-W="$RUNNER_TEMP/ws"; F="$HEAD/.optlab/flow.py"
+W="$RUNNER_TEMP/ws"; S="$HEAD/.optlab/scale.py"; SC="$OUT/scale"
+STACK=(asp links s1 p0 fa b1 s3 p0a paths gate knob)
+FILED=(once once2 rr once3 pub salt dead norm)
+export EXTRA="--remote_download_outputs=all"
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze)
 B() { bazel --host_jvm_args=-Xmx3g "$@"; }
-STACK=(asp links s1 p0 fa b1 s3 p0a paths gate knob)
-rd() { echo "$GITHUB_WORKSPACE/arm-$1/rules_dart"; }
-timing() { local m; for m in DartAnalyze DartAnalyzerSummary; do echo "build --worker_extra_flag=$m=--worker-timing"; done >> "$1/.bazelrc"; }
 setup() {
-  python3 -m py_compile "$F"; rm -f /tmp/optlab-store-on /tmp/optlab-salt-check
-  arm gate "${STACK[@]}"; arm lt "${STACK[@]}" once once2 rr once3 pub salt dead norm
-  local a
-  for a in gate lt; do
-    python3 "$HEAD/.optlab/gen_l1.py" "$W/seed-$a" "$(rd "$a")" --layers 1
-    python3 "$HEAD/.optlab/gen_l1.py" "$W/$a" "$(rd "$a")" --layers 50; timing "$W/$a"
-  done
+  python3 -m py_compile "$S" "$REPLAY" "$HEAD/.optlab/fold.py" "$HEAD/.optlab/gen_l1.py"
+  rm -f /tmp/optlab-store-on /tmp/optlab-salt-check
+  arm gate "${STACK[@]}"
+  arm tmk asp links s1 p0 fa b1 s3 p0a paths gate gatetests "${FILED[@]}" mk
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/seed" "$GITHUB_WORKSPACE/arm-gate/rules_dart" --layers 1
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/g-50" "$GITHUB_WORKSPACE/arm-gate/rules_dart" --layers 50
 }
-seed() {
-  local a
-  for a in gate lt; do
-    (cd "$W/seed-$a"; B build --noshow_progress --disk_cache="$W/$a.cache" "${X[@]}" //l0/p0_0 > "$OUT/seed-$a.txt" 2>&1 || { tail -100 "$OUT/seed-$a.txt"; exit 1; }
-     say "seed $a: $(pick processes "$OUT/seed-$a.txt" | tail -1)"; B shutdown)
-  done
+tools() {
+  build_tool lf "${STACK[@]}" "${FILED[@]}"
+  build_tool lfm "${STACK[@]}" "${FILED[@]}" mk
+  (cd "$BASE/rules_dart" && bazel shutdown)
+  ls -la "$TOOLS"; [ -f "$TOOLS/lfm.aot" ]
 }
-outputs() { (cd "$2/bazel-bin" && find . \( -name '*.sum' -o -name '*.summary.digest' -o -name '*.unused_inputs' -o -name '*.analyzed' -o -name '*.stamp' \) -type f | sort | xargs sha256sum) > "$OUT/outputs-$1.txt"; }
-w1() {
-  FLAGS="--disk_cache={ws}.run --remote_download_outputs=all" WTIME=1 GROUPS_=+dart_analyze BUDGET=1260 python3 "$F" clean-lint-1000 clean 7 gate="$W/gate" lt="$W/lt"
-  outputs gate "$W/gate"; outputs lt "$W/lt"
-  say "outputs lt: $(wc -l < "$OUT/outputs-gate.txt") files, $(diff "$OUT/outputs-gate.txt" "$OUT/outputs-lt.txt" | grep -c '^[<>]' || true) lines differ from gate"
-  (cd "$W/gate" && B shutdown); (cd "$W/lt" && B shutdown)
+seed() { (cd "$W/seed"; B build --noshow_progress --disk_cache="$W/g.cache" "${X[@]}" //l0/p0_0 > "$OUT/seed.txt" 2>&1 || { tail -100 "$OUT/seed.txt"; exit 1; }; B shutdown); }
+graph1() { graph g-50; }
+graph() {
+  python3 "$S" run "$1" "$W/$1" "$W/g.cache"
+  local E; E=$(cat "$SC/$1.execroot")
+  python3 "$REPLAY" capture --aquery="$RUNNER_TEMP/aq-$1.json" --execroot="$E" --out="$RUNNER_TEMP/req-$1.json" | tee -a "$GITHUB_STEP_SUMMARY"
+  (cd "$W/$1" && B shutdown) || true
+}
+rp() { # GRAPH NAME MNEMONIC ROUNDS BUDGET
+  local g=$1 n=$2 m=$3 r=$4 b=$5 E; E=$(cat "$SC/$g.execroot")
+  python3 "$REPLAY" run --name "$n" --requests="$RUNNER_TEMP/req-$g.json" --execroot="$E" --flag=--worker-timing --mnemonics="$m" \
+    --last=300 --rounds="$r" --budget="$b" --arm "lf=$TOOLS/lf.aot" --arm "lfm=$TOOLS/lfm.aot"
+}
+rs() { touch /tmp/optlab-store-on; rp g-50 rs-summary-mk-store-on DartAnalyzerSummary 6 300; rm -f /tmp/optlab-store-on; }
+ra() { touch /tmp/optlab-store-on; rp g-50 ra-analyze-mk-store-on DartAnalyze 6 300; rm -f /tmp/optlab-store-on; }
+tests() {
+  cd "$GITHUB_WORKSPACE/arm-tmk/rules_dart"
+  local T=(//dart/private/tools:analyzer_summary_test //dart/private/tools:analysis_cache_test //dart/private/tools:analysis_session_test)
+  bazel test --noshow_progress -k --test_output=errors "${T[@]}" > "$OUT/tests-tmk.txt" 2>&1 || true
+  pick -E '^//.* (PASSED|FAILED|TIMEOUT|NO STATUS)' "$OUT/tests-tmk.txt" | cut -c1-200 | tee -a "$GITHUB_STEP_SUMMARY"
+  pick -E '\[E\]' "$OUT/tests-tmk.txt" | sort -u | head -30
+  bazel shutdown
 }
 smoke setup
-section seed seed smoke
-section w1 w1 seed
+section tools tools smoke
+section seed seed tools
+section graph1 graph1 seed
+section rs rs graph1
+section ra ra graph1
+section tests tests smoke
 finish
