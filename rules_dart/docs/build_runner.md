@@ -33,6 +33,10 @@ the same bytes as `dart run build_runner build`.
 - Outputs are byte-equal to `dart run build_runner build`.
   `e2e/build_runner` checks this against checked-in references in
   `e2e/build_runner/reference`.
+- Builders see the package's `srcs` on disk (with `.dart_tool/package_config.json`)
+  and may read any file in `srcs` with `dart:io`. A file not in `srcs` is absent
+  on disk with no message. Files in `srcs`, including `.env`, are action inputs
+  and go to a remote cache or remote executor.
 
 ## Setup
 
