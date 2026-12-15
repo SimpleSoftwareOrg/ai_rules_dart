@@ -1,0 +1,112 @@
+diff --git a/rules_dart/dart/private/tools/analysis_cache.dart b/rules_dart/dart/private/tools/analysis_cache.dart
+index 1e2934f00..d67c8ec7b 100644
+--- a/rules_dart/dart/private/tools/analysis_cache.dart
++++ b/rules_dart/dart/private/tools/analysis_cache.dart
+@@ -102,7 +102,38 @@ const int defaultSessionOverheadFiles = 1600;
+ const String _unlinkedSuffix = '.unlinked2';
+ 
+ /// Bumped whenever what goes into a salt changes meaning.
+-const String _saltFormat = 'rules_dart-analysis-cache-3';
++const String _saltFormat = 'rules_dart-analysis-cache-4';
++
++/// The sum, mod 2^256, of 32-byte line hashes: a digest of a set of lines
++/// that does not depend on their order.
++final class LineHashSum {
++  final Uint32List _words = Uint32List(8);
++
++  void add(Uint8List hash) {
++    var carry = 0;
++    for (var i = 7; i >= 0; i--) {
++      final int word =
++          (hash[4 * i] << 24) |
++          (hash[4 * i + 1] << 16) |
++          (hash[4 * i + 2] << 8) |
++          hash[4 * i + 3];
++      final int total = _words[i] + word + carry;
++      _words[i] = total & 0xFFFFFFFF;
++      carry = total >> 32;
++    }
++  }
++
++  Uint8List get bytes {
++    final out = Uint8List(32);
++    for (var i = 0; i < 8; i++) {
++      out[4 * i] = _words[i] >> 24;
++      out[4 * i + 1] = (_words[i] >> 16) & 0xFF;
++      out[4 * i + 2] = (_words[i] >> 8) & 0xFF;
++      out[4 * i + 3] = _words[i] & 0xFF;
++    }
++    return out;
++  }
++}
+ 
+ /// An LRU byte store bounded by the total length of its values, backed by a
+ /// [DiskTier] when one is given.
+@@ -922,7 +953,14 @@ String requestSalt({
+     }
+     lines.add(line);
+   }
+-  lines.sort((a, b) => a.norm.compareTo(b.norm));
++  // The lines' own SHA-256s are added up (mod 2^256): the same set of
++  // lines gives the same sum in any order, so nothing is sorted.
++  final sum = LineHashSum();
++  for (final _SummaryLine line in lines) {
++    sum.add(
++      summaryDigests ? line.withDigest(inputDigests) : line.withoutDigest,
++    );
++  }
+   final out = _DigestSink();
+   final ByteConversionSink sink = sha256.startChunkedConversion(out);
+   void add(String line, {bool first = false}) {
+@@ -933,13 +971,9 @@ String requestSalt({
+   add(_saltFormat, first: true);
+   add('sdk\t${p.normalize(p.absolute(sdkPath))}');
+   add('sdk-summary\t${inputDigest(sdkSummaryPath, inputDigests)}');
+-  for (final _SummaryLine line in lines) {
+-    sink
+-      ..add(_newline)
+-      ..add(
+-        summaryDigests ? line.withDigest(inputDigests) : line.withoutDigest,
+-      );
+-  }
++  sink
++    ..add(_newline)
++    ..add(sum.bytes);
+   final config = File(packageConfigPath);
+   add(
+     'packages\t${config.existsSync() ? sha256.convert(config.readAsBytesSync()) : 'missing'}',
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index f4bf03f47..33918905e 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -1053,7 +1053,7 @@ Future<int> _summarizeFromSession(
+   final List<String> others = [
+     for (final String path in digests.keys)
+       if (!sources.contains(path)) path,
+-  ]..sort();
++  ];
+   final digestSink = _IdentityDigest();
+   final ByteConversionSink sink = sha256.startChunkedConversion(digestSink);
+   final Uint8List zero = Uint8List(1);
+@@ -1064,6 +1064,8 @@ Future<int> _summarizeFromSession(
+       ..add(utf8.encode(arg));
+   }
+   sink.add(zero);
++  // The lines' hashes are added up (see [LineHashSum]): no sort.
++  final sum = LineHashSum();
+   for (final String path in others) {
+     final Uint8List digest = digests[path]!;
+     _IdentityLine? line = _identityLines[path];
+@@ -1078,10 +1080,9 @@ Future<int> _summarizeFromSession(
+         ),
+       );
+     }
+-    sink
+-      ..add(zero)
+-      ..add(line.bytes);
++    sum.add(line.bytes);
+   }
++  sink.add(sum.bytes);
+   sink.close();
+   final String key = digestSink.value.toString();
+   if (_checkIdentities) {
