@@ -26,10 +26,10 @@ edits() { # item 4 on main: the rows E14 left open (doc comment was an artefact 
 tests() { cd "$HEAD/rules_dart"; local rc=0; $BZ test --keep_going --test_output=errors -- //dart/tests:all > "$OUT/tests.log" 2>&1 || rc=$?
   grep -E "^//.*(FAILED|NO STATUS)|Executed|ERROR" "$OUT/tests.log" | head -40; [ $rc = 0 ] || tail -n 120 "$OUT/tests.log"; $BZ shutdown; return $rc; }
 smoke tiny
-section pm-main pm A
-section pm-prototype pm B
+pmA() { pm A; }; pmB() { pm B; }
+section pm-main pmA
+section pm-prototype pmB
 section same same
-section edits edits
 # section cost cost: next run, once the prototype maps every Dart action
 section tests tests
 finish
