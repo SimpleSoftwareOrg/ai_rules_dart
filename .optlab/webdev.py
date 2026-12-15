@@ -34,6 +34,28 @@ else:
     if not base:
         print(open(f"{out}/{name}.log", errors="replace").read()[-4000:]); sys.exit(1)
 
+def red_pixels(png):
+    """Pixels with r > 200, g < 80, b < 80 in an 8-bit RGB(A) non-interlaced PNG (Playwright's screenshots)."""
+    import struct, zlib
+    i, idat, w = 8, b"", 0
+    while i < len(png):
+        n, t = struct.unpack(">I4s", png[i:i + 8]); d = png[i + 8:i + 8 + n]; i += 12 + n
+        if t == b"IHDR": w, h, depth, ctype = struct.unpack(">IIBB", d[:10]); bpp = {2: 3, 6: 4}[ctype]
+        elif t == b"IDAT": idat += d
+    raw = zlib.decompress(idat); stride = w * bpp; prev = bytearray(stride); count = 0; pos = 0
+    for _ in range(h):
+        f = raw[pos]; line = bytearray(raw[pos + 1:pos + 1 + stride]); pos += 1 + stride
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0; b = prev[x]; c = prev[x - bpp] if x >= bpp else 0
+            if f == 1: line[x] = (line[x] + a) & 255
+            elif f == 2: line[x] = (line[x] + b) & 255
+            elif f == 3: line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        count += sum(1 for x in range(0, stride, bpp) if line[x] > 200 and line[x + 1] < 80 and line[x + 2] < 80); prev = line
+    return count
+
 r = {"name": name, "base": base, "requests": [], "errors": [], "booted": False}
 APP = re.compile(r"(^|/)(lib/|packages/counter/|package:counter/|counter/)|main\.dart")
 with sync_playwright() as pw:
@@ -59,7 +81,7 @@ with sync_playwright() as pw:
             if page.evaluate("() => !!document.querySelector('flutter-view, flt-glass-pane')"): r["booted"] = True; break
             page.wait_for_timeout(500)
         r["boot_s"] = round(time.perf_counter() - t1, 1); page.wait_for_timeout(5000)
-        page.screenshot(path=f"{out}/{name}.png")
+        png = page.screenshot(path=f"{out}/{name}.png"); r["red_pixels"] = red_pixels(png)
     except Exception as e: r["errors"].append(f"harness: {str(e)[:300]}")
     def get(path):
         try:
@@ -69,8 +91,8 @@ with sync_playwright() as pw:
               "assets/AssetManifest.bin.json", "assets/FontManifest.json", "assets/fonts/MaterialIcons-Regular.otf", "assets/assets/a.txt",
               "assets/fonts/Hello.ttf", "assets/NOTICES"):
         st, b = get(f); r.setdefault("files", {})[f] = {"status": st, "bytes": len(b), "sha": hashlib.sha256(b).hexdigest()[:12]}
-        if f in ("index.html", "flutter_bootstrap.js") and st == 200:
-            open(f"{out}/{name}.{f}", "wb").write(b)
+        if f in ("index.html", "flutter_bootstrap.js", "assets/FontManifest.json") and st == 200:
+            open(f"{out}/{name}.{f.replace('/', '_')}", "wb").write(b)
     maps = {}
     for u, tail in bodies.items():
         m = re.search(r"//[#@] sourceMappingURL=(\S+)\s*$", tail)
@@ -102,8 +124,11 @@ if proc:
 if srv: srv.shutdown()
 json.dump(r, open(f"{out}/{name}.json", "w"), indent=1)
 bad = [q for q in r["requests"] if isinstance(q["status"], int) and q["status"] >= 400]
-print(f"## {name}: booted {r['booted']} in {r.get('boot_s')} s, {len(r['requests'])} requests, {len(bad)} failed: {[q['url'] for q in bad][:10]}")
+print(f"## {name}: red pixels of the CupertinoIcons glyph {r.get('red_pixels')}; booted {r['booted']} in {r.get('boot_s')} s, {len(r['requests'])} requests, {len(bad)} failed: {[q['url'] for q in bad][:10]}")
 print("files:", json.dumps(r.get("files")))
+try: print("FontManifest.json:", open(f"{out}/{name}.assets_FontManifest.json").read()[:1500])
+except Exception as e: print("FontManifest.json:", e)
+print("font requests:", [q["url"] for q in r["requests"] if q["url"].endswith((".ttf", ".otf"))])
 print(f"scripts naming a source map: {r['scripts_with_map']}; maps fetched 200: {sum(1 for m in r['maps'] if m.get('status') == 200)}")
 for m in r["maps"]:
     if m.get("app_sources") or m.get("status") != 200:

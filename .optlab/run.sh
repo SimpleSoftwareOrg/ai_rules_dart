@@ -4,6 +4,7 @@
 # 1. bundles: `bazel build -c dbg` (and -c opt for JS maps) against `flutter build web --debug [--wasm] [--source-maps]` and
 #    `--release --source-maps`: file by file (treecmp.py), source maps (mapcmp.py: trailer, sources, sourcesContent, paths).
 # 2. the static debug bundles in headless Chromium (webdev.py): boot, failed requests, assets/fonts, service worker.
+# 4. the Linux desktop dev loop, stock against flutter_dev, under Xvfb: red pixels of the glyph after launch and restarts.
 # 3. the dev loop: stock `flutter run -d web-server` against `bazel run //tools/flutter_dev -- run -d web-server`, in Chromium:
 #    index.html, bootstrap, service worker, assets, fonts, every source map the scripts name and whether the app's sources resolve.
 set -euo pipefail
@@ -18,10 +19,11 @@ setup() { # in the background from the start; the stock sections wait for $T/set
   local t=$SECONDS
   python3 -m pip install -q playwright > "$T/pip.log" 2>&1 || { tail -20 "$T/pip.log"; return 1; }
   python3 -m playwright install --with-deps chromium > "$T/pw.log" 2>&1 || { tail -20 "$T/pw.log"; return 1; }
+  sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb imagemagick > "$T/apt.log" 2>&1 || { tail -20 "$T/apt.log"; return 1; }
   echo "playwright: $((SECONDS - t)) s"; t=$SECONDS
   git clone -q --depth 1 -b 3.47.7 https://github.com/flutter/flutter.git "$F" || return 1
   flutter config --no-analytics > /dev/null 2>&1 || true; flutter --disable-analytics > /dev/null 2>&1 || true
-  flutter --version 2>&1 | tail -3; flutter precache --web > /dev/null 2>&1; echo "Flutter: $((SECONDS - t)) s"
+  flutter --version 2>&1 | tail -3; flutter precache --web --linux > /dev/null 2>&1; echo "Flutter: $((SECONDS - t)) s"
   rm -rf "$ST"; mkdir -p "$ST"; (cd "$W" && tar --exclude='./bazel-*' -cf - .) | (cd "$ST" && tar xf -)
   cd "$ST"; flutter pub get > "$T/pubget.log" 2>&1 || { tail -30 "$T/pubget.log"; return 1; }; tail -2 "$T/pubget.log"
 }
@@ -36,7 +38,7 @@ check() {
   cd "$W"; last 3 bazel build -c dbg --nobuild //:web //:web_js //:web_maps //:web_js_maps //:app_flutter
 }
 grab() { # MODE TARGET NAME: the bundle directory of TARGET (the output holding index.html) to $B/NAME
-  local d; d=$(bazel cquery -c "$1" --output=files "$2" 2> /dev/null | while read -r f; do [ -f "$f/index.html" ] && echo "$f"; done | head -1)
+  local d; d=$(bazel cquery -c "$1" --output=files "$2" 2> /dev/null | while read -r f; do if [ -f "$f/index.html" ]; then echo "$f"; fi; done | head -1) || true
   echo "$2 (-c $1): $d"; rm -rf "${B:?}/$3"; cp -rL "$d" "$B/$3"
 }
 bazel_builds() {
@@ -79,6 +81,7 @@ Q
   python3 "$L/mapcmp.py" stock-js-dbg-maps=stock-js-dbg-maps bazel-js-dbg-maps=bazel-js-dbg-maps stock-wasm-dbg-maps=stock-wasm-dbg-maps \
     bazel-wasm-dbg-maps=bazel-wasm-dbg-maps stock-js-rel-maps=stock-js-rel-maps bazel-js-rel-maps=bazel-js-rel-maps stock-js-dbg=stock-js-dbg \
     bazel-js-dbg=bazel-js-dbg bazel-wasm-dbg=bazel-wasm-dbg | tee "$O/web/maps.md"
+  for p in stock-*/ bazel-*/; do p=${p%/}; echo "FontManifest $p: $(cat "$p/assets/FontManifest.json" 2> /dev/null)"; done
   for p in stock-js-dbg bazel-js-dbg bazel-wasm-dbg stock-wasm-dbg-maps; do for f in index.html flutter_bootstrap.js; do
     [ -f "$p/$f" ] && cp "$p/$f" "$O/web/$p.$f"; done; done
   tar -czf "$O/web/bundles-small.tgz" --exclude='*.wasm' --exclude='canvaskit' --exclude='main.dart.js' --exclude='*.map' . 2> /dev/null || true
@@ -102,6 +105,16 @@ devloop_rules() {
   head -60 "$O/web/rules-package-config.txt"
 }
 
+desk_stock() { # 4. the Linux desktop dev loop: stock `flutter run -d linux` (+ R) against flutter_dev (its own restart + R)
+  wait_setup; (Xvfb :99 -screen 0 1280x800x24 > "$T/xvfb.log" 2>&1 &); sleep 2
+  DISPLAY=:99 python3 "$L/deskprobe.py" "$O/web" desk-stock "$ST" -- flutter run -d linux
+}
+desk_rules() {
+  wait_setup; pgrep Xvfb > /dev/null || { (Xvfb :99 -screen 0 1280x800x24 > "$T/xvfb.log" 2>&1 &); sleep 2; }
+  DISPLAY=:99 python3 "$L/deskprobe.py" "$O/web" desk-rules "$W" -- bazel run @rules_flutter//tools/flutter_dev -- run \
+    --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
+}
+
 smoke check
 section bazel bazel_builds
 section stock stock_builds
@@ -109,5 +122,7 @@ section compare compare bazel stock
 section static static_probe bazel stock
 SECTION_LIMIT=420 section devstock devloop_stock
 SECTION_LIMIT=600 section devrules devloop_rules
+SECTION_LIMIT=600 section deskstock desk_stock
+SECTION_LIMIT=900 section deskrules desk_rules
 (cd "$W" && bazel shutdown) || true
 finish
