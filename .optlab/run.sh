@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# L5 boot350: which program a browser loads from the 3.50.1 WASM bundles (stock's flutter_bootstrap.js has a `_flutter.supportsDart2Wasm` line
+# the rules' lacks); below, the web350 header.
 # L5 web350: release web output on Flutter 3.50.1 (icons from the compilers' recorded uses, not const_finder): stock `flutter build
 # web` and `--wasm` against the rules' -c opt build of e2e/web_example (wex50_ws.py: 3.50.1 toolchain, lock pins of other_line). A =
 # main's rules (JS and WASM), B = the wasm-opt fix of this branch (WASM). Files and parts, compile commands, icon fonts, times.
@@ -34,7 +36,7 @@ setup() {
 }
 stock() {
   local k t; cd "$ST"
-  for k in js wasm; do
+  for k in wasm; do
     rm -rf build/web .dart_tool/flutter_build; t=$SECONDS
     export SHIMLOG="$T/shim-$k.log"; last 3 flutter build web --release $([ $k = wasm ] && echo --wasm); export SHIMLOG=""
     echo "stock $V flutter build web $([ $k = wasm ] && echo --wasm) (nothing cached): $((SECONDS - t)) s" | say
@@ -46,17 +48,20 @@ bz() {
   local s k t tgt out
   for s in A B; do
     cd "$T/ws_$s"; t=$SECONDS
-    last 3 bazel build -c opt --profile="$O/$s.json.gz" $([ $s = A ] && echo //:lab_js) //:app_wasm
+    last 3 bazel build -c opt --profile="$O/$s.json.gz" //:app_wasm
     echo "bazel $V $s first -c opt build: $((SECONDS - t)) s" | say
     python3 "$L/logs.py" "$V $s: first -c opt build" "$O/$s.json.gz" | grep -E "^\| Flutter|^critical" | head -12
-    for k in js wasm; do
-      [ $s = B ] && [ $k = js ] && continue
+    for k in wasm; do
       tgt=$([ $k = js ] && echo lab_js || echo app_wasm)
       bazel aquery -c opt "mnemonic(\"FlutterDart2JS|FlutterDart2Wasm|FlutterDart2JSCFE|FlutterWebBundle\", //:$tgt)" --include_param_files --output=jsonproto > "$O/aq-$s-$k.json" 2> /dev/null
       out=$(bazel cquery -c opt --output=files "//:$tgt" 2> /dev/null | grep "_web$" | head -1)
       rm -rf "$T/out/$s-$k"; cp -rL "$out" "$T/out/$s-$k"
     done
   done
+}
+boot() {
+  for f in A-wasm B-wasm stock-wasm; do grep -o "_flutter.supportsDart2Wasm[^;]*;" "$T/out/$f/flutter_bootstrap.js" | cut -c1-200 | sed "s/^/$f: /" || echo "$f: no supportsDart2Wasm line"; done | say
+  BOOT_WINDOW=1 python3 "$L/boot2.py" stock-3.50.1-wasm "$T/out/stock-wasm" main-3.50.1-wasm "$T/out/A-wasm" fix-3.50.1-wasm "$T/out/B-wasm"
 }
 compare() {
   python3 "$L/webcmp.py" "$V js: stock flutter build web against main's //:lab_js" "$T/out/stock-js" "$T/out/A-js" | say
@@ -71,6 +76,6 @@ smoke check
 section setup setup
 section stock stock setup
 section bazel bz
-section compare compare stock bazel
+section boot boot stock bazel
 for s in A B; do (cd "$T/ws_$s" && bazel shutdown) || true; done
 finish
