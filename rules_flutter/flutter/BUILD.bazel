@@ -70,7 +70,6 @@ config_setting(
 bool_flag(
     name = "share_flavour_modules",
     build_setting_default = True,
-    scope = "target",
     visibility = ["//visibility:public"],
 )
 
