@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# E41 (E40 found: published outline untouched in B, output-metadata flag and processwrapper-sandbox change nothing) WHICH actions does B re-check after a body edit, and does a dependant declare the raw outline?
 # E40 why does a sandboxed outline copy (B, p/sbx.patch) lose the cut-off that the no-sandbox copy (A) keeps (E36: 401 vs 4
 # action-cache checks after a body edit)? 100 libraries; per arm: inode/ctime/mtime of the edited library's published and raw
 # outline and of its action-cache entry before and after a body edit; the same with the action cache's output metadata off.
@@ -14,19 +15,20 @@ sed -i -E "s/x \+ [0-9]+;/x + $RANDOM$RANDOM;/" "$1/l0/p0_0/lib/src/f1.dart"
 B
 chmod +x "$RUNNER_TEMP/body.sh"
 procs() { grep -E "processes" "$1" | tail -1 || true; }
-st() { find "$1"/bazel-bin/l0/p0_0/ -path '*koutline*' -type f -printf '%P ino=%i ctime=%C@ mtime=%T@\n' 2>/dev/null | sort; }
-acent() { $BZ dump --action_cache 2>/dev/null | grep -A12 -E 'p0_0\.koutline[^.]' | head -40 || true; }
-round() { "$RUNNER_TEMP/body.sh" "$WS/$1"; $BZ build $2 //bin:kernel > "$OUT/$1-$3.log" 2>&1; echo "$(procs "$OUT/$1-$3.log")"; }
-diag1() { local v=$1 fl=$2 tag=$3 w=d$1$3
-  ws $w "$(tree $v)" --layers 5 --files 3 --bin; cd "$WS/$w"; last 1 $BZ build $fl //bin:kernel; round $w "$fl" warm > /dev/null
-  { echo "### $v $tag ($fl)"; echo '```'; st "$WS/$w" > "$OUT/$w-st1"; acent > "$OUT/$w-ac1"
-    echo "edit 1: $(round $w "$fl" e1)"; st "$WS/$w" > "$OUT/$w-st2"; acent > "$OUT/$w-ac2"
-    echo "edit 2: $(round $w "$fl" e2)"
-    echo "-- stat diff (before, after edit 1)"; diff "$OUT/$w-st1" "$OUT/$w-st2" | head -20 || true
-    echo "-- action cache entry diff"; diff "$OUT/$w-ac1" "$OUT/$w-ac2" | head -30 || true
-    echo "-- entry after"; head -14 "$OUT/$w-ac2"; echo '```'; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"; $BZ shutdown; }
-diag() { git -C "$HEAD" worktree add -q --detach "$(tree B)" HEAD; git -C "$(tree B)" apply "$LAB/p/sbx.patch"
-  diag1 A "" std; diag1 B "" std
-  diag1 A "--noexperimental_action_cache_store_output_metadata" nometa || true; diag1 B "--noexperimental_action_cache_store_output_metadata" nometa || true
-  diag1 B "--spawn_strategy=processwrapper-sandbox" pws || true; }
+chk() { python3 - "$1" <<'P'
+import gzip, json, sys, collections
+ev = json.load(gzip.open(sys.argv[1]))["traceEvents"]
+for cat in sorted({e.get("cat", "") for e in ev if "action" in e.get("cat", "")}):
+    xs = [e for e in ev if e.get("cat") == cat]
+    c = collections.Counter((e.get("name", "").split(" ")[0], (e.get("args") or {}).get("target", "")[:40]) for e in xs)
+    print(f"{cat}: {len(xs)}; " + "; ".join(f"{m} {t} x{n}" for (m, t), n in c.most_common(12)))
+P
+}
+diag1() { local v=$1 w=d$1
+  ws $w "$(tree $v)" --layers 5 --files 3 --bin; cd "$WS/$w"; last 1 $BZ build //bin:kernel; "$RUNNER_TEMP/body.sh" "$WS/$w"; $BZ build //bin:kernel > /dev/null 2>&1
+  "$RUNNER_TEMP/body.sh" "$WS/$w"; $BZ build --profile="$OUT/$w.json.gz" --experimental_profile_include_target_label --explain="$OUT/$w.explain" --verbose_explanations //bin:kernel > "$OUT/$w.log" 2>&1
+  { echo "### $v"; echo '```'; procs "$OUT/$w.log"; chk "$OUT/$w.json.gz"; echo "-- explain"; head -30 "$OUT/$w.explain"
+    echo "-- inputs of l1/p1_0's compile naming p0_0"; $BZ aquery 'mnemonic("DartKernel", //l1/p1_0:p1_0)' --output=text 2>/dev/null | grep -oE '[^ ,\[]*p0_0[^ ,\]]*' | sort -u | head -12 || true
+    echo "-- action cache dump (head, format)"; $BZ dump --action_cache 2>/dev/null | grep -B2 -A10 'p0_0.koutline' | head -40 || true; echo '```'; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"; $BZ shutdown; }
+diag() { git -C "$HEAD" worktree add -q --detach "$(tree B)" HEAD; git -C "$(tree B)" apply "$LAB/p/sbx.patch"; diag1 A; diag1 B; }
 section diag diag
