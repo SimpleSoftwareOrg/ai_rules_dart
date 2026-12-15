@@ -117,7 +117,7 @@ def pairs(samples, base, other, name):
     for l in open(samples):
         t, ph, p, mn, rss, hwm, cpu = l.rstrip("\n").split("\t")
         m = re.match(rf"{re.escape(name)}-(\d+)-(\w+)(?:/(\w+))?$", ph)  # a worker of another arm's server (tag) is not this arm's
-        if m and m.group(3) in (None, m.group(2)): peak[(int(m.group(1)), m.group(2))][t] += int(rss)
+        if m and (m.group(3) is None or m.group(3).endswith(m.group(2))): peak[(int(m.group(1)), m.group(2))][t] += int(rss)
     rows = []
     for r in sorted({k[0] for k in peak}):
         a, b = peak.get((r, base)), peak.get((r, other))
