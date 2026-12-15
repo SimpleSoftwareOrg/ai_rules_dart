@@ -40,6 +40,9 @@ import re, sys
 p = sys.argv[1]; s = open(p).read(); s2 = re.sub(r"\nhooks:\n(?:[ #].*\n|\n)*", "\n", s + "\n"); open(p, "w").write(s2)
 print("pubspec without hooks:", s2 != s + "\n")
 Q
+  # The e2e's runner files are the rules' (they use GTK_APP_ID, which only the rules define): the stock build gets the
+  # stock template's runner, as `flutter create` writes it.
+  rm -rf linux
   last 5 "$F/bin/flutter" create --platforms=linux --project-name "$2" .
   ls linux; git -C "$E2/$1" status --short . | head || true
   local t=$SECONDS; last 8 "$F/bin/flutter" build linux --release; echo "$1: stock flutter build linux --release: $((SECONDS - t)) s"
