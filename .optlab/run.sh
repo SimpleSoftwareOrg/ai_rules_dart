@@ -19,7 +19,8 @@ check() {
   python3 -m py_compile "$L/cachecmp.py" "$L/outdiff.py"
   test -d "$ANDROID_HOME/ndk/$NDK_VERSION"; df -h "$T" "$ANDROID_HOME" | tail -2
   # The second machine's SDK: the same files at another path (hard links).
-  mkdir -p "$(dirname "$SDK2")"; cp -al "$ANDROID_HOME" "$SDK2" 2> /dev/null || cp -a "$ANDROID_HOME" "$SDK2"; du -sh "$SDK2" | tail -1
+  # The second machine's SDK: the same files at another path (a bind mount; hard links to root's files are refused).
+  sudo mkdir -p "$SDK2"; sudo mount --bind "$ANDROID_HOME" "$SDK2"; ls "$SDK2/ndk"
   diff <(git -C "$BASE" ls-files rules_flutter rules_dart | md5sum) <(git -C "$HEAD" ls-files rules_flutter rules_dart | md5sum) && echo "same tracked files"
   git -C "$HEAD" diff --stat "$(git -C "$BASE" rev-parse HEAD)" -- rules_flutter rules_dart | tail -1; echo "(empty: the rules are the same)"
 }
