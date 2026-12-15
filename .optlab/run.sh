@@ -1,6 +1,61 @@
 #!/usr/bin/env bash
-# The experiment. $BASE: checkout of the main commit this branch starts from. $HEAD: checkout of this branch.
-# $AB: the paired A/B timer. Put files to keep into $GITHUB_WORKSPACE/optlab-out, tables into $GITHUB_STEP_SUMMARY.
+# Task 2: the edit loop of a web integration test (e2e/integration_web, dart2js, default -c fastbuild: -O1 --no-minify, no
+# source maps), ~22 s per edit, all dart2js. What it needs from a whole-program compile, and what can be skipped:
+#   O1: the target as it is;  O0: the same target with optimization_level_js = "0" (same language semantics, every check kept)
+# plus where the time of one edit goes (spawns), and the dart2js phases (front end against the rest) of each, replayed by hand.
+# Main's rules only ($BASE): nothing in the rules changes, the second target is the attribute users have today.
 set -euo pipefail
-sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which two workspaces would share
-python3 "$AB" --name self-test --pairs 5 --a "sleep 0.2" --b "sleep 0.1"
+sed -i '/output_base/d' ~/.bazelrc
+export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" SECTION_LIMIT=900 SMOKE_LIMIT=400
+. "$L/sections.sh"
+say() { tee -a "$S"; }
+W="$T/it"
+itedit() { echo "// edit $RANDOM$RANDOM" >> "$1/integration_test/app_test.dart"; }
+export -f itedit
+check() {
+  for f in it_ws multi count replay; do python3 -m py_compile "$L/$f.py"; done
+  python3 "$L/it_ws.py" "$W" "$BASE"
+  python3 - "$W/BUILD.bazel" << 'EOF'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+m = re.search(r"flutter_integration_test\(\n    name = \"app_test\",.*?\n\)\n", s, re.S); assert m
+s += "\n" + m.group(0).replace('name = "app_test"', 'name = "app_test_o0"').replace("    deps = [", '    optimization_level_js = "0",\n    deps = [', 1)
+open(p, "w").write(s)
+EOF
+  tail -22 "$W/BUILD.bazel"
+  cd "$W"; last 2 bazel build --nobuild //:app_test //:app_test_o0
+}
+first() {
+  cd "$W"; local s=$SECONDS
+  last 3 bazel test //:app_test //:app_test_o0 --test_output=errors
+  echo "first build and test of both: $((SECONDS - s)) s" | say
+  for t in app_test app_test_o0; do echo "$t: $(grep -c . bazel-testlogs/$t/test.log) log lines, $(grep -m1 -oiE 'all tests passed|[0-9]+ tests? passed|PASS' bazel-testlogs/$t/test.log || echo '?'); js $(du -sbL bazel-bin/${t}_dart2js | cut -f1) bytes, bundle $(du -sbL bazel-bin/${t}_web | cut -f1) bytes" | say; done
+  bazel aquery 'mnemonic("FlutterDart2JS", //:app_test + //:app_test_o0)' --output=text 2> /dev/null | grep -oE "Mnemonic: \w+|-O[0-9]|--(no-)?minify|--enable-asserts|--no-source-maps|--native-null-assertions" | sort | uniq -c | tr '\n' ' ' | say
+}
+spawns() { # one edit of each: what runs and how long
+  cd "$W"; local t
+  for t in app_test app_test_o0; do
+    itedit "$W"; last 2 bazel test //:$t --execution_log_json_file="$T/x_$t.json" --profile="$T/p_$t.gz"
+    python3 "$L/count.py" "$t, one edit of the test" "$T/x_$t.json" | say
+  done
+}
+timing() {
+  python3 "$L/multi.py" web_integration_test_edit 6 \
+    "O1 (today)|itedit $W|cd $W && bazel test //:app_test" \
+    "O0|itedit $W|cd $W && bazel test //:app_test_o0"
+}
+phases() { # each compile by hand, as the action ran it, with --verbose; then the front end alone (--cfe-only)
+  cd "$W"; local root t; root="$(bazel info execution_root 2> /dev/null)"
+  for t in app_test app_test_o0; do
+    python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/r_$t" "$t as the action" | say
+    python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/rv_$t" "$t --verbose" --verbose | tail -40
+    python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/rc_$t" "$t front end only (--cfe-only)" --cfe-only | say
+  done
+}
+smoke check
+section first first
+section spawns spawns first
+section timing timing first
+section phases phases spawns
+cd "$W" && bazel shutdown || true
+finish
