@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# The warm tree of the jobs on the Mac mini (ops/mac-runner/). mac_warm_test.sh tests this file.
+#
+#   setup  Before the first Bazel command of a job. A job of a push to a branch or of a pull request gives the next
+#          steps E2E_KEEP_ROOT (the e2e runners keep each workspace's staged copy and output base there) and puts
+#          mac_warm_bin first on PATH (its `bazel` records every server the job starts). Every other run (the
+#          nightly, a tag, a dispatch by hand: the release proof) stays cold.
+#   stop   The job's last step, also after a failure or a cancel: stops every Bazel server the job started. The
+#          Mac has 16 GB beside the agents, so no server outlives its job.
+#
+# The Mac's legs run in a run that the `mac` job of a push or pull request run dispatches (mac_watch.sh), with that
+# run's `<id>-<attempt>` as the input `mac` (MAC_PARENT here). Such a dispatch is warm only when GitHub says the
+# parent run is a push or a pull request of this repository at this commit: the input alone, which anybody who may
+# dispatch can set, decides nothing. A lookup that fails is cold.
+#
+# Kept trees: one folder per runner instance, and in it one for main's pushes and one for everything else (branches,
+# pull requests), so a branch's job never leaves state that a push to main then uses. They go when they may no
+# longer hold: when macOS, the simulator runtimes or a .bazelversion change (the key below), when they grow past
+# MAC_WARM_MAX_GB (40) together, or when the disk has under MAC_WARM_MIN_FREE_GB (30) free. An Xcode change is
+# xcode_config_refresh.sh's: it is run on every kept output base. They live in ~/.cache/ai-rules-warm, which the
+# runner's job_completed.sh hook never deletes (it drops ~/.bazel, the nested output bases under
+# ~/Library/Caches/bazel and the disk and repository caches, and stops every server under $HOME, the kept ones too).
+# optlab's branches never run on the Mac (ops/mac-runner/hooks/job_started.sh); this refuses them as well.
+set -o errexit -o nounset -o pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bin="$here/mac_warm_bin"
+key_version=1
+
+limit() { # <seconds> <command...>: macOS has no `timeout`
+  /usr/bin/perl -e 'alarm shift; exec @ARGV or exit 127' "$@"
+}
+
+wipe() { # <dir>: Bazel leaves read-only folders
+  [ -e "$1" ] || return 0
+  chmod -R u+rwx "$1" 2>/dev/null || true
+  rm -rf "$1"
+}
+
+key() { # what the kept trees were made with; fails when any part cannot be read
+  local workspace="${GITHUB_WORKSPACE:?}" runtimes versions macos
+  runtimes="$(limit 60 xcrun simctl list runtimes -j | jq -c '[.runtimes[] | select(.isAvailable) | "\(.identifier) \(.buildversion)"] | sort')" || return 1
+  versions="$(cd "$workspace" && git ls-files -z -- '.bazelversion' '*/.bazelversion' | xargs -0 shasum -a 256)" || return 1
+  macos="$(sw_vers -buildVersion)" || return 1
+  printf 'version %s\nmacOS %s\nruntimes %s\n%s\n' "$key_version" "$macos" "$runtimes" "$versions"
+}
+
+parent() { # what GitHub says of the run that dispatched this one: "<event> <head branch> <base branches...>"
+  local id="${MAC_PARENT%%-*}" repo="${GITHUB_REPOSITORY:?}"
+  [[ "${MAC_PARENT:-}" =~ ^[0-9]+-[0-9]+$ ]] || return 1
+  limit 60 gh api "repos/$repo/actions/runs/$id" --jq \
+    "select(.repository.full_name == \"$repo\" and .head_repository.full_name == \"$repo\" and .head_sha == \"${GITHUB_SHA:?}\")
+     | [.event, .head_branch] + [.pull_requests[]?.base.ref] | join(\" \")"
+}
+
+free_gb() { # free space of the disk that holds the kept trees
+  echo "${MAC_WARM_FREE_GB:-$(df -k "$1" | awk 'NR == 2 {print int($4 / 1024 / 1024)}')}"
+}
+
+setup() {
+  local ref="${GITHUB_REF:-}" head="${GITHUB_HEAD_REF:-}" base="${GITHUB_BASE_REF:-}" event="${GITHUB_EVENT_NAME:-}"
+  local lane="" said
+  case "$event:${GITHUB_REF_TYPE:-branch}" in
+    push:branch) lane=branches; [ "$ref" != refs/heads/main ] || lane=main ;;
+    pull_request:branch) lane=branches ;;
+    workflow_dispatch:branch)
+      if [ -n "${MAC_PARENT:-}" ]; then
+        if said="$(parent)" && [ -n "$said" ]; then
+          read -r event head base <<<"$said"
+          case "$event" in
+            push) lane=branches; [ "$head" != main ] || [ "$ref" != refs/heads/main ] || lane=main ;;
+            pull_request) lane=branches ;;
+          esac
+          echo "the parent run ${MAC_PARENT%%-*}: $event of $head${base:+ into $base}"
+        else
+          echo "cold: GitHub did not confirm the parent run ${MAC_PARENT} as one of this repository at this commit"
+        fi
+      fi ;;
+  esac
+  case "$ref" in refs/heads/optlab/*) head=optlab/ ;; esac
+  case "$head $base" in
+    optlab/* | *" optlab/"*)
+      echo "::error::optlab's branches never run on the Mac mini ($ref ${head:+from $head }${base:+into $base})"
+      return 1 ;;
+  esac
+  if [ -z "$lane" ]; then
+    echo "cold: a ${GITHUB_EVENT_NAME:-?} run on ${GITHUB_REF_TYPE:-?} $ref${MAC_PARENT:+ (parent $event)} keeps nothing (only pushes and pull requests are warm)"
+    return 0
+  fi
+
+  local runner_root="${MAC_WARM_ROOT:-$HOME/.cache/ai-rules-warm}/${RUNNER_NAME:?}" now size max free
+  local root="$runner_root/$lane"
+  if ! now="$(key)"; then
+    echo "::warning title=Warm tree::could not read macOS, the simulator runtimes or .bazelversion: this job stays cold"
+    return 0
+  fi
+  mkdir -p "$runner_root"
+  free="$(free_gb "$runner_root")"
+  if [ "$free" -lt "${MAC_WARM_MIN_FREE_GB:-30}" ]; then
+    echo "::warning title=Warm tree::$free GB free, under ${MAC_WARM_MIN_FREE_GB:-30}: the kept trees go and this job stays cold"
+    wipe "$runner_root"
+    return 0
+  fi
+  if [ -f "$runner_root/key" ] && [ "$(cat "$runner_root/key")" = "$now" ]; then
+    max=$((${MAC_WARM_MAX_GB:-40} * 1024 * 1024))
+    size="$(du -sk "$runner_root" | cut -f1)"
+    if [ "$size" -gt "$max" ]; then
+      echo "the kept trees ($((size / 1024 / 1024)) GB) are over ${MAC_WARM_MAX_GB:-40} GB: starting from nothing"
+      wipe "$runner_root"
+    else
+      echo "kept trees: $((size / 1024)) MB in $runner_root, this job uses $lane"
+    fi
+  else
+    echo "the kept trees were made for something else (or there are none): starting from nothing"
+    [ ! -f "$runner_root/key" ] || diff "$runner_root/key" <(echo "$now") || true
+    wipe "$runner_root"
+  fi
+  mkdir -p "$root/e2e"
+  echo "$now" >"$runner_root/key"
+
+  local refresh="${GITHUB_WORKSPACE:?}/.github/scripts/xcode_config_refresh.sh" bases=()
+  for base in "$runner_root"/*/e2e/*/ob; do [ -d "$base" ] && bases+=("$base"); done
+  if [ -f "$refresh" ] && [ "${#bases[@]}" -gt 0 ]; then
+    bash "$refresh" "${bases[@]}"
+  fi
+
+  echo "E2E_KEEP_ROOT=$root/e2e" >>"${GITHUB_ENV:?}"
+  echo "MAC_WARM_SERVERS=${RUNNER_TEMP:?}/mac-warm-servers.tsv" >>"$GITHUB_ENV"
+  echo "$bin" >>"${GITHUB_PATH:?}"
+}
+
+server_of() { # <output base>: the pid of its running Bazel server, if any
+  local pid
+  pid="$(cat "$1/server/server.pid.txt" 2>/dev/null)" || return 1
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  # A pid of an earlier boot may belong to anything now: only a Bazel server of this output base counts.
+  ps -p "$pid" -o command= 2>/dev/null | grep -F -- "$1" | grep -q -- 'A-server.jar' || return 1
+  echo "$pid"
+}
+
+gone() { # <output base> <seconds>: waits until its server is gone
+  local end=$((SECONDS + $2))
+  while server_of "$1" >/dev/null; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    sleep 1
+  done
+}
+
+stop() {
+  local list="${MAC_WARM_SERVERS:-}" dir base pid n=0
+  [ -n "$list" ] && [ -f "$list" ] || { echo "no Bazel command ran through the warm tree"; return 0; }
+  while IFS=$'\t' read -r dir base; do
+    if [ -z "$base" ]; then
+      # The workspace's own output base: `shutdown` from there reaches it, and starts nothing.
+      [ -d "$dir" ] || continue
+      (cd "$dir" && MAC_WARM_SERVERS='' limit 120 "$bin/bazel" shutdown) ||
+        echo "::warning title=Warm tree::bazel shutdown in $dir failed"
+      n=$((n + 1))
+      continue
+    fi
+    pid="$(server_of "$base")" || continue
+    (cd "$dir" 2>/dev/null && MAC_WARM_SERVERS='' limit 120 "$bin/bazel" --output_base="$base" shutdown) || true
+    if ! gone "$base" "${MAC_WARM_WAIT:-20}"; then
+      echo "::warning title=Warm tree::the server of $base did not shut down: ending it"
+      kill -TERM "$pid" 2>/dev/null || true
+      gone "$base" 10 || kill -KILL "$pid" 2>/dev/null || true
+    fi
+    n=$((n + 1))
+  done < <(sort -u "$list")
+  echo "stopped the servers of $n workspaces"
+}
+
+case "${1:-}" in
+  setup) setup ;;
+  stop) stop ;;
+  *) echo "usage: mac_warm.sh setup | stop" >&2; exit 2 ;;
+esac

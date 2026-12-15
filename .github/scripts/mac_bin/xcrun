@@ -20,4 +20,25 @@ if [ -n "${IOS_SIMULATOR_UDID:-}" ] && [ "${2:-}" = list ]; then
       exit ;;
   esac
 fi
+# - `simctl install <device> <app>` installs from nothing and proves it: an install over an app that is there keeps
+#   every file of the same size and date (simulator_uninstall.sh), so the app is removed first, and after the install
+#   every file on the device is compared with the built app. A difference fails with its first path.
+if [ "${2:-}" = install ] && [ -n "${3:-}" ] && [ -d "${4:-}" ]; then
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$4/Info.plist")" || {
+    echo "::error::xcrun: $4 has no bundle id in its Info.plist"
+    exit 1
+  }
+  PATH="$here:$PATH" bash "$here/../simulator_uninstall.sh" "$3" "$bundle_id" || exit 1
+  "${limited[@]}" || exit
+  container="$(/usr/bin/perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$real" simctl get_app_container "$3" "$bundle_id" app)" || {
+    echo "::error::xcrun: $bundle_id is not on the simulator $3 after its install"
+    exit 1
+  }
+  difference="$(/usr/bin/perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" diff -rq "$4" "$container" 2>&1)" || {
+    echo "::error::xcrun: the app installed on $3 is not the one built ($(head -1 <<<"${difference:-diff ended with no output}"))"
+    exit 1
+  }
+  exit 0
+fi
 exec "${limited[@]}"
