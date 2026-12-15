@@ -1,5 +1,6 @@
 """Tests of ci_select.py and ci-inputs.json: the manifest agrees with the workflows, changes that could break a job start it,
 harmless ones do not, and only real runs on trusted commits are proofs. Offline; needs PyYAML for the first part."""
+import ast
 import datetime
 import fnmatch
 import json
@@ -196,13 +197,11 @@ def manifest_problems():
     import ci_select_reads
 
     graph = ci_select_reads.graph_of(s.ROOT, git.base)
-    for workflow, part, area, path, chain in ci_select_reads.lacking(graph, inputs, runner_slots.load(), data["parts"], {DART: "dart", FLUTTER: "flutter"}):
+    by_hand = data.get("by_hand", {})
+    for workflow, part, area, path, chain in ci_select_reads.lacking(graph, inputs, runner_slots.load(), data["parts"], {DART: "dart", FLUTTER: "flutter"}, by_hand):
         through = " <- ".join(":".join(str(x) for x in node[1:3] if x) for node in chain[1:4])
         problems.append(f"{workflow}: {part} reads {path}{' through ' + through if through else ''}, and does not declare '{area}'")
-    by_hand = data.get("by_hand", {})
-    found = graph.unresolved()
-    problems += [f"{path}:{line}: can't resolve the label `{text}`: write it whole, or declare what it names by hand and list the file under `by_hand` in ci-inputs.json" for path, line, text in found if path not in by_hand]
-    problems += [f"`by_hand` lists {path}, which has no label the check can't resolve" for path in by_hand if path not in {f[0] for f in found}]
+    problems += ci_select_reads.hand_problems(graph.unresolved(), by_hand)
     # A test next to the tools counts as a test's file only while nothing but its own test target names it.
     own = [os.path.basename(p) for p in paths if p.startswith("rules_dart/dart/private/tools/") and p.endswith("_test.dart") and inputs.area(p) == "dart:tests"]
     for path in [p for p in paths if p.startswith("rules_dart/") and p.endswith((".bazel", ".bzl"))]:
@@ -446,8 +445,33 @@ def reads_problems():
         nodes, _ = r.starts(graph, {"steps": [{"working-directory": folder, "run": run}]}, {}, "m")
         return {p for p in graph.closure(nodes) if p.endswith(".txt")}
 
-    def unresolved(text):
-        return [t for _, _, t in r.Graph({"m/MODULE.bazel": 'module(name = "m")\n', "m/x/BUILD.bazel": text}, lambda p: {"m/MODULE.bazel": 'module(name = "m")\n', "m/x/BUILD.bazel": text}[p]).unresolved()]
+    def unresolved(text, name="m/x/BUILD.bazel"):
+        tree = {"m/MODULE.bazel": 'module(name = "m")\n', "m/a/b/BUILD.bazel": "", name: text}
+        return [t for _, _, t in r.Graph(list(tree), tree.get).unresolved()]
+
+    def bzl_reads(text):
+        tree = dict(files, **{"m/a/d/BUILD.bazel": 'filegroup(name = "d", srcs = ["d.txt"])\n', "m/a/d/d.txt": "", "m/e2e/v/defs.bzl": text, "m/e2e/v/BUILD.bazel": 'load(":defs.bzl", "x")\nx(name = "y")\n'})
+        nodes, _ = r.starts(r.Graph(list(tree), lambda p: tree.get(p, "")), {"steps": [{"working-directory": "m/e2e/v", "run": "bazel build //:y"}]}, {}, "m")
+        return {p for p in r.Graph(list(tree), lambda p: tree.get(p, "")).closure(nodes) if p.endswith(".txt")}
+
+    class Inputs:
+        def __init__(self, declared):
+            self.declared = declared
+
+        def area(self, path):
+            return path.split("/")[1] if path.count("/") > 1 else "*"
+
+        def reads(self, workflow, part):
+            return self.declared
+
+    hand = {"m/e2e/w/query.sh": {"label": {"reads": ["zz"], "why": "planted"}}}
+    jobs = {"w.yaml": {"jobs": {"j": {"runs-on": "x", "steps": [{"working-directory": "m/e2e/w", "run": "./query.sh"}]}}}}
+    found = [("m/x.bzl", 3, "//a/"), ("m/x.bzl", 4, "//b/")]
+
+    def made(text):
+        text = 'NAMES = ["a", "b"]\n' + text
+        tree = ast.parse(text)
+        return graph.made(tree.body[-1], tree, "m/x")
 
     cases = [
         ("a script that a step runs, which queries the whole module", {"m/top.txt", "m/a/a.txt", "m/b/b.txt", "m/c/c.txt"}, read("./query.sh")),
@@ -460,6 +484,23 @@ def reads_problems():
         ("a package that an f-string fills in", ["//{}:c"], unresolved('x = f"//{y}:c"\n')),
         ("but not a name that code finishes", [], unresolved('filegroup(name = "x", srcs = ["//a:" + "b", "//a:%s" % "a"])\n')),
         ("nor a label written out from its parts, nor another repository", [], unresolved('x = "//%s:%s" % (a, b)\ny = "@platforms//os:%s" % c\nz = "@{}__{}//:x".format(a, b)\n')),
+        ("the names a comprehension makes", ["a_test", "b_test"], made('[sh_test(name = n + "_test") for n in NAMES]\n')),
+        ("the names a comprehension makes from pairs, with a filter", ["x_a"], made('[t(name = "{}_{}".format(k, v[:1])) for k, v in {"x": "ab", "y": "cd"}.items() if k != "y"]\n')),
+        ("but no call it does not know", None, made('[t(name = n) for n in glob(["*.sh"])]\n')),
+        ("and no code of the tree", None, made('[t(name = n) for n in __import__("os").listdir(".")]\n')),
+        ("nor an attribute that is not a str method", None, made('[t(name = n.__class__) for n in NAMES]\n')),
+        ("a prefix kept in a name, which `+` finishes", ["@m//a/"], unresolved('_P = "@m//a/"\nx = _P + "b:b"\n', "m/x/defs.bzl")),
+        ("a package that is no package but starts some", ["//a"], unresolved('_P = "//a"\n')),
+        ("a join with a piece of a label", ["'/'.join(['@m//a', 'b:b'])", "@m//a"], unresolved('x = "/".join(["@m//a", "b:b"])\n', "m/x/defs.bzl")),
+        ("but not a label of test data that starts no package, nor lines of text", [], unresolved('x = ["//base", "//q"]\ny = "\\n".join(["// a comment", "z"])\n', "m/x/defs.bzl")),
+        ("a .bzl label whose name code fills in reads its package", {"m/a/a.txt"}, bzl_reads('def x(name):\n    native.filegroup(name = name, srcs = ["@m//a:%s" % "a"])\n')),
+        ("a .bzl label whose package code finishes reads every package below its start", {"m/a/a.txt", "m/a/d/d.txt"}, bzl_reads('def x(name):\n    native.filegroup(name = name, srcs = ["@m//a/{}:a".format("d")])\n')),
+        ("a .bzl prefix that `+` finishes reads every package below it", {"m/a/a.txt", "m/a/d/d.txt"}, bzl_reads('def x(name):\n    native.filegroup(name = name, srcs = ["@m//a/" + "x:y"])\n')),
+        ("a module that a .bazelrc of the workspace takes from this repository", "m", r.Graph(["m/MODULE.bazel", "m/e2e/s/MODULE.bazel", "m/e2e/s/.bazelrc.checkout"], {"m/MODULE.bazel": 'module(name = "m")\n', "m/e2e/s/MODULE.bazel": 'bazel_dep(name = "m", version = "1")\n', "m/e2e/s/.bazelrc.checkout": "common --override_module=m=../..\n"}.get).repos("m/e2e/s").get("m")),
+        ("a part that reaches a file of `by_hand` reads what the entry says", [("w.yaml", "j", "zz")], [x[:3] for x in r.lacking(graph, Inputs(["e2e"]), jobs, {"w.yaml": {"j": {}}}, {"w.yaml": "m"}, hand) if x[2] == "zz"]),
+        ("unless the part declares it", [], [x for x in r.lacking(graph, Inputs(["zz"]), jobs, {"w.yaml": {"j": {}}}, {"w.yaml": "m"}, hand) if x[2] == "zz"]),
+        ("`by_hand` lists each label, not its file", 1, len(r.hand_problems(found, {"m/x.bzl": {"//a/": {"reads": [], "why": "x"}}}))),
+        ("`by_hand` lists no label that is gone, and says what each reads", 2, len(r.hand_problems(found[:1], {"m/x.bzl": {"//a/": {"why": "x"}, "//c/": {"reads": [], "why": "x"}}}))),
     ]
     return [f"reads: {what}: wanted {wanted}, got {got}" for what, wanted, got in cases if got != wanted]
 

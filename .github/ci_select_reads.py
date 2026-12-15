@@ -49,6 +49,90 @@ def walk(node):
         todo.extend(ast.iter_child_nodes(n))
 
 
+def literal(node, env):
+    """The value of a Starlark expression made of literals, names of `env` and the few operations that name targets: `+`,
+    `%`, comparisons, `not`/`and`/`or`, subscripts and slices, len(), and the str methods format, replace and the like. It
+    runs no code: anything else raises ValueError."""
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        if node.id in env:
+            return env[node.id]
+        if node.id in ("True", "False", "None"):
+            return {"True": True, "False": False, "None": None}[node.id]
+        raise ValueError(node.id)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        items = [literal(e, env) for e in node.elts]
+        return tuple(items) if isinstance(node, ast.Tuple) else items
+    if isinstance(node, ast.Dict):
+        return {literal(k, env): literal(v, env) for k, v in zip(node.keys, node.values)}
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        left, right = literal(node.left, env), literal(node.right, env)
+        if isinstance(node.op, ast.Add) and type(left) is type(right) and isinstance(left, (str, list, tuple, int)):
+            return left + right
+        if isinstance(node.op, ast.Mod) and isinstance(left, str):
+            return left % (right if isinstance(right, tuple) else (right,))
+        raise ValueError("operands")
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.Not, ast.USub)):
+        value = literal(node.operand, env)
+        return (not value) if isinstance(node.op, ast.Not) else -value
+    if isinstance(node, ast.BoolOp):
+        values = [literal(v, env) for v in node.values]
+        return all(values) if isinstance(node.op, ast.And) else any(values)
+    if isinstance(node, ast.Compare) and len(node.ops) == 1:
+        a, b = literal(node.left, env), literal(node.comparators[0], env)
+        ops = {ast.Eq: a == b, ast.NotEq: a != b} if not isinstance(node.ops[0], (ast.In, ast.NotIn)) else {ast.In: a in b, ast.NotIn: a not in b}
+        if type(node.ops[0]) in ops:
+            return ops[type(node.ops[0])]
+        raise ValueError("comparison")
+    if isinstance(node, ast.IfExp):
+        return literal(node.body if literal(node.test, env) else node.orelse, env)
+    if isinstance(node, ast.Subscript):
+        value = literal(node.value, env)
+        if isinstance(node.slice, ast.Slice):
+            parts = [literal(x, env) if x is not None else None for x in (node.slice.lower, node.slice.upper, node.slice.step)]
+            return value[slice(*parts)]
+        return value[literal(node.slice, env)]
+    if isinstance(node, ast.Call) and not node.keywords and isinstance(node.func, ast.Name) and node.func.id in ("len", "str"):
+        (arg,) = [literal(a, env) for a in node.args]
+        return len(arg) if node.func.id == "len" else str(arg)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        target = literal(node.func.value, env)
+        method = node.func.attr
+        allowed = {str: ("format", "replace", "lower", "upper", "strip", "lstrip", "rstrip", "removeprefix", "removesuffix", "split"), dict: ("items", "keys", "values")}
+        if method in allowed.get(type(target), ()):
+            args = [literal(a, env) for a in node.args]
+            kwargs = {k.arg: literal(k.value, env) for k in node.keywords if k.arg}
+            out = getattr(target, method)(*args, **kwargs)
+            return list(out) if isinstance(target, dict) else out
+    raise ValueError(type(node).__name__)
+
+
+def comprehend(generators, env):
+    """The scopes that the `for` and `if` clauses of a comprehension make, each a copy of env with the loop's names."""
+    scopes = [dict(env)]
+    for gen in generators:
+        following = []
+        for scope in scopes:
+            for item in literal(gen.iter, scope):
+                inner = dict(scope)
+                bind(gen.target, item, inner)
+                if all(literal(cond, inner) for cond in gen.ifs):
+                    following.append(inner)
+        scopes = following
+    return scopes
+
+
+def bind(target, value, scope):
+    if isinstance(target, ast.Name):
+        scope[target.id] = value
+    elif isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) == len(value):
+        for t, v in zip(target.elts, value):
+            bind(t, v, scope)
+    else:
+        raise ValueError("target")
+
+
 def is_load(stmt):
     return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name) and stmt.value.func.id == "load" and bool(stmt.value.args) and isinstance(stmt.value.args[0], ast.Constant)
 
@@ -104,6 +188,12 @@ class Graph:
             p = re.search(r"\bpath\s*=\s*\"([^\"]+)\"", m[1])
             if n and p:
                 out[names.get(n[1], n[1])] = posixpath.normpath(posixpath.join(workspace, p[1]))
+        # --override_module in a .bazelrc of the workspace (.bazelrc.checkout takes the sibling rules_dart/ for a module
+        # whose MODULE.bazel names the registry's); a relative path is from the workspace, where Bazel runs
+        for rc in sorted(p for p in self.paths if posixpath.dirname(p) == workspace and posixpath.basename(p).startswith(".bazelrc")):
+            for m in re.finditer(r"^[^#\n]*--override_module[= ]([\w.+-]+)=(\S+)", self.text(rc), re.M):
+                if not m[2].startswith(("/", "%", "~")):
+                    out[names.get(m[1], m[1])] = posixpath.normpath(posixpath.join(workspace, m[2]))
         own = re.search(r"\bmodule\(\s*name\s*=\s*\"([^\"]+)\"", text)
         if own:
             out[own[1]] = workspace
@@ -144,6 +234,8 @@ class Graph:
                     continue  # another module: its files are not in this repository
             else:
                 base = workspace
+            if pkg.endswith("/") and name is None:
+                pkg += "..."  # a package that code finishes: every package below what is written
             if pkg == "..." or pkg.endswith("/..."):
                 top = posixpath.normpath(posixpath.join(base, pkg[:-3])) if pkg[:-3].strip("/") else base
                 out += [("pkg", p) for p in self.packages if (p == top or p.startswith(top + "/")) and self.workspace_of(p) == base and not self.ignored(base, p[len(base) + 1:])]
@@ -280,16 +372,13 @@ class Graph:
         if not calls or len(exprs) != len(calls):
             return None
         env, names = self.constants(tree, package), []
-        for expr in exprs:
-            probe = ast.fix_missing_locations(ast.Expression(ast.ListComp(elt=expr, generators=comp.generators)))
-            try:
-                got = eval(compile(probe, "<BUILD>", "eval"), {"__builtins__": {"len": len, "str": str}}, dict(env))  # literals only
-            except Exception:  # noqa: BLE001 - glob(), a name this parse does not know: every target of the package
-                return None
-            if not all(isinstance(n, str) for n in got):
-                return None
-            names += got
-        return names
+        try:
+            for scope in comprehend(comp.generators, env):
+                for expr in exprs:
+                    names.append(literal(expr, scope))
+        except (ValueError, TypeError, KeyError, IndexError):  # glob(), a name this parse does not know: every target
+            return None
+        return names if all(isinstance(n, str) for n in names) else None
 
     @staticmethod
     def glob_pattern(pattern):
@@ -315,11 +404,18 @@ class Graph:
         workspace, tree, nodes = self.workspace(path), self.parsed(path), []
         strings = [n.value for n in walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)] if tree else re.findall(r"\"([^\"\n]*)\"", self.text(path))
         for s in strings:
-            if WHOLE_LABEL.fullmatch(s):
+            if WHOLE_LABEL.fullmatch(s) or self.started(s):
                 nodes += self.resolve(s, workspace, None, path)
         for s in re.findall(r"load\(\s*\"([^\"]+)\"", self.text(path)):
             nodes += [n for n in self.resolve(s, workspace, posixpath.dirname(path)) if n[0] == "file"]
         return nodes
+
+    @staticmethod
+    def started(text):
+        """A label that code fills in and whose package code does not write all of: "//pkg:%s", "//pkg/x_{}:y". One with a
+        package of holes alone is a label of data ("//%s:%s" % (ctx.label.package, ...)) or one that unresolved() fails on."""
+        m = PLACEHELD.fullmatch(text)
+        return bool(m and HOLE.search(text) and (not HOLE.search(m[2]) or HOLE.split(m[2])[0].rpartition("/")[0]))
 
     def own_spelling(self, path):
         """(strings, files it loads) of one file; a BUILD file spells the names of all its targets, so its own do not count."""
@@ -404,11 +500,13 @@ class Graph:
     def unresolved(self):
         """[(path, line, text)] of the labels in BUILD, .bzl and MODULE.bazel files whose package code puts together: a
         string like "//pkg/" or "@rules_x//pkg/" that `+` extends, or one whose package `%`, `.format()` or an f-string
-        fills in. The check cannot tell which packages those name, so it fails on them. Not counted: a name that code finishes
-        ("//pkg:" + name, "//pkg:%s"; every target of the package counts), a label written out from its parts alone
-        ("//%s:%s"), and a repository that code names or that is not a module of this repository."""
+        fills in; any string of a label of this repository whose package ends in "/" or, without a ":name", is no package
+        (a prefix kept in a name, `_P = "//pkg/"`); and a join() of pieces one of which holds "//". The check cannot tell
+        which packages those name, so it fails on them. Not counted: a string that starts no package (a label of test
+        data, "//base"); a join of lines of text ("// a comment"); a name that code finishes ("//pkg:" + name,
+        "//pkg:%s"; every target of the package counts), a label written out from its parts alone ("//%s:%s"), and a
+        repository that code names or that is not a module of this repository."""
         local = {name for w in self.workspaces for name in self.repos(w)}
-        out = []
 
         def package_built(text, extended):
             m = PLACEHELD.fullmatch(text)
@@ -421,11 +519,31 @@ class Graph:
                 return False  # written out from parts alone
             return bool(HOLE.search(pkg)) or (extended and name is None)
 
+        def prefix(text, path):
+            m = None if "..." in text else LABEL.fullmatch(text)
+            if not m or not m[2]:
+                return False
+            workspace = self.workspace(path)
+            base = self.repos(workspace).get(m[1].lstrip("@")) if m[1] else workspace
+            if base is None or m[3] is not None:
+                return False
+            folder = posixpath.join(base, m[2])
+            if not m[2].endswith("/") and posixpath.normpath(folder) in self.packages or self.ignored(base, m[2].rstrip("/")):
+                return False
+            return any(p.startswith(folder) for p in self.packages)  # a prefix of packages; "//x" that is no start of any names none
+
+        found = set()
         for path in sorted(self.paths):
             if not (posixpath.basename(path) in (*BUILD, "MODULE.bazel") or path.endswith(".bzl")):
                 continue
             tree = self.parsed(path)
+            pieces = {id(v) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr) for v in n.values} if tree else set()
             for n in ast.walk(tree) if tree else []:
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in pieces and prefix(n.value, path):
+                    found.add((path, n.lineno, n.value))
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "join" and n.args and isinstance(n.args[0], (ast.List, ast.Tuple)):
+                    if any(isinstance(e, ast.Constant) and isinstance(e.value, str) and re.fullmatch(r"\S*//\S*", e.value) and "://" not in e.value for e in n.args[0].elts):
+                        found.add((path, n.lineno, ast.unparse(n)))
                 texts = []
                 if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
                     texts = [(side.value, True) for side in (n.left, n.right) if isinstance(side, ast.Constant) and isinstance(side.value, str)]
@@ -437,8 +555,8 @@ class Graph:
                     texts = [("".join(v.value if isinstance(v, ast.Constant) else "{}" for v in n.values), False)]
                 for text, extended in texts:
                     if package_built(text, extended):
-                        out.append((path, n.lineno, text))
-        return out
+                        found.add((path, n.lineno, text))
+        return sorted(found)
 
     def why(self, path):
         """The chain of nodes through which the last closure reached a file."""
@@ -576,8 +694,10 @@ def starts(graph, job, row, module):
     return [n for n in nodes if n not in removed], spaces
 
 
-def lacking(graph, inputs, workflows, parts, files):
-    """[(workflow, part, area, an example path, the chain to it)] for each area that a part reads and does not declare."""
+def lacking(graph, inputs, workflows, parts, files, by_hand=None):
+    """[(workflow, part, area, an example path, the chain to it)] for each area that a part reads and does not declare.
+    by_hand ({path: {label: {"reads": [area]}}}) says what the labels that the check cannot resolve read: every part
+    that reaches the path reads those areas too."""
     import fnmatch
 
     out = []
@@ -593,9 +713,26 @@ def lacking(graph, inputs, workflows, parts, files):
                 by_area = {}
                 for path in sorted(read):
                     by_area.setdefault(inputs.area(path), path)
+                    for entry in (by_hand or {}).get(path, {}).values():
+                        for area in entry["reads"]:
+                            by_area.setdefault(area, path)
                 for area, path in sorted(by_area.items()):
                     if area != "*" and not any(fnmatch.fnmatchcase(area, w) for w in have):
                         out.append((workflow, part, area, path, graph.why(path)))
+    return out
+
+
+def hand_problems(found, by_hand):
+    """The problems of `by_hand` ({path: {label: {"reads": [area], "why": text}}}) against unresolved() (`found`): each
+    label that the check cannot resolve is listed with what it reads, and each entry names one."""
+    have = {(path, text) for path, _, text in found}
+    out = [f"{path}:{line}: can't resolve the label `{text}`: write it whole, or declare what it names by hand under `by_hand` in ci-inputs.json (its file, the label, the areas it reads)" for path, line, text in found if text not in by_hand.get(path, {})]
+    for path, labels in by_hand.items():
+        for text, entry in labels.items():
+            if (path, text) not in have:
+                out.append(f"`by_hand` lists `{text}` in {path}, which is no label there that the check can't resolve")
+            if not isinstance(entry, dict) or not isinstance(entry.get("reads"), list) or not entry.get("why"):
+                out.append(f"`by_hand` lists `{text}` in {path} without the areas it reads (`reads`, a list) and `why`")
     return out
 
 
@@ -623,7 +760,7 @@ def graph_of(root, files=None):
             if line:
                 meta, path = line.split("\t", 1)
                 files[path] = " ".join(meta.split()[:2])
-    wanted = {p: m.split()[1] for p, m in files.items() if posixpath.basename(p) in (*BUILD, "MODULE.bazel", ".bazelignore", "e2e.yaml") or p.endswith((".bzl", ".sh", ".bash", ".py", ".ps1"))}
+    wanted = {p: m.split()[1] for p, m in files.items() if posixpath.basename(p) in (*BUILD, "MODULE.bazel", ".bazelignore", "e2e.yaml") or posixpath.basename(p).startswith(".bazelrc") or p.endswith((".bzl", ".sh", ".bash", ".py", ".ps1"))}
     blobs = sorted(set(wanted.values()))
     out = subprocess.run(["git", "-C", root, "cat-file", "--batch"], input="\n".join(blobs).encode() + b"\n", check=True, capture_output=True).stdout
     texts, pos = {}, 0
