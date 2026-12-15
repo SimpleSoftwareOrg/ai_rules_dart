@@ -58,6 +58,7 @@ import 'test_runner_workspace.dart' as staging;
 /// test.log, and the launcher exits with the VM even if the test leaked a
 /// process that holds those streams open.
 Future<void> main(List<String> args) async {
+  labMark('launcher');
   final Map<String, String> env = Platform.environment;
   final String? dartKey = env['RULES_DART_DART'];
   final String? dillKey = env['RULES_DART_DILL'];
@@ -353,10 +354,12 @@ Future<int> _runUnderRunner({
     includeParentEnvironment: false,
     mode: ProcessStartMode.inheritStdio,
   );
+  labMark('vm-started');
   final CoverageSession? session = coverage == null
       ? null
       : CoverageSession.attach(coverage, vmProcess, runnerIsRoot: true);
   final int suiteCode = await _waitForSuite(vmProcess, combined: pre.combined);
+  labMark('vm-exited');
   // The suite's code is mapped onto Bazel's first, so a coverage failure is
   // never hidden by the "no test ran" tolerance.
   final int code = _finishSuiteRun(
@@ -365,7 +368,9 @@ Future<int> _runUnderRunner({
     testPath: source.testPath,
     env: env,
   );
-  return session == null ? code : await session.finish(code);
+  final int last = session == null ? code : await session.finish(code);
+  labMark('end');
+  return last;
 }
 
 /// The directory the VM runs in: [base] (the workspace's runfiles, `null` for

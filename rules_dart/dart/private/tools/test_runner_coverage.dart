@@ -44,6 +44,9 @@ const _connectTimeout = Duration(seconds: 30);
 /// How long collection may take to finish once the VM has exited.
 const _finishTimeout = Duration(seconds: 60);
 
+void labMark(String what) =>
+    stderr.writeln('LABMARK $what ${DateTime.now().microsecondsSinceEpoch}');
+
 /// The failure of a coverage run, with the message that names what failed.
 class CoverageFailure implements Exception {
   CoverageFailure(this.message);
@@ -548,6 +551,7 @@ class CoverageSession {
     final String? error = result.error;
     if (error != null) return _failed(vmCode, error);
     File(_config.output).writeAsStringSync(result.lcov);
+    labMark('lcov-written');
     return vmCode;
   }
 
@@ -604,12 +608,14 @@ Future<_Collected> _collectFrom(
       File(config.serviceInfoPath),
       exited,
     );
+    labMark('uri');
     final problems = <String>[];
     final _CollectorService service = await _connect(
       uri,
       skipRootGroup: runnerIsRoot,
       libraryFilters: _libraryFilters(inputs, scope),
     );
+    labMark('connected');
     final Stdout realStderr = stderr;
     final Map<String, dynamic> json = await IOOverrides.runZoned(
       () => collect(
@@ -624,6 +630,7 @@ Future<_Collected> _collectFrom(
       ),
       stderr: () => _ErrorTap(realStderr, problems),
     );
+    labMark('collected');
     return (json: json, problems: problems, inputs: inputs);
   } on CoverageFailure catch (e) {
     return (json: null, problems: [e.message], inputs: null);
@@ -677,7 +684,9 @@ class _CollectorService extends VmService {
     List<String>? libraryFilters,
     List<String>? librariesAlreadyCompiled,
   }) async {
+    labMark('report-ask');
     if (skipRootGroup && await _inRootGroup(isolateId)) {
+      labMark('report-skipped-root');
       return SourceReport(ranges: [], scripts: []);
     }
     final SourceReport report = await super.getSourceReport(
@@ -691,6 +700,7 @@ class _CollectorService extends VmService {
       libraryFilters: libraryFilters ?? this.libraryFilters,
       librariesAlreadyCompiled: librariesAlreadyCompiled,
     );
+    labMark('report-got-${report.scripts?.length ?? 0}-scripts');
     for (final ScriptRef script in report.scripts ?? const []) {
       _askAhead(isolateId, script.id);
     }
