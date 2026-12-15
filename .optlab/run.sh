@@ -18,8 +18,9 @@ first() { # tests on v-nodevc passed in 49455996621 (85/85 of //dart/tests, e2e 
 sizes() {
   local v d; for v in pm pn; do
     (cd "$T/$v" && bazel run --script_path="$T/rs-$v" //tests:t0_test > /dev/null 2>&1)
-    d="$(cd "$T/$v" && bazel info bazel-bin 2>/dev/null)/tests/t0_test.runfiles"
-    [ -d "$d" ] || { echo "no runfiles tree $d: $(ls "$(dirname "$d")" | grep '^t0_test' | tr '\n' ' ')"; return 1; }
+    d="$(cd "$T/$v" && bazel info execution_root 2>/dev/null)/$(cd "$T/$v" && bazel cquery //tests:t0_test --output=files 2>/dev/null | grep -v '\.' | head -1).runfiles"
+    [ -d "$d" ] || d=$(find -L "$(cd "$T/$v" && bazel info output_path 2>/dev/null)" -maxdepth 5 -type d -name 't0_test.runfiles' | head -1)
+    [ -d "$d" ] || { echo "no runfiles tree for t0_test: $(cd "$T/$v" && bazel cquery //tests:t0_test --output=files 2>/dev/null | tr '\n' ' ')"; return 1; }
     echo "$v: runfiles of //tests:t0_test: $(find -L "$d" -type f | wc -l) files, $(du -shL "$d" | cut -f1); SDK part: $(find -L "$d" -path '*dart_linux-x64*' -type f | wc -l) files, $(du -shLc $(find -L "$d" -path '*dart_linux-x64*' -type f) | tail -1 | cut -f1)" | tee -a "$SUM"
     find -L "$d" -path '*dart_linux-x64*' -type f -exec du -kL {} + | sort -rn | sed "s|$d/||; s/^/    /"
     echo "$d" > "$T/rf-$v"
