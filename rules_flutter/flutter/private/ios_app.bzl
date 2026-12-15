@@ -234,7 +234,8 @@ def _ios_build_frameworks(name, application, patching, backend, engine, registra
         apple_dynamic_framework_import(
             name = "__%s_app_bundle" % name,
             framework_imports = ["__%s_app_framework" % name],
-            bundle_only = select({Label("@rules_flutter//flutter/private:dbg"): True, "//conditions:default": False}),
+            # optlab: embed without linking in every mode (the engine dlopens App.framework/App).
+            bundle_only = True,
             tags = internal_tags,
         )
 
