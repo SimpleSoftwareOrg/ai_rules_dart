@@ -25,9 +25,10 @@ first() {
   git -C "$HEAD" worktree add --detach "$T/r-nine" origin/optlab/L3/all9 > /dev/null
   binws ba "$BASE"; binws bb "$HEAD"; binws bc "$T/r-launcher"
 }
-rfdir() { # WS TARGET: the runfiles tree of //bin:TARGET's launcher
-  local b; b="$(cd "$T/$1" && bazel info bazel-bin 2>/dev/null)/bin"; ls -d "$b/$2".runfiles "$b/$2".*.runfiles 2>/dev/null | head -1
-  [ -n "$(ls -d "$b/$2".runfiles "$b/$2".*.runfiles 2>/dev/null | head -1)" ] || { echo "no runfiles tree for $2 in $b: $(ls "$b" | grep "^$2" | tr '\n' ' ')" >&2; return 1; }
+rfdir() { # WS TARGET: the runfiles tree of //bin:TARGET's launcher; `bazel build` leaves none, `bazel run` makes it
+  local b; (cd "$T/$1" && bazel run --script_path="$T/rs-$1-$2" "//bin:$2" > /dev/null 2>&1) || { echo "bazel run --script_path //bin:$2 failed in $1" >&2; return 1; }
+  b="$(cd "$T/$1" && bazel info bazel-bin 2>/dev/null)/bin"
+  ls -d "$b/$2".sh.runfiles "$b/$2".runfiles 2>/dev/null | head -1 | grep . || { echo "no runfiles tree for $2 in $b: $(ls "$b" | grep "^$2" | tr '\n' ' ')" >&2; return 1; }
 }
 runfiles() {
   local v d; for v in ba bb; do
