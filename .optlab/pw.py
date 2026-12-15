@@ -23,7 +23,9 @@ ALLOW = "config: {wasmAllowList: {blink: true, gecko: true, webkit: true}, verbo
 tmp = tempfile.mkdtemp()
 def variant(name, d, cfg):
     if cfg == "default": return d
-    v = os.path.join(tmp, f"{name}-{cfg}"); shutil.copytree(d, v)
+    v = os.path.join(tmp, f"{name}-{cfg}")
+    if os.path.isdir(v): return v
+    shutil.copytree(d, v)
     p = os.path.join(v, "flutter_bootstrap.js"); s = open(p).read(); i = s.rfind("_flutter.loader.load({")
     assert i >= 0, "no _flutter.loader.load({ in " + p
     i += len("_flutter.loader.load({"); open(p, "w").write(s[:i] + ALLOW + s[i:]); return v
