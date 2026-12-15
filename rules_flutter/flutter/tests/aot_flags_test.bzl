@@ -16,7 +16,7 @@ properties every public path must keep:
   kind-changing, or unknown flag fails analysis naming the flag;
   `--save-obfuscation-map` and `--save-debugging-info` fail naming
   `obfuscate` and `split_debug_info` instead.
-- With `obfuscate`, gen_snapshot writes a declared `<name>.obfuscation_map.json`
+- With `obfuscate`, gen_snapshot writes a declared `<name>.<platform>-<arch>.obfuscation_map.json`
   exposed through the `obfuscation_map` output group (and
   `FlutterApplicationInfo.obfuscation_map`); without it no map exists.
 - `--no-strip` without `obfuscate` strips nothing and reports
@@ -30,11 +30,14 @@ properties every public path must keep:
   target does.
 """
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load("//flutter/private:flutter_android_application.bzl", "flutter_android_bundle")
+load("//flutter/private:flutter_aot_compile.bzl", "aot_target_platform_arch")
 load("//flutter/private:flutter_aot_target.bzl", "flutter_aot_target")
 load("//flutter/private:flutter_application.bzl", "flutter_application")
+load("//flutter/private/android_model:rules.bzl", "rdf_output_group")
 
 visibility(["//flutter/tests/..."])
 
@@ -261,10 +264,103 @@ def _android_arm64_flags_test_impl(ctx):
         asserts.equals(env, 0, _count(argv, flag), "%s is for armeabi-v7a only, got %s" % (flag, argv))
     return analysistest.end(env)
 
+def _assert_split_output_names(env, tut, expected_symbols_basename, expected_map_basename, check_provider = False):
+    """Asserts debug_info, obfuscation_map, and argv carry the expected basenames."""
+    argv = _aot_argv(env)
+    debug_files = tut[OutputGroupInfo].debug_info.to_list()
+    asserts.equals(env, 1, len(debug_files), "expected one debug_info file, got %s" % (debug_files,))
+    if debug_files:
+        asserts.equals(env, expected_symbols_basename, debug_files[0].basename)
+        save_debug = [a.split("=", 1)[1] for a in argv if a.startswith("--save-debugging-info=")]
+        asserts.equals(env, [debug_files[0].path], save_debug)
+    map_files = tut[OutputGroupInfo].obfuscation_map.to_list()
+    asserts.equals(env, 1, len(map_files), "expected one obfuscation_map file, got %s" % (map_files,))
+    if map_files:
+        asserts.equals(env, expected_map_basename, map_files[0].basename)
+        save_map = [a.split("=", 1)[1] for a in argv if a.startswith("--save-obfuscation-map=")]
+        asserts.equals(env, [map_files[0].path], save_map)
+        if check_provider:
+            asserts.equals(env, expected_map_basename, tut[FlutterApplicationInfo].obfuscation_map.basename)
+
+def _platform_outputs_test_impl(ctx):
+    """Checks debug_info and obfuscation_map basenames for one configured target platform."""
+    env = analysistest.begin(ctx)
+    _assert_split_output_names(
+        env,
+        analysistest.target_under_test(env),
+        ctx.attr.expected_symbols,
+        ctx.attr.expected_map,
+        check_provider = ctx.attr.check_provider,
+    )
+    return analysistest.end(env)
+
+def _multi_abi_filegroup_test_impl(ctx):
+    """Checks a multi-ABI filegroup exposes one file per ABI with distinct basenames."""
+    env = analysistest.begin(ctx)
+    files = analysistest.target_under_test(env)[DefaultInfo].files.to_list()
+    basenames = sorted([f.basename for f in files])
+    expected = sorted(ctx.attr.expected_basenames)
+    asserts.equals(env, expected, basenames)
+    asserts.equals(env, len(expected), len({b: True for b in basenames}), "expected distinct basenames, got %s" % (basenames,))
+    return analysistest.end(env)
+
+def _make_platform_outputs_test(platform_label):
+    return analysistest.make(
+        _platform_outputs_test_impl,
+        attrs = {
+            "expected_symbols": attr.string(mandatory = True),
+            "expected_map": attr.string(mandatory = True),
+            "check_provider": attr.bool(default = False),
+        },
+        config_settings = _FASTBUILD | {"//command_line_option:platforms": str(Label(platform_label))},
+    )
+
 _FASTBUILD = {
     "//command_line_option:compilation_mode": "fastbuild",
     str(Label("//flutter:profile")): False,
 }
+
+_android_arm_outputs_test = _make_platform_outputs_test("//flutter/platforms:android_arm")
+_android_arm64_outputs_test = _make_platform_outputs_test("//flutter/platforms:android_arm64")
+_android_x64_outputs_test = _make_platform_outputs_test("//flutter/platforms:android_x64")
+_linux_x64_outputs_test = _make_platform_outputs_test("//flutter/platforms:linux_x64")
+
+_multi_abi_filegroup_test = analysistest.make(
+    _multi_abi_filegroup_test_impl,
+    attrs = {
+        "expected_basenames": attr.string_list(mandatory = True),
+    },
+    config_settings = _FASTBUILD,
+)
+
+def _aot_target_platform_arch_test_impl(ctx):
+    """Covers stock `<platform>-<arch>` formatting across Android, Linux, Windows, iOS, and macOS."""
+    env = unittest.begin(ctx)
+    cases = [
+        (("android", False, False, True), "android-arm"),
+        (("android", True, False, False), "android-arm64"),
+        (("android", False, True, False), "android-x64"),
+        (("linux", False, True, False), "linux-x64"),
+        (("linux", True, False, False), "linux-arm64"),
+        (("windows", False, True, False), "windows-x64"),
+        (("windows", True, False, False), "windows-arm64"),
+        (("ios", True, False, False), "ios-arm64"),
+        (("ios", False, True, False), "ios-x86_64"),
+        (("macos", True, False, False), "darwin-arm64"),
+        (("macos", False, True, False), "darwin-x86_64"),
+        (("", True, False, False), ""),
+        (("linux", False, False, False), ""),
+    ]
+    for (os_name, is_arm64, is_x86_64, is_arm), expected in cases:
+        asserts.equals(
+            env,
+            expected,
+            aot_target_platform_arch(os_name, is_arm64, is_x86_64, is_arm),
+            "mismatch for (%s, arm64=%s, x86_64=%s, arm=%s)" % (os_name, is_arm64, is_x86_64, is_arm),
+        )
+    return unittest.end(env)
+
+_aot_target_platform_arch_test = unittest.make(_aot_target_platform_arch_test_impl)
 
 # `-c opt`: the mode whose default strips, so `--no-strip` observably
 # disables stripping (in fastbuild nothing strips either way).
@@ -427,6 +523,47 @@ def aot_flags_test_suite(name):
         obfuscate = True,
         tags = ["manual"],
     )
+    flutter_application(
+        name = "_flags_application_obf_split",
+        package_name = _PACKAGE,
+        main = _MAIN,
+        obfuscate = True,
+        split_debug_info = True,
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = "_flags_application_obf_split_second",
+        package_name = _PACKAGE,
+        main = _MAIN,
+        obfuscate = True,
+        split_debug_info = True,
+        tags = ["manual"],
+    )
+    for abi in ("armeabi-v7a", "arm64-v8a", "x86_64"):
+        bundle_name = "_flags_android_bundle_" + abi.replace("-", "_")
+        flutter_android_bundle(
+            name = bundle_name,
+            application = ":_flags_application_obf_split",
+            android_abi = abi,
+            tags = ["manual"],
+        )
+        for group in ("debug_info", "obfuscation_map"):
+            rdf_output_group(
+                name = "%s_%s" % (bundle_name, group),
+                src = ":" + bundle_name,
+                group = group,
+                optional = True,
+                tags = ["manual"],
+            )
+    for group in ("debug_info", "obfuscation_map"):
+        native.filegroup(
+            name = "_flags_android_3abi_" + group,
+            srcs = [
+                ":_flags_android_bundle_%s_%s" % (abi.replace("-", "_"), group)
+                for abi in ("armeabi-v7a", "arm64-v8a", "x86_64")
+            ],
+            tags = ["manual"],
+        )
     flutter_application(
         name = "_flags_application_plain",
         package_name = _PACKAGE,
@@ -676,6 +813,92 @@ def aot_flags_test_suite(name):
         target_compatible_with = HOST_COMPATIBLE,
     )
 
+    _android_arm_outputs_test(
+        name = name + "_aot_target_android_arm_outputs",
+        target_under_test = ":_flags_obf_split_target",
+        expected_symbols = "_flags_obf_split_target.android-arm.symbols",
+        expected_map = "_flags_obf_split_target.android-arm.obfuscation_map.json",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _android_arm64_outputs_test(
+        name = name + "_aot_target_android_arm64_outputs",
+        target_under_test = ":_flags_obf_split_target",
+        expected_symbols = "_flags_obf_split_target.android-arm64.symbols",
+        expected_map = "_flags_obf_split_target.android-arm64.obfuscation_map.json",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _android_x64_outputs_test(
+        name = name + "_aot_target_android_x64_outputs",
+        target_under_test = ":_flags_obf_split_target",
+        expected_symbols = "_flags_obf_split_target.android-x64.symbols",
+        expected_map = "_flags_obf_split_target.android-x64.obfuscation_map.json",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _android_arm_outputs_test(
+        name = name + "_app_android_arm_outputs",
+        target_under_test = ":_flags_application_obf_split",
+        expected_symbols = "_flags_application_obf_split.android-arm.symbols",
+        expected_map = "_flags_application_obf_split.android-arm.obfuscation_map.json",
+        check_provider = True,
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _android_arm64_outputs_test(
+        name = name + "_app_android_arm64_outputs",
+        target_under_test = ":_flags_application_obf_split",
+        expected_symbols = "_flags_application_obf_split.android-arm64.symbols",
+        expected_map = "_flags_application_obf_split.android-arm64.obfuscation_map.json",
+        check_provider = True,
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _android_x64_outputs_test(
+        name = name + "_app_android_x64_outputs",
+        target_under_test = ":_flags_application_obf_split",
+        expected_symbols = "_flags_application_obf_split.android-x64.symbols",
+        expected_map = "_flags_application_obf_split.android-x64.obfuscation_map.json",
+        check_provider = True,
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _android_arm64_outputs_test(
+        name = name + "_app_second_android_arm64_outputs",
+        target_under_test = ":_flags_application_obf_split_second",
+        expected_symbols = "_flags_application_obf_split_second.android-arm64.symbols",
+        expected_map = "_flags_application_obf_split_second.android-arm64.obfuscation_map.json",
+        check_provider = True,
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _linux_x64_outputs_test(
+        name = name + "_app_linux_x64_outputs",
+        target_under_test = ":_flags_application_obf_split",
+        expected_symbols = "_flags_application_obf_split.linux-x64.symbols",
+        expected_map = "_flags_application_obf_split.linux-x64.obfuscation_map.json",
+        check_provider = True,
+        target_compatible_with = ["@platforms//os:linux"],
+    )
+    _multi_abi_filegroup_test(
+        name = name + "_android_3abi_debug_info",
+        target_under_test = ":_flags_android_3abi_debug_info",
+        expected_basenames = [
+            "_flags_application_obf_split.android-arm.symbols",
+            "_flags_application_obf_split.android-arm64.symbols",
+            "_flags_application_obf_split.android-x64.symbols",
+        ],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _multi_abi_filegroup_test(
+        name = name + "_android_3abi_obfuscation_map",
+        target_under_test = ":_flags_android_3abi_obfuscation_map",
+        expected_basenames = [
+            "_flags_application_obf_split.android-arm.obfuscation_map.json",
+            "_flags_application_obf_split.android-arm64.obfuscation_map.json",
+            "_flags_application_obf_split.android-x64.obfuscation_map.json",
+        ],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _aot_target_platform_arch_test(
+        name = name + "_platform_arch_unit",
+        size = "small",
+    )
+
     native.test_suite(
         name = name,
         tests = [
@@ -712,5 +935,16 @@ def aot_flags_test_suite(name):
             ":" + name + "_obfuscation_map",
             ":" + name + "_application_obfuscation_map",
             ":" + name + "_application_no_map",
+            ":" + name + "_aot_target_android_arm_outputs",
+            ":" + name + "_aot_target_android_arm64_outputs",
+            ":" + name + "_aot_target_android_x64_outputs",
+            ":" + name + "_app_android_arm_outputs",
+            ":" + name + "_app_android_arm64_outputs",
+            ":" + name + "_app_android_x64_outputs",
+            ":" + name + "_app_second_android_arm64_outputs",
+            ":" + name + "_app_linux_x64_outputs",
+            ":" + name + "_android_3abi_debug_info",
+            ":" + name + "_android_3abi_obfuscation_map",
+            ":" + name + "_platform_arch_unit",
         ],
     )

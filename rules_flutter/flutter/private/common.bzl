@@ -720,6 +720,10 @@ PLATFORM_CONSTRAINT_ATTRS = {
         doc = "x86_64 CPU constraint value, matched against the target platform alongside the OS.",
         default = "@platforms//cpu:x86_64",
     ),
+    "_armv7_constraint": attr.label(
+        doc = "ARMv7 CPU constraint value, matched against the target platform alongside the OS.",
+        default = "@platforms//cpu:armv7",
+    ),
 }
 
 # Target compatibility constraint for targets that only run on a host OS
@@ -869,7 +873,7 @@ FLUTTER_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
         default = False,
     ),
     "split_debug_info": attr.bool(
-        doc = "If True, extract debug info from the AOT output into a separate file. Produces a .symbols output alongside the AOT binary.",
+        doc = "If True, extract debug info from the AOT output into a separate file. Produces a <name>.<platform>-<arch>.symbols output alongside the AOT binary.",
         default = False,
     ),
     "extra_gen_snapshot_options": attr.string_list(
