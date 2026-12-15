@@ -1,0 +1,24 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 7225b38..4a7792b 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -226,6 +226,19 @@ Future<void> _runPersistentWorker(List<String> startupArgs) async {
+         skipEmptyLines: true,
+         keepMissingArg: true,
+       );
++      if (requestTiming != null) {
++        // optlab: name the request's output, count its inputs and summaries.
++        for (final String flag in const ['--out', '--stamp']) {
++          final int at = expandedArgs.indexOf(flag);
++          if (at >= 0 && at + 1 < expandedArgs.length) {
++            requestTiming.subject = expandedArgs[at + 1];
++            break;
++          }
++        }
++        requestTiming
++          ..fact('inputs', request.inputs.length)
++          ..fact('summaries', expandedArgs.where((String a) => a == '--summary').length);
++      }
+       final fs.ResourceProvider provider;
+       if (disableCache) {
+         provider = PhysicalResourceProvider.INSTANCE;

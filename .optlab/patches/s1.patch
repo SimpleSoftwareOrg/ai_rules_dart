@@ -1,0 +1,61 @@
+diff --git a/rules_dart/dart/private/aot_tool.bzl b/rules_dart/dart/private/aot_tool.bzl
+index 57a332155..5d8f30fa7 100644
+--- a/rules_dart/dart/private/aot_tool.bzl
++++ b/rules_dart/dart/private/aot_tool.bzl
+@@ -36,7 +36,13 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
+         fail(mismatch)
+     tool = getattr(ctx.executable, attr_name)
+     if target == None or DartCompileInfo not in target or target[DartCompileInfo].compile_mode != "aot-snapshot":
+-        return struct(executable = dart_sdk_info.dart, prefix = [tool.path], inputs = [tool, dart_sdk_info.dart])
++        return struct(
++            executable = dart_sdk_info.dart,
++            prefix = [tool.path],
++            inputs = [tool, dart_sdk_info.dart],
++            sdk_files = [sdk_files, dart_sdk_info.runtime_files],
++            runtime_files = [dart_sdk_info.runtime_files],
++        )
+     built_by = getattr(target[DartCompileInfo], "sdk_version", "")
+     if built_by and built_by != dart_sdk_info.version:
+         # A snapshot runs only on the runtime of the SDK that built it. A
+@@ -60,4 +66,4 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
+             dart_sdk_info.dart.path,
+             ctx.var.get("TARGET_CPU", "unknown"),
+         ))
+-    return struct(executable = runtime, prefix = [tool.path], inputs = [tool, runtime])
++    return struct(executable = runtime, prefix = [tool.path], inputs = [tool, runtime], sdk_files = [], runtime_files = [])
+diff --git a/rules_dart/dart/private/dart_analyze_summary_fallback.bzl b/rules_dart/dart/private/dart_analyze_summary_fallback.bzl
+index 7fad31565..a5864ed7a 100644
+--- a/rules_dart/dart/private/dart_analyze_summary_fallback.bzl
++++ b/rules_dart/dart/private/dart_analyze_summary_fallback.bzl
+@@ -83,11 +83,11 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
+         inputs = depset(
+             direct = launch.inputs + [sdk_summary] +
+                      ([baseline] if baseline != None else []),
+-            transitive = [staged.inputs, summaries, sdk_inputs] + session_inputs,
++            transitive = [staged.inputs, summaries] + launch.sdk_files + session_inputs,
+         ),
+         tools = depset(
+             direct = launch.inputs,
+-            transitive = [dart_sdk_info.runtime_files],
++            transitive = launch.runtime_files,
+         ),
+         outputs = [stamp, staged.dir],
+         mnemonic = mnemonic,
+diff --git a/rules_dart/dart/private/dart_analyzer_summary.bzl b/rules_dart/dart/private/dart_analyzer_summary.bzl
+index 7b5b5e9ae..6ad19a85c 100644
+--- a/rules_dart/dart/private/dart_analyzer_summary.bzl
++++ b/rules_dart/dart/private/dart_analyzer_summary.bzl
+@@ -1159,11 +1159,11 @@ def _summary_run_action(ctx, info, own_records, action, closure):
+         inputs = depset(
+             direct = launch.inputs + [sdk_summary] +
+                      action.srcs + action.uncovered_inputs,
+-            transitive = [dart_sdk_info.analyze_files, dart_sdk_info.runtime_files, summary_inputs],
++            transitive = launch.sdk_files + [summary_inputs],
+         ),
+         tools = depset(
+             direct = launch.inputs,
+-            transitive = [dart_sdk_info.runtime_files],
++            transitive = launch.runtime_files,
+         ),
+         outputs = [summary, digest, unused_inputs, action.stage],
+         unused_inputs_list = unused_inputs,
