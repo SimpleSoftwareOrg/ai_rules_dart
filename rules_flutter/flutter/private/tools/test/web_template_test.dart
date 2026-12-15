@@ -11,6 +11,64 @@ void main() {
   setUp(() => _tmp = Directory.systemTemp.createTempSync('web_template_test'));
   tearDown(() => _tmp.deleteSync(recursive: true));
 
+  group('define files', () {
+    test(
+      'each --define-file becomes its -D lines in place, before later -Ds',
+      () {
+        final file = File('${_tmp.path}/app.version.defines')
+          ..writeAsStringSync(
+            '-DFLUTTER_BUILD_NAME=1.2.3\n-DFLUTTER_BUILD_NUMBER=45\n',
+          );
+        expect(
+          expandDefineFiles([
+            'js',
+            '-Da=1',
+            '--define-file=${file.path}',
+            '-DFLUTTER_BUILD_NAME=x',
+            'main.dart',
+          ]),
+          [
+            'js',
+            '-Da=1',
+            '-DFLUTTER_BUILD_NAME=1.2.3',
+            '-DFLUTTER_BUILD_NUMBER=45',
+            '-DFLUTTER_BUILD_NAME=x',
+            'main.dart',
+          ],
+        );
+      },
+    );
+
+    test('an empty file adds nothing, and a value keeps its = and commas', () {
+      final empty = File('${_tmp.path}/empty.defines')..writeAsStringSync('');
+      final file = File('${_tmp.path}/v.defines')
+        ..writeAsStringSync('-DK=a=b,c\n');
+      expect(
+        expandDefineFiles([
+          'wasm',
+          '--define-file=${empty.path}',
+          '--define-file=${file.path}',
+        ]),
+        ['wasm', '-DK=a=b,c'],
+      );
+    });
+
+    test('a line that is not -DKEY=VALUE fails, naming the file', () {
+      final file = File('${_tmp.path}/bad.defines')
+        ..writeAsStringSync('FLUTTER_BUILD_NAME=1\n');
+      expect(
+        () => expandDefineFiles(['js', '--define-file=${file.path}']),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('bad.defines'),
+          ),
+        ),
+      );
+    });
+  });
+
   group('dart2js stable scheme', () {
     test(
       'snapshot args compile the entry and packages under org-dartlang-app across every root',

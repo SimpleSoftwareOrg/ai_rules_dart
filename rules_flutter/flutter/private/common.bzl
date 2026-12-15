@@ -230,7 +230,7 @@ def _kernel_registrant(ctx, target_platform, constant):
     registrant_location = app_scheme_location(registrant) if registrant else None
     return struct(registrant = registrant, location = registrant_location)
 
-def _kernel_compile_flags(ctx, flutter_sdk_info, track_widget_creation, mode, aot):
+def _kernel_compile_flags(ctx, flutter_sdk_info, track_widget_creation, mode, aot, version_defines = None):
     """Merge frontend flags and defines for a kernel compile."""
 
     # Collect extra frontend_server flags from build flag attrs.
@@ -246,6 +246,10 @@ def _kernel_compile_flags(ctx, flutter_sdk_info, track_widget_creation, mode, ao
     # the `-D`s, which win) and declare it as an input without reading it at
     # analysis. The modular compile reads it through `entry_dart_env`.
     define_flagfiles = [f for f in [entry_dart_env(ctx).flagfile] if f != None] if hasattr(ctx.attr, "dart_defines") else []
+
+    # The app's `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` (`make_kernel_inputs`), after its own file.
+    if version_defines != None:
+        define_flagfiles = define_flagfiles + [version_defines]
     mode_defines = ["dart.vm.profile=true"] if mode == "profile" else ["dart.vm.product=true"] if aot else []
     all_defines.extend(mode_defines)
 
@@ -282,7 +286,8 @@ def make_kernel_inputs(
         track_widget_creation = False,
         assets_dir = None,
         recorded_uses = None,
-        native_assets = []):
+        native_assets = [],
+        version_defines = None):
     """What else feeds the kernel compile besides sources and target.
 
     Args:
@@ -305,10 +310,13 @@ def make_kernel_inputs(
         native_assets: The resolved native asset list the manifest was
             written from; a debug entry module embeds the manifest when it
             is non-empty.
+        version_defines: Optional File of the app's `FLUTTER_BUILD_NAME`
+            and `FLUTTER_BUILD_NUMBER` defines (`app_version_outputs`), which
+            every compile of the app reads, after the target's own.
 
     Returns:
         A struct with `native_assets_manifest`, `track_widget_creation`,
-        `assets_dir`, `recorded_uses` and `native_assets`.
+        `assets_dir`, `recorded_uses`, `native_assets` and `version_defines`.
     """
     return struct(
         native_assets_manifest = native_assets_manifest,
@@ -316,6 +324,7 @@ def make_kernel_inputs(
         assets_dir = assets_dir,
         recorded_uses = recorded_uses,
         native_assets = native_assets,
+        version_defines = version_defines,
     )
 
 _CONSTANT_REGISTRANT_URI = "%s:///%s/plugin_registrant.dart" % (APP_SCHEME, AGENT_DIR)
@@ -441,7 +450,10 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
         plan.platform_dill,
         struct(files = files, twins = twins, flags = flags.extra_frontend) if files else None,
         native_assets = plan.native_assets_manifest if plan.native_assets else None,
-        fixes_up_flavour = fixes_up_flavour(ctx),
+        # The version defines are the app's environment too: `package:flutter`'s `appBuildName` reads them, so
+        # the app fixes its modules up for them (whether or not it shares them across flavours).
+        fixes_up_flavour = fixes_up_flavour(ctx) or plan.version_defines != None,
+        version_defines = plan.version_defines,
     )
 
     # An application still publishes its package config; a kernel target has none to give.
@@ -481,7 +493,7 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
     # A JIT debug kernel stages its registrant at the constant debug layout.
     constant = (not aot) and mode == "debug"
     reg = _kernel_registrant(ctx, target.target_platform, constant)
-    flags = _kernel_compile_flags(ctx, flutter_sdk_info, inputs.track_widget_creation, mode, aot)
+    flags = _kernel_compile_flags(ctx, flutter_sdk_info, inputs.track_widget_creation, mode, aot, inputs.version_defines)
 
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
     config_file = _run_kernel_compile(
@@ -502,6 +514,7 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
             native_assets = inputs.native_assets,
             recorded_uses = inputs.recorded_uses,
             assets_dir = inputs.assets_dir,
+            version_defines = inputs.version_defines,
             kernel_dill = kernel_dill,
             platform_dill = platform_dill,
         ),

@@ -137,7 +137,11 @@ def _version_pubspec_test_impl(ctx):
         asserts.true(env, _flag_value(argv, "--pubspec").endswith("/" + _PUBSPEC), "--pubspec in %s" % argv)
         asserts.equals(env, None, _flag_value(argv, "--build-name"))
         asserts.equals(env, None, _flag_value(argv, "--build-number"))
-        asserts.equals(env, [info.version_file], action.outputs.to_list())
+
+        # Beside the JSON, the version as Dart defines, which the app's compiles read (build_version_defines_test).
+        outputs = action.outputs.to_list()
+        asserts.equals(env, info.version_file, outputs[0])
+        asserts.equals(env, ["_version_pubspec_app.version.defines"], [f.basename for f in outputs[1:]])
     _assert_tool_version(env, "FlutterAssets", None, None)
     return analysistest.end(env)
 
