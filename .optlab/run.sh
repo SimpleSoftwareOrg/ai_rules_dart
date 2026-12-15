@@ -68,11 +68,46 @@ print(f"pairs {m}: A median {st.median([a for a, _ in p]):.1f} s, B median {st.m
       f"B-A median {st.median(dl):+.1f} s, B faster in {win}/{m}, sign p {pv:.3f}; A {[a for a, _ in p]} B {[b for _, b in p]}")
 EOF
 }
+
+# Task 3: hello_world with //flutter/settings:plugins_from_model `scope = "target"` (checkout m) against main (a).
+H=rules_flutter/e2e/hello_world; M="$SCR/v-pfm"; export H M
+hz() { local s="$1"; shift; local c="$1"; shift; local d="$BASE/$H"; [ "$s" = a ] || d="$M/$H"
+  (cd "$d" && bazel --output_base="$SCR/hw-$s" "$c" --repository_cache="$RC" --noshow_progress "$@"); }
+export -f hz
+pfm_counts() {
+  git -C "$HEAD" worktree add --detach "$M" "$(git -C "$BASE" rev-parse HEAD)" >/dev/null 2>&1
+  python3 - "$M/rules_flutter/flutter/settings/BUILD.bazel" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = '    name = "plugins_from_model",\n    build_setting_default = False,\n    scope = "universal",\n'
+assert s.count(old) == 1
+open(p, "w").write(s.replace(old, old.replace('"universal"', '"target"')))
+PY
+  git -C "$M" diff | tee "$OUT/m.patch"
+  for s in a m; do
+    hz $s build --nobuild //... >"$OUT/hw-$s.nobuild.log" 2>&1 || { tail -100 "$OUT/hw-$s.nobuild.log"; return 1; }
+    hz $s build --nobuild //... --define=lab=count >"$OUT/hw-$s.nobuild2.log" 2>&1 || { tail -100 "$OUT/hw-$s.nobuild2.log"; return 1; }
+    echo "$s: $(grep -E 'INFO: Analyzed' "$OUT/hw-$s.nobuild2.log")"
+    hz $s aquery --output=jsonproto 'deps(//...)' >"$SCR/hw-$s.aq.json" 2>"$OUT/hw-$s.aq.err" || { tail -50 "$OUT/hw-$s.aq.err"; return 1; }
+    python3 "$HEAD/.optlab/count.py" "$s" <"$SCR/hw-$s.aq.json" | head -3
+  done
+}
+pfm_analysis() {
+  python3 "$AB" --name hello_world_analysis_plugins_from_model --pairs 10 --warmup 1 \
+    --a 'hz a build --nobuild //... --define=lab=$RANDOM$RANDOM >/dev/null 2>&1' \
+    --b 'hz m build --nobuild //... --define=lab=$RANDOM$RANDOM >/dev/null 2>&1'
+  for s in a m; do d="$BASE/$H"; [ "$s" = a ] || d="$M/$H"; (cd "$d" && bazel --output_base="$SCR/hw-$s" shutdown); done
+}
 SMOKE_LIMIT=100 smoke true
 export SECTION_LIMIT=900
 section flip flip
 export SECTION_LIMIT=200
 section outputs outputs flip
-export SECTION_LIMIT=1100
+for s in a b; do (cd "$(dir $s)" && bazel --output_base="$SCR/ob-$s" shutdown) || true; done
+export SECTION_LIMIT=500
+section pfm_counts pfm_counts
+export SECTION_LIMIT=600
+section pfm_analysis pfm_analysis pfm_counts
+export SECTION_LIMIT=900
 section pairs pairs flip
 finish
