@@ -25,17 +25,31 @@ void main(List<String> rawArgs) {
   exit(code);
 }
 
-/// Runs a single web compile request after pruning orphaned staged files.
+/// Runs a single web compile or copy request.
 int runWebCompileRequest(
   List<String> args, {
   required StringSink outSink,
   required StringSink errSink,
   String? workingDirectory,
 }) {
-  final ({List<String> compileArgs, String? dart, String? project})? parsed =
-      _splitWebArgs(args, errSink: errSink);
+  if (args.isNotEmpty && args.first == 'copy') {
+    return _runCopyRequest(
+      args.sublist(1),
+      errSink: errSink,
+      workingDirectory: workingDirectory,
+    );
+  }
+
+  final ({
+    List<String> compileArgs,
+    String? dart,
+    String? outputDir,
+    String? project,
+  })?
+  parsed = _splitWebArgs(args, errSink: errSink);
   if (parsed == null) return 64;
   var (String? dart, String? project) = (parsed.dart, parsed.project);
+  final String? outputDir = parsed.outputDir;
   final List<String> compileArgs = parsed.compileArgs;
 
   project ??= _inferProjectFromArgs(compileArgs);
@@ -53,14 +67,18 @@ int runWebCompileRequest(
 
   final (
     :String? outputPath,
+    :String? normOutputDir,
     :String normProject,
     :String? entrypointPath,
   ) = _resolveWebPaths(
     project: project,
+    outputDir: outputDir,
     compileArgs: compileArgs,
     workingDirectory: workingDirectory,
   );
-  if (outputPath != null) {
+  if (normOutputDir != null) {
+    if (!_prepareOutputDir(normOutputDir, errSink)) return 1;
+  } else if (outputPath != null) {
     _deleteOutputs(outputPath);
   }
 
@@ -77,6 +95,7 @@ int runWebCompileRequest(
     compileArgs: compileArgs,
     workingDirectory: workingDirectory,
     outputPath: outputPath,
+    outputDir: normOutputDir,
     outSink: outSink,
     errSink: errSink,
   );
@@ -85,12 +104,11 @@ int runWebCompileRequest(
 /// The runner flags split from the compiler arguments.
 ///
 /// Returns null after reporting a malformed flag.
-({String? dart, String? project, List<String> compileArgs})? _splitWebArgs(
-  List<String> args, {
-  required StringSink errSink,
-}) {
+({String? dart, String? project, String? outputDir, List<String> compileArgs})?
+_splitWebArgs(List<String> args, {required StringSink errSink}) {
   String? dart;
   String? project;
+  String? outputDir;
   final compileArgs = <String>[];
 
   var inCompileArgs = false;
@@ -121,39 +139,66 @@ int runWebCompileRequest(
       project = args[++i];
     } else if (arg.startsWith('--project=')) {
       project = arg.substring('--project='.length);
+    } else if (arg == '--output-dir') {
+      if (i + 1 >= args.length) {
+        errSink.writeln('web_compile_runner: --output-dir requires a value');
+        return null;
+      }
+      outputDir = args[++i];
+    } else if (arg.startsWith('--output-dir=')) {
+      outputDir = arg.substring('--output-dir='.length);
     } else {
       inCompileArgs = true;
       compileArgs.add(arg);
     }
   }
-  return (dart: dart, project: project, compileArgs: compileArgs);
+  return (
+    dart: dart,
+    project: project,
+    outputDir: outputDir,
+    compileArgs: compileArgs,
+  );
 }
 
-/// Output, project, and entrypoint paths resolved into [workingDirectory].
-({String? outputPath, String normProject, String? entrypointPath})
+String _resolveInWorkDir(String path, String? workingDirectory) {
+  if (workingDirectory == null ||
+      workingDirectory.isEmpty ||
+      path.startsWith('/') ||
+      (path.length >= 2 && path[1] == ':')) {
+    return path;
+  }
+  return '${_trimTrailingSlash(workingDirectory)}/$path';
+}
+
+/// Output, directory, project, and entrypoint paths resolved into
+/// [workingDirectory].
+({
+  String? outputPath,
+  String? normOutputDir,
+  String normProject,
+  String? entrypointPath,
+})
 _resolveWebPaths({
   required String project,
+  required String? outputDir,
   required List<String> compileArgs,
   required String? workingDirectory,
 }) {
-  String resolveInWorkDir(String path) {
-    if (workingDirectory == null ||
-        workingDirectory.isEmpty ||
-        path.startsWith('/') ||
-        (path.length >= 2 && path[1] == ':')) {
-      return path;
-    }
-    return '${_trimTrailingSlash(workingDirectory)}/$path';
-  }
-
   final String? rawOutputPath = _extractOutputPath(compileArgs);
   final String? rawEntrypointPath = _extractEntrypointPath(compileArgs);
   return (
-    outputPath: rawOutputPath == null ? null : resolveInWorkDir(rawOutputPath),
-    normProject: _trimTrailingSlash(resolveInWorkDir(project)),
+    outputPath: rawOutputPath == null
+        ? null
+        : _resolveInWorkDir(rawOutputPath, workingDirectory),
+    normOutputDir: outputDir == null
+        ? null
+        : _trimTrailingSlash(_resolveInWorkDir(outputDir, workingDirectory)),
+    normProject: _trimTrailingSlash(
+      _resolveInWorkDir(project, workingDirectory),
+    ),
     entrypointPath: rawEntrypointPath == null
         ? null
-        : resolveInWorkDir(rawEntrypointPath),
+        : _resolveInWorkDir(rawEntrypointPath, workingDirectory),
   );
 }
 
@@ -253,6 +298,7 @@ int _runCompiler({
   required List<String> compileArgs,
   required String? workingDirectory,
   required String? outputPath,
+  required String? outputDir,
   required StringSink outSink,
   required StringSink errSink,
 }) {
@@ -268,13 +314,111 @@ int _runCompiler({
   errSink.write(result.stderr);
   if (result.exitCode != 0) {
     outSink.write(result.stdout);
-    if (outputPath != null) {
+    if (outputDir != null) {
+      _cleanOutputDir(outputDir);
+    } else if (outputPath != null) {
       _deleteOutputs(outputPath);
     }
     return result.exitCode;
   }
+  if (outputDir != null) {
+    final int sidecarStatus = _deleteOutputDirSidecars(outputDir, errSink);
+    if (sidecarStatus != 0) return sidecarStatus;
+    if (outputPath != null) {
+      _warnDeferredOutputs(outputDir, outputPath, errSink);
+    }
+    return 0;
+  }
   if (outputPath != null) {
     return _deleteUndeclaredSidecars(outputPath, errSink);
+  }
+  return 0;
+}
+
+/// Copies expected main outputs from a compiled `web_dir` to declared output
+/// file paths.
+int _runCopyRequest(
+  List<String> args, {
+  required StringSink errSink,
+  required String? workingDirectory,
+}) {
+  String? fromDir;
+  final mappings = <({String relSrc, String dstPath})>[];
+  for (var i = 0; i < args.length; i++) {
+    final String arg = args[i];
+    if (arg == '--from-dir') {
+      if (i + 1 >= args.length) {
+        errSink.writeln('web_compile_runner: --from-dir requires a value');
+        return 64;
+      }
+      fromDir = args[++i];
+    } else if (arg.startsWith('--from-dir=')) {
+      fromDir = arg.substring('--from-dir='.length);
+    } else if (arg.startsWith('-')) {
+      errSink.writeln('web_compile_runner: unknown copy option: $arg');
+      return 64;
+    } else {
+      final int eq = arg.indexOf('=');
+      if (eq <= 0 || eq == arg.length - 1) {
+        errSink.writeln(
+          'web_compile_runner: invalid copy mapping "$arg" (expected <rel_src>=<dst_path>)',
+        );
+        return 64;
+      }
+      final String relSrc = arg.substring(0, eq);
+      final String dstPath = arg.substring(eq + 1);
+      final String normSrc = relSrc.replaceAll(r'\', '/');
+      if (normSrc.startsWith('/') ||
+          (normSrc.length >= 2 && normSrc[1] == ':') ||
+          normSrc.split('/').contains('..')) {
+        errSink.writeln(
+          'web_compile_runner: invalid relative source path: $relSrc',
+        );
+        return 64;
+      }
+      mappings.add((relSrc: _normRel(normSrc), dstPath: dstPath));
+    }
+  }
+
+  if (fromDir == null || fromDir.isEmpty || mappings.isEmpty) {
+    errSink.writeln(
+      'web_compile_runner: copy requires --from-dir and at least one <rel_src>=<dst_path> mapping',
+    );
+    return 64;
+  }
+
+  final String resolvedFromDir = _trimTrailingSlash(
+    _resolveInWorkDir(fromDir, workingDirectory),
+  );
+  if (!Directory(resolvedFromDir).existsSync()) {
+    errSink.writeln(
+      'web_compile_runner: copy source directory missing: $resolvedFromDir',
+    );
+    return 1;
+  }
+
+  for (final mapping in mappings) {
+    final srcPath = '$resolvedFromDir/${mapping.relSrc}';
+    if (!FileSystemEntity.isFileSync(srcPath)) {
+      errSink.writeln(
+        'web_compile_runner: expected output missing in $resolvedFromDir: ${mapping.relSrc}',
+      );
+      return 1;
+    }
+    final String resolvedDst = _resolveInWorkDir(
+      mapping.dstPath,
+      workingDirectory,
+    );
+    try {
+      final dstFile = File(resolvedDst);
+      dstFile.parent.createSync(recursive: true);
+      dstFile.writeAsBytesSync(File(srcPath).readAsBytesSync());
+    } on FileSystemException catch (e) {
+      errSink.writeln(
+        'web_compile_runner: cannot copy $srcPath to $resolvedDst: ${e.message}',
+      );
+      return 1;
+    }
   }
   return 0;
 }
@@ -574,6 +718,128 @@ int _deleteUndeclaredSidecars(String outputPath, StringSink errSink) {
     }
   }
   return code;
+}
+
+/// Ensures [outputDir] exists and contains no stale files from an earlier
+/// non-sandboxed build.
+bool _prepareOutputDir(String outputDir, StringSink errSink) {
+  final dir = Directory(outputDir);
+  if (!dir.existsSync()) {
+    try {
+      dir.createSync(recursive: true);
+    } on FileSystemException catch (e) {
+      errSink.writeln(
+        'web_compile_runner: cannot create output directory $outputDir: ${e.message}',
+      );
+      return false;
+    }
+    return true;
+  }
+  return _cleanOutputDir(outputDir, errSink: errSink);
+}
+
+bool _cleanOutputDir(String outputDir, {StringSink? errSink}) {
+  final dir = Directory(outputDir);
+  if (!dir.existsSync()) return true;
+  for (final FileSystemEntity entity in dir.listSync(followLinks: false)) {
+    try {
+      entity.deleteSync(recursive: true);
+    } on FileSystemException catch (e) {
+      if (errSink != null) {
+        errSink.writeln(
+          'web_compile_runner: cannot clean output directory $outputDir: ${e.message}',
+        );
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/// Removes all undeclared compiler sidecars (`*.deps` and `*.unopt.wasm`)
+/// inside [outputDir].
+int _deleteOutputDirSidecars(String outputDir, StringSink errSink) {
+  final dir = Directory(outputDir);
+  if (!dir.existsSync()) return 0;
+  final List<FileSystemEntity> sidecars = [
+    for (final entity in dir.listSync(recursive: true, followLinks: false))
+      if (_isUndeclaredSidecarPath(entity.path)) entity,
+  ]..sort((a, b) => b.path.length.compareTo(a.path.length));
+
+  var code = 0;
+  for (final entity in sidecars) {
+    try {
+      entity.deleteSync();
+    } on FileSystemException catch (e) {
+      if (FileSystemEntity.typeSync(entity.path, followLinks: false) ==
+          FileSystemEntityType.notFound) {
+        continue;
+      }
+      errSink.writeln(
+        'web_compile_runner: cannot remove undeclared sidecar file ${entity.path}: ${e.message}',
+      );
+      code = 1;
+    }
+  }
+  return code;
+}
+
+bool _isUndeclaredSidecarPath(String path) =>
+    path.endsWith('.deps') || path.endsWith('.unopt.wasm');
+
+/// Emits one warning line to [errSink] when deferred-import part or module
+/// files were written inside [outputDir].
+void _warnDeferredOutputs(
+  String outputDir,
+  String outputPath,
+  StringSink errSink,
+) {
+  final dir = Directory(outputDir);
+  if (!dir.existsSync()) return;
+  final String mainBasename = _basename(outputPath);
+  final deferred = <String>[];
+  for (final FileSystemEntity entity in dir.listSync(followLinks: false)) {
+    if (entity is Directory) continue;
+    final String name = _basename(entity.path);
+    if (_isDeferredPart(name, mainBasename)) {
+      deferred.add(name);
+    }
+  }
+  if (deferred.isEmpty) return;
+  deferred.sort();
+  errSink.writeln(
+    'web_compile_runner: warning: deferred-import outputs (${deferred.join(', ')}) '
+    'are not in default outputs; use the "web_dir" output group to include them',
+  );
+}
+
+bool _isDeferredPart(String name, String mainBasename) {
+  if (mainBasename.endsWith('.js')) {
+    final prefix = '${mainBasename}_';
+    const suffix = '.part.js';
+    return name.startsWith(prefix) &&
+        name.endsWith(suffix) &&
+        name.length > prefix.length + suffix.length;
+  }
+  if (mainBasename.endsWith('.wasm')) {
+    final String stem = mainBasename.substring(
+      0,
+      mainBasename.length - '.wasm'.length,
+    );
+    final prefix = '${stem}_module';
+    const suffix = '.wasm';
+    return name.startsWith(prefix) &&
+        name.endsWith(suffix) &&
+        !name.endsWith('.unopt.wasm') &&
+        name.length > prefix.length + suffix.length;
+  }
+  return false;
+}
+
+String _basename(String path) {
+  final String norm = path.replaceAll(r'\', '/');
+  final int slash = norm.lastIndexOf('/');
+  return slash < 0 ? norm : norm.substring(slash + 1);
 }
 
 String _trimTrailingSlash(String raw) {

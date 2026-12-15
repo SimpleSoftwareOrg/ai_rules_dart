@@ -579,4 +579,438 @@ void main() {
       FileSystemEntityType.notFound,
     );
   });
+
+  group('--output-dir and copy mode', () {
+    Directory stageMinimalProject(String name) {
+      final projDir = Directory('${tmp.path}/$name.proj');
+      Directory('${projDir.path}/src/pkg').createSync(recursive: true);
+      Directory('${projDir.path}/.dart_tool').createSync(recursive: true);
+      File('${projDir.path}/src/pkg/main.dart')
+          .writeAsStringSync('void main() {}\n');
+      File('${projDir.path}/.dart_tool/src_manifest.txt')
+          .writeAsStringSync('pkg/main.dart\n');
+      File('${projDir.path}/.dart_tool/package_config.json').writeAsStringSync(
+        jsonEncode({
+          'configVersion': 2,
+          'packages': [
+            {'name': 'pkg', 'rootUri': '../src/pkg', 'packageUri': 'lib/'},
+          ],
+        }),
+      );
+      return projDir;
+    }
+
+    test('cleans stale files in --output-dir and stays silent without deferred parts', () {
+      stageMinimalProject('clean_dir');
+      final webDir = Directory('${tmp.path}/app.web')..createSync();
+      File('${webDir.path}/app.js_1.part.js').writeAsStringSync('stale');
+      Directory('${webDir.path}/stale_sub').createSync();
+      File('${webDir.path}/stale_sub/old.txt').writeAsStringSync('old');
+
+      final stub = File('${tmp.path}/stub_clean.dart')
+        ..writeAsStringSync(
+          "import 'dart:io';\n"
+          'void main(List<String> args) {\n'
+          '  final out = args[args.indexOf("-o") + 1];\n'
+          "  File(out).writeAsStringSync('js');\n"
+          "  File('\$out.map').writeAsStringSync('map');\n"
+          "  File('\$out.deps').writeAsStringSync('deps');\n"
+          '}\n',
+        );
+
+      final outBuf = StringBuffer();
+      final errBuf = StringBuffer();
+      final int code = runWebCompileRequest(
+        [
+          '--dart=${Platform.resolvedExecutable}',
+          '--project=clean_dir.proj',
+          '--output-dir=app.web',
+          stub.path,
+          '-o',
+          'app.web/app.js',
+          'clean_dir.proj/src/pkg/main.dart',
+        ],
+        outSink: outBuf,
+        errSink: errBuf,
+        workingDirectory: tmp.path,
+      );
+
+      expect(code, 0, reason: '$outBuf\n$errBuf');
+      expect(errBuf.toString(), isEmpty);
+      expect(File('${webDir.path}/app.js').existsSync(), isTrue);
+      expect(File('${webDir.path}/app.js.map').existsSync(), isTrue);
+      expect(File('${webDir.path}/app.js.deps').existsSync(), isFalse);
+      expect(File('${webDir.path}/app.js_1.part.js').existsSync(), isFalse);
+      expect(Directory('${webDir.path}/stale_sub').existsSync(), isFalse);
+    });
+
+    test('emits one sorted warning naming JS deferred parts and web_dir output group', () {
+      stageMinimalProject('js_def');
+      final stub = File('${tmp.path}/stub_js_def.dart')
+        ..writeAsStringSync(
+          "import 'dart:io';\n"
+          'void main(List<String> args) {\n'
+          '  final out = args[args.indexOf("-o") + 1];\n'
+          "  File(out).writeAsStringSync('js');\n"
+          "  File('\$out.map').writeAsStringSync('map');\n"
+          "  File('\$out.deps').writeAsStringSync('deps');\n"
+          "  File('\${out}_10.part.js').writeAsStringSync('part10');\n"
+          "  File('\${out}_2.part.js').writeAsStringSync('part2');\n"
+          "  File('\${out}_1.part.js').writeAsStringSync('part1');\n"
+          "  File('\${out}_1.part.js.map').writeAsStringSync('part1map');\n"
+          '}\n',
+        );
+
+      final outBuf = StringBuffer();
+      final errBuf = StringBuffer();
+      final int code = runWebCompileRequest(
+        [
+          '--dart=${Platform.resolvedExecutable}',
+          '--project=js_def.proj',
+          '--output-dir=js_def.web',
+          stub.path,
+          '-o',
+          'js_def.web/app.js',
+          'js_def.proj/src/pkg/main.dart',
+        ],
+        outSink: outBuf,
+        errSink: errBuf,
+        workingDirectory: tmp.path,
+      );
+
+      expect(code, 0, reason: '$outBuf\n$errBuf');
+      final List<String> lines = errBuf
+          .toString()
+          .trim()
+          .split('\n')
+          .where((line) => line.isNotEmpty)
+          .toList();
+      expect(lines, hasLength(1));
+      expect(lines.single, contains('web_dir'));
+      expect(
+        lines.single,
+        contains('app.js_1.part.js, app.js_10.part.js, app.js_2.part.js'),
+      );
+      expect(File('${tmp.path}/js_def.web/app.js.deps').existsSync(), isFalse);
+      expect(
+        File('${tmp.path}/js_def.web/app.js_1.part.js.map').existsSync(),
+        isTrue,
+      );
+    });
+
+    test('deletes all *.deps and *.unopt.wasm sidecars and warns on sorted WASM modules', () {
+      stageMinimalProject('wasm_def');
+      final stub = File('${tmp.path}/stub_wasm_def.dart')
+        ..writeAsStringSync(
+          "import 'dart:io';\n"
+          'void main(List<String> args) {\n'
+          '  final out = args[args.indexOf("-o") + 1];\n'
+          "  final stem = out.substring(0, out.length - '.wasm'.length);\n"
+          "  File(out).writeAsStringSync('wasm');\n"
+          "  File('\$stem.mjs').writeAsStringSync('mjs');\n"
+          "  File('\$stem.support.js').writeAsStringSync('support');\n"
+          "  File('\$out.map').writeAsStringSync('map');\n"
+          "  File('\$out.deps').writeAsStringSync('deps');\n"
+          "  File('\$stem.unopt.wasm').writeAsStringSync('unopt');\n"
+          "  File('\${stem}_module2.wasm').writeAsStringSync('mod2');\n"
+          "  File('\${stem}_module1.wasm').writeAsStringSync('mod1');\n"
+          "  File('\${stem}_module1.unopt.wasm').writeAsStringSync('unopt1');\n"
+          "  File('\${stem}_module2.unopt.wasm').writeAsStringSync('unopt2');\n"
+          "  File('\${stem}_module1.wasm.deps').writeAsStringSync('mod1deps');\n"
+          "  File('\${stem}_module1.wasm.map').writeAsStringSync('mod1map');\n"
+          '}\n',
+        );
+
+      final outBuf = StringBuffer();
+      final errBuf = StringBuffer();
+      final int code = runWebCompileRequest(
+        [
+          '--dart=${Platform.resolvedExecutable}',
+          '--project=wasm_def.proj',
+          '--output-dir=wasm_def.web',
+          stub.path,
+          '-o',
+          'wasm_def.web/app_wasm.wasm',
+          'wasm_def.proj/src/pkg/main.dart',
+        ],
+        outSink: outBuf,
+        errSink: errBuf,
+        workingDirectory: tmp.path,
+      );
+
+      expect(code, 0, reason: '$outBuf\n$errBuf');
+      final List<String> lines = errBuf
+          .toString()
+          .trim()
+          .split('\n')
+          .where((line) => line.isNotEmpty)
+          .toList();
+      expect(lines, hasLength(1));
+      expect(lines.single, contains('web_dir'));
+      expect(
+        lines.single,
+        contains('app_wasm_module1.wasm, app_wasm_module2.wasm'),
+      );
+
+      final webDir = '${tmp.path}/wasm_def.web';
+      expect(File('$webDir/app_wasm.wasm').existsSync(), isTrue);
+      expect(File('$webDir/app_wasm.mjs').existsSync(), isTrue);
+      expect(File('$webDir/app_wasm.support.js').existsSync(), isTrue);
+      expect(File('$webDir/app_wasm.wasm.map').existsSync(), isTrue);
+      expect(File('$webDir/app_wasm_module1.wasm').existsSync(), isTrue);
+      expect(File('$webDir/app_wasm_module2.wasm').existsSync(), isTrue);
+      expect(File('$webDir/app_wasm_module1.wasm.map').existsSync(), isTrue);
+
+      expect(File('$webDir/app_wasm.wasm.deps').existsSync(), isFalse);
+      expect(File('$webDir/app_wasm.unopt.wasm').existsSync(), isFalse);
+      expect(File('$webDir/app_wasm_module1.unopt.wasm').existsSync(), isFalse);
+      expect(File('$webDir/app_wasm_module2.unopt.wasm').existsSync(), isFalse);
+      expect(File('$webDir/app_wasm_module1.wasm.deps').existsSync(), isFalse);
+    });
+
+    test(
+      'WASM without deferred modules deletes .unopt.wasm and stays silent',
+      () {
+        stageMinimalProject('wasm_nodef');
+        final stub = File('${tmp.path}/stub_wasm_nodef.dart')
+          ..writeAsStringSync(
+            "import 'dart:io';\n"
+            'void main(List<String> args) {\n'
+            '  final out = args[args.indexOf("-o") + 1];\n'
+            "  final stem = out.substring(0, out.length - '.wasm'.length);\n"
+            "  File(out).writeAsStringSync('wasm');\n"
+            "  File('\$stem.mjs').writeAsStringSync('mjs');\n"
+            "  File('\$stem.support.js').writeAsStringSync('support');\n"
+            "  File('\$stem.unopt.wasm').writeAsStringSync('unopt');\n"
+            '}\n',
+          );
+
+        final outBuf = StringBuffer();
+        final errBuf = StringBuffer();
+        final int code = runWebCompileRequest(
+          [
+            '--dart=${Platform.resolvedExecutable}',
+            '--project=wasm_nodef.proj',
+            '--output-dir=wasm_nodef.web',
+            stub.path,
+            '-o',
+            'wasm_nodef.web/app_wasm.wasm',
+            'wasm_nodef.proj/src/pkg/main.dart',
+          ],
+          outSink: outBuf,
+          errSink: errBuf,
+          workingDirectory: tmp.path,
+        );
+
+        expect(code, 0, reason: '$outBuf\n$errBuf');
+        expect(errBuf.toString(), isEmpty);
+        expect(
+          File('${tmp.path}/wasm_nodef.web/app_wasm.unopt.wasm').existsSync(),
+          isFalse,
+        );
+      },
+    );
+
+    test('undeletable sidecar in --output-dir fails loudly', () {
+      stageMinimalProject('stuck_dir');
+      final stub = File('${tmp.path}/stub_stuck_dir.dart')
+        ..writeAsStringSync(
+          "import 'dart:io';\n"
+          'void main(List<String> args) {\n'
+          '  final out = args[args.indexOf("-o") + 1];\n'
+          "  final stem = out.substring(0, out.length - '.wasm'.length);\n"
+          "  File(out).writeAsStringSync('wasm');\n"
+          "  Directory('\${stem}_module1.unopt.wasm').createSync();\n"
+          "  File('\${stem}_module1.unopt.wasm/lock').writeAsStringSync('x');\n"
+          '}\n',
+        );
+
+      final outBuf = StringBuffer();
+      final errBuf = StringBuffer();
+      final int code = runWebCompileRequest(
+        [
+          '--dart=${Platform.resolvedExecutable}',
+          '--project=stuck_dir.proj',
+          '--output-dir=stuck_dir.web',
+          stub.path,
+          '-o',
+          'stuck_dir.web/app_wasm.wasm',
+          'stuck_dir.proj/src/pkg/main.dart',
+        ],
+        outSink: outBuf,
+        errSink: errBuf,
+        workingDirectory: tmp.path,
+      );
+
+      expect(code, isNonZero);
+      expect(errBuf.toString(), contains('app_wasm_module1.unopt.wasm'));
+    });
+
+    test(
+      'copy subcommand copies expected files and fails loudly if missing',
+      () {
+        final webDir = Directory('${tmp.path}/copy.web')..createSync();
+        File('${webDir.path}/app.js').writeAsBytesSync([1, 2, 3, 4]);
+        File('${webDir.path}/app.js.map').writeAsStringSync('{"version":3}');
+        File('${webDir.path}/app.js_1.part.js').writeAsStringSync('part1');
+
+        final outBuf = StringBuffer();
+        final errBuf = StringBuffer();
+        int code = runWebCompileRequest(
+          [
+            'copy',
+            '--from-dir=copy.web',
+            'app.js=copied/app.js',
+            'app.js.map=copied/app.js.map',
+          ],
+          outSink: outBuf,
+          errSink: errBuf,
+          workingDirectory: tmp.path,
+        );
+
+        expect(code, 0, reason: '$outBuf\n$errBuf');
+        expect(outBuf.toString(), isEmpty);
+        expect(errBuf.toString(), isEmpty);
+        expect(
+          File('${tmp.path}/copied/app.js').readAsBytesSync(),
+          equals([1, 2, 3, 4]),
+        );
+        expect(
+          File('${tmp.path}/copied/app.js.map').readAsStringSync(),
+          equals('{"version":3}'),
+        );
+
+        outBuf.clear();
+        errBuf.clear();
+        code = runWebCompileRequest(
+          [
+            'copy',
+            '--from-dir=copy.web',
+            'app.js=copied/app2.js',
+            'missing.js=copied/missing.js',
+          ],
+          outSink: outBuf,
+          errSink: errBuf,
+          workingDirectory: tmp.path,
+        );
+        expect(code, isNonZero);
+        expect(errBuf.toString(), contains('missing.js'));
+
+        outBuf.clear();
+        errBuf.clear();
+        code = runWebCompileRequest(
+          ['copy', '--from-dir=copy.web', '../escape.js=copied/escape.js'],
+          outSink: outBuf,
+          errSink: errBuf,
+          workingDirectory: tmp.path,
+        );
+        expect(code, isNonZero);
+        expect(errBuf.toString(), contains('invalid relative source path'));
+      },
+    );
+
+    test(
+      'real dart compile js emits sorted deferred warning and cleans .deps',
+      () {
+        final projDir = Directory('${tmp.path}/real_def.proj');
+        Directory('${projDir.path}/src/pkg').createSync(recursive: true);
+        Directory('${projDir.path}/.dart_tool').createSync(recursive: true);
+        File('${projDir.path}/src/pkg/pubspec.yaml').writeAsStringSync(
+          'name: pkg\nenvironment:\n  sdk: ">=3.0.0 <4.0.0"\n',
+        );
+        File('${projDir.path}/src/pkg/deferred_lib.dart')
+            .writeAsStringSync("String deferredText() => 'deferred-ok';\n");
+        File('${projDir.path}/src/pkg/main.dart').writeAsStringSync(
+          "import 'deferred_lib.dart' deferred as d;\n"
+          'Future<void> main() async {\n'
+          '  await d.loadLibrary();\n'
+          '  print(d.deferredText());\n'
+          '}\n',
+        );
+        File('${projDir.path}/.dart_tool/src_manifest.txt').writeAsStringSync(
+          'pkg/pubspec.yaml\npkg/main.dart\npkg/deferred_lib.dart\n',
+        );
+        File(
+          '${projDir.path}/.dart_tool/package_config.json',
+        ).writeAsStringSync(
+          jsonEncode({
+            'configVersion': 2,
+            'packages': [
+              {'name': 'pkg', 'rootUri': '../src/pkg', 'packageUri': 'lib/'},
+            ],
+          }),
+        );
+
+        final outBuf = StringBuffer();
+        final errBuf = StringBuffer();
+        final int code = runWebCompileRequest(
+          [
+            '--dart=${Platform.resolvedExecutable}',
+            '--project=real_def.proj',
+            '--output-dir=real_def.web',
+            'compile',
+            'js',
+            '--multi-root-scheme=org-dartlang-root',
+            '--multi-root=.',
+            '--packages=org-dartlang-root:///real_def.proj/.dart_tool/package_config.json',
+            '-o',
+            'real_def.web/real_def.js',
+            'org-dartlang-root:///real_def.proj/src/pkg/main.dart',
+          ],
+          outSink: outBuf,
+          errSink: errBuf,
+          workingDirectory: tmp.path,
+        );
+
+        expect(code, 0, reason: '$outBuf\n$errBuf');
+        final webDir = Directory('${tmp.path}/real_def.web');
+        final List<String> names = webDir
+            .listSync(followLinks: false)
+            .map((e) => e.uri.pathSegments.last)
+            .toList();
+        expect(names, contains('real_def.js'));
+        expect(names, contains('real_def.js_1.part.js'));
+        expect(names.any((n) => n.endsWith('.deps')), isFalse);
+        expect(errBuf.toString(), contains('real_def.js_1.part.js'));
+        expect(errBuf.toString(), contains('web_dir'));
+
+        // Incremental local build: remove the deferred import and recompile
+        // into the same --output-dir. Stale .part.js files must be cleaned
+        // before compiling, and no warning may be emitted.
+        File('${projDir.path}/src/pkg/main.dart')
+            .writeAsStringSync("void main() => print('no-deferred');\n");
+        File('${projDir.path}/.dart_tool/src_manifest.txt')
+            .writeAsStringSync('pkg/pubspec.yaml\npkg/main.dart\n');
+        outBuf.clear();
+        errBuf.clear();
+        final int code2 = runWebCompileRequest(
+          [
+            '--dart=${Platform.resolvedExecutable}',
+            '--project=real_def.proj',
+            '--output-dir=real_def.web',
+            'compile',
+            'js',
+            '--no-source-maps',
+            '--multi-root-scheme=org-dartlang-root',
+            '--multi-root=.',
+            '--packages=org-dartlang-root:///real_def.proj/.dart_tool/package_config.json',
+            '-o',
+            'real_def.web/real_def.js',
+            'org-dartlang-root:///real_def.proj/src/pkg/main.dart',
+          ],
+          outSink: outBuf,
+          errSink: errBuf,
+          workingDirectory: tmp.path,
+        );
+
+        expect(code2, 0, reason: '$outBuf\n$errBuf');
+        expect(errBuf.toString(), isEmpty);
+        final List<String> namesAfter = webDir
+            .listSync(followLinks: false)
+            .map((e) => e.uri.pathSegments.last)
+            .toList();
+        expect(namesAfter, equals(['real_def.js']));
+      },
+    );
+  });
 }

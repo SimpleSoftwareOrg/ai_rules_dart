@@ -1212,6 +1212,21 @@ dart_wasm_binary(
 )
 ```
 
+When an application uses `deferred` imports, the compiler emits extra files
+(`<name>.js_<N>.part.js` for JavaScript, `<name>_module<N>.wasm` for WebAssembly)
+whose count is only known at compile time. Both rules expose the full output
+directory — main outputs plus any deferred parts, with compiler-internal `.deps`
+and `.unopt.wasm` sidecars removed — through the `web_dir` output group, and
+warn when deferred parts are produced:
+
+```starlark
+filegroup(
+    name = "app_files",
+    srcs = [":app"],
+    output_group = "web_dir",
+)
+```
+
 ### Recorded uses and link hooks
 
 A package can ship a `hook/link.dart` that decides what to include from how the

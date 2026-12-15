@@ -18,7 +18,10 @@ dart_analysis_config(
 dart_library(
     name = "rootlib",
     package_name = "web_app",
-    srcs = ["lib/root_greet.dart"],
+    srcs = [
+        "lib/deferred_greet.dart",
+        "lib/root_greet.dart",
+    ],
     visibility = ["//visibility:public"],
 )
 
@@ -73,6 +76,53 @@ dart_test(
         ":app_wasm_mjs",
     ],
     main = "test/wasm_output_test.dart",
+    deps = ["@rules_dart//dart/runfiles"],
+)
+
+dart_js_binary(
+    name = "app_deferred",
+    main = "main_deferred.dart",
+    deps = [":rootlib"],
+)
+
+filegroup(
+    name = "app_deferred_web",
+    srcs = [":app_deferred"],
+    output_group = "web_dir",
+)
+
+dart_test(
+    name = "deferred_js_output_test",
+    size = "small",
+    data = [
+        ":app_deferred",
+        ":app_deferred_web",
+    ],
+    main = "test/deferred_js_output_test.dart",
+    deps = ["@rules_dart//dart/runfiles"],
+)
+
+dart_wasm_binary(
+    name = "app_wasm_deferred",
+    dart_compile_flags = ["-E--enable-deferred-loading"],
+    main = "main_deferred.dart",
+    deps = [":rootlib"],
+)
+
+filegroup(
+    name = "app_wasm_deferred_web",
+    srcs = [":app_wasm_deferred"],
+    output_group = "web_dir",
+)
+
+dart_test(
+    name = "deferred_wasm_output_test",
+    size = "small",
+    data = [
+        ":app_wasm_deferred",
+        ":app_wasm_deferred_web",
+    ],
+    main = "test/deferred_wasm_output_test.dart",
     deps = ["@rules_dart//dart/runfiles"],
 )
 
