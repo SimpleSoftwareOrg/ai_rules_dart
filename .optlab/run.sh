@@ -33,9 +33,9 @@ setup() {
   $PY "$HEAD/.optlab/gen_l1.py" "$W/ws" "$BASE/rules_dart" --layers 15
   cat "$W/main/analysis_options.yaml"
   # tools (analyzer, format, fix runners) once into a disk cache, copied to the other workspaces
-  (cd "$W/main"; last 3 B build --noshow_progress --disk_cache="$W/main.cache" "${X[@]}" --output_groups=+dart_analyze,+dart_format,+dart_fix_manifest //l0/p0_0; B clean; B shutdown)
+  (cd "$W/main"; last 3 B build --noshow_progress --disk_cache="$W/main.cache" "${X[@]}" --output_groups=+dart_format,+dart_fix_manifest //l0/p0_0; B clean; B shutdown)
   cp -r "$W/main.cache" "$W/b.cache"; cp -r "$W/main.cache" "$W/ws.cache"
-  (cd "$W/b"; last 3 B build --noshow_progress --disk_cache="$W/b.cache" "${X[@]}" --output_groups=+dart_analyze,+dart_format,+dart_fix_manifest //l0/p0_0; B clean; B shutdown)
+  (cd "$W/b"; last 3 B build --noshow_progress --disk_cache="$W/b.cache" "${X[@]}" --output_groups=+dart_format,+dart_fix_manifest //l0/p0_0; B clean; B shutdown)
   (cd "$W/ws"; last 3 B build --noshow_progress --disk_cache="$W/ws.cache" "${X[@]}" --output_groups=+dart_analyze,+dart_format //l0/p0_0; B clean; B shutdown)
 }
 compare() { # NAME FIND-EXPRESSION...: hashes of the matching outputs of both arms' bazel-bin
