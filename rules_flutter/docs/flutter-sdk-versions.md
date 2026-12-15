@@ -16,8 +16,9 @@ sha256.
 
 ## Release lines
 
-The tables list three stable lines: 3.47.7, the default, 3.50.1, the
-current stable line (`flutter.toolchain(flutter_version = "3.50.1")`), and
+The tables list three stable lines: 3.47.7, the default, and its newer patch
+3.47.9 (`flutter.toolchain(flutter_version = "3.47.9")`), 3.50.3 and 3.50.1, the
+current stable line (`flutter.toolchain(flutter_version = "3.50.3")`), and
 3.44.8, for apps not yet on 3.47 (`flutter.toolchain(flutter_version =
 "3.44.8")`; the 3.44 line is held at the release its users run, not its newest
 patch). The
@@ -48,7 +49,7 @@ locked and pinned again with stock 3.50.1, built and shipped on 3.50.1.
 pinned with stock 3.44.8, built and shipped on 3.44.8; `e2e/ios_path_plugin`
 builds its iOS app on 3.44.8 too (`line_3_44/`, with the 3.44 project's own
 `pubspec.yaml`, whose Dart floor is 3.12). `rules_dart`'s `e2e/other_sdk` does
-the same for Dart 3.14.1, and its `e2e/oldest_sdk` for Dart 3.12.2.
+the same for Dart 3.13.5, and its `e2e/oldest_sdk` for Dart 3.12.2.
 
 ## Root-pin-wins selection
 
