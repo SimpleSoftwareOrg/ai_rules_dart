@@ -135,7 +135,7 @@ typedef LaunchProcess = Future<Process> Function(
 /// no -c).
 String stageAppDirectory(String appPath, Directory scratch) {
   final plist = File('$appPath/Info.plist');
-  String source = appPath;
+  var source = appPath;
   if (plist.existsSync()) {
     source = File(plist.resolveSymbolicLinksSync()).parent.path;
   }
