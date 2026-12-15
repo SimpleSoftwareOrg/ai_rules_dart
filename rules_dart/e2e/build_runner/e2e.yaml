@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 43
+    min_tests_executed: 45
   - name: root_dbg_build
     run: bazel build -c dbg //:gen
   - name: root_opt_build
@@ -94,3 +94,80 @@ commands:
       non_zero: true
       output_contains:
         - "which matches `lib/src/service.injectable.json` (generated from `lib/src/service.dart`), and `lib/src/service.dart` is not an input of this target."
+  - name: checked_in_library_no_builder_deps
+    run: bazel query 'deps(//pkgs/checked_in:checked_in_pkg)'
+    expect:
+      output_not_contains:
+        - "//pkgs/checked_in:gen"
+  - name: checked_in_library_no_builder_actions
+    run: bazel aquery 'mnemonic("DartBuildRunner", //pkgs/checked_in:checked_in_pkg)'
+    expect:
+      output_not_contains:
+        - "DartBuildRunner"
+  - name: checked_in_build_gen_before_edit
+    run: bazel build //pkgs/checked_in:gen
+  - name: checked_in_committed_edit_no_builder_rerun
+    run: bazel build --subcommands //pkgs/checked_in:gen
+    write_files:
+      pkgs/checked_in/lib/model.g.dart: "// stale committed copy\n"
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //pkgs/checked_in:gen"
+  - name: checked_in_stale_check_fails
+    run: bazel test --test_output=errors //pkgs/checked_in:gen.check
+    expect:
+      non_zero: true
+      output_contains:
+        - "Out-of-date checked-in file: pkgs/checked_in/lib/model.g.dart"
+        - "bazel run //pkgs/checked_in:gen.update"
+  - name: checked_in_update_fixes_stale
+    run: bazel run //pkgs/checked_in:gen.update
+  - name: checked_in_check_passes_after_update
+    run: bazel test --test_output=errors //pkgs/checked_in:gen.check //pkgs/checked_in:model_test
+    min_tests_executed: 2
+  - name: checked_in_missing_file_fails_check
+    run: bazel test --test_output=errors //pkgs/checked_in:gen.check
+    write_files:
+      pkgs/checked_in/lib/src/extra.dart: |
+        import 'package:json_annotation/json_annotation.dart';
+
+        part 'extra.g.dart';
+
+        @JsonSerializable()
+        class ExtraModel {
+          ExtraModel({required this.count});
+
+          factory ExtraModel.fromJson(Map<String, dynamic> json) =>
+              _$ExtraModelFromJson(json);
+
+          final int count;
+
+          Map<String, dynamic> toJson() => _$ExtraModelToJson(this);
+        }
+    replace_in_files:
+      pkgs/checked_in/BUILD.bazel:
+        - find: 'OUTS = ["lib/model.g.dart"]'
+          replace: 'OUTS = ["lib/model.g.dart", "lib/src/extra.g.dart"]'
+    expect:
+      non_zero: true
+      output_contains:
+        - "Missing checked-in file: pkgs/checked_in/lib/src/extra.g.dart"
+        - "bazel run //pkgs/checked_in:gen.update"
+  - name: checked_in_update_creates_missing_nested_file
+    run: bazel run //pkgs/checked_in:gen.update
+  - name: checked_in_check_passes_after_creating_missing
+    run: bazel test --test_output=errors //pkgs/checked_in:gen.check //pkgs/checked_in:model_test
+    min_tests_executed: 2
+  - name: checked_in_update_reports_stale_file_without_deleting
+    run: bazel run //pkgs/checked_in:gen.update
+    write_files:
+      pkgs/checked_in/lib/stale_old.g.dart: "// orphaned generated file\n"
+    expect:
+      output_contains:
+        - "pkgs/checked_in/lib/stale_old.g.dart"
+        - "not deleted"
+  - name: default_mode_root_update
+    run: bazel run //:gen.update
+    expect:
+      output_contains:
+        - "Updated lib/root_model.g.dart"
