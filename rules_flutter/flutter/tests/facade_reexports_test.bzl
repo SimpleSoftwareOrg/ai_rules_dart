@@ -12,7 +12,15 @@ load("//flutter:android.bzl", "android_model", "flutter_android_aar", "flutter_a
 load("//flutter:ios.bzl", "flutter_ios_framework")
 load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings")
 load("//flutter:providers.bzl", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
-load("//flutter:repositories.bzl", "flutter_sky_engine_repo")
+load(
+    "//flutter:repositories.bzl",
+    "flutter_engine_artifacts",
+    "flutter_font_subset_repo",
+    "flutter_host_tools_release_repo",
+    "flutter_material_fonts_repo",
+    "flutter_patched_sdk_product_repo",
+    "flutter_sky_engine_repo",
+)
 load(
     "//flutter:toolchain.bzl",
     "flutter_sdk_binary",
@@ -62,8 +70,13 @@ def _toolchain_facade_test_impl(ctx):
     return unittest.end(env)
 
 def _utils_and_repositories_facade_test_impl(ctx):
-    """Asserts sky_engine repo, SCC member target, and download helpers are publicly exported."""
+    """Asserts repo rules, SCC member target, and download helpers are publicly exported."""
     env = unittest.begin(ctx)
+    asserts.true(env, flutter_engine_artifacts != None)
+    asserts.true(env, flutter_patched_sdk_product_repo != None)
+    asserts.true(env, flutter_material_fonts_repo != None)
+    asserts.true(env, flutter_font_subset_repo != None)
+    asserts.true(env, flutter_host_tools_release_repo != None)
     asserts.true(env, flutter_sky_engine_repo != None)
     asserts.true(env, flutter_pub_scc_member_target != None)
     asserts.true(env, pinned_download != None)
