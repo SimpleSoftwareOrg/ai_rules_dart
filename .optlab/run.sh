@@ -51,7 +51,9 @@ survey_one() { # WORKSPACE COMMAND
   down; wipe "$OB"
   bz warm; WX=$X_; WSS=$S_
   # the edit: a Dart source the command builds
-  local pats; pats=$(echo "$CMD" | tr ' ' '\n' | grep -E '^(//|@)' | tr '\n' ' ' || true)
+  local pats tpf; pats=$(echo "$CMD" | tr ' ' '\n' | grep -E '^(//|@)' | tr '\n' ' ' || true)
+  tpf=$(echo "$CMD" | tr ' ' '\n' | sed -n 's/^--target_pattern_file=//p')
+  [ -z "$tpf" ] || pats=$(grep -E '^(//|@)' "$W/$tpf" | tr '\n' ' ' || true)
   (cd "$W" && bazel --output_base="$OB" query --noshow_progress "kind('source file', deps(set($pats)))" --output=label) >"$P/sources.txt" 2>"$P/sources.err" || true
   EF=$(python3 "$ED" pick "$W" "$P/sources.txt" || true); E1=-; E2=-
   if [ -n "$EF" ] && [ "$WX" = 0 ]; then
