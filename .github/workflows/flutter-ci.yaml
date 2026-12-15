@@ -198,6 +198,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
             # The patch edits .bzl files an extension loads, so every lockfile
             # is stale for this checkout: the experiment runs without one.
@@ -278,6 +280,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
       - name: Point Bazel at the disk cache
         run: |
@@ -344,6 +348,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
       - name: Point Bazel at the disk cache
         run: |

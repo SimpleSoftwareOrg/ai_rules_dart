@@ -339,6 +339,8 @@ jobs:
           repository-cache: false
           cache-save: false
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --http_timeout_scaling=2
       # On the Mac mini (ops/mac-runner/) the caches live on its SSD between jobs, so it restores
       # none from the Actions cache. The sandbox must be able to write the SSD's .TemporaryItems,

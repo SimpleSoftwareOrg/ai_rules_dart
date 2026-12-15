@@ -356,6 +356,8 @@ jobs:
           cache-save: false
           cache-version: "1"
           bazelrc: |
+            # apple_support's C/ObjC layering_check off: no package of ours turns it on (rules_flutter/docs/apple-layering-check.md).
+            common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
             common --announce_rc
             common --color=yes
             common --enable_bzlmod=true

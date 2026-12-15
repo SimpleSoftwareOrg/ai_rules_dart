@@ -437,6 +437,8 @@ These are true of the tree and are not yet fixed. Do not describe them as done.
   Manager: pin, what to commit, updating, what is refused, the limits.
 - [`ios-build-cache.md`](ios-build-cache.md): a disk or remote cache for the iOS build, which avoids compiling
   the Swift worker from source on a clean build.
+- [`apple-layering-check.md`](apple-layering-check.md): apple_support's C/ObjC layering check, the
+  `APPLE_SUPPORT_LAYERING_CHECK_BETA` variable that turns it off, and what CI does with it.
 - [`dependencies.md`](dependencies.md): dependency floors and the Maven lock
   file.
 - [`flutter-sdk-versions.md`](flutter-sdk-versions.md): SDK pins, version
