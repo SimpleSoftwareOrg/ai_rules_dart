@@ -1371,7 +1371,8 @@ code on the Dart side).
 pinned), `debug_key` (a `flutter_android_debug_key` of `@rules_flutter//flutter:android.bzl`: the
 key that signs debug builds; by default the Gradle file's `signingConfigs.debug` store, see "Debug
 key" in [docs/android-model.md](docs/android-model.md)), and `page_size_check` (`"warn"`, `"error"` or `"off"`: 64-bit native libraries not ready for
-16 KB memory pages, see [docs/android-model.md](docs/android-model.md#16-kb-memory-pages)).
+16 KB memory pages; unset, an error for a release build with targetSdk 35 or higher, see
+[docs/android-model.md](docs/android-model.md#16-kb-memory-pages)).
 The application id, manifests, resources, SDK levels, signing configuration, flavors and plugins are
 the Gradle project's. The version is the application's, as with `flutter build apk --build-name
 --build-number`: a CI sets it with `--@rules_flutter//flutter:build_name` and `build_number`, no new

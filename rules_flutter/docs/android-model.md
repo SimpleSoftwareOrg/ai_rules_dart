@@ -788,8 +788,11 @@ warning: 1 native library is not ready for Android devices with 16 KB memory pag
   lib/arm64-v8a/libfoo.so (from com.example:foo:1.2.0): a LOAD segment is aligned to 4 KB, not 16 KB
 ```
 
-`page_size_check` of `flutter_android_app` says what it is: `"warn"` (the default) prints the
-message, `"error"` fails the APKs and the bundle, `"off"` checks nothing. The check is an action of
+`page_size_check` of `flutter_android_app` says what it is: `"warn"` prints the message, `"error"`
+fails the APKs and the bundle, `"off"` checks nothing. Unset, a release build whose targetSdk is 35 or
+higher fails (Google Play would refuse it), and every other build (debug, profile, a lower
+targetSdk) warns. To build such a release anyway, set `page_size_check = "warn"`; the fix is a
+library that is ready. The check is an action of
 its own (`<name>_page_size_check`), so the message is printed when it runs, not again from the cache.
 32-bit libraries are not checked; a library of legacy (compressed) packaging is, as it has the same
 problem. A library that `packaging.jniLibs.excludes` leaves out is not checked.

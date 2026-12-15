@@ -48,17 +48,29 @@ public final class PageSize {
 
   /**
    * Why a library is not ready for 16 KB pages; empty when it is, and for a file that is not a
-   * 64-bit ELF file (a 32-bit library is not checked, and one that is not ELF fails elsewhere).
+   * 64-bit ELF file (a 32-bit library is not checked, and one that is not ELF fails elsewhere). A
+   * 64-bit ELF file whose program headers cannot be read is a finding, never an exception.
    */
   public static List<String> problems(ByteBuffer elf) {
+    try {
+      return read(elf);
+    } catch (IndexOutOfBoundsException e) {
+      return List.of("it is not a well-formed ELF file: its program headers cannot be read");
+    }
+  }
+
+  private static List<String> read(ByteBuffer elf) {
     List<String> out = new ArrayList<>();
     if (elf.limit() < 64 || elf.get(0) != 0x7f || elf.get(1) != 'E' || elf.get(2) != 'L' || elf.get(3) != 'F' || elf.get(4) != 2) return out;
     ByteBuffer b = elf.duplicate().order(elf.get(5) == 2 ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN);
     long phoff = b.getLong(0x20);
     int phentsize = b.getShort(0x36) & 0xffff;
     int phnum = b.getShort(0x38) & 0xffff;
-    if (phentsize < 56 || phoff < 0 || phoff + (long) phentsize * phnum > b.limit()) {
-      out.add("its program headers are outside the file");
+    // The table must lie in the file: compared without adding to `phoff`, which the file sets and
+    // which can be near Long.MAX_VALUE (the size of the table is below 2^32, so it cannot overflow).
+    long table = (long) phentsize * phnum;
+    if (phentsize < 56 || phoff < 0 || phoff > b.limit() || table > b.limit() - phoff) {
+      out.add("it is not a well-formed ELF file: its program headers are outside the file");
       return out;
     }
     List<long[]> loads = new ArrayList<>(); // vaddr, memsz
@@ -151,7 +163,8 @@ public final class PageSize {
         .append("an update of an app that targets Android 15 (API level 35) or higher with such a library from\n")
         .append("1 February 2027. Fix: update the library to a version built for 16 KB pages, or link it with\n")
         .append("-Wl,-z,max-page-size=16384 (NDK r28 and later do by default). `page_size_check` of the\n")
-        .append("flutter_android_app sets what this is: \"warn\", \"error\" or \"off\".\n");
+        .append("flutter_android_app sets what this is: \"warn\", \"error\" or \"off\"; unset, it is an error for a\n")
+        .append("release build that targets API level 35 or higher, and a warning otherwise.\n");
     return s.toString();
   }
 

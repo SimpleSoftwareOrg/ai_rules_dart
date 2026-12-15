@@ -15,6 +15,7 @@ load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain", "kt_kotlinc_option
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
 load("//flutter/private:flutter_android_application.bzl", "flutter_android_variant_bundle")
 load(":names.bzl", "agp_at_least", "artifact_repo", "artifact_target", "project_target")
+load(":page_size.bzl", "page_size_level")
 load(
     ":rules.bzl",
     "flutter_android_debug_key",
@@ -1264,7 +1265,7 @@ def android_model_app(
         aars = [],
         manifest_values = {},
         debug_key = None,
-        page_size_check = "warn",
+        page_size_check = None,
         visibility = None,
         tags = None):
     """The Android app of a pinned Gradle model, one variant of it.
@@ -1311,7 +1312,9 @@ def android_model_app(
       page_size_check: what a 64-bit native library that is not ready for devices with 16 KB memory
         pages is (a LOAD segment aligned to less than 16 KB, or a RELRO segment that ends inside a
         16 KB page with writable data after it): `warn` (one message that names each library and
-        where it comes from), `error` (the APKs and the bundle fail to build) or `off`.
+        where it comes from), `error` (the APKs and the bundle fail to build) or `off`. Unset, a
+        release build whose targetSdk is 35 or higher fails (Google Play refuses it) and any other
+        build warns.
       visibility: visibility of `name`, `name_apk` and the per-ABI APKs.
       tags: optional Bazel tags applied to the app's generated targets.
 
@@ -1424,8 +1427,7 @@ def android_model_app(
                 repr([a for a in abis if a in _DART_ABIS] or _DART_ABIS),
                 name,
             ))
-    if page_size_check not in ("warn", "error", "off"):
-        fail("android_model: `page_size_check` of `%s` is \"warn\", \"error\" or \"off\", not %s" % (name, repr(page_size_check)))
+    page_size_check = page_size_level(page_size_check, mode, int(v.get("target_sdk") or v["min_sdk"]))
     if split_per_abi and not abis:
         fail("android_model: `split_per_abi` needs the ABIs: set `abis` on `%s` (the model has no ndk.abiFilters)" % name)
     version = _app_version(name, v, model, info, hub, application, abis, split_per_abi, r, t)

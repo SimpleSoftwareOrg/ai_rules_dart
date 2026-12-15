@@ -87,6 +87,24 @@ public final class PageSizeTest {
     byte[] broken = elf64(ph(LOAD, 0, 0x680, 0x1000));
     ByteBuffer.wrap(broken).order(ByteOrder.LITTLE_ENDIAN).putLong(0x20, 1 << 20);
     check(problems(broken).size() == 1 && problems(broken).get(0).contains("outside"), "program headers outside the file: " + problems(broken));
+    // A crafted offset that overflows `phoff + size` to a small or negative number: a finding, no crash.
+    for (long phoff : new long[] {Long.MAX_VALUE - 10, Long.MAX_VALUE, Long.MIN_VALUE, -56, 0x7fffffffL + 1}) {
+      byte[] crafted = elf64(ph(LOAD, 0, 0x680, 0x1000));
+      ByteBuffer.wrap(crafted).order(ByteOrder.LITTLE_ENDIAN).putLong(0x20, phoff);
+      List<String> found;
+      try {
+        found = problems(crafted);
+      } catch (RuntimeException e) {
+        check(false, "program header offset " + phoff + " crashes the reader: " + e);
+        continue;
+      }
+      check(found.size() == 1 && found.get(0).contains("not a well-formed ELF file"), "program header offset " + phoff + ": " + found);
+    }
+    // A table that ends exactly at the end of the file is read; one byte short is malformed.
+    byte[] exact = elf64(ph(LOAD, 0, 0x680, 0x4000));
+    check(problems(exact).isEmpty(), "a table that ends at the end of the file: " + problems(exact));
+    byte[] short1 = java.util.Arrays.copyOf(exact, exact.length - 1);
+    check(problems(short1).size() == 1 && problems(short1).get(0).contains("not a well-formed"), "a table one byte past the end: " + problems(short1));
     check(PageSize.abi("lib/arm64-v8a/libfoo.so").equals("arm64-v8a") && PageSize.abi("assets/x.so") == null, "the ABI of an entry");
   }
 
