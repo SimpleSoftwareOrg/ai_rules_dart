@@ -68,10 +68,24 @@ herm() { # NAME DIR TESTS...: the usual sandbox, then hermetic; TESTS are the ta
   compare "$T/h/$n-usual.sha" "$T/h/$n-hermetic.sha" "$n" | tee -a "$SUM"
   scan "$ob" "$T/h/$n.stamp" "$n" | tee -a "$SUM"
 }
-first() { cd "$HEAD/rules_flutter/e2e/smoke" && bazel --output_base="$T/ob-smoke" query //... > /dev/null; }
-fsmoke() { herm smoke "$HEAD/rules_flutter/e2e/smoke" //...; bazel --output_base="$T/ob-smoke" shutdown; }
-assets() { herm assets "$HEAD/rules_flutter/e2e/pubspec_assets" //...; bazel --output_base="$T/ob-assets" shutdown; }
+first() { cd "$HEAD/rules_flutter" && bazel --output_base="$T/ob-fl" query 'tests(//flutter/...)' > "$T/h/fl.txt" 2> /dev/null; echo "$(wc -l < "$T/h/fl.txt") tests under //flutter"; }
+# F8: every rules_flutter test under //flutter hermetic (--test_timeout=150 caps a hang), then the failures again in
+# the usual sandbox as the control: a test failing only hermetic reads something it does not declare.
+fl() {
+  cd "$HEAD/rules_flutter"; local ob="$T/ob-fl" rc=0 f
+  touch "$T/h/fl.stamp"; sleep 1
+  bazel --output_base="$ob" test "${H[@]}" --test_timeout=150 $(cat "$T/h/fl.txt") > "$OUT/logs/fl-htest.log" 2>&1 || rc=$?
+  echo "flutter HERMETIC test: exit $rc, $(grep -h '^Executed' "$OUT/logs/fl-htest.log" || true)" | tee -a "$SUM"; failures "$OUT/logs/fl-htest.log" | tee -a "$SUM"
+  grep -E '(FAILED|TIMEOUT|NO STATUS) in|FAILED TO BUILD' "$OUT/logs/fl-htest.log" | awk '{print $1}' | grep '^//' | sort -u > "$T/h/fl-failed.txt" || true
+  failedlogs "$ob"
+  scan "$ob" "$T/h/fl.stamp" fl | tee -a "$SUM"
+  if [ -s "$T/h/fl-failed.txt" ]; then
+    rc=0; bazel --output_base="$ob" test --keep_going --nocache_test_results --test_timeout=150 $(cat "$T/h/fl-failed.txt") > "$OUT/logs/fl-control.log" 2>&1 || rc=$?
+    echo "control, usual sandbox, the hermetic failures: exit $rc" | tee -a "$SUM"
+    grep -E '(PASSED|FAILED|TIMEOUT|NO STATUS) in|FAILED TO BUILD' "$OUT/logs/fl-control.log" | tr -s ' ' | tee -a "$SUM"
+  fi
+  bazel --output_base="$ob" shutdown
+}
 smoke first
-section smoke fsmoke
-section assets assets
+section fl fl
 finish
