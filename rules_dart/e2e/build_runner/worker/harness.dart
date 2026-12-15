@@ -84,7 +84,14 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
 
   String _runfile(String variable) => _runfilesOf(variable).single;
 
-  String get _runner => _runfile('RUNNER');
+  /// The runner's launcher: `RUNNER` names the target's one file, which for
+  /// an AOT runner is the raw snapshot next to its launcher.
+  String get _runner {
+    final runner = _runfile('RUNNER');
+    return runner.endsWith('.aot')
+        ? '${runner.substring(0, runner.length - 4)}.sh'
+        : runner;
+  }
 
   late final List<String> _jsonAnnotation = _runfilesOf('JSON_ANNOTATION');
 

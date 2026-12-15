@@ -73,5 +73,6 @@ dbg() { # where the runner crashes when a worker test starts it
 }
 tests_() { cd "$HEAD/rules_dart/e2e/build_runner"; echo "$BB" >.bazelrc.user; for m in fastbuild opt; do say "worker tests, -c $m: $( (bazel test -c $m --keep_going //worker:all 2>&1 || true) | grep -E '^//|^Executed' | tr -s ' ' | tr '\n' ';')"; done; }
 SMOKE_LIMIT=300 smoke mk
-section dbg dbg
+e2e() { local rc=0; cd "$HEAD/rules_dart/e2e/build_runner"; echo "$BB" >.bazelrc.user; bazel test --keep_going //... >"$SCR/e.log" 2>&1 || rc=$?; grep -E "^//|^Executed" "$SCR/e.log" | grep -v " PASSED " | head -20; say "e2e/build_runner, all tests: exit $rc, $(grep -c ' PASSED ' "$SCR/e.log") passed"; return $rc; }
+section e2e e2e
 finish
