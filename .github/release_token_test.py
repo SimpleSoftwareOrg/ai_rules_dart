@@ -558,9 +558,10 @@ class Cache(unittest.TestCase):
     # Neither restores anything: looked through at what the workflows give them.
     COLD_ACTIONS = {"dart-lang/setup-dart", "actions/setup-python", "./rules_flutter/.github/actions/android-ndk",
                     "./rules_flutter/.github/actions/disk-report", "./rules_flutter/.github/actions/free-disk"}
-    # False on the nightly and on an `uncached` dispatch.
+    # False on the nightly and on an `uncached` dispatch. Further `&& <name> == '<word>'` terms (one runner OS of a
+    # matrix, the output of a step) only narrow it.
     NOT_COLD = re.compile(r"""(\$\{\{ )?(runner\.environment != 'self-hosted' && )?(github\.event_name != 'schedule' && !inputs\.uncached"""
-                          r"""( && [\w.']+ \|\| false)?|github\.event_name == '(push|pull_request)'( && [^|]+)?)( \}\})?""")
+                          r"""( && [\w.']+ \|\| false|( && [\w.-]+ == '[\w-]+')+)?|github\.event_name == '(push|pull_request)'( && [^|]+)?)( \}\})?""")
 
     def test_a_cold_run_restores_none(self):
         for name, title in self.COLD.items():
