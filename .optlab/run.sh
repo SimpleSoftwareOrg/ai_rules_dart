@@ -1,38 +1,22 @@
 #!/usr/bin/env bash
-# S1 (coordinator): does plain main build and test with --spawn_strategy=sandboxed? No #853 prototype, no path mapping.
-# Arms: main (as is) and fix (p/rl.patch: DartOutlineStable sandboxed, `cp -RL`, Dart + Flutter). 200-library Dart
-# workspace (10 layers x 20, 3 files, 20 tests, bins) and the perf tool's app61k-tiny Flutter app (release, debug, its tests).
-# Each command once with --keep_going; then the same with the default strategies as a control.
-export LAB="$HEAD/.optlab" SMOKE_LIMIT=900 SECTION_LIMIT=1300
-. "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ; V="$RUNNER_TEMP/v"; mkdir -p "$V"
-trees() { [ -d "$V/fix" ] && return 0; git -C "$HEAD" worktree add -q --detach "$V/main" HEAD; git -C "$HEAD" worktree add -q --detach "$V/fix" HEAD
-  git -C "$V/fix" apply "$LAB/p/rl.patch"; git -C "$V/fix" diff --stat; }
-# try LOG CMD...: runs CMD in the current directory, never fails; prints exit code, processes, distinct errors
-try() { local log="$OUT/$1.log" rc=0; shift; "$@" > "$log" 2>&1 || rc=$?
-  say "- \`$(echo "$*" | sed "s#$BZ#bazel#")\` in $(basename "$PWD"): exit $rc; $(grep -E 'processes' "$log" | tail -1)"
-  say "  $(grep -E 'Executed .* out of|tests pass|test(s)? (passed|failed)' "$log" | tail -2 | paste -sd' ' -)"
-  if [ "$rc" != 0 ]; then
-    say "  failing mnemonics: $(grep -oE '[A-Za-z]+ spawn cannot be executed with any of the available strategies: \[[^]]*\]' "$log" | sort | uniq -c | paste -sd';' -)"
-    grep -E '^ERROR|^FAIL|cannot be executed' "$log" | sed -E 's#/home/runner/work/_temp#$T#g' | awk '!seen[$0]++' | head -12 | tee -a "$GITHUB_STEP_SUMMARY" || true
-  fi; return 0; }
-dart() { local a; trees
-  for a in main fix; do ws d$a "$V/$a" --layers 10 --files 3 --tests 20 --bin; (cd "$WS/d$a"
-    try dart-$a-sbx $BZ test --keep_going --spawn_strategy=sandboxed //... //bin:kernel //bin:exe
-    try dart-$a-default $BZ test --keep_going //... //bin:kernel //bin:exe
-    $BZ shutdown); done; }
-gen61() { [ -e "$HEAD/rules_dart/tools/.bazelversion" ] || cp "$HEAD/rules_dart/.bazelversion" "$HEAD/rules_dart/tools/"
-  (cd "$HEAD/rules_dart/tools"; last 1 bazel --output_base="$RUNNER_TEMP/tooling" run //perf:bench -- generate --profile="$1" --repo="$V/main" --out="$2"; bazel --output_base="$RUNNER_TEMP/tooling" shutdown); }
-arm() { cp -a "$1" "$WS/$2$3"; (cd "$WS/$2$3"; { grep -rlF "$V/main" . --include='*.bazel' --include='.bazelrc' --include='*.bazelrc' --include='*.lock' || true; } | xargs -r sed -i "s#$V/main#$V/$3#g"); }
-flutter() { local a t; trees; gen61 app61k-tiny "$RUNNER_TEMP/tiny"
-  for a in main fix; do arm "$RUNNER_TEMP/tiny" t $a; (cd "$WS/t$a"
-    t=$($BZ query 'tests(//...)' 2>/dev/null | paste -sd' ' -); say "- tests of the tiny app: $(echo $t | wc -w)"
-    try fl-$a-sbx-rel $BZ build --keep_going --spawn_strategy=sandboxed //app:app
-    try fl-$a-sbx-dbg $BZ build --keep_going --spawn_strategy=sandboxed -c dbg //app:app
-    try fl-$a-sbx-test $BZ test --keep_going --spawn_strategy=sandboxed $t
-    try fl-$a-default-rel $BZ build --keep_going //app:app
-    try fl-$a-default-test $BZ test --keep_going $t
-    $BZ shutdown); done; }
-smoke trees
-section dart dart
-section flutter flutter
+# Item 1 of the seventh L1 agent on macOS or Windows (one job): the sandboxed `cp -RL` outline copy (p/rl.patch, on main)
+# against main: builds and tests (and on macOS with --spawn_strategy=sandboxed), body-edit cut-off with action-cache
+# checks after the edit, published entries (files, not symlinks), outputs byte-identical. 3 x 20 and 15 x 20 libraries.
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; *) WIN=0 ;; esac
+if [ "$WIN" = 1 ]; then
+  export GITHUB_WORKSPACE="${GITHUB_WORKSPACE//\\//}" RUNNER_TEMP="${RUNNER_TEMP//\\//}" MSYS2_ARG_CONV_EXCL="*" MSYS_NO_PATHCONV=1 HEAD="${HEAD//\\//}"
+  py=python; W=C:/q; V=C:/v; OB=C:/b; RC="$(cygpath -u "$USERPROFILE")/.bazelrc"; python3() { python "$@"; }; export -f python3
+else py=python3; W="$RUNNER_TEMP/ws"; V="$RUNNER_TEMP/v"; OB="$RUNNER_TEMP/ob"; RC="$HOME/.bazelrc"; fi
+# setup-bazel's single output base in the home rc (read after the workspace's) would make every workspace share one server
+[ -f "$RC" ] && { grep -v output_base "$RC" > "$RC.n" || true; mv "$RC.n" "$RC"; }
+export LAB="$HEAD/.optlab" OUT="$GITHUB_WORKSPACE/optlab-out" SMOKE_LIMIT=1500 SECTION_LIMIT=1500 WIN py W V OB BZ=bazel
+mkdir -p "$W" "$V" "$OB" "$OUT"; . "$LAB/sections.sh"; . "$LAB/xplat.sh"
+gws() { $py "$LAB/gen.py" "$W/$1" "$V/$2/rules_dart" "${@:3}"; printf 'startup --output_base=%s\ncommon --noshow_progress\ncommon --repository_cache=%s\n' "$OB/$1" "$OB/rc" >> "$W/$1/.bazelrc"; }
+w200() { local i; trees; gws w main --layers 10 --files 3 --bin; cd "$W/w"; last 2 $BZ build //bin:kernel
+  for i in 1 2 3; do bash "$LAB/wipe.sh" "$W/w" -v; s=$SECONDS; $BZ build --execution_log_json_file="$OUT/w200-$i.json" --profile="$OUT/w200-$i.json.gz" //bin:kernel > "$OUT/w200-$i.log" 2>&1
+    say "- $(uname -s) 200 libraries, modules and outlines rebuilt, round $i: $((SECONDS - s)) s; $(grep processes "$OUT/w200-$i.log" | tail -1)"; done
+  $py "$LAB/wlog.py" "$OUT/w200-3.json" "$(uname -s), 200 libraries, round 3" | tee -a "$GITHUB_STEP_SUMMARY"; $BZ shutdown; }
+smoke tiny
+section cutoff cutoff
+if [ "$WIN" = 1 ]; then section w200 w200; fi
 finish
