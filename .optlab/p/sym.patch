@@ -1,0 +1,26 @@
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index e41e4c053..e2763e718 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -948,17 +948,10 @@ def publish_outline(ctx, raw, published):
+       published: The directory File to copy it to, which dependants name as
+         `--input-kmod` and `DartKernelInfo.koutline` reports.
+     """
+-    ctx.actions.run_shell(
+-        inputs = [raw],
+-        outputs = [published],
+-        command = 'cp -R "$1"/. "$2"/',
+-        arguments = [_publish_args(ctx, raw, published)],
+-        mnemonic = "DartOutlineStable",
+-        toolchain = None,
+-        progress_message = "Publishing Dart outline %s" % published.short_path,
+-        # A spawn per library: no sandbox to set up, no remote execution, and
+-        # the remote cache still serves the result.
+-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
++    ctx.actions.symlink(
++        output = published,
++        target_file = raw,
++        progress_message = "Publishing Dart outline %{output}",
+     )
+ 
+ def dep_library_digests(dep_kernels):

@@ -1,0 +1,39 @@
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index e41e4c053..d1139d66e 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -956,9 +956,10 @@ def publish_outline(ctx, raw, published):
+         mnemonic = "DartOutlineStable",
+         toolchain = None,
+         progress_message = "Publishing Dart outline %s" % published.short_path,
+-        # A spawn per library: no sandbox to set up, no remote execution, and
+-        # the remote cache still serves the result.
+-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
++        # A spawn per library, sandboxed so that path mapping can share it
++        # across configurations; no remote execution, and the remote cache
++        # still serves the result.
++        execution_requirements = {"no-remote-exec": "1"},
+     )
+ 
+ def dep_library_digests(dep_kernels):
+diff --git a/rules_flutter/flutter/private/flutter_kernel_module.bzl b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+index efed6ac3a..02e753ef5 100644
+--- a/rules_flutter/flutter/private/flutter_kernel_module.bzl
++++ b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+@@ -406,12 +406,13 @@ def _publish_outline(ctx, raw, published):
+         inputs = [raw],
+         outputs = [published],
+         command = 'cp -R "$1"/. "$2"/',
+-        arguments = [raw.path, published.path],
++        arguments = [ctx.actions.args().add_all([raw, published], expand_directories = False)],
+         mnemonic = "DartOutlineStable",
+         toolchain = None,
+         progress_message = "Publishing Flutter outline %s" % published.short_path,
+-        # A spawn per module: no sandbox to set up, no remote execution, and the remote cache still serves the result.
+-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
++        # A spawn per module, sandboxed so that path mapping can share it across configurations; no remote
++        # execution, and the remote cache still serves the result.
++        execution_requirements = {"no-remote-exec": "1"},
+     )
+ 
+ def _closed_outlines(ctx):
