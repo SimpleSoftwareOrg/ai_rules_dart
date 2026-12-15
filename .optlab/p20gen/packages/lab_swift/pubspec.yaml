@@ -1,0 +1,15 @@
+name: lab_swift
+description: A local plugin of the optlab app.
+version: 0.0.1
+publish_to: none
+environment:
+  sdk: ^3.13.5
+  flutter: ">=3.3.0"
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: LabSwiftPlugin

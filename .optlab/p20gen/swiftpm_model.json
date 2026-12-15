@@ -1,0 +1,1935 @@
+{
+ "inputs": {
+  "Package.resolved": "sha256:600925916c104dce3f4ecbe881a604df3295eed1107d49ba8c8c01940f28bb71",
+  "host_inputs": {
+   "env": [],
+   "files": {}
+  },
+  "manifests": {
+   "flutter_pub:camera_avfoundation/darwin/camera_avfoundation/Package.swift": "sha256:427602469dbc5dcd8f37bfea8e69de669f97129c4bca3022f10a139d9f3d9b54",
+   "flutter_pub:connectivity_plus/ios/connectivity_plus/Package.swift": "sha256:19f5ff839c9315d48bfdcbf4f15c651ec04725800ae94f4b6e22f8ce8e8ee74b",
+   "flutter_pub:device_info_plus/ios/device_info_plus/Package.swift": "sha256:510e6b8bc445a1152da72bdca2fac36477d43fbffa0662ee68033267bea16920",
+   "flutter_pub:firebase_core/ios/firebase_core/Package.swift": "sha256:e2382defe159bda70732a17cf53503c624aa4eb9d36964043d828fc92b5ec318",
+   "flutter_pub:firebase_messaging/ios/firebase_messaging/Package.swift": "sha256:75235797dc4ff8f869b76e169233f7f0ce1c2952d9a00f68e72dfe5a2d3f1941",
+   "flutter_pub:flutter_local_notifications/ios/flutter_local_notifications/Package.swift": "sha256:203f1fb8a69b53e336f59972e8837a35948f23ee95fc5227c5fea23c75727986",
+   "flutter_pub:geolocator_apple/darwin/geolocator_apple/Package.swift": "sha256:6415ef21d24bd824f4baea75b52a344390c518e1d787808184926636e97334c7",
+   "flutter_pub:google_maps_flutter_ios_sdk9/ios/google_maps_flutter_ios_sdk9/Package.swift": "sha256:15de5c9d89122bbc085ce2d52e0732d2cae2e7c565ce628d12e37ff1ca0b4df2",
+   "flutter_pub:image_picker_ios/ios/image_picker_ios/Package.swift": "sha256:6a5161b6c6aca4faa0c1191d3b1536651e3dd782c15a9af976deb0cf269658a2",
+   "flutter_pub:lab_objc/ios/lab_objc/Package.swift": "sha256:6764aba56bfd558687284f653aa20d8f9bb9fa6532737db291e264388cc532fa",
+   "flutter_pub:lab_swift/ios/lab_swift/Package.swift": "sha256:03cd691e734c2324396aef3289110b178557db7b3a6d9e664d9696c689442885",
+   "flutter_pub:package_info_plus/ios/package_info_plus/Package.swift": "sha256:c86dfeeb8b2fdf724c52f352d9a1fd149f77684d811b841ce26c4b434f08b3ea",
+   "flutter_pub:permission_handler_apple/ios/permission_handler_apple/Package.swift": "sha256:73415d4ddc462510cb3f1ff68c40e57ebe70cf94c7cd7b78664c8abc1320c48d",
+   "flutter_pub:share_plus/ios/share_plus/Package.swift": "sha256:29b0ec39e3557602fa2c1a831b2f7b5f09a8335bf5b531255fda801f6330e5a2",
+   "flutter_pub:shared_preferences_foundation/darwin/shared_preferences_foundation/Package.swift": "sha256:e0aae125c494d061044a058c54e0e52e3f1cfcb63fa7c430eaa65792b9413269",
+   "flutter_pub:url_launcher_ios/ios/url_launcher_ios/Package.swift": "sha256:a084c5f43a622fa55111da7a765002d43c312f601fcd232a0b03a673927f4660",
+   "flutter_pub:video_player_avfoundation/darwin/video_player_avfoundation/Package.swift": "sha256:a6e4b1e1faa7345b55145022d39600c3d9884e4d9937577884cd0df233273660",
+   "flutter_pub:webview_flutter_wkwebview/darwin/webview_flutter_wkwebview/Package.swift": "sha256:29adf395eac8dca944f08b407ee2dfd610abf3e3f1f85f21c674def1e3585a1d"
+  }
+ },
+ "overlap_unchecked": [],
+ "packages": {
+  "firebase-ios-sdk": {
+   "name": "Firebase",
+   "products": {
+    "FirebaseCore": [
+     "FirebaseCore"
+    ],
+    "FirebaseInstallations": [
+     "FirebaseInstallations"
+    ],
+    "FirebaseMessaging": [
+     "FirebaseMessaging"
+    ]
+   },
+   "source": {
+    "archive": "https://github.com/firebase/firebase-ios-sdk/archive/5ecd830ad336a187db05d245ac33297ba863942a.tar.gz",
+    "revision": "5ecd830ad336a187db05d245ac33297ba863942a",
+    "sha256": "892a8eaeb14975d4176107d456936fbbd437e30d8ebb39a37e599dbddeb4e028",
+    "url": "https://github.com/firebase/firebase-ios-sdk",
+    "version": "13.3.0"
+   },
+   "targets": {
+    "Firebase": {
+     "c99name": "Firebase",
+     "deps": [],
+     "kind": "clang",
+     "module_map": {
+      "path": "module.modulemap"
+     },
+     "path": "CoreOnly/Sources",
+     "public_header_files": [
+      "Firebase.h"
+     ],
+     "public_headers": "./",
+     "resources": [],
+     "settings": [],
+     "sources": [
+      "dummy.m"
+     ]
+    },
+    "FirebaseCore": {
+     "c99name": "FirebaseCore",
+     "deps": [
+      {
+       "target": "Firebase"
+      },
+      {
+       "target": "FirebaseCoreInternal"
+      },
+      {
+       "package": "googleutilities",
+       "product": "GULEnvironment"
+      },
+      {
+       "package": "googleutilities",
+       "product": "GULLogger"
+      }
+     ],
+     "kind": "clang",
+     "module_map": {
+      "umbrella": "Public/FirebaseCore/FirebaseCore.h"
+     },
+     "path": "FirebaseCore/Sources",
+     "public_header_files": [
+      "FirebaseCore/FIRApp.h",
+      "FirebaseCore/FIRConfiguration.h",
+      "FirebaseCore/FIRLoggerLevel.h",
+      "FirebaseCore/FIROptions.h",
+      "FirebaseCore/FIRTimestamp.h",
+      "FirebaseCore/FIRVersion.h",
+      "FirebaseCore/FirebaseCore.h"
+     ],
+     "public_headers": "Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../..",
+       "tool": "c"
+      },
+      {
+       "kind": "define",
+       "name": "Firebase_VERSION",
+       "tool": "c",
+       "value": "13.3.0"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "UIKit",
+       "tool": "linker",
+       "when": {
+        "platforms": [
+         "ios",
+         "maccatalyst",
+         "tvos"
+        ]
+       }
+      },
+      {
+       "kind": "linked_framework",
+       "name": "AppKit",
+       "tool": "linker",
+       "when": {
+        "platforms": [
+         "macos"
+        ]
+       }
+      }
+     ],
+     "sources": [
+      "FIRAnalyticsConfiguration.m",
+      "FIRApp.m",
+      "FIRBundleUtil.m",
+      "FIRComponent.m",
+      "FIRComponentContainer.m",
+      "FIRComponentType.m",
+      "FIRConfiguration.m",
+      "FIRFirebaseUserAgent.m",
+      "FIRHeartbeatLogger.m",
+      "FIRLogger.m",
+      "FIROptions.m",
+      "FIRSceneFinder.m",
+      "FIRTimestamp.m",
+      "FIRVersion.m"
+     ]
+    },
+    "FirebaseCoreInternal": {
+     "c99name": "FirebaseCoreInternal",
+     "deps": [
+      {
+       "package": "googleutilities",
+       "product": "GULNSData"
+      }
+     ],
+     "kind": "swift",
+     "path": "FirebaseCore/Internal/Sources",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [],
+     "sources": [
+      "HeartbeatLogging/Heartbeat.swift",
+      "HeartbeatLogging/HeartbeatController.swift",
+      "HeartbeatLogging/HeartbeatLoggingTestUtils.swift",
+      "HeartbeatLogging/HeartbeatStorage.swift",
+      "HeartbeatLogging/HeartbeatsBundle.swift",
+      "HeartbeatLogging/HeartbeatsPayload.swift",
+      "HeartbeatLogging/RingBuffer.swift",
+      "HeartbeatLogging/Storage.swift",
+      "HeartbeatLogging/StorageFactory.swift",
+      "HeartbeatLogging/WeakContainer.swift",
+      "HeartbeatLogging/_ObjC_HeartbeatController.swift",
+      "HeartbeatLogging/_ObjC_HeartbeatsPayload.swift",
+      "Utilities/UnfairLock.swift"
+     ]
+    },
+    "FirebaseInstallations": {
+     "c99name": "FirebaseInstallations",
+     "deps": [
+      {
+       "target": "FirebaseCore"
+      },
+      {
+       "package": "promises",
+       "product": "FBLPromises"
+      },
+      {
+       "package": "googleutilities",
+       "product": "GULEnvironment"
+      },
+      {
+       "package": "googleutilities",
+       "product": "GULUserDefaults"
+      }
+     ],
+     "kind": "clang",
+     "module_map": {
+      "umbrella": "Public/FirebaseInstallations/FirebaseInstallations.h"
+     },
+     "path": "FirebaseInstallations/Source/Library",
+     "public_header_files": [
+      "FirebaseInstallations/FIRInstallations.h",
+      "FirebaseInstallations/FIRInstallationsAuthTokenResult.h",
+      "FirebaseInstallations/FIRInstallationsErrors.h",
+      "FirebaseInstallations/FirebaseInstallations.h"
+     ],
+     "public_headers": "Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../../../",
+       "tool": "c"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "Security",
+       "tool": "linker"
+      }
+     ],
+     "sources": [
+      "Errors/FIRInstallationsErrorUtil.m",
+      "Errors/FIRInstallationsHTTPError.m",
+      "FIRInstallations.m",
+      "FIRInstallationsAuthTokenResult.m",
+      "FIRInstallationsItem.m",
+      "FIRInstallationsLogger.m",
+      "IIDMigration/FIRInstallationsIIDStore.m",
+      "IIDMigration/FIRInstallationsIIDTokenStore.m",
+      "InstallationsAPI/FIRInstallationsAPIService.m",
+      "InstallationsAPI/FIRInstallationsItem+RegisterInstallationAPI.m",
+      "InstallationsIDController/FIRCurrentDateProvider.m",
+      "InstallationsIDController/FIRInstallationsBackoffController.m",
+      "InstallationsIDController/FIRInstallationsIDController.m",
+      "InstallationsIDController/FIRInstallationsSingleOperationPromiseCache.m",
+      "InstallationsStore/FIRInstallationsStore.m",
+      "InstallationsStore/FIRInstallationsStoredAuthToken.m",
+      "InstallationsStore/FIRInstallationsStoredItem.m"
+     ]
+    },
+    "FirebaseMessaging": {
+     "c99name": "FirebaseMessaging",
+     "deps": [
+      {
+       "target": "FirebaseCore"
+      },
+      {
+       "target": "FirebaseInstallations"
+      },
+      {
+       "package": "googleutilities",
+       "product": "GULAppDelegateSwizzler"
+      },
+      {
+       "package": "googleutilities",
+       "product": "GULEnvironment"
+      },
+      {
+       "package": "googleutilities",
+       "product": "GULReachability"
+      },
+      {
+       "package": "googleutilities",
+       "product": "GULUserDefaults"
+      },
+      {
+       "package": "googledatatransport",
+       "product": "GoogleDataTransport"
+      },
+      {
+       "package": "nanopb",
+       "product": "nanopb"
+      }
+     ],
+     "kind": "clang",
+     "module_map": {
+      "umbrella": "Public/FirebaseMessaging/FirebaseMessaging.h"
+     },
+     "path": "FirebaseMessaging/Sources",
+     "public_header_files": [
+      "FirebaseMessaging/FIRMessaging+ExtensionHelper.h",
+      "FirebaseMessaging/FIRMessaging.h",
+      "FirebaseMessaging/FIRMessagingExtensionHelper.h",
+      "FirebaseMessaging/FirebaseMessaging.h"
+     ],
+     "public_headers": "Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../../",
+       "tool": "c"
+      },
+      {
+       "kind": "define",
+       "name": "PB_FIELD_32BIT",
+       "tool": "c",
+       "value": "1"
+      },
+      {
+       "kind": "define",
+       "name": "PB_NO_PACKED_STRUCTS",
+       "tool": "c",
+       "value": "1"
+      },
+      {
+       "kind": "define",
+       "name": "PB_ENABLE_MALLOC",
+       "tool": "c",
+       "value": "1"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "SystemConfiguration",
+       "tool": "linker",
+       "when": {
+        "platforms": [
+         "ios",
+         "macos",
+         "tvos"
+        ]
+       }
+      }
+     ],
+     "sources": [
+      "FIRMessaging+ExtensionHelper.m",
+      "FIRMessaging.m",
+      "FIRMessagingAnalytics.m",
+      "FIRMessagingConstants.m",
+      "FIRMessagingContextManagerService.m",
+      "FIRMessagingExtensionHelper.m",
+      "FIRMessagingLogger.m",
+      "FIRMessagingPendingTopicsList.m",
+      "FIRMessagingPersistentSyncMessage.m",
+      "FIRMessagingPubSub.m",
+      "FIRMessagingRemoteNotificationsProxy.m",
+      "FIRMessagingRmqManager.m",
+      "FIRMessagingSyncMessageManager.m",
+      "FIRMessagingTopicOperation.m",
+      "FIRMessagingUtilities.m",
+      "NSDictionary+FIRMessaging.m",
+      "NSError+FIRMessaging.m",
+      "Protogen/nanopb/me.nanopb.c",
+      "Token/FIRMessagingAPNSInfo.m",
+      "Token/FIRMessagingAuthKeychain.m",
+      "Token/FIRMessagingAuthService.m",
+      "Token/FIRMessagingBackupExcludedPlist.m",
+      "Token/FIRMessagingCheckinPreferences.m",
+      "Token/FIRMessagingCheckinService.m",
+      "Token/FIRMessagingCheckinStore.m",
+      "Token/FIRMessagingFIDRegisterOperation.m",
+      "Token/FIRMessagingFIDUnregisterOperation.m",
+      "Token/FIRMessagingKeychain.m",
+      "Token/FIRMessagingTokenDeleteOperation.m",
+      "Token/FIRMessagingTokenFetchOperation.m",
+      "Token/FIRMessagingTokenInfo.m",
+      "Token/FIRMessagingTokenManager.m",
+      "Token/FIRMessagingTokenOperation.m",
+      "Token/FIRMessagingTokenStore.m"
+     ]
+    }
+   },
+   "traits": [
+    "Firestore"
+   ]
+  },
+  "google-maps-ios-utils": {
+   "name": "GoogleMapsUtils",
+   "products": {
+    "GoogleMapsUtils": [
+     "GoogleMapsUtils",
+     "GoogleMapsUtilsObjC"
+    ]
+   },
+   "source": {
+    "archive": "https://github.com/googlemaps/google-maps-ios-utils/archive/22c6e764d14daaf5de2aa4a3700bc2e9dccae5ac.tar.gz",
+    "revision": "22c6e764d14daaf5de2aa4a3700bc2e9dccae5ac",
+    "sha256": "07bea84b86d88502214dd3f598afa6197126c7e65515b192dd074be082f916ad",
+    "url": "https://github.com/googlemaps/google-maps-ios-utils",
+    "version": "6.1.0"
+   },
+   "targets": {
+    "GoogleMapsUtils": {
+     "c99name": "GoogleMapsUtils",
+     "deps": [
+      {
+       "target": "GoogleMapsUtilsObjC"
+      },
+      {
+       "package": "ios-maps-sdk",
+       "product": "GoogleMaps"
+      }
+     ],
+     "kind": "swift",
+     "path": "Sources/GoogleMapsUtils",
+     "resources": [],
+     "settings": [],
+     "sources": [
+      "Exports.swift",
+      "GeometryUtils/CLLocationCoordinate2D+GeometryUtils.swift",
+      "GeometryUtils/GMSPath+GeometryUtils.swift",
+      "GeometryUtils/GMSPolygon+GeometryUtils.swift",
+      "GeometryUtils/GMSPolyline+GeometryUtils.swift",
+      "GeometryUtils/Internal/CartesianPoint.swift",
+      "GeometryUtils/Internal/LatLngRadians.swift",
+      "GeometryUtils/MapPoint.swift",
+      "GeometryUtils/Math.swift",
+      "Heatmap/HeatmapInterpolationPoints.swift",
+      "Helper/MockMapView.swift"
+     ]
+    },
+    "GoogleMapsUtilsObjC": {
+     "c99name": "GoogleMapsUtilsObjC",
+     "deps": [
+      {
+       "package": "ios-maps-sdk",
+       "product": "GoogleMaps"
+      }
+     ],
+     "kind": "clang",
+     "path": "Sources/GoogleMapsUtilsObjC",
+     "public_header_files": [
+      "GMSMarker+GMUClusteritem.h",
+      "GMUCluster.h",
+      "GMUClusterAlgorithm.h",
+      "GMUClusterIconGenerator.h",
+      "GMUClusterItem.h",
+      "GMUClusterManager+Testing.h",
+      "GMUClusterManager.h",
+      "GMUClusterRenderer.h",
+      "GMUDefaultClusterIconGenerator+Testing.h",
+      "GMUDefaultClusterIconGenerator.h",
+      "GMUDefaultClusterRenderer+Testing.h",
+      "GMUDefaultClusterRenderer.h",
+      "GMUFeature.h",
+      "GMUGeoJSONParser.h",
+      "GMUGeometry.h",
+      "GMUGeometryCollection.h",
+      "GMUGeometryContainer.h",
+      "GMUGeometryRenderer+Testing.h",
+      "GMUGeometryRenderer.h",
+      "GMUGradient.h",
+      "GMUGridBasedClusterAlgorithm.h",
+      "GMUGroundOverlay.h",
+      "GMUHeatmapTileLayer+Testing.h",
+      "GMUHeatmapTileLayer.h",
+      "GMUKMLParser.h",
+      "GMULineString.h",
+      "GMUMarkerClustering.h",
+      "GMUNonHierarchicalDistanceBasedAlgorithm.h",
+      "GMUPair.h",
+      "GMUPlacemark.h",
+      "GMUPoint.h",
+      "GMUPolygon.h",
+      "GMUSimpleClusterAlgorithm.h",
+      "GMUStaticCluster.h",
+      "GMUStyle.h",
+      "GMUStyleMap.h",
+      "GMUWeightedLatLng.h",
+      "GMUWrappingDictionaryKey.h",
+      "GQTBounds.h",
+      "GQTPoint.h",
+      "GQTPointQuadTree.h",
+      "GQTPointQuadTreeChild.h",
+      "GQTPointQuadTreeItem.h",
+      "GoogleMapsUtils-Bridging-Header.h"
+     ],
+     "public_headers": "include",
+     "resources": [],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": ".",
+       "tool": "c"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "UIKit",
+       "tool": "linker",
+       "when": {
+        "platforms": [
+         "ios"
+        ]
+       }
+      }
+     ],
+     "sources": [
+      "include/GMSMarker+GMUClusteritem.m",
+      "include/GMUClusterManager.m",
+      "include/GMUDefaultClusterIconGenerator.m",
+      "include/GMUDefaultClusterRenderer.m",
+      "include/GMUFeature.m",
+      "include/GMUGeoJSONParser.m",
+      "include/GMUGeometryCollection.m",
+      "include/GMUGeometryRenderer.m",
+      "include/GMUGradient.m",
+      "include/GMUGridBasedClusterAlgorithm.m",
+      "include/GMUGroundOverlay.m",
+      "include/GMUHeatmapTileLayer.m",
+      "include/GMUKMLParser.m",
+      "include/GMULineString.m",
+      "include/GMUNonHierarchicalDistanceBasedAlgorithm.m",
+      "include/GMUPair.m",
+      "include/GMUPlacemark.m",
+      "include/GMUPoint.m",
+      "include/GMUPolygon.m",
+      "include/GMUSimpleClusterAlgorithm.m",
+      "include/GMUStaticCluster.m",
+      "include/GMUStyle.m",
+      "include/GMUStyleMap.m",
+      "include/GMUWeightedLatLng.m",
+      "include/GMUWrappingDictionaryKey.m",
+      "include/GQTPointQuadTree.m",
+      "include/GQTPointQuadTreeChild.m"
+     ]
+    }
+   },
+   "traits": []
+  },
+  "googledatatransport": {
+   "name": "GoogleDataTransport",
+   "products": {
+    "GoogleDataTransport": [
+     "GoogleDataTransport"
+    ]
+   },
+   "source": {
+    "archive": "https://github.com/google/GoogleDataTransport/archive/ba3358d3c3dbae8ef230b58a46b97ad65e84e974.tar.gz",
+    "revision": "ba3358d3c3dbae8ef230b58a46b97ad65e84e974",
+    "sha256": "f96bff10f55213986db10b0026f50bee13711a2eeb3583e7d29f418d34c3849a",
+    "url": "https://github.com/google/GoogleDataTransport.git",
+    "version": "10.1.1"
+   },
+   "targets": {
+    "GoogleDataTransport": {
+     "c99name": "GoogleDataTransport",
+     "deps": [
+      {
+       "package": "nanopb",
+       "product": "nanopb"
+      },
+      {
+       "package": "promises",
+       "product": "FBLPromises"
+      }
+     ],
+     "kind": "clang",
+     "module_map": {
+      "umbrella": "GDTCORLibrary/Public/GoogleDataTransport/GoogleDataTransport.h"
+     },
+     "path": "GoogleDataTransport",
+     "public_header_files": [
+      "GoogleDataTransport/GDTCORClock.h",
+      "GoogleDataTransport/GDTCORConsoleLogger.h",
+      "GoogleDataTransport/GDTCOREndpoints.h",
+      "GoogleDataTransport/GDTCOREvent.h",
+      "GoogleDataTransport/GDTCOREventDataObject.h",
+      "GoogleDataTransport/GDTCOREventTransformer.h",
+      "GoogleDataTransport/GDTCORProductData.h",
+      "GoogleDataTransport/GDTCORTargets.h",
+      "GoogleDataTransport/GDTCORTransport.h",
+      "GoogleDataTransport/GoogleDataTransport.h"
+     ],
+     "public_headers": "GDTCORLibrary/Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../",
+       "tool": "c"
+      },
+      {
+       "kind": "define",
+       "name": "GDTCOR_VERSION",
+       "tool": "c",
+       "value": "0.0.1"
+      },
+      {
+       "kind": "define",
+       "name": "PB_FIELD_32BIT",
+       "tool": "c",
+       "value": "1"
+      },
+      {
+       "kind": "define",
+       "name": "PB_NO_PACKED_STRUCTS",
+       "tool": "c",
+       "value": "1"
+      },
+      {
+       "kind": "define",
+       "name": "PB_ENABLE_MALLOC",
+       "tool": "c",
+       "value": "1"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "SystemConfiguration",
+       "tool": "linker",
+       "when": {
+        "platforms": [
+         "ios",
+         "maccatalyst",
+         "macos",
+         "tvos"
+        ]
+       }
+      },
+      {
+       "kind": "linked_framework",
+       "name": "CoreTelephony",
+       "tool": "linker",
+       "when": {
+        "platforms": [
+         "ios",
+         "maccatalyst",
+         "macos"
+        ]
+       }
+      }
+     ],
+     "sources": [
+      "GDTCCTLibrary/GDTCCTCompressionHelper.m",
+      "GDTCCTLibrary/GDTCCTNanopbHelpers.m",
+      "GDTCCTLibrary/GDTCCTURLSessionDataResponse.m",
+      "GDTCCTLibrary/GDTCCTUploadOperation.m",
+      "GDTCCTLibrary/GDTCCTUploader.m",
+      "GDTCCTLibrary/GDTCOREvent+GDTCCTSupport.m",
+      "GDTCCTLibrary/GDTCOREvent+GDTMetricsSupport.m",
+      "GDTCCTLibrary/GDTCORMetrics+GDTCCTSupport.m",
+      "GDTCCTLibrary/Protogen/nanopb/cct.nanopb.c",
+      "GDTCCTLibrary/Protogen/nanopb/client_metrics.nanopb.c",
+      "GDTCCTLibrary/Protogen/nanopb/compliance.nanopb.c",
+      "GDTCCTLibrary/Protogen/nanopb/external_prequest_context.nanopb.c",
+      "GDTCCTLibrary/Protogen/nanopb/external_privacy_context.nanopb.c",
+      "GDTCORLibrary/GDTCORAssert.m",
+      "GDTCORLibrary/GDTCORClock.m",
+      "GDTCORLibrary/GDTCORConsoleLogger.m",
+      "GDTCORLibrary/GDTCORDirectorySizeTracker.m",
+      "GDTCORLibrary/GDTCOREndpoints.m",
+      "GDTCORLibrary/GDTCOREvent.m",
+      "GDTCORLibrary/GDTCORFlatFileStorage+Promises.m",
+      "GDTCORLibrary/GDTCORFlatFileStorage.m",
+      "GDTCORLibrary/GDTCORLifecycle.m",
+      "GDTCORLibrary/GDTCORLogSourceMetrics.m",
+      "GDTCORLibrary/GDTCORMetrics.m",
+      "GDTCORLibrary/GDTCORMetricsController.m",
+      "GDTCORLibrary/GDTCORMetricsMetadata.m",
+      "GDTCORLibrary/GDTCORPlatform.m",
+      "GDTCORLibrary/GDTCORProductData.m",
+      "GDTCORLibrary/GDTCORReachability.m",
+      "GDTCORLibrary/GDTCORRegistrar.m",
+      "GDTCORLibrary/GDTCORStorageEventSelector.m",
+      "GDTCORLibrary/GDTCORStorageMetadata.m",
+      "GDTCORLibrary/GDTCORTransformer.m",
+      "GDTCORLibrary/GDTCORTransport.m",
+      "GDTCORLibrary/GDTCORUploadBatch.m",
+      "GDTCORLibrary/GDTCORUploadCoordinator.m"
+     ]
+    }
+   },
+   "traits": []
+  },
+  "googleutilities": {
+   "name": "GoogleUtilities",
+   "products": {
+    "GULAppDelegateSwizzler": [
+     "GoogleUtilities-AppDelegateSwizzler"
+    ],
+    "GULEnvironment": [
+     "GoogleUtilities-Environment"
+    ],
+    "GULLogger": [
+     "GoogleUtilities-Logger"
+    ],
+    "GULNSData": [
+     "GoogleUtilities-NSData"
+    ],
+    "GULReachability": [
+     "GoogleUtilities-Reachability"
+    ],
+    "GULUserDefaults": [
+     "GoogleUtilities-UserDefaults"
+    ]
+   },
+   "source": {
+    "archive": "https://github.com/google/GoogleUtilities/archive/99383563de9881dab42b7e49b684f3a17eff7a8c.tar.gz",
+    "revision": "99383563de9881dab42b7e49b684f3a17eff7a8c",
+    "sha256": "da3093113899c005ae8d871042379ad21e770221c40ce9808524fe27590a0ec1",
+    "url": "https://github.com/google/GoogleUtilities.git",
+    "version": "8.1.6"
+   },
+   "targets": {
+    "GoogleUtilities-AppDelegateSwizzler": {
+     "c99name": "GoogleUtilities_AppDelegateSwizzler",
+     "deps": [
+      {
+       "target": "GoogleUtilities-Environment"
+      },
+      {
+       "target": "GoogleUtilities-Logger"
+      },
+      {
+       "target": "GoogleUtilities-Network"
+      }
+     ],
+     "kind": "clang",
+     "path": "GoogleUtilities/AppDelegateSwizzler",
+     "public_header_files": [
+      "GoogleUtilities/GULAppDelegateSwizzler.h",
+      "GoogleUtilities/GULApplication.h",
+      "GoogleUtilities/GULSceneDelegateSwizzler.h"
+     ],
+     "public_headers": "Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../../",
+       "tool": "c"
+      }
+     ],
+     "sources": [
+      "GULAppDelegateSwizzler.m",
+      "GULSceneDelegateSwizzler.m"
+     ]
+    },
+    "GoogleUtilities-Environment": {
+     "c99name": "GoogleUtilities_Environment",
+     "deps": [
+      {
+       "target": "third-party-IsAppEncrypted"
+      }
+     ],
+     "kind": "clang",
+     "path": "GoogleUtilities/Environment",
+     "public_header_files": [
+      "GoogleUtilities/GULAppEnvironmentUtil.h",
+      "GoogleUtilities/GULKeychainStorage.h",
+      "GoogleUtilities/GULKeychainUtils.h",
+      "GoogleUtilities/GULNetworkInfo.h"
+     ],
+     "public_headers": "Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../../",
+       "tool": "c"
+      }
+     ],
+     "sources": [
+      "GULAppEnvironmentUtil.m",
+      "NetworkInfo/GULNetworkInfo.m",
+      "SecureStorage/GULKeychainStorage.m",
+      "SecureStorage/GULKeychainUtils.m"
+     ]
+    },
+    "GoogleUtilities-Logger": {
+     "c99name": "GoogleUtilities_Logger",
+     "deps": [
+      {
+       "target": "GoogleUtilities-Environment"
+      }
+     ],
+     "kind": "clang",
+     "path": "GoogleUtilities/Logger",
+     "public_header_files": [
+      "GoogleUtilities/GULLogger.h",
+      "GoogleUtilities/GULLoggerLevel.h"
+     ],
+     "public_headers": "Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../../",
+       "tool": "c"
+      }
+     ],
+     "sources": [
+      "GULLogger.m"
+     ]
+    },
+    "GoogleUtilities-NSData": {
+     "c99name": "GoogleUtilities_NSData",
+     "deps": [],
+     "kind": "clang",
+     "path": "GoogleUtilities/NSData+zlib",
+     "public_header_files": [
+      "GoogleUtilities/GULNSData+zlib.h"
+     ],
+     "public_headers": "Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../..",
+       "tool": "c"
+      },
+      {
+       "kind": "linked_library",
+       "name": "z",
+       "tool": "linker"
+      }
+     ],
+     "sources": [
+      "GULNSData+zlib.m"
+     ]
+    },
+    "GoogleUtilities-Network": {
+     "c99name": "GoogleUtilities_Network",
+     "deps": [
+      {
+       "target": "GoogleUtilities-Logger"
+      },
+      {
+       "target": "GoogleUtilities-NSData"
+      },
+      {
+       "target": "GoogleUtilities-Reachability"
+      }
+     ],
+     "kind": "clang",
+     "path": "GoogleUtilities/Network",
+     "public_header_files": [
+      "GoogleUtilities/GULMutableDictionary.h",
+      "GoogleUtilities/GULNetwork.h",
+      "GoogleUtilities/GULNetworkConstants.h",
+      "GoogleUtilities/GULNetworkLoggerProtocol.h",
+      "GoogleUtilities/GULNetworkMessageCode.h",
+      "GoogleUtilities/GULNetworkURLSession.h"
+     ],
+     "public_headers": "Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../..",
+       "tool": "c"
+      }
+     ],
+     "sources": [
+      "GULMutableDictionary.m",
+      "GULNetwork.m",
+      "GULNetworkConstants.m",
+      "GULNetworkURLSession.m"
+     ]
+    },
+    "GoogleUtilities-Reachability": {
+     "c99name": "GoogleUtilities_Reachability",
+     "deps": [
+      {
+       "target": "GoogleUtilities-Logger"
+      }
+     ],
+     "kind": "clang",
+     "path": "GoogleUtilities/Reachability",
+     "public_header_files": [
+      "GoogleUtilities/GULReachabilityChecker.h"
+     ],
+     "public_headers": "Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../../",
+       "tool": "c"
+      }
+     ],
+     "sources": [
+      "GULReachabilityChecker.m"
+     ]
+    },
+    "GoogleUtilities-UserDefaults": {
+     "c99name": "GoogleUtilities_UserDefaults",
+     "deps": [
+      {
+       "target": "GoogleUtilities-Logger"
+      }
+     ],
+     "kind": "clang",
+     "path": "GoogleUtilities/UserDefaults",
+     "public_header_files": [
+      "GoogleUtilities/GULUserDefaults.h"
+     ],
+     "public_headers": "Public",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../../",
+       "tool": "c"
+      }
+     ],
+     "sources": [
+      "GULUserDefaults.m"
+     ]
+    },
+    "third-party-IsAppEncrypted": {
+     "c99name": "third_party_IsAppEncrypted",
+     "deps": [],
+     "kind": "clang",
+     "path": "third_party/IsAppEncrypted",
+     "public_header_files": [
+      "IsAppEncrypted.h"
+     ],
+     "public_headers": "Public",
+     "resources": [],
+     "settings": [
+      {
+       "kind": "header_search_path",
+       "path": "../../",
+       "tool": "c"
+      }
+     ],
+     "sources": [
+      "IsAppEncrypted.m"
+     ]
+    }
+   },
+   "traits": []
+  },
+  "ios-maps-sdk": {
+   "name": "GoogleMaps",
+   "products": {
+    "GoogleMaps": [
+     "GoogleMapsTarget"
+    ]
+   },
+   "source": {
+    "archive": "https://github.com/googlemaps/ios-maps-sdk/archive/02f8f144ef266da44d50a68d1562ca051bac27cc.tar.gz",
+    "revision": "02f8f144ef266da44d50a68d1562ca051bac27cc",
+    "sha256": "556f7d75d44dd07b5543aa45f99ed0b65828526e9dbb8a4684a8871c522696f7",
+    "url": "https://github.com/googlemaps/ios-maps-sdk",
+    "version": "9.4.0"
+   },
+   "targets": {
+    "GoogleMaps": {
+     "checksum": "8b87225c98ce477e6fa5b4fb09d4c315dba2a387ea2c61708af5e9617941d29f",
+     "kind": "binary",
+     "url": "https://dl.google.com/geosdk/swiftpm/9.4.0/GoogleMaps_3p.xcframework.zip"
+    },
+    "GoogleMapsTarget": {
+     "c99name": "GoogleMapsTarget",
+     "deps": [
+      {
+       "target": "GoogleMaps"
+      }
+     ],
+     "kind": "clang",
+     "path": "Maps",
+     "public_header_files": [
+      "GMSEmpty.h"
+     ],
+     "public_headers": "Sources",
+     "resources": [
+      {
+       "path": "Resources/GoogleMapsResources/GoogleMaps.bundle",
+       "rule": "copy"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "linked_library",
+       "name": "c++",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_library",
+       "name": "z",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "Accelerate",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "Contacts",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "CoreData",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "CoreGraphics",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "CoreImage",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "CoreLocation",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "CoreTelephony",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "CoreText",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "GLKit",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "ImageIO",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "Metal",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "OpenGLES",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "QuartzCore",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "Security",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "SystemConfiguration",
+       "tool": "linker"
+      },
+      {
+       "kind": "linked_framework",
+       "name": "UIKit",
+       "tool": "linker"
+      }
+     ],
+     "sources": [
+      "GMSEmpty.m"
+     ]
+    }
+   },
+   "traits": []
+  },
+  "nanopb": {
+   "name": "nanopb",
+   "products": {
+    "nanopb": [
+     "nanopb"
+    ]
+   },
+   "source": {
+    "archive": "https://github.com/firebase/nanopb/archive/3851d94a41890dea16dc3db34caf60e585cb4163.tar.gz",
+    "revision": "3851d94a41890dea16dc3db34caf60e585cb4163",
+    "sha256": "fafb2be57e949b79470b03344f016af41b94030d50f06c48cffb3a13a9eff051",
+    "url": "https://github.com/firebase/nanopb.git",
+    "version": "2.30910.1"
+   },
+   "targets": {
+    "nanopb": {
+     "c99name": "nanopb",
+     "deps": [],
+     "kind": "clang",
+     "path": ".",
+     "public_header_files": [
+      "nanopb/pb.h",
+      "nanopb/pb_common.h",
+      "nanopb/pb_decode.h",
+      "nanopb/pb_encode.h",
+      "pb.h",
+      "pb_common.h",
+      "pb_decode.h",
+      "pb_encode.h"
+     ],
+     "public_headers": "spm_headers",
+     "resources": [
+      {
+       "path": "spm_resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [
+      {
+       "kind": "define",
+       "name": "PB_FIELD_32BIT",
+       "tool": "c",
+       "value": "1"
+      },
+      {
+       "kind": "define",
+       "name": "PB_NO_PACKED_STRUCTS",
+       "tool": "c",
+       "value": "1"
+      },
+      {
+       "kind": "define",
+       "name": "PB_ENABLE_MALLOC",
+       "tool": "c",
+       "value": "1"
+      }
+     ],
+     "sources": [
+      "pb_common.c",
+      "pb_decode.c",
+      "pb_encode.c"
+     ]
+    }
+   },
+   "traits": []
+  },
+  "promises": {
+   "name": "Promises",
+   "products": {
+    "FBLPromises": [
+     "FBLPromises"
+    ]
+   },
+   "source": {
+    "archive": "https://github.com/google/promises/archive/f4a19a3c313dc2616c70bb49d29a799fb16be837.tar.gz",
+    "revision": "f4a19a3c313dc2616c70bb49d29a799fb16be837",
+    "sha256": "fa6a2e610cb29b6c75529b183635d2f7d27e9f51a7554b2d3a368efa6ac3cdb4",
+    "url": "https://github.com/google/promises.git",
+    "version": "2.4.1"
+   },
+   "targets": {
+    "FBLPromises": {
+     "c99name": "FBLPromises",
+     "deps": [],
+     "kind": "clang",
+     "module_map": {
+      "path": "include/module.modulemap"
+     },
+     "path": "Sources/FBLPromises",
+     "public_header_files": [
+      "FBLPromise+All.h",
+      "FBLPromise+Always.h",
+      "FBLPromise+Any.h",
+      "FBLPromise+Async.h",
+      "FBLPromise+Await.h",
+      "FBLPromise+Catch.h",
+      "FBLPromise+Delay.h",
+      "FBLPromise+Do.h",
+      "FBLPromise+Race.h",
+      "FBLPromise+Recover.h",
+      "FBLPromise+Reduce.h",
+      "FBLPromise+Retry.h",
+      "FBLPromise+Testing.h",
+      "FBLPromise+Then.h",
+      "FBLPromise+Timeout.h",
+      "FBLPromise+Validate.h",
+      "FBLPromise+Wrap.h",
+      "FBLPromise.h",
+      "FBLPromiseError.h",
+      "FBLPromisePrivate.h",
+      "FBLPromises.h"
+     ],
+     "public_headers": "include",
+     "resources": [
+      {
+       "path": "Resources/PrivacyInfo.xcprivacy",
+       "rule": "process"
+      }
+     ],
+     "settings": [],
+     "sources": [
+      "FBLPromise+All.m",
+      "FBLPromise+Always.m",
+      "FBLPromise+Any.m",
+      "FBLPromise+Async.m",
+      "FBLPromise+Await.m",
+      "FBLPromise+Catch.m",
+      "FBLPromise+Delay.m",
+      "FBLPromise+Do.m",
+      "FBLPromise+Race.m",
+      "FBLPromise+Recover.m",
+      "FBLPromise+Reduce.m",
+      "FBLPromise+Retry.m",
+      "FBLPromise+Testing.m",
+      "FBLPromise+Then.m",
+      "FBLPromise+Timeout.m",
+      "FBLPromise+Validate.m",
+      "FBLPromise+Wrap.m",
+      "FBLPromise.m",
+      "FBLPromiseError.m"
+     ]
+    }
+   },
+   "traits": []
+  }
+ },
+ "plugins": {
+  "camera_avfoundation": {
+   "own": {
+    "name": "camera_avfoundation",
+    "products": {},
+    "targets": {
+     "camera_avfoundation": {
+      "c99name": "camera_avfoundation",
+      "deps": [],
+      "kind": "swift",
+      "path": "Sources/camera_avfoundation",
+      "resources": [
+       {
+        "path": "Resources/PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "AssetWriter.swift",
+       "Camera.swift",
+       "CameraConfiguration.swift",
+       "CameraDeviceDiscoverer.swift",
+       "CameraPermissionManager.swift",
+       "CameraPlugin.swift",
+       "CameraProperties.swift",
+       "CaptureConnection.swift",
+       "CaptureDevice.swift",
+       "CaptureDeviceFormat.swift",
+       "CaptureOutput.swift",
+       "CaptureSession.swift",
+       "DefaultCamera.swift",
+       "DeviceOrientationProvider.swift",
+       "FormatUtils.swift",
+       "ImageStreamHandler.swift",
+       "MediaSettingsAVWrapper.swift",
+       "Messages.swift",
+       "PermissionServicing.swift",
+       "QueueUtils.swift",
+       "SavePhotoDelegate.swift",
+       "WritableData.swift"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "0.11.1"
+  },
+  "connectivity_plus": {
+   "own": {
+    "name": "connectivity_plus",
+    "products": {},
+    "targets": {
+     "connectivity_plus": {
+      "c99name": "connectivity_plus",
+      "deps": [],
+      "kind": "swift",
+      "path": "Sources/connectivity_plus",
+      "resources": [
+       {
+        "path": "PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "ConnectivityPlusPlugin.swift",
+       "ConnectivityProvider.swift",
+       "PathMonitorConnectivityProvider.swift"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "7.3.2"
+  },
+  "device_info_plus": {
+   "own": {
+    "name": "device_info_plus",
+    "products": {},
+    "targets": {
+     "device_info_plus": {
+      "c99name": "device_info_plus",
+      "deps": [],
+      "kind": "clang",
+      "path": "Sources/device_info_plus",
+      "public_header_files": [
+       "device_info_plus/DeviceIdentifiers.h",
+       "device_info_plus/FPPDeviceInfoPlusPlugin.h"
+      ],
+      "public_headers": "include",
+      "resources": [
+       {
+        "path": "PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "DeviceIdentifiers.m",
+       "FPPDeviceInfoPlusPlugin.m"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "13.3.0"
+  },
+  "firebase_core": {
+   "products": [
+    {
+     "name": "FirebaseCore",
+     "package": "firebase-ios-sdk"
+    },
+    {
+     "name": "FirebaseInstallations",
+     "package": "firebase-ios-sdk"
+    }
+   ],
+   "version": "5.3.0"
+  },
+  "firebase_messaging": {
+   "own": {
+    "name": "firebase_messaging",
+    "products": {},
+    "targets": {
+     "firebase_messaging": {
+      "c99name": "firebase_messaging",
+      "deps": [],
+      "kind": "clang",
+      "path": "Sources/firebase_messaging",
+      "public_header_files": [
+       "FLTFirebaseMessagingPlugin.h"
+      ],
+      "public_headers": "include",
+      "resources": [
+       {
+        "path": "Resources/PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "FLTFirebaseMessagingPlugin.m"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [
+    {
+     "name": "FirebaseMessaging",
+     "package": "firebase-ios-sdk"
+    }
+   ],
+   "version": "17.2.0"
+  },
+  "flutter_local_notifications": {
+   "own": {
+    "name": "flutter_local_notifications",
+    "products": {},
+    "targets": {
+     "flutter_local_notifications": {
+      "c99name": "flutter_local_notifications",
+      "deps": [],
+      "kind": "clang",
+      "path": "Sources/flutter_local_notifications",
+      "public_header_files": [
+       "flutter_local_notifications/ActionEventSink.h",
+       "flutter_local_notifications/FlutterEngineManager.h",
+       "flutter_local_notifications/FlutterLocalNotificationsConverters.h",
+       "flutter_local_notifications/FlutterLocalNotificationsPlugin.h"
+      ],
+      "public_headers": "include",
+      "resources": [
+       {
+        "path": "PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "ActionEventSink.m",
+       "FlutterEngineManager.m",
+       "FlutterLocalNotificationsConverters.m",
+       "FlutterLocalNotificationsPlugin.m"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "22.3.3"
+  },
+  "geolocator_apple": {
+   "own": {
+    "name": "geolocator_apple",
+    "products": {},
+    "targets": {
+     "geolocator_apple": {
+      "c99name": "geolocator_apple",
+      "deps": [],
+      "kind": "clang",
+      "path": "Sources/geolocator_apple",
+      "public_header_files": [
+       "Constants/ErrorCodes.h",
+       "GeolocatorPlugin.h",
+       "GeolocatorPlugin_Test.h",
+       "Handlers/GeolocationHandler.h",
+       "Handlers/GeolocationHandler_Test.h",
+       "Handlers/LocationAccuracyHandler.h",
+       "Handlers/LocationServiceStreamHandler.h",
+       "Handlers/PermissionHandler.h",
+       "Handlers/PositionStreamHandler.h",
+       "Utils/ActivityTypeMapper.h",
+       "Utils/AuthorizationStatusMapper.h",
+       "Utils/LocationAccuracyMapper.h",
+       "Utils/LocationDistanceMapper.h",
+       "Utils/LocationMapper.h",
+       "Utils/PermissionUtils.h",
+       "Utils/ServiceStatus.h"
+      ],
+      "public_headers": "include/geolocator_apple",
+      "resources": [
+       {
+        "path": "PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "Constants/ErrorCodes.m",
+       "GeolocatorPlugin.m",
+       "Handlers/GeolocationHandler.m",
+       "Handlers/LocationAccuracyHandler.m",
+       "Handlers/LocationServiceStreamHandler.m",
+       "Handlers/PermissionHandler.m",
+       "Handlers/PositionStreamHandler.m",
+       "Utils/ActivityTypeMapper.m",
+       "Utils/AuthorizationStatusMapper.m",
+       "Utils/LocationAccuracyMapper.m",
+       "Utils/LocationDistanceMapper.m",
+       "Utils/LocationMapper.m",
+       "Utils/PermissionUtils.m"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "2.5.0"
+  },
+  "google_maps_flutter_ios_sdk9": {
+   "own": {
+    "name": "google_maps_flutter_ios_sdk9",
+    "products": {},
+    "targets": {
+     "google_maps_flutter_ios_sdk9": {
+      "c99name": "google_maps_flutter_ios_sdk9",
+      "deps": [],
+      "kind": "swift",
+      "path": "Sources/google_maps_flutter_ios_sdk9",
+      "resources": [
+       {
+        "path": "Resources/PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "AssetProvider.swift",
+       "CircleController.swift",
+       "ClusterManagersController.swift",
+       "ConversionUtils.swift",
+       "GoogleMapController.swift",
+       "GoogleMapFactory.swift",
+       "GoogleMapsPlugin.swift",
+       "GroundOverlayController.swift",
+       "HeatmapController.swift",
+       "ImageUtils.swift",
+       "MapEventDelegate.swift",
+       "MarkerController.swift",
+       "MarkerUserData.swift",
+       "Messages.g.swift",
+       "PolygonController.swift",
+       "PolylineController.swift",
+       "TileOverlayController.swift"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [
+    {
+     "name": "GoogleMapsUtils",
+     "package": "google-maps-ios-utils"
+    },
+    {
+     "name": "GoogleMaps",
+     "package": "ios-maps-sdk"
+    }
+   ],
+   "version": "2.19.1"
+  },
+  "image_picker_ios": {
+   "own": {
+    "name": "image_picker_ios",
+    "products": {},
+    "targets": {
+     "image_picker_ios": {
+      "c99name": "image_picker_ios",
+      "deps": [],
+      "kind": "swift",
+      "path": "Sources/image_picker_ios",
+      "resources": [
+       {
+        "path": "Resources/PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "CameraAvailability.swift",
+       "CameraPermissionChecker.swift",
+       "ImageDataRequesting.swift",
+       "ImagePickerImageUtil.swift",
+       "ImagePickerMetaDataUtil.swift",
+       "ImagePickerPhotoAssetUtil.swift",
+       "ImagePickerPlugin.swift",
+       "PHPickerCreating.swift",
+       "PHPickerSaveImageToPathOperation.swift",
+       "PhotoLibraryPermissionChecker.swift",
+       "ViewProvider.swift",
+       "messages.g.swift"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "0.8.13+16"
+  },
+  "lab_objc": {
+   "products": []
+  },
+  "lab_swift": {
+   "products": []
+  },
+  "package_info_plus": {
+   "own": {
+    "name": "package_info_plus",
+    "products": {},
+    "targets": {
+     "package_info_plus": {
+      "c99name": "package_info_plus",
+      "deps": [],
+      "kind": "clang",
+      "path": "Sources/package_info_plus",
+      "public_header_files": [
+       "package_info_plus/FPPPackageInfoPlusPlugin.h"
+      ],
+      "public_headers": "include",
+      "resources": [
+       {
+        "path": "PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "FPPPackageInfoPlusPlugin.m"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "10.2.2"
+  },
+  "permission_handler_apple": {
+   "own": {
+    "name": "permission_handler_apple",
+    "products": {},
+    "targets": {
+     "permission_handler_apple": {
+      "c99name": "permission_handler_apple",
+      "deps": [],
+      "kind": "clang",
+      "path": "Sources/permission_handler_apple",
+      "public_header_files": [
+       "permission_handler_apple/PermissionHandlerPlugin.h"
+      ],
+      "public_headers": "include",
+      "resources": [
+       {
+        "path": "PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "PermissionHandlerPlugin.m",
+       "PermissionManager.m",
+       "strategies/AppTrackingTransparencyPermissionStrategy.m",
+       "strategies/AssistantPermissionStrategy.m",
+       "strategies/AudioVideoPermissionStrategy.m",
+       "strategies/BackgroundRefreshStrategy.m",
+       "strategies/BluetoothPermissionStrategy.m",
+       "strategies/ContactPermissionStrategy.m",
+       "strategies/CriticalAlertsPermissionStrategy.m",
+       "strategies/EventPermissionStrategy.m",
+       "strategies/LocationPermissionStrategy.m",
+       "strategies/MediaLibraryPermissionStrategy.m",
+       "strategies/NotificationPermissionStrategy.m",
+       "strategies/PhonePermissionStrategy.m",
+       "strategies/PhotoPermissionStrategy.m",
+       "strategies/SensorPermissionStrategy.m",
+       "strategies/SpeechPermissionStrategy.m",
+       "strategies/StoragePermissionStrategy.m",
+       "strategies/UnknownPermissionStrategy.m",
+       "util/Codec.m"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "9.7.0"
+  },
+  "share_plus": {
+   "own": {
+    "name": "share_plus",
+    "products": {},
+    "targets": {
+     "share_plus": {
+      "c99name": "share_plus",
+      "deps": [],
+      "kind": "clang",
+      "path": "Sources/share_plus",
+      "public_header_files": [
+       "share_plus/FPPSharePlusPlugin.h"
+      ],
+      "public_headers": "include",
+      "resources": [
+       {
+        "path": "PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "FPPSharePlusPlugin.m"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "13.3.1"
+  },
+  "shared_preferences_foundation": {
+   "own": {
+    "name": "shared_preferences_foundation",
+    "products": {},
+    "targets": {
+     "shared_preferences_foundation": {
+      "c99name": "shared_preferences_foundation",
+      "deps": [],
+      "kind": "swift",
+      "path": "Sources/shared_preferences_foundation",
+      "resources": [
+       {
+        "path": "Resources/PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "SharedPreferencesPlugin.swift",
+       "messages.g.swift"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "2.6.2"
+  },
+  "url_launcher_ios": {
+   "own": {
+    "name": "url_launcher_ios",
+    "products": {},
+    "targets": {
+     "url_launcher_ios": {
+      "c99name": "url_launcher_ios",
+      "deps": [],
+      "kind": "swift",
+      "path": "Sources/url_launcher_ios",
+      "resources": [
+       {
+        "path": "Resources/PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "Launcher.swift",
+       "URLLaunchSession.swift",
+       "URLLauncherPlugin.swift",
+       "ViewPresenter.swift",
+       "messages.g.swift"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "6.4.2"
+  },
+  "video_player_avfoundation": {
+   "own": {
+    "name": "video_player_avfoundation",
+    "products": {},
+    "targets": {
+     "video_player_avfoundation": {
+      "c99name": "video_player_avfoundation",
+      "deps": [],
+      "kind": "swift",
+      "path": "Sources/video_player_avfoundation",
+      "resources": [
+       {
+        "path": "Resources/PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "AVAssetTrackUtils.swift",
+       "AVFactory.swift",
+       "AssetProvider.swift",
+       "CoreAnimationDisplayLink.swift",
+       "CoreVideoDisplayLink.swift",
+       "DisplayLink.swift",
+       "EventBridge.swift",
+       "FrameUpdater.swift",
+       "Messages.g.swift",
+       "NativeVideoView.swift",
+       "NativeVideoViewFactory.swift",
+       "TextureBasedVideoPlayer.swift",
+       "VideoEventListener.swift",
+       "VideoPlayer.swift",
+       "VideoPlayerPlugin.swift",
+       "ViewProvider.swift"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "2.12.6"
+  },
+  "webview_flutter_wkwebview": {
+   "own": {
+    "name": "webview_flutter_wkwebview",
+    "products": {},
+    "targets": {
+     "webview_flutter_wkwebview": {
+      "c99name": "webview_flutter_wkwebview",
+      "deps": [],
+      "kind": "swift",
+      "path": "Sources/webview_flutter_wkwebview",
+      "resources": [
+       {
+        "path": "Resources/PrivacyInfo.xcprivacy",
+        "rule": "process"
+       }
+      ],
+      "settings": [],
+      "sources": [
+       "AuthenticationChallengeResponse.swift",
+       "AuthenticationChallengeResponseProxyAPIDelegate.swift",
+       "ColorProxyAPIDelegate.swift",
+       "ErrorProxyAPIDelegate.swift",
+       "FlutterAssetManager.swift",
+       "FlutterViewFactory.swift",
+       "FrameInfoProxyAPIDelegate.swift",
+       "GetTrustResultResponse.swift",
+       "GetTrustResultResponseProxyAPIDelegate.swift",
+       "HTTPCookieProxyAPIDelegate.swift",
+       "HTTPCookieStoreProxyAPIDelegate.swift",
+       "HTTPURLResponseProxyAPIDelegate.swift",
+       "NSObjectProxyAPIDelegate.swift",
+       "NavigationActionProxyAPIDelegate.swift",
+       "NavigationDelegateProxyAPIDelegate.swift",
+       "NavigationResponseProxyAPIDelegate.swift",
+       "PreferencesProxyAPIDelegate.swift",
+       "ProxyAPIRegistrar.swift",
+       "ScriptMessageHandlerProxyAPIDelegate.swift",
+       "ScriptMessageProxyAPIDelegate.swift",
+       "ScrollViewDelegateProxyAPIDelegate.swift",
+       "ScrollViewProxyAPIDelegate.swift",
+       "SecCertificateProxyAPIDelegate.swift",
+       "SecTrustProxyAPIDelegate.swift",
+       "SecWrappers.swift",
+       "SecurityOriginProxyAPIDelegate.swift",
+       "StructWrappers.swift",
+       "UIDelegateProxyAPIDelegate.swift",
+       "UIViewProxyAPIDelegate.swift",
+       "URLAuthenticationChallengeProxyAPIDelegate.swift",
+       "URLCredentialProxyAPIDelegate.swift",
+       "URLProtectionSpaceProxyAPIDelegate.swift",
+       "URLProxyAPIDelegate.swift",
+       "URLRequestProxyAPIDelegate.swift",
+       "UserContentControllerProxyAPIDelegate.swift",
+       "UserScriptProxyAPIDelegate.swift",
+       "WebKitLibrary.g.swift",
+       "WebViewConfigurationProxyAPIDelegate.swift",
+       "WebViewFlutterPlugin.swift",
+       "WebViewFlutterWKWebViewExternalAPI.swift",
+       "WebViewProxyAPIDelegate.swift",
+       "WebpagePreferencesProxyAPIDelegate.swift",
+       "WebsiteDataStoreProxyAPIDelegate.swift"
+      ]
+     }
+    },
+    "traits": []
+   },
+   "products": [],
+   "version": "3.27.2"
+  }
+ },
+ "roots": {
+  "flutter_pub:camera_avfoundation": "darwin/camera_avfoundation",
+  "flutter_pub:connectivity_plus": "ios/connectivity_plus",
+  "flutter_pub:device_info_plus": "ios/device_info_plus",
+  "flutter_pub:firebase_core": "ios/firebase_core",
+  "flutter_pub:firebase_messaging": "ios/firebase_messaging",
+  "flutter_pub:flutter_local_notifications": "ios/flutter_local_notifications",
+  "flutter_pub:geolocator_apple": "darwin/geolocator_apple",
+  "flutter_pub:google_maps_flutter_ios_sdk9": "ios/google_maps_flutter_ios_sdk9",
+  "flutter_pub:image_picker_ios": "ios/image_picker_ios",
+  "flutter_pub:lab_objc": "ios/lab_objc",
+  "flutter_pub:lab_swift": "ios/lab_swift",
+  "flutter_pub:package_info_plus": "ios/package_info_plus",
+  "flutter_pub:permission_handler_apple": "ios/permission_handler_apple",
+  "flutter_pub:share_plus": "ios/share_plus",
+  "flutter_pub:shared_preferences_foundation": "darwin/shared_preferences_foundation",
+  "flutter_pub:url_launcher_ios": "ios/url_launcher_ios",
+  "flutter_pub:video_player_avfoundation": "darwin/video_player_avfoundation",
+  "flutter_pub:webview_flutter_wkwebview": "darwin/webview_flutter_wkwebview"
+ },
+ "schema": 2,
+ "sdk_aliases": {},
+ "toolchain": {
+  "manifest_choice": {},
+  "swift": "6.3.3"
+ }
+}

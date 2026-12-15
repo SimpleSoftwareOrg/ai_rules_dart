@@ -217,6 +217,13 @@ def model(ws):
     sub(m, '    lock = "//:pubspec.lock",\n', '    lock = "//:pubspec.lock",\n' + add)
 
 
+def unmodel(ws):
+    """Takes the model attribute and the defines out of MODULE.bazel (a pin after a pubspec change needs that)."""
+    m = os.path.join(ws, "MODULE.bazel"); t = open(m).read()
+    t2 = re.sub(r'    swiftpm_model = "//:swiftpm_model.json",\n(    ios_plugin_defines = \{\n.*?\n    \},\n)?', "", t, count=1, flags=re.S)
+    assert t2 != t; open(m, "w").write(t2)
+
+
 def edit(ws, kind, n):
     if kind == "dart":
         f = os.path.join(ws, "lib/main.dart"); t = open(f).read()
@@ -290,6 +297,7 @@ if __name__ == "__main__":
     c = sys.argv[1]
     if c == "setup": setup(sys.argv[2], sys.argv[3])
     elif c == "model": model(sys.argv[2])
+    elif c == "unmodel": unmodel(sys.argv[2])
     elif c == "edit": edit(sys.argv[2], sys.argv[3], sys.argv[4])
     elif c == "add": add(sys.argv[2], sys.argv[3], sys.argv[4])
     elif c == "device": device(sys.argv[2])
