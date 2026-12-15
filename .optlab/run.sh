@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# L2, second agent: the life of the analyzer workers at 1,000 packages of one file in 50 layers, on main with 783 (links; main alone
-# takes minutes per clean lint here). life1k: cold lint after a server start, then 12 edits in the same server; processes, RSS and CPU
-# sampled, --worker-timing lines (sessions, store, replay). pool: clean lint with summary and analyze requests in one worker pool
-# (links + onepool) against two pools, 2 rounds.
+# L2, second agent: analyze sessions at 1,000 packages of one file in 50 layers, on main with 783 (links). Every analysis there
+# counts more than 1,024 inputs (SDK and summaries included), so each opens a session, and in the last run 1 of 1,839 was used
+# again. nosess: the same with --analysis-session-files=0 for DartAnalyze (sessions off). clean: clean lint, 3 alternating rounds,
+# processes sampled. life: cold lint then 12 edits in one server for each arm, processes sampled, --worker-timing lines.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
@@ -12,40 +12,45 @@ X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_an
 B() { bazel --host_jvm_args=-Xmx2500m "$@"; }
 O() { (cd "$W/$1" && B info output_base 2> /dev/null); }
 setup() {
-  arm links links; arm pool links onepool
+  arm links links
   python3 "$HEAD/.optlab/gen_l1.py" "$W/links" "$GITHUB_WORKSPACE/arm-links/rules_dart" --layers 50
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/pool" "$GITHUB_WORKSPACE/arm-pool/rules_dart" --layers 50
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/nosess" "$GITHUB_WORKSPACE/arm-links/rules_dart" --layers 50
+  echo "build --worker_extra_flag=DartAnalyze=--analysis-session-files=0" >> "$W/nosess/.bazelrc"
 }
 seed() {
   (cd "$W/links"; B build --noshow_progress --disk_cache="$W/shared.cache" "${X[@]}" "${T[@]}" //l0/p0_0 > "$OUT/seed.txt" 2>&1 || { tail -60 "$OUT/seed.txt"; exit 1; }; B clean 2> /dev/null)
-  cp -r "$W/shared.cache" "$W/links.cache"; cp -r "$W/shared.cache" "$W/pool.cache"
-  { echo "links=$(O links)"; echo "pool=$(O pool)"; } > "$RUNNER_TEMP/roots"; cat "$RUNNER_TEMP/roots"
+  cp -r "$W/shared.cache" "$W/links.cache"; cp -r "$W/shared.cache" "$W/nosess.cache"
+  { echo "links=$(O links)"; echo "nosess=$(O nosess)"; } > "$RUNNER_TEMP/roots"; cat "$RUNNER_TEMP/roots"
 }
 start_sampler() { rm -f "$RUNNER_TEMP/$1.stop"; python3 "$L" sample "$OUT/samples-$1.tsv" "$RUNNER_TEMP/$1.stop" "$PH" $(cat "$RUNNER_TEMP/roots") & echo $! > "$RUNNER_TEMP/$1.pid"; }
 stop_sampler() { touch "$RUNNER_TEMP/$1.stop"; wait "$(cat "$RUNNER_TEMP/$1.pid")" 2> /dev/null || true; }
 fresh() { rm -rf "$W/$1.run"; cp -r "$W/$1.cache" "$W/$1.run"; }
-life1k() {
-  start_sampler life1k
-  cd "$W/links"; B shutdown; B clean 2> /dev/null; fresh links; rm -f "$(O links)"/bazel-workers/*.log
-  echo cold > "$PH"; local t0=$SECONDS
-  B build --noshow_progress --disk_cache="$W/links.run" "${X[@]}" "${T[@]}" //... > "$OUT/life1k-cold.txt" 2>&1 || { tail -80 "$OUT/life1k-cold.txt"; exit 1; }
-  say "life1k cold lint: $((SECONDS - t0)) s; $(grep processes "$OUT/life1k-cold.txt" | tail -1)"
-  KINDS="leaf-body mid-body mid-comment mid-api" FLAGS="--disk_cache=$W/links.run ${X[*]} ${T[*]}" python3 "$L" session "$W/links" 12 "$PH" life1k-session
+life() {  # ARM
+  local a=$1 t0
+  start_sampler "life-$a"
+  cd "$W/$a"; B shutdown; B clean 2> /dev/null; fresh "$a"; rm -f "$(O "$a")"/bazel-workers/*.log
+  echo cold > "$PH"; t0=$SECONDS
+  B build --noshow_progress --disk_cache="$W/$a.run" "${X[@]}" "${T[@]}" //... > "$OUT/life-$a-cold.txt" 2>&1 || { tail -80 "$OUT/life-$a-cold.txt"; exit 1; }
+  say "life $a cold lint: $((SECONDS - t0)) s; $(grep processes "$OUT/life-$a-cold.txt" | tail -1)"
+  KINDS="leaf-body mid-api mid-comment" FLAGS="--disk_cache=$W/$a.run ${X[*]} ${T[*]}" python3 "$L" session "$W/$a" 9 "$PH" "life-$a-session"
   echo idle > "$PH"; sleep 3
-  mkdir -p "$OUT/logs-life1k"; cp "$(O links)"/bazel-workers/*.log "$OUT/logs-life1k/" 2> /dev/null || true
-  stop_sampler life1k; B shutdown
-  python3 "$L" report "$OUT/samples-life1k.tsv" "$OUT/logs-life1k" life1k
-  grep -h "session=" "$OUT"/logs-life1k/*DartAnalyze.log | head -5 | cut -c1-400 || true
+  mkdir -p "$OUT/logs-$a"; cp "$(O "$a")"/bazel-workers/*.log "$OUT/logs-$a/" 2> /dev/null || true
+  say "lock files of the sessions: $(ls -d /tmp/rules_dart_analyze/* 2> /dev/null | wc -l)"
+  stop_sampler "life-$a"; B shutdown
+  python3 "$L" report "$OUT/samples-life-$a.tsv" "$OUT/logs-$a" "life-$a"
 }
-pool() {
-  start_sampler pool; echo ab > "$PH"
-  FLAGS="--disk_cache={ws}.run ${T[*]}" WTIME=1 GROUPS_=+dart_analyze BUDGET=200 python3 "$F" pool-clean-1000 clean 2 links="$W/links" pool="$W/pool"
-  stop_sampler pool
-  python3 "$L" report "$OUT/samples-pool.tsv" /nonexistent pool-processes
-  for a in links pool; do (cd "$W/$a" && B shutdown); done
+life_links() { life links; }
+life_nosess() { life nosess; }
+clean() {
+  start_sampler clean; echo ab > "$PH"
+  FLAGS="--disk_cache={ws}.run ${T[*]}" WTIME=1 GROUPS_=+dart_analyze BUDGET=420 python3 "$F" sessions-clean-1000 clean 3 links="$W/links" nosess="$W/nosess"
+  stop_sampler clean
+  python3 "$L" report "$OUT/samples-clean.tsv" /nonexistent clean-processes
+  for a in links nosess; do (cd "$W/$a" && B shutdown); done
 }
 smoke setup
 section seed seed smoke
-section life1k life1k seed
-section pool pool seed
+section clean clean seed
+section life_links life_links seed
+section life_nosess life_nosess seed
 finish
