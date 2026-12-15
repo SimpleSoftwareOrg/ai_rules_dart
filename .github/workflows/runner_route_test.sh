@@ -100,6 +100,9 @@ expect "an optlab branch by a listed person" '"macos-26"' "${me[@]}" REF=refs/he
 expect "an optlab pull request by a listed person" '"macos-26"' "${pr[@]}" "${me[@]}" HEAD_REPO=o/r HEAD_REF=optlab/L1/x
 expect "a pull request into an optlab branch by a listed person" '"macos-26"' "${pr[@]}" "${me[@]}" HEAD_REPO=o/r BASE_REF=optlab/L1/x
 expect "optlab.yaml on main" '"macos-26"' WORKFLOW_REF=o/r/.github/workflows/optlab.yaml@refs/heads/main
+expect "a dispatch on real-apps-gate by a listed person" '"macos-26"' "${me[@]}" EVENT_NAME=workflow_dispatch REF=refs/heads/real-apps-gate
+expect "a pull request from real-apps-gate by a listed person" '"macos-26"' "${pr[@]}" "${me[@]}" HEAD_REPO=o/r HEAD_REF=real-apps-gate
+expect "a pull request into real-apps-gate by a listed person" '"macos-26"' "${pr[@]}" "${me[@]}" HEAD_REPO=o/r BASE_REF=real-apps-gate
 
 echo "runner_route_test: $PASS passed, $FAILS failed"
 [ "$FAILS" = 0 ]

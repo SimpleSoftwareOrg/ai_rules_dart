@@ -15,6 +15,7 @@
 # job hook (ops/mac-runner/hooks/job_started.sh) checks the same rules again, so a route that sends
 # more there gets a refused job, not code that runs. Fork pull requests, other events, tags and the
 # optlab study (refs/heads/optlab/*, pull requests from or into it, optlab.yaml) never take it, whatever the caller asks.
+# Nor does the branch real-apps-gate (real-apps.yaml), where other people's code may have saved caches.
 #
 # Use: a `route` job `uses: ./.github/workflows/runner-route.yaml`, then
 # `runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}` in the job that needs it.
@@ -98,6 +99,10 @@ jobs:
             case "$HEAD_REF" in optlab/*) echo "optlab runs stay hosted"; return 1 ;; esac
             case "$BASE_REF" in optlab/*) echo "optlab runs stay hosted"; return 1 ;; esac
             case "${WORKFLOW_REF%%@*}" in */.github/workflows/optlab.yaml | */.github/workflows/optlab.yml) echo "optlab runs stay hosted"; return 1 ;; esac
+            # Code of the real apps runs there and may have saved caches in its scope (real-apps.yaml).
+            case "$REF" in refs/heads/real-apps-gate) echo "real-apps-gate runs stay hosted"; return 1 ;; esac
+            case "$HEAD_REF" in real-apps-gate) echo "real-apps-gate runs stay hosted"; return 1 ;; esac
+            case "$BASE_REF" in real-apps-gate) echo "real-apps-gate runs stay hosted"; return 1 ;; esac
             [ "$REF" = refs/heads/main ] && [ "$EVENT_NAME" != pull_request ] && return 0
             case "$EVENT_NAME:$REF" in
               push:refs/heads/* | workflow_dispatch:refs/heads/*) ;;
