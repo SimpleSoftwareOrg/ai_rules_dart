@@ -119,23 +119,3 @@ commands:
     expect:
       exit_code: 0
       output_contains: 'ok: no-model'
-  # A device in release: no spec built the model's packages for anything but a debug simulator (#756).
-  - name: the unsigned device app builds in release
-    os: [macos]
-    run: bazel build -c opt --ios_multi_cpus=arm64 //:app_device
-    expect:
-      exit_code: 0
-  # The other supported line: the lock `flutter pub get` of 3.50.1 writes (`line_3_50/pubspec.lock`, the same
-  # plugins plus the SDK's `listen`) and the same model. This edits MODULE.bazel, so it comes last.
-  - name: Flutter 3.50.1, the app builds for the simulator
-    os: [macos]
-    replace_in_files:
-      - path: MODULE.bazel
-        from: 'flutter.toolchain(flutter_version = "3.47.7")'
-        to: 'flutter.toolchain(flutter_version = "3.50.1")'
-      - path: MODULE.bazel
-        from: 'lock = "//:pubspec.lock",'
-        to: 'lock = "//line_3_50:pubspec.lock",'
-    run: bazel build -c dbg --ios_multi_cpus=sim_arm64 //:app
-    expect:
-      exit_code: 0

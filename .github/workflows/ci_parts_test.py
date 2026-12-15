@@ -403,9 +403,9 @@ def spec_problems(commands, read):
     return out
 
 
-def read_spec(folder):
-    """{command name: its `run`, or its `args` as one line}"""
-    spec = yaml.safe_load((folder / "e2e.yaml").read_text(encoding="utf-8"))
+def read_spec(folder, name="e2e.yaml"):
+    """{command name: its `run`, or its `args` as one line}, of `e2e.yaml` or another spec of the folder (`--spec`)"""
+    spec = yaml.safe_load((folder / name).read_text(encoding="utf-8"))
     return {c["name"]: c["run"] if "run" in c else shlex.join(c["args"]) for c in spec["commands"]}
 
 
@@ -455,12 +455,12 @@ def check(name, conf):
         named = {w if w in (".", "dev", "tools") else f"e2e/{w}" for w in absent}
         fails += [f"{job}: {p}" for p in folder_problems(matrices[job], workspaces - set(elsewhere), named)]
     fails += [f"the workspace {w} is in no matrix and not in `elsewhere`" for w in sorted(nowhere)]
-    for spec in sorted(module.glob("e2e/*/e2e.yaml")):
+    for spec in sorted(module.glob("e2e/*/e2e*.yaml")):
 
         def read(path, base=spec.parent):
             return (base / path).read_text(encoding="utf-8") if (base / path).is_file() else None
 
-        fails += [f"{spec.parent.relative_to(module)}/e2e.yaml: {p}" for p in spec_problems(read_spec(spec.parent), read)]
+        fails += [f"{spec.relative_to(module)}: {p}" for p in spec_problems(read_spec(spec.parent, spec.name), read)]
     return fails
 
 

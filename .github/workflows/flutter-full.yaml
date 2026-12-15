@@ -203,6 +203,7 @@ jobs:
           {"tier":"core","id":"swiftpm","name":"swiftpm (ios_spm_model, Flutter 3.47.7)","flutter":"3.47.7","named":" ios_spm_model ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_pods, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_pods ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_spm, Flutter 3.47.7 (stock SwiftPM build against its description)","flutter":"3.47.7","named":" ios_spm ","generic":"","timeout":75},
+          {"tier":"nightly","name":"ios_spm_model, a device in release and Flutter 3.50.1 (e2e_nightly.yaml)","named":" ios_spm_model_nightly ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_mixed, Flutter 3.47.7 (pods and SwiftPM in one app)","flutter":"3.47.7","named":" ios_mixed ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.44.8 (all stages)","flutter":"3.44.8","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
@@ -636,6 +637,10 @@ jobs:
         run: |
           (cd e2e/ios_spm_model && flutter pub get)
           bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --bazel=bazel
+      # The same app's device build in release and its build on Flutter 3.50.1: nightly, as device builds are.
+      - name: Run e2e/ios_spm_model (e2e_nightly.yaml)
+        if: ${{ !cancelled() && contains(matrix.named, ' ios_spm_model_nightly ') }}
+        run: bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --spec=e2e/ios_spm_model/e2e_nightly.yaml --bazel=bazel
       # One app with a plugin from SwiftPM packages and one from pods. Nightly: 22 min on a hosted runner,
       # and each half has its per-merge leg (`swiftpm`, `ios_pods`).
       - name: Run e2e/ios_mixed
