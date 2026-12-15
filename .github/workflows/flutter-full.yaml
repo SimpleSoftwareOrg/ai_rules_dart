@@ -353,6 +353,15 @@ jobs:
             *) printf '\n%s\n' "common --sandbox_writable_path=$volume/.TemporaryItems" >> ~/.bazelrc ;;
           esac
           cat ~/.bazelrc
+      # Bazel keeps the Xcode configuration it first wrote in an output base, and the Mac mini's
+      # output base outlives its jobs: after an Xcode update, write it again (see the script).
+      - name: Configure Xcode again when it changed (Mac mini)
+        if: runner.environment == 'self-hosted'
+        run: |
+          bases="$(sed -n 's/^startup --output_base=//p' ~/.bazelrc)"
+          [ -n "$bases" ] || bases="$(ls -d "$HOME/Library/Caches/bazel/_bazel_$USER"/*/ "/private/var/tmp/_bazel_$USER"/*/ 2>/dev/null || true)"
+          # shellcheck disable=SC2086 # one output base per word
+          bash ../.github/scripts/xcode_config_refresh.sh $bases
       # --test_output=errors so a failure's assertion reaches this log. Without
       # it the output stays in a test.log on the runner and is discarded with
       # the machine.
