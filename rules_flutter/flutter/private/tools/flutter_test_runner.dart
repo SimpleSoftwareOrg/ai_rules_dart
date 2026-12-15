@@ -342,7 +342,8 @@ bool _runfileExists(String path) =>
     File(path).existsSync() || Directory(path).existsSync();
 
 Future<int> _runOnce(FlutterTestRun run) async {
-  final String? baseDill = run.baseDill;
+  // OPTLAB: with a snapshot of the framework the tester runs the test's own kernel alone.
+  final String? baseDill = Platform.environment['OPTLAB_SNAPSHOT_DIR'] == null ? run.baseDill : null;
   File? combinedDill;
   String effectiveDill = run.dill;
   // `baseDill` already passed the existence check in `main`: when the rule
@@ -589,8 +590,16 @@ class _Harness {
     required bool enableVmService,
     required bool impeller,
   }) {
+    final String? snapshot = Platform.environment['OPTLAB_SNAPSHOT_DIR'];
     return <String>[
       tester,
+      if (snapshot != null) ...[
+        '--snapshot-asset-path=$snapshot',
+        '--vm-snapshot-data=data.bin',
+        '--vm-snapshot-instr=text.bin',
+        '--isolate-snapshot-data=j/data.bin',
+        '--isolate-snapshot-instr=j/text.bin',
+      ],
       if (enableVmService) '--vm-service-port=0' else '--disable-vm-service',
       '--icu-data-file-path=$icu',
       '--enable-checked-mode',
