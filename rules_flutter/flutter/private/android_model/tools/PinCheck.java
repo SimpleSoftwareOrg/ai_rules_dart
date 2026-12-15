@@ -1,6 +1,7 @@
 // The stale-pin check: the pin file records the sha256 of the files it was computed from (the app's
-// Gradle files) and, of the pub lock, what the Android side depends on: the plugins that have an
-// Android side, with their versions. A build whose files or plugins differ fails here, with the
+// Gradle files, and the google-services.json files Gradle looks for, `absent` where there is none)
+// and, of the pub lock, what the Android side depends on: the plugins that have an Android side, with
+// their versions. A build whose files or plugins differ fails here, with the
 // command that pins again. The lock's other packages can change without a new pin. A plugin the pin
 // has and the lock holds at the same version, but whose Bazel target declares no Android side (an
 // overlay that leaves it out), fails with what fixes it: pinning again cannot. So does the reverse: a
@@ -20,7 +21,8 @@ import java.util.List;
 final class PinCheck {
   /**
    * `pincheck --out stamp --pin "<command>" --model <label> --input <path>=<sha256>=<file or empty> ...
-   * [--plugin-list <file> --plugin "<name> <version>" ...]`: `--plugin-list` is the build's own list
+   * [--optional-input <path>=<sha256 or absent>=<file or empty> ...] [--input-dir <dir>=<sha256 of
+   * its sorted file list> --input-dir-file <path of a file there now> ...] [--plugin-list <file> --plugin "<name> <version>" ...]`: `--plugin-list` is the build's own list
    * (`complete` or `partial`, then the plugins that have an Android side, a line each, `=<name>
    * <version>` for each package of the lock the list covers, and `~<name>` for each it does not),
    * `--plugin` the pin's. `--pin-records-packages` says the pin records every package of the lock it
@@ -28,17 +30,23 @@ final class PinCheck {
    * before it did records none.
    */
   static int run(List<String> args, PrintStream err) throws Exception {
+    // `--input` and `--optional-input` are `<path>=<sha256>=<file or empty>`; an optional input (a
+    // file Gradle reads only when it exists) may have `absent` for its sha256.
     ToolArgs a = new ToolArgs(args, List.of("--pin-records-packages"));
     List<String> changed = new ArrayList<>();
-    for (String spec : a.all("--input")) {
-      String[] p = spec.split("=", 3);
-      if (p[2].isEmpty() || !Files.isRegularFile(Paths.get(p[2]))) {
-        changed.add(p[0] + " (removed)");
-        continue;
-      }
+    for (String spec : a.all("--input")) changed(spec, changed);
+    for (String spec : a.all("--optional-input")) changed(spec, changed);
+    // A directory of build logic: the sha256 of the sorted paths of its files, one a line.
+    for (String spec : a.all("--input-dir")) {
+      String dir = spec.substring(0, spec.lastIndexOf('='));
+      List<String> files = new ArrayList<>();
+      for (String f : a.all("--input-dir-file")) if (f.startsWith(dir + "/")) files.add(f.substring(dir.length() + 1));
+      java.util.Collections.sort(files);
       MessageDigest md = MessageDigest.getInstance("SHA-256");
-      String sha = HexFormat.of().formatHex(md.digest(Files.readAllBytes(Paths.get(p[2]))));
-      if (!sha.equals(p[1])) changed.add(p[0]);
+      for (String f : files) md.update((f + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      if (!HexFormat.of().formatHex(md.digest()).equals(spec.substring(spec.lastIndexOf('=') + 1))) {
+        changed.add(dir + "/ (files added or removed)");
+      }
     }
     List<String> plugins = new ArrayList<>();
     // Plugins of the pin whose package the lock holds at the pinned version but whose Bazel target
@@ -131,5 +139,22 @@ final class PinCheck {
     Path out = Paths.get(a.one("--out"));
     Files.writeString(out, "ok\n");
     return 0;
+  }
+
+  /** Adds the input's path to `changed` when the file differs from what the pin recorded. */
+  private static void changed(String spec, List<String> changed) throws Exception {
+    String[] p = spec.split("=", 3);
+    boolean present = !p[2].isEmpty() && Files.isRegularFile(Paths.get(p[2]));
+    if (p[1].equals("absent")) {
+      if (present) changed.add(p[0] + " (added)");
+      return;
+    }
+    if (!present) {
+      changed.add(p[0] + " (removed)");
+      return;
+    }
+    MessageDigest md = MessageDigest.getInstance("SHA-256");
+    String sha = HexFormat.of().formatHex(md.digest(Files.readAllBytes(Paths.get(p[2]))));
+    if (!sha.equals(p[1])) changed.add(p[0]);
   }
 }
