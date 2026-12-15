@@ -69,6 +69,6 @@ tests() { cd "$HEAD/rules_dart"; local rc=0 t
   grep -E "^//.*(FAILED|NO STATUS)|Executed|ERROR" "$OUT/tests.log" | head -40 || true; [ $rc = 0 ] || tail -n 120 "$OUT/tests.log"; $BZ shutdown; return $rc; }
 smoke tiny
 section gen gen
-section pm pm
+# pm passed in run 49493847032 (same hits as E27); this rerun checks format and analysis of the changed tools
 section tests tests
 finish

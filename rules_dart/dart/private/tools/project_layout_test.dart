@@ -339,46 +339,36 @@ void main() {
   });
 
   group('--layout-gen', () {
+    const gen = 'bazel-out/cfg/bin/g/lib/gen.dart';
+
     test('names each generated record by the path the action passed', () {
-      final ({List<String> args, List<String> gen}) taken = takeLayoutGen([
-        '--layout',
-        'm',
-        '--layout-gen',
-        'bazel-out/cfg/bin/g/lib/gen.dart',
-        '--project',
-        'p',
-      ]);
+      const args = ['--layout', 'm', '--layout-gen', gen, '--project', 'p'];
+      final taken = takeLayoutGen(args);
       expect(taken.args, ['--layout', 'm', '--project', 'p']);
-      expect(
-        resolveLayoutGen(
-          'name\tt\n'
-              'file\tg/lib/a.dart\tg/lib/a.dart\t\t0\n'
-              'file\t=g/lib/gen.dart\tg/lib/gen.dart\t\t0\n',
-          taken.gen,
-        ),
-        'name\tt\n'
-        'file\tg/lib/a.dart\tg/lib/a.dart\t\t0\n'
-        'file\tbazel-out/cfg/bin/g/lib/gen.dart\tg/lib/gen.dart\t\t0\n',
-      );
+      expect(taken.gen, [gen]);
+      const textLines = [
+        'name\tt',
+        'file\tg/lib/a.dart\tg/lib/a.dart\t\t0',
+        'file\t=g/lib/gen.dart\tg/lib/gen.dart\t\t0',
+        '',
+      ];
+      const wantLines = [
+        'name\tt',
+        'file\tg/lib/a.dart\tg/lib/a.dart\t\t0',
+        'file\t$gen\tg/lib/gen.dart\t\t0',
+        '',
+      ];
+      final String got = resolveLayoutGen(textLines.join('\n'), taken.gen);
+      expect(got, wantLines.join('\n'));
     });
 
     test('refuses a generated record without its path', () {
-      expect(
-        () => resolveLayoutGen('own\t=g/lib/gen.dart\tg/lib/gen.dart\n', []),
-        throwsFormatException,
-      );
-      expect(
-        () => resolveLayoutGen('own\t=g/lib/gen.dart\tg/lib/gen.dart\n', [
-          'bazel-out/cfg/bin/g/lib/other.dart',
-        ]),
-        throwsFormatException,
-      );
-      expect(
-        () => resolveLayoutGen('own\tg/lib/a.dart\tg/lib/a.dart\n', [
-          'bazel-out/cfg/bin/g/lib/gen.dart',
-        ]),
-        throwsFormatException,
-      );
+      const own = 'own\t=g/lib/gen.dart\tg/lib/gen.dart\n';
+      const source = 'own\tg/lib/a.dart\tg/lib/a.dart\n';
+      const other = ['bazel-out/cfg/bin/g/lib/other.dart'];
+      expect(() => resolveLayoutGen(own, []), throwsFormatException);
+      expect(() => resolveLayoutGen(own, other), throwsFormatException);
+      expect(() => resolveLayoutGen(source, [gen]), throwsFormatException);
     });
   });
 }

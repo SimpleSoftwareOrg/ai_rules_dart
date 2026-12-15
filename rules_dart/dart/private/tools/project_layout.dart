@@ -78,9 +78,7 @@ const String layoutGenFlag = '--layout-gen';
 String resolveLayoutGen(String text, List<String> gen) {
   if (!text.contains('\t=')) {
     if (gen.isNotEmpty) {
-      throw const FormatException(
-        '`--layout-gen` without generated records',
-      );
+      throw const FormatException('`--layout-gen` without generated records');
     }
     return text;
   }
@@ -324,12 +322,11 @@ String? packageAgreementError(List<LayoutPackage> records) {
   return blocks.isEmpty ? null : blocks.join('\n');
 }
 
-/// Removes `--layout <manifest>` from [args] and lays out the project the
-/// `--project` argument names. Returns the remaining arguments and the project
-/// laid out (null when [args] carry no `--layout`).
-({List<String> args, String? project}) applyLayoutArgs(
-  List<String> rawArgs,
-) {
+/// Removes `--layout <manifest>` (and its `--layout-gen` paths) from
+/// [rawArgs] and lays out the project the `--project` argument names. Returns
+/// the remaining arguments and the project laid out (null when [rawArgs]
+/// carry no `--layout`).
+({List<String> args, String? project}) applyLayoutArgs(List<String> rawArgs) {
   final ({List<String> args, List<String> gen}) taken = takeLayoutGen(rawArgs);
   final List<String> args = taken.args;
   final int at = args.indexOf(layoutFlag);
