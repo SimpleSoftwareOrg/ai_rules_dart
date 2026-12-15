@@ -17,8 +17,6 @@ naming the file; an empty or comment-only file reads as `{}`.
 Projection (`lock_packages`, `lock_packages_or_error`, `pubspec_deps`,
 `pubspec_sdk_constraint`, `pubspec_environment_error`): the checks `pub`
 makes on a decoded lock and pubspec, with the shapes the pub rules consume.
-The files behind these and the conversion are `READER_SOURCE_LABELS` in
-`//dart/pub:pub_scc.bzl`, which a facts key digests.
 """
 
 load(

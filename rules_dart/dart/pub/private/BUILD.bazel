@@ -16,18 +16,9 @@ bzl_library(
 )
 
 bzl_library(
-    name = "parser_sources",
-    srcs = ["parser_sources.bzl"],
-    visibility = ["//visibility:public"],
-)
-
-bzl_library(
     name = "pub_archive_scan",
     srcs = ["pub_archive_scan.bzl"],
     visibility = ["//visibility:public"],
-    deps = [
-        ":pub_symlink",
-    ],
 )
 
 bzl_library(

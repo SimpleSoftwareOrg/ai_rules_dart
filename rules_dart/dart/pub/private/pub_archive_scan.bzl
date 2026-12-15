@@ -17,24 +17,20 @@ The scan itself runs in the AOT-compiled `dart_pub_scanner` executable (see
 `//dart/pub:pub_scan.bzl` at every site that unpacks third-party pub content:
 hosted spokes, git spokes, merged-cycle members (hosted and git),
 `pub.package()` repositories, and the module extension's cycle-planning
-scratch. This module holds what stays pure Starlark so unit tests cover every
-refusal shape without downloading anything: `classify_archive_entry` applies
-the per-entry policy (refusing every hard-link entry whatever its target,
-every symlink entry whose target is absolute or climbs out of the package
-root, and every entry whose own path is absolute or climbs out of the root),
-`archive_entry_error` and `archive_path_error` build the fetch-failure
-diagnostics, and `scan_error` builds the unscannable-archive diagnostic. The
-scanner implements the same policy over the same tar shapes (ustar with
-`prefix`, GNU `L`/`K`, pax `x`/`g` honouring `path=`, `linkpath=` and
-`size=`, octal and base-256 sizes), failing closed on unknown entry kinds,
+scratch. The scanner refuses every hard-link entry whatever its target, every
+symlink entry whose target is absolute or climbs out of the package root, and
+every entry whose own path is absolute or climbs out of the root, over ustar
+with `prefix`, GNU `L`/`K`, pax `x`/`g` honouring `path=`, `linkpath=` and
+`size=`, octal and base-256 sizes, failing closed on unknown entry kinds,
 sparse entries, corrupt headers and truncated streams, with the strictest
-path reading on every OS — so its verdicts and this classification never
-disagree. The walk itself is kept behind the scan: dangling links, chain
+path reading on every OS; `pub_scan_test.dart` covers that policy. This
+module holds the diagnostics, pure Starlark so unit tests cover every refusal
+message without downloading anything: `archive_entry_error` and
+`archive_path_error` build the fetch-failure diagnostics, and `scan_error`
+builds the unscannable-archive diagnostic. The walk itself is kept behind the scan: dangling links, chain
 escapes through in-package links, and materialising in-package links as
 regular files all behave as before.
 """
-
-load("//dart/pub/private:pub_symlink.bzl", "is_absolute_symlink_target", "symlink_escapes_package")
 
 visibility(["//dart/..."])
 
@@ -102,61 +98,3 @@ def archive_path_error(package_name, path):
         "refusing an archive entry whose path is absolute or climbs out of " +
         "the package root"
     ) % (package_name, path)
-
-def archive_entry_path_escapes(name):
-    """Returns True when a tar entry path escapes the package root. Pure.
-
-    Absolute paths escape on every OS, and relative paths escape when their
-    `..` segments climb above the root. Backslashes count as separators
-    everywhere (the strictest reading), so verdicts are identical on Linux,
-    macOS and Windows. Mirrors the scanner's path rule and
-    `symlink_escapes_package` with an empty holding directory.
-
-    Args:
-      name: The entry path relative to the package root, as stored.
-
-    Returns:
-      True when the path leaves the package, False when it stays inside.
-    """
-    normalized = name.replace("\\", "/")
-    if is_absolute_symlink_target(normalized):
-        return True
-    depth = 0
-    for seg in normalized.split("/"):
-        if seg == "" or seg == ".":
-            continue
-        elif seg == "..":
-            if depth == 0:
-                return True
-            depth = depth - 1
-        else:
-            depth = depth + 1
-    return False
-
-def classify_archive_entry(name, typeflag, link_target):
-    """Classifies one tar entry header as refused or benign. Pure.
-
-    Refuses every entry whose own path is absolute or climbs out of the
-    package root, every hard-link entry whatever its target, and every symlink
-    entry whose target is absolute or climbs out of the package root (the
-    walk's lexical rule, so the guards never disagree). Everything else —
-    regular files, directories, long-name, long-link and pax records, inert
-    device entries — is benign to this check.
-
-    Args:
-      name: The entry path relative to the package root, after long-name
-        and pax `path=` resolution.
-      typeflag: The entry kind character (`"1"` hard link, `"2"` symlink).
-      link_target: The entry's raw target, after long-link and pax
-        `linkpath=` resolution.
-
-    Returns:
-      A `struct(kind, path, target)` refusal, or None when benign.
-    """
-    if archive_entry_path_escapes(name):
-        return struct(kind = "path", path = name, target = link_target)
-    if typeflag == "1":
-        return struct(kind = "hard-link", path = name, target = link_target)
-    if typeflag == "2" and symlink_escapes_package(name, link_target):
-        return struct(kind = "symlink", path = name, target = link_target)
-    return None
