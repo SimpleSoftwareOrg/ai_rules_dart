@@ -54,10 +54,17 @@ emu() { # emu API: boot an x86_64 emulator of that API level, dlopen A, B and C 
   # Not `yes | sdkmanager`: yes ends with SIGPIPE, and pipefail fails the pipeline.
   "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$img" > "$O/sdk-$api.log" 2>&1 < <(yes) || { tail -c 3000 "$O/sdk-$api.log"; return 1; }
   echo "image $api: $((SECONDS - t)) s"
-  echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n "t$api" -k "$img" --force > /dev/null
+  # The AVD written by hand (avdmanager left none in round 2, silently).
+  local avd="$HOME/.android/avd"; mkdir -p "$avd/t$api.avd"
+  printf 'path=%s\ntarget=android-%s\n' "$avd/t$api.avd" "$api" > "$avd/t$api.ini"
+  printf '%s\n' "image.sysdir.1=system-images/android-$api/default/x86_64/" abi.type=x86_64 hw.cpu.arch=x86_64 hw.cpu.ncore=2 \
+    hw.ramSize=2048 disk.dataPartition.size=2G hw.gpu.enabled=yes hw.gpu.mode=swiftshader_indirect hw.lcd.width=1080 hw.lcd.height=1920 \
+    hw.lcd.density=420 hw.keyboard=yes "tag.id=default" > "$avd/t$api.avd/config.ini"
+  export ANDROID_SDK_ROOT="$SDK" ANDROID_AVD_HOME="$avd"
+  "$SDK/emulator/emulator" -list-avds
   "$SDK/emulator/emulator" -avd "t$api" -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -no-snapshot -wipe-data \
     -port 5554 > "$O/emu-$api.log" 2>&1 &
-  "$ADB" wait-for-device
+  timeout 240 "$ADB" wait-for-device || { tail -40 "$O/emu-$api.log"; return 1; }
   local i=0
   until [ "$("$ADB" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
     i=$((i + 1)); [ "$i" -lt 240 ] || { tail -40 "$O/emu-$api.log"; return 1; }; sleep 1
@@ -83,6 +90,16 @@ emu() { # emu API: boot an x86_64 emulator of that API level, dlopen A, B and C 
   done
   "$ADB" emu kill > /dev/null 2>&1 || true; sleep 5; pkill -f qemu-system || true
 }
+# The other road to Android native code: a package's build hook (e2e/build_hooks: sqlite3, native_add), which gets
+# --@rules_dart//dart:hook_android_api (default 24) as targetNdkApi.
+hooks_api() {
+  cd "$HEAD/rules_flutter/e2e/build_hooks"; local t=$SECONDS
+  last 3 bazel build //:app_x64_apk; echo "build_hooks debug x86_64 APK: $((SECONDS - t)) s"
+  local apk; apk=$(bazel cquery --output=files //:app_x64_apk 2> /dev/null | grep '\.apk$' | head -1)
+  mkdir -p "$O/hooks"; (cd "$O/hooks" && unzip -qo "$apk" 'lib/*'); find "$O/hooks" -name '*.so' | sort
+  python3 "$L/ndknote.py" $(find "$O/hooks" -name '*.so' ! -name libflutter.so | sort)
+  bazel shutdown
+}
 emu28() { emu 28; }
 emu29() { emu 29; }
 
@@ -91,4 +108,5 @@ section build_a build_a
 section build_b build_b build_a
 section emu28 emu28 build_b
 section emu29 emu29 build_b
+section hooks_api hooks_api
 finish
