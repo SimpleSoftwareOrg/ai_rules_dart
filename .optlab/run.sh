@@ -86,12 +86,12 @@ compare() { # the same actions for the test and the Linux app in three modes, fr
     grep -E '^ERROR' "$OUT/app-$v.log" | sed "s#$R#CHECKOUT#g" | sort -u >"$SCR/apperr-$v" || true
     (cd "$d" && bazel shutdown); wipe "$SCR/sob"
   done
-  for m in fastbuild opt dbg; do say "$m: $(grep -c '^action ' "$SCR/aq-a-$m") actions"; same "$SCR/aq-a-$m" "$SCR/aq-b-$m" "action graph of the widget test and the Linux app, -c $m"; done
+  for m in fastbuild opt dbg; do say "$m: $(grep -c '^action ' "$SCR/aq-a-$m") actions"; python3 "$HEAD/.optlab/aqcanon.py" "$SCR/aq-a-$m" "$SCR/aq-b-$m" && say "action graph of the widget test and the Linux app, -c $m: the same actions" || bad "action graph of the widget test and the Linux app, -c $m: A and B differ (above)"; done
   same "$SCR/apperr-a" "$SCR/apperr-b" "errors of the release Linux app build (empty: it builds)"
 }
 units() { tests_ab flutter rules_flutter "//flutter/tests/..." 'toolchain|engine|desktop|linux|aot|product|sysroot|snapshot|repositor'; }
 SMOKE_LIMIT=60 smoke pre
 # fresh: passed in 49444810946 (5 pairs); warm: no time gain is expected after fresh, and it does not fit in 30 minutes
 section compare compare
-section units units
+# units: green in 49450290642 (169 of 169 tests on both sides)
 finish
