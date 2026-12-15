@@ -57,3 +57,5 @@ f7	rules_flutter/e2e/federated_plugins	bazel test //... --test_output=errors
 f7	rules_flutter/e2e/integration_ios	bazel test //... --test_output=errors
 f7	rules_flutter/e2e/ios_pods	bazel build --nobuild --config=linux_analysis -c dbg //:app //:app_signed //:app_stock_registrant //:app_static //:pods
 f7	rules_flutter/e2e/integration_web	bazel test //... --test_output=errors
+f8	rules_flutter/e2e/plugin_example	bazel test //... --test_output=errors
+f8	rules_flutter/e2e/ffi_plugin_example	bazel test //... --test_output=errors
