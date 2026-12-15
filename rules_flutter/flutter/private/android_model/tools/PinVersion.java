@@ -8,7 +8,9 @@
 // gets its own bytes back afterwards: at the end of the run, in a shutdown hook when the run stops
 // early (`die`, Ctrl-C), and at the start of the next run from a backup in android/.gradle when the run
 // was killed and the file still holds what it wrote. A lock keeps a second pin run of the app from
-// taking the markers for the user's values. A link stays a link: the bytes go to its target.
+// taking the markers for the user's values. A link stays a link: the bytes go to its target. Every
+// write of the file is a rename of a complete copy over it, so a run killed at any point leaves the
+// file with its own bytes or with the markers, never a part of either.
 package rules_flutter.android;
 
 import java.io.IOException;
@@ -63,6 +65,32 @@ final class PinVersion implements AutoCloseable {
     return gradleDir(file).resolve("rdf_pin_local.properties.sha256");
   }
 
+  /** Where the next bytes of the file (the target of a link) are written before they replace it. */
+  static Path partialOf(Path target) {
+    return target.resolveSibling("." + target.getFileName() + ".rdf_pin.tmp");
+  }
+
+  /**
+   * Replaces the bytes of the file, the target when it is a link, at once: a complete copy beside it,
+   * with its permissions, is renamed over it. A kill leaves the old bytes or the new ones.
+   */
+  static void replace(Path file, byte[] bytes) throws IOException {
+    Path target = file.toRealPath();
+    Path partial = partialOf(target);
+    try {
+      Files.write(partial, bytes);
+      try {
+        Files.setPosixFilePermissions(partial, Files.getPosixFilePermissions(target));
+      } catch (UnsupportedOperationException e) {
+        // No POSIX permissions here (Windows): the new file takes the directory's.
+      }
+      Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    } catch (IOException | RuntimeException e) {
+      Files.deleteIfExists(partial);
+      throw e;
+    }
+  }
+
   /** The lock of the pin runs of one app. */
   static Path lockOf(Path file) {
     return gradleDir(file).resolve("rdf_pin.lock");
@@ -93,11 +121,13 @@ final class PinVersion implements AutoCloseable {
   private static void recover(Path file) throws IOException {
     Path backup = backupOf(file);
     Path marked = markedOf(file);
+    // A copy that a run killed during `replace` left; the file itself is whole.
+    Files.deleteIfExists(partialOf(file.toRealPath()));
     if (Files.isRegularFile(backup)) {
       String want = Files.isRegularFile(marked) ? Files.readString(marked, StandardCharsets.US_ASCII).trim() : "";
       if (want.equals(sha256(Files.readAllBytes(file)))) {
-        // Write through: a link stays a link, its target gets the bytes.
-        Files.write(file, Files.readAllBytes(backup));
+        // A link stays a link, its target gets the bytes; the backup goes only once they are in place.
+        replace(file, Files.readAllBytes(backup));
         System.err.println("android_pin: put back " + file + " from " + backup + ", which a stopped pin run left");
       } else {
         System.err.println("android_pin: " + file + " changed after a stopped pin run; kept it and removed that run's backup " + backup);
@@ -153,7 +183,7 @@ final class PinVersion implements AutoCloseable {
     }
     Runtime.getRuntime().addShutdownHook(v.hook);
     try {
-      Files.write(file, markers);
+      replace(file, markers);
     } catch (IOException | RuntimeException e) {
       v.close();
       throw e;
@@ -166,9 +196,10 @@ final class PinVersion implements AutoCloseable {
     if (restored) return;
     restored = true;
     try {
-      Files.write(file, original);
-      Files.deleteIfExists(backup);
+      // The file first, then the hash and the backup: a kill in between leaves the file whole.
+      replace(file, original);
       Files.deleteIfExists(marked);
+      Files.deleteIfExists(backup);
     } catch (IOException e) {
       System.err.println("android_pin: could not put back " + file + " (" + e.getMessage() + "); its bytes are in " + backup);
     }
