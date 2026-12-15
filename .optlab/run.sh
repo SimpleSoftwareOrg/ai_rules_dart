@@ -6,13 +6,14 @@
 # B = A2 + the generated dex as an extra classesN.dex (same zip writer, zipalign and key for both); emulators: API 24
 # (class status, NoClassDefFoundError of FlutterActivity$1 per start, cold starts), then API 30 and API 27 (cold starts in
 # alternating blocks: how far #935's effect reaches between 24 and 33). Round 8: API 28 and 29 (24 and 27 slower without
-# the dex, 30 not), and the D8 settings that give stock's bytes. Rounds 1-7 are in the branch history.
+# the dex, 30 not), and the D8 settings that give stock's bytes. Round 9 (round 8: 28 +7 ms p 0.35, 29 -90 ms p 0.12 noisy):
+# API 29 again with 6 blocks, then API 28 one block for the text of its NoClassDefFoundError lines. Rounds 1-8: branch history.
 set -uo pipefail
 . "$HEAD/.optlab/sections.sh"
 L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O"
 source "$L/setup.sh"
 sudo fallocate -l 8G /extra.swap && sudo chmod 600 /extra.swap && sudo mkswap /extra.swap > /dev/null && sudo swapon /extra.swap
-SECTION_LIMIT=660
+SECTION_LIMIT=900
 SDK="$ANDROID_HOME"; ADB="$SDK/platform-tools/adb"; BT="$SDK/build-tools/36.0.0"; R8="$RUNNER_TEMP/r8.jar"
 JAR="$SDK/platforms/android-36/android.jar"; REF="$HEAD/.optlab/ref/stock-classes5.dex"; export L
 
@@ -127,6 +128,7 @@ launches() { # TAG N API BLOCK
     "$ADB" logcat -d > "$O/lc.txt" 2> /dev/null || true
     local nc fa; nc=$(grep -c 'NoClassDefFoundError' "$O/lc.txt" || true); fa=$(grep -c 'FlutterActivity\$1' "$O/lc.txt" || true)
     [ -f "$O/logcat-$3-$1.txt" ] || cp "$O/lc.txt" "$O/logcat-$3-$1.txt"
+    grep -E 'NoClassDefFound|Rejecting re-init' "$O/lc.txt" >> "$O/ncdfe-$3-$1.txt" || true
     echo "$1 $4 ${tt:-x} $nc $fa" | tee -a "$O/starts-$3.txt"
   done
 }
@@ -136,18 +138,18 @@ blocks() { # API N_BLOCKS
     for x in $v; do install "$x" && launches "$x" 5 "$1" "$r"; done
   done
   local t; for t in A2 B; do
-    echo "--- API $1 $t, first start's log lines:"
-    grep -E 'NoClassDefFound|Rejecting re-init|FlutterActivity\$1|OnBack(Animation|Invoked)Callback' "$O/logcat-$1-$t.txt" | cut -c1-260 | head -8 || true
+    echo "--- API $1 $t, NoClassDefFoundError / re-init lines over all starts, by text:"
+    [ -f "$O/ncdfe-$1-$t.txt" ] && sed -E 's/^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ //' "$O/ncdfe-$1-$t.txt" | cut -c1-300 | sort | uniq -c | sort -rn | head -12 || true
   done
   python3 "$L/starts.py" "$O/starts-$1.txt" A2 B | tee -a "$O/summary.txt"
 }
-emu28() { boot 28; blocks 28 4; kill_emu; }
-emu29() { boot 29; blocks 29 4; kill_emu; }
+emu28() { boot 28; blocks 28 1; kill_emu; }
+emu29() { boot 29; blocks 29 6; kill_emu; }
 
 smoke check
 section a_build a_build
 section gen gen a_build
 section mkb mkb gen
-section emu28 emu28 mkb
 section emu29 emu29 mkb
+section emu28 emu28 mkb
 finish
