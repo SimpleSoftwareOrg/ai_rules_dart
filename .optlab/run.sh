@@ -17,6 +17,7 @@ export H="$RUNNER_TEMP/hooks" D="$O/dev"
 
 setup() { # in the background from the start; the stock sections wait for $T/setup.rc
   local t=$SECONDS
+  sudo apt-get update -qq > "$T/aptu.log" 2>&1 || true
   sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb > "$T/apt.log" 2>&1 || { tail -20 "$T/apt.log"; return 1; }
   echo "apt: $((SECONDS - t)) s"; t=$SECONDS
   git clone -q --depth 1 -b 3.47.7 https://github.com/flutter/flutter.git "$F" || return 1
