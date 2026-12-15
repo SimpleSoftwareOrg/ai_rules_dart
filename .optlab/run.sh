@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Task 2: the edit loop of a web integration test (e2e/integration_web, dart2js, default -c fastbuild: -O1 --no-minify, no
+# Task 2b: dart2js started from its own front end's kernel (the backend alone), against the whole compile. Before: task 2, the edit loop of a web integration test (e2e/integration_web, dart2js, default -c fastbuild: -O1 --no-minify, no
 # source maps), ~22 s per edit, all dart2js. What it needs from a whole-program compile, and what can be skipped:
 #   O1: the target as it is;  O0: the same target with optimization_level_js = "0" (same language semantics, every check kept)
 # plus where the time of one edit goes (spawns), and the dart2js phases (front end against the rest) of each, replayed by hand.
@@ -39,23 +39,20 @@ spawns() { # one edit of each: what runs and how long
     python3 "$L/count.py" "$t, one edit of the test" "$T/x_$t.json" | say
   done
 }
-timing() {
-  python3 "$L/multi.py" web_integration_test_edit 6 \
-    "O1 (today)|itedit $W|cd $W && bazel test //:app_test" \
-    "O0|itedit $W|cd $W && bazel test //:app_test_o0"
-}
-phases() { # each compile by hand, as the action ran it, with --verbose; then the front end alone (--cfe-only)
-  cd "$W"; local root t; root="$(bazel info execution_root 2> /dev/null)"
+dill() { # the backend alone: dart2js started from the front end's kernel, against the whole compile, 3 rounds each
+  cd "$W"; local root t i; root="$(bazel info execution_root 2> /dev/null)"
   for t in app_test app_test_o0; do
-    python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/r_$t" "$t as the action" | say
-    python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/rv_$t" "$t --verbose" --verbose | tail -40
-    python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/rc_$t" "$t front end only (--cfe-only)" --cfe-only | say
+    for i in 1 2 3; do
+      REPLAY_ARGV=$([ $i = 1 ] && echo 1 || true) python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/w${i}_$t" "$t round $i: whole compile (as the action)" | say
+      python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/c${i}_$t" "$t round $i: front end only (--cfe-only)" --cfe-only | say
+      REPLAY_ARGV=$([ $i = 1 ] && echo 1 || true) python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/d${i}_$t" "$t round $i: dart2js from that kernel" --direct --main "$T/c${i}_$t/app.dill" | say
+      cmp "$T/w${i}_$t/main.dart.js" "$T/d${i}_$t/main.dart.js" && echo "$t round $i: main.dart.js from the kernel is byte-identical to the whole compile's" | say || echo "$t round $i: main.dart.js DIFFERS" | say
+    done
   done
 }
 smoke check
 section first first
 section spawns spawns first
-section timing timing first
-section phases phases spawns
+section dill dill spawns
 cd "$W" && bazel shutdown || true
 finish
