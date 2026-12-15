@@ -287,7 +287,7 @@ _Kept? _keptFolder(Map<String, String> env, String workspace) {
     p.join(dir, '.lock'),
   ).openSync(mode: FileMode.append);
   try {
-    lock.lockSync(FileLock.exclusive);
+    lock.lockSync();
   } on FileSystemException {
     lock.closeSync();
     stderr.writeln('e2e_runner: $dir is in use; staging from nothing');

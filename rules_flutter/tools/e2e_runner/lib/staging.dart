@@ -682,15 +682,25 @@ void clearTestLogs(String outputBase) {
 /// not follow symlinks.
 void makeTreeWritable(Directory root) {
   final ProcessResult result = Platform.isWindows
-      ? Process.runSync('cmd', <String>[
-          '/c',
-          'attrib',
-          '-r',
-          p.join(root.path, '*'),
-          '/s',
-          '/d',
-        ])
-      : Process.runSync('chmod', <String>['-R', 'u+rwx', root.path]);
+      ? Process.runSync(
+          'cmd',
+          <String>[
+            '/c',
+            'attrib',
+            '-r',
+            p.join(root.path, '*'),
+            '/s',
+            '/d',
+          ],
+          environment: Platform.environment,
+          includeParentEnvironment: false,
+        )
+      : Process.runSync(
+          'chmod',
+          <String>['-R', 'u+rwx', root.path],
+          environment: Platform.environment,
+          includeParentEnvironment: false,
+        );
   if (result.exitCode != 0) {
     stderr.writeln(
       'warning: e2e_runner could not make ${root.path} writable '
