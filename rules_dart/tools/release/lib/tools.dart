@@ -168,12 +168,14 @@ bool _isElf(List<int> b) =>
     b[2] == 0x4c &&
     b[3] == 0x46;
 
-/// The files of an archive [tarGz] wrote, by path. Reads only that shape
-/// (regular ustar entries, an end marker); throws a [FormatException] for
-/// anything else.
-SetFiles untarGz(List<int> archive) {
+/// The entries of an archive [tarGz] wrote, in archive order: path, mode
+/// and bytes. Reads only that shape (regular ustar entries, an end marker);
+/// throws a [FormatException] for anything else.
+List<({String name, int mode, List<int> data})> untarGzEntries(
+  List<int> archive,
+) {
   final List<int> tar = GZipCodec().decode(archive);
-  final out = <String, List<int>>{};
+  final out = <({String name, int mode, List<int> data})>[];
   var at = 0;
   int octal(int from, int width) {
     final String text = ascii
@@ -198,15 +200,21 @@ SetFiles untarGz(List<int> archive) {
     if (header[156] != 48) {
       throw FormatException('tar: $name is not a regular file');
     }
+    final int mode = octal(at + 100, 8);
     final int size = octal(at + 124, 12);
     final int start = at + 512;
     if (start + size > tar.length) {
       throw FormatException('tar: $name is cut short');
     }
-    out[name] = tar.sublist(start, start + size);
+    out.add((name: name, mode: mode, data: tar.sublist(start, start + size)));
     at = start + size + (512 - size % 512) % 512;
   }
 }
+
+/// The files of an archive [tarGz] wrote, by path (see [untarGzEntries]).
+SetFiles untarGz(List<int> archive) => {
+  for (final e in untarGzEntries(archive)) e.name: e.data,
+};
 
 /// A small clean pub package, as a `.tar.gz`: what the scanner smoke test
 /// scans, and what a working scanner calls `{"ok":true}`.

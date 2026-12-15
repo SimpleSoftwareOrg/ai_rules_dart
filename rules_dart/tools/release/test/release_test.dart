@@ -676,6 +676,14 @@ void main() {
         'pubspec.yaml',
       ]);
       expect(
+        untarGzEntries(tarGz(files)).map((e) => (e.name, e.mode)).toList(),
+        [
+          ('files/module_compiler.aot', 493),
+          ('files/test_runner', 493),
+          ('tools.json', 420),
+        ],
+      );
+      expect(
         () => untarGz(GZipCodec().encode(List<int>.filled(512, 1))),
         throwsFormatException,
       );

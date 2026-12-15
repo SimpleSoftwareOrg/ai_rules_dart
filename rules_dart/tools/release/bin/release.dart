@@ -340,7 +340,11 @@ Future<void> _tools(
       );
       final Directory work = Directory.systemTemp.createTempSync('smoke_');
       await _scannerSmoke(File(archive).readAsBytesSync(), work.path, platform);
-      work.deleteSync(recursive: true);
+      try {
+        work.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Left in the system temp directory.
+      }
     default:
       stderr.write('usage: tools build|table|smoke --module=M ...\n');
       exit(2);
@@ -507,7 +511,9 @@ Future<void> _toolsBuild(
 /// Runs the scanner archive [archive] the way a pub fetch on [platform] does
 /// (`run_pub_archive_scans`: its `dartaotruntime` over its snapshot) on a
 /// small clean package, on this job's host, which is [platform]. Exits 1 when
-/// the verdict is not `{"ok":true}`: 0.44.0 shipped a macOS scanner that the
+/// a macOS archive holds an ELF image (which a host can still run under
+/// Rosetta: the 0.44.0 macos-x64 scanner did), or the verdict is not
+/// `{"ok":true}` within 2 minutes: 0.44.0 shipped a macOS scanner that the
 /// runtime was killed for at every fetch (#909), and nothing ran it before
 /// the release.
 Future<void> _scannerSmoke(
@@ -518,35 +524,63 @@ Future<void> _scannerSmoke(
   final dir = Directory(p.join(work, 'scanner-smoke'));
   if (dir.existsSync()) dir.deleteSync(recursive: true);
   dir.createSync(recursive: true);
-  for (final MapEntry<String, List<int>> e in untarGz(archive).entries) {
-    File(p.join(dir.path, e.key))
+  final entries = untarGzEntries(archive);
+  final List<String> elf = elfOnMacos(platform, {
+    for (final e in entries) e.name: e.data,
+  });
+  if (elf.isNotEmpty) {
+    stderr.writeln('release: pub scanner $platform: ${elf.join('; ')}');
+    exit(1);
+  }
+  for (final e in entries) {
+    final String path = p.join(dir.path, e.name);
+    File(path)
       ..createSync(recursive: true)
-      ..writeAsBytesSync(e.value);
+      ..writeAsBytesSync(e.data);
+    // The archive's own modes, as a fetch extracts them: a runtime that lost
+    // its exec bit fails here as it would for a user.
+    if (!Platform.isWindows) {
+      final ProcessResult chmod = await Process.run('chmod', [
+        e.mode.toRadixString(8),
+        path,
+      ]);
+      if (chmod.exitCode != 0) {
+        stderr.writeln('release: chmod of $path failed: ${chmod.stderr}');
+        exit(1);
+      }
+    }
   }
   final names = scannerFiles(platform);
   final String runtime = p.join(dir.path, names.runtime);
   final String snapshot = p.join(dir.path, names.snapshot);
-  if (!Platform.isWindows) {
-    final ProcessResult chmod = await Process.run('chmod', ['+x', runtime]);
-    if (chmod.exitCode != 0) {
-      stderr.writeln('release: chmod of $runtime failed: ${chmod.stderr}');
-      exit(1);
-    }
-  }
   final package = File(p.join(dir.path, 'smoke.tar.gz'))
     ..writeAsBytesSync(scannerSmokePackage());
-  final ProcessResult r = await Process.run(runtime, [snapshot, package.path]);
-  final String? problem = scannerSmokeProblem(
-    r.exitCode,
-    '${r.stdout}',
-    '${r.stderr}',
+  final Process run = await Process.start(runtime, [snapshot, package.path]);
+  final Future<String> out = run.stdout.transform(utf8.decoder).join();
+  final Future<String> err = run.stderr.transform(utf8.decoder).join();
+  // A scanner that hangs fails here, not at the job's time limit.
+  final int code = await run.exitCode.timeout(
+    const Duration(minutes: 2),
+    onTimeout: () {
+      run.kill(ProcessSignal.sigkill);
+      stderr.writeln(
+        'release: pub scanner $platform: no verdict within 2 minutes',
+      );
+      exit(1);
+    },
   );
+  final String? problem = scannerSmokeProblem(code, await out, await err);
   if (problem != null) {
     stderr.writeln('release: pub scanner $platform: $problem');
     exit(1);
   }
   stdout.writeln('tools: pub scanner $platform runs: {"ok":true}');
-  dir.deleteSync(recursive: true);
+  // Best effort: on Windows the image can still be locked (a virus scan).
+  try {
+    dir.deleteSync(recursive: true);
+  } on FileSystemException {
+    // Left under the work directory.
+  }
 }
 
 void _toolsTable(ToolSet set, Map<String, String> options) {
