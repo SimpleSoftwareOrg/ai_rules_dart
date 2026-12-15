@@ -25,10 +25,13 @@ first() {
   git -C "$HEAD" worktree add --detach "$T/r-nine" origin/optlab/L3/all9 > /dev/null
   binws ba "$BASE"; binws bb "$HEAD"; binws bc "$T/r-launcher"
 }
+rfdir() { # WS TARGET: the runfiles tree of //bin:TARGET's launcher
+  local b; b="$(cd "$T/$1" && bazel info bazel-bin 2>/dev/null)/bin"; ls -d "$b/$2".runfiles "$b/$2".*.runfiles 2>/dev/null | head -1
+  [ -n "$(ls -d "$b/$2".runfiles "$b/$2".*.runfiles 2>/dev/null | head -1)" ] || { echo "no runfiles tree for $2 in $b: $(ls "$b" | grep "^$2" | tr '\n' ' ')" >&2; return 1; }
+}
 runfiles() {
   local v d; for v in ba bb; do
-    d=$(cd "$T/$v" && bazel cquery //bin:aot --output=files 2>/dev/null | grep '\.sh$' | head -1); d="$(cd "$T/$v" && bazel info execution_root 2>/dev/null)/$d.runfiles"
-    [ -d "$d" ] || d=$(find "$(cd "$T/$v" && bazel info output_path 2>/dev/null)" -type d -name 'aot.sh.runfiles' | head -1)
+    d=$(rfdir "$v" aot)
     echo "$d" > "$T/rf-$v"
     echo "$v: runfiles of //bin:aot: $(find -L "$d" -type f | wc -l) files, $(du -shL "$d" | cut -f1)" | tee -a "$SUM"
     find -L "$d" -type f | sed "s|$d/||" | sort | sed 's/^/    /'
@@ -48,7 +51,7 @@ kservice() {
 }
 launcher() { # the launcher alone, run as bazel run runs it (cwd in its runfiles), and from a manifest alone
   local v t d out; for v in ba bc; do for t in aot jit; do
-    d=$(find "$(cd "$T/$v" && bazel info output_path 2>/dev/null)" -type d -name "$t.sh.runfiles" | head -1)
+    d=$(rfdir "$v" "$t")
     echo "cd $d/_main && ${d%.runfiles}" > "$T/l-$v-$t"
     out=$(bash "$T/l-$v-$t"); echo "$v $t from the tree prints $out" | tee -a "$SUM"
     rm -rf "$T/mo-$v-$t"; mkdir -p "$T/mo-$v-$t"; cp "${d%.runfiles}" "$T/mo-$v-$t/$t.sh"; cp "${d%.runfiles}.runfiles_manifest" "$T/mo-$v-$t/$t.sh.runfiles_manifest"
@@ -78,13 +81,11 @@ B
   python3 "$N" shards_test_nine 6 1 "s1=$(s 1)" "s2=$(s 2)" "s4=$(s 4)" "s8=$(s 8)"
   python3 "$N" shards_coverage_nine 6 1 "s1=$(c 1)" "s2=$(c 2)" "s4=$(c 4)" "s8=$(c 8)"
 }
-checks() { local r; for r in "$HEAD" "$T/r-launcher"; do cd "$r/rules_dart"; tests //dart/tests:dart_binary_test //dart/tests:aot_tools_test //dart/tests:kernel_test; done; }
+checks() { local r; for r in "$HEAD" "$T/r-launcher"; do cd "$r/rules_dart"; tests $(bazel query 'filter("aot_tools_test|dart_binary_test|:kernel_test|compile_wrapper_test", tests(//dart/tests:all))' 2>/dev/null); done; }
 e2e() { local r; for r in "$HEAD" "$T/r-launcher"; do cd "$r/rules_dart/e2e/hello_world"; bz test --disk_cache="$T/dc" //:snapshot_run_test //:debug_info_inspect_test; grep '^Executed\|PASSED\|FAILED' "$LAST" | sed "s|^|$r: |" | tee -a "$SUM"; done; }
 smoke first
 section runfiles runfiles
-section kservice kservice
 section launcher launcher
-section covshards covshards
 section tests checks
 section e2e e2e
 finish
