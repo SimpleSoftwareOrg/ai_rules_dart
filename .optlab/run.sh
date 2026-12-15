@@ -21,12 +21,15 @@ cost() { # B only: clean fastbuild build with and without mapping (sandboxed wor
     "none=cd $WS/u && $BZ clean && rm -rf $RUNNER_TEMP/dcu && $BZ build --disk_cache=$RUNNER_TEMP/dcu //...;;;cd $WS/u && $BZ build --disk_cache=$RUNNER_TEMP/dcu -c opt //..." \
     "mapped=cd $WS/m && $BZ clean && rm -rf $RUNNER_TEMP/dcm && $BZ build --disk_cache=$RUNNER_TEMP/dcm $MAP //...;;;cd $WS/m && $BZ build --disk_cache=$RUNNER_TEMP/dcm $MAP -c opt //..."
   for s in m u; do (cd "$WS/$s"; $BZ build --disk_cache=$RUNNER_TEMP/dc$s $([ $s = m ] && echo $MAP) -c dbg //... 2>&1 | grep -E "processes" | sed "s/^/- -c dbg, $s: /" | tee -a "$GITHUB_STEP_SUMMARY"; $BZ shutdown); done; }
+edits() { # item 4 on main: the rows E14 left open (doc comment was an artefact of a disk cache switched off)
+  ws e "$BASE" --layers 5 --files 3 --tests 10 --bin; python3 "$LAB/edits.py" main "$WS/e" "$BZ" --lint --only "doc comment,comment at the end,value of a const,new file nobody imports,file nobody imports removed,pubspec.lock"; (cd "$WS/e" && $BZ shutdown); }
 tests() { cd "$HEAD/rules_dart"; local rc=0; $BZ test --keep_going --test_output=errors -- //dart/tests:all > "$OUT/tests.log" 2>&1 || rc=$?
   grep -E "^//.*(FAILED|NO STATUS)|Executed|ERROR" "$OUT/tests.log" | head -40; [ $rc = 0 ] || tail -n 120 "$OUT/tests.log"; $BZ shutdown; return $rc; }
 smoke tiny
 section pm-main pm A
 section pm-prototype pm B
 section same same
+section edits edits
 # section cost cost: next run, once the prototype maps every Dart action
 section tests tests
 finish
