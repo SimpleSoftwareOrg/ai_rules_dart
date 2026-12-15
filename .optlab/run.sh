@@ -13,7 +13,7 @@ check() {
 }
 build() {
   cd "$T/web"; s=$SECONDS
-  last 3 bazel build -c dbg //:web //:web_js //:web_js0
+  last 3 bazel build -c dbg //:web //:web_js
   echo "first build of the three debug web apps: $((SECONDS - s)) s" | tee -a "$S"
   ls -la bazel-bin/ | grep -E "web" | head -40
 }
@@ -28,6 +28,5 @@ smoke check
 section build build
 section ddc ddc build
 section boot boot build
-section webab webab build
 cd "$T/web" && bazel shutdown || true
 finish

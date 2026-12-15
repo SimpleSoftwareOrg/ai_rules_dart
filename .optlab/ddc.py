@@ -15,9 +15,9 @@ SUMMARY = os.environ.get("GITHUB_STEP_SUMMARY", "/dev/null")
 def note(s): print(s, flush=True); open(SUMMARY, "a").write(s + "\n")
 def q(cmd, **kw): return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
 
-execroot = q(["bazel", "info", "-c", "dbg", "execution_root"]).stdout.strip().splitlines()[-1]
-aq = q(["bazel", "aquery", "-c", "dbg", 'mnemonic("FlutterDart2Wasm", //:web)', "--output=jsonproto"])
-args = json.loads(aq.stdout[aq.stdout.index("{"):])["actions"][0]["arguments"]
+execroot = subprocess.run(["bazel", "info", "-c", "dbg", "execution_root"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=True).stdout.strip()
+aq = subprocess.run(["bazel", "aquery", "-c", "dbg", 'mnemonic("FlutterDart2Wasm", //:web)', "--output=jsonproto"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=True)
+args = json.JSONDecoder().raw_decode(aq.stdout[aq.stdout.index("{"):])[0]["actions"][0]["arguments"]
 print("dart2wasm action:", " ".join(args), flush=True)
 dart = args[args.index("--") + 1]
 sdk_bin = os.path.join(execroot, os.path.dirname(dart))
