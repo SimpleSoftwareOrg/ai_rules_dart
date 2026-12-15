@@ -6,6 +6,7 @@ See https://docs.bazel.build/versions/main/skylark/deploying.html#dependencies
 
 load("//dart:toolchain.bzl", _declare_dart_sdk_toolchains = "declare_dart_sdk_toolchains")
 load("//dart/private:download.bzl", "pinned_download", "pinned_download_and_extract")
+load("//dart/private:module_compiler_repo.bzl", _dart_module_compiler_sources = "dart_module_compiler_sources")
 load(
     "//dart/private:toolchains_repo.bzl",
     "CROSS_TARGETS",
@@ -19,6 +20,11 @@ load("//dart/private:versions.bzl", "TOOL_VERSIONS")
 visibility("public")
 
 declare_dart_sdk_toolchains = _declare_dart_sdk_toolchains
+
+# The source closure of the module compiler of a Dart SDK version that
+# `MODULE_COMPILER_SOURCES` does not list, from a row the caller gives; its
+# `:sources` goes to `declare_dart_sdk_toolchains(module_compiler_sources = ...)`.
+dart_module_compiler_sources = _dart_module_compiler_sources
 
 ########
 # Remaining content of the file is only used to support toolchains.

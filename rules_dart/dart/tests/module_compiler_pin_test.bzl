@@ -76,6 +76,9 @@ def _unpinned_sdk_fails_test_impl(ctx):
 def _pin_table_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, None, module_compiler_sources_label(_UNPINNED_VERSION), "an unlisted version has no sources")
+    asserts.equals(env, "@pin//:sources", module_compiler_sources_label(_UNPINNED_VERSION, "@pin//:sources"), "an unlisted version takes the caller's sources")
+    listed = MODULE_COMPILER_SOURCES.keys()[0]
+    asserts.equals(env, module_compiler_sources_label(listed), module_compiler_sources_label(listed, "@pin//:sources"), "a row wins over the caller's sources")
     for version, pin in MODULE_COMPILER_SOURCES.items():
         asserts.true(env, version in TOOL_VERSIONS, "%s is pinned but is not an SDK version of the rules" % version)
         asserts.true(env, module_compiler_sources_label(version) != None, "%s has a sources label" % version)

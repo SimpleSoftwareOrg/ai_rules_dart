@@ -798,8 +798,10 @@ def no_module_compiler_error(label, dart_sdk_info):
     """
     return ("%s compiles as kernel modules, but the module compiler cannot be built for Dart SDK %s: " +
             "its version has no pinned sources in `MODULE_COMPILER_SOURCES` " +
-            "(@rules_dart//dart/private:module_compiler_versions.bzl), or its toolchain names no " +
-            "`module_compiler_sources`. Use an SDK version that table lists.") % (
+            "(@rules_dart//dart/private:module_compiler_versions.bzl), and its toolchain was given none " +
+            "(`declare_dart_sdk_toolchains(module_compiler_sources = ...)`; for the Dart SDK of a Flutter " +
+            "release rules_flutter does not list, the `module_compiler` part of the root module's `tools_pin`). " +
+            "Use an SDK version that table lists, or give its sources.") % (
         label,
         dart_sdk_info.version,
     )
