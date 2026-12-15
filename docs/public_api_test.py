@@ -876,7 +876,10 @@ API_TEXT_HEADER = """\
 # - Lines starting with `@` come from the doc extracts of //docs, and
 #   //docs:api_test checks them: rules with their attributes (type, then
 #   default or mandatory), macros and functions with their parameters,
-#   providers with their fields, module extensions with their tags.
+#   providers with their fields, module extensions with their tags. Files in
+#   `private` or `internal` folders are left out.
+# - `@... <macro> kwarg ...` lines are the attributes a public macro takes
+#   through **kwargs, read from the rule it passes them to (this script).
 # - `flag` lines are the public flags of the BUILD files, with their defaults.
 # - `output_group` lines name the output groups users read, by rule.
 #
@@ -910,6 +913,89 @@ def flag_lines(tree, module):
     return sorted(out)
 
 
+ATTR_TYPES = {
+    "bool": "BOOLEAN",
+    "int": "INT",
+    "int_list": "INT_LIST",
+    "label": "LABEL",
+    "label_keyed_string_dict": "LABEL_STRING_DICT",
+    "label_list": "LABEL_LIST",
+    "output": "OUTPUT",
+    "output_list": "OUTPUT_LIST",
+    "string": "STRING",
+    "string_dict": "STRING_DICT",
+    "string_keyed_label_dict": "LABEL_DICT_UNARY",
+    "string_list": "STRING_LIST",
+    "string_list_dict": "STRING_LIST_DICT",
+}
+
+
+def source_value(resolver, path, node):
+    """The source text of an expression on one line; a name that is a constant gives its value instead."""
+    seen = 0
+    while isinstance(node, ast.Name) and seen < 5:
+        found = resolver.lookup(path, node.id)
+        if not (found and found[1][0] == "assign"):
+            break
+        path, node, seen = found[0], found[1][1], seen + 1
+    return one_line(ast.get_source_segment(resolver.tree.files[path], node) or ast.unparse(node))
+
+
+def kwarg_lines(tree, module):
+    """The attributes a public macro takes through `**kwargs`, from the rule it passes them to (#974's resolver).
+
+    `<file> <macro> kwarg <attribute> <TYPE> default=<source>|mandatory [status]`: the extracts do not have them,
+    since the rule is private (often with a `_` name, which no extract lists). An attribute the macro names as a
+    parameter is its `param` line instead.
+    """
+    resolver = Resolver(tree)
+    out = []
+    for path in sorted(tree.files):
+        if not (path.startswith(module + "/") and path.endswith(".bzl") and is_public_path(path)):
+            continue
+        scope = resolver.scope(path)
+        if not scope.is_public_file():
+            continue
+        for name in scope.exported():
+            found = resolver.lookup(path, name)
+            if not found or found[1][0] != "def" or not found[1][1].args.kwarg:
+                continue
+            fn = found[1][1]
+            rule = forwarded_rule(resolver, found[0], fn)
+            if not rule:
+                continue
+            params = {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs}
+            macro_status = status_of(ast.get_docstring(fn))
+            prefix = "%s %s kwarg " % (label_of(tree, path), name)
+            entries, unread = resolver.dict_entries(rule[0], keyword(rule[1], "attrs"))
+            for attr in sorted(entries):
+                if attr.startswith("_") or attr in params:
+                    continue
+                value_path, value = resolver.resolve_expr(*entries[attr])
+                if not isinstance(value, ast.Call):
+                    out.append(prefix + attr + " UNKNOWN")
+                    continue
+                kind = ATTR_TYPES.get(call_name(value).rsplit(".", 1)[-1], "UNKNOWN")
+                mandatory = keyword(value, "mandatory")
+                default = keyword(value, "default")
+                if isinstance(mandatory, ast.Constant) and mandatory.value is True:
+                    shape = "mandatory"
+                elif default is not None:
+                    shape = "default=" + source_value(resolver, value_path, default)
+                else:
+                    shape = "default=(none)"
+                status = macro_status or status_of(first_string(keyword(value, "doc")))
+                out.append(prefix + "%s %s %s" % (attr, kind, shape) + (" [%s]" % status if status else ""))
+            for expr in sorted(set(unread)):
+                out.append(prefix + "* UNREAD " + one_line(expr))
+    return sorted(out)
+
+
+def is_kwarg_line(line):
+    words = line.split(" ")
+    return line.startswith("@") and len(words) > 2 and words[2] == "kwarg"
+
+
 def parse_api_text(text):
     """{"@": [...], "flag": [...], "output_group": [...], "other": [...]} of an api.txt; comments and blank lines dropped."""
     parts = {"@": [], "flag": [], "output_group": [], "other": []}
@@ -921,7 +1007,10 @@ def parse_api_text(text):
     return parts
 
 
-def render_api_text(module, extract, flags, groups):
+def render_api_text(module, extract, flags, groups, kwargs=None):
+    """The file; `extract` may hold kwarg lines already, `kwargs` replaces them when given."""
+    if kwargs is not None:
+        extract = [l for l in extract if not is_kwarg_line(l)] + list(kwargs)
     return "%s\n%s\n\n%s\n\n%s\n%s\n" % (
         API_TEXT_HEADER.format(module=module),
         "\n".join(sorted(set(extract))),
@@ -1009,7 +1098,7 @@ def update_api_texts(root, tree):
             problems.append("%s: `bazel run //docs:api_test -- --write=PATH` in %s failed: %s" % (API_TEXT % module, module, e))
             continue
         with open(path, "w", encoding="utf-8") as f:
-            f.write(render_api_text(module, extract, flag_lines(tree, module), parts["output_group"]))
+            f.write(render_api_text(module, extract, flag_lines(tree, module), parts["output_group"], kwarg_lines(tree, module)))
         print("wrote " + API_TEXT % module)
         problems.extend(output_group_problems(tree, module, parse_api_text(render_api_text(module, extract, [], parts["output_group"]))))
     return problems
@@ -1200,13 +1289,13 @@ class ApiTextTest(unittest.TestCase):
             with open(path, encoding="utf-8") as f:
                 checked_in = f.read()
             parts = parse_api_text(checked_in)
-            want = render_api_text(module, parts["@"], flag_lines(tree, module), parts["output_group"])
+            want = render_api_text(module, parts["@"], flag_lines(tree, module), parts["output_group"], kwarg_lines(tree, module))
             if checked_in != want:
                 import difflib
 
                 diff = "".join(difflib.unified_diff(checked_in.splitlines(True), want.splitlines(True), "checked in", "from the code"))
                 self.fail(
-                    "%s is not current (its flags, order or header). Run\n"
+                    "%s is not current (its flags, the attributes macros take through **kwargs, order or header). Run\n"
                     "  python3 -I docs/public_api_test.py --update\n"
                     "and commit it.\n%s" % (API_TEXT % module, diff)
                 )
@@ -1229,6 +1318,13 @@ class ApiTextParserTest(unittest.TestCase):
             ],
             flag_lines(tree, "rules_dart"),
         )
+
+    def test_kwarg_lines(self):
+        lines = kwarg_lines(Tree(ParserTest.FILES), "rules_dart")
+        self.assertTrue(lines, "lib passes **kwargs to a rule")
+        self.assertTrue(all(l.startswith("@rules_dart//dart:defs.bzl lib kwarg ") for l in lines), lines)
+        self.assertIn("@rules_dart//dart:defs.bzl lib kwarg srcs LABEL_LIST default=(none)", lines)
+        self.assertFalse([l for l in lines if " kwarg _" in l or " kwarg deps " in l], "no private attribute, no named parameter")
 
     def test_render_parses_back(self):
         text = render_api_text("rules_dart", ["@b x function", "@a y rule"], ["flag @x//:f bool_flag default=True"], ["output_group y g"])

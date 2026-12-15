@@ -120,7 +120,7 @@ String apiStatus(String doc) {
 /// the module (`rules_flutter`).
 String emitApiText(List<ModuleDoc> modules, {required String repo}) {
   final lines = <String>{};
-  for (final m in modules) {
+  for (final ModuleDoc m in modules.where((m) => _isPublicFile(m.file))) {
     final String file = _publicLabel(m.file, repo);
     void add(String status, String text) => lines.add(
       status.isEmpty ? '$file $text' : '$file $text [$status]',
@@ -169,6 +169,18 @@ String emitApiText(List<ModuleDoc> modules, {required String repo}) {
   return sorted.isEmpty ? '' : '${sorted.join('\n')}\n';
 }
 
+/// Whether [label] is a file users load: none of its folders is `private`
+/// or `internal`. A public macro's attributes that it passes on to a private
+/// rule are the `kwarg` lines `docs/public_api_test.py` writes.
+bool _isPublicFile(String label) {
+  final String path = label.contains(':')
+      ? label.substring(0, label.lastIndexOf(':'))
+      : label;
+  return !path
+      .split('/')
+      .any((folder) => folder == 'private' || folder == 'internal');
+}
+
 /// The symbol's [status], else the one [doc] gives.
 String _or(String status, String doc) =>
     status.isNotEmpty ? status : apiStatus(doc);
@@ -196,10 +208,12 @@ String _param(ParamDoc p) => switch (p.roleName) {
         : '${p.name} default=${_oneLine(p.defaultValue)}',
 };
 
-/// The lines of a `docs/api.txt` that the extracts give: those starting with `@`.
+/// The lines of a `docs/api.txt` that the extracts give: those starting with
+/// `@`, but for the `kwarg` lines `docs/public_api_test.py` writes and checks.
 List<String> extractApiLines(String apiText) => [
   for (final line in apiText.split('\n'))
-    if (line.startsWith('@')) line,
+    if (line.startsWith('@') && line.split(' ').elementAtOrNull(2) != 'kwarg')
+      line,
 ];
 
 /// What `docs/api.txt` says the extracts give that they do not (`removed`),

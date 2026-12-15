@@ -5,7 +5,10 @@
 # - Lines starting with `@` come from the doc extracts of //docs, and
 #   //docs:api_test checks them: rules with their attributes (type, then
 #   default or mandatory), macros and functions with their parameters,
-#   providers with their fields, module extensions with their tags.
+#   providers with their fields, module extensions with their tags. Files in
+#   `private` or `internal` folders are left out.
+# - `@... <macro> kwarg ...` lines are the attributes a public macro takes
+#   through **kwargs, read from the rule it passes them to (this script).
 # - `flag` lines are the public flags of the BUILD files, with their defaults.
 # - `output_group` lines name the output groups users read, by rule.
 #
@@ -14,64 +17,23 @@
 # last release tag: a line that goes away or changes needs `!` in the title of
 # the commit that removes it, unless it was experimental or beta.
 
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr code_assets LABEL_LIST default=[]
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr code_assets_from_deps BOOLEAN default=True
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr compile_mode STRING default="exe"
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr dart_compile_flags STRING_LIST default=[]
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr data LABEL_LIST default=[]
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr defines STRING_LIST default=[]
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr deps LABEL_LIST default=[]
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr identity_from_pubspec BOOLEAN default=False
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr language_version STRING default=""
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr launcher BOOLEAN default=False
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr link_modules BOOLEAN default=True
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr main LABEL mandatory
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr modular_kernel BOOLEAN default=True
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr package LABEL default=None
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr package_name STRING default=""
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr record_use BOOLEAN default=False
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr snapshot_launcher BOOLEAN default=True
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr split_debug_info BOOLEAN default=False
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr srcs LABEL_LIST default=[]
-@rules_dart//dart/private:dart_binary.bzl dart_binary attr use_compile_wrapper BOOLEAN default=True
-@rules_dart//dart/private:dart_binary.bzl dart_binary rule
-@rules_dart//dart/private:dart_library.bzl dart_library attr build_hook LABEL default=None
-@rules_dart//dart/private:dart_library.bzl dart_library attr code_assets LABEL_LIST default=[]
-@rules_dart//dart/private:dart_library.bzl dart_library attr data LABEL_LIST default=[]
-@rules_dart//dart/private:dart_library.bzl dart_library attr deps LABEL_LIST default=[]
-@rules_dart//dart/private:dart_library.bzl dart_library attr hook_data LABEL_LIST default=[]
-@rules_dart//dart/private:dart_library.bzl dart_library attr hook_network BOOLEAN default=False
-@rules_dart//dart/private:dart_library.bzl dart_library attr hook_pubspec STRING default=""
-@rules_dart//dart/private:dart_library.bzl dart_library attr hook_srcs LABEL_LIST default=[]
-@rules_dart//dart/private:dart_library.bzl dart_library attr hook_user_defines STRING default=""
-@rules_dart//dart/private:dart_library.bzl dart_library attr language_version STRING default=""
-@rules_dart//dart/private:dart_library.bzl dart_library attr link_hook LABEL default=None
-@rules_dart//dart/private:dart_library.bzl dart_library attr members LABEL_LIST default=[]
-@rules_dart//dart/private:dart_library.bzl dart_library attr package LABEL default=None
-@rules_dart//dart/private:dart_library.bzl dart_library attr package_name STRING default=""
-@rules_dart//dart/private:dart_library.bzl dart_library attr resources LABEL_LIST default=[]
-@rules_dart//dart/private:dart_library.bzl dart_library attr srcs LABEL_LIST default=[]
-@rules_dart//dart/private:dart_library.bzl dart_library attr srcs_dir LABEL default=None
-@rules_dart//dart/private:dart_library.bzl dart_library attr version STRING default=""
-@rules_dart//dart/private:dart_library.bzl dart_library rule
-@rules_dart//dart/private:dart_test.bzl dart_test attr code_assets LABEL_LIST default=[]
-@rules_dart//dart/private:dart_test.bzl dart_test attr code_assets_from_deps BOOLEAN default=True
-@rules_dart//dart/private:dart_test.bzl dart_test attr data LABEL_LIST default=[]
-@rules_dart//dart/private:dart_test.bzl dart_test attr defines STRING_LIST default=[]
-@rules_dart//dart/private:dart_test.bzl dart_test attr deps LABEL_LIST default=[]
-@rules_dart//dart/private:dart_test.bzl dart_test attr env STRING_DICT default={}
-@rules_dart//dart/private:dart_test.bzl dart_test attr env_inherit STRING_LIST default=[]
-@rules_dart//dart/private:dart_test.bzl dart_test attr exclude_tags STRING_LIST default=[]
-@rules_dart//dart/private:dart_test.bzl dart_test attr identity_from_pubspec BOOLEAN default=False
-@rules_dart//dart/private:dart_test.bzl dart_test attr include_tags STRING_LIST default=[]
-@rules_dart//dart/private:dart_test.bzl dart_test attr language_version STRING default=""
-@rules_dart//dart/private:dart_test.bzl dart_test attr main LABEL mandatory
-@rules_dart//dart/private:dart_test.bzl dart_test attr package LABEL default=None
-@rules_dart//dart/private:dart_test.bzl dart_test attr package_name STRING default=""
-@rules_dart//dart/private:dart_test.bzl dart_test attr pubspec LABEL default=None
-@rules_dart//dart/private:dart_test.bzl dart_test attr srcs LABEL_LIST default=[]
-@rules_dart//dart/private:dart_test.bzl dart_test rule
 @rules_dart//dart/pub/plan:defs.bzl pub_plan_test function
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg code_assets LABEL_LIST default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg code_assets_from_deps BOOLEAN default=True
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg data LABEL_LIST default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg defines STRING_LIST default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg deps LABEL_LIST default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg env STRING_DICT default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg env_inherit STRING_LIST default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg exclude_tags STRING_LIST default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg identity_from_pubspec BOOLEAN default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg include_tags STRING_LIST default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg language_version STRING default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg main LABEL mandatory
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg package LABEL default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg package_name STRING default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg pubspec LABEL default=(none)
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test kwarg srcs LABEL_LIST default=(none)
 @rules_dart//dart/pub/plan:defs.bzl pub_plan_test param **kwargs
 @rules_dart//dart/pub/plan:defs.bzl pub_plan_test param locks mandatory
 @rules_dart//dart/pub/plan:defs.bzl pub_plan_test param name mandatory
@@ -419,9 +381,30 @@
 @rules_dart//dart:defs.bzl dart_analysis_test attr targets LABEL_LIST mandatory
 @rules_dart//dart:defs.bzl dart_analysis_test rule
 @rules_dart//dart:defs.bzl dart_binary function
+@rules_dart//dart:defs.bzl dart_binary kwarg code_assets LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg code_assets_from_deps BOOLEAN default=True
+@rules_dart//dart:defs.bzl dart_binary kwarg compile_mode STRING default="exe"
+@rules_dart//dart:defs.bzl dart_binary kwarg dart_compile_flags STRING_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg data LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg defines STRING_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg deps LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg identity_from_pubspec BOOLEAN default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg language_version STRING default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg launcher BOOLEAN default=False
+@rules_dart//dart:defs.bzl dart_binary kwarg link_modules BOOLEAN default=True
+@rules_dart//dart:defs.bzl dart_binary kwarg main LABEL mandatory
+@rules_dart//dart:defs.bzl dart_binary kwarg modular_kernel BOOLEAN default=True
+@rules_dart//dart:defs.bzl dart_binary kwarg package LABEL default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg package_name STRING default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg record_use BOOLEAN default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg snapshot_launcher BOOLEAN default=True
+@rules_dart//dart:defs.bzl dart_binary kwarg split_debug_info BOOLEAN default=False
+@rules_dart//dart:defs.bzl dart_binary kwarg srcs LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_binary kwarg use_compile_wrapper BOOLEAN default=True
 @rules_dart//dart:defs.bzl dart_binary param **kwargs
 @rules_dart//dart:defs.bzl dart_binary param name mandatory
 @rules_dart//dart:defs.bzl dart_build_runner function
+@rules_dart//dart:defs.bzl dart_build_runner kwarg package_files STRING_LIST default=(none)
 @rules_dart//dart:defs.bzl dart_build_runner param **kwargs
 @rules_dart//dart:defs.bzl dart_build_runner param build_runner_args default=[]
 @rules_dart//dart:defs.bzl dart_build_runner param data default=[]
@@ -452,6 +435,24 @@
 @rules_dart//dart:defs.bzl dart_js_binary attr srcs LABEL_LIST default=[]
 @rules_dart//dart:defs.bzl dart_js_binary rule
 @rules_dart//dart:defs.bzl dart_library function
+@rules_dart//dart:defs.bzl dart_library kwarg build_hook LABEL default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg code_assets LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg data LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg deps LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg hook_data LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg hook_network BOOLEAN default=False
+@rules_dart//dart:defs.bzl dart_library kwarg hook_pubspec STRING default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg hook_srcs LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg hook_user_defines STRING default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg language_version STRING default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg link_hook LABEL default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg members LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg package LABEL default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg package_name STRING default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg resources LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg srcs LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg srcs_dir LABEL default=(none)
+@rules_dart//dart:defs.bzl dart_library kwarg version STRING default=(none)
 @rules_dart//dart:defs.bzl dart_library param **kwargs
 @rules_dart//dart:defs.bzl dart_library param name mandatory
 @rules_dart//dart:defs.bzl dart_link_hook attr data_assets STRING_LIST default=[] [experimental]
@@ -477,6 +478,22 @@
 @rules_dart//dart:defs.bzl dart_source_set attr srcs LABEL_LIST mandatory
 @rules_dart//dart:defs.bzl dart_source_set rule
 @rules_dart//dart:defs.bzl dart_test function
+@rules_dart//dart:defs.bzl dart_test kwarg code_assets LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg code_assets_from_deps BOOLEAN default=True
+@rules_dart//dart:defs.bzl dart_test kwarg data LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg defines STRING_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg deps LABEL_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg env STRING_DICT default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg env_inherit STRING_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg exclude_tags STRING_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg identity_from_pubspec BOOLEAN default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg include_tags STRING_LIST default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg language_version STRING default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg main LABEL mandatory
+@rules_dart//dart:defs.bzl dart_test kwarg package LABEL default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg package_name STRING default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg pubspec LABEL default=(none)
+@rules_dart//dart:defs.bzl dart_test kwarg srcs LABEL_LIST default=(none)
 @rules_dart//dart:defs.bzl dart_test param **kwargs
 @rules_dart//dart:defs.bzl dart_test param name mandatory
 @rules_dart//dart:defs.bzl dart_wasm_binary attr dart_compile_flags STRING_LIST default=[]

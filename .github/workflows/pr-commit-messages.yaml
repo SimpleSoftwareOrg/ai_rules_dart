@@ -47,8 +47,8 @@ jobs:
             || cp .github/large_blobs.sh "$RUNNER_TEMP/large_blobs.sh"
           bash "$RUNNER_TEMP/large_blobs.sh" "$BASE" "$HEAD"
       # docs/api_release_check.py: a line of <module>/docs/api.txt that is gone since the module's last release
-      # tag needs a breaking commit (`!`) that removes it, unless it was experimental or beta. Needs the tags,
-      # which fetch-depth 0 brings.
+      # (its highest tag reachable from the base) needs a breaking commit (`!`) that removes it, unless it was
+      # experimental or beta. Needs the history and tags, which fetch-depth 0 brings.
       - name: API lines gone since the last release are marked breaking
         working-directory: .
         env:
@@ -58,7 +58,7 @@ jobs:
           # The base commit's copy, when it has one: a pull request does not decide its own rule.
           git show "$BASE:docs/api_release_check.py" > "$RUNNER_TEMP/api_release_check.py" 2>/dev/null \
             || cp docs/api_release_check.py "$RUNNER_TEMP/api_release_check.py"
-          python3 -I "$RUNNER_TEMP/api_release_check.py" --check --head "$HEAD"
+          python3 -I "$RUNNER_TEMP/api_release_check.py" --check --base "$BASE" --head "$HEAD"
       - name: Enable and verify Linux user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
