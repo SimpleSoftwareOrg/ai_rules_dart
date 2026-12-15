@@ -58,6 +58,38 @@ open(p, "w").write(t.replace(b, 'path = "%s/rules_dart"' % root).replace(a, 'pat
 P
   drop_gsi "$WS_pods"
 }
+setup3() { # apple_model: does it build the three plugins swiftpm_model cannot (#867 firebase_analytics, #891 google_sign_in, #892 sqflite)?
+  local P="$HEAD/rules_flutter/e2e/ios_pods"
+  cp -R "$P" "$WS_pods"; rm -rf "$WS_pods"/bazel-*
+  python3 - "$WS_pods" "$HEAD" <<'P'
+import sys
+ws, root = sys.argv[1:]
+p = ws + "/MODULE.bazel"; t = open(p).read()
+a, b = 'path = "../.."', 'path = "../../../rules_dart"'
+assert t.count(a) == 1 and t.count(b) == 1
+open(p, "w").write(t.replace(b, 'path = "%s/rules_dart"' % root).replace(a, 'path = "%s/rules_flutter"' % root))
+p = ws + "/pubspec.yaml"; t = open(p).read(); a = "  permission_handler: ^13.0.2\n"; assert a in t
+open(p, "w").write(t.replace(a, a + "  firebase_analytics: ^13.2.0\n  sqflite: ^2.4.7\n"))
+p = ws + "/BUILD.bazel"; t = open(p).read(); a = '        "@deps//:firebase_core",\n'; assert t.count(a) == 1
+open(p, "w").write(t.replace(a, '        "@deps//:firebase_analytics",\n' + a).replace('        "@deps//:permission_handler",\n', '        "@deps//:permission_handler",\n        "@deps//:sqflite",\n', 1))
+P
+  grep -nE "firebase_analytics|sqflite|google_sign_in" "$WS_pods/pubspec.yaml" "$WS_pods/BUILD.bazel"
+}
+build3() { # the app with all ten plugins, apple_model, sim debug, keep going: which plugins fail?
+  local t0 rc=0; t0=$(now)
+  B pods build "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pods" --keep_going "${CFG[@]}" > "$OUT/pods3.log" 2>&1 || rc=$?
+  say "pods3: apple_model build of ios_pods + firebase_analytics + sqflite (google_sign_in kept), keep going: exit $rc, $(since $t0) s; $(grep -E 'processes?:' "$OUT/pods3.log" | tail -1)"
+  grep -E '^ERROR' "$OUT/pods3.log" | cut -c1-400 | head -20 || true
+  grep -oE 'deps__[a-z0-9_]+' <(grep -E '^ERROR' "$OUT/pods3.log") | sort | uniq -c || true
+  grep -oE 'pods_[A-Za-z0-9_+-]+|@apple_model[^ :]*' <(grep -E '^ERROR' "$OUT/pods3.log") | sort | uniq -c | head || true
+  python3 - "$WS_pods/apple_model.json" <<'P'
+import json, sys
+d = json.load(open(sys.argv[1])); pods = d.get("pods", {})
+names = sorted(pods) if isinstance(pods, dict) else []
+print("pods in the model:", len(names)); print(" ".join(n for n in names if any(k in n.lower() for k in ("analytics", "sqflite", "signin", "appcheck", "measurement", "appauth"))))
+P
+  [ "$rc" = 0 ] && { cd "$WS_pods"; ls -la bazel-bin/app.ipa 2> /dev/null; unzip -l bazel-bin/app.ipa | tail -1; } || true
+}
 setup_spm() {
   local P="$HEAD/rules_flutter/e2e/ios_pods" t0
   # the swiftpm_model twin: the SwiftPM project of ios_spm_model, ios_pods' plugins, lock and main.dart
@@ -147,15 +179,7 @@ compare() {
 }
 
 smoke smoke_fn
-section setup setup
-if [ "$SIDE" = pods ]; then
-  section pin_pods pin_pods setup
-  section fetch_pods fetch_pods pin_pods
-  section flow_pods flow_pods fetch_pods
-else
-  section setup_spm setup_spm setup
-  section pin_spm_again pin_spm_again setup_spm
-  section fetch_spm fetch_spm setup_spm
-  section flow_spm flow_spm fetch_spm
-fi
+section setup3 setup3
+section pin_pods pin_pods setup3
+section build3 build3 pin_pods
 finish
