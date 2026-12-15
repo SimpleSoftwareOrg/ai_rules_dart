@@ -1,0 +1,45 @@
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index 55a040768..d72f3a7a3 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -951,14 +951,14 @@ def publish_outline(ctx, raw, published):
+     ctx.actions.run_shell(
+         inputs = [raw],
+         outputs = [published],
+-        command = 'cp -R "$1"/. "$2"/',
++        command = 'cp -RL "$1"/. "$2"/',
+         arguments = [raw.path, published.path],
+         mnemonic = "DartOutlineStable",
+         toolchain = None,
+         progress_message = "Publishing Dart outline %s" % published.short_path,
+-        # A spawn per library: no sandbox to set up, no remote execution, and
+-        # the remote cache still serves the result.
+-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
++        # Sandboxed (-L copies the bytes of the staged input symlinks); no remote
++        # execution, and the remote cache still serves the result.
++        execution_requirements = {"no-remote-exec": "1"},
+     )
+ 
+ def dep_library_digests(dep_kernels):
+diff --git a/rules_flutter/flutter/private/flutter_kernel_module.bzl b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+index efed6ac3a..80582d763 100644
+--- a/rules_flutter/flutter/private/flutter_kernel_module.bzl
++++ b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+@@ -405,13 +405,14 @@ def _publish_outline(ctx, raw, published):
+     ctx.actions.run_shell(
+         inputs = [raw],
+         outputs = [published],
+-        command = 'cp -R "$1"/. "$2"/',
++        command = 'cp -RL "$1"/. "$2"/',
+         arguments = [raw.path, published.path],
+         mnemonic = "DartOutlineStable",
+         toolchain = None,
+         progress_message = "Publishing Flutter outline %s" % published.short_path,
+-        # A spawn per module: no sandbox to set up, no remote execution, and the remote cache still serves the result.
+-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
++        # Sandboxed (-L copies the bytes of the staged input symlinks); no remote
++        # execution, and the remote cache still serves the result.
++        execution_requirements = {"no-remote-exec": "1"},
+     )
+ 
+ def _closed_outlines(ctx):
