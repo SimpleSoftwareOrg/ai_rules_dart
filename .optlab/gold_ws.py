@@ -81,6 +81,26 @@ void main() {{
   }});
 }}
 """)
+
+# The project's test config, plus a lab switch: LAB_LOCAL_CMP=1 swaps whatever comparator the harness installed for a plain
+# LocalFileComparator rooted at the same directory (flutter test's own), to time matchesGoldenFile with each.
+open(f"{out}/test/flutter_test_config.dart", "w").write("""import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'config_marker.dart';
+
+/// Wraps every test under `test/`, as `flutter test` wraps them.
+Future<void> testExecutable(FutureOr<void> Function() testMain) async {
+  configuredBy = 'test/flutter_test_config.dart';
+  final GoldenFileComparator c = goldenFileComparator;
+  if (Platform.environment['LAB_LOCAL_CMP'] == '1' && c is LocalFileComparator) {
+    goldenFileComparator = LocalFileComparator(c.basedir.resolve('lab_test.dart'));
+  }
+  await testMain();
+}
+""")
 def build(s):
     s = s.replace('load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_test")',
                   'load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_test", "flutter_test_assets")', 1)

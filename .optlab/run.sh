@@ -69,7 +69,7 @@ stock_run() { # LABEL MODE [ARGS...]
 }
 rules_run() { # LABEL MODE [ARGS...]
   local label="$1" t rc=0 w; echo "$2" > "$K/mode"; shift 2; cd "$W"
-  t=$(now); bazel test $BZ --nocache_test_results --local_test_jobs=1 --test_timeout=40 "$@" //:goldens > "$T/rules-$label.log" 2>&1 || rc=$?; w=$(since "$t")
+  t=$(now); bazel test $BZ --nocache_test_results --local_test_jobs=1 --test_timeout=40 "$@" ${TARGETS:-//:goldens} > "$T/rules-$label.log" 2>&1 || rc=$?; w=$(since "$t")
   [ "$rc" = 0 ] || { echo "rules $label failed ($rc):"; tail -40 "$T/rules-$label.log"; cp "$T/rules-$label.log" "$O/"; f=$(ls "$W"/bazel-testlogs/g_*/test.log 2> /dev/null | head -1); [ -z "$f" ] || tail -40 "$f"; }
   summ rules "$label" "$w" "$rc"
 }
@@ -137,13 +137,9 @@ print("\ndiffering values:", ", ".join(f"{k}: {a[k].replace(T, '$T')[:80]} | {b[
 Q
   echo "stock fonts.conf:"; cat "$K/fonts.conf" 2> /dev/null | sed "s#$T#\$T#g" | say || echo "none"
 }
-probe() { # the crossed kernels on 3 tests first, bounded, with their logs: run 49520064379 hung on the rules' harness with stock's kernels
-  local rc=0 f
-  echo xk > "$K/mode"; cd "$W"
-  timeout -k 5 150 bazel test $BZ --nocache_test_results --local_test_jobs=1 --test_timeout=30 //:g_000 //:g_001 //:g_002 > "$T/probe-rules.log" 2>&1 || rc=$?
-  echo "rules' harness with stock's kernels (3 tests): rc $rc" | say; tail -8 "$T/probe-rules.log"
-  for f in "$W"/bazel-testlogs/g_00[0-2]/test.log; do echo "--- $f"; head -c 3000 "$f" || true; echo; done; cp "$T/probe-rules.log" "$O/" || true
-  mkdir -p "$O/probe"; cp "$W"/bazel-testlogs/g_000/test.log "$O/probe/rules-xk-g000.log" 2> /dev/null || true
+probe() { # stock's harness with the rules' kernels on 2 tests first, bounded, with the log (rules' harness with stock's kernels: run 49526328602)
+  local rc=0
+  mkdir -p "$O/probe"; echo xk > "$K/mode"
   rc=0; cd "$ST"
   timeout -k 5 150 flutter test --concurrency=1 test/g/g_000_test.dart test/g/g_001_test.dart > "$T/probe-stock.log" 2>&1 || rc=$?
   echo "stock's harness with the rules' kernels (2 tests): rc $rc" | say; tail -30 "$T/probe-stock.log"; cp "$T/probe-stock.log" "$O/probe/" || true
@@ -155,16 +151,14 @@ arms() {
   echo "| side | run | wall s | rc | tests | pumpWidget ms (IQR) | matchesGoldenFile ms (IQR) | 2nd pumpWidget ms (IQR) | test case ms (IQR) |" | say
   echo "|---|---|---|---|---|---|---|---|---|" | say
   for r in 1 2 3; do
-    case $r in 1|3) order="R0 S0 Rfc Rlang Snofc Sntw Sxk" ;; 2) order="Sxk Sntw Snofc Rlang Rfc S0 R0" ;; esac
+    case $r in 1) order="R0 S0 Rcmp Sxk Rxk10" ;; 2) order="Rxk10 Sxk Rcmp S0 R0" ;; 3) order="R0 S0 Rcmp Sxk" ;; esac
     for a in $order; do
       case $a in
         R0) rules_run "plain-r$r" plain ;;
         S0) stock_run "plain-r$r" plain ;;
+        Rcmp) rules_run "local-comparator-r$r" cmp ;;
         Sxk) [ -e "$T/sxk-ok" ] && stock_run "rules-kernel-r$r" xk || true ;;
-        Rfc) rules_run "fontconfig-r$r" fc ;;
-        Rlang) rules_run "lang-r$r" lang ;;
-        Snofc) stock_run "no-fontconfig-r$r" nofc ;;
-        Sntw) stock_run "no-track-r$r" plain --no-track-widget-creation ;;
+        Rxk10) rm -f "$W"/bazel-testlogs/g_0[12]?/test.log; TARGETS="$(echo //:g_00{0..9})" rules_run "stock-kernel-10-r$r" xk --test_timeout=10 || true ;;
       esac
     done
   done
