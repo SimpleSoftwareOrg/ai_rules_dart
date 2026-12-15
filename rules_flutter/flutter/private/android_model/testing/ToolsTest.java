@@ -419,6 +419,37 @@ public final class ToolsTest {
     }
   }
 
+  /** Bundle.deflate writes the exact bytes java.util.zip.ZipOutputStream writes. */
+  private static void bundleDeflate(Path tmp) throws Exception {
+    Path stored = tmp.resolve("bd-stored.aab");
+    Path expected = tmp.resolve("bd-expected.aab");
+    Path actual = tmp.resolve("bd-actual.aab");
+    byte[] payload = "classes-dex-content".repeat(500).getBytes(StandardCharsets.UTF_8);
+    try (ZipOutputStream zs = new ZipOutputStream(Files.newOutputStream(stored));
+        ZipOutputStream ze = new ZipOutputStream(Files.newOutputStream(expected))) {
+      java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+      crc.update(payload);
+      ZipEntry se = new ZipEntry("base/dex/classes.dex");
+      se.setTime(1700000000000L);
+      se.setMethod(ZipEntry.STORED);
+      se.setSize(payload.length);
+      se.setCompressedSize(payload.length);
+      se.setCrc(crc.getValue());
+      zs.putNextEntry(se);
+      zs.write(payload);
+      zs.closeEntry();
+
+      ZipEntry ee = new ZipEntry("base/dex/classes.dex");
+      ee.setTime(1700000000000L);
+      ze.putNextEntry(ee);
+      ze.write(payload);
+      ze.closeEntry();
+    }
+    Bundle.deflate(stored, actual);
+    check(Arrays.equals(Files.readAllBytes(expected), Files.readAllBytes(actual)),
+        "Bundle.deflate matches ZipOutputStream byte-for-byte");
+  }
+
   public static void main(String[] args) throws Exception {
     String verbose = null;
     String androidJar = null;
@@ -436,6 +467,7 @@ public final class ToolsTest {
     strip(tmp);
     nativeAssets(tmp);
     storedPayload(tmp);
+    bundleDeflate(tmp);
     if (!failures.isEmpty()) {
       for (String f : failures) System.err.println("FAIL: " + f);
       System.exit(1);
