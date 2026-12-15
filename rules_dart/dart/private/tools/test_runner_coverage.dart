@@ -5,7 +5,17 @@ import 'dart:io';
 
 import 'package:coverage/coverage.dart';
 import 'package:vm_service/vm_service.dart'
-    show Class, Func, FuncRef, Library, Obj, VmService;
+    show
+        Class,
+        ClassRef,
+        Func,
+        FuncRef,
+        Library,
+        Obj,
+        Script,
+        ScriptRef,
+        SourceReport,
+        VmService;
 
 /// LCOV collection for `bazel coverage`, used by the `dart_test` launcher.
 ///
@@ -572,6 +582,13 @@ Future<_Collected> _collectFrom(
 /// For every function `collect` asks for the function and then for its whole
 /// class, one request after the other. The list already holds each function's
 /// name, owner and location, which is all the collection reads of it.
+///
+/// `collect` also waits for each script, library and class before it asks for
+/// the next, one round trip each. This client asks ahead without waiting: every
+/// script of a source report as the report arrives, a script's library and a
+/// library's classes as each arrives. The requests overlap on the socket and
+/// `collect` finds the objects already on their way; it reads the same objects
+/// in the same order, so the report does not change.
 class _CollectorService extends VmService {
   _CollectorService(super.inStream, super.writeMessage, {super.disposeHandler});
 
@@ -615,7 +632,54 @@ class _CollectorService extends VmService {
     for (final FuncRef function in functions ?? const []) {
       if (function.id case final String id) _functions[id] = function;
     }
+    switch (object) {
+      case Script(:final library?):
+        if (library.id case final String id) _askAhead(isolateId, id);
+      case Library(:final classes?):
+        for (final ClassRef c in classes) {
+          if (c.id case final String id) _askAhead(isolateId, id);
+        }
+      default:
+        break;
+    }
     return object;
+  }
+
+  /// Asks for an object `collect` reads later, without waiting for it. A
+  /// failure reaches `collect` when it asks, as it would have without this.
+  void _askAhead(String isolateId, String objectId) {
+    unawaited(
+      getObject(isolateId, objectId).then<void>((_) {}, onError: (_) {}),
+    );
+  }
+
+  @override
+  Future<SourceReport> getSourceReport(
+    String isolateId,
+    List<String> reports, {
+    String? scriptId,
+    int? tokenPos,
+    int? endTokenPos,
+    bool? forceCompile,
+    bool? reportLines,
+    List<String>? libraryFilters,
+    List<String>? librariesAlreadyCompiled,
+  }) async {
+    final SourceReport report = await super.getSourceReport(
+      isolateId,
+      reports,
+      scriptId: scriptId,
+      tokenPos: tokenPos,
+      endTokenPos: endTokenPos,
+      forceCompile: forceCompile,
+      reportLines: reportLines,
+      libraryFilters: libraryFilters,
+      librariesAlreadyCompiled: librariesAlreadyCompiled,
+    );
+    for (final ScriptRef script in report.scripts ?? const <ScriptRef>[]) {
+      if (script.id case final String id) _askAhead(isolateId, id);
+    }
+    return report;
   }
 }
 
