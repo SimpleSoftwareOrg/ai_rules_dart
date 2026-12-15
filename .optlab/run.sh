@@ -6,10 +6,10 @@
 # (kinfo.py: components, libraries, metadata, widget tracking) and the two command lines diffed, and (2) each harness runs
 # the OTHER side's kernel of the same test (2x2: harness+environment x kernel), plus stock's FONTCONFIG_FILE under the
 # rules and stock without it, plus stock --no-track-widget-creation. All at one job (--local_test_jobs=1 / --concurrency=1),
-# two rounds in reversed order.
+# three rounds, the middle one reversed; crossed kernels probed first (run 49520064379 hung there).
 set -euo pipefail
 sed -i '/output_base/d' ~/.bazelrc
-export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" O="$GITHUB_WORKSPACE/optlab-out" SECTION_LIMIT=900 SMOKE_LIMIT=420
+export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" O="$GITHUB_WORKSPACE/optlab-out" SECTION_LIMIT=1100 SMOKE_LIMIT=420
 export F="$RUNNER_TEMP/flutter" PATH="$RUNNER_TEMP/flutter/bin:$PATH" W="$RUNNER_TEMP/ws" ST="$RUNNER_TEMP/stock" N=30 K="$RUNNER_TEMP/kern"
 . "$L/sections.sh"
 say() { tee -a "$S"; }
@@ -63,13 +63,13 @@ Q
 }
 stock_run() { # LABEL MODE [ARGS...]
   local label="$1" t rc=0 w; echo "$2" > "$K/mode"; shift 2; cd "$ST"
-  t=$(now); flutter test --concurrency=1 --reporter expanded --file-reporter "json:$T/stock-$label.json" "$@" test/g > "$T/stock-$label.log" 2>&1 || rc=$?; w=$(since "$t")
+  t=$(now); timeout -k 5 300 flutter test --concurrency=1 --reporter expanded --file-reporter "json:$T/stock-$label.json" "$@" test/g > "$T/stock-$label.log" 2>&1 || rc=$?; w=$(since "$t")
   [ "$rc" = 0 ] || { echo "stock $label failed ($rc):"; grep -E "FAIL|Error|error:|Exception" "$T/stock-$label.log" | head -20 || true; tail -30 "$T/stock-$label.log"; cp "$T/stock-$label.log" "$O/"; }
   summ stock "$label" "$w" "$rc"
 }
 rules_run() { # LABEL MODE [ARGS...]
   local label="$1" t rc=0 w; echo "$2" > "$K/mode"; shift 2; cd "$W"
-  t=$(now); bazel test $BZ --nocache_test_results --local_test_jobs=1 "$@" //:goldens > "$T/rules-$label.log" 2>&1 || rc=$?; w=$(since "$t")
+  t=$(now); bazel test $BZ --nocache_test_results --local_test_jobs=1 --test_timeout=40 "$@" //:goldens > "$T/rules-$label.log" 2>&1 || rc=$?; w=$(since "$t")
   [ "$rc" = 0 ] || { echo "rules $label failed ($rc):"; tail -40 "$T/rules-$label.log"; cp "$T/rules-$label.log" "$O/"; f=$(ls "$W"/bazel-testlogs/g_*/test.log 2> /dev/null | head -1); [ -z "$f" ] || tail -40 "$f"; }
   summ rules "$label" "$w" "$rc"
 }
@@ -137,19 +137,32 @@ print("\ndiffering values:", ", ".join(f"{k}: {a[k].replace(T, '$T')[:80]} | {b[
 Q
   echo "stock fonts.conf:"; cat "$K/fonts.conf" 2> /dev/null | sed "s#$T#\$T#g" | say || echo "none"
 }
+probe() { # the crossed kernels on 3 tests first, bounded, with their logs: run 49520064379 hung on the rules' harness with stock's kernels
+  local rc=0 f
+  echo xk > "$K/mode"; cd "$W"
+  timeout -k 5 150 bazel test $BZ --nocache_test_results --local_test_jobs=1 --test_timeout=30 //:g_000 //:g_001 //:g_002 > "$T/probe-rules.log" 2>&1 || rc=$?
+  echo "rules' harness with stock's kernels (3 tests): rc $rc" | say; tail -8 "$T/probe-rules.log"
+  for f in "$W"/bazel-testlogs/g_00[0-2]/test.log; do echo "--- $f"; head -c 3000 "$f" || true; echo; done; cp "$T/probe-rules.log" "$O/" || true
+  mkdir -p "$O/probe"; cp "$W"/bazel-testlogs/g_000/test.log "$O/probe/rules-xk-g000.log" 2> /dev/null || true
+  rc=0; cd "$ST"
+  timeout -k 5 150 flutter test --concurrency=1 test/g/g_000_test.dart test/g/g_001_test.dart > "$T/probe-stock.log" 2>&1 || rc=$?
+  echo "stock's harness with the rules' kernels (2 tests): rc $rc" | say; tail -30 "$T/probe-stock.log"; cp "$T/probe-stock.log" "$O/probe/" || true
+  echo plain > "$K/mode"
+  [ "$rc" = 0 ] && touch "$T/sxk-ok" || true
+}
 arms() {
   local r a order
   echo "| side | run | wall s | rc | tests | pumpWidget ms (IQR) | matchesGoldenFile ms (IQR) | 2nd pumpWidget ms (IQR) | test case ms (IQR) |" | say
   echo "|---|---|---|---|---|---|---|---|---|" | say
-  for r in 1 2; do
-    [ $r = 1 ] && order="R0 S0 Rxk Sxk Rfc Snofc Sntw" || order="Sntw Snofc Rfc Sxk Rxk S0 R0"
+  for r in 1 2 3; do
+    case $r in 1|3) order="R0 S0 Rfc Rlang Snofc Sntw Sxk" ;; 2) order="Sxk Sntw Snofc Rlang Rfc S0 R0" ;; esac
     for a in $order; do
       case $a in
         R0) rules_run "plain-r$r" plain ;;
         S0) stock_run "plain-r$r" plain ;;
-        Rxk) rules_run "stock-kernel-r$r" xk ;;
-        Sxk) stock_run "rules-kernel-r$r" xk ;;
+        Sxk) [ -e "$T/sxk-ok" ] && stock_run "rules-kernel-r$r" xk || true ;;
         Rfc) rules_run "fontconfig-r$r" fc ;;
+        Rlang) rules_run "lang-r$r" lang ;;
         Snofc) stock_run "no-fontconfig-r$r" nofc ;;
         Sntw) stock_run "no-track-r$r" plain --no-track-widget-creation ;;
       esac
@@ -162,7 +175,7 @@ for f in glob.glob(sys.argv[1] + "/arm-*.json"):
     j = json.load(open(f)); k = (j["side"], j["label"].rsplit("-r", 1)[0])
     if k[1] == "capture": continue
     for m in ("pump", "golden", "pump2", "case"): d.setdefault(k, {}).setdefault(m, []).extend(j[m])
-print("\n| harness | run (both rounds) | n | pumpWidget ms | matchesGoldenFile ms | 2nd pumpWidget ms | test case ms |\n|---|---|---|---|---|---|---|")
+print("\n| harness | run (all rounds) | n | pumpWidget ms | matchesGoldenFile ms | 2nd pumpWidget ms | test case ms |\n|---|---|---|---|---|---|---|")
 for k in sorted(d):
     v = d[k]; md = lambda m: f"{st.median(v[m]):.1f}" if v[m] else "-"
     print(f"| {k[0]} | {k[1]} | {len(v['pump'])} | {md('pump')} | {md('golden')} | {md('pump2')} | {md('case')} |")
@@ -173,6 +186,7 @@ section setup setup
 section first first setup
 section shims shims first
 section kernels kernels shims
+section probe probe shims
 section arms arms shims
 (cd "$W" && bazel shutdown) || true
 finish
