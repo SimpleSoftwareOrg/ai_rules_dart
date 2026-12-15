@@ -1150,6 +1150,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          # The jobs that the selection leaves out: the plan logs only the minutes of the others, for the plans after it.
+          SKIP: ${{ steps.select.outputs.skip }}
         run: python3 .github/runner_slots.py --plan dart-ci.yaml >> "$GITHUB_OUTPUT"
   test-windows:
     defaults:
