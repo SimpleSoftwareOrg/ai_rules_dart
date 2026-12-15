@@ -86,6 +86,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:io' as io show FileSystemEntity;
 import 'dart:math' show max, min;
 import 'dart:typed_data';
 
@@ -4454,7 +4455,7 @@ Future<void> _publishOutlines(List<String> args) async {
     try {
       final [String from, String to] = request;
       final int prefix = from.length;
-      for (final FileSystemEntity e in Directory(
+      for (final io.FileSystemEntity e in Directory(
         from,
       ).listSync(recursive: true)) {
         final String target = '$to${e.path.substring(prefix)}';
