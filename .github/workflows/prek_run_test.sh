@@ -5,6 +5,17 @@ set -o nounset -o pipefail
 export LC_ALL=C
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
+# As a commit hook this runs with the commit's GIT_INDEX_FILE, GIT_DIR and the like: a `git add` in a scratch repository
+# then staged its file in the caller's index. Their values are kept for the check at the end, then unset, so that no
+# git command here (or in the fake prek) can reach the caller's repository.
+git_vars=()
+for v in $(git rev-parse --local-env-vars); do
+  if [ -n "${!v+x}" ]; then git_vars+=("$v=${!v}"); fi
+  unset "$v"
+done
+in_caller() { env ${git_vars[@]+"${git_vars[@]}"} "$@"; } # runs a command with the caller's git variables
+caller_index() { in_caller git -C "$root" ls-files --stage 2>/dev/null | git hash-object --stdin; }
+index_before="$(caller_index)"
 script="$root/.github/scripts/prek_run.sh"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"
 mark="stray-$$-$RANDOM"
@@ -58,6 +69,10 @@ FAKE
 chmod +x "$tmp/bin/prek"
 export PREK_CACHE="$tmp/cache" MARK="$mark"
 
+scratch_repo() { # <dir>: a repository of its own with one file, f (needle), staged
+  git init -q "$1" && echo needle >"$1/f" && git -C "$1" add f
+}
+
 run() { # <hook> [prek_run.sh arguments]: its status in $rc, its output in $tmp/out, its seconds in $took
   local start=$SECONDS
   rm -f "$tmp/cache/gc" "$tmp/cache/calls"
@@ -69,6 +84,7 @@ run() { # <hook> [prek_run.sh arguments]: its status in $rc, its output in $tmp/
 }
 alive() { pgrep -f "$mark" >/dev/null; }
 
+if [ -z "${PREK_RUN_TEST_GIT_ONLY:-}" ]; then
 run pass
 check "a pass passes" [ "$rc" = 0 ]
 check "the options are prek-action's, --all-files by default" grep -qx 'run run --show-diff-on-failure --color=always --all-files' "$tmp/cache/calls"
@@ -102,10 +118,11 @@ check "it says so" grep -q '::error title=pre-commit::prek ran for over 3 s' "$t
 check "it names the hook prek started last" grep -qx '  cd /w && bash the_hook_test.sh' "$tmp/out"
 check "it shows what still ran" grep -q "$mark" "$tmp/out"
 check "nothing is left" not alive
+fi
 
 if command -v python3 >/dev/null && python3 -c 'import os; os.waitstatus_to_exitcode' 2>/dev/null; then
   export REPO="$tmp/repo"
-  git init -q "$REPO" && echo needle >"$REPO/f" && git -C "$REPO" add f
+  scratch_repo "$REPO"
   # The pager git would start: one that waits, like `less` on a terminal with no keys.
   GIT_PAGER="sleep 300" PAGER="sleep 300" PREK_LIMIT=20 run pager
   check "a hook's git grep on a terminal starts no pager" eval '[ "$rc" = 0 ] && [ "$took" -lt 15 ] && grep -q "f:1:needle" "$tmp/out"'
@@ -118,6 +135,22 @@ check "a bad PREK_LIMIT is named" eval '[ "$rc" = 2 ] && grep -q "PREK_LIMIT mus
 job="$(awk '$0 == "  pre-commit:" {f=1; next} f && /^  [A-Za-z0-9_-]+:$/ {exit} f' "$root/.github/workflows/dart-ci.yaml")"
 check "the pre-commit job runs the hooks through prek_run.sh" grep -qx '        run: .github/scripts/prek_run.sh --all-files' <<<"$job"
 check "prek-action only installs prek there" eval 'grep -qx "          install-only: true" <<<"$job"'
+
+# Never the caller's index: this test, run again for the part that uses git with a commit's GIT_INDEX_FILE (a commit
+# hook gets it; the stray `f` came that way), passes and stages nothing in that index. Then with GIT_DIR and
+# GIT_WORK_TREE too.
+if [ -z "${PREK_RUN_TEST_GIT_ONLY:-}" ]; then
+  caller="$tmp/caller"
+  git init -q "$caller" && echo a >"$caller/a" && git -C "$caller" add a
+  rc=0; GIT_INDEX_FILE="$caller/.git/index" PREK_RUN_TEST_GIT_ONLY=1 bash "$0" >"$tmp/out" 2>&1 || rc=$?
+  check "under a commit's GIT_INDEX_FILE it passes and stages nothing there" \
+    eval '[ "$rc" = 0 ] && [ "$(git -C "$caller" ls-files)" = a ]'
+  rc=0; GIT_DIR="$caller/.git" GIT_INDEX_FILE="$caller/.git/index" GIT_WORK_TREE="$caller" PREK_RUN_TEST_GIT_ONLY=1 \
+    bash "$0" >"$tmp/out" 2>&1 || rc=$?
+  check "and under its GIT_DIR and GIT_WORK_TREE too" eval '[ "$rc" = 0 ] && [ "$(git -C "$caller" ls-files)" = a ]'
+fi
+: >"$tmp/out"
+check "the index this test was started with is unchanged" [ "$(caller_index)" = "$index_before" ]
 
 echo "prek_run_test: $passed passed, $failed failed"
 [ "$failed" = 0 ]
