@@ -5,7 +5,7 @@
 # bundle run, committed as .optlab/modules_*_linux.json)?
 set -euo pipefail
 sed -i.bak '/output_base/d' ~/.bazelrc 2> /dev/null || true # setup-bazel names one output base, which two workspaces would share
-export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY"; export N="$T/snap"
+export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" SMOKE_LIMIT=480 SECTION_LIMIT=900; export N="$T/snap"
 . "$L/sections.sh"
 say() { tee -a "$S"; }
 TEST=//packages/pkg0:a_test; APP=//app:app
