@@ -88,12 +88,13 @@ P
 }
 
 pin_pods() { # apple_model pin of the seven-plugin ios_pods (local Ruby, CocoaPods): writes apple_model.json, then again warm
-  local t0 rc; cd "$WS_pods"; last 3 flutter pub get
+  local t0 rc=0; cd "$WS_pods"; last 3 flutter pub get
+  t0=$(now); last 2 flutter precache --ios; say "pods: flutter precache --ios (CocoaPods' podhelper needs the engine): $(since $t0) s"
   diff "$HEAD/rules_flutter/e2e/ios_pods/pubspec.lock" pubspec.lock | grep -E '^[<>]   [a-z_]+:$' | head || true
-  t0=$(now); (cd "$WS_pods"; bazel --output_base="$RUNNER_TEMP/ob-pinpods" run "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pin" //:apple_pin -- --local) > "$OUT/pin-pods.log" 2>&1; rc=$?
+  t0=$(now); (cd "$WS_pods"; bazel --output_base="$RUNNER_TEMP/ob-pinpods" run "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pin" //:apple_pin -- --local) > "$OUT/pin-pods.log" 2>&1 || rc=$?
   say "pods: apple_pin --local (tool built, gems installed): $(since $t0) s, exit $rc; $(grep -E '^apple_pin: [0-9]+ pod targets' "$OUT/pin-pods.log" | head -1)"
   grep -E '^apple_pin' "$OUT/pin-pods.log" | cut -c1-300 | head -12; [ "$rc" = 0 ] || { tail -60 "$OUT/pin-pods.log"; return 1; }
-  t0=$(now); (cd "$WS_pods"; bazel --output_base="$RUNNER_TEMP/ob-pinpods" run "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pin" //:apple_pin -- --reproduce --local) > "$OUT/pin-pods2.log" 2>&1
+  t0=$(now); (cd "$WS_pods"; bazel --output_base="$RUNNER_TEMP/ob-pinpods" run "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pin" //:apple_pin -- --reproduce --local) > "$OUT/pin-pods2.log" 2>&1 || true
   say "pods: apple_pin --reproduce again (warm): $(since $t0) s; $(grep -E '^apple_pin: [0-9]+ pod targets|byte for byte' "$OUT/pin-pods2.log" | head -2 | tr '\n' ' ')"
   (cd "$WS_pods"; bazel --output_base="$RUNNER_TEMP/ob-pinpods" shutdown)
   ls -la apple_model.json; cp apple_model.json ios/Podfile.lock "$OUT/"
