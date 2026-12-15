@@ -126,9 +126,9 @@ def reload(s, k, label):
 
 def checks(n, d, argv, risky=None):
     print(f"== checks of {n}", flush=True)
-    s = Session(d, argv, f"{logdir}/devloop-{n}.log")
+    s, _ = started_session(n, d, argv, 600)
+    time.sleep(1.0)
     try:
-        s.started(600); time.sleep(1.0)
         print(f"  started; the app printed rdf-mark {sum(1 for _, l in s.raw if 'rdf-mark' in l)} time(s)", flush=True)
         bp(s, d, n, "after start")
         edit(d); k = edit_no[0]; time.sleep(0.3); reload(s, k, "reload 1")
@@ -147,9 +147,20 @@ def checks(n, d, argv, risky=None):
     finally: s.stop()
 
 
+def started_session(n, d, argv, timeout, tries=3):
+    """A session whose app started; a start the emulator drops ("Service has disappeared") is retried."""
+    for k in range(tries):
+        s = Session(d, argv, f"{logdir}/devloop-{n}.log")
+        try:
+            t = s.started(timeout); return s, t
+        except RuntimeError as e:
+            print(f"{n}: start FAILED ({e}); retry", flush=True); s.stop(); time.sleep(2)
+    raise RuntimeError(f"{n}: {tries} starts failed")
+
+
 for k, (n, d, argv) in enumerate(sides):  # untimed: builds what the first start needs
-    s = Session(d, argv, f"{logdir}/devloop-{n}.log")
-    try: print(f"{n} first start (untimed): {s.started(900):.1f} s", flush=True)
+    s, t = started_session(n, d, argv, 900)
+    try: print(f"{n} first start (untimed): {t:.1f} s", flush=True)
     finally: s.stop()
     if k == 0 and os.environ.get("LAB_SEED_HOOK"):
         r = sp.run(["bash", "-c", os.environ["LAB_SEED_HOOK"]], capture_output=True, text=True); print(r.stdout + r.stderr, flush=True)
@@ -166,9 +177,8 @@ for n, d, argv in (sides + sides[::-1] if RELAUNCHES else []):
     one_start(n, d, argv, "warm-up (installs)")
     for i in range(RELAUNCHES): one_start(n, d, argv, "relaunch")
 for n, d, argv in sides:
-    s = Session(d, argv, f"{logdir}/devloop-{n}.log")
+    s, _ = started_session(n, d, argv, 600)
     try:
-        s.started(600)
         for i in range(reloads):
             edit(d); time.sleep(0.3); t, ok, r = s.request("app.restart", {"appId": s.app, "fullRestart": False, "pause": False, "reason": "lab"})
             R[n]["reload"].append(t); print(f"{n} reload {i}: {t:.3f} s ok={ok}", flush=True)
