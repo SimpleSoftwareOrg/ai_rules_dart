@@ -13,10 +13,19 @@ bazel build :app -c dbg --ios_multi_cpus=sim_arm64
 Install on a booted simulator:
 
 ```sh
-unzip -oq bazel-bin/app.ipa -d /tmp/ios_app
-xcrun simctl install booted /tmp/ios_app/Payload/app.app
+d=$(mktemp -d) && unzip -q bazel-bin/app.ipa -d "$d"
+find "$d" -exec touch {} +
+xcrun simctl install booted "$d/Payload/app.app" && rm -rf "$d"
 xcrun simctl launch booted com.rulesflutter.ios.example
 ```
+
+The `touch` matters after an edit. `simctl install` over the app installed before
+keeps every file whose size and date did not change, its executable too, and says
+nothing. Every file of Bazel's `.ipa` has the date 1980-01-01, which `unzip` keeps,
+so after an edit that keeps a file's size (one letter of a string) the simulator
+would run the old app. Stock `flutter run --use-application-binary app.ipa`
+unpacks the `.ipa` the same way and has the same problem. Uninstalling first
+works too, but deletes the app's data.
 
 ### Faster rebuilds after a Dart edit (opt-in)
 
@@ -30,13 +39,14 @@ files on APFS, and leave a `.app` directory instead of an `.ipa`:
 bazel build :app -c dbg --ios_multi_cpus=sim_arm64 \
   --@rules_apple//apple/build_settings:use_tree_artifacts_outputs=true
 d=$(mktemp -d) && cp -R bazel-bin/app.app "$d/app.app" && chmod -R u+w "$d"
-xcrun simctl install booted "$d/app.app"
+xcrun simctl install booted "$d/app.app" && rm -rf "$d"
 ```
 
 Measured on a hosted `macos-latest` (3 cores), median of 5: a leaf body edit
 rebuilds in 1.63 s instead of 2.59 s, an edit of `main.dart` in 1.61 s instead of
 2.93 s. The app launches and shows the edit on the simulator. Bazel leaves the
-tree read-only, so copy it and `chmod -R u+w` before `simctl install`. Copy into
+tree read-only, so copy it and `chmod -R u+w` before `simctl install`; the copy
+gets fresh dates, so the install takes every changed file. Copy into
 a fresh directory each time: `cp -R` into an existing `app.app` nests the new
 tree inside the old one, and `simctl install` then installs the old app. Device and
 release builds are unchanged, because the flag is off unless you set it; tools
