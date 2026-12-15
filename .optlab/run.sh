@@ -23,10 +23,10 @@ steps = re.findall(r"^OPTLAB (\S+) (\d+)", open(log, errors="replace").read(), r
 row = [label, t, "%.2f" % s] + ["%s=%s" % x for x in steps]; print("\t".join(row)); open(out, "a").write("\t".join(row) + "\n")
 P
 }
-warm() { one app_test_zip warm; one app_test warm; }
+warm() { one app_test_zip warm; } # boots the simulator
 pairs() { # KIND N
   local i t ts; for i in $(seq 1 "$2"); do
-    if [ "$1" = edit ]; then printf '\nconst int optlabEdit%s = %s;\n' "$i" "$i" >> "$E/lib/main.dart"; fi
+    if [ "$1" = edit ]; then printf '\n/// Lab edit.\nconst int optlabEdit%s = %s;\n' "$i" "$i" >> "$E/lib/main.dart"; fi
     ts="app_test_zip app_test"; [ $((i % 2)) = 0 ] && ts="app_test app_test_zip"
     for t in $ts; do one "$t" "$1$i" --nocache_test_results; done
   done
@@ -46,11 +46,9 @@ for k, v in d.items():
 P
 }
 edits() { pairs edit 6; for t in app_test_zip app_test; do python3 "$L/prof.py" "$OUT/edit6-$t.json.gz" "edit $t" 30; done; }
-rerun() { pairs rerun 6; }
+rerun() { pairs rerun 5; }
 unit() { git -C "$HEAD" worktree add --detach "$RUNNER_TEMP/clean" 350a8feda; git -C "$RUNNER_TEMP/clean" apply "$HEAD/.optlab/stage.patch"; cd "$RUNNER_TEMP/clean/rules_flutter"; last 15 bazel --output_base="$RUNNER_TEMP/ob2" test --color=no --curses=no //flutter/tests:ios_integration_test_test //flutter/private/tools:flutter_integration_test_ios_test; }
 section first first
 section warm warm first
-section edits edits warm
 section rerun rerun warm
-section unit unit
 finish

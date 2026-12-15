@@ -1,30 +1,30 @@
 diff --git a/rules_flutter/flutter/private/tools/flutter_integration_test_ios.dart b/rules_flutter/flutter/private/tools/flutter_integration_test_ios.dart
-index be0fba44e..3b79f0d25 100644
+index fe53472ce..f78f80951 100644
 --- a/rules_flutter/flutter/private/tools/flutter_integration_test_ios.dart
 +++ b/rules_flutter/flutter/private/tools/flutter_integration_test_ios.dart
-@@ -328,8 +328,30 @@ class IosPlatformLauncher implements PlatformLauncher {
+@@ -326,8 +326,30 @@ class IosPlatformLauncher implements PlatformLauncher {
    String _resolveAppDir() {
      if (Directory(appPath).existsSync()) {
        final plist = File('$appPath/Info.plist');
 -      if (!plist.existsSync()) return appPath;
 -      return File(plist.resolveSymbolicLinksSync()).parent.path;
-+      var source = appPath;
++      String source = appPath;
 +      if (plist.existsSync()) {
 +        source = File(plist.resolveSymbolicLinksSync()).parent.path;
 +      }
 +      // simctl refuses Bazel's read-only output (EACCES): install a writable
 +      // clone. `cp -c` clones on APFS, so no byte is copied.
-+      final scratch = Directory(
-+        '$baseTempDir/ios_integration_${pid}_'
-+        '${DateTime.now().microsecondsSinceEpoch}',
-+      )..createSync(recursive: true);
-+      _scratchDir = scratch;
-+      final dest = '${scratch.path}/${source.split('/').last}';
-+      for (final args in [
-+        ['cp', '-cR', source, dest],
-+        ['chmod', '-R', 'u+w', dest],
++      final String dest = '${_newScratch().path}/${source.split('/').last}';
++      for (final List<String> args in <List<String>>[
++        <String>['/bin/cp', '-cR', source, dest],
++        <String>['/bin/chmod', '-R', 'u+w', dest],
 +      ]) {
-+        final r = Process.runSync(args.first, args.sublist(1));
++        final ProcessResult r = Process.runSync(
++          args.first,
++          args.sublist(1),
++          environment: const <String, String>{},
++          includeParentEnvironment: false,
++        );
 +        if (r.exitCode != 0) {
 +          throw StateError(
 +            'iOS simulator failed to stage "$source": ${r.stderr}',
@@ -35,3 +35,36 @@ index be0fba44e..3b79f0d25 100644
      }
      if (!File(appPath).existsSync()) {
        throw StateError(
+@@ -335,21 +357,26 @@ class IosPlatformLauncher implements PlatformLauncher {
+         'expected an .ipa file or an .app directory.',
+       );
+     }
+-    final scratch = Directory(
+-      '$baseTempDir/ios_integration_${pid}_'
+-      '${DateTime.now().microsecondsSinceEpoch}',
+-    )..createSync(recursive: true);
+-    _scratchDir = scratch;
+     try {
+       return extractIpaApp(
+         ipaBytes: File(appPath).readAsBytesSync(),
+-        destDir: scratch,
++        destDir: _newScratch(),
+       );
+     } on Exception catch (e) {
+       throw StateError('iOS simulator failed to extract "$appPath": $e');
+     }
+   }
+ 
++  /// Creates the test's scratch directory, which dispose removes.
++  Directory _newScratch() {
++    final scratch = Directory(
++      '$baseTempDir/ios_integration_${pid}_'
++      '${DateTime.now().microsecondsSinceEpoch}',
++    )..createSync(recursive: true);
++    _scratchDir = scratch;
++    return scratch;
++  }
++
+   /// Installs the app on the booted simulator under its deadline.
+   Future<void> _installApp(String udid, String appDir) async {
+     final CommandResult result;

@@ -328,23 +328,23 @@ class IosPlatformLauncher implements PlatformLauncher {
   String _resolveAppDir() {
     if (Directory(appPath).existsSync()) {
       final plist = File('$appPath/Info.plist');
-      var source = appPath;
+      String source = appPath;
       if (plist.existsSync()) {
         source = File(plist.resolveSymbolicLinksSync()).parent.path;
       }
       // simctl refuses Bazel's read-only output (EACCES): install a writable
       // clone. `cp -c` clones on APFS, so no byte is copied.
-      final scratch = Directory(
-        '$baseTempDir/ios_integration_${pid}_'
-        '${DateTime.now().microsecondsSinceEpoch}',
-      )..createSync(recursive: true);
-      _scratchDir = scratch;
-      final dest = '${scratch.path}/${source.split('/').last}';
-      for (final args in [
-        ['cp', '-cR', source, dest],
-        ['chmod', '-R', 'u+w', dest],
+      final String dest = '${_newScratch().path}/${source.split('/').last}';
+      for (final List<String> args in <List<String>>[
+        <String>['/bin/cp', '-cR', source, dest],
+        <String>['/bin/chmod', '-R', 'u+w', dest],
       ]) {
-        final r = Process.runSync(args.first, args.sublist(1));
+        final ProcessResult r = Process.runSync(
+          args.first,
+          args.sublist(1),
+          environment: const <String, String>{},
+          includeParentEnvironment: false,
+        );
         if (r.exitCode != 0) {
           throw StateError(
             'iOS simulator failed to stage "$source": ${r.stderr}',
@@ -359,19 +359,24 @@ class IosPlatformLauncher implements PlatformLauncher {
         'expected an .ipa file or an .app directory.',
       );
     }
+    try {
+      return extractIpaApp(
+        ipaBytes: File(appPath).readAsBytesSync(),
+        destDir: _newScratch(),
+      );
+    } on Exception catch (e) {
+      throw StateError('iOS simulator failed to extract "$appPath": $e');
+    }
+  }
+
+  /// Creates the test's scratch directory, which dispose removes.
+  Directory _newScratch() {
     final scratch = Directory(
       '$baseTempDir/ios_integration_${pid}_'
       '${DateTime.now().microsecondsSinceEpoch}',
     )..createSync(recursive: true);
     _scratchDir = scratch;
-    try {
-      return extractIpaApp(
-        ipaBytes: File(appPath).readAsBytesSync(),
-        destDir: scratch,
-      );
-    } on Exception catch (e) {
-      throw StateError('iOS simulator failed to extract "$appPath": $e');
-    }
+    return scratch;
   }
 
   /// Installs the app on the booted simulator under its deadline.
