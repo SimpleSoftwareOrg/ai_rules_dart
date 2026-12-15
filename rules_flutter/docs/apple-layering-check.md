@@ -1,9 +1,12 @@
 # apple_support's layering check and `APPLE_SUPPORT_LAYERING_CHECK_BETA`
 
 On macOS, the C, C++ and Objective-C toolchain comes from
-[apple_support](https://github.com/bazelbuild/apple_support). From apple_support 2.5.0 on, that toolchain can enforce
-Bazel's `layering_check`: a C-family file may include only headers of its own target and of its direct `deps`.
-Every workspace in this repository resolves apple_support 2.9.1 or later.
+[apple_support](https://github.com/bazelbuild/apple_support). That toolchain can enforce Bazel's `layering_check`: a
+C-family file may include only headers of its own target and of its direct `deps`.
+- apple_support 1.17 to 2.4 offer the check only when the variable below is `1`.
+- From 2.5.0 on, the check is available by default, and `0` takes it away.
+
+The workspaces in this repository resolve 2.9.1 or later; `e2e/repro_canary` resolves 2.5.2.
 
 ## When the check runs
 
@@ -32,7 +35,7 @@ dependency's dependency:
 - with the variable at `0`, with the feature: it builds.
 
 We do not recommend the variable. If your packages, or packages you depend on, turn `layering_check` on, setting it
-removes that check. Without such packages, it removes a check nobody runs, and it makes builds faster.
+removes that check.
 
 ## Our Objective-C plugin targets and `layering_check`
 
@@ -48,15 +51,24 @@ Do not turn `layering_check` on in a package that holds these targets. Today suc
 
 On this repository's Mac mini (Xcode 27.3, apple_support 2.10.1), the one `.m` file of
 `e2e/plugin_example/mixed_plugin` ran for 1650 s and then failed that way. Without the feature it compiles in under a
-second. A plain `objc_library` with `enable_modules = True` behaves the same, so this is not specific to our rules.
-Without modules, the check works and is fast.
+second. A plain `objc_library` with `enable_modules = True` that imports Foundation was still compiling after 600 s
+when we stopped it, so this is not specific to our rules. The same library without modules builds in 2 s with the
+check on.
 
 Packages without these targets can turn the check on as usual. #898 tracks letting our targets opt out of it.
 
 ## What this repository does
 
-- **CI:** every macOS job sets the variable to `0` in its `~/.bazelrc`, nightlies included, because no package of
-  ours turns the check on. With the variable at its default, CI would only check abseil-cpp, built for the
-  toolchain's tools.
-- **No CI job builds our plugin targets with `layering_check` on.** The section above explains why: it would take far
-  too long today.
+- **CI:** seven macOS jobs set the variable to `0` in their `~/.bazelrc`, for pushes, pull requests, nightlies and
+  dispatches alike:
+  - Dart CI `apple-hooks` and `mac-smoke`;
+  - Flutter CI `apple-hooks`, `e2e-macos-apple` and `e2e-macos-toolchain`;
+  - Dart Full `test-macos`;
+  - Flutter Full `e2e-macos`.
+
+  No package of ours turns the check on. At the default, these jobs would only check abseil-cpp, which is built for
+  the toolchain's tools. At `0`, they skip that work and the SDK's module map, which is why CI uses it.
+- **Jobs that keep the default:** the release jobs (none of them runs on macOS), `prebuilt-tools.yaml` and
+  `flutter-perf-macos.yaml`.
+- **No CI job builds our plugin targets with `layering_check` on.** As the section above explains, they do not build
+  that way today.
