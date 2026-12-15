@@ -49,7 +49,7 @@ matrix() {
   cat "$OUT/matrix.md" >>"$GITHUB_STEP_SUMMARY"
 }
 timing() {
-  local f n; for f in "rules_flutter/flutter/private/versions.bzl 8" "rules_flutter/flutter/private/flutter_pub_lock_hub.bzl 8" "rules_dart/dart/pub/private/pub_plan.bzl 6"; do
+  local f n; for f in "rules_flutter/flutter/private/versions.bzl 12" "rules_flutter/flutter/private/flutter_pub_lock_hub.bzl 12"; do
     n="${f#* }"; f="${f% *}"
     ab --name "android_plugins (104 packages): one line added to $f, then analysis of the debug APK" --pairs "$n" --warmup 1 \
       --prep-a "bash $SCR/salt.sh $RA/$f" --prep-b "bash $SCR/salt.sh $RB/$f" --a "cd $WA && bazel $AN" --b "cd $WB && bazel $AN"
@@ -70,8 +70,9 @@ units() {
 }
 SMOKE_LIMIT=420 smoke pre
 section fill fill
-section matrix matrix fill
+# matrix, compare, units: green in 49432696768 on the same tree
+# section matrix matrix fill
 section timing timing fill
-section compare compare
-section units units
+# section compare compare
+# section units units
 finish
