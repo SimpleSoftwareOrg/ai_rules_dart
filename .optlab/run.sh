@@ -47,7 +47,17 @@ ab() {
     --prep-a "python3 $RUNNER_TEMP/edit_m.py $M" --prep-b "python3 $RUNNER_TEMP/edit_m.py $M" \
     --a "$BZ" --b "$BZ --strategy=ObjcCompile=local"
 }
+clean_ab() { # clean builds of three Objective-C pods of e2e/ios_pods (GoogleUtilities, Google-Maps-iOS-Utils, permission_handler_apple)
+  local P="$HEAD/rules_flutter/e2e/ios_pods" C t0
+  C="bazel build --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0 --color=no --curses=no -c dbg --platforms=@apple_support//platforms:ios_sim_arm64 --ios_minimum_os=15.0 @apple_model//:GoogleUtilities @apple_model//:Google-Maps-iOS-Utils @apple_model//:permission_handler_apple"
+  cd "$P"; t0=$(now); $C > "$OUT/pods-first.log" 2>&1 || { tail -60 "$OUT/pods-first.log"; return 1; }
+  say "pods first (fetch + build): $(since $t0) s; $(grep -E 'processes?:' "$OUT/pods-first.log")"
+  bazel clean > /dev/null 2>&1; t0=$(now); $C --profile="$OUT/pods-a.json.gz" > "$OUT/pods-a.log" 2>&1; say "pods clean sandboxed: $(since $t0) s; $(grep -E 'processes?:' "$OUT/pods-a.log")"
+  python3 "$L/prof.py" "$OUT/pods-a.json.gz" pods-a 5 | head -4
+  bazel clean > /dev/null 2>&1; t0=$(now); $C --strategy=ObjcCompile=local --profile="$OUT/pods-b.json.gz" > "$OUT/pods-b.log" 2>&1; say "pods clean ObjcCompile local: $(since $t0) s; $(grep -E 'processes?:' "$OUT/pods-b.log")"
+  python3 "$L/prof.py" "$OUT/pods-b.json.gz" pods-b 5 | head -4
+  python3 "$AB" --name "objc-pods-clean-sandbox-vs-local" --pairs 5 --warmup 0 --prep-a "bazel clean" --prep-b "bazel clean" --a "$C" --b "$C --strategy=ObjcCompile=local"
+}
 smoke smoke_fn
-section prep prep
-section ab ab prep
+section clean_ab clean_ab
 finish
