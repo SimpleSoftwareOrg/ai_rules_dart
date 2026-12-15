@@ -15,7 +15,7 @@ Install on a booted simulator:
 ```sh
 d=$(mktemp -d) && unzip -q bazel-bin/app.ipa -d "$d"
 find "$d" -exec touch {} +
-xcrun simctl install booted "$d/Payload/app.app"
+xcrun simctl install booted "$d/Payload/app.app" && rm -rf "$d"
 xcrun simctl launch booted com.rulesflutter.ios.example
 ```
 
@@ -39,7 +39,7 @@ files on APFS, and leave a `.app` directory instead of an `.ipa`:
 bazel build :app -c dbg --ios_multi_cpus=sim_arm64 \
   --@rules_apple//apple/build_settings:use_tree_artifacts_outputs=true
 d=$(mktemp -d) && cp -R bazel-bin/app.app "$d/app.app" && chmod -R u+w "$d"
-xcrun simctl install booted "$d/app.app"
+xcrun simctl install booted "$d/app.app" && rm -rf "$d"
 ```
 
 Measured on a hosted `macos-latest` (3 cores), median of 5: a leaf body edit
