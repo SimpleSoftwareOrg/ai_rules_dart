@@ -189,32 +189,32 @@ Future<int> _run(String what, ArgResults args) async {
   final String? report = path('report');
   if (report != null) writeReport(report, result);
   final actions = Platform.environment['GITHUB_ACTIONS'] == 'true';
-  switch (result.status) {
-    case BuildStatus.ok:
-      stdout.writeln('real_apps: ${app.name} on ${result.host}: built');
-      for (final String issue in result.notSeen) {
-        stdout.writeln(
-          '${actions ? '::warning::' : ''}real_apps: the known failure of '
-          '$issue did not happen; take it out of app.yaml',
-        );
-      }
-      return 0;
-    case BuildStatus.known:
+  final where = '${app.name} on ${result.host}';
+  for (final StepFailure f in result.failures) {
+    final step = f.command == null
+        ? 'failed before its commands'
+        : '"${f.command}" failed';
+    if (f.knownIssue != null) {
       stdout.writeln(
-        '${actions ? '::notice::' : ''}real_apps: ${app.name} on '
-        '${result.host}: "${result.command}" failed as known '
-        '(${result.knownIssue})',
+        '${actions ? '::notice::' : ''}real_apps: $where: $step as known '
+        '(${f.knownIssue})',
       );
-      return 0;
-    case BuildStatus.failed:
+    } else {
       stderr.writeln(
-        '${actions ? '::error::' : ''}real_apps: ${app.name} on '
-        '${result.host}: '
-        '${result.command == null ? 'failed' : '"${result.command}" failed'}'
-        ':\n${result.message}',
+        '${actions ? '::error::' : ''}real_apps: $where: $step:\n${f.message}',
       );
-      return 1;
+    }
   }
+  for (final String issue in result.notSeen) {
+    stdout.writeln(
+      '${actions ? '::warning::' : ''}real_apps: the known failure of '
+      '$issue did not happen; take it out of app.yaml',
+    );
+  }
+  if (result.status == BuildStatus.ok) {
+    stdout.writeln('real_apps: $where: built');
+  }
+  return result.status == BuildStatus.failed ? 1 : 0;
 }
 
 /// The checkout of this repository: the parent of the module `bazel run` ran

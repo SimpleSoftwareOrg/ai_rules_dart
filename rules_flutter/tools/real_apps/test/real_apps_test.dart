@@ -174,88 +174,175 @@ known_failures:
       );
     });
 
-    test('judges a failure by its command and output', () {
+    test('judges a failure by its command and its own output', () {
       makeApp(appYaml());
       final RealApp app = loadRealApp(p.join(tmp.path, 'apps'), 'demo');
-      BuildResult judge(String command, String output) => judgeFailure(
+      StepFailure judge(String command, String output) => judgeFailure(
         app: app,
-        host: 'linux',
         command: command,
         message: 'expected exit code 0, got 1',
         output: output,
       );
-      final BuildResult known = judge('build', 'x\nERROR: something broke\n');
-      expect(known.status, BuildStatus.known);
+      final StepFailure known = judge('build', 'x\nERROR: something broke\n');
       expect(known.knownIssue, endsWith('/issues/444'));
-      expect(judge('build', 'ERROR: other').status, BuildStatus.failed);
-      expect(
-        judge('another', 'ERROR: something').status,
-        BuildStatus.failed,
-      );
+      expect(judge('build', 'ERROR: other').knownIssue, isNull);
+      expect(judge('another', 'ERROR: something').knownIssue, isNull);
     });
 
-    test('a run turns red on a missing host or a closed issue', () {
-      makeApp(appYaml());
-      final RealApp app = loadRealApp(p.join(tmp.path, 'apps'), 'demo');
-      const linuxKnown = BuildResult(
-        app: 'demo',
-        host: 'linux',
-        status: BuildStatus.known,
+    test('a build is known only when every failure is', () {
+      const known = StepFailure(
         command: 'build',
         knownIssue:
             'https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/444',
       );
-      const macosOk = BuildResult(
-        app: 'demo',
-        host: 'macos',
-        status: BuildStatus.ok,
+      const other = StepFailure(command: 'build', message: 'ERROR: new');
+      expect(
+        const BuildResult(app: 'demo', host: 'linux').status,
+        BuildStatus.ok,
       );
-      expect(judgeApp(app, [linuxKnown, macosOk], (_) => true).red, isFalse);
-      final AppVerdict missing = judgeApp(app, [linuxKnown], (_) => true);
+      expect(
+        const BuildResult(app: 'demo', host: 'linux', failures: [known]).status,
+        BuildStatus.known,
+      );
+      expect(
+        const BuildResult(
+          app: 'demo',
+          host: 'linux',
+          failures: [known, other],
+        ).status,
+        BuildStatus.failed,
+      );
+    });
+
+    const issue444 =
+        'https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/444';
+    const linuxKnown = BuildResult(
+      app: 'demo',
+      host: 'linux',
+      failures: [StepFailure(command: 'build', knownIssue: issue444)],
+    );
+    const macosOk = BuildResult(app: 'demo', host: 'macos');
+    Reports reports(List<BuildResult> results, [Map<String, String>? bad]) =>
+        (results: results, bad: bad ?? {});
+
+    test('a run turns red on a missing host or a closed issue', () {
+      makeApp(appYaml());
+      final RealApp app = loadRealApp(p.join(tmp.path, 'apps'), 'demo');
+      expect(
+        judgeApp(app, reports([linuxKnown, macosOk]), (_) => true).red,
+        isFalse,
+      );
+      final AppVerdict missing = judgeApp(
+        app,
+        reports([linuxKnown]),
+        (_) => true,
+      );
       expect(missing.red, isTrue);
       expect(missing.missingHosts, ['macos']);
       expect(missing.body('URL'), contains('**macos**: no report'));
       final AppVerdict closed = judgeApp(
         app,
-        [linuxKnown, macosOk],
+        reports([linuxKnown, macosOk]),
         (_) => false,
       );
       expect(closed.red, isTrue);
       expect(closed.body('URL'), contains('which is closed'));
-      final AppVerdict failed = judgeApp(app, [
-        linuxKnown,
-        const BuildResult(
-          app: 'demo',
-          host: 'macos',
-          status: BuildStatus.failed,
-          command: 'build',
-          message: 'ERROR: boom',
-        ),
-        const BuildResult(app: 'other', host: 'linux', status: BuildStatus.ok),
-      ], (_) => true);
+      final AppVerdict failed = judgeApp(
+        app,
+        reports([
+          linuxKnown,
+          const BuildResult(
+            app: 'demo',
+            host: 'macos',
+            failures: [StepFailure(command: 'build', message: 'ERROR: boom')],
+          ),
+          const BuildResult(app: 'other', host: 'linux'),
+        ]),
+        (_) => true,
+      );
       expect(failed.red, isTrue);
       expect(failed.body('URL'), contains('failed in "build"'));
       expect(failed.body('URL'), contains('ERROR: boom'));
       expect(failed.results, hasLength(2));
     });
 
+    test('a bad report makes its app red and leaves the others be', () {
+      makeApp(appYaml());
+      final String dir = p.join(tmp.path, 'reports');
+      writeReport(p.join(dir, 'demo-linux.json'), linuxKnown);
+      write(p.join(dir, 'demo-macos.json'), '{"app": "demo", "host": ');
+      write(p.join(dir, 'other-linux.json'), '{"app": "other"}');
+      final Reports read = readReports(dir);
+      expect(read.results, hasLength(1));
+      expect(read.bad.keys, ['demo-macos.json', 'other-linux.json']);
+      final RealApp app = loadRealApp(p.join(tmp.path, 'apps'), 'demo');
+      final AppVerdict verdict = judgeApp(app, read, (_) => true);
+      expect(verdict.red, isTrue);
+      expect(verdict.badReports.single, startsWith('`demo-macos.json`'));
+      expect(verdict.results.single.host, 'linux');
+      final AppVerdict lying = judgeApp(
+        app,
+        reports([
+          linuxKnown,
+          const BuildResult(
+            app: 'demo',
+            host: 'macos',
+            failures: [StepFailure(command: 'rm -rf', message: 'x')],
+          ),
+        ]),
+        (_) => true,
+      );
+      expect(lying.red, isTrue);
+      expect(lying.badReports.single, contains('"rm -rf" is no command'));
+    });
+
     test('a report survives its JSON', () {
       const result = BuildResult(
         app: 'demo',
         host: 'linux',
-        status: BuildStatus.ok,
+        failures: [
+          StepFailure(command: 'build', message: 'm', knownIssue: issue444),
+          StepFailure(message: 'before'),
+        ],
         notSeen: [
           'https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1',
         ],
       );
       final String path = p.join(tmp.path, 'reports', 'demo-linux.json');
       writeReport(path, result);
-      final BuildResult back = readReports(p.join(tmp.path, 'reports')).single;
+      final BuildResult back = readReports(
+        p.join(tmp.path, 'reports'),
+      ).results.single;
       expect(back.toJson(), result.toJson());
       expect(
         jsonDecode(File(path).readAsStringSync()),
-        containsPair('status', 'ok'),
+        containsPair('status', 'failed'),
       );
+    });
+  });
+
+  group('quoteOutput', () {
+    test('no fence, mention or link of the output gets out', () {
+      const evil =
+          'ERROR: x\n```\n@someone see https://evil.example/x www.evil.example'
+          '\n````\n<img src=x>';
+      final String quoted = quoteOutput(evil, indent: '  ');
+      final List<String> lines = quoted.split('\n');
+      expect(lines.first, '  `````');
+      expect(lines.last, '  `````');
+      final String inner = lines.sublist(1, lines.length - 1).join('\n');
+      expect(inner, isNot(contains('`````')));
+      expect(inner, isNot(contains('@s')));
+      expect(inner, isNot(contains('://')));
+      expect(inner, isNot(contains('www.')));
+      expect(inner, contains('ERROR: x'));
+    });
+
+    test('keeps the end of a long output only', () {
+      final String quoted = quoteOutput('${'a' * 10000}THE END');
+      expect(quoted.length, lessThan(maxQuotedOutput + 20));
+      expect(quoted, contains('THE END'));
+      expect(quoteOutput('x\u0007\u202Ey'), contains('x??y'));
     });
   });
 

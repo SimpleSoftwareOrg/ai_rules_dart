@@ -550,6 +550,44 @@ void _registerCommandFilterTests() {
       expect(calls[2], endsWith(' shutdown'));
     }, skip: Platform.isWindows ? skip : false);
 
+    test('onStepFailure gets each failing command and its own output, and '
+        'the run goes on', () async {
+      final Directory root = Directory.systemTemp.createTempSync('runner_kg_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final callsLog = File(p.join(root.path, 'calls.log'));
+      final Directory ws = _createSampleWorkspace(root, _filterSpecYaml);
+      final String bazel = _writeFakeBazel(root, '''
+echo "\$*" >> "${callsLog.path}"
+case "\$*" in
+  *//:first*) echo "out of first"; exit 1 ;;
+  *//:second*) echo "out of second" ;;
+  *//:third*) echo "out of third" >&2; exit 1 ;;
+esac
+exit 0''');
+      final failures = <(String, String)>[];
+      await runE2e(
+        E2eRunnerOptions(
+          workspacePath: ws.path,
+          bazelBinary: bazel,
+          runtime: (
+            environment: Platform.environment,
+            tempParent: root,
+            isWindows: false,
+            stdoutSink: null,
+            stderrSink: null,
+          ),
+          onStepFailure: (error, output) =>
+              failures.add((error.commandName, output)),
+        ),
+      );
+      expect(failures.map((f) => f.$1), ['first', 'third']);
+      expect(failures[0].$2, contains('out of first'));
+      expect(failures[0].$2, isNot(contains('out of second')));
+      expect(failures[1].$2, contains('out of third'));
+      expect(failures[1].$2, isNot(contains('out of first')));
+      expect(callsLog.readAsLinesSync(), hasLength(4));
+    }, skip: Platform.isWindows ? skip : false);
+
     test('fails closed on an empty filter naming the spec path', () async {
       final ({Future<void> done, File calls}) run = start(const []);
       await expectLater(

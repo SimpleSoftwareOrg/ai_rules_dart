@@ -3,10 +3,20 @@ name: Real apps
 # release archives of both modules. Weekly, and by hand before a release that changes the minor or
 # major version (RELEASING.md). Never on a pull request.
 #
-# This is other people's code. Only GitHub-hosted runners run it. The jobs that build an app have
-# `contents: read`, no secret, no cache that is saved, and upload nothing of the app: only their
-# report (a small JSON file). The archives are made from this repository alone, in a job of their
-# own, and the issue is written by a job of its own that runs no app code.
+# This is other people's code. Only GitHub-hosted runners run it, and never in main's cache scope:
+# code that runs in a job can take the runner's own token (ACTIONS_RUNTIME_TOKEN: sudo, then the
+# memory of the runner) and save cache entries in the scope of the run's ref, whatever the job's
+# settings say, and workflows of main (agent-run.yaml, on the Mac runners too) restore main's.
+# So the run on main, by the schedule or by hand, only points the branch `real-apps-gate` at its
+# commit and starts this workflow there; the jobs that build, and those that trust what they
+# produce, run only on that ref. A cache entry saved there is restored by runs of that ref alone,
+# and those restore none: no job here has a cache (setup-bazel with every cache off, no
+# actions/cache). The build jobs have `contents: read`, no secret, and upload only their report (a
+# small JSON file, read as data by the issues job).
+#
+# Runner budget: every job queues on an existing group of the nightly full runs (rb-full-2 on Linux,
+# rb-mac-dart-full on macOS), so the totals of runner-budget.sh do not change; the Linux jobs of
+# the gate run one after the other.
 on:
   schedule:
     - cron: "17 4 * * 1"
@@ -17,16 +27,55 @@ on:
         required: false
         default: ""
         type: string
+      from:
+        description: "Set by the run that starts the gate: the ref it ran on (issues are written for refs/heads/main only)"
+        required: false
+        default: ""
+        type: string
 permissions: {}
 concurrency:
   group: real-apps-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  # On any ref but the gate's: point `real-apps-gate` at this commit and start the gate there. Runs
+  # no code of this repository. The branch is deleted and made again rather than moved, as a moved
+  # ref that changes workflow files needs a permission GITHUB_TOKEN never has; if GitHub refuses,
+  # this job fails and nothing is built.
+  start:
+    if: github.ref != 'refs/heads/real-apps-gate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: rb-full-2
+      queue: max
+    permissions:
+      # Makes the branch real-apps-gate.
+      contents: write
+      # Starts this workflow on it.
+      actions: write
+    steps:
+      - name: Point real-apps-gate at ${{ github.sha }} and start the gate on it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_INPUT: ${{ inputs.release }}
+        run: |
+          if gh api "repos/$GH_REPO/git/ref/heads/real-apps-gate" --silent 2> /dev/null; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/heads/real-apps-gate" --silent
+          fi
+          gh api -X POST "repos/$GH_REPO/git/refs" -f ref=refs/heads/real-apps-gate -f sha="$GITHUB_SHA" --silent
+          gh workflow run real-apps.yaml --ref real-apps-gate -f release="$RELEASE_INPUT" -f from="$GITHUB_REF"
+          echo "Started on real-apps-gate at $GITHUB_SHA: $GITHUB_SERVER_URL/$GH_REPO/actions/workflows/real-apps.yaml?query=branch%3Areal-apps-gate" >> "$GITHUB_STEP_SUMMARY"
+
   # Both module archives, as release_prep.sh makes them: at the commit (a rehearsal in a scratch
   # clone, which needs the history and the tags), or downloaded from the releases named.
   archives:
+    if: github.ref == 'refs/heads/real-apps-gate'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    concurrency:
+      group: rb-full-2
+      queue: max
     permissions:
       contents: read
     steps:
@@ -68,12 +117,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # One job per app and host; `hosts` of the app's app.yaml lists the same. Exit 0 when the app
-  # built and passed its checks, or failed as a known failure of its app.yaml says.
+  # One job per app and host; `hosts` of the app's app.yaml lists the same. Every command of the
+  # app's e2e.yaml runs, also after one failed. Exit 0 when each failure is a known failure of
+  # app.yaml (matched on that command's own output), else 1.
   build:
     needs: archives
+    if: github.ref == 'refs/heads/real-apps-gate'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    concurrency:
+      group: ${{ matrix.host == 'macos' && 'rb-mac-dart-full' || 'rb-full-2' }}
+      queue: max
     permissions:
       contents: read
     strategy:
@@ -127,13 +181,17 @@ jobs:
           retention-days: 30
 
   # One issue per app: opened or commented on when a build failed in a way no known failure covers,
-  # a job left no report, or a known failure links a closed issue; closed when every host passed.
-  # Only for main, and only when the archives were made (else nothing was tried).
+  # a job left no report or a bad one, or a known failure links a closed issue; closed when every
+  # host passed. Build output is quoted in a fence it cannot leave, cut to its end, with mentions and
+  # links broken. Only for a gate started from main, and only when the archives were made.
   issues:
     needs: [archives, build]
-    if: always() && needs.archives.result == 'success' && github.ref == 'refs/heads/main'
+    if: always() && github.ref == 'refs/heads/real-apps-gate' && inputs.from == 'refs/heads/main' && needs.archives.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      group: rb-full-2
+      queue: max
     permissions:
       contents: read
       issues: write

@@ -16,11 +16,41 @@ enum BuildStatus {
   /// Every command passed.
   ok,
 
-  /// A command failed the way a known failure says.
+  /// Every command that failed failed the way a known failure says.
   known,
 
   /// A command failed in another way, or the build could not start.
   failed,
+}
+
+/// One command of a build that failed, as the report file holds it.
+class StepFailure {
+  /// Creates a [StepFailure].
+  const StepFailure({this.command, this.message = '', this.knownIssue});
+
+  /// Reads the JSON [StepFailure.toJson] writes.
+  factory StepFailure.fromJson(Map<String, Object?> json) => StepFailure(
+    command: json['command'] as String?,
+    message: (json['message'] as String?) ?? '',
+    knownIssue: json['known_issue'] as String?,
+  );
+
+  /// The command of `e2e.yaml` that failed; null when the build failed before
+  /// its commands (no archive, an overlay that replaces a file, a fetch).
+  final String? command;
+
+  /// What failed, the end of the command's output.
+  final String message;
+
+  /// The issue of the known failure it matched; null when none did.
+  final String? knownIssue;
+
+  /// The report file's JSON.
+  Map<String, Object?> toJson() => {
+    'command': ?command,
+    'message': message,
+    'known_issue': ?knownIssue,
+  };
 }
 
 /// The result of one build of one app on one host, as the report file holds
@@ -30,22 +60,20 @@ class BuildResult {
   const BuildResult({
     required this.app,
     required this.host,
-    required this.status,
-    this.command,
-    this.message = '',
-    this.knownIssue,
+    this.failures = const [],
     this.notSeen = const [],
   });
 
-  /// Reads the JSON [BuildResult.toJson] writes.
+  /// Reads the JSON [BuildResult.toJson] writes; throws a [FormatException]
+  /// or a [TypeError] on anything else.
   factory BuildResult.fromJson(Map<String, Object?> json) => BuildResult(
     app: json['app']! as String,
     host: json['host']! as String,
-    status: BuildStatus.values.byName(json['status']! as String),
-    command: json['command'] as String?,
-    message: (json['message'] as String?) ?? '',
-    knownIssue: json['known_issue'] as String?,
-    notSeen: ((json['not_seen'] as List<Object?>?) ?? const []).cast<String>(),
+    failures: [
+      for (final Object? f in json['failures']! as List<Object?>)
+        StepFailure.fromJson(f! as Map<String, Object?>),
+    ],
+    notSeen: (json['not_seen']! as List<Object?>).cast<String>().toList(),
   );
 
   /// The app's name.
@@ -54,29 +82,25 @@ class BuildResult {
   /// The host it was built on (`linux`, `macos`).
   final String host;
 
-  /// How it went.
-  final BuildStatus status;
-
-  /// The command that failed, if one did.
-  final String? command;
-
-  /// What failed, the end of the output.
-  final String message;
-
-  /// The issue of the known failure it matched.
-  final String? knownIssue;
+  /// The commands that failed, in the order they ran.
+  final List<StepFailure> failures;
 
   /// The known failures of commands that passed: they no longer happen.
   final List<String> notSeen;
+
+  /// How it went.
+  BuildStatus get status => failures.isEmpty
+      ? BuildStatus.ok
+      : failures.every((f) => f.knownIssue != null)
+      ? BuildStatus.known
+      : BuildStatus.failed;
 
   /// The report file's JSON.
   Map<String, Object?> toJson() => {
     'app': app,
     'host': host,
     'status': status.name,
-    'command': ?command,
-    'message': message,
-    'known_issue': ?knownIssue,
+    'failures': [for (final StepFailure f in failures) f.toJson()],
     'not_seen': notSeen,
   };
 }
@@ -136,14 +160,7 @@ class BuildOptions {
 /// command that fails is a known failure when one of `app.yaml` matches it.
 Future<BuildResult> buildRealApp(BuildOptions options) async {
   final RealApp app = options.app;
-  final output = StringBuffer();
-  BuildResult failed(String? command, String message) => BuildResult(
-    app: app.name,
-    host: options.host,
-    status: BuildStatus.failed,
-    command: command,
-    message: message,
-  );
+  final failures = <StepFailure>[];
   try {
     final work = Directory(options.workDir);
     if (work.existsSync() && work.listSync().isNotEmpty) {
@@ -176,6 +193,9 @@ Future<BuildResult> buildRealApp(BuildOptions options) async {
         ], workingDirectory: p.join(appDir, dir));
       }
     }
+    // Every command runs, also after one failed: a pin that fails as known
+    // must not hide the builds and checks after it. Each failure is judged on
+    // the output of its own command.
     await runE2e(
       E2eRunnerOptions(
         workspacePath: appDir,
@@ -187,29 +207,45 @@ Future<BuildResult> buildRealApp(BuildOptions options) async {
           environment: null,
           tempParent: Directory(p.join(options.workDir, 'e2e')),
           isWindows: null,
-          stdoutSink: _Tee(stdout, output),
-          stderrSink: _Tee(stderr, output),
+          stdoutSink: stdout,
+          stderrSink: stderr,
         ),
+        onStepFailure: (error, output) {
+          final StepFailure failure = judgeFailure(
+            app: app,
+            command: error.commandName,
+            message: error.message,
+            output: output,
+          );
+          stderr.writeln(
+            'real_apps: "${error.commandName}" failed'
+            '${failure.knownIssue == null ? '' : ' as known (${failure.knownIssue})'}'
+            '; going on with the next command',
+          );
+          failures.add(failure);
+        },
       ),
     );
   } on E2eRunnerException catch (error) {
-    return judgeFailure(
-      app: app,
-      host: options.host,
-      command: error.commandName,
-      message: error.message,
-      output: output.toString(),
+    // Not a command's outcome: a spec, staging or start error.
+    failures.add(
+      StepFailure(command: error.commandName, message: error.message),
     );
+    return BuildResult(app: app.name, host: options.host, failures: failures);
   } on RealAppException catch (error) {
-    return failed(null, error.message);
+    failures.add(StepFailure(message: error.message));
+    return BuildResult(app: app.name, host: options.host, failures: failures);
   }
+  final Set<String> failed = {for (final f in failures) ?f.command};
   return BuildResult(
     app: app.name,
     host: options.host,
-    status: BuildStatus.ok,
+    failures: failures,
     notSeen: [
       for (final KnownFailure known in app.knownFailures)
-        if (_ranOn(app, known.command, options)) known.issue,
+        if (!failed.contains(known.command) &&
+            _ranOn(app, known.command, options))
+          known.issue,
     ],
   );
 }
@@ -225,11 +261,11 @@ bool _ranOn(RealApp app, String command, BuildOptions options) {
   return spec.runsOn(options.host);
 }
 
-/// The result of a build whose [command] failed with [message], after
-/// [output]: a known failure of [app] when one matches, else a failure.
-BuildResult judgeFailure({
+/// The failure of [command], which failed with [message] after printing
+/// [output] (its own output only): known when a known failure of [app]
+/// matches it.
+StepFailure judgeFailure({
   required RealApp app,
-  required String host,
   required String command,
   required String message,
   required String output,
@@ -237,23 +273,14 @@ BuildResult judgeFailure({
   final text = '$output\n$message';
   for (final KnownFailure known in app.knownFailures) {
     if (known.matches(command, text)) {
-      return BuildResult(
-        app: app.name,
-        host: host,
-        status: BuildStatus.known,
+      return StepFailure(
         command: command,
         message: _tail(message),
         knownIssue: known.issue,
       );
     }
   }
-  return BuildResult(
-    app: app.name,
-    host: host,
-    status: BuildStatus.failed,
-    command: command,
-    message: _tail(message),
-  );
+  return StepFailure(command: command, message: _tail(message));
 }
 
 String _tail(String text) =>
@@ -329,49 +356,4 @@ void writeReport(String path, BuildResult result) {
     ..writeAsStringSync(
       '${const JsonEncoder.withIndent('  ').convert(result.toJson())}\n',
     );
-}
-
-/// Writes to [sink] and keeps the last 4 MB or so of it in [copy], where a
-/// known failure is looked for.
-class _Tee implements StringSink {
-  _Tee(this.sink, this.copy);
-
-  static const int _keep = 4 << 20;
-
-  final StringSink sink;
-  final StringBuffer copy;
-
-  void _add(String text) {
-    copy.write(text);
-    if (copy.length > 2 * _keep) {
-      final all = copy.toString();
-      copy
-        ..clear()
-        ..write(all.substring(all.length - _keep));
-    }
-  }
-
-  @override
-  void write(Object? object) {
-    sink.write(object);
-    _add('$object');
-  }
-
-  @override
-  void writeAll(Iterable<Object?> objects, [String separator = '']) {
-    sink.writeAll(objects, separator);
-    _add(objects.join(separator));
-  }
-
-  @override
-  void writeCharCode(int charCode) {
-    sink.writeCharCode(charCode);
-    _add(String.fromCharCode(charCode));
-  }
-
-  @override
-  void writeln([Object? object = '']) {
-    sink.writeln(object);
-    _add('$object\n');
-  }
 }

@@ -4,6 +4,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:e2e_runner/spec.dart';
+import 'package:path/path.dart' as p;
 import 'package:real_apps/app.dart';
 import 'package:real_apps/build.dart';
 
@@ -21,6 +23,7 @@ class AppVerdict {
     required this.results,
     required this.missingHosts,
     required this.closedIssues,
+    this.badReports = const [],
   });
 
   /// The app.
@@ -35,14 +38,20 @@ class AppVerdict {
   /// Issues of known failures that are not open any more.
   final List<String> closedIssues;
 
+  /// Report files of the app that could not be read, with why.
+  final List<String> badReports;
+
   /// Whether the app needs its issue: a build failed in a way no known failure
-  /// covers, a job left no report, or a known failure links a closed issue.
+  /// covers, a job left no report or a bad one, or a known failure links a
+  /// closed issue.
   bool get red =>
       missingHosts.isNotEmpty ||
       closedIssues.isNotEmpty ||
+      badReports.isNotEmpty ||
       results.any((r) => r.status == BuildStatus.failed);
 
-  /// The text of the issue or of its comment.
+  /// The text of the issue or of its comment. What a build printed is
+  /// shown only through [quoteOutput].
   String body(String runUrl) {
     final out = StringBuffer();
     if (red) {
@@ -59,23 +68,23 @@ class AppVerdict {
     out.writeln();
     for (final BuildResult r
         in results..sort((a, b) => a.host.compareTo(b.host))) {
-      final String what = switch (r.status) {
-        BuildStatus.ok => 'built, every check passed',
-        BuildStatus.known => 'failed as known (${r.knownIssue})',
-        BuildStatus.failed =>
-          r.command == null
-              ? 'failed before the build'
-              : 'failed in "${r.command}"',
-      };
-      out.writeln('- **${r.host}**: $what');
-      if (r.status == BuildStatus.failed && r.message.isNotEmpty) {
-        out
-          ..writeln()
-          ..writeln('  ```')
-          ..writeln(
-            r.message.trimRight().split('\n').map((l) => '  $l').join('\n'),
-          )
-          ..writeln('  ```');
+      if (r.failures.isEmpty) {
+        out.writeln('- **${r.host}**: built, every check passed');
+      }
+      for (final StepFailure f in r.failures) {
+        final step = f.command == null
+            ? 'failed before its commands'
+            : 'failed in "${f.command}"';
+        if (f.knownIssue != null) {
+          out.writeln('- **${r.host}**: $step as known (${f.knownIssue})');
+          continue;
+        }
+        out.writeln('- **${r.host}**: $step');
+        if (f.message.isNotEmpty) {
+          out
+            ..writeln()
+            ..writeln(quoteOutput(f.message, indent: '  '));
+        }
       }
       for (final String issue in r.notSeen) {
         out.writeln(
@@ -89,6 +98,9 @@ class AppVerdict {
         '- **$host**: no report; the job stopped before the end (time limit, '
         'a cancelled run, a runner that went away)',
       );
+    }
+    for (final String bad in badReports) {
+      out.writeln('- a report that could not be read: $bad');
     }
     for (final String issue in closedIssues) {
       out.writeln(
@@ -109,30 +121,116 @@ class AppVerdict {
   }
 }
 
-/// The reports of a run: every `*.json` under [dir].
-List<BuildResult> readReports(String dir) {
-  if (!Directory(dir).existsSync()) return const [];
+/// The most characters of a build's output an issue shows: the end of it.
+const int maxQuotedOutput = 3000;
+
+/// [text], which a build of someone else's code printed, as a code block that
+/// it cannot leave: the fence is longer than any run of backticks in it, and
+/// it holds the last [maxQuotedOutput] characters only, with no control
+/// characters, no mention (`@` gets a zero-width space after it) and no link
+/// (nor `://` nor `www.` stays whole). Each line starts with [indent].
+String quoteOutput(String text, {String indent = ''}) {
+  String t = text.trimRight();
+  if (t.length > maxQuotedOutput) {
+    t = '...${t.substring(t.length - maxQuotedOutput)}';
+  }
+  t = t
+      .replaceAll(
+        RegExp(r'[\x00-\x08\x0B-\x1F\x7F\u202A-\u202E\u2066-\u2069]'),
+        '?',
+      )
+      .replaceAll('@', '@\u200B')
+      .replaceAll('://', ':\u200B//')
+      .replaceAll(RegExp(r'www\.', caseSensitive: false), 'www\u200B.');
+  var longest = 0;
+  for (final Match m in RegExp('`+').allMatches(t)) {
+    if (m.group(0)!.length > longest) longest = m.group(0)!.length;
+  }
+  final String fence = '`' * (longest < 3 ? 3 : longest + 1);
   return [
-    for (final File f in Directory(
-      dir,
-    ).listSync(recursive: true).whereType<File>())
-      if (f.path.endsWith('.json'))
-        BuildResult.fromJson(
-          jsonDecode(f.readAsStringSync()) as Map<String, Object?>,
-        ),
-  ];
+    '$indent$fence',
+    for (final String line in t.split('\n')) '$indent$line',
+    '$indent$fence',
+  ].join('\n');
 }
 
-/// What the reports say about [app]; [isOpen] tells whether an issue (by
-/// number) is open.
+/// The reports of a run, from every `*.json` under a directory: those read,
+/// and the files that could not be, each with why.
+typedef Reports = ({List<BuildResult> results, Map<String, String> bad});
+
+/// Reads the reports under [dir]. A file that is not a report is put in
+/// `bad` and the others are still read.
+Reports readReports(String dir) {
+  final results = <BuildResult>[];
+  final bad = <String, String>{};
+  if (!Directory(dir).existsSync()) return (results: results, bad: bad);
+  final List<File> files =
+      Directory(dir)
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.json'))
+          .toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+  for (final file in files) {
+    try {
+      results.add(
+        BuildResult.fromJson(
+          jsonDecode(file.readAsStringSync()) as Map<String, Object?>,
+        ),
+      );
+    } on Object catch (error) {
+      final String why = error.toString().split('\n').first;
+      bad[p.basename(file.path)] = why.length > 200
+          ? '${why.substring(0, 200)}...'
+          : why;
+    }
+  }
+  return (results: results, bad: bad);
+}
+
+/// Why [r] cannot be a report of [app], or null: a host, a command, or an
+/// issue that `app.yaml` and `e2e.yaml` do not name.
+String? _invalid(BuildResult r, RealApp app) {
+  if (!app.hosts.contains(r.host)) return 'host "${r.host}" is no host of it';
+  final Set<String> commands = loadE2eSpec(
+    app.spec,
+  ).commands.map((c) => c.name).toSet();
+  final Set<String> issues = {for (final k in app.knownFailures) k.issue};
+  for (final StepFailure f in r.failures) {
+    if (f.command != null && !commands.contains(f.command)) {
+      return 'command "${f.command}" is no command of its e2e.yaml';
+    }
+    if (f.knownIssue != null && !issues.contains(f.knownIssue)) {
+      return 'issue ${f.knownIssue} is no known failure of it';
+    }
+  }
+  if (!r.notSeen.every(issues.contains)) {
+    return 'not_seen names an issue that is no known failure of it';
+  }
+  return null;
+}
+
+/// What [reports] say about [app]; [isOpen] tells whether an issue (by
+/// number) is open. A report file named `<app>-...` that could not be read,
+/// or that names what the app does not have, makes the app red.
 AppVerdict judgeApp(
   RealApp app,
-  List<BuildResult> reports,
+  Reports reports,
   bool Function(int issue) isOpen,
 ) {
-  final List<BuildResult> results = reports
-      .where((r) => r.app == app.name)
-      .toList();
+  final results = <BuildResult>[];
+  final badReports = <String>[
+    for (final MapEntry<String, String> e in reports.bad.entries)
+      if (e.key.startsWith('${app.name}-')) '`${e.key}`: ${e.value}',
+  ];
+  for (final BuildResult r in reports.results.where((r) => r.app == app.name)) {
+    final String? why = _invalid(r, app);
+    if (why == null) {
+      results.add(r);
+    } else {
+      badReports.add('a report of ${app.name}: $why');
+    }
+  }
   final Set<String> reported = results.map((r) => r.host).toSet();
   return AppVerdict(
     app: app,
@@ -145,70 +243,97 @@ AppVerdict judgeApp(
       for (final KnownFailure known in app.knownFailures)
         if (!isOpen(known.issueNumber)) known.issue,
     ],
+    badReports: badReports,
   );
 }
 
 /// For each app under [appsDir]: a red verdict opens its issue or comments on
 /// the open one; a green one closes the open one. Returns how many apps are
-/// red. `gh` acts on the repository `GH_REPO` names.
+/// red; throws a [RealAppException] after the others when acting on one app
+/// failed. `gh` acts on the repository `GH_REPO` names.
 Future<int> reportIssues({
   required String appsDir,
   required String reportsDir,
   required String runUrl,
   String gh = 'gh',
 }) async {
-  final List<BuildResult> reports = readReports(reportsDir);
+  final Reports reports = readReports(reportsDir);
+  for (final MapEntry<String, String> e in reports.bad.entries) {
+    stderr.writeln('real_apps: ${e.key} is no report: ${e.value}');
+  }
   final List<_Issue> open = await _openIssues(gh);
   var red = 0;
+  final failed = <String>[];
   for (final String name in listRealApps(appsDir)) {
-    final RealApp app = loadRealApp(appsDir, name);
-    final states = <int, bool>{};
-    for (final KnownFailure known in app.knownFailures) {
-      states[known.issueNumber] = await _isOpen(gh, known.issueNumber);
+    try {
+      red += await _reportApp(gh, appsDir, name, reports, open, runUrl);
+    } on Object catch (error) {
+      // One app's trouble (its app.yaml, a gh call) leaves the others be.
+      failed.add(name);
+      stderr.writeln('real_apps: $name: the report failed: $error');
     }
-    final AppVerdict verdict = judgeApp(app, reports, (n) => states[n]!);
-    final String title = issueTitle(name);
-    final int? number = open
-        .where((i) => i.title == title)
-        .map((i) => i.number)
-        .firstOrNull;
-    final String body = verdict.body(runUrl);
-    if (verdict.red) {
-      red++;
-      if (number != null) {
-        await _gh(gh, ['issue', 'comment', '$number', '--body', body]);
-      } else {
-        await _gh(gh, [
-          'label',
-          'create',
-          issueLabel,
-          '--force',
-          '--color',
-          'D93F0B',
-          '--description',
-          'The weekly real-app gate fails',
-        ]);
-        await _gh(gh, [
-          'issue',
-          'create',
-          '--title',
-          title,
-          '--label',
-          issueLabel,
-          '--body',
-          '$body\nWritten by the real-app gate (`real-apps.yaml`).',
-        ]);
-      }
-    } else if (number != null) {
-      await _gh(gh, ['issue', 'comment', '$number', '--body', body]);
-      await _gh(gh, ['issue', 'close', '$number']);
-    }
-    stdout.writeln(
-      'real_apps: $name ${verdict.red ? 'red' : 'green'}'
-      '${number == null ? '' : ' (issue #$number)'}',
-    );
+  }
+  if (failed.isNotEmpty) {
+    throw RealAppException('the report failed for ${failed.join(', ')}');
   }
   return red;
+}
+
+/// Acts on [name]'s issue; returns 1 when the app is red, else 0.
+Future<int> _reportApp(
+  String gh,
+  String appsDir,
+  String name,
+  Reports reports,
+  List<_Issue> open,
+  String runUrl,
+) async {
+  final RealApp app = loadRealApp(appsDir, name);
+  final states = <int, bool>{};
+  for (final KnownFailure known in app.knownFailures) {
+    states[known.issueNumber] = await _isOpen(gh, known.issueNumber);
+  }
+  final AppVerdict verdict = judgeApp(app, reports, (n) => states[n]!);
+  final String title = issueTitle(name);
+  final int? number = open
+      .where((i) => i.title == title)
+      .map((i) => i.number)
+      .firstOrNull;
+  final String body = verdict.body(runUrl);
+  if (verdict.red) {
+    if (number != null) {
+      await _gh(gh, ['issue', 'comment', '$number', '--body', body]);
+    } else {
+      await _gh(gh, [
+        'label',
+        'create',
+        issueLabel,
+        '--force',
+        '--color',
+        'D93F0B',
+        '--description',
+        'The weekly real-app gate fails',
+      ]);
+      await _gh(gh, [
+        'issue',
+        'create',
+        '--title',
+        title,
+        '--label',
+        issueLabel,
+        '--body',
+        '$body\nWritten by the real-app gate (`real-apps.yaml`).',
+      ]);
+    }
+  } else if (number != null) {
+    await _gh(gh, ['issue', 'comment', '$number', '--body', body]);
+    await _gh(gh, ['issue', 'close', '$number']);
+  }
+  stdout.writeln(
+    'real_apps: $name ${verdict.red ? 'red' : 'green'}'
+    '${number == null ? '' : ' (issue #$number)'}',
+  );
+  return verdict.red ? 1 : 0;
 }
 
 typedef _Issue = ({int number, String title});

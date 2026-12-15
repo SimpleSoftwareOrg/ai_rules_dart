@@ -77,7 +77,11 @@ and runs `e2e.yaml` with the e2e runner. `--commit` makes the archives in a scra
 list` checks every `app.yaml`, overlay and `e2e.yaml`.
 
 This is other people's code: run it on a machine you would run the app's own build on. The workflow uses only
-GitHub-hosted runners.
+GitHub-hosted runners, and builds only on the branch `real-apps-gate`, which the run on `main` points at its own commit
+before it starts the workflow there: code that takes a job's runner token can save cache entries only for that branch,
+which no other workflow restores, never for `main`. Every command of `e2e.yaml` runs, also after one failed, and a
+failure is matched against the known failures with its own command's output only. The issue quotes the end of the
+output in a code block it cannot leave, with mentions and links broken.
 
 ## Updating an app
 
