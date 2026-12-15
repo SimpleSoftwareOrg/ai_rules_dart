@@ -5,9 +5,6 @@
 # changes with every MODULE.bazel and lock file under rules_dart); and its prune step deletes only
 # main's older entries of the prefix, and nothing when the save did not happen (run against a fake `gh`). Offline.
 set -o errexit -o nounset -o pipefail
-# Run as a hook of `git commit`, it has GIT_INDEX_FILE (in a worktree GIT_DIR too): they name the checkout, and
-# `git add` in the test's own repository below would write the checkout's index.
-unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ci="$here/dart-ci.yaml"
 saver="$here/dart-windows-repo-cache.yaml"

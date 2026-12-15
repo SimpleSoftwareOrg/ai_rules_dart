@@ -2696,11 +2696,12 @@ jobs:
           grep -q "written to stderr before hanging" "$log"
           echo "OK: timed-out test's output reached its log"
   # Quick checks, D: the hermetic canary of `expected-failure`, `run-home`, and the version skew: the
-  # newest rules_flutter release with this rules_dart.
+  # newest rules_flutter release with this rules_dart (its last step). The name stays as it was, so
+  # the keys in ci-inputs.json and runner-slots.json and the check names do not change.
   quick-d:
     needs: changes
     if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-d')
-    name: quick-d (hermetic canary, run-home, version skew)
+    name: quick-d (hermetic canary, run-home)
     defaults:
       run:
         working-directory: rules_dart
