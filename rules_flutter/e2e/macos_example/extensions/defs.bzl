@@ -21,8 +21,9 @@ def example_macos_extension(name, **kwargs):
         tags = ["manual"],
         target_compatible_with = ["@platforms//os:macos"],
         # rules_apple's default is no version at all, and an extension's
-        # version must match the app's: 1.0, flutter_macos_app's default.
-        version = "//:app_version",
+        # version must match the app's: the pubspec's, through the
+        # `<name>_version` target flutter_macos_app makes (#404).
+        version = "//:app_extensions_version",
         visibility = ["//:__pkg__"],
     )
     common.update(kwargs)

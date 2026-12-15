@@ -23,8 +23,9 @@ def example_ios_extension(name, **kwargs):
         families = ["iphone"],
         minimum_os_version = IOS_MINIMUM_OS_VERSION,
         # rules_apple's default is no version at all, and an extension's
-        # version must match the app's: 1.0, flutter_ios_app's default.
-        version = "//:app_version",
+        # version must match the app's: the pubspec's, through the
+        # `<name>_version` target flutter_ios_app makes (#404).
+        version = "//:app_extensions_version",
         visibility = ["//:__pkg__"],
         tags = ["manual"],
     )

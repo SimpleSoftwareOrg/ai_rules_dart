@@ -10,8 +10,8 @@ Usage: see flutter/macos.bzl for public API.
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_framework_import")
 load("@rules_apple//apple:macos.bzl", "macos_application")
-load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_swift//swift:swift.bzl", "swift_library")
+load("//flutter/private:apple_bundle_version.bzl", "apple_app_version", "apple_info_plist_version")
 load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
 load("//flutter/private:constants.bzl", _MACOS_MINIMUM_OS_VERSION = "MACOS_MINIMUM_OS_VERSION")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
@@ -304,22 +304,21 @@ def _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags):
         actual_info_plist = "__%s_info_plist_icon" % name
     return actual_info_plist
 
-def _macos_resolve_version(name, backend, version, internal_tags, kwargs):
-    """Creates the default apple_bundle_version (rules_apple) or resolves it (xtool).
+def _macos_resolve_version(name, application, backend, version, internal_tags, kwargs, minimum_os_version = ""):
+    """Makes the default version from the application (rules_apple) or resolves it (xtool).
 
     Returns:
       A `(version, invalid_version_error)` tuple.
     """
     if backend == "rules_apple":
-        if not version:
-            apple_bundle_version(
-                name = "__%s_version" % name,
-                build_version = "1.0",
-                short_version_string = "1.0",
-                tags = internal_tags,
-            )
-            return ":%s" % ("__%s_version" % name), ""
-        return version, ""
+        return apple_app_version(
+            name,
+            application,
+            version,
+            internal_tags,
+            platform_type = "macos",
+            minimum_os_version = minimum_os_version,
+        ), ""
     version, version_bv, version_sv, invalid_version_error = _resolve_xtool_version(
         name,
         "flutter_macos_app",
@@ -478,7 +477,15 @@ def flutter_macos_app(
         app_name: User-facing display name (menu bar, window title). Defaults to name.
         minimum_os_version: Minimum macOS version.
         info_plist: Override conventional macos/Runner/Info.plist.
-        version: An apple_bundle_version target. Defaults to "1.0".
+        version: The bundle's version target (`AppleBundleVersionInfo`, such
+            as an `apple_bundle_version`). Defaults to `<name>_version`, a
+            `flutter_apple_bundle_version` of `application`: the pubspec's
+            `version: 1.2.3+4` gives `CFBundleShortVersionString` 1.2.3 and
+            `CFBundleVersion` 4, as `flutter build` does, and the
+            `--@rules_flutter//flutter:build_name` and `build_number` flags
+            and the application's `build_name` and `build_number` win. Pass
+            the same target to the app's extensions. `$(FLUTTER_BUILD_NAME)`
+            and `$(FLUTTER_BUILD_NUMBER)` in the Info.plist get its values.
         additional_contents: Extra content for the bundle (merged with Flutter defaults).
         entitlements: Override entitlements wiring. By default the macro
             auto-discovers `macos/Runner/{DebugProfile,Release}.entitlements`
@@ -629,7 +636,9 @@ def flutter_macos_app(
 
     # 8. Version — create default apple_bundle_version if not provided (rules_apple),
     #    or resolve/convert apple_bundle_version on xtool without Apple toolchains.
-    version, invalid_version_error = _macos_resolve_version(name, backend, version, internal_tags, kwargs)
+    version, invalid_version_error = _macos_resolve_version(name, application, backend, version, internal_tags, kwargs, minimum_os_version = minimum_os_version)
+    if backend == "rules_apple":
+        actual_info_plist = apple_info_plist_version(name, actual_info_plist, version, internal_tags)
 
     # 9. Assemble Flutter additional_contents. The rules_apple backend
     #    carries the debug kernel outside App.framework.zip (step 2b).

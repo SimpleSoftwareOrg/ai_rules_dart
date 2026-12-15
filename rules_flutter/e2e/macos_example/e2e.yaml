@@ -24,3 +24,6 @@ commands:
   - name: an Intel app with an Intel Mac execution platform analyzes
     os: [macos]
     run: bazel build --nobuild -c opt --macos_cpus=x86_64 --extra_execution_platforms=@rules_flutter//flutter/platforms:macos_x64 //:app
+  - name: the build number flag changes the app and its extensions together
+    run: bazel test //:verify_macos_extensions_test --test_output=errors --@rules_flutter//flutter:build_number=128 --test_env=EXPECTED_BUILD_NUMBER=128
+    min_tests_executed: 1

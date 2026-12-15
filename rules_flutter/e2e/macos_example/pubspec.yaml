@@ -1,5 +1,9 @@
 name: macos_example
 publish_to: none
+# The app version, as `flutter build` reads it: CFBundleShortVersionString 3.4.5
+# and CFBundleVersion 678 (#404). verify_*_extensions_test checks the app and
+# its extensions.
+version: 3.4.5+678
 environment:
   sdk: ^3.13.0
 dependencies:
