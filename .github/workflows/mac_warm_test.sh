@@ -9,9 +9,7 @@ export LC_ALL=C
 # not write into it.
 for var in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do unset "$var"; done
 
-root="$(cd "$(dirname "$0")/../.." && pwd)"
-warm="$root/.github/scripts/mac_warm.sh"
-wrapper="$root/.github/scripts/mac_warm_bin/bazel"
+checkout="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"
 cleanup() {
   jobs -p | xargs kill 2>/dev/null || true
@@ -19,6 +17,15 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
+# One run tests one version: the files under test are copied first, so an edit of the checkout while this runs (a
+# mutation tried in another shell, a checkout of another commit) cannot change some cases and not others.
+root="$tmp/src"
+mkdir -p "$root/.github/scripts" "$root/ops/mac-runner/hooks"
+cp -R "$checkout/.github/scripts/mac_warm.sh" "$checkout/.github/scripts/mac_warm_bin" "$checkout/.github/scripts/mac_bin" \
+  "$checkout/.github/scripts/simulator_uninstall.sh" "$root/.github/scripts/"
+cp "$checkout/ops/mac-runner/hooks/job_completed.sh" "$root/ops/mac-runner/hooks/"
+warm="$root/.github/scripts/mac_warm.sh"
+wrapper="$root/.github/scripts/mac_warm_bin/bazel"
 passed=0 failed=0
 check() { # <what> <command...>
   local what="$1"
