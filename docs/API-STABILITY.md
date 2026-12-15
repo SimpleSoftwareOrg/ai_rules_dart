@@ -228,4 +228,6 @@ macro a `Targets:` section in its docstring, which the test can then read.
 3. A removal or rename of a stable name follows [Deprecation](#deprecation); a breaking change also needs the `!`
    commit and the upgrade steps. The `PR commit messages` check compares each `api.txt` with the module's last
    release tag (`docs/api_release_check.py`): a line that is gone or changed (a new default too) needs a commit with
-   `!` in its title that removes it, unless the line was experimental or beta. Added lines need nothing.
+   `!` in its title that removes it, unless the line was experimental or beta. Added lines need nothing; a stable
+   line that becomes experimental or beta needs the `!` too, since the next release may drop it. The last release
+   is the module's highest version tag reachable from the pull request's base.

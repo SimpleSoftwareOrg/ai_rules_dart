@@ -198,4 +198,26 @@ void main() {
     expect(diff.removed, ['@x a attr old STRING default=[]']);
     expect(diff.added, ['@x a attr new STRING default=[]']);
   });
+
+  test('--emit-api-text leaves out files in private and internal folders', () {
+    final List<ModuleDoc> private = decodeExtracts([
+      module('//pkg/private:impl.bzl', 'Impl.', [rule('impl_rule')]),
+      module('//pkg/internal/x:impl.bzl', 'Impl.', [rule('inner_rule')]),
+      module('//pkg/privately:ok.bzl', 'Ok.', [rule('ok_rule')]),
+    ]);
+    expect(
+      emitApiText(private, repo: 'rules_x'),
+      ['@rules_x//pkg/privately:ok.bzl ok_rule rule', ''].join('\n'),
+    );
+  });
+
+  test('apiTextDiff leaves kwarg lines to public_api_test.py', () {
+    const file = '@x m function\n@x m kwarg srcs LABEL_LIST default=(none)\n';
+    final ({List<String> added, List<String> removed}) diff = apiTextDiff(
+      file,
+      '@x m function\n',
+    );
+    expect(diff.removed, isEmpty);
+    expect(diff.added, isEmpty);
+  });
 }

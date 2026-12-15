@@ -2,15 +2,17 @@
 """Fails when a line of <module>/docs/api.txt went away since the last release without a breaking mark.
 
 Each module's docs/api.txt (written by `python3 -I docs/public_api_test.py --update`) is its public API, one line
-per item. This compares the file at HEAD with the file at the module's last release tag reachable from HEAD
-(`rules_dart-v*`, `rules_flutter-v*`):
+per item. This compares the file at HEAD with the file at the module's last release: the highest-versioned
+`rules_dart-v*` or `rules_flutter-v*` tag reachable from the base of the pull request (`--base`):
 
 - A line of the release that is not at HEAD (removed, or changed: a new default, type or file is a new line) needs
   a commit between the tag and HEAD whose title has the breaking mark (`feat!: ...`, `fix(scope)!: ...`) and whose
   change to that api.txt removes the line. Each such line without one fails the check, named.
 - A line that was experimental or beta at the release needs nothing (docs/API-STABILITY.md), and neither does an
-  added line. A status mark that changes (say, a line becomes `[deprecated]`) is no removal.
-- A tag without the file (the first release with one) passes with a notice.
+  added line or a stable line that becomes `[deprecated]`. A stable line that becomes experimental or beta is a
+  change: otherwise it could go in the next release without a mark.
+- It passes without comparing only when no release tag of the module has the file; it checks every tag. No tag
+  at all, or a shallow clone, fails: the history to compare with is missing (it fetches the tags once first).
 
 The upgrade entry a breaking commit needs is the commit-message check's job once #927 lands; this check only asks
 for the mark.
@@ -18,7 +20,7 @@ for the mark.
 Run from the repository root (CI runs `--check` in the PR commit messages job):
 
     python3 -I docs/api_release_check.py           # the unit tests (the `api-release-check` hook)
-    python3 -I docs/api_release_check.py --check [--head REV]
+    python3 -I docs/api_release_check.py --check [--base REV] [--head REV]
 
 Standard library only.
 """
@@ -65,7 +67,12 @@ def unmarked_removals(old_text, new_text, commits):
     commits: (title, diff of the api.txt) of each commit since the release.
     """
     old, new = api_lines(old_text), api_lines(new_text)
-    gone = [line for line, status in old.items() if line not in new and status not in EXEMPT]
+    # Gone, or stable at the release and experimental or beta now: the next release could drop it unmarked.
+    gone = [
+        line
+        for line, status in old.items()
+        if status not in EXEMPT and (line not in new or new[line] in EXEMPT)
+    ]
     marked = set()
     for title, diff in commits:
         if BREAKING.match(title):
@@ -77,11 +84,21 @@ def git(*args):
     return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
 
 
-def last_release(module, head):
-    try:
-        return git("describe", "--tags", "--abbrev=0", "--match", module + "-v*", head).strip()
-    except subprocess.CalledProcessError:
+VERSION = re.compile(r"-v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$")
+
+
+def version_key(tag):
+    """A sort key by SemVer: a pre-release sorts before its release; None for a tag that is no version."""
+    m = VERSION.search(tag)
+    if not m:
         return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), 0 if m.group(4) else 1, m.group(4) or "")
+
+
+def release_tags(module, base):
+    """The module's release tags reachable from base, highest version first."""
+    tags = [t for t in git("tag", "--merged", base, "--list", module + "-v*").split() if version_key(t)]
+    return sorted(tags, key=version_key, reverse=True)
 
 
 def file_at(rev, path):
@@ -99,18 +116,33 @@ def commits_since(tag, head, path):
     return out
 
 
-def check(head):
-    """Messages for every module; the first item says whether the check failed."""
+def check(base, head):
+    """(failed, messages) for every module."""
+    if git("rev-parse", "--is-shallow-repository").strip() == "true":
+        return True, ["api_release_check: this clone is shallow, so the releases to compare with are missing; "
+                      "fetch the whole history and the tags (actions/checkout: fetch-depth: 0)."]
+    if not any(release_tags(m, base) for m in MODULES):
+        # A clone without tags: fetch them once, then the check decides.
+        subprocess.run(["git", "fetch", "--quiet", "--tags", "origin"], cwd=ROOT, check=False)
     failed, lines = False, []
     for module in MODULES:
         path = API_TEXT % module
-        tag = last_release(module, head)
-        if tag is None:
-            lines.append("%s: no %s-v* release tag before %s; nothing to compare." % (path, module, head))
+        tags = release_tags(module, base)
+        if not tags:
+            failed = True
+            lines.append("%s: no %s-v* tag is reachable from %s, so there is no release to compare with; fetch "
+                         "the tags (git fetch --tags)." % (path, module, base))
             continue
+        tag = tags[0]
         old = file_at(tag, path)
         if old is None:
-            lines.append("%s: %s has no such file (the first release with one); nothing to compare." % (path, tag))
+            having = [t for t in tags[1:] if file_at(t, path) is not None]
+            if having:
+                failed = True
+                lines.append("%s: %s, the last release, has no such file, but %s has: compare by hand." % (path, tag, having[0]))
+            else:
+                lines.append("%s: none of the %d %s-v* releases (the last is %s) has the file; nothing to compare."
+                             % (path, len(tags), module, tag))
             continue
         new = file_at(head, path)
         if new is None:
@@ -123,9 +155,9 @@ def check(head):
             continue
         failed = True
         lines.append(
-            "%s: %d line(s) of %s are gone or changed, and no commit marked breaking removes them. Put `!` in the title "
-            "of the commit that removes each one (`feat!: ...`), with its upgrade entry, or keep the API as it was:"
-            % (path, len(bad), tag)
+            "%s: %d line(s) of %s are gone or changed (or no longer stable), and no commit marked breaking removes "
+            "them. Put `!` in the title of the commit that removes each one (`feat!: ...`), with its upgrade entry, "
+            "or keep the API as it was:" % (path, len(bad), tag)
         )
         lines.extend("  - " + line for line in bad)
     return failed, lines
@@ -178,6 +210,17 @@ class UnmarkedRemovalsTest(unittest.TestCase):
         new = self.OLD.replace("default=[]\n", "default=[] [deprecated]\n") + "@rules_x//x:defs.bzl lib attr deps LABEL_LIST default=[]\n"
         self.assertEqual([], unmarked_removals(self.OLD, new, []))
 
+    def test_stable_to_experimental_needs_the_mark(self):
+        new = self.OLD.replace("default=[]\n", "default=[] [experimental]\n")
+        line = "@rules_x//x:defs.bzl lib attr srcs LABEL_LIST default=[]"
+        self.assertEqual([line], unmarked_removals(self.OLD, new, []))
+        self.assertEqual([], unmarked_removals(self.OLD, new, [("feat!: srcs is experimental", "-" + line + "\n")]))
+
+    def test_versions_sort_by_semver(self):
+        tags = ["rules_x-v0.9.0", "rules_x-v0.10.0", "rules_x-v0.10.0-rc.1", "rules_x-v0.51.0", "rules_x-v0.50.0", "rules_x-vnext"]
+        ordered = sorted((t for t in tags if version_key(t)), key=version_key, reverse=True)
+        self.assertEqual(["rules_x-v0.51.0", "rules_x-v0.50.0", "rules_x-v0.10.0", "rules_x-v0.10.0-rc.1", "rules_x-v0.9.0"], ordered)
+
     def test_titles_with_and_without_the_mark(self):
         for title in ("feat!: x", "fix(rules_dart)!: x", "refactor!: x"):
             self.assertTrue(BREAKING.match(title), title)
@@ -185,20 +228,23 @@ class UnmarkedRemovalsTest(unittest.TestCase):
             self.assertFalse(BREAKING.match(title), title)
 
 
+USAGE = "usage: python3 -I docs/api_release_check.py [--check [--base REV] [--head REV]]"
+
+
 def main(argv):
     if argv[1:2] == ["--check"]:
-        head = "HEAD"
-        if argv[2:3] == ["--head"] and len(argv) == 4:
-            head = argv[3]
-        elif argv[2:]:
-            print("usage: python3 -I docs/api_release_check.py [--check [--head REV]]", file=sys.stderr)
+        opts, rest = {"--base": "HEAD", "--head": "HEAD"}, argv[2:]
+        while len(rest) >= 2 and rest[0] in opts:
+            opts[rest[0]], rest = rest[1], rest[2:]
+        if rest:
+            print(USAGE, file=sys.stderr)
             return 2
-        failed, lines = check(head)
+        failed, lines = check(opts["--base"], opts["--head"])
         for line in lines:
             print(line)
         return 1 if failed else 0
     if argv[1:]:
-        print("usage: python3 -I docs/api_release_check.py [--check [--head REV]]", file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     result = unittest.main(argv=argv[:1], exit=False, verbosity=1).result
     return 0 if result.wasSuccessful() else 1
