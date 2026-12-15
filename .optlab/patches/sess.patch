@@ -1,0 +1,46 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 33918905e..af3a0eb09 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -701,6 +701,7 @@ Future<int> _summarize(
+         rawArgs,
+         identity.key,
+         stageDir,
++        linkCount: args.all('source').length + args.all('dep-source').length,
+         sessions: sessions,
+         errSink: errSink,
+         resourceProvider: resourceProvider,
+@@ -810,6 +811,7 @@ Future<int?> _summarizeInSession(
+   List<String> rawArgs,
+   String identity,
+   String stageDir, {
++  int? linkCount,
+   required AnalysisSessions sessions,
+   required StringSink errSink,
+   required fs.ResourceProvider resourceProvider,
+@@ -829,6 +831,7 @@ Future<int?> _summarizeInSession(
+       stageDir,
+       stageAbs,
+       dir,
++      linkCount: linkCount,
+       sessions: sessions,
+       errSink: err,
+       resourceProvider: resourceProvider,
+@@ -845,6 +848,7 @@ Future<int?> _summarizeInSessionDir(
+   String stageDir,
+   String stageAbs,
+   String dir, {
++  int? linkCount,
+   required AnalysisSessions sessions,
+   required StringSink errSink,
+   required fs.ResourceProvider resourceProvider,
+@@ -875,6 +879,9 @@ Future<int?> _summarizeInSessionDir(
+   }
+   // Any other request opens its package anew.
+   await taken?.dispose();
++  // Too few files for a session: the answer below would be the same null,
++  // after rewriting and parsing every argument (6 % of a deep request).
++  if (linkCount != null && linkCount < sessions.minFiles) return null;
+   String move(String field) {
+     for (final from in {stageDir, stageAbs}) {
+       if (field == from) return dir;
