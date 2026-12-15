@@ -2279,6 +2279,10 @@ The `e2e/` directory holds working workspaces, each with its own tests:
 | `e2e/multi_window_example` | Multi-window macOS and multi-scene iOS with `FlutterEngineGroup`. |
 | `e2e/dual_hub` | Two pub hubs in one workspace that disagree on a package version. |
 
+Open-source apps built every week from the release archives, as a user builds them, with their overlays as worked
+migrations: [`real_apps/`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/tree/main/real_apps) (Wonderous for Android and iOS,
+DevTools for the web).
+
 [docs/TESTING.md](docs/TESTING.md) describes how the repository itself is tested, including the manual checks that need a display or a device.
 
 ## History and thanks

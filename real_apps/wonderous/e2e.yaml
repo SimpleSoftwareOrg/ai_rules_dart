@@ -1,0 +1,18 @@
+schema: mivr-e2e-spec/1
+# Wonderous, from the release archives (real_apps/README.md). Android on Linux, iOS on macOS. Each
+# host first writes its pin from the app's own Gradle or CocoaPods (what `flutter pub get` wrote is
+# there: app.yaml, `pub_get`), then builds the release and checks it.
+commands:
+  - name: android pin
+    os: [linux]
+    run: bazel run //:android_pin
+  - name: android release apk and app bundle, checked
+    os: [linux]
+    run: bazel test //:android_release_test //:android_release_bundle_test //:android_application_id_test --test_output=errors
+    min_tests_executed: 3
+  - name: ios pin
+    os: [macos]
+    run: bazel run //:apple_pin
+  - name: unsigned ios release app with its widget, checked
+    os: [macos]
+    run: bazel build -c opt --ios_multi_cpus=arm64 //:ios_release //:ios_release_check

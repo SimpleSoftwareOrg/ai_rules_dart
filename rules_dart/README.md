@@ -1280,6 +1280,10 @@ The [`e2e/`](e2e/) directory contains complete working examples:
 | [`ext_exemplar`](e2e/ext_exemplar/)                   | Native `code_assets` (sqlite3, webcrypto) and a pub cycle merged by `dart_package_member` |
 | [`link_hook`](e2e/link_hook/)                         | `record_use` and a package's `hook/link.dart` emitting a data asset via `dart_link_hook`  |
 
+Open-source apps built every week from the release archives, as a user builds them, with their overlays as worked
+migrations: [`real_apps/`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/tree/main/real_apps)
+(an Android and iOS app, and the DevTools web app).
+
 > **Note**: Only the `exe` and `aot-snapshot` compile modes cross-compile via
 > `--platforms`. `kernel` is a VM format that ignores target flags, and a JIT
 > snapshot is host-only, so a cross-configured `jit-snapshot` target fails

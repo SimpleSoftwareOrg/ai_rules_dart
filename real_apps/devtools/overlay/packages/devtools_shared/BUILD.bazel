@@ -1,0 +1,26 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+# The regular dependencies of pubspec.yaml.
+dart_library(
+    name = "devtools_shared",
+    package_name = "devtools_shared",
+    srcs = glob(["lib/**/*.dart"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "@deps//:args",
+        "@deps//:collection",
+        "@deps//:dtd",
+        "@deps//:extension_discovery",
+        "@deps//:file",
+        "@deps//:meta",
+        "@deps//:path",
+        "@deps//:shelf",
+        "@deps//:sse",
+        "@deps//:unified_analytics",
+        "@deps//:vm_service",
+        "@deps//:web_socket_channel",
+        "@deps//:webkit_inspection_protocol",
+        "@deps//:yaml",
+        "@deps//:yaml_edit",
+    ],
+)

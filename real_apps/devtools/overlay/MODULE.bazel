@@ -1,0 +1,22 @@
+"""DevTools (flutter/devtools), built from the release archives of the rules.
+
+A pub workspace: the root pubspec.lock is the lock of every member, and each member under
+packages/ is a Bazel package with a library named after it. Everything here is new: the app's own
+files are not changed. The real-app gate (`bazel run //tools/real_apps -- devtools` in
+rules_flutter) appends the `archive_override` blocks of the two rule archives to this file.
+"""
+
+module(name = "devtools_real_app")
+
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "0.0.0", repo_name = "rules_dart")
+
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.toolchain(flutter_version = "3.47.7")
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+)
+use_repo(flutter, "deps", "flutter_toolchains", "flutter_web_sdk")
+
+register_toolchains("@flutter_toolchains//:all")

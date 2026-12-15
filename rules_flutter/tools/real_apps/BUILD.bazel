@@ -1,0 +1,39 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
+dart_library(
+    name = "lib",
+    package_name = "real_apps",
+    srcs = glob(["lib/**/*.dart"]),
+    deps = [
+        "//tools/e2e_runner:lib",
+        "@tool_deps//:path",
+        "@tool_deps//:yaml",
+    ],
+)
+
+# The real-app gate (`real_apps/` at the repository root, `real-apps.yaml`):
+# `bazel run //tools/real_apps -- wonderous --archives=<dir>` fetches the app's
+# pinned commit into an empty directory, adds its overlay, writes the
+# `archive_override` blocks of the two release archives and runs its e2e.yaml
+# with the e2e runner.
+dart_binary(
+    name = "real_apps",
+    main = "bin/real_apps.dart",
+    deps = [
+        ":lib",
+        "//tools/e2e_runner:lib",
+        "@tool_deps//:args",
+        "@tool_deps//:path",
+    ],
+)
+
+dart_test(
+    name = "real_apps_test",
+    size = "small",
+    main = "test/real_apps_test.dart",
+    deps = [
+        ":lib",
+        "@tool_deps//:path",
+        "@tool_deps//:test",
+    ],
+)

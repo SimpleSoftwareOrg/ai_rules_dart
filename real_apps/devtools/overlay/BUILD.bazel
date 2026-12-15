@@ -1,0 +1,2 @@
+# The lock of the pub workspace (pubspec.yaml lists the members).
+exports_files(["pubspec.lock"])

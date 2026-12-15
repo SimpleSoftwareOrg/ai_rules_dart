@@ -13,6 +13,10 @@ extend-ignore-re = [
 ]
 
 [default.extend-words]
+# The app gskinner publishes as Wonderous (real_apps/wonderous at the
+# repository root), not a misspelling of "wondrous".
+Wonderous = "Wonderous"
+wonderous = "wonderous"
 # `mis-` as an English prefix — mis-filed, mis-merged, mis-keyed, mis-ordered.
 # typos splits on the hyphen and reports the prefix on its own.
 mis = "mis"
