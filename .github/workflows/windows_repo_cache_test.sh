@@ -26,6 +26,9 @@ grep -q 'continue-on-error: true' <<< "$restore" || bad "a failed restore fails 
 point="$(step "$ci" 'Point Bazel at the repository cache (Windows)')"
 grep -q "if: $cold\$" <<< "$point" || bad "Bazel is pointed at the cache outside Windows, or on a schedule or uncached run"
 grep -q 'common --repository_cache=D:/_bazel-repo' <<< "$point" || bad "Bazel is not pointed at D:/_bazel-repo"
+# Downloads only, in the shards and in the saver: extracted repositories would be reused unchecked (and were 4 GB).
+grep -q 'common --repo_contents_cache="$' <<< "$point" || bad "the shards keep extracted repositories in the cache"
+grep -q '^            common --repo_contents_cache=$' "$saver" || bad "the saver keeps extracted repositories in the cache"
 grep -q 'path: D:/_bazel-repo' <<< "$restore" || bad "the restore does not fill D:/_bazel-repo"
 ! grep -n 'actions/cache/save' "$ci" || bad "dart-ci.yaml saves a cache with actions/cache/save"
 # The shared test steps: setup-bazel keeps every cache but Bazel's own off (#372), Linux included.
