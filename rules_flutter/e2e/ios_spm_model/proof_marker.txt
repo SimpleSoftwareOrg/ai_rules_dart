@@ -1,0 +1,1 @@
+warm-tree proof marker: push 2 deletes it; the kept staged copy must lose it too
