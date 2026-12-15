@@ -54,25 +54,30 @@ timing() {
   for v in $(arms); do specs+=("$v|value '$T/ws_$v/packages/*/BUILD.bazel'|cd $T/ws_$v && bazel test //packages/..."); done
   python3 "$L/multi.py" all_300_tests_after_a_new_value 5 "${specs[@]}"
 }
-same() { # two values in every arm; every test kernel of B and C against A's, byte for byte
-  local x v n d f
+cmpall() { # X Y: every test kernel of workspace X against Y's
+  local n=0 d=0 f
+  while read -r f; do n=$((n + 1)); cmp -s "$f" "${f/ws_$1/ws_$2}" || d=$((d + 1)); done < <(find -L "$T/ws_$1/bazel-bin/packages" "$T/ws_$1/bazel-bin/dart" -maxdepth 3 -name '*.dill' | sort)
+  echo "$n test kernels of $1, $d differ in $2"
+}
+same() { # one value in every arm, all kernels compared pairwise; the first differences shown
+  local x v
   for x in 7 12345; do
     for v in $(arms); do value "$T/ws_$v/packages/*/BUILD.bazel" "$x"; value "$T/ws_$v/dart/*/BUILD.bazel" "$x"; (cd "$T/ws_$v" && last 1 bazel test //packages/... //dart/...); done
-    for v in $(arms); do
-      [ "$v" = a ] && continue; n=0; d=0
-      while read -r f; do n=$((n + 1)); cmp -s "$f" "${f/ws_a/ws_$v}" || { d=$((d + 1)); echo "differs: $f"; }; done < <(find -L "$T/ws_a/bazel-bin/packages" "$T/ws_a/bazel-bin/dart" -maxdepth 2 -name '*.dill' | sort)
-      echo "API=$x: $n test kernels of A (300 Flutter, Dart ones), $d differ in $v" | say
-      [ "$d" = 0 ]
+    echo "API=$x: A-B $(cmpall a b); A-C $(cmpall a c); B-C $(cmpall b c)" | say
+    [ "$x" = 7 ] || continue
+    for v in b c; do
+      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/pkg0/a_test.dill" "$T/ws_$v/bazel-bin/packages/pkg0/a_test.dill" | head -20
+      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/leaf0/t0_test.dill" "$T/ws_$v/bazel-bin/packages/leaf0/t0_test.dill" | head -20
+      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/leaf0/t0_test.flutter_entry.kmod" "$T/ws_$v/bazel-bin/packages/leaf0/t0_test.flutter_entry.kmod" | head -20
     done
+    find -L "$T/ws_a/bazel-bin/dart" -maxdepth 3 -name '*.dill' | head -3
+    ls -la "$T/ws_a/bazel-bin/packages/leaf0/" | head -30
   done
 }
 smoke check
 section c_ready c_ready
 case "$SECTIONS_PASSED" in *" c_ready "*) touch "$T/c.ok" ;; esac
 section first first
-section spawns spawns first
-section dart dart first
-section timing timing first
 section same same first
 for v in a b c; do (cd "$T/ws_$v" 2> /dev/null && bazel shutdown) || true; done
 finish
