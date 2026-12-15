@@ -34,6 +34,12 @@ IDE read:
   and builds the generating targets in the top-level configuration, so that
   rebuilding one of them after an input edit updates what the link names.
 
+A rule that returns the `FlutterApplicationInfo` of an application it wraps (as the
+iOS app wrappers of `flutter_ios_app` do) must take that application in an attribute
+named `application`: the aspect then gives the application's record. Through any
+other attribute it takes the rule for an application of its own, and fails on the
+attributes an application has (`defines`).
+
 A second aspect, `flutter_dev_packages`, names the packages below the app's
 `dev_dependencies`, so that the package config `flutter_dev` writes holds them
 as `pub get`'s does (`flutter_lints`, `flutter_test` and their closure).
@@ -114,18 +120,39 @@ def _stock_dev_info(target, ctx):
     seed = [app.kernel_dill] if _seeded(app) else []
     return struct(stock = stock, seed = seed, record = record)
 
+def _forwarded_application(ctx):
+    """The `application` this target passes its `FlutterApplicationInfo` on from, or None.
+
+    The iOS app wrappers (`flutter_ios_application`, `flutter_ios_model_application`) return the
+    provider of the application they wrap. They are not an application of their own: they have
+    none of its attributes (`defines`), and a second record under their label would make
+    `flutter_dev` refuse the app as having two applications below it.
+    """
+    dep = getattr(ctx.rule.attr, "application", None)
+    if type(dep) == "list":
+        # An attribute with a transition is a list.
+        dep = dep[0] if len(dep) == 1 else None
+    if type(dep) == "Target" and FlutterApplicationInfo in dep:
+        return dep
+    return None
+
 def _flutter_dev_files_aspect_impl(target, ctx):
     stock = []
     generated = []
     seed = []
     providers = []
 
-    # The application itself.
+    # The application itself. A wrapper that passes it on gives the record of the application below it,
+    # whose files reach the groups with the rest below (see `_forwarded_application`).
     if FlutterApplicationInfo in target:
-        app = _stock_dev_info(target, ctx)
-        stock.append(depset(app.stock))
-        seed.append(depset(app.seed))
-        providers.append(FlutterStockDevInfo(record = app.record))
+        forwarded = _forwarded_application(ctx)
+        if forwarded == None:
+            app = _stock_dev_info(target, ctx)
+            stock.append(depset(app.stock))
+            seed.append(depset(app.seed))
+            providers.append(FlutterStockDevInfo(record = app.record))
+        elif FlutterStockDevInfo in forwarded:
+            providers.append(forwarded[FlutterStockDevInfo])
 
     # Each generated source with the target that generates it, so the tool can rebuild that
     # target alone. A source two targets list is written twice, with the same content.
