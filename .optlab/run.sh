@@ -38,7 +38,15 @@ bazel_side() {
   run pin_check_warm bazel run //:android_pin -- --check
   echo "$DEP" >> "$G"
   run pin_after_edit bazel run //:android_pin; git diff --stat -- android_model.json
-  git diff -- android_model.json | grep "^[+-]" | grep -v "^+++\|^---" | head -40
+  git diff -- android_model.json > "$O/pin-edit.diff"; echo "pin diff: $(grep -c '^+[^+]' "$O/pin-edit.diff") lines added, $(grep -c '^-[^-]' "$O/pin-edit.diff") removed"
+  python3 - "$O/pin-edit.diff" <<'Q'
+import sys, collections
+add = collections.Counter(l[1:].strip() for l in open(sys.argv[1]) if l.startswith("+") and not l.startswith("+++"))
+rem = collections.Counter(l[1:].strip() for l in open(sys.argv[1]) if l.startswith("-") and not l.startswith("---"))
+moved = sum((add & rem).values()); print(f"lines only moved (removed and added again): {moved}; really new: {sum((add - rem).values())}; really gone: {sum((rem - add).values())}")
+for l in list((add - rem).elements())[:25]: print("  +", l[:150])
+for l in list((rem - add).elements())[:15]: print("  -", l[:150])
+Q
   run build_after_edit bazel build -c dbg --profile="$O/after-edit.json.gz" --execution_log_json_file=/tmp/x-dep_added.json //:android_apk
   python3 "$L/prof.py" "$O/after-edit.json.gz" --top 15
   unzip -l bazel-bin/android_apk.apk | grep -c "\.dex$"
