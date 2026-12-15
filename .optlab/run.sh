@@ -2,7 +2,8 @@
 # D2: (1) an aot-snapshot dart_binary carries the SDK's JIT runtime (dart, dartvm, dartdev, kernel service, platform
 # kernels) in its runfiles although dartaotruntime runs it alone: main against HEAD, which leaves them out; size, a copy of
 # the runfiles as a packaging step does, the program's output, the tests. (2) does the JIT VM pay at start for the kernel
-# service beside it?
+# service beside it? (3) the snapshot launcher looking in the runfiles tree first (branch v-launcher) against main's, for
+# aot and jit, with a tree and from a manifest alone. (4) what coverage adds per shard, on the nine patches of #377.
 set -euo pipefail
 export SECTION_LIMIT=600 SMOKE_LIMIT=900
 . "$HEAD/.optlab/lib.sh"
@@ -19,7 +20,11 @@ open(p, "w").write(s)
 PY
   (cd "$T/$n"; bz build --disk_cache="$T/dc" //bin:aot //bin:jit //bin:kernel)
 }
-first() { binws ba "$BASE"; binws bb "$HEAD"; }
+first() {
+  git -C "$HEAD" worktree add --detach "$T/r-launcher" origin/optlab/L3/v-launcher > /dev/null
+  git -C "$HEAD" worktree add --detach "$T/r-nine" origin/optlab/L3/all9 > /dev/null
+  binws ba "$BASE"; binws bb "$HEAD"; binws bc "$T/r-launcher"
+}
 runfiles() {
   local v d; for v in ba bb; do
     d=$(cd "$T/$v" && bazel cquery //bin:aot --output=files 2>/dev/null | grep '\.sh$' | head -1); d="$(cd "$T/$v" && bazel info execution_root 2>/dev/null)/$d.runfiles"
@@ -41,11 +46,45 @@ kservice() {
   echo 'void main() {}' > "$T/hello.dart"; HOME="$T" "$sdk/bin/dart" compile kernel "$T/hello.dart" -o "$T/hello.dill" > /dev/null
   python3 "$HEAD/.optlab/kservice.py" "$sdk" 20 "$T/hello.dill" "$dill" "$jit"
 }
-checks() { cd "$HEAD/rules_dart"; tests //dart/tests:dart_binary_test //dart/tests:aot_tools_test //dart/tests:compile_wrapper_test //dart/tests:kernel_test; }
-e2e() { cd "$HEAD/rules_dart/e2e/hello_world"; bz test --disk_cache="$T/dc" //:snapshot_run_test //:debug_info_inspect_test; grep '^Executed\|PASSED\|FAILED' "$LAST" | tee -a "$SUM"; }
+launcher() { # the launcher alone, run as bazel run runs it (cwd in its runfiles), and from a manifest alone
+  local v t d out; for v in ba bc; do for t in aot jit; do
+    d=$(find "$(cd "$T/$v" && bazel info output_path 2>/dev/null)" -type d -name "$t.sh.runfiles" | head -1)
+    echo "cd $d/_main && ${d%.runfiles}" > "$T/l-$v-$t"
+    out=$(bash "$T/l-$v-$t"); echo "$v $t from the tree prints $out" | tee -a "$SUM"
+    rm -rf "$T/mo-$v-$t"; mkdir -p "$T/mo-$v-$t"; cp "${d%.runfiles}" "$T/mo-$v-$t/$t.sh"; cp "${d%.runfiles}.runfiles_manifest" "$T/mo-$v-$t/$t.sh.runfiles_manifest"
+    out=$(cd "$T/mo-$v-$t" && env -u RUNFILES_DIR ./$t.sh); echo "$v $t from its manifest alone prints $out" | tee -a "$SUM"
+  done; done
+  python3 "$N" launcher_aot 30 2 "main=bash $T/l-ba-aot" "tree_first=bash $T/l-bc-aot"
+  python3 "$N" launcher_jit 30 2 "main=bash $T/l-ba-jit" "tree_first=bash $T/l-bc-jit"
+  python3 "$N" launcher_aot_manifest_only 20 2 "main=cd $T/mo-ba-aot && ./aot.sh" "tree_first=cd $T/mo-bc-aot && ./aot.sh"
+}
+covshards() {
+  local v; for v in ba bb bc; do (cd "$T/$v"; bazel shutdown); done
+  gen "$T/p20" "$T/r-nine" --libraries=20 --lines=5000 --package-test > "$OUT/logs/gen-p20.log" 2>&1 || { tail -50 "$OUT/logs/gen-p20.log"; return 1; }
+  cat >> "$T/p20/tests/BUILD.bazel" <<'B'
+
+[dart_test(
+    name = "small_%d" % n,
+    main = "test/small_test.dart",
+    shard_count = n if n > 1 else None,
+    tags = ["manual"],
+    deps = ["@pub_deps//:test", "//l0/p0_0"],
+) for n in [1, 2, 4, 8]]
+B
+  { echo "import 'package:test/test.dart';"; echo "import 'package:p0_0/x.dart' as x;"; echo "void main() {"; for i in $(seq 0 9); do echo "  test('c$i', () { expect(x.f($i), isA<int>()); });"; done; echo "}"; } > "$T/p20/tests/test/small_test.dart"
+  cd "$T/p20"; bz build --disk_cache="$T/dc" //tests:small_1 //tests:small_2 //tests:small_4 //tests:small_8
+  timeout 120 bazel coverage --nocache_test_results --instrumentation_filter='^//' //tests:small_2 > "$OUT/logs/cov-try.log" 2>&1 || { tail -60 "$OUT/logs/cov-try.log"; return 1; }
+  local t="--nocache_test_results --jobs=4"; c() { echo "cd $T/p20 && timeout 120 bazel coverage $t --instrumentation_filter=^// //tests:small_$1"; }; s() { echo "cd $T/p20 && bazel test $t //tests:small_$1"; }
+  python3 "$N" shards_test_nine 6 1 "s1=$(s 1)" "s2=$(s 2)" "s4=$(s 4)" "s8=$(s 8)"
+  python3 "$N" shards_coverage_nine 6 1 "s1=$(c 1)" "s2=$(c 2)" "s4=$(c 4)" "s8=$(c 8)"
+}
+checks() { local r; for r in "$HEAD" "$T/r-launcher"; do cd "$r/rules_dart"; tests //dart/tests:dart_binary_test //dart/tests:aot_tools_test //dart/tests:kernel_test; done; }
+e2e() { local r; for r in "$HEAD" "$T/r-launcher"; do cd "$r/rules_dart/e2e/hello_world"; bz test --disk_cache="$T/dc" //:snapshot_run_test //:debug_info_inspect_test; grep '^Executed\|PASSED\|FAILED' "$LAST" | sed "s|^|$r: |" | tee -a "$SUM"; done; }
 smoke first
 section runfiles runfiles
 section kservice kservice
+section launcher launcher
+section covshards covshards
 section tests checks
 section e2e e2e
 finish
