@@ -92,6 +92,58 @@ leak into a consumer graph:
 through a `local_path_override`, which supplies the version the source
 `MODULE.bazel` intentionally leaves out.
 
+## A released rules_flutter with a newer rules_dart
+
+MVS takes the highest `ai_rules_dart` that anybody in the graph asks for, so a
+project can get a `rules_flutter` release together with a `rules_dart` that
+is newer than its floor. The supported pairs: **each `rules_flutter` release
+works with every `rules_dart` of the same major whose version is at least the
+floor in its release notes** ("Requires `ai_rules_dart` X or newer"). For
+example, `rules_flutter` 1.x works with each `rules_dart` 1.y where y is at
+least that floor. Before 1.0 only the newest verified `rules_flutter` release
+at or above the floor below is tested; there is no promise for older 0.x pairs.
+
+CI tests the pair in both directions:
+
+- the new `rules_flutter` with the released `rules_dart`: the floor pull
+  request after each `rules_dart` release (`dart-floor-pr.yaml`);
+- the newest verified `rules_flutter` release with the new `rules_dart`: the
+  step "version skew" of Dart CI's job `quick-d`, on every change to
+  `rules_dart` (`.github/scripts/version_skew.sh`). It walks the releases
+  newest first and tests the first one that `release_check.sh` accepts (this
+  repository's own release, cut from `main`, its archive attested by the
+  release workflow); one that it refuses, such as one without its archive, is
+  passed over with a notice. When it refuses every release, or every one at or
+  above the floor, the step is red and lists the refusals. It checks that the downloaded archive has the
+  attested sha256, unpacks it, copies `e2e/smoke` and `e2e/hello_world` from
+  the release's tag, takes this checkout's `rules_dart` with
+  `--override_module`, and runs `bazel build --nobuild //...` in the first and
+  the `flutter_test` targets of the second. A release that was broken from the
+  start can be listed in the script's `SKIPPED`, with its reason. A call of
+  GitHub without an answer is made three times, then the step fails.
+
+### The floor
+
+`.github/version_skew_floor.txt` holds one version: the oldest `rules_flutter`
+release that must work with this `rules_dart`. The step never tests a release
+below it. When no release is at or above it, the step says that it is
+skipped because of the floor, and passes. The floor may be at most one minor
+above the newest verified release (after `rules_flutter` X.Y.Z, at most
+X.(Y+1).0, the next release); a higher floor is red. A new major of
+`rules_flutter` therefore needs its first release before the floor moves to
+it.
+
+When the step is red, the change to `rules_dart` removes or changes something
+that the released `rules_flutter` uses (a user would see
+`file '...' does not contain symbol '...'` in a module they did not write).
+Either keep the old name as a deprecated alias until the next major, or make
+it a deliberate breaking change: mark it as breaking, and raise the floor in
+the same pull request to the next `rules_flutter` version, which will work
+with it (one that is not released yet, at most one minor above the newest). The step is then skipped until that version is
+out. The releases go in this order: `rules_dart` first, then its floor pull
+request (`rules_flutter` requires the new `rules_dart`), then `rules_flutter`.
+Once that `rules_flutter` is released, the step tests it again.
+
 ## The version-floor trade-off
 
 Bazel's MVS picks the *maximum* of the versions in the graph, so a floor is a

@@ -2704,7 +2704,9 @@ jobs:
           grep -q "printed before hanging" "$log"
           grep -q "written to stderr before hanging" "$log"
           echo "OK: timed-out test's output reached its log"
-  # Quick checks, D: the hermetic canary of `expected-failure`, and `run-home`.
+  # Quick checks, D: the hermetic canary of `expected-failure`, `run-home`, and the version skew: the
+  # newest rules_flutter release with this rules_dart (its last step). The name stays as it was, so
+  # the keys in ci-inputs.json and runner-slots.json and the check names do not change.
   quick-d:
     needs: changes
     if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-d')
@@ -2751,6 +2753,21 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: rules_dart/e2e/run_home
         run: ./run_home_test.sh
+      # Bazel takes the highest version of a module that anybody asks for, so a project can get the last
+      # rules_flutter release with a newer rules_dart. This builds that pair: the newest release that
+      # release_check.sh accepts, at or above .github/version_skew_floor.txt, its archive, its
+      # e2e/smoke (`build --nobuild //...`) and e2e/hello_world (its flutter_test targets) from its tag,
+      # with this checkout's rules_dart. Red: give the old name an alias, or the change breaks
+      # rules_flutter and raises the floor (rules_flutter/docs/dependencies.md). The script's header
+      # has the details.
+      - name: version skew / the last rules_flutter release with this rules_dart
+        if: ${{ !cancelled() }}
+        working-directory: .
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: .github/scripts/version_skew.sh --work "$RUNNER_TEMP/version_skew"
   # Quick checks, F: the former `coverage` job (see `quick-a`).
   quick-f:
     needs: changes

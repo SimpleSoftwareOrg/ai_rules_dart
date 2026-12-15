@@ -338,6 +338,12 @@ repos:
         language: system
         files: ^\.github/(perf_gate_issue_test\.sh|scripts/perf_gate_issue\.sh)$
         pass_filenames: false
+      - id: version-skew-test
+        name: version skew (the rules_flutter release it picks) tests
+        entry: bash .github/version_skew_test.sh
+        language: system
+        files: ^\.github/(version_skew_test\.sh|version_skew_floor\.txt|scripts/version_skew\.sh)$
+        pass_filenames: false
       - id: perf-gate-history-test
         name: perf gate 61k history step tests
         entry: bash .github/perf_gate_history_test.sh
