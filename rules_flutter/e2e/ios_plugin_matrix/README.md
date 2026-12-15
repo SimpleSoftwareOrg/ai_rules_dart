@@ -64,14 +64,24 @@ bazel --max_idle_secs=60 build --platforms=@rules_flutter//flutter/platforms:ios
 The platform and CPU flags live in `run_matrix.py`, so the offline self-test
 sees the exact build command; `.bazelrc` and the workflow pass none.
 
+The device library's default outputs hold the archives of all of the plugin's own native code: its
+Swift, its Objective-C (`_<plugin>_apple_ios__objc`) and its local C-family targets, what an app links
+of it. Until #928 they held only the Swift, so a plugin whose Objective-C did not compile still built.
+
 `build_expected.json` names the builds that gate the step today. An entry maps
-a plugin to `ok` to require exit 0; any other value is a case-sensitive
+a plugin to `ok` to require exit 0; any other string is a case-sensitive
 substring of a compiler diagnostic such as `<file>:<line>:<col>: error:`,
 which requires a non-zero exit and rejects a Bazel `ERROR:` analysis refusal.
-Ten entries map to `ok` and require exit 0: `image_picker_ios` (POD-1 builds its
+An expected failure is `{"error": "<substring>", "issue": <number>}`: the build must fail with that
+diagnostic until the issue is fixed, and its line in the report names the issue; once it builds, the
+step fails until the entry is `ok` again.
+Nine entries map to `ok` and require exit 0: `image_picker_ios` (POD-1 builds its
 `image_picker_ios_objc` target alongside its Swift target), `firebase_core`,
-`firebase_auth`, `firebase_messaging`, `webview_flutter_wkwebview`, `url_launcher_ios`,
-`permission_handler_apple`, `google_sign_in_ios` (second app), `cloud_firestore` and `sentry_flutter`.
+`firebase_auth`, `webview_flutter_wkwebview`, `url_launcher_ios`,
+`permission_handler_apple`, `google_sign_in_ios` (second app), `sentry_flutter` and `stripe_ios`.
+`firebase_messaging` and `cloud_firestore` are expected failures of #929: their Objective-C uses
+`LIBRARY_NAME` and `LIBRARY_VERSION`, which their `Package.swift` defines in `cSettings`, and the
+model does not carry those settings yet.
 A failing build prints its command and the last 30 lines of its output.
 The other expected-ok plugins, `google_maps_flutter_ios` and `google_mlkit_commons`, have no
 `Package.swift` and are printed as `RECORD` without gating.

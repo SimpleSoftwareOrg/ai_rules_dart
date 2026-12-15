@@ -2,12 +2,18 @@
   "image_picker_ios": "ok",
   "firebase_core": "ok",
   "firebase_auth": "ok",
-  "firebase_messaging": "ok",
+  "firebase_messaging": {
+    "error": "FLTFirebaseMessagingPlugin.m:1171:10: error: unexpected '@' in program",
+    "issue": 929
+  },
   "webview_flutter_wkwebview": "ok",
   "url_launcher_ios": "ok",
   "permission_handler_apple": "ok",
   "google_sign_in_ios": "ok",
-  "cloud_firestore": "ok",
+  "cloud_firestore": {
+    "error": "FLTFirebaseFirestorePlugin.m:159:67: error: unexpected '@' in program",
+    "issue": 929
+  },
   "sentry_flutter": "ok",
   "stripe_ios": "ok"
 }

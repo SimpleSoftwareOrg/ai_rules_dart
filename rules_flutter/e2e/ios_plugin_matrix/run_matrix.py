@@ -3,7 +3,10 @@
 
 Reads the plugins ``expected.json`` records as ``ok`` and builds each spoke's
 device library for the iOS device platform; ``build_expected.json`` names the
-builds that are gated today, each by ``ok`` or a compile-error substring.
+builds that are gated today, each by ``ok``, a compile-error substring, or an
+expected failure ``{"error": <substring>, "issue": <number>}`` that names the
+open issue it waits on. The device library's default outputs hold the archives of
+all the plugin's own native code, Objective-C included (#928): what an app links.
 Each build also prints ``REPORT <plugin>: repositories=<n> actions=<n>``: the repositories it
 fetched and the actions it ran, or ``unmeasured`` where Bazel's output does not say.
 What the Linux side refuses, and where, is asserted by ``e2e.yaml``.
@@ -127,8 +130,8 @@ def run_bazel_cold(args: list[str], app_dir: str = ".") -> Outcome:
         shutil.rmtree(base, onerror=_force_remove)
 
 
-def load_json(path: Path, what: str) -> dict[str, str]:
-    """Read a JSON object of string values, naming the file on every failure."""
+def _read_object(path: Path, what: str) -> dict[str, object]:
+    """Read a non-empty JSON object with non-empty string keys, naming the file on every failure."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
@@ -137,12 +140,49 @@ def load_json(path: Path, what: str) -> dict[str, str]:
         raise SystemExit(f"run_matrix: {what} {path} is not valid JSON: {error}") from error
     if not isinstance(data, dict) or not data:
         raise SystemExit(f"run_matrix: {what} {path} must be a non-empty JSON object")
-    for key, value in data.items():
+    for key in data:
         if not isinstance(key, str) or not key:
             raise SystemExit(f"run_matrix: {what} {path} has an empty or non-string key")
+    return data
+
+
+def load_json(path: Path, what: str) -> dict[str, str]:
+    """Read a JSON object of string values, naming the file on every failure."""
+    data = _read_object(path, what)
+    for key, value in data.items():
         if not isinstance(value, str) or not value:
             raise SystemExit(f"run_matrix: {what} {path} entry {key!r} must be a non-empty string")
-    return data
+    return data  # type: ignore[return-value]
+
+
+def parse_build_expected(data: dict[str, object], where: str) -> tuple[dict[str, str], dict[str, int]]:
+    """Split build_expected.json into each plugin's expectation and the issue an expected failure waits on.
+
+    An entry is `"ok"`, a compile-error substring, or `{"error": <substring>, "issue": <number>}`:
+    a build that must fail until that issue is fixed. Its report names the issue.
+    """
+    gated: dict[str, str] = {}
+    issues: dict[str, int] = {}
+    for key, value in data.items():
+        if isinstance(value, str) and value:
+            gated[key] = value
+            continue
+        if isinstance(value, dict) and set(value) == {"error", "issue"}:
+            error, issue = value["error"], value["issue"]
+            if isinstance(error, str) and error and error != "ok" and type(issue) is int and issue > 0:
+                gated[key] = error
+                issues[key] = issue
+                continue
+        raise SystemExit(
+            f"run_matrix: {where} entry {key!r} must be \"ok\", a non-empty error substring, or "
+            '{"error": "<substring>", "issue": <issue number>}'
+        )
+    return gated, issues
+
+
+def load_build_expected(path: Path) -> tuple[dict[str, str], dict[str, int]]:
+    """Read build_expected.json: see `parse_build_expected`."""
+    return parse_build_expected(_read_object(path, "build_expected.json"), f"build_expected.json {path}")
 
 
 def compare(expected: str, outcome: Outcome) -> tuple[bool, str]:
@@ -225,12 +265,15 @@ def run_build(
     gated: dict[str, str],
     runner: Runner,
     check_gated: bool = True,
+    issues: dict[str, int] | None = None,
 ) -> list[Result]:
     """Build every expected-ok plugin for iOS, gating only the entries build_expected.json names.
 
     `check_gated` also fails a gated plugin that is not expected ok; with several apps the caller
-    checks the gated plugins against all of them (`unknown_gated`) and passes False.
+    checks the gated plugins against all of them (`unknown_gated`) and passes False. `issues` names
+    the open issue of each expected failure, which its result line repeats.
     """
+    issues = issues or {}
     plugins = [name for name, value in expected.items() if value == "ok"]
     results = []
     for plugin in plugins:
@@ -244,6 +287,13 @@ def run_build(
             results.append(Result(plugin, "RECORD", f"build {actual}"))
             continue
         ok, detail = compare(gated[plugin], outcome)
+        issue = issues.get(plugin)
+        if issue is not None:
+            detail = (
+                f"fails as expected until #{issue} is fixed"
+                if ok
+                else f"{detail} (expected failure of #{issue}: if it is fixed, map the plugin to \"ok\")"
+            )
         results.append(Result(plugin, "PASS" if ok else "FAIL", detail))
     if check_gated:
         results.extend(unknown_gated(plugins, gated))
@@ -400,6 +450,43 @@ def _self_test_apps_cases() -> tuple[list[str], int]:
     return errors, 5
 
 
+def _self_test_expected_failure_cases() -> tuple[list[str], int]:
+    """An expected failure names its issue, passes on its error and fails once the build is green."""
+    errors: list[str] = []
+    error = "Foo.m:3:1: error: unexpected '@' in program"
+    gated, issues = parse_build_expected(
+        {"alpha_plugin": {"error": error, "issue": 929}, "beta_plugin": "ok"}, "fixture"
+    )
+    if gated != {"alpha_plugin": error, "beta_plugin": "ok"} or issues != {"alpha_plugin": 929}:
+        errors.append(f"expected failure: parsed {gated} {issues}")
+    table = [
+        ("fails with its error", Outcome(1, error), "PASS", "fails as expected until #929 is fixed"),
+        ("now builds", Outcome(0, ""), "FAIL", "#929"),
+        ("fails another way", Outcome(1, "other.m:1:1: error: x"), "FAIL", "#929"),
+    ]
+    for name, outcome, want_status, want_detail in table:
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            results = run_build({"alpha_plugin": "ok"}, gated, lambda _args, o=outcome: o, False, issues)
+        if results[0].status != want_status or want_detail not in results[0].detail:
+            errors.append(f"expected failure: {name}: got {results[0]}")
+    for bad in (
+        {"error": error},
+        {"error": "ok", "issue": 929},
+        {"error": error, "issue": "929"},
+        {"error": "", "issue": 929},
+        {"error": error, "issue": 929, "note": "x"},
+        "",
+        7,
+    ):
+        try:
+            parse_build_expected({"alpha_plugin": bad}, "fixture")
+        except SystemExit:
+            continue
+        errors.append(f"expected failure: the malformed entry {bad!r} was accepted")
+    return errors, len(table) + 8
+
+
 def self_test() -> int:
     """Exercise the build comparisons with fake outcomes; no Bazel, network or workspace needed."""
     cases = [
@@ -420,6 +507,9 @@ def self_test() -> int:
     measure_failures, measure_case_count = _self_test_measure_cases()
     failures.extend(measure_failures)
     build_case_count += measure_case_count
+    failure_failures, failure_case_count = _self_test_expected_failure_cases()
+    failures.extend(failure_failures)
+    build_case_count += failure_case_count
     app_failures, app_case_count = _self_test_apps_cases()
     failures.extend(app_failures)
     build_case_count += app_case_count
@@ -450,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     if args.self_test:
         return self_test()
-    gated = load_json(BUILD_EXPECTED_PATH, "build_expected.json")
+    gated, issues = load_build_expected(BUILD_EXPECTED_PATH)
     bazel = run_bazel if args.shared else run_bazel_cold
     results: list[Result] = []
     ok_plugins: list[str] = []
@@ -458,7 +548,9 @@ def main(argv: list[str] | None = None) -> int:
         expected = load_json(ROOT / app_dir / "expected.json", f"{app_dir}/expected.json")
         ok_plugins.extend(name for name, value in expected.items() if value == "ok")
         results.extend(
-            run_build(expected, gated, lambda build, app=app_dir: bazel(build, app), check_gated=False)
+            run_build(
+                expected, gated, lambda build, app=app_dir: bazel(build, app), check_gated=False, issues=issues
+            )
         )
     results.extend(unknown_gated(ok_plugins, gated))
     return report(results, "build")

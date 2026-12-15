@@ -863,7 +863,8 @@ def _register_spm_plugin_analysis_tests(name):
             name = consumer_test_name,
             expected_header_basename = files.hdr_file,
             expected_module_name = "spm_objc_plugin_objc",
-            target_under_test = ":" + swift_target,
+            # A plugin with a local C-family target is a bundle over its `swift_library` (#928).
+            target_under_test = ":_%s__swift" % swift_target,
         )
         tests.extend([":" + objc_test_name, ":" + consumer_test_name])
 

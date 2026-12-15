@@ -144,7 +144,30 @@ flutter_apple_plugins_aggregator = rule(
 # A mixed plugin has two halves that cannot be each other's dep: the ObjC half
 # compiles against the Swift half's generated header, so the Swift half cannot
 # also depend on the ObjC implementation. The public target is therefore a
-# merge of both, carrying the same providers a single-layer plugin does.
+# merge of both, carrying the same providers a single-layer plugin does. A
+# pure-ObjC plugin, and a Swift plugin with a local C-family target, are the
+# same merge, so that building the public target compiles their ObjC (#928).
+
+def _own_link_archives(label, cc_info):
+    """The static libraries of `cc_info`'s link that targets of `label`'s package own.
+
+    An app that links the plugin links these archives, so building the public target builds them
+    too: the plugin's Objective-C (its `_<name>__objc` library, its local C-family targets) then
+    compiles on `bazel build` of the plugin and not only on an app's link (#928). Archives of other
+    packages (the Flutter engine, other plugins, SwiftPM packages) are left to their own targets.
+    """
+    archives = []
+
+    # lint-allow: depset-flatten one Apple plugin library's native link inputs, for the archives of its own package; not a Dart closure
+    for linker_input in cc_info.linking_context.linker_inputs.to_list():
+        owner = linker_input.owner
+        if owner.repo_name != label.repo_name or owner.package != label.package:
+            continue
+        for library in linker_input.libraries:
+            archive = library.static_library or library.pic_static_library
+            if archive:
+                archives.append(archive)
+    return archives
 
 def _flutter_apple_plugin_bundle_impl(ctx):
     """Merge the Swift and ObjC halves into the public plugin target."""
@@ -164,9 +187,10 @@ def _flutter_apple_plugin_bundle_impl(ctx):
             swift_infos.append(dep[SwiftInfo])
         dep_files.append(dep[DefaultInfo].files)
 
+    cc_info = cc_common.merge_cc_infos(cc_infos = cc_infos)
     return [
-        DefaultInfo(files = depset(transitive = dep_files)),
-        cc_common.merge_cc_infos(cc_infos = cc_infos),
+        DefaultInfo(files = depset(_own_link_archives(ctx.label, cc_info), transitive = dep_files)),
+        cc_info,
         new_objc_provider(providers = objc_infos),
         SwiftInfo(direct_swift_infos = swift_infos),
         FlutterApplePluginInfo(
@@ -234,7 +258,9 @@ flutter_apple_plugin_bundle = rule(
         SwiftInfo,
         FlutterApplePluginInfo,
     ],
-    doc = "Merges the Swift and ObjC halves of a mixed Apple plugin " +
+    doc = "Merges the Swift and ObjC halves of an Apple plugin " +
           "into the public target's DefaultInfo, CcInfo, ObjcInfo, SwiftInfo and " +
-          "FlutterApplePluginInfo.",
+          "FlutterApplePluginInfo. Its default outputs also hold the static libraries of its link " +
+          "that targets of its own package own, so `bazel build` of the plugin compiles all of its " +
+          "native sources, as an app's link does.",
 )
