@@ -19,7 +19,6 @@ setup() {
   sudo apt-get update -qq > /dev/null 2>&1 || true
   last 3 sudo apt-get install -y -qq xvfb strace clang cmake ninja-build pkg-config g++ libgtk-3-dev liblzma-dev libegl1 libgles2 libgl1-mesa-dri
   echo "apt: $((SECONDS - t)) s"; t=$SECONDS
-  return 0  # round 2 needs no stock SDK
   git clone -q --depth 1 -b 3.47.7 https://github.com/flutter/flutter.git "$F"
   flutter config --no-analytics > /dev/null 2>&1 || true; flutter --disable-analytics > /dev/null 2>&1 || true
   last 3 flutter --version; last 3 flutter precache --linux; echo "Flutter: $((SECONDS - t)) s"
@@ -92,10 +91,34 @@ for v in ("P", "B", "F", "FN", "FC"):
 Q
 }
 
+after() {
+  (Xvfb :99 -screen 0 1280x1024x24 > /dev/null 2>&1 &) ; sleep 2
+  cd "$W"; local i t0 t1 OB; OB=$(bazel info output_base 2> /dev/null)
+  local FD="[\"$RUNNER_TEMP/fd.sh\", \"run\", \"--bazel-target=//:app_linux\", \"--bazel-flutter=$F\", \"-d\", \"linux\", \"--machine\"]"
+  python3 "$L/hand.py" "$O" 1 "$W" "$FD" > /dev/null 2>&1 || true
+  : > "$O/after.txt"
+  for i in 1 2 3 4 5 6; do
+    touch /tmp/mark; sleep 1
+    python3 "$L/hand.py" "$O" 1 "$W" "$FD" > /tmp/h.txt 2>&1 || true; grep '^plain' /tmp/h.txt
+    if [ $i = 1 ]; then
+      echo "files the launch changed in the workspace (outside bazel-*):"; find "$W" -newer /tmp/mark -type f -not -path '*/bazel-*' 2> /dev/null | sed "s|$W/||" | head -30
+      echo "files the launch changed under the output base's execroot:"; find "$OB/execroot" -newer /tmp/mark -type f 2> /dev/null | sed "s|$OB/||" | head -20
+    fi
+    for v in after again; do
+      t0=$(date +%s.%N); bazel build -c dbg -- //:app_linux > /tmp/n.log 2>&1; t1=$(date +%s.%N)
+      echo "$v $(python3 -c "print(f'{$t1-$t0:.3f}')") $(grep -o 'Elapsed time: [0-9.]*' /tmp/n.log | grep -o '[0-9.]*$')" | tee -a "$O/after.txt"
+    done
+  done
+  bazel build -c dbg --explain="$O/explain.txt" --verbose_explanations -- //:app_linux > /dev/null 2>&1; head -20 "$O/explain.txt"
+  python3 "$L/hand.py" "$O" 1 "$W" "$FD" > /dev/null 2>&1 || true
+  bazel build -c dbg --explain="$O/explain2.txt" --verbose_explanations --profile="$O/after.json.gz" -- //:app_linux 2>&1 | tail -3; head -20 "$O/explain2.txt"
+  python3 "$L/prof.py" "$O/after.json.gz" --top 15 2>&1 | head -30 || true
+}
+
 smoke check
-# round 2 (round 1, run 49468280271: flutter_dev's own work is ~0.05 s; its no-op build with the aspect is 0.48-0.68 s
-# of Bazel's elapsed against 0.30 s for a plain no-op build): which flag costs what
+# round 3 (round 2, run 49469340080: flutter_dev's flags cost nothing, every no-op variant 0.24-0.25 s of Bazel's elapsed):
+# a no-op build right after a flutter_dev launch against one after a no-op, and what the launch changed
 section setup setup
-section first first_build setup
-section noop noop first
+section fdev fdev setup
+section after after fdev
 finish
