@@ -1,12 +1,14 @@
-"""E2e test: an iOS app with a plugin of its own workspace, built from a pinned model, on Flutter 3.47.7.
+"""E2e test: an iOS app with plugins of its own workspace, built from a pinned model, on Flutter 3.47.7.
 
-The project is what stock 3.47.7 made: `flutter create --platforms=ios`, a plugin of the workspace
+The project is what stock 3.47.7 made: `flutter create --platforms=ios`, two plugins of the workspace
 taken by `path:` (`plugins/path_greeter`, from `flutter create --template=plugin`, with Swift and an
-Objective-C file with a public header in one module) and one hosted plugin (`url_launcher`), in
+Objective-C file with a public header in one module; `plugins/umbrella_picker`, Objective-C laid out
+as file_picker's iOS side is, with a `framework module` map of its own that names its own umbrella
+header) and one hosted plugin (`url_launcher`), in
 CocoaPods mode (`enable-swift-package-manager: false`). `apple_model.json` is what CocoaPods computed
 for it, written by `bazel run //:apple_pin`; `ios/Podfile.lock` is the lock of that install.
 
-The path plugin's pod is a package of this repository: `plugins/path_greeter/BUILD.bazel` declares its
+A path plugin's pod is a package of this repository: `plugins/path_greeter/BUILD.bazel` declares its
 targets from the model, over the plugin's own files, so that an edit of one of them is an ordinary
 build. The hosted plugin's pod is fetched as `e2e/ios_pods` fetches its pods. `integration_test`, a
 plugin of the Flutter SDK the stock template lists under `dev_dependencies`, has its pod built from the

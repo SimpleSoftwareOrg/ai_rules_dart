@@ -1,0 +1,6 @@
+framework module umbrella_picker {
+  umbrella header "umbrella_picker-umbrella.h"
+
+  export *
+  module * { export * }
+}

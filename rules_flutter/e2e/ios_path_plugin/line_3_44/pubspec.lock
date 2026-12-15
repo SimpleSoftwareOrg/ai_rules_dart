@@ -251,6 +251,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.11"
+  umbrella_picker:
+    dependency: "direct main"
+    description:
+      path: "../plugins/umbrella_picker"
+      relative: true
+    source: path
+    version: "0.0.1"
   url_launcher:
     dependency: "direct main"
     description:
