@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # .github/runner-budget.sh: the most GitHub-hosted jobs this repository can run at once, worked out from its workflow files, against the
-# caps in .github/runner-budget.json (owner decision 2026-12-14: 60 Linux-side and 20 macOS jobs per repository; with three active
-# repositories the organization stays within 180 and 50). Each hosted job must take a job-level concurrency group with queue: max; a
+# caps in .github/runner-budget.json (owner decisions: 2026-12-14, 20 macOS jobs per repository; 2026-12-15, 120 Linux-side jobs, the
+# reservation of the other repositories having gone back to 60). Each hosted job must take a job-level concurrency group with queue: max; a
 # group runs one job at a time and a pending job holds no runner, so the distinct values of the groups bound the jobs at once. Prints
 # the arithmetic and exits 1 when a job is unbounded or a total is over its cap. Needs bash, jq and yq (mikefarah v4, on GitHub's
 # Ubuntu images). Run from anywhere inside the repository.

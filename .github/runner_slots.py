@@ -10,7 +10,14 @@
 
 A slot is a concurrency group: one job at a time, the next ones wait without a runner, also those of other runs. CI owns
 the slots `rb-ci-NN` and takes no other group, even an idle one: a release job or another workflow never waits behind a job
-of CI, and a re-run of a job, which keeps the plan of its first attempt, joins a slot of CI and nothing else.
+of CI.
+
+RELEASE SLOTS, the last `release` of the `own` slots in runner-slots.json. The runs that a release gate takes as proof (a
+nightly, a dispatch: PROOF) take only those, so they never wait behind the queue of pull requests. Other runs take the
+other slots and borrow the release slots that GitHub says are empty: into each, one job of at most `lend.minutes`. Such a job has a timeout of
+`lend.timeout` minutes when it is on a release slot (--write writes it), so a release waits at most that long for each
+job lent to a slot; two plans at the same moment can lend the same empty slot. A re-run keeps the plan of its first
+attempt, its slots and its timeouts.
 
 HOW THE CAP HOLDS, at every moment. A job's group is an entry of a list that stands in the workflow; the plan only says
 which. So whatever the plan answers, or when it dies, the group is one of that list, runner-budget.sh counts the list
@@ -42,6 +49,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(HERE, "runner-slots.json")
 WORKFLOWS = os.path.join(HERE, "workflows")
 PREFIX = "rb-ci-"
+PROOF = ("schedule", "workflow_dispatch")  # the runs that a release gate takes as proof: nightlies and dispatches
 GAP = 0.25  # minutes until the next job of a slot has its runner
 UNKNOWN = 10  # minutes of a slot that is in use by a job the plan knows nothing of
 RUNS = 10  # so many other runs a plan looks into, the oldest first
@@ -77,13 +85,41 @@ def title(job_id, job, row):
 
 
 def slot_names(table):
+    """The slots of CI, the release slots last: a plan names a slot by its index in this list."""
     return [f"{PREFIX}{i:02d}" for i in range(1, table["own"] + 1)]
+
+
+def release_slots(table):
+    return slot_names(table)[table["own"] - table.get("release", 0) :]
+
+
+def matrix_value(key):
+    return f"format('{{0}}', matrix.{key})" if key else "''"
+
+
+def timeout(job_id, key, table, limit):
+    """The timeout of a job on a slot: `lend.timeout` when a run that is no proof lent it a release slot, else `limit`."""
+    index = f"fromJSON(needs.changes.outputs.slots || '{{}}')['{job_id}'][{matrix_value(key)}]"
+    return (f"${{{{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && {index} >= {table['own'] - table['release']}"
+            f" && {table['lend']['timeout']} || {limit} }}}}")
+
+
+LENT = re.compile(r"\$\{\{ github\.event_name != 'schedule' && github\.event_name != 'workflow_dispatch' && fromJSON\(needs\.changes\.outputs\.slots \|\| '\{\}'\)\['[^']+'\]\[[^\]]*\] >= \d+ && (\d+) \|\| (.+) \}\}")
+
+
+def original(limit):
+    """The timeout of a job as its author wrote it, from what is in the workflow now."""
+    found = LENT.fullmatch(limit)
+    if found:
+        return found[2]
+    found = re.fullmatch(r"\$\{\{ *(.+?) *\}\}", limit)
+    return found[1] if found else limit
 
 
 def group(job_id, key, table):
     """The concurrency group of a job: the entry of the list that the plan names, the first one when it names none."""
     names = json.dumps([name.removeprefix("rb-") for name in slot_names(table)], separators=(",", ":"))
-    value = f"format('{{0}}', matrix.{key})" if key else "''"
+    value = matrix_value(key)
     return f"rb-${{{{ fromJSON('{names}')[fromJSON(needs.changes.outputs.slots || '{{}}')['{job_id}'][{value}]] || 'ci-01' }}}}"
 
 
@@ -112,8 +148,8 @@ def pool(workflows):
 
 def check(workflows, table):
     jobs, problems = pool(workflows)
-    if sorted(table) != ["jobs", "own"]:
-        problems.append(f"runner-slots.json has {sorted(set(table) - {'jobs', 'own'})}: CI takes only its own slots")
+    if not set(table) <= {"jobs", "own", "release", "lend"}:
+        problems.append(f"runner-slots.json has {sorted(set(table) - {'jobs', 'own', 'release', 'lend'})}: CI takes only its own slots")
     for workflow, names in jobs.items():
         known = table["jobs"].get(workflow, {})
         problems += [f"{workflow}: no minutes for '{n}' in runner-slots.json" for n in names if n not in known]
@@ -122,6 +158,9 @@ def check(workflows, table):
         for job_id, key in {(job_id, key) for job_id, key, _ in names.values()}:
             if workflows[workflow]["jobs"][job_id]["concurrency"] != {"group": group(job_id, key, table), "queue": "max"}:
                 problems.append(f"{workflow}: the group of {job_id} is not the one that --write writes")
+            limit = str(workflows[workflow]["jobs"][job_id].get("timeout-minutes", ""))
+            if table.get("release") and limit != timeout(job_id, key, table, original(limit)):
+                problems.append(f"{workflow}: the timeout of {job_id} is not the one that --write writes (the cap on a release slot)")
     return problems
 
 
@@ -151,32 +190,42 @@ def gate_problems(workflows):
 
 
 GATED = ("dart-ci.yaml", "flutter-ci.yaml", "dart-full.yaml", "flutter-full.yaml")  # the runs a release gate waits for
+RELEASES = ("dart-release.yaml", "flutter-release.yaml")  # the release itself, after its gate
 OUTSIDE = ("issues", "issue_comment", "pull_request", "pull_request_target", "discussion", "discussion_comment", "fork", "watch")
-BACKGROUND = ("schedule", "workflow_run")
+SHORT = 20  # minutes: a job that may share a group with the jobs of a release's proof runs ends within so many
 CALLER = re.compile(r"\$\{\{ startsWith\(github\.workflow, '([^']+)'\) && '([^']+)' \|\| '([^']+)' \}\}")
-TAG = re.compile(r"\$\{\{ github\.ref_type == 'tag' && '([^']+)' \|\| '([^']+)' \}\}")
+PROOF_GROUP = re.compile(r"\$\{\{ \(github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'\) && '([^']+)' \|\| '([^']+)' \}\}")
 
 
-def outside_problems(workflows):
-    """A release gate waits for its runs at most 350 minutes. So no group that a job of those runs takes may also take a job
-    that anyone can start (an issue, a pull request: the agent workflows, the commit message checks), a long agent run or
-    background work (a schedule, a workflow_run, a group that a job takes only when not on a tag): filling that group would
-    hold the release. CI's own jobs on pull requests are the exception: they are those runs, on the slots of CI."""
+def outside_problems(workflows, table=None):
+    """A release gate waits for its proof runs (a nightly or a dispatch of CI and Full: PROOF) at most 350 minutes. So no
+    group that a job of a proof run takes may also take a job that anyone can start (an issue, a pull request: the agent
+    workflows, the commit message checks), or background work (whatever starts it) that may take longer than SHORT
+    minutes by its timeout. The other runs of CI and Full themselves are the exception: on a release slot a job of theirs
+    has the cap of a lent job (check), and a plan lends only an empty slot."""
     def triggers(content):
         on = content.get("on", content.get(True)) or {}
         return set([on] if isinstance(on, str) else on)
 
-    def values(group, caller, tag):
+    def values(group, caller, proof):
         group = str(group)
         found = CALLER.fullmatch(group)
         if found:  # the group of a reusable workflow that tells its callers apart by name
             return {found[2] if caller.startswith(found[1]) else found[3]}
-        found = TAG.fullmatch(group)
-        if found:  # a job that takes a group of its own in a run on a tag
-            return {found[1] if tag else found[2]}
+        found = PROOF_GROUP.fullmatch(group)
+        if found:  # a job that takes a group of its own in a proof run
+            return {found[1] if proof else found[2]}
+        if "outputs.slots" in group:  # the slots of CI: a proof run takes the release slots, other runs any
+            names = {f"rb-{v}" for v in re.findall(r'"(ci-\d+)"', group)}
+            return set(release_slots(table)) & names if proof and table and table.get("release") else names
         if "${{" not in group:
             return {group}
-        return {f"rb-{v}" for v in re.findall(r'"(ci-\d+)"', group)} | set(re.findall(r"'(rb-[\w-]+)'", group)) | {group}
+        return set(re.findall(r"'(rb-[\w-]+)'", group)) | {group}
+
+    def bound(job):
+        limit = str(job.get("timeout-minutes", ""))
+        found = LENT.fullmatch(limit)
+        return int(found[1]) if found else int(limit) if limit.isdigit() else None
 
     called = {}
     for workflow, content in workflows.items():
@@ -184,11 +233,11 @@ def outside_problems(workflows):
             uses = str(job.get("uses", ""))
             if uses.startswith("./.github/workflows/"):
                 called.setdefault(uses.rsplit("/", 1)[1], []).append(workflow)
-    gated, outside = {}, {}
+    proof, others = {}, {}
     for workflow, content in workflows.items():
         for caller in called.get(workflow, [workflow]):
             name = str(workflows.get(caller, {}).get("name", caller))
-            on = triggers(workflows.get(caller, {}))
+            anyone = caller.startswith("agent-") or bool(triggers(workflows.get(caller, {})) & set(OUTSIDE))
             for job_id, job in (content.get("jobs") or {}).items():
                 concurrency = job.get("concurrency")
                 group = concurrency.get("group") if isinstance(concurrency, dict) else concurrency
@@ -196,15 +245,21 @@ def outside_problems(workflows):
                     continue
                 if caller in GATED:
                     for value in values(group, name, True):
-                        gated.setdefault(value, []).append(f"{workflow}#{job_id}")
-                    if TAG.fullmatch(str(group)):
-                        for value in values(group, name, False):
-                            outside.setdefault(value, []).append(f"{workflow}#{job_id} (not on a tag)")
-                elif caller.startswith("agent-") or on & set(OUTSIDE + BACKGROUND):
-                    for value in values(group, name, False):
-                        outside.setdefault(value, []).append(f"{workflow}#{job_id}")
-    return [f"the group {v} takes {', '.join(sorted(set(gated[v])))}, which a release gate waits for, and {', '.join(sorted(set(outside[v])))}, which anyone can start or which is background work: give these a group of their own"
-            for v in sorted(set(gated) & set(outside))]
+                        proof.setdefault(value, set()).add(f"{workflow}#{job_id}")
+                    continue
+                if caller in RELEASES:
+                    continue
+                limit = bound(job)
+                if anyone:
+                    why = "anyone can start it"
+                elif limit is None or limit > SHORT:
+                    why = f"background work without a timeout of at most {SHORT} minutes"
+                else:
+                    continue
+                for value in values(group, name, True) | values(group, name, False):
+                    others.setdefault(value, set()).add(f"{workflow}#{job_id} ({why})")
+    return [f"the group {v} takes {', '.join(sorted(proof[v]))} of a release's proof runs, and {', '.join(sorted(others[v]))}: give these a group of their own"
+            for v in sorted(set(proof) & set(others))]
 
 
 def foreign_problems(workflows):
@@ -237,6 +292,11 @@ def write(table):
             text, found = pattern.subn(lambda m: m[1] + group(job_id, key, table) + "\n", text, count=1)
             if found != 1:
                 return [f"{workflow}: no `group:` line found for {job_id}"]
+            if table.get("release"):
+                pattern = re.compile(rf"(\n  {re.escape(job_id)}:\n(?:(?!  \S).*\n)*?    timeout-minutes: )(.*)\n")
+                text, found = pattern.subn(lambda m: m[1] + timeout(job_id, key, table, original(m[2])) + "\n", text, count=1)
+                if found != 1:
+                    return [f"{workflow}: no `timeout-minutes:` line found for {job_id}"]
         with open(path, "w", encoding="utf-8") as out:
             out.write(text)
     return []
@@ -247,7 +307,8 @@ def save(table):
         f'    "{w}": {{\n' + ",\n".join(f"      {json.dumps(n)}: {json.dumps(j)}" for n, j in names.items()) + "\n    }" for w, names in table["jobs"].items()
     )
     with open(TABLE, "w", encoding="utf-8") as out:
-        out.write(f'{{\n  "own": {table["own"]},\n  "jobs": {{\n{body}\n  }}\n}}\n')
+        more = "".join(f'  "{key}": {json.dumps(table[key])},\n' for key in ("release", "lend") if key in table)
+        out.write(f'{{\n  "own": {table["own"]},\n{more}  "jobs": {{\n{body}\n  }}\n}}\n')
 
 
 def assign(work, loads, start):
@@ -285,18 +346,34 @@ def occupied(api, table, own_run):
                     left = minutes.get(member.get("job_name"), UNKNOWN)
                     # How long a running job has been at it is not in the answer: half of it is left, on average.
                     loads[g["group_name"]] = loads.get(g["group_name"], 0) + (left / 2 if member["status"] == "in_progress" else left)
-    return {name: loads.get(name, UNKNOWN) for name in names}
+    out = {name: loads.get(name, UNKNOWN) for name in names}
+    # The list of groups in use misses some that are: a plan lends a release slot only when GitHub says it is empty.
+    rel = release_slots(table)
+    with concurrent.futures.ThreadPoolExecutor(8) as threads:
+        for name, members in zip(rel, threads.map(lambda name: api(f"concurrency_groups/{name}?per_page=100")["group_members"], rel)):
+            out[name] = sum(minutes.get(m.get("job_name"), UNKNOWN) / (2 if m["status"] == "in_progress" else 1) for m in members)
+    return out
 
 
 def plan(workflow, event, table, run, occupancy):
     """The slots of a run as {job id: {matrix value: index in slot_names}}. `occupancy`: occupied(), None without an answer."""
     names = slot_names(table)
+    rel = release_slots(table)
+    own = names[: len(names) - len(rel)]
     busy = occupancy or {}
     jobs = table["jobs"][workflow]
     kind = event if event in ("push", "pull_request") else "nightly"
     # The jobs that this kind of run has come first, then the longest.
     work = sorted(jobs, key=lambda n: (jobs[n].get("only", kind) != kind, -jobs[n]["minutes"]))
-    chosen = assign([(n, jobs[n]["minutes"]) for n in work], {n: busy.get(n, 0) for n in names}, run)
+    lent = {}
+    if event not in PROOF and occupancy is not None and rel:
+        # Into each release slot that GitHub says is empty, one short job of this run, the longest of them first.
+        short = [n for n in work if jobs[n].get("only", kind) == kind and jobs[n]["minutes"] <= table["lend"]["minutes"]]
+        empty = sorted((n for n in rel if busy.get(n) == 0), key=lambda n: (rel.index(n) - run) % len(rel))
+        lent = dict(zip(short, empty))
+    slots = rel if event in PROOF and rel else own
+    chosen = assign([(n, jobs[n]["minutes"]) for n in work if n not in lent], {n: busy.get(n, 0) for n in slots}, run)
+    chosen.update(lent)
     out = {}
     for name, slot in chosen.items():
         out.setdefault(jobs[name]["job"], {})[jobs[name]["value"]] = names.index(slot)
@@ -304,7 +381,10 @@ def plan(workflow, event, table, run, occupancy):
 
 
 def gh_api(path):
-    done = subprocess.run(["gh", "api", f"repos/{os.environ['REPO']}/actions/{path}"], check=True, capture_output=True, text=True, timeout=20)
+    done = subprocess.run(["gh", "api", f"repos/{os.environ['REPO']}/actions/{path}"], capture_output=True, text=True, timeout=20)
+    if done.returncode and path.startswith("concurrency_groups/") and "HTTP 404" in done.stderr:
+        return {"group_members": []}  # a group without jobs
+    done.check_returncode()
     return json.loads(done.stdout)
 
 
@@ -398,6 +478,21 @@ def selftest():
     gates = lambda *jobs: gate_problems({w: {"jobs": {j: {"concurrency": {"group": g}} for x, j, g in jobs if x == w}} for w, _, _ in jobs})
     route = {"jobs": {"r": {"concurrency": {"group": "${{ startsWith(github.workflow, 'Agent') && 'rb-agent' || 'rb-tiny' }}"}}}}
     call = {"jobs": {"route": {"uses": "./.github/workflows/route.yaml"}}}
+    proof_group = "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}"
+    lend = {**table, "own": 5, "release": 2, "lend": {"minutes": 4, "timeout": 20}}
+    lent = lambda occupancy: plan("dart-ci.yaml", "pull_request", lend, 0, occupancy)
+    flows_lend = lambda: {w: {"jobs": {j: {**v, **({"concurrency": {"group": group(j, k, lend), "queue": "max"}} if "concurrency" in v else {})}
+                                         for j, v in flows()[w]["jobs"].items() for k in [{"t": "shard", "e": "leg"}.get(j)]}} for w in flows()}
+
+    def capped(limit):
+        w = flows_lend()
+        for jobs in w.values():
+            for j, v in jobs["jobs"].items():
+                if "concurrency" in v:
+                    v["timeout-minutes"] = timeout(j, {"t": "shard", "e": "leg"}.get(j), lend, limit)
+        return w if limit == "30" else w["dart-ci.yaml"]
+
+    bound_of = lambda w: int(LENT.fullmatch(w["jobs"]["t"]["timeout-minutes"])[1])
     side = lambda **more: outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full"}}, **call["jobs"]}}, "route.yaml": route, **more})
     cases = [
         ("as written", check(flows(), table) == []),
@@ -423,10 +518,25 @@ def selftest():
         ("an agent run in the group of Full", side(**{"agent-run.yaml": {"name": "Agent run", "jobs": {"a": {"concurrency": {"group": "rb-full"}}}}}) != []),
         ("a check of every pull request in the group of Full", side(**{"pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full"}}}}}) != []),
         ("a reusable workflow that gives an agent run the slot of Full", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-tiny"}}}}, "route.yaml": {"jobs": {"r": {"concurrency": {"group": "rb-tiny"}}}}, "agent-run.yaml": {"name": "Agent run", "jobs": call["jobs"]}}) != []),
-        ("a run on a tag takes a group of its own", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "${{ github.ref_type == 'tag' && 'rb-rel' || 'rb-full' }}"}}}}, "n.yaml": {"on": {"schedule": []}, "jobs": {"n": {"concurrency": {"group": "rb-full"}}}}}) == []),
-        ("a run on a tag in the group of background work", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full"}}}}, "n.yaml": {"on": {"schedule": []}, "jobs": {"n": {"concurrency": {"group": "rb-full"}}}}}) != []),
-        ("a tag's group that other runs of Full take too", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "${{ github.ref_type == 'tag' && 'rb-rel' || 'rb-full' }}"}}, "s": {"concurrency": {"group": "${{ github.ref_type == 'tag' && 'rb-full' || 'rb-rel' }}"}}}}}) != []),
-        ("a push-only workflow may share", side(**{"cache.yaml": {"on": {"push": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full"}}}}}) == []),
+        ("a proof run takes a group of its own", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": proof_group}}}}, "n.yaml": {"on": {"schedule": []}, "jobs": {"n": {"concurrency": {"group": "rb-full"}}}}}) == []),
+        ("a proof run in the group of background work", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full"}}}}, "n.yaml": {"on": {"schedule": []}, "jobs": {"n": {"concurrency": {"group": "rb-full"}}}}}) != []),
+        ("long work that only a dispatch starts, in the group of a proof run", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": proof_group}}}}, "perf.yaml": {"on": {"workflow_dispatch": {}}, "jobs": {"p": {"timeout-minutes": 360, "concurrency": {"group": "rb-release-full"}}}}}) != []),
+        ("long push work in the group of a proof run", side(**{"cache.yaml": {"on": {"push": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full"}}}}}) != []),
+        ("short push work may share", side(**{"cache.yaml": {"on": {"push": {}}, "jobs": {"c": {"timeout-minutes": 10, "concurrency": {"group": "rb-full"}}}}}) == []),
+        ("a short job that anyone can start may not", side(**{"pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"timeout-minutes": 5, "concurrency": {"group": "rb-full"}}}}}) != []),
+        ("a proof run takes only the release slots", {i for v in plan("dart-ci.yaml", "schedule", lend, 0, {}).values() for i in v.values()} <= {3, 4}),
+        ("a dispatch too", {i for v in plan("dart-ci.yaml", "workflow_dispatch", lend, 1, None).values() for i in v.values()} <= {3, 4}),
+        ("a pull request lends each empty release slot one short job", lent({"rb-ci-04": 0, "rb-ci-05": 0}) == {"t": {"1": 0, "2": 3}, "q": {"": 4}, "night": {"": 1}}),
+        ("not a busy one", lent({"rb-ci-04": 5, "rb-ci-05": 0}) == {"t": {"1": 0, "2": 4}, "q": {"": 1}, "night": {"": 2}}),
+        ("nor one that GitHub said nothing of", lent({}) == plan("dart-ci.yaml", "pull_request", lend, 0, {})),
+        ("no answer: no lending", all(i < 3 for v in plan("dart-ci.yaml", "pull_request", lend, 0, None).values() for i in v.values())),
+        ("a long job is never lent", lent({"rb-ci-04": 0, "rb-ci-05": 0})["t"]["1"] < 3),
+        ("the release slots in use", occupied(api({**answers, "concurrency_groups/rb-ci-04?per_page=100": {"group_members": [member("q", "in_progress")]}, "concurrency_groups/rb-ci-05?per_page=100": {"group_members": []}}), lend, 9)
+         == {"rb-ci-01": 10, "rb-ci-02": UNKNOWN, "rb-full-1": UNKNOWN, "rb-ci-04": 1.5, "rb-ci-05": 0}),
+        ("the cap of a lent job, as written", check(capped("30"), lend) == []),
+        ("a job on a release slot without the cap", any("the timeout of t" in p for p in check(flows_lend(), lend))),
+        ("the cap keeps the timeout its author wrote", original(timeout("t", "shard", lend, "matrix.timeout")) == "matrix.timeout" and original("${{ matrix.timeout }}") == "matrix.timeout"),
+        ("a lent job's cap is short", outside_problems({"dart-ci.yaml": capped("120")}) == [] and bound_of(capped("120")) == 20),
         ("gates of their own", gates(("dart-release.yaml", "gate", "a"), ("flutter-release.yaml", "gate", "b"), ("x.yaml", "y", "c")) == []),
         ("two gates in one group", gates(("dart-release.yaml", "gate", "a"), ("flutter-release.yaml", "gate", "a")) != []),
         ("the same gate before the tag", gates(("dart-release.yaml", "gate", "a"), ("dart-tag.yaml", "proof", "a")) == []),
@@ -469,7 +579,7 @@ def main():
         save(table)
     problems = write(table) if args.write else []
     every = load(sorted(f for f in os.listdir(WORKFLOWS) if f.endswith((".yaml", ".yml"))))
-    problems += [f"selftest: {name}" for name in selftest()] + pool(every)[1] + check(every, table) + gate_problems(every) + outside_problems(every) + foreign_problems(every)
+    problems += [f"selftest: {name}" for name in selftest()] + pool(every)[1] + check(every, table) + gate_problems(every) + outside_problems(every, table) + foreign_problems(every)
     print("\n".join("FAIL " + p for p in problems) or f"{sum(map(len, table['jobs'].values()))} jobs on {len(slot_names(table))} slots")
     if problems:
         print("To fix a group: python3 .github/runner_slots.py --write")
