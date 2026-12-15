@@ -302,6 +302,8 @@ def web_experiment_flags(enable_experiments):
 #   mode: A `web_build_mode` value.
 #   defines: Dart -D defines (user defines; mode and renderer defines are
 #       added by the actions to match each shipped program).
+#   define_files: Optional Files of `-DKEY=VALUE` lines (the app's version
+#       defines), which `web_template` reads before `defines`.
 #   renderer: Web renderer ("skwasm" or "canvaskit").
 #   web_compile_tool: Optional compile wrapper File (`web_template`), or None.
 #   web_compile_inputs: Additional input Files the wrapper needs.
@@ -394,6 +396,7 @@ def make_dart2wasm_request(compile, options, output_wasm, output_mjs, output_sou
         dump_info = False,
         source_maps = False,
         defines = compile.defines,
+        define_files = getattr(compile, "define_files", []),
         renderer = compile.renderer,
         output_wasm = output_wasm,
         output_mjs = output_mjs,
@@ -441,6 +444,7 @@ def make_dart2js_request(compile, options, renderer, output_dir):
         dump_info = options.dump_info,
         source_maps = options.source_maps,
         defines = compile.defines,
+        define_files = getattr(compile, "define_files", []),
         renderer = renderer,
         output_wasm = None,
         output_mjs = None,
@@ -489,6 +493,7 @@ def make_dart2js_cfe_request(compile, renderer, output_dir):
         dump_info = False,
         source_maps = False,
         defines = compile.defines,
+        define_files = getattr(compile, "define_files", []),
         renderer = renderer,
         output_wasm = None,
         output_mjs = None,
@@ -546,7 +551,13 @@ def _write_web_inputs_manifest(ctx, scope, compile_sources, allowed_reads):
 
 def _web_compile_direct_inputs(req, platform_dill):
     """The compiler action's direct inputs: entry point, package config, platform dill and sources."""
-    return [req.main_dart, req.package_config, platform_dill] + req.srcs + req.web_compile_inputs
+    return [req.main_dart, req.package_config, platform_dill] + req.srcs + req.web_compile_inputs + list(req.define_files)
+
+def _add_define_files(args, req):
+    """Appends `--define-file=` for each of `req.define_files`, which `web_template` turns into `-D`s in place."""
+    if req.define_files and req.web_compile_tool == None:
+        fail("a web compile with define files runs through `web_template`, which reads them")
+    args.add_all(req.define_files, format_each = "--define-file=%s")
 
 def _web_read_set(ctx, req, scope, platform_dill, transitive_inputs):
     """What a web compile reads, and where: its roots and its declared-inputs manifest.
@@ -697,6 +708,7 @@ def flutter_dart2wasm_action(ctx, req):
 
     args = _web_base_args(ctx, req, read_set, "wasm")
     _dart2wasm_compiler_args(args, req)
+    _add_define_files(args, req)
     for d in req.defines:
         args.add("-D" + d)
 
@@ -802,6 +814,7 @@ def flutter_dart2js_action(ctx, req):
     if req.renderer == "canvaskit":
         args.add("-DFLUTTER_WEB_USE_SKIA=true")
         args.add("-DFLUTTER_WEB_USE_SKWASM=false")
+    _add_define_files(args, req)
     for d in req.defines:
         args.add("-D" + d)
 
@@ -863,6 +876,7 @@ def flutter_dart2js_cfe_action(ctx, req):
     elif req.renderer == "skwasm":
         args.add("-DFLUTTER_WEB_USE_SKIA=false")
         args.add("-DFLUTTER_WEB_USE_SKWASM=true")
+    _add_define_files(args, req)
     for d in req.defines:
         args.add("-D" + d)
 
