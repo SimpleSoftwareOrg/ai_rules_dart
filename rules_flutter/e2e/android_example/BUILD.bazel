@@ -82,8 +82,8 @@ flutter_android_bundle(
 # `:app_release` carries the three release flags; `:app_release_plain` is the
 # same program with all three off, so the symbols test cannot pass vacuously.
 # `tree_shake_icons` defaults to True, so the twin turns it off explicitly to
-# carry the full MaterialIcons font. Each application has its own
-# `package_name` so two applications in one package do not share outputs.
+# carry the full MaterialIcons font. Both take the package name of
+# `pubspec.yaml`, as every application of the project does.
 # `//:app_release_apk` is the APK, `//:app_release_bundle` the app bundle,
 # `//:app_release_mapping` R8's mapping file, `//:app_release_debug_info` and
 # `//:app_release_obfuscation_map` the Dart symbols and the obfuscation map.
@@ -91,7 +91,6 @@ flutter_android_bundle(
 
 flutter_application(
     name = "app_flutter_release",
-    package_name = "android_example_release",
     srcs = ["lib/release_main.dart"],
     main = "lib/release_main.dart",
     obfuscate = True,
@@ -105,7 +104,6 @@ flutter_application(
 
 flutter_application(
     name = "app_flutter_release_plain",
-    package_name = "android_example_release_plain",
     srcs = ["lib/release_main.dart"],
     main = "lib/release_main.dart",
     obfuscate = False,

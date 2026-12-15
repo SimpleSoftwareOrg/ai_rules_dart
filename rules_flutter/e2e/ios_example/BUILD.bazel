@@ -108,10 +108,12 @@ flutter_ios_app(
 # conflict — which is exactly how this defect survived here until 2026-09.
 # Differing only in `minimum_os_version` does not work either: that attribute
 # is part of the configuration, so it separates the two into different output
-# directories where nothing can collide.
+# directories where nothing can collide. The package name is the pubspec's for
+# both, as for every application of a project, so a define sets the second's
+# program apart.
 flutter_application(
     name = "app_flutter_second",
-    package_name = "ios_example_second",
+    defines = ["IOS_EXAMPLE_SECOND_APP=true"],
     main = "lib/main.dart",
     min_os_version = IOS_MINIMUM_OS_VERSION,
     pub_packages = "@deps//packages",
@@ -131,11 +133,9 @@ flutter_ios_app(
 # `flutter run -t test_driver/app.dart` runs. It has no `package:` URI, so the
 # build and the dev loop both name it under the app scheme; hot reload and hot
 # restart of it, and of the sibling it imports by relative path, are what
-# main_outside_lib_e2e_test drives on the simulator. Its own `package_name`
-# keeps its outputs apart from `:app_flutter`'s, as `:app_flutter_second` does.
+# main_outside_lib_e2e_test drives on the simulator.
 flutter_application(
     name = "driver_flutter",
-    package_name = "ios_example_driver",
     srcs = ["test_driver/banner.dart"],
     main = "test_driver/app.dart",
     min_os_version = IOS_MINIMUM_OS_VERSION,
@@ -222,9 +222,8 @@ flutter_ios_app(
 # Release device framework (what a release engineer ships)
 #
 # A second application from the same main, assets and deps, with the release
-# flags on: `obfuscate`, `split_debug_info` and `tree_shake_icons`. It needs
-# its own `package_name` for the same reason `:app_flutter_second` does: two
-# applications in one package must not share outputs.
+# flags on: `obfuscate`, `split_debug_info` and `tree_shake_icons`, which set
+# its program apart from `:app_flutter`'s.
 #
 # The un-obfuscated twin exists so the release test's obfuscation check cannot
 # pass vacuously: the twin is built the same way except for `obfuscate`, and
@@ -233,7 +232,6 @@ flutter_ios_app(
 
 flutter_application(
     name = "app_flutter_release",
-    package_name = "ios_example_release",
     main = "lib/main.dart",
     min_os_version = IOS_MINIMUM_OS_VERSION,
     obfuscate = True,
@@ -248,7 +246,6 @@ flutter_application(
 
 flutter_application(
     name = "app_flutter_release_plain",
-    package_name = "ios_example_release_plain",
     main = "lib/main.dart",
     min_os_version = IOS_MINIMUM_OS_VERSION,
     pub_packages = "@deps//packages",

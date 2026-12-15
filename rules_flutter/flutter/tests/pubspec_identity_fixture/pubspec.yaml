@@ -1,0 +1,5 @@
+name: my_app
+environment:
+  sdk: ^3.5.0
+flutter:
+  default-flavor: dev

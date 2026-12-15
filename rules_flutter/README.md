@@ -247,7 +247,6 @@ load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
 
 flutter_application(
     name = "my_app",
-    package_name = "my_app",
     main = "lib/main.dart",
     srcs = glob(["lib/**/*.dart"]),
     pubspec_srcs = glob(["assets/**"]),
@@ -268,11 +267,10 @@ When tests import the app, as `flutter create`'s `test/widget_test.dart` imports
 ```starlark
 flutter_library(name = "lib", package_name = "my_app", srcs = glob(["lib/**/*.dart"]), deps = ["@deps//:flutter"])
 
-flutter_application(name = "my_app", package_name = "my_app", main = "lib/main.dart", deps = [":lib"])
+flutter_application(name = "my_app", main = "lib/main.dart", deps = [":lib"])
 
 flutter_test(
     name = "widget_test",
-    package_name = "my_app",
     main = "test/widget_test.dart",
     deps = [":lib", "@deps//:flutter", "@deps//:flutter_test"],
 )
@@ -282,7 +280,7 @@ The library owns `lib/main.dart`, and the app takes its `main` from the library:
 
 Three attributes deserve a note:
 
-- `package_name` must match the `name:` field in `pubspec.yaml`. Hot reload and code generation both rely on it.
+- `package_name` is the `name:` field of `pubspec.yaml`, as for `flutter build`: in a project of a `flutter.pub` lock, an app, web app or test takes it from there, and another value fails. A `flutter_library` still names it. Outside such a project it defaults to the target's name (a test must set it).
 - `pubspec_srcs` lists the files `pubspec.yaml` names: its assets, fonts and shaders. The pubspec says what the bundle holds, as it does for `flutter build`, including the Material icon font when it sets `uses-material-design: true`. See [Assets](#assets).
 - `NOTICES` holds the project's own licence as stock's does: for an app, web app or test in a project's package whose `pubspec` is that package's `pubspec.yaml`, the project's `NOTICES` or `LICENSE` file (the tool's `LicenseCollector` looks for them in that order) is staged with the files the pubspec names.
 - The package config the bundle reads holds the packages of the project's lock that its regular dependencies reach (`@<hub>//packages:main`): the `flutter.pub` hub whose lock is in the target's package or the nearest enclosing one, or else the hub the first of `deps` from one comes from. Dev dependencies are left out unless `deps` reach them, so building an app fetches and analyses no dev-only package, and `NOTICES` holds no dev-only package's licence. `pub_packages` overrides it: `@<hub>//packages` is every package of the lock, as `pub get` writes the package config, for a `NOTICES` with the dev dependencies' licences too, as stock's. An app with no package from a hub gets the packages of `deps`; then a regular dependency the pubspec names that `deps` do not reach fails the build, naming the target and the package to add to `deps`.
@@ -1495,7 +1493,7 @@ Unlike the other platforms, the web macro takes `main` and `deps` directly rathe
 
 | Attribute | Description |
 |---|---|
-| `package_name` | The Dart package name, same as `pubspec.yaml`. Required. |
+| `package_name` | The Dart package name. Defaults to the pubspec's name, as on `flutter_application`. |
 | `deps` | `dart_library` or `flutter_library` targets. Required. |
 | `main` | The entry point. Defaults to `"lib/main.dart"`. It can sit outside the package's `lib/`; list any file it imports by relative path in `srcs`. |
 | `pubspec`, `pubspec_srcs`, `pub_packages` | As on `flutter_application`. `pubspec` defaults to the package's `pubspec.yaml`, and the macro adds the files under `web/` to `pubspec_srcs`. See [Assets](docs/assets.md). |
@@ -1701,7 +1699,7 @@ flutter_application(
 | Attribute | Description |
 |---|---|
 | `main` | The entry point. Required. It can sit outside the package's `lib/`, as `flutter run -t` allows: `test_driver/app.dart`, say. See [Hot reload and hot restart](#hot-reload-and-hot-restart). A `main` that a library in `deps` lists in its `srcs` (all of `lib/` in one `flutter_library`) is that library's: the app compiles it once, in the library. |
-| `package_name` | The Dart package name, the same as `pubspec.yaml`'s `name:`. Required. It keys the compiled libraries under stable `package:` URIs, which hot reload matches against, and resolves `package:<self>/...` imports. |
+| `package_name` | The Dart package name. Defaults to the pubspec's name: in a project of a `flutter.pub` lock whose `pubspec` is the package's own, the `name:` of `pubspec.yaml`, and another value fails, naming both; elsewhere the target's name. It keys the compiled libraries under stable `package:` URIs, which hot reload matches against, and resolves `package:<self>/...` imports. |
 | `srcs` | Other Dart sources in the app package, including generated ones. List here any file a `main` outside `lib/` imports by relative path. |
 | `deps` | `dart_library` or `flutter_library` targets. |
 | `pubspec` | The app's `pubspec.yaml`, which says what the asset bundle holds. Its directory is the project directory. Defaults to the package's `pubspec.yaml`. See [Assets](docs/assets.md). |
@@ -1710,7 +1708,7 @@ flutter_application(
 | `asset_transformers` | The executables run for the pubspec's asset `transformers`, each mapped to the package name the pubspec gives: `{":binary": "package"}`. |
 | `build_name`, `build_number` | `--build-name` and `--build-number`; by default the pubspec's `version`. The flags `--@rules_flutter//flutter:build_name` and `build_number` win over them. They reach `version_file`, the `version.json` of Linux and web bundles and the Android app (`flutter_android_app`), not yet the iOS, macOS or Windows packaging. See [App version](#app-version). |
 | `flavor` | The application flavor, e.g. `"dev"` or `"prod"`. Sets `FLUTTER_APP_FLAVOR` and bundles the pubspec's assets for that flavor, as `flutter build --flavor` does. Default `""` (no flavor). |
-| `default_flavor` | Repeats the pubspec's `default-flavor`. Used as the flavor only when `flavor` is unset; an explicit `flavor` wins. rules_flutter does not check it against the pubspec. Default `""`. |
+| `default_flavor` | The flavor when `flavor` is unset; an explicit `flavor` wins. Defaults to the pubspec's `flutter: default-flavor:` in a project of a `flutter.pub` lock whose `pubspec` is the package's own, where another value fails and `""` written out builds without a flavor. Elsewhere default `""`. |
 | `native_deps` | Shared libraries to bundle for `dart:ffi`. |
 | `defines` | Dart environment defines, the `-D` flags. |
 | `dart_defines` | A `dart_defines` target: Dart environment defines from `.json`/`.env` files, `-D` flagfiles and values. See *Defines files and `dart_defines`* below. |
@@ -1751,7 +1749,7 @@ The flavor is set by the `flavor` attribute only: declaring `FLUTTER_APP_FLAVOR`
 
 On Android the variant of `flutter_android_app` must be one of the application's flavor (`variant = "devRelease"` for `flavor = "dev"`): a variant of another flavor, or a flavored variant with an application without `flavor`, fails the build; a flavored application with a variant without flavors prints a warning. [Variants and flavors](docs/android-model.md#variants-and-flavors) says how, and has a loop that declares the targets of every flavor for Android and iOS.
 
-`default_flavor` repeats the `default-flavor` of the application's `pubspec.yaml`, which Bazel cannot read. When `flavor` is unset, the application behaves exactly as if `flavor` were the `default_flavor` value; an explicit `flavor` wins, whatever `default_flavor` holds. rules_flutter does not check that `default_flavor` agrees with the pubspec, so keep the two in step. The flavor rules above apply to the effective flavor.
+`default_flavor` is the `default-flavor` of the application's `pubspec.yaml`, the flavor `flutter build` and `flutter run` build without `--flavor`. In a project of a `flutter.pub` lock whose `pubspec` is the package's own, `flutter_application` and `flutter_web_app` read it from the pubspec, so nothing is written in the BUILD file; a `default_flavor` with another value fails, naming both, and `default_flavor = ""` written out builds without a flavor, which stock cannot. Elsewhere (a project outside a lock, a `pubspec` of another package) the attribute is the only source, as before. When `flavor` is unset, the application behaves exactly as if `flavor` were the `default_flavor` value; an explicit `flavor` wins, whatever `default_flavor` holds. The flavor rules above apply to the effective flavor.
 
 **Defines from the command line.** The repeatable flag `--@rules_flutter//flutter:extra_dart_defines=KEY=VALUE` adds a define to every Dart compile: native kernel, `flutter_test`, dart2wasm, and dart2js. Each occurrence of the flag is one define, so values may contain commas. When a key is set both by the flag and by the `defines` attribute, the flag wins. Reserved defines (`dart.vm.*`, `dart.library.*`, `dart.tool.*`, `flutter.*`) are set by the build and SDK and cannot be passed.
 
@@ -1813,7 +1811,7 @@ flutter_test(
 )
 ```
 
-It takes the compile attributes of `flutter_application` (`main`, `srcs`, `deps`, `defines`, `package_name`, `language_version`), its bundle attributes (`pubspec`, `pubspec_srcs`, `pub_packages`, `asset_transformers`, `build_name`, `build_number`), and `test_assets`, plus the usual `data` and `env`. Unlike `flutter_application`, it takes `pubspec` only when you set it; without one, the test's bundle holds only what the packages of its `deps` contribute. Values in `env` are literal; there is no `$(location)` expansion.
+It takes the compile attributes of `flutter_application` (`main`, `srcs`, `deps`, `defines`, `package_name`, `language_version`; `package_name` defaults to the pubspec's name in a project of a `flutter.pub` lock, as there, and is required elsewhere), its bundle attributes (`pubspec`, `pubspec_srcs`, `pub_packages`, `asset_transformers`, `build_name`, `build_number`), and `test_assets`, plus the usual `data` and `env`. Unlike `flutter_application`, it takes `pubspec` only when you set it; without one, the test's bundle holds only what the packages of its `deps` contribute. Values in `env` are literal; there is no `$(location)` expansion.
 
 `enable_impeller = True` renders with Impeller in `flutter_tester`, as `flutter test --enable-impeller` does, instead of software Skia. A test that draws a shader SkSL cannot compile needs it, and so does a golden meant to match an Impeller device. Shaders are compiled for `flutter_tester` either way, as `flutter test` compiles them.
 
@@ -2007,7 +2005,7 @@ The bundle id defaults to `com.example.<package path>.<name>.<label hash>` — t
 | `deps` | `dart_library`, `flutter_library`, or `flutter_plugin` targets (`@deps//:flutter`, `@deps//:flutter_test`, `@deps//:integration_test`, or application libraries and plugins). |
 | `pubspec`, `pubspec_srcs`, `pub_packages` | The app's `pubspec.yaml`, the files it names, and the packages of the lock, as on `flutter_application`; `pubspec` is not defaulted here. See [Assets](docs/assets.md). |
 | `flavor` | Application flavor (`"dev"`, `"prod"`, etc.). Sets `FLUTTER_APP_FLAVOR` and bundles the pubspec's assets for that flavor. Defaults to `""` (no flavor). |
-| `package_name` | Dart package name matching `pubspec.yaml`. |
+| `package_name` | Dart package name. Defaults to the pubspec's `name:` in a project of a `flutter.pub` lock (another value fails, unless `pubspec` names another package's file), else to the target's name. |
 | `compiler` | Web compiler (`"dart2js"` or `"dart2wasm"`). Defaults to `"dart2js"`. |
 | `renderer` | Web renderer (`"canvaskit"` or `"skwasm"`). Defaults to matching `compiler`. |
 | `gtk_app_id` | Linux GTK application identifier (`platform = "linux"`). Defaults to `"com.example.flutter_integration_test"`. |

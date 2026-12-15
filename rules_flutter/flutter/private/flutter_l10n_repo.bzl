@@ -7,7 +7,8 @@ declares, and the lock's `path:` packages) it declares
 `@flutter_projects`, whose `index.bzl` holds each project's entry by Bazel
 package for the macros (`flutter_gen_l10n.bzl`), written by
 `@flutter_projects_scan`: rules_dart's facts
-(`projects_facts`: the pubspec's name and language version, the licence file)
+(`projects_facts`: the pubspec's name and language version, the licence file),
+the pubspec's `flutter: default-flavor:` (`default_flavor`, `""` for none)
 and, for a project with an `l10n.yaml`, the files gen-l10n will write, by path
 under the project, and the files it reads. Every pubspec, every `l10n.yaml`
 and every `.arb` file is read through the pinned `yaml2json`, a process for
@@ -140,13 +141,20 @@ _IMPORTED = ("flutter", "flutter_localizations", "intl")
 def _hub_deps(hub, hub_packages):
     return "[%s]" % ", ".join(["Label(%r)" % ("@%s//:%s" % (hub, p)) for p in _IMPORTED if p in hub_packages])
 
-def _entry(info, facts, outputs = [], srcs = [], error = "", package = "", analysis_options = False):
-    # rules_dart's project facts, and what gen-l10n writes and reads.
+def _default_flavor(spec):
+    """The pubspec's `flutter: default-flavor:`, the flavor `flutter build` builds without `--flavor`; `""` for none."""
+    flutter = spec.get("flutter") if type(spec) == "dict" else None
+    value = flutter.get("default-flavor") if type(flutter) == "dict" else None
+    return value if type(value) == "string" else ""
+
+def _entry(info, facts, spec, outputs = [], srcs = [], error = "", package = "", analysis_options = False):
+    # rules_dart's project facts, the Flutter ones (`default_flavor`), and what gen-l10n writes and reads.
     # `hubs`: each hub of the project's lock, in declaration order, as its
     # canonical repository name and the packages the generated files import
     # from it; a target takes the one its own `deps` come from (`l10n_attach`).
     hubs = ["(Label(%r).repo_name, %s)" % ("@%s//:flutter" % hub, _hub_deps(hub, info["hub_packages"])) for hub in info["hubs"]]
-    return project_struct(facts, "    outputs = %r,\n    srcs = %r,\n    error = %r,\n    package = %r,\n    analysis_options = %r,\n    hubs = [%s],\n" % (
+    return project_struct(facts, "    default_flavor = %r,\n    outputs = %r,\n    srcs = %r,\n    error = %r,\n    package = %r,\n    analysis_options = %r,\n    hubs = [%s],\n" % (
+        _default_flavor(spec),
         outputs,
         srcs,
         error,
@@ -169,7 +177,7 @@ def _l10n_plan(project_dir, info, found, config):
     if not generate and not info["is_root"]:
         # A dependency's localizations are its own: the tool generates only
         # the project it builds and the members of its workspace.
-        return struct(entry = _entry(info, facts))
+        return struct(entry = _entry(info, facts, spec))
 
     arb_dir = _option(config, "arb-dir", "lib/l10n")
     output_dir = _option(config, "output-dir", arb_dir)
@@ -177,7 +185,7 @@ def _l10n_plan(project_dir, info, found, config):
     if arb_dir == None or output_dir == None or output_file == None:
         # A value of the wrong type. The action still runs, so the tool
         # reports it in its own words.
-        return struct(entry = _entry(info, facts, outputs = ["lib/l10n/app_localizations.dart"], package = str(spec.get("name", ""))))
+        return struct(entry = _entry(info, facts, spec, outputs = ["lib/l10n/app_localizations.dart"], package = str(spec.get("name", ""))))
     for key, value, under in (
         ("arb-dir", config.get("arb-dir"), ""),
         ("output-dir", config.get("output-dir"), ""),
@@ -186,11 +194,11 @@ def _l10n_plan(project_dir, info, found, config):
     ):
         error = l10n_path_error(key, value, under)
         if error:
-            return struct(entry = _entry(info, facts, error = error))
+            return struct(entry = _entry(info, facts, spec, error = error))
     for what, rel in (("arb-dir", arb_dir), ("output-dir", output_dir)):
         boundary = _package_boundary(project_dir, rel)
         if boundary:
-            return struct(entry = _entry(info, facts, error = (
+            return struct(entry = _entry(info, facts, spec, error = (
                 "l10n.yaml: `%s: %s` is inside %s, which holds a BUILD file and so is a Bazel package of its own; " +
                 "gen-l10n reads and writes the project's own package. Remove that BUILD file."
             ) % (what, rel, boundary)))
@@ -237,6 +245,7 @@ def _l10n_entry(rctx, project_dir, info, found, plan, arbs, decoded):
     return _entry(
         info,
         found.facts,
+        found.spec,
         outputs = sorted(outputs),
         srcs = srcs,
         package = str(found.spec.get("name", "")),
@@ -275,7 +284,7 @@ def _flutter_project_index_scan_impl(rctx):
         l10n = found[p].dir.get_child("l10n.yaml")
         rctx.watch(l10n)
         if found[p].spec == None or not l10n.exists:
-            entries[p] = _entry(infos[p], found[p].facts)
+            entries[p] = _entry(infos[p], found[p].facts, found[p].spec)
         else:
             with_l10n.append(p)
     configs = yaml_to_json_batches(rctx, [found[p].dir.get_child("l10n.yaml") for p in with_l10n], [(p + "/" if p else "") + "l10n.yaml" for p in with_l10n])
