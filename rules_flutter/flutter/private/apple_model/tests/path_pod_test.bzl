@@ -100,9 +100,9 @@ def _refusals_test_impl(ctx):
     plan = plan_pin("pin", "//:apple_model.json", _model(plugin_dir = "abs:/ws/app/../app_plugins/local_plugin"), struct(repo = "", package = "", workspace = "/ws"))
     asserts.true(env, "outside the app's directory, and the pin wrote it as a path of this machine (abs:)" in plan.unusable, plan.unusable)
 
-    # Another kind of pub source than hosted, path and git.
-    plan = plan_pin("pin", "//:apple_model.json", _model(plugin_source = "sdk"), app)
-    asserts.true(env, "the plugin local_plugin is a sdk dependency of the app." in plan.unusable, plan.unusable)
+    # Another kind of pub source than hosted, path, git and sdk.
+    plan = plan_pin("pin", "//:apple_model.json", _model(plugin_source = "other"), app)
+    asserts.true(env, "the plugin local_plugin is a other dependency of the app." in plan.unusable, plan.unusable)
     return unittest.end(env)
 
 _refusals_test = unittest.make(_refusals_test_impl)

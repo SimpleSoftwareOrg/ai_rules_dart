@@ -15,6 +15,10 @@ dependencies:
 
 dev_dependencies:
   flutter_lints: ^6.0.0
+  # A plugin of the Flutter SDK, as the stock template lists it: its pod is built from the SDK's
+  # packages/ tree (#1021).
+  integration_test:
+    sdk: flutter
 
 flutter:
   uses-material-design: true

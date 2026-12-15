@@ -265,13 +265,26 @@ plugin it cannot build still loads, so `bazel run //:apple_pin` runs to write it
 | the plugin comes from `<dir>`, outside the workspace | Bazel builds only files inside the workspace | move the plugin under the app's directory, `flutter pub get`, pin again; or take it from a pub server |
 | the plugin comes from `<dir>`, outside the app's directory, and the pin wrote it as a path of this machine (`abs:`) | the pin sees only the app's directory | move it under the app's directory and pin again |
 | the plugin is a git dependency of the app | a plugin from git is not built from the model yet | take it from a pub server, or by `path:` from a checkout under the app's directory, and pin again |
-| the plugin is a `<kind>` dependency of the app | only hosted and `path:` plugins are built from the model | the same |
+| the plugin is a `<kind>` dependency of the app | only hosted, `path:` and Flutter SDK plugins are built from the model | the same |
+| the plugin, a plugin of the Flutter SDK, comes from `<dir>`, which is not the SDK's `packages/<name>` | the pin wrote the plugin's directory under no `flutter:` root | pin again with the Flutter SDK the app's `flutter pub get` ran with |
 | the pod is of the plugin in `<dir>`, ... and is built in that package, which has no BUILD file | its targets are declared in its own package | write the `BUILD.bazel` above |
 | `//<dir>` calls `flutter_ios_plugin_pods()`, and the pin has no pod of this directory | the directory is not a plugin of the app the model holds, or has no podspec | pin again, or take the call out |
 | the model lists files of it that are not on disk | a source was removed or renamed after the pin | pin again |
 | files beside its sources are not in the model, so they would not be built | a Swift, Objective-C, C or C++ file or header was added after the pin | pin again |
 | its podspec has a `prepare_command` | CocoaPods runs it in the plugin's directory at every `pod install`; the rules do not run a script in the workspace | do what it does in the plugin's files, take it out of the podspec, pin again |
 | its podspec adds entries to the `Info.plist` of its framework (`info_plist`) | the rules write the framework's `Info.plist` from the model and would leave those entries out; this holds for every pod, hosted or not | take the pod out of the Podfile, or build the app with stock tooling |
+
+## A plugin of the Flutter SDK (`integration_test`)
+
+The stock template lists `integration_test` (`sdk: flutter`) under `dev_dependencies`; CocoaPods installs
+its pod, and the pin writes its directory as `flutter:packages/integration_test`. Its pod is built from
+the `packages/` tree of the Flutter SDK the build uses, which the toolchain already has (the Android
+model builds the plugin's Android project from the same tree), and is linked as CocoaPods links it.
+
+Stock Flutter on iOS leaves no dev dependency out of a release build yet (`injectPlugins` of 3.44 to
+3.50, flutter/flutter#163874): the pod is linked and the plugin registered in every mode. These rules
+link the pod as the model's aggregate does, in every mode; the app's registrant comes from the app's
+Dart dependencies, so a plugin that only the integration tests import is not registered in the app.
 
 ## Hosts and limits
 
