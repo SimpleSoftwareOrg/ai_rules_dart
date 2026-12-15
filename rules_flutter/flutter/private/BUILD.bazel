@@ -208,6 +208,24 @@ bzl_library(
 )
 
 bzl_library(
+    name = "engine_artifacts_repo",
+    srcs = ["engine_artifacts_repo.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":artifact_urls",
+        ":download",
+        ":engine_helpers",
+        ":engine_repo_files",
+        ":engine_support_repos",
+        ":local_sdk",
+        ":pub_lock_sdks",
+        ":repo_metadata",
+        ":sdk_lines",
+        ":toolchains_repo",
+    ],
+)
+
+bzl_library(
     name = "engine_support_repos",
     srcs = ["engine_support_repos.bzl"],
     visibility = ["//visibility:public"],
@@ -953,7 +971,7 @@ bzl_library(
         ":flutter_pub_apple_byname",
         ":flutter_pub_apple_deps",
         ":flutter_pub_apple_pods",
-        ":flutter_pub_lock_hub",
+        ":flutter_pub_hub_read",
         ":flutter_pub_plugin_deps",
         ":flutter_pub_walk",
         ":podspec_read",
@@ -1125,7 +1143,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":flutter_pub_apple_pods_hub",
-        ":flutter_pub_lock_hub",
+        ":flutter_pub_hub_read",
     ],
 )
 
@@ -1139,6 +1157,12 @@ bzl_library(
 bzl_library(
     name = "flutter_pub_cycle_breaks",
     srcs = ["flutter_pub_cycle_breaks.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "flutter_pub_hub_read",
+    srcs = ["flutter_pub_hub_read.bzl"],
     visibility = ["//visibility:public"],
 )
 

@@ -5,7 +5,7 @@ load(
     "//flutter/private:flutter_pub_apple_deps.bzl",
     "select_apple_swiftpm_deps",
 )
-load("//flutter/private:flutter_pub_lock_hub.bzl", "hub_package_finder")
+load("//flutter/private:flutter_pub_hub_read.bzl", "hub_package_finder")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])

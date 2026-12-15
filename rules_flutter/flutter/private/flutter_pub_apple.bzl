@@ -23,7 +23,7 @@ load(
     _select_apple_swiftpm_deps = "select_apple_swiftpm_deps",
 )
 load(":flutter_pub_apple_pods.bzl", "detect_apple_cocoapods_deps")
-load(":flutter_pub_lock_hub.bzl", "hub_package_finder")
+load(":flutter_pub_hub_read.bzl", "hub_package_finder")
 load(":flutter_pub_plugin_deps.bzl", "mapped_apple_plugin_deps")
 load(":flutter_pub_walk.bzl", "PUB_WALK_BOUND", "has_files_under_walk")
 load(":podspec_read.bzl", "detect_apple_podspecs")
