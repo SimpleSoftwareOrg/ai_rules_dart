@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# L2, third agent: mod20b again (run 49488346400 stopped after its first arm on a hash line).
+# L2, third agent: mod20 in the order of run 49466718424 (aquery of //... first, same server), and which file of
+#   //bin:kernel differs between asp and aspmod (run 49492655895 found one of ten).
 # mod20b: run 49466718424 counted, with aquery --output=summary, 431 actions under //bin:kernel for #835's fix (aspmod)
 #   against 391 for asp; aquery jsonproto (49484841633) lists 391 in both. Here, in both arms: summary and text output of
 #   deps(//bin:kernel) (text: each DartKernel/DartOutlineStable with its output and aspect path), and a cold build of
@@ -19,32 +20,32 @@ setup() {
   for a in asp aspmod; do python3 "$HEAD/.optlab/gen_l1.py" "$W/$a" "$GITHUB_WORKSPACE/arm-$a/rules_dart" --layers 5 --files 2 --tests 20 --bin; done
   python3 -m py_compile "$F" "$AQ" "$HEAD/.optlab/edits.py"
 }
-mod20b() {
-  local a
+mod20b() {  # the old order (//... first, same server), then the programs by name
+  local a t
   for a in asp aspmod; do
     cd "$W/$a"
-    B aquery --noshow_progress --output=summary "deps(//bin:kernel)" > "$OUT/aqs-$a.txt" 2> "$OUT/aq-$a.err" || { tail -60 "$OUT/aq-$a.err"; exit 1; }
-    B aquery --noshow_progress --output=text --include_commandline=false "mnemonic('DartKernel|DartOutlineStable', deps(//bin:kernel))" > "$OUT/aqt-$a.txt" 2>> "$OUT/aq-$a.err" || { tail -60 "$OUT/aq-$a.err"; exit 1; }
-    say "$a summary: $(pick -m1 -E '^[0-9]+ total actions' "$OUT/aqs-$a.txt"); $(pick -E '^ *(DartKernel|DartOutlineStable): ' "$OUT/aqs-$a.txt" | tr -s ' \n' ' ')"
+    for t in //... //bin:kernel; do
+      B aquery --noshow_progress --output=summary "deps($t)" > "$OUT/aqs-$a.txt" 2> "$OUT/aq-$a.err" || { tail -60 "$OUT/aq-$a.err"; exit 1; }
+      say "$a summary of deps($t) after //... in the same server: $(pick -m1 -E '^[0-9]+ total actions' "$OUT/aqs-$a.txt"); $(pick -E '^ *(DartKernel|DartOutlineStable): ' "$OUT/aqs-$a.txt" | tr -s ' \n' ' ')"
+    done
+    B aquery --noshow_progress --output=text --include_commandline=false "mnemonic('DartKernel', deps(//bin:kernel))" > "$OUT/aqt-$a.txt" 2>> "$OUT/aq-$a.err" || true
     python3 - "$OUT/aqt-$a.txt" "$a" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
 import collections, re, sys
-txt = open(sys.argv[1]).read(); blocks = re.split(r"\n(?=action ')", txt)
-outs = collections.Counter(); paths = collections.Counter(); n = 0
+txt = open(sys.argv[1]).read(); blocks = [b for b in re.split(r"\n(?=action ')", txt) if b.startswith("action '")]
+conf = collections.Counter(); outs = collections.Counter()
 for b in blocks:
-    if not b.startswith("action '"): continue
-    n += 1
-    o = re.search(r"Outputs: \[([^\]]*)\]", b); asp = re.findall(r"AspectDescriptors: \[([^\]]*)\]", b)
-    outs[o.group(1).split(",")[0] if o else "?"] += 1
-    paths[re.sub(r"@@[^/]*//dart/private:", "", asp[0]) if asp else "(rule)"] += 1
-dup = [(k, v) for k, v in outs.items() if v > 1]
-print(f"{sys.argv[2]} text: {n} DartKernel/DartOutlineStable actions, {len(outs)} distinct first outputs, {len(dup)} listed more than once" + (f", e.g. {dup[0]}" if dup else ""))
-for k, v in paths.most_common(6): print(f"  {v} x aspect path {k[:300]}")
+    c = re.search(r"Configuration: (\S+)", b); o = re.search(r"Outputs: \[([^\],]*)", b)
+    conf[c.group(1) if c else "?"] += 1; outs[o.group(1) if o else "?"] += 1
+print(f"{sys.argv[2]}: {len(blocks)} DartKernel after //..., by configuration {dict(conf)}; outputs listed twice: {sum(1 for v in outs.values() if v > 1)}")
+for b in blocks:
+    if "da881aa0" in b or "/l0/p0_0/" in b: print("  " + " | ".join(l.strip() for l in b.splitlines() if re.match(r"\s*(Target|Configuration|AspectDescriptors|Outputs):", l))[:400]); break
 PY
     B build --noshow_progress //bin:kernel > "$OUT/build-$a.txt" 2>&1 || { tail -60 "$OUT/build-$a.txt"; exit 1; }
-    say "$a cold build of //bin:kernel: $(pick processes "$OUT/build-$a.txt" | tail -1)"
-    say "$a program: $(find -L bazel-bin/bin -maxdepth 1 -type f -name 'kernel*' -print0 | xargs -0 -r sha256sum | cut -c1-16 | tr '\n' ' ' || true)"
+    (cd bazel-bin/bin && find -L . -maxdepth 1 -type f -name 'kernel*' | sort | xargs -r sha256sum | cut -c1-16,65-) > "$OUT/prog-$a.txt" || true
     B shutdown
   done
+  say "programs of //bin:kernel: $(paste -d' ' "$OUT/prog-asp.txt" "$OUT/prog-aspmod.txt" | awk '$1 != $3 {print "differ: " $2} $1 == $3 {n++} END {print n " same"}' | tr '\n' ' ')"
+  paste "$OUT/prog-asp.txt" "$OUT/prog-aspmod.txt" | head -12
 }
 fresh() { rm -rf "$W/$1.run"; cp -r "$W/$1.cache" "$W/$1.run"; }
 seed() {  # links' tools into a cache; fopt and o2fopt (one format tool) start from a copy and add theirs
