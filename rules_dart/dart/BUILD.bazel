@@ -35,6 +35,7 @@ exports_files(
 dart_defines_flag(
     name = "extra_dart_defines",
     build_setting_default = [],
+    scope = "target",
     visibility = ["//visibility:public"],
 )
 
