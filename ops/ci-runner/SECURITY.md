@@ -1,6 +1,6 @@
 # Security model of the Xeon CI runners (CI-13)
 
-`Mivr/ai_rules_dart` is a public repository. GitHub's guidance is not to use self-hosted runners with public
+`SimpleSoftwareOrg/ai_rules_dart` is a public repository. GitHub's guidance is not to use self-hosted runners with public
 repositories, because a pull request can change a workflow and run code on the host. This file lists what keeps
 that from happening here. **All items are required before any job is routed to a Xeon.** Items marked OD need the
 owner (repository settings or a credential); the rest are enforced by files in this directory.
@@ -74,7 +74,7 @@ that may write could publish a wrong *action result* for a key a later job looks
 ## The credential
 
 The slots need one long-lived credential to create JIT runner configurations: a fine-grained personal access token
-limited to `Mivr/ai_rules_dart` with **Administration: read and write** (runner registration) and **Variables: read and write** (the perf night window sets `CI_PR_RUNNER` to `hosted` at 02:00 and back to `xeon` at 06:30, see README) and nothing else (OD). The second use widens what the host token does: it can change that one repo variable, which routes PR jobs. Without the Variables permission the switch logs `ERROR route` every night and stays inert; the live token is a classic login token that has it It lives in
+limited to `SimpleSoftwareOrg/ai_rules_dart` with **Administration: read and write** (runner registration) and **Variables: read and write** (the perf night window sets `CI_PR_RUNNER` to `hosted` at 02:00 and back to `xeon` at 06:30, see README) and nothing else (OD). The second use widens what the host token does: it can change that one repo variable, which routes PR jobs. Without the Variables permission the switch logs `ERROR route` every night and stays inert; the live token is a classic login token that has it It lives in
 `~/aird-runner/gh-token` (mode 600, directory 700), is read by `slot.py` only, is never passed to a container,
 never printed, and `slot.py` refuses a token file that other users can read. Rotate it by replacing the file; the
 slots read it before each job. Revoking it stops new runners at once.

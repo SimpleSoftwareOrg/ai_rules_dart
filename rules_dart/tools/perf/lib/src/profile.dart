@@ -972,7 +972,7 @@ final class RuleArchive {
 
   /// The archive's URL in the GitHub release.
   String get url =>
-      'https://github.com/Mivr/ai_rules_dart/releases/download/'
+      'https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/'
       '$name-v$version/$name-v$version.tar.gz';
 
   /// The `archive_override` line.

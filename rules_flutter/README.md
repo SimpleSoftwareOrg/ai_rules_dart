@@ -8,7 +8,7 @@
 > The goal is a fully autonomous Bazel rules workforce that keeps improving these rules, until they beat the
 > hand-written alternatives.
 >
-> Security reports: [GitHub private advisory](https://github.com/Mivr/ai_rules_flutter/security/advisories/new), reviewed by the human owner [@Mivr](https://github.com/Mivr). Continues [aran/rules_flutter](https://github.com/aran/rules_flutter) by Aran Donohue,
+> Security reports: [GitHub private advisory](https://github.com/SimpleSoftwareOrg/ai_rules_dart/security/advisories/new), reviewed by the human owner [@Mivr](https://github.com/Mivr). Continues [aran/rules_flutter](https://github.com/aran/rules_flutter) by Aran Donohue,
 > with many thanks: see [History and thanks](#history-and-thanks).
 
 # rules_flutter
@@ -17,7 +17,7 @@ Bazel rules for building Flutter apps.
 
 > **Status: alpha.** It works today, but the public API may still change. Feedback and contributions are welcome.
 
-rules_flutter compiles Dart to kernel or AOT native code, bundles assets, and packages the result for macOS, iOS, Android, Linux, Windows, and the web. It builds on [ai_rules_dart](https://github.com/Mivr/ai_rules_dart) for Dart compilation and hands platform packaging to the rulesets that already do it well: `rules_apple`, `rules_android`, and friends. For development, `flutter_dev` builds the app with Bazel and hands it to the stock `flutter` tool, which gives you hot reload, hot restart, DevTools, the IDE debuggers and its `--machine` protocol; a debug agent package lets a script drive the running app through that protocol.
+rules_flutter compiles Dart to kernel or AOT native code, bundles assets, and packages the result for macOS, iOS, Android, Linux, Windows, and the web. It builds on [ai_rules_dart](https://github.com/SimpleSoftwareOrg/ai_rules_dart) for Dart compilation and hands platform packaging to the rulesets that already do it well: `rules_apple`, `rules_android`, and friends. For development, `flutter_dev` builds the app with Bazel and hands it to the stock `flutter` tool, which gives you hot reload, hot restart, DevTools, the IDE debuggers and its `--machine` protocol; a debug agent package lets a script drive the running app through that protocol.
 
 ## Why build Flutter with Bazel
 
@@ -56,7 +56,7 @@ If `flutter build` works for you, here is what Bazel adds:
 
 ### MODULE.bazel
 
-`ai_rules_flutter` is released from [`Mivr/ai_rules_dart`](https://github.com/Mivr/ai_rules_dart), the repository that holds both modules, together with `ai_rules_dart`, which it builds on. Each module has its own tags and releases: `rules_flutter-v<version>` and `rules_dart-v<version>`. The notes of a `rules_flutter` release carry the block below with the archives' real versions and `integrity` hashes. Take both modules from that release with `archive_override` in your root `MODULE.bazel`; `<version>` is the `rules_flutter` release, `<dart-version>` the `rules_dart` release its notes name:
+`ai_rules_flutter` is released from [`SimpleSoftwareOrg/ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart), the repository that holds both modules, together with `ai_rules_dart`, which it builds on. Each module has its own tags and releases: `rules_flutter-v<version>` and `rules_dart-v<version>`. The notes of a `rules_flutter` release carry the block below with the archives' real versions and `integrity` hashes. Take both modules from that release with `archive_override` in your root `MODULE.bazel`; `<version>` is the `rules_flutter` release, `<dart-version>` the `rules_dart` release its notes name:
 
 ```starlark
 bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")
@@ -64,14 +64,14 @@ bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
 
 archive_override(
     module_name = "ai_rules_flutter",
-    urls = ["https://github.com/Mivr/ai_rules_dart/releases/download/rules_flutter-v<version>/rules_flutter-v<version>.tar.gz"],
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v<version>/rules_flutter-v<version>.tar.gz"],
     integrity = "<sha256-... from the release notes>",
     strip_prefix = "rules_flutter-<version>",
 )
 
 archive_override(
     module_name = "ai_rules_dart",
-    urls = ["https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v<dart-version>/rules_dart-v<dart-version>.tar.gz"],
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v<dart-version>/rules_dart-v<dart-version>.tar.gz"],
     integrity = "<sha256-... from the release notes>",
     strip_prefix = "rules_dart-<dart-version>",
 )
@@ -111,7 +111,7 @@ Two extensions cover the rest. A root-registered custom release (an older stable
 
 #### Overriding `rules_dart`
 
-`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/Mivr/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 0.45.1, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
+`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 0.45.1, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
 
 To live at the heads instead of these releases (local development against a checkout of this repository), replace the two `archive_override` blocks with overrides onto your clone, which holds both modules. Because Bzlmod ignores module overrides in non-root modules, the overrides go in your root `MODULE.bazel`:
 
@@ -120,8 +120,8 @@ bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
 
 git_override(
     module_name = "ai_rules_dart",
-    commit = "<a commit of Mivr/ai_rules_dart>",
-    remote = "https://github.com/Mivr/ai_rules_dart.git",
+    commit = "<a commit of SimpleSoftwareOrg/ai_rules_dart>",
+    remote = "https://github.com/SimpleSoftwareOrg/ai_rules_dart.git",
     strip_prefix = "rules_dart",
 )
 ```
@@ -2251,7 +2251,7 @@ The Bazel half of the loop has a preset: rules_dart's `dart/dev.bazelrc` (`--con
 Android or iOS edit was not measured with it.
 
 For everything that shortens an edit (the preset, a long-lived Bazel server, `bazel run //:app_install`, hot reload
-instead), see [Fast edit loops](https://github.com/Mivr/ai_rules_dart/blob/main/rules_dart/docs/fast-edit-loops.md).
+instead), see [Fast edit loops](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/fast-edit-loops.md).
 
 ### Driving the app from a script
 

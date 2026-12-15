@@ -97,7 +97,7 @@ args=(
     -e "AIRD_CACHE_ENDPOINT=$cache_endpoint" -e AIRD_CACHE_MODE=warm -e "AIRD_REPO_CACHE_SEED=/opt/aird-cache/$seed_name"
     --entrypoint bash "$image" -c '
         set -euo pipefail
-        git clone --quiet --depth 1 https://github.com/Mivr/ai_rules_dart.git /home/runner/work/repo
+        git clone --quiet --depth 1 https://github.com/SimpleSoftwareOrg/ai_rules_dart.git /home/runner/work/repo
         exec /opt/aird-ops/warm_in_container.sh /home/runner/work/repo /home/runner/report'
 )
 echo "warm_cache.sh: $image, cache $cache_endpoint, report $report"

@@ -232,7 +232,7 @@ void main() {
       expect(a.keys, ['dart', 'flutter']);
       expect(
         a['dart']!.url,
-        'https://github.com/Mivr/ai_rules_dart/releases/download/'
+        'https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/'
         'rules_dart-v0.43.0/rules_dart-v0.43.0.tar.gz',
       );
       expect(

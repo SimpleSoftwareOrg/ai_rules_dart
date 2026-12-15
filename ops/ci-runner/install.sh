@@ -16,7 +16,7 @@
 #                      AIRD_CACHE_ENDPOINT in the job containers (slot.py --cache-endpoint) and the warm-up unit
 #   --no-kvm           do not pass /dev/kvm (Android emulator legs then cannot run)
 #   --token-from-stdin read the GitHub token from one line of stdin into <state>/gh-token (mode 600). The token is
-#                      a fine-grained PAT limited to Mivr/ai_rules_dart with "Administration: read and write"
+#                      a fine-grained PAT limited to SimpleSoftwareOrg/ai_rules_dart with "Administration: read and write"
 #                      (needed to create runner configurations) and "Variables: read and write" (the perf night
 #                      window switches the repo variable CI_PR_RUNNER to hosted and back; without it that switch logs
 #                      `ERROR route` nightly and does nothing). Never put it on a command line.
