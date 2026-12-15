@@ -34,12 +34,12 @@ for aqf in aq.split(","):
 print(f"aquery: {len(actions)} actions", flush=True)
 
 # --- trace
-line_re = re.compile(r"^(\d+) (.*)$")
+line_re = re.compile(r"^(\d+)\s+(.*)$")  # strace pads pids to 5 columns
 str_re = re.compile(r'"((?:[^"\\]|\\.)*)"')
 parent = {}; cwd = {}; root = {}; argv_of = {}; sandbox_argv = {}
 touched = collections.defaultdict(set)   # sandbox root -> normalized paths
 kind_of = {}
-SDK = re.compile(r"(?:^|.*/)(?:external/)?\+dart\+dart_[a-z0-9_-]+/(?=(?:bin/snapshots/|lib/_internal/[^/]*\.dill))")
+SDK = re.compile(r"^.*?\+dart\+dart_[a-z0-9_-]+/(?=(?:bin/snapshots/|lib/_internal/[^/]*\.dill))")
 sdk_touch = collections.defaultdict(collections.Counter)
 def norm(p, base):
     if not p.startswith("/"): p = os.path.normpath(os.path.join(base or "/", p))
@@ -73,11 +73,16 @@ with open(trace, errors="replace") as f:
                 kind_of[pid] = os.path.basename(argv[0]) + (" " + os.path.basename(rest_args[0]) if rest_args and os.path.basename(argv[0]) in ("dart", "dartaotruntime", "dartvm", "bash", "python3") else "")
             ex = str_re.search(rest)
             if ex and root.get(pid) is not None:
-                touched[root[pid]].add(norm(unesc(ex.group(1)), cwd.get(pid) or root[pid]))
+                touched[root[pid]].add(norm(unesc(ex.group(1)), cwd.get(pid) or "/"))
             if argv and os.path.basename(argv[0]) == "linux-sandbox":
+                # the execroot of this run: -W if given, else the writable .../execroot/_main, else the cwd of the spawn.
+                # Directories are reused between runs (--reuse_sandbox_directories), so a run is keyed by its pid.
                 w = argv[argv.index("-W") + 1] if "-W" in argv else None
-                root[pid] = w; cwd[pid] = w
-                sandbox_argv[w] = argv[argv.index("--") + 1:] if "--" in argv else []
+                if w is None:
+                    ws = [argv[i + 1] for i, x in enumerate(argv[:-1]) if x == "-w" and argv[i + 1].endswith("/execroot/_main")]
+                    w = ws[0] if ws else cwd.get(pid)
+                root[pid] = pid; cwd[pid] = w
+                sandbox_argv[pid] = argv[argv.index("--") + 1:] if "--" in argv else []
             continue
         if call == "chdir":
             s = str_re.search(rest)
@@ -92,7 +97,7 @@ with open(trace, errors="replace") as f:
         if r is None: continue
         if call in ("openat", "newfstatat", "faccessat", "faccessat2", "readlinkat", "statx") and not re.match(r'\w+\((AT_FDCWD|-100), "', rest):
             if not p.startswith("/"): continue  # relative to a directory fd: not resolvable here
-        touched[r].add(norm(p, cwd.get(pid) or r))
+        touched[r].add(norm(p, cwd.get(pid) or "/"))
 print(f"trace: {n} lines, {len(sandbox_argv)} sandboxed runs", flush=True)
 
 # --- compare

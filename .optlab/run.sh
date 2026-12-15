@@ -45,6 +45,7 @@ dart20() {
   traced "$T/w20" w20 "build //...;test //tests:all;build //... --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze"
   bazel aquery 'deps(//...)' --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze $SB --output=jsonproto > "$T/w20.aq.json" 2> "$OUT/logs/aq20.log" || { tail -50 "$OUT/logs/aq20.log"; return 1; }
   python3 "$HEAD/.optlab/audit.py" "$T/w20.trace" "$T/w20.aq.json" "$R/w20" | tee -a "$SUM"
+  zstd -q -T0 -9 "$T/w20.trace" -o "$R/w20.trace.zst"; zstd -q -T0 -9 "$T/w20.aq.json" -o "$R/w20.aq.json.zst"; ls -la "$R"
   bazel shutdown
 }
 flutter20() {
@@ -52,6 +53,7 @@ flutter20() {
   bazel aquery -c dbg 'deps(//app:app)' $SB --output=jsonproto > "$T/f20d.aq.json" 2> "$OUT/logs/aqf.log" || { tail -50 "$OUT/logs/aqf.log"; return 1; }
   bazel aquery -c opt 'deps(//app:app)' $SB --output=jsonproto > "$T/f20o.aq.json" 2> "$OUT/logs/aqf.log" || { tail -50 "$OUT/logs/aqf.log"; return 1; }
   python3 "$HEAD/.optlab/audit.py" "$T/f20.trace" "$T/f20d.aq.json,$T/f20o.aq.json" "$R/f20" | tee -a "$SUM"
+  zstd -q -T0 -9 "$T/f20.trace" -o "$R/f20.trace.zst"; for x in f20d f20o; do zstd -q -T0 -9 "$T/$x.aq.json" -o "$R/$x.aq.json.zst"; done
   bazel shutdown
 }
 launcher() {
