@@ -13,7 +13,9 @@ export FV=3.47.7 FL="$RUNNER_TEMP/flutter"
 # "target AppCheckCore uses C-family settings on a Swift target" (run 49497268117); the app goes without it
 # firebase_analytics 13: its own Package.swift picks the product from the environment (`analyticsProduct`), which the
 # build's manifest reader refuses (run 49500029496); any other refusal is found by a keep-going analysis and dropped too
-export P20_DROP=google_sign_in,firebase_analytics
+# sqflite 2.4 (sqflite_darwin 2.4.6): SqfliteCursor.m fails to compile, "cannot find interface declaration for
+# NSObject" (SqfliteCursor.h has no Foundation import; run 49502616463)
+export P20_DROP=google_sign_in,firebase_analytics,sqflite
 export PATH="$RUNNER_TEMP/flutter/bin:$PATH" CI=true FLUTTER_SUPPRESS_ANALYTICS=true
 mkdir -p "$W" "$OUT/gen"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
@@ -72,7 +74,13 @@ gen() {
 }
 
 dbg_clean() {
-  build dbg-clean "${DBG[@]}"
+  if ! build dbg-clean "${DBG[@]}"; then # find every plugin that fails, take them out, build the rest (no longer clean)
+    B build "${FLAGS[@]}" --keep_going "${DBG[@]}" > "$OUT/dbg-clean-kg.log" 2>&1
+    grep -E '^ERROR' "$OUT/dbg-clean-kg.log" | cut -c1-300 | head -20
+    local bad; bad=$(python3 "$L/p20.py" refused "$WS" "$OUT/dbg-clean-kg.log"); say "failing plugins: ${bad:-none} (the clean build above failed; times below are not clean)"
+    [ -n "$bad" ] || return 1
+    python3 "$L/p20.py" drop "$WS" "$bad"; build dbg-clean "${DBG[@]}" || return 1
+  fi
   python3 "$L/perplugin_ios.py" "$W/x-dbg-clean.json" | tee "$OUT/perplugin-dbg-clean.md"
   python3 "$L/execlog.py" "$W/x-dbg-clean.json" | head -45
   python3 "$L/fetched.py" "$OUT/dbg-clean.json.gz" dbg-clean | head -12
