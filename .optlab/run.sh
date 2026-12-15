@@ -6,7 +6,7 @@
 # (kinfo.py: components, libraries, metadata, widget tracking) and the two command lines diffed, and (2) each harness runs
 # the OTHER side's kernel of the same test (2x2: harness+environment x kernel), plus stock's FONTCONFIG_FILE under the
 # rules and stock without it, plus stock --no-track-widget-creation. All at one job (--local_test_jobs=1 / --concurrency=1),
-# three rounds, the middle one reversed; crossed kernels probed first (run 49520064379 hung there).
+# round 4: the rules' kernels re-written as one component each (merge.dart) under both harnesses, against both plain sides.
 set -euo pipefail
 sed -i '/output_base/d' ~/.bazelrc
 export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" O="$GITHUB_WORKSPACE/optlab-out" SECTION_LIMIT=1100 SMOKE_LIMIT=420
@@ -18,7 +18,7 @@ now() { date +%s.%N; }
 since() { awk "BEGIN{printf \"%.2f\", $(date +%s.%N)-$1}"; }
 
 check() {
-  for f in loop_ws gold_ws logs kinfo; do python3 -m py_compile "$L/$f.py"; done
+  for f in loop_ws gold_ws logs kinfo mkcfg; do python3 -m py_compile "$L/$f.py"; done
   bash -n "$L/tester_shim.sh"
   python3 "$L/loop_ws.py" "$W" "$BASE"; python3 "$L/gold_ws.py" "$W" "$N"
   mkdir -p "$K"; echo plain > "$K/mode"
@@ -146,19 +146,35 @@ probe() { # stock's harness with the rules' kernels on 2 tests first, bounded, w
   echo plain > "$K/mode"
   [ "$rc" = 0 ] && touch "$T/sxk-ok" || true
 }
+merge() { # the rules' test kernels re-written as ONE component each (merge.dart over the rules' own package:kernel sources)
+  local ob mc
+  cd "$W"; ob=$(bazel info output_base 2> /dev/null)
+  v=$(cut -d' ' -f1 "$F/bin/cache/dart-sdk/version" | tr . _)
+  mc=$(ls -d "$ob"/external/*dart_module_compiler_"$v" 2> /dev/null | head -1 || true)
+  [ -n "$mc" ] || mc=$(ls -d "$ob"/external/*dart_module_compiler_* | head -1)
+  echo "module compiler sources: $(basename "$mc"); Dart $(cat "$F/bin/cache/dart-sdk/version"); all: $(ls -d "$ob"/external/*dart_module_compiler_* | xargs -n1 basename | tr '\n' ' ')" | say
+  python3 "$L/mkcfg.py" "$mc" > "$T/merge_cfg.json"
+  mkdir -p "$K/merged" "$T/rules-g"; cp "$K/rules"/g_*_test.dill "$T/rules-g/"
+  "$F/bin/cache/dart-sdk/bin/dart" --packages="$T/merge_cfg.json" "$L/merge.dart" "$T/rules-g" "$K/merged" > "$O/merge.txt" 2>&1 || { tail -30 "$O/merge.txt"; return 1; }
+  head -3 "$O/merge.txt" | say
+  echo "merge: $(grep -c ' ms$' "$O/merge.txt") kernels, $(ls "$K/merged"/*.dill | wc -l) files" | say
+  [ "$(ls "$K/merged"/g_*_test.dill | wc -l)" = "$N" ] && touch "$K/merged-ok"
+  python3 "$L/kinfo.py" "$K/merged/g_000_test.dill" "$K/rules/g_000_test.dill" --json "$O/kinfo-merged.json" > "$T/kinfo-m.txt" || true
+  cut -c1-600 "$T/kinfo-m.txt" | head -5 | say
+}
 arms() {
   local r a order
   echo "| side | run | wall s | rc | tests | pumpWidget ms (IQR) | matchesGoldenFile ms (IQR) | 2nd pumpWidget ms (IQR) | test case ms (IQR) |" | say
   echo "|---|---|---|---|---|---|---|---|---|" | say
   for r in 1 2 3; do
-    case $r in 1) order="R0 S0 Rcmp Sxk Rxk10" ;; 2) order="Rxk10 Sxk Rcmp S0 R0" ;; 3) order="R0 S0 Rcmp Sxk" ;; esac
+    case $r in 1|3) order="R0 S0 Sxk Sxm Rxm" ;; 2) order="Rxm Sxm Sxk S0 R0" ;; esac
     for a in $order; do
       case $a in
         R0) rules_run "plain-r$r" plain ;;
         S0) stock_run "plain-r$r" plain ;;
-        Rcmp) rules_run "local-comparator-r$r" cmp ;;
-        Sxk) [ -e "$T/sxk-ok" ] && stock_run "rules-kernel-r$r" xk || true ;;
-        Rxk10) rm -f "$W"/bazel-testlogs/g_0[12]?/test.log; TARGETS="$(echo //:g_00{0..9})" rules_run "stock-kernel-10-r$r" xk --test_timeout=10 || true ;;
+        Sxk) stock_run "rules-kernel-r$r" xk ;;
+        Sxm) [ -e "$K/merged-ok" ] && stock_run "rules-kernel-merged-r$r" xm || true ;;
+        Rxm) [ -e "$K/merged-ok" ] && rules_run "rules-kernel-merged-r$r" xm || true ;;
       esac
     done
   done
@@ -180,7 +196,7 @@ section setup setup
 section first first setup
 section shims shims first
 section kernels kernels shims
-section probe probe shims
+section merge merge shims
 section arms arms shims
 (cd "$W" && bazel shutdown) || true
 finish

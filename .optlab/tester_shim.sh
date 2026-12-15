@@ -17,6 +17,8 @@ echo "$side $mode $t" >> "$K/calls.log"
 case "$side:$mode" in
   rules:xk) args[$last]="$K/stock/$t.dill"; export SERVER_PORT="$FLUTTER_TEST_HARNESS_PORT" ;;
   stock:xk) args[$last]="$K/rules/$t.dill"; export FLUTTER_TEST_HARNESS_PORT="$SERVER_PORT" FLUTTER_TEST_FILE="$ST/test/g/$t.dart" FLUTTER_TEST_PATH="test/g/$t.dart" ;;
+  stock:xm) args[$last]="$K/merged/$t.dill"; export FLUTTER_TEST_HARNESS_PORT="$SERVER_PORT" FLUTTER_TEST_FILE="$ST/test/g/$t.dart" FLUTTER_TEST_PATH="test/g/$t.dart" ;;
+  rules:xm) args[$last]="$K/merged/$t.dill" ;;
   *:cmp) export LAB_LOCAL_CMP=1 ;;
   rules:fc) export FONTCONFIG_FILE="$K/fonts.conf" ;;
   rules:lang) export LANG="$(cat "$K/lang")" ;;
