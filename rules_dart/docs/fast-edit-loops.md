@@ -82,8 +82,7 @@ flows agrees (kernel body 0.80, one test 0.90, analyze body 0.77).
 Do not use the preset on CI: a fresh checkout has no edit loop to speed up.
 The README's [Recommended Bazel settings](../README.md#recommended-bazel-settings)
 lists the flags that were measured and left out (`--noexperimental_check_output_files`,
-`--worker_max_instances`, `--noexperimental_shrink_worker_pool`), so you do not
-have to repeat those runs.
+`--worker_max_instances`), so you do not have to repeat those runs.
 
 ## 2. Keep the server alive
 
@@ -302,8 +301,10 @@ numbers are Dart edits. The settings of sections 1 and 2 still apply.
 - **`--config=dev` on CI.** A fresh checkout has no edit loop to speed up.
 - **The analyze aspects on every `bazel test`.** See section 4.
 - **Tuning workers.** `--worker_max_instances=DartKernel=2` and `=8` were
-  1.1-1.25x slower, and `--noexperimental_shrink_worker_pool` was no faster and
-  keeps idle workers' memory ([#88](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/88)).
+  1.1-1.25x slower ([#88](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/88)).
+  `--experimental_shrink_worker_pool` does nothing without
+  `--experimental_total_worker_memory_limit_mb`; for a machine short of memory,
+  see the README's [Recommended Bazel settings](../README.md#recommended-bazel-settings).
 - **Timing the dev executable's speed.** The fastbuild `exe` has no inlining
   (section 3); time `-c opt`.
 - **Dropping the output-file checks** (`--noexperimental_check_output_files`):

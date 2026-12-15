@@ -766,8 +766,6 @@ Each setting, and what it saves:
 - `--nobuild_runfile_links` saves linking a runfiles tree for every binary and
   test on each build; use `--build_runfile_links` to run a built binary outside
   `bazel run`.
-- `--experimental_shrink_worker_pool` saves the memory idle persistent workers
-  (analyzer, kernel, `build_runner`) hold.
 - `--incompatible_exclude_starlark_flags_from_exec_config` saves rebuilding
   other rule sets' build tools for each set of `defines`: an executable's
   `defines` are the configuration of its `deps`, and without this flag the
@@ -778,9 +776,36 @@ Each setting, and what it saves:
   themselves and are built once without it.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
-Earlier versions of the file also set `--reuse_sandbox_directories`. It is
-Bazel's default on every Bazel these rules support (9.0 and later), so the line
-did nothing and was removed; keeping it in your own copy is harmless.
+Earlier versions of the file also set `--reuse_sandbox_directories` and
+`--experimental_shrink_worker_pool`. Neither did anything on the Bazel these
+rules support (9.0 and later), so both lines were removed; keeping them in your
+own copy is harmless. The first is Bazel's default. The second works only with
+a worker memory limit (below): without one, Bazel 9's worker lifecycle manager
+does no work. In a build, test, lint and edit session of a generated
+100-library workspace (`ubuntu-latest`, Bazel 9.3.0, one run per arm), no
+worker was evicted with the file as shipped or with
+`--noexperimental_shrink_worker_pool` added (1,180 and 1,388 MB of Dart
+workers left); only a 500 MB limit evicted idle workers (742 MB left)
+([#844](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/844)).
+
+On a machine short of memory (under about 1 GB per core), set a limit for the
+persistent workers (the module compiler, the analyzer, `build_runner`) of
+about a third of the RAM, in MB (800 on the 2 GB machine measured below):
+
+```
+# .bazelrc.user
+common --experimental_total_worker_memory_limit_mb=800
+common --experimental_shrink_worker_pool
+```
+
+When the workers together use more than the limit, Bazel stops idle ones; if
+they are still above it, the second flag also lowers the number of instances
+Bazel keeps of a busy one. A stopped worker starts again the next time it is
+needed. On a clean build of a generated 600-library workspace (4 CPUs of
+`ubuntu-latest`, Bazel 9.3.0, three rounds), a 2 GB memory cap made the build
+swap 367-511 MB and take 57.3-60.6 s, against 54.6-55.7 s without the cap; with
+the two lines above it did not swap and took 55.7-60.5 s. Three rounds show that
+the pair stops the swapping, not that it is faster.
 
 #### A disk cache
 
@@ -906,8 +931,9 @@ without the flag, and identical commands paired against each other ranged
   worth that.
 - `--worker_max_instances=DartKernel=2` and `=8` were 1.1-1.25 slower:
   a leaf edit recompiles a handful of modules, and a different pool size
-  starts or loses workers. `--noexperimental_shrink_worker_pool` was no
-  faster (1.07-1.08, 0.84-1.34 over repeats) and keeps the idle workers' memory.
+  starts or loses workers. `--noexperimental_shrink_worker_pool` measured
+  1.07-1.08 (0.84-1.34 over repeats), which is noise: without a worker memory
+  limit the flag does nothing either way.
 - VM flags for `dart_test` gain about 5% (a separate measurement), within the
   noise of one run.
 
