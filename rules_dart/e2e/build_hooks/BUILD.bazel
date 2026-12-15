@@ -82,19 +82,30 @@ dart_test(
 # `apple_library`.
 hook_output(
     name = "first",
+    tags = ["manual"],
     deps = ["//native_add"],
 )
 
 hook_output(
     name = "second",
     android_api = 25,
+    tags = ["manual"],
     deps = ["//native_add"],
 )
 
 hook_output(
     name = "macos_12",
     macos_minimum_os = "12.0",
+    tags = ["manual"],
     deps = ["//native_add"],
+)
+
+# native_pair's two libraries: libpair_a keeps the `@loader_path` install
+# name its hook gave it, and libnative_pair, which links it, loads.
+hook_output(
+    name = "pair",
+    tags = ["manual"],
+    deps = ["//native_pair"],
 )
 
 dart_test(
@@ -104,13 +115,35 @@ dart_test(
         "$(rlocationpath :first)",
         "$(rlocationpath :second)",
         "$(rlocationpath :macos_12)",
+        "$(rlocationpath :pair)",
     ],
     data = [
         ":first",
         ":macos_12",
+        ":pair",
         ":second",
     ],
     main = "test/apple_library_test.dart",
     tags = ["manual"],
-    deps = ["@pub_deps//:test"],
+    deps = [
+        "//native_pair",
+        "@pub_deps//:test",
+    ],
+)
+
+# native_new's library needs macOS 14. For an app whose minimum is 12.0 the
+# build fails, naming the package and both versions, unless
+# `dart_hook_minimum_os_check` is off; against the default minimum (13) it
+# only warns. Built by `e2e.yaml`'s macOS commands.
+hook_output(
+    name = "too_new_macos_12",
+    macos_minimum_os = "12.0",
+    tags = ["manual"],
+    deps = ["//native_new"],
+)
+
+hook_output(
+    name = "too_new_default",
+    tags = ["manual"],
+    deps = ["//native_new"],
 )

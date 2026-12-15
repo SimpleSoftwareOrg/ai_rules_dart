@@ -17,6 +17,7 @@
 //                        --target-arch <arch> [--cc <clang> --ar <ar> --ld <ld>
 //                        [--developer-prompt <bat>]] [--pass-env <name>...]
 //                        [--macos-version <x.y> | --ios-version <x.y>]
+//                        [--minimum-os-check fail|warn]
 //                        [--user-defines <json> --pubspec <path>] --out <dir>
 //   hook_runner link     ... --build-assets <dir>... [--recorded-uses <json>]
 //                        [--declare <name>=<file>...] --out <dir>
@@ -91,6 +92,7 @@ ArgParser _hookParser() => ArgParser()
   ..addOption('path', defaultsTo: '/nonexistent')
   ..addMultiOption('env', splitCommas: false)
   ..addMultiOption('pass-env', splitCommas: false)
+  ..addOption('minimum-os-check', allowed: ['fail', 'warn'], defaultsTo: 'warn')
   ..addOption('user-defines')
   ..addOption('pubspec')
   ..addFlag('linking')
@@ -374,7 +376,7 @@ Future<int> _runHook(String hook, ArgResults args) async {
       return 1;
     }
     _writeAssetDirectory(json, out, packageName);
-    _warnAboveMinimumOs(args, out, packageName);
+    if (!_checkMinimumOs(args, out, packageName)) return 1;
     return _copyDeclaredDataAssets(
       json,
       packageName,
@@ -388,10 +390,11 @@ Future<int> _runHook(String hook, ArgResults args) async {
   }
 }
 
-/// Warns about each library in a build hook's output [out] whose lowest OS
-/// version is above the app's (`--macos-version`, `--ios-version`). The
-/// library itself is left as the hook made it.
-void _warnAboveMinimumOs(ArgResults args, Directory out, String packageName) {
+/// Reports each library in a build hook's output [out] whose lowest OS
+/// version is above the app's (`--macos-version`, `--ios-version`), as an
+/// error or a warning (`--minimum-os-check`). The library itself is left as
+/// the hook made it. False when the build must fail.
+bool _checkMinimumOs(ArgResults args, Directory out, String packageName) {
   final String? os = switch (args['target-os']) {
     'macos' => 'macOS',
     'ios' => 'iOS',
@@ -399,22 +402,26 @@ void _warnAboveMinimumOs(ArgResults args, Directory out, String packageName) {
   };
   final appMinimum =
       (os == 'macOS' ? args['macos-version'] : args['ios-version']) as String?;
-  if (os == null || appMinimum == null || !out.existsSync()) return;
+  if (os == null || appMinimum == null || !out.existsSync()) return true;
+  final fail = args['minimum-os-check'] == 'fail';
+  var ok = true;
   final List<File> files =
       out.listSync(recursive: true).whereType<File>().toList()
         ..sort((a, b) => a.path.compareTo(b.path));
   for (final file in files) {
-    final List<int>? minimum = machOMinimumOs(file.readAsBytesSync());
-    if (minimum == null) continue;
-    final String? warning = minimumOsWarning(
+    final String? message = minimumOsMessage(
       packageName: packageName,
       library: file.uri.pathSegments.last,
       os: os,
       appMinimum: appMinimum,
-      libraryMinimum: minimum,
+      slices: machOSlices(file.readAsBytesSync()),
+      fail: fail,
     );
-    if (warning != null) stderr.writeln(warning);
+    if (message == null) continue;
+    stderr.writeln(message);
+    if (fail) ok = false;
   }
+  return ok;
 }
 
 CodeAssetExtension _codeAssetExtension(

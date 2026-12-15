@@ -1,10 +1,13 @@
 // The library native_add's build hook links on a Mac: the same file from two
 // runs at two output paths (so two sandboxes), named by `@rpath` and not by a
-// path of the build machine, and built for the lowest macOS of the app.
+// path of the build machine, and built for the lowest macOS of the app. And
+// native_pair's two libraries, one loading the other by the `@loader_path`
+// install name its hook chose, which the rules keep.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:native_pair/native_pair.dart';
 import 'package:test/test.dart';
 
 String _rlocation(String path) {
@@ -12,13 +15,17 @@ String _rlocation(String path) {
   return dir == null ? path : '$dir/$path';
 }
 
-/// The one library in a hook's output directory.
-File _library(String dir) =>
-    Directory(_rlocation(dir))
-        .listSync(recursive: true)
-        .whereType<File>()
-        .singleWhere((f) => f.path.endsWith('.dylib'));
+/// The library [name] in a hook's output directory, or its one library.
+File _library(String dir, [String? name]) => Directory(_rlocation(dir))
+    .listSync(recursive: true)
+    .whereType<File>()
+    .singleWhere(
+      (f) => name == null
+          ? f.path.endsWith('.dylib')
+          : f.uri.pathSegments.last == name,
+    );
 
+const _lcLoadDylib = 0xc;
 const _lcIdDylib = 0xd;
 const _lcBuildVersion = 0x32;
 
@@ -33,15 +40,19 @@ Iterable<(int, int)> _commands(ByteData data) sync* {
   }
 }
 
-String _installName(ByteData data) {
-  for (final (cmd, at) in _commands(data)) {
-    if (cmd != _lcIdDylib) continue;
-    final int start = at + data.getUint32(at + 8, Endian.little);
-    final bytes = Uint8List.sublistView(data, start);
-    return latin1.decode(bytes.sublist(0, bytes.indexOf(0)));
-  }
-  fail('no LC_ID_DYLIB');
+/// The names of the dylib load commands [cmd] (`LC_ID_DYLIB`, `LC_LOAD_DYLIB`).
+List<String> _dylibNames(ByteData data, int cmd) => [
+  for (final (c, at) in _commands(data))
+    if (c == cmd) _string(data, at + data.getUint32(at + 8, Endian.little)),
+];
+
+String _string(ByteData data, int start) {
+  final bytes = Uint8List.sublistView(data, start);
+  return latin1.decode(bytes.sublist(0, bytes.indexOf(0)));
 }
+
+String _installName(ByteData data) =>
+    _dylibNames(data, _lcIdDylib).singleOrNull ?? fail('no LC_ID_DYLIB');
 
 String _minimumOs(ByteData data) {
   for (final (cmd, at) in _commands(data)) {
@@ -56,6 +67,12 @@ void main(List<String> args) {
   final Uint8List first = _library(args[0]).readAsBytesSync();
   final Uint8List second = _library(args[1]).readAsBytesSync();
   final Uint8List macos12 = _library(args[2]).readAsBytesSync();
+  final ByteData pairA = ByteData.sublistView(
+    _library(args[3], 'libpair_a.dylib').readAsBytesSync(),
+  );
+  final ByteData pairB = ByteData.sublistView(
+    _library(args[3], 'libnative_pair.dylib').readAsBytesSync(),
+  );
 
   test('two runs give the same library', () {
     // Byte for byte, so the same SHA-256.
@@ -78,5 +95,19 @@ void main(List<String> args) {
 
   test('the library is built for the lowest macOS of the app', () {
     expect(_minimumOs(ByteData.sublistView(macos12)), '12.0');
+  });
+
+  test('an @loader_path install name the hook chose stays', () {
+    expect(_installName(pairA), '@loader_path/libpair_a.dylib');
+    expect(
+      _dylibNames(pairB, _lcLoadDylib),
+      contains('@loader_path/libpair_a.dylib'),
+    );
+    // A missing one still becomes @rpath.
+    expect(_installName(pairB), '@rpath/libnative_pair.dylib');
+  });
+
+  test('a library loads the other beside it by @loader_path', () {
+    expect(twiceSum(2, 3), 10);
   });
 }

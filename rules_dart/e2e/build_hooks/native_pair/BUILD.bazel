@@ -1,0 +1,21 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+# Two libraries of one hook, where the second loads the first by the install
+# name the hook gave it on macOS (`@loader_path/libpair_a.dylib`): the rules
+# keep a name the hook chose relative to the loader.
+dart_library(
+    name = "native_pair",
+    srcs = ["lib/native_pair.dart"],
+    build_hook = "hook/build.dart",
+    hook_srcs = glob([
+        "hook/**",
+        "src/**",
+    ]) + ["pubspec.yaml"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@pub_deps//:code_assets",
+        "@pub_deps//:hooks",
+        "@pub_deps//:logging",
+        "@pub_deps//:native_toolchain_c",
+    ],
+)

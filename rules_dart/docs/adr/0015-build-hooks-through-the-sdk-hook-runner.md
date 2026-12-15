@@ -62,10 +62,13 @@ package with a hook failed the build or was declared away with
   environment, and the hook action carries its Xcode version in its own
   environment, so Bazel gives it that Xcode's `DEVELOPER_DIR` and `SDKROOT`
   (as for its own Apple actions) and the version is part of the action key.
-  A library a hook links names itself `@rpath/<file name>`, so two runs give
-  the same file, and is built for the lowest OS of the app above it
-  (`--macos_minimum_os`, `--ios_minimum_os`, read through a transition;
-  #426). A Flutter macOS or iOS app embeds only
+  A library a hook links names itself `@rpath/<file name>` unless the hook
+  chose a relative name (`@loader_path/...`), so two runs give the same
+  file, and is built for the lowest OS of the app above it
+  (`--macos_minimum_os`, `--ios_minimum_os`, read through a transition). A
+  hook library that needs a newer OS than the app's explicit minimum fails
+  the build, naming the package, unless `dart_hook_minimum_os_check` is off
+  (#426). A Flutter macOS or iOS app embeds only
   `dart_code_asset` libraries, so its manifest action fails, naming the
   package, when a hook built a library for it.
 - On iOS hooks do not run yet: a hook action there fails, naming the package

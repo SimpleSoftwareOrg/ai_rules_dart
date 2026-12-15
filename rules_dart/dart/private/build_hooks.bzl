@@ -191,6 +191,11 @@ NATIVE_ASSETS_APP_ATTRS = {
 _IOS_TARGET_VERSION = "15"
 _MACOS_TARGET_VERSION = "13"
 
+# The feature that turns a hook library built for a newer OS than the app's
+# explicit minimum from an error into a warning (`--features=-...`, or
+# `features = ["-..."]` on a hand-written `dart_library`).
+_HOOK_MINIMUM_OS_FEATURE = "dart_hook_minimum_os_check"
+
 def _apple_minimum_os(ctx, target_os):
     """The lowest OS version a hook builds an Apple library for.
 
@@ -199,9 +204,9 @@ def _apple_minimum_os(ctx, target_os):
       target_os: `macos` or `ios`.
 
     Returns:
-      The app's `minimum_os_version` (`--macos_minimum_os`,
-      `--ios_minimum_os`) as a dotted version, or flutter_tools' default when
-      none is set.
+      `struct(version, explicit)`: the app's `minimum_os_version`
+      (`--macos_minimum_os`, `--ios_minimum_os`) as a dotted version, or
+      flutter_tools' default when none is set; and whether one was set.
     """
     setting = getattr(ctx.attr, "_hook_apple_minimum_os", None)
     value = ""
@@ -210,9 +215,21 @@ def _apple_minimum_os(ctx, target_os):
         target = setting[0] if type(setting) == "list" else setting
         value = target[BuildSettingInfo].value
     macos, _, ios = value.partition(",")
-    if target_os == "ios":
-        return ios or _IOS_TARGET_VERSION
-    return macos or _MACOS_TARGET_VERSION
+    version = ios if target_os == "ios" else macos
+    if version:
+        return struct(version = version, explicit = True)
+    return struct(version = _IOS_TARGET_VERSION if target_os == "ios" else _MACOS_TARGET_VERSION, explicit = False)
+
+def _add_minimum_os_args(ctx, args, target_os):
+    minimum = _apple_minimum_os(ctx, target_os)
+    args.add("--ios-version" if target_os == "ios" else "--macos-version", minimum.version)
+
+    # A library a hook gives that needs a newer OS than the app's explicit
+    # minimum would fail to load there, after the app shipped: the build
+    # fails, naming the package, unless the feature is off. Against the
+    # default minimum (no app said one) it only warns.
+    fail = minimum.explicit and _HOOK_MINIMUM_OS_FEATURE not in ctx.disabled_features
+    args.add("--minimum-os-check", "fail" if fail else "warn")
 
 def _has(ctx, attr_name):
     return ctx.target_platform_has_constraint(getattr(ctx.attr, attr_name)[platform_common.ConstraintValueInfo])
@@ -303,12 +320,15 @@ _XCODE_ENV = ("XCODE_VERSION_OVERRIDE", "APPLE_SDK_VERSION_OVERRIDE", "APPLE_SDK
 _XCODE_PASSED_ENV = ("DEVELOPER_DIR", "SDKROOT")
 
 # Apple: a linked library names itself (`LC_ID_DYLIB`, `otool -D`) by the path
-# it was linked at unless told otherwise, and `native_toolchain_c` names none
-# or an absolute one: a path in the hook's sandbox, which ships in the app and
-# makes two runs give two files (another UUID too). So every install name a
-# hook passes (`-install_name x`, `-Wl,-install_name,x`) is replaced by
-# `@rpath/<file name>`, the file name of `-o`, as an app loads it from its
-# `Frameworks`. Sets `lib` for `_APPLE_INSTALL_NAME_FLAG`.
+# it was linked at unless told otherwise, and `native_toolchain_c` names none:
+# the absolute path in the hook's sandbox then ships in the app, and two runs
+# give two files (another UUID too). So a missing or absolute install name
+# (`-install_name x`, `-Wl,-install_name,x`) becomes `@rpath/<file name>`,
+# the file name of `-o`, as an app loads it from its `Frameworks`. Any other
+# name the hook chose (`@loader_path/...`, `@rpath/x.framework/x`, another `@`
+# or relative path) stays as it is: libraries of one hook may load each other
+# by it, and it holds no path of the machine. Sets `name` for
+# `_APPLE_INSTALL_NAME_FLAG`.
 _APPLE_INSTALL_NAME = """\
 lib=""
 prev=""
@@ -320,17 +340,21 @@ given=""
 skip=""
 for a do
   shift
-  if [ -n "$skip" ]; then skip=""; given="${a##*/}"; continue; fi
+  if [ -n "$skip" ]; then skip=""; given="$a"; continue; fi
   case "$a" in
     -install_name | -dylib_install_name) skip=1; continue ;;
-    -Wl,-install_name,* | -Wl,-dylib_install_name,*) given="${a##*,}"; given="${given##*/}"; continue ;;
+    -Wl,-install_name,*) given="${a#-Wl,-install_name,}"; continue ;;
+    -Wl,-dylib_install_name,*) given="${a#-Wl,-dylib_install_name,}"; continue ;;
   esac
   set -- "$@" "$a"
 done
-lib="${lib:-$given}"
+case "$given" in
+  "" | /*) lib="${lib:-${given##*/}}"; name="${lib:+@rpath/$lib}" ;;
+  *) name="$given" ;;
+esac
 """
 
-_APPLE_INSTALL_NAME_FLAG = ' ${lib:+"-Wl,-install_name,@rpath/$lib"}'
+_APPLE_INSTALL_NAME_FLAG = ' ${name:+"-Wl,-install_name,$name"}'
 
 def _toolchain_tools(ctx, cc_toolchain, target):
     """The compiler, archiver and linker a hook gets in its input.
@@ -497,7 +521,7 @@ done
     ar_tool = _wrapper(ctx, "ar", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\nexec '%s' \"$@\"\n" % ar)
     if apple:
         ld_tool = _wrapper(ctx, "ld", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\n" + _APPLE_INSTALL_NAME + """\
-case " $* " in *" -shared "* | *" -dynamiclib "* | *" -dylib "*) ;; *) lib="" ;; esac
+case " $* " in *" -shared "* | *" -dynamiclib "* | *" -dylib "*) ;; *) name="" ;; esac
 exec '%s' "$@"%s
 """ % (ld, _APPLE_INSTALL_NAME_FLAG))
     else:
@@ -627,9 +651,9 @@ def add_target_args(ctx, args, target):
         args.add("--android-api", str(ctx.attr._hook_android_api[BuildSettingInfo].value))
     elif target.os == "ios":
         args.add("--ios-sdk", "iphonesimulator" if target.arch == "x64" else "iphoneos")
-        args.add("--ios-version", _apple_minimum_os(ctx, "ios"))
+        _add_minimum_os_args(ctx, args, "ios")
     elif target.os == "macos":
-        args.add("--macos-version", _apple_minimum_os(ctx, "macos"))
+        _add_minimum_os_args(ctx, args, "macos")
 
 def add_hook_common_args(args, sdk, package, record_hooks, records):
     """Adds what every hook run of a package names: the SDK, the package, its user defines.
