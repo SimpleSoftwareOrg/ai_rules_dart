@@ -561,10 +561,6 @@ jobs:
         if: ${{ !cancelled() && contains(matrix.named, ' ios_plugin_matrix ') }}
         working-directory: rules_flutter/e2e/ios_plugin_matrix
         run: python3 run_matrix.py --shared-output-base
-      - name: iOS plugin CocoaPods build matrix (e2e/ios_plugin_matrix)
-        if: ${{ !cancelled() && contains(matrix.named, ' ios_plugin_matrix ') }}
-        working-directory: rules_flutter/e2e/ios_plugin_matrix
-        run: python3 run_pods_matrix.py
       # The simulator runtime behind `manual`: `//...` never picks up
       # `:verify_ios_simulator_test`, so the ffi_example leg runs it by name.
       # No `continue-on-error`: a failing simulator run fails the job.

@@ -284,21 +284,33 @@ def _apple_swiftpm_need_prefix(plugin_name, manifest_dir, identity):
         identity = repr(identity),
     )
 
-def _apple_swiftpm_no_resolved_error(plugin_name, manifest_dir, identity, hub_name):
-    """The refusal when a needed package has no resolved file to read.
+def _apple_swiftpm_no_resolved_error(plugin_name, manifest_dir, identity, hub_name, platform):
+    """The refusal when a needed package has no pin: no model product and no resolved file.
+
+    An iOS app pins its packages with `swiftpm_pin` into `swiftpm_model`; a
+    macOS app has no model yet (#485), so its fix is the product mapping the
+    caller appends. The deprecated `swift_package_resolved` is named by
+    neither.
 
     Args:
         plugin_name: The pub plugin name, for messages.
         manifest_dir: The manifest's package-relative directory.
         identity: The SwiftPM package identity.
         hub_name: The `flutter.pub` hub name.
+        platform: `"ios"` or `"macos"`, for the fix the message names.
 
     Returns:
         The refusal text.
     """
-    return _apple_swiftpm_need_prefix(plugin_name, manifest_dir, identity) + (
-        ", but the `flutter.pub` hub {hub} sets no `swift_package_resolved`: " +
-        "point it at the app's `Package.resolved`."
+    prefix = _apple_swiftpm_need_prefix(plugin_name, manifest_dir, identity)
+    if platform == "macos":
+        return prefix + (
+            ", which the `flutter.pub` hub {hub} does not pin, and macOS apps have no `swiftpm_model` yet."
+        ).format(hub = repr(hub_name))
+    return prefix + (
+        ", which the `flutter.pub` hub {hub} does not pin: pin the app's Swift packages with " +
+        "`bazel run //:swiftpm_pin` and set `flutter.pub(swiftpm_model = ...)` to the " +
+        "`swiftpm_model.json` it writes."
     ).format(hub = repr(hub_name))
 
 def _apple_swiftpm_not_pinned_error(plugin_name, manifest_dir, identity, resolved_label):
@@ -364,7 +376,7 @@ def _apple_swiftpm_dep_labels(plugin_name, manifest_dir, dep, pkg_deps, platform
         identity = located.dep_identity if located.ok else dep.package
         return struct(
             ok = False,
-            error = _apple_swiftpm_no_resolved_error(plugin_name, manifest_dir, identity, pins.hub),
+            error = _apple_swiftpm_no_resolved_error(plugin_name, manifest_dir, identity, pins.hub, platform),
             labels = [],
         )
     located = swiftpm_locate_package_dep(plugin_name, dep.package, pkg_deps)

@@ -34,8 +34,6 @@ load("@rules_dart//dart/pub:yaml.bzl", "lock_packages", "yaml_to_json", "yaml_to
 load("//flutter/private:artifact_urls.bzl", "source_strip_prefix")
 load("//flutter/private:flutter_assets_tool_repo.bzl", "flutter_assets_tool_repo")
 load("//flutter/private:flutter_l10n_repo.bzl", "register_l10n_repos")
-load("//flutter/private:flutter_pub_apple_pods.bzl", "hub_cocoapods_attrs")
-load("//flutter/private:flutter_pub_apple_pods_hub.bzl", "hub_podfile_lock")
 load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_dep_packages", "swiftpm_model_product_deps", "swiftpm_model_reached_packages", "swiftpm_model_repo_name")
 load("//flutter/private:flutter_pub_apple_swiftpm_repo.bzl", "swiftpm_model_package")
 load("//flutter/private:flutter_pub_cycle_breaks.bzl", "apply_cycle_breaks", "cycle_breaks_lock_error")
@@ -288,7 +286,7 @@ def _collect_custom_tags(modules):
     ]
 
 def _read_pub_yaml(module_ctx):
-    """Reads every `flutter.pub` tag's `pubspec.lock` and `Podfile.lock` in one `yaml2json` run.
+    """Reads every `flutter.pub` tag's `pubspec.lock` in one `yaml2json` run.
 
     Each file is watched, so editing it re-evaluates the extension.
 
@@ -302,8 +300,6 @@ def _read_pub_yaml(module_ctx):
     for mod in module_ctx.modules:
         for pub_tag in mod.tags.pub:
             labels[str(pub_tag.lock)] = pub_tag.lock
-            if getattr(pub_tag, "ios_podfile_lock", None) != None:
-                labels[str(pub_tag.ios_podfile_lock)] = pub_tag.ios_podfile_lock
         for model_tag in mod.tags.swiftpm_model:
             if model_tag.lock != None:
                 labels[str(model_tag.lock)] = model_tag.lock
@@ -644,7 +640,6 @@ def _collect_pub_hub(pub_tag, selected_info, user_overlay_roots, pub_yaml):
         in the hub's own namespace (`<hub>__<package>`).
     """
     hub_name = pub_tag.name
-    podfile, lock_label = hub_podfile_lock(pub_tag, pub_yaml)
 
     validate_swift_package_product_deps(hub_name, pub_tag.swift_package_product_deps)
     lock_data = pub_yaml[str(pub_tag.lock)]
@@ -684,7 +679,6 @@ def _collect_pub_hub(pub_tag, selected_info, user_overlay_roots, pub_yaml):
         hub_name = hub_name,
         pub_tag = pub_tag,
         overlay_roots = spoke_overlay_roots(user_overlay_roots),
-        pods = hub_cocoapods_attrs(hub_name, all_package_names, podfile, lock_label, pub_tag),
         hosted = hosted,
         git = git,
         path_pkgs = path_pkgs,
@@ -785,8 +779,6 @@ def _flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
         package_sha256 = swiftpm_attrs.package_sha256,
         ios_native_deps = swiftpm_attrs.ios_native_deps,
         plugin_native_deps = swiftpm_attrs.plugin_deps,
-        podfile_lock = swiftpm_attrs.podfile_lock,
-        ios_pods = hub.pods.spoke_ios_pods.get(name, ""),
         swiftpm_own = swiftpm_own.get(name, ""),
         pubspec_lock = pub_tag.lock,
         **hook_repo_attrs(hook_settings.get(name))
@@ -857,8 +849,6 @@ def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
             package_resolved = swiftpm_attrs.package_resolved,
             package_sha256 = swiftpm_attrs.package_sha256,
             ios_native_deps = swiftpm_attrs.ios_native_deps,
-            podfile_lock = swiftpm_attrs.podfile_lock,
-            ios_pods = {m: hub.pods.spoke_ios_pods[m] for m in members if m in hub.pods.spoke_ios_pods},
             pubspec_lock = pub_tag.lock,
         )
 

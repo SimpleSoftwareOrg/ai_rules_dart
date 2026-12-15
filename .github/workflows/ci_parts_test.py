@@ -132,7 +132,6 @@ WORKFLOWS = {
             "e2e/min_versions": "e2e-linux-integration",
             "e2e/multi_window_example": "flutter-full.yaml",
             "e2e/plugin_example": "flutter-full.yaml",
-            "e2e/podfile_lock_red": "unit-tests",
             "e2e/pub_cycle_breaks": "flutter-full.yaml",
             "e2e/pub_flutter_shape_red": "unit-tests",
             "e2e/pub_hosted_escape": "e2e-linux-small",

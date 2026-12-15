@@ -5,9 +5,9 @@ load(
     "//flutter/private:flutter_pub_apple.bzl",
     "apple_plugin_targets",
     "detect_apple_swiftpm_deps",
+    "select_apple_swiftpm_deps",
     "with_apple_swiftpm_deps",
 )
-load("//flutter/private:flutter_pub_apple_deps.bzl", "select_apple_swiftpm_deps")
 load(
     "//flutter/private:flutter_pub_plugin_deps.bzl",
     "ios_plugin_deps_lock_error",
@@ -217,7 +217,7 @@ _detect_apple_swiftpm_deps_short_circuits_test = unittest.make(
 )
 
 def _unmapped_missing_resolved_keeps_refusal_test_impl(ctx):
-    """An unmapped plugin with no swift_package_resolved keeps existing refusal."""
+    """An unmapped plugin with no pin is refused, naming the fix of its platform."""
     env = unittest.begin(ctx)
     pub_tag = struct(
         lock = "//:pubspec.lock",
@@ -264,7 +264,27 @@ let package = Package(
         pins,
     )
     asserts.false(env, selected.ok)
-    asserts.true(env, "sets no `swift_package_resolved`" in selected.error)
+
+    # iOS names the model's pin step, not the deprecated resolved file (#756).
+    asserts.true(env, "does not pin: pin the app's Swift packages with `bazel run //:swiftpm_pin`" in selected.error, selected.error)
+    asserts.true(env, "swiftpm_model" in selected.error, selected.error)
+    asserts.false(env, "swift_package_resolved" in selected.error, selected.error)
+    asserts.true(env, 'Map it with flutter.pub(swift_package_product_deps = {"bigint:BigInt": "<label>"}).' in selected.error, selected.error)
+
+    # macOS has no model yet (#485): the fix is the product mapping.
+    macos = select_apple_swiftpm_deps(
+        "spm_bigint_plugin",
+        manifest.replace("ios/spm_bigint_plugin", "macos/spm_bigint_plugin"),
+        "macos/spm_bigint_plugin",
+        ["macos/spm_bigint_plugin/Sources/spm_bigint_plugin"],
+        "macos",
+        pins,
+    )
+    asserts.false(env, macos.ok)
+    asserts.true(env, "macOS apps have no `swiftpm_model` yet" in macos.error, macos.error)
+    asserts.false(env, "swiftpm_pin" in macos.error, macos.error)
+    asserts.false(env, "swift_package_resolved" in macos.error, macos.error)
+    asserts.true(env, 'Map it with flutter.pub(swift_package_product_deps = {"bigint:BigInt": "<label>"}).' in macos.error, macos.error)
     return unittest.end(env)
 
 _unmapped_missing_resolved_keeps_refusal_test = unittest.make(

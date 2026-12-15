@@ -487,18 +487,14 @@ jobs:
       - name: Run e2e/pub_flutter_shape_red
         if: matrix.part == '1'
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pub_flutter_shape_red --bazel=bazel
-      # Podfile.lock evaluation red path: the tab-indented fixture fails at hub
-      # evaluation on the reader's tab refusal.
-      - name: Run e2e/podfile_lock_red
+      # SwiftPM unpinned red path: deps_unpinned has a resolved file but no
+      # sha256, so the plugin's Apple side is refused naming the missing entry.
+      # Loading it evaluates every hub of the workspace, the ios_plugin_deps
+      # ones included. Only this portable command runs here; the macOS
+      # simulator commands of the spec run in full.yaml.
+      - name: Run e2e/integration_ios (SwiftPM unpinned red path)
         if: matrix.part == '1'
-        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/podfile_lock_red --bazel=bazel
-      # CocoaPods unmapped pod red path: deps_pods_unmapped carries no mapping
-      # and no ignore entry for BigInt, so querying the spoke fails at fetch
-      # time. Only this portable command runs here; the macOS simulator
-      # commands of the spec run in full.yaml.
-      - name: Run e2e/integration_ios (CocoaPods unmapped pod red path)
-        if: matrix.part == '1'
-        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/integration_ios --command="CocoaPods unmapped pod red path" --bazel=bazel
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/integration_ios --command="SwiftPM unpinned red path" --bazel=bazel
       # Compile-soundness red path: the entrypoint imports a sibling that
       # exists on disk but is never declared, so executing the compile must
       # fail on the guard's refusal — never with a built dill. The target is

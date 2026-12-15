@@ -67,33 +67,23 @@ flutter.pub(
     swift_package_resolved = "//ios/Runner.xcworkspace/xcshareddata/swiftpm:Package.resolved",
 )
 
-# CocoaPods mode hub: reads committed Podfile.lock and maps BigInt to the
-# translated BigInt product from the swiftpm-bigint spoke.
+# The podspec-only plugin's hub: `pod_bigint_plugin`'s podspec needs the BigInt pod, which
+# `ios_plugin_deps` maps to the translated BigInt product of the swiftpm-bigint spoke.
 flutter.pub(
     name = "deps_pods",
-    ios_pod_deps = {
-        "BigInt": "@deps__swiftpm-bigint//:BigInt",
+    ios_plugin_deps = {
+        "pod_bigint_plugin": "@deps__swiftpm-bigint//:BigInt",
     },
-    ios_podfile_lock = "//:ios/Podfile.lock",
     lock = "//:pubspec.lock",
 )
 
-# Unmapped twin of `deps_pods`: no ios_pod_deps and no ios_pod_ignore, so
-# querying @deps_pods_unmapped__pod_bigint_plugin fails at fetch time with Message 11.
-flutter.pub(
-    name = "deps_pods_unmapped",
-    ios_podfile_lock = "//:ios/Podfile.lock",
-    lock = "//:pubspec.lock",
-)
-
-# Wrong-library twin of `deps_pods`: maps BigInt to //:wrong_bigint_stub, proving
-# ios_pod_deps controls what pod_bigint_plugin links.
+# Wrong-library twin of `deps_pods`: maps the plugin to //:wrong_bigint_stub, proving
+# ios_plugin_deps controls what pod_bigint_plugin links.
 flutter.pub(
     name = "deps_pods_wrong",
-    ios_pod_deps = {
-        "BigInt": "//:wrong_bigint_stub",
+    ios_plugin_deps = {
+        "pod_bigint_plugin": "//:wrong_bigint_stub",
     },
-    ios_podfile_lock = "//:ios/Podfile.lock",
     lock = "//:pubspec.lock",
 )
 use_repo(
@@ -110,8 +100,6 @@ use_repo(
     "deps_mapped__spm_bigint_plugin",
     "deps_pods",
     "deps_pods__pod_bigint_plugin",
-    "deps_pods_unmapped",
-    "deps_pods_unmapped__pod_bigint_plugin",
     "deps_pods_wrong",
     "deps_pods_wrong__pod_bigint_plugin",
     "deps_unpinned",

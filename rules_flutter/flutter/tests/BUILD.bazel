@@ -38,7 +38,6 @@ load(":flutter_line_probe.bzl", "flutter_line_probe")
 load(":flutter_plugin_test.bzl", "flutter_plugin_test_suite")
 load(":flutter_prebuilt_test.bzl", "flutter_prebuilt_test_suite")
 load(":flutter_pub_apple_deps_test.bzl", "flutter_pub_apple_deps_test_suite")
-load(":flutter_pub_apple_pods_test.bzl", "flutter_pub_apple_pods_test_suite")
 load(":flutter_pub_apple_test.bzl", "flutter_pub_apple_test_suite")
 load(":flutter_pub_apple_unbuildable_test.bzl", "flutter_pub_apple_unbuildable_test_suite")
 load(":flutter_pub_cycle_breaks_test.bzl", "flutter_pub_cycle_breaks_test_suite")
@@ -74,7 +73,6 @@ load(":plist_merge_test.bzl", "plist_merge_test_suite")
 load(":plugin_federation_test.bzl", "plugin_federation_test_suite")
 load(":plugin_hop_test.bzl", "plugin_hop_test_suite")
 load(":plugin_registrant_test.bzl", "plugin_registrant_test_suite")
-load(":podfile_lock_test.bzl", "podfile_lock_test_suite")
 load(":podspec_read_test.bzl", "podspec_read_test_suite")
 load(":podspec_xcconfig_defines_test.bzl", "podspec_xcconfig_defines_test_suite")
 load(":profile_mode_test.bzl", "profile_mode_test_suite")
@@ -240,8 +238,6 @@ flutter_pub_apple_test_suite(name = "flutter_pub_apple_test")
 
 pinned_build_golden_test(name = "pinned_build_golden_test")
 
-flutter_pub_apple_pods_test_suite(name = "flutter_pub_apple_pods_test")
-
 flutter_pub_apple_deps_test_suite(name = "flutter_pub_apple_deps_test")
 
 flutter_pub_apple_unbuildable_test_suite(name = "flutter_pub_apple_unbuildable_test")
@@ -381,8 +377,6 @@ swiftpm_resource_actions_test_suite(name = "swiftpm_resource_actions_test")
 swiftpm_manifest_test_suite(name = "swiftpm_manifest_test")
 
 swiftpm_resolved_test_suite(name = "swiftpm_resolved_test")
-
-podfile_lock_test_suite(name = "podfile_lock_test")
 
 podspec_read_test_suite(name = "podspec_read_test")
 
