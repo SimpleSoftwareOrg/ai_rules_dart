@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # L7 linux-pie: the Linux runner as stock links it: position-independent (-fPIE/-pie), with a build-id, and RUNPATH
-# $ORIGIN/lib only (the toolchain feature runtime_library_search_directories off for the runner's link, so Bazel's
-# _solib_ and runfiles search paths are not written). BASE = main, HEAD = the patch. Both release bundles of
+# $ORIGIN/lib only (round 2: engine and GTK libraries passed to the linker by path, so Bazel stages no _solib_ copies and writes no
+# _solib_ or runfiles search paths). BASE = main, HEAD = the patch. Both release bundles of
 # e2e/build_hooks (three code assets) and e2e/linux_example, compared file by file (lib/linuxcmp.py), each started
 # under Xvfb; then HEAD's Linux tests (linux_example, build_hooks, integration_linux under Xvfb).
 set -uo pipefail
@@ -12,7 +12,7 @@ source "$L/sides.sh"
 SECTION_LIMIT=900
 export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
 
-check() { python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$L/linuxcmp.py"; grep -q runtime_library_search_directories "$HEAD/rules_flutter/flutter/private/flutter_linux_application.bzl"; }
+check() { python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$L/linuxcmp.py"; grep -q link_libraries_by_path "$HEAD/rules_flutter/flutter/private/flutter_linux_application.bzl"; }
 setup() {
   sudo apt-get update -qq > /dev/null 2>&1 || true
   last 3 sudo apt-get install -y -qq xvfb libgtk-3-0 libegl1 libgles2 libgl1-mesa-dri

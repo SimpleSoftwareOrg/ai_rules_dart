@@ -445,7 +445,7 @@ def compile_linux_runner(
             system_include_dirs = system_include_dirs,
             additional_inputs = sysroot_files,
         ),
-        unsupported_features = ["runtime_library_search_directories"],
+        link_libraries_by_path = True,
     )
 
 flutter_linux_runner_lib = rule(

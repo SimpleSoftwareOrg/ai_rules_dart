@@ -122,7 +122,11 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, unsupported_
     # them. Bazel stages each one into a private `_solib_*` directory holding
     # only these libraries, so the search path it adds cannot shadow anything
     # the cc toolchain resolves for itself.
-    libs_to_link = [cc_common.create_library_to_link(
+    # `link_libraries_by_path`: the libraries go to the linker as plain paths, so Bazel neither stages them into
+    # `_solib_*` directories nor writes those directories (and their runfiles twins) into the executable's RUNPATH;
+    # the caller's own -rpath flags are then the only entries.
+    by_path = [engine.library_file] + list(extras.system_libraries) if link_libraries_by_path else []
+    libs_to_link = [] if link_libraries_by_path else [cc_common.create_library_to_link(
         actions = ctx.actions,
         feature_configuration = feature_configuration,
         cc_toolchain = cc_toolchain,
@@ -153,9 +157,9 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, unsupported_
         name = name,
         compilation_outputs = compilation_outputs,
         linking_contexts = [engine_linking_context],
-        user_link_flags = flags.link_flags,
+        user_link_flags = flags.link_flags + [f.path for f in by_path],
         output_type = "executable",
-        additional_inputs = depset(extras.additional_inputs),
+        additional_inputs = depset(extras.additional_inputs + by_path),
     )
 
     return linking_outputs.executable
