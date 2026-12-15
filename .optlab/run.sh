@@ -54,24 +54,21 @@ timing() {
   for v in $(arms); do specs+=("$v|value '$T/ws_$v/packages/*/BUILD.bazel'|cd $T/ws_$v && bazel test //packages/..."); done
   python3 "$L/multi.py" all_300_tests_after_a_new_value 5 "${specs[@]}"
 }
-cmpall() { # X Y: every test kernel of workspace X against Y's
-  local n=0 d=0 f
-  while read -r f; do n=$((n + 1)); cmp -s "$f" "${f/ws_$1/ws_$2}" || d=$((d + 1)); done < <(find -L "$T/ws_$1/bazel-bin/packages" "$T/ws_$1/bazel-bin/dart" -maxdepth 3 -name '*.dill' | sort)
+kernels() { # WORKSPACE: the absolute path of each flutter_test kernel (output group test_kernel), one per line
+  (cd "$T/ws_$1" && r="$(bazel info execution_root 2> /dev/null)" && bazel cquery 'kind("flutter_test", //packages/...)' --output=files --output_groups=test_kernel 2> /dev/null | sed "s|^|$r/|" | sort)
+}
+cmpall() { # X Y: every flutter_test kernel of workspace X against Y's, by the output path relative to the exec root
+  local n=0 d=0 f rx ry
+  rx="$(cd "$T/ws_$1" && bazel info execution_root 2> /dev/null)"; ry="$(cd "$T/ws_$2" && bazel info execution_root 2> /dev/null)"
+  while read -r f; do n=$((n + 1)); cmp -s "$f" "$ry/${f#$rx/}" || { d=$((d + 1)); [ "$d" -gt 3 ] || echo "  differs: ${f#$rx/}" >&2; }; done < <(kernels "$1")
   echo "$n test kernels of $1, $d differ in $2"
 }
-same() { # one value in every arm, all kernels compared pairwise; the first differences shown
+same() { # two values in every arm, all flutter_test kernels compared pairwise
   local x v
   for x in 7 12345; do
     for v in $(arms); do value "$T/ws_$v/packages/*/BUILD.bazel" "$x"; value "$T/ws_$v/dart/*/BUILD.bazel" "$x"; (cd "$T/ws_$v" && last 1 bazel test //packages/... //dart/...); done
+    kernels a > "$T/ka.txt"; sed -n '1p;$p' "$T/ka.txt"; wc -l < "$T/ka.txt"
     echo "API=$x: A-B $(cmpall a b); A-C $(cmpall a c); B-C $(cmpall b c)" | say
-    [ "$x" = 7 ] || continue
-    for v in b c; do
-      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/pkg0/a_test.dill" "$T/ws_$v/bazel-bin/packages/pkg0/a_test.dill"
-      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/leaf0/t0_test.dill" "$T/ws_$v/bazel-bin/packages/leaf0/t0_test.dill"
-      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/leaf0/t0_test.flutter_entry.kmod" "$T/ws_$v/bazel-bin/packages/leaf0/t0_test.flutter_entry.kmod"
-    done
-    find -L "$T/ws_a/bazel-bin/dart" -maxdepth 3 -name '*.dill' > "$T/dd.txt"; sed -n 1,3p "$T/dd.txt"
-    ls -la "$T/ws_a/bazel-bin/packages/leaf0/"
   done
 }
 smoke check
