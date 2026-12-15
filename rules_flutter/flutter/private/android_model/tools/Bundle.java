@@ -71,6 +71,9 @@ final class Bundle {
 
   // LAB: RDF_BUNDLE_SERIAL=1 keeps bundletool's own (one-thread) deflate; RDF_BUNDLE_TIMES=1 prints the phases.
   static final boolean LAB_SERIAL = "1".equals(System.getenv("RDF_BUNDLE_SERIAL"));
+  // LAB round 2: RDF_BUNDLE_MODE=serial (main), parallel (round 1: deflate in parallel, then sign), signstored (default:
+  // sign the stored bundle, then deflate in parallel; the signature is over the entries' content, so it holds).
+  static final String LAB_MODE = LAB_SERIAL ? "serial" : System.getenv().getOrDefault("RDF_BUNDLE_MODE", "signstored");
 
   static int run(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--uncompressed-native-libs", "--unsigned", "--no-store-archive"));
@@ -162,9 +165,9 @@ final class Bundle {
       Path unsigned = work.resolve("unsigned.aab");
       Path stored = work.resolve("stored.aab");
       BuildBundleCommand.Builder command = BuildBundleCommand.builder()
-          .setUncompressedBundle(!LAB_SERIAL)
+          .setUncompressedBundle(!LAB_MODE.equals("serial"))
           .setBundleConfig(config)
-          .setOutputPath(LAB_SERIAL ? unsigned : stored)
+          .setOutputPath(LAB_MODE.equals("serial") ? unsigned : stored)
           .setModulesPaths(ImmutableList.of(module));
       for (String spec : a.all("--metadata")) {
         int eq = spec.indexOf('=');
@@ -189,26 +192,23 @@ final class Bundle {
       lab.accept("symbols_written");
       command.build().execute();
       lab.accept("bundletool");
-      if (!LAB_SERIAL) {
-        deflate(stored, unsigned);
+      if (LAB_MODE.equals("signstored") && !a.has("--unsigned")) {
+        Path storedSigned = work.resolve("stored-signed.aab");
+        debugSign(a, stored, storedSigned);
+        lab.accept("signed_stored");
+        deflate(storedSigned, out);
         lab.accept("deflated");
-      }
-
-      if (a.has("--unsigned")) {
-        // Signed outside the build (see Sign.java).
-        Files.move(unsigned, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
       } else {
-        // The debug key; a bundle is signed as a jar.
-        new com.android.apksig.ApkSigner.Builder(List.of(Apk.signer(a.one("--keystore"), "android", "androiddebugkey", "android")))
-            .setInputApk(unsigned.toFile())
-            .setOutputApk(out.toFile())
-            .setMinSdkVersion(Integer.parseInt(a.one("--min-sdk")))
-            .setV1SigningEnabled(true)
-            .setV2SigningEnabled(false)
-            .setV3SigningEnabled(false)
-            .setV4SigningEnabled(false)
-            .build()
-            .sign();
+        if (!LAB_MODE.equals("serial")) {
+          deflate(stored, unsigned);
+          lab.accept("deflated");
+        }
+        if (a.has("--unsigned")) {
+          // Signed outside the build (see Sign.java).
+          Files.move(unsigned, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } else {
+          debugSign(a, unsigned, out);
+        }
       }
       lab.accept("signed");
       return 0;
@@ -218,6 +218,20 @@ final class Bundle {
       lab.accept("cleaned");
       if (System.getenv("RDF_BUNDLE_TIMES") != null) err.println("lab-phases" + labMarks);
     }
+  }
+
+  /** The debug key; a bundle is signed as a jar. */
+  static void debugSign(AndroidTool.Args a, Path in, Path out) throws Exception {
+    new com.android.apksig.ApkSigner.Builder(List.of(Apk.signer(a.one("--keystore"), "android", "androiddebugkey", "android")))
+        .setInputApk(in.toFile())
+        .setOutputApk(out.toFile())
+        .setMinSdkVersion(Integer.parseInt(a.one("--min-sdk")))
+        .setV1SigningEnabled(true)
+        .setV2SigningEnabled(false)
+        .setV3SigningEnabled(false)
+        .setV4SigningEnabled(false)
+        .build()
+        .sign();
   }
 
   /**
@@ -241,15 +255,26 @@ final class Bundle {
       java.util.Arrays.sort(order, (x, y) -> Long.compare(es.get(y).usize, es.get(x).usize)); // the largest first
       for (int i : order) {
         Apk.Entry e = es.get(i);
-        packed[i] = pool.submit(() -> {
-          if (e.method == 8) return in.raw(e); // already deflated by bundletool (directories)
-          return Apk.deflate(in.content(e), java.util.zip.Deflater.DEFAULT_COMPRESSION);
-        });
+        if (e.method == 8) continue; // copied as it is, below
+        packed[i] = pool.submit(() -> Apk.deflate(in.content(e), java.util.zip.Deflater.DEFAULT_COMPRESSION));
       }
       java.io.ByteArrayOutputStream cen = new java.io.ByteArrayOutputStream();
+      byte[][] cenIn = in.centralRecords();
       long pos = 0;
       for (int i = 0; i < n; i++) {
         Apk.Entry e = es.get(i);
+        if (e.method == 8) {
+          // An entry that is deflated already (apksig's signature files): its local record and its
+          // central directory record as they are, at the new offset.
+          byte[] rec = in.localRecord(e);
+          java.nio.ByteBuffer c = java.nio.ByteBuffer.wrap(cenIn[i].clone()).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+          c.putInt(42, (int) pos);
+          cen.write(c.array());
+          java.nio.ByteBuffer r = java.nio.ByteBuffer.wrap(rec);
+          while (r.hasRemaining()) ch.write(r);
+          pos += rec.length;
+          continue;
+        }
         int dostime = in.dosTime(e);
         byte[] data = packed[i].get();
         packed[i] = null;

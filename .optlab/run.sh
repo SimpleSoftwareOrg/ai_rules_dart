@@ -64,16 +64,16 @@ micro() {
   local EX; EX="$(cat "$LAB/execroot.txt")"
   sed "s|^$LAB/out.aab\$|$LAB/ta.aab|" "$LAB/args.params" > "$LAB/ta.params"
   sed "s|^$LAB/out.aab\$|$LAB/tb.aab|" "$LAB/args.params" > "$LAB/tb.params"
-  python3 "$HEAD/.optlab/ab.py" --name "RdfBundle command, android_template release AAB (fresh JVM, tool_once flags)" --pairs 12 --warmup 1 \
-    --a "cd $EX && RDF_BUNDLE_SERIAL=1 $X @$LAB/ta.params" --b "cd $EX && $X @$LAB/tb.params"
+  python3 "$HEAD/.optlab/ab.py" --name "RdfBundle command, round 2: A = deflate in parallel then sign (#843), B = sign the stored bundle then deflate in parallel" --pairs 12 --warmup 1 \
+    --a "cd $EX && RDF_BUNDLE_MODE=parallel $X @$LAB/ta.params" --b "cd $EX && $X @$LAB/tb.params"
   echo "phases (ms since start, cumulative), 5 runs each:"
   local i
   for i in 1 2 3 4 5; do
-    tool "$LAB/pa.aab" RDF_BUNDLE_SERIAL=1 RDF_BUNDLE_TIMES=1 2>&1 | grep lab-phases | sed 's/^/A /'
+    tool "$LAB/pa.aab" RDF_BUNDLE_MODE=parallel RDF_BUNDLE_TIMES=1 2>&1 | grep lab-phases | sed 's/^/A /'
     tool "$LAB/pb.aab" RDF_BUNDLE_TIMES=1 2>&1 | grep lab-phases | sed 's/^/B /'
   done | tee "$O/phases.txt"
   # with fewer threads: what one more core buys (taskset limits the CPUs the JVM sees)
-  for c in 1 2; do
+  for c in 2; do
     for i in 1 2 3; do
       local t0; t0=$(date +%s.%N)
       (cd "$(cat "$LAB/execroot.txt")" && taskset -c "0-$((c - 1))" env RDF_BUNDLE_TIMES=1 "$X" "@$LAB/tb.params" 2>&1 | grep lab-phases | sed "s/^/B cpus=$c /")
@@ -87,6 +87,7 @@ same() {
   cmp a0.aab b0.aab && echo "SAME BYTES: serial (bundletool's deflate) and parallel" || python3 "$L/zipcmp.py" "serial=a0.aab" "parallel=b0.aab" | head -60
   cmp b0.aab "$(cat execroot.txt)/$(cat orig_out.txt)" && echo "parallel run by hand = the build's own output" || echo "hand run differs from the build's output"
   cmp ta.aab tb.aab && echo "SAME BYTES in the timed runs too"
+  cmp pa.aab pb.aab && echo "SAME BYTES: phase runs A and B"
   python3 - a0.aab b0.aab <<'P'
 import sys, zipfile
 for f in sys.argv[1:]:
@@ -164,5 +165,5 @@ section micro micro build
 section same same micro
 section valid valid micro
 section tests tests build
-section e2e e2e build
+# section e2e e2e build  (round 1 measured it)
 finish

@@ -123,6 +123,41 @@ final class Apk {
       return read(dataOffset(e), (int) e.csize).array();
     }
 
+    /** The raw central directory records, in the order of [entries]. */
+    byte[][] centralRecords() throws IOException {
+      long size = ch.size();
+      int tail = (int) Math.min(size, 65557);
+      ByteBuffer t = read(size - tail, tail);
+      int eocd = -1;
+      for (int i = tail - 22; i >= 0; i--) {
+        if (t.getInt(i) == 0x06054b50) {
+          eocd = i;
+          break;
+        }
+      }
+      long cdSize = t.getInt(eocd + 12) & 0xffffffffL;
+      long cdOffset = t.getInt(eocd + 16) & 0xffffffffL;
+      ByteBuffer cd = read(cdOffset, (int) cdSize);
+      byte[][] out = new byte[entries.size()][];
+      int p = 0;
+      for (int i = 0; i < out.length; i++) {
+        int len = 46 + (cd.getShort(p + 28) & 0xffff) + (cd.getShort(p + 30) & 0xffff) + (cd.getShort(p + 32) & 0xffff);
+        out[i] = new byte[len];
+        cd.position(p);
+        cd.get(out[i]);
+        p += len;
+      }
+      return out;
+    }
+
+    /** The entry's whole local record: header, data and data descriptor, if it has one. */
+    byte[] localRecord(Entry e) throws IOException {
+      ByteBuffer h = read(e.headerOffset, 30);
+      long end = dataOffset(e) + e.csize;
+      if ((h.getShort(6) & 8) != 0) end += read(end, 4).getInt(0) == 0x08074b50 ? 16 : 12;
+      return read(e.headerOffset, (int) (end - e.headerOffset)).array();
+    }
+
     /** The MS-DOS time and date of the entry's local header. */
     int dosTime(Entry e) throws IOException {
       return read(e.headerOffset + 10, 4).getInt(0);
