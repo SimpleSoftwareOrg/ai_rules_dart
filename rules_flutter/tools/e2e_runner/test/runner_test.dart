@@ -190,6 +190,13 @@ void _registerGreenExecutionTests() {
         expect(calls, hasLength(2));
         expect(calls.first, contains('--output_base='));
         expect(calls.first, contains('test --build_event_json_file='));
+        expect(
+          calls.first,
+          contains(
+            ' --nocache_test_results'
+            ' --modify_execution_info=TestRunner=+no-cache ',
+          ),
+        );
         expect(calls.last, matches(RegExp(r'^--output_base=.* shutdown$')));
       },
       skip: Platform.isWindows ? 'POSIX /bin/sh fake bazel fixture' : false,
