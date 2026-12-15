@@ -1,0 +1,9 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// Written by a Bazel action (genrule) under bazel-out; stock has it in lib/.
+
+int made(int n) {
+  if (n > 0) {
+    return n * 2;
+  }
+  return 0;
+}

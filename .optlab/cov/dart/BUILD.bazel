@@ -1,0 +1,41 @@
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
+
+genrule(
+    name = "made",
+    srcs = ["made.txt"],
+    outs = ["lib/src/made.g.dart"],
+    cmd = "cp $< $@",
+)
+
+dart_library(
+    name = "covdart",
+    package_name = "covdart",
+    srcs = glob(["lib/**/*.dart"]),
+)
+
+dart_library(
+    name = "covdart_made",
+    package_name = "covdart",
+    srcs = [":made"],
+)
+
+dart_test(
+    name = "a_test",
+    size = "small",
+    main = "test/a_test.dart",
+    deps = [":covdart", "@pub_deps//:test"],
+)
+
+dart_test(
+    name = "b_test",
+    size = "small",
+    main = "test/b_test.dart",
+    deps = [":covdart", "@pub_deps//:test"],
+)
+
+dart_test(
+    name = "c_test",
+    size = "small",
+    main = "test/c_test.dart",
+    deps = [":covdart_made", "@pub_deps//:test"],
+)

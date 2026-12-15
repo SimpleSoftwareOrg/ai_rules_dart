@@ -1,0 +1,51 @@
+
+# -- coverage parity fixture (optlab L5) --
+genrule(
+    name = "cov_made",
+    srcs = ["cov_made.txt"],
+    outs = ["lib/cov/made.g.dart"],
+    cmd = "cp $< $@",
+)
+
+flutter_library(
+    name = "cov_lib",
+    package_name = "counter",
+    srcs = glob(["lib/cov/*.dart"]),
+    deps = ["@deps//:flutter"],
+)
+
+flutter_library(
+    name = "cov_made_lib",
+    package_name = "counter",
+    srcs = [":cov_made"],
+)
+
+flutter_test(
+    name = "cov_a_test",
+    package_name = "counter",
+    size = "small",
+    srcs = TEST_CONFIG,
+    main = "test/cov_a_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":cov_lib", "@deps//:flutter", "@deps//:flutter_test"],
+)
+
+flutter_test(
+    name = "cov_b_test",
+    package_name = "counter",
+    size = "small",
+    srcs = TEST_CONFIG,
+    main = "test/cov_b_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":cov_lib", "@deps//:flutter", "@deps//:flutter_test"],
+)
+
+flutter_test(
+    name = "cov_c_test",
+    package_name = "counter",
+    size = "small",
+    srcs = TEST_CONFIG,
+    main = "test/cov_c_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":cov_made_lib", "@deps//:flutter", "@deps//:flutter_test"],
+)
