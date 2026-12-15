@@ -14,6 +14,7 @@ SECTION_LIMIT=1000
 W="$HEAD/rules_flutter/e2e/integration_linux"; S="$RUNNER_TEMP/stock/integration_linux"; F="$RUNNER_TEMP/flutter"
 export PATH="$F/bin:$PATH"
 N=10
+BZ_FLAGS="-c dbg"  # round 2: debug, as `flutter test integration_test` (round 1 measured the default, release AOT)
 T10=$(for i in $(seq 0 $((N - 1))); do printf '//:lab_%d ' "$i"; done)
 now() { date +%s.%N; }
 dt() { python3 -c "print(f'{$(now) - $1:.2f}')"; }
@@ -97,7 +98,7 @@ P
 
 bz() { # bz TAG ARGS...: bazel test with a profile and an exec log; prints wall and Bazel's process line
   local tag=$1 t; shift; t=$(now)
-  bazel test --test_output=errors --profile="$O/p-$tag.json.gz" --execution_log_json_file="$O/x-$tag.json" "$@" > "/tmp/bz-$tag.log" 2>&1 || { tail -100 "/tmp/bz-$tag.log"; return 1; }
+  bazel test $BZ_FLAGS --test_output=errors --profile="$O/p-$tag.json.gz" --execution_log_json_file="$O/x-$tag.json" "$@" > "/tmp/bz-$tag.log" 2>&1 || { tail -100 "/tmp/bz-$tag.log"; return 1; }
   echo "$tag: $(dt "$t") s wall; $(grep -E 'processes' "/tmp/bz-$tag.log" | tail -1); $(grep -E 'Executed' "/tmp/bz-$tag.log" | tail -1)"
 }
 tedit() { sed -i "s|and calls Linux C++ plugin[^']*'|and calls Linux C++ plugin$2'|" "$1"; }
@@ -129,6 +130,55 @@ P
   python3 "$L/editlog.py" clean="$O/x-clean1.json" app-edit-1="$O/x-app1-1.json" app-edit-2="$O/x-app1-2.json" test-edit-1="$O/x-test1-1.json" | head -80
 }
 
+suite() {
+  # Prototype: all ten test files in one program (one kernel per edit instead of ten), one app run for all of them.
+  cd "$W"
+  {
+    printf "import 'package:flutter_test/flutter_test.dart';\nimport 'package:integration_test/integration_test.dart';\n\n"
+    for i in $(seq 0 $((N - 1))); do printf "import 'lab_%d_test.dart' as lab_%d;\n" "$i" "$i"; done
+    printf "\nvoid main() {\n  IntegrationTestWidgetsFlutterBinding.ensureInitialized();\n"
+    for i in $(seq 0 $((N - 1))); do printf "  group('lab_%d', lab_%d.main);\n" "$i" "$i"; done
+    printf "}\n"
+  } > integration_test/all_test.dart
+  cat integration_test/all_test.dart
+  cat >> BUILD.bazel <<'B'
+
+# Lab: the same ten test files as one program.
+flutter_integration_test(
+    name = "lab_all",
+    package_name = "integration_linux",
+    size = "large",
+    srcs = ["integration_test/all_test.dart"] + ["integration_test/lab_%d_test.dart" % i for i in range(10)],
+    main = "integration_test/all_test.dart",
+    app_srcs = ["lib/main.dart"],
+    platform = "linux",
+    pub_packages = "@deps//packages",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/logo.png"],
+    deps = [
+        "//linux_greeting_plugin",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+    ],
+)
+B
+  bz suite-first //:lab_all
+  grep -c "lab_[0-9] increments counter" "$(bazel info $BZ_FLAGS bazel-testlogs 2> /dev/null)/lab_all/test.log" || tail -30 "$(bazel info $BZ_FLAGS bazel-testlogs 2> /dev/null)/lab_all/test.log"
+  local i
+  for i in 1 2 3; do bz suite-run-$i //:lab_all --nocache_test_results; done
+  for i in 1 2 3; do
+    sed -i "s|You have pushed the button[^']*:|You have pushed the button (c$i) times:|" lib/main.dart
+    bz suite-app-$i //:lab_all
+  done
+  python3 "$L/prof.py" "$O/p-suite-app-3.json.gz" --top 15
+  for i in 1 2; do
+    sed -i "s|You have pushed the button[^']*:|You have pushed the button (d$i) times:|" lib/main.dart
+    bz suite-sep-app-$i $T10
+  done
+  python3 "$L/prof.py" "$O/p-suite-sep-app-2.json.gz" --top 15
+  bazel shutdown
+}
 bazel10() {
   cd "$W"
   bz add9 $T10
@@ -167,15 +217,21 @@ stock() {
     t=$(now); last 2 flutter test integration_test/lab_0_test.dart -d linux; echo "stock 1 test after a test edit $i: $(dt "$t") s"
   done
   tedit integration_test/lab_0_test.dart ""
-  t=$(now); flutter test integration_test -d linux -r expanded > /tmp/s10.log 2>&1; echo "stock $N tests (rc $?): $(dt "$t") s"; tail -5 /tmp/s10.log
+  local rc=0
+  t=$(now); flutter test integration_test -d linux -r expanded > /tmp/s10.log 2>&1 || rc=$?; echo "stock $N tests (rc $rc): $(dt "$t") s"; tail -40 /tmp/s10.log; cp /tmp/s10.log "$O/s10.log"
+  if [ "$rc" != 0 ]; then
+    # one file at a time instead: what each test file costs the stock tool when run alone
+    t=$(now); for i in $(seq 0 $((N - 1))); do flutter test "integration_test/lab_${i}_test.dart" -d linux > "/tmp/s1-$i.log" 2>&1 || { echo "lab_$i failed"; tail -20 "/tmp/s1-$i.log"; }; done; echo "stock $N test files one by one: $(dt "$t") s"
+  fi
   grep -E "Building Linux|Built build|^[0-9]+:[0-9]+ \+" /tmp/s10.log | head -40
   sed -i "s|You have pushed the button[^']*:|You have pushed the button (s10) times:|" lib/main.dart
-  t=$(now); flutter test integration_test -d linux > /tmp/s10b.log 2>&1; echo "stock $N tests after an app edit (rc $?): $(dt "$t") s"; tail -3 /tmp/s10b.log
+  rc=0; t=$(now); flutter test integration_test -d linux > /tmp/s10b.log 2>&1 || rc=$?; echo "stock $N tests after an app edit (rc $rc): $(dt "$t") s"; tail -3 /tmp/s10b.log
 }
 
 smoke check
 section bazel1 bazel1
 section bazel10 bazel10 bazel1
+section suite suite bazel10
 section stock_setup stock_setup
 section stock stock stock_setup
 finish
