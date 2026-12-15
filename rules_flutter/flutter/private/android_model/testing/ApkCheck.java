@@ -5,15 +5,20 @@
 //            [--entry path ...] [--no-entry glob ...] [--split-class name=Lpkg/Name; ...]
 //            [--version-name 1.0.0] [--version-code 4] [--badging "application-label:'Name'" ...]
 //            [--aapt2 path]
+//   ApkCheck --bundle app.aab [--entry path ...] [--no-entry glob ...] [--version-name 1.0.0]
+//            [--version-code 4] [--aapt2 path] [--signed false]
 package rules_flutter.android.testing;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.PathMatcher;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -25,6 +30,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 public final class ApkCheck {
   private static final List<String> failures = new ArrayList<>();
@@ -146,13 +152,8 @@ public final class ApkCheck {
       }
     }
     if (opt.containsKey("--version-name") || opt.containsKey("--version-code") || opt.containsKey("--badging")) {
-      Process p = new ProcessBuilder(opt.get("--aapt2").get(0), "dump", "badging", apk.path).redirectErrorStream(true).start();
-      ByteArrayOutputStream out = new ByteArrayOutputStream();
-      p.getInputStream().transferTo(out);
-      p.waitFor();
-      String badging = out.toString(StandardCharsets.UTF_8);
-      for (String v : opt.getOrDefault("--version-name", List.of())) check(badging.contains("versionName='" + v + "'"), apk.path + " does not have versionName " + v + ": " + badging.lines().findFirst().orElse(""));
-      for (String v : opt.getOrDefault("--version-code", List.of())) check(badging.contains("versionCode='" + v + "'"), apk.path + " does not have versionCode " + v);
+      String badging = badging(opt.get("--aapt2").get(0), apk.path);
+      checkVersion(opt, badging, apk.path);
       // A line of the badging, as aapt2 prints it (`application-label:'Name'`), checks what the merged manifest says.
       for (String line : opt.getOrDefault("--badging", List.of())) check(badging.lines().anyMatch(line::equals), apk.path + " has no badging line " + line + ":\n" + badging);
     }
@@ -193,6 +194,13 @@ public final class ApkCheck {
           check(has == s.getKey().equals(kv[0]), "class " + kv[1] + (has ? " is in split " : " is not in split ") + s.getKey());
         }
       }
+      // Android installs splits together only when each has the base's versionCode.
+      for (String v : opt.getOrDefault("--version-code", List.of())) {
+        for (Map.Entry<String, Apk> s : splits.entrySet()) {
+          String badging = badging(opt.get("--aapt2").get(0), s.getValue().path);
+          check(badging.contains("versionCode='" + v + "'"), "split " + s.getKey() + " does not have versionCode " + v + ": " + badging.lines().findFirst().orElse(""));
+        }
+      }
       for (String se : opt.getOrDefault("--split-entry", List.of())) {
         String[] kv = se.split("=", 2);
         for (Map.Entry<String, Apk> s : splits.entrySet()) {
@@ -223,6 +231,24 @@ public final class ApkCheck {
       PathMatcher m = FileSystems.getDefault().getPathMatcher("glob:" + g);
       for (String e : entries) check(!m.matches(Paths.get(e)), "entry " + e + " (" + g + ") is in " + path);
     }
+    if (opt.containsKey("--version-name") || opt.containsKey("--version-code")) {
+      // aapt2 reads the manifest of the base module as an APK in the proto format: its manifest and
+      // resource table at the root.
+      String dir = System.getenv("TEST_TMPDIR");
+      Path base = dir == null ? Files.createTempFile("base", ".apk") : Files.createTempFile(Path.of(dir), "base", ".apk");
+      try (ZipFile z = new ZipFile(path); OutputStream os = Files.newOutputStream(base); ZipOutputStream out = new ZipOutputStream(os)) {
+        for (String[] e : new String[][] {{"base/manifest/AndroidManifest.xml", "AndroidManifest.xml"}, {"base/resources.pb", "resources.pb"}}) {
+          ZipEntry entry = z.getEntry(e[0]);
+          if (entry == null) continue;
+          out.putNextEntry(new ZipEntry(e[1]));
+          try (InputStream in = z.getInputStream(entry)) {
+            in.transferTo(out);
+          }
+          out.closeEntry();
+        }
+      }
+      checkVersion(opt, badging(opt.get("--aapt2").get(0), base.toString()), path);
+    }
     boolean signed = entries.stream().anyMatch(e -> e.startsWith("META-INF/") && e.endsWith(".SF"));
     check(signed == expectSigned, path + (expectSigned ? " is not signed" : " is signed, and the build should have left it unsigned"));
     if (!failures.isEmpty()) {
@@ -230,6 +256,20 @@ public final class ApkCheck {
       System.exit(1);
     }
     System.out.println("ok: " + entries.size() + " entries");
+  }
+
+  /** What `aapt2 dump badging` prints for an APK. */
+  private static String badging(String aapt2, String apk) throws Exception {
+    Process p = new ProcessBuilder(aapt2, "dump", "badging", apk).redirectErrorStream(true).start();
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    p.getInputStream().transferTo(out);
+    p.waitFor();
+    return out.toString(StandardCharsets.UTF_8);
+  }
+
+  private static void checkVersion(Map<String, List<String>> opt, String badging, String path) {
+    for (String v : opt.getOrDefault("--version-name", List.of())) check(badging.contains("versionName='" + v + "'"), path + " does not have versionName " + v + ": " + badging.lines().findFirst().orElse(""));
+    for (String v : opt.getOrDefault("--version-code", List.of())) check(badging.contains("versionCode='" + v + "'"), path + " does not have versionCode " + v + ": " + badging.lines().findFirst().orElse(""));
   }
 
   private static String symmetric(TreeSet<String> a, TreeSet<String> b) {

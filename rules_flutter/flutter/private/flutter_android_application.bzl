@@ -213,6 +213,9 @@ def _flutter_android_bundle_impl(ctx):
         "debug_kernel_blob": depset(debug_files["kernel_blob"]),
         "debug_vm_snapshot": depset(debug_files["vm_snapshot"]),
         "debug_isolate_snapshot": depset(debug_files["isolate_snapshot"]),
+        # The app's version (`FlutterApplicationInfo.version_file`), in this payload's configuration:
+        # what an app built from the Gradle model writes into its manifests and BuildConfig.
+        "version": depset([app_info.version_file] if app_info.version_file else []),
     }
 
     size_depset = _bundle_size_depset(ctx)
@@ -288,8 +291,9 @@ agree.""",
 Its files are the `flutter_assets` tree (with `kernel_blob.bin` and the VM snapshots in a debug
 build) and the native libraries: the AOT library (a profile or release build) and the libraries of
 the Dart graph, some of them in a directory (the libraries build hooks made). Output groups:
-`flutter_assets`, `aot`, `plugin_native_libs`, `native_libs`, `native_lib_dirs`, and
-`debug_info`, `obfuscation_map` and `analyze_size` when the application has them.
+`flutter_assets`, `aot`, `plugin_native_libs`, `native_libs`, `native_lib_dirs`, `version` (the
+application's `version_file`), and `debug_info`, `obfuscation_map` and `analyze_size` when the
+application has them.
 
 The rule transitions itself and `application` to the Android platform derived from `android_abi`,
 so the AOT compile and all native deps target Android without any --platforms flag.

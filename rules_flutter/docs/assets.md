@@ -73,8 +73,8 @@ flutter_application(
 - `build_name`, `build_number`: `--build-name` and `--build-number`
   (`version.json`). On an application, the flags
   `--@rules_flutter//flutter:build_name` and `build_number` win over them;
-  they reach `version.json` of Linux and web bundles, not yet the Android,
-  iOS, macOS or Windows packaging (README, "App version").
+  they reach `version.json` of Linux and web bundles and the Android app,
+  not yet the iOS, macOS or Windows packaging (README, "App version").
 - `flavor`: bundles the pubspec's flavor-conditioned assets, as
   `flutter build --flavor` does.
 

@@ -116,6 +116,8 @@ public final class AndroidTool {
         case "artprofile": return Release.artProfile(rest, err);
         case "bundle": return Bundle.run(rest, err);
         case "manifest": return Resources.manifest(rest, err);
+        case "appversion": return AppVersion.resolve(rest, err);
+        case "versiontext": return AppVersion.text(rest, err);
         case "rescompile": return Resources.rescompile(rest, err);
         case "symbols": Resources.symbols(rest); return 0;
         case "rjar": Resources.rjar(rest); return 0;

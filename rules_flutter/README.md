@@ -1217,7 +1217,9 @@ code on the Dart side).
 and `manifest_values` (manifest placeholders set in Bazel, over the pin's, for values that must not be
 pinned).
 The application id, manifests, resources, SDK levels, signing configuration, flavors and plugins are
-the Gradle project's. `flutter_android_apk_test` and `flutter_android_bundle_test` (same `defs.bzl`)
+the Gradle project's. The version is the application's, as with `flutter build apk --build-name
+--build-number`: a CI sets it with `--@rules_flutter//flutter:build_name` and `build_number`, no new
+pin needed (see [App version](#app-version)). `flutter_android_apk_test` and `flutter_android_bundle_test` (same `defs.bzl`)
 check what was built. Release signing, what differs from the stock outputs, what is not built and
 how it fails, and the note for moving from the removed `android_binary`-based macros are in
 [docs/android-model.md](docs/android-model.md).
@@ -1625,7 +1627,7 @@ flutter_application(
 | `pubspec_srcs` | The files the pubspec names: assets, fonts, shaders, and `l10n.yaml` with the files it names. A named file that is not listed fails the build, naming it. |
 | `pub_packages` | Packages of the lock (a `flutter_pub_packages` target) for the package config the bundle reads: `@<hub>//packages:main`, those the project's regular dependencies reach, or `@<hub>//packages`, every one, dev dependencies too, as `pub get` writes it. By default the `packages:main` of the `flutter.pub` hub whose lock is in the target's package, or else in the nearest enclosing package (a pub workspace member), or else of the hub the first of `deps` from one belongs to. Hubs declared with the same `lock` (an iOS plugin mode's twin) give the first one's; a package holding two different locks leaves it to the first dependency. |
 | `asset_transformers` | The executables run for the pubspec's asset `transformers`, each mapped to the package name the pubspec gives: `{":binary": "package"}`. |
-| `build_name`, `build_number` | `--build-name` and `--build-number`; by default the pubspec's `version`. The flags `--@rules_flutter//flutter:build_name` and `build_number` win over them. They reach `version_file` and the `version.json` of Linux and web bundles, not yet the Android, iOS, macOS or Windows packaging. See [App version](#app-version). |
+| `build_name`, `build_number` | `--build-name` and `--build-number`; by default the pubspec's `version`. The flags `--@rules_flutter//flutter:build_name` and `build_number` win over them. They reach `version_file`, the `version.json` of Linux and web bundles and the Android app (`flutter_android_app`), not yet the iOS, macOS or Windows packaging. See [App version](#app-version). |
 | `flavor` | The application flavor, e.g. `"dev"` or `"prod"`. Sets `FLUTTER_APP_FLAVOR` and bundles the pubspec's assets for that flavor, as `flutter build --flavor` does. Default `""` (no flavor). |
 | `default_flavor` | Repeats the pubspec's `default-flavor`. Used as the flavor only when `flavor` is unset; an explicit `flavor` wins. rules_flutter does not check it against the pubspec. Default `""`. |
 | `native_deps` | Shared libraries to bundle for `dart:ffi`. |
@@ -2311,17 +2313,25 @@ What follows this today:
 |---|---|
 | `FlutterApplicationInfo.version_file` (`bazel build //:app --output_groups=version`) | Yes: the resolved version, an empty text where none says. |
 | `version.json` of Linux and web bundles | Yes, as `flutter build` writes it. |
-| Android APK and bundle | Not yet: the version comes from the pubspec's `version:` (#406). |
+| Android APKs, app bundle, `BuildConfig` (`flutter_android_app`) | Yes: versionCode is the build number (`1000 * n` more in the APK of one ABI with `split_per_abi`), versionName the build name, wherever the app's Gradle file takes `flutter.versionCode` and `flutter.versionName`. A literal there wins, as in a stock build, and the build prints one line when a flag is ignored for it. |
 | iOS and macOS `Info.plist` | Not yet: `1.0` (#404). |
 | Windows runner | Not yet: no version (#404). |
 
-So a CI build number set with the flag does not reach an APK or IPA yet. `FlutterApplicationInfo.build_name_override` and `build_number_override` say only what the flag or attribute set; read `version_file` for the version.
+So a CI build number set with the flag reaches an APK and an app bundle, not yet an IPA. `FlutterApplicationInfo.build_name_override` and `build_number_override` say only what the flag or attribute set; read `version_file` for the version.
 
 Only the application rules (`flutter_application`, `flutter_web_bundle`) read the flags: a test's bundle does not change with them, so a new CI build number runs no `flutter_test` again.
 
 ```sh
 bazel build //:app_web --@rules_flutter//flutter:build_number=128
+bazel build //:android_release_bundle \
+  --@rules_flutter//flutter:build_name=1.4.0 \
+  --@rules_flutter//flutter:build_number=$CI_NUMBER
 ```
+
+On Android the build number must be a whole number from 1 to 2100000000 (Google Play's largest
+versionCode); the build fails on any other. With `split_per_abi` the APK of one ABI adds `1000 * n`,
+so the number must leave room for it: at most 2099996000 when the ABIs include x86_64. Without one the versionCode is 1, and without a build
+name the versionName is `1.0`, as in a stock build.
 
 ## The dev loop
 

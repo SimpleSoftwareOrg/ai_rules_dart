@@ -20,6 +20,7 @@ load(
     "rdf_aapt2_link",
     "rdf_aar_parts",
     "rdf_apk",
+    "rdf_app_version",
     "rdf_art_profile",
     "rdf_bundle",
     "rdf_dependency_report",
@@ -41,10 +42,11 @@ load(
     "rdf_res_finish",
     "rdf_symbols",
     "rdf_unsupported",
+    "rdf_version_text",
     "rdf_zip_part",
 )
 
-_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "Bundle.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NoCompress.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java"]
+_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NoCompress.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java"]
 
 # ABIs the Dart side can build native code for (the AOT library of a profile or release build, FFI
 # libraries, code assets).
@@ -391,8 +393,11 @@ def _unbuildable_app(name, message, visibility):
 # ---------------------------------------------------------------------------------------------------
 # One Android project (the app, a plugin, a library module) as one library.
 
-def _build_config(name, p, v, tag_kw = {}):
-    """What AGP's generateBuildConfig writes: the standard fields, then the variant's own."""
+def _build_config(name, p, v, hub, version, tag_kw = {}):
+    """What AGP's generateBuildConfig writes: the standard fields, then the variant's own.
+
+    An app's version is `version` (`rdf_app_version`), which the build knows only when it runs.
+    """
     ns = v["namespace"]
     lines = [
         "package %s;" % ns,
@@ -411,12 +416,16 @@ def _build_config(name, p, v, tag_kw = {}):
         for f in flavors:
             lines.append('  public static final String FLAVOR_%s = "%s";' % (f["dimension"], f["name"]))
     if p["type"] == "application":
-        lines.append("  public static final int VERSION_CODE = %s;" % (v.get("version_code") or 1))
-        lines.append('  public static final String VERSION_NAME = "%s";' % (v.get("version_name") or ""))
+        lines.append("  public static final int VERSION_CODE = @VERSION_CODE@;")
+        lines.append('  public static final String VERSION_NAME = "@VERSION_NAME@";')
     for fname, f in v["build_config_fields"].items():
         lines.append("  public static final %s %s = %s;" % (f["type"], fname, f["value"]))
     lines += ["}", ""]
-    write_file(name = name + "_buildconfig", out = name + "_gen/" + ns.replace(".", "/") + "/BuildConfig.java", content = lines, **tag_kw)
+    out = name + "_gen/" + ns.replace(".", "/") + "/BuildConfig.java"
+    if p["type"] == "application":
+        rdf_version_text(name = name + "_buildconfig", out = out, content = lines, version = version, tool = hub + "tool_once", **tag_kw)
+    else:
+        write_file(name = name + "_buildconfig", out = out, content = lines, **tag_kw)
     return ":" + name + "_buildconfig"
 
 def _kotlinc_options(name, kotlin):
@@ -469,7 +478,7 @@ def _processors(name, model, v, hub):
             plugins.append(":" + plugin)
     return plugins
 
-def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_srcs = [], extra_deps = [], exclude = [], tags = None):
+def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_srcs = [], extra_deps = [], exclude = [], version = None, tags = None):
     """One Android project variant: library, compile-time R class, manifest, compiled resources, dex.
 
     Args:
@@ -486,6 +495,7 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
       extra_deps: more compile dependencies (the app's R classes).
       exclude: glob patterns of sources to leave out.
       tags: optional Bazel tags applied to the project's generated targets.
+      version: the app's `rdf_app_version` (the app project only).
     """
     t = {"tags": tags} if tags else {}
     local = _is_local(p)
@@ -498,7 +508,7 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
     kt = native.glob([d + "/**/*.kt" for d in dirs], exclude = exclude, allow_empty = True)
     jv = native.glob([d + "/**/*.java" for d in dirs], exclude = exclude, allow_empty = True) + extra_srcs
     if p["build_features"].get("buildConfig"):
-        jv = jv + [_build_config(name, p, v, t)]
+        jv = jv + [_build_config(name, p, v, hub, version, t)]
 
     sdk_jar = hub + _sdk_jar(p)
     deps = [hub + "android_jar_" + p["compile_sdk"], hub + "ext_r"]
@@ -965,29 +975,63 @@ def _engine_revision(artifacts):
             return a.split("/")[3].removeprefix("1.0.0-")
     return ""
 
-def _version(v, model, info):
-    """versionCode and versionName as stock gives them.
+def _version(v, model):
+    """versionCode and versionName as stock gives them, as templates the build fills in.
 
     A Flutter app's Gradle files take both from Flutter (`flutter.versionCode`, `flutter.versionName`),
-    which the Flutter tool derives from `version:` of pubspec.yaml on every build. The pin records
-    markers there, and the pubspec's current values take their place here, so a version bump needs no
+    which the Flutter tool sets on every build from `--build-number` and `--build-name`, else from
+    `version:` of pubspec.yaml. The pin records markers there, and the app's version takes their place
+    when the build runs (`rdf_app_version`), so neither a version bump nor a CI build number needs a
     new pin. Where Gradle sets a value itself, the pinned value stands; a suffix (a flavor's
     `versionNameSuffix`) is kept.
+
+    Returns:
+      `struct(code, code_from_version, name, name_marker)`: `code` is the literal of the Gradle file
+      (None when it sets none or takes Flutter's), `name` the versionName with `name_marker` where
+      Flutter's goes (None when the variant has none).
     """
     code = v.get("version_code")
-    name = v.get("version_name")
     markers = model.get("pubspec_version_markers") or {}
-
-    # As the Flutter tool: `1.2.3+4` is name 1.2.3 and code 4; without a build number the code is 1,
-    # and without a version the name is 1.0.
-    build_name, _, build_number = (info.get("pubspec_version") or "").partition("+")
-    if code == markers.get("code"):
-        code = int(build_number) if build_number.isdigit() else 1
-    elif code != None and markers.get("code") and code > 1000000000:
+    from_version = code == markers.get("code")
+    if not from_version and code != None and markers.get("code") and code > 1000000000:
         fail("android_model: the app's Gradle file computes versionCode from flutter.versionCode (the model has %s); set it from the pubspec's build number or as a literal" % code)
-    if name != None and markers.get("name") and markers["name"] in name:
-        name = name.replace(markers["name"], build_name or "1.0")
-    return code, name
+    return struct(
+        code = None if from_version else code,
+        code_from_version = from_version,
+        name = v.get("version_name"),
+        name_marker = markers.get("name") or "",
+    )
+
+def _app_version(name, v, model, info, hub, application, abis, split_per_abi, tag_kw = {}):
+    """The app's versionCode and versionName as the build resolves them: `name_app_version`.
+
+    With `application`, the version is its `version_file` (the flags, the attributes of the
+    `flutter_application`, the pubspec), read from the payload of the first Dart ABI, whose
+    configuration is the app's. A host app without one (add-to-app), or an application without a
+    version file, keeps what the pin and the pubspec the hub read say.
+    """
+    t = _version(v, model)
+
+    # As the Flutter tool: `1.2.3+4` is name 1.2.3 and code 4; a number that is not one is none.
+    build_name, _, build_number = (info.get("pubspec_version") or "").partition("+")
+    version_file = None
+    if application:
+        version_file = ":" + name + "_app_version_file"
+        rdf_output_group(name = version_file[1:], src = ":%s_bundle_%s" % (name, _first_dart_abi(abis).replace("-", "_")), group = "version", optional = True, **tag_kw)
+    rdf_app_version(
+        name = name + "_app_version",
+        version_file = version_file,
+        fallback_version = json.encode({"build_name": build_name, "build_number": build_number if build_number.isdigit() else ""}),
+        code = "" if t.code == None else str(t.code),
+        code_from_version = t.code_from_version,
+        max_code_offset = max([_ABI_VERSION_CODE[a] * 1000 for a in abis]) if split_per_abi else 0,
+        has_name = t.name != None,
+        name_template = t.name or "",
+        name_marker = t.name_marker,
+        tool = hub + "tool_once",
+        **tag_kw
+    )
+    return ":" + name + "_app_version"
 
 def android_model_app(
         name,
@@ -1056,8 +1100,6 @@ def android_model_app(
             info["pin_command"],
         ), visibility)
     v = p["variants"][variant]
-    version_code, version_name = _version(v, model, info)
-    v = v | {"version_code": version_code, "version_name": version_name}
     arts = model["artifacts"]
     sdk_jar = hub + _sdk_jar(p)
     min_sdk = int(v["min_sdk"])
@@ -1125,6 +1167,7 @@ def android_model_app(
             ))
     if split_per_abi and not abis:
         fail("android_model: `split_per_abi` needs the ABIs: set `abis` on `%s` (the model has no ndk.abiFilters)" % name)
+    version = _app_version(name, v, model, info, hub, application, abis, split_per_abi, t)
 
     # The pin must describe these files and these plugins: a build with other Gradle files, or whose
     # lock has other plugins with an Android side or other versions of them, fails. The rest of the
@@ -1198,14 +1241,15 @@ def android_model_app(
             asset_trees[":" + target + "_assets_files"] = "assets"
 
     # What is packaged: the whole app, and with `split_per_abi` one APK per ABI, whose version code
-    # is Flutter's. Each has its own manifest and so its own linked resources.
-    outputs = [struct(suffix = "", abis = abis, version_code = version_code)]
+    # is Flutter's (`1000 * n` above the app's). Each has its own manifest and so its own linked
+    # resources.
+    outputs = [struct(suffix = "", abis = abis, version_offset = 0)]
     if split_per_abi:
         for abi in abis:
             outputs.append(struct(
                 suffix = "_" + abi.replace("-", "_"),
                 abis = [abi],
-                version_code = _ABI_VERSION_CODE[abi] * 1000 + (version_code or 1),
+                version_offset = _ABI_VERSION_CODE[abi] * 1000,
             ))
 
     # Manifest and linked resources, per output.
@@ -1226,10 +1270,6 @@ def android_model_app(
             "PACKAGE": v["application_id"],
             "TARGET_SDK_VERSION": str(v["target_sdk"]),
         }
-        if o.version_code != None:
-            properties["VERSION_CODE"] = str(o.version_code)
-        if version_name != None:
-            properties["VERSION_NAME"] = str(version_name)
         if v.get("max_sdk") != None:
             properties["MAX_SDK_VERSION"] = str(v["max_sdk"])
 
@@ -1245,6 +1285,8 @@ def android_model_app(
                 if e[0] == "p" or (e[0] == "a" and arts[e[1]].get("aar"))
             ] + aar_manifests,
             properties = properties,
+            version = version,
+            version_code_offset = o.version_offset,
             placeholders = v["manifest_placeholders"],
             placeholder_overrides = manifest_values,
             namespace = v["namespace"],
@@ -1323,6 +1365,7 @@ def android_model_app(
         extra_deps = [":" + name + "_r"],
         exclude = ["**/" + rel for rel in (model.get("generated_sources") or {}).keys()],
         tags = tags,
+        version = version,
     )
 
     packaging = v["packaging"]
@@ -1837,11 +1880,13 @@ def android_model_app(
             parts["dart"] = dart_kwargs
         for split, kwargs in parts.items():
             sn = "%s_split_%s" % (name, split)
-            write_file(
+            rdf_version_text(
                 name = sn + "_manifest",
                 out = sn + "_gen/AndroidManifest.xml",
+                version = version,
+                tool = hub + "tool_once",
                 content = [
-                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" split="%s" android:versionCode="%s">' % (v["application_id"], split, version_code or 1),
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="%s" split="%s" android:versionCode="@VERSION_CODE@">' % (v["application_id"], split),
                     '  <application android:hasCode="%s"/>' % ("true" if "dex" in kwargs else "false"),
                     "</manifest>",
                     "",
