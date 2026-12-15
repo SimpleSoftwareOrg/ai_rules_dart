@@ -76,24 +76,43 @@ say(f"\n### the suite isolate from a snapshot, {reps} repetitions, the VM alone 
 for k, x in P.items():
     q = st.quantiles(x, n=4); say(f"| {k} | {st.median(x):.1f} | {q[2]-q[0]:.1f} |")
 json.dump(P, open(OUT + "/suitesnap.json", "w"))
-# what each isolate compiles, from the VM's timeline
-import collections
+# which isolate groups compile what: names from the timeline, then the same VM from an SDK copy without the kernel service
+import collections, resource
+def groups(s, argv, tag):
+    f = f"{OUT}/timeline-{s.name}-{tag}.json"
+    subprocess.run([argv[0], "--timeline_recorder=file:" + f, "--timeline_streams=Compiler,Isolate,API,Dart,Debugger,GC,VM"] + argv[1:], env=s.vmenv, cwd=s.cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ev = json.load(open(f)); ev = ev["traceEvents"] if isinstance(ev, dict) else ev
+    g = collections.defaultdict(lambda: {"compile": 0, "names": collections.Counter(), "args": set(), "tids": set()})
+    tidname = {e["tid"]: e["args"].get("name") for e in ev if e.get("ph") == "M" and e.get("name") == "thread_name"}
+    for e in ev:
+        a = e.get("args") or {}; k = a.get("isolateGroupId") or "-"
+        if "ompile" in e.get("name", "") and e.get("ph") in ("B", "X"): g[k]["compile"] += 1
+        g[k]["names"][e.get("name")] += 1; g[k]["tids"].add(tidname.get(e.get("tid"), str(e.get("tid"))))
+        for kk, vv in a.items():
+            if kk not in ("isolateId", "isolateGroupId") and isinstance(vv, str) and len(g[k]["args"]) < 12: g[k]["args"].add(f"{kk}={vv[:80]}")
+    for k, v in sorted(g.items(), key=lambda x: -x[1]["compile"]):
+        say(f"{s.name} {tag} group {k}: {v['compile']} compiles; events {dict(v['names'].most_common(8))}; threads {sorted(v['tids'])[:6]}; args {sorted(v['args'])[:12]}")
+def cpu_run(argv, s, reps):
+    W, C = [], []
+    for _ in range(reps):
+        u = resource.getrusage(resource.RUSAGE_CHILDREN); t = time.perf_counter()
+        r = subprocess.run(argv, env=s.vmenv, cwd=s.cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        w = time.perf_counter() - t; v = resource.getrusage(resource.RUSAGE_CHILDREN)
+        if r.returncode: return None
+        W.append(w * 1000); C.append((v.ru_utime + v.ru_stime - u.ru_utime - u.ru_stime) * 1000)
+    return W, C
 for s in arms:
-    for tag, argv in s.variants.items():
-        f = f"{OUT}/timeline-{s.name}.json"
-        subprocess.run([argv[0], "--timeline_recorder=file:" + f, "--timeline_streams=Compiler,Isolate"] + argv[1:], env=s.vmenv, cwd=s.cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            ev = json.load(open(f)); ev = ev["traceEvents"] if isinstance(ev, dict) else ev
-        except Exception as e:
-            say(f"{s.name}: no timeline ({e})"); continue
-        comp = [e for e in ev if "ompile" in e.get("name", "") and e.get("ph") in ("B", "X", "b")]
-        if comp: say(f"{s.name}: sample compile event: {json.dumps(comp[0])[:400]}")
-        names = collections.Counter(e.get("name") for e in comp)
-        by_iso = collections.Counter(str((e.get("args") or {}).get("isolateGroupId") or (e.get("args") or {}).get("isolateId") or e.get("tid")) for e in comp)
-        libs = collections.Counter()
-        for e in comp:
-            fn = " ".join(str(v) for v in (e.get("args") or {}).values())
-            m = re.search(r"(package:[\w_]+/[\w_/]+\.dart|dart:[\w_]+|file:[^ ]+\.dart)", fn)
-            libs[m[1] if m else "?"] += 1
-        say(f"{s.name}: {len(comp)} compile events; by name {dict(names.most_common(4))}; by isolate {dict(by_iso.most_common(4))}")
-        say(f"{s.name}: top libraries: " + ", ".join(f"{k} {v}" for k, v in libs.most_common(25)))
+    argv = s.variants["A kernel suite"]
+    groups(s, argv, "sdk")
+    sdk = os.path.dirname(os.path.dirname(s.real)); cp = f"{T}/sdk-nokernel-{s.name}"
+    shutil.rmtree(cp, ignore_errors=True); shutil.copytree(sdk, cp, symlinks=False, ignore=shutil.ignore_patterns("kernel-service*"))
+    alt = [cp + "/bin/" + os.path.basename(s.real)] + argv[1:]
+    groups(s, alt, "no-kernel-service")
+    R = {"sdk": [], "no-kernel-service": []}
+    for i in range(10):
+        for tag, a in ((("sdk", argv), ("no-kernel-service", alt)) if i % 2 else (("no-kernel-service", alt), ("sdk", argv))):
+            x = cpu_run(a, s, 2)
+            if x is None: say(f"{s.name} {tag} fails"); break
+            R[tag].append(x)
+    for tag, v in R.items():
+        if v: say(f"{s.name} {tag}: wall {st.median([w for x in v for w in x[0]]):.1f} ms, CPU {st.median([c for x in v for c in x[1]]):.1f} ms (20 runs)")
