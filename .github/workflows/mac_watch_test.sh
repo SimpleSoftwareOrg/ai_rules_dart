@@ -102,8 +102,22 @@ new; { job "leg a" in_progress "" "[$ready]" 5; job "leg b" queued "" '[]'; } | 
 { job "leg a" completed success "$own_ok"; job "leg b" completed success "$own_ok"; } | answer >"$FAKE_DATA/jobs.3"; echo completed >"$FAKE_DATA/status"
 expect "one after another" "a:success b:success" "" no
 
-new; answer </dev/null >"$FAKE_DATA/jobs.1"; echo other >"$FAKE_DATA/sha"
+# The newer commit's run has a passed and a failed leg: neither may stand for this commit.
+new; { job "leg a" completed success "$own_ok"; job "leg b" completed failure "$own_bad"; } | answer >"$FAKE_DATA/jobs.1"
+echo completed >"$FAKE_DATA/status"; echo other >"$FAKE_DATA/sha"
 expect "main moved on" "" "a b" yes
+
+# One API call a poll while a leg runs: the run's status only once all its jobs have ended.
+new; { job "leg a" in_progress "" "[$ready]" 5; job "leg b" queued "" '[]'; } | answer >"$FAKE_DATA/jobs.1"
+{ job "leg a" in_progress "" "[$ready]" 5; job "leg b" queued "" '[]'; } | answer >"$FAKE_DATA/jobs.2"
+{ job "leg a" completed success "$own_ok"; job "leg b" completed success "$own_ok"; } | answer >"$FAKE_DATA/jobs.3"; echo completed >"$FAKE_DATA/status"
+expect "one call a poll" "a:success b:success" "" no
+if [ "$(grep -c -- '--jq .status' "$FAKE_DATA/calls")" = 1 ]; then PASS=$((PASS + 1)); else
+  FAILS=$((FAILS + 1)); echo "FAIL one call a poll: $(grep -c -- '--jq .status' "$FAKE_DATA/calls") status calls"; fi
+
+# The workflow polls at the default, and the default is slow enough for the token's limit.
+if ! grep -q 'POLL:' "$here/flutter-full.yaml" && grep -qx 'POLL="${POLL:-45}"' "$here/mac_watch.sh"; then PASS=$((PASS + 1)); else
+  FAILS=$((FAILS + 1)); echo "FAIL the poll: flutter-full.yaml sets POLL, or mac_watch.sh's default is not 45 s"; fi
 
 new; answer </dev/null >"$FAKE_DATA/jobs.1"; touch "$FAKE_DATA/fail-workflow run"
 expect "no dispatch" "" "a b" no

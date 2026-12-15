@@ -6,15 +6,16 @@
 #                   .github/scripts/mac_bin first on PATH (time limits; no tool sees another device)
 #   delete          removes it; safe when there is none
 #
-# A job whose Mac died never deletes its device: `create` removes devices of this script that are older than
-# MAX_AGE seconds. No job lives that long (the longest leg has a limit of 150 minutes).
+# A job whose Mac died never deletes its device: `create`, at the start of every job on the Mac, removes devices of this
+# script that are older than MAX_AGE seconds. No job here lives that long: only core legs run on the Mac, each with a
+# limit of 75 minutes (mac_simulator_test.sh checks that against flutter-full.yaml), and they run one at a time.
 set -o errexit -o nounset -o pipefail
 
 bin="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mac_bin"
 PATH="$bin:$PATH"
 # Tools that look for a device go by `iPhone` at the start of the name.
 prefix='iPhone rules-ci-'
-MAX_AGE="${MAX_AGE:-21600}"
+MAX_AGE="${MAX_AGE:-5400}"
 
 remove() { # <udid>: a device that cannot be removed does not fail the job
   xcrun simctl shutdown "$1" >/dev/null 2>&1 || true

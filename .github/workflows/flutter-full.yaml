@@ -327,8 +327,9 @@ jobs:
     if: needs.dedupe.outputs.count != '0' && contains(needs.route.outputs.runs_on, 'self-hosted')
     runs-on: ubuntu-latest
     concurrency:
-      # Else only nightly and manual jobs take this group, so a push hardly ever waits for it.
-      group: rb-full-1
+      # A slot of its own, taken from the CI slots (runner-slots.json: 108 to 107): a group that other jobs hold for long
+      # (Dart Full's coverage takes rb-full-1 on every push) would keep the Mac idle, and main would move on meanwhile.
+      group: rb-misc-mac-watch
       queue: max
     timeout-minutes: 90
     permissions:

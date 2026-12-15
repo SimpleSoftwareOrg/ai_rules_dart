@@ -18,13 +18,13 @@
 #   MATRIX ({"include": [{"id", "name", ...}]}, the legs for the Mac), JOB_PREFIX (`macOS core (`), READY_STEP (the last
 #   step before a leg's own ones), START_LIMIT (seconds in which no leg runs: before the first
 #   one, or between two), LEG_LIMIT (seconds one leg may run),
-#   POLL (seconds). Writes `done` (the legs with `conclusion` and `url`) and `hosted`, two matrices, to GITHUB_OUTPUT.
+#   POLL (seconds; 45: one API call a poll, about 80 an hour, of the token's 1,000 an hour per repository). Writes `done` (the legs with `conclusion` and `url`) and `hosted`, two matrices, to GITHUB_OUTPUT.
 set -o nounset -o pipefail
 
 : "${REPO:?}" "${SHA:?}" "${REF:?}" "${WORKFLOW:?}" "${PARENT:?}" "${MATRIX:?}" "${JOB_PREFIX:?}" "${READY_STEP:?}"
 START_LIMIT="${START_LIMIT:-240}"
 LEG_LIMIT="${LEG_LIMIT:-600}"
-POLL="${POLL:-15}"
+POLL="${POLL:-45}"
 api="repos/$REPO/actions"
 now() { date +%s; }
 
@@ -83,10 +83,13 @@ while :; do
       fi
     fi
   else
-    state="$(gh api "$api/runs/$run" --jq .status 2>/dev/null)" || state=""
     fresh="$(gh api "$api/runs/$run/jobs?per_page=100" --jq '[.jobs[] | {name, status, conclusion, started_at, html_url, steps: [(.steps // [])[] | {name, conclusion}]}]' 2>/dev/null)" || fresh=""
     if jq -e 'type == "array"' <<<"$fresh" >/dev/null 2>&1; then jobs="$fresh"; fi
-    [ "$state" = completed ] && finish "$jobs" "the Mac's run ended without them"
+    # One call a poll: the run's own status only once every job it lists has ended (a matrix may still be to come).
+    if jq -e 'length > 0 and all(.[]; .status == "completed")' <<<"$jobs" >/dev/null 2>&1; then
+      state="$(gh api "$api/runs/$run" --jq .status 2>/dev/null)" || state=""
+      [ "$state" = completed ] && finish "$jobs" "the Mac's run ended without them"
+    fi
     # Legs run one after another there.
     running="$(jq -r --arg prefix "$JOB_PREFIX" '[.[] | select((.name | startswith($prefix)) and .status == "in_progress") | .started_at | fromdateiso8601] | min // empty' <<<"$jobs")"
     completed="$(jq --arg prefix "$JOB_PREFIX" '[.[] | select((.name | startswith($prefix)) and .status == "completed")] | length' <<<"$jobs")"

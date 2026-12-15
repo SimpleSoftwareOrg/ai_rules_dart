@@ -38,7 +38,7 @@ export REAL_XCRUN="$tmp/xcrun" CALLS="$tmp/calls" LISTING="$tmp/listing.json" GI
 export GITHUB_RUN_ID=77 GITHUB_RUN_ATTEMPT=2
 now="$(date +%s)"
 listing() { # <jq filter>: the listing, changed
-  jq -n --arg old "iPhone rules-ci-$((now - 90000))-1-1-swiftpm" --arg young "iPhone rules-ci-$((now - 600))-2-1-ios_pods" "$1"' {
+  jq -n --arg old "iPhone rules-ci-$((now - 7200))-1-1-swiftpm" --arg young "iPhone rules-ci-$((now - 600))-2-1-ios_pods" "$1"' {
     devices: {"iOS-27-2": [
       {name: "iPhone 18 Pro", udid: "SOMEBODYS", state: "Booted", isAvailable: true},
       {name: $old, udid: "LEFT-OVER", state: "Booted"}, {name: $young, udid: "RUNNING-JOB", state: "Booted"}]},
@@ -138,6 +138,16 @@ check "e2e-macos-self runs the same steps" has e2e-macos-self -x "    steps: \*m
 check "e2e-macos leaves the Mac's run to it" has e2e-macos -E "^    if: .* && !inputs\.mac$"
 check "e2e-macos never names the Mac's input in runs-on" not has e2e-macos -E "^    runs-on: .*inputs\.mac"
 check "the conclusion waits for it" has conclusion -E "^    needs: \[.*e2e-macos-self.*\]"
+
+# A leftover device is removed at the next job's start once it is older than any job on the Mac: only core legs run
+# there, one at a time.
+max_age="$(sed -n 's/^MAX_AGE="\${MAX_AGE:-\([0-9]*\)}"$/\1/p' .github/scripts/mac_simulator.sh)"
+core_limit="$(grep -oE '"tier":"core".*"timeout":[0-9]+' .github/workflows/flutter-full.yaml | grep -oE '[0-9]+$' | sort -n | tail -1)"
+# The watcher waits for nobody: its group is its own, in this workflow and every other.
+own_group() { [ "$(job mac | sed -n "s/^      group: //p")" = rb-misc-mac-watch ] && [ "$(cat .github/workflows/*.yaml | grep -c "group: rb-misc-mac-watch$")" = 1 ]; }
+check "the mac job has a group of its own" own_group
+age_fits() { [ -n "$max_age" ] && [ -n "$core_limit" ] && [ "$max_age" -gt $((core_limit * 60)) ] && [ "$max_age" -lt 7200 ]; }
+check "MAX_AGE is over the longest core leg ($core_limit min) and under 2 h" age_fits
 
 echo "mac_simulator_test: $passed passed, $failed failed"
 [ "$failed" = 0 ]
