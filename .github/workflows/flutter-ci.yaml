@@ -40,7 +40,7 @@
 #   e2e-linux-app:       hello_world, codegen (a leg each)
 #   e2e-linux-small:     eight legs. `tools`: build_hooks, pub_sources, pub_hosted_escape. `ffi`:
 #     ffi_plugin_example, ffi_example. `web js` and `web wasm`: the two commands of web_example's
-#     spec. `smoke`: smoke, dual_hub, pubspec_assets, custom_release (pull requests: only when its files change). `apple`: the Apple model's Linux half:
+#     spec. `smoke`: smoke, dual_hub, pubspec_assets, custom_release (a pull request skips it when inert for it). `apple`: the Apple model's Linux half:
 #     e2e/ios_pods analysed (debug, and the device apps in release and profile) and its Dart
 #     program compiled, on both Flutter lines, and e2e/ios_path_plugin's (a plugin of the
 #     workspace: its analyses on both lines and its refusals). `apple_pin`: e2e/apple_pin's pin in
@@ -910,9 +910,9 @@ jobs:
         timeout-minutes: 27
         if: matrix.leg == 'smoke'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pubspec_assets --bazel=bazel
-      # About 300 MB of cold downloads (a whole unlisted release): a pull request runs it only when it
-      # changes the files the tools pin goes through (custom_release in the job `changes`); a push to
-      # main, a nightly and a dispatch always do.
+      # About 300 MB of cold downloads (a whole unlisted release): a pull request skips it only when
+      # every changed path is inert for it (`ci_scope.sh custom-release`, output custom_release of the
+      # job `changes`); a push to main, a nightly and a dispatch always run it.
       - name: Run e2e/custom_release
         timeout-minutes: 27
         if: matrix.leg == 'smoke' && needs.changes.outputs.custom_release != 'false'
@@ -1566,8 +1566,8 @@ jobs:
       others: ${{ steps.diff.outputs.others }}
       # `true` on a pull request that changes e2e/ios_plugin_matrix.
       plugin_matrix: ${{ steps.diff.outputs.plugin_matrix }}
-      # `false` on a pull request that changes neither e2e/custom_release nor a file a tools pin goes
-      # through; empty on any other run, which runs that workspace.
+      # `false` on a pull request whose every path is inert for e2e/custom_release (ci_scope.sh
+      # custom-release); empty on any other run, which runs that workspace.
       custom_release: ${{ steps.diff.outputs.custom_release }}
       # The jobs that the selection leaves out (a JSON list of job ids), and the proof of each of their parts.
       skip: ${{ steps.select.outputs.skip || '[]' }}
@@ -1664,11 +1664,12 @@ jobs:
             *) echo "::error::ci_scope.sh failed (exit $rc)"; exit 1 ;;
           esac
           if grep -q '^rules_flutter/e2e/ios_plugin_matrix/' <<<"$files"; then echo "plugin_matrix=true" >> "$GITHUB_OUTPUT"; fi
-          # The SDK, toolchain and tools pin files of an unlisted release (e2e/custom_release's step).
-          if grep -qE '^rules_flutter/(e2e/custom_release/|flutter/(extensions|repositories|toolchain)\.bzl$|flutter/private/(tools_pin|local_sdk|versions|sdk_lines|flutter_assets_tool[a-z_]*|flutter_kernel_tools)\.bzl$)|^rules_dart/dart/(repositories|toolchain)\.bzl$|^rules_dart/dart/private/(module_compiler_[a-z_]*|dart_kernel)\.bzl$' <<<"$files"; then
-            echo "custom_release=true" >> "$GITHUB_OUTPUT"
-          else
+          # e2e/custom_release's step runs unless every path is known not to reach it (the base's
+          # classifier; one that does not know the question answers 2, and the step runs).
+          if printf '%s\n' "$files" | bash "$scope" custom-release > /dev/null; then
             echo "custom_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "custom_release=true" >> "$GITHUB_OUTPUT"
           fi
           # Any answer but 0 (also a base whose classifier does not know the question) runs every leg.
           if printf '%s\n' "$files" | bash "$scope" flutter-others; then

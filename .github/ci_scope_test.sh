@@ -316,6 +316,27 @@ fi
 grep -q 'ops-tests' "$here/workflows/dart-ci.yaml" && sed -n '/^  conclusion:/,/runs-on/p' "$here/workflows/dart-ci.yaml" | grep -q -- '- ops-tests' \
   && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL ops: ops-tests is not in the conclusion job's needs"; }
 
+# --- custom-release: e2e/custom_release runs on a pull request unless every path is known not to reach it ---
+expect "custom: docs, other workspaces, Apple-only files and CI tests" custom-release 0 inert $'rules_flutter/docs/flutter-sdk-versions.md
+rules_flutter/e2e/hello_world/BUILD.bazel
+rules_flutter/e2e/smoke/MODULE.bazel
+rules_flutter/e2e/ios_spm/a
+rules_dart/e2e/smoke/BUILD.bazel
+.github/ci_scope_test.sh
+.github/workflows/ci_parts_test.py
+.github/workflows/dart-ci.yaml'
+for f in rules_flutter/e2e/custom_release/MODULE.bazel rules_flutter/e2e/_overlay_tests/a rules_flutter/MODULE.bazel rules_dart/MODULE.bazel \
+  rules_flutter/flutter/private/flutter_assets_tool_repo.bzl rules_flutter/flutter/private/assets_tool/main.dart rules_flutter/flutter/private/download.bzl \
+  rules_dart/dart/private/module_compiler.bzl rules_dart/dart/private/tools/module_compiler.dart rules_flutter/flutter/private/new_file.bzl \
+  rules_flutter/docs/BUILD.bazel .github/workflows/flutter-ci.yaml .github/scripts/e2e_with_fetch_retry.sh .github/ci_scope.sh rules_flutter/e2e/top_level_file; do
+  expect "custom: $f reaches it" custom-release 1 "relevant $f" $'rules_flutter/e2e/hello_world/a
+'"$f"
+done
+if [ -f "$here/workflows/flutter-ci.yaml" ]; then
+  # The step asks this question and runs unless the answer is inert.
+  if grep -q 'bash "$scope" custom-release' "$here/workflows/flutter-ci.yaml" && grep -q "outputs.custom_release != 'false'" "$here/workflows/flutter-ci.yaml"; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL flutter-ci.yaml does not gate e2e/custom_release on ci_scope.sh custom-release"; fi
+fi
+
 # --- both modules read the same diff differently ------------------------------------------------
 expect "both: a rules_flutter-only PR is inert for dart, relevant for flutter" dart 0 inert "rules_flutter/flutter/a.bzl"
 expect "both: a bench-only PR is relevant for dart" dart 1 "relevant rules_dart/tools/perf/lib/bench.dart" "rules_dart/tools/perf/lib/bench.dart"
