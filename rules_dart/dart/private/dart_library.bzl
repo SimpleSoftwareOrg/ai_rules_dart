@@ -215,6 +215,8 @@ def _own_kernel_providers(ctx, info):
     no module — opaque, or unresolvable against its dependencies — provides
     nothing, and the aspect states why for it (`DartKernelInfo.not_modular`).
     """
+    if ctx.var.get("optlab_no_own_modules"):  # LAB ONLY: what the module costs a graph that never reads it
+        return []
     module_inputs = library_module_inputs(ctx.attr, ctx.files, info)
     kernel_info = library_kernel_info(
         ctx,
