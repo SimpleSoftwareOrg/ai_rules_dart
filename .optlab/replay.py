@@ -245,12 +245,36 @@ def perf(o):
     subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fold.py"), f"{out}.txt", f"optlab-out/{o.name}.folded"])
     os.remove(f"{out}.txt"); os.remove(out)
 
+def strace(o):
+    """Counts the file-system calls of one worker run (strace -f -c), and of each path kind (strace -f, files under the project)."""
+    reqs = json.load(open(o.requests)); o.runtime = o.runtime or reqs[0]["launch"][0]
+    if o.mnemonics: reqs = [r for r in reqs if re.fullmatch(o.mnemonics, r["mnemonic"])]
+    if o.last: reqs = reqs[-o.last:]
+    n, tool = o.arm[0].split("=", 1)
+    cmd = [os.path.join(o.execroot, o.runtime), tool] + o.flag
+    out = os.path.abspath(f"optlab-out/{o.name}.strace")
+    calls = "trace=%file,getdents64,readlink,readlinkat"
+    x = one(n, cmd, frames(reqs, n, None), reqs, o.execroot, f"optlab-out/{o.name}.log", prefix=["strace", "-f", "-qq", "-e", calls, "-o", out, "--"])
+    per = defaultdict(lambda: defaultdict(int)); tot = defaultdict(int)
+    projs = {v for r in reqs for k, v in zip(r["args"], r["args"][1:]) if k in ("--project", "--stage-dir")}
+    print("projects:", sorted(projs)[:6])
+    for l in open(out, errors="replace"):
+        m = re.match(r"\d+\s+(\w+)\((.*)", l)
+        if not m: continue
+        c = m[1]; tot[c] += 1; ps = re.findall(r'"([^"]*)"', m[2]); q = ps[0] if ps else ""
+        k = "staged" if any(pj in q for pj in projs) or "rules_dart_analyze" in q else ("summary" if q.endswith(".sum") else ("dart" if q.endswith(".dart") else "other"))
+        per[c][k] += 1
+    rows = [f"### {o.name}: file-system calls of one worker answering {len(reqs)} requests ({x['wall']:.1f} s under strace)", "", "| call | all | staged/session | .sum | .dart elsewhere | other |", "|---|---|---|---|---|---|"]
+    for c, v in sorted(tot.items(), key=lambda z: -z[1]): rows.append(f"| {c} | {v} | {per[c]['staged']} | {per[c]['summary']} | {per[c]['dart']} | {per[c]['other']} |")
+    emit("\n".join(rows) + "\n")
+    subprocess.run(["gzip", "-f", out])
+
 p = argparse.ArgumentParser(); sub = p.add_subparsers(dest="mode", required=True)
 c = sub.add_parser("capture"); c.add_argument("--aquery", required=True); c.add_argument("--execroot", required=True); c.add_argument("--out", required=True)
 c.add_argument("--mnemonics", default="DartAnalyze(Big)?|DartAnalyzerSummary(Big)?")
-for nm in ("run", "perf"):
+for nm in ("run", "perf", "strace"):
     r = sub.add_parser(nm); r.add_argument("--name", required=True); r.add_argument("--requests", required=True); r.add_argument("--execroot", required=True)
     r.add_argument("--runtime"); r.add_argument("--arm", action="append", required=True); r.add_argument("--flag", action="append", default=[])
     r.add_argument("--drop", action="append", default=[]); r.add_argument("--rounds", type=int, default=5); r.add_argument("--warmup", type=int, default=1)
     r.add_argument("--mnemonics"); r.add_argument("--budget", type=float, default=0); r.add_argument("--again", type=int, default=0); r.add_argument("--limit", type=int, default=0); r.add_argument("--last", type=int, default=0); r.add_argument("--own", action="append", default=[])
-o = p.parse_args(); {"capture": capture, "run": run, "perf": perf}[o.mode](o)
+o = p.parse_args(); {"capture": capture, "run": run, "perf": perf, "strace": strace}[o.mode](o)

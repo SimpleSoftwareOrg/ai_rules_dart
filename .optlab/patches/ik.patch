@@ -1,0 +1,186 @@
+diff --git a/rules_dart/dart/private/tools/analysis_cache.dart b/rules_dart/dart/private/tools/analysis_cache.dart
+index d67c8ec7b..03f9abe68 100644
+--- a/rules_dart/dart/private/tools/analysis_cache.dart
++++ b/rules_dart/dart/private/tools/analysis_cache.dart
+@@ -936,31 +936,11 @@ String requestSalt({
+   required Map<String, Uint8List> inputDigests,
+   bool summaryDigests = true,
+ }) {
+-  final String cwd = p.current;
+-  final Map<String, _SummaryLine> known = _summaryLines[cwd] ??= {};
+-  if (known.length > _maxSummaryLines) known.clear();
+-  final lines = <_SummaryLine>[];
+-  for (final String path in summaryPaths) {
+-    _SummaryLine? line = known[path];
+-    final Uint8List? given = line == null ? null : inputDigests[line.norm];
+-    if (line == null ||
+-        given == null ||
+-        !_sameBytes(given, line.digest)) {
+-      final String norm = p.normalize(p.absolute(path));
+-      final Uint8List? digest = inputDigests[norm];
+-      line = _SummaryLine(norm, digest ?? Uint8List(0));
+-      if (digest != null && digest.isNotEmpty) known[path] = line;
+-    }
+-    lines.add(line);
+-  }
+-  // The lines' own SHA-256s are added up (mod 2^256): the same set of
+-  // lines gives the same sum in any order, so nothing is sorted.
+-  final sum = LineHashSum();
+-  for (final _SummaryLine line in lines) {
+-    sum.add(
+-      summaryDigests ? line.withDigest(inputDigests) : line.withoutDigest,
+-    );
+-  }
++  final Uint8List sum = summaryLineSum(
++    summaryPaths,
++    inputDigests,
++    summaryDigests: summaryDigests,
++  );
+   final out = _DigestSink();
+   final ByteConversionSink sink = sha256.startChunkedConversion(out);
+   void add(String line, {bool first = false}) {
+@@ -973,7 +953,7 @@ String requestSalt({
+   add('sdk-summary\t${inputDigest(sdkSummaryPath, inputDigests)}');
+   sink
+     ..add(_newline)
+-    ..add(sum.bytes);
++    ..add(sum);
+   final config = File(packageConfigPath);
+   add(
+     'packages\t${config.existsSync() ? sha256.convert(config.readAsBytesSync()) : 'missing'}',
+@@ -996,6 +976,38 @@ String requestSalt({
+   return salt;
+ }
+ 
++/// The sum of the salt lines of [summaryPaths] (see [requestSalt]): each
++/// line's SHA-256, kept per path while Bazel gives it the same digest, added
++/// up mod 2^256, so the same set of lines gives the same sum in any order.
++/// The salt, the summary identity and the unused-list memo key all take the
++/// summaries from this one sum, so a request hashes no summary path twice.
++Uint8List summaryLineSum(
++  List<String> summaryPaths,
++  Map<String, Uint8List> inputDigests, {
++  bool summaryDigests = true,
++}) {
++  final String cwd = p.current;
++  final Map<String, _SummaryLine> known = _summaryLines[cwd] ??= {};
++  if (known.length > _maxSummaryLines) known.clear();
++  final sum = LineHashSum();
++  for (final String path in summaryPaths) {
++    _SummaryLine? line = known[path];
++    final Uint8List? given = line == null ? null : inputDigests[line.norm];
++    if (line == null ||
++        given == null ||
++        !_sameBytes(given, line.digest)) {
++      final String norm = p.normalize(p.absolute(path));
++      final Uint8List? digest = inputDigests[norm];
++      line = _SummaryLine(norm, digest ?? Uint8List(0));
++      if (digest != null && digest.isNotEmpty) known[path] = line;
++    }
++    sum.add(
++      summaryDigests ? line.withDigest(inputDigests) : line.withoutDigest,
++    );
++  }
++  return sum.bytes;
++}
++
+ /// optlab only: set when /tmp/optlab-salt-check exists.
+ final bool _checkSalts = File('/tmp/optlab-salt-check').existsSync();
+ 
+@@ -1070,19 +1082,19 @@ String _requestSaltOld({
+ 
+ /// The key of a summary request's unused-inputs list: its salt, the API
+ /// signature of every source it links (its own and any dependency staged as
+-/// source), the libraries it writes and the summaries it lists.
++/// source) and the libraries it writes. The summaries it lists are in the
++/// salt already (their lines' sum, see [summaryLineSum]), so they are not
++/// hashed a second time.
+ String summarizeMemoKey({
+   required String salt,
+   required Map<String, Uint8List> apiSignatures,
+   required List<String> libraryUris,
+-  required List<String> summaryArgs,
+ }) {
+   final lines = <String>[
+     salt,
+     for (final String path in apiSignatures.keys.toList()..sort())
+       'api\t$path\t${_hex(apiSignatures[path]!)}',
+     for (final String uri in libraryUris) 'lib\t$uri',
+-    for (final String arg in summaryArgs) 'arg\t$arg',
+   ];
+   return sha256.convert(utf8.encode(lines.join('\n'))).toString();
+ }
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 5a7e1b494..c4744b9c8 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -1065,11 +1065,24 @@ Future<int> _summarizeFromSession(
+   final ByteConversionSink sink = sha256.startChunkedConversion(digestSink);
+   final Uint8List zero = Uint8List(1);
+   sink.add(utf8.encode(Directory.current.path));
+-  for (final String arg in rawArgs) {
++  // Every argument but the `--summary` values, which enter as the sum of
++  // their salt lines (path and digest, see [summaryLineSum]): hashing ~100 KB
++  // of summary paths per deep request was a tenth of its time.
++  for (var i = 0; i < rawArgs.length; i++) {
++    final String arg = rawArgs[i];
+     sink
+       ..add(zero)
+       ..add(utf8.encode(arg));
++    if (arg == '--fatal-infos' || i + 1 >= rawArgs.length) continue;
++    final String value = rawArgs[++i];
++    if (arg == '--summary') continue;
++    sink
++      ..add(zero)
++      ..add(utf8.encode(value));
+   }
++  sink
++    ..add(zero)
++    ..add(summaryLineSum(args.all('summary'), digests));
+   sink.add(zero);
+   // The lines' hashes are added up (see [LineHashSum]): no sort.
+   final sum = LineHashSum();
+@@ -1092,35 +1105,9 @@ Future<int> _summarizeFromSession(
+   sink.add(sum.bytes);
+   sink.close();
+   final String key = digestSink.value.toString();
+-  if (_checkIdentities) {
+-    final List<String> oldOthers = [
+-      for (final MapEntry<String, Uint8List> e in digests.entries)
+-        if (!sources.contains(e.key)) '${e.key}\t${_hexBytes(e.value)}',
+-    ]..sort();
+-    final String old = sha256
+-        .convert(
+-          utf8.encode(
+-            [
+-              Directory.current.path,
+-              ...rawArgs,
+-              '',
+-              ...oldOthers,
+-            ].join('\u0000'),
+-          ),
+-        )
+-        .toString();
+-    stderr.writeln(
+-      old == key
+-          ? 'optlab: identity same'
+-          : 'optlab: IDENTITY MISMATCH $old $key',
+-    );
+-  }
+   return (key: key, sources: sources);
+ }
+ 
+-/// optlab only: set when /tmp/optlab-salt-check exists.
+-final bool _checkIdentities = File('/tmp/optlab-salt-check').existsSync();
+-
+ typedef _IdentityLine = ({Uint8List digest, Uint8List bytes});
+ 
+ /// The identity line of each input a worker has seen, by path: the line
+@@ -1677,7 +1664,6 @@ Future<int> _finishStagedSummary(
+         salt: store.salt,
+         apiSignatures: apiSignatures,
+         libraryUris: libUris,
+-        summaryArgs: args.all('summary'),
+       );
+       memoUnused = analysisCache.summarizeMemo.get(memoKey);
+       if (memoUnused != null) store.reads = CacheReads.all;
