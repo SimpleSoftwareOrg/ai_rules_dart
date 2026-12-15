@@ -52,25 +52,45 @@ def project_language_version(kwargs, project):
         return
     kwargs["language_version"] = project.language_version
 
+def project_identity_error(kwargs):
+    """Returns an error message if a BUILD file passes internal `identity_from_pubspec`.
+
+    Args:
+      kwargs: The macro's keyword arguments.
+
+    Returns:
+      An error string, or None when valid.
+    """
+    if "identity_from_pubspec" in kwargs:
+        return "`identity_from_pubspec` is internal and cannot be set in a BUILD file."
+    return None
+
 def project_identity(kwargs, project):
     """Makes a binary or test a member of its project's package: the pubspec's name and language version.
 
     Left alone when the target states `package`, `package_name` or
     `language_version`, or names a source of another package (which the
-    package could not contain).
+    package could not contain). Fails if the caller passes
+    `identity_from_pubspec`.
 
     Args:
       kwargs: The target's arguments; changed in place.
       project: The package's index entry, or None.
+
+    Returns:
+      True when the identity was defaulted from the project's pubspec, False otherwise.
     """
+    err = project_identity_error(kwargs)
+    if err != None:
+        fail(err)
     if project == None or not project.name or [k for k in ("language_version", "package", "package_name") if k in kwargs]:
-        return
+        return False
     srcs = kwargs.get("srcs", [])
     if not _local(kwargs.get("main")) or type(srcs) != "list" or [s for s in srcs if not _local(s)]:
-        return
+        return False
     kwargs["package_name"] = project.name
     kwargs["language_version"] = project.language_version
-    kwargs["identity_from_pubspec"] = True
+    return True
 
 # A helper of the macros, not a macro of its own.
 # buildifier: disable=unnamed-macro
