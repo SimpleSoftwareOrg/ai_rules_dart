@@ -18,7 +18,10 @@ KT="$P/packages/lab_plugin/android/src/main/kotlin/dev/rdf/lab_plugin/LabPlugin.
 PH=/tmp/rdfapk-phases.jsonl
 now() { date +%s.%N; }
 
-check() { test -f "$HEAD/.optlab/p20gen/android_model.json"; grep -q "rdfapk-phases" "$HEAD/rules_flutter/flutter/private/android_model/tools/Apk.java"; df -h / /tmp || true; lsblk -d -o NAME,ROTA,SIZE || true; sysctl vm.dirty_ratio vm.dirty_background_ratio vm.dirty_expire_centisecs || true; }
+check() { test -f "$HEAD/.optlab/p20gen/android_model.json"; grep -q "rdfapk-phases" "$HEAD/rules_flutter/flutter/private/android_model/tools/Apk.java"; df -h / /tmp || true; lsblk -d -o NAME,ROTA,SIZE || true; sysctl vm.dirty_ratio vm.dirty_background_ratio vm.dirty_expire_centisecs || true
+  grep -m1 "model name" /proc/cpuinfo || true; grep -m1 -o -w "sha_ni" /proc/cpuinfo || echo "no sha_ni"
+  head -c 185000000 /dev/urandom > /tmp/sha.bin; local t0=$(date +%s%N); sha256sum /tmp/sha.bin > /dev/null; echo "sha256sum 185 MB: $(( ($(date +%s%N) - t0) / 1000000 )) ms"
+  t0=$(date +%s%N); cp /tmp/sha.bin /tmp/sha2.bin; sync; echo "cp+sync 185 MB: $(( ($(date +%s%N) - t0) / 1000000 )) ms"; rm -f /tmp/sha.bin /tmp/sha2.bin; }
 
 flutter_sdk() {
   local t=$SECONDS
