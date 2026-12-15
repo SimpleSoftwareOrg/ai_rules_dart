@@ -12,6 +12,13 @@ decide them and fails, naming both values, when one differs:
 - rules_dart/dart/private/versions.bzl (`TOOL_VERSIONS`)
 - `bazel_compatibility` and the default toolchain in both MODULE.bazel files
 
+The Android Gradle plugin pair of each line in sdk_lines.bzl must also be what
+CI builds: the oldest and the newest `tools.agp` of the `android_model.json`
+pins in the e2e workspaces of rules_flutter that build on that line (the
+default line, or the line their `flutter.toolchain` names). Workspaces named
+`*_red` hold refusal fixtures, builds meant to fail, and are left out, as is
+`android_agp812`, which builds the experimental, unsupported plugin 8 on 3.50.
+
 It also checks that every row of a table with a `State` column has one of the
 three states, and that the READMEs link the page.
 
@@ -19,6 +26,7 @@ Run from the repository root: `python3 -I docs/support_test.py` (the
 `support-page-test` hook of .pre-commit-config.yaml). Standard library only.
 """
 
+import json
 import os
 import re
 import sys
@@ -35,6 +43,8 @@ DART_MODULE = "rules_dart/MODULE.bazel"
 FLUTTER_MODULE = "rules_flutter/MODULE.bazel"
 READMES = ("README.md", "rules_dart/README.md", "rules_flutter/README.md")
 INPUTS = (PAGE, FLUTTER_VERSIONS, SDK_LINES, CONSTANTS, DART_VERSIONS, DART_MODULE, FLUTTER_MODULE) + READMES
+FLUTTER_E2E = "rules_flutter/e2e"
+EXPERIMENTAL_E2E = ("android_agp812",)
 
 STATES = ("tested", "listed, not tested", "not supported")
 VERSION = r"\d+\.\d+\.\d+"
@@ -42,11 +52,44 @@ VERSION = r"\d+\.\d+\.\d+"
 
 def read_inputs(root=ROOT):
     """Every file the check reads, by its path from the repository root."""
+    paths = list(INPUTS)
+    e2e = os.path.join(root, FLUTTER_E2E)
+    for name in sorted(os.listdir(e2e)):
+        ws = os.path.join(e2e, name)
+        if name.endswith("_red") or name in EXPERIMENTAL_E2E or not all(os.path.isfile(os.path.join(ws, f)) for f in ("MODULE.bazel", "e2e.yaml")):
+            continue
+        paths.append("%s/%s/MODULE.bazel" % (FLUTTER_E2E, name))
+        # os.walk does not follow links, so the bazel-* output links are not entered.
+        for dirpath, dirnames, filenames in os.walk(ws):
+            dirnames[:] = sorted(d for d in dirnames if not os.path.isfile(os.path.join(dirpath, d, "MODULE.bazel")))
+            if "android_model.json" in filenames:
+                paths.append(os.path.relpath(os.path.join(dirpath, "android_model.json"), root).replace(os.sep, "/"))
     files = {}
-    for path in INPUTS:
+    for path in paths:
         with open(os.path.join(root, path), encoding="utf-8") as f:
             files[path] = f.read()
     return files
+
+
+def _numbers(version):
+    return tuple(int(p) for p in re.findall(r"\d+", version.split("-")[0]))
+
+
+def e2e_agp(files, default_flutter):
+    """{line: (oldest, newest)} of the AGP the e2e pins name, by the line their workspace builds on."""
+    found = {}
+    for path, text in files.items():
+        if not (path.startswith(FLUTTER_E2E + "/") and path.endswith("/android_model.json")):
+            continue
+        agp = ((json.loads(text).get("tools") or {}).get("agp")) or ""
+        if not agp:
+            continue
+        module = "/".join(path.split("/")[:3]) + "/MODULE.bazel"
+        lines = [l for l in files[module].splitlines() if not l.lstrip().startswith("#")]
+        pins = re.findall(r'^flutter\.toolchain\(flutter_version = "([^"]+)"\)', "\n".join(lines), re.M)
+        version = pins[0] if pins else default_flutter
+        found.setdefault(".".join(version.split(".")[:2]), []).append(agp)
+    return {line: (min(v, key=_numbers), max(v, key=_numbers)) for line, v in found.items()}
 
 
 # --- the code ---------------------------------------------------------------
@@ -237,6 +280,11 @@ def problems(files):
     for path, floor in sorted(code["bazel_floors"].items()):
         differ("the lowest Bazel", page["bazel_floors"], [floor], path + " (bazel_compatibility)")
     differ("the Android Gradle plugin of each line", page["agp"], code["agp"], SDK_LINES)
+    built = e2e_agp(files, code["flutter_default"])
+    for line, pair in sorted(code["agp"].items()):
+        if built.get(line) != pair:
+            out.append("%s: android_gradle_plugin of line %s is %r, but the e2e pins of that line build with %r (oldest, newest)"
+                       % (SDK_LINES, line, pair, built.get(line)))
     differ("the lowest Apple targets", page["minimum_os"], code["minimum_os"], CONSTANTS)
 
     for heading, header, rows in page["tables"]:
@@ -320,6 +368,15 @@ class SupportPageTest(unittest.TestCase):
         files[SDK_LINES] = re.sub(r'android_gradle_plugin = \("[^"]+", "[^"]+"\)', 'android_gradle_plugin = ("9.9.0", "9.9.9")',
                                   files[SDK_LINES], count=1)
         self.assertCaught(files, "the Android Gradle plugin")
+
+    def test_an_android_gradle_plugin_no_e2e_app_builds(self):
+        # The 3.47 pair named stock's template, 9.1.0, which only the refusal fixtures pinned.
+        line = code_facts(self.files)["flutter_lines"][0]
+        files = dict(self.files)
+        block = re.search(r'^    "%s": struct\(.*?^    \),' % re.escape(line), files[SDK_LINES], re.M | re.S).group(0)
+        files[SDK_LINES] = files[SDK_LINES].replace(
+            block, re.sub(r'android_gradle_plugin = \("[^"]+", "[^"]+"\)', 'android_gradle_plugin = ("9.1.0", "9.1.0")', block))
+        self.assertCaught(files, "the e2e pins of that line build with")
 
     def test_another_lowest_ios(self):
         files = dict(self.files)

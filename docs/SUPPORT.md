@@ -98,7 +98,7 @@ Checked on 2026-12-15; written again at each release.
 | Version | State | Note |
 |---|---|---|
 | Xcode 26.6 | tested | the default Xcode of the hosted `macos-latest` image (`macos-26-arm64`) |
-| Xcode 27.3 | tested | the newest stable Xcode; the repository's self-hosted Mac, which runs `main`'s macOS jobs when it is online |
+| Xcode 27.3 | listed, not tested | the newest stable Xcode; also built by `main`'s macOS jobs on the self-hosted Mac when it is online |
 | Other Xcode releases | listed, not tested | `rules_apple` and `rules_swift` decide which they accept |
 | Lowest iOS: 15.0 | tested | what the pinned engine is built for (`LC_BUILD_VERSION` of `Flutter.framework`) |
 | Lowest macOS: 12.0 | tested | the same, `FlutterMacOS.framework` |
@@ -106,13 +106,13 @@ Checked on 2026-12-15; written again at each release.
 ### Android
 
 The Android Gradle plugin is the one an app's pinned Gradle model names. The tested range of each Flutter line runs
-from the oldest the e2e apps use to the one `flutter create` names. Below the range, down to stock Flutter's own
+from the oldest to the newest that the pins of its e2e apps name. Below the range, down to stock Flutter's own
 floor, it is listed, not tested; below that floor the Flutter Gradle plugin itself refuses the build.
 
 | Flutter line | Android Gradle plugin | State | Note |
 |---|---|---|---|
 | 3.50 | 9.1.1 to 9.3.1 | tested | stock floor: AGP 9.1.1, Kotlin 2.4.10 |
-| 3.47 | 9.1.0 | tested | stock floor: AGP 8.11.1, Kotlin 2.2.20 |
+| 3.47 | 8.11.1 to 9.1.1 | tested | the apps build with 9.1.1; 8.11.1 is the build tools against its libraries (`rules_flutter/e2e/android_agp8`). Stock floor: AGP 8.11.1, Kotlin 2.2.20 |
 | 3.44 | 9.0.1 | tested | stock floor: AGP 8.6.0, Kotlin 2.0.0 |
 | Any line, between the stock floor and the tested range | other releases | listed, not tested | |
 

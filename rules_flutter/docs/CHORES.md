@@ -69,9 +69,8 @@ and is locked and pinned again with that line's stock SDK.
   (the icon shaker's input, a path in an archive, a `flutter_tools` call of the
   asset tool) gets its own `FLUTTER_SDK_LINES` entry, naming the stock change;
   rules read the entry from `FlutterSdkInfo.line` and compare no versions. Its
-  `android_gradle_plugin` pair is the release's template AGP
-  (`templateAndroidGradlePluginVersion` in `gradle_utils.dart`) and the oldest
-  the apps use. A new `assets_tool_api` value is a copy of the newest
+  `android_gradle_plugin` pair is the oldest and the newest AGP the line's e2e
+  pins name (`docs/support_test.py` at the repository root fails otherwise). A new `assets_tool_api` value is a copy of the newest
   `flutter/private/assets_tool/api_<line>/assets_tool_api.dart` fixed for the
   release's API, listed in `_apis` of `flutter_assets_tool.bzl`
 - `MODULE.bazel` — `flutter_version` in the `flutter.toolchain()` call. This is

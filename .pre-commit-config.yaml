@@ -369,5 +369,5 @@ repos:
         name: support page equals the versions in the code
         entry: python3 -I docs/support_test.py
         language: system
-        files: ^(docs/(SUPPORT\.md|support_test\.py)|README\.md|rules_dart/(README\.md|MODULE\.bazel|dart/private/versions\.bzl)|rules_flutter/(README\.md|MODULE\.bazel|flutter/private/(versions|sdk_lines|constants)\.bzl))$
+        files: ^(docs/(SUPPORT\.md|support_test\.py)|README\.md|rules_dart/(README\.md|MODULE\.bazel|dart/private/versions\.bzl)|rules_flutter/(README\.md|MODULE\.bazel|flutter/private/(versions|sdk_lines|constants)\.bzl|e2e/.*(MODULE\.bazel|e2e\.yaml|android_model\.json)))$
         pass_filenames: false
