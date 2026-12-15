@@ -1,4 +1,12 @@
 # Build hooks run offline: Bazel's own sandbox has no network for them.
 build --sandbox_default_allow_network=false
 
+# Share the zig toolchain cache on Linux outside Bazel's sandbox (run
+# `mkdir -p /var/tmp/zig-cache` once, then pass `--config=zig_cache` or add
+# `common --config=zig_cache` to `.bazelrc.user`). Use /var/tmp rather than /tmp
+# because Bazel's Linux sandbox mounts an empty /tmp over /tmp, and keep this
+# behind a config so builds do not fail when the directory does not exist.
+common:zig_cache --repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX=/var/tmp/zig-cache
+build:zig_cache --sandbox_writable_path=/var/tmp/zig-cache
+
 try-import %workspace%/.bazelrc.user
