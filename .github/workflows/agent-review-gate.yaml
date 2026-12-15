@@ -1,0 +1,77 @@
+# The required check `Agent review` on a merge group of the merge queue. The reviewer sets the commit status
+# `Agent review` on a pull request's head (agent-review.yaml, the local pipeline, floor_pr.sh), but a merge group is
+# a commit of its own, which no reviewer sees: this job passes there only when every pull request in the group has
+# that status at success on its own head commit. A missing, pending, failed or errored status fails it.
+#
+# The group: the merge queue builds it on `base_sha` (main) with one merge commit per pull request, each on the one
+# before, so the first parents of `head_sha` lead down to `base_sha` and the second parent of each is a pull
+# request's head. A commit on that path that is not such a merge (another merge method, a changed queue) fails the
+# check rather than pass a head nobody reviewed. agent_review_gate_test.sh runs this job's script with a fake gh.
+name: Agent review gate
+on:
+  merge_group:
+    types: [checks_requested]
+permissions: {}
+jobs:
+  gate:
+    # The name of the required check; the merge queue waits for it on the group's commit.
+    name: Agent review
+    runs-on: ubuntu-slim
+    # API calls only, seconds: it shares the group of the commit message checks, which a merge group starts too
+    # (.github/runner-budget.sh).
+    concurrency:
+      group: rb-misc-commits
+      queue: max
+    timeout-minutes: 5
+    permissions:
+      statuses: read # `Agent review` on each head
+      pull-requests: read # the pull request of each head
+    steps:
+      - name: Every pull request in the group has its agent review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          hex='^[0-9a-f]{40}$'
+          [[ "$BASE_SHA" =~ $hex && "$HEAD_SHA" =~ $hex ]] || fail "the merge group has no base or head commit"
+          [ "$BASE_REF" = refs/heads/main ] || fail "the merge group is not for main"
+          [[ "$HEAD_REF" =~ ^refs/heads/gh-readonly-queue/main/pr-([0-9]+)-[0-9a-f]{40}$ ]] || fail "not a merge queue branch of main"
+          last="${BASH_REMATCH[1]}"
+          heads=()
+          commit="$HEAD_SHA"
+          while [ "$commit" != "$BASE_SHA" ]; do
+            [ "${#heads[@]}" -lt 50 ] || fail "no way down to the base within 50 merges"
+            parents="$(gh api "repos/$REPO/commits/$commit" --jq '[.parents[].sha] | join(" ")')" || fail "cannot read the commit $commit"
+            read -r -a pair <<< "$parents"
+            [ "${#pair[@]}" -eq 2 ] || fail "$commit is not a merge of the queue (${#pair[@]} parents): the queue must merge with merge commits"
+            [[ "${pair[0]}" =~ $hex && "${pair[1]}" =~ $hex ]] || fail "the parents of $commit cannot be read"
+            heads=("${pair[1]}" ${heads[@]+"${heads[@]}"})
+            commit="${pair[0]}"
+          done
+          [ "${#heads[@]}" -gt 0 ] || fail "the merge group holds no pull request"
+          bad=0
+          for head in ${heads[@]+"${heads[@]}"}; do
+            pr="$(gh api "repos/$REPO/commits/$head/pulls" --jq "[.[] | select(.state == \"open\" and .base.ref == \"main\" and .head.sha == \"$head\") | .number] | first // empty")" || fail "cannot read the pull requests of $head"
+            if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
+              echo "::error::$head: no open pull request to main has it as its head"
+              bad=1
+              continue
+            fi
+            state="$(gh api "repos/$REPO/commits/$head/status" --jq '[.statuses[] | select(.context == "Agent review")][0].state // "missing"')" || fail "cannot read the statuses of $head"
+            if [ "$state" = success ]; then
+              echo "#$pr at $head: Agent review success"
+            else
+              echo "::error::#$pr at $head: Agent review is $state, not success"
+              bad=1
+            fi
+            last_seen="$pr"
+          done
+          [ "${last_seen:-}" = "$last" ] || fail "the last merge of the group is not the head of #$last"
+          exit "$bad"
