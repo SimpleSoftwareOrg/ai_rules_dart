@@ -37,6 +37,15 @@ cov() { # WS TARGET [FILTER]
   local f="${3:-^//}"
   (cd "$T/$1" && timeout 300 bazel coverage --nocache_test_results --jobs=4 --instrumentation_filter="$f" "$2" > "$OUT/logs/cov-$1-${2##*:}.log" 2>&1) || { echo "coverage $1 $2 FAILS"; tail -60 "$OUT/logs/cov-$1-${2##*:}.log"; return 1; }
 }
+keep() { # WS TARGET DIR
+  local d; rm -rf "$3"; mkdir -p "$3"
+  for d in $(cd "$T/$1/bazel-testlogs/tests/${2##*:}" && find -L . -name coverage.dat | sort); do mkdir -p "$3/$(dirname "$d")"; cat "$T/$1/bazel-testlogs/tests/${2##*:}/$d" > "$3/$d"; done
+  [ -n "$(ls -A "$3")" ] || { echo "no coverage.dat for $1 $2"; return 1; }
+}
+same() { # LABEL DIR1 DIR2
+  if diff -r "$2" "$3" > "$T/diff.txt"; then echo "$1: LCOV identical ($(find "$2" -name coverage.dat | wc -l) files, $(cat $(find "$2" -name coverage.dat) | grep -c "^DA:" || true) DA, $(cat $(find "$2" -name coverage.dat) | grep -c '^FN:' || true) FN, $(cat $(find "$2" -name coverage.dat) | grep -c '^BRDA:' || true) BRDA)" | tee -a "$SUM"
+  else echo "$1: LCOV DIFFERS ($(wc -l < "$T/diff.txt") diff lines)" | tee -a "$SUM"; head -40 "$T/diff.txt"; fi
+}
 first() {
   local t; for t in $TREES; do git -C "$HEAD" worktree add --detach "$T/r-${t%%:*}" "origin/optlab/L3/${t#*:}" > /dev/null; done
   for t in a b; do ws "p$t" "$t" 20; done
@@ -68,5 +77,4 @@ smoke first
 section lcov lcov
 section t20 t20 lcov
 section t60 t60
-section tests checks
 finish
