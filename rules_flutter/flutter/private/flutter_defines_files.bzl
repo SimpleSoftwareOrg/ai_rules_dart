@@ -75,7 +75,7 @@ DEFAULT_FLAVOR_ATTR = attr.string(
     doc = "The `default-flavor` of the application's `pubspec.yaml`. It applies " +
           "only when `flavor` is unset, and then the application behaves exactly " +
           "as if `flavor` were this value; an explicit `flavor` always wins. The " +
-          "`flutter_application` and `flutter_web_app` macros set it from the " +
+          "`flutter_application` macro sets it from the " +
           "pubspec in a project of a `flutter.pub` lock whose `pubspec` is the " +
           "package's own, and fail on another value; `\"\"` written out there " +
           "builds without a flavor.",

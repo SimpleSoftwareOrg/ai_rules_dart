@@ -116,7 +116,7 @@ def flutter_application(name, package_name = "", defines_files = None, define_fl
     if "pubspec" not in kwargs and native.glob(["pubspec.yaml"], allow_empty = True):
         kwargs["pubspec"] = "pubspec.yaml"
     kwargs["package_name"] = package_name
-    project_pubspec_identity(name, kwargs, PROJECTS, default_flavor = True)
+    project_pubspec_identity(name, kwargs, PROJECTS, flavor = "default_flavor")
     project_language_version(kwargs, PROJECTS)
     l10n_attach(name, kwargs, PROJECTS)
     project_license(kwargs, PROJECTS)

@@ -290,9 +290,10 @@ def flutter_integration_test(
     """
     merged_deps = _merge_integration_test_deps(deps, app_deps, app)
 
-    # The pubspec's `name:` in a project of a `flutter.pub` lock (another value fails), else the target's name.
+    # The pubspec's `name:` in a project of a `flutter.pub` lock (another value fails), else the target's
+    # name; and its `default-flavor` when `flavor` is not given, as `flutter test integration_test` builds it.
     kwargs["package_name"] = package_name
-    project_pubspec_identity(name, kwargs, PROJECTS)
+    project_pubspec_identity(name, kwargs, PROJECTS, flavor = "flavor")
     resolved_package_name = kwargs.pop("package_name") or name
 
     # The project's language version, as pub writes it, unless stated.

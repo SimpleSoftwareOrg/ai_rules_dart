@@ -232,8 +232,8 @@ def _own_pubspec(pubspec):
 
 # A helper of the macros that sets an argument, not a macro of its own.
 # buildifier: disable=unnamed-macro
-def project_pubspec_identity(name, kwargs, l10n, default_flavor = False):
-    """Sets `package_name` (and `default_flavor`) from the project's pubspec, and refuses other values.
+def project_pubspec_identity(name, kwargs, l10n, flavor = None):
+    """Sets `package_name` (and the default flavor) from the project's pubspec, and refuses other values.
 
     See `pubspec_package_name` and `pubspec_default_flavor`. Only a target of
     the main repository, in a project the `flutter` extension indexed
@@ -245,7 +245,12 @@ def project_pubspec_identity(name, kwargs, l10n, default_flavor = False):
       name: The target's name, for the message.
       kwargs: The target's arguments, `package_name` among them; changed in place.
       l10n: The `PROJECTS` table of `@flutter_projects//:index.bzl`.
-      default_flavor: Also `default_flavor` (the rule has that attribute).
+      flavor: How the rule takes the pubspec's `default-flavor`: `"default_flavor"`
+        (an application: that attribute, refused when it differs), `"flavor"` (an
+        integration test, which has only `flavor`: set to the default when it is
+        not given, also when `pubspec` is unset, as `flutter test` builds the
+        project's default flavor), or None (a rule without a flavor, such as a
+        web bundle: nothing is passed).
     """
     if native.repo_name():
         return
@@ -259,12 +264,18 @@ def project_pubspec_identity(name, kwargs, l10n, default_flavor = False):
         fail(found.error)
     if found.value:
         kwargs["package_name"] = found.value
-    if default_flavor:
+    if flavor == "default_flavor":
         found = pubspec_default_flavor(label, kwargs, project, own == True)
         if found.error:
             fail(found.error)
         if found.value:
             kwargs["default_flavor"] = found.value
+    elif flavor == "flavor" and "flavor" not in kwargs:
+        found = pubspec_default_flavor(label, {}, project, own != False)
+        if found.value:
+            kwargs["flavor"] = found.value
+    elif flavor not in (None, "flavor"):
+        fail("project_pubspec_identity: flavor is %r; it must be \"default_flavor\", \"flavor\" or None" % flavor)
 
 # A helper of the macros that sets an argument, not a macro of its own.
 # buildifier: disable=unnamed-macro

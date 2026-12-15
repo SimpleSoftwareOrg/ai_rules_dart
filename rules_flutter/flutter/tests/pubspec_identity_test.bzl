@@ -10,6 +10,7 @@ way the `flutter_application` macro makes them, with a table that holds the fixt
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter:web.bzl", "flutter_web_bundle")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_application.bzl", _flutter_application_rule = "flutter_application")
 load("//flutter/private:flutter_gen_l10n.bzl", "project_pubspec_identity", "pubspec_default_flavor", "pubspec_package_name")
@@ -83,7 +84,7 @@ _default_flavor_test = unittest.make(_default_flavor_test_impl)
 def _application(name, projects, **kwargs):
     """An application as the `flutter_application` macro makes it, with `projects` as the index."""
     kwargs.setdefault("package_name", "")
-    project_pubspec_identity(name, kwargs, projects, default_flavor = True)
+    project_pubspec_identity(name, kwargs, projects, flavor = "default_flavor")
     kwargs["package_name"] = kwargs["package_name"] or name
     _flutter_application_rule(
         name = name,
@@ -108,6 +109,35 @@ def _info_impl(ctx):
     return analysistest.end(env)
 
 _info_test = analysistest.make(_info_impl, attrs = {"package_name": attr.string(), "flavor": attr.string()})
+
+_ArgsInfo = provider(doc = "The arguments a macro passed to its rule.", fields = ["args"])
+
+def _args_probe_impl(ctx):
+    return [_ArgsInfo(args = json.decode(ctx.attr.args))]
+
+# Stands in for the rule of a macro: records the arguments project_pubspec_identity left.
+_args_probe = rule(implementation = _args_probe_impl, attrs = {"args": attr.string()})
+
+def _probe(name, projects, mode, **kwargs):
+    """The arguments of a macro that calls project_pubspec_identity with `flavor = mode`, as a target."""
+    kwargs.setdefault("package_name", "")
+    project_pubspec_identity(name, kwargs, projects, flavor = mode)
+    _args_probe(name = name, args = json.encode(kwargs), tags = ["manual"])
+
+def _args_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.equals(env, json.decode(ctx.attr.expected), analysistest.target_under_test(env)[_ArgsInfo].args)
+    return analysistest.end(env)
+
+_args_test = analysistest.make(_args_impl, attrs = {"expected": attr.string()})
+
+def _web_impl(ctx):
+    env = analysistest.begin(ctx)
+    files = analysistest.target_under_test(env)[DefaultInfo].files.to_list()
+    asserts.true(env, len(files) > 0, "the web bundle analyses and has outputs")
+    return analysistest.end(env)
+
+_web_test = analysistest.make(_web_impl)
 
 def pubspec_identity_fixture_tests(name):
     """Declares the tests, in `//flutter/tests/pubspec_identity_fixture`.
@@ -142,6 +172,43 @@ def pubspec_identity_fixture_tests(name):
             flavor = flavor,
         )
         tests.append("%s_%s_test" % (name, case))
+
+    # An integration test (`flavor = "flavor"`: the rule has `flavor` only) builds the pubspec's
+    # default flavor when `flavor` is not given, also when `pubspec` is unset; a given `flavor`, `""`
+    # too, is kept. A web bundle (`flavor = None`) has no flavor: only the package name is set, so a
+    # pubspec with `default-flavor:` does not pass an attribute the rule lacks.
+    probes = [
+        ("integration_default", "flavor", {}, {"package_name": "my_app", "flavor": "dev"}),
+        ("integration_pubspec", "flavor", {"pubspec": "pubspec.yaml"}, {"package_name": "my_app", "pubspec": "pubspec.yaml", "flavor": "dev"}),
+        ("integration_flavor", "flavor", {"flavor": "prod"}, {"package_name": "my_app", "flavor": "prod"}),
+        ("integration_none", "flavor", {"flavor": ""}, {"package_name": "my_app", "flavor": ""}),
+        ("integration_other", "flavor", {"pubspec": "other/pubspec.yaml", "package_name": "other"}, {"package_name": "other", "pubspec": "other/pubspec.yaml"}),
+        ("web", None, {"pubspec": "pubspec.yaml"}, {"package_name": "my_app", "pubspec": "pubspec.yaml"}),
+    ]
+    for case, mode, kwargs, expected in probes:
+        _probe(name = "%s_%s_args" % (name, case), projects = projects, mode = mode, **kwargs)
+        _args_test(
+            name = "%s_%s_args_test" % (name, case),
+            size = "small",
+            target_under_test = ":%s_%s_args" % (name, case),
+            expected = json.encode(expected),
+        )
+        tests.append("%s_%s_args_test" % (name, case))
+
+    # A web bundle in a project whose pubspec has `default-flavor:` analyses (the rule has no flavor
+    # attribute, so none may be passed to it).
+    web = {"pubspec": "pubspec.yaml", "package_name": ""}
+    project_pubspec_identity(name + "_web", web, projects)
+    flutter_web_bundle(
+        name = name + "_web",
+        main = "lib/main.dart",
+        pubspec_srcs = ["web/index.html"],
+        tags = ["manual"],
+        **web
+    )
+    _web_test(name = name + "_web_test", size = "small", target_under_test = ":" + name + "_web")
+    tests.append(name + "_web_test")
+
     small_unittest_suite(name + "_unit", _package_name_test, _default_flavor_test)
     tests.append(name + "_unit")
     native.test_suite(name = name, tests = tests)
