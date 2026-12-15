@@ -36,6 +36,11 @@ visibility(["//flutter/..."])
 # `//flutter/private/tools`, with the form they compile to.
 FLUTTER_PREBUILT_TOOLS = {
     "android_bundle": "exe",
+    "defines_files": "exe",
+    "extract_library_tags": "exe",
+    "flutter_test_runner": "exe",
+    "kernel_filter": "exe",
+    "web_guard": "exe",
 }
 
 _TABLE = Label("//flutter/private:prebuilt_tools.json")

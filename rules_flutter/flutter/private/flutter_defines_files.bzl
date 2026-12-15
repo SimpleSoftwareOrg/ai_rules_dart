@@ -65,7 +65,7 @@ DEFINE_FLAGFILES_ATTR = attr.label_list(
 
 DEFINES_FILES_TOOL_ATTR = attr.label(
     doc = "Tool that parses defines_files and generates a kernel flagfile.",
-    default = Label("//flutter/private/tools:defines_files"),
+    default = Label("@rules_flutter_tools//:defines_files"),
     executable = True,
     cfg = "exec",
 )

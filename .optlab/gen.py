@@ -6,21 +6,23 @@ package without a pubspec, an app (//app:app, with pubspec and A png assets) and
 import argparse, os, random, shutil, struct, zlib
 p = argparse.ArgumentParser(); p.add_argument("out"); p.add_argument("repo")
 p.add_argument("--packages", type=int, default=24); p.add_argument("--files", type=int, default=5); p.add_argument("--assets", type=int, default=20)
+p.add_argument("--flutter", default="", help="3.50.1 or 3.44.8; default: the line the rules default to")
 a = p.parse_args(); out = os.path.abspath(a.out); repo = os.path.abspath(a.repo)
 def w(path, text):
     q = os.path.join(out, path); os.makedirs(os.path.dirname(q), exist_ok=True)
     open(q, "wb" if isinstance(text, bytes) else "w").write(text)
 shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
-src = f"{repo}/rules_flutter/e2e/integration_web"
+src = f"{repo}/rules_flutter/e2e/" + {"": "integration_web", "3.50.1": "other_line", "3.44.8": "oldest_line"}[a.flutter]
 shutil.copy(f"{src}/pubspec.lock", f"{out}/pubspec.lock")
 w("pubspec.yaml", open(f"{src}/pubspec.yaml").read().split("flutter:\n  uses-material")[0])
+toolchain = f'flutter.toolchain(flutter_version = "{a.flutter}")\n' if a.flutter else ""
 w("MODULE.bazel", f'''module(name = "lab")
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
 bazel_dep(name = "ai_rules_dart", version = "0.0.0", repo_name = "rules_dart")
 local_path_override(module_name = "ai_rules_flutter", path = "{repo}/rules_flutter")
 local_path_override(module_name = "ai_rules_dart", path = "{repo}/rules_dart")
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
-flutter.pub(name = "deps", lock = "//:pubspec.lock")
+{toolchain}flutter.pub(name = "deps", lock = "//:pubspec.lock")
 use_repo(flutter, "deps", "flutter_toolchains", "flutter_web_sdk")
 register_toolchains("@flutter_toolchains//:all")
 ''')
@@ -91,7 +93,7 @@ def png(n):
     return b"\x89PNG\r\n\x1a\n" + c(b"IHDR", struct.pack(">IIBBBBB", 256, 64, 8, 2, 0, 0, 0)) + c(b"IDAT", zlib.compress(raw)) + c(b"IEND", b"")
 for k in range(a.assets): w(f"app/assets/i{k}.png", png(k))
 last = a.packages - 1
-w("app/pubspec.yaml", "name: app\nversion: 1.0.0+1\nenvironment:\n  sdk: ^3.13.0\ndependencies:\n  flutter:\n    sdk: flutter\nflutter:\n  uses-material-design: true\n" + ("  assets:\n    - assets/\n" if a.assets else ""))
+w("app/pubspec.yaml", "name: app\nversion: 1.0.0+1\nenvironment:\n  sdk: ^3.12.0\ndependencies:\n  flutter:\n    sdk: flutter\nflutter:\n  uses-material-design: true\n" + ("  assets:\n    - assets/\n" if a.assets else ""))
 w("app/lib/main.dart", f'''import 'package:flutter/material.dart';
 import 'package:pkg{last}/pkg{last}.dart';
 

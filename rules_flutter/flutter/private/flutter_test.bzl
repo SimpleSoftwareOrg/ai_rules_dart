@@ -545,7 +545,7 @@ _TEST_ATTRS["_library_tags_tool"] = LIBRARY_TAGS_TOOL_ATTR
 _TEST_ATTRS["_tool"] = attr.label(
     doc = "The test runner binary that hosts the `package:test` protocol " +
           "and drives `flutter_tester`, built for the exec configuration.",
-    default = Label("//flutter/private/tools:flutter_test_runner"),
+    default = Label("@rules_flutter_tools//:flutter_test_runner"),
     cfg = "exec",
 )
 

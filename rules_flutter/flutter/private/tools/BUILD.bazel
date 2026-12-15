@@ -2,7 +2,7 @@ load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
 load("@rules_dart//dart:prebuilt_tools.bzl", "SNAPSHOT_TOOLS")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
-load("//flutter/private:prebuilt_tools.bzl", "flutter_prebuilt_tool_set")
+load("//flutter/private:prebuilt_tools.bzl", "FLUTTER_PREBUILT_TOOLS", "flutter_prebuilt_tool_set")
 load(":flutter_sdk_kernel_binary.bzl", "flutter_sdk_kernel_binary")
 
 # The sources of tools built into standalone executables. Exported so their unit
@@ -117,7 +117,10 @@ dart_binary(
     compile_mode = "exe",
     main = "flutter_test_runner.dart",
     target_compatible_with = HOST_COMPATIBLE,
-    visibility = ["//flutter:__subpackages__"],
+    visibility = [
+        "//flutter:__subpackages__",
+        "@rules_flutter_tools//:__pkg__",
+    ],
     deps = [
         "@rules_dart//dart/runfiles",
         "@tool_deps//:boolean_selector",
@@ -205,7 +208,10 @@ dart_binary(
     main = "defines_files.dart",
     modular_kernel = False,
     target_compatible_with = HOST_COMPATIBLE,
-    visibility = ["//flutter:__subpackages__"],
+    visibility = [
+        "//flutter:__subpackages__",
+        "@rules_flutter_tools//:__pkg__",
+    ],
 )
 
 # Native executable (`exe`): runs on every edit, so no VM start or JIT warm-up. Builds
@@ -280,7 +286,10 @@ dart_binary(
     main = "web_guard.dart",
     modular_kernel = False,
     target_compatible_with = HOST_COMPATIBLE,
-    visibility = ["//flutter:__subpackages__"],
+    visibility = [
+        "//flutter:__subpackages__",
+        "@rules_flutter_tools//:__pkg__",
+    ],
     deps = ["@rules_dart//dart/guard:directive_guard"],
 )
 
@@ -642,6 +651,6 @@ flutter_prebuilt_tool_set(
         name: "@rules_dart//dart/private/tools:%s_source" % name
         for name in SNAPSHOT_TOOLS
     },
-    tools = [":android_bundle"],
+    tools = [":" + name for name in FLUTTER_PREBUILT_TOOLS],
     visibility = ["//visibility:public"],
 )
