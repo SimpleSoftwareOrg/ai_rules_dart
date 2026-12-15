@@ -1,0 +1,58 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 5a7e1b494..b76b990aa 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -1466,10 +1466,6 @@ typedef _SummaryOpened = ({
+   final String packagesPath = p.normalize(p.absolute(args.single('packages')));
+   final String packagesDir = p.dirname(packagesPath);
+   final List<String> normSources = _normSources(sources, packagesDir);
+-  final libUris = <String>[
+-    for (var i = 0; i < normSources.length; i++)
+-      if (!_isPart(normSources[i])) uris[i],
+-  ];
+   final String sdkPath = p.normalize(p.absolute(args.single('sdk')));
+   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
+   final summaryPaths = <String>[
+@@ -1565,6 +1561,10 @@ typedef _SummaryOpened = ({
+   );
+   preReadSummariesOf[driver] = _withSdkBundle(driver, bundles, sdkSummaryPath);
+   _openedBundles[collection] = (request: _request, bundles: bundles);
++  final libUris = <String>[
++    for (var i = 0; i < normSources.length; i++)
++      if (!_isPartFile(driver, normSources[i])) uris[i],
++  ];
+   if (fine) {
+     // Building them loads every library, and the unused-inputs list tells
+     // what a link used by what it loaded: so it is done apart.
+@@ -1688,7 +1688,7 @@ Future<int> _finishStagedSummary(
+   _prepareLibraryContext(driver);
+   try {
+     for (final path in normSources) {
+-      if (!_isPart(path)) loadLibrary(driver, path);
++      if (!_isPartFile(driver, path)) loadLibrary(driver, path);
+     }
+   } on LinkFailure catch (e, stackTrace) {
+     errSink
+@@ -2168,14 +2168,14 @@ Map<String, PackageBundleReader> _withSdkBundle(
+   };
+ }
+ 
+-/// Whether the Dart file at [path] is a `part` of a library, rather than one.
+-bool _isPart(String path) {
+-  final CompilationUnit unit = parseString(
+-    content: File(path).readAsStringSync(),
+-    path: path,
+-    throwIfDiagnostics: false,
+-  ).unit;
+-  return unit.directives.any((d) => d is PartOfDirective);
++/// Whether the Dart file at [path] is a `part` of a library, rather than one,
++/// from the analyzer's own parse of it: linking needs that parse anyway, and
++/// the store may hold its result. Parsing every source here as well cost a
++/// package of 20,000 files two parses of each file per summary request.
++bool _isPartFile(AnalysisDriver driver, String path) {
++  final unlinked = driver.fsState.getFileForPath(path).unlinked2;
++  return unlinked.partOfNameDirective != null ||
++      unlinked.partOfUriDirective != null;
+ }
+ 
+ /// Resolves a `--source` argument against [project], normalizing separators

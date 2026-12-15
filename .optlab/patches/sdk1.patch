@@ -1,0 +1,70 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 5a7e1b494..5a239ccd0 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -64,7 +64,7 @@ import 'package:analyzer/src/fine/requirements.dart'
+     show globalResultRequirements;
+ // ignore: implementation_imports
+ import 'package:analyzer/src/generated/source.dart'
+-    show SourceFactory, UriResolver;
++    show DartUriResolver, SourceFactory, UriResolver;
+ import 'package:analyzer/src/summary/api_signature.dart' show ApiSignature;
+ // ignore: implementation_imports
+ import 'package:analyzer/src/summary/package_bundle_reader.dart'
+@@ -1549,7 +1549,11 @@ typedef _SummaryOpened = ({
+     sdkPath: sdkPath,
+     sdkSummaryPath: sdkSummaryPath,
+     packageConfigFile: packagesPath,
+-    librarySummaryPaths: const <String>[],
++    // No summary store: the analyzer's library context would build a
++    // BundleReader for the SDK summary that readSummariesWithOffsets
++    // replaces at once. The resolver of the summaries' URIs is put in by
++    // _installFileAwareSummaryResolver instead.
++    librarySummaryPaths: null,
+     byteStore: store,
+     withFineDependencies: fine,
+   );
+@@ -2067,6 +2071,7 @@ void _installFileAwareSummaryResolver(
+       final UriResolver packageUriResolver =
+           context.contextRoot.workspace.packageUriResolver;
+       final List<UriResolver> resolvers = sourceFactory.resolvers;
++      var installed = false;
+       for (var i = 0; i < resolvers.length; i++) {
+         final UriResolver resolver = resolvers[i];
+         if (resolver is InSummaryUriResolver) {
+@@ -2075,8 +2080,22 @@ void _installFileAwareSummaryResolver(
+             packageUriResolver,
+             pathContext,
+           );
++          installed = true;
+         }
+       }
++      // A collection opened without summary paths has no summary resolver:
++      // it goes where the analyzer puts one, after the `dart:` resolver.
++      if (!installed && store != null) {
++        final int at = resolvers.indexWhere((r) => r is DartUriResolver) + 1;
++        resolvers.insert(
++          at,
++          _FileAwareInSummaryUriResolver(
++            InSummaryUriResolver(store),
++            packageUriResolver,
++            pathContext,
++          ),
++        );
++      }
+     }
+   }
+ }
+@@ -3314,7 +3333,11 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
+     sdkPath: sdkPath,
+     sdkSummaryPath: sdkSummaryPath,
+     packageConfigFile: packagesPath,
+-    librarySummaryPaths: const <String>[],
++    // No summary store: the analyzer's library context would build a
++    // BundleReader for the SDK summary that readSummariesWithOffsets
++    // replaces at once. The resolver of the summaries' URIs is put in by
++    // _installFileAwareSummaryResolver instead.
++    librarySummaryPaths: null,
+     withFineDependencies: fineDependencies,
+   );
+   _installFileAwareSummaryResolver(

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# L3 h24 (8th agent). Base lr = L2's stack + #862 #863 #874 + every L3 change (once once2 rr once3 pub salt dead norm mk ms sess rb).
-# ik: the summary identity and the unused-list memo key take the --summary values from the salt's line sum (#896 step 4):
-#     replay of the 300 deepest DartAnalyzerSummary requests of 1,000 one-file libraries, store on.
-# big: the 61k-file app (tools/perf generate --profile=app61k; core_big 20,000 files, api_models 10,082): cold lint of both,
-#     then the big requests replayed with a fresh worker per round: lr against lrbp (= lr + bp: allowed-path walk stops at a
-#     directory already added, prefix tests); perf and strace (file-system calls by kind) of the cold big analyze on lr.
+# L3 h25 (8th agent). Base lr = L2's stack + #862 #863 #874 + every L3 change (once once2 rr once3 pub salt dead norm mk ms sess rb).
+# h24's big replays died: the 61k app runs the tools on Flutter's dartaotruntime, ours are built with rules_dart's Dart
+# ("Wrong full snapshot version"): the replays now name the runtime of the g-50 execroot.
+# sdk1: collections opened with no summary store, so the analyzer's library context builds no SDK BundleReader that
+#       readSummariesWithOffsets replaces: replay of the 300 deepest DartAnalyze requests (1,000 one-file libs), store off.
+# 61k app (core_big 20,000 files, api_models 10,082), cold big requests, fresh worker per round:
+#   perf + strace of lr; DartAnalyzeBig lr / lrwk (no second stat per staged file) / lrbp (allowed-path walk stops early);
+#   DartAnalyzerSummaryBig lr / lrip (part-of from the analyzer's own parse, not two parseString per source).
 set -euo pipefail
 export SECTION_LIMIT=900 SMOKE_LIMIT=600
 source "$HEAD/.optlab/lib.sh"
@@ -14,25 +16,23 @@ STACK=(asp links s1 p0 fa b1 s3 p0a paths gate knob)
 FILED=(once once2 rr once3 pub salt dead norm mk ms sess rb)
 export EXTRA="--remote_download_outputs=all"
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze)
-MN=(DartAnalyzerSummary DartAnalyze DartAnalyzerSummaryBig DartAnalyzeBig)
-T=(); for m in "${MN[@]}"; do T+=("--worker_extra_flag=$m=--worker-timing"); done
 B() { bazel --host_jvm_args=-Xmx3g "$@"; }
 setup() {
   python3 -m py_compile "$S" "$REPLAY" "$HEAD/.optlab/fold.py" "$HEAD/.optlab/gen_l1.py"
   rm -f /tmp/optlab-store-on /tmp/optlab-salt-check
   arm gate "${STACK[@]}"
-  arm tik asp links s1 p0 fa b1 s3 p0a paths gate gatetests "${FILED[@]}" ik
+  arm tnew asp links s1 p0 fa b1 s3 p0a paths gate gatetests "${FILED[@]}" sdk1 ip wk
   python3 "$HEAD/.optlab/gen_l1.py" "$W/seed" "$GITHUB_WORKSPACE/arm-gate/rules_dart" --layers 1
   python3 "$HEAD/.optlab/gen_l1.py" "$W/g-50" "$GITHUB_WORKSPACE/arm-gate/rules_dart" --layers 50
   cp "$BASE/rules_dart/.bazelversion" "$BASE/rules_dart/tools/.bazelversion"
   (cd "$BASE/rules_dart/tools" && bazel --output_base="$RUNNER_TEMP/tooling" run --noshow_progress //perf:bench -- generate --profile=app61k --repo="$GITHUB_WORKSPACE/arm-gate" --out="$W/app" > "$OUT/gen-app.txt" 2>&1 || { tail -100 "$OUT/gen-app.txt"; exit 1; })
   (cd "$BASE/rules_dart/tools" && bazel --output_base="$RUNNER_TEMP/tooling" shutdown)
-  grep -c "arm-gate" "$W/app/MODULE.bazel"
-  say "app: $(find "$W/app" -name '*.dart' | wc -l) Dart files; core_big $(find "$W/app/pkgs/core_big" -name '*.dart' | wc -l), api_models $(find "$W/app/pkgs/api_models" -name '*.dart' | wc -l)"
 }
 tools() {
   build_tool lr "${STACK[@]}" "${FILED[@]}"
-  build_tool lrik "${STACK[@]}" "${FILED[@]}" ik
+  build_tool lrsdk "${STACK[@]}" "${FILED[@]}" sdk1
+  build_tool lrip "${STACK[@]}" "${FILED[@]}" ip
+  build_tool lrwk "${STACK[@]}" "${FILED[@]}" wk
   build_tool lrbp "${STACK[@]}" "${FILED[@]}" bp
   (cd "$BASE/rules_dart" && bazel shutdown)
   ls -la "$TOOLS"; [ -f "$TOOLS/lr.aot" ]
@@ -42,66 +42,61 @@ graph1() {
   python3 "$S" run g-50 "$W/g-50" "$W/g.cache"
   local E; E=$(cat "$SC/g-50.execroot")
   python3 "$REPLAY" capture --aquery="$RUNNER_TEMP/aq-g-50.json" --execroot="$E" --out="$RUNNER_TEMP/req-g-50.json" | tee -a "$GITHUB_STEP_SUMMARY"
+  python3 -c "import json,os,sys; print(os.path.join(sys.argv[1], json.load(open(sys.argv[2]))[0]['launch'][0]))" "$E" "$RUNNER_TEMP/req-g-50.json" > "$OUT/rt.txt"
+  say "runtime of our tools: $(cat "$OUT/rt.txt")"; [ -x "$(cat "$OUT/rt.txt")" ]
   (cd "$W/g-50" && B shutdown) || true
 }
-rs() {
-  [ -f "$TOOLS/lrik.aot" ] || { say "lrik did not build"; return 1; }
-  touch /tmp/optlab-store-on
+ra() {
+  [ -f "$TOOLS/lrsdk.aot" ] || { say "lrsdk did not build"; return 1; }
   local E; E=$(cat "$SC/g-50.execroot")
-  python3 "$REPLAY" run --name rs-summary-ik-store-on --requests="$RUNNER_TEMP/req-g-50.json" --execroot="$E" --flag=--worker-timing \
-    --mnemonics=DartAnalyzerSummary --last=300 --rounds=7 --budget=300 --arm "lr=$TOOLS/lr.aot" --arm "lrik=$TOOLS/lrik.aot"
-  rm -f /tmp/optlab-store-on
+  python3 "$REPLAY" run --name ra-analyze-sdk1-store-off --requests="$RUNNER_TEMP/req-g-50.json" --execroot="$E" --flag=--worker-timing \
+    --mnemonics=DartAnalyze --last=300 --rounds=7 --budget=240 --arm "lr=$TOOLS/lr.aot" --arm "lrsdk=$TOOLS/lrsdk.aot"
 }
 app() {
   local t0 t1
   cd "$W/app"
-  B build --noshow_progress --nobuild "${X[@]}" "${T[@]}" //pkgs/core_big //pkgs/api_models > "$OUT/app-fetch.txt" 2>&1 || { tail -100 "$OUT/app-fetch.txt"; exit 1; }
-  t0=$(date +%s.%N)
-  B build --noshow_progress --profile="$OUT/app-lint.prof.gz" "${X[@]}" "${T[@]}" //pkgs/core_big //pkgs/api_models > "$OUT/app-lint.txt" 2>&1 || { tail -100 "$OUT/app-lint.txt"; exit 1; }
-  t1=$(date +%s.%N)
-  say "app cold lint (bazel's tool = stack, lint of core_big + api_models): $(python3 -c "print(round($t1 - $t0, 1))") s; $(pick -E '[0-9] process' "$OUT/app-lint.txt" | tail -1)"
-  profile_table "$OUT/app-lint.prof.gz"
-  local ob; ob=$(B info output_base)
-  pick -h ': timing ' "$ob"/bazel-workers/worker-*Big*.log | cut -c1-600 | tee -a "$GITHUB_STEP_SUMMARY"
-  B aquery --noshow_progress "${X[@]}" "${T[@]}" --include_param_files --output=jsonproto '//pkgs/core_big + //pkgs/api_models' > "$RUNNER_TEMP/aq-app.json" 2> "$OUT/aq-app.err" || { tail -50 "$OUT/aq-app.err"; exit 1; }
+  B build --noshow_progress "${X[@]}" //pkgs/core_big //pkgs/api_models > "$OUT/app-lint.txt" 2>&1 || { tail -100 "$OUT/app-lint.txt"; exit 1; }
+  B aquery --noshow_progress "${X[@]}" --include_param_files --output=jsonproto '//pkgs/core_big + //pkgs/api_models' > "$RUNNER_TEMP/aq-app.json" 2> "$OUT/aq-app.err" || { tail -50 "$OUT/aq-app.err"; exit 1; }
   B info execution_root > "$OUT/app.execroot"
   python3 "$REPLAY" capture --aquery="$RUNNER_TEMP/aq-app.json" --execroot="$(cat "$OUT/app.execroot")" --out="$RUNNER_TEMP/req-app.json" --mnemonics='DartAnalyzeBig|DartAnalyzerSummaryBig' | tee -a "$GITHUB_STEP_SUMMARY"
   B shutdown || true
 }
-bigan() {
-  python3 "$REPLAY" run --name big-analyze-bp --requests="$RUNNER_TEMP/req-app.json" --execroot="$(cat "$OUT/app.execroot")" --flag=--worker-timing \
-    --mnemonics=DartAnalyzeBig --rounds=4 --budget=420 --arm "lr=$TOOLS/lr.aot" --arm "lrbp=$TOOLS/lrbp.aot"
-}
 bigsum() {
-  python3 "$REPLAY" run --name big-summary-bp --requests="$RUNNER_TEMP/req-app.json" --execroot="$(cat "$OUT/app.execroot")" --flag=--worker-timing \
-    --mnemonics=DartAnalyzerSummaryBig --rounds=3 --budget=200 --arm "lr=$TOOLS/lr.aot" --arm "lrbp=$TOOLS/lrbp.aot"
+  python3 "$REPLAY" run --name big-summary-ip --requests="$RUNNER_TEMP/req-app.json" --execroot="$(cat "$OUT/app.execroot")" --runtime="$(cat "$OUT/rt.txt")" --flag=--worker-timing \
+    --mnemonics=DartAnalyzerSummaryBig --rounds=5 --budget=240 --arm "lr=$TOOLS/lr.aot" --arm "lrip=$TOOLS/lrip.aot"
+}
+bigan() {
+  python3 "$REPLAY" run --name big-analyze-wk-bp --requests="$RUNNER_TEMP/req-app.json" --execroot="$(cat "$OUT/app.execroot")" --runtime="$(cat "$OUT/rt.txt")" --flag=--worker-timing \
+    --mnemonics=DartAnalyzeBig --rounds=3 --budget=420 --arm "lr=$TOOLS/lr.aot" --arm "lrwk=$TOOLS/lrwk.aot" --arm "lrbp=$TOOLS/lrbp.aot"
 }
 bigperf() {
   (sudo apt-get update -qq && sudo apt-get install -y -qq strace linux-tools-common "linux-tools-$(uname -r)") > "$OUT/apt.log" 2>&1 || { tail -20 "$OUT/apt.log"; echo "perf install failed"; return 1; }
   sudo sysctl -qw kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
   local E m; E=$(cat "$OUT/app.execroot")
   for m in DartAnalyzeBig DartAnalyzerSummaryBig; do
-    python3 "$REPLAY" strace --name "strace-$m" --requests="$RUNNER_TEMP/req-app.json" --execroot="$E" --flag=--worker-timing --arm "lr=$TOOLS/lr.aot" --mnemonics="$m" || say "strace $m failed"
-    python3 "$REPLAY" perf --name "perf-$m" --requests="$RUNNER_TEMP/req-app.json" --execroot="$E" --flag=--worker-timing --arm "lr=$TOOLS/lr.aot" --mnemonics="$m"
+    python3 "$REPLAY" perf --name "perf-$m" --requests="$RUNNER_TEMP/req-app.json" --execroot="$E" --runtime="$(cat "$OUT/rt.txt")" --flag=--worker-timing --arm "lr=$TOOLS/lr.aot" --mnemonics="$m"
     pick ': timing ' "optlab-out/perf-$m.log" | cut -c1-700 | tee -a "$GITHUB_STEP_SUMMARY"
   done
+  python3 "$REPLAY" strace --name strace-DartAnalyzeBig --requests="$RUNNER_TEMP/req-app.json" --execroot="$E" --runtime="$(cat "$OUT/rt.txt")" --flag=--worker-timing --arm "lr=$TOOLS/lr.aot" --mnemonics=DartAnalyzeBig || say "strace failed"
 }
 tests() {
-  cd "$GITHUB_WORKSPACE/arm-tik/rules_dart"
-  local T=(//dart/private/tools:analyzer_summary_test //dart/private/tools:analysis_session_test //dart/private/tools:analysis_cache_test)
-  bazel test --noshow_progress -k --test_output=errors "${T[@]}" > "$OUT/tests-tik.txt" 2>&1 || true
-  pick -E '^//.* (PASSED|FAILED|TIMEOUT|NO STATUS)' "$OUT/tests-tik.txt" | cut -c1-200 | tee -a "$GITHUB_STEP_SUMMARY"
-  pick -E '\[E\]' "$OUT/tests-tik.txt" | sort -u | head -30
+  cd "$GITHUB_WORKSPACE/arm-tnew/rules_dart"
+  local T=(//dart/private/tools:analyzer_summary_test //dart/private/tools:analysis_session_test //dart/private/tools:analysis_cache_test
+    //dart/private/tools:summary_offsets_test //dart/private/tools:analyzer_summary_excludes_test //dart/tests/analyzer_summary_fixture/...)
+  bazel test --noshow_progress -k --test_output=errors "${T[@]}" > "$OUT/tests-tnew.txt" 2>&1 || true
+  pick -E '^//.* (FAILED|TIMEOUT|NO STATUS)' "$OUT/tests-tnew.txt" | cut -c1-200 | tee -a "$GITHUB_STEP_SUMMARY"
+  say "tests (sdk1 ip wk together): $(pick -cE '^//.* PASSED' "$OUT/tests-tnew.txt") passed, $(pick -cE '^//.* (FAILED|TIMEOUT|NO STATUS)' "$OUT/tests-tnew.txt") not"
+  pick -E '\[E\]' "$OUT/tests-tnew.txt" | sort -u | head -30
   bazel shutdown
 }
 smoke setup
 section tools tools smoke
 section seed seed tools
 section graph1 graph1 seed
-section rs rs graph1
 section app app tools
-section bigperf bigperf app
-section bigan bigan app
-section bigsum bigsum app
+section bigperf bigperf app graph1
+section bigsum bigsum app graph1
+section bigan bigan app graph1
+section ra ra graph1
 section tests tests smoke
 finish

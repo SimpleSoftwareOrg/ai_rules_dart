@@ -1,0 +1,28 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 5a7e1b494..9eb922ecd 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -3610,7 +3610,9 @@ bool _checkExpectedSources(
+     }
+   }
+   for (final expected in expectedDartFiles) {
+-    if (!FileSystemEntity.isFileSync(expected)) {
++    // An analyzed file was listed as a file by this request's walk.
++    if (!analyzedSet.contains(expected) &&
++        !FileSystemEntity.isFileSync(expected)) {
+       errSink.writeln(
+         'analyzer_summary: expected source does not exist: $expected',
+       );
+@@ -3918,9 +3920,10 @@ List<String> _stagedPaths(String project, {Set<String>? allowedSrcPaths}) {
+     project,
+     followLinks: true,
+   )) {
+-    // Follows links, so a staged file that is a symlink is still a file.
++    // Follows links, so a staged file that is a symlink lists as a file (a
++    // link that leads nowhere lists as a link): no second stat per entry.
++    if (entity is! File) continue;
+     final String path = p.normalize(entity.absolute.path);
+-    if (!FileSystemEntity.isFileSync(longPath(path))) continue;
+     if (p.split(path).contains('.dart_tool')) continue;
+     final String name = p.basename(path);
+     if (!name.endsWith('.dart') && name != _optionsBasename) continue;
