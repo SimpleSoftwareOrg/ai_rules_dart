@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# G6 = G1's session at the large end: 2,000 libraries / 500k lines, 2 CPUs, no memory cap (the peak each process kind
+# needs), the analyzer workers' growth under the lint aspect in particular. (G1 header follows.)
 # G1 small machines: a user's session (clean build of //..., the 20 tests, the lint aspect, a leaf body edit + tests)
 # on a generated 600-library / 150k-line workspace (package:test tests, the five dart_binary modes), run as a whole
 # (client, server, workers, tests) inside a cgroup v2 with a memory cap and on 2 or 4 CPUs (taskset + matching
@@ -8,7 +10,7 @@
 # c2m8 (2 CPUs, 8 GB + 4 GB swap). Tool actions come from a disk cache warmed by the smoke; every library is salted per
 # arm, so the user's code is compiled each time.
 set -euo pipefail
-export SECTION_LIMIT=420 SMOKE_LIMIT=1100
+export SECTION_LIMIT=1000 SMOKE_LIMIT=700
 . "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
 cd "$GITHUB_WORKSPACE"
@@ -74,26 +76,13 @@ salt() { # SRC DST NAME: a copy of the workspace whose every Dart source differs
 first() {
   cgsetup
   gen "$T/w20" "$HEAD" --libraries=20 --lines=5000 --package-test --binary > "$OUT/logs/gen20.log" 2>&1 || { tail -60 "$OUT/logs/gen20.log"; return 1; }
-  gen "$T/w600" "$HEAD" --libraries=600 --lines=150000 --package-test --binary > "$OUT/logs/gen600.log" 2>&1 || { tail -60 "$OUT/logs/gen600.log"; return 1; }
-  ls "$T/w600"; cat "$T/w600/.bazelrc"; ls "$T/w600/bin" || true
-  runcg smoke max max 0-3 4 "$T/w20" "build test lint edit" ""
+  gen "$T/w2000" "$HEAD" --libraries=2000 --lines=500000 --package-test --binary > "$OUT/logs/gen2000.log" 2>&1 || { tail -60 "$OUT/logs/gen2000.log"; return 1; }
+  runcg smoke max max 0-3 4 "$T/w20" "build test lint" ""
   cat "$R/smoke/steps.tsv"
   if grep -qv $'\t0\t' "$R/smoke/steps.tsv"; then echo "smoke: a step failed"; return 1; fi
-  test -s "$R/smoke.json"
 }
-arm() { # NAME MEM SWAP CPUS NCPU EXTRA
-  salt "$T/w600" "$T/w-$1" "$1"
-  runcg "$1" "$2" "$3" "$4" "$5" "$T/w-$1" "build test lint edit" "$6"
-  chmod -R u+w "$T/ob-$1" 2> /dev/null || true; rm -rf "$T/w-$1" "$T/ob-$1" || true
-}
-ref() { arm ref max max 0-3 4 ""; }
-c2m4() { arm c2m4 4G 4G 0-1 2 ""; }
-c2m4w() { arm c2m4w 4G 4G 0-1 2 "--experimental_total_worker_memory_limit_mb=1200"; }
-c2m8() { arm c2m8 8G 4G 0-1 2 ""; }
+big() { runcg big max max 0-1 2 "$T/w2000" "build test lint edit" ""; }
 
 smoke first
-section ref ref
-section c2m4 c2m4
-section c2m4w c2m4w
-section c2m8 c2m8
+section big big
 finish
