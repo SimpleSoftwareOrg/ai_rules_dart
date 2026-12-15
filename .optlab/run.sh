@@ -68,7 +68,7 @@ bz() {
   done
   echo "#### rules: -D flags on the web compiles (aquery, -c opt)" | say
   for k in js wasm; do echo "- $k:" | say; python3 "$L/aqd.py" "$O/aq-$k.txt" | say; done
-  bazel test //:version_test --test_output=all > "$O/rules-test.txt" 2>&1 || { tail -80 "$O/rules-test.txt"; exit 1; }
+  bazel test //:version_test --test_output=all > "$O/rules-test.txt" 2>&1 || { tail -60 "$O/rules-test.txt"; echo "bazel test FAILED" | say; }
   echo "#### rules bazel test: mark" | say; { grep -o "rdf-mark.*" "$O/rules-test.txt" || echo "(no mark)"; } | head -1 | sed 's/^/    /' | say
   for m in fastbuild opt; do
     bazel aquery -c $m "deps(//:lab_native)" --include_param_files --output=text > "$O/aq-native-$m.txt" 2> "$O/aq-native-err.txt" || { tail -30 "$O/aq-native-err.txt"; continue; }

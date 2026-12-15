@@ -44,6 +44,7 @@ flutter_test(
     package_name = "web_example",
     main = "test/version_test.dart",
     pubspec = "pubspec.yaml",
+    pubspec_srcs = _PUBSPEC_SRCS,
     deps = [
         "@deps//:flutter",
         "@deps//:flutter_test",
@@ -61,6 +62,7 @@ flutter_application(
     name = "lab_native",
     package_name = "web_example",
     main = "lib/main.dart",
+    pubspec_srcs = _PUBSPEC_SRCS,
     deps = [":lab_lib"],
 )
 ''')
