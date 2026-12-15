@@ -2,7 +2,7 @@
 # F2/F3: hermeticity of the tools, test runners and coverage. Each workspace is built and tested twice in one output base:
 # with the usual sandbox, then after `bazel clean`, without a disk cache, in the hermetic Linux sandbox (only declared
 # inputs, hard-linked; / not mounted except the system directories below, so no $HOME, /opt, /usr/local, output base or
-# host SDK), hermetic /tmp, no network, sandboxed workers, --sandbox_debug. Reported: actions and tests that fail only
+# host SDK), /tmp (hermetic by default in Bazel 9: the flag is gone), no network, sandboxed workers, --sandbox_debug. Reported: actions and tests that fail only
 # there, outputs whose bytes differ, and every file an action left in its sandbox (a write outside its outputs).
 # F3: web: e2e/web_app (dart2js, dart2wasm, their tests); tools: rules_dart's own tool tests (small ones and some
 # medium) with their lint, hermetic only (they are green on main with the usual sandbox).
@@ -12,10 +12,11 @@ export SECTION_LIMIT=900 SMOKE_LIMIT=900
 . "$HEAD/.optlab/sections.sh"
 cd "$GITHUB_WORKSPACE"; mkdir -p "$T/h"
 M=(); for p in /bin /usr/bin /lib /lib64 /usr/lib /usr/libexec /usr/share /etc; do [ -e "$p" ] && M+=("--sandbox_add_mount_pair=$p"); done
-H=(--experimental_use_hermetic_linux_sandbox "${M[@]}" --incompatible_sandbox_hermetic_tmp --nosandbox_default_allow_network
+H=(--experimental_use_hermetic_linux_sandbox "${M[@]}" --nosandbox_default_allow_network
    --sandbox_fake_username --sandbox_fake_hostname --worker_sandboxing --noworker_multiplex --experimental_worker_sandbox_hardening
    --sandbox_debug --noreuse_sandbox_directories --disk_cache= --keep_going --nocache_test_results)
 sums() { # OB > file: digest of every file Bazel wrote under bazel-out, test logs and runfiles trees left out
+  [ -d "$1/execroot/_main/bazel-out" ] || return 0
   (cd "$1/execroot/_main/bazel-out" && find . -type f ! -path '*/testlogs/*' ! -path '*.runfiles/*' ! -name '*runfiles_manifest' ! -name MANIFEST -print0 | sort -z | xargs -0 -r sha256sum)
 }
 compare() { python3 - "$@" <<'PY'
