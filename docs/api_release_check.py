@@ -3,7 +3,8 @@
 
 Each module's docs/api.txt (written by `python3 -I docs/public_api_test.py --update`) is its public API, one line
 per item. This compares the file at HEAD with the file at the module's last release: the highest-versioned
-`rules_dart-v*` or `rules_flutter-v*` tag reachable from the base of the pull request (`--base`):
+`rules_dart-v*` or `rules_flutter-v*` tag reachable from the fork point of the pull request (`git merge-base` of
+`--base` and `--head`), so a release made after the pull request branched off does not count against it:
 
 - A line of the release that is not at HEAD (removed, or changed: a new default, type or file is a new line) needs
   a commit between the tag and HEAD whose title has the breaking mark (`feat!: ...`, `fix(scope)!: ...`) and whose
@@ -84,6 +85,11 @@ def git(*args):
     return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
 
 
+def set_root(path):
+    global ROOT
+    ROOT = path
+
+
 VERSION = re.compile(r"-v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$")
 
 
@@ -121,6 +127,8 @@ def check(base, head):
     if git("rev-parse", "--is-shallow-repository").strip() == "true":
         return True, ["api_release_check: this clone is shallow, so the releases to compare with are missing; "
                       "fetch the whole history and the tags (actions/checkout: fetch-depth: 0)."]
+    # The fork point: a release on the base branch after it is not in the pull request's history.
+    base = git("merge-base", base, head).strip()
     if not any(release_tags(m, base) for m in MODULES):
         # A clone without tags: fetch them once, then the check decides.
         subprocess.run(["git", "fetch", "--quiet", "--tags", "origin"], cwd=ROOT, check=False)
@@ -229,6 +237,57 @@ class UnmarkedRemovalsTest(unittest.TestCase):
 
 
 USAGE = "usage: python3 -I docs/api_release_check.py [--check [--base REV] [--head REV]]"
+
+
+class CheckInRepositoryTest(unittest.TestCase):
+    """check() on a small repository: a pull request behind a newer release is compared with its own."""
+
+    def test_pull_request_behind_a_newer_release(self):
+        import tempfile
+
+        old_root = ROOT
+        with tempfile.TemporaryDirectory() as root:
+            def run(*args):
+                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+            def write(text):
+                os.makedirs(os.path.join(root, "rules_dart/docs"), exist_ok=True)
+                with open(os.path.join(root, API_TEXT % "rules_dart"), "w") as f:
+                    f.write(text)
+                run("add", "-A")
+
+            run("init", "-q", "-b", "main")
+            run("config", "user.email", "t@example.com")
+            run("config", "user.name", "t")
+            write("@r//x:defs.bzl a function\n@r//x:defs.bzl a param old default=1\n")
+            run("commit", "-qm", "chore: one")
+            run("tag", "rules_dart-v1.0.0")
+            run("tag", "rules_flutter-v1.0.0")
+            run("checkout", "-qb", "pr")
+            write("@r//x:defs.bzl a function\n@r//x:defs.bzl a param old default=1\n@r//x:defs.bzl b function\n")
+            run("commit", "-qm", "feat: add b")
+            run("checkout", "-q", "main")
+            write("@r//x:defs.bzl a function\n@r//x:defs.bzl a param new default=1\n")
+            run("commit", "-qm", "feat!: rename old")
+            run("tag", "rules_dart-v2.0.0")
+            try:
+                set_root(root)
+                failed, lines = check("main", "pr")
+                self.assertFalse(failed, lines)
+                self.assertIn("rules_dart-v1.0.0", lines[0])
+                # On main itself the newest release counts, and its own rename was marked.
+                failed, lines = check("main", "main")
+                self.assertFalse(failed, lines)
+                self.assertIn("rules_dart-v2.0.0", lines[0])
+                # The pull request drops a line of its own release without the mark: named.
+                run("checkout", "-q", "pr")
+                write("@r//x:defs.bzl a function\n@r//x:defs.bzl b function\n")
+                run("commit", "-qm", "feat: drop old")
+                failed, lines = check("main", "pr")
+                self.assertTrue(failed)
+                self.assertIn("  - @r//x:defs.bzl a param old default=1", lines)
+            finally:
+                set_root(old_root)
 
 
 def main(argv):
