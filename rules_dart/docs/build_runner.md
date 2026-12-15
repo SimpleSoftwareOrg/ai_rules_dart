@@ -116,6 +116,7 @@ targets:
 | `pubspec`           | The package's `pubspec.yaml`. Defaults to `pubspec.yaml`. Its directory is the package root, in this Bazel package or below it.                                                                                                       |
 | `sdk_summary`       | A `build_runner_sdk_summary`, for a package that imports Flutter. Defaults to the runner's plain Dart one.                                                                                                                            |
 | `build_runner_args` | `build_runner build` flags: `--release`, `--define=<builder>=<option>=<value>`, `--config=<name>`.                                                                                                                                    |
+| `checked_in`        | Default `False`. When `True`, `outs` stay checked in as source files, the builder writes to `<name>.generated/<out>`, and the macro adds `<name>.check` beside `<name>.update`.                                                       |
 
 Common attributes (`visibility`, `tags`, ...) work as usual.
 
@@ -130,6 +131,78 @@ dart_build_runner(
     deps = ["//pkgs/injectable_micro", "@pub_deps//:get_it", "@pub_deps//:injectable"],
 )
 ```
+
+## Commit generated files or build them
+
+`dart_build_runner` supports two workflows, selected by `checked_in`:
+
+### Build them in Bazel (`checked_in = False`, default)
+
+Bazel builds `outs` on demand and `dart_library` / `dart_test` list them as
+`":" + out`. Generated files do not need to be committed to git; add them to
+`.gitignore`:
+
+```gitignore
+*.g.dart
+*.freezed.dart
+*.mocks.dart
+```
+
+When your editor or stock `dart` tools need the files on disk, copy them into
+the workspace with `<name>.update`:
+
+```sh
+bazel run //app:gen.update
+```
+
+This creates missing files, updates changed ones in the workspace, keeps files
+writable, and warns about generated-looking files that are no longer in `outs`
+without deleting them.
+
+### Commit them in git (`checked_in = True`)
+
+For repositories that keep generated files in git and want `dart_library` to
+compile from the committed copies without running builders:
+
+```starlark
+OUTS = ["lib/src/user.g.dart"]
+
+dart_build_runner(
+    name = "gen",
+    checked_in = True,
+    outs = OUTS,
+    runner = "@pub_deps//build_runner",
+    deps = ["@pub_deps//:json_annotation"],
+)
+
+dart_library(
+    name = "app",
+    srcs = glob(["lib/**/*.dart"]),
+    package_name = "app",
+    deps = ["@pub_deps//:json_annotation"],
+)
+```
+
+In this mode:
+
+- `dart_build_runner` writes its outputs under `<name>.generated/` instead of the
+  committed paths, so Bazel leaves the committed files as normal source files.
+- `dart_library` lists the committed files directly (for example via `glob`) and
+  does not depend on `:gen`, so regular builds and tests do not run builders.
+- Committed `outs` are excluded from the builder's `srcs` so stale committed
+  copies never feed code generation.
+- `bazel run //app:gen.update` writes or updates the checked-in files in the
+  workspace (creating missing files and parent directories, and reporting any
+  files that look generated but are no longer in `outs` without deleting them).
+- `bazel test //app:gen.check` compares the committed files against the
+  builder's outputs, failing with a diff and `bazel run //app:gen.update` when a
+  file is stale or missing. Missing committed files are detected without failing
+  Bazel analysis.
+
+Choose `checked_in = False` to keep generated files out of git and let Bazel build
+only what changed; choose `checked_in = True` when migrating a repository with
+checked-in codegen or when CI/dev builds should not invoke `build_runner` except
+when running `<name>.check` or `<name>.update`.
 
 ## `build_runner` flags
 
@@ -359,10 +432,12 @@ out of the `dart_build_runner`.
 
 ### Checked-in generated files
 
-A generated file that is also on disk (projects using `build_to: source` often
-commit them) is declared as an output and listed once, as `":" + path`. The
-build uses what the builders write, never the checked-in copy, which may be
-stale; what the copy imports still counts for `deps`.
+By default (`checked_in = False`), a generated file that is also on disk is
+declared as an output and listed once, as `":" + path`. The build uses what the
+builders write, never the checked-in copy, which may be stale; what the copy
+imports still counts for `deps`. To build directly from the committed copies and
+check them in CI instead, set `checked_in = True` (see
+[Commit generated files or build them](#commit-generated-files-or-build-them)).
 
 ## Errors
 

@@ -635,6 +635,27 @@ dart_binary(
 )
 
 dart_binary(
+    name = "source_files_tool",
+    srcs = ["source_files.dart"],
+    code_assets_from_deps = False,
+    compile_mode = "exe",
+    main = "source_files_tool.dart",
+    visibility = ["//dart:__subpackages__"],
+    deps = ["//dart/runfiles"],
+)
+
+dart_test(
+    name = "source_files_test",
+    size = "small",
+    srcs = ["source_files.dart"],
+    main = "source_files_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+dart_binary(
     name = "sdk_launcher",
     srcs = ["private_home.dart"],
     code_assets_from_deps = False,

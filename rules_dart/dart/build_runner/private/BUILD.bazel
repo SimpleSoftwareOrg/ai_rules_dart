@@ -10,6 +10,7 @@ bzl_library(
         "//dart/private:dart_analyzer_summary",
         "//dart/private:dart_binary",
         "//dart/private:dart_library",
+        "//dart/private:source_files",
         "@bazel_skylib//lib:paths",
     ],
 )

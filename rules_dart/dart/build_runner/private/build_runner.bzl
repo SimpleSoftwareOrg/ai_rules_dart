@@ -16,6 +16,7 @@ load("//dart/private:dart_analyzer_summary.bzl", "embedder_in_closure")
 load("//dart/private:dart_binary.bzl", _dart_binary = "dart_binary")
 load("//dart/private:dart_library.bzl", _dart_library = "dart_library")
 load("//dart/private:kernel_library_state.bzl", "direct_packages")
+load("//dart/private:source_files.bzl", "source_files_check_test", "source_files_update")
 
 visibility("public")
 
@@ -429,8 +430,13 @@ def _dart_build_runner_impl(ctx):
                       "SDK summary lacks. Set `sdk_summary` to a `build_runner_sdk_summary` whose " +
                       "`embedder` is Flutter's `sky_engine`.") % ctx.label)
 
+    ws_prefix = ("../" + ctx.label.workspace_name + "/") if ctx.label.workspace_root else ""
     short_prefix = paths.dirname(pubspec.short_path)
     short_prefix = short_prefix + "/" if short_prefix else ""
+    output_prefix = ctx.attr.output_prefix
+    if output_prefix and not output_prefix.endswith("/"):
+        output_prefix = output_prefix + "/"
+    expected_out_prefix = ws_prefix + package_prefix + output_prefix + dart_prefix
     outputs = []
     args = ctx.actions.args()
     args.set_param_file_format("multiline")
@@ -444,9 +450,9 @@ def _dart_build_runner_impl(ctx):
         args.add("--arg", flag)
     outs = []
     for f in ctx.outputs.outs:
-        rel = f.short_path[len(short_prefix):] if f.short_path.startswith(short_prefix) else None
+        rel = f.short_path[len(expected_out_prefix):] if f.short_path.startswith(expected_out_prefix) else None
         if rel == None:
-            fail("%s: output %s is outside the Dart package at %s." % (ctx.label, f.short_path, short_prefix or "."))
+            fail("%s: output %s is outside the Dart package at %s." % (ctx.label, f.short_path, expected_out_prefix or "."))
         outputs.append(f)
         outs.append(rel)
         args.add("--out", "%s=%s" % (rel, f.path))
@@ -512,6 +518,7 @@ dart_build_runner_rule = rule(
         "runner": attr.label(mandatory = True, providers = [BuildRunnerInfo], cfg = "exec"),
         "sdk_summary": attr.label(providers = [BuildRunnerSdkSummaryInfo], cfg = "exec"),
         "build_runner_args": attr.string_list(),
+        "output_prefix": attr.string(),
         "package_files": attr.string_list(),
     },
 )
@@ -553,6 +560,51 @@ def build_runner_excluded(package_name):
         return _EXCLUDED + _ROOT_EXCLUDED
     return _EXCLUDED
 
+_GENERATED_SUFFIXES = (
+    ".g.dart",
+    ".freezed.dart",
+    ".mocks.dart",
+    ".gr.dart",
+    ".config.dart",
+    ".module.dart",
+    ".chopper.dart",
+    ".mapper.dart",
+    ".reflectable.dart",
+    ".g.part",
+    ".injectable.json",
+)
+
+_SUBTARGET_KWARGS = (
+    "compatible_with",
+    "deprecation",
+    "features",
+    "restricted_to",
+    "tags",
+    "target_compatible_with",
+    "testonly",
+    "visibility",
+)
+
+def _has_generated_suffix(path):
+    for suffix in _GENERATED_SUFFIXES:
+        if path.endswith(suffix):
+            return True
+    return False
+
+def build_runner_update_command(package_name, name):
+    """Returns the `bazel run` command for a `dart_build_runner` update target.
+
+    Args:
+      package_name: Bazel package name (`native.package_name()`).
+      name: Name of the `dart_build_runner` target.
+
+    Returns:
+      The `bazel run` command string (`bazel run //<pkg>:<name>.update`, or
+      `bazel run //:<name>.update` in the root package).
+    """
+    pkg = "//" + package_name if package_name else "//"
+    return "bazel run %s:%s.update" % (pkg, name)
+
 def dart_build_runner(
         name,
         outs,
@@ -563,6 +615,7 @@ def dart_build_runner(
         pubspec = "pubspec.yaml",
         sdk_summary = None,
         build_runner_args = [],
+        checked_in = False,
         **kwargs):
     """Builds a Dart package's generated files with the builders in the lock.
 
@@ -573,9 +626,19 @@ def dart_build_runner(
     keeps `build_runner`'s build state between builds, so an edit rebuilds
     what `build_runner watch` would.
 
+    In default mode (`checked_in = False`), `outs` are declared at their
+    workspace paths and the macro also defines `<name>.update` to copy them into
+    the source tree for editors or stock tools. With `checked_in = True`, the
+    action writes to `<name>.generated/<out>` instead so committed files stay
+    plain source files, leaves committed files out of `srcs`, and defines both
+    `<name>.update` and a `<name>.check` test target comparing the committed
+    files against the builder's outputs.
+
     Args:
       name: Target name. Its outputs go in the package's `dart_library`
-        `srcs`.
+        `srcs` when `checked_in = False`, or are copied/checked against
+        committed files via `<name>.update` and `<name>.check` when
+        `checked_in = True`.
       outs: The generated files to build, relative to the Dart package root
         (`lib/src/user.g.dart`). Each must be one `build_runner build` writes:
         a declared file no builder writes fails the action. Files of
@@ -597,20 +660,41 @@ def dart_build_runner(
         Flutter. Defaults to the runner's plain Dart one.
       build_runner_args: `build_runner build` flags: `--release`,
         `--define=<builder>=<option>=<value>`, `--config=<name>`.
+      checked_in: When `True`, keep generated files checked into git as normal
+        source files, build `dart_build_runner` outputs under
+        `<name>.generated/`, and add `<name>.check` alongside `<name>.update`.
       **kwargs: Common attributes (`visibility`, `tags`, ...).
     """
+    output_prefix = (name + ".generated/") if checked_in else ""
+    excludes = build_runner_excluded(native.package_name())
+    if checked_in:
+        excludes = excludes + [output_prefix + "**"]
     package_files = native.glob(
         ["**"],
-        exclude = build_runner_excluded(native.package_name()),
+        exclude = excludes,
         allow_empty = True,
     )
+    pubspec = paths.normalize(pubspec)
+    outs = [paths.normalize(o) for o in outs]
     dart_dir = paths.dirname(pubspec)
-    outs = [(dart_dir + "/" + o if dart_dir else o) for o in outs]
+    dart_prefix = dart_dir + "/" if dart_dir else ""
+    committed_outs = [paths.normalize(dart_prefix + o) for o in outs]
+    rule_outs = [output_prefix + o for o in committed_outs]
+
     if srcs == None:
-        srcs = [f for f in package_files if f not in outs and f != pubspec]
+        srcs = [f for f in package_files if f not in committed_outs and f != pubspec]
+    elif checked_in and type(srcs) == "list":
+        excluded_committed = committed_outs + [":" + o for o in committed_outs]
+        srcs = [
+            f
+            for f in srcs
+            if (paths.normalize(f) if type(f) == "string" and not f.startswith(":") else f) not in excluded_committed
+        ]
+
     dart_build_runner_rule(
         name = name,
-        outs = outs,
+        outs = rule_outs,
+        output_prefix = output_prefix,
         runner = runner,
         srcs = srcs,
         deps = deps,
@@ -621,3 +705,35 @@ def dart_build_runner(
         package_files = package_files,
         **kwargs
     )
+
+    files_map = {":" + rule_outs[i]: committed_outs[i] for i in range(len(committed_outs))}
+    stale_candidates = [
+        f
+        for f in package_files
+        if f.startswith(dart_prefix) and f not in committed_outs and _has_generated_suffix(f)
+    ]
+    update_command = build_runner_update_command(native.package_name(), name)
+    sub_kwargs = {k: kwargs[k] for k in _SUBTARGET_KWARGS if k in kwargs}
+
+    source_files_update(
+        name = name + ".update",
+        files = files_map,
+        scan_dir = dart_dir,
+        stale_candidates = stale_candidates,
+        stale_suffixes = list(_GENERATED_SUFFIXES),
+        update_command = update_command,
+        **sub_kwargs
+    )
+
+    if checked_in:
+        existing_committed = native.glob(committed_outs, allow_empty = True)
+        missing_committed = [o for o in committed_outs if o not in existing_committed]
+        source_files_check_test(
+            name = name + ".check",
+            committed = existing_committed,
+            files = files_map,
+            missing = missing_committed,
+            stale_candidates = stale_candidates,
+            update_command = update_command,
+            **sub_kwargs
+        )
