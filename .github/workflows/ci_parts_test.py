@@ -43,6 +43,8 @@ WORKFLOWS = {
     "dart-ci.yaml": {
         "module": "rules_dart",
         "not_needed": {"prebuilt-tools": DISPATCH, "apple-hooks": DISPATCH, "strict": NEXT_BAZEL, "last_rc": NEXT_BAZEL},
+        # job -> the job that holds the rest of its parts (test-windows-main: the Windows shards that run on main only)
+        "together": {"test-windows": "test-windows-main"},
         # job -> the matrix key that numbers its parts
         "targets": {"test": "shard", "test-windows": "shard", "flake-sweep": "part", "strict": "part", "last_rc": "part"},
         # job -> (the `os` of its entries, {absent workspace: reason})
@@ -263,7 +265,8 @@ def unrun_problems(jobs):
                 env = {k for k, v in (x.get("env") or {}).items() if re.search(r"\$\{?%s\b" % re.escape(k), x["run"])}
                 uses.append(x["run"] + "".join(str(x["env"][k]) for k in env))
             for wanted in (["folders", "commands"], ["folders"], ["targets"]):
-                if all(k in e for k in wanted) and not any(all(f"matrix.{k}" in u for k in wanted) for u in uses):
+                # `fromJSON(toJSON(matrix)).x`: a key that not every job sharing the steps has (actionlint).
+                if all(k in e for k in wanted) and not any(all(f"matrix.{k}" in u or f"toJSON(matrix)).{k}" in u for k in wanted) for u in uses):
                     out.append(f"{who}: no step runs its {' and '.join(wanted)}")
             if "leg" in e and "folders" not in e and not any("matrix.leg" in str(x.get("if", "")) and "bazel" in x["run"] for x in steps):
                 out.append(f"{who}: no step is for this leg")
@@ -411,6 +414,10 @@ def check(name, conf):
     """All problems of one workflow file."""
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))["jobs"]
     fails = needs_problems(jobs, conf["not_needed"]) + leg_problems(jobs) + unrun_problems(jobs) + half_problems(jobs)
+    for job, more in conf.get("together", {}).items():
+        # One set of parts in two jobs (one of them runs on main only): the checks below see them as one job.
+        both = jobs[job]["strategy"]["matrix"]["include"] + jobs[more]["strategy"]["matrix"]["include"]
+        jobs = {**jobs, job: {**jobs[job], "strategy": {**jobs[job]["strategy"], "matrix": {"include": both}}}}
     for job, key in conf.get("targets", {}).items():
         include = jobs[job]["strategy"]["matrix"]["include"]
         if len({e[key] for e in include}) != len(include):
