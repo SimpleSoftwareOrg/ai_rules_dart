@@ -290,7 +290,7 @@ FAILS=0
 # left out; the snippet and the notes name the module's own files and range.
 start_case dart_archive_is_the_module_only
 echo '[{"tag_name": "rules_dart-v0.28.9", "draft": false}]' >"$D/releases.json"
-run_prep rules_dart-v0.29.0 GITHUB_REPOSITORY=Mivr/ai_rules_dart
+run_prep rules_dart-v0.29.0 GITHUB_REPOSITORY=SimpleSoftwareOrg/ai_rules_dart
 want_exit 0
 archive="$D/out/rules_dart-v0.29.0.tar.gz"
 if [ -f "$archive" ]; then
@@ -305,7 +305,7 @@ if [ -f "$archive" ]; then
   want_stdout "Prebuilt tools: none."
   tar xzOf "$archive" rules_dart-0.29.0/BUILD.bazel | grep -qx "_STAMP = \"$(git -C "$D/repo" rev-parse "rules_dart-v0.29.0^{commit}")\"" ||
     fail "export-subst did not stamp BUILD.bazel with the commit"
-  want_stdout "urls = [\"https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v0.29.0/rules_dart-v0.29.0.tar.gz\"]"
+  want_stdout "urls = [\"https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.29.0/rules_dart-v0.29.0.tar.gz\"]"
   want_stdout "integrity = \"$(integrity_of "$archive")\""
   want_stdout 'strip_prefix = "rules_dart-0.29.0"'
 else
@@ -378,7 +378,7 @@ run_prep rules_dart-v0.29.0 RELEASE_PREP_PER_PAGE=2
 want_exit 0
 [ "$(sort "$D/published.seen" | tr '\n' ' ')" = "rules_dart-v0.28.9 rules_flutter-v0.30.2 v0.27.0 v0.28.3 " ] ||
   fail "the tool was given: $(tr '\n' ' ' <"$D/published.seen")"
-grep -qF -- "https://api.github.com/repos/Mivr/ai_rules_dart/releases?per_page=2&page=3" "$D/curl.calls" || fail "page 3 was not read"
+grep -qF -- "https://api.github.com/repos/SimpleSoftwareOrg/ai_rules_dart/releases?per_page=2&page=3" "$D/curl.calls" || fail "page 3 was not read"
 finish_case
 
 # Case 4: rules_flutter's archive holds its module only, and its snippet names
@@ -398,7 +398,7 @@ if [ -f "$archive" ]; then
   grep -q 'rules_dart\|e2e/other' "$D/list" && fail "the archive holds the other module or an e2e workspace"
 fi
 want_stdout 'bazel_dep(name = "ai_rules_dart", version = "0.28.9", repo_name = "rules_dart")'
-want_stdout 'urls = ["https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v0.28.9/rules_dart-v0.28.9.tar.gz"]'
+want_stdout 'urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.28.9/rules_dart-v0.28.9.tar.gz"]'
 want_stdout "integrity = \"$(integrity_of "$D/dart_asset")\""
 want_stdout 'strip_prefix = "rules_dart-0.28.9"'
 want_stdout 'strip_prefix = "rules_flutter-0.30.3"'
@@ -452,7 +452,7 @@ touch "$D/curl.fail"
 run_prep rules_dart-v0.29.0
 want_exit 1
 want_stderr "release_prep: request to GitHub releases API failed"
-want_stderr "release_prep: https://api.github.com/repos/Mivr/ai_rules_dart/releases?per_page=100&page=1 answered 500"
+want_stderr "release_prep: https://api.github.com/repos/SimpleSoftwareOrg/ai_rules_dart/releases?per_page=100&page=1 answered 500"
 want_no_cliff
 finish_case
 
@@ -473,7 +473,7 @@ start_case releases_always_refused
 echo "99 403" >"$D/curl.refuse"
 run_prep rules_dart-v0.29.0
 want_exit 1
-want_stderr "release_prep: https://api.github.com/repos/Mivr/ai_rules_dart/releases?per_page=100&page=1 answered 403 (curl exit 0) after 4 attempt(s)"
+want_stderr "release_prep: https://api.github.com/repos/SimpleSoftwareOrg/ai_rules_dart/releases?per_page=100&page=1 answered 403 (curl exit 0) after 4 attempt(s)"
 want_stderr "rate limit for this address is used up (resets at epoch 1790000000)"
 want_stderr "release_prep: request to GitHub releases API failed"
 [ "$(grep -c 'per_page=100&page=1' "$D/curl.calls")" = 4 ] || fail "page 1 was not asked for four times"
@@ -640,8 +640,8 @@ secret="ghs_TOKEN_FOR_THE_HOST_TEST_DO_NOT_LEAK"
 run_prep rules_flutter-v0.30.3 GH_TOKEN="$secret" RELEASE_DOWNLOAD=https://downloads.example.org/releases/download
 want_exit 0
 grep -qF -- "Authorization: Bearer $secret" "$D/curl.stdin" || fail "the token was not sent to the GitHub API"
-grep -qF -- "URL https://api.github.com/repos/Mivr/ai_rules_dart/releases/tags/rules_dart-v0.28.9" "$D/curl.stdin" || fail "no token for the release's metadata"
-grep -qF -- "URL https://api.github.com/repos/Mivr/ai_rules_dart/releases?per_page=100&page=1" "$D/curl.stdin" || fail "no token for the list of releases"
+grep -qF -- "URL https://api.github.com/repos/SimpleSoftwareOrg/ai_rules_dart/releases/tags/rules_dart-v0.28.9" "$D/curl.stdin" || fail "no token for the release's metadata"
+grep -qF -- "URL https://api.github.com/repos/SimpleSoftwareOrg/ai_rules_dart/releases?per_page=100&page=1" "$D/curl.stdin" || fail "no token for the list of releases"
 grep -qF -- "downloads.example.org" "$D/curl.stdin" && fail "the token went to another host"
 grep -qF -- "$secret" "$D/curl.calls" "$D/stdout" "$D/stderr" && fail "the token is in a command line or the output"
 finish_case
@@ -654,7 +654,7 @@ printf 'the rules_dart 0.28.9 archive\n' >"$D/dart_asset"
 printf '{"assets": [{"name": "rules_dart-v0.28.9.tar.gz", "digest": "sha256:%s"}]}\n' "$(sha256_of "$D/dart_asset")" >"$D/dart_release.json"
 run_prep rules_flutter-v0.30.3 GITHUB_TOKEN="$secret"
 want_exit 0
-grep -qF -- "URL https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v0.28.9/rules_dart-v0.28.9.tar.gz" "$D/curl.stdin" || fail "no token for this repository's asset"
+grep -qF -- "URL https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.28.9/rules_dart-v0.28.9.tar.gz" "$D/curl.stdin" || fail "no token for this repository's asset"
 finish_case
 
 echo "release_prep_test: $PASS passed, $FAILS failed"

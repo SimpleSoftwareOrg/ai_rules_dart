@@ -48,7 +48,7 @@ a paired measurement against the same command without them.
 
 Measured on T1, paired against the same command without `--watchfs` (a ratio
 under 1 is faster; two identical commands paired against each other ranged
-0.96-1.04): ([#88](https://github.com/Mivr/ai_rules_dart/pull/88))
+0.96-1.04): ([#88](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/88))
 
 | Edit, then command            | with `--watchfs` / without  |
 | ----------------------------- | --------------------------- |
@@ -64,7 +64,7 @@ So `--watchfs` saves 13-23% on kernel, library and analyze edits (about 0.15 s
 on a 0.75 s edit), 3-6% on one test, and nothing clear on a command that spends
 its time compiling. The
 nightly scale workflow repeats the pairing on T1 every night
-([#109](https://github.com/Mivr/ai_rules_dart/pull/109)); a manual run of its
+([#109](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/109)); a manual run of its
 flows agrees (kernel body 0.80, one test 0.90, analyze body 0.77).
 
 Do not use the preset on CI: a fresh checkout has no edit loop to speed up.
@@ -109,7 +109,7 @@ Since 0.42.0, `exe` and `aot-snapshot` binaries link per-library kernel modules
 by default (`link_modules = True`). A leaf body edit recompiles one module,
 links, and runs the whole-program steps over the linked kernel. On T1,
 `dart.bin_auto.body.rules`, 7 paired runs: **14.1 s to 7.55 s** (0.534x,
-0.516-0.553). ([#101](https://github.com/Mivr/ai_rules_dart/pull/101))
+0.516-0.553). ([#101](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/101))
 
 The build fails, naming the files, when the closure uses `dart:mirrors` or the
 `dart.library.mirrors` key: a module compiles against the JIT platform and
@@ -131,7 +131,7 @@ rounds, 12-20% faster; the host was loaded). The executable is bigger (7.9 MB
 to 8.5 MB) and has no cross-call inlining, so do not time the dev executable's
 run speed. `-c opt` and `-c dbg` are unchanged. A target that wants inlining
 back adds `--extra-gen-snapshot-options=--inlining_depth_threshold=<n>` to
-`dart_compile_flags`. ([#96](https://github.com/Mivr/ai_rules_dart/pull/96),
+`dart_compile_flags`. ([#96](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/96),
 [flag map](ARCHITECTURE.md#flag-mapping))
 
 ### A kernel binary for the loop
@@ -149,8 +149,8 @@ binaries](dev-loop.md).
 ## 4. Tests
 
 `bazel test //app:one_test` after a leaf body edit takes about 1.7 s on T1
-(1.72 s in [#88](https://github.com/Mivr/ai_rules_dart/pull/88), 1.69 s measured
-with the nightly's flows in [#109](https://github.com/Mivr/ai_rules_dart/pull/109)), 1.62 s
+(1.72 s in [#88](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/88), 1.69 s measured
+with the nightly's flows in [#109](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/109)), 1.62 s
 with `--watchfs`. Run one test, not the directory: the benchmark's `dart.test1`
 flow is one test of the closure.
 
@@ -169,9 +169,9 @@ the issues below are closed. Known issues:
 
 - **Deep graphs paid heavily; external modules no longer do.** Each outline embedded copies of the modules it carried,
   so output and build time grew with the depth of the graph. On a 2,000-library Flutter graph after
-  [#128](https://github.com/Mivr/ai_rules_dart/pull/128): cold edit 15.3 s off, 118 s on; clean build about 175 s off,
+  [#128](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/128): cold edit 15.3 s off, 118 s on; clean build about 175 s off,
   755 s on; output 1.0 GB off, 30 GB on; on a 100-deep signature chain a clean build is +38% (111 to 153 s,
-  [#131](https://github.com/Mivr/ai_rules_dart/pull/131)). Since [#135](https://github.com/Mivr/ai_rules_dart/pull/135)
+  [#131](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/131)). Since [#135](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/135)
   external modules (pub packages, other repositories) exist once, and that graph measures at parity (tables below, still
   experimental);
   workspace modules that name each other in signatures still carry copies, so the 100-deep chain still pays.
@@ -184,7 +184,7 @@ the issues below are closed. Known issues:
   the root module's repository.
 - **Failures.** Before #128, `e2e/build_runner`, `e2e/gazelle` and `e2e/ext_exemplar` failed with the flag on
   (`No class info`, for example `FileSystemEntity` in package `file`). They pass on main after #128 in the survey of
-  [#131](https://github.com/Mivr/ai_rules_dart/pull/131); the survey did not cover every shape.
+  [#131](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/131); the survey did not cover every shape.
 - **The T2 numbers below predate #128 and #135**, which changed what an outline carries and what it copies; they have
   not been re-measured at T2 (the T1 rows below have).
 - **Flutter only with draft #124.** A released `rules_flutter` neither writes nor reads closed outlines; a Flutter
@@ -194,7 +194,7 @@ What it does: every module compile normally declares the whole outline closure o
 directories on average at T2), and Bazel flattens and checks that set per action. With the flag a module compile writes
 beside its outline a copy of the outlines its declarations name, and a dependent declares its direct dependencies'
 outlines only. On T2 before #128, alternating arms, one server each
-([#117](https://github.com/Mivr/ai_rules_dart/pull/117), [report](../ai-docs/performance/kernel-closure.md)):
+([#117](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/117), [report](../ai-docs/performance/kernel-closure.md)):
 
 | T2 edit                              | default | `closed_outlines` |
 | ------------------------------------ | ------- | ----------------- |
@@ -253,7 +253,7 @@ first frame took **8.6 s (7.1-9.5) before and 5.5 s (5.5-7.1) after**, 5 runs
 per arm, interleaved. The install itself went from 2.29 s to 1.57 s, and a
 no-op install from 0.79 s to 0.13 s: the installer now remembers the digest of
 each split instead of hashing the 128 MB base each time, and makes fewer `adb`
-calls. ([#113](https://github.com/Mivr/ai_rules_dart/pull/113); [Installing to a
+calls. ([#113](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/113); [Installing to a
 device](../../rules_flutter/docs/android-model.md#installing-to-a-device))
 
 Under that, the debug build is split so that a Dart edit rebuilds one split.
@@ -261,7 +261,7 @@ The kernel is built once for all ABIs and the `dart` split is packed without
 copying the assets twice: `android.dart_split.rules` (leaf body edit, then
 `bazel build -c dbg //:android`) went from **5.38 s to 2.36 s** (median of 15
 runs, 3 alternating rounds, T1-sized bench app).
-([#95](https://github.com/Mivr/ai_rules_dart/pull/95))
+([#95](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/95))
 
 **Hot reload instead.** `app_install` restarts the app: you reach first frame
 in 5.5 s, with the app's state reset. When you tweak UI and want to keep the
@@ -291,7 +291,7 @@ numbers are Dart edits. The settings of sections 1 and 2 still apply.
 - **The analyze aspects on every `bazel test`.** See section 4.
 - **Tuning workers.** `--worker_max_instances=DartKernel=2` and `=8` were
   1.1-1.25x slower, and `--noexperimental_shrink_worker_pool` was no faster and
-  keeps idle workers' memory ([#88](https://github.com/Mivr/ai_rules_dart/pull/88)).
+  keeps idle workers' memory ([#88](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/88)).
 - **Timing the dev executable's speed.** The fastbuild `exe` has no inlining
   (section 3); time `-c opt`.
 - **Dropping the output-file checks** (`--noexperimental_check_output_files`):

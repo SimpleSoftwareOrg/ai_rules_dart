@@ -41,7 +41,7 @@ die() {
 # Registry metadata, repository-level notes, and the agent pipeline.
 inert_both() {
   case "$1" in
-    .bcr/* | LICENSE | renovate.json | README.md | RELEASING.md) return 0 ;;
+    .bcr/* | LICENSE | renovate.json | README.md | RELEASING.md | SECURITY.md) return 0 ;;
     ops/*) return 0 ;;
     .github/workflows/*-release.yaml | .github/workflows/*-tag.yaml | .github/workflows/*-publish.yaml) return 0 ;;
     .github/workflows/*-commit-messages.yaml) return 0 ;;

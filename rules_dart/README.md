@@ -8,7 +8,7 @@
 > The goal is a fully autonomous Bazel rules workforce that keeps improving these rules, until they beat the
 > hand-written alternatives.
 >
-> Security reports: [GitHub private advisory](https://github.com/Mivr/ai_rules_dart/security/advisories/new), reviewed by the human owner [@Mivr](https://github.com/Mivr). Continues [aran/rules_dart](https://github.com/aran/rules_dart) by Aran Donohue,
+> Security reports: [GitHub private advisory](https://github.com/SimpleSoftwareOrg/ai_rules_dart/security/advisories/new), reviewed by the human owner [@Mivr](https://github.com/Mivr). Continues [aran/rules_dart](https://github.com/aran/rules_dart) by Aran Donohue,
 > with many thanks: see [History and thanks](#history-and-thanks).
 
 # Bazel rules for Dart
@@ -17,13 +17,13 @@ Bazel rule set for building Dart applications and libraries.
 
 ## Installation
 
-`ai_rules_dart` is released from [`Mivr/ai_rules_dart`](https://github.com/Mivr/ai_rules_dart), the repository that holds `rules_dart` and `rules_flutter`, each with its own tags and releases (`rules_dart-v<version>`). The notes of a release carry the block to paste, with the archive's real `integrity` hash, so every downloaded byte is verified. Add to your `MODULE.bazel`:
+`ai_rules_dart` is released from [`SimpleSoftwareOrg/ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart), the repository that holds `rules_dart` and `rules_flutter`, each with its own tags and releases (`rules_dart-v<version>`). The notes of a release carry the block to paste, with the archive's real `integrity` hash, so every downloaded byte is verified. Add to your `MODULE.bazel`:
 
 ```starlark
 bazel_dep(name = "ai_rules_dart", version = "<version>", repo_name = "rules_dart")
 archive_override(
     module_name = "ai_rules_dart",
-    urls = ["https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v<version>/rules_dart-v<version>.tar.gz"],
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v<version>/rules_dart-v<version>.tar.gz"],
     integrity = "<sha256-... from the release notes>",
     strip_prefix = "rules_dart-<version>",
 )

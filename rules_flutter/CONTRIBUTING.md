@@ -87,9 +87,9 @@ This means that any usage of `@rules_flutter` on your system will point to this 
 ## Releasing
 
 Release from GitHub: open
-https://github.com/Mivr/ai_rules_flutter/actions/workflows/tag.yaml,
+https://github.com/SimpleSoftwareOrg/ai_rules_dart/actions/workflows/flutter-tag.yaml,
 press "Run workflow" on `main`, and enter the version (for example `v0.30.0`).
-The run tags the commit it was dispatched on and calls `release.yaml`, whose
+The run tags the commit it was dispatched on and calls `flutter-release.yaml`, whose
 gate passes only once CI and Full have passed on that commit. Then it creates the
 GitHub release with notes built from the `Changelog:` trailers (see AGENTS.md).
 The version is your call: it is not derived from commit messages, and the run

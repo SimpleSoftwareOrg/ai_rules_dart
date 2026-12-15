@@ -16,7 +16,7 @@ minutes sends jobs to hosted macOS. Jobs from untrusted issues never take the Ma
 
 1. Register the runner (Settings > Actions > Runners > New self-hosted runner, macOS ARM64) in
    a folder on the SSD, with the label `ai-rules-mac`:
-   `./config.sh --url https://github.com/Mivr/ai_rules_dart --token <token> --labels ai-rules-mac`.
+   `./config.sh --url https://github.com/SimpleSoftwareOrg/ai_rules_dart --token <token> --labels ai-rules-mac`.
 2. From a checkout that stays (the heartbeat sets a repository variable, so its `gh` login must
    be a repository admin):
 

@@ -96,6 +96,17 @@ repos:
         language: system
         files: ^ops/mac-runner/hooks/job_started(_test)?\.sh$
         pass_filenames: false
+  # No link to the archived Mivr/ai_rules_flutter or to this repository's old name, in any tracked text file, and
+  # the three SECURITY.md files agree (issue #443): one git grep, no network, under a second. Any file can add a
+  # link, so it runs on every commit.
+  - repo: local
+    hooks:
+      - id: old-links-test
+        name: no links to the old repositories
+        entry: python3 -I .github/old_links_test.py
+        language: system
+        always_run: true
+        pass_filenames: false
   # Bazel's Xcode configuration on the Mac mini: fake xcode-select, xcodebuild and bazel, a second.
   - repo: local
     hooks:
