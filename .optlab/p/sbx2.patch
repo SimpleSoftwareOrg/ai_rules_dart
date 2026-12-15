@@ -1,0 +1,50 @@
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index e41e4c053..43e3d5d3d 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -951,14 +951,18 @@ def publish_outline(ctx, raw, published):
+     ctx.actions.run_shell(
+         inputs = [raw],
+         outputs = [published],
+-        command = 'cp -R "$1"/. "$2"/',
++        # -L: in a sandbox the raw outline's files are symlinks to the exec
++        # root's; a copied symlink would give the published files the raw
++        # files' identity, which every body edit renews.
++        command = 'cp -RL "$1"/. "$2"/',
+         arguments = [_publish_args(ctx, raw, published)],
+         mnemonic = "DartOutlineStable",
+         toolchain = None,
+         progress_message = "Publishing Dart outline %s" % published.short_path,
+-        # A spawn per library: no sandbox to set up, no remote execution, and
+-        # the remote cache still serves the result.
+-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
++        # A spawn per library, sandboxed so that path mapping can share it
++        # across configurations; no remote execution, and the remote cache
++        # still serves the result.
++        execution_requirements = {"no-remote-exec": "1"},
+     )
+ 
+ def dep_library_digests(dep_kernels):
+diff --git a/rules_flutter/flutter/private/flutter_kernel_module.bzl b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+index efed6ac3a..1b6e29e78 100644
+--- a/rules_flutter/flutter/private/flutter_kernel_module.bzl
++++ b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+@@ -405,13 +405,14 @@ def _publish_outline(ctx, raw, published):
+     ctx.actions.run_shell(
+         inputs = [raw],
+         outputs = [published],
+-        command = 'cp -R "$1"/. "$2"/',
+-        arguments = [raw.path, published.path],
++        command = 'cp -RL "$1"/. "$2"/',
++        arguments = [ctx.actions.args().add_all([raw, published], expand_directories = False)],
+         mnemonic = "DartOutlineStable",
+         toolchain = None,
+         progress_message = "Publishing Flutter outline %s" % published.short_path,
+-        # A spawn per module: no sandbox to set up, no remote execution, and the remote cache still serves the result.
+-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
++        # A spawn per module, sandboxed so that path mapping can share it across configurations; no remote
++        # execution, and the remote cache still serves the result.
++        execution_requirements = {"no-remote-exec": "1"},
+     )
+ 
+ def _closed_outlines(ctx):
