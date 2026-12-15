@@ -261,7 +261,7 @@ def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline):
     args.add_all(own_paths, format_each = "src/%s", before_each = "--source")
     ctx.actions.run(
         executable = dart_sdk_info.dart,
-        arguments = [ctx.executable._analyze_tool.path, args],
+        arguments = [_file_args(ctx, ctx.executable._analyze_tool), args],
         inputs = depset(
             direct = [ctx.executable._analyze_tool] + ([baseline] if baseline != None else []),
             transitive = [staged.inputs, sdk_inputs],
@@ -277,6 +277,12 @@ def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline):
         toolchain = _TOOLCHAIN,
     )
     return stamp
+
+def _file_args(ctx, f):
+    """`f`'s path as an `Args` of the `File`, which path mapping can map (a `.path` string it cannot)."""
+    args = ctx.actions.args()
+    args.add(f)
+    return args
 
 def _embedder_sdk_summary(ctx):
     """Returns the single embedder SDK summary in `ctx`'s closure, or None."""
@@ -581,7 +587,7 @@ def _format(ctx, name, layout, own_paths, language_version):
     env = writable_home_env(dart_sdk_info.dart, stamp)
     ctx.actions.run(
         executable = dart_sdk_info.dart,
-        arguments = [ctx.executable._format_tool.path, args],
+        arguments = [_file_args(ctx, ctx.executable._format_tool), args],
         inputs = depset(direct = [ctx.executable._format_tool, manifest], transitive = [staged.inputs, sdk_inputs]),
         tools = depset(
             direct = [ctx.executable._format_tool, dart_sdk_info.dart],
@@ -727,13 +733,13 @@ def _analyze_fix_outputs(ctx, name, layout, own_paths, sdk_inputs, dart_sdk_info
     fix_args = ctx.actions.args()
     fix_args.add("--dart", dart_sdk_info.dart)
     add_layout_args(fix_args, staged)
-    fix_args.add("--scratch", scratch.path)
-    fix_args.add("--fixes", fixes.path)
+    fix_args.add_all([scratch], before_each = "--scratch", expand_directories = False)
+    fix_args.add_all([fixes], before_each = "--fixes", expand_directories = False)
     fix_args.add("--manifest", manifest)
     fix_args.add("--eligible", eligible)
     ctx.actions.run(
         executable = dart_sdk_info.dart,
-        arguments = [ctx.executable._fix_tool.path, fix_args],
+        arguments = [_file_args(ctx, ctx.executable._fix_tool), fix_args],
         inputs = depset(direct = [ctx.executable._fix_tool, eligible], transitive = [staged.inputs, sdk_inputs]),
         tools = depset(
             direct = [ctx.executable._fix_tool, dart_sdk_info.dart],

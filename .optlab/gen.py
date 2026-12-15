@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Layered Dart workspace, the shape of tools/perf `generate` (20 wide, fan-in 3), with files per library, tests and fakes.
 
-gen.py OUT RULES_DART --layers N [--files K] [--tests T] [--identity] [--fakes F] [--bin]
+gen.py OUT RULES_DART --layers N [--files K] [--tests T] [--identity] [--fakes F] [--bin] [--gen]
   --identity: each test states the package of the library beside it, as the dart_test macro does in a pub project.
   --fakes F: F libraries that depend on package:test and on product libraries (test support)."""
 import argparse, os, shutil
 p = argparse.ArgumentParser(); p.add_argument("out"); p.add_argument("rules")
 p.add_argument("--layers", type=int, default=25); p.add_argument("--files", type=int, default=1); p.add_argument("--tests", type=int, default=0)
 p.add_argument("--identity", action="store_true"); p.add_argument("--fakes", type=int, default=0); p.add_argument("--bin", action="store_true")
+p.add_argument("--gen", action="store_true", help="package g with a generated library beside a source one, and g2 above it")
 o = p.parse_args(); W = 20
 def w(rel, t):
     f = os.path.join(o.out, rel); os.makedirs(os.path.dirname(f) or ".", exist_ok=True); open(f, "w").write(t)
@@ -52,3 +53,9 @@ if o.bin:
     w("bin/main.dart", "".join(f"import 'package:p{t}_{i}/x.dart' as p{t}_{i};\n" for i in range(W)) + "\nvoid main() {\n  var sum = 0;\n" + "".join(f"  sum += p{t}_{i}.f(1);\n" for i in range(W)) + "  print('$sum');\n}\n")
     ds = ", ".join(f'"//l{t}/p{t}_{i}"' for i in range(W))
     w("bin/BUILD.bazel", f'load("@rules_dart//dart:defs.bzl", "dart_binary")\ndart_binary(name = "kernel", main = "main.dart", compile_mode = "kernel", deps = [{ds}])\ndart_binary(name = "exe", main = "main.dart", deps = [{ds}])\n')
+if o.gen:
+    w("g/lib/a.dart", "import 'gen.dart';\n\nint a() => gen() + 1;\n")
+    w("g/BUILD.bazel", 'load("@rules_dart//dart:defs.bzl", "dart_library")\ngenrule(name = "gen_src", outs = ["lib/gen.dart"], cmd = "echo \'int gen() => 1;\' > $@")\n'
+      'dart_library(name = "g", srcs = ["lib/a.dart", ":gen_src"], package_name = "g", language_version = "3.11", visibility = ["//visibility:public"])\n')
+    w("g2/lib/b.dart", "import 'package:g/a.dart';\n\nint b() => a() + 1;\n")
+    w("g2/BUILD.bazel", 'load("@rules_dart//dart:defs.bzl", "dart_library")\ndart_library(name = "g2", srcs = ["lib/b.dart"], package_name = "g2", language_version = "3.11", deps = ["//g"])\n')

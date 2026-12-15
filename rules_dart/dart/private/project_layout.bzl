@@ -113,13 +113,15 @@ def layout_directory(ctx, layout, action_name):
       action_name: Distinguishes this action's directory from the others'.
 
     Returns:
-      `struct(dir, proj_path, inputs, manifest)`: the declared directory, the
-      project path to pass as `--project`, and the layout's inputs and manifest.
+      `struct(dir, proj_path, proj_name, inputs, manifest)`: the declared
+      directory, the project path to pass as `--project` and its basename, and
+      the layout's inputs and manifest.
     """
     d = ctx.actions.declare_directory("%s.%s.stage" % (layout.name, action_name))
     return struct(
         dir = d,
         proj_path = "%s/%s.proj" % (d.path, layout.name),
+        proj_name = layout.name + ".proj",
         inputs = layout.inputs,
         manifest = layout.manifest,
     )
@@ -133,4 +135,6 @@ def add_layout_args(args, staged):
         its `proj_path`.
     """
     args.add("--layout", staged.manifest)
-    args.add("--project", staged.proj_path)
+
+    # The directory as a `File`, not `proj_path`: path mapping maps a `File` only.
+    args.add_all([staged.dir], before_each = "--project", format_each = "%s/" + staged.proj_name.replace("%", "%%"), expand_directories = False)

@@ -6,7 +6,7 @@ Default (shared cache): B was built against the disk cache A filled. Per mnemoni
 the part of its key that differs from A's spawn with the same outputs (arguments, environment, input paths or digests, platform),
 or "no spawn with these outputs in A" (another output path, e.g. a configuration hash), or "same key" (then it is not cacheable).
 --same (determinism): A and B ran the same build without a cache. Lists the spawns whose key parts are equal but whose outputs differ.
---all: also mnemonics that are not Dart's. Writes NAME.json beside the summary in $OUT."""
+--all: also mnemonics that are not Dart's. KEYS_NORM=1 folds every bazel-out/<configuration>/ into one before matching. Writes NAME.json beside the summary in $OUT."""
 import collections, json, os, sys
 
 def spawns(path):
@@ -16,7 +16,13 @@ def spawns(path):
         if i >= len(text): return out
         e, i = dec.raw_decode(text, i); out.append(e)
 
+_CFG = __import__("re").compile(r"bazel-out/[^/]+/")
+def _n(p): return _CFG.sub("bazel-out/X/", p) if os.environ.get("KEYS_NORM") else p
+
 def norm(e):
+    if os.environ.get("KEYS_NORM"):  # configurations folded: match spawns of -c opt with those of fastbuild
+        for x in e.get("inputs", []) + e.get("actualOutputs", []): x["path"] = _n(x["path"])
+        e["listedOutputs"] = [_n(p) for p in e.get("listedOutputs") or []]
     ins = {x["path"]: x.get("digest", {}).get("hash", "dir" if x.get("isDirectory") else x.get("symlinkTargetPath", "")) for x in e.get("inputs", [])}
     outs = {x["path"]: x.get("digest", {}).get("hash", "") for x in e.get("actualOutputs", [])}
     listed = e.get("listedOutputs") or sorted(outs)

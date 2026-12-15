@@ -982,8 +982,8 @@ def _summary_stage_own(info, own_records, srcs, stage_root):
       own_records: The target's own `DartPackageInfo` records, one per package
         it owns.
       srcs: The target's own `.dart` files.
-      stage_root: The exec path of the directory the libraries are laid out
-        under.
+      stage_root: The directory the libraries are laid out under, relative
+        to the action's stage directory.
 
     Returns:
       `(staged, own_root, own_staged_roots, stage_root, prefix)`: `staged` the
@@ -1087,6 +1087,19 @@ def _summary_stage_uncovered(info, own_records, uncovered_pkgs, prefix, stage_ro
         )
     return uncovered_inputs, uncovered_staged, uncovered_dirs
 
+def _percent_free(text):
+    """`text` with `%` doubled, for use in an `Args` format string."""
+    return text.replace("%", "%%")
+
+def _add_in_stage(args, flag, stage, rel, prefix = ""):
+    """Adds `flag` and `prefix` + `<stage>/<rel>` (`<stage>` alone for an empty `rel`).
+
+    `stage` goes in as a `File`, so `--experimental_output_paths=strip` maps
+    it; a path built from `stage.path` would keep the configuration in it.
+    """
+    suffix = ("/" + _percent_free(rel)) if rel else ""
+    args.add_all([stage], before_each = flag, format_each = _percent_free(prefix) + "%s" + suffix, expand_directories = False)
+
 def _package_record_arg(pkg):
     return "%s\t%s\t%s" % (pkg.package_name, pkg.lib_root, getattr(pkg, "language_version", "") or "")
 
@@ -1130,27 +1143,32 @@ def _summary_run_action(ctx, info, own_records, action, closure):
     args.set_param_file_format("multiline")
     args.add("summarize")
     args.add("--sdk", sdk_root_path(dart_sdk_info))
-    args.add("--stage-dir", action.stage.path)
-    args.add("--summary-root", closure.stage_root)
-    args.add("--packages", "%s/%s.package_config.json" % (action.stage.path, action.name))
+    # Paths in the stage are passed as the stage directory's `File` and a
+    # suffix, never as `.path` strings: path mapping maps a `File` only.
+    _add_in_stage(args, "--stage-dir", action.stage, "")
+    _add_in_stage(args, "--summary-root", action.stage, closure.stage_root)
+    _add_in_stage(args, "--packages", action.stage, "%s.package_config.json" % action.name)
     args.add("--out", summary)
     args.add("--digest-out", digest)
     args.add("--unused-inputs-out", unused_inputs)
     args.add("--sdk-summary", sdk_summary)
     for f, link in zip(action.srcs, action.staged):
-        args.add("--source", link)
+        _add_in_stage(args, "--source", action.stage, link)
         args.add("--stage-from", f)
         args.add("--uri", _package_uri(info, f))
     for link, f in action.uncovered_staged:
-        args.add("--dep-source", link)
+        _add_in_stage(args, "--dep-source", action.stage, link)
         args.add("--dep-from", f)
     for link, f in action.uncovered_dirs:
-        args.add("--dep-dir", link)
+        _add_in_stage(args, "--dep-dir", action.stage, link)
 
         # A directory: the tool links it whole, so pass its path, not its contents.
-        args.add("--dep-dir-from", f.path)
+        args.add_all([f], before_each = "--dep-dir-from", expand_directories = False)
     for own_name, own_root in closure.own_roots:
-        args.add("--own-root", "%s\t%s" % (own_name, own_root))
+        if own_root:
+            _add_in_stage(args, "--own-root", action.stage, own_root, own_name + "\t")
+        else:
+            args.add("--own-root", own_name + "\t")
     args.add_all(info.transitive_packages, map_each = _package_record_arg, before_each = "--package-record")
     args.add_all(summary_inputs, before_each = "--summary")
     ctx.actions.run(
@@ -1464,7 +1482,9 @@ def _dart_analyzer_summary_impl(target, ctx):
     # the extended-length spelling or not at all. The stage and its root named
     # after the target twice cost 63 characters more.
     stage_dir = ctx.actions.declare_directory(ctx.label.name + ".sstg")
-    stage_root = "%s/r.summary_root" % stage_dir.path
+
+    # Relative to `stage_dir`: `_add_in_stage` puts the directory in front.
+    stage_root = "r.summary_root"
 
     plan = struct(stage_root = stage_root, inherited = inherited, covered = owners != None)
     stage = _summary_stage_all(info, own_records, srcs, plan)
