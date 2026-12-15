@@ -8,12 +8,15 @@ permissions:
 jobs:
   lab:
     if: ${{ !contains(github.event.head_commit.message, '[no lab]') }}
-    runs-on: ubuntu-latest # L3, L6, L7 may say macos-26
+    runs-on: windows-latest # one Windows job (icon font check), counted against the Linux-side cap
     # An existing group of .github/runner-budget.json's count, so the 60/20 cap holds. Do not change it.
     concurrency:
       group: rb-release-gate-flutter
       queue: max
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with: {path: head, fetch-depth: 0, persist-credentials: false}
