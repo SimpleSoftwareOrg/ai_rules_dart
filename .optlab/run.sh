@@ -35,6 +35,10 @@ t2 = re.sub(r"OPTLAB[0-9]+", "OPTLAB" + n, t); assert t2 != t; open(p, "w").writ
 P
 }
 
+drop_gsi() { # WS: google_sign_in out of the app (its SwiftPM side, googlesignin-ios 10 -> app-check 12, is refused by the swiftpm_model build)
+  python3 "$L/drop_gsi.py" "$1"
+}
+
 smoke_fn() {
   python3 -m py_compile "$L"/*.py
   git clone --quiet --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$FL"
@@ -52,12 +56,13 @@ a, b = 'path = "../.."', 'path = "../../../rules_dart"'
 assert t.count(a) == 1 and t.count(b) == 1
 open(p, "w").write(t.replace(b, 'path = "%s/rules_dart"' % root).replace(a, 'path = "%s/rules_flutter"' % root))
 P
+  drop_gsi "$WS_pods"
   # the swiftpm_model twin: the SwiftPM project of ios_spm_model, ios_pods' plugins, lock and main.dart
   cp -R "$HEAD/rules_flutter/e2e/ios_spm_model" "$WS_spm"; rm -rf "$WS_spm"/bazel-*
   cp "$P/.bazelversion" "$WS_spm/.bazelversion"  # the version the e2e workspaces pin (ios_spm_model has none)
-  P20_NOLOCAL=1 P20_ONLY=image_picker,url_launcher,webview_flutter,permission_handler,firebase_core,firebase_messaging,google_sign_in,google_maps_flutter python3 "$L/p20.py" setup "$WS_spm" "$HEAD"
+  P20_NOLOCAL=1 P20_ONLY=image_picker,url_launcher,webview_flutter,permission_handler,firebase_core,firebase_messaging,google_maps_flutter python3 "$L/p20.py" setup "$WS_spm" "$HEAD"
   python3 "$L/p20.py" device "$WS_spm"
-  cp "$P/pubspec.lock" "$WS_spm/pubspec.lock"; cp "$P/lib/main.dart" "$WS_spm/lib/main.dart"
+  cp "$P/pubspec.lock" "$WS_spm/pubspec.lock"; cp "$WS_pods/lib/main.dart" "$WS_spm/lib/main.dart"
   rm -f "$WS_spm"/ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$WS_spm"/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
   cd "$WS_spm"; last 3 flutter pub get
   diff <(grep -E '^  [a-z_0-9]+:$|^    version:' "$P/pubspec.lock") <(grep -E '^  [a-z_0-9]+:$|^    version:' pubspec.lock) && echo "pubspec.lock: same packages and versions as ios_pods" || echo "pubspec.lock differs (above)"
@@ -79,16 +84,16 @@ P
   cp "$WS_spm/swiftpm_model.json" "$WS_spm/MODULE.bazel" "$WS_spm/BUILD.bazel" "$OUT/"; cp "$WS_spm/ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved" "$OUT/"
 }
 
-pin_pods() { # the apple_model pin of ios_pods again, local Ruby (CocoaPods), compared with the committed model
-  local t0; cd "$WS_pods"; last 3 flutter pub get
-  t0=$(now); (cd "$WS_pods"; bazel --output_base="$RUNNER_TEMP/ob-pinpods" run "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pin" //:apple_pin -- --reproduce --local) > "$OUT/pin-pods.log" 2>&1; local rc=$?
-  say "pods: apple_pin --reproduce --local (tool built, gems installed): $(since $t0) s, exit $rc; $(grep -E '^apple_pin: [0-9]+ pod targets|byte for byte|differ' "$OUT/pin-pods.log" | head -3 | tr '\n' ' ')"
-  grep -E '^apple_pin' "$OUT/pin-pods.log" | cut -c1-300 | head -12; [ "$rc" = 0 ] || tail -40 "$OUT/pin-pods.log"
+pin_pods() { # apple_model pin of the seven-plugin ios_pods (local Ruby, CocoaPods): writes apple_model.json, then again warm
+  local t0 rc; cd "$WS_pods"; last 3 flutter pub get
+  diff "$HEAD/rules_flutter/e2e/ios_pods/pubspec.lock" pubspec.lock | grep -E '^[<>]   [a-z_]+:$' | head || true
+  t0=$(now); (cd "$WS_pods"; bazel --output_base="$RUNNER_TEMP/ob-pinpods" run "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pin" //:apple_pin -- --local) > "$OUT/pin-pods.log" 2>&1; rc=$?
+  say "pods: apple_pin --local (tool built, gems installed): $(since $t0) s, exit $rc; $(grep -E '^apple_pin: [0-9]+ pod targets' "$OUT/pin-pods.log" | head -1)"
+  grep -E '^apple_pin' "$OUT/pin-pods.log" | cut -c1-300 | head -12; [ "$rc" = 0 ] || { tail -60 "$OUT/pin-pods.log"; return 1; }
   t0=$(now); (cd "$WS_pods"; bazel --output_base="$RUNNER_TEMP/ob-pinpods" run "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pin" //:apple_pin -- --reproduce --local) > "$OUT/pin-pods2.log" 2>&1
-  say "pods: apple_pin again (warm): $(since $t0) s; $(grep -E '^apple_pin: [0-9]+ pod targets' "$OUT/pin-pods2.log" | head -1)"
-  (cd "$WS_pods"; bazel --output_base="$RUNNER_TEMP/ob-pinpods" shutdown); git -C "$HEAD" status --short | head -3 || true
-  cp "$HEAD/rules_flutter/e2e/ios_pods/apple_model.json" "$WS_pods/apple_model.json"; cp "$HEAD/rules_flutter/e2e/ios_pods/ios/Podfile.lock" "$WS_pods/ios/Podfile.lock"
-  return $rc
+  say "pods: apple_pin --reproduce again (warm): $(since $t0) s; $(grep -E '^apple_pin: [0-9]+ pod targets|byte for byte' "$OUT/pin-pods2.log" | head -2 | tr '\n' ' ')"
+  (cd "$WS_pods"; bazel --output_base="$RUNNER_TEMP/ob-pinpods" shutdown)
+  ls -la apple_model.json; cp apple_model.json ios/Podfile.lock "$OUT/"
 }
 pin_spm_again() { # the swiftpm pin again with nothing changed (its cache warm), for the same comparison
   local t0; t0=$(now); (cd "$WS_spm"; bazel --output_base="$RUNNER_TEMP/ob-pin" run "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pin" //:swiftpm_pin) > "$OUT/pin2.log" 2>&1 || { tail -40 "$OUT/pin2.log"; return 1; }
@@ -138,7 +143,7 @@ smoke smoke_fn
 section setup setup
 section pin_pods pin_pods setup
 section pin_spm_again pin_spm_again setup
-section fetch_pods fetch_pods setup
+section fetch_pods fetch_pods pin_pods
 section flow_pods flow_pods fetch_pods
 section fetch_spm fetch_spm setup
 section flow_spm flow_spm fetch_spm
