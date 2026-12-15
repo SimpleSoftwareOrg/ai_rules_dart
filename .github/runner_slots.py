@@ -367,7 +367,7 @@ def plan(workflow, event, table, run, occupancy):
     own = names[: len(names) - len(rel)]
     busy = occupancy or {}
     jobs = table["jobs"][workflow]
-    # A merge group (the merge queue) is a kind of its own: the jobs of a push but the flake sweep, and Flutter's sweep.
+    # A merge group (the merge queue) is a kind of its own: the jobs of a push but the two flake sweeps.
     kind = event if event in ("push", "pull_request", "merge_group") else "nightly"
     # The jobs that this kind of run has come first, then the longest.
     work = sorted(jobs, key=lambda n: (not has(jobs[n].get("only"), kind), -jobs[n]["minutes"]))

@@ -92,8 +92,8 @@
     "flutter-ci.yaml": {
       "Unit tests (part 1)": {"minutes": 4.5, "only": "main", "job": "unit-tests", "value": "1"},
       "Unit tests (part 2)": {"minutes": 5.2, "only": "main", "job": "unit-tests", "value": "2"},
-      "Flake sweep (root unit tests, merge queue, part 1)": {"minutes": 5.6, "only": "merge_group", "job": "flake-sweep", "value": "1"},
-      "Flake sweep (root unit tests, merge queue, part 2)": {"minutes": 6.4, "only": "merge_group", "job": "flake-sweep", "value": "2"},
+      "Flake sweep (root unit tests, part 1)": {"minutes": 5.6, "only": "push", "job": "flake-sweep", "value": "1"},
+      "Flake sweep (root unit tests, part 2)": {"minutes": 6.4, "only": "push", "job": "flake-sweep", "value": "2"},
       "E2E Linux app (hello_world)": {"minutes": 2.8, "only": "main", "job": "e2e-linux-app", "value": "hello_world"},
       "E2E Linux app (codegen)": {"minutes": 2.4, "only": "main", "job": "e2e-linux-app", "value": "codegen"},
       "E2E Linux small (tools)": {"minutes": 6.7, "only": "main", "job": "e2e-linux-small", "value": "tools"},
