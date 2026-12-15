@@ -1,90 +1,76 @@
 #!/usr/bin/env bash
-# L2, third agent.
-# mod20: #835's fix (aspmod = #760's asp + dart_vm_module_aspect) registers 20 more DartKernel/DartOutlineStable than asp
-#   in a binary-only graph: aquery jsonproto of //bin:kernel, //bin:exe and //... in both, the extra actions with the
-#   aspect path that registered them (100 packages x 2 files, 20 tests, a kernel and an exe binary).
-# fopt: the format check stages, in place of each options file, the part the formatter reads (include, formatter,
-#   analyzer.enable-experiment), written once per config by format_runner --format-options. On main with #783 (links),
-#   300 packages + 60 tests + a root options file: the root options' lint rules toggle, 8 alternating rounds, links vs
-#   links+fopt (wall, spawns); outputs compared; a formatter page_width must still fail the check in both; o2fopt = with
-#   #847 (o2): per-package options, a package's and the root's lint rule edits; tests of the analyze/format code.
+# L2, third agent: one worker pool for summary and analyze requests (pool = links + onepool) against two (links = main + #783).
+# cap: a machine with more cores than workers. On 4 CPUs, two pools capped at 2 each (links2) against one pool capped at
+#   2 (pool2, what Bazel's default of 4 per pool does on 8+ cores) and at 4 (pool4, the old two caps summed): clean lint,
+#   300 one-file packages, 6 alternating rounds, peak RSS sum of the workers.
+# app: the 61k-file app's pure-Dart big packages (core_big 20,000 files depends on api_models 10,082), lint of both with
+#   consumer_big_module.bazelrc imported (DartAnalyzeBig=1 and DartAnalyzerSummaryBig=1: one process each; in one pool the
+#   summary line goes dead and big summary and big analyze requests share one process): cold lint once per arm, then
+#   6 alternating rounds of an API edit in api_models and 6 of a body edit in core_big; wall, peak RSS sum, worker time.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
-F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; AQ="$HEAD/.optlab/aq.py"
-X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format)
-B() { bazel --host_jvm_args=-Xmx2500m "$@"; }
+export SMOKE_LIMIT=900
+F="$HEAD/.optlab/flow.py"; L="$HEAD/.optlab/life.py"; W="$RUNNER_TEMP/ws"; PH="$RUNNER_TEMP/phase"; mkdir -p "$W"
+T=(--worker_extra_flag=DartAnalyzerSummary=--worker-timing --worker_extra_flag=DartAnalyze=--worker-timing
+   --worker_extra_flag=DartAnalyzerSummaryBig=--worker-timing --worker_extra_flag=DartAnalyzeBig=--worker-timing)
+X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze)
+B() { bazel --host_jvm_args=-Xmx3g "$@"; }
+O() { (cd "$W/$1" && B info output_base 2> /dev/null); }
 setup() {
-  arm links links; arm fopt links fopt; arm o2fopt links o2fopt; arm asp asp; arm aspmod aspmod
+  arm links links; arm pool links onepool
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/links2" "$GITHUB_WORKSPACE/arm-links/rules_dart" --layers 15
+  echo "common --worker_max_instances=DartAnalyzerSummary=2 --worker_max_instances=DartAnalyze=2" >> "$W/links2/.bazelrc"
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/pool2" "$GITHUB_WORKSPACE/arm-pool/rules_dart" --layers 15
+  echo "common --worker_max_instances=DartAnalyze=2" >> "$W/pool2/.bazelrc"
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/pool4" "$GITHUB_WORKSPACE/arm-pool/rules_dart" --layers 15
+  echo "common --worker_max_instances=DartAnalyze=4" >> "$W/pool4/.bazelrc"
+  python3 -m py_compile "$F" "$L"
+  cp "$BASE/rules_dart/.bazelversion" "$BASE/rules_dart/tools/.bazelversion"
+  (cd "$BASE/rules_dart/tools"; last 2 bazel --output_base="$RUNNER_TEMP/tooling" run --noshow_progress //perf:bench -- generate --profile=app61k --repo="$GITHUB_WORKSPACE/arm-links" --out="$W/gen"
+   bazel --output_base="$RUNNER_TEMP/tooling" shutdown)
   local a
-  for a in links fopt; do python3 "$HEAD/.optlab/gen_l1.py" "$W/$a" "$GITHUB_WORKSPACE/arm-$a/rules_dart" --layers 15 --tests 60 --identity --options; done
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/o2fopt" "$GITHUB_WORKSPACE/arm-o2fopt/rules_dart" --layers 15 --tests 60 --identity --options --pkg-options
-  for a in asp aspmod; do python3 "$HEAD/.optlab/gen_l1.py" "$W/$a" "$GITHUB_WORKSPACE/arm-$a/rules_dart" --layers 5 --files 2 --tests 20 --bin; done
-  python3 -m py_compile "$F" "$AQ" "$HEAD/.optlab/edits.py"
+  for a in links pool; do
+    cp -a "$W/gen" "$W/app$a"
+    (cd "$W/app$a"; { grep -rlF "$GITHUB_WORKSPACE/arm-links" . --include='*.bazel' --include='.bazelrc' --include='*.bazelrc' --include='*.lock' || true; } | xargs -r sed -i "s#$GITHUB_WORKSPACE/arm-links#$GITHUB_WORKSPACE/arm-$a#g"
+     echo "import $GITHUB_WORKSPACE/arm-$a/rules_dart/dart/consumer_big_module.bazelrc" >> .bazelrc; grep -c "arm-$a" MODULE.bazel .bazelrc)
+  done
+  rm -rf "$W/gen"; ls "$W/applinks/pkgs/api_models/lib/src/d0/f0.dart" "$W/applinks/pkgs/core_big/lib/src/d0/f0.dart"
 }
-mod20() {
-  local a t
-  for a in asp aspmod; do
-    cd "$W/$a"
-    for t in //bin:kernel //bin:exe //...; do
-      B aquery --noshow_progress --output=jsonproto --include_commandline=false "deps($t)" > "$OUT/aq-$a-${t//[\/:.]/_}.json" 2> "$OUT/aq-$a.err" || { tail -60 "$OUT/aq-$a.err"; exit 1; }
-    done
-    B shutdown
-  done
-  for t in //bin:kernel //bin:exe //...; do
-    python3 "$AQ" diff "$OUT/aq-asp-${t//[\/:.]/_}.json" "$OUT/aq-aspmod-${t//[\/:.]/_}.json" "asp -> aspmod, deps($t)" DartKernel DartKernelBig DartOutlineStable | tee -a "$GITHUB_STEP_SUMMARY"
-  done
-  python3 "$AQ" rows "$OUT/aq-aspmod-__bin_kernel.json" DartKernel | sort | pick "/l4/" | head -6
-  python3 "$AQ" rows "$OUT/aq-aspmod-__bin_kernel.json" DartKernel | sort | pick "/l0/" | head -4
+seed() {  # the tools (same sources in all arms) into one disk cache, copied per workspace
+  (cd "$W/links2"; B build --noshow_progress --disk_cache="$W/shared.cache" "${X[@]}" "${T[@]}" //l0/p0_0 > "$OUT/seed.txt" 2>&1 || { tail -100 "$OUT/seed.txt"; exit 1; }
+   pick processes "$OUT/seed.txt" | tail -1; B clean 2> /dev/null; B shutdown)
+  local a; for a in links2 pool2 pool4 applinks apppool; do cp -r "$W/shared.cache" "$W/$a.cache"; done
+  for a in links2 pool2 pool4 applinks apppool; do echo "$a=$(O $a)"; done > "$RUNNER_TEMP/roots"; cat "$RUNNER_TEMP/roots"
 }
 fresh() { rm -rf "$W/$1.run"; cp -r "$W/$1.cache" "$W/$1.run"; }
-seed() {  # links' tools into a cache; fopt and o2fopt (one format tool) start from a copy and add theirs
-  (cd "$W/links"; B build --noshow_progress -k --disk_cache="$W/links.cache" "${X[@]}" //l0/p0_0 > "$OUT/seed-links.txt" 2>&1 || { tail -100 "$OUT/seed-links.txt"; exit 1; }
-   pick processes "$OUT/seed-links.txt" | tail -1; B clean 2> /dev/null; B shutdown)
-  cp -r "$W/links.cache" "$W/fopt.cache"
-  (cd "$W/fopt"; B build --noshow_progress -k --disk_cache="$W/fopt.cache" "${X[@]}" //l0/p0_0 > "$OUT/seed-fopt.txt" 2>&1 || { tail -100 "$OUT/seed-fopt.txt"; exit 1; }
-   pick processes "$OUT/seed-fopt.txt" | tail -1; B clean 2> /dev/null; B shutdown)
-  cp -r "$W/fopt.cache" "$W/o2fopt.cache"
+start_sampler() { rm -f "$RUNNER_TEMP/$1.stop"; python3 "$L" sample "$OUT/samples-$1.tsv" "$RUNNER_TEMP/$1.stop" "$PH" $(cat "$RUNNER_TEMP/roots") & echo $! > "$RUNNER_TEMP/$1.pid"; }
+stop_sampler() { touch "$RUNNER_TEMP/$1.stop"; wait "$(cat "$RUNNER_TEMP/$1.pid")" 2> /dev/null || true; }
+cap() {
+  start_sampler cap
+  PHASE="$PH" FLAGS="--disk_cache={ws}.run ${T[*]}" WTIME=1 GROUPS_=+dart_analyze BUDGET=300 python3 "$F" cap clean 6 links2="$W/links2" pool2="$W/pool2" pool4="$W/pool4"
+  echo idle > "$PH"; sleep 2; stop_sampler cap
+  python3 "$L" pairs "$OUT/samples-cap.tsv" links2 pool2 cap; python3 "$L" pairs "$OUT/samples-cap.tsv" links2 pool4 cap
+  local a; for a in links2 pool2 pool4; do (cd "$W/$a" && B shutdown); done
 }
-fopt() {
-  fresh links; fresh fopt
-  FLAGS="--disk_cache={ws}.run" GROUPS_=+dart_analyze,+dart_format BUDGET=400 python3 "$F" options-rule-300 options-edit 8 links="$W/links" fopt="$W/fopt"
-  local a
-  for a in links fopt; do (cd "$W/$a"/bazel-bin && find . -type f ! -name '*.layout' ! -path '*.proj/*' ! -path '*.stage/*' ! -name '*.params' ! -name '*.sh' ! -path '*.format_options/*' | sort | xargs sha256sum) > "$OUT/outputs-$a.txt"; done
-  say "outputs after the last options edit: links $(wc -l < "$OUT/outputs-links.txt") files, fopt $(wc -l < "$OUT/outputs-fopt.txt"), $(diff "$OUT/outputs-links.txt" "$OUT/outputs-fopt.txt" | grep -c '^[<>]' || true) lines differ"
-  diff "$OUT/outputs-links.txt" "$OUT/outputs-fopt.txt" | head -6 || true
-  say "fopt's stand-in of the root options: $(cat "$W/fopt"/bazel-bin/analysis_config.format_options/analysis_options.yaml 2> /dev/null | tr -d '\n ' | cut -c1-200)"
-}
-fcheck() {  # the formatter's settings still reach the check: page_width 20 fails it in both arms, as many targets
-  local a n
-  for a in links fopt; do
-    cd "$W/$a"; cp analysis_options.yaml "$RUNNER_TEMP/opts-$a"
-    printf 'formatter:\n  page_width: 20\n' >> analysis_options.yaml
-    B build --noshow_progress -k --disk_cache="$W/$a.run" "${X[@]}" //... > "$OUT/fcheck-$a.txt" 2>&1 && say "fcheck $a: build PASSED (wrong)" || say "fcheck $a: build failed as it should"
-    n=$(pick -c "Checking Dart formatting" "$OUT/fcheck-$a.txt"); say "fcheck $a: $n lines naming a failed format check; $(pick -m1 -E 'would change|changed|Formatted' "$OUT/fcheck-$a.txt" | cut -c1-200)"
-    cp "$RUNNER_TEMP/opts-$a" analysis_options.yaml; B shutdown
+app() {
+  local a t0
+  start_sampler app
+  for a in links pool; do  # cold lint, once per arm
+    cd "$W/app$a"; fresh "app$a"; echo "app-cold-$a" > "$PH"; t0=$SECONDS
+    B build --noshow_progress --disk_cache="$W/app$a.run" "${X[@]}" "${T[@]}" //pkgs/core_big //pkgs/api_models > "$OUT/app-cold-$a.txt" 2>&1 || { tail -100 "$OUT/app-cold-$a.txt"; exit 1; }
+    say "app cold lint, $a: $((SECONDS - t0)) s; $(pick processes "$OUT/app-cold-$a.txt" | tail -1)"
   done
-}
-o2fopt() {  # with #847: a package's and the root's lint rule edits
-  cd "$W/o2fopt"; fresh o2fopt
-  B build --noshow_progress -k --disk_cache="$W/o2fopt.run" "${X[@]}" //... > "$OUT/o2fopt-lint.txt" 2>&1 || { tail -100 "$OUT/o2fopt-lint.txt"; exit 1; }
-  pick processes "$OUT/o2fopt-lint.txt" | tail -1
-  FLAGS="--disk_cache=$W/o2fopt.run ${X[*]}" python3 "$HEAD/.optlab/edits.py" "$W/o2fopt" o2fopt-edits noop pkg_lint_rule options_comment
-  B shutdown
-}
-tests() {
-  cd "$GITHUB_WORKSPACE/arm-fopt/rules_dart"
-  local t; t=$(bazel query --noshow_progress "attr(name, 'analy|format|layout|options', tests(//dart/tests/...)) except attr(tags, manual, tests(//dart/tests/...))" 2> "$OUT/tests-query.err" | tr '\n' ' ') || { tail -30 "$OUT/tests-query.err"; exit 1; }
-  say "tests: $(echo "$t" | wc -w) targets of //dart/tests and the format runner's"
-  timeout 600 bazel test --noshow_progress --keep_going --test_output=errors //dart/private/tools:format_runner_test $t > "$OUT/tests.log" 2>&1 || say "tests exit $?"
-  pick -E '^(//|ERROR|Executed)' "$OUT/tests.log" | pick -vE ' PASSED in ' | cut -c1-300 | head -40 | tee -a "$GITHUB_STEP_SUMMARY"
-  bazel shutdown
+  export PHASE="$PH" FLAGS="--disk_cache={ws}.run ${T[*]}" WTIME=1 GROUPS_=+dart_analyze TARGETS="//pkgs/core_big //pkgs/api_models"
+  EDIT=pkgs/api_models/lib/src/d0/f0.dart BUDGET=330 python3 "$F" app-models-api api-edit 6 links="$W/applinks" pool="$W/apppool"
+  EDIT=pkgs/core_big/lib/src/d0/f0.dart BUDGET=150 python3 "$F" app-big-body body-edit 6 links="$W/applinks" pool="$W/apppool"
+  echo idle > "$PH"; sleep 2; stop_sampler app
+  python3 "$L" pairs "$OUT/samples-app.tsv" links pool app-models-api; python3 "$L" pairs "$OUT/samples-app.tsv" links pool app-big-body
+  python3 "$L" report "$OUT/samples-app.tsv" /nonexistent app-processes | pick -E "^\| (app-cold|phase|---)"
+  for a in links pool; do (cd "$W/app$a" && B shutdown); done
 }
 smoke setup
-section mod20 mod20 smoke
 section seed seed smoke
-section fopt fopt seed
-section fcheck fcheck fopt
-section o2fopt o2fopt seed
-section tests tests smoke
+section cap cap seed
+section app app seed
 finish
