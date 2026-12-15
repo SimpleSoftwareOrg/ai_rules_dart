@@ -271,7 +271,8 @@ E
   done
   same "$SCR/xr-a" "$SCR/xr-b" "what app.exe and big.exe print in fastbuild, opt and dbg (started directly)"
   # the writer itself: B's writer on A's snapshot section and the SDK's runtime must give dart compile exe's file byte for byte
-  local sdk; sdk=$(dirname "$(dirname "$(find "$W/xb.ob/external" -maxdepth 4 -name dart.exe -path '*/bin/*' | head -1)")"); say "SDK: $sdk"
+  local sdk="" r; for r in "$W/xb.ob/external/"*; do [ -f "$r/bin/dart.exe" ] && [ -f "$r/bin/dartaotruntime.exe" ] && sdk="$r"; [ -f "$r/dart-sdk/bin/dartaotruntime.exe" ] && sdk="$r/dart-sdk"; done
+  say "SDK: $sdk"; [ -n "$sdk" ] || { bad "no Dart SDK found under external/"; ls "$W/xb.ob/external" | head -50; return 0; }
   mkdir -p "$SCR/pe"
   printf "import 'dart:io';\nimport '%s' as s;\nvoid main(List<String> a) => s.writeAppAotPeExe(dartaotruntime: File(a[0]), snapshotElf: File(a[1]), output: File(a[2]));\n" \
     "file:///$(nat "$HEAD")/rules_dart/dart/private/tools/app_jit_snapshot.dart" >"$SCR/pe/pecheck.dart"
