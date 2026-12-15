@@ -192,6 +192,15 @@ repos:
         additional_dependencies: ["pyyaml==6.0.3"]
         files: ^\.github/(runner[_-]slots\.(py|json)|workflows/.*\.ya?ml)$
         pass_filenames: false
+      - id: ci-select
+        name: CI selection by inputs (manifest, planted changes, proofs)
+        entry: python .github/ci_select.py
+        language: python
+        additional_dependencies: ["pyyaml==6.0.3"]
+        # BUILD and .bzl files too, and the scripts and .bazelrc files of a workspace: what a part reads through Bazel
+        # must lie in the areas ci-inputs.json declares for it.
+        files: ^(\.github/(ci[_-](select|inputs).*|runner[_-]slots\.(py|json)|workflows/(dart|flutter)-ci\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e\.yaml|BUILD(\.bazel)?|[^/]*\.(bzl|sh|bash|py|ps1)|\.bazelignore|\.bazelrc[^/]*))$
+        pass_filenames: false
       - id: runner-route-test
         name: runner route (Mac mini or hosted) tests
         entry: bash .github/workflows/runner_route_test.sh

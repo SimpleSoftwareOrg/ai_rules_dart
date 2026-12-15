@@ -238,7 +238,7 @@ jobs:
   # no job skips work on a tag run that the nightly run does.
   test:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test')
     defaults:
       run:
         working-directory: rules_dart
@@ -987,7 +987,7 @@ jobs:
     concurrency:
       group: rb-tiny-changes
       queue: max
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       # actions: read lists the earlier runs of this workflow (push_skip.sh).
       actions: read
@@ -999,6 +999,10 @@ jobs:
       ops: ${{ steps.classify.outputs.ops }}
       # The flake sweep has no pull request run to prove it: only an inert diff since green skips it.
       sweep: ${{ steps.classify.outputs.sweep }}
+      # The jobs that the selection leaves out (a JSON list of job ids), and the proof of each of their parts.
+      skip: ${{ steps.select.outputs.skip || '[]' }}
+      proofs: ${{ steps.select.outputs.proofs || '{}' }}
+      planned: ${{ steps.select.outputs.planned }}
       slots: ${{ steps.slots.outputs.slots }}
     env:
       # An agent's draft gets no jobs (see flutter-ci.yaml).
@@ -1009,7 +1013,7 @@ jobs:
           # A pull request: the checkout is the merge commit, parent 1 is the base, so the
           # diff of HEAD^1 and HEAD is the pull request's own. A push walks main's history
           # (push_skip.sh). Trees only.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }} # not `push && 0 || 2`: 0 is false there
+          fetch-depth: 0 # all of main: the selection looks for earlier runs of its commits, and a push walks main (push_skip.sh)
           filter: blob:none
           sparse-checkout: .github
       # The tree this pull request run tests, for the push run of the merge commit to find
@@ -1097,6 +1101,25 @@ jobs:
           echo "lint=$lint" | tee -a "$GITHUB_OUTPUT"
           echo "ops=$ops" | tee -a "$GITHUB_OUTPUT"
           echo "sweep=$sweep" | tee -a "$GITHUB_OUTPUT"
+      # The jobs that passed before with the same inputs are left out (ci_select.py). The copy of the first parent decides,
+      # the base of a pull request or the commit before a push: a change cannot choose its own checks. A nightly, a
+      # dispatch, a tag and a cold run select nothing, and when the selection has no answer every job runs.
+      - name: Jobs that passed before with the same inputs
+        id: select
+        if: env.DRAFT != 'true' && (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          sel="$RUNNER_TEMP/selection"
+          mkdir -p "$sel"
+          if git show HEAD^1:.github/ci_select.py > "$sel/ci_select.py" && git show HEAD^1:.github/ci-inputs.json > "$sel/ci-inputs.json" \
+            && timeout 300 python3 -I "$sel/ci_select.py" --plan dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json" > "$sel/out"; then
+            cat "$sel/out" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Selection::no selection, every job runs"
+          fi
       # Which slot every job of this run takes (a concurrency group: runner_slots.py says how the runner cap holds).
       - name: Slots for the jobs
         id: slots
@@ -1111,7 +1134,7 @@ jobs:
         working-directory: rules_dart
     name: test (${{ matrix.os }}, shard ${{ matrix.shard }})
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    if: (needs.changes.outputs.windows == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test-windows')
     runs-on: ${{ matrix.os }}
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['test-windows'][format('{0}', matrix.shard)]] || 'ci-01' }}
@@ -1364,7 +1387,7 @@ jobs:
   # the step.
   e2e-floor:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-floor')
     defaults:
       run:
         working-directory: rules_dart
@@ -1765,7 +1788,7 @@ jobs:
   # the analyzer as a one-shot sandboxed action.
   format-hermeticity:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'format-hermeticity')
     name: format-hermeticity (${{ matrix.name }})
     defaults:
       run:
@@ -1840,7 +1863,7 @@ jobs:
   #   its own `bazel run` step. A failing run, check or missing report fails the job.
   quick-a:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-a')
     name: quick-a (expected-failure, resolution and fetch)
     defaults:
       run:
@@ -2265,7 +2288,7 @@ jobs:
   # Quick checks, C: the `expected-failure` steps of the analyzer, the formatter and `dart_test`.
   quick-c:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-c')
     name: quick-c (expected-failure, analysis and tests)
     defaults:
       run:
@@ -2621,7 +2644,7 @@ jobs:
   # Quick checks, D: the hermetic canary of `expected-failure`, and `run-home`.
   quick-d:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-d')
     name: quick-d (hermetic canary, run-home)
     defaults:
       run:
@@ -2668,7 +2691,7 @@ jobs:
   # Quick checks, F: the former `coverage` job (see `quick-a`).
   quick-f:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-f')
     name: quick-f (coverage)
     defaults:
       run:
@@ -2708,7 +2731,7 @@ jobs:
   # Quick checks, B: the former `hermetic-strict` job (see `quick-a`).
   quick-b:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-b')
     name: quick-b (hermetic-strict)
     defaults:
       run:
@@ -2983,7 +3006,7 @@ jobs:
   #   dart_test exercises the kernel test path end-to-end.
   quick-e:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-e')
     name: quick-e (dbg-mode, reproducibility)
     defaults:
       run:
@@ -3067,7 +3090,7 @@ jobs:
       run:
         working-directory: rules_dart
     needs: changes
-    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.flake_sweep)) && needs.changes.outputs.sweep == 'true'
+    if: ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.flake_sweep)) && needs.changes.outputs.sweep == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'flake-sweep')
     # Pushes to main and dispatches run it on the hosted runner (the `CI_PR_RUNNER` branch of `runs-on` below applies to pull requests, which no longer run it).
     # Dead since #165: this job no longer runs on pull requests, so the Xeon branch is never
     # taken; xeon_route_test.py allows the missing `matrix.xeon` for this job only.
@@ -3325,7 +3348,7 @@ jobs:
   # it is complete, then fail on any difference from the committed files.
   mod-tidy:
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'mod-tidy')
     defaults:
       run:
         working-directory: rules_dart
@@ -3371,7 +3394,7 @@ jobs:
   # `test` shard 1. See .github/ci_scope.sh for what `lint` covers.
   ban-list-lint:
     needs: changes
-    if: needs.changes.outputs.dart != 'true' && needs.changes.outputs.lint == 'true'
+    if: (needs.changes.outputs.dart != 'true' && needs.changes.outputs.lint == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'ban-list-lint')
     runs-on: ubuntu-latest
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['ban-list-lint']['']] || 'ci-01' }}
@@ -3402,7 +3425,7 @@ jobs:
   ops-tests:
     name: ops tests (ops/ci-runner)
     needs: changes
-    if: needs.changes.outputs.ops == 'true'
+    if: (needs.changes.outputs.ops == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'ops-tests')
     runs-on: ubuntu-latest
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['ops-tests']['']] || 'ci-01' }}
@@ -3446,9 +3469,37 @@ jobs:
     concurrency:
       group: rb-tiny-conclusion
       queue: max
-    timeout-minutes: 5
+    timeout-minutes: 10
     if: always()
+    permissions:
+      # The proofs of the jobs left out: earlier runs and their jobs.
+      actions: read
+      contents: read
     steps:
+      # Each job that the plan left out did not run, or passed, and has a proof that holds, checked again with the same copy of
+      # ci_select.py: a job left out without one fails this check (left out by mistake).
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: needs.changes.result == 'success' && needs.changes.outputs.skip != '[]'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Every job left out has its proof
+        if: needs.changes.result == 'success' && needs.changes.outputs.skip != '[]'
+        env:
+          SKIP: ${{ needs.changes.outputs.skip }}
+          PROOFS: ${{ needs.changes.outputs.proofs }}
+          PLANNED: ${{ needs.changes.outputs.planned }}
+          NEEDS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          sel="$RUNNER_TEMP/selection"
+          mkdir -p "$sel"
+          git show HEAD^1:.github/ci_select.py > "$sel/ci_select.py"
+          git show HEAD^1:.github/ci-inputs.json > "$sel/ci-inputs.json"
+          python3 -I "$sel/ci_select.py" --verify dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json"
       - name: Fail if any job did not succeed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
