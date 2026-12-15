@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# L2, third agent, second try of both questions of run 49484841633.
+# L2, third agent: mod20b again (run 49488346400 stopped after its first arm on a hash line).
 # mod20b: run 49466718424 counted, with aquery --output=summary, 431 actions under //bin:kernel for #835's fix (aspmod)
 #   against 391 for asp; aquery jsonproto (49484841633) lists 391 in both. Here, in both arms: summary and text output of
 #   deps(//bin:kernel) (text: each DartKernel/DartOutlineStable with its output and aspect path), and a cold build of
@@ -14,9 +14,8 @@ F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; AQ="$HEAD/.optlab/aq.py"
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format)
 B() { bazel --host_jvm_args=-Xmx2500m "$@"; }
 setup() {
-  arm links links; arm fopt links fopt; arm asp asp; arm aspmod aspmod
+  arm asp asp; arm aspmod aspmod
   local a
-  for a in links fopt; do python3 "$HEAD/.optlab/gen_l1.py" "$W/$a" "$GITHUB_WORKSPACE/arm-$a/rules_dart" --layers 15 --tests 60 --identity --options; done
   for a in asp aspmod; do python3 "$HEAD/.optlab/gen_l1.py" "$W/$a" "$GITHUB_WORKSPACE/arm-$a/rules_dart" --layers 5 --files 2 --tests 20 --bin; done
   python3 -m py_compile "$F" "$AQ" "$HEAD/.optlab/edits.py"
 }
@@ -43,7 +42,7 @@ for k, v in paths.most_common(6): print(f"  {v} x aspect path {k[:300]}")
 PY
     B build --noshow_progress //bin:kernel > "$OUT/build-$a.txt" 2>&1 || { tail -60 "$OUT/build-$a.txt"; exit 1; }
     say "$a cold build of //bin:kernel: $(pick processes "$OUT/build-$a.txt" | tail -1)"
-    sha256sum bazel-bin/bin/kernel* 2> /dev/null | cut -c1-16 | tr '\n' ' '; echo
+    say "$a program: $(find -L bazel-bin/bin -maxdepth 1 -type f -name 'kernel*' -print0 | xargs -0 -r sha256sum | cut -c1-16 | tr '\n' ' ' || true)"
     B shutdown
   done
 }
@@ -94,8 +93,4 @@ tests() {
 }
 smoke setup
 section mod20b mod20b smoke
-section seed seed smoke
-section fopt fopt seed
-section foptclean foptclean seed
-section tests tests smoke
 finish
