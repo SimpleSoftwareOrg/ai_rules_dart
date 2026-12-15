@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
-# F5: v-covroot alone (A = v-nodds, B = A + the runner's isolate group left out of the collection): 20 and 60 libraries,
-# 1/4/8 shards, LCOV of A and B compared, B's tests and lint. (F1 header follows.)
-# F1: what a coverage shard repeats, and whether the collection must report the package:test runner and every
-# library of the suite. Trees: A = v-nodds (#377's nine + #795 + #796), B = v-covroot (A + the runner's isolate group
-# left out), C = v-covscope (B + library filters from the coverage map when the scope is empty), D = v-covmarks (C + time
-# marks in test.log), E = v-covmarks-legacy (D + --disable-experimental-vm-service).
-# p20: 10 tiny cases in 1/2/4/8 shards, LCOV of A/B/C compared file by file, coverage A/B/C rotating; shards with and
-# without coverage on A and C; marks of D and E per shard; p240 A vs C; tests of C.
+# G5 (for #829's audit note): --disable-experimental-vm-service for the coverage VM ON TOP of #774, #795, #796 and #837
+# (A = v-covroot: the nine of #377 + #795 + #796 + #837; B = v-covroot-legacy: A + the flag). bazel coverage of one
+# test at 20 and 60 libraries, 8 shards at 20; LCOV of A and B compared; B under the hermetic Linux sandbox (A fails
+# there for want of the service snapshot, f6); B's coverage tests.
 set -euo pipefail
 export SECTION_LIMIT=900 SMOKE_LIMIT=1000
 . "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
 cd "$GITHUB_WORKSPACE"; N="$HEAD/.optlab/abn.py"
-TREES="a:v-nodds b:v-covroot"
+TREES="a:v-covroot b:v-covroot-legacy"
 shardtests() { # WS
   cat >> "$T/$1/tests/BUILD.bazel" <<'B'
 
@@ -73,8 +69,21 @@ t60() {
   for t in a b; do (cd "$T/q$t" && bazel shutdown); done
 }
 checks() { cd "$T/r-b/rules_dart"; tests //dart/private/tools:test_runner_coverage_test //dart/private/tools:test_runner_test //dart/tests:coverage_map_on_test //dart/tests:coverage_map_off_test; }
+M=(); for p in /bin /usr/bin /lib /lib64 /usr/lib /usr/libexec /usr/share /etc; do [ -e "$p" ] && M+=("--sandbox_add_mount_pair=$p"); done
+HERM=(--experimental_use_hermetic_linux_sandbox "${M[@]}" --nosandbox_default_allow_network)
+herm() {
+  local t rc; for t in a b; do
+    rc=0; (cd "$T/p$t" && timeout 300 bazel coverage --nocache_test_results --jobs=4 --instrumentation_filter=^// //tests:t0_test "${HERM[@]}" > "$OUT/logs/herm-$t.log" 2>&1) || rc=$?
+    echo "hermetic coverage of t0_test, $t: exit $rc $(grep -h 'PASSED in\|FAILED in\|TIMEOUT in' "$OUT/logs/herm-$t.log" | tr -s ' ' | head -1)" | tee -a "$SUM"
+    if [ "$t" = b ] && [ "$rc" = 0 ]; then keep "p$t" //tests:t0_test "$T/lcov/hb"; same "hermetic B vs usual A" "$T/lcov/a-t0_test" "$T/lcov/hb"; fi
+  done
+  [ -d "$T/lcov/hb" ]
+}
+checks() { cd "$T/r-b/rules_dart"; tests //dart/private/tools:test_runner_coverage_test //dart/private/tools:test_runner_test //dart/tests:coverage_map_on_test //dart/tests:coverage_map_off_test; }
 smoke first
 section lcov lcov
 section t20 t20 lcov
+section herm herm lcov
 section t60 t60
+section checks checks
 finish
