@@ -115,6 +115,8 @@ def compile_action_direct_test_suite(name):
     dart_binary(
         name = name + "_jit_fixture",
         compile_mode = "jit-snapshot",
+        # The source path's front end is under test; a linking build trains on the linked kernel.
+        link_modules = False,
         main = _MAIN,
         tags = ["manual"],
     )
