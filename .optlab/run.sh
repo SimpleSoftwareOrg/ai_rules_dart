@@ -63,7 +63,7 @@ inbazel() {
       st=(); [[ $s == local ]] && st=(--strategy=FlutterAotMacho=local --strategy=FlutterKernelCompile=local --strategy=FlutterAssets=local)
       python3 "$L/edit.py" "$E" dart
       local t0=$SECONDS
-      B build "${DEV[@]}" "${st[@]}" //:optlab_device --profile="$W/p-$s-$i.json.gz" > "$W/b.log" 2>&1 || { tail -50 "$W/b.log"; return 1; }
+      B build "${DEV[@]}" ${st[@]+"${st[@]}"} //:optlab_device --profile="$W/p-$s-$i.json.gz" > "$W/b.log" 2>&1 || { tail -50 "$W/b.log"; return 1; }
       echo "$i $s: build $((SECONDS - t0)) s $(grep -o 'Elapsed time: [0-9.]*s' "$W/b.log") $(python3 "$L/acts.py" "$W/p-$s-$i.json.gz" FlutterKernelCompile FlutterAotMacho FlutterAssets)"
     done
     /usr/bin/time -p python3 "$L/runc.py" "$C/rules_aot.json" 2>&1 | tr '\n' ' ' | sed "s/^/$i AOT alone on the new dill: /"; echo
