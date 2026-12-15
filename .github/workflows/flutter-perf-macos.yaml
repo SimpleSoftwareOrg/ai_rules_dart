@@ -16,9 +16,9 @@ name: Flutter Perf macOS
 # The nightly is at 14:40 UTC. The other nightlies' crons are Flutter CI 05:00,
 # Flutter Full 06:00 (its macOS legs run up to 150 minutes, and its scheduled runs
 # of 4 and 5 December took 6 and 4 hours in all), Dart CI 09:00 and Dart Full
-# 10:00 (about 45 minutes), and GitHub starts a schedule up to an hour or more late. 14:40
-# is after the longest of them (06:00 plus the lateness plus 6 hours), and well
-# before the next 05:00, so this one job does not queue behind them or make them queue.
+# 10:00 (about 45 minutes). GitHub started them about 15 hours late in December 2026 (Flutter CI and
+# Full between 19:30 and 23:00, Dart CI and Full between 00:30 and 03:00). 14:40 is after the longest
+# of them if all are late by the same amount, so this one job does not queue behind them or make them queue.
 on:
   schedule:
     - cron: "40 14 * * *"
