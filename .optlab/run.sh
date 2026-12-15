@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The first iOS simulator debug build of a Flutter app (tools included, downloads not) with three sets of flags: base (none), map (no list of all SDK headers), both (also the Swift worker's C++ at -O0). One checkout of main for all.
+# The first iOS simulator debug build of a Flutter app (tools included, downloads not), base (no flag) against map (no list of all SDK headers); second run, two more pairs. One checkout of main for all.
 set -euo pipefail
 . "$HEAD/.optlab/sections.sh"
 export OUT="$GITHUB_WORKSPACE/optlab-out" L="$HEAD/.optlab" W="$RUNNER_TEMP/w"; mkdir -p "$W"
@@ -22,8 +22,8 @@ for x in json.load(gzip.open(p))["traceEvents"]:
 l = "%s %s %.2f" % (e, s, sec); print(l, "|", ", ".join("%s x%d %.1f s" % (m, n[m], v) for m, v in c.most_common(7)), flush=True); open(out, "a").write(l + "\n")
 P
 }
-fetch() { for s in base map both; do B $s hello_world build --nobuild -c dbg --ios_multi_cpus=sim_arm64 //:hello_world_ios > "$OUT/fetch-$s.log" 2>&1 || { tail -50 "$OUT/fetch-$s.log"; return 1; }; done; tail -3 "$OUT/fetch-both.log"; }
-hello() { local i s o; for i in 1 2 3; do o="base map both"; [ $i = 2 ] && o="both map base"; [ $i = 3 ] && o="map base both"; for s in $o; do B $s hello_world clean > /dev/null 2>&1; one hello_world $s $i //:hello_world_ios; done; done; }
+fetch() { for s in base map; do B $s hello_world build --nobuild -c dbg --ios_multi_cpus=sim_arm64 //:hello_world_ios > "$OUT/fetch-$s.log" 2>&1 || { tail -50 "$OUT/fetch-$s.log"; return 1; }; done; tail -3 "$OUT/fetch-both.log"; }
+hello() { local i s o; for i in 1 2; do o="base map"; [ $i = 2 ] && o="map base"; for s in $o; do B $s hello_world clean > /dev/null 2>&1; one hello_world $s $i //:hello_world_ios; done; done; }
 table() { python3 - "$OUT/times.txt" <<'P'
 import statistics as st, sys
 r = [l.split() for l in open(sys.argv[1])]
@@ -36,19 +36,17 @@ P
 same() { python3 - "$W" <<'P'
 import glob, hashlib, os, subprocess, sys, zipfile
 h = {}
-for s in ("base", "map", "both"):
-    f = glob.glob("%s/ob-hello_world-%s/execroot/_main/bazel-out/ios_sim*/bin/hello_world_ios.ipa" % (sys.argv[1], s))
+for s in ("base", "map"):
+    f = glob.glob("%s/ob-hello_world-%s/execroot/_main/bazel-out/*/bin/hello_world_ios.ipa" % (sys.argv[1], s))
     z = zipfile.ZipFile(f[0]); h[s] = {n: hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist()}
-for s in ("map", "both"): d = sorted(n for n in h["base"].keys() | h[s].keys() if h["base"].get(n) != h[s].get(n)); print(s, "app files:", len(h[s]), "differ:", len(d), d[:8])
+for s in ("map",): d = sorted(n for n in h["base"].keys() | h[s].keys() if h["base"].get(n) != h[s].get(n)); print(s, "app files:", len(h[s]), "differ:", len(d), d[:8])
 P
 }
 spm() { # an app whose plugins compile Objective-C and C++ (Firebase): one build a side
   for s in map base; do B $s ios_spm_model build --nobuild -c dbg --ios_multi_cpus=sim_arm64 //:app > "$OUT/fetch-spm-$s.log" 2>&1 || { tail -50 "$OUT/fetch-spm-$s.log"; return 1; }; one ios_spm_model $s 1 //:app; done
 }
 section fetch fetch
-SECTION_LIMIT=1500 section hello hello fetch
+SECTION_LIMIT=2100 section hello hello fetch
 section table table
 section same same fetch
-SECTION_LIMIT=780 section spm spm
-section table2 table
 finish
