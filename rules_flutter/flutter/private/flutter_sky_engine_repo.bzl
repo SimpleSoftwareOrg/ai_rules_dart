@@ -137,7 +137,7 @@ def _plant_trimmed_part_stubs(repository_ctx):
 # Upper bound on directories one `list_local_files` walk visits.
 _MAX_WALK_STEPS = 100000
 
-def scan_local_files(source, what, src, max_steps = _MAX_WALK_STEPS):
+def scan_local_files(source, what, src, max_steps = _MAX_WALK_STEPS, watch = "auto"):
     """Lists the files under a directory with a pure, bounded iterative walk.
 
     Starlark forbids recursion, so the walk keeps an explicit worklist and
@@ -150,6 +150,8 @@ def scan_local_files(source, what, src, max_steps = _MAX_WALK_STEPS):
         what: Human-readable description for failure messages.
         src: The directory's string path, for failure messages.
         max_steps: The most directories the walk may visit.
+        watch: `readdir`'s `watch`: `"no"` when the tree is pinned (a
+            checksummed download) or watched as a whole already.
 
     Returns:
         `struct(files, error)`: the sorted `/`-separated paths, relative to
@@ -162,7 +164,7 @@ def scan_local_files(source, what, src, max_steps = _MAX_WALK_STEPS):
         if not stack:
             break
         directory, prefix, ancestors = stack.pop()
-        for entry in directory.readdir():
+        for entry in (directory.readdir() if watch == "auto" else directory.readdir(watch = watch)):
             rel = prefix + entry.basename
             if not entry.is_dir:
                 files.append(rel)
@@ -188,18 +190,19 @@ def scan_local_files(source, what, src, max_steps = _MAX_WALK_STEPS):
         ))
     return struct(files = sorted(files), error = "")
 
-def list_local_files(source, what, src):
+def list_local_files(source, what, src, watch = "auto"):
     """Lists the files under a directory, failing when the walk reports an error.
 
     Args:
         source: The directory `path` to walk.
         what: Human-readable description for failure messages.
         src: The directory's string path, for failure messages.
+        watch: As in `scan_local_files`.
 
     Returns:
         The sorted relative file paths, from `scan_local_files`.
     """
-    result = scan_local_files(source, what, src)
+    result = scan_local_files(source, what, src, watch = watch)
     if result.error:
         fail(result.error)
     return result.files

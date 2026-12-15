@@ -26,16 +26,22 @@ load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
 
 visibility(["//flutter/..."])
 
-def _copy_tree(repository_ctx, source_root, rel, what):
-    """Copies the files under `source_root/rel` to `rel`, as repo-owned files."""
+def _copy_tree(repository_ctx, source_root, rel, what, watch):
+    """Copies the files under `source_root/rel` to `rel`, as repo-owned files.
+
+    `watch` is `"no"` for the checksummed `sdk_source` download, where a watch
+    per file and directory adds nothing but a digest per file to every fetch
+    and up-to-date check, and `"auto"` for a local SDK.
+    """
     source = source_root.get_child(rel)
     if not source.exists:
         fail("{}: the Flutter source has no {} ({})".format(repository_ctx.name, rel, what))
-    for file in list_local_files(source, what, str(source)):
-        repository_ctx.file(rel + "/" + file, repository_ctx.read(source.get_child(file)), executable = False)
+    for file in list_local_files(source, what, str(source), watch = watch):
+        repository_ctx.file(rel + "/" + file, repository_ctx.read(source.get_child(file), watch = watch), executable = False)
 
 def _flutter_assets_tool_repo_impl(repository_ctx):
     version = repository_ctx.attr.flutter_version
+    watch = "auto" if repository_ctx.attr.local_path else "no"
     if repository_ctx.attr.local_path:
         source_root = resolve_local_sdk_root(repository_ctx, repository_ctx.attr.local_path)
         version = read_local_sdk_version(repository_ctx, source_root).flutter_version
@@ -58,19 +64,19 @@ flutter_assets_tool_sources(
 """.format(version = repr(version)))
         return download_mode_metadata(repository_ctx)
 
-    _copy_tree(repository_ctx, source_root, "packages/flutter_tools/lib", "the flutter_tools sources")
+    _copy_tree(repository_ctx, source_root, "packages/flutter_tools/lib", "the flutter_tools sources", watch)
 
     # What the tool reads of the Flutter source tree, beside its own `lib/`:
     # the framework's shaders, which differ by line.
     for rel in flutter_sdk_line(version).framework_shader_dirs:
-        _copy_tree(repository_ctx, source_root, rel, "the framework shaders")
+        _copy_tree(repository_ctx, source_root, rel, "the framework shaders", watch)
     packages = {"flutter_tools": "packages/flutter_tools|" + pin.flutter_tools_language_version}
 
     # The path packages `flutter_tools` depends on, which live in its own
     # directory of the source tree.
     for name, language_version in pin.source_packages.items():
         root = "packages/flutter_tools/packages/" + name
-        _copy_tree(repository_ctx, source_root, root + "/lib", "the " + name + " sources")
+        _copy_tree(repository_ctx, source_root, root + "/lib", "the " + name + " sources", watch)
         packages[name] = "%s|%s" % (root, language_version)
     for name, package in pin.packages.items():
         pinned_download_and_extract(

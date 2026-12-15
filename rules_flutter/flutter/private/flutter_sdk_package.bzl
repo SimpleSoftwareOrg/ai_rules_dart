@@ -126,12 +126,14 @@ def copy_sdk_package_from_source(repository_ctx, package_name):
             repository_ctx.attr.flutter_version,
             package_name,
         ))
-    repository_ctx.file("pubspec.yaml", repository_ctx.read(pubspec_src), executable = False)
+    # `sdk_source` is a checksummed download: watching each file it holds
+    # adds nothing but a digest per file to every fetch and up-to-date check.
+    repository_ctx.file("pubspec.yaml", repository_ctx.read(pubspec_src, watch = "no"), executable = False)
 
     # The licence an app's `NOTICES` collects (only `flutter` ships one).
     license_src = source_root.get_child("packages/{}/LICENSE".format(package_name))
     if license_src.exists:
-        repository_ctx.file("LICENSE", repository_ctx.read(license_src), executable = False)
+        repository_ctx.file("LICENSE", repository_ctx.read(license_src, watch = "no"), executable = False)
     lib_src = source_root.get_child("packages/{}/lib".format(package_name))
     if not lib_src.exists:
         fail("{}: the Flutter {} source has no packages/{}/lib".format(
@@ -140,10 +142,10 @@ def copy_sdk_package_from_source(repository_ctx, package_name):
             package_name,
         ))
     what = "the {} package sources".format(package_name)
-    for rel in list_local_files(lib_src, what, str(lib_src)):
+    for rel in list_local_files(lib_src, what, str(lib_src), watch = "no"):
         repository_ctx.file(
             "lib/" + rel,
-            repository_ctx.read(lib_src.get_child(rel)),
+            repository_ctx.read(lib_src.get_child(rel), watch = "no"),
             executable = False,
         )
 
