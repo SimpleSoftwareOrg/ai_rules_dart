@@ -51,6 +51,7 @@ Q
 emu() { # emu API: boot an x86_64 emulator of that API level, dlopen A, B and C on it
   local api=$1 img="system-images;android-$1;default;x86_64" t=$SECONDS
   sudo chmod 666 /dev/kvm
+  "$ADB" emu kill > /dev/null 2>&1 || true; pkill -f qemu-system || true; sleep 3
   # Not `yes | sdkmanager`: yes ends with SIGPIPE, and pipefail fails the pipeline.
   "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$img" > "$O/sdk-$api.log" 2>&1 < <(yes) || { tail -c 3000 "$O/sdk-$api.log"; return 1; }
   echo "image $api: $((SECONDS - t)) s"
@@ -73,9 +74,9 @@ emu() { # emu API: boot an x86_64 emulator of that API level, dlopen A, B and C 
   "$CLANG" -o "$RUNNER_TEMP/dl" "$HEAD/.optlab/fix/dl.c"
   "$ADB" push "$RUNNER_TEMP/dl" /data/local/tmp/dl > /dev/null
   local f
-  for f in A B C; do "$ADB" push "$O/so/$f-x86_64-libdartjni.so" "/data/local/tmp/$f/libdartjni.so" > /dev/null; done
+  for f in A B C; do "$ADB" push "$O/so/$f-x86_64-libdartjni.so" "/data/local/tmp/$f-libdartjni.so" > /dev/null; done
   "$ADB" shell chmod 755 /data/local/tmp/dl
-  "$ADB" shell /data/local/tmp/dl /data/local/tmp/A/libdartjni.so /data/local/tmp/B/libdartjni.so /data/local/tmp/C/libdartjni.so | tee "$O/dlopen-$api.txt"
+  "$ADB" shell /data/local/tmp/dl /data/local/tmp/A-libdartjni.so /data/local/tmp/B-libdartjni.so /data/local/tmp/C-libdartjni.so | tee "$O/dlopen-$api.txt"
   # The app itself (A: main, B: api_level = 24): its main() calls path_provider (package:jni) and prints the result.
   local v pkg="dev.rdf.counter"
   for v in A B; do
@@ -96,7 +97,7 @@ hooks_api() {
   cd "$HEAD/rules_flutter/e2e/build_hooks"; local t=$SECONDS
   last 3 bazel build //:app_x64_apk; echo "build_hooks debug x86_64 APK: $((SECONDS - t)) s"
   local apk; apk=$(bazel cquery --output=files //:app_x64_apk 2> /dev/null | grep '\.apk$' | head -1)
-  mkdir -p "$O/hooks"; (cd "$O/hooks" && unzip -qo "$apk" 'lib/*'); find "$O/hooks" -name '*.so' | sort
+  mkdir -p "$O/hooks"; (cd "$O/hooks" && unzip -qo "$OLDPWD/$apk" 'lib/*'); find "$O/hooks" -name '*.so' | sort
   python3 "$L/ndknote.py" $(find "$O/hooks" -name '*.so' ! -name libflutter.so | sort)
   bazel shutdown
 }
