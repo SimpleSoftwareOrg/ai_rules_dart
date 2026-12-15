@@ -1,0 +1,528 @@
+name: 'exp: Windows repository cache, downloads only (measurement only)'
+on:
+  push:
+    branches:
+    - ci/speed-win-repo-cache-exp2
+  workflow_dispatch:
+    inputs:
+      uncached:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  save:
+    name: save the Windows repository cache
+    runs-on: windows-latest
+    concurrency:
+      group: rb-misc-win-repo-cache
+      queue: max
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+    defaults:
+      run:
+        working-directory: rules_dart
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      with:
+        persist-credentials: false
+    - id: key
+      shell: bash
+      run: echo "key=$(bash ../.github/scripts/windows_repo_cache_key.sh)" | tee -a "$GITHUB_OUTPUT"
+    - id: have
+      uses: actions/cache/restore@v4
+      with:
+        path: D:/_bazel-repo
+        key: ${{ steps.key.outputs.key }}
+        lookup-only: true
+    - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86
+      if: steps.have.outputs.cache-hit != 'true'
+      with:
+        module-root: rules_dart
+        bazelisk-cache: false
+        disk-cache: false
+        external-cache: false
+        repository-cache: false
+        cache-save: false
+        bazelrc: |
+          common --announce_rc
+          common --repository_cache=D:/_bazel-repo
+          common --repo_contents_cache=
+          startup --host_jvm_args=-Xmx4g
+    - name: Make repository fetches resilient (Windows)
+      if: steps.have.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: bash ../.github/scripts/ci_fetch_resilience.sh "$HOME/.bazelrc"
+    - name: Fetch what the Windows shards fetch
+      if: steps.have.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        ws="${GITHUB_WORKSPACE//\\//}/rules_dart"
+        for folder in . dev tools e2e/gazelle e2e/ext_exemplar; do
+          slug="$(printf '%s' "$folder" | tr '/.' '_')"
+          echo "9.3.0" > "$ws/$folder/.bazelversion"
+          echo "::group::$folder"
+          start=$SECONDS
+          if ! (cd "$ws/$folder" && MSYS2_ARG_CONV_EXCL="*" bazel --output_base="$RUNNER_TEMP/b/$slug" test --nobuild --keep_going -- //...); then
+            echo "::warning::fetching for $folder failed; the shards fetch what is missing"
+          fi
+          (cd "$ws/$folder" && bazel --output_base="$RUNNER_TEMP/b/$slug" shutdown) || true
+          echo "::endgroup::"
+          echo "$folder: $((SECONDS - start)) s"
+        done
+        du -sh /d/_bazel-repo /d/_bazel-repo/* || true
+    - uses: actions/cache/save@v4
+      if: steps.have.outputs.cache-hit != 'true'
+      with:
+        path: D:/_bazel-repo
+        key: ${{ steps.key.outputs.key }}
+  test-windows:
+    defaults:
+      run:
+        working-directory: rules_dart
+    name: test (${{ matrix.os }}, shard ${{ matrix.shard }})
+    needs: save
+    runs-on: ${{ matrix.os }}
+    concurrency:
+      group: rb-ci-${{ fromJSON('{"1":"23","2":"01","3":"27","21":"18","4":"04","5":"12","6":"29","7":"40","8":"10","9":"09","22":"37","10":"31","11":"39","23":"29","12":"20","13":"15","14":"14","15":"08","20":"35","16":"41","17":"11","18":"07","19":"25"}')[format('{0}',
+        matrix.shard)] }}
+      queue: max
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-latest
+          shard: 1
+          parallelism: 1
+          cpu: 4
+          memory: HOST_RAM*.7
+          heap: 4g
+          folders: |
+            .
+          targets: //... -//dart/private/tools/... -//dart/tests/...
+        - os: windows-latest
+          shard: 9
+          parallelism: 1
+          cpu: 4
+          memory: HOST_RAM*.6
+          heap: 3g
+          folders: |
+            e2e/ext_exemplar
+          commands: build_gazelle
+        - os: windows-latest
+          shard: 13
+          parallelism: 1
+          cpu: 4
+          memory: HOST_RAM*.7
+          heap: 4g
+          folders: |
+            .
+          targets: //dart/private/tools/... -//dart/private/tools:analysis_session_test -//dart/private/tools:analysis_cache_test -//dart/private/tools:app_jit_snapshot_test -//dart/private/tools:analyzer_summary_excludes_test
+            -//dart/private/tools:analyzer_summary_test -//dart/private/tools:module_compiler_test
+        - os: windows-latest
+          shard: 16
+          parallelism: 1
+          cpu: 4
+          memory: HOST_RAM*.6
+          heap: 3g
+          folders: |
+            dev
+    steps:
+    - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+    - name: Enable and verify Linux user namespaces
+      if: matrix.os == 'ubuntu-latest'
+      run: .github/scripts/enable_linux_sandbox.sh
+    - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86
+      with:
+        module-root: rules_dart
+        bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
+        disk-cache: false
+        external-cache: false
+        repository-cache: false
+        cache-save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.uncached }}
+        cache-version: '3'
+        bazelrc: |
+          common --announce_rc
+          common --color=yes
+          common --enable_bzlmod=true
+          # Memory bounds: a shard runs PARALLELISM=3 folders at once (see
+          # the Test step). By default every server grows its JVM heap to
+          # ~1/4 of host RAM and schedules actions as if it owned the whole
+          # machine, so concurrent cold servers exhaust a 4-CPU/16 GB runner
+          # and the job dies on a shutdown signal (exit 143). Per server:
+          # heap 2 GB (3 x 2 = 6 GB, was ~3 x 4 = 12 GB), 1 CPU (3 of 4
+          # cores), scheduled RAM 15% of host RAM (3 x 15% = 45%, ~7.2 GB of
+          # 16 GB): heaps plus scheduled actions stay near ~13 GB, leaving
+          # room for the OS, the Bazel clients and JVM off-heap.
+          # HOST-relative so smaller runners (macOS) scale the same
+          # fractions. Scheduling limits only: action keys are unchanged, so
+          # cache warmth is unaffected.
+          # A shard that runs fewer folders gives each server more: the
+          # matrix entry sets `cpu`, `memory` and `heap` (the root shard:
+          # one server on all four cores). The default is the three-server
+          # bound above.
+          # On a Xeon slot (8 GB cgroup, which Bazel's HOST_RAM reads) the heaps and the scheduled
+          # RAM of all servers plus ~1 GB of JVM off-heap must stay near 6.5 GB: `xeon_heap` and
+          # `xeon_memory` replace `heap` and `memory` there (hosted runners keep the 16 GB values). They are read
+          # through fromJSON(toJSON(matrix)) because test-windows shares these steps and has no such keys.
+          startup --host_jvm_args=-Xmx${{ runner.environment == 'github-hosted' && (matrix.heap || '2g') || (fromJSON(toJSON(matrix)).xeon_heap || '1g') }}
+          build --local_resources=cpu=${{ matrix.cpu || 1 }}
+          build --local_resources=memory=${{ runner.environment == 'github-hosted' && (matrix.memory || 'HOST_RAM*.15') || (fromJSON(toJSON(matrix)).xeon_memory || 'HOST_RAM*.1') }}
+          # Worker JVMs (DartKernel and the other Dart mnemonics) are outside --local_resources: Bazel
+          # books 250 MB per action, a worker holds 0.6-2 GB. On a Xeon slot at most 2 per key and a
+          # total RSS bound per server (idle workers are shrunk). Hosted values are Bazel's defaults.
+          build --worker_max_instances=${{ runner.environment == 'github-hosted' && '4' || '2' }}
+          build --experimental_total_worker_memory_limit_mb=${{ runner.environment == 'github-hosted' && '0' || (fromJSON(toJSON(matrix)).xeon_worker_mb || '1000') }}
+          build --experimental_shrink_worker_pool=${{ runner.environment == 'github-hosted' && 'false' || 'true' }}
+          # The disk cache below lives as long as the job. `bazel help build` at 9.3.0 knows the flags; the
+          # collection runs when a server has been idle for 5 minutes.
+          build --experimental_disk_cache_gc_max_size=4G
+          build --experimental_disk_cache_gc_max_age=7d
+          build --experimental_disk_cache_gc_idle_delay=5m
+    - name: Point Bazel at the disk cache
+      if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'ubuntu-latest'
+      run: |
+        mkdir -p /home/runner/.cache/bazel-disk
+        printf '\n%s\n' "build --disk_cache=/home/runner/.cache/bazel-disk" >> ~/.bazelrc
+    - name: Point Bazel at the disk cache (Windows)
+      if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'windows-latest'
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force "D:/_bazel-disk" | Out-Null
+        Add-Content ~/.bazelrc "`nbuild --disk_cache=D:/_bazel-disk"
+    - name: Key of the repository cache (Windows)
+      id: repo-cache-key
+      if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'windows-latest'
+      shell: bash
+      run: echo "key=$(bash ../.github/scripts/windows_repo_cache_key.sh)" | tee -a "$GITHUB_OUTPUT"
+    - name: Restore the repository cache (Windows)
+      if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'windows-latest'
+      continue-on-error: true
+      uses: actions/cache/restore@v4
+      with:
+        path: D:/_bazel-repo
+        key: ${{ steps.repo-cache-key.outputs.key }}
+        restore-keys: dart-win-repo-v1-
+    - name: Point Bazel at the repository cache (Windows)
+      if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'windows-latest'
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force "D:/_bazel-repo" | Out-Null
+        Add-Content ~/.bazelrc "`ncommon --repository_cache=D:/_bazel-repo`ncommon --repo_contents_cache="
+    - name: Make repository fetches resilient
+      if: matrix.os != 'windows-latest'
+      shell: bash
+      run: ../.github/scripts/ci_fetch_resilience.sh
+    - name: Make repository fetches resilient (Windows)
+      if: matrix.os == 'windows-latest'
+      shell: pwsh
+      run: bash ../.github/scripts/ci_fetch_resilience.sh "$HOME/.bazelrc"
+    - name: Point Bazel at the Xeon remote cache
+      if: runner.environment != 'github-hosted'
+      shell: bash
+      env:
+        AIRD_UNCACHED: ${{ inputs.uncached }}
+      run: ../.github/scripts/ci_remote_cache.sh rules_dart
+    - name: Disk report (after cache restore)
+      if: matrix.os == 'ubuntu-latest'
+      shell: bash
+      run: .github/scripts/ci_disk_report.sh "after cache restore"
+    - name: Memory report (before Test)
+      if: matrix.os == 'ubuntu-latest'
+      shell: bash
+      run: .github/scripts/ci_mem_report.sh "before Test"
+    - name: Test
+      env:
+        FOLDERS: ${{ matrix.folders }}
+        PARALLELISM: ${{ matrix.parallelism }}
+        TARGETS: ${{ matrix.targets || '//...' }}
+        COMMANDS: ${{ matrix.commands }}
+      shell: bash
+      run: |
+        ws="${GITHUB_WORKSPACE//\\//}/rules_dart"
+        source "${GITHUB_WORKSPACE//\\//}/.github/scripts/ci_retry_on_fetch_failure.sh"
+        # Per-folder logs live under RUNNER_TEMP so the upload step below can
+        # ship them even when this step fails or the job is killed. Each
+        # folder's log is printed under a `===== <folder> =====` header the
+        # moment that folder finishes (not after all waves), so a killed job
+        # still leaves the completed folders' evidence and the
+        # executed-test counts stay auditable.
+        logdir="${RUNNER_TEMP}/shard-logs"
+        rm -rf "$logdir"
+        mkdir -p "$logdir"
+        # One Bazel server per folder (see run_one below). Native path: the
+        # Windows bazel.exe does not understand msys /tmp spellings.
+        outbasedir="${RUNNER_TEMP}/bazel-servers"
+        # Pin the Bazel version in every folder of this shard, as the old
+        # per-folder Configure step did.
+        while IFS= read -r folder; do
+          [ -z "$folder" ] && continue
+          echo "9.3.0" > "$ws/$folder/.bazelversion"
+        done <<< "$FOLDERS"
+        # On Linux every server exits after 60 idle seconds and is shut down
+        # as soon as its folder finishes, so one server at a time stays
+        # resident beside the running ones. Windows is unchanged.
+        idle=()
+        if [ "$RUNNER_OS" = "Linux" ]; then
+          idle=(--max_idle_secs=60)
+        fi
+        # A folder with an e2e.yaml runs through the e2e runner, started
+        # from tools/ (the runner stages a copy of the workspace and picks
+        # its own output base for it). Only a folder without a spec runs
+        # bazel itself. Every runner launch shares one tools server,
+        # runner_base, built once below before the waves: a fresh tools
+        # server per folder cost 9 to 41 s each to start and analyze the
+        # same binary. `bazel run` hands the binary to its client and frees
+        # the server before the runner starts, so concurrent folders only
+        # wait for each other's cached build. That server has no idle limit
+        # and is shut down once every folder has finished.
+        runner_base="$outbasedir/_e2e_runner"
+        # `commands` of the shard: the commands of the folder's spec it runs (all without it).
+        only=()
+        for name in $COMMANDS; do only+=("--command=$name"); done
+        bazel_home() {
+          if [ -f "$ws/$1/e2e.yaml" ]; then echo "$ws/tools"; else echo "$ws/$1"; fi
+        }
+        # One folder's command. The caller appends its output to the folder's
+        # log and, on a network error during a repository fetch (a Go proxy
+        # TLS timeout broke a Windows shard's `//:gazelle_bin_main`), runs it
+        # once more (see ci_retry_on_fetch_failure.sh).
+        # shellcheck disable=SC2329 # called through retry_on_fetch_failure
+        folder_cmd() {
+          (
+            cd "$(bazel_home "$1")" &&
+            if [ -f "$ws/$1/e2e.yaml" ]; then
+              MSYS2_ARG_CONV_EXCL="*" bazel --output_base="$runner_base" run //e2e_runner:e2e_runner -- --workspace="../$1" --bazel=bazel ${only[@]+"${only[@]}"}
+            else
+              # shellcheck disable=SC2086 # TARGETS is a list of patterns
+              MSYS2_ARG_CONV_EXCL="*" bazel "${idle[@]}" --output_base="$outbasedir/$slug" test --test_output=errors -- $TARGETS
+            fi
+          )
+        }
+        run_one() {
+          slug="$(printf '%s' "$1" | tr '/.' '_')"
+          rc=0
+          : >"$logdir/$slug.log"
+          retry_on_fetch_failure "$logdir/$slug.log" folder_cmd "$1" || rc=1
+          # Shut the folder's server down before reporting it finished. The
+          # folder's status is the command's; a failed shutdown is logged
+          # as a warning in the folder's log and does not change it. A spec
+          # folder has no server of its own: runner_base is shared.
+          if [ "$RUNNER_OS" = "Linux" ] && [ ! -f "$ws/$1/e2e.yaml" ]; then
+            if ! ( cd "$(bazel_home "$1")" && bazel "${idle[@]}" --output_base="$outbasedir/$slug" shutdown ) >>"$logdir/$slug.log" 2>&1; then
+              echo "::warning::bazel shutdown failed for $1" >>"$logdir/$slug.log"
+            fi
+          fi
+          echo "$rc" >"$logdir/$slug.status"
+        }
+        # Build the e2e runner once, serially, before any folder starts, on
+        # the shared runner_base server (see bazel_home above).
+        has_spec=0
+        while IFS= read -r folder; do
+          [ -n "$folder" ] && [ -f "$ws/$folder/e2e.yaml" ] && has_spec=1
+        done <<< "$FOLDERS"
+        if [ "$has_spec" = 1 ]; then
+          if ! ( cd "$ws/tools" && MSYS2_ARG_CONV_EXCL="*" bazel --output_base="$runner_base" build //e2e_runner:e2e_runner ) >"$logdir/_e2e_runner.log" 2>&1; then
+            cat "$logdir/_e2e_runner.log"
+            echo "::error::building the e2e runner failed"
+            exit 1
+          fi
+        fi
+        # Windows runners fail when the first Bazel servers start at once:
+        # they race creating the shared base directory (error 183). Each
+        # folder has its own server directory now, but still start them
+        # serially here; the waves below then attach to running servers.
+        # Spec folders use runner_base, already started above.
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          while IFS= read -r folder; do
+            [ -z "$folder" ] && continue
+            [ -f "$ws/$folder/e2e.yaml" ] && continue
+            slug="$(printf '%s' "$folder" | tr '/.' '_')"
+            if ! ( cd "$(bazel_home "$folder")" && bazel --output_base="$outbasedir/$slug" version ) >/dev/null 2>&1; then
+              echo "::error::bazel failed to start for $folder"
+              exit 1
+            fi
+          done <<< "$FOLDERS"
+        fi
+        running=0
+        # Folders already printed by print_done below.
+        printed=""
+        # Print the log of every finished folder not printed yet.
+        print_done() {
+          while IFS= read -r folder; do
+            [ -z "$folder" ] && continue
+            slug="$(printf '%s' "$folder" | tr '/.' '_')"
+            case " $printed " in
+              *" $slug "*) continue ;;
+            esac
+            if [ -f "$logdir/$slug.status" ]; then
+              echo "===== $folder (exit $(cat "$logdir/$slug.status")) ====="
+              cat "$logdir/$slug.log"
+              printed="$printed $slug "
+            fi
+          done <<< "$FOLDERS"
+        }
+        # Block until at least one more folder finishes, then stream the
+        # newly finished logs. Polling (not `wait -n`) so this also runs
+        # under macOS bash 3.2, which full.yaml shares.
+        wait_one() {
+          before=0
+          for s in "$logdir"/*.status; do
+            [ -f "$s" ] || continue
+            before=$((before + 1))
+          done
+          while true; do
+            print_done
+            have=0
+            for s in "$logdir"/*.status; do
+              [ -f "$s" ] || continue
+              have=$((have + 1))
+            done
+            [ "$have" -gt "$before" ] && return 0
+            sleep 10
+          done
+        }
+        while IFS= read -r folder; do
+          [ -z "$folder" ] && continue
+          run_one "$folder" &
+          running=$((running + 1))
+          if [ "$running" -ge "$PARALLELISM" ]; then
+            wait_one
+            running=$((running - 1))
+          fi
+        done <<< "$FOLDERS"
+        wait
+        print_done
+        if [ "$has_spec" = 1 ]; then
+          if ! ( cd "$ws/tools" && bazel --output_base="$runner_base" shutdown ) >>"$logdir/_e2e_runner.log" 2>&1; then
+            echo "::warning::bazel shutdown failed for the e2e runner server"
+          fi
+        fi
+        fail=0
+        while IFS= read -r folder; do
+          [ -z "$folder" ] && continue
+          slug="$(printf '%s' "$folder" | tr '/.' '_')"
+          [ "$(cat "$logdir/$slug.status")" = 0 ] || fail=1
+        done <<< "$FOLDERS"
+        exit "$fail"
+    - name: Bazel cache report (test shard ${{ matrix.shard }})
+      if: always() && runner.environment != 'github-hosted'
+      shell: bash
+      run: ../.github/scripts/ci_cache_report.sh "test shard ${{ matrix.shard }}" "${{ runner.temp }}/shard-logs"
+    - name: Memory report (after Test)
+      if: always() && matrix.os == 'ubuntu-latest'
+      shell: bash
+      run: .github/scripts/ci_mem_report.sh "after Test"
+    - name: Disk report (after Test)
+      if: always() && matrix.os == 'ubuntu-latest'
+      shell: bash
+      run: .github/scripts/ci_disk_report.sh "after Test"
+    - name: Memory report (before Corpus tests)
+      if: matrix.os == 'ubuntu-latest' && matrix.shard == 15
+      shell: bash
+      run: .github/scripts/ci_mem_report.sh "before Corpus tests"
+    - name: Corpus tests
+      if: matrix.os == 'ubuntu-latest' && matrix.shard == 15
+      shell: bash
+      env:
+        RUNNER_ENVIRONMENT: ${{ runner.environment }}
+      run: |
+        status=0
+        # A Xeon slot has 8 GB: the lone server gets 30% there (heap and workers: the shard's `xeon_heap` and `xeon_worker_mb`).
+        ram='HOST_RAM*.7'
+        [ "$RUNNER_ENVIRONMENT" = github-hosted ] || ram='HOST_RAM*.3'
+        bazel --max_idle_secs=60 test "--local_resources=memory=$ram" //dart/tests/corpus:... || status=$?
+        bazel --max_idle_secs=60 shutdown || echo "::warning::bazel shutdown failed after Corpus tests"
+        exit "$status"
+    - name: Memory report (after Corpus tests)
+      if: always() && matrix.os == 'ubuntu-latest' && matrix.shard == 15
+      shell: bash
+      run: .github/scripts/ci_mem_report.sh "after Corpus tests"
+    - name: Ban-list lint
+      if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
+      shell: bash
+      working-directory: rules_dart/tools
+      run: |
+        status=0
+        bazel --max_idle_secs=60 run //inventory:lint || status=$?
+        bazel --max_idle_secs=60 shutdown || echo "::warning::bazel shutdown failed after the lint"
+        exit "$status"
+    - name: Upload shard logs
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: shard-logs-${{ matrix.os }}-shard-${{ matrix.shard }}
+        path: ${{ runner.temp }}/shard-logs
+        if-no-files-found: warn
+        retention-days: 3
+    - name: PowerShell pub fetch (no host tools)
+      if: matrix.os == 'windows-latest' && matrix.shard == 3
+      working-directory: rules_dart/e2e/pub_fetch_powershell
+      shell: powershell
+      run: |
+        [System.IO.File]::WriteAllText(".bazelversion", "9.3.0`n")
+        bazel --output_base="$env:RUNNER_TEMP/bazel-pwsh" build "--repo_contents_cache=" //...
+        bazel --output_base="$env:RUNNER_TEMP/bazel-pwsh" run "--repo_contents_cache=" //:app
+        bazel --output_base="$env:RUNNER_TEMP/bazel-pwsh" shutdown
+    - name: Restricted-PATH pub fetch equality
+      if: matrix.os == 'ubuntu-latest' && matrix.shard == 3
+      shell: bash
+      run: |
+        ws="${GITHUB_WORKSPACE}/rules_dart"
+        shims="$(mktemp -d)"
+        shutdown_pw() {
+          for ob in "$RUNNER_TEMP/bazel-pw-normal" "$RUNNER_TEMP/bazel-pw-stubbed"; do
+            if [ -d "$ob" ]; then
+              ( cd "$ws/e2e/pub_fetch_powershell" && bazel --max_idle_secs=60 --output_base="$ob" shutdown ) || echo "::warning::bazel shutdown failed for $ob"
+            fi
+          done
+          rm -rf "$shims"
+        }
+        trap shutdown_pw EXIT
+        for tool in find readlink cp rm mv; do
+          printf '#!/bin/sh\necho "blocked: %s must not be used" >&2\nexit 99\n' "$tool" > "$shims/$tool"
+          chmod +x "$shims/$tool"
+        done
+        echo "9.3.0" > "$ws/e2e/pub_fetch_powershell/.bazelversion"
+        ( cd "$ws/e2e/pub_fetch_powershell" && bazel --max_idle_secs=60 --output_base="$RUNNER_TEMP/bazel-pw-normal" build --repo_contents_cache= //... )
+        ( cd "$ws/e2e/pub_fetch_powershell" && bazel --max_idle_secs=60 --output_base="$RUNNER_TEMP/bazel-pw-normal" shutdown )
+        ( cd "$ws/e2e/pub_fetch_powershell" && bazel --max_idle_secs=60 --output_base="$RUNNER_TEMP/bazel-pw-stubbed" build --repo_contents_cache= --repo_env=PATH="$shims:/usr/local/bin:/usr/bin:/bin" //... )
+        ( cd "$ws/e2e/pub_fetch_powershell" && bazel --max_idle_secs=60 --output_base="$RUNNER_TEMP/bazel-pw-stubbed" shutdown )
+        for repo in "ai_rules_dart++pub+dart_pub__characters" "ai_rules_dart++pub+dart_pub__meta" "ai_rules_dart++pub+pub_deps"; do
+          diff -r "$RUNNER_TEMP/bazel-pw-normal/external/$repo" "$RUNNER_TEMP/bazel-pw-stubbed/external/$repo"
+        done
+        test -z "$(find "$RUNNER_TEMP/bazel-pw-stubbed/external/ai_rules_dart++pub+dart_pub__characters" "$RUNNER_TEMP/bazel-pw-stubbed/external/ai_rules_dart++pub+dart_pub__meta" -type l)"
+    - name: Consumer query
+      if: matrix.shard == 1
+      shell: bash
+      run: |
+        archive_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rd_archive.XXXXXX")"
+        archive_override="$archive_dir"
+        if command -v cygpath >/dev/null 2>&1; then
+          archive_dir="$(cygpath -u "$archive_dir")"
+          archive_override="$(cygpath -m "$archive_dir")"
+        fi
+        trap '(cd e2e/smoke 2>/dev/null && bazel shutdown) >/dev/null 2>&1 || true; rm -rf "$archive_dir"' EXIT
+        git archive HEAD | tar -x -C "$archive_dir"
+        echo "9.3.0" > e2e/smoke/.bazelversion
+        (cd e2e/smoke && bazel query --override_module=ai_rules_dart="$archive_override" "@rules_dart//...")
+        # Red path: a package loading a dev-only repository must fail the query.
+        mkdir -p "$archive_dir/dart/tests"
+        printf 'load("@rules_testing//lib:analysis_test.bzl", "analysis_test")\n' > "$archive_dir/dart/tests/BUILD.bazel"
+        rc=0
+        red="$(cd e2e/smoke && bazel query --override_module=ai_rules_dart="$archive_override" "@rules_dart//..." 2>&1)" || rc=$?
+        if [ "$rc" -eq 0 ] || ! printf '%s' "$red" | grep -q 'rules_testing'; then
+          echo "expected the query to fail on the missing @rules_testing repository, exit $rc"
+          printf '%s\n' "$red"
+          exit 1
+        fi
+    - name: Disk report (end of job)
+      if: always() && matrix.os == 'ubuntu-latest'
+      shell: bash
+      run: .github/scripts/ci_disk_report.sh "end of job"
