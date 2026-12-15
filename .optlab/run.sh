@@ -201,6 +201,30 @@ E
   mkdir -p "$SCR/sq-a" "$SCR/sq-b"; cp "$OUT/swift-aq-a.txt" "$SCR/sq-a/aq"; cp "$OUT/swift-aq-b.txt" "$SCR/sq-b/aq"; same "$SCR/sq-a" "$SCR/sq-b" "action graph of the Dart quick start"
   for v in a b; do (cd "$W/s$v" && bazel shutdown); done
 }
+dartexe() { # how the Dart quick start's exe, its link check and its outlines are built here: command lines, runner, and five body edits
+  . "$W/ids"; local d="$W/x" i; qd "$d"
+  (cd "$d" && full dx-build bazel build //:app //:greeter_test)
+  (cd "$d" && bazel aquery 'mnemonic("DartCompile|DartLinkCheck|DartOutlineStable|DartImportCheck", deps(//:app))' --output=text >"$OUT/dx-aquery.txt" 2>&1) || true
+  grep -E '^action|Mnemonic|Command Line|ExecutionInfo|^  Outputs' "$OUT/dx-aquery.txt" | head -60
+  awk '/Mnemonic: DartCompile/{p=1} p&&/Command Line/{getline; for(i=0;i<25;i++){print; if(!getline) break}; p=0}' "$OUT/dx-aquery.txt" | cut -c1-240 | head -60
+  for i in 1 2 3 4 5; do
+    if grep -q Hello "$d/lib/greeter.dart"; then echo "String greet(String name) => 'Hi, \$name! $i';" >"$d/lib/greeter.dart"; else echo "String greet(String name) => 'Hello, \$name! $i';" >"$d/lib/greeter.dart"; fi
+    (cd "$d" && bazel build //:app --execution_log_json_file="$(nat "$OUT/dx-exec-$i.json")" --profile="$(nat "$OUT/dx-$i.gz")" >"$OUT/dx-$i.log" 2>&1) || bad "dx-$i"
+    python3 - "$OUT/dx-exec-$i.json" <<'P'
+import json, sys
+t = open(sys.argv[1]).read()
+dec = json.JSONDecoder(); i = 0; rows = []
+while i < len(t):
+    while i < len(t) and t[i] in " \r\n\t": i += 1
+    if i >= len(t): break
+    o, i = dec.raw_decode(t, i)
+    m = o.get("metrics", {}); tot = m.get("totalTime", "")
+    rows.append((o.get("mnemonic"), o.get("runner"), tot, m.get("processTime", ""), (o.get("progressMessage") or "")[:70]))
+for r in rows: print("  ", *r)
+P
+  done
+  (cd "$d" && bazel shutdown)
+}
 flutter_linux() { flutter_flow linux; }
 flutter_windows() { flutter_flow windows; }
 smoke_() { python3 -m py_compile "$P"; bash -n "$HEAD/.optlab/run.sh"; platform; }
@@ -208,7 +232,7 @@ SMOKE_LIMIT=300 smoke smoke_
 case "$MODE" in
   linux) section dart dart_flow; section flutter flutter_linux ;;
   windows-dart) section dart dart_flow; section links links ;;
-  windows-flutter) section flutter flutter_windows ;;
-  linux-swift) section swift swift ;;
+  windows-flutter) section dartexe dartexe; section flutter flutter_windows ;;
+  linux-swift) section swift swift; section dartexe dartexe ;;
 esac
 finish
