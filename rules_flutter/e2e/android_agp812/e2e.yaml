@@ -8,4 +8,4 @@ commands:
   # needs /dev/kvm).
   - name: test
     run: bazel test //... --test_output=errors
-    min_tests_executed: 4
+    min_tests_executed: 5

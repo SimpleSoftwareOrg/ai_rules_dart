@@ -500,18 +500,24 @@ The versions built and tested in this repository, per Flutter version:
 | Flutter | Android Gradle plugin | Pin command |
 |---|---|---|
 | 3.50 | 9.1.1 (the oldest it accepts) to 9.3.1 (its template's, `e2e/android_template`) | `bazel run //:android_pin` |
-| 3.50 | 8.12.0, with Gradle 9.0.0 and Kotlin 2.2.20 (`e2e/android_agp812`) | `bazel run //:android_pin -- -- -PskipDependencyChecks=true -Pflutter.internal.agpVersion=8.12.0` |
 | 3.47 | 8.11.1 (the oldest it accepts), with Gradle 8.14 and Kotlin 2.2.20 (`e2e/android_agp8`); 9.1.1 (most e2e apps) | `bazel run //:android_pin` |
 | 3.44 | 9.0.1 (its template's, `e2e/oldest_line`) | `bazel run //:android_pin` |
 
-`e2e/android_agp8` and `e2e/android_agp812` are the project `flutter create` wrote with the plugin,
-Gradle and Kotlin versions changed and nothing else: they build debug and release APKs and run the
-debug app on the emulator.
-
+`e2e/android_agp8` is the project `flutter create` wrote with the plugin, Gradle and Kotlin versions
+changed and nothing else: it builds debug and release APKs and runs the debug app on the emulator.
 Plugin 8 on Flutter 3.47 needs nothing: the project of an older `flutter create`, at its versions,
 is pinned and built as it is (the Flutter tool warns that support for them ends soon).
 
-Plugin 8 on Flutter 3.50 needs two Gradle properties at the pin, and no file changes. The Gradle
+**Experimental, not supported: plugin 8 on Flutter 3.50.** It rests on a property internal to
+Flutter, which a later Flutter release can drop, and the pin warns for it. `e2e/android_agp812`
+(plugin 8.12.0, Gradle 9.0.0, Kotlin 2.2.20, Flutter 3.50.1) builds it in CI, as an early warning,
+pinned with:
+
+```
+bazel run //:android_pin -- -- -PskipDependencyChecks=true -Pflutter.internal.agpVersion=8.12.0
+```
+
+It needs two Gradle properties at the pin, and no file changes. The Gradle
 plugin of Flutter 3.50 stops a build below plugin 9.1.1, Gradle 9.3.1 and Kotlin 2.4.10;
 `-PskipDependencyChecks=true` is what `flutter build --android-skip-build-dependency-validation` sets.
 It is also compiled against plugin 9.1.1's API and fails to apply to a plugin 8 build (a
@@ -524,7 +530,7 @@ wins over the app's 2.2.20. `--check` takes the same arguments
 alone and needs neither.
 
 A pin with a plugin outside the tested versions (8.11.1, and 9.0.1 to 9.3.1) is built all the same,
-and Bazel prints, when it reads the pin (8.12.0 too, which stands on the internal property):
+and Bazel prints, when it reads the pin (8.12.0 too, which is experimental):
 
 ```
 android_model: //:android_model.json was pinned with Android Gradle plugin 9.4.0. The build tools of

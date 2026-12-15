@@ -1,7 +1,7 @@
-"""E2e: an app on Android Gradle plugin 8.12.0 (Flutter 3.50.1), built debug and release and run.
+"""E2e, experimental: an app on Android Gradle plugin 8.12.0 (Flutter 3.50.1), built debug and release and run.
 
 The debug and release APKs from the Android project that `flutter create` wrote, at the plugin 8
-versions of MODULE.bazel and pinned past Flutter 3.50's version check (`-PskipDependencyChecks=true`); the debug app installed and run on the emulator (`//:app_test`, Linux
+versions of MODULE.bazel and pinned with two properties for Flutter 3.50's Gradle plugin (MODULE.bazel); the debug app installed and run on the emulator (`//:app_test`, Linux
 only); and the tools' own test on plugin 8's libraries.
 """
 
@@ -55,8 +55,10 @@ flutter_test(
     ],
 )
 
-# `bazel run //:android_pin -- -- -PskipDependencyChecks=true` writes android_model.json: Flutter
-# 3.50's Gradle plugin refuses plugin 8, Gradle 9.0.0 and Kotlin 2.2.20 without the property.
+# `bazel run //:android_pin -- -- -PskipDependencyChecks=true -Pflutter.internal.agpVersion=8.12.0`
+# writes android_model.json. Flutter 3.50's Gradle plugin refuses plugin 8, Gradle 9.0.0 and Kotlin
+# 2.2.20 without the first; without the second, a property internal to Flutter, that plugin is
+# compiled against plugin 9.1.1's API and fails to apply to a plugin 8 build (NoSuchMethodError).
 flutter_android_pin(name = "android_pin")
 
 # `flutter build apk --debug`: `//:android_apk` (`//:android` is the same app as split APKs).

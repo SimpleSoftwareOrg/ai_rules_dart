@@ -1,17 +1,25 @@
-"""E2e test: a whole app on Android Gradle plugin 8.12.0, Gradle 9.0.0 and Kotlin 2.2.20, Flutter 3.50.1.
+"""E2e test, experimental: an app on Android Gradle plugin 8.12.0, Gradle 9.0.0 and Kotlin 2.2.20, Flutter 3.50.1.
 
-The versions of an existing app that moved to Flutter 3.50 without moving its Android build: `flutter
-upgrade` changes none of them. The Gradle plugin of Flutter 3.50 stops such a build (it wants plugin
-9.1.1, Gradle 9.3.1 and Kotlin 2.4.10 or newer); a stock user passes
-`--android-skip-build-dependency-validation`, and the pin passes the Gradle property the flag sets:
+Plugin 8 on Flutter 3.50 is not supported: it rests on a property internal to Flutter, which a later
+release can drop. This workspace builds it in CI as an early warning (the Zulip app of #420 is on
+these versions). The Gradle plugin of Flutter 3.50 stops such a build twice, and the pin passes a
+property for each:
 
-    bazel run //:android_pin -- -- -PskipDependencyChecks=true
+    bazel run //:android_pin -- -- -PskipDependencyChecks=true -Pflutter.internal.agpVersion=8.12.0
 
-`android_model.json` is what that command wrote with stock 3.50.1. The project is what stock 3.50.1
-made (`flutter create --org dev.rdf --platforms=android` and the `integration_test` dev dependency),
-locked by its `pub get`, with three version strings changed: the plugin and Kotlin in
-`android/settings.gradle.kts`, Gradle in the wrapper. The Android build takes `android.jar` and the
-NDK's `llvm-strip` from the Android SDK: `ANDROID_HOME`, passed with `--repo_env`.
+- `skipDependencyChecks`: it wants plugin 9.1.1, Gradle 9.3.1 and Kotlin 2.4.10 or newer; the
+  property is what a stock `--android-skip-build-dependency-validation` sets.
+- `flutter.internal.agpVersion` (internal to Flutter): Flutter's Gradle plugin is compiled against
+  plugin 9.1.1's API by default and fails to apply to a plugin 8 build (`NoSuchMethodError` for
+  `ApplicationExtension.getDefaultConfig()`, in a stock build too); the property compiles it against
+  the app's plugin instead.
+
+`android_model.json` is what that command wrote with stock 3.50.1 (it records Kotlin 2.4.10: the Kotlin
+Gradle plugin Flutter's plugin brings wins). The project is what stock 3.50.1 made (`flutter create
+--org dev.rdf --platforms=android` and the `integration_test` dev dependency), locked by its `pub get`,
+with three version strings changed: the plugin and Kotlin in `android/settings.gradle.kts`, Gradle in
+the wrapper. The Android build takes `android.jar` and the NDK's `llvm-strip` from the Android SDK:
+`ANDROID_HOME`, passed with `--repo_env`.
 """
 
 module(name = "rules_flutter_android_agp812")
