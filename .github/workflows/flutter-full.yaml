@@ -78,6 +78,11 @@ on:
         required: false
         default: all
         type: string
+      trial:
+        description: "Live trial only (branch ci/speed-mac-watch-live): works or red"
+        required: false
+        default: ""
+        type: string
       mac:
         description: "Not for people: the `mac` job of a push run sets it, with `legs`, to run those legs on the Mac mini"
         required: false
@@ -129,7 +134,7 @@ concurrency:
   # gating a release or a merge.
   # Not `github.workflow`: in a call that is the caller's name, and the caller's
   # group is the same string, which GitHub reports as a deadlock.
-  group: Flutter Full-${{ github.event_name == 'push' && 'main-push' || format('{0}{1}', github.head_ref || github.ref, github.ref == 'refs/heads/main' && format('::{0}', github.run_id) || '') }}
+  group: Flutter Full-${{ github.event_name == 'push' && 'main-push' || format('{0}{1}', github.head_ref || github.ref, format('::{0}', github.run_id)) }}
   cancel-in-progress: false
 jobs:
   # Plans the macOS legs of this run (see "WHAT RUNS WHERE" above) and skips what is
@@ -323,7 +328,7 @@ jobs:
   mac:
     name: Mac mini (starts its legs and watches them)
     needs: [dedupe, route]
-    if: needs.dedupe.outputs.count != '0' && contains(needs.route.outputs.runs_on, 'self-hosted')
+    if: needs.dedupe.outputs.count != '0' && (contains(needs.route.outputs.runs_on, 'self-hosted') || inputs.trial != '' && !inputs.mac)
     runs-on: ubuntu-latest
     concurrency:
       # Else only nightly and manual jobs take this group, so a push hardly ever waits for it.
@@ -355,6 +360,7 @@ jobs:
           # A leg takes under 5 minutes there (2026-12-14).
           START_LIMIT: 240
           LEG_LIMIT: 600
+          TRIAL: ${{ inputs.trial }}
         run: exec bash .github/workflows/mac_watch.sh
   e2e-macos-mac:
     name: macOS core (${{ matrix.name }})
@@ -382,7 +388,7 @@ jobs:
         working-directory: rules_flutter
     name: macOS ${{ matrix.tier }} (${{ matrix.name }})
     needs: [dedupe, route]
-    if: needs.dedupe.outputs.count != '0' && !contains(needs.route.outputs.runs_on, 'self-hosted')
+    if: needs.dedupe.outputs.count != '0' && !contains(needs.route.outputs.runs_on, 'self-hosted') && !(inputs.trial != '' && !inputs.mac)
     runs-on: ${{ fromJSON(inputs.mac && '["self-hosted","macOS","ARM64","ai-rules-mac"]' || needs.route.outputs.runs_on) }}
     concurrency:
       # 12 groups. The nightly and an `all` dispatch have more legs: those share, the shortest first.
@@ -431,6 +437,9 @@ jobs:
             *) printf '\n%s\n' "common --sandbox_writable_path=$volume/.TemporaryItems" >> ~/.bazelrc ;;
           esac
           cat ~/.bazelrc
+      - name: Live trial, a red leg
+        if: inputs.mac && inputs.trial == 'red'
+        run: exit 1
       # --test_output=errors so a failure's assertion reaches this log. Without
       # it the output stays in a test.log on the runner and is discarded with
       # the machine.
