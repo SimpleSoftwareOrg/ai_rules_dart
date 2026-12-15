@@ -18,7 +18,7 @@ now() { python3 -c 'import time; print(time.time())'; }
 since() { python3 -c "import time; print('%.2f' % (time.time() - $1))"; }
 say "$(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(xcodebuild -version | tr '\n' ' ')"
 FLAGS=(--repository_cache="$RUNNER_TEMP/rc" --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0 --verbose_failures --color=no --curses=no)
-B() { (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob" "$@"); }
+B() { (cd "$WS"; bazel --output_base="$RUNNER_TEMP/${OBN:-ob}" "$@"); }
 REL=(-c opt --ios_multi_cpus=arm64 //:app_device)
 build() { # LABEL ARGS...
   local label="$1" t0; shift; t0=$(now)
@@ -61,7 +61,7 @@ P
   B shutdown
 }
 rules_rel() {
-  rm -rf "$RUNNER_TEMP/ob"
+  OBN=ob2  # a new output base (the setup's pin check used ob; Bazel's outputs are read-only, so no rm -rf)
   build rel-clean "${REL[@]}"
   python3 "$L/perplugin_ios.py" "$W/x-rel-clean.json" | tee "$OUT/perplugin-rel-clean.md"
   python3 "$L/execlog.py" "$W/x-rel-clean.json" | head -40
@@ -75,7 +75,8 @@ rules_rel() {
   python3 "$L/parts.py" "rules_rel=$(ls -d "$W"/rules-rel/Payload/*.app)" | tee "$OUT/parts-rules-rel.md" | head -70
   (cd "$W"/rules-rel/Payload/*.app && find . -type f -exec stat -f '%z %N' {} + | sort -k2) > "$OUT/files-rules-rel.txt"
 }
-rel_add() { # a plugin added: pubspec, pub get, Flutter's SwiftPM package and Xcode's resolution, the pin, the release build
+rel_add() {
+  OBN=ob2 # a plugin added: pubspec, pub get, Flutter's SwiftPM package and Xcode's resolution, the pin, the release build
   local t0 t1; t1=$(now); cd "$WS"
   python3 "$L/p20.py" add "$WS" battery_plus ^7.0.0
   t0=$(now); last 3 flutter pub get; say "add battery_plus: pub get $(since $t0) s"
