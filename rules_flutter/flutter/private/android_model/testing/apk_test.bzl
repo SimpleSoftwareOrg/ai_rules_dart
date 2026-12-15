@@ -21,6 +21,8 @@ def android_apk_test(
         version_name = None,
         version_code = None,
         badging = [],
+        strings = {},
+        string_files = {},
         signed = True,
         **kwargs):
     """Builds `app`'s APKs and checks them.
@@ -45,6 +47,10 @@ def android_apk_test(
       version_code: the versionCode of the manifest.
       badging: lines that `aapt2 dump badging` must print for the APK, whole, for example
         `application-label:'My App'`: what the merged manifest says.
+      strings: string resources the APK must have, name to a regular expression the whole value of
+        the default configuration must match, as `aapt2 dump resources` prints it.
+      string_files: string resources the APK must have, name to the label of a values file (in this
+        package) that holds the string's value.
       signed: False for a release whose signing configuration is not the debug one: the build must
         leave it unsigned.
       **kwargs: common test attributes.
@@ -74,6 +80,11 @@ def android_apk_test(
         args += ["--version-code", str(version_code)]
     for line in badging:
         args += ["--badging", _quoted(line)]
+    for rname, pattern in strings.items():
+        args += ["--string", _quoted("%s=%s" % (rname, pattern))]
+    for rname, values in string_files.items():
+        data.append(values)
+        args += ["--string-file", "%s=$(rootpath %s)" % (rname, values)]
     if not signed:
         args += ["--signed", "false"]
     java_test(

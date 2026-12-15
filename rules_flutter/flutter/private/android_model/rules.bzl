@@ -646,6 +646,37 @@ rdf_symbols = rule(
     },
 )
 
+def _rdf_crashlytics_id_impl(ctx):
+    outputs = []
+    args = _tool_args(ctx, "crashlyticsid")
+    args.add("--application-id", ctx.attr.application_id)
+    args.add("--mapping", ctx.file.mapping)
+    if ctx.attr.out:
+        out = ctx.actions.declare_file(ctx.attr.out)
+        args.add("--out", out)
+        outputs.append(out)
+    if ctx.file.src:
+        out = ctx.actions.declare_file(ctx.label.name + ".ap_")
+        args.add("--patch-in", ctx.file.src)
+        args.add("--patch-out", out)
+        outputs.append(out)
+    inputs = [ctx.file.mapping] + ([ctx.file.src] if ctx.file.src else [])
+    _tool(ctx, args, inputs, outputs, "RdfCrashlyticsId", "Crashlytics mapping file id %{label}")
+    return [DefaultInfo(files = depset(outputs))]
+
+rdf_crashlytics_id = rule(
+    doc = """The Crashlytics mapping file id of a release, a hash of R8's mapping file: as a values file
+(`out`), or written over the placeholder in the resource table of a resource archive (`src`).""",
+    implementation = _rdf_crashlytics_id_impl,
+    attrs = {
+        "application_id": attr.string(mandatory = True),
+        "mapping": attr.label(allow_single_file = True, mandatory = True, doc = "The mapping file of the release."),
+        "out": attr.string(doc = "The values file to write, in a `values` directory."),
+        "src": attr.label(allow_single_file = True, doc = "A resource archive whose table holds the placeholder."),
+        "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+    },
+)
+
 def _rdf_r_jar_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".jar")
     args = _tool_args(ctx, "rjar")

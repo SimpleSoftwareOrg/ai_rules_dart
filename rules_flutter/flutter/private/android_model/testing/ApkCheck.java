@@ -4,7 +4,7 @@
 //   ApkCheck --apk app.apk [--split name=split.apk ...] [--class Lpkg/Name; ...] [--no-class ...]
 //            [--entry path ...] [--no-entry glob ...] [--split-class name=Lpkg/Name; ...]
 //            [--version-name 1.0.0] [--version-code 4] [--badging "application-label:'Name'" ...]
-//            [--aapt2 path]
+//            [--string name=regex ...] [--string-file name=values.xml ...] [--aapt2 path]
 //   ApkCheck --bundle app.aab [--entry path ...] [--no-entry glob ...] [--version-name 1.0.0]
 //            [--version-code 4] [--aapt2 path] [--signed false]
 package rules_flutter.android.testing;
@@ -156,6 +156,38 @@ public final class ApkCheck {
       checkVersion(opt, badging, apk.path);
       // A line of the badging, as aapt2 prints it (`application-label:'Name'`), checks what the merged manifest says.
       for (String line : opt.getOrDefault("--badging", List.of())) check(badging.lines().anyMatch(line::equals), apk.path + " has no badging line " + line + ":\n" + badging);
+    }
+
+    if (opt.containsKey("--string") || opt.containsKey("--string-file")) {
+      // A string resource of the default configuration, as `aapt2 dump resources` prints it: the line
+      // `resource 0x7f... string/<name>`, then its values, `() "<value>"` for the default one.
+      Process p = new ProcessBuilder(opt.get("--aapt2").get(0), "dump", "resources", apk.path).redirectErrorStream(true).start();
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      p.getInputStream().transferTo(out);
+      p.waitFor();
+      List<String> lines = out.toString(StandardCharsets.UTF_8).lines().toList();
+      List<String> wanted = new ArrayList<>(opt.getOrDefault("--string", List.of()));
+      for (String s : opt.getOrDefault("--string-file", List.of())) {
+        // The value a values file gives the string, exactly.
+        String[] kv = s.split("=", 2);
+        String xml = new String(java.nio.file.Files.readAllBytes(Paths.get(kv[1])), StandardCharsets.UTF_8);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<string name=\"" + java.util.regex.Pattern.quote(kv[0]) + "\"[^>]*>([^<]*)</string>").matcher(xml);
+        check(m.find(), kv[1] + " has no string " + kv[0]);
+        wanted.add(kv[0] + "=" + java.util.regex.Pattern.quote(m.find(0) ? m.group(1) : ""));
+      }
+      for (String s : wanted) {
+        String[] kv = s.split("=", 2);
+        String value = null;
+        for (int i = 0; i < lines.size() && value == null; i++) {
+          if (!lines.get(i).trim().matches("resource 0x[0-9a-f]+ string/" + java.util.regex.Pattern.quote(kv[0]))) continue;
+          for (int j = i + 1; j < lines.size() && !lines.get(j).trim().startsWith("resource "); j++) {
+            String v = lines.get(j).trim();
+            if (v.startsWith("() \"") && v.endsWith("\"")) value = v.substring(4, v.length() - 1);
+          }
+        }
+        check(value != null, "string resource " + kv[0] + " is not in " + apk.path);
+        if (value != null) check(value.matches(kv[1]), "string resource " + kv[0] + " of " + apk.path + " is \"" + value + "\", which does not match " + kv[1]);
+      }
     }
 
     // The splits: together the same app; each project's code in its own split.

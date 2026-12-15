@@ -178,6 +178,9 @@ ext.rdfKnownPlugins = [
   // strategy `AUTO` or `AUTO_OFFSET` it sets the variants' versionCode from what Google Play has, at
   // build time: the pin refuses that (see rdfPlayVersionCode).
   'com.github.triplet.gradle.play.PlayPublisherPlugin',
+  // Firebase Crashlytics (`com.google.firebase.crashlytics`, 3.x): its one resource, the mapping file id,
+  // is written by the build (see `crashlytics` of an app variant); its upload tasks are not run.
+  'com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin',
 ]
 
 def rdfPluginMatches(List list, String cls) {
@@ -287,6 +290,20 @@ def rdfPlayVersionCode(Object p) {
     if (s instanceof org.gradle.api.provider.Provider) s = rdfTry({ s.getOrNull() })
     s == null ? '' : s.toString()
   }.findAll { it.toUpperCase().startsWith('AUTO') }.unique()
+}
+
+// What the Crashlytics Gradle plugin does for an app variant, as the plugin reads its own variant
+// extension (3.x): the mapping file is uploaded when `mappingFileUploadEnabled` says so, by default
+// when the variant is minified; native symbols when `nativeSymbolUploadEnabled` says so (off by default).
+// Without upload the plugin writes a blank mapping file id. Null when the plugin is not applied.
+def rdfCrashlytics(Object p, Object v, boolean minify) {
+  def plugin = rdfTry({ p.plugins.findPlugin('com.google.firebase.crashlytics') })
+  if (plugin == null) return null
+  def ext = rdfTry({ v.getExtension(plugin.class.classLoader.loadClass('com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsVariantExtension')) })
+  return new TreeMap([
+    mapping_file_upload: rdfTry({ ext?.mappingFileUploadEnabled?.getOrElse(minify) }, minify) == true,
+    native_symbol_upload: rdfTry({ ext?.nativeSymbolUploadEnabled?.getOrElse(false) }, false) == true,
+  ])
 }
 
 def rdfRel(Object f, Map roots) {
@@ -843,6 +860,14 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         vj.bundle.native_debug_symbols = level.toString().toLowerCase()
         if (rdfTry({ v.outputs.size() }, 1) > 1)
           problems << "project ${p.path}, variant ${v.name}: several outputs (APK splits by ABI or density)"
+        def crashlytics = rdfCrashlytics(p, v, vj.minify == true)
+        if (crashlytics != null) {
+          vj.crashlytics = crashlytics
+          // The build ids of the native libraries (`build_ids_*` resources) are written only for the
+          // symbol upload, which the rules do not do.
+          if (crashlytics.native_symbol_upload)
+            problems << "project ${p.path}, variant ${v.name}: Firebase Crashlytics' nativeSymbolUploadEnabled is on, and the rules do not write the build ids of native libraries it needs; turn it off for the variants a Bazel build makes"
+        }
       }
       vj.min_sdk = rdfVersionNum(rdfTry({ v.minSdk }) ?: rdfTry({ v.minSdkVersion }))
       vj.target_sdk = rdfVersionNum(rdfTry({ v.targetSdk }) ?: rdfTry({ v.targetSdkVersion }))

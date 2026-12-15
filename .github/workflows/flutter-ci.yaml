@@ -1286,6 +1286,12 @@ jobs:
             folders: e2e/android_gradle_fallback e2e/android_agp812
             emulator: true
             timeout: 40
+          # An app with Firebase Crashlytics, its debug app run on the emulator.
+          - leg: gradle models 11
+            shard: android-models-7
+            folders: e2e/android_crashlytics
+            emulator: true
+            timeout: 40
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
       DISK_CACHE_SHARD: linux-${{ matrix.shard }}
