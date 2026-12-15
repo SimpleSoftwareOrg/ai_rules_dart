@@ -778,6 +778,10 @@ flutter_assets_tool(
     visibility = ["//visibility:public"],
 )
 
+# The release `gen_snapshot`, the product platform dill, the desktop engine and the
+# Linux sysroot come from the lazy sub-toolchains below (`aot_toolchain`,
+# `product_tools_toolchain`, `desktop_engine_toolchain`), which only the rules
+# that use them declare: a widget test fetches none of them.
 flutter_toolchain(
     name = "flutter_toolchain",
 {const_finder_attr}    dart = "dart-sdk/bin/{dart_bin}",
@@ -789,25 +793,18 @@ flutter_toolchain(
     dartaotruntime = "dart-sdk/bin/{dartaotruntime_bin}",
     dart_toolchain = ":dart_toolchain",
     assets_tool = ":assets_tool",
-{engine_library_attr}
     engine_revision = "{engine_revision}",
     flutter_tester = "host-tools/flutter_tester{exe_suffix}",
     font_subset = ":font-subset-tools/font-subset{exe_suffix}",
     frontend_server = "host-tools/frontend_server_aot.dart.snapshot",
-    gen_snapshot = select({{
-        "@rules_flutter//flutter/private:dbg": "host-tools/gen_snapshot{exe_suffix}",{profile_gen_snapshot_select_arm}
-        "//conditions:default": ":gen_snapshot_release",
-    }}),
     icu_data = "host-tools/icudtl.dat",
     impellerc = "host-tools/impellerc{exe_suffix}",
-{linux_sysroot_attr}
     material_icons_font = ":material-fonts/MaterialIcons-Regular.otf",
     vm_isolate_snapshot = "host-tools/vm_isolate_snapshot.bin",
     isolate_snapshot = "host-tools/isolate_snapshot.bin",
     shader_lib = ":shader_lib_files",
     patched_sdk = ":patched_sdk",
     platform_kernel_dill = "patched-sdk/flutter_patched_sdk/platform_strong.dill",
-    platform_kernel_dill_product = ":patched-sdk-product/flutter_patched_sdk_product/platform_strong.dill",
     version = "{flutter_version}",
     visibility = ["//visibility:public"],
 )

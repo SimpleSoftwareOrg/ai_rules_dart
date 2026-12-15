@@ -444,7 +444,7 @@ def _primary_toolchain_host_test_impl(ctx):
     probe = tut[_PrimaryToolchainProbeInfo]
     sdk_info = probe.sdk_info
 
-    asserts.true(env, sdk_info.gen_snapshot != None, "Expected primary toolchain gen_snapshot to be populated")
+    asserts.true(env, sdk_info.gen_snapshot == None, "Expected the primary toolchain to leave gen_snapshot to the aot sub-toolchain")
     asserts.equals(
         env,
         sdk_info.line.icon_tree_shaker == "const_finder",
@@ -452,13 +452,11 @@ def _primary_toolchain_host_test_impl(ctx):
         "Expected primary toolchain const_finder to be populated exactly on a line whose icon tree shaker runs it",
     )
     asserts.true(env, sdk_info.font_subset != None, "Expected primary toolchain font_subset to be populated")
-    asserts.true(env, sdk_info.platform_kernel_dill_product != None, "Expected primary toolchain platform_kernel_dill_product to be populated")
+    asserts.true(env, sdk_info.platform_kernel_dill_product == None, "Expected the primary toolchain to leave platform_kernel_dill_product to the product-tools sub-toolchain")
     asserts.true(env, sdk_info.material_icons_font != None, "Expected primary toolchain material_icons_font to be populated")
-    asserts.true(env, sdk_info.engine_library != None, "Expected primary toolchain engine_library to be populated on desktop host")
-    if probe.is_linux:
-        asserts.true(env, sdk_info.linux_sysroot != None, "Expected primary toolchain linux_sysroot to be populated on Linux host")
-    if sdk_info.gen_snapshot != None:
-        asserts.equals(env, sdk_info.gen_snapshot.path, probe.gen_snapshot_var, "Expected $(GEN_SNAPSHOT) to expand to gen_snapshot path")
+    asserts.true(env, sdk_info.engine_library == None, "Expected the primary toolchain to leave engine_library to the desktop-engine sub-toolchain")
+    asserts.true(env, sdk_info.linux_sysroot == None, "Expected the primary toolchain to leave linux_sysroot to the desktop-engine sub-toolchain")
+    asserts.equals(env, "", probe.gen_snapshot_var, "Expected $(GEN_SNAPSHOT) to be empty on the host toolchain")
     return analysistest.end(env)
 
 _primary_toolchain_host_test = analysistest.make(_primary_toolchain_host_test_impl)
