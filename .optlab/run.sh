@@ -163,13 +163,28 @@ flutter_flow() { # OS
   (cd "$d" && bazel clean); st "$d" f7-clean-build build //:my_app_$os //:widget_test
   (cd "$d" && bazel shutdown)
 }
+links() { # Windows: Bazel's default (copies, a runfiles manifest only) against what rules_flutter's README asks for, real symlinks and runfiles trees
+  . "$W/ids"; local v
+  for v in a b; do qd "$W/l$v"; done
+  printf 'startup --windows_enable_symlinks\ncommon --enable_runfiles\n' >>"$W/lb/.bazelrc"; cat "$W/lb/.bazelrc"
+  for v in a b; do (cd "$W/l$v" && full "links-warm-$v" bazel test //... --test_output=errors); done
+  apart "$W/la" "$W/lb"
+  ab --name "Windows, Dart quick start: the test again (--nocache_test_results); A Bazel's default, B symlinks and runfiles trees" --pairs 8 --warmup 1 \
+    --a "cd $W/la && bazel test //... --nocache_test_results" --b "cd $W/lb && bazel test //... --nocache_test_results"
+  cat >"$W/edit.sh" <<'E'
+f="$1/lib/greeter.dart"; if grep -q Hello "$f"; then echo "String greet(String name) => 'Hi, \$name!';" >"$f"; sed -i "s/Hello, x/Hi, x/" "$1/test/greeter_test.dart"; else echo "String greet(String name) => 'Hello, \$name!';" >"$f"; sed -i "s/Hi, x/Hello, x/" "$1/test/greeter_test.dart"; fi
+E
+  ab --name "Windows, Dart quick start: body edit, then the test; A Bazel's default, B symlinks and runfiles trees" --pairs 6 --warmup 1 \
+    --prep-a "bash $W/edit.sh $W/la" --prep-b "bash $W/edit.sh $W/lb" --a "cd $W/la && bazel test //..." --b "cd $W/lb && bazel test //..."
+  for v in a b; do (cd "$W/l$v" && bazel shutdown); done
+}
 flutter_linux() { flutter_flow linux; }
 flutter_windows() { flutter_flow windows; }
 smoke_() { python3 -m py_compile "$P"; bash -n "$HEAD/.optlab/run.sh"; platform; }
 SMOKE_LIMIT=300 smoke smoke_
 case "$MODE" in
   linux) section dart dart_flow; section flutter flutter_linux ;;
-  windows-dart) section dart dart_flow ;;
+  windows-dart) section dart dart_flow; section links links ;;
   windows-flutter) section flutter flutter_windows ;;
 esac
 finish
