@@ -246,6 +246,42 @@ def tools_pin_dart_problem(pin_dart_version, dart_version):
         return ""
     return "the tools pin's module_compiler is for Dart %s, but this Flutter SDK has Dart %s." % (pin_dart_version, dart_version)
 
+def tools_pin_revision_problem(pin_revision, revision):
+    """What is wrong when a pin's module compiler is from another Dart commit, or "".
+
+    The version alone does not tell two builds of one Dart version apart; the
+    SDK's `revision` file does, and the pin's archive is that commit's.
+
+    Args:
+      pin_revision: `module_compiler.revision` of the pin.
+      revision: The content of the SDK's `dart-sdk/revision` file, or None
+        when the SDK has none.
+
+    Returns:
+      The problem as a sentence, or "".
+    """
+    if revision == None:
+        return "the tools pin's module_compiler is for Dart revision %s, but this Flutter SDK's Dart SDK has no `revision` file to check it against." % pin_revision
+    if pin_revision == revision:
+        return ""
+    return "the tools pin's module_compiler is for Dart revision %s, but this Flutter SDK's Dart SDK is revision %s." % (pin_revision, revision)
+
+def tools_pin_label_problem(repo_name, is_root):
+    """What is wrong with where a `tools_pin` label is set and points, or "".
+
+    Args:
+      repo_name: `Label.repo_name` of the pin file: "" for the main repository.
+      is_root: Whether the tag that names it is the root module's.
+
+    Returns:
+      The problem as a sentence, or "".
+    """
+    if not is_root:
+        return "only the root module can set tools_pin; a dependency cannot pin tools for the workspace that uses it."
+    if repo_name:
+        return "the tools pin must be a file of the root module's own repository, not of @%s." % repo_name
+    return ""
+
 def asset_tool_pin_json(asset_tool):
     """The `asset_tool` part as JSON, for a repository rule's attribute.
 

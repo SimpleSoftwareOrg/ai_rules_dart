@@ -63,7 +63,7 @@ load("//flutter/private:swiftpm_binary_repo.bzl", "swiftpm_binary_target")
 load("//flutter/private:swiftpm_package.bzl", "swiftpm_package")
 load("//flutter/private:swiftpm_resolved.bzl", "check_swiftpm_config_present", "check_swiftpm_dicts", "classify_swiftpm_pin", "pub_spoke_swiftpm_attrs", "read_swiftpm_pins", "swiftpm_spoke_attrs")
 load("//flutter/private:toolchain_selection.bzl", "select_toolchain_source")
-load("//flutter/private:tools_pin.bzl", "asset_tool_pin_json", "parse_tools_pin", "tools_pin_version_problem")
+load("//flutter/private:tools_pin.bzl", "asset_tool_pin_json", "parse_tools_pin", "tools_pin_label_problem", "tools_pin_version_problem")
 load("//flutter/private:versions.bzl", "custom_engine_base_url", "custom_source_url", "flutter_source_sha256", "merge_custom_versions", "unknown_version_message")
 load("//flutter/private:xtool_darwin_sdk_repo.bzl", "resolve_darwin_sdk_from_modules")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model", "locked_plugin_versions", "plugin_version_problems")
@@ -314,14 +314,18 @@ def _read_tools_pin(module_ctx, label, where):
 def _version_tools_pins(module_ctx, custom_tags):
     """The tools pin of each `flutter.version` that names one, by version.
 
-    Only the root module registers versions (`merge_custom_versions`); its
-    pins are checked here against their version, which is known.
+    Only the root module registers versions (`merge_custom_versions`), and
+    only it can name a pin, a file of its own repository; its pins are checked
+    here against their version, which is known.
     """
     pins = {}
     for tag in custom_tags:
-        if tag.tools_pin == None or not tag.is_root:
+        if tag.tools_pin == None:
             continue
         where = "flutter.version(version = \"{}\") tools_pin {}".format(tag.version, tag.tools_pin)
+        problem = tools_pin_label_problem(tag.tools_pin.repo_name, tag.is_root)
+        if problem:
+            fail("{}: {}".format(where, problem))
         pin = _read_tools_pin(module_ctx, tag.tools_pin, where)
         problem = tools_pin_version_problem(tag.version, pin.asset_tool.api)
         if problem:
@@ -360,7 +364,7 @@ def _module_compiler_pin(name, tools_pin):
         url = part.url,
         strip_prefix = part.strip_prefix,
     )
-    return struct(repo = repo, dart_version = part.dart_version, where = tools_pin.where)
+    return struct(repo = repo, dart_version = part.dart_version, revision = part.revision, where = tools_pin.where)
 
 def _asset_tool_pin_attrs(tools_pin):
     """The `flutter_assets_tool_repo` attributes of a tools pin."""
@@ -424,6 +428,10 @@ def _collect_registrations(modules):
                 fail("flutter.toolchain(local_path = ...) is mutually exclusive with downloading: set exactly one of local_path and flutter_version.")
             if not toolchain.local_path and not toolchain.flutter_version:
                 fail("flutter.toolchain() needs exactly one of flutter_version and local_path.")
+            if toolchain.tools_pin != None:
+                problem = tools_pin_label_problem(toolchain.tools_pin.repo_name, mod.is_root)
+                if problem:
+                    fail("flutter.toolchain(name = \"{}\") tools_pin {}: {}".format(toolchain.name, toolchain.tools_pin, problem))
             if toolchain.tools_pin != None and not toolchain.local_path:
                 fail((
                     "flutter.toolchain(name = \"{}\") sets tools_pin without local_path: a downloaded " +

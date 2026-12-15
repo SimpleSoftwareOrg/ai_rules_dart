@@ -221,7 +221,9 @@ with the release's stock SDK extracted:
 The checks:
 
 - Only the root module sets `tools_pin` (it sets `flutter.version` and
-  `local_path` alone), and on `flutter.toolchain` only with `local_path`.
+  `local_path` alone), and on `flutter.toolchain` only with `local_path`. The
+  file must be one of the root module's own repository: a label into another
+  repository fails.
 - A listed release is never replaced by a pin: a pin for one fails, naming
   the version. A local SDK's version is read when its repositories are
   fetched, so that is where its pin is checked.
@@ -229,7 +231,9 @@ The checks:
   table above), and `api` must be that line's. A newer line fails with
   `Flutter line 3.53 is new: this version of rules_flutter does not support
   it`: its `flutter_tools` may take calls the asset tool does not know.
-- `module_compiler.dart_version` must be the release's own Dart version.
+- `module_compiler.dart_version` must be the release's own Dart version, and
+  `module_compiler.revision` its Dart SDK's `revision` file. Both are checked
+  when the SDK's repositories are fetched, before anything is built.
 - A file with a missing field, an unknown key or a malformed checksum fails
   when the module extension reads it, naming the field.
 

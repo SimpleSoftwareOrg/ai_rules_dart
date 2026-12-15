@@ -21,7 +21,7 @@ visibility("public")
 
 declare_dart_sdk_toolchains = _declare_dart_sdk_toolchains
 
-# The source closure of the module compiler of a Dart SDK version that
+# Experimental. The source closure of the module compiler of a Dart SDK version that
 # `MODULE_COMPILER_SOURCES` does not list, from a row the caller gives; its
 # `:sources` goes to `declare_dart_sdk_toolchains(module_compiler_sources = ...)`.
 dart_module_compiler_sources = _dart_module_compiler_sources

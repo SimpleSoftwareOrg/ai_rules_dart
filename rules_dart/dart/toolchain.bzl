@@ -536,7 +536,7 @@ def declare_dart_sdk_toolchains(
             uses its module compiler instead of building `:module_compiler`,
             whose sources are not fetched, and carries its AOT snapshot
             tools. None builds them from source.
-        module_compiler_sources: Label of the `:sources` target of a
+        module_compiler_sources: Experimental. Label of the `:sources` target of a
             `dart_module_compiler_sources` repository (`//dart:repositories.bzl`):
             the source closure of the module compiler for a `version` that
             `MODULE_COMPILER_SOURCES` does not list. A row of that table wins:

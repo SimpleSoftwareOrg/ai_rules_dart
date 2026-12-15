@@ -117,7 +117,7 @@ def _given_sources_repo_impl(repository_ctx):
 
 dart_module_compiler_sources = repository_rule(
     _given_sources_repo_impl,
-    doc = """Fetches the source closure the module compiler of one Dart SDK version is built from, from a row its caller gives.
+    doc = """Experimental. Fetches the source closure the module compiler of one Dart SDK version is built from, from a row its caller gives.
 
 The fields are those of a row of `MODULE_COMPILER_SOURCES`
 (`@rules_dart//dart/private:module_compiler_versions.bzl`), for an SDK version

@@ -8,7 +8,9 @@ load(
     "asset_tool_pin_json",
     "parse_tools_pin",
     "tools_pin_dart_problem",
+    "tools_pin_label_problem",
     "tools_pin_problem",
+    "tools_pin_revision_problem",
     "tools_pin_version_problem",
 )
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
@@ -104,6 +106,12 @@ def _messages_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, "", tools_pin_dart_problem("3.13.4", "3.13.4"))
     asserts.true(env, "for Dart 3.13.4, but this Flutter SDK has Dart 3.13.7" in tools_pin_dart_problem("3.13.4", "3.13.7"))
+    asserts.equals(env, "", tools_pin_revision_problem("b" * 40, "b" * 40))
+    asserts.true(env, "is revision " + "c" * 40 in tools_pin_revision_problem("b" * 40, "c" * 40), "another Dart commit is refused")
+    asserts.true(env, "no `revision` file" in tools_pin_revision_problem("b" * 40, None), "an SDK without a revision is refused")
+    asserts.equals(env, "", tools_pin_label_problem("", True))
+    asserts.true(env, "not of @other+" in tools_pin_label_problem("other+", True), "a file of another repository is refused")
+    asserts.true(env, "only the root module" in tools_pin_label_problem("", False), "a dependency's pin is refused")
     message = no_asset_tool_pin_error("//:app", "3.47.5")
     asserts.true(env, "`tools_pin`" in message, "the missing-pin error names the attribute")
     asserts.true(env, "\"Tools pin\"" in message, "and the section of the docs")

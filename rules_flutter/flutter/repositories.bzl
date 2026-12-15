@@ -39,7 +39,7 @@ load("//flutter/private:pub_lock_sdks.bzl", "version_below_lower_bound")
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
 load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
 load("//flutter/private:toolchains_repo.bzl", "CROSS_COMPILATION_PAIRS", "DESKTOP_CROSS_PAIRS", "HOST_PLATFORMS", "flutter_toolchains_repo")
-load("//flutter/private:tools_pin.bzl", "tools_pin_dart_problem")
+load("//flutter/private:tools_pin.bzl", "tools_pin_dart_problem", "tools_pin_revision_problem")
 load("//flutter/private:versions.bzl", "FLUTTER_VERSIONS", "LINUX_SYSROOT_CHECKSUMS", "flutter_artifact_sha256", "flutter_source_sha256", "unknown_version_message")
 load("//flutter/private:xtool_darwin_sdk_repo.bzl", "validate_darwin_sdk_config", "xtool_darwin_sdk_repo")
 
@@ -159,7 +159,7 @@ def _flutter_engine_artifacts_local_impl(repository_ctx):
     if repository_ctx.attr.module_compiler_repo:
         local_dart_version = sdk_root.get_child("bin/cache/dart-sdk/version")
         if local_dart_version.exists:
-            _check_module_compiler_pin(repository_ctx, repository_ctx.read(local_dart_version).strip())
+            _check_module_compiler_pin(repository_ctx, repository_ctx.read(local_dart_version).strip(), sdk_root.get_child("bin/cache/dart-sdk"))
 
     # A lock resolved by a newer Flutter than the local SDK cannot compile
     # what it pins. Download mode checks the floor at extension evaluation;
@@ -233,15 +233,21 @@ def _flutter_engine_artifacts_local_impl(repository_ctx):
     )
     return download_mode_metadata(repository_ctx)
 
-def _check_module_compiler_pin(repository_ctx, dart_version):
+def _check_module_compiler_pin(repository_ctx, dart_version, dart_sdk):
     """Fails when the tools pin's module compiler is for another Dart than the SDK's.
 
     Checked as soon as the SDK's Dart version is known, before anything else
-    of the SDK is fetched or linked.
+    of the SDK is fetched or linked: first the version, then the commit
+    (`dart_sdk`'s `revision` file), so a mismatch fails at fetch, not when a
+    module compiled by the wrong compiler is loaded.
     """
     if not repository_ctx.attr.module_compiler_repo:
         return
     problem = tools_pin_dart_problem(repository_ctx.attr.module_compiler_dart_version, dart_version)
+    if not problem:
+        revision_file = dart_sdk.get_child("revision")
+        revision = repository_ctx.read(revision_file).strip() if revision_file.exists else None
+        problem = tools_pin_revision_problem(repository_ctx.attr.module_compiler_revision, revision)
     if problem:
         fail("{}: {} Correct the pin's module_compiler part.".format(repository_ctx.attr.tools_pin, problem))
 
@@ -298,7 +304,7 @@ def _flutter_engine_artifacts_impl(repository_ctx):
     if not dart_version_path.exists:
         fail("dart-sdk/version is missing from the Dart SDK archive for {}; cannot declare its Dart toolchain".format(platform))
     dart_version = repository_ctx.read(dart_version_path).strip()
-    _check_module_compiler_pin(repository_ctx, dart_version)
+    _check_module_compiler_pin(repository_ctx, dart_version, repository_ctx.path("dart-sdk"))
 
     # 2. Download host tools (frontend_server, flutter_tester, icudtl.dat, impellerc, debug gen_snapshot).
     host_tools_path = host_artifacts_path(platform)
@@ -959,6 +965,11 @@ flutter_engine_artifacts = repository_rule(
                   "it must be the bundled Dart SDK's.",
             default = "",
         ),
+        "module_compiler_revision": attr.string(
+            doc = "The Dart commit of the tools pin's `module_compiler` part; " +
+                  "it must be the bundled Dart SDK's (its `revision` file).",
+            default = "",
+        ),
         "tools_pin": attr.string(
             doc = "What names the tools pin in a message (its tag and label).",
             default = "",
@@ -1151,6 +1162,7 @@ def _module_compiler_pin_attrs(module_compiler_pin):
     return {
         "module_compiler_repo": module_compiler_pin.repo,
         "module_compiler_dart_version": module_compiler_pin.dart_version,
+        "module_compiler_revision": module_compiler_pin.revision,
         "tools_pin": module_compiler_pin.where,
     }
 
