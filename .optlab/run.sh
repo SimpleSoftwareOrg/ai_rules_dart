@@ -113,31 +113,22 @@ for f in sorted(glob.glob(f"{sys.argv[1]}/*.json")):
 Q
 }
 
-nomain() { # lib/main.dart goes (its code moves to lib/app.dart): only the app's own entry point is left, as with flavored entry files
-  cd "$W"; git mv -f lib/main.dart lib/app.dart 2> /dev/null || mv lib/main.dart lib/app.dart
-  sed -i "s#import 'main.dart' as app;#import 'app.dart' as app;#" lib/main_dev.dart; grep -n import lib/main_dev.dart; ls lib
-}
-DIAG=("lib/diag.dart:String flavorAsset = '?';:String flavorAsset = '?'; // edited")
-r2_t() { wait_setup; xvfb; cd "$W"
-  python3 "$L/devprobe.py" "$D" fdev-linux-t desk "$W" "${DIAG[@]}" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux -t lib/main_dev.dart; }
-r2_tf() { wait_setup; xvfb; cd "$W"
-  python3 "$L/devprobe.py" "$D" fdev-linux-t-flavor desk "$W" "${DIAG[@]}" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux -t lib/main_dev.dart --flavor dev; }
-r2_web_t() { wait_setup; cd "$W"
-  python3 "$L/devprobe.py" "$D" fdev-web-t web "$W" -- "${FD[@]}" --bazel-target=//:app_flutter --bazel-flutter="$F" -d web-server --web-port 8305 --web-hostname 127.0.0.1 -t lib/main_dev.dart; }
-r2_nomain_desk() { wait_setup; xvfb; nomain; cd "$W"
-  python3 "$L/devprobe.py" "$D" fdev-linux-nomain desk "$W" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux; }
-r2_nomain_web() { wait_setup; cd "$W"
-  python3 "$L/devprobe.py" "$D" fdev-web-nomain web "$W" -- "${FD[@]}" --bazel-target=//:app_flutter --bazel-flutter="$F" -d web-server --web-port 8306 --web-hostname 127.0.0.1; }
-r2_ide2() { wait_setup > /dev/null; cd "$W"; last 5 bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app_linux --bazel-flutter="$F" || true
-  cat .vscode/launch.json 2> /dev/null | head -40; grep -o 'filePath" value="[^"]*"' .run/*.xml 2> /dev/null || true; }
+AEDIT=("assets/a.txt:asset a:asset A2")
+r3_fdev_desk() { wait_setup; xvfb; cd "$W"
+  SHOT=1 python3 "$L/devprobe.py" "$D" fdev-linux-asset desk "$W" "${AEDIT[@]}" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
+  find "$W/build" -maxdepth 3 2> /dev/null | head -20 || true; }
+r3_stock_desk() { wait_setup; xvfb; cd "$ST"
+  SHOT=1 python3 "$L/devprobe.py" "$D" stock-linux-asset desk "$ST" "${AEDIT[@]}" -- flutter run -d linux --flavor dev "${STOCK[@]}"; }
+r3_fdev_web() { wait_setup; cd "$W"
+  python3 "$L/devprobe.py" "$D" fdev-web-asset web "$W" "${AEDIT[@]}" -- "${FD[@]}" --bazel-target=//:app_flutter --bazel-flutter="$F" -d web-server --web-port 8307 --web-hostname 127.0.0.1 -t lib/main_dev.dart; }
+r3_stock_web() { wait_setup; cd "$ST"
+  python3 "$L/devprobe.py" "$D" stock-web-asset web "$ST" "${AEDIT[@]}" -- flutter run -d web-server --web-port 8308 --web-hostname 127.0.0.1 "${STOCK[@]}"; }
 
 smoke check
-SECTION_LIMIT=420 section t r2_t
-SECTION_LIMIT=420 section tf r2_tf
-SECTION_LIMIT=360 section webt r2_web_t
-SECTION_LIMIT=300 section ide r2_ide2
-SECTION_LIMIT=360 section nomaindesk r2_nomain_desk
-SECTION_LIMIT=360 section nomainweb r2_nomain_web nomaindesk
+SECTION_LIMIT=420 section fdesk r3_fdev_desk
+SECTION_LIMIT=300 section sdesk r3_stock_desk
+SECTION_LIMIT=300 section fweb r3_fdev_web
+SECTION_LIMIT=300 section sweb r3_stock_web
 section summary summary
 (cd "$W" && bazel shutdown) || true
 finish

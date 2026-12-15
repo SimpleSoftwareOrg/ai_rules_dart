@@ -17,7 +17,7 @@ def finish():
     json.dump(r, open(f"{out}/{name}.json", "w"), indent=1)
     print(f"## {name} ({mode})")
     for k, v in r.items():
-        if k != "phases": print(f"  {k}: {str(v)[:600]}")
+        if k not in ("phases", "tail"): print(f"  {k}: {str(v)[:600]}")
     for ph, lines in r["phases"].items():
         print(f"  [{ph}]"); [print(f"    {l[:400]}") for l in dict.fromkeys(lines)]
     sys.exit(0)
@@ -76,8 +76,14 @@ def key(k):
     except Exception as e: r.setdefault("errors", []).append(f"key {k}: {e}")
 marks = {"log": 0, "console": 0}
 def phase(ph):
+    if mode == "desk" and os.environ.get("SHOT"):
+        try:
+            png = f"{out}/{name}-{ph}.png"; subprocess.run(["import", "-window", "root", png], check=False); r[f"red_{ph}"] = red_pixels(open(png, "rb").read())
+        except Exception as e: r[f"red_{ph}"] = f"error {e}"
     lg = log(); r["phases"][ph] = rdf(lg[marks["log"]:].splitlines()) + [f"console {l}" for l in rdf(console[marks["console"]:])]
     marks["log"] = len(lg); marks["console"] = len(console)
+if mode == "desk" and os.environ.get("SHOT"):
+    _w = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "webdev.py")).read(); exec(_w[_w.index("def red_pixels"):_w.index('r = {"name": name')])
 fdev = "flutter_dev" in " ".join(cmd); t0 = time.time(); br = None; orig = None
 try:
     if mode == "web":

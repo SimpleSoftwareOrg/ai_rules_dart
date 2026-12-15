@@ -14,6 +14,7 @@ open(f"{w}/lib/diag.dart", "w").write("""import 'package:flutter/services.dart';
 /// Which entry point ran: lib/main_dev.dart sets it.
 String entry = 'main';
 String flavorAsset = '?';
+String assetA = '?';
 const String _def = String.fromEnvironment('RDF_DEF', defaultValue: '-');
 const String _file = String.fromEnvironment('RDF_FILE', defaultValue: '-');
 const String _comma = String.fromEnvironment('RDF_COMMA', defaultValue: '-');
@@ -21,13 +22,18 @@ const String _envFlavor = String.fromEnvironment('FLUTTER_APP_FLAVOR', defaultVa
 const String _buildName = String.fromEnvironment('FLUTTER_BUILD_NAME', defaultValue: '-');
 
 String diag() => 'entry=$entry def=$_def file=$_file comma=$_comma appFlavor=$appFlavor envFlavor=$_envFlavor '
-    'buildName=$_buildName asset=$flavorAsset';
+    'buildName=$_buildName asset=$flavorAsset a=$assetA';
 
 Future<void> loadDiagAssets() async {
   try {
     flavorAsset = (await rootBundle.loadString('assets/dev/only.txt')).trim();
   } on Object {
     flavorAsset = 'missing';
+  }
+  try {
+    assetA = (await rootBundle.loadString('assets/a.txt', cache: false)).trim();
+  } on Object {
+    assetA = 'missing';
   }
 }
 """)
