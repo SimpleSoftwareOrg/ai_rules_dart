@@ -304,14 +304,15 @@ def _binary_snapshot_outputs(ctx, result):
         },
         is_executable = True,
     )
+    # `dartaotruntime` runs an AOT snapshot by itself: the VM, its snapshots and
+    # the platform kernels of the SDK's runtime files are for a JIT run only.
     runfiles = ctx.runfiles(
         files = ctx.files.data + result.code_asset_libs + [result.output, runner],
         transitive_files = depset(
             transitive = [
                 collect_transitive_resources(ctx.attr.deps),
                 _runtime_package_files(ctx),
-                result.dart_sdk_info.runtime_files,
-            ],
+            ] + ([result.dart_sdk_info.runtime_files] if result.compile_mode == "jit-snapshot" else []),
         ),
     ).merge_all(
         [dep[DefaultInfo].default_runfiles for dep in ctx.attr.data],
