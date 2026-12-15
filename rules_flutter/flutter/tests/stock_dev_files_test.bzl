@@ -7,7 +7,7 @@
   stock compiler from, and the JSON names it with its widget tracking; a release application has
   none;
 - `flutter_stock_dev_generated` holds a generated Dart source the application lists in `srcs`,
-  with the JSON that maps it to its generator, and no source file;
+  and a generated `main`, with the JSON that maps it to its generator, and no source file;
 - the group the old dev tool reads still holds the application's whole `DefaultInfo`;
 - through the iOS app wrappers (`flutter_ios_application`, `flutter_ios_model_application`), which
   pass the application's provider on, the groups hold the one record of the application, in every
@@ -72,8 +72,9 @@ def _groups_impl(ctx):
     return analysistest.end(env)
 
 def _assert_defines(env, target):
-    """The JSON names the application's environment: its defines, then its defines file."""
+    """The JSON names the application's environment: its defines, then its defines file; and its main."""
     record = target[FlutterStockDevInfo].record
+    asserts.equals(env, "flutter/tests/lib/language_version_main.dart", record["main"])
     asserts.equals(env, ["APP_ENV=dev", "FLUTTER_APP_FLAVOR=dev"], record["defines"])
     files = [f for f in target[OutputGroupInfo].flutter_stock_dev.to_list() if f.extension == "dart_defines"]
     asserts.equals(env, [record["definesFile"]], [f.path for f in files])
@@ -91,6 +92,20 @@ def _release_impl(ctx):
     return analysistest.end(env)
 
 _release_test = analysistest.make(_release_impl, config_settings = _OPT)
+
+def _generated_main_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    record = target[FlutterStockDevInfo].record
+    asserts.equals(env, "flutter/tests/lib/stock_dev_generated_main.dart", record["main"])
+    asserts.equals(
+        env,
+        ["_stock_dev_generated_main_app.flutter_stock_dev_generated.json", "stock_dev_generated_main.dart"],
+        _basenames(target, "flutter_stock_dev_generated"),
+    )
+    return analysistest.end(env)
+
+_generated_main_test = analysistest.make(_generated_main_impl, config_settings = _DBG)
 
 def _wrapper_impl(ctx):
     env = analysistest.begin(ctx)
@@ -135,6 +150,24 @@ def stock_dev_files_test_suite(name):
         target_compatible_with = HOST_COMPATIBLE,
     )
     _probe(name = "_stock_dev_probe", dep = ":_stock_dev_app", tags = ["manual"])
+
+    # A generated main, which no `srcs` lists: linked like a generated source, since the stock tool
+    # gets it as `--target`.
+    write_file(
+        name = "_stock_dev_generated_main",
+        out = "lib/stock_dev_generated_main.dart",
+        content = ["void main() {}", ""],
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = "_stock_dev_generated_main_app",
+        package_name = "inputs_fixture",
+        main = ":_stock_dev_generated_main",
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _probe(name = "_stock_dev_generated_main_probe", dep = ":_stock_dev_generated_main_app", tags = ["manual"])
+    _generated_main_test(name = name + "_generated_main", target_under_test = ":_stock_dev_generated_main_probe")
     _groups_test(name = name + "_groups", target_under_test = ":_stock_dev_probe")
     _release_test(name = name + "_release", target_under_test = ":_stock_dev_probe")
 
@@ -152,7 +185,7 @@ def stock_dev_files_test_suite(name):
         tags = ["manual"],
         target_compatible_with = HOST_COMPATIBLE,
     )
-    tests = [name + "_groups", name + "_release"]
+    tests = [name + "_groups", name + "_release", name + "_generated_main"]
     for wrapper in ["_stock_dev_ios", "__stock_dev_ios_model_application"]:
         _probe(name = wrapper + "_probe", dep = ":" + wrapper, tags = ["manual"])
         _wrapper_test(name = name + wrapper + "_wrapper", target_under_test = ":" + wrapper + "_probe")

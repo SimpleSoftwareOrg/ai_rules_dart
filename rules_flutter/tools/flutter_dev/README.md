@@ -44,6 +44,13 @@ there. Its own options:
    `flutter attach ...`. On the web, `flutter run -d chrome` compiles and serves the sources
    itself; Bazel's web output is not used.
 
+   The stock tool gets the app's `main` as `--target`, relative to the project directory, on
+   every platform and for `attach`. Without it the stock tool compiles `lib/main.dart`: at every
+   hot restart (the one `flutter_dev` asks for after the launch included), and on the web from the
+   start. A `-t`/`--target` of your own must name the same file; another file stops the run
+   before the stock tool starts, and so does a `main` outside the project directory. A generated
+   `main` is linked at its source path like the other generated sources (step 3).
+
    The stock tool gets the app's own defines as `--dart-define`s: its `defines`, its
    `dart_defines` and `//flutter:extra_dart_defines`, as Bazel compiled the app with them. So a
    hot restart, a reload and a web session see the same environment as the app Bazel built. A
@@ -92,10 +99,10 @@ and the links of step 3.
 `.dart_tool/flutter_dev/flutter_dev`, and writes:
 
 - `.vscode/launch.json` (when there is none; otherwise it prints the configurations): a `launch`
-  and an `attach` configuration of the Dart extension with `customTool` set to that copy and the
-  `--bazel*` options as `toolArgs`.
-- `.run/flutter_dev_<target>.run.xml`, a Flutter run configuration for IntelliJ and Android Studio,
-  and an SDK shim in `.dart_tool/flutter_dev/sdk`. The Flutter plugin there always runs
+  and an `attach` configuration of the Dart extension with `customTool` set to that copy, the
+  `--bazel*` options as `toolArgs`, and the app's `main` as `program`.
+- `.run/flutter_dev_<target>.run.xml`, a Flutter run configuration for IntelliJ and Android Studio
+  that starts from the app's `main`, and an SDK shim in `.dart_tool/flutter_dev/sdk`. The Flutter plugin there always runs
   `<Flutter SDK>/bin/flutter`, so set the project's Flutter SDK path to the shim: its
   `bin/flutter` is `flutter_dev`, which adds the `--bazel*` options it was set up with, and every
   other entry links to the real SDK. Commands other than `run` and `attach` go to the real SDK
