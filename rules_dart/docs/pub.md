@@ -365,18 +365,32 @@ What does not work: a hook that needs a tool the C toolchain does not have
 other hooks' outputs (`assetsForBuild`); and a package inside a merged pub
 dependency cycle cannot run its hook, which fails any binary that reaches it.
 
-With `hermetic_cc_toolchain` (zig), every hook action rebuilds zig's libc
-cache in its own sandbox, about 6 to 10 seconds per hook. Give zig a cache that
-outlives the sandbox:
+With `hermetic_cc_toolchain` (zig), every hook action that compiles C rebuilds
+zig's libc stubs (`libc.so.6`, `libm.so.6`, `libpthread.so.0`, ...) from scratch
+in its own sandbox: measured on Linux (4 CPUs, `e2e/build_hooks`), that costs
+about 18 s per edit of a small C hook (18.5 s vs 0.6 s) and about 47 s more on
+a first build of three hooks (105.8 s vs 58.4 s, as a warm cache of about
+60 MB is reused across new checkouts, worktrees and output bases). Give zig a
+cache that outlives the sandbox (see `--config=zig_cache` in
+`e2e/build_hooks/.bazelrc`, which puts it behind an opt-in config because
+Bazel fails sandboxed actions if `--sandbox_writable_path` names a missing
+directory):
 
 ```
-# .bazelrc
-build --repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX=/path/to/zig-cache
+# .bazelrc (or .bazelrc.user once the directory exists)
+common --repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX=/path/to/zig-cache
 build --sandbox_writable_path=/path/to/zig-cache
 ```
 
-A small C hook then takes about 0.2 seconds, as it does with an LLVM toolchain.
-The cache is zig's own, keyed by content, and it does not reach the outputs.
+On Linux, create the directory first (`mkdir -p`) and place it outside `/tmp`
+(for example under your home cache directory or `/var/tmp/zig-cache`): Bazel's
+`.bazelrc` does not expand `~` or `$HOME`, and Bazel's Linux sandbox mounts its
+own empty `/tmp` over `/tmp`. Setting `--repo_env` once refetches the zig
+toolchain repository (`common` keeps `build`, `test` and `query` on one repo
+env). A small C hook edit then takes about 0.6 s. The cache is zig's own, keyed
+by content, and it does not reach the outputs. Measured on Linux only; macOS
+hooks do not run yet, and on Windows `hermetic_cc_toolchain`'s wrapper defaults
+to `%LOCALAPPDATA%\zig` (not measured).
 
 ### Apple targets (macOS, iOS)
 

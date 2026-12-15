@@ -313,6 +313,12 @@ Future<int> _runHook(String hook, ArgResults args) async {
     ];
 
     final out = Directory(args['out'] as String)..createSync(recursive: true);
+    final cc = args['cc'] as String?;
+    final String? sandboxZigCache = hook == 'build' && cc != null
+        ? defaultSandboxZigCacheDir
+        : null;
+    final bool hadSandboxZigCache =
+        sandboxZigCache != null && Directory(sandboxZigCache).existsSync();
     final Object? failure;
     final Map<String, Object?> json;
     if (hook == 'build') {
@@ -365,6 +371,19 @@ Future<int> _runHook(String hook, ArgResults args) async {
       );
       return 1;
     }
+    // `--repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX=...` is baked into
+    // `zig-wrapper` at repository fetch time rather than passed into action
+    // environments, so `createdSandboxCache` being false suppresses the hint
+    // there while `Platform.environment` guards against `--action_env`.
+    final String? hint = zigCacheHint(
+      cc: cc,
+      environment: Platform.environment,
+      createdSandboxCache:
+          sandboxZigCache != null &&
+          !hadSandboxZigCache &&
+          Directory(sandboxZigCache).existsSync(),
+    );
+    if (hint != null) stderr.writeln(hint);
     _writeAssetDirectory(json, out, packageName);
     return _copyDeclaredDataAssets(
       json,
