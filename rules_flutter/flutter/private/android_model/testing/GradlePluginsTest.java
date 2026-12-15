@@ -127,7 +127,21 @@ public final class GradlePluginsTest {
       expect("the walk starts at " + root, script.contains(root));
     }
     expect("the error names the task and its class",
-        script.contains("the Gradle task ${t.path} (${cls}) runs when Gradle builds ${vns.unique().join(', ')}, and the pin does not run it: its output is not part of the model"));
+        script.contains("the Gradle task ${t.path} (${cls}) ${f.why} ${vns}, and the pin does not run it: its output is not part of the model"));
+    expect("a task of another class runs when Gradle builds", script.contains("why = \"runs when Gradle builds\""));
+    // Flutter's own asset copy is a plain Copy before Flutter 3.50: accepted by its name in a project
+    // whose `flutter` extension is Flutter's (a kapt or KSP app reaches it through process<V>Resources).
+    expect("Flutter's copyFlutterAssets<Variant> is accepted", script.contains("t.name ==~ /copyFlutterAssets[A-Z].*/"));
+    expect("the walk does not go on through a replayed task", script.contains("if (replayed && !lifecycle && !roots.contains(t)) continue"));
+    // A doFirst/doLast of a build file, closure or Action, is named so by Gradle; AGP's own actions
+    // are `Execute taskAction`.
+    expect("a doFirst/doLast action is caught on a replayed task",
+        script.contains("==~ /Execute do(First|Last) \\{\\} action/") && script.contains("has a doFirst/doLast action of a build file"));
+    // Not silently passed: a task whose dependencies Gradle cannot resolve (a missing SDK package)
+    // fails the pin, naming the task and Gradle's error.
+    expect("unreadable dependencies fail the pin",
+        script.contains("Gradle cannot say what the task ${t.path} (${cls}) waits for when it builds ${vns}, so the pin cannot check those tasks: ${f.unreadable}")
+            && !script.contains("rdfTry({ t.taskDependencies.getDependencies(t) })"));
     expect("the error for a plugin project names gradle_fallback and ignored_gradle_tasks",
         script.contains("list ${p.path} in `gradle_fallback` of the pin target, so Gradle builds it and runs the task, or, if the task changes nothing the app is built from (a lint or report task), list `${t.name}` in `ignored_gradle_tasks`"));
     expect("the error for the app names ignored_gradle_tasks",

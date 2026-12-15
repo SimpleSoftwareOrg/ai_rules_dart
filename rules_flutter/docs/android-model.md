@@ -516,14 +516,24 @@ app project cannot.
 ### Gradle tasks
 
 The pin runs no task that builds a variant; the rules stand in for the tasks of AGP, Kotlin (kapt
-too), KSP, google-services and Flutter's Gradle plugin. A task of any other kind that a variant's
-build waits for makes files that are then missing from the app: an `Exec`, `Copy` or `Download` task,
-a task class of `buildSrc` or of another plugin, or a task with `doFirst`/`doLast` code in a build
-file. So the pin follows the task dependencies of `preBuild`, `pre<Variant>Build`,
-`merge<Variant>JniLibFolders`, `merge<Variant>Assets`, `generate<Variant>Sources` and
-`generate<Variant>Resources` in every Android project it records, and fails on each such task, naming
-the project, the task and its class. Lifecycle tasks (no action of their own, such as `preBuild`) and
-the projects in `gradle_fallback` are not checked.
+too), KSP, google-services and Flutter's Gradle plugin (Flutter's `copyFlutterAssets<Variant>`, a
+plain `Copy` before Flutter 3.50, included). A task of any other kind that a variant's build waits
+for makes files that are then missing from the app: an `Exec`, `Copy` or `Download` task, or a task
+class of `buildSrc` or of another plugin. So the pin follows the task dependencies of `preBuild`,
+`pre<Variant>Build`, `merge<Variant>JniLibFolders`, `merge<Variant>Assets`, `generate<Variant>Sources`
+and `generate<Variant>Resources` in every Android project it records, and fails on each such task,
+naming the project, the task and its class. It also fails on a `doFirst` or `doLast` action that a
+build file adds to a task it meets, AGP's and Flutter's included. Lifecycle tasks (no action of their
+own, such as `preBuild`) and the projects in `gradle_fallback` are not checked. When Gradle cannot say
+what a task waits for (a missing SDK package, such as a build tools version, is the usual cause), the
+pin fails and names the task and Gradle's error, rather than leave the task's dependencies unchecked.
+
+What a task the rules replay waits for is theirs, so the walk does not go on through it: the R
+classes that kapt and KSP compile against, and Flutter's asset copy that AGP's resource step waits for,
+are not checked. Nor is a task hooked onto a task outside these roots (`compile<Variant>Kotlin`,
+`merge<Variant>NativeLibs`, an external native build), a task that runs only through `finalizedBy`, or
+a `doFirst`/`doLast` action on such a task. The tasks that make a variant's generated sources,
+resources, assets or native libraries are direct dependencies of the roots, so they are checked.
 
 `rive_native` is one: its `android/build.gradle` has an `Exec` task that runs
 `dart run rive_native:setup` before the build, to download its native libraries into
@@ -536,7 +546,8 @@ example), or produce them in Bazel, and then list the task.
 
 `flutter_android_pin(ignored_gradle_tasks = ["setupLibs", ":app:lint"])` accepts tasks by name (in
 every project) or by path (in one), then pin again: a task that changes nothing the app is built from
-(a lint or report task), or one whose files are already in the sources. The pin records the tasks it
+(a lint or report task), or one whose files are already in the sources. A task of one variant is
+one entry: list `uploadDebugSymbols`, `uploadProfileSymbols` and `uploadReleaseSymbols` each. The pin records the tasks it
 ignored in each project (`ignored_gradle_tasks` of the project in the pin file), and every build of the
 app prints them. An entry that matches no task is printed by the pin.
 
