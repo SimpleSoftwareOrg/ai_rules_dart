@@ -63,11 +63,12 @@ class Workspace {
     return '${result.stderr}';
   }
 
-  /// The BUILD files below [dir], relative to the root, sorted.
+  /// The BUILD files below [dir], relative to the root with `/` (Windows
+  /// lists them with `\`), sorted.
   List<String> buildFiles(String dir) => [
     for (final e in Directory(path(dir)).listSync(recursive: true))
       if (e is File && e.uri.pathSegments.last == 'BUILD.bazel')
-        e.path.substring(root.path.length + 1),
+        e.path.substring(root.path.length + 1).replaceAll(r'\', '/'),
   ]..sort();
 
   void check(String file, String pattern, String desc) {
