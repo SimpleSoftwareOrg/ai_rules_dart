@@ -9,11 +9,16 @@ both values, else from the pubspec in the asset tool's `version` action. Then:
 - a debug app's entry and the fix-ups of its modules read it (`--define-file`), shared across flavours or
   not: the modules compile without it, and the fix-ups compile again what reads it (`package:flutter`);
 - an app with no version anywhere has no file, and a debug build fixes nothing up for it;
-- a web app's dart2js and dart2wasm compiles read it (`--define-file=`, which `web_template` expands).
+- a web app's dart2js and dart2wasm compiles read it (`--define-file=`, which `web_template` expands);
+- a value no source sets is left out: one attribute alone gives a one-line file;
+- a `flutter_test` passes its own version, as `flutter test` does: its `build_name` and `build_number`,
+  else its pubspec, not the flags; only its entry module reads the file, and its closure's modules,
+  shared with every other test and app, compile without it (so `package:flutter`'s `appBuildName`,
+  a constant of that shared module, does not see it; the test's own `String.fromEnvironment` does).
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
-load("//flutter:defs.bzl", "flutter_application")
+load("//flutter:defs.bzl", "flutter_application", "flutter_test")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_web_application.bzl", "flutter_web_bundle")
 
@@ -36,6 +41,8 @@ _APP = {
 }
 
 _ATTRS_LINES = "-DFLUTTER_BUILD_NAME=1.2.3\n-DFLUTTER_BUILD_NUMBER=45\n"
+_NAME_ONLY_LINES = "-DFLUTTER_BUILD_NAME=1.2.3\n"
+_TEST_LINES = "-DFLUTTER_BUILD_NAME=2.0.0\n-DFLUTTER_BUILD_NUMBER=5\n"
 _FLAG_LINES = "-DFLUTTER_BUILD_NAME=9.9.9\n-DFLUTTER_BUILD_NUMBER=128\n"
 
 def _mnemonics(env, mnemonic):
@@ -131,6 +138,27 @@ def _web_impl(ctx):
 _web_release_test = analysistest.make(_web_impl, attrs = {"lines": attr.string()}, config_settings = _OPT)
 _web_debug_test = analysistest.make(_web_impl, attrs = {"lines": attr.string()}, config_settings = _DBG)
 
+def _test_impl(ctx):
+    """A flutter_test: the entry module reads the file; no other module does, and nothing is fixed up."""
+    env = analysistest.begin(ctx)
+    defines = _defines_file(env)
+    if defines:
+        _assert_written(env, defines, ctx.attr.lines)
+        modules = _mnemonics(env, "DartKernel")
+        entry = [a for a in modules if any([f.basename.endswith(".flutter_entry.kmod") for f in a.outputs.to_list()])]
+        asserts.equals(env, 1, len(entry), "one entry module")
+        for action in entry:
+            asserts.equals(env, [defines.path], _define_file_args(action.argv), "the entry reads the version")
+            asserts.true(env, defines in action.inputs.to_list(), "the defines file is an input of the entry")
+        asserts.equals(env, [], [a for a in modules if "--fixup-of" in a.argv], "no fix-up")
+        for action in modules:
+            if action not in entry:
+                asserts.equals(env, [], _define_file_args(action.argv), "a closure module reads no version")
+    return analysistest.end(env)
+
+_test_test = analysistest.make(_test_impl, attrs = {"lines": attr.string()}, config_settings = _DBG)
+_test_flags_test = analysistest.make(_test_impl, attrs = {"lines": attr.string()}, config_settings = _DBG | _FLAGS)
+
 def build_version_defines_test_suite(name):
     """Declares the fixture applications and the analysis tests.
 
@@ -140,6 +168,17 @@ def build_version_defines_test_suite(name):
     flutter_application(name = "_bv_attrs_app", **(_APP | {"build_name": "1.2.3", "build_number": "45"}))
     flutter_application(name = "_bv_pubspec_app", **(_APP | {"pubspec": "app_version_fixture/pubspec.yaml"}))
     flutter_application(name = "_bv_none_app", **_APP)
+    flutter_application(name = "_bv_name_only_app", **(_APP | {"build_name": "1.2.3"}))
+    flutter_test(
+        name = "_bv_test",
+        package_name = "inputs_fixture",
+        main = "lib/language_version_main.dart",
+        build_name = "2.0.0",
+        build_number = "5",
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+        deps = ["//flutter/tests/flutter_test_analyze_fixture/fake_test_api"],
+    )
     flutter_web_bundle(
         name = "_bv_web_app",
         package_name = "web_fixture",
@@ -154,6 +193,12 @@ def build_version_defines_test_suite(name):
         ("debug_flags", _debug_flags_test, "_bv_attrs_app", _FLAG_LINES),
         ("release", _release_test, "_bv_attrs_app", _ATTRS_LINES),
         ("release_pubspec", _release_test, "_bv_pubspec_app", ""),
+        # One value set, none for the other (no pubspec): only its line, written at analysis.
+        ("one_value", _release_test, "_bv_name_only_app", _NAME_ONLY_LINES),
+        ("one_value_debug", _debug_test, "_bv_name_only_app", _NAME_ONLY_LINES),
+        ("test", _test_test, "_bv_test", _TEST_LINES),
+        # `flutter test` takes no --build-name: the flags do not reach a test.
+        ("test_flags", _test_flags_test, "_bv_test", _TEST_LINES),
         ("web_release", _web_release_test, "_bv_web_app", _ATTRS_LINES),
         ("web_debug", _web_debug_test, "_bv_web_app", _ATTRS_LINES),
     ]

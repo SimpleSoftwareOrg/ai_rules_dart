@@ -2311,7 +2311,7 @@ What follows this today:
 |---|---|
 | `FlutterApplicationInfo.version_file` (`bazel build //:app --output_groups=version`) | Yes: the resolved version, an empty text where none says. |
 | `version.json` of Linux and web bundles | Yes, as `flutter build` writes it. |
-| `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` Dart defines (`appBuildName`, `appBuildNumber` of `package:flutter/services.dart`) | Yes, on Flutter 3.47 and later, in every mode and on every platform, web included, as `flutter build` and `flutter run` pass them. A value no source sets is left out. Not in `flutter_test` and `flutter_integration_test`, which do not take the version. |
+| `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` Dart defines (`appBuildName`, `appBuildNumber` of `package:flutter/services.dart`) | Yes, on Flutter 3.47 and later, in every mode and on every platform, web included, as `flutter build` and `flutter run` pass them. A value no source sets is left out. A `flutter_test` passes its own `build_name` and `build_number`, else its pubspec's `version`, as `flutter test` does (not the flags, which `flutter test` does not take), to its own code only: its closure's modules are the ones every test shares, so `appBuildName` of `package:flutter` is `null` there, and `String.fromEnvironment('FLUTTER_BUILD_NAME')` in the test reads it. Not in `flutter_integration_test`. |
 | Android APK and bundle | Not yet: the version comes from the pubspec's `version:` (#406). |
 | iOS and macOS `Info.plist` | Not yet: `1.0` (#404). |
 | Windows runner | Not yet: no version (#404). |
