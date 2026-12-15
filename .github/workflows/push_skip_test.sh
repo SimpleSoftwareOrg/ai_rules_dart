@@ -426,5 +426,45 @@ for spec in dart-ci.yaml:test-windows-main dart-ci.yaml:e2e-floor flutter-ci.yam
     *) bad "$wf: $job must run on no pull request and on every push but an inert one (main_only): $cond" ;;
   esac
 done
+# main_only from end to end: each workflow's own `changes` step (run with a stand-in push_skip.sh) and its job output.
+# Only a draft and a push inert since a green push skip the main-only jobs; a nightly, a dispatch (a tag's among
+# them) and every other push run them. A wrong default or a lost `||` in the output would skip them everywhere.
+step_run() { # step_run <workflow> <step id>: the `run: |` text of that step of the job `changes`, dedented
+  awk -v id="id: $2" '$0 == "  changes:" { job = 1; next } job && /^  [A-Za-z0-9_-]+:$/ { exit }
+    job && index($0, id) { step = 1 } step && $0 == "        run: |" { run = 1; next }
+    run { if ($0 != "" && $0 !~ /^          /) exit; sub(/^          /, ""); print }' "$here/$1"
+}
+output_of() { # output_of <workflow> <file>: the job output main_only, from the step outputs in the file
+  local expr value="" ref
+  expr="$(awk '$0 == "  changes:" { job = 1; next } job && /^  [A-Za-z0-9_-]+:$/ { exit } job && /^      main_only: / { sub(/^      main_only: /, ""); print; exit }' "$here/$1")"
+  for ref in $(grep -oE 'steps\.[a-z_-]+\.outputs\.[a-z_]+' <<<"$expr"); do
+    value="$(sed -n "s/^${ref##*.}=//p" "$2" | tail -n 1)"
+    [ -z "$value" ] || break
+  done
+  echo "$value"
+}
+stage="$work/main-only"
+mkdir -p "$stage/.github/workflows"
+# The stand-in writes $PUSH_SKIP_SAYS, one line per word, as push_skip.sh writes its verdict.
+printf '%s\n' '#!/usr/bin/env bash' 'for w in $PUSH_SKIP_SAYS; do echo "$w" >> "$GITHUB_OUTPUT"; done' >"$stage/.github/workflows/push_skip.sh"
+for spec in dart-ci.yaml:classify flutter-ci.yaml:diff; do
+  wf="${spec%%:*}"
+  body="$(step_run "$wf" "${spec#*:}")"
+  [ -n "$body" ] && ok || bad "$wf: no run block of the step ${spec#*:} in changes"
+  for c in "nightly schedule false - true" "dispatch workflow_dispatch false - true" "dispatch_on_a_tag workflow_dispatch false - true" \
+    "push_that_runs push false skip=false true" "push_proved_by_a_pull_request push false skip=true,inert-since-green=false true" \
+    "push_inert_since_green push false skip=true,inert-since-green=true false" "draft pull_request true - false"; do
+    read -r name event draft says want <<<"$c"
+    got_out="$work/main-only.$wf.$name"
+    : >"$got_out"
+    mkdir -p "$work/rt"
+    (cd "$stage" && env EVENT="$event" EVENT_NAME="$event" DRAFT="$draft" GITHUB_OUTPUT="$got_out" RUNNER_TEMP="$work/rt" \
+      GITHUB_REF="$([ "$name" = dispatch_on_a_tag ] && echo refs/tags/v1.0.0 || echo refs/heads/main)" \
+      PUSH_SKIP_SAYS="$( [ "$says" = - ] || tr , ' ' <<<"$says")" bash -e -o pipefail -c "$body" >/dev/null 2>&1) \
+      || { bad "$wf: $name: the changes step failed"; continue; }
+    got="$(output_of "$wf" "$got_out")"
+    [ "${got:-false}" = "$want" ] && ok || bad "$wf: $name: main_only is '${got}', want $want"
+  done
+done
 echo "push_skip_test: $PASS passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]
