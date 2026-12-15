@@ -358,13 +358,14 @@ reset
 tested_run 58
 case_ tested_tree_other_classifier false "$no3" "$(git -C "$repo" rev-parse HEAD)" push
 
-# The cache-key lists in the workflows are exactly the files their `hashFiles` calls name.
+# The cache-key lists in the workflows are exactly the files their `hashFiles` calls name. dart-ci saves no
+# cache with such a key, so it has neither.
 repo_root="$(cd "$here/../.." && pwd)"
 for wf in dart-ci flutter-ci; do
   f="$here/$wf.yaml"
-  hashed="$(grep -o "hashFiles([^)]*)" "$f" | grep -o "'[^']*'" | tr -d "'" | sort -u)"
+  hashed="$({ grep -o "hashFiles([^)]*)" "$f" || true; } | { grep -o "'[^']*'" || true; } | tr -d "'" | sort -u)"
   listed="$(awk '/PUSH_SKIP_CACHE_KEYS: \|/ {on=1; next} on && /^ *[A-Za-z_]+:/ {on=0} on {gsub(/^ +/, ""); if (NF) print}' "$f" | sort -u)"
-  if [ -n "$hashed" ] && [ "$hashed" = "$listed" ]; then ok; else
+  if { [ -n "$hashed" ] || [ "$wf" = dart-ci ]; } && [ "$hashed" = "$listed" ]; then ok; else
     bad "$wf.yaml: PUSH_SKIP_CACHE_KEYS differs from the hashFiles arguments. hashFiles: $(echo "$hashed" | wc -l) files, listed: $(echo "$listed" | wc -l)"
   fi
 done

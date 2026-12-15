@@ -43,6 +43,7 @@ load(":dart_test_tags_test.bzl", "dart_test_tags_test_suite")
 load(":dart_wasm_binary_direct_test.bzl", "dart_wasm_binary_direct_test_suite")
 load(":defines_test.bzl", "defines_test_suite")
 load(":executable_defines_test.bzl", "executable_defines_test_suite")
+load(":foreign_tool_config_test.bzl", "foreign_tool_config_test_suite")
 load(":git_host_config_test.bzl", "git_host_config_test_suite")
 load(":instrumented_files_test.bzl", "instrumented_files_test")
 load(":jit_fallback_test.bzl", "jit_fallback_test_suite")
@@ -105,6 +106,8 @@ defines_test_suite(name = "defines_test")
 executable_defines_test_suite(name = "executable_defines_test")
 
 build_runner_config_test_suite(name = "build_runner_config_test")
+
+foreign_tool_config_test_suite(name = "foreign_tool_config_test")
 
 compile_flags_test_suite(name = "compile_flags_test")
 

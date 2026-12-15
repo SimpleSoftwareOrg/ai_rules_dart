@@ -22,7 +22,7 @@ fails = []
 # The matrix of flake-sweep has no `xeon` key, and its Xeon branch is never taken: the job does not run on pull requests.
 MATRIX_EXEMPT = {("dart-ci.yaml", "flake-sweep")}
 # The routed set of dart-ci.yaml: job -> (matrix entries, entries with `xeon: true`).
-ROUTED = {"test": (17, 2), "e2e-floor": (10, 1)}
+ROUTED = {"test": (19, 2), "e2e-floor": (12, 1)}
 
 
 def fail(msg):
@@ -168,8 +168,8 @@ def check_slot_memory(dart):
         fail("dart-ci.yaml:test: no worker memory limit for Xeon slots (hosted '0')")
     if f"--experimental_total_worker_memory_limit_mb=${{{{ {HOSTED} && '0' || '" not in floor:
         fail("dart-ci.yaml:e2e-floor: no worker memory limit for Xeon slots")
-    m = re.search(r"-Xmx\$\{\{ " + re.escape(HOSTED) + r" && '2g' \|\| '(\d+[gm])' \}\}", floor)
-    mem = re.search(r"memory=\$\{\{ " + re.escape(HOSTED) + r" && 'HOST_RAM\*\.15' \|\| '(HOST_RAM\*\.\d+)' \}\}", floor)
+    m = re.search(r"-Xmx\$\{\{ " + re.escape(HOSTED) + r" && \(matrix\.heap \|\| '2g'\) \|\| '(\d+[gm])' \}\}", floor)
+    mem = re.search(r"memory=\$\{\{ " + re.escape(HOSTED) + r" && \(matrix\.memory \|\| 'HOST_RAM\*\.15'\) \|\| '(HOST_RAM\*\.\d+)' \}\}", floor)
     wk = re.search(r"total_worker_memory_limit_mb=\$\{\{ " + re.escape(HOSTED) + r" && '0' \|\| '(\d+)' \}\}", floor)
     if not (m and mem and wk):
         fail("dart-ci.yaml:e2e-floor: the runner.environment heap/memory/worker expressions changed")
