@@ -685,17 +685,23 @@ Uri? _readServiceUri(File info) {
   }
 }
 
-// Lab only (optlab L3): phase marks and switches, off unless their variables are set.
+// Lab only (optlab L3): phase marks and switches, off unless their variables are set. The switches are read from
+// the file RULES_DART_LAB_SWITCH names, so the variants of one experiment share Bazel's options and cache.
 final String? _labTiming = Platform.environment['RULES_DART_LAB_TIMING'];
-final bool labNoBranch = Platform.environment['RULES_DART_LAB_NO_BRANCH'] == '1';
-final bool labNoFunctions = Platform.environment['RULES_DART_LAB_NO_FUNCTIONS'] == '1';
+final String _labSwitch = (() {
+  final String? path = Platform.environment['RULES_DART_LAB_SWITCH'];
+  if (path == null || path.isEmpty || !File(path).existsSync()) return 'full';
+  return File(path).readAsStringSync().trim();
+})();
+final bool labNoBranch = _labSwitch.contains('nobranch') || _labSwitch == 'lines';
+final bool labNoFunctions = _labSwitch.contains('nofunc') || _labSwitch == 'lines';
 
-/// Appends `<what> <microseconds since the epoch>` to RULES_DART_LAB_TIMING.
+/// Appends `<what> <microseconds since the epoch> <switch>` to RULES_DART_LAB_TIMING.
 void labMark(String what) {
   final String? path = _labTiming;
   if (path == null || path.isEmpty) return;
   File(path).writeAsStringSync(
-    '$what ${DateTime.now().microsecondsSinceEpoch}\n',
+    '$what ${DateTime.now().microsecondsSinceEpoch} $_labSwitch\n',
     mode: FileMode.append,
   );
 }
