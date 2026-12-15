@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# D10: a package:test test's VM has three isolate groups that JIT-compile (d8: 257 runner, 1,386 and 1,025 more). Which
-# are they? The timeline's events per group; then the same VM from an SDK copy without kernel-service.dart.snapshot:
-# does a group disappear, and what do wall and CPU do (10 rotating rounds of 2 runs)?
+# D11: the vm-service isolate group (1,025 JIT compilations per test VM, d10): does it go without the SDK's
+# dart_runtime_service_vm snapshot, or with --disable-experimental-vm-service, and what do wall and CPU do?
+#
 set -euo pipefail
 export SECTION_LIMIT=600 SMOKE_LIMIT=900
 . "$HEAD/.optlab/lib.sh"

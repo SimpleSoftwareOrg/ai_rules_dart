@@ -103,16 +103,23 @@ def cpu_run(argv, s, reps):
     return W, C
 for s in arms:
     argv = s.variants["A kernel suite"]
-    groups(s, argv, "sdk")
-    sdk = os.path.dirname(os.path.dirname(s.real)); cp = f"{T}/sdk-nokernel-{s.name}"
-    shutil.rmtree(cp, ignore_errors=True); shutil.copytree(sdk, cp, symlinks=False, ignore=shutil.ignore_patterns("kernel-service*"))
-    alt = [cp + "/bin/" + os.path.basename(s.real)] + argv[1:]
-    groups(s, alt, "no-kernel-service")
-    R = {"sdk": [], "no-kernel-service": []}
+    sdk = os.path.dirname(os.path.dirname(s.real))
+    say(f"{s.name}: SDK {sdk}; service snapshots there: {sorted(x for x in os.listdir(sdk + '/bin/snapshots') if 'service' in x)}")
+    full = f"{T}/sdk-copy-{s.name}"; shutil.rmtree(full, ignore_errors=True); shutil.copytree(sdk, full, symlinks=False)
+    lean = f"{T}/sdk-noservice-{s.name}"; shutil.rmtree(lean, ignore_errors=True); shutil.copytree(sdk, lean, symlinks=False, ignore=shutil.ignore_patterns("dart_runtime_service*"))
+    exe = os.path.basename(s.real)
+    arms2 = {"sdk copy": [full + "/bin/" + exe] + argv[1:], "copy without dart_runtime_service_vm": [lean + "/bin/" + exe] + argv[1:],
+             "copy, --disable-experimental-vm-service": [full + "/bin/" + exe, "--disable-experimental-vm-service"] + argv[1:]}
+    for tag, a in arms2.items():
+        try: groups(s, a, tag)
+        except Exception as e: say(f"{s.name} {tag}: no timeline ({e})")
+    R = {k: [] for k in arms2}
     for i in range(10):
-        for tag, a in ((("sdk", argv), ("no-kernel-service", alt)) if i % 2 else (("no-kernel-service", alt), ("sdk", argv))):
-            x = cpu_run(a, s, 2)
-            if x is None: say(f"{s.name} {tag} fails"); break
+        ks = list(arms2) if i % 2 else list(arms2)[::-1]
+        for tag in ks:
+            x = cpu_run(arms2[tag], s, 2)
+            if x is None: say(f"{s.name} {tag} fails"); continue
             R[tag].append(x)
+    say(f"\n| {s.name}: VM of one test | wall ms | CPU ms | runs |\n|---|---|---|---|")
     for tag, v in R.items():
-        if v: say(f"{s.name} {tag}: wall {st.median([w for x in v for w in x[0]]):.1f} ms, CPU {st.median([c for x in v for c in x[1]]):.1f} ms (20 runs)")
+        if v: say(f"| {tag} | {st.median([w for x in v for w in x[0]]):.1f} | {st.median([c for x in v for c in x[1]]):.1f} | {sum(len(x[0]) for x in v)} |")
