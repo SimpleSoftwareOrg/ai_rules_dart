@@ -380,7 +380,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['unit-tests'][format('{0}', matrix.part)]] || 'ci-01' }}
       queue: max
-    timeout-minutes: 150
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['unit-tests'][format('{0}', matrix.part)] >= 41 && 20 || 150 }}
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
     steps:
@@ -603,7 +603,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['flake-sweep'][format('{0}', matrix.part)]] || 'ci-01' }}
       queue: max
-    timeout-minutes: 90
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['flake-sweep'][format('{0}', matrix.part)] >= 41 && 20 || 90 }}
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
     steps:
@@ -662,7 +662,7 @@ jobs:
     # memory and load every 15 s, dumps diagnostics when available memory stays under
     # GUARD_MIN_AVAIL_MB (it only kills an emulator, so here it records), and stops a command
     # after WITH_TIMEOUT seconds (about 2x the leg's median).
-    timeout-minutes: 180
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-app'][format('{0}', matrix.leg)] >= 41 && 20 || 180 }}
     env:
       GUARD_MIN_AVAIL_MB: "250"
       WITH_TIMEOUT: "1200"
@@ -770,7 +770,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-small'][format('{0}', matrix.leg)]] || 'ci-01' }}
       queue: max
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-small'][format('{0}', matrix.leg)] >= 41 && 20 || 60 }}
     # Runner-loss guard: see `e2e-linux-app`.
     # One runner per leg, split so that none works longer than about 5 min (four
     # legs took 10 min each, 2026-12-14). Every workspace runs in exactly one leg,
@@ -1068,7 +1068,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-integration'][format('{0}', matrix.leg)]] || 'ci-01' }}
       queue: max
-    timeout-minutes: 90
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-integration'][format('{0}', matrix.leg)] >= 41 && 20 || 90 }}
     env:
       GUARD_MIN_AVAIL_MB: "250"
       WITH_TIMEOUT: "1200"
@@ -1175,7 +1175,7 @@ jobs:
     # 8.3 to 17.1). A runner that is lost keeps its job "running" for 51-56 min; the service ends
     # it at the job limit (run 47615025930: cancelled at 35 min on a 30 min limit) instead.
     # Each limit is the former one plus 10 min for the stall watchdog's one rerun (android_stall_watchdog.sh).
-    timeout-minutes: ${{ matrix.timeout }}
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-android'][format('{0}', matrix.leg)] >= 41 && 20 || matrix.timeout }}
     # One leg per runner: the emulator legs lost their runner ("received a
     # shutdown signal", no log) in 4 of 8 runs at the first emulator test, and
     # a lost runner now costs one workspace and a rerun of one job. The
@@ -1452,7 +1452,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-examples'][format('{0}', matrix.leg)]] || 'ci-01' }}
       queue: max
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-examples'][format('{0}', matrix.leg)] >= 41 && 20 || 60 }}
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
     steps:
@@ -1705,7 +1705,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-windows'][format('{0}', matrix.leg)]] || 'ci-01' }}
       queue: max
-    timeout-minutes: 90
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['e2e-windows'][format('{0}', matrix.leg)] >= 41 && 20 || 90 }}
     # One runner per leg: one job of 17 min was the longest of a pull request (2026-12-13). In three legs
     # the two Flutter lines still took 9.8 and hello_world 10.6 (2026-12-14), so each line has a leg,
     # and hello_world's lockfile check, its Android targets and the rest of it have one each.
@@ -1868,7 +1868,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick']['']] || 'ci-01' }}
       queue: max
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['quick'][''] >= 41 && 20 || 60 }}
     steps:
       - uses: actions/checkout@v7
       - name: Enable Linux sandbox user namespaces
@@ -1988,7 +1988,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc']['']] || 'ci-01' }}
       queue: max
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['last_rc'][''] >= 41 && 20 || 60 }}
     continue-on-error: true
     env:
       USE_BAZEL_VERSION: last_rc
@@ -2027,7 +2027,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['strict']['']] || 'ci-01' }}
       queue: max
-    timeout-minutes: 90
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['strict'][''] >= 41 && 20 || 90 }}
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7

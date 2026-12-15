@@ -2535,9 +2535,9 @@ jobs:
     # (ops/ci-runner/README.md); unset, or a pull request from a fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
     concurrency:
-      # A run on a tag is a release's proof: its jobs take a slot of their own, never one that background work or anything
-      # that anyone can start takes (runner_slots.py, outside_problems). Other runs take the one slot of background work.
-      group: ${{ github.ref_type == 'tag' && 'rb-release-full' || 'rb-full' }}
+      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
+      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
+      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}
       queue: max
     # Cold nightly and `uncached` runs rebuild the APK actions from scratch; fork
     # policy caps every job at 300 minutes on the free runners, and a cold
@@ -2708,9 +2708,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.android_linux_sandbox
     runs-on: ubuntu-latest
     concurrency:
-      # A run on a tag is a release's proof: its jobs take a slot of their own, never one that background work or anything
-      # that anyone can start takes (runner_slots.py, outside_problems). Other runs take the one slot of background work.
-      group: ${{ github.ref_type == 'tag' && 'rb-release-full' || 'rb-full' }}
+      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
+      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
+      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}
       queue: max
     continue-on-error: true
     timeout-minutes: 90

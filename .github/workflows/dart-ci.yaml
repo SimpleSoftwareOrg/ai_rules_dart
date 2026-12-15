@@ -255,7 +255,7 @@ jobs:
     # A hung folder fails fast instead of burning the runner for hours.
     # Healthy shards finish well inside this; cold nightly and `uncached` runs
     # need the headroom. GitHub caps jobs at 6 h.
-    timeout-minutes: 120
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['test'][format('{0}', matrix.shard)] >= 41 && 20 || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -1146,7 +1146,7 @@ jobs:
     # A hung folder fails fast instead of burning the runner for hours.
     # Healthy shards finish well inside this; cold nightly and `uncached` runs
     # need the headroom. GitHub caps jobs at 6 h.
-    timeout-minutes: 120
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['test-windows'][format('{0}', matrix.shard)] >= 41 && 20 || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -1400,7 +1400,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-floor'][format('{0}', matrix.shard)]] || 'ci-01' }}
       queue: max
-    timeout-minutes: 120
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['e2e-floor'][format('{0}', matrix.shard)] >= 41 && 20 || 120 }}
     env:
       FLOOR_VERSION: "9.0.0"
     strategy:
@@ -1797,7 +1797,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['format-hermeticity'][format('{0}', matrix.name)]] || 'ci-01' }}
       queue: max
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['format-hermeticity'][format('{0}', matrix.name)] >= 41 && 20 || 30 }}
     # Eight combinations of runfiles layout and execution strategy, as two
     # jobs of four (each combination takes about 2 min, and one job apiece
     # cost the runner start and checkout eight times). Each combination is
@@ -1874,7 +1874,7 @@ jobs:
       queue: max
     permissions:
       contents: read
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['quick-a'][''] >= 41 && 20 || 60 }}
     steps:
       - uses: actions/checkout@v7
       - name: Enable and verify Linux user namespaces
@@ -2299,7 +2299,7 @@ jobs:
       queue: max
     permissions:
       contents: read
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['quick-c'][''] >= 41 && 20 || 60 }}
     steps:
       - uses: actions/checkout@v7
       - name: Enable and verify Linux user namespaces
@@ -2655,7 +2655,7 @@ jobs:
       queue: max
     permissions:
       contents: read
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['quick-d'][''] >= 41 && 20 || 60 }}
     steps:
       - uses: actions/checkout@v7
       - name: Enable and verify Linux user namespaces
@@ -2702,7 +2702,7 @@ jobs:
       queue: max
     permissions:
       contents: read
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['quick-f'][''] >= 41 && 20 || 60 }}
     steps:
       - uses: actions/checkout@v7
       - name: Enable and verify Linux user namespaces
@@ -2742,7 +2742,7 @@ jobs:
       queue: max
     permissions:
       contents: read
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['quick-b'][''] >= 41 && 20 || 60 }}
     steps:
       - uses: actions/checkout@v7
       - name: Enable and verify Linux user namespaces
@@ -3017,7 +3017,7 @@ jobs:
       queue: max
     permissions:
       contents: read
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['quick-e'][''] >= 41 && 20 || 60 }}
     steps:
       - uses: actions/checkout@v7
       - name: Enable and verify Linux user namespaces
@@ -3121,7 +3121,7 @@ jobs:
     # runs no sweep any more (see above); the nightly and tag runs of dart-full.yaml sweep ten
     # times. A hung test still fails the job instead of holding the runner for
     # GitHub's 6 h cap.
-    timeout-minutes: 120
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['flake-sweep'][format('{0}', matrix.part)] >= 41 && 20 || 120 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces
@@ -3221,7 +3221,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['pre-commit']['']] || 'ci-01' }}
       queue: max
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['pre-commit'][''] >= 41 && 20 || 15 }}
     steps:
       - uses: actions/checkout@v7
       # Pull requests only restore the prek environment (the newest main entry of the same python location, whatever
@@ -3268,7 +3268,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['strict'][format('{0}', matrix.part)]] || 'ci-01' }}
       queue: max
-    timeout-minutes: 120
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['strict'][format('{0}', matrix.part)] >= 41 && 20 || 120 }}
     continue-on-error: true
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -3315,7 +3315,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc'][format('{0}', matrix.part)]] || 'ci-01' }}
       queue: max
-    timeout-minutes: 120
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['last_rc'][format('{0}', matrix.part)] >= 41 && 20 || 120 }}
     continue-on-error: true
     env:
       USE_BAZEL_VERSION: last_rc
@@ -3356,7 +3356,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['mod-tidy']['']] || 'ci-01' }}
       queue: max
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['mod-tidy'][''] >= 41 && 20 || 30 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces
@@ -3399,7 +3399,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['ban-list-lint']['']] || 'ci-01' }}
       queue: max
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['ban-list-lint'][''] >= 41 && 20 || 30 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces
@@ -3430,7 +3430,7 @@ jobs:
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49"]')[fromJSON(needs.changes.outputs.slots || '{}')['ops-tests']['']] || 'ci-01' }}
       queue: max
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['ops-tests'][''] >= 41 && 20 || 15 }}
     permissions:
       contents: read
     steps:

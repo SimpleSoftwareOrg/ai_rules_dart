@@ -1,5 +1,7 @@
 {
   "own": 49,
+  "release": 8,
+  "lend": {"minutes": 8, "timeout": 20},
   "jobs": {
     "dart-ci.yaml": {
       "test (ubuntu-latest, shard 1)": {"minutes": 10.9, "job": "test", "value": "1"},
