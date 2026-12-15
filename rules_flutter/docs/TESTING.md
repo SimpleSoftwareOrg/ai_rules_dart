@@ -221,6 +221,7 @@ cd e2e/windows_example && bazel test //...  # Windows-only (target_compatible_wi
 | Workspace | Key tests |
 |-----------|-----------|
 | smoke | Toolchain resolution for all platforms; custom-release (`3.47.70`) toolchain with checksum-verified fetch; offline (`local_path`) toolchain from the checked-in `fake_sdk` tree |
+| custom_release | An app with an image and a font built and tested on Flutter 3.47.5 with Dart 3.13.4, which no table lists, from its root module and tools pin alone; without a pin the asset bundle and the kernel modules fail naming `tools_pin`; a local SDK's repositories refuse a pin for a listed release or another Dart |
 | hello_world | Kernel, AOT, application, and per-platform bundle builds; flutter_test |
 | codegen | Per-file and aggregate custom generators (`dart_binary` + `run_binary`), generated code in dependency packages, hot-reload-with-codegen |
 | build_runner | `dart_build_runner` over Flutter packages (go_router_builder) with a `sky_engine` SDK summary, one of them with a type from a package only its dependency depends on; each generated file diffed against stock `build_runner` output |
@@ -600,7 +601,7 @@ These are not Bazel tests — they're standalone Dart scripts for manual investi
 | Web support | web_example, integration_web, and a `flutter_dev run -d chrome` by eye |
 | FFI / native deps / native assets | ffi_example (incl. manual iOS-sim + macOS runtime tests), ffi_plugin_example |
 | Plugins | plugin_example, ffi_plugin_example |
-| Toolchain / SDK | smoke, hello_world |
+| Toolchain / SDK | smoke, hello_world, custom_release |
 | The dev loop (`tools/flutter_dev`, `flutter/dev_files.bzl`, `flutter/debug_agent`) | `bazel test //tools/flutter_dev/...` **and** `agent_e2e` on Android and Linux — see § 2 |
 | New or changed analysis coverage (a target's `srcs` glob or `main`, a new `manual` tag, a new `analysis_options.yaml`) | Root `//...` **and** the probe — see § 1 |
 | Golden comparator (`flutter/private/goldens/`, `flutter_test.bzl` bootstrap) | Root `//...` + codegen `//...` **and** the manual regeneration round trip below |

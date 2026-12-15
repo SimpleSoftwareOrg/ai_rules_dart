@@ -40,7 +40,7 @@
 #   e2e-linux-app:       hello_world, codegen (a leg each)
 #   e2e-linux-small:     eight legs. `tools`: build_hooks, pub_sources, pub_hosted_escape. `ffi`:
 #     ffi_plugin_example, ffi_example. `web js` and `web wasm`: the two commands of web_example's
-#     spec. `smoke`: smoke, dual_hub, pubspec_assets. `apple`: the Apple model's Linux half:
+#     spec. `smoke`: smoke, dual_hub, pubspec_assets, custom_release. `apple`: the Apple model's Linux half:
 #     e2e/ios_pods analysed (debug, and the device apps in release and profile) and its Dart
 #     program compiled, on both Flutter lines, and e2e/ios_path_plugin's (a plugin of the
 #     workspace: its analyses on both lines and its refusals). `apple_pin`: e2e/apple_pin's pin in
@@ -910,6 +910,10 @@ jobs:
         timeout-minutes: 27
         if: matrix.leg == 'smoke'
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/pubspec_assets --bazel=bazel
+      - name: Run e2e/custom_release
+        timeout-minutes: 27
+        if: matrix.leg == 'smoke'
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/custom_release --bazel=bazel
       - name: Run e2e/ffi_example
         timeout-minutes: 27
         if: matrix.leg == 'ffi'

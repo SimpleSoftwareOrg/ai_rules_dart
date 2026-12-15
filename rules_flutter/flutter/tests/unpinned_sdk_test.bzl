@@ -72,6 +72,9 @@ def _refused_impl(ctx):
     env = analysistest.begin(ctx)
     asserts.expect_failure(env, "compiles Flutter kernel modules, but the module compiler cannot be built")
     asserts.expect_failure(env, "Flutter %s (Dart %s)" % (_FLUTTER_VERSION, _DART_VERSION))
+
+    # What to do: the attribute that gives the module compiler's pin.
+    asserts.expect_failure(env, "`tools_pin`")
     return analysistest.end(env)
 
 _refused_test = analysistest.make(_refused_impl, expect_failure = True, config_settings = _CONFIG)
