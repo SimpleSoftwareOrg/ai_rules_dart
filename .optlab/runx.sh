@@ -27,7 +27,7 @@ w200() { local i; trees; gws w main --layers 10 --files 3 --bin; cd "$W/w"; last
 shards() { local a i c=(); trees; [ -d "$V/sh4" ] || { git -C "$HEAD" worktree add -q --detach "$V/sh4" HEAD; git -C "$V/sh4" apply "$LAB/p/sh4.patch"; }
   for a in main sh4; do gws s$a $a --layers 10 --files 3 --bin; (cd "$W/s$a"; last 1 $BZ build //bin:kernel)
     c+=("$a=bash $LAB/wipe.sh $W/s$a;;;cd $W/s$a && $BZ build //bin:kernel"); done
-  $py "$LAB/rr.py" "$(uname -s): every module and outline rebuilt, 200 libraries x 3 files, //bin:kernel" 8 1 "${c[@]}"
+  [ "${NORR:-0}" = 1 ] || $py "$LAB/rr.py" "$(uname -s): every module and outline rebuilt, 200 libraries x 3 files, //bin:kernel" 8 1 "${c[@]}"
   for a in main sh4; do (cd "$W/s$a"; for i in 1 2; do bash "$LAB/wipe.sh" "$W/s$a"; $BZ build --worker_extra_flag=DartKernel=--worker-timing --execution_log_json_file="$OUT/s$a-$i.json" //bin:kernel > "$OUT/s$a-$i.log" 2>&1; done
     mkdir -p "$OUT/wl-$a"; cp "$($BZ info output_base 2>/dev/null | tr -d '\r')"/bazel-workers/*DartKernel*.log "$OUT/wl-$a/" 2>/dev/null || true
     $py "$LAB/wtime.py" "$(uname -s), $a, DartKernel worker phases (2 rounds)" "$OUT/wl-$a"/*.log | tee -a "$GITHUB_STEP_SUMMARY"
