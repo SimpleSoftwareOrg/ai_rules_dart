@@ -1,0 +1,195 @@
+diff --git a/rules_flutter/flutter/private/common.bzl b/rules_flutter/flutter/private/common.bzl
+index e3103c899..75f94b49e 100644
+--- a/rules_flutter/flutter/private/common.bzl
++++ b/rules_flutter/flutter/private/common.bzl
+@@ -450,6 +450,8 @@ def _registrant_lookup_anchor(ctx):
+     ]))
+     return anchor
+ 
++registrant_lookup_anchor = _registrant_lookup_anchor
++
+ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
+     # A JIT kernel (debug) is the entry module linked with the closure's modules: there is no other way
+     # to build it. AOT (profile, release, `aot = True`) compiles the whole program.
+diff --git a/rules_flutter/flutter/private/flutter_integration_test_common.bzl b/rules_flutter/flutter/private/flutter_integration_test_common.bzl
+index 8ff63d5b8..1f54d3d63 100644
+--- a/rules_flutter/flutter/private/flutter_integration_test_common.bzl
++++ b/rules_flutter/flutter/private/flutter_integration_test_common.bzl
+@@ -20,6 +20,7 @@ load(
+ )
+ load(
+     "//flutter/private:app_entrypoint.bzl",
++    "agent_layout_path",
+     "app_scheme_location",
+     "compile_kernel_package_config",
+     "synthesize_app_package",
+@@ -37,6 +38,7 @@ load(
+     "extract_library_tags_action",
+     "flutter_build_mode",
+     "merge_dart_defines",
++    "registrant_lookup_anchor",
+     "resolve_flutter_sdk_info",
+ )
+ load(
+@@ -69,6 +71,9 @@ load(
+ load(
+     "//flutter/private:flutter_kernel_module.bzl",
+     "MODULAR_KERNEL_ATTRS",
++    "compile_flutter_modular_app_kernel",
++    "flutter_closure_twins",
++    "flutter_module_tools",
+ )
+ load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ATTRS", "layering_check_integration")
+ load(
+@@ -148,6 +153,7 @@ def integration_test_dart_sources(ctx, setup, platform, content):
+         ctx,
+         plugins.all_plugins,
+         target_platform = platform,
++        declared_path = agent_layout_path(ctx, "plugin_registrant.dart") if setup.is_debug else None,
+     )
+     registrant_location = app_scheme_location(registrant) if registrant else None
+     bootstrap_location = app_scheme_location(bootstrap)
+@@ -168,7 +174,9 @@ def integration_test_dart_sources(ctx, setup, platform, content):
+     return struct(
+         bootstrap = bootstrap,
+         bootstrap_location = bootstrap_location,
++        own_files = [setup.main_file] + [f for f in setup.extra_srcs if f != setup.main_file],
+         package_config = pc,
++        packages = packages,
+         plugins = plugins,
+         registrant = registrant,
+         registrant_location = registrant_location,
+@@ -369,6 +377,43 @@ def integration_test_recorded_uses(ctx, flutter_sdk_info, is_debug):
+         return None
+     return ctx.actions.declare_file(ctx.label.name + ".recorded_uses.json")
+ 
++def integration_test_modular_kernel(ctx, setup, sources, native_assets):
++    """Compiles a debug test app's entry module and links it with its closure's modules.
++
++    As a debug `flutter_application` is built: an edit recompiles the module it is in and the
++    entry module, not the program.
++
++    Args:
++        ctx: The rule context of the rule implementation that calls this helper.
++        setup: The `integration_test_common_setup` struct of a debug build.
++        sources: The `integration_test_dart_sources` struct.
++        native_assets: The `integration_test_native_assets` struct.
++
++    Returns:
++        The linked kernel `.dill` File.
++    """
++    tools = flutter_module_tools(ctx, setup.sdk, sources.own_files, sources.packages)
++    files = [sources.registrant, registrant_lookup_anchor(ctx)] if sources.registrant else []
++    kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
++    compile_flutter_modular_app_kernel(
++        ctx,
++        tools,
++        setup.lib_root,
++        sources.packages,
++        kernel_dill,
++        setup.sdk.platform_kernel_dill,
++        struct(
++            files = files,
++            twins = flutter_closure_twins(ctx) if files else [],
++            flags = ["--track-widget-creation"] if ctx.attr.track_widget_creation else [],
++        ),
++        native_assets = native_assets.manifest if native_assets.any else None,
++        own = sources.own_files,
++        bootstrap = sources.bootstrap,
++        package_name = setup.package_name,
++    )
++    return kernel_dill
++
+ def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, mode, recorded_uses = None):
+     """Runs the kernel compile the dart:io test rules share.
+ 
+diff --git a/rules_flutter/flutter/private/flutter_integration_test_linux.bzl b/rules_flutter/flutter/private/flutter_integration_test_linux.bzl
+index 48f3623f4..5bbe4f63c 100644
+--- a/rules_flutter/flutter/private/flutter_integration_test_linux.bzl
++++ b/rules_flutter/flutter/private/flutter_integration_test_linux.bzl
+@@ -29,6 +29,7 @@ load(
+     "make_desktop_bundle_libs",
+     "resolve_exec_dart_vm",
+ )
++load("//flutter/private:flutter_defines_files.bzl", "debug_defines_transition")
+ load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
+ load(
+     "//flutter/private:flutter_integration_test_bootstrap.bzl",
+@@ -43,6 +44,7 @@ load(
+     "integration_test_dart_sources",
+     "integration_test_env",
+     "integration_test_kernel",
++    "integration_test_modular_kernel",
+     "integration_test_native_assets",
+     "integration_test_native_libs",
+     "integration_test_providers",
+@@ -55,7 +57,7 @@ load(
+ )
+ load(
+     "//flutter/private:flutter_kernel_module.bzl",
+-    "flutter_kernel_module_aspect",
++    "flutter_app_kernel_module_aspect",
+ )
+ load(
+     "//flutter/private:flutter_linux_application.bzl",
+@@ -305,7 +307,10 @@ def _flutter_linux_integration_test_impl(ctx):
+     native_assets = integration_test_native_assets(ctx)
+     sources = _linux_integration_test_sources(ctx, setup)
+     recorded_uses = integration_test_recorded_uses(ctx, setup.sdk, setup.is_debug)
+-    kernel_dill = integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses)
++    if setup.is_debug:
++        kernel_dill = integration_test_modular_kernel(ctx, setup, sources, native_assets)
++    else:
++        kernel_dill = integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses)
+     aot_output = integration_test_aot(ctx, setup.sdk, kernel_dill, setup.is_debug, setup.strip)
+     assets = integration_test_assets(
+         ctx,
+@@ -324,7 +329,9 @@ _LINUX_INTEGRATION_TEST_ATTRS = dict(COMMON_INTEGRATION_TEST_ATTRS)
+ _LINUX_INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
+     doc = FLUTTER_DEPS_DOC,
+     providers = [DartInfo],
+-    aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
++    aspects = [flutter_app_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
++    # In a debug build the test's `defines` are the configuration of its `deps`, so every module compiles with them.
++    cfg = debug_defines_transition,
+ )
+ _LINUX_INTEGRATION_TEST_ATTRS["native_deps"] = attr.label_list(
+     doc = "Native shared library targets (cc_library) for dart:ffi bundled into lib/.",
+diff --git a/rules_flutter/flutter/private/flutter_kernel_module.bzl b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+index efed6ac3a..df627c811 100644
+--- a/rules_flutter/flutter/private/flutter_kernel_module.bzl
++++ b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+@@ -1653,7 +1653,10 @@ def compile_flutter_modular_app_kernel(
+         platform_dill,
+         debug = None,
+         native_assets = None,
+-        fixes_up_flavour = False):
++        fixes_up_flavour = False,
++        own = None,
++        bootstrap = None,
++        package_name = None):
+     """Compiles a Flutter kernel target's entry module and links it with dependency modules and `platform_dill`.
+ 
+     Args:
+@@ -1670,13 +1673,18 @@ def compile_flutter_modular_app_kernel(
+       native_assets: The program's native-assets mapping (`native_assets.json`), embedded in the entry, or None.
+       fixes_up_flavour: Whether the modules are an application's shared ones, which its flavour fixes up
+         (`flavour_module_kernels`) before the entry compiles against them and the link links them.
++      own: The program's own `.dart` Files, `main` first; `main` and `srcs` of the rule otherwise.
++      bootstrap: Optional generated File that is the entry point in `main`'s place and imports it.
++      package_name: The `package:` name of `own`; the rule's `package_name` otherwise.
+     """
+-    own = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
+-    sources = [struct(uri = app_main_location(ctx.attr.package_name, lib_root, f).uri, file = f) for f in own]
++    own = own or [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
++    sources = [struct(uri = app_main_location(package_name or ctx.attr.package_name, lib_root, f).uri, file = f) for f in own]
++    if bootstrap:
++        sources = [struct(uri = app_scheme_location(bootstrap).uri, file = bootstrap)] + sources
+ 
+     # A `main` a library in `deps` lists is that library's: the entry names it by the library's
+     # `package:` URI and the module compiler links it from that library's module.
+-    sources = entry_sources_from_library(sources, entry_point_library(ctx.file.main, module_deps_of(ctx)))
++    sources = entry_sources_from_library(sources, entry_point_library(own[0], module_deps_of(ctx)))
+     sources += [struct(uri = app_scheme_location(f).uri, file = f) for f in (debug.files if debug else [])]
+     twins = depset(debug.twins) if debug else None
+ 
