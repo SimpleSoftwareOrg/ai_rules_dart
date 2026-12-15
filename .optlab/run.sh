@@ -21,6 +21,7 @@ trees() { local a rc=0; for a in $ALL; do git -C "$HEAD" worktree add -q --detac
   for a in main flu; do ws d$a "$V/$a" --layers 3 --files 3 --tests 4 --bin; (cd "$WS/d$a"; last 2 $BZ test //... //bin:kernel //bin:exe; sums d$a; $BZ shutdown); done
   same dmain dflu || rc=1; return $rc; }
 app61() { local a c=() d=() lf=pkgs/api_models/BUILD.bazel
+  for a in $ALL; do git -C "$HEAD" worktree add -q --detach "$V/$a" HEAD; done; git -C "$V/flu" apply "$LAB/p/flu.patch"
   gen61 app61k "$RUNNER_TEMP/a61"; ls "$RUNNER_TEMP/a61/$lf"
   for a in $ALL; do arm "$RUNNER_TEMP/a61" x $a; (cd "$WS/x$a"; last 1 $BZ build -c dbg --nobuild //app:app; $BZ info server_pid > "$OUT/pid-$a")
     # the server's own CPU (utime + stime, clock ticks) around each timed build, one line per round
