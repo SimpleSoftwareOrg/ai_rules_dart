@@ -27,9 +27,9 @@ jobs:
   windows-repo-cache:
     name: save the Windows repository cache
     runs-on: windows-latest
-    # Shares the pool of the perf workflows, which run only by hand: the 60 Linux-side jobs are all taken.
+    # A slot of its own, taken from the CI test slots (runner-slots.json: 43 to 42), so the Linux side stays at 60.
     concurrency:
-      group: rb-misc-perf
+      group: rb-misc-win-repo-cache
       queue: max
     timeout-minutes: 60
     permissions:

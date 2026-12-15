@@ -248,7 +248,7 @@ jobs:
     # entry, event and fork pull request runs on `matrix.os`.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || matrix.os }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"26","2":"37","3":"05","4":"07","5":"33","6":"15","18":"03","7":"31","19":"14","8":"04","9":"05","16":"17","17":"20","10":"25","11":"43","12":"15","13":"37","14":"36","15":"06"}')[format('{0}', matrix.shard)] }}
+      group: rb-ci-${{ fromJSON('{"1":"16","2":"24","3":"42","4":"18","5":"25","6":"34","18":"21","7":"30","19":"14","8":"19","9":"32","16":"38","17":"28","10":"03","11":"24","12":"41","13":"38","14":"17","15":"36"}')[format('{0}', matrix.shard)] }}
       queue: max
     permissions:
       contents: read
@@ -564,6 +564,29 @@ jobs:
       # 16 to 82 min more in analysis per run, with the same work and the same critical paths (2026-12-14).
       # Restore only, never a save here; schedule and `uncached` runs stay cold. Downloads in the cache are
       # found by their checksum, so an old or missing entry only costs the download.
+      # Only main saves these entries. A pull request or branch could save one in its own scope (the cache action
+      # does that), revert the commit that did it and turn green from what is left: Bazel reuses the extracted
+      # repositories of the cache without checking them again. So a shard restores nothing when its own scope or its
+      # base branch's (other than main) holds an entry, and also when GitHub does not answer (as #373 for Flutter).
+      - name: Look for repository cache entries that main did not save (Windows)
+        id: repo-cache-scope
+        if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'windows-latest'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          warm=true
+          for ref in "$REF" ${BASE_REF:+"refs/heads/$BASE_REF"}; do
+            [ "$ref" != refs/heads/main ] || continue
+            if ! found=$(gh api --method GET "repos/$REPO/actions/caches" -f ref="$ref" -f key=dart-win-repo- --jq .total_count) || [ "$found" != 0 ]; then
+              echo "::warning::${found:-no answer about} repository cache entries of $ref: this shard restores none"
+              warm=false
+            fi
+          done
+          echo "warm=$warm" >> "$GITHUB_OUTPUT"
       # The key is the one dart-windows-repo-cache.yaml saves: both take it from windows_repo_cache_key.sh.
       - name: Key of the repository cache (Windows)
         id: repo-cache-key
@@ -571,7 +594,7 @@ jobs:
         shell: bash
         run: echo "key=$(bash ../.github/scripts/windows_repo_cache_key.sh)" | tee -a "$GITHUB_OUTPUT"
       - name: Restore the repository cache (Windows)
-        if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'windows-latest'
+        if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'windows-latest' && steps.repo-cache-scope.outputs.warm == 'true'
         continue-on-error: true
         uses: actions/cache/restore@v4
         with:
@@ -1081,9 +1104,11 @@ jobs:
     if: needs.changes.outputs.windows == 'true'
     runs-on: ${{ matrix.os }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"40","2":"01","3":"13","21":"33","4":"24","5":"16","6":"39","7":"29","8":"18","9":"31","22":"08","10":"38","11":"09","23":"25","12":"30","13":"19","14":"32","15":"35","20":"10","16":"14","17":"11","18":"23","19":"28"}')[format('{0}', matrix.shard)] }}
+      group: rb-ci-${{ fromJSON('{"1":"23","2":"01","3":"27","21":"18","4":"04","5":"12","6":"29","7":"40","8":"10","9":"09","22":"37","10":"31","11":"39","23":"29","12":"20","13":"15","14":"14","15":"08","20":"35","16":"41","17":"11","18":"07","19":"25"}')[format('{0}', matrix.shard)] }}
       queue: max
     permissions:
+      # actions: read looks for repository cache entries that main did not save.
+      actions: read
       contents: read
     # A hung folder fails fast instead of burning the runner for hours.
     # Healthy shards finish well inside this; cold nightly and `uncached` runs
@@ -1340,7 +1365,7 @@ jobs:
     # shard 3), at most as many as the PR slots of the Xeon host (ops/ci-runner/README.md).
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || 'ubuntu-latest' }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"12","2":"28","12":"36","3":"02","4":"21","5":"07","6":"27","7":"41","8":"22","11":"17","9":"38","10":"43"}')[format('{0}', matrix.shard)] }}
+      group: rb-ci-${{ fromJSON('{"1":"05","2":"31","12":"40","3":"02","4":"35","5":"34","6":"26","7":"06","8":"22","11":"39","9":"42","10":"33"}')[format('{0}', matrix.shard)] }}
       queue: max
     timeout-minutes: 120
     env:
@@ -1737,7 +1762,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"forest runfiles":"29","manifest runfiles":"30"}')[format('{0}', matrix.name)] }}
+      group: rb-ci-${{ fromJSON('{"forest runfiles":"37","manifest runfiles":"27"}')[format('{0}', matrix.name)] }}
       queue: max
     timeout-minutes: 30
     # Eight combinations of runfiles layout and execution strategy, as two
@@ -1812,7 +1837,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-42
+      group: rb-ci-32
       queue: max
     permissions:
       contents: read
@@ -2237,7 +2262,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-21
+      group: rb-ci-33
       queue: max
     permissions:
       contents: read
@@ -2593,7 +2618,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-09
+      group: rb-ci-21
       queue: max
     permissions:
       contents: read
@@ -2640,7 +2665,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-39
+      group: rb-ci-17
       queue: max
     permissions:
       contents: read
@@ -2680,7 +2705,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-34
+      group: rb-ci-13
       queue: max
     permissions:
       contents: read
@@ -2955,7 +2980,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-42
+      group: rb-ci-09
       queue: max
     permissions:
       contents: read
@@ -3038,7 +3063,7 @@ jobs:
     # taken; xeon_route_test.py allows the missing `matrix.xeon` for this job only.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"33","2":"14","3":"17","4":"28","5":"32","6":"05"}')[format('{0}', matrix.part)] }}
+      group: rb-ci-${{ fromJSON('{"1":"32","2":"22","3":"38","4":"20","5":"05","6":"33"}')[format('{0}', matrix.part)] }}
       queue: max
     name: flake-sweep (part ${{ matrix.part }})
     strategy:
@@ -3160,7 +3185,7 @@ jobs:
   pre-commit:
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-10
+      group: rb-ci-11
       queue: max
     timeout-minutes: 15
     steps:
@@ -3206,7 +3231,7 @@ jobs:
         include: *root-parts
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"05","2":"28","3":"21","4":"01","5":"40","6":"17"}')[format('{0}', matrix.part)] }}
+      group: rb-ci-${{ fromJSON('{"1":"33","2":"20","3":"26","4":"10","5":"05","6":"38"}')[format('{0}', matrix.part)] }}
       queue: max
     timeout-minutes: 120
     continue-on-error: true
@@ -3252,7 +3277,7 @@ jobs:
         include: *root-parts
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-${{ fromJSON('{"1":"32","2":"34","3":"15","4":"27","5":"14","6":"33"}')[format('{0}', matrix.part)] }}
+      group: rb-ci-${{ fromJSON('{"1":"05","2":"34","3":"42","4":"15","5":"22","6":"32"}')[format('{0}', matrix.part)] }}
       queue: max
     timeout-minutes: 120
     continue-on-error: true
@@ -3293,7 +3318,7 @@ jobs:
         working-directory: rules_dart
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-11
+      group: rb-ci-30
       queue: max
     timeout-minutes: 30
     steps:
@@ -3336,7 +3361,7 @@ jobs:
     if: needs.changes.outputs.dart != 'true' && needs.changes.outputs.lint == 'true'
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-39
+      group: rb-ci-24
       queue: max
     timeout-minutes: 30
     steps:
@@ -3367,7 +3392,7 @@ jobs:
     if: needs.changes.outputs.ops == 'true'
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-ci-27
+      group: rb-ci-06
       queue: max
     timeout-minutes: 15
     permissions:
