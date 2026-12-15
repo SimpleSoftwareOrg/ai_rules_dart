@@ -11,12 +11,14 @@ import 'macho_copy.dart';
 import 'macho_patch.dart';
 import 'macho_stub.dart';
 import 'macho_verify.dart';
+import 'macho_wrap.dart';
 
 void main(List<String> args) {
   if (args.isEmpty) {
     usageError(
       'Expected subcommand: "patch", "stub", "fat", "verify", "copy-assets", '
-      '"assemble-macos-framework", or "copy-files".',
+      '"assemble-macos-framework", "copy-files", "wrap-frameworks", or '
+      '"check-hook-frameworks".',
     );
   }
   final String subcommand = args.first;
@@ -36,10 +38,15 @@ void main(List<String> args) {
       runAssembleMacosFramework(rest);
     case 'copy-files':
       runCopyFiles(rest);
+    case 'wrap-frameworks':
+      runWrapFrameworks(rest);
+    case 'check-hook-frameworks':
+      runCheckHookFrameworks(rest);
     default:
       usageError(
         'Unknown subcommand "$subcommand". Expected "patch", "stub", "fat", '
-        '"verify", "copy-assets", "assemble-macos-framework", or "copy-files".',
+        '"verify", "copy-assets", "assemble-macos-framework", "copy-files", '
+        '"wrap-frameworks", or "check-hook-frameworks".',
       );
   }
 }

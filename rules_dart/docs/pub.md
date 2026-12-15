@@ -438,20 +438,41 @@ native-assets manifest names it there. Two different libraries with one file
 name fail the build, naming both packages, since the app could ship only one.
 A `flutter_test` on a Mac runs the hooks and loads their libraries too.
 
-One limit remains:
+An iOS app built for the simulator (`flutter_ios_app`) runs the build hooks
+too, on arm64 as on x64: the hook gets the simulator SDK (`iphonesimulator`,
+chosen from the C toolchain, whose target ends in `-simulator`) and its
+`SDKROOT`, and each library it built becomes a framework in the app's
+`Frameworks`, `<name>.framework/<name>` with an Info.plist and the install
+name `@rpath/<name>.framework/<name>`, named so in the native-assets manifest,
+as `flutter build ios` does. A hook that builds nothing (one for another OS)
+does not stop the build. Two libraries that would take one framework name
+(`libfoo.dylib`, `foo.dylib`) fail the build, naming both packages, and a
+static library a hook returns fails it, naming the package: an app loads only
+dynamic libraries.
 
-- **iOS.** Build hooks do not run for iOS yet. There a package's hook action
-  fails, naming the package and saying that build hooks are not yet supported
-  on iOS targets. An iOS app embeds only the libraries of `dart_code_asset`
-  targets.
+A hand-written `ios_application` with `flutter_ios_native_frameworks_gen`
+gets the frameworks of the hook libraries as that target's `hook_frameworks`
+output group, one tree to copy to the app root through `structured_resources`
+(see `flutter_ios_native_frameworks_gen` in `@rules_flutter//flutter:ios.bzl`),
+and sets `hook_frameworks_embedded = True` on it. Until it does, a library a
+hook built fails the build, naming the library, so the app cannot build
+without it and fail only when it loads it.
 
-Three packages keep the Bazel replacement that served them before, on macOS
-and iOS, so an app that uses them builds as it did: `sqlite3` (≥ 2.0.0,
-`//dart/ext/sqlite3`, the BCR `sqlite3` module), `webcrypto` (0.6.1,
-`//dart/ext/webcrypto`) and, in rules_flutter, `objective_c` 9.x
-(`ext/objective_c`). Their spokes select the package's hook off and the
-replacement's `dart_code_asset` in on Apple OSes
-(`//dart/private:apple_hook_replacements.bzl`).
+Two limits remain:
+
+- **An iOS device.** Build hooks do not run for the device SDK (`iphoneos`)
+  yet. There a package's hook action fails, naming the package and saying that
+  build hooks run for the iOS simulator only.
+- **Link hooks on iOS.** An app's link hook action fails for iOS, naming the
+  package.
+
+Three packages keep the Bazel replacement that served them before, so an app
+that uses them builds for a device as it did: `sqlite3` (≥ 2.0.0,
+`//dart/ext/sqlite3`, the BCR `sqlite3` module) and `webcrypto` (0.6.1,
+`//dart/ext/webcrypto`) on macOS and iOS, and, in rules_flutter,
+`objective_c` 9.x (`ext/objective_c`) on iOS only: on macOS objective_c's own
+hook builds its library. Their spokes select the package's hook off and the
+replacement's `dart_code_asset` in (`//dart/private:apple_hook_replacements.bzl`).
 
 ### Migrating from `ignore_hooks` and the curated code assets
 

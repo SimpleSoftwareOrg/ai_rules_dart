@@ -411,6 +411,8 @@ def _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name
         "__%s_app_bundle" % app_name: "apple_dynamic_framework_import",
         "__%s_engine" % app_name: "apple_dynamic_xcframework_import",
         "__%s_native_frameworks" % app_name: "flutter_ios_native_frameworks",
+        "__%s_hook_frameworks" % app_name: "filegroup",
+        "__%s_hook_frameworks_group" % app_name: "apple_resource_group",
         "__%s_privacy_manifests" % app_name: "flutter_ios_privacy_manifests",
         "__%s_apple_plugins" % app_name: "flutter_apple_plugins_aggregator",
         "__%s_runner" % app_name: "swift_library",

@@ -14,6 +14,7 @@ import '../macho_patch.dart' as macho;
 import '../macho_ranges.dart' as macho;
 import '../macho_strip.dart' as macho;
 import '../macho_stub.dart' as macho;
+import '../macho_wrap.dart' as macho;
 import 'macho_test_support.dart' as support;
 
 typedef _Lc = macho.LoadCommand;
@@ -4444,6 +4445,158 @@ void main() {
             .readAsStringSync(),
         'text',
       );
+    });
+
+    test('wrap-frameworks wraps each code asset in a framework, its build version kept', () {
+      Uint8List stub(String installName) => macho.generateStubMachO(
+        arch: 'arm64',
+        platform: macho.platformIosSimulator,
+        minOs: macho.parsePackedVersion('15.0'),
+        sdkVersion: macho.parsePackedVersion('15.0'),
+        installName: installName,
+      );
+      String installNameOf(String path) => _readCString(
+        macho
+            .parseLoadCommands(File(path).readAsBytesSync())
+            .singleWhere((c) => c.cmd == macho.lcIdDylib)
+            .bytes,
+        24,
+      );
+      int platformOf(String path) => ByteData.sublistView(
+        macho
+            .parseLoadCommands(File(path).readAsBytesSync())
+            .singleWhere((c) => c.cmd == macho.lcBuildVersion)
+            .bytes,
+      ).getUint32(8, Endian.little);
+
+      final assetsDir = Directory('${tempDir.path}/app.native_assets')
+        ..createSync(recursive: true);
+      File(
+        '${assetsDir.path}/libnative_add.dylib',
+      ).writeAsBytesSync(stub('@rpath/libnative_add.dylib'));
+      File(
+        '${assetsDir.path}/objective_c.dylib',
+      ).writeAsBytesSync(stub('/private/sandbox/objective_c.dylib'));
+      final template = File('${tempDir.path}/Info.plist.template')
+        ..writeAsStringSync(
+          '<string>{name}</string><string>id.{bundle_id_name}</string>',
+        );
+      final outDir = '${tempDir.path}/Frameworks';
+
+      macho.main([
+        'wrap-frameworks',
+        '--info-plist-template',
+        template.path,
+        '--taken',
+        'sqlite3=libsqlite3.dylib',
+        '--code-assets-dir',
+        assetsDir.path,
+        '--output-dir',
+        outDir,
+      ]);
+
+      final add = '$outDir/native_add.framework/native_add';
+      expect(installNameOf(add), '@rpath/native_add.framework/native_add');
+      expect(platformOf(add), macho.platformIosSimulator);
+      expect(
+        installNameOf('$outDir/objective_c.framework/objective_c'),
+        '@rpath/objective_c.framework/objective_c',
+      );
+      expect(
+        File('$outDir/native_add.framework/Info.plist').readAsStringSync(),
+        '<string>native_add</string><string>id.native-add</string>',
+      );
+      expect(macho.frameworkNameOf('libweird+name.dylib'), 'weirdname');
+
+      // A framework name a `native_deps` or `dart_code_asset` library takes
+      // already fails, naming both.
+      File(
+        '${assetsDir.path}/libsqlite3.dylib',
+      ).writeAsBytesSync(stub('@rpath/libsqlite3.dylib'));
+      expect(
+        () => macho.main([
+          'wrap-frameworks',
+          '--info-plist-template',
+          template.path,
+          '--taken',
+          'sqlite3=libsqlite3.dylib',
+          '--code-assets-dir',
+          assetsDir.path,
+          '--output-dir',
+          '${tempDir.path}/Frameworks_clash',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('Frameworks/sqlite3.framework'),
+              contains('libsqlite3.dylib'),
+              contains('${assetsDir.path}/libsqlite3.dylib'),
+            ),
+          ),
+        ),
+      );
+
+      // An empty directory (hooks that built nothing) gives an empty tree.
+      final empty = Directory('${tempDir.path}/empty.native_assets')
+        ..createSync();
+      macho.main([
+        'wrap-frameworks',
+        '--info-plist-template',
+        template.path,
+        '--code-assets-dir',
+        empty.path,
+        '--output-dir',
+        '${tempDir.path}/Frameworks_empty',
+      ]);
+      expect(Directory('${tempDir.path}/Frameworks_empty').listSync(), isEmpty);
+    });
+
+    test('check-hook-frameworks fails on a hook library nothing embeds', () {
+      final empty = Directory('${tempDir.path}/none.native_assets')
+        ..createSync();
+      final stamp = '${tempDir.path}/check.stamp';
+      macho.main([
+        'check-hook-frameworks',
+        '--label',
+        '//app:native_frameworks',
+        '--code-assets-dir',
+        empty.path,
+        '--output',
+        stamp,
+      ]);
+      expect(File(stamp).existsSync(), isTrue);
+
+      final built = Directory('${tempDir.path}/built.native_assets')
+        ..createSync();
+      File('${built.path}/libnative_add.dylib').writeAsStringSync('x');
+      File('${built.path}/objective_c.dylib').writeAsStringSync('x');
+      expect(
+        () => macho.main([
+          'check-hook-frameworks',
+          '--label',
+          '//app:native_frameworks',
+          '--code-assets-dir',
+          empty.path,
+          '--code-assets-dir',
+          built.path,
+          '--output',
+          '${tempDir.path}/check2.stamp',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              startsWith('//app:native_frameworks: '),
+              contains('libnative_add.dylib, objective_c.dylib'),
+              contains('hook_frameworks_embedded = True'),
+            ),
+          ),
+        ),
+      );
+      expect(File('${tempDir.path}/check2.stamp').existsSync(), isFalse);
     });
 
     test('fat combines thin slices into a universal binary', () {

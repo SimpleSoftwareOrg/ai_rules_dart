@@ -23,7 +23,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 # buildifier: disable=bzl-visibility
 load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_import_support")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterDarwinFrameworkInfo")
-load("//flutter/private:code_assets.bzl", "apple_code_asset_libraries", "native_asset_framework_name")
+load("//flutter/private:code_assets.bzl", "native_asset_framework_name")
 load("//flutter/private:constants.bzl", "IOS_MINIMUM_OS_VERSION")
 
 visibility(["//flutter/..."])
@@ -509,22 +509,44 @@ _NATIVE_ASSET_FRAMEWORK_INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 """
 
+# Where a native-frameworks target puts the frameworks of the libraries build
+# hooks built, under its own directory. The tree is the app's `Frameworks`
+# directory: an app copies it to its root (`ios_app.bzl`, through
+# `structured_resources` with this prefix stripped), where rules_apple signs
+# every framework in it as it signs the imported ones.
+HOOK_FRAMEWORKS_DIR = "hook_frameworks"
+
 def _flutter_ios_native_frameworks_impl(ctx):
     """Wraps each native dylib in an unsigned `.framework` for iOS bundling.
 
-    iOS forbids loose embedded dylibs, so every native dependency — the legacy
-    `native_libs` set (FFI `native_deps`) and the `bundled_code_assets`, the
-    `dart_code_asset` libraries (on iOS no build hook runs yet, so none comes
-    from a hook) — is
+    iOS forbids loose embedded dylibs, so every native dependency is
     repackaged as `<name>.framework/<name>` (binary + Info.plist) with its
     install name rewritten to `@rpath/<name>.framework/<name>`, matching
-    flutter_tools' `copyNativeCodeAssetsIOS`. The resulting
-    `AppleFrameworkImportInfo` lets `ios_application` embed and code-sign each
-    framework; the engine `dlopen`s the framework-relative path the
-    native-assets manifest records (see code_assets.bzl).
+    flutter_tools' `copyNativeCodeAssetsIOS`; the engine `dlopen`s the
+    framework-relative path the native-assets manifest records (see
+    code_assets.bzl). Two kinds:
+
+    * Files known at analysis: the legacy `native_libs` set (FFI
+      `native_deps`) and the `dart_code_asset` libraries of the
+      `bundled_code_assets`. Each becomes its own framework, retagged for
+      `minimum_os_version`, and the `AppleFrameworkImportInfo` lets
+      `ios_application` embed and code-sign it.
+    * The bundle directory of the `bundled_code_assets`: the libraries build
+      hooks built, named only when the hooks run. One action (`macho_edit
+      wrap-frameworks`) wraps each file in a framework inside one tree,
+      `<name>/hook_frameworks/Frameworks`, the `hook_frameworks` output group;
+      a hook built it for the app's lowest iOS, so its build version stays.
+      rules_apple's framework import needs each `<name>.framework` path at
+      analysis, so the app copies the tree to its root instead (see
+      `HOOK_FRAMEWORKS_DIR`). A framework name both kinds would take fails
+      in that action, naming both. Unless `hook_frameworks_embedded` says
+      the app copies the tree, a validation fails the build when a hook built
+      a library (`_check_hook_frameworks`).
     """
     app_info = ctx.attr.application[FlutterApplicationInfo]
-    dylibs = list(app_info.native_libs) + apple_code_asset_libraries(ctx.label, app_info)
+    code_assets = app_info.bundled_code_assets
+    code_asset_dirs = [code_assets.directory] if code_assets.directory else []
+    dylibs = list(app_info.native_libs) + code_assets.libraries
     minimum_os_version = ctx.attr.minimum_os_version
     is_device = apple_support.target_environment_from_rule_ctx(ctx) == "device"
     vtool_platform = "ios" if is_device else "iossim"
@@ -575,17 +597,24 @@ def _flutter_ios_native_frameworks_impl(ctx):
             toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
         )
 
-        ctx.actions.write(plist, _NATIVE_ASSET_FRAMEWORK_INFO_PLIST.format(
-            name = name,
-            bundle_id = ("io.flutter.flutter.native_assets.%s" % name).replace("_", "-"),
-            minimum_os_version = minimum_os_version,
-        ))
+        ctx.actions.write(plist, _native_asset_framework_plist(name, minimum_os_version))
 
         framework_files.append(binary)
         framework_files.append(plist)
 
+    hook_frameworks = []
+    validations = []
+    if code_asset_dirs:
+        hook_frameworks = [_wrap_hook_frameworks(ctx, code_asset_dirs, seen, minimum_os_version)]
+        if not ctx.attr.hook_frameworks_embedded:
+            validations.append(_check_hook_frameworks(ctx, code_asset_dirs))
+
     return [
-        DefaultInfo(files = depset(framework_files)),
+        DefaultInfo(files = depset(framework_files + hook_frameworks)),
+        OutputGroupInfo(
+            hook_frameworks = depset(hook_frameworks),
+            _validation = depset(validations),
+        ),
         framework_import_support.framework_import_info_with_dependencies(
             build_archs = [apple_support.target_arch_from_rule_ctx(ctx)],
             deps = [],
@@ -600,6 +629,93 @@ def _flutter_ios_native_frameworks_impl(ctx):
         ),
     ]
 
+def _native_asset_framework_plist(name, minimum_os_version):
+    return _NATIVE_ASSET_FRAMEWORK_INFO_PLIST.format(
+        name = name,
+        bundle_id = ("io.flutter.flutter.native_assets.%s" % name).replace("_", "-"),
+        minimum_os_version = minimum_os_version,
+    )
+
+def _check_hook_frameworks(ctx, code_asset_dirs):
+    """A validation that fails when a hook built a library nothing embeds.
+
+    The `hook_frameworks` output group reaches the app only if the app copies
+    it (`flutter_ios_app` does; a hand-written `ios_application` must, and
+    says so with `hook_frameworks_embedded`). Without it the app would build
+    and fail only when it loads the library; this fails the build instead,
+    naming the libraries. A hook that built nothing passes.
+
+    Args:
+      ctx: The rule context.
+      code_asset_dirs: The bundle directories of the app's native-assets
+        manifest.
+
+    Returns:
+      The stamp the validation writes.
+    """
+    stamp = ctx.actions.declare_file("%s/%s/check.stamp" % (ctx.label.name, HOOK_FRAMEWORKS_DIR))
+    args = ctx.actions.args()
+    args.add("check-hook-frameworks")
+    args.add("--label", str(ctx.label))
+    for code_asset_dir in code_asset_dirs:
+        args.add("--code-assets-dir", code_asset_dir.path)
+    args.add("--output", stamp)
+    ctx.actions.run(
+        executable = ctx.executable._macho_edit,
+        arguments = [args],
+        inputs = depset(direct = code_asset_dirs + [ctx.executable._macho_edit]),
+        outputs = [stamp],
+        mnemonic = "FlutterIOSHookFrameworksCheck",
+        progress_message = "Checking that %{label} embeds its build hook libraries",
+        toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+    )
+    return stamp
+
+def _wrap_hook_frameworks(ctx, code_asset_dirs, taken, minimum_os_version):
+    """Wraps every library in `code_asset_dirs` in a framework, in one tree.
+
+    Args:
+      ctx: The rule context.
+      code_asset_dirs: The bundle directories of the app's native-assets
+        manifest (the libraries build hooks built).
+      taken: Framework name -> file name of the frameworks made from Files.
+      minimum_os_version: The app's lowest iOS, for each Info.plist.
+
+    Returns:
+      The tree, `<name>/hook_frameworks/Frameworks`.
+    """
+    tree = ctx.actions.declare_directory("%s/%s/Frameworks" % (ctx.label.name, HOOK_FRAMEWORKS_DIR))
+
+    # The Info.plist of each framework, with the name and bundle id left for
+    # the action, which alone knows the names.
+    template = ctx.actions.declare_file("%s/%s/Info.plist.template" % (ctx.label.name, HOOK_FRAMEWORKS_DIR))
+    ctx.actions.write(template, _native_asset_framework_plist("{name}", minimum_os_version).replace(
+        "io.flutter.flutter.native-assets.{name}",
+        "io.flutter.flutter.native-assets.{bundle_id_name}",
+    ))
+    args = ctx.actions.args()
+    args.add("wrap-frameworks")
+    args.add("--info-plist-template", template)
+    for name, basename in sorted(taken.items()):
+        args.add("--taken", "%s=%s" % (name, basename))
+    for allowed in ctx.attr.allow_non_macho:
+        args.add("--allow-non-macho", allowed)
+    for code_asset_dir in code_asset_dirs:
+        # The path, not the File: `Args.add` refuses a directory, and
+        # `add_all` would expand it into its files.
+        args.add("--code-assets-dir", code_asset_dir.path)
+    args.add("--output-dir", tree.path)
+    ctx.actions.run(
+        executable = ctx.executable._macho_edit,
+        arguments = [args],
+        inputs = depset(direct = code_asset_dirs + [template, ctx.executable._macho_edit]),
+        outputs = [tree],
+        mnemonic = "FlutterIOSHookFrameworks",
+        progress_message = "Wrapping the build hook libraries of %{label} into frameworks",
+        toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+    )
+    return tree
+
 flutter_ios_native_frameworks = rule(
     implementation = _flutter_ios_native_frameworks_impl,
     attrs = dicts.add(
@@ -613,6 +729,10 @@ flutter_ios_native_frameworks = rule(
                 doc = "A flutter_application target providing FlutterApplicationInfo.",
                 mandatory = True,
                 providers = [FlutterApplicationInfo],
+            ),
+            "hook_frameworks_embedded": attr.bool(
+                doc = "Whether the app copies the `hook_frameworks` output group to its root. When False (the default for a hand-written `ios_application`), a library a build hook built fails the build, naming it, instead of an app that fails when it loads the library. `flutter_ios_app` sets it.",
+                default = False,
             ),
             "minimum_os_version": attr.string(
                 doc = "Minimum iOS deployment target version (framework Info.plist).",
@@ -630,7 +750,7 @@ flutter_ios_native_frameworks = rule(
         "@rules_flutter//flutter:toolchain_type",
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
-    doc = "Wraps native plugin/native-asset dylibs in .frameworks for iOS bundling.",
+    doc = "Wraps native plugin/native-asset dylibs in .frameworks for iOS bundling; the frameworks of build hook libraries are the `hook_frameworks` output group, a tree the app copies to its root.",
 )
 
 # -- flutter_ios_privacy_manifests (xcprivacy bundling) -----------------------

@@ -1,5 +1,5 @@
-// Launches the macOS app's binary and reads what the three packages'
-// libraries returned (`lib/main.dart` writes it to
+// Launches the macOS app's binary and reads what the packages' libraries
+// returned (`lib/main.dart` writes it to
 // `$TMPDIR/build_hooks_result.txt`): the hook libraries and sqlite3's load
 // from Contents/Frameworks by the names the manifest gives them.
 //
@@ -13,7 +13,10 @@
 
 import 'dart:io';
 
-final _expected = RegExp(r'^build_hooks: sqlite=3\.\d+\.\d+ add=5 times=42 ');
+final _expected = RegExp(
+  r'^build_hooks: sqlite=3\.\d+\.\d+ add=5 times=42 .* '
+  r'cupertino=60s,cert-refused$',
+);
 const _timeout = Duration(seconds: 60);
 
 Future<void> main() async {

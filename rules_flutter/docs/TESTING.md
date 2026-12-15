@@ -288,11 +288,11 @@ for arbitrary Gradle native builds; instead:
 
 ### Build hooks (no authoring needed)
 
-A pub package's `hook/build.dart` runs through the Dart SDK's own hook runner, in one offline action per package and target platform (rules_dart's `docs/pub.md`, "Build hooks"). A hook that downloads fails with a message naming the package; `flutter.pub(hook_network = [...])` or a user define is the way out. `e2e/build_hooks` covers sqlite3 from source, a C hook and a link hook on Linux and Android; `e2e/ffi_example` keeps its `verify_*_runtime_test` targets on the sqlite3 hook.
+A pub package's `hook/build.dart` runs through the Dart SDK's own hook runner, in one offline action per package and target platform (rules_dart's `docs/pub.md`, "Build hooks"). A hook that downloads fails with a message naming the package; `flutter.pub(hook_network = [...])` or a user define is the way out. `e2e/build_hooks` covers sqlite3 from source, a C hook, a link hook and a hook that builds nothing on Linux and Android, and cupertino_http (on objective_c) in a macOS app and an iOS simulator app (`//:ios_hooks_test`, an integration test on the simulator); `e2e/ffi_example` keeps its `verify_*_runtime_test` targets on the sqlite3 hook.
 
 ### Overlay authoring
 
-A package whose generated BUILD file needs replacing — a plugin's Android native code (`ext/jni`, `ext/audio_session`), or `objective_c`'s hook on Apple OSes, since iOS apps do not take a hook's library yet (`ext/objective_c`) — gets a template under `ext/<pkg>/<major>/BUILD.bazel.tpl`. The template is loaded by `flutter_pub_package` for any spoke whose package name + major version matches. Elsewhere a build hook needs none: it runs.
+A package whose generated BUILD file needs replacing — a plugin's Android native code (`ext/jni`, `ext/audio_session`), or `objective_c`'s hook on iOS, since a hook does not run for an iOS device yet (`ext/objective_c`) — gets a template under `ext/<pkg>/<major>/BUILD.bazel.tpl`. The template is loaded by `flutter_pub_package` for any spoke whose package name + major version matches. Elsewhere a build hook needs none: it runs.
 
 Template substitutions: `{HUB_NAME}` (the user's `flutter.pub(name = ...)`), `{PKG}` (the package name), `{VERSION}` (the resolved version), `{LANGUAGE_VERSION}` (derived from the package's own `environment.sdk`), and `{DEPS}` (the package's dependencies, as spoke labels, intersected with the lock).
 

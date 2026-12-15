@@ -4,7 +4,8 @@ load("@rules_apple//apple:macos.bzl", "macos_application")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_dart//dart:defs.bzl", "dart_test")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
-load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_test")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_integration_test", "flutter_test")
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app", "flutter_ios_native_frameworks_gen", "flutter_ios_simulator_build")
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load(
     "@rules_flutter//flutter:macos.bzl",
@@ -20,13 +21,18 @@ load(
 
 exports_files(["pubspec.lock"])
 
-# sqlite3, native_add and native_link have build hooks; nothing here names
-# their libraries. Each hook runs once per target platform, and the app's
-# native-assets manifest and bundle come from their outputs.
+# sqlite3, cupertino_http (and objective_c below it), native_add,
+# native_link and native_none have build hooks; nothing here names their
+# libraries. Each hook runs once per target platform, and the app's
+# native-assets manifest and bundle come from their outputs. cupertino_http's
+# and objective_c's hooks build for macOS and iOS only, native_none's for no
+# target.
 _DEPS = [
+    "@deps//:cupertino_http",
     "@deps//:flutter",
     "@deps//:native_add",
     "@deps//:native_link",
+    "@deps//:native_none",
     "@deps//:sqlite3",
 ]
 
@@ -211,4 +217,66 @@ dart_test(
         "requires-gui",
     ],
     target_compatible_with = ["@platforms//os:macos"],
+)
+
+# The iOS simulator app (runner in ios/Runner). The hooks run for the
+# simulator SDK, on arm64 too, and each library they built is a framework in
+# the app's Frameworks: cupertino_http's, native_add's and native_link's from
+# their hooks, objective_c's and sqlite3's from their iOS replacements.
+flutter_ios_app(
+    name = "app_ios",
+    application = ":app_flutter",
+    bundle_id = "com.example.buildhooks",
+    tags = ["manual"],
+)
+
+# The app as the simulator runs it: debug, for the simulator SDK (arm64 on an
+# Apple silicon Mac).
+flutter_ios_simulator_build(
+    name = "app_ios_simulator",
+    testonly = True,
+    targets = [":app_ios"],
+)
+
+# What a hand-written `ios_application` would put in its deps, without
+# copying the `hook_frameworks` output group: the build fails, naming the
+# libraries, rather than an app that fails when it loads them (e2e.yaml).
+flutter_ios_native_frameworks_gen(
+    name = "handwritten_native_frameworks",
+    application = ":app_flutter",
+)
+
+flutter_ios_simulator_build(
+    name = "handwritten_native_frameworks_simulator",
+    testonly = True,
+    tags = ["manual"],
+    targets = [":handwritten_native_frameworks"],
+)
+
+# The bundle: each library a framework in Frameworks, with the install name
+# `@rpath/<name>.framework/<name>`, built for the simulator, named so in the
+# native-assets manifest; native_none built nothing.
+dart_test(
+    name = "ios_bundle_test",
+    size = "small",
+    data = [":app_ios_simulator"],
+    main = "test/ios_bundle_test.dart",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+# The same app on a simulator, through the integration test runner: it calls
+# into every package's library (`lib/main.dart`'s `summary`).
+flutter_integration_test(
+    name = "ios_hooks_test",
+    package_name = "build_hooks",
+    srcs = ["integration_test/ios_hooks_test.dart"],
+    app_srcs = ["lib/main.dart"],
+    platform = "ios",
+    pub_packages = "@deps//packages",
+    tags = ["manual"],
+    deps = _DEPS + [
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+    ],
 )

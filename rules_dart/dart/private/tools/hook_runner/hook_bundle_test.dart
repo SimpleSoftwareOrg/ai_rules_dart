@@ -1,3 +1,4 @@
+import 'package:code_assets/code_assets.dart';
 import 'package:test/test.dart';
 
 import 'hook_bundle.dart';
@@ -52,5 +53,68 @@ void main() {
       'native_add',
     );
     expect(packageOfAssetId('weird'), 'weird');
+  });
+
+  test('an Apple framework name is the bundled name', () {
+    expect(
+      bundledName('libnative_add.dylib', style: 'framework', libDir: ''),
+      'native_add.framework',
+    );
+    expect(
+      bundledName('libfoo.so', style: 'basename', libDir: 'lib'),
+      'lib/libfoo.so',
+    );
+    expect(frameworkName('objective_c.dylib'), 'objective_c');
+    expect(frameworkName('libweird+name.dylib'), 'weirdname');
+  });
+
+  test('two libraries that wrap into one iOS framework fail', () {
+    final names = BundledNames();
+    final String a = bundledName(
+      'libfoo.dylib',
+      style: 'framework',
+      libDir: '',
+    );
+    final String b = bundledName('foo.dylib', style: 'framework', libDir: '');
+    expect(
+      names.add(a, '/out/a.hook/libfoo.dylib', 'package:a/a.dart'),
+      isNull,
+    );
+    final String? error = names.add(
+      b,
+      '/out/b.hook/foo.dylib',
+      'package:b/b.dart',
+    );
+    expect(error, contains('bundled as foo.framework'));
+    expect(error, contains('package:a'));
+    expect(error, contains('package:b'));
+  });
+
+  test('a static library is refused, naming the package', () {
+    final String? message = unsupportedLinkMode(
+      CodeAsset(
+        package: 'native_static',
+        name: 'native_static.dart',
+        linkMode: StaticLinking(),
+        file: Uri.file('/out/native_static.hook/libnative_static.a'),
+      ),
+    );
+    expect(message, contains('package:native_static'));
+    expect(message, contains('libnative_static.a'));
+    expect(message, contains('a static library'));
+  });
+
+  test('a dynamic library passes', () {
+    expect(
+      unsupportedLinkMode(
+        CodeAsset(
+          package: 'native_add',
+          name: 'native_add.dart',
+          linkMode: DynamicLoadingBundled(),
+          file: Uri.file('/out/native_add.hook/libnative_add.dylib'),
+        ),
+      ),
+      isNull,
+    );
   });
 }

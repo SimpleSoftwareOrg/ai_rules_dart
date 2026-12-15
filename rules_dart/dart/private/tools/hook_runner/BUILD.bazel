@@ -97,12 +97,16 @@ dart_test(
     deps = ["@ext_pub_deps//:test"],
 )
 
-# Two different libraries under one name in an app's bundle directory fail,
-# naming both packages.
+# Two different libraries under one name in an app's bundle directory (one
+# framework name in an iOS app) fail, naming both packages; a static library
+# is refused, naming its package.
 dart_test(
     name = "hook_bundle_test",
     size = "small",
     srcs = ["hook_bundle.dart"],
     main = "hook_bundle_test.dart",
-    deps = ["@ext_pub_deps//:test"],
+    deps = [
+        "@ext_pub_deps//:code_assets",
+        "@ext_pub_deps//:test",
+    ],
 )

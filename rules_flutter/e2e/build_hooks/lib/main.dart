@@ -1,8 +1,12 @@
-// Calls into the three packages' code assets and shows, prints and writes to
+// Calls into the packages' code assets and shows, prints and writes to
 // `$TMPDIR/build_hooks_result.txt` what they returned:
-// `build_hooks: sqlite=<version> add=5 times=42 factors=<json>`.
+// `build_hooks: sqlite=<version> add=5 times=42 factors=<json>`, and on macOS
+// and iOS ` cupertino=60s,cert-refused` (cupertino_http's library and
+// objective_c's).
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:cupertino_http/cupertino_http.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:native_add/native_add.dart';
@@ -41,6 +45,24 @@ Future<String> summary() async {
   } on Object {
     factors = 'none';
   }
+  final apple = Platform.isMacOS || Platform.isIOS ? ' ${cupertino()}' : '';
   return 'build_hooks: sqlite=${sqlite3.version.libVersion} '
-      'add=${add(2, 3)} times=${const Factor(6).times(7)} factors=$factors';
+      'add=${add(2, 3)} times=${const Factor(6).times(7)} '
+      'factors=$factors$apple';
+}
+
+/// cupertino_http, offline: a session configuration (Foundation, through
+/// objective_c's library) and a certificate Security refuses (through
+/// cupertino_http's own library, which its build hook built).
+String cupertino() {
+  final Duration timeout = URLSessionConfiguration.defaultSessionConfiguration()
+      .timeoutIntervalForRequest;
+  String certificate;
+  try {
+    SecCertificate.fromDer(Uint8List.fromList(const [1, 2, 3]));
+    certificate = 'cert-accepted';
+  } on ArgumentError {
+    certificate = 'cert-refused';
+  }
+  return 'cupertino=${timeout.inSeconds}s,$certificate';
 }

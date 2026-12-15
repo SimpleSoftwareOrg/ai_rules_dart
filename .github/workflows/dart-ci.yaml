@@ -95,7 +95,7 @@ jobs:
   # Mac? Build hooks run for macOS targets by default (`e2e/build_hooks` and
   # `e2e/link_hook` in Dart Full's `test-macos`); the iOS refusal and the Bazel
   # replacements of sqlite3 and webcrypto are switched off here
-  # (`.github/patches/apple-hooks-on.patch`: `_REFUSED_HOOK_OSES` empty, no
+  # (`.github/patches/apple-hooks-on.patch`: no hook refused for iOS, no
   # apple_hook_replacement, no objective_c overlay), and the workspace that
   # uses them runs: `ext_exemplar`. A dispatch with `apple_hooks` set runs it.
   # It never fails the run (`continue-on-error`) and is not in

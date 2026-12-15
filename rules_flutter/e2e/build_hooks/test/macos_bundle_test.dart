@@ -5,8 +5,9 @@
 // `codesign --verify --deep --strict` accepts the bundle.
 //
 // sqlite3's library comes from rules_dart's Apple replacement (a
-// `dart_code_asset`), native_add's and native_link's from their own hooks:
-// both kinds arrive through the manifest's bundle directory.
+// `dart_code_asset`); cupertino_http's, objective_c's, native_add's and
+// native_link's from their own hooks: both kinds arrive through the
+// manifest's bundle directory.
 
 // This check's diagnostics are its product.
 // ignore_for_file: avoid_print
@@ -14,7 +15,12 @@
 import 'dart:convert';
 import 'dart:io';
 
-const _hookLibraries = ['libnative_add.dylib', 'libnative_link.dylib'];
+const _hookLibraries = [
+  'libcupertino_http.dylib',
+  'libnative_add.dylib',
+  'libnative_link.dylib',
+  'objective_c.dylib',
+];
 const _codeAssetLibraries = ['libsqlite3.dylib'];
 
 void main(List<String> args) {
