@@ -333,29 +333,40 @@ marked "person"; the steps and the results go into the release's issue (#757 for
    `rules_flutter` on `ai_rules_dart` is first raised to 1.0.0 (`floor set 1.0.0`, as step 7 below). Write down the
    commit and the SHA-256 of both archives.
 3. **Real apps.** Run the real-app gate (`real-apps.yaml`) on the commit, which makes its archives with `--commit`, for
-   Wonderous, Zulip and DevTools, with no known failure in their `real_apps/<app>/app.yaml`. On iOS these apps use
-   `apple_model.pin`. Compare the gate's archives with those of step 2.
+   Wonderous, Zulip and DevTools, with no known failure in their `real_apps/<app>/app.yaml` but those of the limits the
+   release accepts (below). On iOS these apps use `apple_model.pin`. Compare the gate's archives with those of step 2.
 4. **Start the apps.** Start Wonderous and Zulip from the release builds of step 3 in an Android emulator and in the iOS
    simulator, and check the first screen. The apps are other people's code: they run on GitHub-hosted runners only, never
    on our own machines.
 5. **When something fails,** open an issue for it. After the fix, start again at step 1. Repeat step 4 only when the
    fix changes what goes into the apps. When an issue is moved out of the milestone to make room for a fault, take it
-   out of the candidate issue's dependencies and name the limit in the docs.
+   out of the candidate issue's dependencies and name the limit in the docs and the release notes: its known failures
+   are then accepted (`--accept`, below), and no other.
+
+**Limits accepted for 1.0.0** (decided in #757): Zulip's builds stop at two issues that are not in 1.0.0, and its
+`app.yaml` keeps their known failures. #667 (milestone 1.6.0): the build hook of `sodium` runs `./configure` and `make`,
+which a hook's action does not have, so Zulip's Android and iOS simulator builds fail. #430 (Backlog): build hooks do
+not run for an iOS device, so its unsigned iOS release build fails. Both are named in the limits of the
+`rules_flutter` README ("Packages with build hooks") and in the release notes of 1.0.0.
 
 Steps 2 and 3 are one command, run from an up-to-date checkout (the notes start at the newest release tag it has) with
 an authenticated `gh`:
 
 ```sh
-bash .github/scripts/release_candidate.sh --commit=<sha> --out=<empty dir>   # --step=archives or apps: one of them
+bash .github/scripts/release_candidate.sh --commit=<sha> --out=<empty dir> --accept=667,430   # 1.0.0
+# --step=archives or --step=apps runs one of them
 ```
 
 It writes the archives, their docs archives and notes to `<dir>/archives/`, and to `<dir>/candidate.txt` the dates,
 the commit, the floor commit, the size and SHA-256 of each archive, the gate's run, each app and host with its result,
-and the SHA-256 of the gate's archives. It fails when an app has a known failure, when `main` is not at the commit,
-when an app on one of its hosts did not build with the status `ok`, or when the gate's archives are not the
-candidate's. The gate names its archives `v0.0.0` and builds them from the commit itself, without the floor commit:
-they then have to hold the same files as the candidate's, but for the files of the floor commit and the prebuilt tools
-table. The gate takes hours, as its jobs share one runner per host; the script asks GitHub every two minutes and gives
+and the SHA-256 of the gate's archives. It refuses a checkout with changes of its own and a commit that is not on
+`origin/main`, and it pushes nothing: the tags and the floor commit stay in its scratch clone. It fails when an app
+has a known failure of an issue that `--accept` does not name, when `main` is not at the commit, when an app on one of
+its hosts did not build with the status `ok` (or `known`, with accepted issues only), or when the gate's archives are
+not the candidate's. Their SHA-256 cannot be the same: the gate makes its archives as a rehearsal does, tagged
+`v0.0.0`, so their names and the prefix of every file differ, and from the commit itself, without the floor commit.
+So the script compares them file by file: they have to hold the same files with the same SHA-256, but for the files of
+the floor commit and the prebuilt tools table. The gate takes hours, as its jobs share one runner per host; the script asks GitHub every two minutes and gives
 up after `--wait-hours` (10).
 
 What the candidate cannot show: its archives have no prebuilt tools (the release's `tools` job builds them), so the

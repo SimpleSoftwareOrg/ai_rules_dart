@@ -3,22 +3,26 @@
 # Steps 2 and 3 of a release candidate (RELEASING.md, "Release candidate"), in one command:
 #
 #   release_candidate.sh --commit=<sha> --out=<dir> [--version=1.0.0] [--step=all|archives|apps]
-#                        [--ref=main] [--apps=wonderous,zulip,devtools] [--wait-hours=10]
+#                        [--ref=main] [--apps=wonderous,zulip,devtools] [--accept=<issue>,...]
+#                        [--wait-hours=10]
 #
 # archives (step 2). In a scratch clone of this checkout, with no remote it can push to: checks out
-#   <sha>, raises the floor of rules_flutter on ai_rules_dart to <version> with `floor set` and
-#   commits that (a fixed author and the date of <sha>, so that a second run makes the same commit
-#   and the same archives), proves it with `floor verify`, tags both modules v<version> there (tags
+#   <sha> (a commit of origin/<ref>, from a checkout without changes), raises the floor of
+#   rules_flutter on ai_rules_dart to <version> with `floor set` and commits that (a fixed author
+#   and the date of <sha>, so that a second run makes the same commit and the same archives),
+#   proves it with `floor verify`, tags both modules v<version> there (tags
 #   of the clone only, never pushed) and runs the clone's own release_prep.sh for each, as a
 #   release does. The rules_dart release that rules_flutter's floor names does not exist yet: a
 #   curl shim serves the archive just made, and its digest, in its place. Writes <dir>/archives/
 #   (both archives, their docs archives and notes) and <dir>/candidate.txt: the date, the commit,
 #   the floor commit, and the name, size and SHA-256 of each archive.
 #
-# apps (step 3). Checks that each app of --apps has `known_failures: []` at <sha>, that --ref is at
+# apps (step 3). Checks that each app of --apps has no known failure at <sha> but those of the
+#   issues --accept names (limits of the release, named in its docs and notes), that --ref is at
 #   <sha>, starts the real-app gate there (`gh workflow run real-apps.yaml`), waits for its run on
 #   the branch real-apps-gate, downloads its reports and archives, and fails unless every app built
-#   on every host of its app.yaml with the status ok, and the gate's archives are the candidate's:
+#   on every host of its app.yaml with the status ok, or failed only as an accepted known failure
+#   says, and the gate's archives are the candidate's:
 #   the same SHA-256 when they have the same name, else (the gate makes its archives as a rehearsal,
 #   v0.0.0, from <sha> itself) the same files but for those of the floor commit and the prebuilt
 #   tools table. Appends the result to candidate.txt.
@@ -36,7 +40,7 @@ die() {
 note() { echo "release_candidate: $*" >&2; }
 
 commit="" out="" version="1.0.0" step="all" ref="main" apps="wonderous,zulip,devtools"
-wait_hours=10
+wait_hours=10 accept=""
 for arg in "$@"; do
   case "$arg" in
     --commit=*) commit="${arg#--commit=}" ;;
@@ -45,6 +49,7 @@ for arg in "$@"; do
     --step=*) step="${arg#--step=}" ;;
     --ref=*) ref="${arg#--ref=}" ;;
     --apps=*) apps="${arg#--apps=}" ;;
+    --accept=*) accept="${arg#--accept=}" ;;
     --wait-hours=*) wait_hours="${arg#--wait-hours=}" ;;
     *) die "unknown argument '$arg' (see the head of this script)" ;;
   esac
@@ -53,6 +58,9 @@ done
 [ -n "$out" ] || die "--out=<dir> is required"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--version '$version' is not X.Y.Z"
 [[ "$wait_hours" =~ ^[0-9]+$ ]] || die "--wait-hours '$wait_hours' is not a number"
+[[ "$accept" =~ ^([0-9]+(,[0-9]+)*)?$ ]] || die "--accept takes issue numbers, as 667,430, not '$accept'"
+# " 667 430 ": the issues whose known failures the candidate accepts.
+accepted=" $(echo "$accept" | tr ',' ' ') "
 case "$step" in all | archives | apps) ;; *) die "--step is all, archives or apps, not '$step'" ;; esac
 REPO="${GH_REPO:-SimpleSoftwareOrg/ai_rules_dart}"
 # Seconds between two questions to GitHub while the gate runs.
@@ -82,6 +90,14 @@ floor_tool() { (cd "$clone/rules_dart/tools" && bazel run --ui_event_filters=-in
   --show_result=0 //release:release -- "$@"); }
 
 step_archives() {
+  # As the apps step builds only what --ref has: the candidate is a commit of origin/<ref>, made
+  # from a checkout with nothing of its own.
+  [ -z "$(git -C "$root" status --porcelain)" ] ||
+    die "the checkout $root has uncommitted or untracked files: make the candidate from a clean one"
+  git -C "$root" rev-parse --verify --quiet "refs/remotes/origin/$ref" >/dev/null ||
+    die "the checkout has no origin/$ref (git fetch origin $ref)"
+  git -C "$root" merge-base --is-ancestor "$commit" "refs/remotes/origin/$ref" ||
+    die "$commit is not on origin/$ref (git fetch origin $ref, or choose a commit of $ref)"
   [ ! -e "$out/archives" ] && [ ! -e "$out/work" ] || die "$out already holds a candidate: give an empty --out"
   mkdir -p "$out/archives" "$out/work/bin" "$out/work/serve"
   # Shut down the Bazel servers of the clone, also after a failure.
@@ -236,8 +252,19 @@ step_apps() {
   for app in $list; do
     yaml="$(git -C "$root" show "$commit:real_apps/$app/app.yaml" 2>/dev/null)" ||
       die "there is no real_apps/$app/app.yaml at $commit"
-    grep -qx 'known_failures: \[\]' <<<"$yaml" ||
-      die "real_apps/$app/app.yaml has known failures at $commit; a release candidate needs none"
+    if ! grep -qx 'known_failures: \[\]' <<<"$yaml"; then
+      # Each entry names its issue on a line `issue: <url>/issues/<n>`.
+      local entries issues n bad=""
+      entries="$(grep -c '^ *- command:' <<<"$yaml" || true)"
+      issues="$(sed -n 's|^ *issue: *[^ ]*/issues/\([0-9][0-9]*\) *$|\1|p' <<<"$yaml")"
+      [ "$(echo "$issues" | grep -c . || true)" = "$entries" ] ||
+        die "real_apps/$app/app.yaml at $commit: cannot read the issue of each known failure"
+      for n in $issues; do
+        case "$accepted" in *" $n "*) ;; *) bad="$bad #$n" ;; esac
+      done
+      [ -z "$bad" ] ||
+        die "real_apps/$app/app.yaml has known failures at $commit that --accept does not name:$bad"
+    fi
     sed -n 's/^hosts: *\[\(.*\)\] *$/\1/p' <<<"$yaml" | tr -d ' ' | grep -q . ||
       die "real_apps/$app/app.yaml names no hosts"
   done
@@ -278,12 +305,23 @@ step_apps() {
         continue
       fi
       status="$(jq -r '.status // "unreadable"' "$report" 2>/dev/null || echo unreadable)"
+      if [ "$status" = known ]; then
+        # Known failures of accepted issues only: a limit of the release, not a fault.
+        local known
+        known="$(jq -r '.failures[] | .known_issue // "none"' "$report" | sed 's|.*/issues/||' | sort -u | tr '\n' ' ')"
+        status="known, accepted:"
+        for n in $known; do
+          case "$accepted" in *" $n "*) status="$status #$n" ;; *) status=known ;; esac
+          [ "$status" != known ] || break
+        done
+      fi
       lines="$lines$app on $host: $status"$'\n'
-      if [ "$status" != ok ]; then
+      case "$status" in ok | "known, accepted:"*) ;; *)
         echo "$app on $host: $status" >>"$problems"
         jq -r '.failures[]? | "  \(.command // "before its commands") failed\(if .known_issue then " (known failure: \(.known_issue))" else "" end)"' \
           "$report" >>"$problems" 2>/dev/null || true
-      fi
+        ;;
+      esac
     done
   done
 
@@ -303,6 +341,7 @@ step_apps() {
 
   {
     echo "real-app gate $(jq -r .url <<<"$run"), started $started, $(jq -r .conclusion <<<"$run")"
+    [ -z "$accept" ] || echo "accepted limits: $(echo "$accept" | sed 's/^/#/; s/,/ #/g')"
     printf '%s' "$lines"
     if [ -s "$problems" ]; then sed 's/^/problem: /' "$problems"; else echo "real apps: all ok"; fi
   } >>"$record"

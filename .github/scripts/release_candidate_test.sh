@@ -97,6 +97,14 @@ dir=""
 prev=""
 for a in "$@"; do
   case "$prev" in --dir) dir="$a" ;; esac
+  # Nothing may be written to GitHub but the one dispatch: no release, no API write.
+  case "$1:$a" in
+    release:* | api:-X | api:--method | api:--method=* | api:-f | api:-F | api:--field | api:--raw-field | api:--input)
+      echo "gh $*" >>"$FAKE/forbidden"
+      echo "fake gh: FORBIDDEN: gh $*" >&2
+      exit 99
+      ;;
+  esac
   prev="$a"
 done
 case "$1 $2" in
@@ -126,7 +134,34 @@ case "$1 $2" in
   *) echo "fake gh: unexpected $*" >&2; exit 2 ;;
 esac
 FAKE
-chmod +x "$work/bin/bazel" "$work/bin/curl" "$work/bin/gh"
+# A git that refuses to push: its subcommand is the first word after the global options.
+real_git="$(command -v git)"
+cat >"$work/bin/git" <<FAKE
+#!/usr/bin/env bash
+set -o errexit -o nounset -o pipefail
+sub="" prev=""
+for a in "\$@"; do
+  case "\$prev" in -C | -c | --git-dir | --work-tree) prev=""; continue ;; esac
+  case "\$a" in
+    -C | -c | --git-dir | --work-tree) prev="\$a" ;;
+    -*) ;;
+    *) sub="\$a"; break ;;
+  esac
+done
+case "\$sub" in
+  push | send-pack)
+    echo "git \$*" >>"\$FAKE/forbidden"
+    echo "fake git: FORBIDDEN: git \$*" >&2
+    exit 99
+    ;;
+esac
+exec '$real_git' "\$@"
+FAKE
+chmod +x "$work/bin/bazel" "$work/bin/curl" "$work/bin/gh" "$work/bin/git"
+# The fake git refuses a push.
+if git -C "$work" push 2>/dev/null; then fail "the fake git pushed"; fi
+grep -q "^git -C $work push" "$work/fake/forbidden" || fail "the fake git did not record the push"
+rm "$work/fake/forbidden"
 
 # The repository: two modules, three real apps, and a release_prep.sh that archives a module as the
 # real one does and, for rules_flutter, fetches the rules_dart release of its floor.
@@ -139,6 +174,9 @@ git config user.email test@invalid
 echo "an older main" >README.md
 git add README.md
 git commit -q -m "an older main"
+# A remote that must never get anything from the script.
+"$real_git" init -q --bare "$work/origin.git"
+git remote add origin "$work/origin.git"
 git checkout -q --detach
 echo 'module(name = "ai_rules_dart")' >rules_dart/MODULE.bazel
 echo "dart code" >rules_dart/code.txt
@@ -219,7 +257,7 @@ expect_fail() {
   local name="$1" want="$2"
   shift 2
   if run "$@" >"$work/f.log" 2>&1; then fail "$name: passed"; fi
-  grep -qF "$want" "$work/f.log" || fail "$name: no '$want' in: $(cat "$work/f.log")"
+  grep -qF -- "$want" "$work/f.log" || fail "$name: no '$want' in: $(cat "$work/f.log")"
   echo "ok: $name"
 }
 expect_fail "used --out" "already holds a candidate" --commit="$cand" --out="$out" --step=archives
@@ -231,6 +269,20 @@ touch "$FAKE/verify.fail"
 expect_fail "floor verify refuses" "floor verify" --commit="$cand" --out="$work/x3" --step=archives
 rm "$FAKE/verify.fail"
 expect_fail "apps before archives" "run --step=archives first" --commit="$cand" --out="$work/x4" --step=apps
+echo "stray" >"$repo/stray.txt"
+expect_fail "untracked file" "has uncommitted or untracked files" --commit="$cand" --out="$work/x5" --step=archives
+rm "$repo/stray.txt"
+echo "changed" >>"$repo/README.md"
+expect_fail "changed file" "has uncommitted or untracked files" --commit="$cand" --out="$work/x6" --step=archives
+git -C "$repo" checkout -q -- README.md
+git -C "$repo" checkout -q --detach "$cand"
+echo "off main" >"$repo/off.txt"
+git -C "$repo" add off.txt
+git -C "$repo" commit -q -m "a commit that is not on origin/main"
+off="$(git -C "$repo" rev-parse HEAD)"
+git -C "$repo" checkout -q main
+expect_fail "not on origin/main" "$off is not on origin/main" --commit="$off" --out="$work/x7" --step=archives
+expect_fail "no origin/next" "has no origin/next" --commit="$cand" --ref=next --out="$work/x8" --step=archives
 
 # A commit whose floor is the version already: no floor commit, tags on the commit itself.
 git -C "$repo" checkout -q --detach "$cand"
@@ -239,6 +291,7 @@ echo "floor 1.0.0" >"$repo/rules_flutter/floor.md"
 git -C "$repo" add -A
 git -C "$repo" commit -q -m floor
 floored="$(git -C "$repo" rev-parse HEAD)"
+git -C "$repo" update-ref refs/remotes/origin/main "$floored"
 git -C "$repo" checkout -q main
 run --commit="$floored" --out="$work/out3" --step=archives >"$work/a3.log" 2>&1 || {
   cat "$work/a3.log"
@@ -261,9 +314,10 @@ gate_reports() {
   done
 }
 gate_archives_same() {
+  local from="${1:-$out}"
   rm -rf "$FAKE/gate-archives"
   mkdir -p "$FAKE/gate-archives"
-  cp "$out"/archives/rules_dart-v1.0.0.tar.gz "$out"/archives/rules_flutter-v1.0.0.tar.gz "$FAKE/gate-archives/"
+  cp "$from"/archives/rules_dart-v1.0.0.tar.gz "$from"/archives/rules_flutter-v1.0.0.tar.gz "$FAKE/gate-archives/"
 }
 # As the gate makes them: v0.0.0 from the candidate itself, without the floor commit.
 gate_archives_rehearsal() {
@@ -277,7 +331,7 @@ gate_archives_rehearsal() {
 apps_run() {
   rm -f "$FAKE/list.count" "$FAKE/gh.calls"
   rm -rf "$1"
-  cp -R "$out" "$1"
+  cp -R "${2:-$out}" "$1"
 }
 echo "$cand" >"$FAKE/main.sha"
 
@@ -341,17 +395,53 @@ expect_fail "main moved" "is at 0000000000000000000000000000000000000000, not $c
 grep -qs "^workflow run" "$FAKE/gh.calls" && fail "dispatched although main moved"
 echo "$cand" >"$FAKE/main.sha"
 
-git -C "$repo" checkout -q --detach "$cand"
-printf 'schema: real-app/1\nhosts: [linux]\nknown_failures:\n  - command: x\n' >"$repo/real_apps/devtools/app.yaml"
+git -C "$repo" checkout -q --detach "$floored"
+printf 'schema: real-app/1\nhosts: [linux]\nknown_failures:\n  - command: x\n    output_contains: y\n    issue: https://github.com/o/r/issues/1021\n' \
+  >"$repo/real_apps/devtools/app.yaml"
 git -C "$repo" commit -q -am "a known failure"
 known="$(git -C "$repo" rev-parse HEAD)"
+git -C "$repo" update-ref refs/remotes/origin/main "$known"
 git -C "$repo" checkout -q main
 apps_run "$work/p8"
-expect_fail "known failures in app.yaml" "real_apps/devtools/app.yaml has known failures" \
+expect_fail "known failures in app.yaml" "real_apps/devtools/app.yaml has known failures at $known that --accept does not name: #1021" \
   --commit="$known" --out="$work/p8" --step=apps
 grep -qs "^workflow run" "$FAKE/gh.calls" && fail "dispatched with known failures"
+apps_run "$work/p8b"
+expect_fail "another issue accepted" "--accept does not name: #1021" --commit="$known" --out="$work/p8b" --step=apps --accept=667,430
+expect_fail "a bad --accept" "--accept takes issue numbers" --commit="$known" --out="$work/p8c" --accept=#667
+
+# Known failures of accepted issues: a limit of the candidate, not a fault.
+run --commit="$known" --out="$work/out4" --step=archives >"$work/a4.log" 2>&1 || {
+  cat "$work/a4.log"
+  fail "archives at the known commit failed"
+}
+echo "$known" >"$FAKE/main.sha"
+gate_archives_same "$work/out4"
+gate_reports
+printf '{"app": "devtools", "host": "linux", "status": "known", "failures": [{"command": "x", "message": "", "known_issue": "https://github.com/o/r/issues/1021"}], "not_seen": []}\n' \
+  >"$FAKE/gate-reports/real-apps-report-devtools-linux/devtools-linux.json"
+apps_run "$work/p10" "$work/out4"
+run --commit="$known" --out="$work/p10" --step=apps --accept=667,1021 >"$work/p10.log" 2>&1 || {
+  cat "$work/p10.log"
+  fail "apps with an accepted known failure failed"
+}
+grep -qx "devtools on linux: known, accepted: #1021" "$work/p10/candidate.txt" || fail "no accepted line: $(cat "$work/p10/candidate.txt")"
+grep -qx "accepted limits: #667 #1021" "$work/p10/candidate.txt" || fail "no accepted limits line"
+grep -qx "real apps: all ok" "$work/p10/candidate.txt" || fail "accepted failures are not ok"
+echo "ok: accepted known failures"
+printf '{"app": "zulip", "host": "macos", "status": "known", "failures": [{"command": "ios", "message": "", "known_issue": "https://github.com/o/r/issues/430"}], "not_seen": []}\n' \
+  >"$FAKE/gate-reports/real-apps-report-zulip-macos/zulip-macos.json"
+apps_run "$work/p11" "$work/out4"
+expect_fail "a known failure of another issue" "zulip on macos: known" --commit="$known" --out="$work/p11" --step=apps --accept=667,1021
+echo "$cand" >"$FAKE/main.sha"
 
 apps_run "$work/p9"
 expect_fail "archives of another commit" "are of another commit" --commit="$floored" --out="$work/p9" --step=apps
+
+# Nothing reached a remote: no push, no release, no tag anywhere but in the scratch clones.
+[ ! -f "$FAKE/forbidden" ] || fail "forbidden calls: $(cat "$FAKE/forbidden")"
+[ -z "$("$real_git" -C "$work/origin.git" for-each-ref)" ] || fail "the remote got refs"
+[ -z "$(git -C "$repo" tag -l)" ] || fail "the checkout got tags: $(git -C "$repo" tag -l)"
+echo "ok: nothing was pushed or released"
 
 echo "release_candidate_test: all passed"
