@@ -1507,7 +1507,8 @@ def compile_flutter_modular_test_kernel(
         lib_root,
         packages,
         output,
-        native_assets = None):
+        native_assets = None,
+        version_defines = None):
     """Compiles a `flutter_test`'s entry module and links it with dependency modules.
 
     Compiles against the debug `platform_kernel_dill` without product defines so
@@ -1526,6 +1527,8 @@ def compile_flutter_modular_test_kernel(
       packages: The synthesized `DartPackageInfo` list for the test.
       output: The linked `.dill` File to produce.
       native_assets: The test's native-assets mapping (`native_assets.json`), embedded in the entry, or None.
+      version_defines: The test's `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` defines file
+        (`app_version_outputs`), read by the entry module only, or None.
 
     Returns:
       The `base_dill` File from the transitive SDK packages if present, or `None`.
@@ -1564,6 +1567,7 @@ def compile_flutter_modular_test_kernel(
         ctx.label.name + ".flutter_entry.kmod",
         flutter_sdk_info.platform_kernel_dill,
         native_assets = native_assets,
+        version_defines = version_defines,
     )
     return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output)
 
