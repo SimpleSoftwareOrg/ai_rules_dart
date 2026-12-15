@@ -76,7 +76,15 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
         args.add("--baseline", baseline)
     args.add("--sdk-summary", sdk_summary)
     args.add_all(own_paths, format_each = "src/%s", before_each = "--source")
-    args.add_all(summaries, before_each = "--summary")
+    # The dependency summaries go in a file the request reads, so that the
+    # command line does not change with the closure; the request names the
+    # file unused when the summaries it read decided its result.
+    closure = ctx.actions.args()
+    closure.set_param_file_format("multiline")
+    closure.add_all(summaries, before_each = "--summary")
+    closure_file = ctx.actions.declare_file(name + ".analyze.closure")
+    ctx.actions.write(output = closure_file, content = closure)
+    args.add("--closure-file", closure_file)
     mnemonic = analysis_mnemonic("DartAnalyze", len(own_paths))
     session_inputs = []
     if mnemonic != "DartAnalyze":
@@ -86,7 +94,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
         executable = launch.executable,
         arguments = launch.prefix + [args],
         inputs = depset(
-            direct = launch.inputs + [sdk_summary] +
+            direct = launch.inputs + [sdk_summary, closure_file] +
                      ([baseline] if baseline != None else []),
             transitive = [staged.inputs, summaries, sdk_inputs] + session_inputs,
         ),

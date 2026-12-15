@@ -429,6 +429,11 @@ Future<int> runSingleRequest(
   if (args.isEmpty) {
     return _usageError(errSink, 'a mode is required: `summarize` or `analyze`');
   }
+  try {
+    args = expandClosureFiles(args);
+  } on FileSystemException catch (e) {
+    return _usageError(errSink, 'cannot read a `--closure-file`: ${e.message}');
+  }
   if (args.first == 'analyze') {
     // Every input counts as used until a request names those that do not.
     if (_unusedInputsOut(args) case final String unused) {
@@ -1213,7 +1218,8 @@ String? _layOutSummary(AnalyzerArgs args, String stageDir) {
       linkAll('dep-dir', 'dep-dir-from');
   if (error != null) return error;
 
-  final List<String> records = args.all('package-record');
+  // The own packages' records come as arguments and again in the closure file.
+  final List<String> records = args.all('package-record').toSet().toList();
   if (records.isEmpty) return null;
   final String config = args.single('packages');
   final String configDir = p.dirname(p.normalize(config));
@@ -1584,6 +1590,7 @@ Future<int> _finishStagedSummary(
     digestOut: args.optional('digest-out'),
     unusedOut: unusedOut,
     knownUnused: memoUnused,
+    closureUnused: closureUnusedLines(args),
     // Only a list read from a link from nothing is the list for these API
     // signatures; one from a session may name fewer unused inputs.
     onUnused: memoKey == null || !exactUnused
@@ -1724,6 +1731,7 @@ Future<Uint8List> _buildBundle(
   String? digestOut,
   String? unusedOut,
   String? knownUnused,
+  String closureUnused = '',
   void Function(String unused)? onUnused,
   List<String> summaryArgs = const [],
   fs.ResourceProvider? summaryProvider,
@@ -1745,17 +1753,19 @@ Future<Uint8List> _buildBundle(
       timing?.lap('digests');
     }
     if (unusedOut != null) {
-      final String unused =
-          knownUnused ??
-          await unusedSummaryInputs(
-            driver,
-            libraryUris,
-            summaryArgs,
-            summaryProvider!,
-            loaded: loaded,
-          );
-      if (knownUnused == null) onUnused?.call(unused);
-      File(unusedOut).writeAsStringSync(unused);
+      final String? unused = knownUnused != null
+          ? (knownUnused == _incompleteUnused ? null : knownUnused)
+          : await unusedSummaryInputs(
+              driver,
+              libraryUris,
+              summaryArgs,
+              summaryProvider!,
+              loaded: loaded,
+            );
+      if (knownUnused == null) onUnused?.call(unused ?? _incompleteUnused);
+      File(unusedOut).writeAsStringSync(
+        unused == null ? '' : unused + closureUnused,
+      );
       timing?.lap('unused');
     }
     return bytes;
@@ -1787,7 +1797,7 @@ Future<Uint8List> _buildBundle(
 /// The list is empty, so every input counts as used, when the request cannot
 /// vouch for that: a directive of one of the libraries resolved to nothing
 /// (a later summary may supply it), or a `--summary` file holds no library.
-Future<String> unusedSummaryInputs(
+Future<String?> unusedSummaryInputs(
   AnalysisDriver driver,
   List<String> libraryUris,
   List<String> summaryArgs,
@@ -1804,14 +1814,14 @@ Future<String> unusedSummaryInputs(
   for (final uri in libraryUris) {
     final SomeLibraryElementResult result = await driver.getLibraryByUri(uri);
     if (result is! LibraryElementResult) continue;
-    if (_hasUnresolvedDirective(result.element)) return '';
+    if (_hasUnresolvedDirective(result.element)) return null;
   }
   final lines = <String>[];
   for (final arg in summaryArgs) {
     final reader = PackageBundleReader(
       provider.getFile(p.normalize(p.absolute(arg))).readAsBytesSync(),
     );
-    if (reader.libraries.isEmpty) return '';
+    if (reader.libraries.isEmpty) return null;
     final bool used = reader.libraries.any(
       (l) =>
           read.contains(l.uriStr) ||
@@ -2167,16 +2177,17 @@ Future<int> _analyze(
     }
     if (findings == null) return _failed;
     if (unusedOut != null && keep == null && findings.complete) {
+      final String? unused = await _unusedAnalyzeInputs(
+        context.driver,
+        analyzed,
+        args.all('summary'),
+        boundedProvider,
+        readBefore: store != null && store.resultHits > 0
+            ? (cache.cache!.store.disk == null ? readBefore! : {_unrecorded})
+            : const {},
+      );
       File(unusedOut).writeAsStringSync(
-        await _unusedAnalyzeInputs(
-          context.driver,
-          analyzed,
-          args.all('summary'),
-          boundedProvider,
-          readBefore: store != null && store.resultHits > 0
-              ? (cache.cache!.store.disk == null ? readBefore! : {_unrecorded})
-              : const {},
-        ),
+        unused == null ? '' : unused + closureUnusedLines(args),
       );
       cache.timing?.lap('unused');
     }
@@ -2225,18 +2236,58 @@ Future<int> _analyze(
 /// Stands among the libraries requests read for those nothing recorded.
 const _unrecorded = '*';
 
+/// [args] with the arguments each `--closure-file` names appended, one per
+/// line: the `--summary` and `--package-record` arguments that grow with the
+/// closure, which an action keeps in a file so that its command line does not
+/// change when the closure does. The `--closure-file` pairs stay, for
+/// [closureUnusedLines].
+List<String> expandClosureFiles(List<String> args) {
+  final extra = <String>[];
+  for (var i = 0; i + 1 < args.length; i++) {
+    if (args[i] != '--closure-file') continue;
+    extra.addAll(
+      File(args[i + 1]).readAsLinesSync().where((l) => l.isNotEmpty),
+    );
+  }
+  return extra.isEmpty ? args : [...args, ...extra];
+}
+
+/// The unused-inputs lines naming the closure files of [args]
+/// (`--closure-file`, `--layout-closure`), for a request whose list of unused
+/// summaries is complete. Such a request read what decided its result from its
+/// own files and the summaries it used: the closure's package records only
+/// map imports to those summaries, and an import of a package that is not in
+/// the closure fails. A dependency laid out as source (`--dep-source`,
+/// `--dep-dir`) is read through its package's record, so then they count.
+String closureUnusedLines(AnalyzerArgs args) {
+  if (args.all('dep-source').isNotEmpty || args.all('dep-dir').isNotEmpty) {
+    return '';
+  }
+  return [
+    for (final String f in [
+      ...args.all('closure-file'),
+      ...args.all('layout-closure'),
+    ])
+      '$f\n',
+  ].join();
+}
+
+/// Stands in the summarize memo for a request that could not vouch for its
+/// list: [unusedSummaryInputs] returned null.
+const _incompleteUnused = '!';
+
 /// The unused-inputs list of one `analyze` request (see
 /// [unusedSummaryInputs]): the summaries none of whose libraries it read while
 /// it checked [analyzed], nor earlier requests whose results it was given,
 /// which read [readBefore].
-Future<String> _unusedAnalyzeInputs(
+Future<String?> _unusedAnalyzeInputs(
   AnalysisDriver driver,
   List<String> analyzed,
   List<String> summaryArgs,
   fs.ResourceProvider provider, {
   required Set<String> readBefore,
 }) async {
-  if (readBefore.contains(_unrecorded)) return '';
+  if (readBefore.contains(_unrecorded)) return null;
   final uris = <String>[];
   for (final path in analyzed) {
     if (!path.endsWith('.dart')) continue;
@@ -2248,7 +2299,7 @@ Future<String> _unusedAnalyzeInputs(
           import.importedLibrarySource == null ||
           (import is LibraryImportWithFile && !import.importedFile.exists),
     );
-    if (unresolved) return '';
+    if (unresolved) return null;
   }
   return await unusedSummaryInputs(
     driver,
@@ -2444,7 +2495,7 @@ Future<int?> _analyzeInSession(
   if (projectAt < 0 || projectAt + 1 >= args.length) return null;
   final String manifestText;
   try {
-    manifestText = File(args[layoutAt + 1]).readAsStringSync();
+    manifestText = readLayoutText(args, args[layoutAt + 1]);
   } on FileSystemException {
     return null;
   }

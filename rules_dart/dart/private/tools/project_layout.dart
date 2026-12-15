@@ -276,10 +276,24 @@ String? packageAgreementError(List<LayoutPackage> records) {
   }
   final String project = rest[projectAt + 1];
   layOutProject(
-    LayoutManifest.parse(File(manifest).readAsStringSync()),
+    LayoutManifest.parse(readLayoutText(args, manifest)),
     project,
   );
   return (args: rest, project: project);
+}
+
+/// The text of the [manifest] `--layout` names, after the text of the
+/// manifest `--layout-closure` names in [args], if any: the records of the
+/// closure's packages, which an action keeps in a file of their own so that
+/// its main manifest does not change with them. Those come first, as they
+/// did in one manifest: the first record of a name wins.
+String readLayoutText(List<String> args, String manifest) {
+  final int at = args.indexOf('--layout-closure');
+  var closure = at >= 0 && at + 1 < args.length
+      ? File(args[at + 1]).readAsStringSync()
+      : '';
+  if (closure.isNotEmpty && !closure.endsWith('\n')) closure += '\n';
+  return closure + File(manifest).readAsStringSync();
 }
 
 /// Removes a project [layOutProject] built, and its `.extpkgs` sibling.

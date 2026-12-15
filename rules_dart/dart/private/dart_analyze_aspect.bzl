@@ -653,12 +653,13 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
     summary_staged = project_layout(
         ctx,
         opts.config,
-        [info.transitive_packages],
+        [],
         [summary_files],
         srcs.own.values(),
         srcs.name + ".summary",
         opts.sdk_version,
         all_packages_named = True,
+        closure_packages = info.transitive_packages,
     )
     return depset([analyze_summaries(
         ctx,

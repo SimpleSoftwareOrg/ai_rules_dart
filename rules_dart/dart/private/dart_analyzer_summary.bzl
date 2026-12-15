@@ -1151,14 +1151,30 @@ def _summary_run_action(ctx, info, own_records, action, closure):
         args.add("--dep-dir-from", f.path)
     for own_name, own_root in closure.own_roots:
         args.add("--own-root", "%s\t%s" % (own_name, own_root))
-    args.add_all(info.transitive_packages, map_each = _package_record_arg, before_each = "--package-record")
-    args.add_all(summary_inputs, before_each = "--summary")
+    # What grows with the closure goes in a file the request reads, so that
+    # the command line does not change with it: the request names the file
+    # unused when the summaries it read decided its result. The own packages'
+    # records stay arguments; the tool drops the copy of them in the file.
+    closure_file = None
+    if own_records:
+        args.add_all(own_records, map_each = _package_record_arg, before_each = "--package-record")
+        closure_args = ctx.actions.args()
+        closure_args.set_param_file_format("multiline")
+        closure_args.add_all(info.transitive_packages, map_each = _package_record_arg, before_each = "--package-record")
+        closure_args.add_all(summary_inputs, before_each = "--summary")
+        closure_file = ctx.actions.declare_file(action.name + ".summary.closure")
+        ctx.actions.write(output = closure_file, content = closure_args)
+        args.add("--closure-file", closure_file)
+    else:
+        args.add_all(info.transitive_packages, map_each = _package_record_arg, before_each = "--package-record")
+        args.add_all(summary_inputs, before_each = "--summary")
     ctx.actions.run(
         executable = launch.executable,
         arguments = launch.prefix + [args],
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
-                     action.srcs + action.uncovered_inputs,
+                     action.srcs + action.uncovered_inputs +
+                     ([closure_file] if closure_file else []),
             transitive = [dart_sdk_info.analyze_files, dart_sdk_info.runtime_files, summary_inputs],
         ),
         tools = depset(
