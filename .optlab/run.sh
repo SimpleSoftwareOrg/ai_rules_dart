@@ -12,7 +12,7 @@ python3() { python "$@"; }; export -f python3
 . "$LAB/sections.sh"; export AB_BASH="$(cygpath -w "$(command -v bash)")"
 W=C:/q; mkdir -p "$W"; ARMS="main base e21 e22"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
-rev() { case $1 in main) echo ead7f08ee;; base) echo 586facfdd;; e21) echo 1a8d5a88c;; e22) echo 3d21549f0;; esac; }
+rev() { case $1 in main) echo ead7f08ee;; base) echo 586facfdd;; e21) echo 1a8d5a88c;; e22) echo 7761bec4b;; esac; }
 qd() { # ARM: the Dart quick start of rules_dart's README (a library, a binary, a package:test test) on the arm's rules_dart
   local a=$1 d="$W/$1"; mkdir -p "$d/lib" "$d/bin" "$d/test"
   cat > "$d/MODULE.bazel" <<EOM
