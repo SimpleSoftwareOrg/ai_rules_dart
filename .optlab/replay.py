@@ -136,6 +136,8 @@ def one(arm, cmd, fr, reqs, execroot, log, prefix=None):
     for r in reqs:
         for p in r["outs"]: os.makedirs(f"{root}/{p}" if p in r["trees"] else os.path.dirname(f"{root}/{p}"), exist_ok=True)
     env = dict(reqs[0]["env"]); env.setdefault("HOME", "/tmp"); env.setdefault("PATH", "/usr/bin:/bin")
+    if os.name == "nt":  # what a Windows process needs to start, and the temp dir Bazel gives its workers
+        for k in ("SYSTEMROOT", "WINDIR", "TMP", "TEMP", "USERPROFILE", "LOCALAPPDATA", "PATH"): env[k] = os.environ.get(k, env.get(k, ""))
     err = open(log, "w")
     t00 = time.perf_counter()
     w = subprocess.Popen((prefix or []) + cmd + ["--persistent_worker"], cwd=execroot, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env)
@@ -145,11 +147,30 @@ def one(arm, cmd, fr, reqs, execroot, log, prefix=None):
         n = read_varint(w.stdout); code, out = parse_response(w.stdout.read(n))
         per.append(time.perf_counter() - t); codes.append((code, out))
     wall = time.perf_counter() - t00
-    stat = open(f"/proc/{w.pid}/stat").read().rsplit(")", 1)[1].split()
-    cpu = (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")
-    hwm = int(re.search(r"VmHWM:\s+(\d+)", open(f"/proc/{w.pid}/status").read()).group(1)) / 1024
-    w.stdin.close(); w.wait()
+    cpu, hwm = usage(w)
     return {"wall": wall, "cpu": cpu, "rss_mb": hwm, "per": per, "codes": codes}
+
+def usage(w):
+    """CPU seconds and peak RSS (MB) of worker w, which then ends: /proc on Linux, wait4 on macOS, the Win32 API on Windows."""
+    if os.path.exists(f"/proc/{w.pid}/stat"):
+        stat = open(f"/proc/{w.pid}/stat").read().rsplit(")", 1)[1].split()
+        cpu = (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")
+        hwm = int(re.search(r"VmHWM:\s+(\d+)", open(f"/proc/{w.pid}/status").read()).group(1)) / 1024
+        w.stdin.close(); w.wait(); return cpu, hwm
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes as wt
+        class PMC(ctypes.Structure):
+            _fields_ = [("cb", wt.DWORD), ("PageFaultCount", wt.DWORD)] + [(n, ctypes.c_size_t) for n in (
+                "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+        h = wt.HANDLE(int(w._handle)); k32 = ctypes.WinDLL("kernel32"); m = PMC(); m.cb = ctypes.sizeof(m)
+        k32.K32GetProcessMemoryInfo(h, ctypes.byref(m), m.cb)
+        ft = [wt.FILETIME() for _ in range(4)]; k32.GetProcessTimes(h, *[ctypes.byref(x) for x in ft])
+        cpu = sum((x.dwHighDateTime << 32 | x.dwLowDateTime) for x in ft[2:]) / 1e7
+        w.stdin.close(); w.wait(); return cpu, m.PeakWorkingSetSize / 2**20
+    w.stdin.close(); _, status, ru = os.wait4(w.pid, 0); w.returncode = status
+    return ru.ru_utime + ru.ru_stime, ru.ru_maxrss / (2**20 if sys.platform == "darwin" else 1024)
 
 def tree(root):
     res = {}
