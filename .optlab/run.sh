@@ -10,7 +10,7 @@ set -euo pipefail
 . "$HEAD/.optlab/sections.sh"
 MODE=$(cat "$HEAD/.optlab/mode")
 E="$HEAD/.optlab/eprof.py"; ED="$HEAD/.optlab/edit.py"; T0=$SECONDS
-BUDGET=${BUDGET:-1380} # no new workspace after this many seconds of run.sh
+BUDGET=${BUDGET:-900} # no new workspace after this many seconds of run.sh (with SECTION_LIMIT 900: at most 30 min)
 TABLE="$OUT/table.tsv"
 printf 'workspace\tcommand\tcold_exit\tcold_s\twarm_exit\twarm_s\tedit1_s\tedit2_s\tdownload_MB\tdownload_files\tcontents_MB\toutput_base_MB\texternal_MB\tactions_cold\taction_s_cold\trules_actions_cold\trules_action_s_cold\tcp_cold_s\trepos\trepo_s\tactions_warm\tcp_warm_s\tactions_edit\tcp_edit_s\tedit_file\n' >"$TABLE"
 
@@ -82,7 +82,7 @@ smoke_() {
 SMOKE_LIMIT=200 smoke smoke_
 PFLAGS=""; f=$(sed 's/\[no\]//' "$SCR/pflag"); [ -z "$f" ] || PFLAGS="$f"
 export -f survey_one bz j down wipe ms now say; export PFLAGS E ED OUT SCR TABLE BASE HEAD GITHUB_STEP_SUMMARY
-export SECTION_LIMIT=600
+export SECTION_LIMIT=900
 while IFS=$'\t' read -r b ws cmd; do
   case "$b" in "#"*|"") continue ;; esac
   [ "$b" = "$MODE" ] || continue
