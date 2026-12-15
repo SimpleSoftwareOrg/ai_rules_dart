@@ -119,7 +119,6 @@ addfile() { # DIR FILE: a new file in a path package, imported and used by FILE
   printf "String extraMark() => 'x1';\n" > "$1/lib/extra.dart"
 }
 r6_h() { wait_setup; cd "$H"
-  last 5 "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" > /dev/null 2>&1 || true
   bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app_linux --bazel-flutter="$F" > "$D/h-ide1.log" 2>&1 || { tail -30 "$D/h-ide1.log"; return 1; }
   addfile native_add
   sed -i "s#import 'package:native_add/native_add.dart';#import 'package:native_add/native_add.dart';\nimport 'package:native_add/extra.dart' as extra;#; s#line = 'mark=\${naMark()}#line = 'extra=\${extra.extraMark()} mark=\${naMark()}#" lib/main.dart
