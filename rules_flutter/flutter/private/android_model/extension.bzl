@@ -377,7 +377,7 @@ android_model = module_extension(
             doc = "One app's pin file. The repository `name` holds `defs.bzl` with `flutter_android_app`.",
             attrs = {
                 "model": attr.label(mandatory = True, doc = "The pin file, written by `bazel run //:android_pin` and checked in."),
-                "name": attr.string(default = "android_model"),
+                "name": attr.string(default = "android_model", doc = "The name of the repository that holds the app's targets: `@<name>//:defs.bzl`."),
                 "pin_target": attr.string(default = "android_pin", doc = "Name of the `flutter_android_pin` target in the model's package; error messages name it."),
                 "pubspec": attr.label(doc = "The app's pubspec.yaml; by default the one beside the model."),
             },

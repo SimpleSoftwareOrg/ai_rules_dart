@@ -1,6 +1,6 @@
 """The pin step of the Android model as a runnable target."""
 
-load("@rules_java//java:defs.bzl", "java_binary")
+load("@rules_java//java:java_binary.bzl", "java_binary")
 
 def flutter_android_pin(name = "android_pin", out = "android_model.json", variants = [], gradle_fallback = [], init_scripts = [], **kwargs):
     """`bazel run //:android_pin`: Gradle writes the app's Android model, once.

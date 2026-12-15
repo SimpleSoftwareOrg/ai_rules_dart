@@ -157,6 +157,12 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+# Read by the doc extracts of //docs (the API snapshot); the files are public by load visibility.
+exports_files(
+    ["project.bzl"],
+    visibility = ["//docs:__pkg__"],
+)
+
 dart_test(
     name = "pub_scan_test",
     size = "small",

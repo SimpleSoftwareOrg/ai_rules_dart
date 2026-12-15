@@ -9,6 +9,8 @@ _DOC_EXTRACTS = [
     ":dart_extensions.doc_extract",
     ":dart_import_check.doc_extract",
     ":dart_library_rule.doc_extract",
+    ":dart_prebuilt_tools.doc_extract",
+    ":dart_project.doc_extract",
     ":dart_providers.doc_extract",
     ":dart_repositories.doc_extract",
     ":dart_test_rule.doc_extract",
@@ -16,11 +18,13 @@ _DOC_EXTRACTS = [
     ":dart_utils.doc_extract",
     ":pub_defs.doc_extract",
     ":pub_extensions.doc_extract",
-    ":pub_pinned_sources.doc_extract",
     ":pub_lock_hub.doc_extract",
     ":pub_lock_package.doc_extract",
     ":pub_lock_scc.doc_extract",
+    ":pub_pinned_sources.doc_extract",
     ":pub_plan.doc_extract",
+    ":pub_plan_defs.doc_extract",
+    ":pub_project.doc_extract",
     ":pub_scan.doc_extract",
     ":pub_scanner.doc_extract",
     ":pub_scc.doc_extract",
@@ -171,6 +175,30 @@ starlark_doc_extract(
     deps = ["//dart/pub:yaml"],
 )
 
+starlark_doc_extract(
+    name = "dart_prebuilt_tools.doc_extract",
+    src = "//dart:prebuilt_tools.bzl",
+    deps = ["//dart:prebuilt_tools"],
+)
+
+starlark_doc_extract(
+    name = "dart_project.doc_extract",
+    src = "//dart:project.bzl",
+    deps = ["//dart:project"],
+)
+
+starlark_doc_extract(
+    name = "pub_plan_defs.doc_extract",
+    src = "//dart/pub/plan:defs.bzl",
+    deps = ["//dart/pub/plan:defs"],
+)
+
+starlark_doc_extract(
+    name = "pub_project.doc_extract",
+    src = "//dart/pub:project.bzl",
+    deps = ["//dart/pub:project"],
+)
+
 _DECLARED_EXTRACTS = [
     ":" + r["name"]
     for r in existing_rules().values()
@@ -178,8 +206,8 @@ _DECLARED_EXTRACTS = [
 ]
 
 _ = (
-    None if len(_DECLARED_EXTRACTS) == 22 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
-        "expected 22 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
+    None if len(_DECLARED_EXTRACTS) == 26 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
+        "expected 26 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
             len(_DECLARED_EXTRACTS),
         ),
     )

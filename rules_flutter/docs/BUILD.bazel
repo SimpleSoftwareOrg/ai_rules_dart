@@ -1,23 +1,44 @@
 load("@rules_dart//dart:defs.bzl", "dart_test")
 
-# Five public `flutter/*.bzl` entries have no `starlark_doc_extract` target:
-# `starlark_doc_extract` refuses a load closure that reaches a Starlark module
-# with no `bzl_library` target.
-#
-# - `android.bzl`, `defs.bzl`, `linux.bzl` and `web.bzl`: until the Android
-#   side moved to the pinned Gradle model their closures reached
-#   `@rules_android//android:rules.bzl` and `@rules_kotlin//kotlin:android.bzl`,
-#   which no `bzl_library` covers. They no longer do; extracting the four has
-#   not been tried yet (`android.bzl` now reaches the Android model's
-#   extension and pin, which have `bzl_library` targets).
-# - `extensions.bzl`: its closure loads `@rules_dart//dart/pub:pub_scan.bzl`,
-#   `@rules_dart//dart/pub:pub_archive_scan.bzl` and
-#   `@rules_dart//dart/pub:pub_scanner_sdk.bzl`, which have no `bzl_library`
-#   at the pinned rules_dart v0.28.3. (`version.bzl` and `pub_scc_verify.bzl`
-#   have targets, with restricted visibility.)
-#
-# Each of the five keeps its `bzl_library` and its `exports_files` entry in
-# `flutter/BUILD.bazel`; only the doc extract is omitted here.
+starlark_doc_extract(
+    name = "android.doc_extract",
+    src = "//flutter:android.bzl",
+    deps = [
+        "//flutter:android",
+    ],
+)
+
+starlark_doc_extract(
+    name = "defs.doc_extract",
+    src = "//flutter:defs.bzl",
+    deps = [
+        "//flutter:defs",
+    ],
+)
+
+starlark_doc_extract(
+    name = "extensions.doc_extract",
+    src = "//flutter:extensions.bzl",
+    deps = [
+        "//flutter:extensions",
+    ],
+)
+
+starlark_doc_extract(
+    name = "linux.doc_extract",
+    src = "//flutter:linux.bzl",
+    deps = [
+        "//flutter:linux",
+    ],
+)
+
+starlark_doc_extract(
+    name = "web.doc_extract",
+    src = "//flutter:web.bzl",
+    deps = [
+        "//flutter:web",
+    ],
+)
 
 starlark_doc_extract(
     name = "dev_files.doc_extract",
@@ -94,14 +115,19 @@ starlark_doc_extract(
 filegroup(
     name = "all_doc_extracts",
     srcs = [
+        ":android.doc_extract",
+        ":defs.doc_extract",
         ":dev_files.doc_extract",
+        ":extensions.doc_extract",
         ":ios.doc_extract",
+        ":linux.doc_extract",
         ":macos.doc_extract",
         ":native_assets.doc_extract",
         ":providers.doc_extract",
         ":repositories.doc_extract",
         ":toolchain.doc_extract",
         ":utils.doc_extract",
+        ":web.doc_extract",
         ":windows.doc_extract",
     ],
     visibility = ["//visibility:public"],
@@ -116,8 +142,12 @@ dart_test(
     srcs = ["//tools/doc_check:lib"],
     data = [
         ":all_doc_extracts",
+        "//flutter:android",
+        "//flutter:defs",
         "//flutter:dev_files",
+        "//flutter:extensions",
         "//flutter:ios",
+        "//flutter:linux",
         "//flutter:macos",
         "//flutter:native_assets",
         "//flutter:providers",
@@ -125,6 +155,7 @@ dart_test(
         "//flutter:repositories",
         "//flutter:toolchain",
         "//flutter:utils",
+        "//flutter:web",
         "//flutter:windows",
         "//tools/doc_check:allowlist.txt",
         "//tools/doc_check:shared_phrasings.txt",
