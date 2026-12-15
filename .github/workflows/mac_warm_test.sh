@@ -209,6 +209,50 @@ check "  and both lanes go" test ! -e "$kept/main/e2e/ws1" -a ! -e "$kept/branch
 check "30 GB free is warm" setup "${v[@]}" MAC_WARM_FREE_GB=30
 check "  warm" warm
 
+# Main's own output base: a warm job of a push to main builds in main/bazel instead of ~/.bazel; nothing else does.
+rc="$HOME/.bazelrc"
+ob_line="^startup --output_base=$kept/main/bazel$"
+last_base() { [ "$(sed -n 's/^startup --output_base=//p' "$rc" | tail -1)" = "$1" ]; }
+rc_setup() { printf 'startup --output_base=%s\n' "$HOME/.bazel" >"$rc"; : >"$RUNNER_TEMP/mac-warm-servers.tsv"; setup "$@"; }
+check "main's push" rc_setup "${v[@]}"
+check "  builds in main/bazel" has "$rc" "$ob_line"
+check "  the last output base in ~/.bazelrc wins" last_base "$kept/main/bazel"
+check "  main/bazel is there" test -d "$kept/main/bazel"
+check "  its server is stopped at the end" has "$RUNNER_TEMP/mac-warm-servers.tsv" "^$tmp/ws/rules_flutter	$kept/main/bazel$"
+echo kept >"$kept/main/bazel/sentinel"
+: >"$REFRESHED"
+check "main's push again" rc_setup "${v[@]}"
+check "  keeps main/bazel" test -f "$kept/main/bazel/sentinel"
+check "  and refreshes its Xcode configuration" has "$REFRESHED" "$kept/main/bazel"
+for case_ in "a branch's push:GITHUB_REF=refs/heads/ci/x" "a schedule:GITHUB_EVENT_NAME=schedule" \
+  "a dispatch by hand:GITHUB_EVENT_NAME=workflow_dispatch" "the Mac's job of a branch push:MAC_PARENT=77-1" \
+  "MAC_WARM=off on main's push:MAC_WARM=off"; do
+  [ "${case_#*:}" != MAC_PARENT=77-1 ] || parent push ci/x
+  extra=(); [ "${case_#*:}" != MAC_PARENT=77-1 ] || extra=(GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/ci/x)
+  mkdir -p "$kept/main/bazel"; echo kept >"$kept/main/bazel/sentinel"
+  check "${case_%%:*}" rc_setup "${v[@]}" "${case_#*:}" ${extra[@]+"${extra[@]}"}
+  check "  keeps ~/.bazel" last_base "$HOME/.bazel"
+  check "  records no server of main/bazel" not has "$RUNNER_TEMP/mac-warm-servers.tsv" "main/bazel"
+  if [ "${case_#*:}" = MAC_WARM=off ]; then
+    check "  and the kept trees go (the switch)" test ! -e "$kept/main/bazel"
+  else
+    check "  and leaves main/bazel as it was" test -f "$kept/main/bazel/sentinel"
+  fi
+done
+mkdir -p "$kept/main/bazel"; echo kept >"$kept/main/bazel/sentinel"
+check "main's push after the switch is off again" rc_setup "${v[@]}"
+check "another simulator runtime build" rc_setup "${v[@]/#RUNTIME_BUILD=24A2/RUNTIME_BUILD=24A3}"
+check "  resets main/bazel too" test ! -e "$kept/main/bazel/sentinel"
+mkdir -p "$kept/main/bazel"; echo kept >"$kept/main/bazel/sentinel"
+check "main/bazel counts under the cap" rc_setup "${v[@]/#RUNTIME_BUILD=24A2/RUNTIME_BUILD=24A3}" MAC_WARM_MAX_GB=0
+check "  and goes with the rest" test ! -e "$kept/main/bazel/sentinel"
+mkdir -p "$kept/main/bazel"; echo kept >"$kept/main/bazel/sentinel"
+check "under 30 GB free" rc_setup "${v[@]/#RUNTIME_BUILD=24A2/RUNTIME_BUILD=24A3}" MAC_WARM_FREE_GB=29
+check "  keeps ~/.bazel" last_base "$HOME/.bazel"
+check "  and main/bazel goes" test ! -e "$kept/main/bazel"
+rm -f "$rc"
+v=(RUNTIME_BUILD=24A3 MACOS_BUILD=26A2)
+
 # The switch: MAC_WARM=off is cold for every run, and the kept trees go.
 mkdir -p "$kept/main/e2e/ws1/ob" "$kept/branches/e2e/ws1/ob"
 check "MAC_WARM=off, a push to main" setup "${v[@]}" MAC_WARM=off
