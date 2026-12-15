@@ -52,9 +52,12 @@ def measure(ws, final=False):
     m = {"wall": wall}
     for k in os.environ.get("COUNT", "").split():  # actions that ran and their seconds
         d = [e.get("dur", 0) / 1e6 for e in ev if e.get("cat") == "action processing" and e.get("args", {}).get("mnemonic") == k]; m["n " + k] = len(d); m["s " + k] = sum(d)
+    first = min((e["ts"] / 1e6 for e in ev if e.get("cat") == "action processing" and "ts" in e), default=None)
     for (a, x), (_, y) in zip(ph, ph[1:] + [("end", max(e["ts"] + e.get("dur", 0) for e in ev if "ts" in e) / 1e6)]):
         if a.startswith("Load and analyze"): m["analysis"] = y - x
         if a.startswith(("Prepare", "Build artifacts")): m["execution"] = m.get("execution", 0) + y - x
+        if a.startswith("Load, analyze"):  # Bazel 9 (Skymeld): one merged phase; analysis = up to the first action
+            cut = min(max(first if first is not None else y, x), y); m["analysis"] = cut - x; m["execution"] = m.get("execution", 0) + y - cut
     if os.environ.get("WTIME"):
         for f in worker_logs(ws):
             h = open(f, errors="replace"); h.seek(sizes.get(f, 0))

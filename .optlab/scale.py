@@ -67,13 +67,24 @@ def timing_lines(ob, sizes):
 def layer(path):
     m = re.search(r"(?:^|/)l(\d+)/", path or ""); return int(m[1]) if m else -1
 
+def phases(ev, ph, end):
+    """analysis and execution seconds from the phase markers. Bazel 9 (Skymeld) has one merged phase, "Load, analyze
+    dependencies and build artifacts": analysis is then the time from its start to the first action, execution the rest."""
+    r = {}
+    first = min((e["ts"] / 1e6 for e in ev if e.get("cat") == "action processing" and "ts" in e), default=None)
+    for (a, x), (_, y) in zip(ph, ph[1:] + [("end", end)]):
+        if a.startswith("Load and analyze"): r["analysis"] = y - x
+        if a.startswith(("Prepare", "Build artifacts")): r["execution"] = r.get("execution", 0) + y - x
+        if a.startswith("Load, analyze"):
+            cut = min(max(first if first is not None else y, x), y)
+            r["analysis"] = cut - x; r["execution"] = r.get("execution", 0) + y - cut
+    return r
+
 def profile(prof):
     ev = json.load(gzip.open(prof))["traceEvents"]; r = {"by_mnemonic": {}, "cats": {}, "critical": [0, 0.0]}
     ph = [(e["name"], e["ts"] / 1e6) for e in ev if e.get("cat") == "build phase marker"]
     end = max(e["ts"] + e.get("dur", 0) for e in ev if "ts" in e) / 1e6
-    for (a, x), (_, y) in zip(ph, ph[1:] + [("end", end)]):
-        if a.startswith("Load and analyze"): r["analysis"] = y - x
-        if a.startswith(("Prepare", "Build artifacts")): r["execution"] = r.get("execution", 0) + y - x
+    r.update(phases(ev, ph, end))
     bym = defaultdict(lambda: [0, 0.0]); cats = defaultdict(lambda: [0, 0.0])
     for e in ev:
         if e.get("ph") != "X": continue

@@ -1,0 +1,92 @@
+diff --git a/rules_dart/dart/private/tools/project_layout.dart b/rules_dart/dart/private/tools/project_layout.dart
+index 8af969ec8..13a434601 100644
+--- a/rules_dart/dart/private/tools/project_layout.dart
++++ b/rules_dart/dart/private/tools/project_layout.dart
+@@ -44,6 +44,7 @@
+ // error unless they share a short path and bytes.
+ //
+ // This file uses `dart:io` alone, so every runner can list it in `srcs`.
++import 'dart:convert' show latin1;
+ import 'dart:io';
+ 
+ /// The layout flag every runner accepts before its own arguments.
+@@ -342,6 +343,26 @@ final class _PackageIndex {
+ bool _isUnder(String shortPath, String root) =>
+     root.isEmpty || shortPath == root || shortPath.startsWith('$root/');
+ 
++final RegExp _packageUriName = RegExp('package:([A-Za-z_][A-Za-z0-9_]*)/');
++
++/// The package names in a `package:` URI anywhere in [files] (a superset of
++/// those their directives import), or null when one cannot be read.
++Set<String>? _mentionedPackages(List<LayoutFile> files) {
++  final names = <String>{};
++  for (final LayoutFile f in files) {
++    final String text;
++    try {
++      text = latin1.decode(File(f.path).readAsBytesSync());
++    } on FileSystemException {
++      return null;
++    }
++    for (final RegExpMatch m in _packageUriName.allMatches(text)) {
++      names.add(m[1]!);
++    }
++  }
++  return names;
++}
++
+ /// `pubspec_stub` of `project_staging.bzl`.
+ String layoutPubspecStub(
+   List<LayoutPackage> packages, {
+@@ -447,6 +468,22 @@ void layOutProject(LayoutManifest manifest, String project) {
+       if (!f.isExternal) f,
+   ];
+ 
++  // A stub's dependencies are there for `depend_on_referenced_packages`, which
++  // reads only the `package:` URIs of the files being checked. In summary mode
++  // a stub names the packages those files mention, not every package of the
++  // closure: the analyzer parses the stubs on every request.
++  final Set<String>? mentioned = manifest.allPackagesNamed
++      ? _mentionedPackages(manifest.own)
++      : null;
++  List<LayoutPackage> stubPackages(String name) {
++    final Set<String>? only = mentioned;
++    if (only == null) return packages;
++    return [
++      for (final p in packages)
++        if (p.name == name || only.contains(p.name)) p,
++    ];
++  }
++
+   // One stub pubspec per main-repository package root holding a staged file.
+   final allRoots = <String, String>{};
+   for (final pkg in packages) {
+@@ -488,7 +525,7 @@ void layOutProject(LayoutManifest manifest, String project) {
+       _write(
+         '$proj/src/$rel',
+         layoutPubspecStub(
+-          packages,
++          stubPackages(name),
+           name: name,
+           sdkVersion: manifest.sdkVersion,
+         ),
+@@ -521,7 +558,7 @@ void layOutProject(LayoutManifest manifest, String project) {
+       _write(
+         dest,
+         layoutPubspecStub(
+-          packages,
++          stubPackages(name),
+           name: name,
+           sdkVersion: manifest.sdkVersion,
+         ),
+@@ -590,7 +627,10 @@ void layOutProject(LayoutManifest manifest, String project) {
+   );
+   _write(
+     '$proj/pubspec.yaml',
+-    layoutPubspecStub(packages, sdkVersion: manifest.sdkVersion),
++    layoutPubspecStub(
++      stubPackages('analyze_stub'),
++      sdkVersion: manifest.sdkVersion,
++    ),
+   );
+ 
+   // Everything under `src/` is there to resolve against and excluded, but

@@ -1,0 +1,13 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 143e39901..4639b33f4 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -469,7 +469,7 @@ Future<int> runSingleRequest(
+ }
+ 
+ /// The fewest inputs other than summaries for which a request uses the store.
+-int storeMinOwnInputs = 16;
++int storeMinOwnInputs = File('/tmp/optlab-store-on').existsSync() ? 0 : 16;
+ 
+ /// What a request keeps and measures across requests.
+ typedef _RequestCache = ({

@@ -1,0 +1,231 @@
+diff --git a/rules_dart/dart/private/tools/analysis_cache.dart b/rules_dart/dart/private/tools/analysis_cache.dart
+index 8d747b1e2..99718694e 100644
+--- a/rules_dart/dart/private/tools/analysis_cache.dart
++++ b/rules_dart/dart/private/tools/analysis_cache.dart
+@@ -46,7 +46,7 @@ import 'dart:io';
+ import 'dart:typed_data';
+ 
+ import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
+-import 'package:crypto/crypto.dart' show sha256;
++import 'package:crypto/crypto.dart' show Digest, sha256;
+ import 'package:path/path.dart' as p;
+ 
+ /// The default budget of the store, per worker process.
+@@ -904,6 +904,108 @@ String requestSalt({
+   required String packageConfigPath,
+   required Map<String, Uint8List> inputDigests,
+   bool summaryDigests = true,
++}) {
++  final String cwd = p.current;
++  final Map<String, _SummaryLine> known = _summaryLines[cwd] ??= {};
++  if (known.length > _maxSummaryLines) known.clear();
++  final lines = <_SummaryLine>[];
++  for (final String path in summaryPaths) {
++    _SummaryLine? line = known[path];
++    final Uint8List? given = line == null ? null : inputDigests[line.norm];
++    if (line == null ||
++        given == null ||
++        !_sameBytes(given, line.digest)) {
++      final String norm = p.normalize(p.absolute(path));
++      final Uint8List? digest = inputDigests[norm];
++      line = _SummaryLine(norm, digest ?? Uint8List(0));
++      if (digest != null && digest.isNotEmpty) known[path] = line;
++    }
++    lines.add(line);
++  }
++  lines.sort((a, b) => a.norm.compareTo(b.norm));
++  final out = _DigestSink();
++  final ByteConversionSink sink = sha256.startChunkedConversion(out);
++  void add(String line, {bool first = false}) {
++    if (!first) sink.add(_newline);
++    sink.add(utf8.encode(line));
++  }
++
++  add(_saltFormat, first: true);
++  add('sdk\t${p.normalize(p.absolute(sdkPath))}');
++  add('sdk-summary\t${inputDigest(sdkSummaryPath, inputDigests)}');
++  for (final _SummaryLine line in lines) {
++    sink
++      ..add(_newline)
++      ..add(
++        summaryDigests ? line.withDigest(inputDigests) : line.withoutDigest,
++      );
++  }
++  final config = File(packageConfigPath);
++  add(
++    'packages\t${config.existsSync() ? sha256.convert(config.readAsBytesSync()) : 'missing'}',
++  );
++  sink.close();
++  final String salt = out.value.toString();
++  if (_checkSalts) {
++    final String old = _requestSaltOld(
++      sdkPath: sdkPath,
++      sdkSummaryPath: sdkSummaryPath,
++      summaryPaths: summaryPaths,
++      packageConfigPath: packageConfigPath,
++      inputDigests: inputDigests,
++      summaryDigests: summaryDigests,
++    );
++    stderr.writeln(
++      old == salt ? 'optlab: salt same' : 'optlab: SALT MISMATCH $old $salt',
++    );
++  }
++  return salt;
++}
++
++/// optlab only: set when /tmp/optlab-salt-check exists.
++final bool _checkSalts = File('/tmp/optlab-salt-check').existsSync();
++
++/// The salt line of each summary path a worker has seen with a digest from
++/// Bazel, by working directory and path as the request names it.
++final Map<String, Map<String, _SummaryLine>> _summaryLines = {};
++const int _maxSummaryLines = 200000;
++final Uint8List _newline = Uint8List.fromList([10]);
++
++final class _SummaryLine {
++  _SummaryLine(this.norm, this.digest);
++  final String norm;
++  final Uint8List digest;
++  Uint8List? _withDigest;
++  late final Uint8List withoutDigest = utf8.encode('summary\t$norm');
++  Uint8List withDigest(Map<String, Uint8List> inputDigests) =>
++      _withDigest ??= utf8.encode(
++        'summary\t$norm\t${inputDigest(norm, inputDigests)}',
++      );
++}
++
++bool _sameBytes(Uint8List a, Uint8List b) {
++  if (a.length != b.length) return false;
++  for (var i = 0; i < a.length; i++) {
++    if (a[i] != b[i]) return false;
++  }
++  return true;
++}
++
++final class _DigestSink implements Sink<Digest> {
++  late Digest value;
++  @override
++  void add(Digest data) => value = data;
++  @override
++  void close() {}
++}
++
++String _requestSaltOld({
++  required String sdkPath,
++  required String sdkSummaryPath,
++  required List<String> summaryPaths,
++  required String packageConfigPath,
++  required Map<String, Uint8List> inputDigests,
++  bool summaryDigests = true,
+ }) {
+   final lines = <String>[
+     _saltFormat,
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 8624fca11..42a2d2fc3 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -77,7 +77,7 @@ import 'package:analyzer/src/summary2/linked_element_factory.dart'
+ // ignore: implementation_imports
+ import 'package:analyzer/src/summary2/package_bundle_format.dart'
+     show PackageBundleReader;
+-import 'package:crypto/crypto.dart' show sha256;
++import 'package:crypto/crypto.dart' show Digest, sha256;
+ import 'package:path/path.dart' as p;
+ import 'package:pub_semver/pub_semver.dart' show Version;
+ 
+@@ -1060,19 +1060,86 @@ Future<int> _summarizeFromSession(
+   };
+   if (!sources.every(digests.containsKey)) return null;
+   final List<String> others = [
+-    for (final MapEntry<String, Uint8List> e in digests.entries)
+-      if (!sources.contains(e.key)) '${e.key}\t${_hexBytes(e.value)}',
++    for (final String path in digests.keys)
++      if (!sources.contains(path)) path,
+   ]..sort();
+-  final key = sha256
+-      .convert(
+-        utf8.encode(
+-          [Directory.current.path, ...rawArgs, '', ...others].join('\u0000'),
+-        ),
+-      )
+-      .toString();
++  final digestSink = _IdentityDigest();
++  final ByteConversionSink sink = sha256.startChunkedConversion(digestSink);
++  final Uint8List zero = Uint8List(1);
++  sink.add(utf8.encode(Directory.current.path));
++  for (final String arg in rawArgs) {
++    sink
++      ..add(zero)
++      ..add(utf8.encode(arg));
++  }
++  sink.add(zero);
++  for (final String path in others) {
++    final Uint8List digest = digests[path]!;
++    _IdentityLine? line = _identityLines[path];
++    if (line == null || !_sameDigest(line.digest, digest)) {
++      if (_identityLines.length > 200000) _identityLines.clear();
++      line = _identityLines[path] = (
++        digest: Uint8List.fromList(digest),
++        bytes: utf8.encode('$path\t${_hexBytes(digest)}'),
++      );
++    }
++    sink
++      ..add(zero)
++      ..add(line.bytes);
++  }
++  sink.close();
++  final String key = digestSink.value.toString();
++  if (_checkIdentities) {
++    final List<String> oldOthers = [
++      for (final MapEntry<String, Uint8List> e in digests.entries)
++        if (!sources.contains(e.key)) '${e.key}\t${_hexBytes(e.value)}',
++    ]..sort();
++    final String old = sha256
++        .convert(
++          utf8.encode(
++            [
++              Directory.current.path,
++              ...rawArgs,
++              '',
++              ...oldOthers,
++            ].join('\u0000'),
++          ),
++        )
++        .toString();
++    stderr.writeln(
++      old == key
++          ? 'optlab: identity same'
++          : 'optlab: IDENTITY MISMATCH $old $key',
++    );
++  }
+   return (key: key, sources: sources);
+ }
+ 
++/// optlab only: set when /tmp/optlab-salt-check exists.
++final bool _checkIdentities = File('/tmp/optlab-salt-check').existsSync();
++
++typedef _IdentityLine = ({Uint8List digest, Uint8List bytes});
++
++/// The identity line of each input a worker has seen, by path: the line
++/// stands while Bazel gives the path the same digest.
++final Map<String, _IdentityLine> _identityLines = {};
++
++bool _sameDigest(Uint8List a, Uint8List b) {
++  if (a.length != b.length) return false;
++  for (var i = 0; i < a.length; i++) {
++    if (a[i] != b[i]) return false;
++  }
++  return true;
++}
++
++final class _IdentityDigest implements Sink<Digest> {
++  late Digest value;
++  @override
++  void add(Digest data) => value = data;
++  @override
++  void close() {}
++}
++
+ String _hexBytes(Uint8List bytes) {
+   final codes = Uint8List(bytes.length * 2);
+   for (var i = 0; i < bytes.length; i++) {

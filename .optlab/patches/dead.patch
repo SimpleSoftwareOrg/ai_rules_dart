@@ -1,0 +1,84 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 42a2d2fc3..143e39901 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -248,7 +248,6 @@ Future<void> _runPersistentWorker(List<String> startupArgs) async {
+         outSink: output,
+         errSink: output,
+         resourceProvider: provider,
+-        requestInputPaths: inputDigests.keys.toSet(),
+         analysisCache: disableCache ? null : analysisCache,
+         inputDigests: inputDigests,
+         timing: requestTiming,
+@@ -292,7 +291,6 @@ Future<int> runCachedRequest(
+   required StringSink outSink,
+   required StringSink errSink,
+   required fs.ResourceProvider resourceProvider,
+-  Set<String>? requestInputPaths,
+   AnalysisCache? analysisCache,
+   Map<String, Uint8List> inputDigests = const {},
+   WorkerTiming? timing,
+@@ -303,7 +301,6 @@ Future<int> runCachedRequest(
+       outSink: outSink,
+       errSink: errSink,
+       resourceProvider: resourceProvider,
+-      requestInputPaths: requestInputPaths,
+       analysisCache: analysisCache,
+       inputDigests: inputDigests,
+       timing: timing,
+@@ -327,7 +324,6 @@ Future<int> runCachedRequest(
+     outSink: cachedText,
+     errSink: cachedText,
+     resourceProvider: resourceProvider,
+-    requestInputPaths: requestInputPaths,
+     analysisCache: analysisCache,
+     inputDigests: inputDigests,
+     timing: timing,
+@@ -340,7 +336,6 @@ Future<int> runCachedRequest(
+     outSink: freshText,
+     errSink: freshText,
+     resourceProvider: resourceProvider,
+-    requestInputPaths: requestInputPaths,
+   );
+   timing?.lap('verify');
+   final Map<String, Uint8List?> freshFiles = written();
+@@ -416,7 +411,6 @@ Future<int> runSingleRequest(
+   required StringSink outSink,
+   required StringSink errSink,
+   required fs.ResourceProvider resourceProvider,
+-  Set<String>? requestInputPaths,
+   AnalysisCache? analysisCache,
+   Map<String, Uint8List> inputDigests = const {},
+   WorkerTiming? timing,
+@@ -467,7 +461,6 @@ Future<int> runSingleRequest(
+       outSink: outSink,
+       errSink: errSink,
+       resourceProvider: resourceProvider,
+-      requestInputPaths: requestInputPaths,
+       cache: (cache: analysisCache, inputDigests: inputDigests, timing: timing),
+     );
+   } finally {
+@@ -491,7 +484,6 @@ Future<int> _runMode(
+   required StringSink errSink,
+   required fs.ResourceProvider resourceProvider,
+   required _RequestCache cache,
+-  Set<String>? requestInputPaths,
+ }) async {
+   final AnalyzerArgs parsed;
+   try {
+@@ -514,7 +506,6 @@ Future<int> _runMode(
+         outSink: outSink,
+         errSink: errSink,
+         resourceProvider: resourceProvider,
+-        requestInputPaths: requestInputPaths,
+         cache: cache,
+       ),
+       _ => _usageError(errSink, 'unknown mode `${args.first}`'),
+@@ -2185,7 +2176,6 @@ Future<int> _analyze(
+   required StringSink errSink,
+   required fs.ResourceProvider resourceProvider,
+   required _RequestCache cache,
+-  Set<String>? requestInputPaths,
+   void Function(_Opened opened)? keep,
+   _Prepared? known,
+   List<String>? knownAnalyzed,
