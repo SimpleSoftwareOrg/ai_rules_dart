@@ -18,9 +18,9 @@ The last one is about the locks whose targets share what the analyzer computed.
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartInfo")
-load("//dart:utils.bzl", "dart_package_identity")
 load("//dart/build_runner/private:build_runner.bzl", "PackageDepsInfo", "package_deps_aspect")
 load("//dart/build_runner/private:versions.bzl", "shares_analysis")
+load("//dart/internal:utils.bzl", "dart_package_identity")
 load("//dart/private:dart_info.bzl", "dart_info", "dart_info_no_package")
 
 visibility(["//dart/tests/..."])

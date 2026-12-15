@@ -2,14 +2,14 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(
-    "//dart/pub:pub_lock_package.bzl",
+    "//dart/pub/internal:pub_lock_package.bzl",
     _public_run = "run_pub_archive_scan",
 )
 
 # The spoke-facing names live on the public `pub_scan` module so
 # `rules_flutter` reuses the same scan and walk; pin them here.
 load(
-    "//dart/pub:pub_scan.bzl",
+    "//dart/pub/internal:pub_scan.bzl",
     _batch_run = "run_pub_archive_scans",
     _public_check = "check_package_symlinks",
     _public_scanner = "PUB_SCANNER_LABEL",

@@ -11,7 +11,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:defs.bzl", "dart_binary", "dart_test")
 load("//dart:providers.bzl", "DartKernelInfo")
 load(
-    "//dart:utils.bzl",
+    "//dart/internal:utils.bzl",
     "BIG_MODULE_MIN_SOURCES",
     "KEEP_MODULE_MIN_SOURCES",
     "STABLE_SCHEME",

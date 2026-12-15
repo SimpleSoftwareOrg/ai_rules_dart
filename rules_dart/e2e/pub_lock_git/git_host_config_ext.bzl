@@ -9,7 +9,8 @@ Windows CI) or with an attributes file adding `export-subst` / `eol=crlf`
 would change both.
 """
 
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "pub_lock_git_package")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "pub_lock_git_package")
 
 visibility("private")
 

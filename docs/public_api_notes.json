@@ -133,70 +133,10 @@
       "note": "gives a plugin's own SwiftPM target its cSettings (#929)"
     },
     {
-      "id": "@rules_dart//dart/pub:pub_scc.bzl%READER_SOURCE_LABELS",
-      "kind": "remove",
-      "by": "#948",
-      "note": "removes pub code nothing calls (#637)"
-    },
-    {
-      "id": "@rules_dart//dart/pub:pub_scc.bzl%fact_deps_error",
-      "kind": "remove",
-      "by": "#948",
-      "note": "removes pub code nothing calls (#637)"
-    },
-    {
-      "id": "@rules_dart//dart/pub:pub_scc.bzl%git_fact_key",
-      "kind": "remove",
-      "by": "#948",
-      "note": "removes pub code nothing calls (#637)"
-    },
-    {
-      "id": "@rules_dart//dart/pub:pub_scc.bzl%hosted_fact_key",
-      "kind": "remove",
-      "by": "#948",
-      "note": "removes pub code nothing calls (#637)"
-    },
-    {
-      "id": "@rules_dart//dart/pub:pub_scc.bzl%lookup_fact_deps",
-      "kind": "remove",
-      "by": "#948",
-      "note": "removes pub code nothing calls (#637)"
-    },
-    {
-      "id": "@rules_dart//dart/pub:pub_scc.bzl%parser_schema",
-      "kind": "remove",
-      "by": "#948",
-      "note": "removes pub code nothing calls (#637)"
-    },
-    {
-      "id": "@rules_dart//dart/pub:pub_scc.bzl%parser_texts_digest",
-      "kind": "remove",
-      "by": "#948",
-      "note": "removes pub code nothing calls (#637)"
-    },
-    {
-      "id": "@rules_dart//dart/pub:pub_scc.bzl%record_scope_facts",
-      "kind": "remove",
-      "by": "#948",
-      "note": "removes pub code nothing calls (#637)"
-    },
-    {
-      "id": "@rules_dart//dart/pub:pub_scc.bzl%split_scope_facts",
-      "kind": "remove",
-      "by": "#948",
-      "note": "removes pub code nothing calls (#637)"
-    },
-    {
       "id": "@rules_flutter//flutter:android.bzl%flutter_android_pin.ignored_gradle_plugins",
       "kind": "add",
       "by": "#956",
       "note": "accepts Gradle plugins that leave the app as it is (#416)"
-    },
-    {
-      "id": "@rules_dart//dart/pub:pub_lock_hub.bzl%pub_lock_hub.fail_message",
-      "kind": "add",
-      "by": "#957",
-      "note": "lets `flutter:pub get` create the first pubspec.lock (#397)"
     },
     {
       "id": "@rules_flutter//flutter/settings:ios_xtool_backend",

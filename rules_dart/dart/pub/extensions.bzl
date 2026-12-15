@@ -1,11 +1,11 @@
 """Module extension for declaring pub.dev package dependencies."""
 
-load("//dart/pub:pub_lock_package.bzl", "pub_lock_package_sha256_error")
 load("//dart/pub/private:build_content.bzl", "PACKAGE_FILES_ATTR_DOC")
 load("//dart/pub/private:pin_checks.bzl", "lock_package_error")
 load("//dart/pub/private:project.bzl", "register_dart_projects")
 load("//dart/pub/private:pub_emit.bzl", "SPOKE_PREFIX", "instantiate_pub_repos", "pub_repo_specs", "pub_scopes")
 load("//dart/pub/private:pub_hooks.bzl", "HOOK_TAG_ATTRS", "lock_hook_settings")
+load("//dart/pub/private:pub_lock_package.bzl", "pub_lock_package_sha256_error")
 load("//dart/pub/private:pub_plan.bzl", "plan_pub_graph", "read_pub_plans")
 load("//dart/pub/private:pub_root_pin.bzl", "best_entry", "decl_lock_sha_conflict", "git_path_conflict", "git_ref_conflict", "git_version_error", "hosted_sha_conflict", "hosted_version_error", "select_all_explicit")
 load("//dart/pub/private:pub_scanner_sdk.bzl", "scanner_runtime_label")

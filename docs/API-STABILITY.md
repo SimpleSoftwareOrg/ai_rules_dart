@@ -47,12 +47,10 @@ The files per module, today (public-api.md has every name in them):
 
 | Module | Files to load | Module extensions |
 |---|---|---|
-| `rules_dart` | `@rules_dart//dart:analyze.bzl`, `@rules_dart//dart:defs.bzl`, `@rules_dart//dart:extensions.bzl`, `@rules_dart//dart:import_check.bzl`, `@rules_dart//dart:prebuilt_tools.bzl`, `@rules_dart//dart:project.bzl`, `@rules_dart//dart:providers.bzl`, `@rules_dart//dart:repositories.bzl`, `@rules_dart//dart:toolchain.bzl`, `@rules_dart//dart:utils.bzl`, `@rules_dart//dart/pub:defs.bzl`, `@rules_dart//dart/pub:extensions.bzl`, `@rules_dart//dart/pub:pinned_sources.bzl`, `@rules_dart//dart/pub:project.bzl`, `@rules_dart//dart/pub:pub_lock_hub.bzl`, `@rules_dart//dart/pub:pub_lock_package.bzl`, `@rules_dart//dart/pub:pub_lock_scc.bzl`, `@rules_dart//dart/pub:pub_plan.bzl`, `@rules_dart//dart/pub:pub_scan.bzl`, `@rules_dart//dart/pub:pub_scanner.bzl`, `@rules_dart//dart/pub:pub_scc.bzl`, `@rules_dart//dart/pub:yaml.bzl`, `@rules_dart//dart/pub/plan:defs.bzl` | `dart`, `pub` |
+| `rules_dart` | `@rules_dart//dart:analyze.bzl`, `@rules_dart//dart:defs.bzl`, `@rules_dart//dart:extensions.bzl`, `@rules_dart//dart:providers.bzl`, `@rules_dart//dart:toolchain.bzl`, `@rules_dart//dart:utils.bzl`, `@rules_dart//dart/pub:defs.bzl`, `@rules_dart//dart/pub:extensions.bzl`, `@rules_dart//dart/pub/plan:defs.bzl` | `dart`, `pub` |
 | `rules_flutter` | `@rules_flutter//flutter:android.bzl`, `@rules_flutter//flutter:defs.bzl`, `@rules_flutter//flutter:dev_files.bzl`, `@rules_flutter//flutter:extensions.bzl`, `@rules_flutter//flutter:ios.bzl`, `@rules_flutter//flutter:linux.bzl`, `@rules_flutter//flutter:macos.bzl`, `@rules_flutter//flutter:native_assets.bzl`, `@rules_flutter//flutter:providers.bzl`, `@rules_flutter//flutter:repositories.bzl`, `@rules_flutter//flutter:toolchain.bzl`, `@rules_flutter//flutter:utils.bzl`, `@rules_flutter//flutter:web.bzl`, `@rules_flutter//flutter:windows.bzl` | `flutter`, `android_model`, `apple_model` |
 
-The test checks that this table names exactly the public files and module extensions. Before 1.0.0, issue #434 moves the helpers of
-`rules_dart` that only the rules themselves use (most of `dart/pub/*.bzl`) to `internal`, and #435 hides the internal
-attributes and flags of `rules_flutter`; the list shrinks with them.
+The test checks that this table names exactly the public files and module extensions. Before 1.0.0, issue #435 hides the internal attributes and flags of `rules_flutter`; the list shrinks with it.
 
 ### Not promised
 

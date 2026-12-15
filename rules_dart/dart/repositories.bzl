@@ -1,3 +1,5 @@
+# Internal to rules_flutter. No promise; may change in any release.
+
 """Declare runtime dependencies
 
 These are needed for local dev, and users must install them as well.
@@ -16,7 +18,7 @@ load(
 )
 load("//dart/private:versions.bzl", "TOOL_VERSIONS")
 
-visibility("public")
+visibility(["//dart/..."])
 
 declare_dart_sdk_toolchains = _declare_dart_sdk_toolchains
 

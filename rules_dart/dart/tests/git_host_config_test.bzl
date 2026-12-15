@@ -40,7 +40,7 @@ time.
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(
-    "//dart/pub:pinned_sources.bzl",
+    "//dart/pub/internal:pinned_sources.bzl",
     "git_materialize",
     "git_transport_fetch",
     "git_version_error",

@@ -20,7 +20,7 @@ scratch check's five decisions.
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//dart/pub:extensions.bzl", "plan_scope_sccs", "touch_scanner_runtime_label")
 load(
-    "//dart/pub:pub_scc.bzl",
+    "//dart/pub/internal:pub_scc.bzl",
     "fact_deps_error",
     "git_fact_key",
     "hosted_fact_key",

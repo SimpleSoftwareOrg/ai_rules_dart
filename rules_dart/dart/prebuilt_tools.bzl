@@ -1,16 +1,9 @@
-"""What another rule set needs to ship its own tools prebuilt, as rules_dart does.
+# public-api: shim
 
-See `//dart/private:prebuilt_tools.bzl`: the table a release writes, the
-switch (`--repo_env=RULES_DART_TOOLS=source`) that turns every table off, the
-rule an archive repository declares each tool with, and the AOT snapshot
-tools of rules_dart (`SNAPSHOT_TOOLS`) a Dart toolchain carries prebuilt for
-its own SDK: an archive of another rule set that holds them, built by the
-SDK its toolchain declares, passes `prebuilt_tools` to
-`declare_dart_sdk_toolchains`.
-"""
+"""Compatibility shim for `//dart/internal:prebuilt_tools.bzl` (removed after one release)."""
 
 load(
-    "//dart/private:prebuilt_tools.bzl",
+    "//dart/internal:prebuilt_tools.bzl",
     _PREBUILT_TOOLS = "PREBUILT_TOOLS",
     _PREBUILT_TOOLS_ENV = "PREBUILT_TOOLS_ENV",
     _SNAPSHOT_TOOLS = "SNAPSHOT_TOOLS",
@@ -19,6 +12,9 @@ load(
 )
 
 visibility("public")
+
+# buildifier: disable=print
+print("DEPRECATED: @rules_dart//dart:prebuilt_tools.bzl moved to @rules_dart//dart/internal:prebuilt_tools.bzl; the old path will be removed after one release.")
 
 PREBUILT_TOOLS = _PREBUILT_TOOLS
 PREBUILT_TOOLS_ENV = _PREBUILT_TOOLS_ENV

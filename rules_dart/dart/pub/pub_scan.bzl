@@ -1,9 +1,9 @@
-"""Runs the AOT header scanner over fetched pub archives, and the post-extraction symlink walk.
+# public-api: shim
 
-Thin public facade: the implementation lives in `//dart/pub/private:pub_scan.bzl`."""
+"""Compatibility shim for `//dart/pub/internal:pub_scan.bzl` (removed after one release)."""
 
 load(
-    "//dart/pub/private:pub_scan.bzl",
+    "//dart/pub/internal:pub_scan.bzl",
     _PUB_SCANNER_LABEL = "PUB_SCANNER_LABEL",
     _PUB_SCANNER_WINDOWS_LABEL = "PUB_SCANNER_WINDOWS_LABEL",
     _check_package_symlinks = "check_package_symlinks",
@@ -12,6 +12,9 @@ load(
 )
 
 visibility("public")
+
+# buildifier: disable=print
+print("DEPRECATED: @rules_dart//dart/pub:pub_scan.bzl moved to @rules_dart//dart/pub/internal:pub_scan.bzl; the old path will be removed after one release.")
 
 PUB_SCANNER_LABEL = _PUB_SCANNER_LABEL
 PUB_SCANNER_WINDOWS_LABEL = _PUB_SCANNER_WINDOWS_LABEL

@@ -12,7 +12,7 @@ mapping `yaml_to_json` decodes: a bare YAML number reads as its text.
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load(
-    "//dart/pub:yaml.bzl",
+    "//dart/pub/internal:yaml.bzl",
     "pubspec_environment_error",
     "pubspec_sdk_constraint",
 )
