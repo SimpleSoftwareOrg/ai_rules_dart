@@ -61,8 +61,11 @@ P
   (cd "$S"; flutter precache --ios --macos 2>&1 | tail -2; flutter pub get 2>&1 | tail -2)
 }
 rules_before() {
-  build ios-first "${IOS[@]}"; build mac-first "${MAC[@]}"; build ios-none "${IOS[@]}"; build mac-none "${MAC[@]}"
-  mkdir -p "$W/keep/ios" "$W/keep/mac"; unzip -q "$WS/bazel-bin/hello_world_ios.ipa" -d "$W/keep/ios"; unzip -q "$WS/bazel-bin/hello_world_macos.zip" -d "$W/keep/mac"
+  # bazel-bin follows the last build's configuration: keep each bundle right after its no-op build
+  mkdir -p "$W/keep/ios" "$W/keep/mac"
+  build ios-first "${IOS[@]}"; build mac-first "${MAC[@]}"
+  build ios-none "${IOS[@]}"; unzip -q "$WS/bazel-bin/hello_world_ios.ipa" -d "$W/keep/ios"
+  build mac-none "${MAC[@]}"; unzip -q "$WS/bazel-bin/hello_world_macos.zip" -d "$W/keep/mac"
 }
 add_plugin() {
   cp "$P/pubspec.yaml" "$P/pubspec.lock" "$WS/"
