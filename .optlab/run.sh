@@ -28,7 +28,22 @@ action() { # the FlutterMacOSFramework action alone, same inputs, A's macho_edit
     (cd "$root"; python3 "$L/ab.py" --name "FlutterMacOSFramework action alone, -c $m (staged copy + zip vs zip from inputs)" --pairs 12 --warmup 1 --a "bash $W/a-$m.sh" --b "bash $W/b-$m.sh")
   done; }
 tests() { (cd "$HEAD/rules_flutter"; bazel --output_base="$RUNNER_TEMP/ob-t" test $COMMON --test_output=errors //flutter/private/tools:macho_edit_test //flutter/private/tools:macho_fat_archive_test //flutter/private/tools:macho_payload_floor_test //flutter/private/tools:macho_section_type_test //flutter/private/tools:xtool_pack_test) 2>&1 | tail -15; }
+export TREE="--@rules_apple//apple/build_settings:use_tree_artifacts_outputs"
+tree_ab() { # #748's flag on a RELEASE macOS app: Dart edit, checkout A, zip bundler (ob-a) vs tree bundler (ob-t); disk cache on every build
+  (cd "$EA"; bazel --output_base="$RUNNER_TEMP/ob-t" build $COMMON --disk_cache="$D" $TREE -c opt //:hello_world_macos) > "$OUT/tree-first.log" 2>&1 || { tail -100 "$OUT/tree-first.log"; return 1; }
+  say "tree first: $(grep -E 'processes?:' "$OUT/tree-first.log")"
+  python3 "$L/ab.py" --name "macOS release Dart edit, zip vs tree bundler (use_tree_artifacts_outputs)" --pairs 10 --warmup 1 \
+    --prep-a "python3 $L/edit.py $EA dart" --a "cd $EA && bazel --output_base=$RUNNER_TEMP/ob-a build $COMMON --disk_cache=$D -c opt //:hello_world_macos" \
+    --prep-b "python3 $L/edit.py $EA dart" --b "cd $EA && bazel --output_base=$RUNNER_TEMP/ob-t build $COMMON --disk_cache=$D $TREE -c opt //:hello_world_macos"
+  local s; for s in a t; do python3 "$L/edit.py" "$EA" dart; (cd "$EA"; bazel --output_base="$RUNNER_TEMP/ob-$s" build $COMMON --disk_cache="$D" $([ $s = t ] && echo "$TREE") -c opt //:hello_world_macos --profile="$OUT/tp-$s.json.gz") > "$OUT/tp-$s.log" 2>&1; python3 "$L/prof.py" "$OUT/tp-$s.json.gz" "macOS release Dart edit, $s" 8; done
+  local z a; z=$(ls "$RUNNER_TEMP"/ob-a/execroot/_main/bazel-out/*-opt-*/bin/hello_world_macos.zip | head -1); a=$(ls -d "$RUNNER_TEMP"/ob-t/execroot/_main/bazel-out/*-opt-*/bin/hello_world_macos_archive-root/*.app 2>/dev/null | head -1)
+  echo "zip $z"; echo "tree app $a"; rm -rf "$W/za"; mkdir -p "$W/za"; (cd "$W/za" && unzip -q "$z")
+  (cd "$W/za"/*.app && find . -type f -o -type l | sort) > "$W/la"; (cd "$a" && find . -type f -o -type l | sort) > "$W/lb"
+  say "files+links: zip app $(wc -l < "$W/la"), tree app $(wc -l < "$W/lb"); names differ: $(diff "$W/la" "$W/lb" | grep -c '^[<>]' || true)"; diff "$W/la" "$W/lb" | head -10 || true
+  codesign --verify --deep --strict "$a" && say "tree app: codesign --verify --deep --strict OK"
+}
 section build build
 section action action build
 section tests tests
+section tree_ab tree_ab build
 finish
