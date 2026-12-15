@@ -82,7 +82,9 @@ jobs:
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
     concurrency:
-      group: rb-full-1
+      # A run on a tag is a release's proof: its jobs take a slot of their own, never one that background work or anything
+      # that anyone can start takes (runner_slots.py, outside_problems). Other runs take the one slot of background work.
+      group: ${{ github.ref_type == 'tag' && 'rb-release-full' || 'rb-full' }}
       queue: max
     # A cold e2e/coverage coverage run, then a cold root-workspace coverage run
     # of //dart/runfiles; healthy runs finish well inside this. The last_green
@@ -248,7 +250,8 @@ jobs:
     name: macOS already proven on this commit
     runs-on: ubuntu-slim
     concurrency:
-      group: rb-tiny-route
+      # The short jobs that decide or report share one slot with the conclusions (runner-slots.json gives CI the rest).
+      group: rb-tiny-conclusion
       queue: max
     timeout-minutes: 10
     permissions:
@@ -568,7 +571,9 @@ jobs:
     # fork, it is the hosted runner.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_LINUX_RUNNER == 'xeon' && fromJSON('["self-hosted","linux","x64","aird-xeon"]') || 'ubuntu-latest' }}
     concurrency:
-      group: rb-full-2
+      # A run on a tag is a release's proof: its jobs take a slot of their own, never one that background work or anything
+      # that anyone can start takes (runner_slots.py, outside_problems). Other runs take the one slot of background work.
+      group: ${{ github.ref_type == 'tag' && 'rb-release-full' || 'rb-full' }}
       queue: max
     # A cold build of the root workspace plus ten runs of every test, with
     # headroom for a slow night. GitHub caps jobs at 6 h.

@@ -16,6 +16,8 @@ jobs:
     name: Commit messages
     runs-on: ubuntu-latest
     concurrency:
+      # The commit message checks, which every pull request starts, take one slot of their own: never one that a job of
+      # a release gate's runs takes (runner_slots.py, outside_problems).
       group: rb-misc-commits
       queue: max
     timeout-minutes: 30

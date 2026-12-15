@@ -19,7 +19,8 @@ jobs:
     name: Jobs over their time
     runs-on: ubuntu-slim
     concurrency:
-      group: rb-tiny-route
+      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
+      group: rb-full
       queue: max
     timeout-minutes: 10
     steps:
