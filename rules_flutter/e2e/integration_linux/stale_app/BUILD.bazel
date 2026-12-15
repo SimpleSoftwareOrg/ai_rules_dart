@@ -1,0 +1,40 @@
+load("@rules_dart//dart:defs.bzl", "dart_test")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
+
+flutter_application(
+    name = "app_flutter",
+    package_name = "integration_linux",
+    main = "//:lib/main.dart",
+    pub_packages = "@deps//packages",
+    pubspec = "//:pubspec.yaml",
+    pubspec_srcs = ["//:assets/logo.png"],
+    deps = [
+        "//linux_greeting_plugin",
+        "@deps//:flutter",
+    ],
+)
+
+# Regression fixture for #454: unchanged `flutter create` runner with a stale
+# committed registrant file that omits `linux_greeting_plugin`.
+flutter_linux_app(
+    name = "stale_app",
+    application = ":app_flutter",
+)
+
+dart_test(
+    name = "verify_stale_registrant_test",
+    size = "small",
+    data = [
+        ":stale_app",
+        "@llvm//tools:llvm-nm",
+        "@llvm//tools:llvm-objdump",
+    ],
+    env = {
+        "APP_BUNDLE_BINARY": "$(rlocationpath :stale_app)/stale_app",
+        "LLVM_NM": "$(rlocationpath @llvm//tools:llvm-nm)",
+        "LLVM_OBJDUMP": "$(rlocationpath @llvm//tools:llvm-objdump)",
+    },
+    main = "test/verify_stale_registrant_test.dart",
+    deps = ["@rules_dart//dart/runfiles"],
+)

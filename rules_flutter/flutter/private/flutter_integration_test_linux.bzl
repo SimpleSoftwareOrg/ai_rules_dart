@@ -141,8 +141,18 @@ def _linux_integration_test_runner(ctx, setup, sources):
     Returns:
         A struct with `binary` and `engine_files`.
     """
-    native_registrant_cc = generate_native_plugin_registrant(ctx, sources.plugins.all_plugins, "linux")
-    native_registrant_h = generate_native_plugin_registrant_header(ctx, "linux")
+    registrant_prefix = ctx.label.name + "_registrant"
+    native_registrant_cc = generate_native_plugin_registrant(
+        ctx,
+        sources.plugins.all_plugins,
+        "linux",
+        subdir_prefix = registrant_prefix,
+    )
+    native_registrant_h = generate_native_plugin_registrant_header(
+        ctx,
+        "linux",
+        subdir_prefix = registrant_prefix,
+    )
 
     plugin_srcs = []
     plugin_hdrs = []

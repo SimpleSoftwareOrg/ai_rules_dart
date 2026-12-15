@@ -181,7 +181,37 @@ def _collect_native_plugins(plugins, target_platform):
                     plugin_class = plugin_class,
                     package = info.get("package", ""),
                 ))
-    return result
+
+    # Sort by package name to match flutter_tools' deterministic ordering.
+    return sorted(result, key = lambda p: p.name)
+
+def collect_native_registrant_plugins(plugins, target_platform):
+    """Collects non-FFI native plugins for `target_platform` in stock sorted order.
+
+    Args:
+        plugins: List of plugin structs from `FlutterApplicationInfo.plugins`.
+        target_platform: Platform string ("linux", "windows", "macos", "ios", "android").
+
+    Returns:
+        Sorted list of collected native plugin structs.
+    """
+    return _collect_native_plugins(plugins, target_platform)
+
+def native_registrant_symbol(plugin_class, target_platform):
+    """Returns the native registration function symbol for `plugin_class` on `target_platform`.
+
+    Args:
+        plugin_class: Native `pluginClass` string.
+        target_platform: `"linux"` or `"windows"`.
+
+    Returns:
+        Expected C/C++ registration symbol name.
+    """
+    if target_platform == "linux":
+        return _to_snake_case(plugin_class) + "_register_with_registrar"
+    if target_platform == "windows":
+        return plugin_class + "RegisterWithRegistrar"
+    fail("native_registrant_symbol: unsupported desktop platform %r" % target_platform)
 
 def _ensure_native_plugins(plugins, target_platform):
     """Ensure plugins are resolved and collected as native plugins.
@@ -196,7 +226,7 @@ def _ensure_native_plugins(plugins, target_platform):
     resolved = resolve_federated_plugins(plugins, target_platform)
     if resolved and hasattr(resolved[0], "platforms") and not hasattr(resolved[0], "plugin_class"):
         return _collect_native_plugins(resolved, target_platform)
-    return resolved
+    return sorted(resolved, key = lambda p: getattr(p, "name", ""))
 
 def make_linux_registrant_content(plugins):
     """Generate C++ source for Linux native plugin registration.
@@ -591,15 +621,19 @@ void RegisterPlugins(flutter::PluginRegistry* registry);
 #endif
 """
 
-def generate_native_plugin_registrant_header(ctx, target_platform):
+def generate_native_plugin_registrant_header(ctx, target_platform, subdir_prefix = None):
     """Generate a native plugin registrant header file.
 
-    Produces the .h that declares the registration function so runner code
-    can #include "flutter/generated_plugin_registrant.h".
+    Produces `<prefix>/flutter/generated_plugin_registrant.h` declaring the
+    registration function so runner code on the `<prefix>/` include path can
+    `#include "flutter/generated_plugin_registrant.h"`.
 
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
         target_platform: Platform string ("linux" or "windows").
+        subdir_prefix: Optional directory prefix under the package output root
+            (defaults to `ctx.label.name`). Useful when `ctx.label.name` is
+            already occupied by another output file such as a test executable.
 
     Returns:
         File: The generated .h file, or None for unsupported platforms.
@@ -611,11 +645,12 @@ def generate_native_plugin_registrant_header(ctx, target_platform):
     else:
         return None
 
-    header = ctx.actions.declare_file(ctx.label.name + "_native_plugin_registrant.h")
+    prefix = subdir_prefix or ctx.label.name
+    header = ctx.actions.declare_file(prefix + "/flutter/generated_plugin_registrant.h")
     ctx.actions.write(header, content)
     return header
 
-def generate_native_plugin_registrant(ctx, plugins, target_platform, exclude_plugins = []):
+def generate_native_plugin_registrant(ctx, plugins, target_platform, exclude_plugins = [], subdir_prefix = None):
     """Generate a native plugin registrant source file.
 
     Always generates a file (no-op if no native plugins) so the runner can
@@ -629,6 +664,8 @@ def generate_native_plugin_registrant(ctx, plugins, target_platform, exclude_plu
         exclude_plugins: Plugin module names to omit from the registrant.
             A name that is not a native plugin for the platform is an
             error, listing the valid names.
+        subdir_prefix: Optional directory prefix under the package output root
+            (defaults to `ctx.label.name`) for Linux/Windows outputs.
 
     Returns:
         File: The generated native source file, or None for unsupported platforms.
@@ -659,10 +696,84 @@ def generate_native_plugin_registrant(ctx, plugins, target_platform, exclude_plu
 
     if target_platform == "android":
         registrant = ctx.actions.declare_file(ctx.label.name + "/io/flutter/plugins/GeneratedPluginRegistrant.java")
+    elif target_platform in ("linux", "windows"):
+        prefix = subdir_prefix or ctx.label.name
+        registrant = ctx.actions.declare_file(prefix + "/flutter/generated_plugin_registrant.cc")
     else:
         registrant = ctx.actions.declare_file(ctx.label.name + "_native_plugin_registrant" + ext)
     ctx.actions.write(registrant, content)
     return registrant
+
+DESKTOP_REGISTRANT_CHECK_TOOL_ATTR = attr.label(
+    doc = "Tool verifying a committed desktop plugin registrant against the application's plugin graph.",
+    default = Label("//flutter/private/tools:desktop_registrant_check"),
+    executable = True,
+    cfg = "exec",
+)
+
+def register_desktop_registrant_check(ctx, plugins, target_platform, srcs):
+    """Registers an action validating a committed desktop registrant against `plugins`.
+
+    Args:
+        ctx: Rule context declaring `_registrant_check` (`DESKTOP_REGISTRANT_CHECK_TOOL_ATTR`).
+        plugins: List of plugin structs from `FlutterApplicationInfo.plugins`.
+        target_platform: `"linux"` or `"windows"`.
+        srcs: Committed `.cc` and `.h` files.
+
+    Returns:
+        List containing `DefaultInfo` with `srcs` and the check stamp file.
+    """
+    cc_files = [f for f in srcs if f.path.endswith(".cc")]
+    h_files = [f for f in srcs if f.path.endswith(".h")]
+    if len(cc_files) != 1 or len(h_files) != 1:
+        fail(
+            "%s: expected one .cc and one .h registrant file for %s, got %s" % (
+                ctx.label,
+                target_platform,
+                [f.short_path for f in srcs],
+            ),
+        )
+    cc_file = cc_files[0]
+    h_file = h_files[0]
+
+    native_plugins = collect_native_registrant_plugins(plugins, target_platform)
+    expected = [
+        {
+            "package": p.name,
+            "plugin_class": p.plugin_class,
+            "symbol": native_registrant_symbol(p.plugin_class, target_platform),
+        }
+        for p in native_plugins
+    ]
+    expected_file = ctx.actions.declare_file(ctx.label.name + "_expected_plugins.json")
+    ctx.actions.write(
+        expected_file,
+        json.encode({"platform": target_platform, "plugins": expected}),
+    )
+
+    stamp = ctx.actions.declare_file(ctx.label.name + ".registrant_checked")
+    mnemonic = "FlutterLinuxRegistrantCheck" if target_platform == "linux" else "FlutterWindowsRegistrantCheck"
+    ctx.actions.run(
+        executable = ctx.executable._registrant_check,
+        arguments = [
+            "--platform",
+            target_platform,
+            "--expected",
+            expected_file.path,
+            "--cc",
+            cc_file.path,
+            "--h",
+            h_file.path,
+            "--output",
+            stamp.path,
+        ],
+        inputs = [expected_file, cc_file, h_file],
+        outputs = [stamp],
+        mnemonic = mnemonic,
+        progress_message = "Checking %s plugin registrant %s" % (target_platform, ctx.label),
+        toolchain = None,
+    )
+    return [DefaultInfo(files = depset(list(srcs) + [stamp]))]
 
 def generate_ios_objc_registrant(ctx, plugins, exclude_plugins = []):
     """Generate the ObjC iOS plugin registrant header and source files.

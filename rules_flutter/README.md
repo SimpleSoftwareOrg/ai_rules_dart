@@ -443,7 +443,7 @@ Arguments pass through to `dart pub` unchanged, and the command runs at your wor
 
 The version of Flutter that resolves the lock matters, and a mismatch is easy to miss. Pub treats the running Dart and Flutter versions as constraints, so an older installation quietly picks older packages, and the lock it writes is still valid. For example, resolving `e2e/plugin_example` with Flutter 3.41.6 pins `meta 1.17.0`, while the pinned 3.44.1 toolchain pins `meta 1.18.0`. Nothing downstream can tell the difference.
 
-The fetched toolchain contains engine artifacts and a Dart SDK but no `bin/flutter`, so this target runs `dart pub` with `FLUTTER_ROOT` pointed at a tree assembled from the same Flutter release. That tree is fetched the first time you run the target. Because it is `dart pub` rather than `flutter pub`, it writes `pubspec.lock` and `.dart_tool/package_config.json` and does not write `.flutter-plugins-dependencies`. rules_flutter generates plugin registrants from the build graph, so nothing needs that file.
+The fetched toolchain contains engine artifacts and a Dart SDK but no `bin/flutter`, so this target runs `dart pub` with `FLUTTER_ROOT` pointed at a tree assembled from the same Flutter release. That tree is fetched the first time you run the target. Because it is `dart pub` rather than `flutter pub`, it writes `pubspec.lock` and `.dart_tool/package_config.json` and does not write `.flutter-plugins-dependencies`. rules_flutter generates plugin registrants from the build graph, while the Android, CocoaPods, and SwiftPM pins (`flutter_android_pin`, `flutter_apple_pin`, `flutter_swiftpm_pin`) read `.flutter-plugins-dependencies` — run `flutter pub get` when refreshing those pins.
 
 A package below the workspace root, such as a `tools/*` package, is resolved by the same target with pub's `--directory` flag. The path is relative to the workspace root:
 
@@ -1226,6 +1226,7 @@ flutter_linux_app(
 | `app_name` | Binary name. Defaults to the target name. |
 | `gtk_app_id` | GTK application id. Defaults to `"com.example.flutter"`. A `linux/runner/` from `flutter create` gets it as `APPLICATION_ID`. |
 | `window_title` | Window title. Defaults to `app_name`, then the target name. A `linux/runner/` from `flutter create` sets its own title and ignores this. |
+| `generated_registrant` | Whether the macro generates the C++ plugin registrant from `application`'s build graph. Defaults to `True`, ignoring any committed `linux/flutter/generated_plugin_registrant.{cc,h}`. Set to `False` if you edited the committed registrant by hand; a build check verifies its `<plugin>_register_with_registrar` calls match the graph. |
 
 The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_linux/my_app_linux/`. The directory named after the target lets several flavours in one package share an `app_name`.
 
@@ -1295,6 +1296,7 @@ flutter_windows_app(
 |---|---|
 | `application` | A `flutter_application` target. Required. |
 | `app_name` | Binary name. Defaults to the target name. |
+| `generated_registrant` | Whether the macro generates the C++ plugin registrant from `application`'s build graph. Defaults to `True`, ignoring any committed `windows/flutter/generated_plugin_registrant.{cc,h}`. Set to `False` if you edited the committed registrant by hand; a build check verifies its `<Plugin>RegisterWithRegistrar` calls match the graph. |
 
 The output directory is `bazel-bin/<package>/<name>/<app_name>/`, here `my_app_windows/my_app_windows/`. The directory named after the target lets several flavours in one package share an `app_name`.
 

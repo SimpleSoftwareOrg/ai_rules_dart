@@ -158,14 +158,17 @@ def _flutter_linux_runner_lib_impl(ctx):
     # lint-allow: depset-flatten the engine's own files (SDK), not a Dart closure
     engine_files = ctx.attr.engine[DefaultInfo].files.to_list()
 
-    # Separate registrant .cc and .h files.
+    # Separate registrant .cc, .h, and any check stamp files.
     registrant_srcs = []
     registrant_hdrs = []
+    registrant_extra_inputs = []
     for f in ctx.files.registrant:
         if f.path.endswith(".cc"):
             registrant_srcs.append(f)
         elif f.path.endswith(".h"):
             registrant_hdrs.append(f)
+        else:
+            registrant_extra_inputs.append(f)
 
     runner_srcs = ctx.files.srcs if ctx.attr.srcs else [ctx.file._runner_source]
     runner_hdrs = ctx.files.hdrs
@@ -198,6 +201,7 @@ def _flutter_linux_runner_lib_impl(ctx):
         registrant = linux_registrant_inputs(registrant_srcs, registrant_hdrs),
         target_arch = flutter_sdk_info.target_arch,
         plugins = linux_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs),
+        extra_inputs = registrant_extra_inputs,
     )
 
     return [DefaultInfo(
@@ -373,7 +377,8 @@ def compile_linux_runner(
         runner = linux_runner_inputs([]),
         registrant = linux_registrant_inputs([]),
         target_arch = "",
-        plugins = linux_plugin_inputs([])):
+        plugins = linux_plugin_inputs([]),
+        extra_inputs = []):
     """Compile the C++ GTK Linux runner binary.
 
     Uses cc_common.compile() + cc_common.link() with Bazel's hermetic CC
@@ -392,6 +397,8 @@ def compile_linux_runner(
             runner, plugin `hdrs` (their parent dirs are added to the include
             path), and plugin-relative `include_dirs` (resolved against each
             plugin's package root via additional `-I` flags).
+        extra_inputs: Optional list of extra Files (such as registrant check
+            stamps) added to `compile_and_link_runner` inputs.
 
     Returns:
         The compiled runner executable File.
@@ -440,7 +447,7 @@ def compile_linux_runner(
             additional_srcs = additional_srcs + plugins.srcs,
             system_libraries = gtk_libs,
             system_include_dirs = system_include_dirs,
-            additional_inputs = sysroot_files,
+            additional_inputs = sysroot_files + extra_inputs,
         ),
     )
 

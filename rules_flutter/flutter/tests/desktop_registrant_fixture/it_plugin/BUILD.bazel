@@ -1,0 +1,10 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
+
+flutter_plugin(
+    name = "it_alpha_plugin",
+    package_name = "it_alpha_plugin",
+    srcs = ["lib/it_alpha_plugin.dart"],
+    platforms = ["linux"],
+    plugin_class = "ItAlphaPlugin",
+    visibility = ["//flutter/tests:__pkg__"],
+)

@@ -1,0 +1,86 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
+load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
+load(":fixture.bzl", "fake_desktop_app")
+
+package(default_visibility = ["//flutter/tests:__pkg__"])
+
+exports_files([
+    "linux/flutter/generated_plugin_registrant.cc",
+    "linux/flutter/generated_plugin_registrant.h",
+    "windows/flutter/generated_plugin_registrant.cc",
+    "windows/flutter/generated_plugin_registrant.h",
+])
+
+# Matching graph (alpha + FFI-only): matches committed alpha-only files.
+fake_desktop_app(
+    name = "alpha_and_ffi_app",
+    include_alpha = True,
+    include_beta = False,
+    include_ffi = True,
+    tags = ["manual"],
+)
+
+# Stale graph (alpha + beta + FFI-only): committed files omit beta_plugin.
+fake_desktop_app(
+    name = "alpha_beta_and_ffi_app",
+    include_alpha = True,
+    include_beta = True,
+    include_ffi = True,
+    tags = ["manual"],
+)
+
+flutter_linux_app(
+    name = "linux_default_app",
+    application = ":alpha_beta_and_ffi_app",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_linux_app(
+    name = "linux_opt_out_matching",
+    application = ":alpha_and_ffi_app",
+    generated_registrant = False,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_linux_app(
+    name = "linux_opt_out_mismatched",
+    application = ":alpha_beta_and_ffi_app",
+    generated_registrant = False,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_windows_app(
+    name = "windows_default_app",
+    application = ":alpha_beta_and_ffi_app",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+flutter_windows_app(
+    name = "windows_opt_out_matching",
+    application = ":alpha_and_ffi_app",
+    generated_registrant = False,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+flutter_windows_app(
+    name = "windows_opt_out_mismatched",
+    application = ":alpha_beta_and_ffi_app",
+    generated_registrant = False,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+# Real build-time execution of FlutterLinuxRegistrantCheck when matching
+# (ignores FFI-only plugin in the graph).
+build_test(
+    name = "linux_opt_out_matching_check_test",
+    size = "small",
+    target_compatible_with = ["@platforms//os:linux"],
+    targets = [":__linux_opt_out_matching_registrant"],
+)

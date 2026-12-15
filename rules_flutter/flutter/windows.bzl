@@ -57,7 +57,7 @@ Cross-compilation (debug only): build from macOS/Linux for Windows with:
 load("//flutter/private:flutter_windows_application.bzl", _flutter_windows_bundle_rule = "flutter_windows_bundle_rule", _flutter_windows_runner_lib = "flutter_windows_runner_lib")
 load("//flutter/private:flutter_windows_engine_rule.bzl", _flutter_windows_engine_rule = "flutter_windows_engine_rule")
 load("//flutter/private:flutter_windows_plugin_library.bzl", _flutter_windows_plugin_library = "flutter_windows_plugin_library")
-load("//flutter/private:flutter_windows_registrant.bzl", _flutter_windows_registrant = "flutter_windows_registrant")
+load("//flutter/private:flutter_windows_registrant.bzl", _flutter_windows_registrant = "flutter_windows_registrant", _flutter_windows_registrant_check = "flutter_windows_registrant_check")
 
 visibility("public")
 
@@ -133,6 +133,7 @@ def flutter_windows_app(
         name,
         application,
         app_name = None,
+        generated_registrant = True,
         **kwargs):
     """Builds a Flutter Windows application directory from a flutter_application target.
 
@@ -148,8 +149,18 @@ def flutter_windows_app(
         application: A flutter_application target (required).
         app_name: Bundle/binary name (defaults to target name). The bundle is
             `<name>/<app_name>/` in the package's output directory.
+        generated_registrant: Whether the macro generates the C++ plugin
+            registrant from `application`'s build graph. Defaults to `True`,
+            which ignores any committed `windows/flutter/generated_plugin_registrant.{cc,h}`
+            files and puts the generated header on the runner's include path.
+            Set to `False` to compile the committed pair instead; a build
+            action checks its `<Plugin>RegisterWithRegistrar` calls against
+            the graph and fails naming any mismatch.
         **kwargs: Passed through to flutter_windows_bundle.
     """
+    if type(generated_registrant) != "bool":
+        fail("flutter_windows_app %s: generated_registrant must be a bool, got %r" % (name, generated_registrant))
+
     tags = kwargs.pop("tags", [])
     target_compatible_with = kwargs.pop("target_compatible_with", None)
 
@@ -167,26 +178,35 @@ def flutter_windows_app(
     )
 
     # 2. Registrant target.
-    #    If flutter create registrant files exist, use them directly (they match
-    #    the #include "flutter/generated_plugin_registrant.h" path expected by
-    #    flutter create runner code). Otherwise, generate from FlutterInfo.
-    flutter_create_registrant = native.glob(
-        [
-            "windows/flutter/generated_plugin_registrant.cc",
-            "windows/flutter/generated_plugin_registrant.h",
-        ],
-        allow_empty = True,
-    )
-    if flutter_create_registrant:
-        native.filegroup(
-            name = "__%s_registrant" % name,
-            srcs = flutter_create_registrant,
-            **common
-        )
-    else:
+    #    By default, always generate from FlutterInfo into `<target>/flutter/`
+    #    so the runner's `#include "flutter/generated_plugin_registrant.h"`
+    #    resolves to the graph-generated header rather than any stale committed
+    #    files. Opt-out (`generated_registrant = False`) uses the committed pair
+    #    and checks its registrations against the graph.
+    if generated_registrant:
         _flutter_windows_registrant(
             name = "__%s_registrant" % name,
             application = application,
+            **common
+        )
+    else:
+        flutter_create_registrant = native.glob(
+            [
+                "windows/flutter/generated_plugin_registrant.cc",
+                "windows/flutter/generated_plugin_registrant.h",
+            ],
+            allow_empty = True,
+        )
+        if len(flutter_create_registrant) != 2:
+            fail(
+                "flutter_windows_app %s: generated_registrant = False requires both " % name +
+                "windows/flutter/generated_plugin_registrant.cc and " +
+                "windows/flutter/generated_plugin_registrant.h.",
+            )
+        _flutter_windows_registrant_check(
+            name = "__%s_registrant" % name,
+            application = application,
+            srcs = flutter_create_registrant,
             **common
         )
 

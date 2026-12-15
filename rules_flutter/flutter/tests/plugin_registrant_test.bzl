@@ -3,12 +3,16 @@
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(
     "//flutter/private:plugin_registrant.bzl",
+    "collect_native_registrant_plugins",
     "filter_excluded_native_plugins",
     "make_android_registrant_content",
     "make_ios_objc_header_content",
     "make_ios_objc_impl_content",
     "make_ios_registrant_content",
+    "make_linux_registrant_content",
     "make_registrant_content",
+    "make_windows_registrant_content",
+    "native_registrant_symbol",
 )
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
@@ -404,6 +408,79 @@ _t21_test = unittest.make(_ios_objc_two_plugin_impl_test_impl)
 _t22_test = unittest.make(_ios_objc_exclusion_test_impl)
 _t23_test = unittest.make(_android_registrant_federated_chosen_implementation_test_impl)
 
+def _desktop_registrants_sorted_and_skip_ffi_test_impl(ctx):
+    """Linux and Windows registrants sort by package name and omit FFI-only plugins."""
+    env = unittest.begin(ctx)
+    plugins = [
+        struct(name = "zeta_plugin", platforms = {
+            "linux": {"pluginClass": "ZetaLinuxPlugin"},
+            "windows": {"pluginClass": "ZetaWindowsPlugin"},
+        }),
+        struct(name = "ffi_only_plugin", platforms = {
+            "linux": {"ffiPlugin": True},
+            "windows": {"ffiPlugin": True},
+        }),
+        struct(name = "none_class_plugin", platforms = {
+            "linux": {"pluginClass": "none", "dartPluginClass": "DartOnly"},
+            "windows": {"pluginClass": "none", "dartPluginClass": "DartOnly"},
+        }),
+        struct(name = "alpha_plugin", platforms = {
+            "linux": {"pluginClass": "AlphaLinuxPlugin", "ffiPlugin": True},
+            "windows": {"pluginClass": "AlphaWindowsPlugin", "ffiPlugin": True},
+        }),
+    ]
+
+    linux_collected = collect_native_registrant_plugins(plugins, "linux")
+    asserts.equals(env, ["alpha_plugin", "zeta_plugin"], [p.name for p in linux_collected])
+    linux_cc = make_linux_registrant_content(plugins)
+    asserts.true(env, "ffi_only_plugin" not in linux_cc, linux_cc)
+    asserts.true(env, "none_class_plugin" not in linux_cc, linux_cc)
+    alpha_linux_idx = linux_cc.find("alpha_linux_plugin_register_with_registrar(")
+    zeta_linux_idx = linux_cc.find("zeta_linux_plugin_register_with_registrar(")
+    asserts.true(env, alpha_linux_idx != -1 and zeta_linux_idx != -1 and alpha_linux_idx < zeta_linux_idx, linux_cc)
+
+    windows_collected = collect_native_registrant_plugins(plugins, "windows")
+    asserts.equals(env, ["alpha_plugin", "zeta_plugin"], [p.name for p in windows_collected])
+    windows_cc = make_windows_registrant_content(plugins)
+    asserts.true(env, "ffi_only_plugin" not in windows_cc, windows_cc)
+    asserts.true(env, "none_class_plugin" not in windows_cc, windows_cc)
+    alpha_win_idx = windows_cc.find("AlphaWindowsPluginRegisterWithRegistrar(")
+    zeta_win_idx = windows_cc.find("ZetaWindowsPluginRegisterWithRegistrar(")
+    asserts.true(env, alpha_win_idx != -1 and zeta_win_idx != -1 and alpha_win_idx < zeta_win_idx, windows_cc)
+
+    asserts.equals(env, "url_launcher_plugin_register_with_registrar", native_registrant_symbol("UrlLauncherPlugin", "linux"))
+    asserts.equals(env, "UrlLauncherWindowsRegisterWithRegistrar", native_registrant_symbol("UrlLauncherWindows", "windows"))
+    return unittest.end(env)
+
+def _desktop_registrants_empty_and_federated_test_impl(ctx):
+    """Desktop registrants resolve federated implementations and ignore non-native plugins."""
+    env = unittest.begin(ctx)
+    umbrella = struct(
+        name = "greeting",
+        platforms = {"linux": {"default_package": "greeting_linux"}, "windows": {"default_package": "greeting_windows"}},
+        implements = "",
+    )
+    default_linux = struct(
+        name = "greeting_linux",
+        platforms = {"linux": {"pluginClass": "GreetingLinuxPlugin"}},
+        implements = "greeting",
+    )
+    alt_linux = struct(
+        name = "greeting_alt_linux",
+        platforms = {"linux": {"pluginClass": "GreetingAltLinuxPlugin"}},
+        implements = "greeting",
+        direct = True,
+    )
+    linux_cc = make_linux_registrant_content([umbrella, default_linux, alt_linux])
+    asserts.true(env, "greeting_alt_linux_plugin_register_with_registrar(" in linux_cc, linux_cc)
+    asserts.false(env, "greeting_linux_plugin_register_with_registrar(" in linux_cc, linux_cc)
+
+    asserts.equals(env, [], collect_native_registrant_plugins([struct(name = "ffi", platforms = {"linux": {"ffiPlugin": True}})], "linux"))
+    return unittest.end(env)
+
+_t24_test = unittest.make(_desktop_registrants_sorted_and_skip_ffi_test_impl)
+_t25_test = unittest.make(_desktop_registrants_empty_and_federated_test_impl)
+
 def plugin_registrant_test_suite(name):
     small_unittest_suite(
         name,
@@ -428,4 +505,6 @@ def plugin_registrant_test_suite(name):
         _t21_test,
         _t22_test,
         _t23_test,
+        _t24_test,
+        _t25_test,
     )

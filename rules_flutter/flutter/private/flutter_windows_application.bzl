@@ -36,14 +36,17 @@ def _flutter_windows_runner_lib_impl(ctx):
     # lint-allow: depset-flatten the engine's own files (SDK), not a Dart closure
     engine_files = ctx.attr.engine[DefaultInfo].files.to_list()
 
-    # Separate registrant .cc and .h files.
+    # Separate registrant .cc, .h, and any check stamp files.
     registrant_srcs = []
     registrant_hdrs = []
+    registrant_extra_inputs = []
     for f in ctx.files.registrant:
         if f.path.endswith(".cc"):
             registrant_srcs.append(f)
         elif f.path.endswith(".h"):
             registrant_hdrs.append(f)
+        else:
+            registrant_extra_inputs.append(f)
 
     # Use custom sources if provided, otherwise use built-in flutter create-style runner.
     if ctx.attr.srcs:
@@ -85,6 +88,7 @@ def _flutter_windows_runner_lib_impl(ctx):
         runner = windows_runner_inputs(runner_srcs, runner_hdrs),
         registrant = windows_registrant_inputs(registrant_srcs, registrant_hdrs),
         plugins = windows_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs),
+        extra_inputs = registrant_extra_inputs,
     )
 
     return [DefaultInfo(
@@ -243,7 +247,8 @@ def _compile_windows_runner(
         is_debug,
         runner = windows_runner_inputs([]),
         registrant = windows_registrant_inputs([]),
-        plugins = windows_plugin_inputs([])):
+        plugins = windows_plugin_inputs([]),
+        extra_inputs = []):
     """Compile the C++ Win32 runner binary.
 
     Uses cc_common.compile() + cc_common.link() with Bazel's hermetic CC
@@ -264,6 +269,8 @@ def _compile_windows_runner(
             runner, plugin `hdrs` (their parent dirs are added to the include
             path), and plugin-relative `include_dirs`, resolved against each
             plugin's package root via additional `-I` flags.
+        extra_inputs: Optional list of extra Files (such as registrant check
+            stamps) added to `compile_and_link_runner` inputs.
 
     Returns:
         The compiled runner executable File.
@@ -317,6 +324,7 @@ def _compile_windows_runner(
         ),
         extras = make_runner_extras(
             additional_srcs = additional_srcs + plugins.srcs,
+            additional_inputs = extra_inputs,
         ),
     )
 

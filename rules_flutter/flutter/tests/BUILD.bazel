@@ -25,6 +25,7 @@ load(":debug_modular_app_test.bzl", "debug_modular_app_test_suite")
 load(":define_flagfiles_test.bzl", "define_flagfiles_test_suite")
 load(":defines_config_test.bzl", "defines_config_test_suite")
 load(":defines_files_test.bzl", "defines_files_test_suite")
+load(":desktop_registrant_test.bzl", "desktop_registrant_test_suite")
 load(":facade_reexports_test.bzl", "facade_reexports_test_suite")
 load(":flavor_ios_test.bzl", "flavor_ios_test_suite")
 load(":flavor_test.bzl", "flavor_test_suite")
@@ -267,6 +268,8 @@ flutter_test_coverage_test_suite(name = "flutter_test_coverage_test")
 plugin_federation_test_suite(name = "plugin_federation_test")
 
 plugin_registrant_test_suite(name = "plugin_registrant_test")
+
+desktop_registrant_test_suite(name = "desktop_registrant_test")
 
 objc_drift_test_suite(name = "objc_drift_test")
 

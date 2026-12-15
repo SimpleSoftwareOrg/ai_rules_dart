@@ -1,7 +1,12 @@
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options")
 load("@rules_flutter//flutter:defs.bzl", "flutter_integration_test")
 
-exports_files(["pubspec.lock"])
+exports_files([
+    "assets/logo.png",
+    "lib/main.dart",
+    "pubspec.lock",
+    "pubspec.yaml",
+])
 
 flutter_integration_test(
     name = "app_test",

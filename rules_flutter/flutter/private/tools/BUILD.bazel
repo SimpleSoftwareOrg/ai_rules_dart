@@ -16,6 +16,7 @@ exports_files(
         "code_resources.dart",
         "xtool_bundle.dart",
         "crc32.dart",
+        "desktop_registrant_check.dart",
         "directive_guard.dart",
         "defines_files.dart",
         "kernel_filter.dart",
@@ -208,6 +209,15 @@ dart_binary(
     visibility = ["//flutter:__subpackages__"],
 )
 
+dart_binary(
+    name = "desktop_registrant_check",
+    compile_mode = "exe",
+    main = "desktop_registrant_check.dart",
+    modular_kernel = False,
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+)
+
 # Native executable (`exe`): runs on every edit, so no VM start or JIT warm-up. Builds
 # on every HOST_COMPATIBLE host from the SDK the other `exe` tools use; no extra download.
 dart_binary(
@@ -344,6 +354,7 @@ _UNIT_TESTS = {
     "sha256_test": ("sha256.dart", []),
     "merge_plists_test": ("merge_plists.dart", []),
     "chmod_test": ("chmod.dart", []),
+    "desktop_registrant_check_test": ("desktop_registrant_check.dart", []),
     "web_guard_test": (
         "web_guard.dart",
         ["@rules_dart//dart/guard:directive_guard"],

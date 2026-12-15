@@ -107,9 +107,10 @@ def _linux_runner_lib_gen_test(name):
 
 def _linux_registrant_gen_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_default_outputs(env, target, [
-        target.label.name + "_native_plugin_registrant.cc",
-        target.label.name + "_native_plugin_registrant.h",
+    files = target[DefaultInfo].files.to_list()
+    env.expect.that_collection([f.short_path for f in files]).contains_exactly([
+        "%s/%s/flutter/generated_plugin_registrant.cc" % (target.label.package, target.label.name),
+        "%s/%s/flutter/generated_plugin_registrant.h" % (target.label.package, target.label.name),
     ])
     expect_action(env, target, "FileWrite")
 
