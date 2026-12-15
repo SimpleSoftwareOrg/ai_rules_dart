@@ -640,6 +640,7 @@ class _CollectorService extends VmService {
             if (c.id case final String id) _prefetch(isolateId, id);
           }
         default:
+          break;
       }
     }
     return object;
