@@ -1,59 +1,50 @@
 #!/usr/bin/env bash
-# L3 h1: where the square of a cold lint comes from. gen_l1 workspaces (20 one-file packages per layer, fan-in 3) of 5/15/30/50
-# layers = 100/300/600/1,000 libraries; one clean lint (+dart_analyze, tools from a disk cache) each on main and on lane 2's
-# stacked tree (all7 = 760 asp, 783 links, 802 s1, 810 p0, 812 fa, 821 b1, 822 s3); main at 1,000 is L2's T1 (550.7 s).
-# Both arms carry `subj`: the --worker-timing line names the request's output and counts its inputs and summaries (diagnostics).
-# Per run: wall, phases, critical path, CPU of server / sandboxed / workers, per-request time against the closure, aquery counts.
-# Then perf of the deepest and shallowest requests of all7 at 1,000, replayed in one worker.
+# L3 h2: the analyzer workers' store budget (--analysis-cache-mb, 1,024 MB per process by default, 8 processes) against time
+# and memory, on lane 2's stacked tree (all7). gen_l1 workspace of 500 packages (25 layers, 3 files each), one copy per budget:
+# 1024 (default), 64, 8, 0 (no store, so no sessions or memos either). Per arm: a clean lint from a tools cache, then a session
+# that toggles one public API of the lowest layer between two states (a branch switch: requests recur, so the store can
+# answer), no disk cache; alternating arms. Then 6 unique API edits on the default arm: how fast the stores grow.
 set -euo pipefail
-export SECTION_LIMIT=1100 SMOKE_LIMIT=300
+export SECTION_LIMIT=1200 SMOKE_LIMIT=300
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
-export EXTRA="--remote_download_outputs=all"
-W="$RUNNER_TEMP/ws"; S="$HEAD/.optlab/scale.py"; SC="$OUT/scale"
+W="$RUNNER_TEMP/ws"; SP="$HEAD/.optlab/store.py"; F="$HEAD/.optlab/flow.py"
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze)
 B() { bazel --host_jvm_args=-Xmx3g "$@"; }
-declare -A RD=([main]="$GITHUB_WORKSPACE/arm-main/rules_dart" [all7]="$GITHUB_WORKSPACE/arm-all7/rules_dart")
-
+ARMS="mb1024 mb64 mb8 mb0"
 setup() {
-  python3 -m py_compile "$S" "$HEAD/.optlab/replay.py" "$HEAD/.optlab/fold.py" "$HEAD/.optlab/gen_l1.py"
-  arm main subj; arm all7 asp links s1 p0 fa b1 s3 subj
-  local a l
-  for a in main all7; do
-    python3 "$HEAD/.optlab/gen_l1.py" "$W/seed-$a" "${RD[$a]}" --layers 1
-    for l in 5 15 30 50; do python3 "$HEAD/.optlab/gen_l1.py" "$W/$a-$l" "${RD[$a]}" --layers "$l"; done
-  done
-  ls "$W"
-}
-seed() {  # the tools of each arm into its disk cache: a lint of one package
-  local a
-  for a in main all7; do
-    (cd "$W/seed-$a"; B build --noshow_progress --disk_cache="$W/$a.cache" "${X[@]}" //l0/p0_0 > "$OUT/seed-$a.txt" 2>&1 || { tail -100 "$OUT/seed-$a.txt"; exit 1; }
-     pick processes "$OUT/seed-$a.txt" | tail -1; B shutdown)
-    du -sh "$W/$a.cache"
+  python3 -m py_compile "$SP" "$F"
+  arm all7 asp links s1 p0 fa b1 s3
+  local a mb
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/seed" "$GITHUB_WORKSPACE/arm-all7/rules_dart" --layers 1 --files 3
+  for a in $ARMS; do
+    python3 "$HEAD/.optlab/gen_l1.py" "$W/$a" "$GITHUB_WORKSPACE/arm-all7/rules_dart" --layers 25 --files 3
+    mb=${a#mb}
+    { for m in DartAnalyze DartAnalyzerSummary; do
+        echo "build --worker_extra_flag=$m=--worker-timing"
+        [ "$mb" = 1024 ] || echo "build --worker_extra_flag=$m=--analysis-cache-mb=$mb"
+      done; } >> "$W/$a/.bazelrc"
+    tail -4 "$W/$a/.bazelrc"
   done
 }
-one() { python3 "$S" run "$1-$2" "$W/$1-$2" "$W/$1.cache"; (cd "$W/$1-$2" && B shutdown); }
-scale_all7() { local l; for l in 5 15 30 50; do one all7 "$l"; done; python3 "$S" table; }
-scale_main() { local l; for l in 5 15 30; do one main "$l"; done; python3 "$S" table; }
-perfrun() {
-  (sudo apt-get update -qq && sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)") > "$OUT/apt.log" 2>&1 || { tail -20 "$OUT/apt.log"; echo "perf install failed"; return 1; }
-  sudo sysctl -qw kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; perf --version
-  local E R tool
-  E=$(cat "$SC/all7-50.execroot"); R="$RUNNER_TEMP/req-all7-50.json"
-  python3 "$REPLAY" capture --aquery="$RUNNER_TEMP/aq-all7-50.json" --execroot="$E" --out="$R" | tee -a "$GITHUB_STEP_SUMMARY"
-  tool=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[0]["launch"][-1])' "$R"); echo "tool $tool"
-  local P=(--requests="$R" --execroot="$E" --flag=--worker-timing --arm "all7=$E/$tool")
-  python3 "$REPLAY" perf --name perf-sum-deep "${P[@]}" --mnemonics=DartAnalyzerSummary --last=100
-  python3 "$REPLAY" perf --name perf-sum-shallow "${P[@]}" --mnemonics=DartAnalyzerSummary --limit=100
-  python3 "$REPLAY" perf --name perf-an-deep "${P[@]}" --mnemonics=DartAnalyze --last=100
-  python3 "$REPLAY" perf --name perf-an-shallow "${P[@]}" --mnemonics=DartAnalyze --limit=100
-  local n; for n in sum-deep sum-shallow an-deep an-shallow; do echo "$n: $(grep -c ': timing' "optlab-out/perf-$n.log" || true) timed requests, totals $(grep -o 'total=[0-9]*' "optlab-out/perf-$n.log" | cut -d= -f2 | awk '{s+=$1} END {print s}') ms"; done
+seed() {
+  (cd "$W/seed"; B build --noshow_progress --disk_cache="$W/tools.cache" "${X[@]}" //l0/p0_0 > "$OUT/seed.txt" 2>&1 || { tail -100 "$OUT/seed.txt"; exit 1; }
+   pick processes "$OUT/seed.txt" | tail -1; B shutdown)
+  local a; for a in $ARMS; do cp -r "$W/tools.cache" "$W/$a.cache"; done
 }
-
+toggle() {
+  local a args=()
+  # the first lint of each arm: tools from its cache, everything else built; untimed here (flow clean, one round)
+  for a in $ARMS; do args+=("$a=$W/$a"); done
+  FLAGS="--disk_cache={ws}.cache" GROUPS_=+dart_analyze WTIME=1 python3 "$F" first-lint clean 1 "${args[@]}"
+  SKIP=2 python3 "$SP" toggle toggle-500 8 l0/p0_0/lib/x.dart "${args[@]}"
+}
+grow() {
+  UNIQUE=1 SKIP=0 python3 "$SP" toggle grow-500 6 l0/p0_1/lib/x.dart "mb1024=$W/mb1024" "mb8=$W/mb8"
+  local a; for a in $ARMS; do (cd "$W/$a" && B shutdown); done
+}
 smoke setup
 section seed seed smoke
-section scale_all7 scale_all7 seed
-section perf perfrun scale_all7
-section scale_main scale_main seed
+section toggle toggle seed
+section grow grow toggle
 finish

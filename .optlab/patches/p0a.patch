@@ -1,0 +1,27 @@
+diff --git a/rules_dart/dart/private/tools/project_layout.dart b/rules_dart/dart/private/tools/project_layout.dart
+index a42c4ec..8af969e 100644
+--- a/rules_dart/dart/private/tools/project_layout.dart
++++ b/rules_dart/dart/private/tools/project_layout.dart
+@@ -572,9 +572,21 @@ void layOutProject(LayoutManifest manifest, String project) {
+     [for (final e in extEntries..sort()) '$e\n'].join(),
+   );
+ 
++  // In summary mode (`named`) every dependency is read from its summary, by
++  // URI: a package none of whose files is staged needs no entry, and the
++  // analyzer would set up each one and look for its directories.
++  final List<LayoutPackage> configPackages = manifest.allPackagesNamed
++      ? [
++          for (final pkg in packages)
++            if (pkg.isExternalRoot
++                ? extFilesByPkg.containsKey(pkg.name)
++                : activeRoots.containsKey(pkg.libRoot))
++              pkg,
++        ]
++      : packages;
+   _write(
+     '$proj/.dart_tool/package_config.json',
+-    _packageConfig(packages, extStaged, manifest.name),
++    _packageConfig(configPackages, extStaged, manifest.name),
+   );
+   _write(
+     '$proj/pubspec.yaml',
