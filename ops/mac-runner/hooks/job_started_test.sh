@@ -146,5 +146,14 @@ check "a stranger's PATH with a python3 that says yes" "$br" 1 kept PATH="$t/evi
 env -i PATH="$t/bin:/usr/bin:/bin" HOME="$t/home" TMPDIR="$t/tmp" GITHUB_REPOSITORY=$repo GITHUB_ENV="$t/env" \
   GITHUB_WORKFLOW_REF="$wf/agent-run.yaml@refs/heads/main" bash -e "$t/hooks/job_started.sh" >/dev/null 2>&1
 grep -qx GIT_CONFIG_NOSYSTEM=1 "$t/env" || { echo "FAIL the job's git reads the system config (the keychain helper)"; fails=$((fails + 1)); }
+# HOME outlives the job: the next one, whichever instance takes it, starts from an empty ~/.bazelrc, also when it skips
+# setup-bazel (no other branch's flags, caches or repo_env).
+for instance in xcode second; do
+  if [ "$instance" = xcode ]; then touch "$t/hooks/owns-xcode"; else rm -f "$t/hooks/owns-xcode"; fi
+  printf 'common --repo_env=LEFT=over\n' > "$t/home/.bazelrc"
+  env -i PATH="$t/bin:/usr/bin:/bin" HOME="$t/home" TMPDIR="$t/tmp" GITHUB_REPOSITORY=$repo \
+    GITHUB_WORKFLOW_REF="$wf/flutter-full.yaml@refs/heads/main" bash "$t/hooks/job_started.sh" >/dev/null 2>&1
+  [ -f "$t/home/.bazelrc" ] && [ ! -s "$t/home/.bazelrc" ] || { echo "FAIL $instance instance: the job starts with the last job's ~/.bazelrc"; fails=$((fails + 1)); }
+done
 [ "$fails" = 0 ] && echo "job_started_test: ok"
 exit "$((fails > 0))"
