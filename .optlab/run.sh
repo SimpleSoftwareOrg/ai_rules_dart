@@ -95,7 +95,21 @@ replay() {
   touch /tmp/rdfapk-replay
   dedit r1; bb replay1
   kedit r2; bb replay2
+  dedit r3; bb replay3
   rm -f /tmp/rdfapk-replay
+  python3 - <<'PY'
+import json, statistics as st
+rows=[json.loads(l) for l in open('/tmp/rdfapk-phases.jsonl') if l.strip()]
+rows=[r for r in rows if r['kind'] in ('asis','unsigned','v2','v1','v1v2')]
+a=[x for x in rows if x['kind']=='asis']; print('as built: min_sdk', a[0].get('min_sdk') if a else '?', 'flags', repr(a[0].get('flags')) if a else '?')
+print('| variant | n | tool total ms median (min..max) | sign ms median | pack before sign ms median | cpu ms median |')
+print('|---|---|---|---|---|---|')
+for v in ('asis','unsigned','v2','v1','v1v2'):
+  r=[x for x in rows if x['kind']==v]
+  if not r: continue
+  t=[x['total'] for x in r]; sg=[x.get('sign',0) for x in r]; pre=[x['total']-x.get('sign',0)-x.get('signer',0)-x.get('delete',0) for x in r]; c=[x['cpu'] for x in r]
+  print(f"| {v} | {len(r)} | {st.median(t):.0f} ({min(t)}..{max(t)}) | {st.median(sg):.0f} | {st.median(pre):.0f} | {st.median(c):.0f} |")
+PY
   wc -l /tmp/rdfapk-args-*.txt | tail -3
   grep -c -- "--java-res" /tmp/rdfapk-args-*.txt | head -3; grep -c -- "--zip" /tmp/rdfapk-args-*.txt | head -3; grep -c -- "--native" /tmp/rdfapk-args-*.txt | head -3
   cp /tmp/rdfapk-args-*.txt "$O/" 2> /dev/null || true
@@ -128,6 +142,4 @@ section flutter_sdk flutter_sdk
 section clean clean flutter_sdk
 section edits edits clean
 section replay replay clean
-section flush flush clean
-section l8tests l8tests
 finish

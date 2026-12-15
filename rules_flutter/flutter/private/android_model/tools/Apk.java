@@ -684,13 +684,27 @@ final class Apk {
     run(args, "real", n);
     if (Files.exists(Paths.get("/tmp/rdfapk-replay"))) {
       Files.write(Paths.get("/tmp/rdfapk-args-" + n + ".txt"), args, StandardCharsets.UTF_8);
+      // Signing variants of the same request, 3 rounds in rotating order: as built, unsigned (no apksig at all),
+      // v2 only, v1 only, v1 + v2.
+      String[] variants = {"asis", "unsigned", "v2", "v1", "v1v2"};
       for (int k = 1; k <= 3; k++) {
-        List<String> copy = new ArrayList<>(args);
-        int i = copy.indexOf("--out");
-        Path tmp = Paths.get("/tmp/rdfapk-replay-" + k + ".apk");
-        copy.set(i + 1, tmp.toString());
-        run(copy, "replay" + k, n);
-        Files.deleteIfExists(tmp);
+        for (int j = 0; j < variants.length; j++) {
+          String v = variants[(j + k) % variants.length];
+          List<String> copy = new ArrayList<>(args);
+          int i = copy.indexOf("--out");
+          Path tmp = Paths.get("/tmp/rdfapk-replay-" + v + ".apk");
+          copy.set(i + 1, tmp.toString());
+          if (!v.equals("asis")) {
+            copy.remove("--v1");
+            copy.remove("--no-v2");
+            copy.remove("--v3");
+          }
+          if (v.equals("unsigned")) copy.add("--unsigned");
+          if (v.equals("v1") || v.equals("v1v2")) copy.add("--v1");
+          if (v.equals("v1")) copy.add("--no-v2");
+          run(copy, v, n);
+          Files.deleteIfExists(tmp);
+        }
       }
     }
   }
@@ -706,7 +720,7 @@ final class Apk {
     Runtime rt = Runtime.getRuntime();
     String line = "{\"n\":" + n + ",\"kind\":\"" + kind + "\",\"out\":\"" + Paths.get(out).getFileName() + "\",\"bytes\":" + size
         + ",\"total\":" + (System.nanoTime() - ph.start) / 1000000 + ",\"cpu\":" + cpu + ",\"gc\":" + (gcMillis() - gc0)
-        + ",\"heap_mb\":" + (rt.totalMemory() - rt.freeMemory()) / 1048576 + ",\"args\":" + args.size() + ph.sb + "}\n";
+        + ",\"heap_mb\":" + (rt.totalMemory() - rt.freeMemory()) / 1048576 + ",\"args\":" + args.size() + ",\"min_sdk\":\"" + (args.contains("--min-sdk") ? args.get(args.indexOf("--min-sdk") + 1) : "") + "\",\"flags\":\"" + (args.contains("--v1") ? "v1 " : "") + (args.contains("--no-v2") ? "nov2 " : "") + (args.contains("--v3") ? "v3 " : "") + (args.contains("--unsigned") ? "unsigned" : "") + "\"" + ph.sb + "}\n";
     Files.writeString(Paths.get("/tmp/rdfapk-phases.jsonl"), line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
   }
 
