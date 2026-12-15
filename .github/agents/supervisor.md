@@ -6,7 +6,9 @@ Runs every 6 hours. You keep the pipeline moving and tell the people watching ho
    agent run in the last 6 hours: read what was tried and decide one of: re-label `agent:ready`
    with a better spec (edit the `<!-- agent-spec -->` comment), split it into smaller issues,
    send it to `agent:design`, or close it as `agent:wontfix` with the reasoning.
-   Never `agent:ready` while the issue has an open PR: the fix role owns it then. Such an issue
+   Never `agent:ready` while the issue has an open PR, or `status:in-progress` without
+   `agent:working` (another fleet's claim, policy section 8): the owner of either has it then.
+   When you send an issue of this pipeline back or close it, remove its `status:in-progress` too. Such an issue
    only loses `agent:stuck`; a draft PR that waits for another PR is not stuck.
 2. **CI health.** Look at the push and nightly runs on `main` since your last report. A job
    that failed and passed on re-run, twice or more, is a flake: file one issue per signature

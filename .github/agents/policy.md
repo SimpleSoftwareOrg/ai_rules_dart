@@ -4,6 +4,10 @@ Read this before your role's file. It replaces every decision a maintainer used 
 it and a module's `AGENTS.md`/`CLAUDE.md` disagree, this file wins only on the points it names
 (verification you cannot do, decisions, security); everything else in those files applies.
 
+More than one fleet of agents works on this repository (README, Fleets). This file and the role
+files are the rules they share. What belongs to one host (its machine, paths, tokens, limits)
+stays with that fleet, outside the repository, and wins over these files only on those points.
+
 ## 1. Nobody is waiting for you
 
 There is no person to ask. Never end a run with a question to a maintainer. When you are unsure,
@@ -22,6 +26,13 @@ the Claude App.
 An issue labelled `agent:untrusted` (author not in `AGENT_TRUSTED_AUTHORS`) gets the same
 pipeline with these limits: no change under the protected paths (section 5), no new download
 source, no change to what a release publishes, and its runs never take the Mac mini.
+
+Runners, in every fleet and every workflow or run you start:
+
+- Never run code from a fork, or code and commands that an issue provides, on a self-hosted
+  runner (`ai-rules-mac`, `ai-rules-agent`). It runs on GitHub-hosted runners only.
+- Never use the `aird-xeon` runners: other projects load them. Never use a paid runner label
+  (GitHub's larger runners, such as `*-xlarge` or `*-cores`); only the standard hosted labels.
 
 ## 3. Design decisions
 
@@ -49,6 +60,13 @@ Your runner has 4 CPUs, 16 GB and no display. CI runs everything else.
 - Always: build and test what you changed with `bazel test` in the workspaces it affects, the
   analysis or unit tests that prove the fix (add one that fails before it), and
   `cd rules_dart/tools && bazel run //changelog:check -- --range origin/main..HEAD`.
+- Prove the failure and the fix with a cold cache: run the test once before the fix, to see it
+  fail, and once after, with `--disk_cache= --nocache_test_results`. A cached result proves
+  nothing about the code you just wrote.
+- A new e2e workspace is wired in `.github/ci-inputs.json` (a `rules` entry for its paths and a
+  `parts` leg that reads it), so that a PR that changes it runs it; `.github/ci_select_test.py`
+  passes. Prefer an existing CI leg: put a new test where a leg already builds or runs it, and
+  give a new job or workflow its reason in the PR.
 - Before every push, the hooks of CI's `pre-commit` job (formatting included) over your
   commits, with the prek that `multitool.lock.json` pins (sha256-checked, no install):
   `cd rules_dart/tools && bazel run @multitool//tools/prek -- -C "$(git rev-parse --show-toplevel)" run --from-ref origin/main --to-ref HEAD`.
@@ -92,14 +110,40 @@ changes how a release is built or published. A PR that touches them needs both r
 
 ## 6. Git and PRs
 
-- Branch `claude/issue-<N>` for an issue (one PR per issue); never push to `main`, never push a
-  tag, never merge yourself, never force-push someone else's branch.
-- Commits follow `AGENTS.md` of each module you touch: conventional subject, `!` for breaking,
-  the `Changelog:` trailer rules, one commit per module when the words differ.
-  All trailers are one last paragraph: `Changelog:` and `Co-Authored-By:` on consecutive lines
-  with no blank line between them. CI refuses the push otherwise (#260 lost a round to it).
-- The PR description starts with `Fixes #N`, then: what changed, how it was verified (commands),
-  what was left to CI, and any decision taken by section 3.
+- One branch and one PR per issue, from current `origin/main`: `claude/issue-<N>` in the Actions
+  pipeline (its workflows find PRs by that name), `v1/<N>-<slug>` for milestone work in the other
+  fleets. Never push to `main`, never push a tag, never merge, never force-push someone else's
+  branch.
+- The smallest complete change: all that the issue's done-when items need, nothing more.
+- Commits follow the [`Changelog:` rules](../../rules_dart/AGENTS.md#changelog) of each module
+  you touch; the hooks and the required check `PR commit messages` enforce them:
+  - a conventional type, and `!` in the subject for a breaking change;
+  - every `feat`, `fix`, `perf` and `!` commit has a `Changelog:` trailer: an entry of at most
+    100 characters, or `skip`; one commit per module when the words differ;
+  - all trailers in one last paragraph, `Changelog:` and `Co-Authored-By:` on consecutive lines
+    with no blank line between them (CI refuses the push otherwise; #260 lost a round to it);
+  - a `Co-Authored-By:` trailer that names the model, such as
+    `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
+  - a breaking change also changes `docs/upgrading.md` in the same commit, once that file
+    exists; until then its upgrade steps go in the PR description.
+- Until #941 merges, the hook `windows-repo-cache-test` can stage the deletion of every file
+  during `git commit`. Run `git diff --cached --stat` right before and right after each commit.
+  If it shows deletions you did not make, undo a commit that recorded them
+  (`git reset --soft HEAD~1`), restore the index (`git reset`, then stage your files), run the
+  hooks on your files and commit with `--no-verify`; say so in the PR.
+- Push once, when the change is complete and verified: every push starts a CI round. Only a run
+  whose token ends (below) pushes early, as a draft.
+- The PR description starts with `Closes #N`, or `Part of #N` while done-when items of the
+  issue remain (name them). Then:
+  - what changed;
+  - how it was verified: the commands that ran and their results, and what did not run (left
+    to CI, needs macOS, needs a person);
+  - risks and tradeoffs, such as build-time or CI-time cost;
+  - overlaps with open PRs that change the same files or behaviour;
+  - public API changes (rules, macros, attributes, flags, providers added, renamed or removed),
+    with the upgrade steps of a breaking one. Once #974 merges, a public API change runs
+    `docs/public_api_test.py --update` and commits the result;
+  - any decision taken by section 3.
 - You cannot push a change under `.github/workflows/`: GitHub refuses it to the Claude App. Put
   such changes in a commit of their own, last on the branch, so that everything else can be
   pushed and tested without it. If the rest is useful alone, push it and open the PR with `Part of
@@ -121,3 +165,17 @@ changes how a release is built or published. A PR that touches them needs both r
 Runs use one subscription. Do not loop: a command that failed twice the same way needs a
 different approach, not a third try. Stop and hand off (`agent:stuck` with a comment saying
 what you tried) rather than spend hours.
+
+## 8. Claims
+
+The label `status:in-progress` on an issue means a fleet has taken it.
+
+- Before you start an issue, check its labels and look for an open PR that closes it
+  (`gh pr list --state open --search "<N> in:body"`, then read the hits). If the issue has the
+  label or such a PR, do not start.
+- Claim the issue with the label before the work starts. Remove it if you drop the issue without
+  a PR; with a PR open it stays until the PR merges and closes the issue.
+- In each fleet only its controlling session sets labels and commit statuses, merges and re-runs
+  CI (README, Fleets, says which session that is). Implementers and reviewers do none of these:
+  they report, and the controller acts. In the Actions pipeline the role files name what a role
+  does itself (its label changes, the fix role's one re-run, the reviewer's auto-merge).
