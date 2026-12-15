@@ -15,7 +15,8 @@ that quotes issue, PR or external text ([`policy.md`](policy.md), section 2).
 Several fleets of agents work on the repository at once. All of them follow
 [`policy.md`](policy.md) and the role files here, which are the one shared set of rules:
 claims (policy section 8), runners (section 2), verification (section 4), branches, commits and
-PR descriptions (section 6), and review ([`review.md`](review.md)). What is specific to one host
+PR descriptions (section 6), and review ([`review.md`](review.md), with the detailed
+[`review-guide.md`](review-guide.md)). What is specific to one host
 stays with that fleet, outside the repository.
 
 | Fleet                              | Who sets labels and statuses, merges, re-runs CI                          |
