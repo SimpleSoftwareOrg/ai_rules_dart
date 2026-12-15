@@ -174,15 +174,17 @@ What a person watches, in this order, in the "Auto release" run that has chosen 
 version that its `decide` job names.
 
 1. Within 5 minutes of the start of the job `proof`: the tag `cold/<module>-S` exists, and a CI and a Full run titled
-   `… (cold)` are in the list of runs, on that tag and on the commit `S`. (A nightly on `S` itself takes the place of
-   either; without both, the job says `cold run passed` at once.)
+   `… (cold)` are in the list of runs, on that tag and on the commit `S`. (A green nightly on `S` itself takes the place of
+   its run. When the nightlies of both CI and Full were green on `S`, nothing is started, and the job says `cold run passed`
+   at once.)
 2. How long these runs wait for runners. The job gives up after 350 minutes; the pages of the two runs show what is queued.
 3. `proof` is green: the tag `cold/<module>-S` is gone, and only then the version tag comes.
 4. The tag `<module>-V` is on `S`: `git fetch --tags && git rev-parse '<module>-V^{commit}'`.
 5. The second gate (the job `gate` of the release) ends in about a minute. It says `cold run passed` with the links of the
    same two runs, and never `dispatched`.
 6. The release is there with its files and attestations. After one of `rules_dart` the floor pull request opens and merges
-   by itself, and the next "Auto release" run goes on with `rules_flutter`.
+   by itself. `rules_flutter` usually follows about a day later: it waits for green nightlies on a commit with the new
+   floor. That wait is no fault and no reason to turn anything off.
 
 If one of these is different, turn it off (`gh variable set AUTO_RELEASE_ENABLED --body false`) and see "Stop or undo".
 
@@ -298,6 +300,8 @@ one of Full that are green:
     newer one: `gh workflow run <module>-ci.yaml --ref refs/tags/<tag> -f uncached=true`, or `<module>-full.yaml`, where
     `<tag>` is the module's tag, else `cold/<module>-S`, which stays until a proof of the module passes. Do not leave out
     `uncached`.
+  - *`proof` cannot make the tag `cold/…`* although its log names no run: somebody made a tag named just `cold`, and git
+    cannot have both. Delete it (`git push origin :refs/tags/cold`) and rerun the failed jobs.
   - *An automatic release that nobody looks after* goes on with the next proven commit, usually a day later. After 3
     failures in a row it stops until its issue is closed.
 - The tag job and the gate do not look at macOS or Windows: reading those jobs is a person's step.

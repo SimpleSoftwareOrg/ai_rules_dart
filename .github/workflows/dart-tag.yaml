@@ -96,7 +96,8 @@ jobs:
           fi
           bash .github/workflows/release_gate.sh "$name" "$SHA"
           tags=$(gh api --paginate "repos/$REPO/git/matching-refs/tags/cold/rules_dart-" \
-            --jq '.[].ref | select(test("^refs/tags/cold/rules_dart-[0-9a-f]{40}$"))') || echo "::warning::the temporary tags cannot be listed"
+            --jq '.[].ref | select(test("^refs/tags/cold/rules_dart-[0-9a-f]{40}$"))') ||
+            { tags=; echo "::warning::the temporary tags cannot be listed"; }
           for tag in $tags; do
             gh api -X DELETE "repos/$REPO/git/$tag" --silent || echo "::warning::the temporary tag $tag is still there"
           done

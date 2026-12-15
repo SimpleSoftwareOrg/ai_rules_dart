@@ -403,7 +403,7 @@ class Commit(Repository):
         # A gh that acts on the repository `origin`, and a gate that says what it was given and fails on demand.
         fake = self.root / "bin/gh"
         fake.write_text(f"""#!{sys.executable}
-import subprocess, sys
+import os, subprocess, sys
 git = lambda *a: subprocess.run(["git", "-C", "{self.root}/origin", *a], check=True, capture_output=True, text=True).stdout
 args = sys.argv[2:]
 method = args[args.index("-X") + 1] if "-X" in args else "GET"
@@ -412,6 +412,9 @@ fields = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a in ("-f
 path = path[len("repos/o/r/git/"):]
 if path == "refs":
     git("update-ref", fields["ref"], fields["sha"], "0" * 40)
+elif path.startswith("matching-refs/") and os.path.exists("{self.root}/no-list"):
+    print("not refs/tags/other-rules_dart")  # an error's text
+    sys.exit(1)
 elif path.startswith("matching-refs/"):
     jq = args[args.index("--jq") + 1]
     names = git("for-each-ref", "--format=%(refname)", "refs/tags").split()
@@ -432,8 +435,11 @@ else:
             others = {"refs/tags/other-rules_dart", "refs/tags/other-rules_flutter", f"refs/tags/cold/{module}-note", "refs/tags/cold/rules_x-" + "1" * 40}
             # What stands there before: nothing, the right tag, an annotated right one, one on another commit.
             for before in (None, self.good, "annotated", self.evil):
-                for passes in (True, False):
-                    with self.subTest(name, before=before, passes=passes):
+                for passes, listed in ((True, True), (False, True), (True, False)):
+                    with self.subTest(name, before=before, passes=passes, listed=listed):
+                        (self.root / "no-list").unlink(missing_ok=True)
+                        if not listed:
+                            (self.root / "no-list").touch()
                         for ref in self.git("for-each-ref", "--format=%(refname)", "refs/tags", cwd="origin").split():
                             self.git("update-ref", "-d", ref, cwd="origin")
                         for ref in (*others, old):
@@ -450,7 +456,7 @@ else:
                         passed, output, _ = self.bash(gate["run"], REPO="o/r", SHA=self.good)
                         self.assertEqual((passed, output), (passes, f"cold/{module}-{self.good} {self.good} {self.good}\n"))
                         left = set(self.git("for-each-ref", "--format=%(refname)", "refs/tags", cwd="origin").split())
-                        self.assertEqual(left, others if passes else others | {mine, old})
+                        self.assertEqual(left, others if passes and listed else others | {mine, old})
 
     def test_a_release_has_the_newest_one_in_it(self):
         newer = self.commit("newer")
