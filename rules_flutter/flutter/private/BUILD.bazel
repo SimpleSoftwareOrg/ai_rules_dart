@@ -1627,6 +1627,7 @@ bzl_library(
         ":ios_entitlements",
         ":ipad_app_icon",
         ":runner_module",
+        ":runner_resources",
         ":validation",
         ":xtool_version",
         "@bazel_skylib//rules:expand_template",
@@ -1636,6 +1637,12 @@ bzl_library(
         "@rules_apple//apple:versioning",
         "@rules_swift//swift",
     ],
+)
+
+bzl_library(
+    name = "runner_resources",
+    srcs = ["runner_resources.bzl"],
+    visibility = ["//visibility:public"],
 )
 
 bzl_library(
@@ -1686,6 +1693,7 @@ bzl_library(
         ":flutter_plist_merge",
         ":flutter_xtool_bundle",
         ":runner_module",
+        ":runner_resources",
         ":validation",
         ":xtool_version",
         "@bazel_skylib//rules:expand_template",

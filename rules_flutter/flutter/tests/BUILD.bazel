@@ -91,6 +91,7 @@ load(":pub_packages_default_test.bzl", "pub_packages_default_test_suite")
 load(":pub_packages_main_test.bzl", "pub_packages_main_test_suite")
 load(":registrant_twin_test.bzl", "registrant_twin_test_suite")
 load(":repo_metadata_test.bzl", "repo_metadata_test_suite")
+load(":runner_resources_test.bzl", "runner_resources_test_suite")
 load(":scc_module_test.bzl", "scc_module_test_suite")
 load(":sdk_defines_test.bzl", "sdk_defines_test_suite")
 load(":sdk_lines_test.bzl", "sdk_lines_test_suite")
@@ -385,6 +386,8 @@ agent_uris_test_suite(name = "agent_uris_test")
 asset_catalog_test_suite(name = "asset_catalog_test")
 
 ipad_app_icon_test_suite(name = "ipad_app_icon_test")
+
+runner_resources_test_suite(name = "runner_resources_test")
 
 pub_packages_default_test_suite(name = "pub_packages_default_test")
 

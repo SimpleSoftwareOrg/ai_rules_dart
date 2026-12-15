@@ -31,6 +31,7 @@ load("//flutter/private:flutter_xtool_bundle.bzl", _flutter_darwin_xcframework_i
 load("//flutter/private:ios_entitlements.bzl", "resolve_ios_entitlements")
 load("//flutter/private:ipad_app_icon.bzl", "flutter_ipad_app_icons")
 load("//flutter/private:runner_module.bzl", "runner_module_name")
+load("//flutter/private:runner_resources.bzl", "discover_runner_resources")
 load("//flutter/private:validation.bzl", "validate_minimum_os_version")
 load("//flutter/private:xtool_version.bzl", _resolve_xtool_version = "resolve_xtool_version")
 
@@ -789,6 +790,7 @@ def flutter_ios_app(
         signing = True,
         app_icons = None,
         accent_color = None,
+        runner_resources = None,
         resources = [],
         runner_deps = [],
         srcs = None,
@@ -924,6 +926,25 @@ def flutter_ios_app(
             `flutter create`'s project does not set). Adds
             `NSAccentColorName` to the Info.plist, as actool's
             `--accent-color` does. `rules_apple` backend only.
+        runner_resources: The Runner files Xcode copies into the app besides
+            code, plists and the asset catalog. `None` (the default) takes
+            what `ios/Runner` has of `*.lproj/*.strings`,
+            `*.lproj/*.stringsdict`, `*.xcstrings`, `PrivacyInfo.xcprivacy`
+            and `GoogleService-Info.plist`, and warns at load time about
+            other files in a `*.lproj` folder or another sub folder (not
+            the asset catalog, `AppIcon.icon` or `.xcconfig` files). A list takes exactly those
+            files (`[]`: none), such as one `GoogleService-Info.plist` per
+            flavor. `.lproj` folders stay folders; the other files go to
+            the app root. A discovered file is left out when a string in
+            `resources` names a file for the same place in the bundle (the
+            same name, in the same `.lproj` folder), with a warning, so an older BUILD file
+            that lists `ios/config/prod/GoogleService-Info.plist` keeps
+            working. The macro cannot see the files behind a label or a
+            `select()` in `resources`: the same file twice is bundled once,
+            two different files for one place fail the build in rules_apple
+            ("Multiple files would be placed at ..."); set
+            `runner_resources = []` then. The xtool backend leaves
+            out `.xcstrings` (no xcstringstool) with a warning.
         resources: Extra resources. Main.storyboard is wired separately,
             through the runner library, so that ibtool resolves its classes
             against the runner's module. Resources passed here are compiled
@@ -1026,6 +1047,23 @@ def flutter_ios_app(
     if backend not in ("rules_apple", "xtool"):
         fail("flutter_ios_app: backend must be 'rules_apple' or 'xtool', got %r" % backend)
 
+    # The file attributes as given, before the macro resolves them: Runner
+    # files they name need no "not bundled" warning.
+    used_files = [
+        info_plist,
+        version,
+        launch_storyboard,
+        entitlements,
+        additional_entitlements,
+        provisioning_profile,
+        app_icons,
+        resources,
+        runner_deps,
+        srcs,
+        engine,
+        additional_deps,
+        dict(kwargs),
+    ]
     meta = _ios_bundle_context(name, app_name, backend, signing, provisioning_profile, kwargs)
     validate_minimum_os_version("flutter_ios_app", name, minimum_os_version, _IOS_MINIMUM_OS_VERSION, "iOS")
     registrant = _ios_registrant_settings(generated_registrant, exclude_plugins)
@@ -1075,6 +1113,14 @@ def flutter_ios_app(
     if accent_color and backend != "rules_apple":
         fail("flutter_ios_app(name = %r): accent_color needs the rules_apple backend (actool)" % name)
     accent_plists = accent_color_plist(name, accent_color, catalog.resources, resources, meta.internal_tags)
+    runner_files = discover_runner_resources(
+        "ios/Runner",
+        handled = ["ios/Runner/Base.lproj/Main.storyboard", "ios/Runner/Base.lproj/LaunchScreen.storyboard"],
+        runner_resources = runner_resources,
+        resources = resources,
+        xtool = backend == "xtool",
+        used = used_files,
+    )
     if backend == "rules_apple" and app_icons != None and (type(app_icons) != "list" or app_icons) and (
         type(families) != "list" or "ipad" in families
     ):
@@ -1164,7 +1210,7 @@ def flutter_ios_app(
         selected_infoplists = selected_infoplists + accent_plists,
         actual_launch_storyboard = _ios_resolve_launch_storyboard(launch_storyboard, backend),
         app_icons = app_icons,
-        resources = catalog.caller_resources + catalog.resources,
+        resources = catalog.caller_resources + catalog.resources + runner_files,
         entitlements = entitlements,
         provisioning_profile = provisioning_profile,
         registrant = ":__%s_registrant" % name if generated_registrant else None,

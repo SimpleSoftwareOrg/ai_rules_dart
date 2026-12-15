@@ -1151,6 +1151,19 @@ dart_test(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
+# Translated texts, the app's privacy manifest and the Firebase file of
+# <platform>/Runner reach both bundles without a BUILD line (#425).
+dart_test(
+    name = "verify_runner_resources_test",
+    size = "medium",
+    data = [
+        ":hello_world_ios_simulator",
+        ":hello_world_macos",
+    ],
+    main = "test/verify_runner_resources_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
 # The workspace's lint ruleset, bundled with the pub package its `include:`
 # resolves against. Named here rather than in any library's `deps`: a lint
 # ruleset is not a dependency of the code it lints, and listing it there would

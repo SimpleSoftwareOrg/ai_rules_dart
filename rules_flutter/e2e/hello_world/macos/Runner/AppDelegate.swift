@@ -11,6 +11,16 @@ class AppDelegate: FlutterAppDelegate {
       "asset catalog: BrandColor %@, BrandBadge %@",
       NSColor(named: "BrandColor") == nil ? "missing" : "found",
       NSImage(named: "BrandBadge") == nil ? "missing" : "found")
+    // Files of macos/Runner the macro bundles besides code and the catalog (#425). Launch with
+    // `-AppleLanguages "(de)"` to see the German texts.
+    let bundle = Bundle.main
+    NSLog(
+      "runner resources: location %@, greeting %@, plural %@, firebase %@, privacy %@",
+      bundle.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription") as? String ?? "missing",
+      NSLocalizedString("greeting", comment: ""),
+      String.localizedStringWithFormat(NSLocalizedString("apples", tableName: "Plurals", comment: ""), 2),
+      bundle.path(forResource: "GoogleService-Info", ofType: "plist") == nil ? "missing" : "found",
+      bundle.path(forResource: "PrivacyInfo", ofType: "xcprivacy") == nil ? "missing" : "found")
     super.applicationDidFinishLaunching(notification)
   }
 

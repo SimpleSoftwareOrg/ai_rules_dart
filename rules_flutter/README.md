@@ -650,6 +650,7 @@ flutter_macos_app(
 | `additional_entitlements` | Entitlement plist files merged into the selected base in every compilation mode. See [Release builds and permissions](#release-builds-and-permissions). |
 | `app_icons` | Defaults to the `AppIcon.appiconset` in `macos/Runner/Assets.xcassets`. The other sets of the catalog are compiled whatever it says. See [App icons](#app-icons). |
 | `accent_color` | The name of a colour set in the catalog to use as the accent colour (`NSAccentColorName`). See [App icons](#app-icons). |
+| `runner_resources` | The Runner files Xcode copies besides code and the catalog. Default: discover translated texts, `PrivacyInfo.xcprivacy` and `GoogleService-Info.plist` in `macos/Runner`. A list takes exactly those files; `[]` takes none. See [Runner files](#runner-files). |
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
 
@@ -769,6 +770,7 @@ flutter_ios_app(
 | `signing` | Whether to code sign the bundle. Defaults to `True`. On `rules_apple`, a device build always needs a `provisioning_profile`, so `False` is refused at analysis; an unsigned device bundle is the `xtool` backend's output. See [Unsigned device builds](#unsigned-device-builds). Separately, on `rules_apple` a `-c dbg` simulator bundle skips code signing by default (`apple.skip_codesign_simulator_bundles`); `features = ["-apple.skip_codesign_simulator_bundles"]` signs it as before, and device and `-c opt` builds are unaffected. |
 | `app_icons` | Defaults to the `AppIcon.appiconset` in `ios/Runner/Assets.xcassets`. The other sets of the catalog (the launch image, images, colours) are compiled whatever it says. See [App icons](#app-icons). |
 | `accent_color` | The name of a colour set in the catalog to use as the accent colour (`NSAccentColorName`). See [App icons](#app-icons). |
+| `runner_resources` | The Runner files Xcode copies besides code and the catalog. Default: discover translated texts, `PrivacyInfo.xcprivacy` and `GoogleService-Info.plist` in `ios/Runner`. A list takes exactly those files; `[]` takes none. See [Runner files](#runner-files). |
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, from its own CocoaPods for example. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
 | `exclude_plugins` | Plugin module names left out of the registrant. iOS only: the Android, Linux, macOS and Windows registrants take no such attribute and always register every collected native plugin. See [iOS plugin registrant](#ios-plugin-registrant). |
@@ -1147,6 +1149,8 @@ What the macros take from `ios/Runner` (and from `macos/Runner` for `flutter_mac
 | `AppIcon.icon` (Icon Composer, beside the catalog) | The app icon, and every `.appiconset` is left out (`rules_apple` refuses both). Needs Xcode 26 or newer: with an older Xcode, delete the folder or pass `app_icons` | You pass `app_icons` |
 | Other `.appiconset` sets, such as `AppIcon-dev` | Nothing: as alternate icons they would put a dev or staging icon into the store app | You pass them in `app_icons` (iOS: with `primary_app_icon`) |
 | Every other set of `Assets.xcassets` (`LaunchImage`, image, colour, data and symbol sets) | Compiled into `Assets.car` | A file whose path is also a string in your `resources` is taken from there instead |
+| `*.lproj/*.strings`, `*.lproj/*.stringsdict`, `*.xcstrings` | Translated texts, in their `<lang>.lproj` folders; string catalogs compiled into them. See [Runner files](#runner-files) | You pass `runner_resources` |
+| `PrivacyInfo.xcprivacy`, `GoogleService-Info.plist` | The app's privacy manifest and the Firebase file, at the root of the app (iOS) or in `Contents/Resources` (macOS) | You pass `runner_resources`, or a string in `resources` names a file of the same name |
 | `Info.plist`, `Runner.entitlements` (iOS), the entitlements pair (macOS), `Base.lproj` storyboards | See the attribute tables above | |
 
 To ship a different icon, pass `app_icons` the files of an `.appiconset` or of an Icon Composer `.icon` bundle. `rules_apple` 4.5+ generates the older sizes from an `.icon` bundle. Name one kind, not both. `app_icons = []` ships no icon, and the other sets of the catalog are still compiled. Every icon set left out gets a warning at load time that names it and says how to use it (as the icon, or on iOS as an alternate icon with `primary_app_icon`); passing `app_icons` ends the warnings. A catalog with icon sets but none called `AppIcon` gives no icon.
@@ -1162,6 +1166,40 @@ Discovery is per platform, and a missing catalog is not an error. A tree made wi
 macOS icons use the platform's own grid rather than a full-bleed square: the rounded shape sits inset to roughly 824 of the 1024-point canvas, which is what makes it line up with other Dock icons. The rules pass the catalog through untouched.
 
 One `flutter create` quirk is handled for you on macOS. Its `Info.plist` declares `CFBundleIconFile` as an empty string for Xcode to fill in, while `macos_application` generates its own value from the catalog, and Apple's plisttool refuses two different values for one key. The macro drops the empty placeholder. A plist that names a real icon file is left alone, and will still conflict if you also pass `app_icons`.
+
+### Runner files
+
+Xcode copies every file of the Runner target into the app. Besides code, plists and the asset catalog, these are usually the translated texts, the app's privacy manifest and the Firebase file. `flutter_ios_app` and `flutter_macos_app` take them from `ios/Runner` or `macos/Runner` without reading the Xcode project:
+
+- `<lang>.lproj/*.strings` and `<lang>.lproj/*.stringsdict` stay in their `<lang>.lproj` folder. `*.xcstrings` string catalogs are compiled into those folders.
+- `PrivacyInfo.xcprivacy` goes to the root of the app (macOS: `Contents/Resources`). Plugin privacy manifests are renamed on the way in, so the two don't collide.
+- `GoogleService-Info.plist` goes to the same place.
+
+Other files in a `*.lproj` folder, such as a localized storyboard, are not bundled, and the build prints a warning that names them. So are files in other sub folders of the Runner (`Sounds/ding.caf`, `Config/prod.json`); the asset catalog, an `AppIcon.icon` folder and `.xcconfig` build settings are left alone. A Swift or Objective-C file in a sub folder gets a warning too: only the Runner's top-level `*.swift` files are compiled unless you pass `srcs`. Other files of the Runner (sounds, config) still go in `resources`, which ends their warning. The `xtool` backend can't compile string catalogs: it leaves out `*.xcstrings` and prints a warning.
+
+Translated permission texts need one `InfoPlist.strings` per language. Each one holds the `Info.plist` keys it translates. `Info.plist` keeps the base text:
+
+```
+/* ios/Runner/de.lproj/InfoPlist.strings */
+"NSLocationWhenInUseUsageDescription" = "Zeigt, wo du bist.";
+```
+
+iOS shows the German text when the device language is German. Flutter's [internationalization guide](https://docs.flutter.dev/ui/accessibility-and-internationalization/internationalization) also lists the languages in `CFBundleLocalizations` of `Info.plist`.
+
+`runner_resources` takes exactly the files you list, instead of discovering them. `[]` takes none, which gives the bundle the macros built before. For Firebase with one app per flavor, list the flavor's file:
+
+```starlark
+flutter_ios_app(
+    name = "app_prod",
+    runner_resources = glob(["ios/Runner/*.lproj/*.strings"]) + [
+        "ios/Runner/PrivacyInfo.xcprivacy",
+        "ios/config/prod/GoogleService-Info.plist",
+    ],
+    ...
+)
+```
+
+A file that a string in `resources` puts at the same place in the bundle wins over the discovered one. The same name in the same `.lproj` folder counts as the same place, so an older BUILD file with `resources = ["ios/config/prod/GoogleService-Info.plist"]` still builds and ships that file. The build prints a warning naming both files. Listing the one you want in `runner_resources` ends it. The very same path in both places is taken once without a warning. The macros cannot see the files behind a label or a `select()` in `resources`. If that is the very same file, `rules_apple` bundles it once. If it is a different file for the same place, `rules_apple` fails with `Multiple files would be placed at ...`. Set `runner_resources = []`, or list the files there instead.
 
 ### App Intents
 

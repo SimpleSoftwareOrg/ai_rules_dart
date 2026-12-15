@@ -288,7 +288,13 @@ def _add_xtool_bundle_content_args(
         args.add("--native-lib", dylib.path)
 
     for res in resources:
-        args.add("--resource", res.path)
+        lproj = res.dirname.rsplit("/", 1)[-1]
+        if lproj.endswith(".lproj"):
+            # Keep a localization folder (`de.lproj/InfoPlist.strings`):
+            # copied by basename, every language would land on one file.
+            args.add("--resource", "%s=%s/%s" % (res.path, lproj, res.basename))
+        else:
+            args.add("--resource", res.path)
 
     for pair in additional_content_pairs:
         args.add("--additional-content", pair)
