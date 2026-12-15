@@ -664,6 +664,73 @@ void main() {
         isFalse,
       );
     });
+
+    test('untarGz reads back what tarGz wrote', () {
+      final Map<String, List<int>> read = untarGz(tarGz(files));
+      expect(read.keys, unorderedEquals(files.keys));
+      for (final MapEntry<String, List<int>> e in files.entries) {
+        expect(read[e.key], e.value);
+      }
+      expect(untarGz(scannerSmokePackage()).keys, [
+        'lib/smoke.dart',
+        'pubspec.yaml',
+      ]);
+      expect(
+        untarGzEntries(tarGz(files)).map((e) => (e.name, e.mode)).toList(),
+        [
+          ('files/module_compiler.aot', 493),
+          ('files/test_runner', 493),
+          ('tools.json', 420),
+        ],
+      );
+      expect(
+        () => untarGz(GZipCodec().encode(List<int>.filled(512, 1))),
+        throwsFormatException,
+      );
+    });
+
+    test('an ELF image in a macOS set is refused (#909)', () {
+      final elf = [0x7f, 0x45, 0x4c, 0x46, 2, 1];
+      final macho = [0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0];
+      final set = {
+        ...files,
+        'pub_scanner/scanner': elf,
+        'pub_scanner/dartaotruntime': macho,
+      };
+      expect(elfOnMacos('macos-arm64', set), [
+        'pub_scanner/scanner: an ELF image; macOS needs Mach-O',
+      ]);
+      expect(elfOnMacos('macos-x64', set), hasLength(1));
+      expect(elfOnMacos('linux-x64', set), isEmpty);
+      expect(
+        elfOnMacos('macos-arm64', {...set, 'pub_scanner/scanner': macho}),
+        isEmpty,
+      );
+    });
+
+    test('the scanner smoke test needs exit 0 and {"ok":true} (#909)', () {
+      expect(scannerSmokeProblem(0, '{"ok":true}\n', ''), isNull);
+      // What the 0.44.0 macOS arm64 scanner did: SIGKILL, nothing printed.
+      expect(
+        scannerSmokeProblem(-9, '', ''),
+        'the scanner was killed by signal 9 over a clean package; '
+        'a pub fetch needs {"ok":true}',
+      );
+      expect(scannerSmokeProblem(137, '', ''), contains('exited 137'));
+      expect(
+        scannerSmokeProblem(0, '{"unscannable":"x"}', ''),
+        contains('stdout: {"unscannable":"x"}'),
+      );
+      expect(scannerSmokeProblem(255, '', 'boom'), contains('stderr: boom'));
+      expect(scannerFiles('windows-x64'), (
+        runtime: 'dartaotruntime.exe',
+        snapshot: 'scanner.exe',
+      ));
+      expect(scannerFiles('macos-arm64'), (
+        runtime: 'dartaotruntime',
+        snapshot: 'scanner',
+      ));
+    });
   });
 
   group('normalizeScratchPath', () {

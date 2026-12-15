@@ -16,6 +16,20 @@ load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
 
 visibility(["//flutter/..."])
 
+def assets_tool_link_flags(output, macho):
+    """The `gen_snapshot` flags that link the tool's snapshot to `output`.
+
+    A macOS `dartaotruntime` of Dart 3.14 is killed (SIGKILL, exit 137) when
+    it loads an `app-aot-elf` snapshot (#909), so on macOS the tool is linked
+    as a Mach-O dylib, which the bundled Dart SDKs of every supported line
+    (3.12 and later) write and load; every other host keeps ELF. The same
+    choice as rules_dart's `//dart/private:snapshot_link.bzl`, which this
+    module cannot load (it is visible to `//dart/...` only).
+    """
+    if macho:
+        return ["--snapshot_kind=app-aot-macho-dylib", "--macho=" + output]
+    return ["--snapshot_kind=app-aot-elf", "--elf=" + output]
+
 FlutterAssetsToolSourcesInfo = provider(
     doc = "The pinned source closure the asset tool of one Flutter release is built from.",
     fields = {
@@ -207,8 +221,7 @@ def _flutter_assets_tool_impl(ctx):
         executable = sdk["gen_snapshot"],
         arguments = [
             "--deterministic",
-            "--snapshot_kind=app-aot-elf",
-            "--elf=" + snapshot.path,
+        ] + assets_tool_link_flags(snapshot.path, ctx.attr.macho) + [
             kernel.path,
         ],
         inputs = [kernel],
@@ -255,6 +268,10 @@ flutter_assets_tool = rule(
         "version": attr.string(
             doc = "The Flutter version, for messages.",
             mandatory = True,
+        ),
+        "macho": attr.bool(
+            doc = "Whether the bundled Dart SDK is a macOS one, whose `dartaotruntime` loads a Mach-O snapshot and not an ELF one. The engine repository sets it from its host platform.",
+            default = False,
         ),
         "prebuilt": attr.label(
             doc = "A release's prebuilt snapshot of this tool for this version and host (see `prebuilt_tools.bzl`); None builds it.",
