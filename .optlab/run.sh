@@ -174,6 +174,7 @@ for i in range(5):
     t = time.perf_counter(); r = subprocess.run([os.path.join(ex, argv[0]), tool, "@" + pf], cwd=ex, capture_output=True, text=True); w = time.perf_counter() - t
     print(f"by hand {i}: {w:.3f} s, exit {r.returncode} {r.stderr[-200:]}")
 PY2
+  [ "$MODE" = lcbench ] && return 0
   # the upper bound of any gain in the check: the same edit with validations off
   variant "$W/d" "$W/dv" 'build --norun_validations'
   ab --name "Dart exe over package:analyzer: body edit, then bazel build; A with the link check (default), B --norun_validations" --pairs 10 --warmup 1 \
@@ -204,8 +205,17 @@ PY2
   [ -s "$W/gk.srcs" ] || { bad "no gen-kernel action found"; return 0; }
   (cd "$W/d.ob/execroot/_main" && "$sdk/bin/dart" "$HEAD/.optlab/gkbench.dart" "$W/gk.srcs" $(cat "$W/gk.roots")) || bad "gkbench"
 }
+lcbench() { # link_check's scan as the AOT tool runs it, main against #755's prefilter
+  local sdk="" r; for r in "$W/d.ob/external/"*; do [ -x "$r/bin/dart" ] && [ -f "$r/bin/dartaotruntime" ] && sdk="$r"; done; say "SDK: $sdk"
+  [ -s "$W/srcs.txt" ] || { bad "no source list"; return 0; }
+  sed "s#LINK_CHECK#file://$BASE/rules_dart/dart/private/tools/link_check.dart#" "$HEAD/.optlab/lcbench.dart" >"$W/lcbench.dart"
+  "$sdk/bin/dart" compile aot-snapshot -o "$W/lcbench.aot" "$W/lcbench.dart" || { bad "lcbench compile"; return 0; }
+  (cd "$W/d.ob/execroot/_main" && "$sdk/bin/dartaotruntime" "$W/lcbench.aot" "$W/srcs.txt") || bad "lcbench"
+  (cd "$W/d.ob/execroot/_main" && "$sdk/bin/dartaotruntime" "$W/lcbench.aot" "$W/srcs.txt") || bad "lcbench 2"
+}
 SMOKE_LIMIT=120 smoke smoke_; export SECTION_LIMIT=900
 case "$MODE" in
   linkscale) section fill fill; section linkcheck linkcheck fill; section gkwrapper gkwrapper fill ;;
+  lcbench) section fill fill; section linkcheck linkcheck fill; section lcbench lcbench linkcheck ;;
 esac
 finish
