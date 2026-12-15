@@ -44,7 +44,7 @@ s_build() {
   (cd android && ./gradlew --stop > /dev/null 2>&1) || true; pkill -f GradleDaemon || true; pkill -f KotlinCompileDaemon || true
 }
 classes() {
-  local x; x=$(ls "$SDK"/platforms/android-36/data/api-versions.xml "$SDK"/platform-tools/api/api-versions.xml 2> /dev/null | head -1)
+  local x; x=$( (ls "$SDK"/platforms/android-36/data/api-versions.xml "$SDK"/platform-tools/api/api-versions.xml 2> /dev/null || true) | head -1)
   local args=("A=$O/A.apk" "C=$O/C.apk")
   python3 "$L/dexcls.py" "$x" "${args[@]}" | tee "$O/classes.md"
   unzip -l "$O/C.apk" | grep '\.dex' || true
