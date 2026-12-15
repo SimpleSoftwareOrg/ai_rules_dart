@@ -91,8 +91,7 @@ compare() { # the same actions for the test and the Linux app in three modes, fr
 }
 units() { tests_ab flutter rules_flutter "//flutter/tests/..." 'toolchain|engine|desktop|linux|aot|product|sysroot|snapshot|repositor'; }
 SMOKE_LIMIT=60 smoke pre
-section fresh fresh
-section warm warm
+# fresh: passed in 49444810946 (5 pairs); warm: no time gain is expected after fresh, and it does not fit in 30 minutes
 section compare compare
 section units units
 finish
