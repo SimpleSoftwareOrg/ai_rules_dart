@@ -131,6 +131,11 @@ check "a dispatch on real-apps-gate by a listed person" "$gate" 1 kept "${me[@]}
 check "a pull request from real-apps-gate by a listed person" "$pr" 1 kept "${me[@]}" GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$t/pr-gate.json" GITHUB_HEAD_REF=real-apps-gate
 check "a pull request into real-apps-gate by a listed person" "$pr" 1 kept "${me[@]}" GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$t/pr-mine.json" GITHUB_HEAD_REF=feature GITHUB_BASE_REF=real-apps-gate
 check "real-apps-gate in allow-refs" "$gate" 1 kept
+check "real-apps.yaml on a listed person's branch" "$wf/real-apps.yaml@refs/heads/feature" 1 kept "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
+grep -q 'refusing real-apps.yaml' "$t/log" || { echo "FAIL the refusal of real-apps.yaml does not say why"; fails=$((fails + 1)); }
+check "real-apps.yaml on main" "$wf/real-apps.yaml@refs/heads/main" 1 kept
+check "real-apps.yml on main" "$wf/real-apps.yml@refs/heads/main" 1 kept
+check "a workflow that only ends like real-apps.yaml" "$wf/not-real-apps.yaml@refs/heads/main" 0 gone
 check "a branch that only starts like the gate" "$wf/flutter-full.yaml@refs/heads/real-apps-gate-2" 0 gone "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
 rm "$t/hooks/allow-refs"
 # A job sets PATH as it likes: the event is still read by /usr/bin/python3.

@@ -64,8 +64,9 @@ from anything in the commit, and fails every other job:
 Never: fork pull requests (their head repository is another), tags (no ruleset protects them,
 so release-gate runs on a tag stay on hosted macOS), other events on a branch, and the branches
 in the hook's `refused_refs` with pull requests from or into them: the optlab study
-(`refs/heads/optlab/*`, and `optlab.yaml`) and `refs/heads/real-apps-gate`, where
-`real-apps.yaml` builds other people's apps. They run on hosted runners only. A refused job fails; it does not fall back to hosted, so routes ask the same
+(`refs/heads/optlab/*`) and `refs/heads/real-apps-gate`, where `real-apps.yaml` builds other
+people's apps; and the workflows in `refused_workflows` (`optlab.yaml`, `real-apps.yaml`) on any
+branch, main included. They run on hosted runners only. A refused job fails; it does not fall back to hosted, so routes ask the same
 questions first: `runner-route.yaml` sends a run here only when `ours` holds, with the list from
 the repository variable `MAC_RUNNER_ACTORS` that `heartbeat.sh` publishes from `allow-actors`
 when it changes. No list, or `none`: only main's runs.

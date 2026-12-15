@@ -14,7 +14,8 @@
 # - the actor (login and id) and the triggering actor (login) are on the list, and so is the
 #   event's sender (id): a re-run by a listed person of a stranger's push is refused.
 # Never, whoever asks: the branches in `refused_refs` below (optlab's, real-apps-gate), pull
-# requests from or into them, and the workflow `optlab.yaml` (hosted only).
+# requests from or into them, and the workflows in `refused_workflows` (optlab.yaml,
+# real-apps.yaml), on any branch (hosted only).
 # GITHUB_WORKFLOW_REF names the workflow file and the ref it was read from (the caller's, for a
 # reusable workflow), split at its FIRST `@`: a workflow file path holds no `@`, a branch name
 # may (`x@refs/heads/main`), so the ref must equal refs/heads/main as a whole, never match a
@@ -123,7 +124,12 @@ for pattern in "${refused_refs[@]}"; do
     case "refs/heads/${GITHUB_BASE_REF:-}" in $pattern) trusted=false; echo "job_started: refusing a pull request into ${GITHUB_BASE_REF} (never on this runner: $pattern)" ;; esac
   fi
 done
-case "$file" in */.github/workflows/optlab.yaml | */.github/workflows/optlab.yml) trusted=false; echo "job_started: refusing optlab.yaml" ;; esac
+# And workflows that never run here, on any branch, main included: optlab's, and real-apps.yaml (a
+# copy of it on another branch must not build other people's apps here either).
+refused_workflows=(optlab.yaml optlab.yml real-apps.yaml real-apps.yml)
+for name in "${refused_workflows[@]}"; do
+  [ "$file" = "${file%/.github/workflows/"$name"}" ] || { trusted=false; echo "job_started: refusing $name (never on this runner)"; }
+done
 [ "$trusted" = true ] || { echo "job_started: refusing ${wf:-a job with no GITHUB_WORKFLOW_REF} (event ${GITHUB_EVENT_NAME:-?}, sha ${GITHUB_SHA:-?}): only main's workflows and the jobs of allow-actors run on this runner"; exit 1; }
 # Everything a job writes lives on the SSD; without it mounted, run no job.
 [ -d "$HOME" ] || { echo "job_started: $HOME is missing (is the SSD mounted?)"; exit 1; }
