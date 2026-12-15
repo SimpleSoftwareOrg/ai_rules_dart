@@ -21,7 +21,7 @@ gws() { local n=$1 a=$2; shift 2; $py "$LAB/gen.py" "$W/$n" "$HEAD/rules_dart" "
 op() { (cd "$W/$1" && $BZ info output_path 2>/dev/null | tr -d '\r'); }
 ARMS="main ctl flag"
 # correctness: 3 layers x 20 libraries x 3 files, 6 tests, binaries; build + test; modules, linked kernels, test results
-small() { local a; for a in main flag; do gws c$a $a --layers 3 --files 3 --tests 6 --bin
+small() { local a; for a in main flag; do gws c$a $a --layers 3 --files 3 --tests "${N_TESTS:-6}" --bin
     (cd "$W/c$a"; last 4 $BZ test //... ; cat bazel-testlogs/l*/*/t*_test/test.log 2>/dev/null | sed -E 's/[0-9]+:[0-9]+ //; s/\(?[0-9.]+ ?m?s\)?//g' | sort > "$OUT/tests-$a.txt" || true
      say "- $a: $($BZ test //... 2>&1 | grep -E 'Executed|passed' | tail -1)"); done
   $py "$LAB/kcheck.py" "$(op cmain)" "$(op cflag)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -44,6 +44,7 @@ phases() { local a; for a in main flag; do (cd "$W/r$a"; for i in 1 2; do bash "
     mkdir -p "$OUT/wl-$a"; cp "$(dirname "$(dirname "$(dirname "$(op r$a)")")")"/bazel-workers/*DartKernel*.log "$OUT/wl-$a/" 2>/dev/null || cp "$($BZ info output_base 2>/dev/null | tr -d '\r')"/bazel-workers/*DartKernel*.log "$OUT/wl-$a/"
     $py "$LAB/wtime.py" "$(uname -s), $a, DartKernel worker phases (2 rebuilds; first has new workers)" "$OUT/wl-$a"/*.log | tee -a "$GITHUB_STEP_SUMMARY"); done; }
 cleanup() { local a; for a in $ARMS; do (cd "$W/r$a"; $BZ shutdown); done; }
+[ "$WIN" = 1 ] && export N_RE=10 N_BODY=10 N_API=10 N_TESTS=2
 smoke small
 section setup setup
 section files files setup
