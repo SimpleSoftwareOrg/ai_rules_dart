@@ -15,6 +15,8 @@ import ci_select as s  # noqa: E402
 
 DART, FLUTTER = s.FILES
 ALL = ["*"]
+# The copies of the selection that decide: main's at the base of a merge group, else the first parent's.
+TRUSTED = "TRUSTED: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}"
 BAZEL = ["*", "-ops tests*"]  # every job that starts Bazel: the operator's tests read only their own folder
 NONE = []
 
@@ -218,8 +220,8 @@ def manifest_problems():
             if not (condition.startswith("(") and condition.endswith(") && " + s.CLAUSE.format(job_id))):
                 problems.append(f"{workflow}: {job_id}: its `if` must be `(...) && {s.CLAUSE.format(job_id)}`")
         text = s.blocks(open(os.path.join(s.HERE, "workflows", workflow), encoding="utf-8").read())[1]
-        for job, wanted in (("changes", [f"--plan {workflow}", "git show HEAD^1:.github/ci_select.py", "git show HEAD^1:.github/ci-inputs.json", "skip: ${{ steps.select.outputs.skip || '[]' }}", "planned: ${{ steps.select.outputs.planned }}", "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main'"]),
-                            ("conclusion", [f"--verify {workflow}", "git show HEAD^1:.github/ci_select.py", "git show HEAD^1:.github/ci-inputs.json", "NEEDS: ${{ toJSON(needs) }}", "PLANNED: ${{ needs.changes.outputs.planned }}"])):
+        for job, wanted in (("changes", [f"--plan {workflow}", TRUSTED, 'git show "$TRUSTED:.github/ci_select.py"', 'git show "$TRUSTED:.github/ci-inputs.json"', "skip: ${{ steps.select.outputs.skip || '[]' }}", "planned: ${{ steps.select.outputs.planned }}", "github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push' && github.ref == 'refs/heads/main'"]),
+                            ("conclusion", [f"--verify {workflow}", TRUSTED, 'git show "$TRUSTED:.github/ci_select.py"', 'git show "$TRUSTED:.github/ci-inputs.json"', "NEEDS: ${{ toJSON(needs) }}", "PLANNED: ${{ needs.changes.outputs.planned }}"])):
             problems += [f"{workflow}: the job {job} lacks `{w}`" for w in wanted if w not in text.get(job, "")]
         needs = jobs["conclusion"].get("needs") or []
         problems += [f"{workflow}: the conclusion does not wait for {j}" for j in mine if j not in needs]
@@ -284,6 +286,7 @@ def proof_problems():
         def stamp(at):
             return datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+        queued = {"event": "merge_group", "head_branch": "gh-readonly-queue/main/pr-1-" + "0" * 40}
         pull = {"event": "pull_request", "head_branch": "pr", "head_sha": request, "created_at": now - 6000, "done": now - 5500, "tree": merged}
 
         def fake(*runs, log=""):
@@ -329,6 +332,11 @@ def proof_problems():
             ("a cancelled or missing job is no proof", "", find(run(jobs={"a": "cancelled"}))),
             ("a job that has not ended is no proof", "", find(run(jobs={"a": None, "b": None}))),
             ("a dispatch is no proof", "", find(run(event="workflow_dispatch"))),
+            # The merge queue (method MERGE) tests the commit that main gets: once it is on main, it proves as a push does.
+            ("a merge group that reached main proves", "ab", find(run(**queued))),
+            ("a merge group that never reached main proves nothing", "", find(run(**{**queued, "head_sha": request}))),
+            ("nor one of another branch's queue", "", find(run(**{**queued, "head_branch": "gh-readonly-queue/x/pr-1-0"}))),
+            ("nor a merge group that calls its branch main", "", find(run(**{**queued, "head_branch": "main"}))),
             ("a push to another branch is no proof", "", find(run(head_branch="optlab/L1/x"))),
             ("a branch that calls itself main, with a commit that main does not have", "", find(run(head_sha=request))),
             ("a fork's pull request is no proof", "", find(run(**pull, head_repository={"full_name": "x/r"}))),
@@ -397,6 +405,8 @@ def proof_problems():
             ("with the same inputs", True, all("SAME INPUTS" in f for f in found)),
             ("no hole when nothing was left out", [], s.holes(5, root, data, fake(nightly, before, run(), log="ci-select: left out []"))[1]),
             ("no hole from a push before the nightly before", [], s.holes(5, root, data, fake(nightly, before, run(created_at=now - 9600), log="ci-select: left out [\"a\"]"))[1]),
+            ("a hole in a merge group that reached main", ["a"], [f.split(":")[0][2:] for f in s.holes(5, root, data, fake(nightly, before, run(**queued), log="ci-select: left out [\"a\"]"))[1]]),
+            ("none from a merge group that did not", [], s.holes(5, root, data, fake(nightly, before, run(**{**queued, "head_sha": request}), log="ci-select: left out [\"a\"]"))[1]),
         ]
         problems += [f"{what}: wanted {want}, got {got}" for what, want, got in cases if want != got]
         if git("rev-parse", "main") != last:

@@ -5,10 +5,14 @@
 name: PR commit messages
 on:
   pull_request:
+  # The merge queue: the same check on the merge group, every pull request in it (rev-list --no-merges leaves
+  # out the queue's own merge commits).
+  merge_group:
+    types: [checks_requested]
 permissions:
   contents: read
 concurrency:
-  group: pr-commit-messages-${{ github.event.pull_request.number }}
+  group: pr-commit-messages-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   check:
@@ -28,13 +32,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           fetch-depth: 0
       - name: No large files in the pull request's commits
         working-directory: .
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           # The base commit's copy, when it has one: a pull request does not decide its own limit.
           git show "$BASE:.github/large_blobs.sh" > "$RUNNER_TEMP/large_blobs.sh" 2>/dev/null \
@@ -54,6 +58,6 @@ jobs:
       - name: Check the pull request's commits
         working-directory: rules_dart/tools
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: bazel run //changelog:check -- --range "$BASE..$HEAD"
