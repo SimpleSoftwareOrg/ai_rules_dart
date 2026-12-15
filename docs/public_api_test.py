@@ -31,7 +31,13 @@ this test, so the notes cannot go stale either.
 Run from the repository root:
 
     python3 -I docs/public_api_test.py           # the test (the `public-api-list` hook)
-    python3 -I docs/public_api_test.py --update  # rewrite docs/public-api.md
+    python3 -I docs/public_api_test.py --update  # rewrite docs/public-api.md and <module>/docs/api.txt
+
+`--update` also writes rules_dart/docs/api.txt and rules_flutter/docs/api.txt,
+the API as one line per item that docs/api_release_check.py compares with the
+last release: their `@` lines come from `bazel run //docs:api_test -- --write=PATH`
+in each module (the doc extracts), their `flag` lines from this parser, and
+their hand-written `output_group` lines are kept.
 
 A pull request that adds, removes or renames a public name, attribute, field,
 flag or directive fails the test until it runs `--update` and commits the new
@@ -577,15 +583,14 @@ def is_public_visibility(node):
     return isinstance(value, (list, tuple)) and "//visibility:public" in value
 
 
-def package_targets(tree, build_path):
-    """The `//visibility:public` targets of one BUILD file."""
+def public_calls(tree, build_path):
+    """(call, kind, status, package label) of each `//visibility:public` call of one BUILD file."""
     module = tree.parse(build_path)
     text = tree.files[build_path]
     pkg = build_path.rsplit("/", 1)[0]
     mod = pkg.split("/")[0]
     prefix = "@%s//%s" % (mod, pkg[len(mod) + 1:])
     default_public = False
-    out = []
     for stmt in module.body:
         if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
             continue
@@ -597,9 +602,14 @@ def package_targets(tree, build_path):
             default_public = dv is not None and is_public_visibility(dv)
             continue
         public = is_public_visibility(visibility) if visibility is not None else default_public
-        if not public:
-            continue
-        status = status_of(comment_above(text, stmt.lineno))
+        if public:
+            yield call, kind, status_of(comment_above(text, stmt.lineno)), prefix
+
+
+def package_targets(tree, build_path):
+    """The `//visibility:public` targets of one BUILD file."""
+    out = []
+    for call, kind, status, prefix in public_calls(tree, build_path):
         if kind == "exports_files" and call.args:
             try:
                 files = ast.literal_eval(call.args[0])
@@ -673,6 +683,14 @@ def build_features(tree, resolver, module):
     ]
 
 
+def public_builds(tree, module):
+    """The BUILD files of a module's public packages."""
+    return [
+        p for p in sorted(tree.files)
+        if p.startswith(module + "/") and p.rsplit("/", 1)[-1] in ("BUILD", "BUILD.bazel") and is_public_path(p)
+    ]
+
+
 def collect(tree):
     """{module: [(heading, [entries])]} of the whole public API."""
     resolver = Resolver(tree)
@@ -688,11 +706,7 @@ def collect(tree):
             entries = [symbol_entry(resolver, file_ident, path, n) for n in scope.exported()]
             sections.append(("`%s`" % file_ident, entries))
         targets = []
-        builds = [
-            p for p in sorted(tree.files)
-            if p.startswith(module + "/") and p.rsplit("/", 1)[-1] in ("BUILD", "BUILD.bazel") and is_public_path(p)
-        ]
-        for path in builds:
+        for path in public_builds(tree, module):
             targets.extend(package_targets(tree, path))
         sections.append(("Public targets (flags, settings, toolchain types, tools, files)", targets))
         sections.append(("Build features", build_features(tree, resolver, module)))
@@ -847,7 +861,158 @@ def update(root=ROOT):
     with open(os.path.join(root, LIST), "w", encoding="utf-8") as f:
         f.write(render(api, kept))
     print("wrote " + LIST)
-    return check_notes(api, kept)
+    return check_notes(api, kept) + update_api_texts(root, Tree.on_disk(root))
+
+
+# ---------------------------------------------------------------------------
+# <module>/docs/api.txt: the API as lines, which docs/api_release_check.py compares with the last release
+
+API_TEXT = "%s/docs/api.txt"
+API_TEXT_HEADER = """\
+# Public API of {module}, one line per item, without doc text. Written by
+#   python3 -I docs/public_api_test.py --update
+# at the repository root; edit only the output_group lines by hand.
+#
+# - Lines starting with `@` come from the doc extracts of //docs, and
+#   //docs:api_test checks them: rules with their attributes (type, then
+#   default or mandatory), macros and functions with their parameters,
+#   providers with their fields, module extensions with their tags.
+# - `flag` lines are the public flags of the BUILD files, with their defaults.
+# - `output_group` lines name the output groups users read, by rule.
+#
+# A line ending in [experimental], [beta] or [deprecated] has that status
+# (docs/API-STABILITY.md). docs/api_release_check.py compares the file with the
+# last release tag: a line that goes away or changes needs `!` in the title of
+# the commit that removes it, unless it was experimental or beta.
+"""
+OUTPUT_GROUPS_COMMENT = "# Output groups (by hand): output_group <rule or macro> <group>"
+FLAG_KIND = re.compile(r"(_flag|^(bool|int|string|string_list)_setting)$")
+
+
+def one_line(text):
+    return " ".join(text.split())
+
+
+def flag_lines(tree, module):
+    """`flag <label> <kind> default=<value>` of each public flag of a module, sorted."""
+    out = []
+    for path in public_builds(tree, module):
+        text = tree.files[path]
+        for call, kind, status, prefix in public_calls(tree, path):
+            name = keyword(call, "name")
+            if not (kind and FLAG_KIND.search(kind) and isinstance(name, ast.Constant)):
+                continue
+            line = "flag %s:%s %s" % (prefix, name.value, kind)
+            default = keyword(call, "build_setting_default")
+            if default is not None:
+                line += " default=" + one_line(ast.get_source_segment(text, default))
+            out.append(line + (" [%s]" % status if status else ""))
+    return sorted(out)
+
+
+def parse_api_text(text):
+    """{"@": [...], "flag": [...], "output_group": [...], "other": [...]} of an api.txt; comments and blank lines dropped."""
+    parts = {"@": [], "flag": [], "output_group": [], "other": []}
+    for line in text.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        key = "@" if line.startswith("@") else line.split(" ", 1)[0]
+        parts[key if key in parts else "other"].append(line)
+    return parts
+
+
+def render_api_text(module, extract, flags, groups):
+    return "%s\n%s\n\n%s\n\n%s\n%s\n" % (
+        API_TEXT_HEADER.format(module=module),
+        "\n".join(sorted(set(extract))),
+        "\n".join(flags),
+        OUTPUT_GROUPS_COMMENT,
+        "\n".join(sorted(set(groups))),
+    )
+
+
+def output_group_names(tree, module):
+    """The groups a module's .bzl files return: the keywords of `OutputGroupInfo(...)` calls, and in a file
+    that calls it with `**groups`, the string keys it assigns (`groups["x"] = ...`) or writes in a dict."""
+    names = set()
+    for path in tree.files:
+        if not (path.startswith(module + "/") and path.endswith(".bzl")):
+            continue
+        nodes = list(ast.walk(tree.parse(path)))
+        calls = [n for n in nodes if isinstance(n, ast.Call) and call_name(n) == "OutputGroupInfo"]
+        for call in calls:
+            names.update(k.arg for k in call.keywords if k.arg)
+        if any(k.arg is None for call in calls for k in call.keywords):
+            for n in nodes:
+                if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Subscript):
+                    key = n.targets[0].slice
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                        names.add(key.value)
+                elif isinstance(n, ast.Dict):
+                    names.update(k.value for k in n.keys if isinstance(k, ast.Constant) and isinstance(k.value, str))
+    return names
+
+
+def output_group_problems(tree, module, parts):
+    """What is wrong with the output_group lines of an api.txt: an unknown symbol, or a group no rule returns."""
+    symbols = set()
+    for line in parts["@"]:
+        words = line.split(" ")
+        if len(words) >= 3 and not words[2].startswith("["):
+            symbols.add(words[1])
+    groups = output_group_names(tree, module)
+    problems = []
+    for line in parts["output_group"]:
+        words = line.split(" ")
+        if len(words) != 3:
+            problems.append("%s: `%s` is not `output_group <rule or macro> <group>`" % (API_TEXT % module, line))
+            continue
+        if words[1] not in symbols:
+            problems.append("%s: `%s` names %s, which no `@` line lists" % (API_TEXT % module, line, words[1]))
+        if words[2] not in groups:
+            problems.append("%s: `%s` names group %s, which no OutputGroupInfo of %s returns" % (API_TEXT % module, line, words[2], module))
+    return problems + ["%s: `%s` is no known kind of line" % (API_TEXT % module, l) for l in parts["other"]]
+
+
+def bazel_extract_lines(root, module):
+    """The `@` lines, from `bazel run //docs:api_test -- --write=PATH` in the module."""
+    import subprocess
+    import tempfile
+
+    fd, path = tempfile.mkstemp(suffix=".api.txt")
+    os.close(fd)
+    try:
+        subprocess.run(["bazel", "run", "//docs:api_test", "--", "--write=" + path], cwd=os.path.join(root, module), check=True)
+        with open(path, encoding="utf-8") as f:
+            return parse_api_text(f.read())["@"]
+    finally:
+        os.unlink(path)
+
+
+def update_api_texts(root, tree):
+    """Writes <module>/docs/api.txt of both modules, keeping their output_group lines. Returns the problems left."""
+    problems = []
+    for module in MODULES:
+        path = os.path.join(root, API_TEXT % module)
+        old = ""
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                old = f.read()
+        parts = parse_api_text(old)
+        if not old:
+            # //docs:api_test reads the file, so Bazel needs it before the first run.
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(render_api_text(module, [], [], []))
+        try:
+            extract = bazel_extract_lines(root, module)
+        except (OSError, ValueError, __import__("subprocess").CalledProcessError) as e:
+            problems.append("%s: `bazel run //docs:api_test -- --write=PATH` in %s failed: %s" % (API_TEXT % module, module, e))
+            continue
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(render_api_text(module, extract, flag_lines(tree, module), parts["output_group"]))
+        print("wrote " + API_TEXT % module)
+        problems.extend(output_group_problems(tree, module, parse_api_text(render_api_text(module, extract, [], parts["output_group"]))))
+    return problems
 
 
 # ---------------------------------------------------------------------------
@@ -1019,6 +1184,69 @@ class PublicApiListTest(unittest.TestCase):
                 "  python3 -I docs/public_api_test.py --update\n"
                 "and commit %s (see docs/API-STABILITY.md for what a change needs).\n%s" % (LIST, LIST, diff)
             )
+
+
+class ApiTextTest(unittest.TestCase):
+    """<module>/docs/api.txt has the flags of the code and output groups the code returns.
+
+    Its `@` lines are checked by //docs:api_test of the module, which reads the doc extracts.
+    """
+
+    def test_flags_and_layout_are_current(self):
+        tree = Tree.on_disk()
+        for module in MODULES:
+            path = os.path.join(ROOT, API_TEXT % module)
+            self.assertTrue(os.path.exists(path), "%s is missing; run python3 -I docs/public_api_test.py --update" % (API_TEXT % module))
+            with open(path, encoding="utf-8") as f:
+                checked_in = f.read()
+            parts = parse_api_text(checked_in)
+            want = render_api_text(module, parts["@"], flag_lines(tree, module), parts["output_group"])
+            if checked_in != want:
+                import difflib
+
+                diff = "".join(difflib.unified_diff(checked_in.splitlines(True), want.splitlines(True), "checked in", "from the code"))
+                self.fail(
+                    "%s is not current (its flags, order or header). Run\n"
+                    "  python3 -I docs/public_api_test.py --update\n"
+                    "and commit it.\n%s" % (API_TEXT % module, diff)
+                )
+
+    def test_output_groups_are_returned(self):
+        tree = Tree.on_disk()
+        for module in MODULES:
+            with open(os.path.join(ROOT, API_TEXT % module), encoding="utf-8") as f:
+                problems = output_group_problems(tree, module, parse_api_text(f.read()))
+            self.assertEqual([], problems, "\n".join(problems))
+
+
+class ApiTextParserTest(unittest.TestCase):
+    def test_flag_lines(self):
+        tree = Tree(ParserTest.FILES)
+        self.assertEqual(
+            [
+                "flag @rules_dart//dart:exp bool_flag default=False [experimental]",
+                "flag @rules_dart//dart:on bool_flag default=False",
+            ],
+            flag_lines(tree, "rules_dart"),
+        )
+
+    def test_render_parses_back(self):
+        text = render_api_text("rules_dart", ["@b x function", "@a y rule"], ["flag @x//:f bool_flag default=True"], ["output_group y g"])
+        parts = parse_api_text(text)
+        self.assertEqual(["@a y rule", "@b x function"], parts["@"])
+        self.assertEqual(["flag @x//:f bool_flag default=True"], parts["flag"])
+        self.assertEqual(["output_group y g"], parts["output_group"])
+        self.assertEqual(text, render_api_text("rules_dart", parts["@"], parts["flag"], parts["output_group"]))
+
+    def test_output_group_problems(self):
+        files = dict(ParserTest.FILES)
+        files["rules_dart/dart/private/groups.bzl"] = "def _impl(ctx):\n    return [OutputGroupInfo(snapshot = depset())]\n"
+        tree = Tree(files)
+        parts = parse_api_text("@rules_dart//dart:defs.bzl lib function\noutput_group lib snapshot\noutput_group lib nope\noutput_group gone snapshot\n")
+        problems = output_group_problems(tree, "rules_dart", parts)
+        self.assertEqual(2, len(problems), problems)
+        self.assertIn("group nope", problems[0])
+        self.assertIn("names gone", problems[1])
 
 
 def main(argv):

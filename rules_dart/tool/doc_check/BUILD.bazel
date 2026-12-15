@@ -9,6 +9,7 @@ exports_files(
         "allowlist.txt",
         "shared_phrasings.txt",
         "stardoc_output.proto",
+        "test/api_text_runner.dart",
         "test/doc_check_runner.dart",
     ],
     visibility = [
