@@ -134,26 +134,32 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # `launch`: the job starts the app after its build (app.yaml, `launch`).
           - app: wonderous
             host: linux
             runner: ubuntu-latest
             android: true
+            launch: true
           - app: wonderous
             host: macos
             runner: macos-latest
             android: false
+            launch: true
           - app: devtools
             host: linux
             runner: ubuntu-latest
             android: false
+            launch: false
           - app: zulip
             host: linux
             runner: ubuntu-latest
             android: true
+            launch: true
           - app: zulip
             host: macos
             runner: macos-latest
             android: false
+            launch: true
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -162,6 +168,10 @@ jobs:
         with:
           name: real-apps-archives
           path: ${{ runner.temp }}/archives
+      # The build and the launch together keep the app's workspace, the pinned emulator and an
+      # AVD on the disk of one hosted runner.
+      - uses: ./rules_flutter/.github/actions/free-disk
+        if: matrix.launch && matrix.host == 'linux'
       - uses: ./rules_flutter/.github/actions/android-ndk
         with:
           when: ${{ matrix.android && 'now' || 'never' }}
@@ -187,7 +197,12 @@ jobs:
             echo "common --repo_env=ANDROID_NDK_HOME=$ndk"
           } >> ~/.bazelrc
       - name: Build ${{ matrix.app }} on ${{ matrix.host }}
+        id: build
         working-directory: rules_flutter
+        env:
+          # The launch below builds the app again in the same staged workspace and output base,
+          # from their cache: the e2e runner keeps them here instead of deleting them.
+          E2E_KEEP_ROOT: ${{ matrix.launch && format('{0}/keep', runner.temp) || '' }}
         run: >-
           bazel run //tools/real_apps -- ${{ matrix.app }}
           --archives="$RUNNER_TEMP/archives"
@@ -199,6 +214,44 @@ jobs:
         with:
           name: real-apps-report-${{ matrix.app }}-${{ matrix.host }}
           path: ${{ runner.temp }}/report/
+          if-no-files-found: ignore
+          retention-days: 30
+      # Step 4 of a release candidate (RELEASING.md): start the app and look at its first screen.
+      # Android: the release APK in the pinned headless emulator of flutter_integration_test
+      # (x86_64 API 35 `aosp_atd`, with KVM, as Flutter CI's integration_android boots it), from
+      # this checkout's own rules_flutter. iOS: the debug simulator build in a simulator of the
+      # job's own. Each app is started where its build left it; a build command that failed (a
+      # known failure too) skips its launch with a notice.
+      - name: Enable KVM
+        if: matrix.launch && matrix.host == 'linux' && !cancelled() && steps.build.outcome != 'skipped'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: The pinned Android emulator
+        if: matrix.launch && matrix.host == 'linux' && !cancelled() && steps.build.outcome != 'skipped'
+        working-directory: rules_flutter
+        run: |
+          bazel build @flutter_android_headless_runtime//:all_files
+          emulator="$(bazel cquery --output=files @flutter_android_headless_runtime//:sdk/emulator/emulator)"
+          echo "ANDROID_RUNTIME=$(bazel info output_base)/${emulator%/sdk/emulator/emulator}" >> "$GITHUB_ENV"
+      - name: Start ${{ matrix.app }} on ${{ matrix.host }} and take its first screen
+        if: matrix.launch && !cancelled() && steps.build.outcome != 'skipped'
+        working-directory: rules_flutter
+        run: >-
+          bazel run //tools/real_apps -- launch ${{ matrix.app }}
+          --host=${{ matrix.host }}
+          --work="$RUNNER_TEMP/real_app"
+          --keep="$RUNNER_TEMP/keep"
+          --shots="$RUNNER_TEMP/launch/${{ matrix.app }}-${{ matrix.host }}"
+          --build-report="$RUNNER_TEMP/report/${{ matrix.app }}-${{ matrix.host }}.json"
+          ${ANDROID_RUNTIME:+--android-runtime="$ANDROID_RUNTIME"}
+      # The pictures of the first screens, the device logs and launch.json; never the app.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && matrix.launch
+        with:
+          name: real-apps-launch-${{ matrix.app }}-${{ matrix.host }}
+          path: ${{ runner.temp }}/launch/
           if-no-files-found: ignore
           retention-days: 30
 

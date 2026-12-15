@@ -102,6 +102,47 @@ which no other workflow restores, never for `main`. Every command of `e2e.yaml` 
 failure is matched against the known failures with its own command's output only. The issue quotes the end of the
 output in a code block it cannot leave, with mentions and links broken.
 
+## Starting the apps
+
+After its build the gate starts each app that has a `launch` list in its `app.yaml` and looks at its first screen: step 4
+of a release candidate ([RELEASING.md](../RELEASING.md), "Release candidate"). Wonderous and Zulip have one.
+
+```yaml
+launch:
+  - device: android_emulator            # on Linux: the pinned headless emulator, with KVM
+    target: //:android_release_apk
+    flags: [--config=android]           # the build's flags, so the launch builds from its cache
+    id: com.zulipmobile
+    built_by: android release apk and app bundle, checked
+  - device: ios_simulator               # on macOS: a simulator of the job's own
+    target: //:ios
+    flags: [-c, dbg, --ios_multi_cpus=sim_arm64]
+    id: org.zulip.Zulip
+```
+
+- **Android.** The release APK starts in the emulator that `flutter_integration_test` boots: x86_64, API 35 `aosp_atd`,
+  with the same AVD (`launch_test` compares them). It comes from the `@flutter_android_headless_runtime` of the gate's
+  own checkout. The first screen counts when the app's process runs, its activity has a `SurfaceView` (Flutter has
+  attached), and the screen is not blank, 10 seconds after the start or later.
+- **iOS.** The simulator runs debug builds only, so the launch builds the app with `-c dbg` for the simulator, in a
+  simulator it creates on the newest iOS runtime and deletes after. The first screen counts when the app has logged
+  where its Dart VM service listens (Dart runs) and the screen is not blank.
+- **Blank.** One color covers 97% or more of the screen without its top and bottom 8% (the system's bars), or it has
+  fewer than 8 colors. A splash with a small logo is blank.
+- The app must still run 5 seconds after its first screen. It has 150 seconds in all.
+
+`built_by` names the `e2e.yaml` command that builds the target already. When that command failed, the launch is skipped
+with a notice: a known failure is reported by the build, not twice. Without `built_by` the launch builds the target
+itself, and its failure is the launch's.
+
+The launch builds where the build left the app: the job runs the build with `E2E_KEEP_ROOT`, which keeps the staged
+workspace and its output base, and then
+`bazel run //tools/real_apps -- launch <app> --work=<dir> --keep=<dir> --shots=<dir> --build-report=<file>`
+(`--android-runtime=<dir>` on Linux). The artifact `real-apps-launch-<app>-<host>` holds the picture of each first
+screen (`<app>-<device>.png`), the device's log (logcat, or the app's log lines on iOS), and `launch.json` with each
+result. Look at the pictures: the check tells a drawn screen from a blank one, not the right screen from a wrong one.
+Nothing of the app is uploaded. A launch that fails makes the job red.
+
 ## Updating an app
 
 Every three months or so, move `commit` (and `version`) to the app's newest commit that the default Flutter release

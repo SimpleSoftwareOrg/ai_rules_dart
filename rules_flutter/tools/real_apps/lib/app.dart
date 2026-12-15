@@ -25,7 +25,49 @@ const Set<String> _rootKeys = {
   'hosts',
   'pub_get',
   'known_failures',
+  'launch',
 };
+
+const Set<String> _launchKeys = {'device', 'target', 'flags', 'id', 'built_by'};
+
+/// The devices an app is started on, and the host each runs on.
+const Map<String, String> launchDevices = {
+  'android_emulator': 'linux',
+  'ios_simulator': 'macos',
+};
+
+/// An app the gate starts after its build, on one device, to see its first
+/// screen (RELEASING.md, "Release candidate", step 4).
+class LaunchTarget {
+  /// Creates a [LaunchTarget].
+  const LaunchTarget({
+    required this.device,
+    required this.target,
+    required this.flags,
+    required this.id,
+    this.builtBy,
+  });
+
+  /// `android_emulator` or `ios_simulator`: a key of [launchDevices].
+  final String device;
+
+  /// The label that builds the app: an APK for the emulator, an `.ipa` of a
+  /// simulator build for the simulator.
+  final String target;
+
+  /// The Bazel flags of the build (`-c dbg`, `--config=android`, ...).
+  final List<String> flags;
+
+  /// The application id or bundle id.
+  final String id;
+
+  /// The `e2e.yaml` command that builds [target] already, if one does: when
+  /// it failed, as a known failure or not, the app is not started.
+  final String? builtBy;
+
+  /// The host the device runs on.
+  String get host => launchDevices[device]!;
+}
 
 const Set<String> _knownFailureKeys = {'command', 'output_contains', 'issue'};
 
@@ -70,6 +112,7 @@ class RealApp {
     required this.hosts,
     required this.pubGet,
     required this.knownFailures,
+    this.launch = const [],
   });
 
   /// The directory name under `real_apps/`.
@@ -104,6 +147,9 @@ class RealApp {
 
   /// The failures the app is known to have.
   final List<KnownFailure> knownFailures;
+
+  /// The apps the gate starts after the build.
+  final List<LaunchTarget> launch;
 
   /// The overlay, the files the gate adds to the app.
   String get overlay => p.join(directory, 'overlay');
@@ -168,6 +214,7 @@ RealApp loadRealApp(String appsDir, String name) {
     hosts: hosts,
     pubGet: doc['pub_get'] == null ? const [] : _strings(doc, 'pub_get', path),
     knownFailures: _knownFailures(doc['known_failures'], path),
+    launch: _launch(doc['launch'], path),
   );
   if (!Directory(app.overlay).existsSync()) {
     throw RealAppException('$path: no overlay/ beside it');
@@ -175,6 +222,20 @@ RealApp loadRealApp(String appsDir, String name) {
   final Set<String> commands = loadE2eSpec(
     app.spec,
   ).commands.map((c) => c.name).toSet();
+  for (final LaunchTarget launch in app.launch) {
+    if (!hosts.contains(launch.host)) {
+      throw RealAppException(
+        '$path: launch on ${launch.device} needs the host ${launch.host} in '
+        'hosts',
+      );
+    }
+    final String? builtBy = launch.builtBy;
+    if (builtBy != null && !commands.contains(builtBy)) {
+      throw RealAppException(
+        '$path: launch: built_by "$builtBy" is no command of e2e.yaml',
+      );
+    }
+  }
   for (final KnownFailure known in app.knownFailures) {
     if (!commands.contains(known.command)) {
       throw RealAppException(
@@ -234,6 +295,48 @@ List<KnownFailure> _knownFailures(Object? raw, String path) {
         command: _string(item, 'command', path),
         outputContains: texts,
         issue: issue,
+      ),
+    );
+  }
+  return result;
+}
+
+List<LaunchTarget> _launch(Object? raw, String path) {
+  if (raw == null) return const [];
+  if (raw is! YamlList) throw RealAppException('$path: launch must be a list');
+  final result = <LaunchTarget>[];
+  for (final Object? item in raw) {
+    if (item is! YamlMap) {
+      throw RealAppException('$path: a launch entry must be a map');
+    }
+    for (final Object? key in item.keys) {
+      if (!_launchKeys.contains(key)) {
+        throw RealAppException('$path: launch: unknown key "$key"');
+      }
+    }
+    final String device = _string(item, 'device', path);
+    if (!launchDevices.containsKey(device)) {
+      throw RealAppException(
+        '$path: launch: device must be one of '
+        '${launchDevices.keys.join(', ')}, not "$device"',
+      );
+    }
+    if (result.any((l) => l.device == device)) {
+      throw RealAppException('$path: launch: $device twice');
+    }
+    final String target = _string(item, 'target', path);
+    if (!target.startsWith('//')) {
+      throw RealAppException('$path: launch: target "$target" is not //...');
+    }
+    result.add(
+      LaunchTarget(
+        device: device,
+        target: target,
+        flags: item['flags'] == null ? const [] : _strings(item, 'flags', path),
+        id: _string(item, 'id', path),
+        builtBy: item['built_by'] == null
+            ? null
+            : _string(item, 'built_by', path),
       ),
     );
   }
