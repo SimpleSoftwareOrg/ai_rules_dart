@@ -98,6 +98,8 @@ class CoverageConfig {
   /// writes the URI it chose to [serviceInfoPath], holds every isolate at exit
   /// until it has been collected, and records branch coverage.
   List<String> get vmFlags => [
+    // The VM's built-in service, which needs no SDK snapshot beside the VM.
+    '--disable-experimental-vm-service',
     '--pause-isolates-on-exit',
     '--enable-vm-service=0',
     '--branch-coverage',
