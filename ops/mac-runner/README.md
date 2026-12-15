@@ -102,7 +102,11 @@ Before anybody else goes on the list, the runners need a user without credential
 2. Stop both runner services, move the runner folders, their state folders (home, tmp, hooks)
    to a place that user owns, and register the LaunchAgents in that user's GUI session
    (`install.sh` run as that user; simulators need a logged-in session, so automatic login moves
-   to that user or the runners use `launchctl asuser`).
+   to that user or the runners use `launchctl asuser`). The heartbeat reads `allow-actors` and
+   both `separate-user` markers under `/Volumes/SSD/gh-runner` unless told otherwise: `install.sh`
+   must then write the new paths into the heartbeat's plist (`EnvironmentVariables`
+   `AI_RULES_ALLOW_ACTORS` and `AI_RULES_MARKERS`); otherwise it publishes Mivr only, or `none` once
+   the old `allow-actors` is gone.
 3. Make the runner folders, `.env`, `.credentials`, the hooks with `allow-actors` and
    `allow-refs`, and the plists owned by root and not writable by that user; give the user write
    access only to its home, tmp and the jobs' work folders.
