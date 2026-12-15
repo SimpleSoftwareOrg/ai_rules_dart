@@ -29,7 +29,9 @@ load(
     _EXECUTABLE_DEFINES_SETTING = "EXECUTABLE_DEFINES_SETTING",
     _OPTLAB_HUB_KEYS = "OPTLAB_HUB_KEYS",
     _READ_ENV_ATTRS = "READ_ENV_ATTRS",
+    _TEST_ENV_KEYS_ATTR = "TEST_ENV_KEYS_ATTR",
     _canonical_dart_defines = "canonical_dart_defines",
+    _entry_env_keys = "entry_env_keys",
     _executable_dart_defines = "executable_dart_defines",
     _executable_defines_settings = "executable_defines_settings",
     _executable_defines_transition = "executable_defines_transition",
@@ -318,6 +320,8 @@ executable_defines_transition = _executable_defines_transition
 native_defines_reset = _native_defines_reset
 read_env = _read_env
 READ_ENV_ATTRS = _READ_ENV_ATTRS
+TEST_ENV_KEYS_ATTR = _TEST_ENV_KEYS_ATTR
+entry_env_keys = _entry_env_keys
 OPTLAB_HUB_KEYS = _OPTLAB_HUB_KEYS
 
 # Directory assembly: copy a package whose hand-written and generated files

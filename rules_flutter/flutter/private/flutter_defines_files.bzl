@@ -25,6 +25,7 @@ load(
     "EXECUTABLE_DEFINES_FILE_SETTING",
     "EXECUTABLE_DEFINES_SETTING",
     "canonical_dart_defines",
+    "entry_env_keys",
     "executable_dart_defines",
     "executable_defines_settings",
 )
@@ -393,10 +394,12 @@ def entry_dart_env(ctx):
     dart_defines = getattr(ctx.attr, "dart_defines", None)
     if type(dart_defines) == "list":
         dart_defines = dart_defines[0] if dart_defines else None
-    return struct(
-        defines = own_dart_env(ctx.attr.defines, flavor) + _global_extra_defines(ctx),
-        flagfile = dart_defines[DartDefinesInfo].flagfile if dart_defines != None else None,
-    )
+    flagfile = dart_defines[DartDefinesInfo].flagfile if dart_defines != None else None
+    defines = own_dart_env(ctx.attr.defines, flavor) + _global_extra_defines(ctx)
+    if flagfile == None:
+        # A test that states the keys its sources and closure read compiles its entry with only those.
+        defines = entry_env_keys(defines, getattr(ctx.attr, "env_keys", None))
+    return struct(defines = defines, flagfile = flagfile)
 
 def module_dart_env(ctx):
     """The environment a dependency module compiles with, from its configuration.

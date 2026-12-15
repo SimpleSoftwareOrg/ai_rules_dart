@@ -51,6 +51,7 @@ load(
     "@rules_dart//dart:utils.bzl",
     "MODULAR_KERNEL_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
+    "TEST_ENV_KEYS_ATTR",
     "dart_analyzable_info_with_package",
     "dart_package_identity",
     "derive_lib_root",
@@ -541,6 +542,7 @@ _TEST_ATTRS.update(PLATFORM_CONSTRAINT_ATTRS)
 _TEST_ATTRS.update(FLUTTER_CODE_ASSETS_ATTRS)
 _TEST_ATTRS.update(MODULAR_KERNEL_ATTRS)
 _TEST_ATTRS.update(LAYERING_CHECK_ATTRS)
+_TEST_ATTRS.update(TEST_ENV_KEYS_ATTR)
 _TEST_ATTRS["_library_tags_tool"] = LIBRARY_TAGS_TOOL_ATTR
 _TEST_ATTRS["_tool"] = attr.label(
     doc = "The test runner binary that hosts the `package:test` protocol " +

@@ -1,66 +1,78 @@
 #!/usr/bin/env bash
-# #786 for workspace packages, on H37's 301-package workspace: every test has `defines = ["API=..."]`, and one mid package
-# (mid59) reads API, so 14 libraries have it in their closure. Both workspaces on this branch's rules (#786's prototype):
-# A: workspace libraries keep env_keys "*" (as #786 was filed); B: each library states its env_keys as Gazelle or a project
-# scan would write them. Then (task 5) on A: a new unused public function in core0, twice: which tests ran with which
-# inputs changed, and which kernel spawns ended with the same bytes.
+# Task 1: the 300 test entry modules that still recompile after a new define value, on H47's 301-package workspace (every
+# test has `defines = ["API=..."]`, mid59 reads API: 14 libraries have it in their closure), plus a chain of 20 pure-Dart
+# packages with a dart_test each (d15 reads API: 5 of 20). All arms have #786's prototype with workspace env_keys.
+#   A: tests without env_keys (#786 + its workspace comment, as filed)
+#   B: tests state env_keys too (this branch: the entry compiles with only those of its defines)
+#   C: tests without env_keys, rules with lane 1's #787 + #807 (defines in the closure file, unread -> unused input)
 set -euo pipefail
-sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which two workspaces would share
-export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" SMOKE_LIMIT=400 SECTION_LIMIT=1000
+sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which three workspaces would share
+export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" SMOKE_LIMIT=600 SECTION_LIMIT=900
 . "$L/sections.sh"
 say() { tee -a "$S"; }
-check() {
-  python3 -m py_compile "$L/scale.py" "$L/count.py" "$L/tests_why.py"
-  python3 "$AB" --name smoke_ab --pairs 2 --warmup 0 --a true --b true > /dev/null
-  python3 "$L/scale.py" "$T/ws_a" "$HEAD" --define API=1 --reader mid59 | say
-  python3 "$L/scale.py" "$T/ws_b" "$HEAD" --define API=1 --reader mid59 --env-keys
-  local v; for v in a b; do cd "$T/ws_$v"; last 1 bazel build --nobuild //packages/...; done
-}
-first() {
-  local v; for v in a b; do
-    cd "$T/ws_$v"; local s=$SECONDS
-    last 3 bazel test //packages/... --test_output=errors
-    echo "$v: clean build and test of 300 tests $((SECONDS - s)) s; $(grep -ho 'tests="[0-9]*" failures="[0-9]*"' bazel-testlogs/packages/*/*/test.xml | sort | uniq -c | tr '\n' ' ')" | say
-  done
-}
-value() { # WORKSPACE [VALUE]: another value of API in every test
-  local n="${2:-$RANDOM$RANDOM}"; sed -i "s/defines = \[\"API=[^\"]*\"\]/defines = [\"API=$n\"]/" "$1"/packages/*/BUILD.bazel
+value() { # GLOB [VALUE]: another value of API in every test of the BUILD files GLOB names
+  local n="${2:-$RANDOM$RANDOM}"; sed -i "s/defines = \[\"API=[^\"]*\"\]/defines = [\"API=$n\"]/" $1
 }
 export -f value
-same() { # VALUE: the 300 test kernels of A and B, byte for byte
-  local v n=0 d=0 f; for v in a b; do value "$T/ws_$v" "$1"; (cd "$T/ws_$v" && last 1 bazel build //packages/...); done
-  for f in "$T"/ws_a/bazel-bin/packages/*/t0_test.dill; do n=$((n + 1)); cmp -s "$f" "${f/ws_a/ws_b}" || { d=$((d + 1)); echo "differs: $f"; }; done
-  echo "API=$1: $n test kernels (each its entry linked with its closure's modules), $d differ between A and B" | say
-  [ "$n" = 300 ] && [ "$d" = 0 ]
+rc() { printf 'common --repository_cache=%s/repo\nbuild --disk_cache=%s/dc\n' "$T" "$T" > "$1/.bazelrc.user"; }
+check() {
+  python3 -m py_compile "$L/scale.py" "$L/count.py" "$L/multi.py"
+  python3 "$L/multi.py" smoke_multi 1 "x||true" "y||true" > /dev/null
+  python3 "$L/scale.py" "$T/ws_a" "$HEAD" --define API=1 --reader mid59 --env-keys --dart 20 | say
+  python3 "$L/scale.py" "$T/ws_b" "$HEAD" --define API=1 --reader mid59 --env-keys --test-env-keys --dart 20
+  rc "$T/ws_a"; rc "$T/ws_b"
+  local v; for v in a b; do cd "$T/ws_$v"; last 1 bazel build --nobuild //packages/... //dart/...; done
 }
-spawns() {
-  local v; for v in a b; do
-    cd "$T/ws_$v"; value "$T/ws_$v"
-    last 3 bazel test //packages/... --execution_log_json_file="$T/x.json"; python3 "$L/count.py" "$v: a new value of API in every test" "$T/x.json" | say
+c_ready() { # C's rules: this tree plus lane 1's patch (#787 + #807, rules only)
+  mkdir -p "$T/rules_c"; cp -a "$HEAD/rules_dart" "$HEAD/rules_flutter" "$T/rules_c/"
+  (cd "$T/rules_c" && git apply --verbose "$L/l1.patch" 2>&1 | tail -3)
+  python3 "$L/scale.py" "$T/ws_c" "$T/rules_c" --define API=1 --reader mid59 --env-keys --dart 20 > /dev/null
+  rc "$T/ws_c"; cd "$T/ws_c"; last 1 bazel build --nobuild //packages/... //dart/...
+}
+arms() { echo a b; [ -e "$T/c.ok" ] && echo c || true; }
+first() {
+  local v; for v in $(arms); do
+    cd "$T/ws_$v"; local s=$SECONDS
+    last 3 bazel test //packages/... //dart/... --test_output=errors
+    echo "$v: first build and test of 320 tests $((SECONDS - s)) s (shared disk cache: B takes A's); $(grep -ho 'tests="[0-9]*" failures="[0-9]*"' bazel-testlogs/packages/*/*/test.xml | sort | uniq -c | tr '\n' ' '); dart: $(ls bazel-testlogs/dart/*/t_test/test.log | wc -l) logs" | say
   done
-  same 7; same 12345
+}
+spawns() { # a new value of API in the 300 Flutter tests: what runs
+  local v; for v in $(arms); do
+    cd "$T/ws_$v"; value "packages/*/BUILD.bazel"
+    last 3 bazel test //packages/... --execution_log_json_file="$T/x_$v.json"; python3 "$L/count.py" "$v: new API value, 300 flutter_test" "$T/x_$v.json" | say
+  done
+}
+dart() { # the same for the 20 dart_test
+  local v; for v in $(arms); do
+    cd "$T/ws_$v"; value "dart/*/BUILD.bazel"
+    last 3 bazel test //dart/... --execution_log_json_file="$T/d_$v.json"; python3 "$L/count.py" "$v: new API value, 20 dart_test" "$T/d_$v.json" | say
+  done
 }
 timing() {
-  python3 "$AB" --name all_300_tests_after_a_new_value --pairs 5 --warmup 0 --prep-a "value $T/ws_a" --prep-b "value $T/ws_b" \
-    --a "cd $T/ws_a && bazel test //packages/..." --b "cd $T/ws_b && bazel test //packages/..."
+  local specs=() v
+  for v in $(arms); do specs+=("$v|value '$T/ws_$v/packages/*/BUILD.bazel'|cd $T/ws_$v && bazel test //packages/..."); done
+  python3 "$L/multi.py" all_300_tests_after_a_new_value 5 "${specs[@]}"
 }
-analysis() {
-  python3 "$AB" --name analysis_301_packages --pairs 8 --warmup 1 --a "cd $T/ws_a && bazel build --nobuild --define=n=\$RANDOM\$RANDOM //packages/..." --b "cd $T/ws_b && bazel build --nobuild --define=n=\$RANDOM\$RANDOM //packages/..."
-}
-unused() { # task 5, on A: a new unused public function in core0, twice
-  cd "$T/ws_a"; local i
-  for i in 1 2; do
-    echo "int unused$RANDOM$i() => 1;" >> packages/core0/lib/src/f4.dart
-    local s=$SECONDS; last 2 bazel test //packages/... --execution_log_json_file="$T/u$i.json"
-    echo "new unused public function in core0 ($i): $((SECONDS - s)) s" | say; python3 "$L/count.py" "  spawns" "$T/u$i.json" | say
+same() { # two values in every arm; every test kernel of B and C against A's, byte for byte
+  local x v n d f
+  for x in 7 12345; do
+    for v in $(arms); do value "$T/ws_$v/packages/*/BUILD.bazel" "$x"; value "$T/ws_$v/dart/*/BUILD.bazel" "$x"; (cd "$T/ws_$v" && last 1 bazel test //packages/... //dart/...); done
+    for v in $(arms); do
+      [ "$v" = a ] && continue; n=0; d=0
+      while read -r f; do n=$((n + 1)); cmp -s "$f" "${f/ws_a/ws_$v}" || { d=$((d + 1)); echo "differs: $f"; }; done < <(find -L "$T/ws_a/bazel-bin/packages" "$T/ws_a/bazel-bin/dart" -maxdepth 2 -name '*.dill' | sort)
+      echo "API=$x: $n test kernels of A (300 Flutter, Dart ones), $d differ in $v" | say
+      [ "$d" = 0 ]
+    done
   done
-  python3 "$L/tests_why.py" "second unused function against the first" "$T/u1.json" "$T/u2.json" | say
 }
 smoke check
+section c_ready c_ready
+case "$SECTIONS_PASSED" in *" c_ready "*) touch "$T/c.ok" ;; esac
 section first first
 section spawns spawns first
+section dart dart first
 section timing timing first
-section unused unused first
-section analysis analysis first
-for v in a b; do (cd "$T/ws_$v" && bazel shutdown) || true; done
+section same same first
+for v in a b c; do (cd "$T/ws_$v" 2> /dev/null && bazel shutdown) || true; done
 finish

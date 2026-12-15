@@ -8,6 +8,7 @@ import argparse, json, os, random, subprocess, sys
 p = argparse.ArgumentParser(); p.add_argument("out"); p.add_argument("repo")
 for k, d in (("core", 10), ("mid", 60), ("leaf", 230), ("tests", 1)): p.add_argument("--" + k, type=int, default=d)
 p.add_argument("--define", default=""); p.add_argument("--reader", default=""); p.add_argument("--env-keys", action="store_true")
+p.add_argument("--test-env-keys", action="store_true"); p.add_argument("--dart", type=int, default=0); p.add_argument("--dart-reader", type=int, default=15)
 a = p.parse_args(); out = os.path.abspath(a.out); rnd = random.Random(7)
 subprocess.run([sys.executable, os.path.dirname(os.path.abspath(__file__)) + "/gen.py", out, a.repo, "--packages", "1"], check=True)
 def w(path, text):
@@ -51,6 +52,7 @@ flutter_library(
 {env})
 '''
     defines = ("    defines = [%s],\n" % json.dumps(a.define)) if a.define else ""
+    if a.test_env_keys: defines += "    env_keys = %s,\n" % json.dumps(keys[n])
     for t in range(a.tests):
         w(f"packages/{n}/test/t{t}_test.dart", f'''import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -73,4 +75,33 @@ flutter_test(
 )
 '''
     w(f"packages/{n}/BUILD.bazel", build.replace("[, ", "["))
+# --dart N: a chain of N pure-Dart packages (dK uses dK-1), dK of --dart-reader reads KEY; a plain dart_test each with the define
+dkeys = []
+for k in range(a.dart):
+    own = KEY and k == a.dart_reader
+    dkeys.append(sorted(set(([KEY] if own else []) + (dkeys[k - 1] if k else []))))
+    reads = "  t += const String.fromEnvironment('%s').length;\n" % KEY if own else ""
+    dep = f"import 'package:d{k - 1}/d{k - 1}.dart';\n" if k else ""
+    w(f"dart/d{k}/lib/d{k}.dart", dep + f"int vd{k}() {{\n  var t = {k + 1};\n" + reads + (f"  t += vd{k - 1}();\n" if k else "") + "  return t;\n}\n")
+    w(f"dart/d{k}/test/t_test.dart", f"import 'package:d{k}/d{k}.dart';\n\nvoid main() {{\n  if (vd{k}() <= 0) throw StateError('vd{k}');\n}}\n")
+    lenv = ("    env_keys = %s,\n" % json.dumps(dkeys[k])) if a.env_keys else ""
+    tenv = ("    env_keys = %s,\n" % json.dumps(dkeys[k])) if a.test_env_keys else ""
+    tdef = ("    defines = [%s],\n" % json.dumps(a.define)) if a.define else ""
+    w(f"dart/d{k}/BUILD.bazel", f'''load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
+
+dart_library(
+    name = "d{k}",
+    srcs = ["lib/d{k}.dart"],
+    package_name = "d{k}",
+    visibility = ["//visibility:public"],
+    deps = [{'"//dart/d%d"' % (k - 1) if k else ""}],
+{lenv})
+
+dart_test(
+    name = "t_test",
+    size = "small",
+    main = "test/t_test.dart",
+{tdef}{tenv}    deps = [":d{k}"],
+)
+''')
 if KEY: print(f"{len(readers)} of {len(keys)} libraries have {KEY} in their closure (the reader {a.reader} and the ones above it)")

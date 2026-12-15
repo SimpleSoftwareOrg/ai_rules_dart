@@ -330,6 +330,31 @@ READ_ENV_ATTRS = {
     ),
 }
 
+def entry_env_keys(defines, env_keys):
+    """The defines an executable's own entry module compiles with: those its sources and its closure read.
+
+    The entry of a test or binary is compiled in the executable's own configuration, so its defines are arguments
+    of that one action: a key the entry reads nothing of would still rerun it for every new value. `env_keys` (the
+    keys of the entry's own sources and of every library below it) keeps the others out; `*` (or no attribute) keeps all.
+
+    Args:
+        defines: The `KEY=value` defines of the entry.
+        env_keys: The executable's `env_keys` attribute, or None.
+
+    Returns:
+        The defines to compile the entry with.
+    """
+    if env_keys == None or "*" in env_keys:
+        return defines
+    return [d for d in defines if d.partition("=")[0] in env_keys]
+
+TEST_ENV_KEYS_ATTR = {
+    "env_keys": attr.string_list(
+        doc = "The Dart environment keys the test's own sources and its closure read; `*` for not known. The test's entry compiles with only these of its defines.",
+        default = ["*"],
+    ),
+}
+
 # OPTLAB prototype: a fixed list for every package of a Flutter hub. For real, the repository rule of a package
 # scans its sources and adds the keys of its dependencies' repositories.
 OPTLAB_HUB_KEYS = [

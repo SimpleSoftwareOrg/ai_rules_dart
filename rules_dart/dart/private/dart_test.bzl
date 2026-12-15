@@ -15,6 +15,8 @@ load(
     "//dart/private:build_settings.bzl",
     "EXTRA_DART_DEFINES_ATTR",
     "REFUSED_DART_LIBRARIES_ATTR",
+    "TEST_ENV_KEYS_ATTR",
+    "entry_env_keys",
     "executable_defines_transition",
 )
 load(
@@ -339,7 +341,7 @@ def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, use_
         dill,
         kernel_compile_settings(product = False),
         kernel_link_options(use_base_dill = use_base_dill),
-        own_defines = ctx.attr.defines,
+        own_defines = entry_env_keys(ctx.attr.defines, ctx.attr.env_keys),
         native_assets = native_assets_yaml,
     )
     return struct(dill = dill, base_dill = base_dill, runtime_libs = runtime_libs)
@@ -529,7 +531,7 @@ custom executor) without loading their native libraries at runtime: no build hoo
         doc = "Allowlist target permitting the Starlark function transition this rule applies. Defaults to `@bazel_tools//tools/allowlists/function_transition_allowlist`.",
         default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
     ),
-} | _TEST_COMMON_ATTRS
+} | _TEST_COMMON_ATTRS | TEST_ENV_KEYS_ATTR
 
 dart_test = rule(
     implementation = _dart_test_impl,
