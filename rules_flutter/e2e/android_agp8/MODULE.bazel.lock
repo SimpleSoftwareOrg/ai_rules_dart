@@ -583,6 +583,228 @@
     }
   },
   "facts": {
+    "@@ai_rules_flutter+//flutter:extensions.bzl%flutter": {
+      "pub.plan.v1/hosted/async/2.13.1/e2eb0491ba5ddb6177742d2da23904574082139b07c1e33b8503b9f46f3e1a37/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/async-2.13.1.tar.gz",
+        "deps": [
+          "collection",
+          "meta"
+        ],
+        "sdk": "^3.4.0"
+      },
+      "pub.plan.v1/hosted/boolean_selector/2.1.2/8aab1771e1243a5063b8b0ff68042d67334e3feab9e95b9490f9a6ebf73b42ea/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/boolean_selector-2.1.2.tar.gz",
+        "deps": [
+          "source_span",
+          "string_scanner"
+        ],
+        "sdk": "^3.1.0"
+      },
+      "pub.plan.v1/hosted/characters/1.4.1/faf38497bda5ead2a8c7615f4f7939df04333478bf32e4173fcb06d428b5716b/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/characters-1.4.1.tar.gz",
+        "deps": [],
+        "sdk": "^3.4.0"
+      },
+      "pub.plan.v1/hosted/clock/1.1.3/e51d50bca3217c9a9fa2b41a30e4a38971133f5f9ec7a3d57bae095007f1d28e/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/clock-1.1.3.tar.gz",
+        "deps": [],
+        "sdk": "^3.4.0"
+      },
+      "pub.plan.v1/hosted/collection/1.19.1/2f5709ae4d3d59dd8f7cd309b4e023046b57d8a6c82130785d2b0e5868084e76/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/collection-1.19.1.tar.gz",
+        "deps": [],
+        "sdk": "^3.4.0"
+      },
+      "pub.plan.v1/hosted/cupertino_icons/1.0.9/41e005c33bd814be4d3096aff55b1908d419fde52ca656c8c47719ec745873cd/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/cupertino_icons-1.0.9.tar.gz",
+        "deps": [],
+        "sdk": "^3.9.0"
+      },
+      "pub.plan.v1/hosted/fake_async/1.3.3/5368f224a74523e8d2e7399ea1638b37aecfca824a3cc4dfdf77bf1fa905ac44/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/fake_async-1.3.3.tar.gz",
+        "deps": [
+          "clock",
+          "collection"
+        ],
+        "sdk": "^3.3.0"
+      },
+      "pub.plan.v1/hosted/file/7.0.1/a3b4f84adafef897088c160faf7dfffb7696046cb13ae90b508c2cbc95d3b8d4/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/file-7.0.1.tar.gz",
+        "deps": [
+          "meta",
+          "path"
+        ],
+        "sdk": "^3.0.0"
+      },
+      "pub.plan.v1/hosted/flutter_lints/6.0.0/3105dc8492f6183fb076ccf1f351ac3d60564bff92e20bfc4af9cc1651f4e7e1/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/flutter_lints-6.0.0.tar.gz",
+        "deps": [
+          "lints"
+        ],
+        "sdk": "^3.8.0"
+      },
+      "pub.plan.v1/hosted/leak_tracker/11.0.2/33e2e26bdd85a0112ec15400c8cbffea70d0f9c3407491f672a2fad47915e2de/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/leak_tracker-11.0.2.tar.gz",
+        "deps": [
+          "clock",
+          "collection",
+          "meta",
+          "path",
+          "vm_service"
+        ],
+        "sdk": "^3.2.0"
+      },
+      "pub.plan.v1/hosted/leak_tracker_flutter_testing/3.0.10/1dbc140bb5a23c75ea9c4811222756104fbcd1a27173f0c34ca01e16bea473c1/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/leak_tracker_flutter_testing-3.0.10.tar.gz",
+        "deps": [
+          "flutter",
+          "leak_tracker",
+          "leak_tracker_testing",
+          "matcher",
+          "meta"
+        ],
+        "sdk": "^3.2.0"
+      },
+      "pub.plan.v1/hosted/leak_tracker_testing/3.0.2/8d5a2d49f4a66b49744b23b018848400d23e54caf9463f4eb20df3eb8acb2eb1/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/leak_tracker_testing-3.0.2.tar.gz",
+        "deps": [
+          "leak_tracker",
+          "matcher",
+          "meta"
+        ],
+        "sdk": "^3.2.0"
+      },
+      "pub.plan.v1/hosted/lints/6.1.0/12f842a479589fea194fe5c5a3095abc7be0c1f2ddfa9a0e76aed1dbd26a87df/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/lints-6.1.0.tar.gz",
+        "deps": [],
+        "sdk": "^3.8.0"
+      },
+      "pub.plan.v1/hosted/matcher/0.12.20/31bd099b47c10cd1aeb55146a2d46ce0277630ecef3f7dae54ad7873f36696cd/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/matcher-0.12.20.tar.gz",
+        "deps": [
+          "async",
+          "meta",
+          "stack_trace",
+          "term_glyph",
+          "test_api"
+        ],
+        "sdk": "^3.10.0"
+      },
+      "pub.plan.v1/hosted/material_color_utilities/0.13.0/9c337007e82b1889149c82ed242ed1cb24a66044e30979c44912381e9be4c48b/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/material_color_utilities-0.13.0.tar.gz",
+        "deps": [
+          "collection"
+        ],
+        "sdk": "^3.5.0"
+      },
+      "pub.plan.v1/hosted/meta/1.18.3/c82594181e3312f3d0695fc95aaaf7758d75b8d4ae2bbecf223b9fd5109a059d/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/meta-1.18.3.tar.gz",
+        "deps": [],
+        "sdk": "^3.5.0"
+      },
+      "pub.plan.v1/hosted/path/1.9.1/75cca69d1490965be98c73ceaea117e8a04dd21217b37b292c9ddbec0d955bc5/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/path-1.9.1.tar.gz",
+        "deps": [],
+        "sdk": "^3.4.0"
+      },
+      "pub.plan.v1/hosted/platform/3.2.0/a36d119c13416516a7b5913fbe8af8531e11633d784c550b2125f76c758524ec/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/platform-3.2.0.tar.gz",
+        "deps": [
+          "meta"
+        ],
+        "sdk": "^3.10.0"
+      },
+      "pub.plan.v1/hosted/process/5.0.6/4242ba3508d37e01808bdf71ad1d5bb93a8d671bf2e7450e6b1b353fb0808891/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/process-5.0.6.tar.gz",
+        "deps": [
+          "file",
+          "path",
+          "platform"
+        ],
+        "sdk": "^3.5.0"
+      },
+      "pub.plan.v1/hosted/source_span/1.10.2/56a02f1f4cd1a2d96303c0144c93bd6d909eea6bee6bf5a0e0b685edbd4c47ab/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/source_span-1.10.2.tar.gz",
+        "deps": [
+          "collection",
+          "path",
+          "term_glyph"
+        ],
+        "sdk": "^3.1.0"
+      },
+      "pub.plan.v1/hosted/stack_trace/1.12.2/277654b3034d17ac6f9f1cb5595db011b1d5d41e8806866db28e0abaa101c490/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/stack_trace-1.12.2.tar.gz",
+        "deps": [
+          "path"
+        ],
+        "sdk": "^3.4.0"
+      },
+      "pub.plan.v1/hosted/stream_channel/2.1.4/969e04c80b8bcdf826f8f16579c7b14d780458bd97f56d107d3950fdbeef059d/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/stream_channel-2.1.4.tar.gz",
+        "deps": [
+          "async"
+        ],
+        "sdk": "^3.3.0"
+      },
+      "pub.plan.v1/hosted/string_scanner/1.4.1/921cd31725b72fe181906c6a94d987c78e3b98c2e205b397ea399d4054872b43/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/string_scanner-1.4.1.tar.gz",
+        "deps": [
+          "source_span"
+        ],
+        "sdk": "^3.1.0"
+      },
+      "pub.plan.v1/hosted/sync_http/0.3.2/c98e5af8b82c620279a77463f3559eddd61017cc1c6502b57b62a07fff84b221/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/sync_http-0.3.2.tar.gz",
+        "deps": [],
+        "sdk": "^3.7.0"
+      },
+      "pub.plan.v1/hosted/term_glyph/1.2.2/7f554798625ea768a7518313e58f83891c7f5024f88e46e7182a4558850a4b8e/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/term_glyph-1.2.2.tar.gz",
+        "deps": [],
+        "sdk": "^3.1.0"
+      },
+      "pub.plan.v1/hosted/test_api/0.7.12/2a122cbe059f8b610d3a5415f42e255b6c17b1f21eee1d960f31080237fb4f11/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/test_api-0.7.12.tar.gz",
+        "deps": [
+          "async",
+          "boolean_selector",
+          "collection",
+          "meta",
+          "source_span",
+          "stack_trace",
+          "stream_channel",
+          "string_scanner",
+          "term_glyph"
+        ],
+        "sdk": "^3.10.0"
+      },
+      "pub.plan.v1/hosted/vector_math/2.4.0/1d774bbdf6b72a0b12122fc1560c9c2d2a67db5a4a4cc2bd8a5c990ab20e3188/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/vector_math-2.4.0.tar.gz",
+        "deps": [],
+        "sdk": "^3.10.0"
+      },
+      "pub.plan.v1/hosted/vm_service/15.4.0/89b11d62e1040ee681af3b4f1c97a803ecbf010c6e8b9c5896ee5b08c3bf7b78/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/vm_service-15.4.0.tar.gz",
+        "deps": [],
+        "sdk": "^3.5.0"
+      },
+      "pub.plan.v1/hosted/web/1.1.2/e119e82ac4795c7925103b7cf3768191f33941b99e7ccffbd6c645201d9f606b/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/web-1.1.2.tar.gz",
+        "deps": [],
+        "sdk": "^3.13.0"
+      },
+      "pub.plan.v1/hosted/webdriver/3.2.0/28b82ec894fed45dd71c23ba62d1af973ed97dd59a4f5790a4d38b0b13e5657e/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/webdriver-3.2.0.tar.gz",
+        "deps": [
+          "matcher",
+          "path",
+          "stack_trace",
+          "sync_http",
+          "web"
+        ],
+        "sdk": "^3.4.0"
+      }
+    },
     "@@rules_go+//go:extensions.bzl%go_sdk": {
       "1.22.4": {
         "aix_ppc64": [

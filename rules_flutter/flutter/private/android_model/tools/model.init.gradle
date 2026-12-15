@@ -515,12 +515,15 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     // Whether R class fields are final (android.nonFinalResIds; AGP's default is that they are not).
     pj.non_final_res_ids = (p.findProperty('android.nonFinalResIds') ?: 'true').toString() != 'false'
     if (pj.type == 'application') {
-      // How AGP runs R8, where a Gradle property decides (the values are AGP 9's defaults).
+      // How AGP runs R8, where a Gradle property decides, else by AGP's own default. Plugin 9 reads
+      // keep rules strictly and shrinks resources in R8; plugin 8 does neither (the defaults of its
+      // `BooleanOption`, read in 8.11.1 and 8.12.0; 8.11 has no optimizedResourceShrinking at all).
+      def agp9 = rdfTry({ (tools.agp.toString().tokenize('.')[0] as int) >= 9 }, true)
       def flag = { String n, boolean dflt -> def x = p.findProperty(n); x == null ? dflt : x.toString() == 'true' }
       pj.r8 = new TreeMap([
         full_mode: flag('android.enableR8.fullMode', true),
-        strict_full_mode_for_keep_rules: flag('android.r8.strictFullModeForKeepRules', true),
-        optimized_resource_shrinking: flag('android.r8.optimizedResourceShrinking', true),
+        strict_full_mode_for_keep_rules: flag('android.r8.strictFullModeForKeepRules', agp9),
+        optimized_resource_shrinking: flag('android.r8.optimizedResourceShrinking', agp9),
       ])
     }
     def co = new TreeMap()

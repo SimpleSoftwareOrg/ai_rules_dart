@@ -55,7 +55,8 @@
 #     hermeticity gate, in two legs
 #   e2e-linux-android:   14 legs, one runner each: integration_android (three) and
 #     aar_host, which boot the Android emulator (with KVM), and ten legs of
-#     the Android workspaces that build from the Gradle model (android_agp8, android_model_red,
+#     the Android workspaces that build from the Gradle model (android_agp8 and android_agp812,
+#     apps on Android Gradle plugin 8 that also run on the emulator, android_model_red,
 #     android_modules, android_plugins, android_gradle_fallback, android_sharedprefs, android_template,
 #     stock_dev_loop), other_line, a listed line that is not the default
 #     (the default is the customers' line, Flutter 3.47.7; it selects 3.50.1), and oldest_line, the
@@ -1269,9 +1270,10 @@ jobs:
             shard: android-models-6
             folders: e2e/stock_dev_loop e2e/android_model_red e2e/android_agp8
             timeout: 40
+          # android_agp812: an app on Android Gradle plugin 8.12.0 and Flutter 3.50.1, run on the emulator.
           - leg: gradle models 10
             shard: android-models-6
-            folders: e2e/android_gradle_fallback
+            folders: e2e/android_gradle_fallback e2e/android_agp812
             timeout: 40
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
