@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# L7 aab-sign (on top of aab-deflate, #843): the JAR (v1) signature of the debug-signed AAB computed in the parallel deflate pass
+# instead of a second pass of ApkSigner over the whole bundle (1.45 s of RdfBundle). Earlier header:
 # L7 aab-deflate: RdfBundle spends ~4 of its ~5.5 s in bundletool's writer, which deflates ~100 MB (native libraries and
 # their debug symbols) on one thread. Prototype: bundletool writes the bundle stored (--uncompressed, no deflate), then
 # Bundle.deflate() deflates every entry in parallel at the same level and writes the same zip framing
@@ -19,7 +21,7 @@ WA="$BASE/rules_flutter/e2e/android_template"
 LAB=/tmp/lab; mkdir -p "$LAB"
 
 check() {
-  grep -q 'RDF_BUNDLE_SERIAL' "$HEAD/rules_flutter/flutter/private/android_model/tools/Bundle.java"
+  grep -q 'streamsign' "$HEAD/rules_flutter/flutter/private/android_model/tools/Bundle.java"
   grep -q 'You have pushed the button this many times:' "$W/lib/main.dart"
   ! grep -q 'RDF_BUNDLE_SERIAL' "$BASE/rules_flutter/flutter/private/android_model/tools/Bundle.java"
   echo "JAVA_HOME_21_X64=${JAVA_HOME_21_X64:-unset}"; nproc
@@ -59,12 +61,13 @@ tool() { # tool <out.aab> [ENV=...]: the RdfBundle command of the build, run by 
 micro() {
   local X; X="$(cat "$LAB/execroot.txt")/$(cat "$LAB/tool.txt")"
   tool "$LAB/a0.aab" RDF_BUNDLE_SERIAL=1 RDF_BUNDLE_TIMES=1 2>&1 | tail -5
+  tool "$LAB/p0.aab" RDF_BUNDLE_MODE=parallel RDF_BUNDLE_TIMES=1 2>&1 | tail -5
   tool "$LAB/b0.aab" RDF_BUNDLE_TIMES=1 2>&1 | tail -5
-  ls -l "$LAB/a0.aab" "$LAB/b0.aab"
+  ls -l "$LAB/a0.aab" "$LAB/p0.aab" "$LAB/b0.aab"
   local EX; EX="$(cat "$LAB/execroot.txt")"
   sed "s|^$LAB/out.aab\$|$LAB/ta.aab|" "$LAB/args.params" > "$LAB/ta.params"
   sed "s|^$LAB/out.aab\$|$LAB/tb.aab|" "$LAB/args.params" > "$LAB/tb.params"
-  python3 "$HEAD/.optlab/ab.py" --name "RdfBundle command, round 2: A = deflate in parallel then sign (#843), B = sign the stored bundle then deflate in parallel" --pairs 12 --warmup 1 \
+  python3 "$HEAD/.optlab/ab.py" --name "RdfBundle command: A = parallel deflate then ApkSigner v1 (#843), B = parallel deflate with the v1 digests taken in the deflate workers and the signature written in the same pass" --pairs 12 --warmup 1 \
     --a "cd $EX && RDF_BUNDLE_MODE=parallel $X @$LAB/ta.params" --b "cd $EX && $X @$LAB/tb.params"
   echo "phases (ms since start, cumulative), 5 runs each:"
   local i
@@ -72,30 +75,18 @@ micro() {
     tool "$LAB/pa.aab" RDF_BUNDLE_MODE=parallel RDF_BUNDLE_TIMES=1 2>&1 | grep lab-phases | sed 's/^/A /'
     tool "$LAB/pb.aab" RDF_BUNDLE_TIMES=1 2>&1 | grep lab-phases | sed 's/^/B /'
   done | tee "$O/phases.txt"
-  # with fewer threads: what one more core buys (taskset limits the CPUs the JVM sees)
-  for c in 2; do
-    for i in 1 2 3; do
-      local t0; t0=$(date +%s.%N)
-      (cd "$(cat "$LAB/execroot.txt")" && taskset -c "0-$((c - 1))" env RDF_BUNDLE_TIMES=1 "$X" "@$LAB/tb.params" 2>&1 | grep lab-phases | sed "s/^/B cpus=$c /")
-      echo "B cpus=$c wall $(python3 -c "import time; print(f'{time.time() - $t0:.2f}')") s"
-    done
-  done | tee -a "$O/phases.txt"
 }
 
 same() {
   cd "$LAB"
-  cmp a0.aab b0.aab && echo "SAME BYTES: serial (bundletool's deflate) and parallel" || python3 "$L/zipcmp.py" "serial=a0.aab" "parallel=b0.aab" | head -60
-  cmp b0.aab "$(cat execroot.txt)/$(cat orig_out.txt)" && echo "parallel run by hand = the build's own output" || echo "hand run differs from the build's output"
+  cmp a0.aab b0.aab && echo "SAME BYTES: main's path (bundletool deflate + ApkSigner) and streamsign" || python3 "$L/zipcmp.py" "main=a0.aab" "streamsign=b0.aab" | head -60
+  cmp p0.aab b0.aab && echo "SAME BYTES: #843 (parallel + ApkSigner) and streamsign"
+  cmp b0.aab "$(cat execroot.txt)/$(cat orig_out.txt)" && echo "streamsign run by hand = the build's own output" || echo "hand run differs from the build's output"
   cmp ta.aab tb.aab && echo "SAME BYTES in the timed runs too"
   cmp pa.aab pb.aab && echo "SAME BYTES: phase runs A and B"
-  python3 - a0.aab b0.aab <<'P'
-import sys, zipfile
-for f in sys.argv[1:]:
-    z = zipfile.ZipFile(f); il = z.infolist()
-    print(f, len(il), "entries;", sum(i.file_size for i in il), "bytes raw;", sum(i.compress_size for i in il), "stored;",
-          "methods", sorted({i.compress_type for i in il}), "flags", sorted({hex(i.flag_bits) for i in il}))
-    print("  largest:", [(i.filename, i.file_size, i.compress_size) for i in sorted(il, key=lambda i: -i.file_size)[:6]])
-P
+  local J="${JAVA_HOME_21_X64:-/usr/lib/jvm/temurin-21-jdk-amd64}/bin"
+  for f in a0 b0; do "$J/jarsigner" -verify -strict "$f.aab" 2>&1 | tail -2 | sed "s/^/$f jarsigner: /"; done
+  unzip -l b0.aab | grep META-INF
 }
 
 valid() {

@@ -73,7 +73,10 @@ final class Bundle {
   static final boolean LAB_SERIAL = "1".equals(System.getenv("RDF_BUNDLE_SERIAL"));
   // LAB round 2: RDF_BUNDLE_MODE=serial (main), parallel (round 1: deflate in parallel, then sign), signstored (default:
   // sign the stored bundle, then deflate in parallel; the signature is over the entries' content, so it holds).
-  static final String LAB_MODE = LAB_SERIAL ? "serial" : System.getenv().getOrDefault("RDF_BUNDLE_MODE", "signstored");
+  // LAB aab-sign: streamsign (default) = deflate in parallel and sign in the same pass: every entry's SHA-256 is taken
+  // in the deflate workers from the bytes they already hold, apksig's own engine makes the JAR signature from them and
+  // the three signature entries are written as ApkSigner writes them (after the entries, deflated by apksig).
+  static final String LAB_MODE = LAB_SERIAL ? "serial" : System.getenv().getOrDefault("RDF_BUNDLE_MODE", "streamsign");
 
   static int run(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--uncompressed-native-libs", "--unsigned", "--no-store-archive"));
@@ -192,7 +195,10 @@ final class Bundle {
       lab.accept("symbols_written");
       command.build().execute();
       lab.accept("bundletool");
-      if (LAB_MODE.equals("signstored") && !a.has("--unsigned")) {
+      if (LAB_MODE.equals("streamsign") && !a.has("--unsigned")) {
+        deflate(stored, out, Apk.signer(a.one("--keystore"), "android", "androiddebugkey", "android"), Integer.parseInt(a.one("--min-sdk")));
+        lab.accept("deflated_signed");
+      } else if (LAB_MODE.equals("signstored") && !a.has("--unsigned")) {
         Path storedSigned = work.resolve("stored-signed.aab");
         debugSign(a, stored, storedSigned);
         lab.accept("signed_stored");
@@ -241,6 +247,19 @@ final class Bundle {
    * when it compresses, in a fraction of the time (it deflates ~100 MB of libraries and symbols on one thread).
    */
   static void deflate(Path stored, Path out) throws Exception {
+    deflate(stored, out, null, 0);
+  }
+
+  /** With `signer`, also the JAR signature ApkSigner (v1 only) would add, computed in the same pass. */
+  static void deflate(Path stored, Path out, com.android.apksig.ApkSigner.SignerConfig signer, int minSdk) throws Exception {
+    com.android.apksig.DefaultApkSignerEngine engine = null;
+    if (signer != null) {
+      com.android.apksig.DefaultApkSignerEngine.SignerConfig config = new com.android.apksig.DefaultApkSignerEngine.SignerConfig.Builder(
+          signer.getName(), signer.getKeyConfig(), signer.getCertificates(), signer.getDeterministicDsaSigning()).build();
+      engine = new com.android.apksig.DefaultApkSignerEngine.Builder(List.of(config), minSdk)
+          .setV1SigningEnabled(true).setV2SigningEnabled(false).setV3SigningEnabled(false).setVerityEnabled(false)
+          .setDebuggableApkPermitted(true).setOtherSignersSignaturesPreserved(false).build();
+    }
     java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(
         Math.max(1, Runtime.getRuntime().availableProcessors()));
     try (Apk.ZipIn in = new Apk.ZipIn(stored);
@@ -253,14 +272,34 @@ final class Bundle {
       Integer[] order = new Integer[n];
       for (int i = 0; i < n; i++) order[i] = i;
       java.util.Arrays.sort(order, (x, y) -> Long.compare(es.get(y).usize, es.get(x).usize)); // the largest first
+      com.android.apksig.ApkSignerEngine.InspectJarEntryRequest[] inspect = new com.android.apksig.ApkSignerEngine.InspectJarEntryRequest[n];
+      if (engine != null) {
+        // As ApkSigner: each entry announced as an input kept in the output, then as an output entry; the engine
+        // asks for the content of those it signs. The requests are independent: each one digests in its worker.
+        engine.inputApkSigningBlock(null);
+        for (int i = 0; i < n; i++) {
+          com.android.apksig.ApkSignerEngine.InputJarEntryInstructions ins = engine.inputJarEntry(es.get(i).name);
+          if (ins.getOutputPolicy() != com.android.apksig.ApkSignerEngine.InputJarEntryInstructions.OutputPolicy.OUTPUT || ins.getInspectJarEntryRequest() != null) {
+            throw new IOException("lab streamsign: input entry " + es.get(i).name + " is not a plain entry");
+          }
+        }
+        for (int i = 0; i < n; i++) inspect[i] = engine.outputJarEntry(es.get(i).name);
+      }
       for (int i : order) {
         Apk.Entry e = es.get(i);
         if (e.method == 8) continue; // copied as it is, below
-        packed[i] = pool.submit(() -> Apk.deflate(in.content(e), java.util.zip.Deflater.DEFAULT_COMPRESSION));
+        com.android.apksig.ApkSignerEngine.InspectJarEntryRequest r = inspect[i];
+        packed[i] = pool.submit(() -> {
+          byte[] content = in.content(e);
+          if (r != null) r.getDataSink().consume(content, 0, content.length);
+          return Apk.deflate(content, java.util.zip.Deflater.DEFAULT_COMPRESSION);
+        });
       }
       java.io.ByteArrayOutputStream cen = new java.io.ByteArrayOutputStream();
       byte[][] cenIn = in.centralRecords();
       long pos = 0;
+      int maxDate = -1, maxTime = -1;
+      int count = n;
       for (int i = 0; i < n; i++) {
         Apk.Entry e = es.get(i);
         if (e.method == 8) {
@@ -278,6 +317,12 @@ final class Bundle {
         int dostime = in.dosTime(e);
         byte[] data = packed[i].get();
         packed[i] = null;
+        if (inspect[i] != null) inspect[i].done();
+        int date = dostime >>> 16, time = dostime & 0xffff;
+        if (date > maxDate || (date == maxDate && time > maxTime)) {
+          maxDate = date;
+          maxTime = time;
+        }
         byte[] name = e.name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         java.nio.ByteBuffer h = java.nio.ByteBuffer.allocate(30 + name.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         h.putInt(0x04034b50).putShort((short) 20).putShort((short) 0x0808).putShort((short) 8).putInt(dostime);
@@ -297,9 +342,44 @@ final class Bundle {
         pos += len;
         if (pos > 0xffffffffL) throw new IOException("app bundle over 4 GB: zip64 is not written here");
       }
+      if (engine != null) {
+        // ApkSigner's step 8: the signature entries after all others, deflated by apksig, dated as the newest entry.
+        if (maxDate == -1) {
+          maxDate = 0x3a21;
+          maxTime = 0;
+        }
+        com.android.apksig.ApkSignerEngine.OutputJarSignatureRequest sig = engine.outputJarEntries();
+        if (sig != null) {
+          java.io.ByteArrayOutputStream records = new java.io.ByteArrayOutputStream();
+          com.android.apksig.util.DataSink sink = com.android.apksig.util.DataSinks.asDataSink(records);
+          for (com.android.apksig.ApkSignerEngine.OutputJarSignatureRequest.JarEntry j : sig.getAdditionalJarEntries()) {
+            byte[] content = j.getData();
+            com.android.apksig.internal.zip.ZipUtils.DeflateResult d = com.android.apksig.internal.zip.ZipUtils.deflate(java.nio.ByteBuffer.wrap(content));
+            long at = pos + records.size();
+            com.android.apksig.internal.zip.LocalFileRecord.outputRecordWithDeflateCompressedData(
+                j.getName(), maxTime, maxDate, d.output, d.inputCrc32, d.inputSizeBytes, sink);
+            com.android.apksig.internal.zip.CentralDirectoryRecord c = com.android.apksig.internal.zip.CentralDirectoryRecord.createWithDeflateCompressedData(
+                j.getName(), maxTime, maxDate, d.inputCrc32, d.output.length, d.inputSizeBytes, at);
+            java.nio.ByteBuffer cb = java.nio.ByteBuffer.allocate(c.getSize()).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            c.copyTo(cb);
+            cen.write(cb.array());
+            count++;
+            com.android.apksig.ApkSignerEngine.InspectJarEntryRequest r = engine.outputJarEntry(j.getName());
+            if (r != null) {
+              r.getDataSink().consume(content, 0, content.length);
+              r.done();
+            }
+          }
+          java.nio.ByteBuffer rb = java.nio.ByteBuffer.wrap(records.toByteArray());
+          while (rb.hasRemaining()) ch.write(rb);
+          pos += records.size();
+          sig.done();
+        }
+        engine.outputDone();
+      }
       byte[] cd = cen.toByteArray();
       java.nio.ByteBuffer end = java.nio.ByteBuffer.allocate(22).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-      end.putInt(0x06054b50).putShort((short) 0).putShort((short) 0).putShort((short) n).putShort((short) n);
+      end.putInt(0x06054b50).putShort((short) 0).putShort((short) 0).putShort((short) count).putShort((short) count);
       end.putInt(cd.length).putInt((int) pos).putShort((short) 0);
       end.flip();
       java.nio.ByteBuffer[] tail = {java.nio.ByteBuffer.wrap(cd), end};
