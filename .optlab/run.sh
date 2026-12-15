@@ -8,7 +8,10 @@ export LAB="$HEAD/.optlab" SECTION_LIMIT=900
 export X="--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format"
 MAP="--config=map"
 MAPX='DartLinkCheck|DartModuleCompilerKernel|DartModuleCompilerSnapshot|DartOutlineStable|DartTestRunnerSnapshot'
-mapws() { printf '%s\n' 'common:map --experimental_output_paths=strip' "common:map --modify_execution_info=^(?!($MAPX)\$)Dart.*\$=+supports-path-mapping" >> "$WS/$1/.bazelrc"; }
+# A's format and fix tools are `.path` strings (E31's first run: `Could not find a command named bazel-out/k8-opt-exec/...`):
+# in A those two stay unmapped, as #853 proposes; everything else maps in both arms.
+mapws() { local x=$MAPX; [ "$1" = A ] && x="$x|DartFormat|DartFix"
+  printf '%s\n' 'common:map --experimental_output_paths=strip' "common:map --modify_execution_info=^(?!($x)\$)Dart.*\$=+supports-path-mapping" >> "$WS/$1/.bazelrc"; }
 A=2f38d8e4e
 tree() { case $1 in B) echo "$HEAD" ;; *) echo "$RUNNER_TEMP/arm-$1" ;; esac; }
 setup() { git -C "$HEAD" worktree add --detach "$(tree A)" $A > /dev/null
