@@ -234,6 +234,40 @@ def _swift_header_impl(ctx):
 
 _swift_header_test = unittest.make(_swift_header_impl)
 
+def _swift_c_settings_impl(ctx):
+    """`AppCheckCore` 12 (#891): a Swift target with `cSettings: [.headerSearchPath("../..")]`."""
+    env = unittest.begin(ctx)
+    model = _model()
+    model["packages"]["pkg"]["targets"]["AppCheckCore"] = {
+        "c99name": "AppCheckCore",
+        "deps": [],
+        "kind": "swift",
+        "path": "AppCheckCore/Sources",
+        "resources": [],
+        "settings": [
+            {"tool": "c", "kind": "header_search_path", "path": "../.."},
+            {"tool": "c", "kind": "define", "name": "CHECK", "value": "1"},
+        ],
+        "sources": ["Core/AppCheckCore.swift"],
+    }
+    model["packages"]["pkg"]["products"]["AppCheckCore"] = ["AppCheckCore"]
+    built = _build(model)
+    asserts.true(env, built.ok, built.error)
+    text = built.text
+    start = text.index("name = \"AppCheckCore_swift\"")
+    swift = text[start:text.index(")\n", start)]
+    asserts.true(env, "\"-Xcc\", \"-DCHECK=1\"" in swift, swift)
+    asserts.true(env, "private_deps = [\":AppCheckCore_search_paths\"]," in swift, swift)
+    asserts.true(env, "swiftc_inputs = glob([\"**/*.h\", \"**/*.modulemap\"], allow_empty = True)," in swift, swift)
+
+    # `../..` from `AppCheckCore/Sources` is the package root, as for a C-family target.
+    start = text.index("name = \"AppCheckCore_search_paths\"")
+    helper = text[start:text.index(")\n", start)]
+    asserts.true(env, "includes = [\n        \".\",\n    ]," in helper, helper)
+    return unittest.end(env)
+
+_swift_c_settings_test = unittest.make(_swift_c_settings_impl)
+
 def _product_deps_impl(ctx):
     env = unittest.begin(ctx)
     deps = swiftpm_model_product_deps(_model())
@@ -258,4 +292,5 @@ def swiftpm_reader_test_suite(name):
         partial.make(_unsafe_flags_test, size = "small"),
         partial.make(_in_package_search_path_test, size = "small"),
         partial.make(_swift_header_test, size = "small"),
+        partial.make(_swift_c_settings_test, size = "small"),
     )
