@@ -3,7 +3,8 @@
 # release APK of e2e/android_plugins targets API 31 (the extension's default api_level) where stock's CMake build targets 21,
 # and the app's minSdk is 24. A: main as it is. B: the workspace with android_ndk_repository_extension.configure(api_level = 24).
 # C: stock's library (flutter build apk --release, Flutter 3.47.7, from run 49509325701). Each one dlopen()ed by a test program
-# (NDK clang, API 24) on an x86_64 emulator of Android 9 (API 28) and Android 10 (API 29).
+# (NDK clang, API 24) on an x86_64 emulator of Android 9 (API 28) and Android 10 (API 29); then the release app of A and of B
+# itself, whose main() calls path_provider (package:jni) and prints the result.
 set -uo pipefail
 . "$HEAD/.optlab/sections.sh"
 L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O/so"
@@ -21,6 +22,7 @@ lib_of() { # lib_of TAG: the x86_64 and arm64 libdartjni.so of the release split
   for t in x86_64 arm64_v8a; do
     local apk; apk=$(bazel cquery -c opt --output=files "//:app_release_apk_$t" 2> /dev/null | grep '\.apk$' | head -1)
     unzip -p "$apk" "lib/${t/_v8a/-v8a}/libdartjni.so" > "$O/so/$1-$t-libdartjni.so"
+    [ "$t" != x86_64 ] || cp "$apk" "$RUNNER_TEMP/$1-x86_64.apk"
   done
   python3 "$L/ndknote.py" "$O/so/$1"-*.so
 }
@@ -49,7 +51,8 @@ Q
 emu() { # emu API: boot an x86_64 emulator of that API level, dlopen A, B and C on it
   local api=$1 img="system-images;android-$1;default;x86_64" t=$SECONDS
   sudo chmod 666 /dev/kvm
-  yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$img" > "$O/sdk-$api.log" 2>&1 || { tail -30 "$O/sdk-$api.log"; return 1; }
+  # Not `yes | sdkmanager`: yes ends with SIGPIPE, and pipefail fails the pipeline.
+  "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$img" > "$O/sdk-$api.log" 2>&1 < <(yes) || { tail -c 3000 "$O/sdk-$api.log"; return 1; }
   echo "image $api: $((SECONDS - t)) s"
   echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n "t$api" -k "$img" --force > /dev/null
   "$SDK/emulator/emulator" -avd "t$api" -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -no-snapshot -wipe-data \
@@ -66,6 +69,18 @@ emu() { # emu API: boot an x86_64 emulator of that API level, dlopen A, B and C 
   for f in A B C; do "$ADB" push "$O/so/$f-x86_64-libdartjni.so" "/data/local/tmp/$f/libdartjni.so" > /dev/null; done
   "$ADB" shell chmod 755 /data/local/tmp/dl
   "$ADB" shell /data/local/tmp/dl /data/local/tmp/A/libdartjni.so /data/local/tmp/B/libdartjni.so /data/local/tmp/C/libdartjni.so | tee "$O/dlopen-$api.txt"
+  # The app itself (A: main, B: api_level = 24): its main() calls path_provider (package:jni) and prints the result.
+  local v pkg="dev.rdf.counter"
+  for v in A B; do
+    "$ADB" uninstall "$pkg" > /dev/null 2>&1 || true
+    "$ADB" install -r "$RUNNER_TEMP/$v-x86_64.apk" > /dev/null || { echo "$v: install failed"; continue; }
+    "$ADB" logcat -c
+    "$ADB" shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
+    sleep 20
+    "$ADB" logcat -d > "$O/logcat-$api-$v.txt"
+    echo "--- app $v on API $api: $(grep -c . "$O/logcat-$api-$v.txt") log lines; process: $("$ADB" shell pidof "$pkg" | tr -d '\r')"
+    grep -E "rdf-plugin|FATAL EXCEPTION|UnsatisfiedLinkError|dlopen failed|libdartjni|AndroidRuntime" "$O/logcat-$api-$v.txt" | cut -c1-300 | head -25 || true
+  done
   "$ADB" emu kill > /dev/null 2>&1 || true; sleep 5; pkill -f qemu-system || true
 }
 emu28() { emu 28; }
