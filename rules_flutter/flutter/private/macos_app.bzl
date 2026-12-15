@@ -12,6 +12,7 @@ load("@rules_apple//apple:apple.bzl", "apple_dynamic_framework_import")
 load("@rules_apple//apple:macos.bzl", "macos_application")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_swift//swift:swift.bzl", "swift_library")
+load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
 load("//flutter/private:constants.bzl", _MACOS_MINIMUM_OS_VERSION = "MACOS_MINIMUM_OS_VERSION")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load(
@@ -253,20 +254,19 @@ def _macos_build_runner(name, backend, menu_xib, display_name, module_name, runn
         ] + runner.deps,
     )
 
-def _macos_discover_app_icons(app_icons, backend):
-    """Discovers the conventional catalog, silently absent on iOS-only trees.
+def _macos_discover_app_icons(app_icons, resources, backend):
+    """Discovers the catalog, split for rules_apple; silently absent on iOS-only trees.
 
     Discovery is per-platform and its absence is silent: a tree that only
     ever ran `flutter create --platforms=ios .` has no catalog here, and an
     app with neither a catalog nor an `app_icons` has said nothing either
-    way, so it ships no icon and there is nothing to report.
+    way, so it ships no icon and there is nothing to report. The other sets
+    of the catalog are compiled with the icon either way; see
+    `asset_catalog.bzl`.
     """
-    if app_icons == None and backend == "rules_apple":
-        return native.glob(
-            ["macos/Runner/Assets.xcassets/AppIcon.appiconset/**"],
-            allow_empty = True,
-        )
-    return app_icons
+    if backend != "rules_apple":
+        return struct(app_icons = app_icons, caller_resources = resources, resources = [])
+    return discover_asset_catalog("macos/Runner", app_icons, resources, alternate_icons = False)
 
 def _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags):
     """Preprocesses the Info.plist and drops the scaffold's empty icon key.
@@ -339,7 +339,7 @@ def _macos_emit_rules_apple_bundle(name, bundle):
         bundle_id = bundle.bundle_id,
         bundle_name = bundle.display_name,
         minimum_os_version = bundle.minimum_os_version,
-        infoplists = [bundle.actual_info_plist],
+        infoplists = [bundle.actual_info_plist] + bundle.accent_plists,
         version = bundle.version,
         app_icons = bundle.app_icons,
         resources = bundle.resources,
@@ -429,6 +429,7 @@ def flutter_macos_app(
         entitlements = None,
         additional_entitlements = [],
         app_icons = None,
+        accent_color = None,
         resources = [],
         runner_deps = [],
         runner_provided_plugins = [],
@@ -493,19 +494,27 @@ def flutter_macos_app(
             value is a hard error naming the key and both files. Compose
             `flutter_entitlements_merge` directly for anything more.
         app_icons: The app icon, as the files of an `.appiconset` or of an
-            Icon Composer `.icon` bundle. Defaults to the conventional
-            `macos/Runner/Assets.xcassets/AppIcon.appiconset` that
-            `flutter create` writes — so an app that has never thought about
-            this ships the icon it already has on disk, which is what
-            `flutter build macos` does with the same tree. Pass a list to
-            name a different one; pass `[]` to ship no icon. rules_apple
-            refuses an `.appiconset` and a `.icon` bundle together, so name
-            exactly one.
-            Discovery is per-platform and its absence is silent: a tree
-            that only ever ran `flutter create --platforms=ios .` has no
-            catalog here, and an app with neither a catalog nor an
-            `app_icons` has said nothing either way, so it ships no icon and
-            there is nothing to report.
+            Icon Composer `.icon` bundle. Defaults to what Xcode takes from
+            the tree `flutter create` writes: `macos/Runner/AppIcon.icon`
+            when that folder exists (Xcode 26 or newer), else
+            `macos/Runner/Assets.xcassets/AppIcon.appiconset`. Other icon
+            sets of the catalog are left out (`macos_application` has no
+            alternate icons); a catalog with icon sets but no `AppIcon` gives
+            no icon. Each set left out gets a load-time warning. Pass a list to name a
+            different one; pass `[]` to ship no icon. rules_apple refuses an
+            `.appiconset` and a `.icon` bundle together, so name exactly one
+            kind. Every other set of `macos/Runner/Assets.xcassets` (images,
+            colours, data) is compiled into `Assets.car` whatever this says;
+            a file of it whose path is also a string in `resources` is taken
+            once. Discovery is per-platform and its absence is silent: a
+            tree that only ever ran `flutter create --platforms=ios .` has
+            no catalog here.
+        accent_color: The name of a colour set in the app's asset catalog
+            to use as the app's accent colour (Xcode's
+            `ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME`, which
+            `flutter create`'s project does not set). Adds
+            `NSAccentColorName` to the Info.plist, as actool's
+            `--accent-color` does. `rules_apple` backend only.
         resources: Extra resources. MainMenu.xib is wired separately, through
             the runner library, so that ibtool resolves its Swift classes
             against the runner's module. Resources passed here are compiled
@@ -608,7 +617,11 @@ def flutter_macos_app(
     #     `None` means discover, `[]` means ship none: both states are sayable,
     #     and an app with no catalog at all is the second without having to
     #     write it.
-    app_icons = _macos_discover_app_icons(app_icons, backend)
+    catalog = _macos_discover_app_icons(app_icons, resources, backend)
+    app_icons = catalog.app_icons
+    if accent_color and backend != "rules_apple":
+        fail("flutter_macos_app(name = %r): accent_color needs the rules_apple backend (actool)" % name)
+    accent_plists = accent_color_plist(name, accent_color, catalog.resources, resources, internal_tags)
 
     # 7. Info.plist — preprocess to resolve Xcode variables that rules_apple
     #    doesn't handle (PRODUCT_COPYRIGHT, DEVELOPMENT_LANGUAGE).
@@ -637,7 +650,8 @@ def flutter_macos_app(
         actual_info_plist = actual_info_plist,
         version = version,
         app_icons = app_icons,
-        resources = resources,
+        accent_plists = accent_plists,
+        resources = catalog.caller_resources + catalog.resources,
         flutter_contents = flutter_contents,
         entitlements = entitlements,
         tags = tags,
