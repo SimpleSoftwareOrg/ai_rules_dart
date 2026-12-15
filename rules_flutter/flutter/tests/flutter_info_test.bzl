@@ -19,7 +19,7 @@ load("@rules_dart//dart:defs.bzl", "dart_library")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "dart_info", "dart_info_no_package", "dart_package_identity")
 load("//flutter:providers.bzl", "FlutterInfo")
-load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_asset_channels", "flutter_info", "flutter_info_forward_aspect", "flutter_native_channels")
+load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_asset_channels", "flutter_info", "flutter_info_forward_aspect", "flutter_plugin_libraries")
 
 visibility(["//flutter/tests/..."])
 
@@ -36,10 +36,8 @@ def _contributing_library_impl(ctx):
             asset_channels = flutter_asset_channels(
                 apple_privacy_manifests = ctx.files.assets,
             ),
-            native_channels = flutter_native_channels(
-                binding_contracts = [
-                    struct(library = ctx.attr.pkg, contract = None),
-                ],
+            plugin_libraries = flutter_plugin_libraries(
+                linux_plugin_libraries = [struct(library = ctx.attr.pkg)],
             ),
         ),
     ]
@@ -59,11 +57,8 @@ def _single_channel_library_impl(ctx):
     return [
         DefaultInfo(files = depset()),
         dart_info_no_package(),
-        # Tuples, not lists: these structs live in a depset, whose elements
-        # must be immutable. The real `native_lib_sources` contributions are
-        # built the same way.
-        flutter_info(native_channels = flutter_native_channels(native_lib_sources = [
-            struct(library = ctx.attr.library, sources = ()),
+        flutter_info(plugin_libraries = flutter_plugin_libraries(windows_plugin_libraries = [
+            struct(library = ctx.attr.library),
         ])),
     ]
 
@@ -98,7 +93,7 @@ def _forwards_every_channel_test_impl(ctx):
         "dependency's file missing from apple_privacy_manifests: %s" % assets,
     )
     asserts.equals(env, ["dep_plugin", "own_plugin"], sorted([p.name for p in info.plugins.to_list()]))
-    asserts.equals(env, ["dep_pkg", "own_pkg"], _field(info.binding_contracts, "library"))
+    asserts.equals(env, ["dep_pkg", "own_pkg"], _field(info.linux_plugin_libraries, "library"))
 
     # A channel neither target contributes on is still a real, empty depset —
     # consumers read it unguarded.
@@ -112,11 +107,11 @@ def _forwards_unknown_channel_test_impl(ctx):
     env = analysistest.begin(ctx)
     info = analysistest.target_under_test(env)[FlutterInfo]
 
-    # `contributing_library` passes nothing for `native_lib_sources`; its dependency
+    # `contributing_library` passes nothing for `windows_plugin_libraries`; its dependency
     # contributes one. Because
     # forwarding is the constructor's job, the value survives a caller that has
     # never heard of the channel.
-    asserts.equals(env, ["icons_lib"], _field(info.native_lib_sources, "library"))
+    asserts.equals(env, ["icons_lib"], _field(info.windows_plugin_libraries, "library"))
 
     return analysistest.end(env)
 
@@ -141,12 +136,12 @@ def _single_channel_test_impl(ctx):
     env = analysistest.begin(ctx)
     info = analysistest.target_under_test(env)[FlutterInfo]
 
-    asserts.equals(env, ["icons_lib"], _field(info.native_lib_sources, "library"))
+    asserts.equals(env, ["icons_lib"], _field(info.windows_plugin_libraries, "library"))
 
     # Every other channel is empty rather than absent. `flutter_application`
     # reads them all off every dep, so a missing one is an analysis error and an
     # empty one is the honest "contributes nothing here".
-    asserts.equals(env, [], info.binding_contracts.to_list())
+    asserts.equals(env, [], info.linux_plugin_libraries.to_list())
     asserts.equals(env, [], info.plugins.to_list())
     asserts.equals(env, [], info.data_assets.to_list())
     asserts.equals(env, [], info.apple_privacy_manifests.to_list())

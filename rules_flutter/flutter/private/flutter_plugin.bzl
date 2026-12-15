@@ -23,12 +23,11 @@ load("@rules_dart//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "dart_info", "dart_package_identity", "declare_hooks", "derive_lib_root", "derive_package_name", "native_defines_reset", "register_hook_actions")
 load("@rules_swift//swift:swift.bzl", "SwiftInfo")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterDataAssetInfo")
-load("//flutter/private:common.bzl", "collect_binding_contracts", "collect_native_libs")
+load("//flutter/private:common.bzl", "collect_native_libs")
 load("//flutter/private:flutter_desktop_plugin_info.bzl", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
 load("//flutter/private:flutter_info.bzl", "LINK_HOOK_ATTR", "flutter_asset_channels", "flutter_info", "flutter_info_forward_aspect", "flutter_native_channels", "flutter_plugin_libraries")
 load("//flutter/private:flutter_library.bzl", "SKY_ENGINE_ATTR", "flutter_analyzable_info")
 load("//flutter/private:flutter_pubspec.bzl", "FLUTTER_PLUGIN_PLATFORMS")
-load("//flutter/private:native_sources.bzl", "collect_native_source_pairs", "native_sources_aspect")
 
 visibility(["//flutter/..."])
 
@@ -217,10 +216,6 @@ def _plugin_platforms_and_implements(ctx, package_name):
         plugin_platforms[p] = info
     return plugin_platforms, ""
 
-def _collect_native_lib_sources(ctx):
-    """Pair native libraries with the sources their bindings were generated from."""
-    return collect_native_source_pairs(ctx.attr.native_deps)
-
 def _collect_extra_apple_libraries(libs, platform, package_name, attr_name):
     """Collect one `apple_libs`/`macos_libs`/`ios_libs` attr into extra-library structs."""
     entries = []
@@ -387,8 +382,6 @@ def _plugin_flutter_info(ctx, plugin, extra):
         ),
         native_channels = flutter_native_channels(
             native_libs = extra.native_libs,
-            native_lib_sources = extra.native_lib_sources,
-            binding_contracts = extra.binding_contracts,
             data_assets = extra.data_assets,
         ),
     )
@@ -409,15 +402,6 @@ def _flutter_plugin_impl(ctx):
 
     # Collect native libs from native_deps.
     native_libs = collect_native_libs(ctx.attr.native_deps)
-
-    # And what their bindings were generated from, for the ones whose build said
-    # so. Carried to the app rather than used here: a plugin bundles nothing, and
-    # the app is where the dev config that a reload reads is written.
-    binding_contracts = collect_binding_contracts(ctx.attr.native_deps)
-
-    # `native_deps` and the Native Assets alike: an asset's own rule pairs the
-    # library it declares with its sources, on its `FlutterInfo`.
-    native_lib_sources = _collect_native_lib_sources(ctx)
 
     # Pull CcInfo + SwiftInfo from the per-platform Apple plugin libraries
     # so the runner aggregator can merge them into the runner's
@@ -448,8 +432,6 @@ def _flutter_plugin_impl(ctx):
     # the dependencies.
     extra = struct(
         native_libs = native_libs,
-        binding_contracts = binding_contracts,
-        native_lib_sources = native_lib_sources,
         apple = extra_apple_plugin_libraries,
         linux = extra_linux_plugin_libraries,
         windows = extra_windows_plugin_libraries,
@@ -520,7 +502,6 @@ flutter_plugin = rule(
         # once, whatever environment the application's Dart modules compile with.
         "native_deps": attr.label_list(
             doc = "Native dependencies. Use select() for platform-conditional deps.",
-            aspects = [native_sources_aspect],
             cfg = native_defines_reset,
         ),
         "code_assets": attr.label_list(
