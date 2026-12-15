@@ -63,7 +63,7 @@ from the commits that touch it). If the two modules need different words, make
 two commits. A commit that touches neither (root files, `.github/`) is in no
 notes and should say `Changelog: skip`.
 
-**Checks.** `bazel run //tools/changelog:check` checks the commit subject and
+**Checks.** `(cd ../rules_dart/tools && bazel run //changelog:check)` checks the commit subject and
 the trailers. It runs as the `commit-msg` hook, and in CI on every push where
 the repo has CI. To install the hook, `uv tool install prek`, then
 `prek install -f` (without `-f`, prek keeps an existing hook and runs both).

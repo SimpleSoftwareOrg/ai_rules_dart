@@ -92,7 +92,6 @@
 #   here: //tools/... does not load from a downstream workspace, so the
 #   script re-enumerates them only when the queries succeed and otherwise
 #   says so.
-@rules_flutter//tools/changelog:check	dev tooling outside this task's paths; needs a follow-up for CLI spawns
 @rules_flutter//tools/repo_contents_cache:repo_contents_cache	dev tooling outside this task's paths; spawns only `bazel fetch` into temporary output bases
 @rules_flutter//tools/repo_contents_cache:cache_check_test	Dart unit test over fake directory trees; no CLI spawn and no HOME writes
 @rules_flutter//tools/update_flutter_version:update_flutter_version	dev tooling outside this task's paths; needs a follow-up for CLI spawns

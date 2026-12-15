@@ -62,7 +62,7 @@ and user-visible commits carry a `Changelog:` trailer; see
 `commit-msg` hook. To check a message by hand:
 
 ```shell
-bazel run //tools/changelog:check -- <message-file>
+(f="$PWD/<message-file>"; cd ../rules_dart/tools && bazel run //changelog:check -- "$f")
 ```
 
 `bazel run //tools/changelog` prints the release notes the unreleased commits

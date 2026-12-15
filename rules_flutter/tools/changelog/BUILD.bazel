@@ -1,4 +1,3 @@
-load("@rules_dart//dart:defs.bzl", "dart_binary")
 load("@rules_multitool//multitool:workspace_root.bzl", "workspace_root")
 
 # `bazel run //tools/changelog` prints the unreleased release notes;
@@ -15,9 +14,4 @@ workspace_root(
     tool = "@multitool//tools/git-cliff",
 )
 
-# Checks commit messages against the commit policy in AGENTS.md:
-# `-- <message-file>` from the commit-msg hook, `-- --range A..B` in CI.
-dart_binary(
-    name = "check",
-    main = "check_commit_messages.dart",
-)
+# The commit message check is rules_dart's: `cd ../rules_dart/tools && bazel run //changelog:check`.
