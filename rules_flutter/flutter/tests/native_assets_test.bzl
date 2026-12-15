@@ -9,7 +9,9 @@ failures a wrong declaration gets.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@rules_cc//cc/common:cc_shared_library_info.bzl", "CcSharedLibraryInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo", "DartPackageInfo")
+load("//flutter:defs.bzl", "flutter_application")
 load("//flutter:native_assets.bzl", "flutter_data_asset")
 load("//flutter/private:code_assets.bzl", "native_asset_framework_name", "runfiles_relative")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
@@ -177,6 +179,110 @@ _expect_failure_test = analysistest.make(
     },
 )
 
+_NON_WINDOWS = select({
+    "@platforms//os:windows": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
+def _stub_shared_library_impl(ctx):
+    out = ctx.actions.declare_file("lib" + ctx.label.name + ".so")
+    ctx.actions.write(out, "stub")
+    return [
+        DefaultInfo(files = depset([out])),
+        CcSharedLibraryInfo(
+            dynamic_deps = depset(),
+            exports = [],
+            link_once_static_libs = depset(),
+            linker_input = struct(
+                libraries = [struct(dynamic_library = out)],
+            ),
+        ),
+    ]
+
+stub_shared_library = rule(
+    implementation = _stub_shared_library_impl,
+    doc = "Minimal CcSharedLibraryInfo provider requiring no C/C++ toolchain to analyze.",
+)
+
+def _mock_cc_toolchain_impl(ctx):
+    return [platform_common.ToolchainInfo(
+        cc = struct(_toolchain_label = ctx.attr.toolchain_label),
+    )]
+
+_mock_cc_toolchain = rule(
+    implementation = _mock_cc_toolchain_impl,
+    attrs = {
+        "toolchain_label": attr.string(mandatory = True),
+    },
+    doc = "Minimal C/C++ toolchain provider exposing `_toolchain_label` for analysis tests.",
+)
+
+_AndroidAssetGraphActionsInfo = provider(
+    doc = "Collects actions across a Flutter application's `deps`, `module_deps`, and `code_assets` edges.",
+    fields = {
+        "actions": "depset[Action]: Transitive actions across the application's Dart/asset graph.",
+    },
+)
+
+def _android_asset_graph_actions_aspect_impl(target, ctx):
+    transitive = []
+    for attr_name in ("deps", "module_deps", "code_assets"):
+        for dep in getattr(ctx.rule.attr, attr_name, []):
+            if _AndroidAssetGraphActionsInfo in dep:
+                transitive.append(dep[_AndroidAssetGraphActionsInfo].actions)
+    return [_AndroidAssetGraphActionsInfo(
+        actions = depset(target.actions, transitive = transitive),
+    )]
+
+_android_asset_graph_actions_aspect = aspect(
+    implementation = _android_asset_graph_actions_aspect_impl,
+    attr_aspects = ["deps", "module_deps", "code_assets"],
+    doc = "Collects actions across `deps`, `module_deps`, and `code_assets`.",
+)
+
+def _android_debug_host_local_config_cc_impl(ctx):
+    """A debug Android app analyzes cleanly even when the host C/C++ toolchain is `local_config_cc`."""
+    env = analysistest.begin(ctx)
+    asserts.equals(env, 1, len(_actions(env, "DartKernelLink")), "debug Android app links modular kernels")
+    manifests = _actions(env, "DartNativeAssets")
+    asserts.equals(env, 1, len(manifests), "one DartNativeAssets")
+    if manifests:
+        input_basenames = [f.basename for f in manifests[0].inputs.to_list()]
+        asserts.true(
+            env,
+            "libandroid_debug_stub_shared.so" in input_basenames,
+            "DartNativeAssets on Android must bundle the Android shared library: %s" % input_basenames,
+        )
+        asserts.false(
+            env,
+            any([b.endswith(".unregistered_cc_toolchain") for b in input_basenames]),
+            "DartNativeAssets on Android must not receive host deferred error output: %s" % input_basenames,
+        )
+    target = analysistest.target_under_test(env)
+    graph_actions = target[_AndroidAssetGraphActionsInfo].actions.to_list()
+    deferred_errors = [a for a in graph_actions if a.mnemonic == "DartCodeAssetToolchainError"]
+    asserts.equals(
+        env,
+        1,
+        len(deferred_errors),
+        "module_deps host transition must defer local_config_cc error instead of failing analysis",
+    )
+    return analysistest.end(env)
+
+_android_debug_host_local_config_cc_test = analysistest.make(
+    _android_debug_host_local_config_cc_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:extra_toolchains": [
+            str(Label("//flutter/tests:_mock_host_local_config_cc_toolchain")),
+            str(Label("//flutter/tests:_mock_android_ndk_cc_toolchain")),
+        ],
+        "//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64")),
+        str(Label("//flutter:profile")): False,
+    },
+    extra_target_under_test_aspects = [_android_asset_graph_actions_aspect],
+)
+
 def native_assets_test_suite(name):
     """Defines the analysis tests and pure-function tests for Flutter assets.
 
@@ -244,6 +350,50 @@ def native_assets_test_suite(name):
         _runfiles_relative_test,
     )
 
+    _mock_cc_toolchain(
+        name = "_mock_android_ndk_cc_impl",
+        tags = ["manual"],
+        toolchain_label = "@@androidndk//:cc-compiler-aarch64",
+    )
+
+    native.toolchain(
+        name = "_mock_android_ndk_cc_toolchain",
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:android"],
+        toolchain = ":_mock_android_ndk_cc_impl",
+        toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+    )
+
+    _mock_cc_toolchain(
+        name = "_mock_host_local_config_cc_impl",
+        tags = ["manual"],
+        toolchain_label = "@@rules_cc++cc_configure_extension+local_config_cc//:cc-compiler-host",
+    )
+
+    native.toolchain(
+        name = "_mock_host_local_config_cc_toolchain",
+        tags = ["manual"],
+        toolchain = ":_mock_host_local_config_cc_impl",
+        toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+    )
+
+    flutter_application(
+        name = "_android_debug_code_asset_app",
+        main = "lib/language_version_main.dart",
+        package_name = "android_debug_code_asset_app",
+        tags = ["manual"],
+        deps = [
+            "//flutter/tests/dart_asset_fixture:android_debug_asset_fixture",
+            "//flutter/tests/registrant_twin_fixture/app",
+        ],
+    )
+
+    _android_debug_host_local_config_cc_test(
+        name = name + "_android_debug_host_local_config_cc",
+        target_compatible_with = _NON_WINDOWS,
+        target_under_test = ":_android_debug_code_asset_app",
+    )
+
     native.test_suite(
         name = name,
         tests = [
@@ -254,5 +404,6 @@ def native_assets_test_suite(name):
             ":" + name + "_app_manifest",
             ":" + name + "_test_manifest",
             ":" + name + "_pure",
+            ":" + name + "_android_debug_host_local_config_cc",
         ],
     )
