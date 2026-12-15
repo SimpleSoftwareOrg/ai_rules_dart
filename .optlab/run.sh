@@ -113,6 +113,23 @@ update_rules() {
   done
   stock_run update2 --update-goldens
 }
+shared() { # one flutter_test_assets tree of the project for all golden tests (flag) instead of one bundle per test (pubspec)
+  cd "$W"
+  sed -i 's/^LAB_SHARED = False/LAB_SHARED = True/' "$W/BUILD.bazel"
+  rules_run shared-first --@rules_flutter//flutter:test_assets=//:gold_assets
+  rules_run shared-warm --@rules_flutter//flutter:test_assets=//:gold_assets --nocache_test_results
+  python3 - "$O" <<'Q' | say
+import glob, gzip, json, sys
+print("| profile | FlutterAssets actions | FlutterAssets sum s | TestRunner actions | TestRunner sum s | all actions sum s |\n|---|---|---|---|---|---|")
+for f in sorted(glob.glob(sys.argv[1] + "/rules-*.json.gz")):
+    d = {}
+    for e in json.load(gzip.open(f))["traceEvents"]:
+        if e.get("ph") == "X" and e.get("cat") == "action processing":
+            m = e.get("args", {}).get("mnemonic") or e["name"].split()[0]; c = d.setdefault(m, [0, 0.0]); c[0] += 1; c[1] += e["dur"] / 1e6
+    fa, tr = d.get("FlutterAssets", [0, 0]), d.get("TestRunner", [0, 0])
+    print(f"| {f.split('/')[-1][6:-8]} | {fa[0]} | {fa[1]:.1f} | {tr[0]} | {tr[1]:.1f} | {sum(v[1] for v in d.values()):.1f} |")
+Q
+}
 smoke check
 section setup setup
 section stock_first stock_first setup
@@ -121,5 +138,6 @@ section loops loops rules_first
 section phases phases loops
 section golden_change golden_change rules_first
 section update update_rules rules_first
+section shared shared rules_first
 (cd "$W" && bazel shutdown) || true
 finish

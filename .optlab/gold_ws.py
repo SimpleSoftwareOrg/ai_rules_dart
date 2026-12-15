@@ -79,8 +79,25 @@ void main() {{
 }}
 """)
 def build(s):
+    s = s.replace('load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_test")',
+                  'load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_test", "flutter_test_assets")', 1)
     return s + f'''
 LAB_PER_TEST = False
+
+# True: the tests take no pubspec and run on one shared tree of the project (--@rules_flutter//flutter:test_assets=//:gold_assets).
+LAB_SHARED = False
+
+flutter_test_assets(
+    name = "gold_assets",
+    pub_packages = "@deps//packages",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = glob(["assets/**", "fonts/**", "shaders/**"]),
+    deps = [
+        "//packages/counter_lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
 
 GOLDEN_TESTS = ["g_%03d" % i for i in range({n})]
 
@@ -90,8 +107,8 @@ GOLDEN_TESTS = ["g_%03d" % i for i in range({n})]
     size = "small",
     srcs = TEST_CONFIG,
     main = "test/g/%s_test.dart" % t,
-    pubspec = "pubspec.yaml",
-    pubspec_srcs = glob(["assets/**", "fonts/**", "shaders/**"]),
+    pubspec = None if LAB_SHARED else "pubspec.yaml",
+    pubspec_srcs = [] if LAB_SHARED else glob(["assets/**", "fonts/**", "shaders/**"]),
     tags = ["golden"],
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
