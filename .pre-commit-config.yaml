@@ -338,6 +338,12 @@ repos:
         language: system
         files: ^rules_flutter/(docs/android-model\.md|flutter/private/android_model/(tools/model\.init\.gradle|testing/gradle_plugins_doc_test\.sh))$
         pass_filenames: false
+      - id: upgrade-entry-test
+        name: an upgrade entry for each breaking commit tests
+        entry: bash .github/upgrade_entry_test.sh
+        language: system
+        files: ^\.github/upgrade_entry(_test)?\.sh$
+        pass_filenames: false
       - id: ci-scope-test
         name: ci scope (pull request job gating) tests
         entry: bash .github/ci_scope_test.sh

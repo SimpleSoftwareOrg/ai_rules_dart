@@ -1,9 +1,57 @@
-# Upgrading
+# Upgrading rules_dart and rules_flutter
 
-How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `rules_dart` or
-`rules_flutter`. Newest first. Changes before 1.0.0 are in the release notes on GitHub.
+How to move a workspace to a newer release of `ai_rules_dart` or `ai_rules_flutter`. The first part holds the
+steps of every upgrade. The second part holds one entry for each breaking change, newest first, with what to
+change in your files.
+
+This page is in the root of the repository, not in a release archive. Its address is
+<https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md>; each release note links to it.
+
+## Every upgrade
+
+Do these in order, from the workspace root. Skip a step that names something your workspace does not have.
+
+1. **Copy the new `MODULE.bazel` block.** Each release note starts with the block to paste: the `bazel_dep`
+   lines and the `archive_override` blocks, with their `urls`, `integrity` and `strip_prefix`. Replace your old
+   block with it as a whole. A `rules_flutter` release names two modules, `ai_rules_flutter` and the
+   `ai_rules_dart` release it needs: change both. With an older `ai_rules_dart` than the one the note names,
+   the build can fail to load. If you skip releases, read the entries below of every version in between.
+2. **Read the toolchain line.** `flutter.toolchain(flutter_version = ...)` and `dart.toolchain(dart_version = ...)`
+   keep the version you name. The README of the new release lists the versions it has: check that yours is
+   still among them. A workspace that names no version gets the new release's default.
+3. **Resolve `pubspec.lock` again** with the SDK of the rules, not one installed on your machine:
+
+   ```sh
+   bazel run @rules_flutter//flutter:pub -- get     # a Flutter workspace
+   bazel run @rules_dart//dart -- pub get           # a Dart workspace
+   ```
+
+   Run it again with `--directory <path>` for each other package that has its own lock. Commit the new lock.
+4. **Run the pins again**, for the platforms you build:
+
+   ```sh
+   bazel run //:android_pin     # Android: android_model.json
+   bazel run //:apple_pin       # iOS and macOS with CocoaPods: apple_model.json
+   bazel run //:swiftpm_pin     # iOS and macOS with SwiftPM: swiftpm_model.json
+   ```
+
+   The names are those of your `flutter_android_pin`, `flutter_apple_pin` and `flutter_swiftpm_pin` targets.
+   `-- --check` says whether a pin is current without writing it. Commit what they write.
+5. **Bring the stock Flutter to the same version.** `flutter_dev` hands the app to the `flutter` tool installed
+   on your machine, and refuses one whose version differs from `flutter.toolchain`'s. Install that version and
+   point `flutter_dev` at it (`--bazel-flutter=<its bin/flutter>` or `FLUTTER_ROOT`).
+6. **Build and test everything:**
+
+   ```sh
+   bazel test //...
+   ```
+
+   A failure that names a rule, an attribute or a file of the rules: look for it in the entries below.
 
 ## Breaking changes
+
+One entry per breaking change, newest first. Each names the release, who is affected, the change before and after
+as code, and a `buildozer` command when one makes the change.
 
 ### Unreleased: Android native code on the Dart side must target at most the app's `minSdk` (rules_flutter)
 
@@ -121,3 +169,51 @@ flutter.pub(
 `swift_package_sha256` and `swift_package_build_files`. An iOS app moves to `swiftpm_model` (or to
 `apple_model.pin` if it builds its plugins with CocoaPods).
 A macOS app keeps them until a macOS model exists. They are removed in 2.0.0.
+
+### Before 1.0.0
+
+Releases before 1.0.0 have no entries here. Their release notes list the breaking changes under **Breaking**:
+[releases of both modules](https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases). These guides cover the
+larger ones:
+
+- [Moving from the removed `android_binary` macros](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#moving-from-the-removed-android_binary-macros)
+  to the Android model (rules_flutter).
+- [Migrating from the attribute-based asset rules](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/assets.md#migrating-from-the-attribute-based-rules)
+  (rules_flutter).
+- [Migrating to `dart_build_runner`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/build_runner.md#migration)
+  (rules_dart).
+- [Migrating to the kernel default](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/dev-loop.md#migrating-to-the-kernel-default)
+  of the dev loop (rules_dart).
+- [Moving from `flutter_bazel` to `flutter_dev`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/tools/flutter_dev/README.md#moving-from-flutter_bazel)
+  (rules_flutter).
+
+## Writing an entry
+
+A commit marked breaking (`!` in its subject, see `AGENTS.md`) must change this page: the `PR commit messages`
+check fails a pull request with one that does not (`.github/upgrade_entry.sh`). Add the entry in the same commit,
+at the top of [Breaking changes](#breaking-changes), in this form:
+
+````markdown
+### rules_dart 1.0.0: `dart_library.old_name` is now `new_name`
+
+**Who:** every `dart_library` that sets `old_name`.
+
+**Before:**
+
+```starlark
+dart_library(name = "lib", old_name = "x")
+```
+
+**After:**
+
+```starlark
+dart_library(name = "lib", new_name = "x")
+```
+
+```sh
+buildozer 'rename old_name new_name' //...:%dart_library
+```
+````
+
+Use the version the change is released in. When the release number is not known yet, write the next one and
+correct it at release. A change in both modules names both (`rules_dart 1.0.0, rules_flutter 1.0.0`).

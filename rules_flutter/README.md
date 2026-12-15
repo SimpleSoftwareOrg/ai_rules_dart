@@ -118,6 +118,7 @@ If `flutter build` works for you, here is what Bazel adds:
 - [Getting started](#getting-started)
 - [BUILD files](#build-files): generating `flutter_library` targets with Gazelle
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
+- [Upgrading](#upgrading): the steps of an upgrade and one entry per breaking change
 - [Flutter SDK versions](docs/flutter-sdk-versions.md): pins, custom releases, offline SDKs, mirrors
 - [Dependencies](#dependencies): pub packages, build hooks, native code
 - [Building for each platform](#building-for-each-platform): macOS, iOS, Android, Linux, Windows, web, cross-compiling, release permissions
@@ -193,6 +194,13 @@ Some platforms need one more repository from the same extension. Add it to `use_
 | Web | `flutter_web_sdk` |
 
 Static analysis needs nothing extra. rules_dart's analysis resolves `dart:ui` in a `flutter_library`, `flutter_plugin`, `flutter_test`, or `flutter_web_app` through the `sky_engine` package, which those rules add to the analyzer's closure themselves. Their compiled output does not change. See [Static analysis](#static-analysis) for `.bazelrc` setup, `flutter_lints`, generated code, and `-D` defines.
+
+### Upgrading
+
+The steps of an upgrade (the new `MODULE.bazel` block, `pubspec.lock`, the pins, the stock Flutter), and what to
+change in your files after each breaking change, are on one page:
+[docs/upgrading.md](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md) (in the
+repository, not in the release archive). Each release note links to it.
 
 ### Flutter SDK versions
 

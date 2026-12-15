@@ -303,6 +303,7 @@ if [ -f "$archive" ]; then
     fail "the archive does not hold the table the release tool wrote"
   [ "$(grep -c 'prebuilt_tools.json' "$D/list")" = 1 ] || fail "the archive holds the table more than once"
   want_stdout "Prebuilt tools: none."
+  want_stdout "Upgrading from an older release: the steps, and what to change after each breaking change, are in [docs/upgrading.md](https://github.com/Mivr/ai_rules_dart/blob/main/docs/upgrading.md)."
   tar xzOf "$archive" rules_dart-0.29.0/BUILD.bazel | grep -qx "_STAMP = \"$(git -C "$D/repo" rev-parse "rules_dart-v0.29.0^{commit}")\"" ||
     fail "export-subst did not stamp BUILD.bazel with the commit"
   want_stdout "urls = [\"https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.29.0/rules_dart-v0.29.0.tar.gz\"]"
