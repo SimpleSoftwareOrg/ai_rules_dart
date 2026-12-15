@@ -257,77 +257,7 @@ func (d *dartLang) generateCodegenPackage(args language.GenerateArgs) (language.
 		// The package's own BUILD file holds this directory's rules.
 		return language.GenerateResult{}, true
 	}
-	return packageRules(args, cg), true
-}
-
-// packageRules writes, in the directory of a Dart package, the rules of the
-// files of its lib/, bin/, test/, tool/ and example/: one dart_library for
-// lib/, a dart_binary or dart_test per entry point (isEntry), and with code
-// generation (cg not nil) the dart_build_runner.
-func packageRules(args language.GenerateArgs, cg *codegen) language.GenerateResult {
-	pkgName := libraryName(args.Rel, args.Dir, args.Config)
-	files, splitDirs := scanPackage(args)
-	warnSplitDirs(args, pkgName, files, splitDirs)
-	return codegenRules(args, cg, pkgName, files, splitDirs)
-}
-
-// warnSplitDirs names the BUILD files below a Dart package that make Bazel
-// packages of their own of directories with Dart files of the package: the
-// package's rules cannot list those files. They are mostly left from the
-// per-directory rules of an earlier Gazelle. Gazelle deletes no file and writes
-// nothing into them, so it says how to delete them.
-func warnSplitDirs(args language.GenerateArgs, pkgName string, files []scannedFile, splitDirs map[string]bool) {
-	listed := map[string]bool{}
-	for _, f := range files {
-		if !f.Split || !f.Dart {
-			continue
-		}
-		for d := path.Dir(f.Path); d != "." && d != ""; d = path.Dir(d) {
-			if !splitDirs[d] {
-				continue
-			}
-			// The package has no rules for web/: only a library there is
-			// in the way (the per-directory layout wrote one, which fails).
-			if strings.HasPrefix(f.Path, "web/") && !hasDartLibrary(args.Config, path.Join(args.Rel, d)) {
-				continue
-			}
-			listed[d] = true
-		}
-	}
-	if len(listed) == 0 {
-		return
-	}
-	var buildFiles []string
-	for _, d := range sortedKeys(listed) {
-		rel := path.Join(args.Rel, d)
-		name := "BUILD.bazel"
-		if info, err := walk.GetDirInfo(rel); err == nil && info.File != nil && info.File.Path != "" {
-			name = filepath.Base(info.File.Path)
-		}
-		buildFiles = append(buildFiles, path.Join(rel, name))
-	}
-	log.Printf("dart: %s: Gazelle writes the rules of the Dart package %s in the BUILD file of %s, but these "+
-		"BUILD files make Bazel packages of their own, so the package's rules leave out their Dart files "+
-		"and the build fails until you delete them: %s. Gazelle neither deletes them nor writes rules into "+
-		"them. From the repository root: rm %s, then run Gazelle again. "+
-		"(`# gazelle:%s` in the BUILD file of %s keeps a BUILD file per directory instead.)",
-		rootLabel(args.Rel), pkgName, rootLabel(args.Rel), strings.Join(buildFiles, ", "),
-		strings.Join(buildFiles, " "), perDirectoryDirective, rootLabel(args.Rel))
-}
-
-// hasDartLibrary reports whether the BUILD file of the directory rel has a
-// dart_library.
-func hasDartLibrary(c *config.Config, rel string) bool {
-	info, err := walk.GetDirInfo(rel)
-	if err != nil || info.File == nil {
-		return false
-	}
-	for _, r := range info.File.Rules {
-		if hasKind(c, r, "dart_library") {
-			return true
-		}
-	}
-	return false
+	return d.packageRules(args, root, cg), true
 }
 
 // scannedFile is one file of a Dart package's lib/, bin/, test/, web/, tool/
@@ -358,14 +288,14 @@ func scanPackage(args language.GenerateArgs) ([]scannedFile, map[string]bool) {
 		if err != nil {
 			return
 		}
-		if info.File != nil {
-			split = true
-			splitDirs[pkgRel] = true
-		}
 		for _, f := range info.RegularFiles {
 			if f == "pubspec.yaml" {
 				return
 			}
+		}
+		if info.File != nil {
+			split = true
+			splitDirs[pkgRel] = true
 		}
 		for _, f := range info.RegularFiles {
 			sf := scannedFile{Path: path.Join(pkgRel, f), Split: split}
@@ -743,14 +673,16 @@ func inProgramDirs(p string) bool {
 // entryRule returns the kind and name of the rule of an entry point (isEntry),
 // and the directory whose files it may list in `srcs`: `bin/x.dart` is the
 // binary `x`, `test/a/b_test.dart` the test `a/b_test`, `tool/a/x.dart` the
-// binary `tool/a/x`.
+// binary `tool_a_x`. A binary outside bin/ has no `/` in its name: the
+// binary of bin/tool.dart is `tool`, and Bazel refuses a target `tool/...`
+// beside it.
 func entryRule(p string) (kind, name, scope string) {
 	base := strings.TrimSuffix(p, ".dart")
 	switch {
 	case strings.HasPrefix(p, "test/"):
 		return "dart_test", strings.TrimPrefix(base, "test/"), "test/"
 	case inProgramDirs(p):
-		return "dart_binary", base, strings.SplitN(p, "/", 2)[0] + "/"
+		return "dart_binary", strings.ReplaceAll(base, "/", "_"), strings.SplitN(p, "/", 2)[0] + "/"
 	}
 	return "dart_binary", path.Base(base), "bin/"
 }

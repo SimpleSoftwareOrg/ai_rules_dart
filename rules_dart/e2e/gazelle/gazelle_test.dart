@@ -40,9 +40,13 @@ class Workspace {
   }
 
   /// Runs Gazelle on [target] (a path relative to the root; the root when
-  /// omitted), with any [extra] flags before it. Returns what Gazelle printed
-  /// on stderr.
-  String gazelle({String target = '', List<String> extra = const []}) {
+  /// omitted), with any [extra] flags before it. Fails unless it exits with
+  /// [exitCode]. Returns what Gazelle printed on stderr.
+  String gazelle({
+    String target = '',
+    List<String> extra = const [],
+    int exitCode = 0,
+  }) {
     final result = Process.runSync(gazelleBin, [
       '-lang',
       'dart',
@@ -51,7 +55,7 @@ class Workspace {
       ...extra,
       target.isEmpty ? root.path : path(target),
     ]);
-    if (result.exitCode != 0) {
+    if (result.exitCode != exitCode) {
       fail(
         'gazelle exited ${result.exitCode}\n${result.stdout}${result.stderr}',
       );
@@ -234,20 +238,44 @@ void main() {}
   } else {
     fail('second run changed app/BUILD.bazel');
   }
-  // A BUILD file left from the per-directory layout: kept as it is, and
-  // named with the command that deletes it.
-  w.write('app/lib/src/models/BUILD.bazel', '');
-  final stderr = w.gazelle();
-  if (stderr.contains('rm app/lib/src/models/BUILD.bazel')) {
-    stdout.writeln('PASS: the old per-directory BUILD file is named');
-  } else {
-    fail('no message names app/lib/src/models/BUILD.bazel:\n$stderr');
+  // A BUILD file with Dart rules left from the per-directory layout stops
+  // the run: Gazelle writes no file, exits 1, and names both fixes.
+  const oldBuild = '''
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "my_app",
+    package_name = "my_app",
+    srcs = ["b.dart"],
+)
+''';
+  w.write('app/lib/src/models/BUILD.bazel', oldBuild);
+  File(w.path('app/BUILD.bazel')).deleteSync();
+  final stderr = w.gazelle(exitCode: 1);
+  for (final part in [
+    'rm app/lib/src/models/BUILD.bazel',
+    '# gazelle:dart_per_directory',
+  ]) {
+    if (stderr.contains(part)) {
+      stdout.writeln('PASS: the message names $part');
+    } else {
+      fail('the message does not name $part:\n$stderr');
+    }
   }
-  if (w.read('app/lib/src/models/BUILD.bazel').isEmpty) {
-    stdout.writeln('PASS: nothing written into the old BUILD file');
+  if (w.exists('app/BUILD.bazel') ||
+      w.read('app/lib/src/models/BUILD.bazel') != oldBuild) {
+    fail('Gazelle wrote a file although it stopped');
   } else {
-    fail('Gazelle wrote into app/lib/src/models/BUILD.bazel');
+    stdout.writeln('PASS: nothing written when old BUILD files stop the run');
   }
+  // The directive keeps the old layout: the run succeeds.
+  w.write('app/BUILD.bazel', '# gazelle:dart_per_directory\n');
+  w.gazelle();
+  w.check(
+    'app/lib/src/models/BUILD.bazel',
+    'dart_library(',
+    'old layout kept with dart_per_directory',
+  );
   w.dispose();
 
   // ---- gazelle:resolve directive override -------------------------------

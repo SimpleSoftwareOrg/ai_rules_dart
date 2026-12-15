@@ -35,47 +35,11 @@ func (d *dartLang) generateDartRules(args language.GenerateArgs) language.Genera
 	if res, ok := generateSplitPackage(args); ok {
 		return res
 	}
-	if res, ok := generateWholePackage(args); ok {
+	if res, ok := d.generateWholePackage(args); ok {
 		return withRules(res, retireSplit(args, retireToPackage, res.Gen))
 	}
 	retired := retireSplit(args, retireToDirectories, nil)
 	return withRules(generateDirectoryRules(args), retired)
-}
-
-// generateWholePackage writes the rules of a Dart package without code
-// generation as generateCodegenPackage does with it: all of them in the BUILD
-// file beside its pubspec.yaml, none in the directories below. A Dart package
-// is the unit of `package:` URIs: a dart_library of a directory below lib/
-// cannot be reached by one, and a file outside lib/ is never a library.
-//
-// It returns false for a directory with no pubspec.yaml at or above it, and
-// where `# gazelle:dart_per_directory` applies: those get the per-directory
-// rules.
-func generateWholePackage(args language.GenerateArgs) (language.GenerateResult, bool) {
-	if perDirectory(args.Config) {
-		return language.GenerateResult{}, false
-	}
-	root, ok := dartPackageRoot(args.Config.RepoRoot, args.Rel)
-	if !ok {
-		return language.GenerateResult{}, false
-	}
-	if args.Rel != root {
-		// The package's BUILD file holds the rules of this directory's
-		// files, or they get none (web/, and directories Dart has no
-		// convention for). A BUILD file here is left as it is; the
-		// package's directory names it (warnSplitDirs).
-		return language.GenerateResult{}, true
-	}
-	return packageRules(args, nil), true
-}
-
-// perDirectory reports whether `# gazelle:dart_per_directory` applies.
-func perDirectory(c *config.Config) bool {
-	if c.Exts == nil {
-		return false
-	}
-	on, _ := c.Exts[perDirectoryDirective].(bool)
-	return on
 }
 
 // withRules adds the rules of b to a.

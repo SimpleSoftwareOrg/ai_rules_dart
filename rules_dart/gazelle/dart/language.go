@@ -29,6 +29,11 @@ type dartLang struct {
 	// and module the pub hubs of the root MODULE.bazel.
 	hubs   map[string]*hubChoice
 	module *moduleHubs
+	// oldBuilds holds, per package root, the BUILD files below the package
+	// with Dart rules; fatal the other problems that stop the run
+	// (package.go).
+	oldBuilds map[string]map[string]bool
+	fatal     []string
 }
 
 // NewLanguage creates a new Dart language extension for Gazelle.

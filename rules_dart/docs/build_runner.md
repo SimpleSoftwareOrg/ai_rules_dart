@@ -351,9 +351,10 @@ Where the guess can be wrong:
   `package:flutter` or `package:flutter_test`; one that reaches Flutter only
   through another package gets no `sdk_summary` (see below).
 - A directory under `lib/`, `bin/`, `test/`, `tool/` or `example/` with a
-  BUILD file of its own is a separate Bazel package: Gazelle keeps that file as
-  it is, names it on stderr with the command that deletes it, and says which
-  generated file it cannot declare there.
+  BUILD file of its own is a separate Bazel package. When that file has Dart
+  rules, Gazelle stops and writes nothing (see the upgrade note in the README);
+  with `# gazelle:dart_per_directory` it keeps the file's rules up to date and
+  says which generated file it cannot declare there.
 
 Another rule of the BUILD file that declares a named file in `out` or `outs`
 (a `run_binary` of your own) writes it: Gazelle adds it to `srcs` and leaves it

@@ -191,10 +191,10 @@ func TestEntryPoints(t *testing.T) {
 		{scannedFile{Path: "bin/src/args.dart"}, false, "", "", ""},
 		{scannedFile{Path: "test/sub/c_test.dart"}, true, "dart_test", "sub/c_test", "test/"},
 		{scannedFile{Path: "test/helpers.dart", HasMain: true}, false, "", "", ""},
-		{scannedFile{Path: "tool/gen.dart", HasMain: true}, true, "dart_binary", "tool/gen", "tool/"},
+		{scannedFile{Path: "tool/gen.dart", HasMain: true}, true, "dart_binary", "tool_gen", "tool/"},
 		{scannedFile{Path: "tool/src/helper.dart"}, false, "", "", ""},
 		{scannedFile{Path: "tool/part.dart", HasMain: true, PartOf: "gen.dart"}, false, "", "", ""},
-		{scannedFile{Path: "example/a/example.dart", HasMain: true}, true, "dart_binary", "example/a/example", "example/"},
+		{scannedFile{Path: "example/a/example.dart", HasMain: true}, true, "dart_binary", "example_a_example", "example/"},
 		{scannedFile{Path: "web/main.dart", HasMain: true}, false, "", "", ""},
 		{scannedFile{Path: "lib/main.dart", HasMain: true}, false, "", "", ""},
 	} {

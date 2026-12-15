@@ -9,9 +9,9 @@ Code generation over existing BUILD files and checked-in files.
   its stale output is replaced.
 - `no_parts`: the last generated file is gone, so the `dart_build_runner` is
   deleted and the library loses the label.
-- `split`: a `lib/BUILD.bazel` left from the per-directory layout. Gazelle
-  keeps it as it is, names it on stderr with the command that deletes it, and
-  says that it cannot declare `lib/user.g.dart`.
+- `split`: a `lib/BUILD.bazel` left from the per-directory layout, kept with
+  `# gazelle:dart_per_directory`. Gazelle updates it and says on stderr that it
+  cannot declare `lib/user.g.dart`.
 - `off`: `# gazelle:dart_build_runner off` gives the package's rules without a
   `dart_build_runner`.
 - `tool`: binaries (the one named like the package becomes `tool_bin`), a

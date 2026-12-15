@@ -1,8 +1,8 @@
 load("@rules_dart//dart:defs.bzl", "dart_library")
 
 dart_library(
-    name = "web",
-    package_name = "my_app",
-    srcs = ["main.dart"],
+    name = "app",
+    package_name = "app",
+    srcs = ["b.dart"],
     visibility = ["//visibility:public"],
 )

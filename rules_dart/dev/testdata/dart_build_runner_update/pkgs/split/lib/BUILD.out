@@ -5,4 +5,5 @@ dart_library(
     package_name = "split",
     srcs = ["user.dart"],
     visibility = ["//visibility:public"],
+    deps = ["@pub_deps//:json_annotation"],
 )

@@ -154,6 +154,21 @@ func TestHasMain(t *testing.T) {
 		{"class A {\n  void main() {}\n}\n", false},
 		{"void domain() {}", false},
 		{"// main() is in bin/\nint x = 1;", false},
+		{"/* void main() {} */\nint x = 1;", false},
+		{"/* outer /* nested */\nvoid main() {}\n*/\nint x = 1;", false},
+		{"/// Run `main()` to start.\nint x = 1;", false},
+		{"const s = 'void main() {}';", false},
+		{"const s = \"main(\";", false},
+		{"const s = '''\nvoid main() {\n}\n''';\n", false},
+		{"const s = \"\"\"\nmain()\n\"\"\";\n", false},
+		{"const s = r'\\';\nvoid main() {}", true},
+		{"const s = 'a${f('}')}b';\nvoid main() {}", true},
+		{"const s = 'it\\'s';\nvoid main() {}", true},
+		{"/* a */ void main() {}", true},
+		{"void\nmain\n(\n) {}", true},
+		{"void f() => x.main();", false},
+		{"int mainly() => 1;", false},
+		{"extension E on int {\n  void main() {}\n}\n", false},
 	} {
 		d, err := parseDartDirectives(writeTempDart(t, tc.src))
 		if err != nil {

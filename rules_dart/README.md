@@ -486,10 +486,15 @@ In Dart the package is the unit: everything under `lib/` belongs to one
 the folders below it:
 
 - one `dart_library` for all of `lib/`, `lib/src/` and its folders included;
-- one `dart_binary` per file directly in `bin/`, and per file of `tool/` or
-  `example/` with a top-level `main()`;
-- one `dart_test` per `test/**/*_test.dart`, with the helpers of `test/` it
-  imports in `srcs`.
+- one `dart_binary` per file directly in `bin/` (`bin/tool.dart` is `tool`),
+  and per file of `tool/` or `example/` with a top-level `main()`
+  (`tool/gen.dart` is `tool_gen`);
+- one `dart_test` per `test/**/*_test.dart` (`test/models/user_test.dart` is
+  `models/user_test`), with the helpers of `test/` it imports in `srcs`.
+
+Two files whose rules Bazel would refuse in one BUILD file (`bin/tool_gen.dart`
+and `tool/gen.dart`, or `bin/models.dart` beside the test `models/user_test`)
+stop Gazelle with an error that names both: rename one.
 
 `web/` and folders with no Dart convention get no rule, and a package nested in
 another (a folder with its own `pubspec.yaml`) gets its own BUILD file. Gazelle
@@ -527,10 +532,11 @@ dart_test(
 > **Upgrading from rules_dart before 1.0:** Gazelle wrote a BUILD file per
 > folder (`lib/BUILD.bazel`, `lib/src/models/BUILD.bazel`, `bin/BUILD.bazel`,
 > ...). Such a file makes its folder a Bazel package of its own, so the
-> package's rules cannot list its files. Gazelle does not delete these files and
-> writes nothing into them; it prints their list and the `rm` command that
-> deletes them, and the build fails until you run it and Gazelle again. To keep
-> the old layout, put `# gazelle:dart_per_directory` in the BUILD file next to
+> package's rules cannot list its files. When a BUILD file below a package has
+> a `dart_library`, `dart_binary` or `dart_test` (without `# keep`), Gazelle
+> writes no file and exits with an error that lists these files and both fixes:
+> delete them with the `rm` command it prints and run Gazelle again, or keep the
+> old layout with `# gazelle:dart_per_directory` in the BUILD file next to
 > `pubspec.yaml`.
 
 A folder with no `pubspec.yaml` at or above it gets the rules of its own files,
