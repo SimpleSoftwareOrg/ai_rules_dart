@@ -1,0 +1,43 @@
+# Zulip, built by the real-app gate (real_apps/README.md).
+schema: real-app/1
+repository: https://github.com/zulip/zulip-flutter
+commit: e7c106057a9cd0316581fae9fbd4be4c378277bf
+licence: Apache-2.0
+# The pubspec's version: the checks of the release builds (overlay/BUILD.bazel) expect it.
+version: 30.0.274+274
+# Stock Flutter for `flutter pub get`, which the pin steps read (the build itself takes the
+# Flutter release of overlay/MODULE.bazel). The app asks for Flutter 3.49 or later and Dart 3.14;
+# its lock is accepted by 3.50.1 as it is (`--enforce-lockfile`), so no file of the app is replaced.
+flutter: 3.50.1
+# Android on Linux, iOS on macOS: the `os` of each command of e2e.yaml.
+hosts: [linux, macos]
+pub_get: ["."]
+# Each entry: the e2e.yaml command that fails, texts its output holds, and the open issue of
+# this repository that tracks it. A failure no entry matches makes the job red.
+known_failures:
+  # sodium's build hook runs libsodium's ./configure and make, programs a hook's action does not
+  # have (its PATH names no tools); Android and the iOS simulator stop there.
+  - command: android release apk and app bundle, checked
+    output_contains: ["Running the build hook of sodium failed", "./configure failed with exit code"]
+    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/667
+  - command: ios simulator app with its notification extension, checked
+    output_contains: "Running the build hook of sodium failed"
+    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/667
+  # The pod of integration_test, a dev dependency from the Flutter SDK, which the pin refuses.
+  - command: ios simulator app with its notification extension, checked
+    output_contains: "the plugin integration_test is a sdk dependency of the app"
+    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1021
+  - command: unsigned ios release app with its notification extension, checked
+    output_contains: "the plugin integration_test is a sdk dependency of the app"
+    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1021
+  # file_picker's modulemap names the umbrella header CocoaPods generates.
+  - command: ios simulator app with its notification extension, checked
+    output_contains: "umbrella header 'file_picker-umbrella.h' not found"
+    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1022
+  - command: unsigned ios release app with its notification extension, checked
+    output_contains: "umbrella header 'file_picker-umbrella.h' not found"
+    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1022
+  # Build hooks do not run for an iOS device yet (sqlite3 has a Bazel replacement, sodium none).
+  - command: unsigned ios release app with its notification extension, checked
+    output_contains: "of package:sodium does not run for"
+    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/430

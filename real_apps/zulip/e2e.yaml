@@ -1,0 +1,23 @@
+schema: mivr-e2e-spec/1
+# Zulip, from the release archives (real_apps/README.md). Android on Linux, iOS on macOS. Each host
+# first writes its pin from the app's own Gradle or CocoaPods (what `flutter pub get` wrote is
+# there: app.yaml, `pub_get`), then builds the release and checks it.
+commands:
+  # The app is on Android Gradle plugin 8.12.0, Gradle 9.0.0 and Kotlin 2.2.20, which Flutter
+  # 3.50's Gradle plugin takes only with these two properties (overlay/BUILD.bazel).
+  - name: android pin
+    os: [linux]
+    run: bazel run //:android_pin -- -- -PskipDependencyChecks=true -Pflutter.internal.agpVersion=8.12.0
+  - name: android release apk and app bundle, checked
+    os: [linux]
+    run: bazel test --config=android //:android_release_test //:android_release_bundle_test //:android_application_id_test --test_output=errors
+    min_tests_executed: 3
+  - name: ios pin
+    os: [macos]
+    run: bazel run //:apple_pin
+  - name: ios simulator app with its notification extension, checked
+    os: [macos]
+    run: bazel build -c dbg --ios_multi_cpus=sim_arm64 //:ios //:ios_check
+  - name: unsigned ios release app with its notification extension, checked
+    os: [macos]
+    run: bazel build -c opt --ios_multi_cpus=arm64 //:ios //:ios_check
