@@ -6,7 +6,7 @@ runnerjit.py REPS NAME=WORKSPACE:SCRIPT ...   SCRIPT: `bazel run --script_path` 
 Arms per test: A the VM as the launcher starts it (runner snapshot + the suite's kernel); B the same runner with the suite
 replaced by an app-JIT snapshot of the suite made with --compile_all (spawnUri loads a JIT snapshot by its contents);
 C the snapshot made from a plain run (only what `main` reaches before it fails without a runner)."""
-import json, os, re, shutil, statistics as st, subprocess, sys, time
+import json, math, os, re, shutil, statistics as st, subprocess, sys, time
 T = os.environ["RUNNER_TEMP"]; OUT = os.environ["GITHUB_WORKSPACE"] + "/optlab-out"; reps = int(sys.argv[1])
 def say(t): print(t, flush=True); open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(t + "\n")
 def timed(argv, env, cwd, ok=(0,)):
@@ -101,25 +101,25 @@ def cpu_run(argv, s, reps):
         if r.returncode: return None
         W.append(w * 1000); C.append((v.ru_utime + v.ru_stime - u.ru_utime - u.ru_stime) * 1000)
     return W, C
+SDKBIN = open(os.environ["RUNNER_TEMP"] + "/sdkbin").read().strip()
+snap = SDKBIN + "/snapshots/dart_runtime_service_vm.dart.snapshot"
+def place(on):
+    if on and os.path.exists(snap + ".off"): os.rename(snap + ".off", snap)
+    if not on and os.path.exists(snap): os.rename(snap, snap + ".off")
 for s in arms:
     argv = s.variants["A kernel suite"]
-    sdk = os.path.dirname(os.path.dirname(s.real))
-    say(f"{s.name}: SDK {sdk}; service snapshots there: {sorted(x for x in os.listdir(sdk + '/bin/snapshots') if 'service' in x)}")
-    full = f"{T}/sdk-copy-{s.name}"; shutil.rmtree(full, ignore_errors=True); shutil.copytree(sdk, full, symlinks=False)
-    lean = f"{T}/sdk-noservice-{s.name}"; shutil.rmtree(lean, ignore_errors=True); shutil.copytree(sdk, lean, symlinks=False, ignore=shutil.ignore_patterns("dart_runtime_service*"))
-    exe = os.path.basename(s.real)
-    arms2 = {"sdk copy": [full + "/bin/" + exe] + argv[1:], "copy without dart_runtime_service_vm": [lean + "/bin/" + exe] + argv[1:],
-             "copy, --disable-experimental-vm-service": [full + "/bin/" + exe, "--disable-experimental-vm-service"] + argv[1:]}
-    for tag, a in arms2.items():
-        try: groups(s, a, tag)
-        except Exception as e: say(f"{s.name} {tag}: no timeline ({e})")
-    R = {k: [] for k in arms2}
-    for i in range(10):
-        ks = list(arms2) if i % 2 else list(arms2)[::-1]
-        for tag in ks:
-            x = cpu_run(arms2[tag], s, 2)
-            if x is None: say(f"{s.name} {tag} fails"); continue
-            R[tag].append(x)
-    say(f"\n| {s.name}: VM of one test | wall ms | CPU ms | runs |\n|---|---|---|---|")
-    for tag, v in R.items():
-        if v: say(f"| {tag} | {st.median([w for x in v for w in x[0]]):.1f} | {st.median([c for x in v for c in x[1]]):.1f} | {sum(len(x[0]) for x in v)} |")
+    D = {"service": [], "no_service": []}
+    for i in range(int(os.environ.get("PAIRS", "30")) + 2):
+        for tag in (("service", "no_service") if i % 2 else ("no_service", "service")):
+            place(tag == "service"); x = cpu_run(argv, s, 1)
+            if x is None: place(True); sys.exit(f"{tag} fails")
+            if i >= 2: D[tag].append((x[0][0], x[1][0]))
+    place(True)
+    def sign(d):
+        w = sum(v < 0 for v in d); m = len(d); e = max(w, m - w)
+        return w, m, min(1.0, 2 * sum(math.comb(m, k) for k in range(e, m + 1)) / 2 ** m)
+    say(f"\n### {s.name}: the VM of one test, with and without the service snapshot, {len(D['service'])} pairs\n\n| | service | no service | change, median of pairs | faster in | p |\n|---|---|---|---|---|---|")
+    for j, what in ((0, "wall ms"), (1, "CPU ms")):
+        a_ = [x[j] for x in D["service"]]; b_ = [x[j] for x in D["no_service"]]; d = [y - x for x, y in zip(a_, b_)]
+        w, m, p = sign(d); qa = st.quantiles(a_, n=4)
+        say(f"| {what} | {st.median(a_):.1f} (IQR {qa[2]-qa[0]:.1f}) | {st.median(b_):.1f} | {st.median(d):+.1f} | {w}/{m} | {p:.4f} |")
