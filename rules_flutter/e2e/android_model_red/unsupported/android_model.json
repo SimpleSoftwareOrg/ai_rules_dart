@@ -650,6 +650,9 @@
                 "com.flutter.gradle.FlutterPlugin",
                 "org.jetbrains.kotlin.gradle.plugin.KotlinAndroidPluginWrapper"
             ],
+            "ignored_gradle_plugins": [
+                "com.example.FooPlugin"
+            ],
             "java": {
                 "core_library_desugaring": false,
                 "source": "17",

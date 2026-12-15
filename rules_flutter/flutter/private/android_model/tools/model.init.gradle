@@ -3,6 +3,7 @@
 // Run by `bazel run //:android_pin` (see pin.dart) as
 //   ./gradlew -I model.init.gradle :app:rdfAndroidModel --no-configuration-cache \
 //       -Prdf.out=<file.json> [-Prdf.variants=debug,devDebug] [-Prdf.workspace=<dir>] [-Prdf.fallback=:a,:b]
+//       [-Prdf.ignored_plugins=com.example.FooPlugin,com.example.bar.]
 // from <app>/android, after `flutter pub get`.
 //
 // It writes one JSON file (schema 4) that describes every Android project of the build (the app, each
@@ -127,8 +128,11 @@ gradle.projectsEvaluated { g ->
 
 // ---------------------------------------------------------------------------------------------------
 
-// Gradle plugin classes the rules know how to build without running the plugin. Anything else may
-// generate code or resources that would be silently missing, so the pin fails and names it.
+// Gradle plugin classes the rules know how to build without running the plugin: an exact class name,
+// or a prefix that ends with ".". Anything else may generate code or resources that would be silently
+// missing, so the pin fails and names it, unless the pin target lists it in `ignored_gradle_plugins`
+// (`-Prdf.ignored_plugins`). Classes of Gradle itself (`org.gradle.`) are not checked. The table
+// "Gradle plugins" of docs/android-model.md lists the same entries; a test compares the two.
 ext.rdfKnownPlugins = [
   'com.android.build.gradle.', 'com.android.build.api.', 'com.android.internal.',
   'com.flutter.gradle.', 'io.flutter.', 'dev.flutter.',
@@ -143,7 +147,60 @@ ext.rdfKnownPlugins = [
   'com.google.devtools.ksp.gradle.KspGradleSubplugin',
   'com.google.devtools.ksp.gradle.KspAATransformPlugin',
   'com.google.gms.googleservices.GoogleServicesPlugin',
+  // The plugins below only add tasks that test, check, document or upload, and configurations of their
+  // own; none of them changes what the app's variants compile or package. Read in each plugin's source.
+  //
+  // android-junit5 (`de.mannodermaus.android-junit5`, 1.x and 2.x): JUnit 5 for unit and instrumented
+  // tests. Dependencies go to the test and androidTest configurations, runner arguments to the
+  // androidTest APK. It also excludes `/META-INF/LICENSE.md` and `/META-INF/LICENSE-notice.md` from
+  // packaging, in the DSL of every variant: the model reads the variant's packaging after that.
+  'de.mannodermaus.gradle.plugins.junit5.AndroidJUnitPlatformPlugin',
+  // ktlint-gradle (`org.jlleitschuh.gradle.ktlint`): check and format tasks over the source sets, its
+  // own `ktlint*` configurations, git hook tasks. KtlintPlugin applies KtlintBasePlugin.
+  'org.jlleitschuh.gradle.ktlint.',
+  // Kover (`org.jetbrains.kotlinx.kover`, 0.6 to 0.9, and the settings plugin's project plugin): a JVM
+  // agent on unit test tasks and report tasks; the app's classes are not instrumented.
+  'kotlinx.kover.',
+  // detekt (`io.gitlab.arturbosch.detekt` 1.x, `dev.detekt` 2.x, which applies DetektBasePlugin):
+  // analysis tasks and the `detekt` and `detektPlugins` configurations. Its Kotlin compiler plugin
+  // (`io.github.detekt.gradle.compiler-plugin`) runs inside the compiler and is not on this list.
+  'io.gitlab.arturbosch.detekt.DetektPlugin',
+  'dev.detekt.gradle.plugin.',
+  // Spotless (`com.diffplug.spotless`): format tasks, wired into `check`.
+  'com.diffplug.gradle.spotless.SpotlessPlugin',
+  // Dokka (`org.jetbrains.dokka`, v1 and v2 with its format and adapter plugins): documentation tasks
+  // and dokka configurations; it reads the variants' classpaths and changes nothing.
+  'org.jetbrains.dokka.gradle.',
+  // gradle-versions (`com.github.ben-manes.versions`, `io.github.ben-manes.versions`): the
+  // `dependencyUpdates` task and configurations of its own.
+  'com.github.benmanes.gradle.versions.',
+  // Gradle Play Publisher (`com.github.triplet.play`): upload and promotion tasks. With the resolution
+  // strategy `AUTO` or `AUTO_OFFSET` it sets the variants' versionCode from what Google Play has, at
+  // build time: the pin refuses that (see rdfPlayVersionCode).
+  'com.github.triplet.gradle.play.PlayPublisherPlugin',
 ]
+
+def rdfPluginMatches(List list, String cls) {
+  return list.any { cls == it || (it.endsWith('.') && cls.startsWith(it)) }
+}
+
+// Gradle Play Publisher's resolution strategies that take versionCode from Google Play (the `play`
+// extension and each entry of `playConfigs`, wherever the plugin's version keeps it), as text; empty
+// when there is none.
+def rdfPlayVersionCode(Object p) {
+  def exts = []
+  def play = rdfTry({ p.extensions.findByName('play') })
+  if (play != null) exts << play
+  [p, rdfTry({ p.extensions.findByName('android') }), play].each { owner ->
+    def configs = rdfTry({ owner?.extensions?.findByName('playConfigs') })
+    if (configs != null) rdfTry({ configs.each { exts << it } })
+  }
+  return exts.collect { e ->
+    def s = rdfTry({ e.resolutionStrategy })
+    if (s instanceof org.gradle.api.provider.Provider) s = rdfTry({ s.getOrNull() })
+    s == null ? '' : s.toString()
+  }.findAll { it.toUpperCase().startsWith('AUTO') }.unique()
+}
 
 def rdfRel(Object f, Map roots) {
   if (f == null) return null
@@ -502,6 +559,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def prop = { String n -> (app.findProperty(n) ?: '').toString() }
   def want = prop('rdf.variants').split(',').findAll { it } as Set
   def fallback = prop('rdf.fallback').split(',').findAll { it } as Set
+  def ignoredPlugins = prop('rdf.ignored_plugins').split(',').findAll { it }
+  def ignoredUsed = [] as Set
   def lp = new Properties()
   def lpf = new File(root.projectDir, 'local.properties')
   if (lpf.exists()) lpf.withInputStream { lp.load(it) }
@@ -549,10 +608,25 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     if (fallback.contains(p.path)) {
       pj.gradle_fallback = true
     } else {
+      // Classes the pin target lists in `ignored_gradle_plugins`: recorded, and printed by the build.
+      def ignored = []
       pj.gradle_plugins.each { cls ->
-        if (!rdfKnownPlugins.any { cls == it || (it.endsWith('.') && cls.startsWith(it)) })
-          problems << "project ${p.path} applies the Gradle plugin ${cls}, which the rules cannot stand in for"
+        def listed = ignoredPlugins.findAll { cls == it || (it.endsWith('.') && cls.startsWith(it)) }
+        ignoredUsed.addAll(listed)
+        def known = rdfPluginMatches(rdfKnownPlugins, cls)
+        def playAuto = known && cls == 'com.github.triplet.gradle.play.PlayPublisherPlugin' ? rdfPlayVersionCode(p) : []
+        if (known && !playAuto) return
+        if (listed) {
+          ignored << cls
+        } else if (playAuto) {
+          playAuto.each { s ->
+            problems << "project ${p.path}: Gradle Play Publisher's resolutionStrategy ${s} sets versionCode from what Google Play has when Gradle builds, which a Bazel build does not do; set FAIL or IGNORE, or list ${cls} in `ignored_gradle_plugins` of the pin target to build without it"
+          }
+        } else {
+          problems << "project ${p.path} applies the Gradle plugin ${cls}, which the rules cannot stand in for; if it leaves the app as it is (it only tests, checks or uploads), list it in `ignored_gradle_plugins` of the pin target"
+        }
       }
+      if (ignored) pj.ignored_gradle_plugins = ignored
     }
     if (pj.dir.startsWith('abs:'))
       problems << "project ${p.path} is at ${p.projectDir}, outside the app, the pub cache and the Bazel workspace"
@@ -1082,6 +1156,10 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   model.classpaths = rdfShareCommon(ctx.classpaths)
   model.artifacts = ctx.artifacts
 
+  ignoredPlugins.findAll { !ignoredUsed.contains(it) }.each {
+    // println: the pin runs Gradle with -q, which drops warnings.
+    println "rdf: ignored_gradle_plugins: ${it} matches no Gradle plugin of a project the rules build"
+  }
   if (problems) {
     throw new GradleException("rdf: the Android model cannot be pinned:\n  - " + problems.unique().join("\n  - ") +
         "\nA plugin project the model cannot express can be built by Gradle itself: list it in `gradle_fallback` of the pin target.")
