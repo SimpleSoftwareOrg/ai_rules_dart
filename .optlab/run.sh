@@ -71,10 +71,16 @@ dev_zip_ab() { # the default zip bundler: main vs C (the symlink path), as #792 
     --prep-a "python3 $L/edit.py $EA asset" --a "cd $EA && bazel --output_base=$RUNNER_TEMP/ob-a build $COMMON $DEV" \
     --prep-b "python3 $L/edit.py $EC asset" --b "cd $EC && bazel --output_base=$RUNNER_TEMP/ob-c build $COMMON $DEV"
 }
+linkcpu() { # main's release runner link (ObjcLink) alone, CPU: it reruns on every release Dart edit beside the framework import
+  B a --materialize_param_files $DEV > "$OUT/lk.log" 2>&1 || { tail -100 "$OUT/lk.log"; return 1; }
+  (cd "$EA"; bazel --output_base="$RUNNER_TEMP/ob-a" aquery $COMMON --output=jsonproto ${DEV% *} 'mnemonic("ObjcLink", deps(//:optlab_device))' > "$W/aq.json"; bazel --output_base="$RUNNER_TEMP/ob-a" info $COMMON execution_root > "$W/root")
+  DEVELOPER_DIR="$(xcode-select -p)" SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)" python3 "$L/linkcpu.py" "$W/aq.json" "$(cat "$W/root")" 5
+}
 section setup setup
 section dev_tree dev_tree setup
 section dev_tree_ab dev_tree_ab dev_tree
 section sim_tree sim_tree setup
 section sim_zip sim_zip setup
 section dev_zip_ab dev_zip_ab dev_tree
+section linkcpu linkcpu dev_tree
 finish
