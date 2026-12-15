@@ -43,6 +43,7 @@ After a split, a new job or a new part: name it with its minutes in runner-slots
 import argparse
 import concurrent.futures
 import datetime
+import http.client
 import json
 import os
 import re
@@ -61,8 +62,10 @@ UNKNOWN = 10  # minutes of a slot that is in use by a job the plan knows nothing
 RUNS = 100  # so many other active runs a plan looks into, the oldest first (all of them, in practice)
 RECENT = 150  # seconds: a run whose `changes` ended this recently counts by the plan it logged, which its groups may not show yet
 YOUNG = 900  # seconds: only a run created this recently can have such a plan (its jobs are read to know)
+READS = 4  # so many such runs a plan reads at most, the newest first: two API calls each
+LOW_RUNS = 10  # the runs a plan looks into when the token has only 1,000 calls an hour
 STATUSES = ("in_progress", "queued", "pending", "waiting")  # a run that is not done
-CALLS = 200  # API calls that a plan leaves to the other jobs: the token of all runs together has 1,000 an hour
+CALLS = 200  # API calls that a plan leaves to the other jobs: the token of all runs together has 1,000 or 15,000 an hour
 KEYS = ("leg", "part", "shard", "name")  # the matrix value that tells the jobs of a matrix apart
 FILES = ("dart-ci.yaml", "flutter-ci.yaml")
 
@@ -402,7 +405,7 @@ def planned_of(api, log, run, now, slots):
     return None
 
 
-def occupied(api, table, own_run, log=None, now=None):
+def occupied(api, table, own_run, log=None, now=None, runs_cap=RUNS, reads=READS):
     """{group: minutes of the jobs in it} of every group that is in use in the repository.
 
     Every active run counts by the jobs in its groups. A run whose plan was made a moment ago counts by that plan as well
@@ -410,31 +413,38 @@ def occupied(api, table, own_run, log=None, now=None):
     names = in_use(api)
     minutes = {n: j["minutes"] for jobs in table["jobs"].values() for n, j in jobs.items()}
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    runs = active_runs(api, own_run)
+    runs = active_runs(api, own_run)[:runs_cap]
     # The slots that another run's plan may name: CI's own, never a release slot (those GitHub is asked about below).
     own = set(slot_names(table)[: len(slot_names(table)) - len(release_slots(table))])
     loads, recent = {}, {}
 
+    def created(run):
+        return datetime.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) if run.get("created_at") else now
+
     def of_run(run):
         groups = api(f"runs/{run['id']}/concurrency_groups?per_page=100")["concurrency_groups"]
-        created = datetime.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) if run.get("created_at") else now
-        # A run of the last YOUNG seconds with no job on a slot yet may have planned a moment ago: a call more (its jobs),
-        # two if so. It then counts by its plan alone, which holds whatever of it GitHub shows already.
-        if log is not None and (now - created).total_seconds() <= YOUNG and not any(g["group_name"].startswith(PREFIX) for g in groups):
-            planned = planned_of(api, log, run, now, own)
-            if planned is not None:
-                return [], planned
-        return groups, None
+        return run, groups
 
     with concurrent.futures.ThreadPoolExecutor(8) as threads:
-        for groups, planned in threads.map(of_run, runs):
-            for g in groups:
-                for member in g["group_members"]:
-                    left = minutes.get(member.get("job_name"), UNKNOWN)
-                    # How long a running job has been at it is not in the answer: half of it is left, on average.
-                    loads[g["group_name"]] = loads.get(g["group_name"], 0) + (left / 2 if member["status"] == "in_progress" else left)
-            for slot, m in (planned or {}).items():
-                recent[slot] = recent.get(slot, 0) + m
+        answers = list(threads.map(of_run, runs))
+    # A trusted run of the last YOUNG seconds with no job on a slot yet may have planned a moment ago: a call more (its
+    # jobs), two if so, for the newest READS of them. It then counts by its plan alone, which holds whatever of it GitHub
+    # shows already.
+    young = sorted((run for run, groups in answers if log is not None and trusted(run) and (now - created(run)).total_seconds() <= YOUNG
+                    and not any(g["group_name"].startswith(PREFIX) for g in groups)), key=created, reverse=True)[:reads]
+    with concurrent.futures.ThreadPoolExecutor(8) as threads:
+        plans = dict(zip((run["id"] for run in young), threads.map(lambda run: planned_of(api, log, run, now, own), young)))
+    for run, groups in answers:
+        planned = plans.get(run["id"])
+        if planned is not None:
+            groups = []
+        for g in groups:
+            for member in g["group_members"]:
+                left = minutes.get(member.get("job_name"), UNKNOWN)
+                # How long a running job has been at it is not in the answer: half of it is left, on average.
+                loads[g["group_name"]] = loads.get(g["group_name"], 0) + (left / 2 if member["status"] == "in_progress" else left)
+        for slot, m in (planned or {}).items():
+            recent[slot] = recent.get(slot, 0) + m
     # A group that a run's answer names is in use, also when the list of the repository misses it.
     out = {**{name: UNKNOWN for name in names}, **loads}
     for slot, m in recent.items():
@@ -492,13 +502,13 @@ def planned(workflow, event, table, slots, skip=()):
 
 def gh_log(job_id):
     """The log of a job of this repository, '' without one (the API answers with a link to it)."""
-    request = urllib.request.Request(f"https://api.github.com/repos/{os.environ['REPO']}/actions/jobs/{job_id}/logs")
-    # Not to the storage that the link points at: it takes no token.
-    request.add_unredirected_header("Authorization", f"Bearer {os.environ.get('GH_TOKEN', '')}")
     try:
+        request = urllib.request.Request(f"https://api.github.com/repos/{os.environ['REPO']}/actions/jobs/{job_id}/logs")
+        # Not to the storage that the link points at: it takes no token.
+        request.add_unredirected_header("Authorization", f"Bearer {os.environ.get('GH_TOKEN', '')}")
         with urllib.request.urlopen(request, timeout=20) as answer:
             return answer.read(LOG_BYTES).decode("utf-8", "replace")
-    except (OSError, ValueError):
+    except Exception:  # a log is only a hint: a refusal, a timeout, a body cut off (IncompleteRead) is no plan
         return ""
 
 
@@ -514,9 +524,13 @@ def plan_run(workflow, table):
     run = int(os.environ["GITHUB_RUN_ID"])
     try:
         left = json.loads(subprocess.run(["gh", "api", "rate_limit"], check=True, capture_output=True, text=True, timeout=20).stdout)
-        if left["resources"]["core"]["remaining"] < CALLS:
+        core = left["resources"]["core"]
+        print(f"API calls of the token: {core.get('remaining')} of {core.get('limit')} an hour left", file=sys.stderr)
+        if core["remaining"] < CALLS:
             raise ValueError("few API calls are left")
-        occupancy = occupied(gh_api, table, run, gh_log)
+        # A token of 1,000 calls an hour (not Enterprise Cloud's 15,000): the 10 oldest runs and one plan of a moment ago.
+        low = core.get("limit", 0) <= 1000
+        occupancy = occupied(gh_api, table, run, gh_log, runs_cap=LOW_RUNS if low else RUNS, reads=1 if low else READS)
     except Exception as error:  # whatever went wrong, the run plans: an even spread, never a red `changes`
         print(f"::notice title=CI slots::GitHub did not say which slots are in use ({type(error).__name__}: {str(error)[:200]}); the jobs are spread evenly.", file=sys.stderr)
         occupancy = None
@@ -627,6 +641,18 @@ def selftest():
         return occupied(api(answers), table, 9, {70: "2026-12-15T20:44:29.1Z planned: " + line}.get, now)
 
     repo = {"full_name": "o/r"}
+
+    def cut_off():
+        real = urllib.request.urlopen
+
+        def broken(*args, **kwargs):
+            raise http.client.IncompleteRead(b"partial")
+
+        urllib.request.urlopen = broken
+        try:
+            return gh_log(1) == ""
+        finally:
+            urllib.request.urlopen = real
     answers = {
         "concurrency_groups?per_page=100": {"total_count": 101, "concurrency_groups": [{"group_name": "rb-ci-01"}, {"group_name": "rb-ci-02"}]},
         "concurrency_groups?per_page=100&page=2": {"concurrency_groups": [{"group_name": "rb-full-1"}]},
@@ -670,6 +696,7 @@ def selftest():
         ("every run that is not done, not only the oldest", occupied(api({**answers, **active({"dart-ci.yaml": {"in_progress": [{"id": i} for i in range(20, 40)], "queued": [{"id": 1}]}}), **{f"runs/{i}/concurrency_groups?per_page=100": {"concurrency_groups": [{"group_name": "rb-ci-02", "group_members": [member("q")]}]} for i in range(20, 40)}}), table, 9)["rb-ci-02"] == 20 * 3),
         ("three plans in one minute that read the plans before them take other slots", disjoint(race(True))),
         ("without them they take the same", not disjoint(race(False))),
+        ("a log cut off is no log, and no failure", cut_off()),
         ("a plan of another run counts", read('{"rb-ci-02": 7.5}') == {"rb-ci-02": 7.5}),
         ("deep nesting is no plan, and no failure", read('{"rb-ci-01": ' + "[" * 2000 + "]" * 2000 + "}") == {}),
         ("a huge number is none", read('{"rb-ci-01": 1' + "0" * 400 + ', "rb-ci-02": 1.5}') == {}),
