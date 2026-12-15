@@ -1,0 +1,255 @@
+diff --git a/rules_flutter/flutter/private/BUILD.bazel b/rules_flutter/flutter/private/BUILD.bazel
+index 257f30cbb..6b60cfc77 100644
+--- a/rules_flutter/flutter/private/BUILD.bazel
++++ b/rules_flutter/flutter/private/BUILD.bazel
+@@ -1,6 +1,7 @@
+ load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+ load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
++load(":flutter_bundle.bzl", "canvaskit_wasm_hashes")
+ 
+ # The arm64 simulator platform add-to-app xcframeworks build their simulator
+ # slice from. The public `//flutter/platforms` set predates Apple silicon
+@@ -2006,3 +2007,10 @@ bzl_library(
+         ":swiftpm_resources",
+     ],
+ )
++
++# The `wasmHashes` entries of the web SDK's CanvasKit: hashed once per toolchain, not in every release web bundle.
++canvaskit_wasm_hashes(
++    name = "canvaskit_wasm_hashes",
++    web_sdk = "@flutter_web_sdk//:web_sdk",
++    visibility = ["//visibility:public"],
++)
+diff --git a/rules_flutter/flutter/private/assets_tool/flutter_assets_tool.dart b/rules_flutter/flutter/private/assets_tool/flutter_assets_tool.dart
+index acaf660bf..e00865024 100644
+--- a/rules_flutter/flutter/private/assets_tool/flutter_assets_tool.dart
++++ b/rules_flutter/flutter/private/assets_tool/flutter_assets_tool.dart
+@@ -130,9 +130,16 @@ ArgParser get _parser => ArgParser()
+   // Where to write the bootstrap the dev loop serves beside a DDC build.
+   ..addOption('dev-bootstrap')
+   ..addFlag('use-local-canvaskit')
++  // The `wasm-hashes` command's output for the web SDK's CanvasKit: the
++  // `wasmHashes` entries the templated files would compute from it.
++  ..addOption('canvaskit-wasm-hashes')
+   ..addFlag('verbose');
+ 
+ Future<void> main(List<String> argv) async {
++  if (argv.length == 2 && argv.first == 'wasm-hashes') {
++    _writeWasmHashes(io.File(argv[1].substring(1)).readAsLinesSync());
++    return;
++  }
+   if (argv.isEmpty ||
+       !const <String>{'assets', 'web', 'gen-l10n'}.contains(argv.first)) {
+     io.stderr.writeln(
+@@ -839,7 +846,16 @@ Future<void> _web(Environment environment, ArgResults args) async {
+   // templated files, then the built-in assets, then the service worker,
+   // which hashes everything before it.
+   await bundle.build(environment);
+-  await bundle.templatedFilesTarget.build(environment);
++  final String? canvasKitHashes = args.option('canvaskit-wasm-hashes');
++  if (canvasKitHashes == null) {
++    await bundle.templatedFilesTarget.build(environment);
++  } else {
++    await _templatedFilesWithCanvasKitHashes(
++      environment,
++      bundle.templatedFilesTarget,
++      fs.file(_abs(canvasKitHashes)).readAsStringSync(),
++    );
++  }
+   await WebBuiltInAssets(fs).build(environment);
+   _pinServiceWorkerVersion(environment);
+   await WebServiceWorker(
+@@ -853,6 +869,92 @@ Future<void> _web(Environment environment, ArgResults args) async {
+   }
+ }
+ 
++/// `wasm-hashes @<params file>`: the params file's first line is the file to
++/// write, every other line `<path under canvaskit/>=<file>`. Writes the
++/// entries `WebTemplatedFiles` puts first in `wasmHashes` for these files: the
++/// sha256 of each `.wasm` file by its path, in the order the tool lists the
++/// staged directory (`_SortedListings`: by path), as `jsonEncode` spells them,
++/// without the braces. The files are the toolchain's, so one action per
++/// toolchain computes what every release web bundle needs.
++void _writeWasmHashes(List<String> lines) {
++  final String sep = const LocalFileSystem().path.separator;
++  final files = <String, String>{
++    for (final String line in lines.skip(1).where((l) => l.isNotEmpty))
++      line.substring(0, line.indexOf('=')): line.substring(
++        line.indexOf('=') + 1,
++      ),
++  };
++  final List<String> names =
++      files.keys.where((String name) => name.endsWith('.wasm')).toList()
++        ..sort(
++          (String a, String b) =>
++              a.replaceAll('/', sep).compareTo(b.replaceAll('/', sep)),
++        );
++  final String json = jsonEncode(<String, String>{
++    for (final name in names)
++      name: sha256.convert(io.File(files[name]!).readAsBytesSync()).toString(),
++  });
++  io.File(lines.first).writeAsStringSync(json.substring(1, json.length - 1));
++}
++
++/// `WebTemplatedFiles` with the CanvasKit part of `wasmHashes` read from
++/// [entries] (`wasm-hashes`) instead of hashed again: the target runs with a
++/// web SDK that has `flutter_js/` but no `canvaskit/`, so it hashes only the
++/// app's own `.wasm` files, and the entries are put in front of those in each
++/// file it templated, where the tool would have put them.
++Future<void> _templatedFilesWithCanvasKitHashes(
++  Environment environment,
++  WebTemplatedFiles target,
++  String entries,
++) async {
++  final FileSystem fs = environment.fileSystem;
++  final Artifacts artifacts = environment.artifacts;
++  final String webSdk = artifacts
++      .getHostArtifact(HostArtifact.flutterWebSdk)
++      .path;
++  // `CachedLocalWebSdkArtifacts` finds the web SDK in `flutter_web_sdk/`
++  // below the path it is given.
++  final Directory withoutCanvasKit = environment.buildDir.childDirectory(
++    'web_sdk_without_canvaskit',
++  );
++  withoutCanvasKit
++      .childDirectory('flutter_web_sdk')
++      .childLink('flutter_js')
++      .createSync(fs.path.join(webSdk, 'flutter_js'), recursive: true);
++  await context.run<void>(
++    overrides: <Type, Generator>{
++      Artifacts: () => CachedLocalWebSdkArtifacts(
++        parent: artifacts,
++        webSdkPath: withoutCanvasKit.path,
++        fileSystem: fs,
++        platform: environment.platform,
++        operatingSystemUtils: context.get<OperatingSystemUtils>()!,
++      ),
++    },
++    body: () => target.build(environment),
++  );
++  withoutCanvasKit.deleteSync(recursive: true);
++  const key = '"wasmHashes":{';
++  for (final File file in <File>[
++    environment.outputDir.childFile('flutter_bootstrap.js'),
++    environment.outputDir.childFile('index.html'),
++  ]) {
++    if (!file.existsSync() || entries.isEmpty) {
++      continue;
++    }
++    final String content = file.readAsStringSync();
++    final int at = content.indexOf(key);
++    if (at < 0) {
++      continue;
++    }
++    final int end = at + key.length;
++    final String comma = content.startsWith('}', end) ? '' : ',';
++    file.writeAsStringSync(
++      '${content.substring(0, end)}$entries$comma${content.substring(end)}',
++    );
++  }
++}
++
+ /// Replaces the `serviceWorkerVersion` that `WebTemplatedFiles` writes into
+ /// `flutter_bootstrap.js` and each `index.html` with a hash of the bundle.
+ ///
+diff --git a/rules_flutter/flutter/private/flutter_bundle.bzl b/rules_flutter/flutter/private/flutter_bundle.bzl
+index c264a568f..a7105818b 100644
+--- a/rules_flutter/flutter/private/flutter_bundle.bzl
++++ b/rules_flutter/flutter/private/flutter_bundle.bzl
+@@ -441,7 +441,8 @@ def flutter_web_bundle(
+         web_defines = {},
+         use_local_canvaskit = False,
+         dev_bootstrap = None,
+-        extra_project_files = {}):
++        extra_project_files = {},
++        canvaskit_wasm_hashes = None):
+     """Writes a web app's directory as `flutter build web` does, around its compiled files.
+ 
+     Args:
+@@ -478,6 +479,8 @@ def flutter_web_bundle(
+       extra_project_files: Project files the rule writes itself, by path
+         under the project (a test harness's `web/index.html`); they win over
+         `pubspec_srcs` at the same path.
++      canvaskit_wasm_hashes: The `canvaskit_wasm_hashes` output for the
++        CanvasKit files among `web_sdk_files`, or None to hash them here.
+ 
+     Returns:
+       `output_dir`.
+@@ -534,6 +537,9 @@ def flutter_web_bundle(
+             args.add("--no-js-fallback")
+     if source_maps:
+         args.add("--source-maps")
++    if canvaskit_wasm_hashes:
++        args.add("--canvaskit-wasm-hashes", canvaskit_wasm_hashes.path)
++        inputs.append(canvaskit_wasm_hashes)
+     _run_tool(
+         ctx,
+         tool,
+@@ -673,3 +679,41 @@ def bundle_shader_sources(ctx):
+         for f in ctx.files.pubspec_srcs
+         if f.extension == "frag" and f.short_path.startswith(prefix)
+     }
++
++def _canvaskit_wasm_hashes_impl(ctx):
++    tool = flutter_assets_tool_of(ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info, ctx.label)
++    out = ctx.actions.declare_file(ctx.label.name + ".txt")
++    args = ctx.actions.args()
++    args.add(out.path)
++    inputs = [tool.snapshot]
++
++    # lint-allow: depset-flatten the web SDK's own files, picked out by path
++    for f in ctx.attr.web_sdk[DefaultInfo].files.to_list():
++        i = f.path.find("/canvaskit/")
++        if i >= 0 and f.path.endswith(".wasm"):
++            args.add(f.path[i + len("/canvaskit/"):] + "=" + f.path)
++            inputs.append(f)
++    args.use_param_file("@%s", use_always = True)
++    args.set_param_file_format("multiline")
++    ctx.actions.run(
++        executable = tool.runtime,
++        arguments = [tool.snapshot.path, "wasm-hashes", args],
++        inputs = inputs,
++        outputs = [out],
++        mnemonic = "FlutterCanvasKitHashes",
++        progress_message = "Hashing the CanvasKit files of %{label}",
++        toolchain = None,
++    )
++    return [DefaultInfo(files = depset([out]))]
++
++canvaskit_wasm_hashes = rule(
++    implementation = _canvaskit_wasm_hashes_impl,
++    attrs = {
++        "web_sdk": attr.label(
++            doc = "The web SDK filegroup whose `canvaskit/` `.wasm` files are hashed.",
++            cfg = "exec",
++        ),
++    },
++    toolchains = ["@rules_flutter//flutter:toolchain_type"],
++    doc = "The `wasmHashes` entries of the web SDK's CanvasKit, once per toolchain: what every release web bundle puts in its build config.",
++)
+diff --git a/rules_flutter/flutter/private/flutter_web_application.bzl b/rules_flutter/flutter/private/flutter_web_application.bzl
+index 667406992..2f1b98dd0 100644
+--- a/rules_flutter/flutter/private/flutter_web_application.bzl
++++ b/rules_flutter/flutter/private/flutter_web_application.bzl
+@@ -423,6 +423,7 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
+         web_defines = ctx.attr.web_defines,
+         use_local_canvaskit = ctx.attr.use_local_canvaskit,
+         dev_bootstrap = build.dev_bootstrap,
++        canvaskit_wasm_hashes = getattr(ctx.file, "_canvaskit_wasm_hashes", None) if ctx.attr._web_sdk else None,
+     )
+     dump_info_file = None
+     if extra:
+@@ -962,6 +963,12 @@ build knows which served file is a native module.
+             default = Label("@flutter_web_sdk//:web_sdk"),
+             cfg = "exec",
+         ),
++        "_canvaskit_wasm_hashes": attr.label(
++            doc = "The `wasmHashes` entries of `_web_sdk`'s CanvasKit, computed once per toolchain.",
++            default = Label("//flutter/private:canvaskit_wasm_hashes"),
++            allow_single_file = True,
++            cfg = "exec",
++        ),
+         "_bundle_tool": attr.label(
+             doc = "Tool that assembles the compiled output and templates into the web app directory.",
+             default = Label("//flutter/private/tools:bundle_app"),
