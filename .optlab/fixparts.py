@@ -34,14 +34,15 @@ for staged, ws_path in own: shutil.copyfile(os.path.join(os.getcwd(), ws_path), 
 nfiles = sum(len(f) for _, _, f in os.walk(copy))
 owndir = os.path.commonpath([os.path.dirname(s) for s, _ in own])
 print(f"copy: {nfiles} files; own: {[s for s, _ in own]}; own dir {owndir}")
-warm = tempfile.mkdtemp(prefix="warm.")
+warm = tempfile.mkdtemp(prefix="warm."); warm2 = tempfile.mkdtemp(prefix="warm2.")
 def env(home): return dict(os.environ, HOME=home, LOCALAPPDATA=home, APPDATA=home, XDG_CONFIG_HOME=home, XDG_CACHE_HOME=home, XDG_DATA_HOME=home, XDG_STATE_HOME=home)
 def run(cmd, home):
     t = time.perf_counter(); r = subprocess.run(cmd, env=env(home), capture_output=True, text=True); w = time.perf_counter() - t
     return w, r
 V = {"full_fresh": ([dart, "fix", "--dry-run", copy], None), "full_warm": ([dart, "fix", "--dry-run", copy], warm),
-     "own_fresh": ([dart, "fix", "--dry-run", os.path.join(copy, owndir)], None), "help": ([dart, "fix", "--help"], None), "version": ([dart, "--version"], None)}
+     "own_fresh": ([dart, "fix", "--dry-run", os.path.join(copy, owndir)], None), "own_warm": ([dart, "fix", "--dry-run", os.path.join(copy, owndir)], warm2)}
 w0, r0 = run(V["full_warm"][0], warm); print(f"warm-up of the warm home: {w0:.2f} s, rc {r0.returncode}")
+w0, r0 = run(V["own_warm"][0], warm2); print(f"warm-up of the second warm home: {w0:.2f} s, rc {r0.returncode}")
 S = {k: [] for k in V}; last = {}
 names = list(V)
 for i in range(rounds):
@@ -56,6 +57,8 @@ for k, v in S.items():
     rows.append(f"| {k} | {st.median(v):.2f} | {min(v):.2f} | {max(v):.2f} | {last[k].returncode} | {out} |")
 d = [b - a for a, b in zip(S["full_fresh"], S["own_fresh"])]
 rows.append(f"\nown_fresh - full_fresh per round: {', '.join(f'{x:+.2f}' for x in d)} s (faster in {sum(x < 0 for x in d)}/{len(d)})")
+d = [b - a for a, b in zip(S["own_fresh"], S["own_warm"])]
+rows.append(f"own_warm - own_fresh per round: {', '.join(f'{x:+.2f}' for x in d)} s (faster in {sum(x < 0 for x in d)}/{len(d)})")
 d = [b - a for a, b in zip(S["full_fresh"], S["full_warm"])]
 rows.append(f"full_warm - full_fresh per round: {', '.join(f'{x:+.2f}' for x in d)} s (faster in {sum(x < 0 for x in d)}/{len(d)})")
 for k in ("full_fresh", "own_fresh"): rows.append(f"\n{k} output:\n```\n{last[k].stdout[-1200:]}\n{last[k].stderr[-600:]}\n```")
