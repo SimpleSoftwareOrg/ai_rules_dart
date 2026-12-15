@@ -8,7 +8,10 @@ for it, written by `bazel run //:apple_pin`; `ios/Podfile.lock` is the lock of t
 
 The path plugin's pod is a package of this repository: `plugins/path_greeter/BUILD.bazel` declares its
 targets from the model, over the plugin's own files, so that an edit of one of them is an ordinary
-build. The hosted plugin's pod is fetched as `e2e/ios_pods` fetches its pods.
+build. The hosted plugin's pod is fetched as `e2e/ios_pods` fetches its pods. `integration_test`, a
+plugin of the Flutter SDK the stock template lists under `dev_dependencies`, has its pod built from the
+`packages/` tree of the Flutter SDK the build uses (#1021): CocoaPods links it in every mode, and the
+app's registrant, made from the app's Dart dependencies, leaves it out.
 
 Nothing here builds on Linux: `--config=linux_analysis` analyses the whole Apple graph there
 (`.bazelrc`); compiling, linking and launching need macOS.

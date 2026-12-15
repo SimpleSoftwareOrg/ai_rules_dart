@@ -12,6 +12,13 @@ schema: mivr-e2e-spec/1
 # refusals come last, each on the committed model with its own edit only (see above them); the pin
 # tool's build after them is Linux's too, as it checks the hub still loads with a file the pin lacks.
 commands:
+  # integration_test, a dev dependency of the app and a plugin of the Flutter SDK, has its pod built
+  # from the SDK's packages/ tree (#1021); the builds below compile and link it.
+  - name: the pod of the Flutter SDK's integration_test is built from the SDK's packages
+    run: bazel query --output=label 'deps(@apple_model//:integration_test, 1)'
+    expect:
+      exit_code: 0
+      stdout_contains: 'apple_model__flutter_sdk_integration_test//:integration_test'
   - name: the app and every pod analyse on Linux
     os: [linux]
     run: bazel build --nobuild --config=linux_analysis -c dbg //:app //:app_signed //:app_static //:pods

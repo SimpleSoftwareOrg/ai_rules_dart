@@ -164,6 +164,24 @@ def _workspace_plugin(shown, package, name, pub, source, app):
         root = source["path"][len(pub["dir"]):].removeprefix("/"),
     )
 
+def _sdk_plugin(shown, package, name, pub, source):
+    """Where the pod of a plugin of the Flutter SDK (`integration_test`, `sdk: flutter`) comes from.
+
+    The pin writes the plugin's directory against the SDK's (`flutter:packages/<package>`). Its pod is
+    built from that package of the Flutter SDK the build uses, as the Android model builds the
+    plugin's Android project: the SDK's `packages/` tree, which the toolchain has already.
+    """
+    prefix = "flutter:packages/" + package
+    if pub["dir"] != prefix or not (source["path"] + "/").startswith(prefix + "/"):
+        return struct(error = "%s: the pod %s of the plugin %s, a plugin of the Flutter SDK, comes from %s, which is not the SDK's packages/%s. Pin again with a current pin tool, with the Flutter SDK the app's `flutter pub get` ran with." % (shown, name, package, source["path"], package))
+    return struct(
+        key = "flutter_sdk_" + package,
+        error = None,
+        fetch = {"kind": "flutter_sdk", "package": package},
+        root = "r" + source["path"][len(prefix):],
+        git = {},
+    )
+
 def _fetch_of(shown, model, name, pod, app):
     """How Bazel fetches what CocoaPods downloaded for a pod.
 
@@ -183,8 +201,10 @@ def _fetch_of(shown, model, name, pod, app):
                 return _workspace_plugin(shown, package, name, pub, source, app)
             if pub["source"] == "git":
                 return struct(error = "%s: the plugin %s is a git dependency of the app. These rules build the pods of plugins from a pub server and of plugins taken by `path:` from the workspace; a plugin from git is not built from the model yet. Depend on it from a pub server, or by `path:` from a checkout inside the app's directory, and pin again." % (shown, package))
+            if pub["source"] == "sdk":
+                return _sdk_plugin(shown, package, name, pub, source)
             if pub["source"] != "hosted":
-                return struct(error = "%s: the plugin %s is a %s dependency of the app. These rules build the pods of plugins from a pub server and of plugins taken by `path:` from the workspace; this kind is not built from the model yet." % (shown, package, pub["source"]))
+                return struct(error = "%s: the plugin %s is a %s dependency of the app. These rules build the pods of plugins from a pub server, of plugins of the Flutter SDK and of plugins taken by `path:` from the workspace; this kind is not built from the model yet." % (shown, package, pub["source"]))
             return struct(
                 key = "pub_" + package,
                 error = None,

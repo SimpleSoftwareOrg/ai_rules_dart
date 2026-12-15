@@ -78,8 +78,36 @@ def _clean_tree(ctx, top, appledouble):
                 ctx.delete(child)
     fail("apple_model: %s holds more directories than these rules walk" % ctx.name)
 
+def _check_tree(ctx, top, shown):
+    """Fails when a directory under `top` holds a build file: it would cut the tree into packages.
+
+    The tree of a plugin of the Flutter SDK is linked from the SDK's own repository, so its files are
+    read where they lie and none is deleted.
+    """
+    todo = [ctx.path(top)]
+    for _ in range(1000000):
+        if not todo:
+            return
+        directory = todo.pop()
+        for child in directory.readdir():
+            if child.is_dir:
+                todo.append(child)
+            elif child.basename in _BUILD_FILES:
+                fail("apple_model: %s of the Flutter SDK holds the build file %s; its sources cannot be read as one package (%s)" % (shown, child.basename, ctx.attr.model))
+    fail("apple_model: %s holds more directories than these rules walk" % ctx.name)
+
 def _fetch(ctx, fetch):
     """Fetches the source into `src`."""
+    if fetch["kind"] == "flutter_sdk":
+        # A plugin of the Flutter SDK (integration_test): linked from the SDK's packages, which the
+        # Flutter toolchain of the build already has, as the Android model links its project.
+        package = fetch["package"]
+        source = ctx.path(Label("@flutter_sdk_source//:BUILD.bazel")).dirname.get_child("packages").get_child(package)
+        if not source.exists:
+            fail("apple_model: the Flutter SDK of this build has no packages/%s, which %s names as a plugin with a pod. Pin again with the Flutter version the build uses." % (package, ctx.attr.model))
+        ctx.symlink(source, "src")
+        _check_tree(ctx, "src", "packages/" + package)
+        return
     if fetch["kind"] == "git":
         # Only a source with git submodules comes here: CocoaPods clones it the same way.
         git_repo(ctx, ctx.path("src"))
@@ -126,7 +154,8 @@ def _pod_source_impl(ctx):
     fetch = json.decode(ctx.attr.fetch)
     _fetch(ctx, fetch)
     top = _pod_root(ctx, fetch)
-    _clean_tree(ctx, "src", system_tar(fetch))
+    if fetch["kind"] != "flutter_sdk":
+        _clean_tree(ctx, "src", system_tar(fetch))
 
     # `r` is the directory CocoaPods calls the pod's root, whatever the archive called it.
     ctx.symlink(top, "r")
@@ -149,11 +178,11 @@ def _pod_source_impl(ctx):
     ctx.file("BUILD.bazel", _BUILD.format(model = ctx.attr.model))
 
 pod_source = repository_rule(
-    doc = "One source of the pin (an archive, a git commit or a pub archive) and the targets of its pods.",
+    doc = "One source of the pin (an archive, a git commit, a pub archive or a plugin of the Flutter SDK) and the targets of its pods.",
     implementation = _pod_source_impl,
     attrs = {
         "commit": attr.string(doc = "For a git source: the commit the pin resolved the tag to."),
-        "fetch": attr.string(mandatory = True, doc = "JSON: how the source is fetched (`kind`, and for an archive `url`, `sha256`, `type`, `strip_prefix`, `flatten`)."),
+        "fetch": attr.string(mandatory = True, doc = "JSON: how the source is fetched (`kind`, and for an archive `url`, `sha256`, `type`, `strip_prefix`, `flatten`; for a plugin of the Flutter SDK, `kind` `flutter_sdk` and its `package`)."),
         "init_submodules": attr.bool(doc = "For a git source, as `git_repository`."),
         "model": attr.string(mandatory = True, doc = "The pin file, for messages."),
         "recursive_init_submodules": attr.bool(doc = "For a git source, as `git_repository`."),

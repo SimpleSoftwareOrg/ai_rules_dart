@@ -124,6 +124,36 @@ def _hub_test_impl(ctx):
 
 _hub_test = unittest.make(_hub_test_impl)
 
+def _sdk_plugin_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # A plugin of the Flutter SDK (integration_test, a dev dependency of the stock template): its pod
+    # is built from the SDK's packages/ tree, which the toolchain of the build has, linked like a
+    # hosted plugin's; it is a plugin of the app like any other, and in every configuration CocoaPods
+    # links it in (stock iOS builds leave no dev dependency out yet, flutter/flutter#163874).
+    model = _model({"*": _ALL + ["integration_test"]})
+    model["pods"]["integration_test"] = _pod({"path": "flutter:packages/integration_test/ios"}, dependencies = ["Flutter"])
+    model["pub_packages"]["integration_test"] = {"dir": "flutter:packages/integration_test", "source": "sdk", "version": "0.0.0"}
+    plan = plan_pin("pin", "//:apple_model.json", model)
+    asserts.equals(env, None, plan.unusable)
+    sdk = plan.sources["pin__flutter_sdk_integration_test"]
+    asserts.equals(env, {"kind": "flutter_sdk", "package": "integration_test"}, sdk.fetch)
+    asserts.equals(env, {}, sdk.git)
+    asserts.equals(env, "r/ios", sdk.spec["deps"]["integration_test"]["root"])
+    asserts.equals(env, ["integration_test"], sorted(sdk.spec["pods"]))
+    asserts.equals(env, "@pin__flutter_sdk_integration_test//:integration_test", plan.hub["labels"]["integration_test"])
+    asserts.equals(env, ["integration_test", "my_plugin"], plan.hub["plugins"])
+    asserts.true(env, "integration_test" in plan.hub["aggregates"]["Pods-Runner"]["pods"]["Release"])
+
+    # A pin that wrote the SDK plugin's directory elsewhere than the SDK's packages/<name> is refused.
+    model["pub_packages"]["integration_test"]["dir"] = "abs:/sdk/packages/integration_test"
+    model["pods"]["integration_test"]["source"] = {"path": "abs:/sdk/packages/integration_test/ios"}
+    plan = plan_pin("pin", "//:apple_model.json", model)
+    asserts.true(env, "the plugin integration_test, a plugin of the Flutter SDK, comes from abs:/sdk/packages/integration_test/ios, which is not the SDK's packages/integration_test. Pin again" in plan.unusable, plan.unusable)
+    return unittest.end(env)
+
+_sdk_plugin_test = unittest.make(_sdk_plugin_test_impl)
+
 def _one_source_two_spellings_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -210,6 +240,7 @@ def plan_test_suite(name):
         *[partial.make(test, size = "small") for test in [
             _sources_test,
             _hub_test,
+            _sdk_plugin_test,
             _one_source_two_spellings_test,
             _per_configuration_test,
             _stale_plugins_test,
