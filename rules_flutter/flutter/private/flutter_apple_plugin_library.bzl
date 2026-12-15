@@ -568,8 +568,28 @@ def _with_pure_swift_linkopts(spec, extra_attrs):
             out["linkopts"] = swift_linkopts
     return out
 
+def _has_package_local_deps(deps):
+    """Whether `deps` names a target of the package being loaded (a local C-family target, say).
+
+    A `select()` cannot be read at loading time; it counts as none.
+    """
+    if type(deps) != "list":
+        return False
+    for dep in deps:
+        label = native.package_relative_label(dep)
+        if label.repo_name == native.repo_name() and label.package == native.package_name():
+            return True
+    return False
+
 def _emit_rules_apple_plugin(spec, extra_attrs):
-    """Emit the `rules_apple` target graph for a plugin library."""
+    """Emit the `rules_apple` target graph for a plugin library.
+
+    A `swift_library`'s default outputs are its own Swift objects: it reads only the headers and
+    module maps of its deps. When the plugin has Objective-C of its own (its `.m`/`.mm` sources, or
+    a local target of its package in `deps`), the `swift_library` is `_<name>__swift` and `<name>`
+    is a `flutter_apple_plugin_bundle` over it, whose default outputs hold that code's archives:
+    `bazel build` of the plugin then compiles all of its sources, as an app's link does (#928).
+    """
     swift_files, objc_files, headers = _split_srcs(spec.srcs)
     layout = plugin_header_layout(headers, objc_files, spec.includes)
 
@@ -593,9 +613,11 @@ def _emit_rules_apple_plugin(spec, extra_attrs):
 
     swift_attrs = _with_pure_swift_linkopts(spec, extra_attrs) if not objc_files else extra_attrs
 
+    bundled = bool(objc_dep) or _has_package_local_deps(spec.deps)
+    swift_target = "_%s__swift" % spec.name if bundled else spec.name
     _emit_plugin_swift_target(
         spec,
-        spec.name,
+        swift_target,
         swift_files,
         swift_deps,
         extra_copts,
@@ -603,6 +625,14 @@ def _emit_rules_apple_plugin(spec, extra_attrs):
         False,
         swift_attrs,
     )
+    if bundled:
+        _emit_plugin_bundle_target(
+            spec,
+            [":" + swift_target] + ([objc_dep] if objc_dep else []),
+            swift_files,
+            objc_files,
+            layout.public,
+        )
 
 def flutter_apple_plugin_library(
         name,
@@ -626,7 +656,10 @@ def flutter_apple_plugin_library(
     """Build a Flutter plugin's Apple sources into a swift_library.
 
     Auto-routes `.m`/`.mm` files through an internal `objc_library` and
-    feeds it into the `swift_library` as a dep.
+    feeds it into the `swift_library` as a dep. When the plugin has
+    Objective-C of its own (`.m`/`.mm` sources, or a target of its package
+    in `deps`), `name` merges the `swift_library` with it, so that `bazel
+    build` of `name` compiles that code too, as an app's link does.
 
     Args:
         name: Target name. Pass to runner deps (or via the aspect-based

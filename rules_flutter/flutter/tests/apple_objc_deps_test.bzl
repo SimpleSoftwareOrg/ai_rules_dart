@@ -161,7 +161,7 @@ def apple_objc_deps_test_suite(name):
     )
     after = native.existing_rules()
     objc_rule = after["_" + objc_plugin + "__objc"]
-    swift_rule = after[objc_plugin]
+    swift_rule = after["_" + objc_plugin + "__swift"]
     _objc_target_surface_test(
         name = name + "_objc_copts_surface",
         objc_deps = [str(d) for d in objc_rule["deps"]],
@@ -189,7 +189,7 @@ def apple_objc_deps_test_suite(name):
     )
     after = native.existing_rules()
     plain_objc_rule = after["_" + plain_plugin + "__objc"]
-    plain_swift_rule = after[plain_plugin]
+    plain_swift_rule = after["_" + plain_plugin + "__swift"]
     _objc_target_surface_test(
         name = name + "_plain_surface",
         objc_deps = [str(d) for d in plain_objc_rule["deps"]],
@@ -220,7 +220,7 @@ def apple_objc_deps_test_suite(name):
         name = name + "_plugin_defines_objc_surface",
         objc_copts = [str(c) for c in after["_" + defines_plugin + "__objc"]["copts"]],
         required_objc = ["-DSAMPLE_SWIFT=1", "-DPERMISSION_CAMERA=1", "-DPERMISSION_MICROPHONE"],
-        swift_copts = [str(c) for c in after[defines_plugin]["copts"]],
+        swift_copts = [str(c) for c in after["_" + defines_plugin + "__swift"]["copts"]],
         required_swift = ["-DSAMPLE_SWIFT=1", "-DPERMISSION_MICROPHONE"],
         forbidden_swift = ["-DPERMISSION_CAMERA", "-DPERMISSION_CAMERA=1"],
     )
@@ -278,7 +278,7 @@ def apple_objc_deps_test_suite(name):
         name = name + "_plugin_defines_flag_surface",
         objc_copts = [str(c) for c in after["_" + flag_plugin + "__objc"]["copts"]],
         required_objc = ["-DPLUGIN_FLAG"],
-        swift_copts = [str(c) for c in after[flag_plugin]["copts"]],
+        swift_copts = [str(c) for c in after["_" + flag_plugin + "__swift"]["copts"]],
         required_swift = ["-DPLUGIN_FLAG"],
     )
 
