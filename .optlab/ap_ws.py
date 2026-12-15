@@ -194,9 +194,13 @@ def build(s):
     s = s.replace('glob(["assets/**", "fonts/**", "shaders/**"])', 'glob(["assets/**", "fonts/**", "shaders/**", "images/**", "data/**", "misc/**", "cond/**", "tx/**"])')
     s = s.replace('        "//packages/counter_plugin",\n', '        "//packages/counter_plugin",\n        "@deps//:lab_assets",\n')
     tx = '    asset_transformers = {"//packages/lab_tx": "lab_tx"},\n'
-    s = re.sub(r'(\n    name = "(app_flutter|web|web_js)",\n)', lambda m: m.group(1) + tx, s)
+    s = re.sub(r'(\n    name = "(app_flutter|web|web_js|project_files_test)",\n)', lambda m: m.group(1) + tx, s)
     app = re.search(r'flutter_application\(\n    name = "app_flutter",\n.*?\n\)\n', s, re.S).group(0)
     alpha = app.replace('name = "app_flutter",', 'name = "app_flutter_alpha",\n    flavor = "alpha",')
+    t = re.search(r'flutter_test\(\n    name = "project_files_test",\n.*?\n\)\n', s, re.S).group(0)
+    full = t.replace('name = "project_files_test",', 'name = "tester_full_test",').replace('        "@deps//:flutter",\n', '        "//packages/counter_lib",\n        "@deps//:lab_assets",\n        "@deps//:flutter",\n', 1)
+    assert full != t and "lab_assets" in full
+    s += "\n# lab: project_files_test with the app's packages in deps.\n" + full
     return s + "\n# lab: the same app with `--flavor alpha`.\n" + alpha + """
 flutter_linux_bundle(
     name = "app_linux_alpha",
