@@ -10,22 +10,40 @@ commands:
     run: bazel test -c opt //:empty_manifest_bundle_test --test_output=errors
     min_tests_executed: 1
   # On a Mac the hooks run for a `flutter_test`, which loads their libraries
-  # from its runfiles.
-  - name: a flutter_test runs the hooks on macOS
+  # from its runfiles, and for a macOS app, which carries them in
+  # Contents/Frameworks: the bundle is checked (install names, lowest macOS,
+  # manifest, signature) and the app is launched, in debug and release. The
+  # launch test passes with only SKIPPED when there is no GUI session, so the
+  # commands also need its OK line in the test logs: CI fails rather than
+  # skipping silently.
+  - name: a flutter_test and a macOS app run the hooks on macOS
     os: [macos]
-    run: bazel test //:hooks_test --test_output=errors
-    min_tests_executed: 1
-  # A macOS app embeds only `dart_code_asset` libraries so far: a library a
-  # hook built fails the build, naming the package, instead of going missing
-  # from the app. The refusal is in the manifest action of the app's
-  # `flutter_application`, which a `flutter_macos_app` builds for macOS: the
-  # application alone, built on a Mac, shows it.
-  - name: a macOS app refuses a library a hook built, naming the package
+    run: bazel test //:hooks_test //:macos_bundle_test //:macos_runtime_test --test_output=errors
+    min_tests_executed: 3
+    expect:
+      exit_code: 0
+      test_log_contains: 'OK: build_hooks: sqlite='
+  - name: a release macOS app carries the hook libraries
     os: [macos]
+    run: bazel test -c opt //:macos_bundle_test //:macos_runtime_test --test_output=errors
+    min_tests_executed: 2
+    expect:
+      exit_code: 0
+      test_log_contains: 'OK: build_hooks: sqlite='
+  # Two packages whose hooks build libraries of one name: the app's manifest
+  # action fails and names both packages, instead of shipping one of them.
+  # Last, because it edits the staged workspace.
+  - name: two hook libraries with one name fail, naming both packages
+    os: [linux, macos]
+    replace_in_files:
+      - path: native_link/hook/build.dart
+        from: "name: 'native_link',"
+        to: "name: 'native_add',"
     run: bazel build //:app_flutter
     expect:
       non_zero: true
       output_regex:
-        - 'The build hook of package:native_(add|link) built lib\S+\.dylib for macOS'
+        - 'Two code assets would both be bundled as libnative_add\.(so|dylib)'
       output_contains:
-        - A Flutter macOS app cannot embed a library a build hook built yet
+        - (package:native_add)
+        - (package:native_link)

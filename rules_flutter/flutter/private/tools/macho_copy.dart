@@ -309,6 +309,7 @@ class _CopyFilesArgs {
     required this.arch,
     required this.allowNonMacho,
     required this.positional,
+    required this.codeAssetDirs,
   });
 
   final String outputDirPath;
@@ -318,6 +319,10 @@ class _CopyFilesArgs {
   final String? arch;
   final Set<String> allowNonMacho;
   final List<String> positional;
+
+  /// Directories of code-asset libraries (`--code-assets-dir`), whose file
+  /// names only the action sees.
+  final List<String> codeAssetDirs;
 }
 
 /// Parses `copy-files` flags; unknown flags fail usage.
@@ -329,6 +334,7 @@ _CopyFilesArgs _parseCopyFilesArgs(List<String> args) {
   String? arch;
   final allowNonMacho = <String>{};
   final positional = <String>[];
+  final codeAssetDirs = <String>[];
   final flags = FlagCursor(args);
   while (flags.moveNext()) {
     final String arg = flags.current;
@@ -347,6 +353,8 @@ _CopyFilesArgs _parseCopyFilesArgs(List<String> args) {
       sdkVersionStr = flags.take('--sdk-version');
     } else if (arg == '--arch') {
       arch = flags.take('--arch');
+    } else if (arg == '--code-assets-dir') {
+      codeAssetDirs.add(flags.take('--code-assets-dir'));
     } else if (arg == '--allow-non-macho') {
       final String? next = flags.peek();
       if (next == null || next.startsWith('--')) {
@@ -374,10 +382,20 @@ _CopyFilesArgs _parseCopyFilesArgs(List<String> args) {
     arch: arch,
     allowNonMacho: allowNonMacho,
     positional: positional,
+    codeAssetDirs: codeAssetDirs,
   );
 }
 
 /// Runs the `copy-files` subcommand: parses [args] and stages signed files.
+///
+/// Each positional file is staged under its name, patched to `--platform`
+/// and `--min-os` when both are given. Each file of a `--code-assets-dir`
+/// (the bundle directory of an app's native-assets manifest) is staged under
+/// its own name with the install name `@rpath/<name>`, and its platform and
+/// lowest OS are left as built: the build hook or `dart_code_asset` built it
+/// for the app's configuration, and a lower `minos` written over a library
+/// that needs a newer OS would only move the failure to run time. Two
+/// different files under one name fail, naming both.
 void runCopyFiles(List<String> args) {
   final _CopyFilesArgs parsed = _parseCopyFilesArgs(args);
   final ({int? minOs, int? platform, int? sdkVersion}) versions =
@@ -388,17 +406,100 @@ void runCopyFiles(List<String> args) {
       );
 
   Directory(parsed.outputDirPath).createSync(recursive: true);
-  _stageCopyFilesEntries(
-    parsed.positional,
-    (
-      outDirPath: parsed.outputDirPath,
-      platform: versions.platform,
-      minOs: versions.minOs,
-      sdkVersion: versions.sdkVersion,
-      arch: parsed.arch,
-      allowNonMacho: parsed.allowNonMacho,
-    ),
+  final _CopyFilesStaging staging = (
+    outDirPath: parsed.outputDirPath,
+    platform: versions.platform,
+    minOs: versions.minOs,
+    sdkVersion: versions.sdkVersion,
+    arch: parsed.arch,
+    allowNonMacho: parsed.allowNonMacho,
   );
+  final Map<String, String> staged = _stageCopyFilesEntries(
+    parsed.positional,
+    staging,
+  );
+  for (final String dir in parsed.codeAssetDirs) {
+    _stageCodeAssetDir(dir, staging, staged);
+  }
+}
+
+/// Stages every file of the code-asset directory [dirPath] under its name,
+/// with the install name `@rpath/<name>`. [staged] maps each name already in
+/// the output directory to its source, and gains this directory's files.
+void _stageCodeAssetDir(
+  String dirPath,
+  _CopyFilesStaging staging,
+  Map<String, String> staged,
+) {
+  final List<FileSystemEntity> entries = Directory(dirPath).listSync()
+    ..sort((a, b) => a.path.compareTo(b.path));
+  for (final entity in entries) {
+    final String name = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
+    if (!FileSystemEntity.isFileSync(entity.path)) {
+      throw FormatException(
+        'Code-asset directory "$dirPath" holds "$name", which is not a file. '
+        'A macOS app loads each library from Contents/Frameworks by its file '
+        'name, so the directory must be flat.',
+      );
+    }
+    final String? previous = staged[name];
+    if (previous != null) {
+      if (_sameBytes(previous, entity.path)) continue;
+      throw FormatException(
+        'Two different native libraries would both be bundled as '
+        'Contents/Frameworks/$name:\n  $previous\n  ${entity.path} (a code '
+        'asset; the native-assets manifest names its package)\n'
+        'macOS loads a bundled library by its file name, so only one of them '
+        'can ship. Rename one.',
+      );
+    }
+    staged[name] = entity.path;
+    _stageCodeAsset(entity.path, name, staging);
+  }
+}
+
+/// Stages one code-asset library as `@rpath/<destName>`, its build version
+/// untouched; anything not Mach-O only when `--allow-non-macho` names it.
+void _stageCodeAsset(
+  String srcPath,
+  String destName,
+  _CopyFilesStaging staging,
+) {
+  final destPath = '${staging.outDirPath}/$destName';
+  final Uint8List inputBytes = File(srcPath).readAsBytesSync();
+  if (!isMachO64(inputBytes) && !isFatMachO(inputBytes)) {
+    if (isAllowedNonMacho(
+      staging.allowNonMacho,
+      inputPath: srcPath,
+      outputPath: destName,
+    )) {
+      File(destPath).writeAsBytesSync(inputBytes);
+      return;
+    }
+    throw FormatException(
+      'Code asset "$srcPath" ("$destName") is not a 64-bit or universal '
+      'Mach-O library. Only Mach-O binaries are permitted unless explicitly '
+      'listed in allow_non_macho.',
+    );
+  }
+  try {
+    File(destPath).writeAsBytesSync(
+      patchMachO(inputBytes, PatchOptions(installName: '@rpath/$destName')),
+    );
+  } on FormatException catch (e) {
+    throw FormatException('Code asset "$srcPath" ("$destName"): ${e.message}');
+  }
+}
+
+/// Whether the files at [a] and [b] hold the same bytes.
+bool _sameBytes(String a, String b) {
+  final Uint8List x = File(a).readAsBytesSync();
+  final Uint8List y = File(b).readAsBytesSync();
+  if (x.length != y.length) return false;
+  for (var i = 0; i < x.length; i++) {
+    if (x[i] != y[i]) return false;
+  }
+  return true;
 }
 
 /// Staging options shared by the `copy-files` entry walkers: destination and
@@ -413,11 +514,13 @@ typedef _CopyFilesStaging = ({
 });
 
 /// Stages each `copy-files` positional (a source path with an optional
-/// explicit destination name) under [staging.outDirPath].
-void _stageCopyFilesEntries(
+/// explicit destination name) under [staging.outDirPath]. Returns each
+/// destination name with its source.
+Map<String, String> _stageCopyFilesEntries(
   List<String> positional,
   _CopyFilesStaging staging,
 ) {
+  final staged = <String, String>{};
   var i = 0;
   while (i < positional.length) {
     final String srcPath = positional[i];
@@ -434,7 +537,9 @@ void _stageCopyFilesEntries(
       i += 1;
     }
     _stageCopyFilesEntry(srcPath, destName, staging);
+    staged[destName] = srcPath;
   }
+  return staged;
 }
 
 /// Stages one `copy-files` entry, patching Mach-O binaries when a platform

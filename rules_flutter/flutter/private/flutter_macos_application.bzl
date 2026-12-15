@@ -11,8 +11,9 @@ Three rules:
    a framework built with `split_debug_kernel`, so a Dart edit does not
    rebuild `App.framework.zip`.
 
-3. `flutter_macos_native_libs` — stages native .dylib files, flat under their
-   basenames, for bundling via additional_contents.
+3. `flutter_macos_native_libs` — stages native .dylib files and the
+   app's code-asset libraries, flat under their basenames, for bundling via
+   additional_contents.
 
 These are exported as `flutter_macos_framework_gen`, `flutter_macos_kernel_blob_gen`
 and `flutter_macos_native_libs_gen` from flutter/macos.bzl.
@@ -27,7 +28,6 @@ load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_imp
 # buildifier: disable=bzl-visibility
 load("@rules_apple//apple/internal:providers.bzl", "new_applebinaryinfo", "new_applebundleinfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterDarwinFrameworkInfo")
-load("//flutter/private:code_assets.bzl", "apple_code_asset_libraries")
 load("//flutter/private:constants.bzl", "MACOS_MINIMUM_OS_VERSION")
 load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
 
@@ -437,9 +437,9 @@ def _flutter_macos_native_libs_impl(ctx):
     """Stages native .dylib files flat, for bundling via additional_contents.
 
     Includes both the legacy `native_libs` set (from `native_deps`-style
-    FFI cc_library targets) and the `bundled_code_assets`, the
-    `dart_code_asset` libraries (on macOS no build hook runs yet, so none
-    comes from a hook).
+    FFI cc_library targets) and the `bundled_code_assets`: the bundle
+    directory of the app's native-assets manifest, which holds every library
+    a build hook built and every `dart_code_asset` library of the closure.
     rules_apple's `additional_contents = {target: "Frameworks"}` machinery
     code-signs the dylibs as part of the outer `macos_application` build —
     no bespoke codesign action needed here.
@@ -460,13 +460,28 @@ def _flutter_macos_native_libs_impl(ctx):
     output.
 
     Two different libraries with the same basename would overwrite one another
-    there, so that fails the build and names both.
+    there, so that fails the build and names both. The names in the code-asset
+    directory are known only when the action runs, so `macho_edit` checks
+    those: the manifest action has already refused two code assets with one
+    name (naming both packages), and `macho_edit` refuses a code asset whose
+    name a different `native_libs` library has.
+
+    A `native_libs` library is retagged for `minimum_os_version`, as before. A
+    code asset keeps the platform and lowest OS it was built with (a build
+    hook builds for the app's lowest OS, `--macos_minimum_os`, which
+    rules_apple sets from the app's), and gets the install name
+    `@rpath/<file>`.
     """
     app_info = ctx.attr.application[FlutterApplicationInfo]
 
+    # The code-asset bundle directory, whose files only the action lists; a
+    # provider made by another rule may still give libraries by name.
+    code_assets = app_info.bundled_code_assets
+    code_asset_dirs = [code_assets.directory] if code_assets.directory else []
+
     # One library can arrive by both routes; the same path is the same library.
     libs_by_path = {}
-    for lib in app_info.native_libs + apple_code_asset_libraries(ctx.label, app_info):
+    for lib in app_info.native_libs + code_assets.libraries:
         libs_by_path[lib.path] = lib
 
     libs_by_basename = {}
@@ -488,7 +503,7 @@ def _flutter_macos_native_libs_impl(ctx):
             )
         libs_by_basename[lib.basename] = lib
 
-    if not libs_by_basename:
+    if not libs_by_basename and not code_asset_dirs:
         return [DefaultInfo(files = depset())]
 
     minimum_os_version = ctx.attr.minimum_os_version
@@ -504,6 +519,10 @@ def _flutter_macos_native_libs_impl(ctx):
     for allowed in ctx.attr.allow_non_macho:
         args.add("--allow-non-macho")
         args.add(allowed)
+    for code_asset_dir in code_asset_dirs:
+        # The path, not the File: `Args.add` refuses a directory, and
+        # `add_all` would expand it into its files.
+        args.add("--code-assets-dir", code_asset_dir.path)
     args.add("--output-dir")
     args.add(staged.path)
     for basename, lib in libs_by_basename.items():
@@ -513,7 +532,7 @@ def _flutter_macos_native_libs_impl(ctx):
         executable = ctx.executable._macho_edit,
         arguments = [args],
         inputs = depset(
-            direct = list(libs_by_basename.values()) + [ctx.executable._macho_edit],
+            direct = list(libs_by_basename.values()) + code_asset_dirs + [ctx.executable._macho_edit],
         ),
         outputs = [staged],
         mnemonic = "FlutterMacOSNativeLibs",
@@ -551,7 +570,7 @@ flutter_macos_native_libs = rule(
         config_common.toolchain_type("@rules_flutter//flutter:toolchain_type", mandatory = False),
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
-    doc = "Stages native .dylib files under their basenames for macOS bundling via additional_contents.",
+    doc = "Stages native .dylib files and the app's code-asset libraries under their basenames for macOS bundling via additional_contents.",
 )
 
 # -- flutter_macos_privacy_manifests (xcprivacy bundling) ---------------------

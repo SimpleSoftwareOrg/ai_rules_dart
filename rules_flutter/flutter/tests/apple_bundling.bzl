@@ -82,6 +82,19 @@ def _write_fake_macho(ctx, out_file, install_name):
             toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
         )
 
+def _fake_code_asset_dir(ctx):
+    """The code-asset bundle directory when asked for, else None."""
+    if not ctx.attr.code_asset_dir:
+        return None
+    bundle = ctx.actions.declare_directory(ctx.label.name + "/app.native_assets")
+    ctx.actions.run_shell(
+        outputs = [bundle],
+        command = "mkdir -p \"$1\"",
+        arguments = [bundle.path],
+        toolchain = None,
+    )
+    return bundle
+
 def _fake_application_impl(ctx):
     """Placeholder outputs, every one declared under this target's name.
 
@@ -187,6 +200,7 @@ def _fake_application_impl(ctx):
         is_debug = ctx.attr.debug,
         flutter_assets = flutter_assets,
         native_libs = [libs[path] for path in ctx.attr.native_libs],
+        bundled_code_assets = struct(directory = _fake_code_asset_dir(ctx), libraries = []),
         apple_privacy_manifests = depset(ctx.files.apple_privacy_manifests),
         plugins = plugins,
         apple_plugin_libraries = depset(apple_plugin_libs),
@@ -203,6 +217,10 @@ fake_application = rule(
         "apple_privacy_manifests": attr.label_list(
             allow_files = True,
             doc = "Privacy manifest files exposed on `FlutterApplicationInfo.apple_privacy_manifests`.",
+        ),
+        "code_asset_dir": attr.bool(
+            default = False,
+            doc = "Give `bundled_code_assets` an (empty) bundle directory, as a macOS app's native-assets manifest does.",
         ),
         "debug": attr.bool(default = False),
         "fat_macho": attr.bool(default = False),

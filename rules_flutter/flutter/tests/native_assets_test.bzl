@@ -159,9 +159,9 @@ _MANIFEST_ATTRS = {
 
 _manifest_test = analysistest.make(_manifest_impl, attrs = _MANIFEST_ATTRS)
 
-# Pinned to Linux: the bundle directory is the Android and Linux layout, and an
-# Apple application puts each library in a framework instead. Debug, because
-# an AOT build for Linux is analysable only on a Linux host.
+# Pinned to Linux: the bundle directory is the Android, Linux and macOS layout,
+# and an iOS application puts each library in a framework instead. Debug,
+# because an AOT build for Linux is analysable only on a Linux host.
 _LINUX_DEBUG_CONFIG = {
     "//command_line_option:compilation_mode": "dbg",
     "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
@@ -171,6 +171,18 @@ _linux_manifest_test = analysistest.make(
     _manifest_impl,
     attrs = _MANIFEST_ATTRS,
     config_settings = _LINUX_DEBUG_CONFIG,
+)
+
+# A macOS app takes the bundle directory too, and `flutter_macos_native_libs`
+# copies its files into `Contents/Frameworks`, where the loader finds each by
+# its file name. Its hook runs with Xcode's toolchain, so a Mac only.
+_macos_manifest_test = analysistest.make(
+    _manifest_impl,
+    attrs = _MANIFEST_ATTRS,
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+    },
 )
 
 def _expect_failure_test_impl(ctx):
@@ -346,6 +358,13 @@ def native_assets_test_suite(name):
         target_compatible_with = HOST_COMPATIBLE,
     )
 
+    _macos_manifest_test(
+        name = name + "_macos_app_manifest",
+        target_under_test = "//flutter/tests/dart_asset_fixture/app:assets_app",
+        style = "basename",
+        target_compatible_with = ["@platforms//os:macos"],
+    )
+
     # A test runs out of runfiles, in its project's directory (its package's,
     # without a `pubspec`), so the manifest names each library by its path in
     # runfiles relative to that directory.
@@ -416,6 +435,7 @@ def native_assets_test_suite(name):
             ":" + name + "_macos_hook_library",
             ":" + name + "_ios_hook_refused",
             ":" + name + "_app_manifest",
+            ":" + name + "_macos_app_manifest",
             ":" + name + "_test_manifest",
             ":" + name + "_pure",
             ":" + name + "_android_debug_host_local_config_cc",

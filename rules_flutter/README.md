@@ -484,7 +484,7 @@ Three attributes of `flutter.pub` widen what a hook may use, as `pub.from_lock` 
 
 An app on `drift` or `sqlite3` 3.x compiles SQLite from source: the `user_defines` and `bazel_dep` / `hook_data` lines are in rules_dart's `docs/pub.md`, "Migrating from `ignore_hooks` and the curated code assets", with `hook_data` on the `flutter.pub` tag.
 
-`e2e/build_hooks` runs `sqlite3` from source, a path package whose hook compiles C, and one with a link hook, on Linux and Android. Overlays (`ext/` and `flutter.plugin_overlays(roots = [...])`) still replace a package's generated BUILD file where its Android code needs one; a hub consults the root module's roots first, then its own module's roots. On a Mac the hooks run for a `flutter_test`; a macOS app does not embed a hook's library yet and fails the build, naming the package, and on iOS hooks do not run yet. `sqlite3`, `webcrypto` and `objective_c` keep their Bazel replacements on both (rules_dart's `docs/pub.md`, "Apple targets").
+`e2e/build_hooks` runs `sqlite3` from source, a path package whose hook compiles C, and one with a link hook, on Linux and Android. Overlays (`ext/` and `flutter.plugin_overlays(roots = [...])`) still replace a package's generated BUILD file where its Android code needs one; a hub consults the root module's roots first, then its own module's roots. On a Mac the hooks run for a `flutter_test` and for a macOS app, which carries their libraries in `Contents/Frameworks` under their file names, with the install name `@rpath/<file>`, built for the app's `minimum_os_version` and signed with the app (no attribute to set); two packages whose libraries share a file name fail the build, naming both. On iOS hooks do not run yet. `sqlite3`, `webcrypto` and `objective_c` keep their Bazel replacements on both (rules_dart's `docs/pub.md`, "Apple targets").
 
 **Limits of 1.0.0.** Two kinds of hooks fail, and with them the builds of the real app Zulip that the release was proven on:
 
@@ -2289,7 +2289,7 @@ A Flutter workspace's Dart toolchain is the Dart SDK bundled with its Flutter re
 | `debug_info` | `depset[File]` | The split debug info (`split_debug_info`). Default empty. |
 | `package_config` | `File` | The `package_config.json` of the compile. |
 | `native_assets_manifest` | `File` or `None` | The native-assets manifest, bundled as `NativeAssetsManifest.json`. |
-| `bundled_code_assets` | `struct` | `struct(directory, libraries)` on every platform: a directory of build-hook libraries (Android, Linux, Windows), or libraries by name (`dart_code_asset` on macOS and iOS). Default `struct(directory = None, libraries = [])`. |
+| `bundled_code_assets` | `struct` | `struct(directory, libraries)` on every platform: a directory of build-hook libraries (Android, Linux, Windows, macOS), or libraries by name (`dart_code_asset` on iOS). Default `struct(directory = None, libraries = [])`. |
 | `bundled_data_assets` | `depset[FlutterDataAssetInfo]` | Native Assets `DataAsset`s, bundled under `flutter_assets/packages/<package>/<name>`. |
 | `apple_privacy_manifests` | `depset[File]` | The plugins' `PrivacyInfo.xcprivacy` files. |
 | `plugins` | `list[struct]` | The plugins of the closure, with `name` and `platforms`. |

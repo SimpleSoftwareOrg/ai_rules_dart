@@ -194,8 +194,9 @@ _linux_code_assets_test = analysistest.make(
     config_settings = _DBG | {"//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64"))},
 )
 
-# Apple: macOS takes the same branch as iOS (no build hook runs on either, so
-# the libraries are known by name), and its fixture is compatible with it.
+# Apple: macOS takes the bundle directory, as Linux does (its build hooks
+# run, and `flutter_macos_native_libs` copies the directory's files), and its
+# fixture is compatible with it.
 _apple_code_assets_test = analysistest.make(
     _code_assets_test_impl,
     attrs = _CODE_ASSETS_ATTRS,
@@ -277,7 +278,7 @@ def application_info_test_suite(name):
     _apple_code_assets_test(
         name = name + "_apple_code_assets",
         target_under_test = "//flutter/tests/dart_asset_fixture/app:assets_app",
-        directory = False,
+        directory = True,
         target_compatible_with = ["@platforms//os:macos"],
     )
     tests.append(":%s_apple_code_assets" % name)

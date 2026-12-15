@@ -615,8 +615,8 @@ jobs:
       - name: Run e2e/smoke
         if: ${{ !cancelled() && contains(matrix.named, ' smoke ') }}
         run: bazel run //tools/e2e_runner -- --workspace=e2e/smoke --bazel=bazel
-      # Build hooks on a Mac: a `flutter_test` runs them and loads their libraries, and a macOS
-      # app refuses a library a hook built, naming the package (the spec's macOS commands).
+      # Build hooks on a Mac: a `flutter_test` and a macOS app (debug and release) run them and
+      # load their libraries, and the app is launched (the spec's macOS commands).
       - name: Run e2e/build_hooks
         if: ${{ !cancelled() && contains(matrix.named, ' build_hooks ') }}
         run: bazel run //tools/e2e_runner -- --workspace=e2e/build_hooks --bazel=bazel

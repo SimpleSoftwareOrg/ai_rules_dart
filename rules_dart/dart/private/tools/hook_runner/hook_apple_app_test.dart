@@ -15,7 +15,7 @@ void main() {
     _bundled('native_add', 'libnative_add.dylib'),
   ];
 
-  test('a macOS app refuses a library a hook built, naming the package', () {
+  test('a macOS app of an older rules_flutter refuses a library a hook built, naming the package', () {
     final String? message = appleAppHookRefusal(
       targetOS: OS.macOS,
       bundles: false,
@@ -24,6 +24,7 @@ void main() {
     expect(message, contains('package:native_add'));
     expect(message, contains('libnative_add.dylib'));
     expect(message, contains('Flutter macOS app'));
+    expect(message, contains('A newer rules_flutter embeds hook libraries'));
   });
 
   test('so does an iOS app', () {

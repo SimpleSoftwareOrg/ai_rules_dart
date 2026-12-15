@@ -68,9 +68,12 @@ package with a hook failed the build or was declared away with
   (`--macos_minimum_os`, `--ios_minimum_os`, read through a transition). A
   hook library that needs a newer OS than the app's explicit minimum fails
   the build, naming the package, unless `dart_hook_minimum_os_check` is off
-  (#426). A Flutter macOS or iOS app embeds only
-  `dart_code_asset` libraries, so its manifest action fails, naming the
-  package, when a hook built a library for it.
+  (#426). A Flutter macOS app carries the libraries in
+  `Contents/Frameworks` (since 1.0.0, #427): its manifest action copies every
+  bundled library into one directory, as for Linux, and fails, naming both
+  packages, when two different libraries have one file name; rules_flutter
+  copies that directory into the app, and rules_apple signs it. A Flutter iOS
+  app still embeds only `dart_code_asset` libraries.
 - On iOS hooks do not run yet: a hook action there fails, naming the package
   (`_REFUSED_HOOK_OSES` in `build_hooks.bzl`). `sqlite3`, `webcrypto` and
   `objective_c` keep their Bazel replacements on macOS and iOS

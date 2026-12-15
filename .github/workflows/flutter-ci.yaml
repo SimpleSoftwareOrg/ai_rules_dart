@@ -180,7 +180,7 @@ jobs:
       rehearse: true
   # An experiment, not a gate: does sqlite3's own hook serve a Flutter app on a
   # Mac? Build hooks run for macOS targets by default (`e2e/build_hooks`' macOS
-  # commands: a `flutter_test` loads their libraries, an app refuses them); the
+  # commands: a `flutter_test` and a macOS app load their libraries); the
   # iOS refusal, the replacements of sqlite3 and webcrypto and the objective_c
   # overlay are switched off here (`.github/patches/apple-hooks-on.patch`), and
   # the Flutter workspace that uses them runs: `ffi_example` (sqlite3). A
