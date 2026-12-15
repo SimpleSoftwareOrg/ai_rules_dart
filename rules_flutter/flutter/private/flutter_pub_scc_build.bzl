@@ -4,8 +4,9 @@ Renders root spoke BUILD files, member BUILD files, and member android/BUILD.baz
 targets for strongly connected component (SCC) pub packages.
 """
 
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_lock_scc.bzl",
+    "@rules_dart//dart/pub/internal:pub_lock_scc.bzl",
     "make_dart_package_member_build_content",
 )
 load(

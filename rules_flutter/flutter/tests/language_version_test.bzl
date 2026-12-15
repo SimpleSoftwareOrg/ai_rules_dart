@@ -33,7 +33,9 @@ compiler.
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@rules_dart//dart:providers.bzl", "DartAnalyzableInfo")
-load("@rules_dart//dart/pub:project.bzl", "pubspec_language_version")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:project.bzl", "pubspec_language_version")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_aot_target.bzl", "flutter_aot_target")
 load("//flutter/private:flutter_application.bzl", "flutter_application")

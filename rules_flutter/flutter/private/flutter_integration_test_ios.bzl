@@ -17,10 +17,15 @@ loaders of the shared helpers import them from this file now.
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
-    "dart_analyzable_info_with_package",
-    "dart_package_identity",
     "derive_lib_root",
     "runfiles_path",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "dart_analyzable_info_with_package",
+    "dart_package_identity",
 )
 load("//flutter/private:app_entrypoint.bzl", "package_lib_prefix")
 load(

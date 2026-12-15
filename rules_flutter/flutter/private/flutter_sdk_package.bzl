@@ -14,8 +14,11 @@ Omitting it is not neutral: `package_config.json` reads a missing
 `languageVersion` as the current SDK's.
 """
 
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "derive_language_version")
-load("@rules_dart//dart/pub:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "derive_language_version")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
 load("//flutter/private:artifact_urls.bzl", "flutter_source_tarball_url", "require_sha256", "source_strip_prefix")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
 load("//flutter/private:flutter_sky_engine_repo.bzl", "list_local_files")

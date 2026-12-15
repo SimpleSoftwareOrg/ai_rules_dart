@@ -15,6 +15,13 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo", "DartKernelInfo")
 load(
     "@rules_dart//dart:utils.bzl",
+    "collect_packages",
+    "derive_lib_root",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
     "EXECUTABLE_DEFINES_ATTRS",
     "KERNEL_MODULE_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
@@ -22,10 +29,8 @@ load(
     "add_module_source_args",
     "add_package_records",
     "collect_native_assets",
-    "collect_packages",
     "declare_library_digests",
     "dep_library_digests",
-    "derive_lib_root",
     "duplicated_source_message",
     "duplicated_source_owners",
     "entry_point_library",

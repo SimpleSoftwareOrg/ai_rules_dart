@@ -12,6 +12,14 @@ flutter_android_debug_key(
     visibility = ["//visibility:public"],
 )
 
+exports_files(
+    [
+        "BUILD.bazel",
+        "extension.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
 # The build actions and the provider a test runner reads from an app's APK.
 bzl_library(
     name = "rules",
@@ -47,7 +55,7 @@ bzl_library(
         ":maven",
         ":names",
         "//flutter/private:download",
-        "@rules_dart//dart/pub:yaml",
+        "@rules_dart//dart/pub/internal:yaml",
     ],
 )
 

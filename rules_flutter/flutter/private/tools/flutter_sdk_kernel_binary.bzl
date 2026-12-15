@@ -9,8 +9,13 @@ ahead of `@flutter_toolchains`.
 
 load(
     "@rules_dart//dart:utils.bzl",
-    "STABLE_SCHEME",
     "dart_analyzable_info",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "STABLE_SCHEME",
     "stable_entry_path",
 )
 

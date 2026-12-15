@@ -10,13 +10,18 @@ pinned pub lock; no host Flutter or Dart is read, and no download is added.
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
-    "STABLE_SCHEME",
     "collect_packages",
-    "collect_transitive_resources",
     "collect_transitive_srcs",
     "dart_analyzable_info",
-    "generate_stable_package_config",
     "runfiles_path",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "STABLE_SCHEME",
+    "collect_transitive_resources",
+    "generate_stable_package_config",
     "stable_entry_path",
 )
 load("//flutter:providers.bzl", "resolve_exec_dart_vm")

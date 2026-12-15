@@ -4,7 +4,8 @@ Kept out of `flutter/extensions.bzl` so that file stays the extension's
 wiring. Later `flutter.pub` attributes are added here.
 """
 
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "HOOK_TAG_ATTRS")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "HOOK_TAG_ATTRS")
 
 visibility(["//flutter/..."])
 

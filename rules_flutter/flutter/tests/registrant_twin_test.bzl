@@ -1,7 +1,9 @@
 """The SDK `flutter` module has a registrant twin, a helper swaps it in, and the swap links."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
-load("@rules_dart//dart:utils.bzl", "kernel_link_action")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "kernel_link_action")
 load("//flutter:utils.bzl", "FLUTTER_MODULAR_KERNEL_ATTRS", "FLUTTER_MODULAR_KERNEL_TOOLCHAINS")
 load(
     "//flutter/private:flutter_kernel_module.bzl",

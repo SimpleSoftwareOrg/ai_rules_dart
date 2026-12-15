@@ -51,7 +51,9 @@ as `pub get`'s does (`flutter_lints`, `flutter_test` and their closure).
 """
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "owned_package_records")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "owned_package_records")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterWebInfo")
 load(
     "//flutter/private:dev_files.bzl",

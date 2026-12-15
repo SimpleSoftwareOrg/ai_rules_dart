@@ -27,9 +27,14 @@ Its dependencies are the `deps` the extension planned, each the hub's alias
 no other package's attributes.
 """
 
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "PUB_HOOK_REPO_ATTRS", "PUB_LOCK_PACKAGE_ATTRS", "derive_language_version", "fetch_pub_lock_archive", "hook_attrs_block", "hook_settings_of_repo", "make_dart_library_build_content")
-load("@rules_dart//dart/pub:pub_scc.bzl", "spoke_planned_deps_error")
-load("@rules_dart//dart/pub:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "PUB_HOOK_REPO_ATTRS", "PUB_LOCK_PACKAGE_ATTRS", "derive_language_version", "fetch_pub_lock_archive", "hook_attrs_block", "hook_settings_of_repo", "make_dart_library_build_content")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_scc.bzl", "spoke_planned_deps_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
 load("//flutter/private:flutter_pub_plugin_defines.bzl", "check_plugin_defines", "plugin_defines_attr")
 load("//flutter/private:flutter_pub_plugin_deps.bzl", "check_plugin_native_deps")
 load("//flutter/private:flutter_pubspec.bzl", "parse_flutter_plugin_block", "plugin_platforms_json", "pubspec_file_roots")

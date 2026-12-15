@@ -4,7 +4,8 @@ Picks the module compiler and `dartaotruntime` of the Flutter SDK's own Dart
 SDK.
 """
 
-load("@rules_dart//dart:utils.bzl", "kernel_tools_for")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "kernel_tools_for")
 load("//flutter/private:tools_pin.bzl", "TOOLS_PIN_DOCS")
 
 visibility(["//flutter/..."])
