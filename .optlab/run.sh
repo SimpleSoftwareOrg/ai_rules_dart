@@ -15,8 +15,8 @@ same() { local s; for s in A B; do ws s$s "$(v $s)" --layers 5 --files 3 --tests
     find -L bazel-out/*/bin -type f \( -path '*.kmod/*' -o -path '*.koutline/*' -o -path '*.klib/*' -o -name '*.dill' -o -name '*.import_check' \) | sort | xargs sha256sum > "$OUT/s$s.sha"; $BZ shutdown); done
   python3 "$LAB/same.py" "without the flag, main against the prototype" "$OUT/sA.sha" "$OUT/sB.sha"; }
 cost() { # B only: clean fastbuild build with and without mapping (sandboxed workers), then the -c opt switch from a disk cache
-  ws m "$HEAD" --layers 10 --files 3 --tests 20 --bin; ws u "$HEAD" --layers 10 --files 3 --tests 20 --bin; mapws m; mapws u; (cd "$WS/m"; last 1 $BZ build $MAP //...); (cd "$WS/u"; last 1 $BZ build //...)
-  python3 "$LAB/rr.py" "clean build of 200 libraries, 20 tests, 2 binaries: path mapping (sandboxed workers) against none" 4 1 "none=cd $WS/u && $BZ clean;;;cd $WS/u && $BZ build //..." "mapped=cd $WS/m && $BZ clean;;;cd $WS/m && $BZ build $MAP //..."
+  ws m "$HEAD" --layers 5 --files 3 --tests 10 --bin; ws u "$HEAD" --layers 5 --files 3 --tests 10 --bin; mapws m; mapws u; (cd "$WS/m"; last 1 $BZ build $MAP //...); (cd "$WS/u"; last 1 $BZ build //...)
+  python3 "$LAB/rr.py" "clean build of 100 libraries, 10 tests, 2 binaries: path mapping (sandboxed workers) against none" 4 1 "none=cd $WS/u && $BZ clean;;;cd $WS/u && $BZ build //..." "mapped=cd $WS/m && $BZ clean;;;cd $WS/m && $BZ build $MAP //..."
   python3 "$LAB/rr.py" "-c opt after fastbuild, disk cache filled by the fastbuild build" 4 0 \
     "none=cd $WS/u && $BZ clean && rm -rf $RUNNER_TEMP/dcu && $BZ build --disk_cache=$RUNNER_TEMP/dcu //...;;;cd $WS/u && $BZ build --disk_cache=$RUNNER_TEMP/dcu -c opt //..." \
     "mapped=cd $WS/m && $BZ clean && rm -rf $RUNNER_TEMP/dcm && $BZ build --disk_cache=$RUNNER_TEMP/dcm $MAP //...;;;cd $WS/m && $BZ build --disk_cache=$RUNNER_TEMP/dcm $MAP -c opt //..."
@@ -30,6 +30,6 @@ pmA() { pm A; }; pmB() { pm B; }
 section pm-main pmA
 section pm-prototype pmB
 section same same
-# section cost cost: next run, once the prototype maps every Dart action
-section tests tests
+section cost cost
+# tests: 479/479 in run 49471291770 with these rules
 finish
