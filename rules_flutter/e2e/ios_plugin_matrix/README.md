@@ -71,6 +71,15 @@ A failing build prints its command and the last 30 lines of its output.
 The other expected-ok plugins, `google_maps_flutter_ios` and `google_mlkit_commons`, have no
 `Package.swift` and are printed as `RECORD` without gating.
 
+### Linking an app (`link_app/`)
+
+A spoke's library builds without its link: a framework that a plugin's source imports and no setting
+names is missing only when an app links it (`permission_handler_apple` and CoreTelephony, #942).
+`//link_app:link_test` builds `//link_app:app`, an iOS application over the SwiftPM-mode libraries of
+`image_picker_ios`, `permission_handler_apple`, `url_launcher_ios` and `webview_flutter_wkwebview`.
+It is a `build_test` for macOS: the Flutter Full macOS leg's `bazel test //...` runs it, a Linux host
+skips it. Add a plugin to its list once its app links.
+
 ## Regenerating the lock
 
 ```sh

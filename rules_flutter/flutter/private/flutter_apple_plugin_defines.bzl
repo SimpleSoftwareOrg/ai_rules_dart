@@ -91,6 +91,12 @@ def plugin_swift_define_copts(defines):
     """
     return ["-D" + define for define in dedupe_plugin_defines(defines) if "=" not in define]
 
+# Xcode and SwiftPM compile with modules and autolink on: a source's `#import <CoreTelephony/...>`
+# records `-framework CoreTelephony` in its object file, and the app's link adds it. Apple's Bazel
+# toolchain passes `-fno-autolink` for its explicit link line, so a plugin's Objective-C turns it
+# back on (#942). First, so a plugin that asks for `-fno-autolink` in its own options keeps it.
+PLUGIN_OBJC_AUTOLINK_COPTS = ["-fautolink"]
+
 def plugin_objc_copts(copts, objc_copts, plugin_defines):
     """Compose ObjC compile options, keeping a `select()` in `copts` intact.
 
@@ -100,9 +106,9 @@ def plugin_objc_copts(copts, objc_copts, plugin_defines):
         plugin_defines: List of `NAME` or `NAME=VALUE` define entries turned into `-D` flags.
 
     Returns:
-        The concatenation of `copts`, `objc_copts` and the `-D` flags, built with `+`.
+        `-fautolink`, then `copts`, `objc_copts` and the `-D` flags, built with `+`.
     """
-    return copts + objc_copts + plugin_define_copts(plugin_defines)
+    return PLUGIN_OBJC_AUTOLINK_COPTS + copts + objc_copts + plugin_define_copts(plugin_defines)
 
 def plugin_swift_copts(copts, plugin_defines):
     """Compose Swift compile options, keeping a `select()` in `copts` intact.

@@ -1,0 +1,37 @@
+# An iOS application that links the SwiftPM-mode plugin libraries of the matrix (#942). Building a
+# spoke's library compiles it; only an app's link finds what it leaves undefined, such as the
+# `-framework CoreTelephony` that `permission_handler_apple`'s `#import <CoreTelephony/...>` needs.
+# The plugins listed are those that link today; `bazel test //...` on a Mac builds the app (the
+# macOS leg of Flutter Full), a Linux host skips it.
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_apple//apple:ios.bzl", "ios_application")
+load("@rules_cc//cc:objc_library.bzl", "objc_library")
+
+_PLUGINS = [
+    "image_picker_ios",
+    "permission_handler_apple",
+    "url_launcher_ios",
+    "webview_flutter_wkwebview",
+]
+
+objc_library(
+    name = "main",
+    srcs = ["main.m"],
+    tags = ["manual"],
+)
+
+ios_application(
+    name = "app",
+    bundle_id = "dev.rdf.iosPluginMatrixLink",
+    families = ["iphone"],
+    infoplists = ["Info.plist"],
+    minimum_os_version = "15.0",
+    tags = ["manual"],
+    deps = [":main"] + ["@deps__{p}//:{p}_apple_ios".format(p = plugin) for plugin in _PLUGINS],
+)
+
+build_test(
+    name = "link_test",
+    target_compatible_with = ["@platforms//os:macos"],
+    targets = [":app"],
+)
