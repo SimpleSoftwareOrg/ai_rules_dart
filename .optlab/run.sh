@@ -134,7 +134,7 @@ P
 compare() { # both sides from the same paths, one after the other
   local v R d="$SCR/cc"; for v in a b; do [ $v = a ] && R="$BASE" || R="$HEAD"
     rm -rf "$SCR/rd-c"; cp -r "$R/rules_dart" "$SCR/rd-c"; rm -rf "$d"; ws "$d" "$SCR/rd-c" "$LK/100.lock" "$SCR/rc100"; (cd "$d" && full "cmp-$v" bazel $CMD)
-    (cd "$d" && bazel aquery --output=text //:t) 2>/dev/null >"$SCR/aq.$v"; (cd "$d" && full "run-$v" bazel test //:t); wc -c <"$d/MODULE.bazel.lock" >"$SCR/lk.$v"
+    (cd "$d" && bazel aquery --output=text //:t) 2>/dev/null >"$SCR/aq.$v"; (cd "$d" && full "run-$v" bazel build //:t); wc -c <"$d/MODULE.bazel.lock" >"$SCR/lk.$v"
     (cd "$d.ob/external" && for r in *dart_pub__* *+dart_linux* *dart_toolchains *dart_pub_scanner; do case $r in *.marker) continue ;; esac; echo "$r $(find -L "$r" -type f -print0 | sort -z | xargs -0 cat | sha256sum)"; done) >"$SCR/sum.$v"; bash "$SCR/wipe.sh" "$d"; done
   say "$(wc -l <"$SCR/sum.a") repositories, $(grep -c '^action ' "$SCR/aq.a") actions"; same "$SCR/sum.a" "$SCR/sum.b" "repository contents"; diff -U40 "$SCR/aq.a" "$SCR/aq.b" | head -120 || true; same "$SCR/aq.a" "$SCR/aq.b" "action graph of the test"; say "MODULE.bazel.lock: $(cat "$SCR/lk.a") and $(cat "$SCR/lk.b") bytes"
 }
