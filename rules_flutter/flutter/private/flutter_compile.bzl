@@ -51,18 +51,29 @@ _VM_FLAGS_BARE = [
 ]
 
 # `extra_flags` entries analysis accepts, as flag names without the leading
-# dashes: only `frontend_server` boolean flags that read no file, write no
-# file and cannot change which files the compile reads. Everything else —
-# notably every flag naming a file the compile does not declare, and any
-# unknown flag — fails the build at analysis, so a smuggled flag can widen
-# neither the read set nor the dill. Name matching ignores case and treats
-# `-` and `_` as the same, the way the VM parses them.
+# dashes: only `frontend_server` flags that read no file, write no file and
+# cannot change which files the compile reads. `_EXTRA_FLAGS_ALLOWED` lists the
+# bare boolean flags; `--target-os` takes a platform name in
+# `_EXTRA_FLAGS_TARGET_OS`, and `--delete-tostring-package-uri` takes a
+# `=<dart:...|package:...>` value. Everything else — notably every flag naming
+# a file the compile does not declare, and any unknown flag — fails the build
+# at analysis, so a smuggled flag can widen neither the read set nor the dill.
+# Name matching ignores case and treats `-` and `_` as the same, the way the VM
+# parses them.
 _EXTRA_FLAGS_ALLOWED = {
     # Deltas recompile only changed libraries; names no file.
     "incremental": True,
     # Emits widget-creation metadata into the dill; names no file.
     "track-widget-creation": True,
 }
+
+_EXTRA_FLAGS_TARGET_OS = (
+    "android",
+    "ios",
+    "linux",
+    "macos",
+    "windows",
+)
 
 # `extra_flags` entries refused with the file-naming message, as flag names
 # without leading dashes: `frontend_server` flags that name a file (or a host
@@ -181,12 +192,17 @@ def _check_vm_flags(label, vm_flags):
             fail("%s: vm_flags %r is not allowed: only heap/GC sizing (%s) and bare diagnostics (%s) may precede the snapshot; flags naming files or side effects (`--packages`, `--*-dill`, `--platform`, `--native-assets`, `--timeline-recorder`, `--snapshot*` and similar) are refused" % (label, flag, sizes, bare))
 
 def _check_extra_flags(label, extra_flags):
-    for flag in extra_flags:
+    allowed_desc = ", ".join(["--" + f for f in sorted(_EXTRA_FLAGS_ALLOWED.keys())]) + ", --target-os, --delete-tostring-package-uri"
+    i = 0
+    for _ in range(len(extra_flags)):
+        if i >= len(extra_flags):
+            break
+        flag = extra_flags[i]
         _reject_line_break(label, "extra_flags", flag)
         if not flag.startswith("-") or flag == "-" or flag == "--":
             fail("%s: extra_flags entries must be frontend_server `--flag`s, got %r" % (label, flag))
         stripped = flag[2:] if flag.startswith("--") else flag[1:]
-        name, eq, _value = stripped.partition("=")
+        name, eq, value = stripped.partition("=")
         norm = _normalize_flag_name(name)
         if norm in _READ_SET_FLAGS:
             fail("%s: extra_flags %r controls the dependency report the compile verifies: the compile controls `--print-incremental-dependencies` itself, remove the flag" % (label, flag))
@@ -195,8 +211,26 @@ def _check_extra_flags(label, extra_flags):
         if norm in _EXTRA_FLAGS_ALLOWED:
             if eq:
                 fail("%s: extra_flags %r takes no value: `%s` is a bare flag" % (label, flag, flag))
+            i += 1
+        elif norm == "target-os":
+            if eq:
+                target_os = value
+                step = 1
+            else:
+                if i + 1 >= len(extra_flags):
+                    fail("%s: extra_flags %r requires a target OS value (%s)" % (label, flag, ", ".join(_EXTRA_FLAGS_TARGET_OS)))
+                target_os = extra_flags[i + 1]
+                _reject_line_break(label, "extra_flags", target_os)
+                step = 2
+            if target_os not in _EXTRA_FLAGS_TARGET_OS:
+                fail("%s: extra_flags %r has unsupported target OS %r: expected one of %s" % (label, flag, target_os, ", ".join(_EXTRA_FLAGS_TARGET_OS)))
+            i += step
+        elif norm == "delete-tostring-package-uri":
+            if not eq or not value or not (value.startswith("dart:") or value.startswith("package:")):
+                fail("%s: extra_flags %r requires `--delete-tostring-package-uri=<dart:...|package:...>`" % (label, flag))
+            i += 1
         else:
-            fail("%s: extra_flags %r is not allowed: only %s may be passed; flags naming files or side effects (`--packages`, `--*-dill`, `--platform`, `--filesystem-root`, `--initialize-from-dill`, `--far-manifest` and similar) are refused" % (label, flag, ", ".join(["--" + f for f in sorted(_EXTRA_FLAGS_ALLOWED.keys())])))
+            fail("%s: extra_flags %r is not allowed: only %s may be passed; flags naming files or side effects (`--packages`, `--*-dill`, `--platform`, `--filesystem-root`, `--initialize-from-dill`, `--far-manifest` and similar) are refused" % (label, flag, allowed_desc))
 
 def _kernel_action_env(output, dartaotruntime):
     """The sandboxed environment for the `FlutterKernelCompile` action.

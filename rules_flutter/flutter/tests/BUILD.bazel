@@ -10,6 +10,7 @@ load(":android_global_synthetics_test.bzl", "android_global_synthetics_test_suit
 load(":android_gradle_aar_test.bzl", "android_gradle_aar_test_suite")
 load(":android_model_names_test.bzl", "android_model_names_test_suite")
 load(":aot_flags_test.bzl", "aot_flags_test_suite")
+load(":aot_kernel_flags_test.bzl", "aot_kernel_flags_test_suite")
 load(":app_entrypoint_test.bzl", "app_entrypoint_test_suite")
 load(":app_module_config_test.bzl", "app_module_config_test_suite")
 load(":apple_objc_deps_test.bzl", "apple_objc_deps_test_suite")
@@ -478,6 +479,8 @@ dart_test(
 )
 
 aot_flags_test_suite(name = "aot_flags_test")
+
+aot_kernel_flags_test_suite(name = "aot_kernel_flags_test")
 
 flutter_pub_scc_test_suite(name = "flutter_pub_scc_test")
 

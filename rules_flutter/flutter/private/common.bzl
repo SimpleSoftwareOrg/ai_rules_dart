@@ -230,11 +230,37 @@ def _kernel_registrant(ctx, target_platform, constant):
     registrant_location = app_scheme_location(registrant) if registrant else None
     return struct(registrant = registrant, location = registrant_location)
 
-def _kernel_compile_flags(ctx, flutter_sdk_info, track_widget_creation, mode, aot):
+_AOT_TARGET_OS = ("android", "ios", "linux", "macos", "windows")
+_DELETE_TOSTRING_PACKAGE_URIS = ("dart:ui", "package:flutter")
+
+def aot_kernel_frontend_flags(mode, aot, target_platform = None):
+    """Frontend server flags specific to AOT kernel compiles.
+
+    Args:
+        mode: Build mode ("debug", "profile", or "release").
+        aot: Whether the compile runs in AOT mode.
+        target_platform: Optional target platform string (e.g. "android",
+            "ios", "linux", "macos", "windows"), or None.
+
+    Returns:
+        List of extra `frontend_server` flags for this AOT compile.
+    """
+    flags = []
+    if not aot:
+        return flags
+    if target_platform in _AOT_TARGET_OS:
+        flags.extend(["--target-os", target_platform])
+    if mode in ("profile", "release"):
+        for uri in _DELETE_TOSTRING_PACKAGE_URIS:
+            flags.append("--delete-tostring-package-uri=" + uri)
+    return flags
+
+def _kernel_compile_flags(ctx, flutter_sdk_info, track_widget_creation, mode, aot, target_platform = None):
     """Merge frontend flags and defines for a kernel compile."""
 
     # Collect extra frontend_server flags from build flag attrs.
     extra_frontend_flags = ["--track-widget-creation"] if track_widget_creation else []
+    extra_frontend_flags.extend(aot_kernel_frontend_flags(mode, aot, target_platform))
 
     # Merge defines with mode-specific Dart VM flags.
     user_defines = merge_dart_defines(ctx)
@@ -481,7 +507,7 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
     # A JIT debug kernel stages its registrant at the constant debug layout.
     constant = (not aot) and mode == "debug"
     reg = _kernel_registrant(ctx, target.target_platform, constant)
-    flags = _kernel_compile_flags(ctx, flutter_sdk_info, inputs.track_widget_creation, mode, aot)
+    flags = _kernel_compile_flags(ctx, flutter_sdk_info, inputs.track_widget_creation, mode, aot, target.target_platform)
 
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
     config_file = _run_kernel_compile(

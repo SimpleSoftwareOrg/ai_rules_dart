@@ -31,6 +31,7 @@ load(
     "KERNEL_COMPILE_ATTRS",
     "LIBRARY_TAGS_TOOL_ATTR",
     "PLATFORM_CONSTRAINT_ATTRS",
+    "aot_kernel_frontend_flags",
     "check_hook_errors",
     "collect_native_libs",
     "declare_flutter_assets_dir",
@@ -328,7 +329,7 @@ def _integration_test_platform_dill(flutter_sdk_info, aot, mode):
         )
     return platform_dill
 
-def _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot):
+def _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot, target_platform = None):
     """The defines and frontend flags the kernel compile passes.
 
     Args:
@@ -336,6 +337,8 @@ def _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot):
         flutter_sdk_info: The resolved Flutter SDK info, whose version defines every compile carries.
         mode: The build mode.
         aot: Whether the build is AOT (non-debug).
+        target_platform: Optional target platform string ("linux", "android",
+            etc.), or None.
 
     Returns:
         A struct with `defines` and `frontend_flags`.
@@ -348,6 +351,7 @@ def _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot):
     frontend_flags = []
     if ctx.attr.track_widget_creation and mode != "release":
         frontend_flags.append("--track-widget-creation")
+    frontend_flags.extend(aot_kernel_frontend_flags(mode, aot, target_platform))
     return struct(
         defines = all_defines,
         frontend_flags = frontend_flags,
@@ -371,7 +375,7 @@ def integration_test_recorded_uses(ctx, flutter_sdk_info, is_debug):
         return None
     return ctx.actions.declare_file(ctx.label.name + ".recorded_uses.json")
 
-def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, mode, recorded_uses = None):
+def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, mode, recorded_uses = None, target_platform = None):
     """Runs the kernel compile the dart:io test rules share.
 
     Args:
@@ -383,12 +387,14 @@ def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, 
         aot: Whether the build is AOT (non-debug).
         mode: The build mode.
         recorded_uses: The File the compile records its uses to, or None.
+        target_platform: Optional target platform string ("linux", "android",
+            etc.), or None.
 
     Returns:
         The compiled kernel `.dill` File.
     """
     platform_dill = _integration_test_platform_dill(flutter_sdk_info, aot, mode)
-    flags = _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot)
+    flags = _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot, target_platform)
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
     flutter_kernel_compile_action(
         ctx,
