@@ -32,9 +32,12 @@ for a in d.get("actions", []):
     print("ACTION", a.get("mnemonic"), len(ins), "inputs"); print("ARGV", " ".join(a.get("arguments", []))); print("\n".join(ins))' > "$OUT/fkc-$1.txt"; head -1 "$OUT/fkc-$1.txt"; }
 tiny() { local a rc=0; trees; gen61 app61k-tiny "$RUNNER_TEMP/tiny"
   for a in main dep; do arm "$RUNNER_TEMP/tiny" t $a; (cd "$WS/t$a"; last 2 $BZ build //app:app; last 2 $BZ build -c dbg //app:app); sums t$a; say "- t$a FlutterKernelCompile: $(fkc t$a)"; (cd "$WS/t$a"; $BZ shutdown); done
-  if cmp -s "$OUT/tmain.sha" "$OUT/tdep.sha"; then say "- tiny app outputs main = dep: $(wc -l < "$OUT/tmain.sha") files byte-identical (.dill, package configs, .so, .flutter_inputs, .kmod)"; else say "- tiny outputs DIFFER"; diff "$OUT/tmain.sha" "$OUT/tdep.sha" | head; rc=1; fi
+  if cmp -s <(grep -v flutter_inputs "$OUT/tmain.sha") <(grep -v flutter_inputs "$OUT/tdep.sha"); then say "- tiny app outputs main = dep: $(grep -vc flutter_inputs "$OUT/tmain.sha") files byte-identical (.dill, package configs, .so, .kmod)"; else say "- tiny outputs DIFFER"; { diff "$OUT/tmain.sha" "$OUT/tdep.sha" || true; } | head -20; rc=1; fi
+  for a in main dep; do (cd "$WS/t$a"; find -L bazel-out/*/bin -name '*.flutter_inputs' | sort | while read -r m; do echo "== ${m#bazel-out/*/}"; sort "$m"; done) > "$OUT/manifests-$a.txt"; done
+  say "- declared-inputs manifests (.flutter_inputs): $(grep -c '^== ' "$OUT/manifests-main.txt") files; bytes $(grep flutter_inputs "$OUT/tmain.sha" | cut -c1-12 | paste -sd, -) vs $(grep flutter_inputs "$OUT/tdep.sha" | cut -c1-12 | paste -sd, -); same lines in another order: $(cmp -s "$OUT/manifests-main.txt" "$OUT/manifests-dep.txt" && echo yes || echo NO)"
+  cmp -s "$OUT/manifests-main.txt" "$OUT/manifests-dep.txt" || { { diff "$OUT/manifests-main.txt" "$OUT/manifests-dep.txt" || true; } | head -10; rc=1; }
   if cmp -s <(sed 's#bazel-out/[^/]*/#bazel-out/X/#g' "$OUT/fkc-tmain.txt") <(sed 's#bazel-out/[^/]*/#bazel-out/X/#g' "$OUT/fkc-tdep.txt"); then say "- FlutterKernelCompile inputs and argv equal"
-  else say "- FlutterKernelCompile inputs/argv differ (first lines):"; diff <(sed 's#bazel-out/[^/]*/#bazel-out/X/#g' "$OUT/fkc-tmain.txt") <(sed 's#bazel-out/[^/]*/#bazel-out/X/#g' "$OUT/fkc-tdep.txt") | head -8 | tee -a "$GITHUB_STEP_SUMMARY"; fi
+  else say "- FlutterKernelCompile inputs/argv differ (first lines):"; { diff <(sed 's#bazel-out/[^/]*/#bazel-out/X/#g' "$OUT/fkc-tmain.txt") <(sed 's#bazel-out/[^/]*/#bazel-out/X/#g' "$OUT/fkc-tdep.txt") || true; } | head -8 | tee -a "$GITHUB_STEP_SUMMARY"; fi
   return $rc; }
 app61() { local a c=() d=() lf=pkgs/api_models/BUILD.bazel; trees; gen61 app61k "$RUNNER_TEMP/a61"
   for a in $ALL; do arm "$RUNNER_TEMP/a61" x $a; (cd "$WS/x$a"; last 1 $BZ build --nobuild //app:app; last 1 $BZ build -c dbg --nobuild //app:app)
