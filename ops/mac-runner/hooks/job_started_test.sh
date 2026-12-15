@@ -90,6 +90,7 @@ check "branch push by a stranger" "$br" 1 kept
 check "a listed login with another id (renamed account)" "$br" 1 kept GITHUB_ACTOR=Mivr GITHUB_ACTOR_ID=1 GITHUB_TRIGGERING_ACTOR=Mivr GITHUB_EVENT_PATH="$t/mine.json"
 check "a listed person re-runs a stranger's push" "$br" 1 kept GITHUB_TRIGGERING_ACTOR=Mivr
 check "a stranger re-runs a listed person's push" "$br" 1 kept GITHUB_ACTOR=Mivr GITHUB_ACTOR_ID=19507580 GITHUB_EVENT_PATH="$t/mine.json"
+grep -q 're-run all jobs' "$t/log" || { echo "FAIL the refusal of a re-run does not say what to do"; fails=$((fails + 1)); }
 check "the event's sender is a stranger" "$br" 1 kept "${me[@]}"
 check "a line that is no login-id pair allows nothing" "$br" 1 kept GITHUB_ACTOR=broken GITHUB_ACTOR_ID= GITHUB_TRIGGERING_ACTOR=broken
 check "a comment does not end the id" "$br" 0 gone GITHUB_ACTOR=mayaganeva GITHUB_ACTOR_ID=91487174 GITHUB_TRIGGERING_ACTOR=mayaganeva GITHUB_EVENT_PATH="$t/mine.json"
@@ -115,6 +116,7 @@ check "a pull request with no event file" "$pr" 1 kept "${me[@]}" GITHUB_EVENT_N
 # optlab: never, whoever asks and whatever allows it
 check "optlab branch push by a listed person" "$wf/flutter-full.yaml@refs/heads/optlab/L1/x" 1 kept "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
 check "optlab pull request by a listed person" "$pr" 1 kept "${me[@]}" GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$t/pr-optlab.json" GITHUB_HEAD_REF=optlab/L1/x
+check "a pull request into an optlab branch by a listed person" "$pr" 1 kept "${me[@]}" GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$t/pr-mine.json" GITHUB_HEAD_REF=feature GITHUB_BASE_REF=optlab/L1/x
 check "optlab.yaml on a listed person's branch" "$wf/optlab.yaml@refs/heads/feature" 1 kept "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"
 check "optlab.yaml on main" "$wf/optlab.yaml@refs/heads/main" 1 kept
 echo refs/heads/optlab/L1/x > "$t/hooks/allow-refs"

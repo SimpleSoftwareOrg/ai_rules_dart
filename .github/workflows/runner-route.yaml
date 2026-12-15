@@ -14,7 +14,7 @@
 # spaces between). The Mac mini publishes that variable from its own list (heartbeat.sh), and its
 # job hook (ops/mac-runner/hooks/job_started.sh) checks the same rules again, so a route that sends
 # more there gets a refused job, not code that runs. Fork pull requests, other events, tags and the
-# optlab study (refs/heads/optlab/*, optlab.yaml) never take it, whatever the caller asks.
+# optlab study (refs/heads/optlab/*, pull requests from or into it, optlab.yaml) never take it, whatever the caller asks.
 #
 # Use: a `route` job `uses: ./.github/workflows/runner-route.yaml`, then
 # `runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}` in the job that needs it.
@@ -74,6 +74,7 @@ jobs:
           REF: ${{ github.ref }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
           HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           ACTOR: ${{ github.actor }}
           ACTOR_ID: ${{ github.actor_id }}
@@ -94,6 +95,7 @@ jobs:
           ours() {
             case "$REF" in refs/heads/optlab/*) echo "optlab runs stay hosted"; return 1 ;; esac
             case "$HEAD_REF" in optlab/*) echo "optlab runs stay hosted"; return 1 ;; esac
+            case "$BASE_REF" in optlab/*) echo "optlab runs stay hosted"; return 1 ;; esac
             case "${WORKFLOW_REF%%@*}" in */.github/workflows/optlab.yaml | */.github/workflows/optlab.yml) echo "optlab runs stay hosted"; return 1 ;; esac
             [ "$REF" = refs/heads/main ] && [ "$EVENT_NAME" != pull_request ] && return 0
             case "$EVENT_NAME:$REF" in

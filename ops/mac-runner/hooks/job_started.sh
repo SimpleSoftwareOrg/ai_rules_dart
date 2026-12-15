@@ -13,8 +13,8 @@
 #   and base repository are this repository: a fork's pull request never runs here;
 # - the actor (login and id) and the triggering actor (login) are on the list, and so is the
 #   event's sender (id): a re-run by a listed person of a stranger's push is refused.
-# Never, whoever asks: refs under `refs/heads/optlab/` (and pull requests from them) and the
-# workflow `optlab.yaml`, by the owner's standing instruction for that study (hosted only).
+# Never, whoever asks: refs under `refs/heads/optlab/`, pull requests from or into such a branch,
+# and the workflow `optlab.yaml`, by the owner's standing instruction for that study (hosted only).
 # GITHUB_WORKFLOW_REF names the workflow file and the ref it was read from (the caller's, for a
 # reusable workflow), split at its FIRST `@`: a workflow file path holds no `@`, a branch name
 # may (`x@refs/heads/main`), so the ref must equal refs/heads/main as a whole, never match a
@@ -91,7 +91,9 @@ actor, actor_id = env.get("GITHUB_ACTOR", ""), env.get("GITHUB_ACTOR_ID", "")
 if listed.get(actor) != actor_id or not actor_id:
     no(f"actor {actor} ({actor_id or 'no id'}) is not in allow-actors")
 if env.get("GITHUB_TRIGGERING_ACTOR", "") not in listed:
-    no(f"triggering actor {env.get('GITHUB_TRIGGERING_ACTOR') or 'none'} is not in allow-actors")
+    no(f"triggering actor {env.get('GITHUB_TRIGGERING_ACTOR') or 'none'} is not in allow-actors. "
+       "A re-run of failed jobs keeps the first attempt's route to this Mac: re-run all jobs "
+       "(the route then picks hosted), or ask a listed person to re-run")
 sender = str((ev.get("sender") or {}).get("id", ""))
 if sender not in listed.values():
     no(f"the event's sender ({sender or 'none'}) is not in allow-actors")
@@ -109,8 +111,8 @@ fi
 case "$ref" in refs/heads/optlab/*) trusted=false; echo "job_started: refusing a ref under refs/heads/optlab/" ;; esac
 case "$file" in */.github/workflows/optlab.yaml | */.github/workflows/optlab.yml) trusted=false; echo "job_started: refusing optlab.yaml" ;; esac
 if [ "$trusted" = true ] && [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
-  head_ref="${GITHUB_HEAD_REF:-}"
-  case "$head_ref" in optlab/*) trusted=false; echo "job_started: refusing a pull request from optlab/" ;; esac
+  case "${GITHUB_HEAD_REF:-}" in optlab/*) trusted=false; echo "job_started: refusing a pull request from optlab/" ;; esac
+  case "${GITHUB_BASE_REF:-}" in optlab/*) trusted=false; echo "job_started: refusing a pull request into optlab/" ;; esac
 fi
 [ "$trusted" = true ] || { echo "job_started: refusing ${wf:-a job with no GITHUB_WORKFLOW_REF} (event ${GITHUB_EVENT_NAME:-?}, sha ${GITHUB_SHA:-?}): only main's workflows and the jobs of allow-actors run on this runner"; exit 1; }
 # Everything a job writes lives on the SSD; without it mounted, run no job.

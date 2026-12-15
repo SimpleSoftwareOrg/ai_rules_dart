@@ -31,7 +31,7 @@ expect() { # <case> <runs_on> [VAR=value ...]
   shift 2
   : >"$work/out"
   env PATH="$work/bin:$PATH" GITHUB_OUTPUT="$work/out" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 MACOS=true SELF_HOSTED=true MAX_AGE=300 \
-    EVENT_NAME=push REF=refs/heads/main WORKFLOW_REF=o/r/.github/workflows/x.yaml@refs/heads/main HEAD_REF= HEAD_REPO= \
+    EVENT_NAME=push REF=refs/heads/main WORKFLOW_REF=o/r/.github/workflows/x.yaml@refs/heads/main HEAD_REF= BASE_REF= HEAD_REPO= \
     ACTOR=stranger ACTOR_ID=1 TRIGGERING_ACTOR=stranger SENDER_ID=1 ACTORS="Mivr:19507580 mayaganeva:91487174" \
     HOSTED=macos-26 WHEN_BUSY=hosted HEARTBEAT="$(date +%s)" BUSY_STATUS=none BUSY_LABEL=ai-rules-mac "$@" bash -e "$work/step.sh" >"$work/log" 2>&1 || true
   got="$(sed -n 's/^runs_on=//p' "$work/out")"
@@ -65,6 +65,7 @@ expect "a branch dispatch by a stranger" '"macos-26"' "${br[@]}" EVENT_NAME=work
 expect "a listed login with another id" '"macos-26"' "${br[@]}" "${me[@]}" ACTOR_ID=1
 expect "a listed person re-runs a stranger's push" '"macos-26"' "${br[@]}" TRIGGERING_ACTOR=Mivr
 expect "a stranger re-runs a listed person's push" '"macos-26"' "${br[@]}" "${me[@]}" TRIGGERING_ACTOR=stranger
+expect "a listed actor, a stranger as the event's sender" '"macos-26"' "${br[@]}" "${me[@]}" SENDER_ID=1
 expect "no list" '"macos-26"' "${br[@]}" "${me[@]}" ACTORS=
 expect "a list that is a glob" '"macos-26"' "${br[@]}" "${me[@]}" ACTORS='*'
 expect "same-repo pull request by a listed person" "$mac" "${pr[@]}" "${me[@]}" HEAD_REPO=o/r
@@ -74,6 +75,7 @@ expect "a tag by a listed person" '"macos-26"' "${me[@]}" REF=refs/tags/v1
 expect "a workflow_run on a branch" '"macos-26"' "${br[@]}" "${me[@]}" EVENT_NAME=workflow_run
 expect "an optlab branch by a listed person" '"macos-26"' "${me[@]}" REF=refs/heads/optlab/L1/x WORKFLOW_REF=o/r/.github/workflows/x.yaml@refs/heads/optlab/L1/x
 expect "an optlab pull request by a listed person" '"macos-26"' "${pr[@]}" "${me[@]}" HEAD_REPO=o/r HEAD_REF=optlab/L1/x
+expect "a pull request into an optlab branch by a listed person" '"macos-26"' "${pr[@]}" "${me[@]}" HEAD_REPO=o/r BASE_REF=optlab/L1/x
 expect "optlab.yaml on main" '"macos-26"' WORKFLOW_REF=o/r/.github/workflows/optlab.yaml@refs/heads/main
 
 echo "runner_route_test: $PASS passed, $FAILS failed"

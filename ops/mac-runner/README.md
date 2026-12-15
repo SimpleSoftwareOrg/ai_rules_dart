@@ -55,10 +55,9 @@ from anything in the commit, and fails every other job:
 - a push or a dispatch on a branch, or a `pull_request` run of a same-repository pull request,
   when the actor (login and id), the triggering actor and the event's sender are in
   `allow-actors` beside the hook. That list (`login id` per line, `#` comments) is kept on this
-  Mac by hand, never in the repository, so no pull request can widen it. The owner's choice of
-  2026-12-15: the people with write access whom the owner lists; the agents push as `Mivr`.
-  Ids: `gh api users/<login> --jq .id`. A second instance reads the first one's list through a
-  link (`install.sh`);
+  Mac by hand, never in the repository, so no pull request can widen it. Ids:
+  `gh api users/<login> --jq .id`. A second instance reads the first one's list through a link
+  (`install.sh`). For now the list holds one line, `Mivr 19507580` (see below);
 - a ref in `allow-refs` (one per line, `#` comments), alone or pinned to a full commit sha as a
   second field, to try one branch by push or dispatch without the list.
 
@@ -70,13 +69,42 @@ questions first: `runner-route.yaml` sends a run here only when `ours` holds, wi
 the repository variable `MAC_RUNNER_ACTORS` that `heartbeat.sh` publishes from `allow-actors`
 when it changes. No list, or `none`: only main's runs.
 
+A re-run of failed jobs keeps the route of the first attempt. When somebody who is not on the
+list re-runs a listed person's failed Mac job, the hook refuses it (the triggering actor is new)
+and says so in the job's log: re-run all jobs instead, so the route asks again and picks hosted,
+or let a listed person re-run it.
+
 The ref is compared whole, after the workflow ref's first `@` (a branch may be named
 `x@refs/heads/main`). The event is read by `/usr/bin/python3`, by its full path.
 
 Not covered by the hook: a main workflow whose job checks out other code (`pull_request_target`,
-`workflow_run`) runs it as main's. None of ours does that on this runner. And the hooks folder
-and its lists belong to the account the jobs run as, so a job that runs here could change them:
-`sudo chown -R root:wheel` on each `hooks/` folder would close that.
+`workflow_run`) runs it as main's. None of ours does that on this runner.
+
+### Only Mivr until the runners have a user of their own
+
+The runners run as the owner's macOS account. That account holds `gh` logged in as `Mivr`
+(scopes repo and workflow, an admin of the repository), git's keys, the runners' `.env`,
+`.credentials` and LaunchAgent plists, these hooks and lists, and the agents' worktrees and
+verdict files. A job that runs here can use or change all of it. So a person on the list gets
+the owner's admin rights from their unreviewed branch: they could edit rulesets, the release
+environment and main, repoint the hook in a runner's `.env` (`ACTIONS_RUNNER_HOOK_JOB_STARTED`)
+and widen the list. Owning `hooks/` by root does not close that while `.env` and the plists stay
+writable. `Mivr` alone adds nothing new: the agents already work as this account and push as
+`Mivr`. Note that this also means every branch pushed with a `Mivr` token runs here, a cloud
+session's included.
+
+Before anybody else goes on the list, the runners need a user without credentials:
+1. Create a standard macOS user (for example `ci-runner`) with no `gh` login, no SSH keys, no
+   keychain items and no access to `/Volumes/SSD/work` (`chmod` the folder to the owner).
+2. Stop both runner services, move the runner folders, their state folders (home, tmp, hooks)
+   to a place that user owns, and register the LaunchAgents in that user's GUI session
+   (`install.sh` run as that user; simulators need a logged-in session, so automatic login moves
+   to that user or the runners use `launchctl asuser`).
+3. Make the runner folders, `.env`, `.credentials`, the hooks with `allow-actors` and
+   `allow-refs`, and the plists owned by root and not writable by that user; give the user write
+   access only to its home, tmp and the jobs' work folders.
+4. Publish the heartbeat from the owner's account (it needs `gh`), not from the runner user.
+5. Then add the other people to `allow-actors`.
 
 ### Job hooks
 
