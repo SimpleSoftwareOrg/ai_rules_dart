@@ -1,0 +1,26 @@
+diff --git a/rules_dart/dart/private/tools/analysis_cache_test.dart b/rules_dart/dart/private/tools/analysis_cache_test.dart
+index 1b38dc6..457a442 100644
+--- a/rules_dart/dart/private/tools/analysis_cache_test.dart
++++ b/rules_dart/dart/private/tools/analysis_cache_test.dart
+@@ -22,6 +22,8 @@ final Directory _sdkDir = File(Platform.resolvedExecutable).parent.parent;
+ typedef _Run = ({int code, String printed, Map<String, Uint8List?> files});
+ 
+ void main() {
++  // These tests exercise the store with fixtures of a file or two.
++  storeMinOwnInputs = 0;
+   late Directory tmp;
+   late File sdkSummary;
+ 
+diff --git a/rules_dart/dart/private/tools/analysis_session_test.dart b/rules_dart/dart/private/tools/analysis_session_test.dart
+index d20f98c..9237053 100644
+--- a/rules_dart/dart/private/tools/analysis_session_test.dart
++++ b/rules_dart/dart/private/tools/analysis_session_test.dart
+@@ -47,6 +47,8 @@ typedef _Ask = Future<_Run> Function({
+ });
+ 
+ void main() {
++  // These tests exercise the store with fixtures of a file or two.
++  storeMinOwnInputs = 0;
+   late Directory tmp;
+   late File sdkSummary;
+ 
