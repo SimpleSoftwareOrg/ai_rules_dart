@@ -17,6 +17,7 @@ step() { # NAME LIMIT bazel-args...
   [ "$rc" = 0 ] || { echo "step $n exit $rc, last 40 lines:"; tail -40 "$RES/$n.log"; }
   grep -i -E 'evict|killed|out of memory|OOM|worker.*(destroy|died|crash)' "$RES/$n.log" | head -20 > "$RES/$n.events" || true
 }
+k=0
 for s in ${STEPS:-build test lint edit}; do
   case $s in
     build) step build 900 build //... ;;
@@ -29,7 +30,7 @@ p = 'l0/p0_0/lib/x.dart'; s = open(p).read()
 s = re.sub(r'(int f\(int x\) \{)( /\*e\d+\*/ print\(\d+\);)?', lambda m: m.group(1) + ' /*e%d*/ print(%d);' % (time.time_ns() % 10**9, time.time_ns() % 10**9), s, count=1)
 open(p, 'w').write(s)
 PY
-      step edit 600 test //tests:all ;;
+      k=$((k + 1)); step "edit$k" 600 test //tests:all ;;
     appdbg) step appdbg 900 build -c dbg //app:app ;;
     appopt) step appopt 900 build -c opt //app:app ;;
   esac
