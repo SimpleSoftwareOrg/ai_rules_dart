@@ -332,6 +332,7 @@ _APPLICATION_INFO_DEFAULTS = {
     "build_number_override": "",
     "target_os": "",
     "target_cpu": "",
+    "minimum_os_version": None,
 }
 
 def _application_mode(fields):
@@ -425,6 +426,7 @@ description.""",
         "apple_plugin_libraries": "Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Apple plugin swift_libraries, same shape as `FlutterInfo.apple_plugin_libraries`. Read by the runner aggregator to merge per-platform link/compile inputs.",
         "linux_plugin_libraries": "Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Linux plugin source bundles, same shape as `FlutterInfo.linux_plugin_libraries`. The Linux runner folds these into its compile.",
         "windows_plugin_libraries": "Unstable. Only the rules' own macros read it, and its shape may change in any release. depset[struct]: Aggregated Windows plugin source bundles, same shape as `FlutterInfo.windows_plugin_libraries`. The Windows runner folds these into its compile.",
+        "minimum_os_version": "str or None: Explicit minimum Apple OS deployment target passed to `flutter_application`, or None when unset. Default None.",
     },
     init = _flutter_application_info_init,
 )

@@ -18,7 +18,7 @@ load(
     "flutter_ios_registrant_gen",
     "flutter_ios_runner_lib_gen",
     "flutter_ios_simulator_build_test",
-    "ios_sim_debug_app",
+    "flutter_ios_simulator_debug_app",
 )
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load(
@@ -328,7 +328,7 @@ dart_analysis_test(
 
 # The simulator runs the JIT engine, so the app is transitioned to a debug,
 # sim_arm64 build (no need to pass -c dbg / --ios_multi_cpus on the test).
-ios_sim_debug_app(
+flutter_ios_simulator_debug_app(
     name = "ffi_ios_sim_debug",
     app = ":ffi_ios",
     tags = ["manual"],

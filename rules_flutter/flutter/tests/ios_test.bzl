@@ -1416,6 +1416,72 @@ def _version_tests(name):
     )
     return [name + "_explicit_version_wins", name + "_taken_version_falls_back"]
 
+def _ios_framework_analyzes_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    asserts.true(env, DefaultInfo in tut)
+    return analysistest.end(env)
+
+_ios_framework_analyzes_test = analysistest.make(
+    _ios_framework_analyzes_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+    },
+)
+
+def _ios_min_os_comparison_tests(name):
+    """Fixtures and analysis tests for `flutter_ios_app` minimum OS comparison."""
+    fake_application(
+        name = name + "_min_os_app_set",
+        debug = False,
+        macho_aot = True,
+        minimum_os_version = "16.0",
+        tags = ["manual"],
+    )
+    fake_application(
+        name = name + "_min_os_app_unset",
+        debug = False,
+        macho_aot = True,
+        tags = ["manual"],
+    )
+    common_kwargs = {
+        "srcs": [
+            "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
+        ],
+        "info_plist": "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        "entitlements": False,
+        "app_icons": [],
+        "engine": ":" + name + "_fake_ios_xcframework",
+        "tags": ["manual"],
+    }
+    cases = {
+        "_min_os_differs": (name + "_min_os_app_set", "15.4"),
+        "_min_os_equal": (name + "_min_os_app_set", "16.0"),
+        "_min_os_bundle_unset": (name + "_min_os_app_set", None),
+        "_min_os_app_unset": (name + "_min_os_app_unset", "15.4"),
+    }
+    tests = []
+    for suffix, (app_target, bundle_min_os) in cases.items():
+        app_name = name + suffix + "_ios_app"
+        kwargs = dict(common_kwargs)
+        if bundle_min_os != None:
+            kwargs["minimum_os_version"] = bundle_min_os
+        flutter_ios_app(
+            name = app_name,
+            application = ":" + app_target,
+            bundle_id = "com.example.minos" + suffix.replace("_", "."),
+            **kwargs
+        )
+        test_name = name + suffix + "_test"
+        _ios_framework_analyzes_test(
+            name = test_name,
+            target_under_test = ":__%s_app_framework" % app_name,
+        )
+        tests.append(test_name)
+    return tests
+
 def ios_test_suite(name):
     """Declares the iOS entitlement and bundling tests.
 
@@ -1423,7 +1489,15 @@ def ios_test_suite(name):
         name: The test_suite name.
     """
     _resolve_test(name = name + "_resolve")
-    tests = [name + "_resolve"] + _bundling_tests(name) + _version_tests(name) + _registrant_tests(name) + _signing_tests(name) + _registrant_seam_tests(name)
+    tests = (
+        [name + "_resolve"] +
+        _bundling_tests(name) +
+        _version_tests(name) +
+        _registrant_tests(name) +
+        _signing_tests(name) +
+        _registrant_seam_tests(name) +
+        _ios_min_os_comparison_tests(name)
+    )
     native.test_suite(
         name = name,
         tests = [":" + t for t in tests],

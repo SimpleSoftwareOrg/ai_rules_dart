@@ -105,6 +105,9 @@ Deprecated in 1.0.0, removed in 2.0.0:
 | `rules_flutter` | `FlutterApplicationInfo.is_debug` | `mode` |
 | `rules_flutter` | `flutter.pub(swift_package_resolved, swift_package_sha256, swift_package_build_files)` | `swiftpm_model` (iOS now, macOS with #485); docs only, no message (#756, #758) |
 | `rules_flutter` | `flutter_native_library(binding_contract)` and `FlutterNativeLibraryInfo.binding_contract` | none: nothing reads it since #918 (#921) |
+| `rules_flutter` | `flutter_application(min_os_version)`, `flutter_aot_target(min_os_version)` | `minimum_os_version` (#438) |
+| `rules_flutter` | `flutter_android_aar(package_name)`, `flutter_drive_test(package_name)` | `android_package` (#438) |
+| `rules_flutter` | `ios_sim_debug_app` | `flutter_ios_simulator_debug_app` (#438) |
 
 ## Native packages of Apple plugins
 

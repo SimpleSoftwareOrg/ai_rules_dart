@@ -18,7 +18,7 @@ load(
     "flutter_ios_runner_lib_gen",
     "flutter_ios_simulator_build",
     "flutter_ios_simulator_build_test",
-    "ios_sim_debug_app",
+    "flutter_ios_simulator_debug_app",
 )
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
@@ -136,7 +136,7 @@ flutter_ios_simulator_build(
 
 # The app as `flutter_dev run` builds it for the simulator (`-c dbg --ios_multi_cpus=sim_arm64`), and the
 # test that `flutter_dev`'s aspect describes it with the one record of its application.
-ios_sim_debug_app(
+flutter_ios_simulator_debug_app(
     name = "hello_world_ios_sim_debug",
     testonly = True,
     app = ":hello_world_ios",

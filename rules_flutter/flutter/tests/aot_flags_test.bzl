@@ -471,6 +471,62 @@ def _missing_aot_strip_test_impl(ctx):
     asserts.expect_failure(env, "FlutterApplicationInfo: aot_strip is required")
     return analysistest.end(env)
 
+_DBG = {
+    "//command_line_option:compilation_mode": "dbg",
+    "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+}
+
+def _min_os_provider_test_impl(ctx):
+    """Checks `FlutterApplicationInfo.minimum_os_version` for new, legacy, and unset."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    expected = ctx.attr.expected if ctx.attr.expected else None
+    asserts.equals(env, expected, tut[FlutterApplicationInfo].minimum_os_version)
+    return analysistest.end(env)
+
+_min_os_provider_test = analysistest.make(
+    _min_os_provider_test_impl,
+    attrs = {"expected": attr.string()},
+    config_settings = _DBG,
+)
+
+def _both_min_os_fail_test_impl(ctx):
+    """Setting both `minimum_os_version` and `min_os_version` fails analysis."""
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "minimum_os_version")
+    asserts.expect_failure(env, "min_os_version")
+    asserts.expect_failure(env, "not both")
+    return analysistest.end(env)
+
+_both_min_os_fail_test = analysistest.make(
+    _both_min_os_fail_test_impl,
+    expect_failure = True,
+    config_settings = _DBG,
+)
+
+def _default_min_os_provider_app_impl(_ctx):
+    """Application fixture omitting `minimum_os_version` to verify the provider default."""
+    return [FlutterApplicationInfo(
+        aot_output = None,
+        aot_strip = False,
+        kernel_dill = None,
+    )]
+
+_default_min_os_provider_app = rule(
+    implementation = _default_min_os_provider_app_impl,
+)
+
+def _default_min_os_provider_test_impl(ctx):
+    """`FlutterApplicationInfo` defaults `minimum_os_version` to `None` when omitted."""
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    asserts.equals(env, None, tut[FlutterApplicationInfo].minimum_os_version)
+    return analysistest.end(env)
+
+_default_min_os_provider_test = analysistest.make(
+    _default_min_os_provider_test_impl,
+)
+
 _missing_aot_strip_test = analysistest.make(
     _missing_aot_strip_test_impl,
     expect_failure = True,
@@ -572,6 +628,41 @@ def aot_flags_test_suite(name):
     )
     _missing_aot_strip_app(
         name = "_flags_missing_aot_strip_app",
+        tags = ["manual"],
+    )
+    _default_min_os_provider_app(
+        name = "_flags_default_min_os_provider_app",
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = "_flags_application_new_min_os",
+        package_name = _PACKAGE,
+        main = _MAIN,
+        minimum_os_version = "16.0",
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = "_flags_application_old_min_os",
+        package_name = _PACKAGE,
+        main = _MAIN,
+        min_os_version = "15.5",
+        tags = ["manual"],
+    )
+    flutter_application(
+        name = "_flags_application_both_min_os",
+        package_name = _PACKAGE,
+        main = _MAIN,
+        minimum_os_version = "16.0",
+        min_os_version = "15.5",
+        tags = ["manual"],
+    )
+    flutter_aot_target(
+        name = "_flags_aot_both_min_os",
+        package_name = _PACKAGE,
+        main = _MAIN,
+        srcs = [_MAIN],
+        minimum_os_version = "16.0",
+        min_os_version = "15.5",
         tags = ["manual"],
     )
 
@@ -812,6 +903,39 @@ def aot_flags_test_suite(name):
         target_under_test = ":_flags_missing_aot_strip_app",
         target_compatible_with = HOST_COMPATIBLE,
     )
+    _default_min_os_provider_test(
+        name = name + "_default_min_os_provider",
+        target_under_test = ":_flags_default_min_os_provider_app",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _min_os_provider_test(
+        name = name + "_application_new_min_os",
+        target_under_test = ":_flags_application_new_min_os",
+        expected = "16.0",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _min_os_provider_test(
+        name = name + "_application_old_min_os",
+        target_under_test = ":_flags_application_old_min_os",
+        expected = "15.5",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _min_os_provider_test(
+        name = name + "_application_unset_min_os",
+        target_under_test = ":_flags_application_plain",
+        expected = "",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _both_min_os_fail_test(
+        name = name + "_application_both_min_os",
+        target_under_test = ":_flags_application_both_min_os",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _both_min_os_fail_test(
+        name = name + "_aot_both_min_os",
+        target_under_test = ":_flags_aot_both_min_os",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
 
     _android_arm_outputs_test(
         name = name + "_aot_target_android_arm_outputs",
@@ -910,6 +1034,12 @@ def aot_flags_test_suite(name):
             ":" + name + "_obfuscate_split_debug",
             ":" + name + "_application_obfuscate_strips",
             ":" + name + "_missing_aot_strip",
+            ":" + name + "_default_min_os_provider",
+            ":" + name + "_application_new_min_os",
+            ":" + name + "_application_old_min_os",
+            ":" + name + "_application_unset_min_os",
+            ":" + name + "_application_both_min_os",
+            ":" + name + "_aot_both_min_os",
             ":" + name + "_refuse_write_profile_eq",
             ":" + name + "_refuse_write_profile_sep",
             ":" + name + "_refuse_unknown",

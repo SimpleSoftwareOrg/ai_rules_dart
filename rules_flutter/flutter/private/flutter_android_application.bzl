@@ -12,6 +12,7 @@ including its AOT compile and any FFI or native deps, always builds for the matc
 
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:common.bzl", "ANDROID_ABIS", "android_elf_machine_for_abi", "android_platform_for_abi")
+load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 
 visibility(["//flutter/..."])
 
@@ -429,13 +430,13 @@ without a flavor fails too. A flavored application with a variant without flavor
 serving iOS schemes and an Android project without flavors) prints a warning.""",
 )
 
-def _aar_manifest(ctx):
+def _aar_manifest(ctx, android_package):
     """Writes the AAR's AndroidManifest.xml, which carries only the package name."""
     manifest = ctx.actions.declare_file(ctx.label.name + "_aar/AndroidManifest.xml")
     ctx.actions.write(
         output = manifest,
         content = "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
-                  "    package=\"{}\"/>\n".format(ctx.attr.package_name),
+                  "    package=\"{}\"/>\n".format(android_package),
     )
     return manifest
 
@@ -451,6 +452,9 @@ def _aar_engine_jar(android_abi):
 
 def _flutter_android_aar_impl(ctx):
     """Packs the module's AOT library, assets and manifest into `<name>.aar`."""
+    android_package = resolve_deprecated_attr(ctx, "android_package", "package_name", "flutter_android_aar")
+    if not android_package:
+        fail("flutter_android_aar {}: `android_package` is required.".format(ctx.label))
     abi = ctx.attr.android_abi
     if abi not in _AAR_ABIS:
         fail((
@@ -470,7 +474,7 @@ def _flutter_android_aar_impl(ctx):
             "kernel, which this rule does not package. Build with `-c opt` (release) or " +
             "`--//flutter:profile`."
         ).format(ctx.label))
-    manifest = _aar_manifest(ctx)
+    manifest = _aar_manifest(ctx, android_package)
     flutter_assets = app_info.flutter_assets
     aar = ctx.actions.declare_file(ctx.label.name + ".aar")
 
@@ -515,9 +519,11 @@ flutter_android_aar = rule(
             mandatory = True,
             providers = [FlutterApplicationInfo],
         ),
-        "package_name": attr.string(
+        "android_package": attr.string(
             doc = "The Android package written to the AAR's `AndroidManifest.xml`.",
-            mandatory = True,
+        ),
+        "package_name": attr.string(
+            doc = "Deprecated. Use `android_package` instead; removed in 2.0.0.",
         ),
         "android_abi": attr.string(
             doc = """Android ABI to build for ("arm64-v8a" or "x86_64").
@@ -550,7 +556,7 @@ and `application` to the matching `//flutter/platforms` target, packages
     doc = """Experimental. Packages a `flutter_application` as an Android library (AAR) for a native host app.
 
 Emits `<name>.aar` holding `jni/<abi>/libapp.so` (the AOT-compiled Dart library for
-`android_abi`), `assets/flutter_assets/`, an `AndroidManifest.xml` with `package_name`,
+`android_abi`), `assets/flutter_assets/`, an `AndroidManifest.xml` with `android_package`,
 and an empty `classes.jar`. No Gradle and no host tool is involved.
 
 Output groups:

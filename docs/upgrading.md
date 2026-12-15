@@ -50,8 +50,21 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
-One entry per breaking change, newest first. Each names the release, who is affected, the change before and after
-as code, and a `buildozer` command when one makes the change.
+### Unreleased: Unified `minimum_os_version`, `android_package`, and `flutter_ios_simulator_debug_app` (rules_flutter)
+
+**Who is affected:** targets that pass both the old and new attribute names together (`min_os_version` + `minimum_os_version` on `flutter_application` or `flutter_aot_target`, or `package_name` + `android_package` on `flutter_android_aar` or `flutter_drive_test`), or any caller of the old names (`min_os_version`, `package_name` on AAR/drive tests, or `ios_sim_debug_app`) (#438).
+
+**Before / after:** passing both old and new attribute names on the same target now fails analysis; each old name still works on its own with a deprecation notice (including a `buildozer` migration command) and will be removed in 2.0.0. In addition, `flutter_ios_app` and `flutter_macos_app` warn when their explicit `minimum_os_version` differs from an explicit `minimum_os_version` on `flutter_application`.
+
+**What to do:** migrate to the unified names (or run the printed `buildozer` commands):
+
+```sh
+buildozer 'rename min_os_version minimum_os_version' //...:%flutter_application //...:%flutter_aot_target
+buildozer 'rename package_name android_package' //...:%flutter_android_aar //...:%flutter_drive_test
+buildozer 'set kind flutter_ios_simulator_debug_app' //...:%ios_sim_debug_app
+```
+
+And update `load("@rules_flutter//flutter:ios.bzl", ...)` imports from `ios_sim_debug_app` to `flutter_ios_simulator_debug_app`.
 
 ### 1.0.0: Internal helpers moved to `dart/internal` and `dart/pub/internal` (rules_dart)
 

@@ -25,6 +25,7 @@ load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:apple_backend.bzl", "apple_backend_flag_attr", "apple_backend_flag_error")
 load("//flutter/private:code_assets.bzl", "native_asset_framework_name")
 load("//flutter/private:constants.bzl", "IOS_MINIMUM_OS_VERSION")
+load("//flutter/private:validation.bzl", "warn_minimum_os_version_mismatch")
 
 visibility(["//flutter/..."])
 
@@ -341,7 +342,14 @@ def _flutter_ios_framework_impl(ctx):
     app_info = ctx.attr.application[FlutterApplicationInfo]
     flutter_sdk_info = ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info
     flutter_assets = app_info.flutter_assets
-    minimum_os_version = ctx.attr.minimum_os_version
+    minimum_os_version = ctx.attr.minimum_os_version or IOS_MINIMUM_OS_VERSION
+    warn_minimum_os_version_mismatch(
+        ctx,
+        "flutter_ios_app",
+        "flutter_ios_framework",
+        app_info,
+        minimum_os_version,
+    )
     split_assets = _ios_split_debug_assets(ctx, app_info.aot_output)
 
     # Every output under a directory named after this target. Without it two
@@ -436,8 +444,8 @@ flutter_ios_framework = rule(
                 providers = [FlutterApplicationInfo],
             ),
             "minimum_os_version": attr.string(
-                doc = "Minimum iOS deployment target version.",
-                default = IOS_MINIMUM_OS_VERSION,
+                doc = "Minimum iOS deployment target version. Defaults to `IOS_MINIMUM_OS_VERSION` when empty.",
+                default = "",
             ),
             "split_debug_assets": attr.bool(
                 doc = "Leave the debug (JIT) flutter_assets out of App.framework and publish it as the `flutter_assets` output group instead, for an app that copies it to the bundle root. Ignored by an AOT build.",

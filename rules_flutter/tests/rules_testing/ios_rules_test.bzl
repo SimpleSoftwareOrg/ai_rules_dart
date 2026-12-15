@@ -14,7 +14,7 @@ load(
     "flutter_ios_runner_lib_gen",
     "flutter_ios_simulator_build",
     "flutter_ios_simulator_build_test",
-    "ios_sim_debug_app",
+    "flutter_ios_simulator_debug_app",
 )
 load(
     "//flutter/tests:apple_bundling.bzl",
@@ -120,24 +120,24 @@ def _ios_simulator_build_test_case(name):
         config_settings = _IOS_CONFIG,
     )
 
-def _ios_sim_debug_app_test_impl(env, target):
+def _flutter_ios_simulator_debug_app_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
     expect_no_actions(env, target)
 
-def _ios_sim_debug_app_test(name):
+def _flutter_ios_simulator_debug_app_test(name):
     fake_macho_binary(
         name = name + "_bin",
         platform = "ios",
         tags = ["manual"],
     )
-    ios_sim_debug_app(
+    flutter_ios_simulator_debug_app(
         name = name + "_subject",
         app = name + "_bin",
         tags = ["manual"],
     )
     analysis_test(
         name = name,
-        impl = _ios_sim_debug_app_test_impl,
+        impl = _flutter_ios_simulator_debug_app_test_impl,
         target = name + "_subject",
         config_settings = _IOS_CONFIG,
     )
@@ -272,7 +272,7 @@ def ios_rules_test_suite(name):
             _ios_engine_test,
             _ios_simulator_build_test,
             _ios_simulator_build_test_case,
-            _ios_sim_debug_app_test,
+            _flutter_ios_simulator_debug_app_test,
             _ios_info_plist_gen_test,
             _ios_native_frameworks_gen_test,
             _ios_privacy_manifests_gen_test,

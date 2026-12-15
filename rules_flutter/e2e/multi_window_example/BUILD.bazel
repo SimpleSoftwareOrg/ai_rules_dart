@@ -37,7 +37,7 @@ flutter_application(
     name = "app_flutter",
     package_name = "multi_window_example",
     main = "lib/main.dart",
-    min_os_version = "13.0",
+    minimum_os_version = "13.0",
     pub_packages = "@deps//packages",
     deps = [
         "@deps//:flutter",

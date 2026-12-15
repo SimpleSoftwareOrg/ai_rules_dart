@@ -14,7 +14,7 @@ load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("//flutter:android.bzl", "flutter_android_aar", "flutter_android_bundle", "flutter_android_pin", "flutter_drive_test")
 load("//flutter:defs.bzl", "flutter_aot_target", "flutter_application", "flutter_integration_test", "flutter_kernel_target", "flutter_library", "flutter_native_library", "flutter_plugin", "flutter_prebuilt_test", "flutter_test")
 load("//flutter:dev_files.bzl", "flutter_dev_files", "flutter_dev_packages")
-load("//flutter:ios.bzl", "flutter_apple_plugin_library", "flutter_apple_plugins_aggregator", "flutter_apple_xcframework_import", "flutter_entitlements_merge", "flutter_ios_app", "flutter_ios_engine", "flutter_ios_framework", "flutter_ios_framework_gen", "flutter_ios_info_plist_gen", "flutter_ios_native_frameworks_gen", "flutter_ios_privacy_manifests_gen", "flutter_ios_registrant_gen", "flutter_ios_runner_lib_gen", "flutter_ios_simulator_build", "flutter_ios_simulator_build_test", "flutter_ios_xcframeworks", "ios_sim_debug_app")
+load("//flutter:ios.bzl", "flutter_apple_plugin_library", "flutter_apple_plugins_aggregator", "flutter_apple_xcframework_import", "flutter_entitlements_merge", "flutter_ios_app", "flutter_ios_engine", "flutter_ios_framework", "flutter_ios_framework_gen", "flutter_ios_info_plist_gen", "flutter_ios_native_frameworks_gen", "flutter_ios_privacy_manifests_gen", "flutter_ios_registrant_gen", "flutter_ios_runner_lib_gen", "flutter_ios_simulator_build", "flutter_ios_simulator_build_test", "flutter_ios_simulator_debug_app", "flutter_ios_xcframeworks")
 load("//flutter:linux.bzl", "flutter_linux_app", "flutter_linux_bundle", "flutter_linux_engine", "flutter_linux_plugin_library", "flutter_linux_registrant_gen", "flutter_linux_runner_lib_gen")
 load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings", "flutter_macos_app", "flutter_macos_engine", "flutter_macos_framework_gen", "flutter_macos_info_plist_gen", "flutter_macos_menu_xib_gen", "flutter_macos_native_libs_gen", "flutter_macos_privacy_manifests_gen", "flutter_macos_registrant_gen", "flutter_macos_runner_lib_gen")
 load("//flutter:native_assets.bzl", "flutter_data_asset")
@@ -136,7 +136,7 @@ corpus_aspects(
 
 flutter_android_aar(
     name = "android_aar",
-    package_name = "com.example.corpus",
+    android_package = "com.example.corpus",
     application = ":app",
     tags = ["manual"],
 )
@@ -311,7 +311,7 @@ flutter_ios_app(
     bundle_id = "com.example.corpus",
 )
 
-ios_sim_debug_app(
+flutter_ios_simulator_debug_app(
     name = "ios_sim_debug",
     app = ":ios_app",
     tags = ["manual"],

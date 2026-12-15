@@ -189,7 +189,7 @@ def _ios_build_frameworks(name, application, patching, engine, registrant, inter
     _flutter_ios_framework_rule(
         name = "__%s_app_framework" % name,
         application = "__%s_intermediates" % name,
-        minimum_os_version = patching.minimum_os_version,
+        minimum_os_version = patching.minimum_os_version if patching.explicit_minimum_os_version else "",
         allow_non_macho = patching.allow_non_macho,
         split_debug_assets = True,
         tags = internal_tags,
@@ -653,7 +653,7 @@ def flutter_ios_app(
         bundle_id,
         families = ["iphone", "ipad"],
         app_name = None,
-        minimum_os_version = IOS_MINIMUM_OS_VERSION,
+        minimum_os_version = None,
         info_plist = None,
         version = None,
         launch_storyboard = None,
@@ -729,7 +729,7 @@ def flutter_ios_app(
             icon set, as actool rejects it through rules_apple; see
             `ipad_app_icon.bzl`.
         app_name: User-facing display name. Defaults to name.
-        minimum_os_version: Minimum iOS version.
+        minimum_os_version: Minimum iOS version. Defaults to `IOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional ios/Runner/Info.plist. The macro
             substitutes `$(PRODUCT_MODULE_NAME)` in the conventional plist
             with the runner's module name; an overriding plist that spells
@@ -925,6 +925,9 @@ def flutter_ios_app(
         additional_deps,
         dict(kwargs),
     ]
+    explicit_minimum_os_version = minimum_os_version != None
+    if minimum_os_version == None:
+        minimum_os_version = IOS_MINIMUM_OS_VERSION
     meta = _ios_bundle_context(name, app_name, backend, signing, kwargs)
     validate_minimum_os_version("flutter_ios_app", name, minimum_os_version, _IOS_MINIMUM_OS_VERSION, "iOS")
     registrant = _ios_registrant_settings(generated_registrant, exclude_plugins)
@@ -1007,7 +1010,11 @@ def flutter_ios_app(
 
     # -- Internal targets (all __{name}_ prefixed) --
 
-    patching = struct(minimum_os_version = minimum_os_version, allow_non_macho = allow_non_macho)
+    patching = struct(
+        minimum_os_version = minimum_os_version,
+        explicit_minimum_os_version = explicit_minimum_os_version,
+        allow_non_macho = allow_non_macho,
+    )
     engine_target = _ios_build_frameworks(name, application, patching, engine, registrant, meta.internal_tags)
     _ios_build_native_frameworks(name, application, patching, meta.internal_tags)
 

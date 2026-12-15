@@ -35,7 +35,7 @@ flutter_application(
     name = "app_flutter",
     package_name = "ios_example",
     main = "lib/main.dart",
-    min_os_version = IOS_MINIMUM_OS_VERSION,
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
     pub_packages = "@deps//packages",
     # A first-party asset, named in pubspec.yaml, so the dev loop has something
     # real to deliver here. iOS is the platform where this mattered: the runner
@@ -115,7 +115,7 @@ flutter_application(
     name = "app_flutter_second",
     defines = ["IOS_EXAMPLE_SECOND_APP=true"],
     main = "lib/main.dart",
-    min_os_version = IOS_MINIMUM_OS_VERSION,
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
     pub_packages = "@deps//packages",
     pubspec_srcs = glob(["assets/**"]),
     deps = [
@@ -138,7 +138,7 @@ flutter_application(
     name = "driver_flutter",
     srcs = ["test_driver/banner.dart"],
     main = "test_driver/app.dart",
-    min_os_version = IOS_MINIMUM_OS_VERSION,
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
     pub_packages = "@deps//packages",
     pubspec_srcs = glob(["assets/**"]),
     deps = [
@@ -233,7 +233,7 @@ flutter_ios_app(
 flutter_application(
     name = "app_flutter_release",
     main = "lib/main.dart",
-    min_os_version = IOS_MINIMUM_OS_VERSION,
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
     obfuscate = True,
     pub_packages = "@deps//packages",
     pubspec_srcs = glob(["assets/**"]),
@@ -247,7 +247,7 @@ flutter_application(
 flutter_application(
     name = "app_flutter_release_plain",
     main = "lib/main.dart",
-    min_os_version = IOS_MINIMUM_OS_VERSION,
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
     pub_packages = "@deps//packages",
     pubspec_srcs = glob(["assets/**"]),
     split_debug_info = True,

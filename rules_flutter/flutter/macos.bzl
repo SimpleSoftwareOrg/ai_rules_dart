@@ -113,19 +113,19 @@ flutter_macos_app = _flutter_macos_app
 # build (host configuration) is wrong everywhere and fails outright on
 # non-macOS hosts.
 
-def flutter_macos_framework_gen(name, minimum_os_version = MACOS_MINIMUM_OS_VERSION, **kwargs):
+def flutter_macos_framework_gen(name, minimum_os_version = None, **kwargs):
     """Generates App.framework. See `flutter_macos_framework`.
 
     Args:
         name: Name of the target that produces `App.framework`.
-        minimum_os_version: Minimum macOS deployment target.
+        minimum_os_version: Minimum macOS deployment target. Defaults to `MACOS_MINIMUM_OS_VERSION`.
         **kwargs: Forwarded to the underlying rule. `tags` defaults to
             `["manual"]` — build via the consuming `macos_application`.
     """
     tags = kwargs.pop("tags", ["manual"])
     _flutter_macos_framework_rule(
         name = name,
-        minimum_os_version = minimum_os_version,
+        minimum_os_version = minimum_os_version or "",
         tags = tags,
         **kwargs
     )

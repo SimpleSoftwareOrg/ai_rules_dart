@@ -565,8 +565,9 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `pubspec` (attribute)
 - `flutter_android_aar` (rule) **experimental**
   - `android_abi` (attribute)
+  - `android_package` (attribute)
   - `application` (attribute)
-  - `package_name` (attribute)
+  - `package_name` (attribute) **deprecated**
 - `flutter_android_bundle` (rule)
   - `analyze_size` (attribute)
   - `android_abi` (attribute)
@@ -592,10 +593,11 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `name` (parameter)
   - `app` (parameter)
   - `driver` (parameter)
-  - `package_name` (parameter)
+  - `android_package` (parameter)
   - `deps` (parameter)
   - `size` (parameter)
   - `tags` (parameter)
+  - `package_name` (parameter) **deprecated**
   - `**kwargs`: the other attributes of rule `_flutter_drive_test`
     - `bundle_id` (attribute)
     - `data` (attribute)
@@ -616,7 +618,8 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `extra_gen_snapshot_options` (attribute)
   - `language_version` (attribute)
   - `main` (attribute)
-  - `min_os_version` (attribute)
+  - `min_os_version` (attribute) **deprecated**
+  - `minimum_os_version` (attribute)
   - `obfuscate` (attribute)
   - `package_name` (attribute)
   - `split_debug_info` (attribute)
@@ -640,7 +643,8 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `language_version` (attribute)
     - `link_hook_assets` (attribute) **experimental**
     - `main` (attribute)
-    - `min_os_version` (attribute)
+    - `min_os_version` (attribute) **deprecated**
+    - `minimum_os_version` (attribute)
     - `module_deps` (attribute)
     - `native_deps` (attribute)
     - `obfuscate` (attribute)
@@ -898,10 +902,11 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `name` (parameter)
   - `app` (parameter)
   - `driver` (parameter)
-  - `package_name` (parameter)
+  - `android_package` (parameter)
   - `deps` (parameter)
   - `size` (parameter)
   - `tags` (parameter)
+  - `package_name` (parameter) **deprecated**
   - `**kwargs`: the other attributes of rule `_flutter_drive_test`
     - `bundle_id` (attribute)
     - `data` (attribute)
@@ -1016,6 +1021,8 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `name` (parameter)
   - `targets` (parameter)
   - `**kwargs` (parameter)
+- `flutter_ios_simulator_debug_app` (rule)
+  - `app` (attribute)
 - `flutter_ios_xcframeworks` (macro or function) **experimental**
   - `name` (parameter)
   - `application` (parameter)
@@ -1075,7 +1082,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `version` (attribute)
   - `zsign` (attribute)
   - and the attributes of `apple_support.platform_constraint_attrs()` (not read here)
-- `ios_sim_debug_app` (rule)
+- `ios_sim_debug_app` (rule) **deprecated**
   - `app` (attribute)
 
 ### `@rules_flutter//flutter:linux.bzl`
@@ -1361,6 +1368,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `is_debug` (field) **deprecated**
   - `kernel_dill` (field)
   - `linux_plugin_libraries` (field)
+  - `minimum_os_version` (field)
   - `mode` (field)
   - `native_assets_manifest` (field)
   - `native_libs` (field)

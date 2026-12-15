@@ -26,6 +26,7 @@ load(
 )
 load("//flutter:providers.bzl", "resolve_exec_dart_vm")
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "layering_check_drive")
+load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 load("//flutter/private/android_model:rules.bzl", "RdfApkInfo")
 
 visibility(["//flutter/..."])
@@ -52,12 +53,13 @@ def _drive_ipa(ctx):
     ipas = [f for f in ctx.attr.app[DefaultInfo].files.to_list() if f.path.endswith(".ipa")]
     return ipas[0] if ipas else None
 
-def _drive_device(ctx, workspace_name):
+def _drive_device(ctx, workspace_name, android_package):
     """Picks the device kind of `app` and returns its launcher inputs.
 
     Args:
         ctx: The rule context under analysis.
         workspace_name: The workspace name used to form runfiles paths.
+        android_package: Resolved Android application ID / iOS bundle id fallback.
 
     Returns:
         A struct with `env` (launcher variables), `files` and `transitive`
@@ -74,7 +76,7 @@ def _drive_device(ctx, workspace_name):
                 "FLUTTER_DRIVE_ANDROID_ADB": runfiles_path(ctx.file._android_adb, workspace_name),
                 "FLUTTER_DRIVE_ANDROID_APK": runfiles_path(apk, workspace_name),
                 "FLUTTER_DRIVE_ANDROID_EMULATOR": runfiles_path(ctx.file._android_emulator, workspace_name),
-                "FLUTTER_DRIVE_ANDROID_PACKAGE": ctx.attr.package_name or ctx.attr.app[RdfApkInfo].application_id,
+                "FLUTTER_DRIVE_ANDROID_PACKAGE": android_package or ctx.attr.app[RdfApkInfo].application_id,
             },
             files = [apk, ctx.file._android_emulator, ctx.file._android_adb],
             transitive = ctx.files._android_runtime_all_files,
@@ -83,9 +85,9 @@ def _drive_device(ctx, workspace_name):
     if ipa == None:
         fail((
             "%s: attribute `app` (%s) is neither an Android app (the `<name>_apk` of a `flutter_android_app`) nor an " +
-            "iOS simulator app (an `.ipa` from `ios_sim_debug_app`)."
+            "iOS simulator app (an `.ipa` from `flutter_ios_simulator_debug_app`)."
         ) % (ctx.label, ctx.attr.app.label))
-    bundle_id = ctx.attr.bundle_id or ctx.attr.package_name
+    bundle_id = ctx.attr.bundle_id or android_package
     ios_env = {"FLUTTER_DRIVE_IOS_APP": runfiles_path(ipa, workspace_name)}
     if bundle_id:
         ios_env["FLUTTER_DRIVE_IOS_BUNDLE_ID"] = bundle_id
@@ -272,7 +274,8 @@ def _flutter_drive_test_impl(ctx):
         The list of providers for the test target.
     """
     workspace_name = ctx.workspace_name
-    device = _drive_device(ctx, workspace_name)
+    android_package = resolve_deprecated_attr(ctx, "android_package", "package_name", "flutter_drive_test")
+    device = _drive_device(ctx, workspace_name, android_package)
     resolved = _resolve_driver(ctx, workspace_name)
     executable = ctx.actions.declare_file(ctx.label.name)
     ctx.actions.symlink(output = executable, target_file = ctx.executable._tool, is_executable = True)
@@ -330,13 +333,16 @@ def _default_android_runtime(ios):
 _flutter_drive_test = rule(
     implementation = _flutter_drive_test_impl,
     attrs = {
+        "android_package": attr.string(
+            doc = "Android application ID of `app` (for example `com.example.myapp`), or iOS bundle id fallback when `bundle_id` is unset.",
+        ),
         "app": attr.label(
             allow_files = True,
             doc = "Required app target under test: an Android app (the `<name>_apk` of a debug `flutter_android_app` of the pin) or " +
-                  "an iOS simulator app (`.ipa` from `ios_sim_debug_app`); fails analysis when invalid.",
+                  "an iOS simulator app (`.ipa` from `flutter_ios_simulator_debug_app`); fails analysis when invalid.",
         ),
         "bundle_id": attr.string(
-            doc = "Bundle identifier of an iOS simulator `app`; defaults to the app's bundle id or `package_name`.",
+            doc = "Bundle identifier of an iOS simulator `app`; defaults to the app's bundle id or `android_package`.",
         ),
         "data": attr.label_list(
             allow_files = True,
@@ -360,7 +366,7 @@ _flutter_drive_test = rule(
             doc = "Internal flag set by the macro when `app` is an iOS simulator target; defaults to `False`.",
         ),
         "package_name": attr.string(
-            doc = "Android application ID of `app` (for example `com.example.myapp`); required on Android.",
+            doc = "Deprecated. Use `android_package` instead; removed in 2.0.0.",
         ),
         "srcs": attr.label_list(
             allow_files = [".dart"],
@@ -539,7 +545,7 @@ def _inspect_ios_app(app, bundle_id):
     if rule_dict == None:
         return local.endswith(".ipa"), bundle_id
     kind = rule_dict.get("kind", "")
-    if kind == "ios_sim_debug_app":
+    if kind in ("flutter_ios_simulator_debug_app", "ios_sim_debug_app"):
         _, inner = _resolve_local_rule(rule_dict.get("app"))
         inner_id = inner.get("bundle_id") if inner and type(inner.get("bundle_id")) == "string" else ""
         return True, bundle_id or inner_id
@@ -570,23 +576,25 @@ def flutter_drive_test(
         name,
         app = None,
         driver = None,
-        package_name = "",
+        android_package = "",
         deps = [],
         size = None,
         tags = [],
+        package_name = "",
         **kwargs):
     """Runs a host-side Dart driver against an app on the Android emulator or iOS simulator.
 
     Args:
         name: Unique name for this test target.
         app: The Android app (`<name>_apk` of a debug `flutter_android_app` of the pin's `defs.bzl`) or the
-            iOS simulator app (`ios_sim_debug_app`).
+            iOS simulator app (`flutter_ios_simulator_debug_app`).
         driver: Host Dart driver — a `.dart` script (compiled with `deps`) or a `dart_binary`.
-        package_name: iOS bundle id fallback when `bundle_id` is unset. An Android app names its own
+        android_package: iOS bundle id fallback when `bundle_id` is unset. An Android app names its own
             application id; set this only to override it.
         deps: Dart package dependencies from the pinned pub lock when `driver` is a `.dart` file.
         size: Test size; `large` for Android and `enormous` for iOS by default.
         tags: Extra Bazel tags; `manual` is always added (`exclusive` too on iOS).
+        package_name: Deprecated. Use `android_package` instead; removed in 2.0.0.
         **kwargs: Additional test attributes (`srcs`, `data`, `env`, `bundle_id`, `timeout`, `visibility`, ...).
     """
     kwargs.pop("ios", None)
@@ -604,6 +612,7 @@ def flutter_drive_test(
         name = name,
         app = app,
         driver = driver,
+        android_package = android_package,
         package_name = package_name,
         deps = deps,
         ios = ios,

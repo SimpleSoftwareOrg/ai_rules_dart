@@ -511,3 +511,128 @@ def _version_parts(value):
 
     # Padded so "15" and "15.0" compare equal rather than by length.
     return numbers + [0] * (3 - len(numbers))
+
+def resolve_deprecated_attr(ctx, new_name, old_name, rule_name):
+    """Resolves a renamed attribute, supporting its deprecated alias.
+
+    Fails at analysis if both attributes are non-empty. Prints one deprecation
+    notice with the `buildozer` migration command when the old name is used.
+
+    Args:
+        ctx: The rule context.
+        new_name: Primary attribute name.
+        old_name: Deprecated alias attribute name.
+        rule_name: Rule name shown in the `buildozer` command.
+
+    Returns:
+        The resolved non-empty string value, or `""` when neither is set.
+    """
+    new_val = getattr(ctx.attr, new_name)
+    old_val = getattr(ctx.attr, old_name)
+    if new_val and old_val:
+        fail("%s: set `%s` or `%s`, not both" % (ctx.label, new_name, old_name))
+    if old_val:
+        # buildifier: disable=print
+        print(
+            "%s: `%s` is deprecated and will be removed in 2.0.0; use `%s` instead: " % (
+                ctx.label,
+                old_name,
+                new_name,
+            ) +
+            "buildozer 'rename %s %s' //...:%%%s" % (old_name, new_name, rule_name),
+        )
+        return old_val
+    return new_val
+
+def _try_version_parts(value):
+    """Returns `_version_parts(value)` if [value] is dotted-numeric, else None."""
+    parts = value.split(".")
+    for part in parts:
+        if not part.isdigit():
+            return None
+    return _version_parts(value)
+
+def _same_minimum_os_version(a, b):
+    """Whether two minimum OS versions denote the same version (e.g. '15' == '15.0')."""
+    if a == b:
+        return True
+    parts_a = _try_version_parts(a)
+    parts_b = _try_version_parts(b)
+    if parts_a != None and parts_b != None:
+        return parts_a == parts_b
+    return False
+
+def minimum_os_version_mismatch_warning(rule_kind, label, app_min_os, bundle_min_os, bundle_explicit = True):
+    """Returns a warning when both explicit minimum OS versions differ, or None.
+
+    Args:
+        rule_kind: Public app macro or rule name (`"flutter_ios_app"`,
+            `"flutter_macos_app"`, `"flutter_ios_framework"`, or
+            `"flutter_macos_framework"`).
+        label: Target label string of the app bundle or framework.
+        app_min_os: Explicit `minimum_os_version` from `FlutterApplicationInfo`, or None/"".
+        bundle_min_os: Resolved `minimum_os_version` on the app bundle or framework.
+        bundle_explicit: Whether `minimum_os_version` was explicitly passed.
+
+    Returns:
+        Warning string naming both values, or None when equal or either is unset.
+    """
+    if not bundle_explicit or not app_min_os or not bundle_min_os or _same_minimum_os_version(app_min_os, bundle_min_os):
+        return None
+    return (
+        "WARNING: %s %s: minimum_os_version is %r, while its flutter_application " +
+        "sets minimum_os_version = %r. Align both values; differing values will " +
+        "become an error in a future minor release."
+    ) % (rule_kind, label, bundle_min_os, app_min_os)
+
+def resolve_mismatch_target(package, target_name, app_kind, framework_kind):
+    """Resolves the user-facing rule kind and label for a framework target.
+
+    Args:
+        package: `ctx.label.package`.
+        target_name: `ctx.label.name`.
+        app_kind: App macro name (`"flutter_ios_app"` or `"flutter_macos_app"`).
+        framework_kind: Direct framework rule name (`"flutter_ios_framework"` or
+            `"flutter_macos_framework"`).
+
+    Returns:
+        A `(rule_kind, label_string)` pair.
+    """
+    if target_name.startswith("__") and target_name.endswith("_app_framework"):
+        bundle_name = target_name.removeprefix("__").removesuffix("_app_framework")
+        kind = app_kind
+    else:
+        bundle_name = target_name
+        kind = framework_kind
+    label = "//%s:%s" % (package, bundle_name) if package else "//:" + bundle_name
+    return kind, label
+
+def warn_minimum_os_version_mismatch(ctx, app_kind, framework_kind, app_info, resolved_min_os):
+    """Prints a warning when both explicit application and bundle minimum OS versions differ.
+
+    Args:
+        ctx: Framework rule context (`ctx.attr.minimum_os_version` is empty when not explicitly set).
+        app_kind: App macro name (`"flutter_ios_app"` or `"flutter_macos_app"`).
+        framework_kind: Direct framework rule name (`"flutter_ios_framework"` or
+            `"flutter_macos_framework"`).
+        app_info: `FlutterApplicationInfo` from the consumed application.
+        resolved_min_os: Effective `minimum_os_version` used by the framework rule.
+    """
+    if not ctx.attr.minimum_os_version:
+        return
+    rule_kind, bundle_label = resolve_mismatch_target(
+        ctx.label.package,
+        ctx.label.name,
+        app_kind,
+        framework_kind,
+    )
+    warning = minimum_os_version_mismatch_warning(
+        rule_kind = rule_kind,
+        label = bundle_label,
+        app_min_os = app_info.minimum_os_version,
+        bundle_min_os = resolved_min_os,
+        bundle_explicit = True,
+    )
+    if warning:
+        # buildifier: disable=print
+        print(warning)
