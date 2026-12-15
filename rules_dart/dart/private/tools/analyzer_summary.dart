@@ -421,44 +421,63 @@ Future<int> runSingleRequest(
 }) async {
   _ensureLintRulesRegistered();
   _requestCwd = null;
-  if (args.isEmpty) {
-    return _usageError(errSink, 'a mode is required: `summarize` or `analyze`');
-  }
-  if (analysisCache?.sessions case final AnalysisSessions sessions
-      when args.first == 'analyze') {
-    final int? code = await _analyzeInSession(
-      args,
-      sessions: sessions,
-      outSink: outSink,
-      errSink: errSink,
-      resourceProvider: resourceProvider,
-      cache: (cache: analysisCache, inputDigests: inputDigests, timing: timing),
-    );
-    if (code != null) return code;
-  }
-  // An `analyze` request may name its project by a layout manifest: the
-  // project is built here, before anything reads it, and removed afterwards.
-  final ({List<String> args, String? project}) laidOut;
+  final SymlinkResolutionCache? previousSymlinkCache = _activeSymlinkCache;
+  final requestSymlinkCache = SymlinkResolutionCache();
+  _activeSymlinkCache = requestSymlinkCache;
   try {
-    laidOut = applyLayoutArgs(args);
-  } on FormatException catch (e) {
-    return _usageError(errSink, e.message);
-  } on LayoutException catch (e) {
-    errSink.writeln(e.message);
-    return _failed;
-  }
-  try {
-    timing?.lap('layout');
-    return await _runMode(
-      laidOut.args,
-      outSink: outSink,
-      errSink: errSink,
-      resourceProvider: resourceProvider,
-      requestInputPaths: requestInputPaths,
-      cache: (cache: analysisCache, inputDigests: inputDigests, timing: timing),
-    );
+    if (args.isEmpty) {
+      return _usageError(
+        errSink,
+        'a mode is required: `summarize` or `analyze`',
+      );
+    }
+    if (analysisCache?.sessions case final AnalysisSessions sessions
+        when args.first == 'analyze') {
+      final int? code = await _analyzeInSession(
+        args,
+        sessions: sessions,
+        outSink: outSink,
+        errSink: errSink,
+        resourceProvider: resourceProvider,
+        cache: (
+          cache: analysisCache,
+          inputDigests: inputDigests,
+          timing: timing,
+        ),
+      );
+      if (code != null) return code;
+    }
+    // An `analyze` request may name its project by a layout manifest: the
+    // project is built here, before anything reads it, and removed afterwards.
+    final ({List<String> args, String? project}) laidOut;
+    try {
+      laidOut = applyLayoutArgs(args);
+    } on FormatException catch (e) {
+      return _usageError(errSink, e.message);
+    } on LayoutException catch (e) {
+      errSink.writeln(e.message);
+      return _failed;
+    }
+    try {
+      timing?.lap('layout');
+      return await _runMode(
+        laidOut.args,
+        outSink: outSink,
+        errSink: errSink,
+        resourceProvider: resourceProvider,
+        requestInputPaths: requestInputPaths,
+        cache: (
+          cache: analysisCache,
+          inputDigests: inputDigests,
+          timing: timing,
+        ),
+      );
+    } finally {
+      if (laidOut.project case final String project) removeLayout(project);
+    }
   } finally {
-    if (laidOut.project case final String project) removeLayout(project);
+    requestSymlinkCache.clear();
+    _activeSymlinkCache = previousSymlinkCache;
   }
 }
 
@@ -581,39 +600,118 @@ String inferSummarizeRoot(
   return root;
 }
 
-String? _reanchorThroughSymlink(String rootDir, String targetPath) {
-  final String resolvedRoot;
+/// Optional hook invoked whenever `_resolveDirectoryLinks` resolves a
+/// directory's symbolic links via the OS filesystem (used by tests).
+void Function(String path)? onResolveDirectoryLinks;
+
+SymlinkResolutionCache? _activeSymlinkCache;
+
+String? _resolveDirectoryLinks(String dir) {
+  onResolveDirectoryLinks?.call(dir);
   try {
-    resolvedRoot = p.normalize(Directory(rootDir).resolveSymbolicLinksSync());
+    return p.normalize(Directory(dir).resolveSymbolicLinksSync());
   } on FileSystemException {
     return null;
   }
-  if (p.equals(resolvedRoot, targetPath)) {
-    return rootDir;
+}
+
+/// Per-request cache of resolved directory symlinks and per-root ancestor
+/// anchors used by [reanchorThroughSymlink] and [BoundedResourceProvider].
+final class SymlinkResolutionCache {
+  /// Creates a per-request symlink resolution cache.
+  SymlinkResolutionCache({
+    p.Context? pathContext,
+    String? Function(String dir)? resolveDir,
+  }) : _pathContext = pathContext ?? p.context,
+       _resolveDir = resolveDir ?? _resolveDirectoryLinks;
+
+  final p.Context _pathContext;
+  final String? Function(String dir) _resolveDir;
+  final Map<String, String?> _resolvedDirs = <String, String?>{};
+  final Map<String, Map<String, String?>> _anchorsByRoot =
+      <String, Map<String, String?>>{};
+  int _generation = 0;
+
+  /// Clears all cached directory resolutions and path anchors.
+  void clear() {
+    _generation++;
+    _resolvedDirs.clear();
+    _anchorsByRoot.clear();
   }
-  if (p.isWithin(resolvedRoot, targetPath)) {
-    return p.normalize(
-      p.join(rootDir, p.relative(targetPath, from: resolvedRoot)),
+
+  String? _resolveDirectory(String dir) {
+    if (_resolvedDirs.containsKey(dir)) {
+      return _resolvedDirs[dir];
+    }
+    return _resolvedDirs[dir] = _resolveDir(dir);
+  }
+
+  /// Re-anchors [targetPath] under [rootDir] when an ancestor of [targetPath]
+  /// resolves to the same physical directory as [rootDir].
+  String? reanchor(String rootDir, String targetPath) {
+    final String? resolvedRoot = _resolveDirectory(rootDir);
+    if (resolvedRoot == null) return null;
+    final p.Context ctx = _pathContext;
+    if (ctx.equals(resolvedRoot, targetPath)) {
+      return rootDir;
+    }
+    if (ctx.isWithin(resolvedRoot, targetPath)) {
+      return ctx.normalize(
+        ctx.join(rootDir, ctx.relative(targetPath, from: resolvedRoot)),
+      );
+    }
+    final Map<String, String?> anchors = _anchorsByRoot.putIfAbsent(
+      rootDir,
+      () => <String, String?>{},
+    );
+    final String startDir = ctx.dirname(targetPath);
+    final String? anchor;
+    if (anchors.containsKey(startDir)) {
+      anchor = anchors[startDir];
+    } else {
+      final visited = <String>[];
+      var cur = startDir;
+      String? found;
+      while (true) {
+        if (anchors.containsKey(cur)) {
+          found = anchors[cur];
+          break;
+        }
+        visited.add(cur);
+        final String? resolvedCur = _resolveDirectory(cur);
+        if (resolvedCur != null && ctx.equals(resolvedCur, resolvedRoot)) {
+          found = cur;
+          break;
+        }
+        final String parent = ctx.dirname(cur);
+        if (parent == cur) {
+          found = null;
+          break;
+        }
+        cur = parent;
+      }
+      anchor = found;
+      for (final dir in visited) {
+        anchors[dir] = anchor;
+      }
+    }
+    if (anchor == null) return null;
+    return ctx.normalize(
+      ctx.join(rootDir, ctx.relative(targetPath, from: anchor)),
     );
   }
-  String cur = p.dirname(targetPath);
-  while (true) {
-    try {
-      final String resolvedCur = p.normalize(
-        Directory(cur).resolveSymbolicLinksSync(),
-      );
-      if (p.equals(resolvedCur, resolvedRoot)) {
-        return p.normalize(p.join(rootDir, p.relative(targetPath, from: cur)));
-      }
-    } on FileSystemException {
-      // Keep walking up until an existing ancestor is found or root is reached.
-    }
-    final String parent = p.dirname(cur);
-    if (parent == cur) break;
-    cur = parent;
-  }
-  return null;
 }
+
+/// Re-anchors [targetPath] under [rootDir] when an ancestor of [targetPath]
+/// resolves to the same physical directory as [rootDir].
+String? reanchorThroughSymlink(
+  String rootDir,
+  String targetPath, {
+  SymlinkResolutionCache? cache,
+}) => (cache ?? _activeSymlinkCache ?? SymlinkResolutionCache()).reanchor(
+  rootDir,
+  targetPath,
+);
 
 /// Writes the summary of one package's libraries.
 ///
@@ -1608,7 +1706,7 @@ String _normalizeSummarizeSource(String raw, String packagesDir) {
   if (p.equals(packagesDir, abs) || p.isWithin(packagesDir, abs)) {
     return abs;
   }
-  return _reanchorThroughSymlink(packagesDir, abs) ?? abs;
+  return reanchorThroughSymlink(packagesDir, abs) ?? abs;
 }
 
 /// Refuses missing staged sources.
@@ -1995,7 +2093,7 @@ String resolveProjectSource(
     }
   }
   if (pathContext == null) {
-    final String? reanchored = _reanchorThroughSymlink(normProject, normAbs);
+    final String? reanchored = reanchorThroughSymlink(normProject, normAbs);
     if (reanchored != null) {
       return reanchored;
     }
@@ -3820,7 +3918,9 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
     Set<String> extraRestrictedRoots = const {},
     Set<String>? allowedUnderRestrictedRoot,
     this.blockAnalysisOptions = false,
-  }) : primaryRoot = _norm(_delegate.pathContext, primaryRoot),
+    SymlinkResolutionCache? symlinkCache,
+  }) : _explicitSymlinkCache = symlinkCache,
+       primaryRoot = _norm(_delegate.pathContext, primaryRoot),
        boundaryRoots = {
          _norm(_delegate.pathContext, primaryRoot),
          for (final r in boundaryRoots) _norm(_delegate.pathContext, r),
@@ -3876,6 +3976,11 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
   }
 
   final fs.ResourceProvider _delegate;
+  final SymlinkResolutionCache? _explicitSymlinkCache;
+  SymlinkResolutionCache? _fallbackSymlinkCache;
+  SymlinkResolutionCache? _lastSymlinkCache;
+  int _lastSymlinkGeneration = -1;
+  final Map<String, String> _resolvedPaths = <String, String>{};
   final String primaryRoot;
   final Set<String> boundaryRoots;
   final Set<String> allowedFiles;
@@ -3883,6 +3988,13 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
   final Set<String> restrictedRoots;
   final Set<String>? allowedUnderRestrictedRoot;
   final bool blockAnalysisOptions;
+
+  SymlinkResolutionCache get _symlinkCache {
+    final SymlinkResolutionCache? explicit = _explicitSymlinkCache;
+    if (explicit != null) return explicit;
+    return _activeSymlinkCache ??
+        (_fallbackSymlinkCache ??= SymlinkResolutionCache());
+  }
 
   static const Set<String> _alwaysBlockedWorkspaceBasenames = {
     'BUILD.gn',
@@ -3907,14 +4019,33 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
   };
 
   String _resolveToPrimaryRoot(String rawPath) {
+    final SymlinkResolutionCache cache = _symlinkCache;
+    if (!identical(cache, _lastSymlinkCache) ||
+        _lastSymlinkGeneration != cache._generation) {
+      _resolvedPaths.clear();
+      _lastSymlinkCache = cache;
+      _lastSymlinkGeneration = cache._generation;
+    }
+    final String? cached = _resolvedPaths[rawPath];
+    if (cached != null) return cached;
     final p.Context ctx = pathContext;
     final String norm = _norm(ctx, rawPath);
+    if (rawPath != norm) {
+      final String? normCached = _resolvedPaths[norm];
+      if (normCached != null) {
+        return _resolvedPaths[rawPath] = normCached;
+      }
+    }
+    final String resolved;
     if (ctx.style != p.context.style ||
         ctx.equals(primaryRoot, norm) ||
         ctx.isWithin(primaryRoot, norm)) {
-      return norm;
+      resolved = norm;
+    } else {
+      resolved = cache.reanchor(primaryRoot, norm) ?? norm;
     }
-    return _reanchorThroughSymlink(primaryRoot, norm) ?? norm;
+    _resolvedPaths[norm] = resolved;
+    return _resolvedPaths[rawPath] = resolved;
   }
 
   bool isBoundaryFolder(String normPath) =>

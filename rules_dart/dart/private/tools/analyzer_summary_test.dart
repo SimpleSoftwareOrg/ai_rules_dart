@@ -11,23 +11,29 @@ import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/source/source.dart';
 import 'package:analyzer/src/source/package_map_resolver.dart'
     show PackageMapUriResolver;
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'analysis_baseline.dart' show AnalysisBaseline, BaselineException;
+import 'analysis_cache.dart' show AnalysisCache;
 import 'analysis_model.dart' show AnalysisFinding;
 import 'analyzer_summary.dart'
     show
         BoundedResourceProvider,
         SummaryByteCache,
         SummaryCachingResourceProvider,
+        SymlinkResolutionCache,
         disposeContextCollection,
         disposedContextCollectionsCount,
         inferSummarizeRoot,
         onContextCollectionDisposed,
+        onResolveDirectoryLinks,
         packageRootUri,
+        reanchorThroughSymlink,
         reportAnalyzeFindings,
         resolveProjectSource,
+        runCachedRequest,
         runSingleRequest;
 import 'analyzer_summary_lints.dart' show registerAllLintRules;
 import 'analyzer_summary_test_support.dart'
@@ -758,6 +764,663 @@ int checkLoud() => loudValue();
 
   _defineSummaryBaselineVerdictTests();
   _defineProjectLintTests(() => tempDir);
+  _defineSymlinkCacheTests(() => tempDir);
+}
+
+void _defineSymlinkCacheTests(Directory Function() currentTemp) {
+  // Reference uncached implementation matching the original algorithm.
+  String? uncachedReanchor(String rootDir, String targetPath) {
+    final String resolvedRoot;
+    try {
+      resolvedRoot = p.normalize(Directory(rootDir).resolveSymbolicLinksSync());
+    } on FileSystemException {
+      return null;
+    }
+    if (p.equals(resolvedRoot, targetPath)) {
+      return rootDir;
+    }
+    if (p.isWithin(resolvedRoot, targetPath)) {
+      return p.normalize(
+        p.join(rootDir, p.relative(targetPath, from: resolvedRoot)),
+      );
+    }
+    String cur = p.dirname(targetPath);
+    while (true) {
+      try {
+        final String resolvedCur = p.normalize(
+          Directory(cur).resolveSymbolicLinksSync(),
+        );
+        if (p.equals(resolvedCur, resolvedRoot)) {
+          return p.normalize(
+            p.join(rootDir, p.relative(targetPath, from: cur)),
+          );
+        }
+      } on FileSystemException {
+        // Keep walking up until an existing ancestor is found or root is reached.
+      }
+      final String parent = p.dirname(cur);
+      if (parent == cur) break;
+      cur = parent;
+    }
+    return null;
+  }
+
+  group('reanchorThroughSymlink and per-request symlink cache', () {
+    test('matches uncached behavior across symlinked roots, external packages, missing leaves, broken symlinks, and chains/loops', () {
+      final base = Directory(p.join(currentTemp().path, 'reanchor_equiv'))
+        ..createSync(recursive: true);
+      final realProj = Directory(p.join(base.path, 'real_proj'))..createSync();
+      final nestedDir = Directory(p.join(realProj.path, 'lib', 'sub'))
+        ..createSync(recursive: true);
+      final existingFile = File(p.join(nestedDir.path, 'a.dart'))
+        ..writeAsStringSync('int a = 1;\n');
+
+      // Symlinked project root and nested alias links.
+      final linkRoot = Link(p.join(base.path, 'link_root'))
+        ..createSync(realProj.path);
+      final aliasRoot = Link(p.join(base.path, 'alias_root'))
+        ..createSync(realProj.path);
+      final nestedAlias = Link(p.join(base.path, 'deep', 'nested', 'alias'))
+        ..parent.createSync(recursive: true)
+        ..createSync(realProj.path);
+
+      // Symlink-within-symlink chain (`chain1 -> chain2 -> realProj`) and
+      // inner self-link (`realProj/inner -> realProj`) testing nearest match.
+      final chain2 = Link(p.join(base.path, 'chain2'))
+        ..createSync(realProj.path);
+      final chain1 = Link(p.join(base.path, 'chain1'))..createSync(chain2.path);
+      Link(p.join(realProj.path, 'inner')).createSync(realProj.path);
+
+      // Symlinked external package directory (not pointing to realProj).
+      final realExt = Directory(p.join(base.path, 'real_ext', 'pkg', 'lib'))
+        ..createSync(recursive: true);
+      File(p.join(realExt.path, 'ext.dart')).writeAsStringSync('int e = 2;\n');
+      final linkExt = Link(p.join(base.path, 'link_ext'))
+        ..createSync(p.join(base.path, 'real_ext'));
+
+      // Broken symlink and cyclic symlink loop.
+      final brokenLink = Link(p.join(base.path, 'broken'))
+        ..createSync(p.join(base.path, 'does_not_exist_target'));
+      final loopA = Link(p.join(base.path, 'loop_a'));
+      final loopB = Link(p.join(base.path, 'loop_b'));
+      loopA.createSync(loopB.path);
+      loopB.createSync(loopA.path);
+
+      final cache = SymlinkResolutionCache();
+      final roots = <String>[
+        p.normalize(realProj.path),
+        p.normalize(linkRoot.path),
+        p.normalize(brokenLink.path),
+      ];
+      final targets = <String>[
+        p.normalize(realProj.path),
+        p.normalize(existingFile.path),
+        p.normalize(aliasRoot.path),
+        p.normalize(p.join(aliasRoot.path, 'lib', 'sub', 'a.dart')),
+        p.normalize(p.join(aliasRoot.path, 'lib', 'sub', 'missing.dart')),
+        p.normalize(
+          p.join(aliasRoot.path, 'missing_dir', 'deep', 'missing.dart'),
+        ),
+        p.normalize(p.join(nestedAlias.path, 'lib', 'sub', 'a.dart')),
+        p.normalize(p.join(chain1.path, 'lib', 'sub', 'a.dart')),
+        p.normalize(p.join(chain1.path, 'inner', 'lib', 'sub', 'a.dart')),
+        p.normalize(p.join(linkExt.path, 'pkg', 'lib', 'ext.dart')),
+        p.normalize(p.join(realExt.path, 'ext.dart')),
+        p.normalize(p.join(brokenLink.path, 'sub', 'leaf.dart')),
+        p.normalize(p.join(loopA.path, 'sub', 'leaf.dart')),
+        '/',
+      ];
+
+      for (final root in roots) {
+        for (final target in targets) {
+          final String? expected = uncachedReanchor(root, target);
+          final String? actual = reanchorThroughSymlink(
+            root,
+            target,
+            cache: cache,
+          );
+          expect(actual, expected, reason: 'root=$root target=$target');
+        }
+      }
+
+      // Spot-check key expected outputs explicitly.
+      expect(
+        reanchorThroughSymlink(
+          p.normalize(linkRoot.path),
+          p.normalize(existingFile.path),
+          cache: cache,
+        ),
+        p.normalize(p.join(linkRoot.path, 'lib', 'sub', 'a.dart')),
+      );
+      expect(
+        reanchorThroughSymlink(
+          p.normalize(realProj.path),
+          p.normalize(p.join(chain1.path, 'inner', 'lib', 'sub', 'a.dart')),
+          cache: cache,
+        ),
+        p.normalize(p.join(realProj.path, 'lib', 'sub', 'a.dart')),
+      );
+      expect(
+        reanchorThroughSymlink(
+          p.normalize(realProj.path),
+          p.normalize(p.join(brokenLink.path, 'sub', 'leaf.dart')),
+          cache: cache,
+        ),
+        isNull,
+      );
+      expect(
+        reanchorThroughSymlink(
+          p.normalize(realProj.path),
+          p.normalize(p.join(loopA.path, 'sub', 'leaf.dart')),
+          cache: cache,
+        ),
+        isNull,
+      );
+      expect(
+        reanchorThroughSymlink(
+          p.normalize(realProj.path),
+          p.normalize(p.join(linkExt.path, 'pkg', 'lib', 'ext.dart')),
+          cache: cache,
+        ),
+        isNull,
+      );
+    });
+
+    test(
+      'handles Windows separators and case-insensitive ancestor matching',
+      () {
+        final winCtx = p.Context(
+          style: p.Style.windows,
+          current: r'D:\execroot\_main',
+        );
+        final resolvedMap = <String, String?>{
+          r'D:\LinkRoot': r'D:\RealRoot',
+          r'D:\AliasRoot': r'd:\realroot',
+          r'D:\AliasRoot\lib': r'd:\realroot\lib',
+          r'D:\Broken\sub': null,
+          r'D:\Broken': null,
+          r'D:\': r'D:\',
+        };
+        final resolveCalls = <String, int>{};
+        final cache = SymlinkResolutionCache(
+          pathContext: winCtx,
+          resolveDir: (String dir) {
+            resolveCalls[dir] = (resolveCalls[dir] ?? 0) + 1;
+            return resolvedMap[dir];
+          },
+        );
+
+        expect(
+          cache.reanchor(
+            r'D:\LinkRoot',
+            r'D:\AliasRoot\lib\missing_dir\missing.dart',
+          ),
+          r'D:\LinkRoot\lib\missing_dir\missing.dart',
+        );
+        expect(
+          cache.reanchor(
+            r'D:\LinkRoot',
+            r'D:\AliasRoot\lib\other_dir\other.dart',
+          ),
+          r'D:\LinkRoot\lib\other_dir\other.dart',
+        );
+        expect(
+          cache.reanchor(r'D:\LinkRoot', r'D:\Broken\sub\file.dart'),
+          isNull,
+        );
+        expect(resolveCalls[r'D:\LinkRoot'], 1);
+        expect(resolveCalls[r'D:\AliasRoot'], 1);
+        expect(resolveCalls[r'D:\AliasRoot\lib'], 1);
+        expect(resolveCalls[r'D:\Broken'], 1);
+      },
+    );
+
+    test(
+      'deduplicates directory link resolutions within BoundedResourceProvider',
+      () {
+        final base = Directory(p.join(currentTemp().path, 'dedup_bounded'))
+          ..createSync(recursive: true);
+        final realProj = Directory(p.join(base.path, 'real_proj'))
+          ..createSync();
+        final aliasProj = Link(p.join(base.path, 'alias_proj'))
+          ..createSync(realProj.path);
+        final extDir = Directory(p.join(base.path, 'ext_pkgs', 'pkg_a', 'lib'))
+          ..createSync(recursive: true);
+        final bounded = BoundedResourceProvider(
+          PhysicalResourceProvider.INSTANCE,
+          primaryRoot: realProj.path,
+          boundaryRoots: {realProj.path},
+        );
+        final calls = <String, int>{};
+        final void Function(String)? prevHook = onResolveDirectoryLinks;
+        onResolveDirectoryLinks = (String dir) {
+          calls[dir] = (calls[dir] ?? 0) + 1;
+        };
+        try {
+          for (var i = 0; i < 10; i++) {
+            final String aliasedFile = p.join(
+              aliasProj.path,
+              'lib',
+              'f$i.dart',
+            );
+            expect(
+              bounded.getFile(aliasedFile).path,
+              p.normalize(p.join(realProj.path, 'lib', 'f$i.dart')),
+            );
+            // Second lookup of the exact same path and an external path in extDir.
+            expect(
+              bounded.getFile(aliasedFile).path,
+              p.normalize(p.join(realProj.path, 'lib', 'f$i.dart')),
+            );
+            final String extFile = p.join(extDir.path, 'e$i.dart');
+            expect(bounded.getFile(extFile).path, p.normalize(extFile));
+          }
+          expect(calls[p.normalize(realProj.path)], 1);
+          expect(calls[p.normalize(extDir.path)], 1);
+        } finally {
+          onResolveDirectoryLinks = prevHook;
+        }
+      },
+    );
+
+    test('deduplicates within summarize/analyze requests, preserves outputs, and resets across requests when symlinks change', () async {
+      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+      final base = Directory(p.join(currentTemp().path, 'req_lifecycle'))
+        ..createSync(recursive: true);
+      final sdkSummary = File(p.join(base.path, 'sdk.sum'));
+      final outSink = StringBuffer();
+      final errSink = StringBuffer();
+      expect(
+        await runSingleRequest(
+          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          outSink: outSink,
+          errSink: errSink,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: '$errSink',
+      );
+
+      // Two projects behind a mutable symlink `active_proj` so we can
+      // repoint `active_proj` between requests.
+      final projA = Directory(p.join(base.path, 'proj_a'))..createSync();
+      File(p.join(projA.path, '.dart_tool', 'package_config.json'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode({
+            'configVersion': 2,
+            'packages': [
+              {
+                'name': 'demo',
+                'rootUri': '../src',
+                'packageUri': 'lib/',
+                'languageVersion': '3.0',
+              },
+            ],
+          }),
+        );
+      final srcA1 = File(p.join(projA.path, 'src', 'lib', 'a1.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('int fromA() => 1;\n');
+      File(p.join(projA.path, 'src', 'lib', 'a2.dart')).writeAsStringSync(
+        "import 'package:demo/a1.dart';\n"
+        'int useA() => fromA();\n',
+      );
+
+      final projB = Directory(p.join(base.path, 'proj_b'))..createSync();
+      File(p.join(projB.path, '.dart_tool', 'package_config.json'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode({
+            'configVersion': 2,
+            'packages': [
+              {
+                'name': 'demo',
+                'rootUri': '../src',
+                'packageUri': 'lib/',
+                'languageVersion': '3.0',
+              },
+            ],
+          }),
+        );
+      File(p.join(projB.path, 'src', 'lib', 'a1.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('int fromB() => 2;\n');
+      File(p.join(projB.path, 'src', 'lib', 'a2.dart')).writeAsStringSync(
+        "import 'package:demo/a1.dart';\n"
+        // Undefined function `fromA` in projB -> analyzer error!
+        'int useB() => fromA();\n',
+      );
+
+      final activeLink = Link(p.join(base.path, 'active_proj'))
+        ..createSync(projA.path);
+      final String viaActiveA1 = p.join(
+        activeLink.path,
+        'src',
+        'lib',
+        'a1.dart',
+      );
+      final String viaActiveA2 = p.join(
+        activeLink.path,
+        'src',
+        'lib',
+        'a2.dart',
+      );
+
+      final calls = <String, int>{};
+      final void Function(String)? prevHook = onResolveDirectoryLinks;
+      onResolveDirectoryLinks = (String dir) {
+        calls[dir] = (calls[dir] ?? 0) + 1;
+      };
+      try {
+        // Request 1: summarize via symlinked project root.
+        final sumA = File(p.join(base.path, 'a.sum'));
+        outSink.clear();
+        errSink.clear();
+        expect(
+          await runSingleRequest(
+            [
+              'summarize',
+              '--sdk',
+              sdkDir.path,
+              '--sdk-summary',
+              sdkSummary.path,
+              '--packages',
+              p.join(projA.path, '.dart_tool', 'package_config.json'),
+              '--source',
+              viaActiveA1,
+              '--uri',
+              'package:demo/a1.dart',
+              '--source',
+              viaActiveA2,
+              '--uri',
+              'package:demo/a2.dart',
+              '--out',
+              sumA.path,
+            ],
+            outSink: outSink,
+            errSink: errSink,
+            resourceProvider: PhysicalResourceProvider.INSTANCE,
+          ),
+          0,
+          reason: '$outSink\n$errSink',
+        );
+        expect(sumA.existsSync(), isTrue);
+        // Every directory resolved during Request 1 was resolved at most once.
+        for (final MapEntry<String, int> entry in calls.entries) {
+          expect(entry.value, 1, reason: 'duplicate resolve for ${entry.key}');
+        }
+
+        // Request 2: analyze projA via activeLink (projA -> passes).
+        calls.clear();
+        final stampA = File(p.join(base.path, 'a.analyzed'));
+        outSink.clear();
+        errSink.clear();
+        expect(
+          await runSingleRequest(
+            [
+              'analyze',
+              '--sdk',
+              sdkDir.path,
+              '--sdk-summary',
+              sdkSummary.path,
+              '--project',
+              projA.path,
+              '--source',
+              viaActiveA1,
+              '--source',
+              viaActiveA2,
+              '--stamp',
+              stampA.path,
+            ],
+            outSink: outSink,
+            errSink: errSink,
+            resourceProvider: PhysicalResourceProvider.INSTANCE,
+          ),
+          0,
+          reason: '$outSink\n$errSink',
+        );
+        expect(stampA.existsSync(), isTrue);
+        for (final MapEntry<String, int> entry in calls.entries) {
+          expect(entry.value, 1, reason: 'duplicate resolve for ${entry.key}');
+        }
+
+        // Repoint `active_proj` from projA to projB between requests.
+        activeLink.updateSync(projB.path);
+
+        // Request 3: analyze projB via the exact same `active_proj` symlink
+        // spelling. Must NOT reuse Request 2's cached symlink resolution!
+        calls.clear();
+        final stampB = File(p.join(base.path, 'b.analyzed'));
+        outSink.clear();
+        errSink.clear();
+        expect(
+          await runSingleRequest(
+            [
+              'analyze',
+              '--sdk',
+              sdkDir.path,
+              '--sdk-summary',
+              sdkSummary.path,
+              '--project',
+              projB.path,
+              '--source',
+              viaActiveA1,
+              '--source',
+              viaActiveA2,
+              '--stamp',
+              stampB.path,
+            ],
+            outSink: outSink,
+            errSink: errSink,
+            resourceProvider: PhysicalResourceProvider.INSTANCE,
+          ),
+          1,
+          reason: 'repointed symlink to projB must report undefined_function',
+        );
+        expect(stampB.existsSync(), isFalse);
+        expect(outSink.toString(), contains('undefined_function'));
+        expect(
+          calls[p.normalize(projB.path)],
+          1,
+          reason: 'new request must resolve projB root fresh',
+        );
+
+        // Ensure direct resolveProjectSource outside runSingleRequest also
+        // sees the updated symlink target without leaking stale state.
+        expect(
+          resolveProjectSource(projB.path, viaActiveA1),
+          p.normalize(p.join(projB.path, 'src', 'lib', 'a1.dart')),
+        );
+        expect(
+          resolveProjectSource(projA.path, viaActiveA1),
+          isNot(p.normalize(srcA1.path)),
+        );
+      } finally {
+        onResolveDirectoryLinks = prevHook;
+      }
+    });
+
+    test('clears BoundedResourceProvider and kept AnalysisSession caches across requests', () async {
+      final base = Directory(p.join(currentTemp().path, 'session_reset'))
+        ..createSync(recursive: true);
+      final projA = Directory(p.join(base.path, 'proj_a'))..createSync();
+      final projB = Directory(p.join(base.path, 'proj_b'))..createSync();
+      final alias = Link(p.join(base.path, 'alias'))..createSync(projA.path);
+
+      // When a SymlinkResolutionCache is cleared (as runSingleRequest does
+      // between requests), BoundedResourceProvider invalidates its own
+      // resolved-path cache as well.
+      final symlinkCache = SymlinkResolutionCache();
+      final bounded = BoundedResourceProvider(
+        PhysicalResourceProvider.INSTANCE,
+        primaryRoot: projB.path,
+        boundaryRoots: {projB.path},
+        symlinkCache: symlinkCache,
+      );
+      final String probed = p.join(alias.path, 'src', 'lib', 'a.dart');
+      expect(bounded.getFile(probed).path, p.normalize(probed));
+      alias.updateSync(projB.path);
+      // Without clearing, the same request's cache keeps the first answer.
+      expect(bounded.getFile(probed).path, p.normalize(probed));
+      symlinkCache.clear();
+      expect(
+        bounded.getFile(probed).path,
+        p.normalize(p.join(projB.path, 'src', 'lib', 'a.dart')),
+      );
+
+      // Also drive a real kept AnalysisSession across two requests.
+      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+      final sdkSummary = File(p.join(base.path, 'sdk.sum'));
+      final err = StringBuffer();
+      expect(
+        await runSingleRequest(
+          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          outSink: err,
+          errSink: err,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: '$err',
+      );
+
+      final srcA = File(p.join(base.path, 'in', 'a.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('int f() => 1;\n');
+      final opts = File(p.join(base.path, 'in', 'analysis_options.yaml'))
+        ..writeAsStringSync('linter:\n  rules: []\n');
+      final manifest = File(p.join(base.path, 'out', 'app.layout'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          'name\tapp\n'
+          'sdk\t${Platform.version.split(' ').first}\n'
+          'named\t0\n'
+          'pkg\tapp\tpkg/app\t3.0\t\n'
+          'file\t${srcA.path}\tpkg/app/lib/a.dart\t\t0\n'
+          'file\t${opts.path}\tanalysis_options.yaml\t\t0\n'
+          'own\t${srcA.path}\tpkg/app/lib/a.dart\n'
+          'options\t${opts.path}\tanalysis_options.yaml\n',
+        );
+      final String project = p.join(base.path, 'out', 'app.stage', 'app.proj');
+      final stamp = File(p.join(base.path, 'out', 'app.analyzed'));
+      final cache = AnalysisCache(maxBytes: 256 << 20, sessionMinFiles: 1);
+
+      Map<String, Uint8List> readDigests() => {
+        for (final String path in [
+          sdkSummary.path,
+          srcA.path,
+          opts.path,
+          manifest.path,
+        ])
+          p.normalize(path): Uint8List.fromList(
+            sha256.convert(File(path).readAsBytesSync()).bytes,
+          ),
+      };
+
+      final args = <String>[
+        'analyze',
+        '--sdk',
+        sdkDir.path,
+        '--layout',
+        manifest.path,
+        '--project',
+        project,
+        '--stamp',
+        stamp.path,
+        '--sdk-summary',
+        sdkSummary.path,
+        '--source',
+        'src/pkg/app/lib/a.dart',
+      ];
+
+      final out1 = StringBuffer();
+      expect(
+        await runCachedRequest(
+          args,
+          outSink: out1,
+          errSink: out1,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+          analysisCache: cache,
+          inputDigests: readDigests(),
+        ),
+        0,
+        reason: '$out1',
+      );
+
+      srcA.writeAsStringSync('int f() => badCall();\n');
+      final out2 = StringBuffer();
+      expect(
+        await runCachedRequest(
+          args,
+          outSink: out2,
+          errSink: out2,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+          analysisCache: cache,
+          inputDigests: readDigests(),
+        ),
+        1,
+      );
+      expect(out2.toString(), contains('undefined_function'));
+      await cache.clear();
+    });
+
+    test('re-anchors allowedFiles traversing a symlink into primaryRoot so restrictedRoot and isBoundaryFolder still apply', () {
+      final base = Directory(p.join(currentTemp().path, 'allowed_symlink'))
+        ..createSync(recursive: true);
+      final realProj = Directory(p.join(base.path, 'real_proj'))..createSync();
+      final srcDir = Directory(p.join(realProj.path, 'src'))..createSync();
+      final allowedFile = File(p.join(srcDir.path, 'allowed.dart'))
+        ..writeAsStringSync('int a = 1;\n');
+      File(p.join(srcDir.path, 'unlisted.dart'))
+          .writeAsStringSync('int u = 2;\n');
+      final aliasProj = Link(p.join(base.path, 'alias_proj'))
+        ..createSync(realProj.path);
+
+      final String unlistedViaAlias = p.join(
+        aliasProj.path,
+        'src',
+        'unlisted.dart',
+      );
+      final String allowedViaAlias = p.join(
+        aliasProj.path,
+        'src',
+        'allowed.dart',
+      );
+
+      final bounded = BoundedResourceProvider(
+        PhysicalResourceProvider.INSTANCE,
+        primaryRoot: realProj.path,
+        boundaryRoots: {realProj.path},
+        allowedFiles: {unlistedViaAlias, allowedViaAlias},
+        restrictedRoot: srcDir.path,
+        allowedUnderRestrictedRoot: {allowedFile.path},
+      );
+
+      // Unlisted file under restrictedRoot reached via symlink must still be
+      // re-anchored to primaryRoot and blocked even when listed in allowedFiles.
+      final fs.File unlistedRes = bounded.getFile(unlistedViaAlias);
+      expect(
+        unlistedRes.path,
+        p.normalize(p.join(srcDir.path, 'unlisted.dart')),
+      );
+      expect(unlistedRes.exists, isFalse);
+
+      // Allowed file reached via symlink must also re-anchor to primaryRoot
+      // and stop upward `.parent` / `isRoot` walks at `realProj` (not `base`).
+      final fs.File allowedRes = bounded.getFile(allowedViaAlias);
+      expect(allowedRes.path, p.normalize(allowedFile.path));
+      expect(allowedRes.exists, isTrue);
+
+      final visited = <String>[];
+      fs.Folder current = allowedRes.parent;
+      while (true) {
+        visited.add(p.normalize(current.path));
+        if (current.isRoot) break;
+        current = current.parent;
+      }
+      expect(visited, [p.normalize(srcDir.path), p.normalize(realProj.path)]);
+    });
+  });
 }
 
 AnalysisBaseline _parseSummaryBaseline(String json) =>
