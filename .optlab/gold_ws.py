@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gold_ws.py OUT N: on top of loop_ws.py's workspace (e2e/stock_dev_loop): N golden tests test/g/g_NNN_test.dart, each pumps
 `LabCard(index: NNN)` (packages/counter_lib: text, an icon, colours) and compares it with test/g/goldens/g_NNN.png; each prints
-`rdf-phase g_NNN pump=<us> golden=<us>` (time in pumpWidget, time in matchesGoldenFile). Targets g_NNN, `pubspec` set (the
+`rdf-phase g_NNN pump=<us> golden=<us> pump2=<us>` (first pumpWidget, matchesGoldenFile, a second pumpWidget of another card). Targets g_NNN, `pubspec` set (the
 project's fonts, as `flutter test` bundles them), tag `golden`, test_suite //:goldens. `LAB_PER_TEST = False` in
 BUILD.bazel: the macro's default data (every file under test/); True: `test_data = False` and only the test's own golden."""
 import sys
@@ -73,8 +73,11 @@ void main() {{
     final Stopwatch golden = Stopwatch()..start();
     await expectLater(find.byKey(const ValueKey<String>('lab-card')), matchesGoldenFile('goldens/g_{i:03d}.png'));
     golden.stop();
+    final Stopwatch pump2 = Stopwatch()..start();
+    await tester.pumpWidget(const LabCard(index: {i + 1000}));
+    pump2.stop();
     // ignore: avoid_print
-    print('rdf-phase g_{i:03d} pump=${{pump.elapsedMicroseconds}} golden=${{golden.elapsedMicroseconds}}');
+    print('rdf-phase g_{i:03d} pump=${{pump.elapsedMicroseconds}} golden=${{golden.elapsedMicroseconds}} pump2=${{pump2.elapsedMicroseconds}}');
   }});
 }}
 """)

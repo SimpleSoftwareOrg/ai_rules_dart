@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
-# L5 pump-jobs: is the per-test pump time of golden tests under the rules (291 ms against stock's 177 ms, run 49498855158)
-# CPU contention? Flutter 3.47.7, stock_dev_loop + 60 golden tests (gold_ws.py), rules ($BASE, main). Warm runs of all 60 with
-# `bazel test --nocache_test_results --local_test_jobs=1|2|4` against stock `flutter test --concurrency=1|2|4`, two rounds in
-# rotating order; per run: wall, the median pumpWidget / matchesGoldenFile / test case time of the 60, TestRunner mean.
+# L5 test-kernel: why is a widget test's pump 5-11 % slower under the rules than under `flutter test` at equal parallelism
+# (P5: 244 vs 220 ms at one job)? Flutter 3.47.7, stock_dev_loop + 30 golden tests (gold_ws.py; each times its first
+# pumpWidget, matchesGoldenFile and a second pumpWidget), rules = $BASE (main). A shim in place of flutter_tester on both
+# sides (tester_shim.sh) keeps each test's kernel, argv and environment, so that (1) the two test kernels are compared
+# (kinfo.py: components, libraries, metadata, widget tracking) and the two command lines diffed, and (2) each harness runs
+# the OTHER side's kernel of the same test (2x2: harness+environment x kernel), plus stock's FONTCONFIG_FILE under the
+# rules and stock without it, plus stock --no-track-widget-creation. All at one job (--local_test_jobs=1 / --concurrency=1),
+# two rounds in reversed order.
 set -euo pipefail
 sed -i '/output_base/d' ~/.bazelrc
 export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" O="$GITHUB_WORKSPACE/optlab-out" SECTION_LIMIT=900 SMOKE_LIMIT=420
-export F="$RUNNER_TEMP/flutter" PATH="$RUNNER_TEMP/flutter/bin:$PATH" W="$RUNNER_TEMP/ws" ST="$RUNNER_TEMP/stock" N=60
+export F="$RUNNER_TEMP/flutter" PATH="$RUNNER_TEMP/flutter/bin:$PATH" W="$RUNNER_TEMP/ws" ST="$RUNNER_TEMP/stock" N=30 K="$RUNNER_TEMP/kern"
 . "$L/sections.sh"
 say() { tee -a "$S"; }
-BZ="--nozip_undeclared_test_outputs --test_output=errors"
+BZ="--nozip_undeclared_test_outputs --test_output=errors --sandbox_writable_path=$RUNNER_TEMP/kern"
 now() { date +%s.%N; }
 since() { awk "BEGIN{printf \"%.2f\", $(date +%s.%N)-$1}"; }
 
 check() {
-  for f in loop_ws gold_ws logs; do python3 -m py_compile "$L/$f.py"; done
+  for f in loop_ws gold_ws logs kinfo; do python3 -m py_compile "$L/$f.py"; done
+  bash -n "$L/tester_shim.sh"
   python3 "$L/loop_ws.py" "$W" "$BASE"; python3 "$L/gold_ws.py" "$W" "$N"
+  mkdir -p "$K"; echo plain > "$K/mode"
   cd "$W"; last 3 bazel build --nobuild //:goldens //:g_000
 }
 setup() {
@@ -25,18 +31,18 @@ setup() {
   last 3 flutter --version; echo "Flutter: $((SECONDS - t)) s; $(nproc) CPUs"
   rm -rf "$ST"; mkdir -p "$ST"; (cd "$W" && tar --exclude='./bazel-*' -cf - .) | (cd "$ST" && tar xf -)
   cd "$ST"; last 3 flutter pub get; last 3 flutter test test/widget_test.dart
-  flutter test -h 2>&1 | grep -A3 -- "--concurrency" || true
 }
-summ() { # SIDE LABEL WALL: medians of the 60 tests of the run just made
+summ() { # SIDE LABEL WALL RC: medians of the tests of the run just made
   python3 - "$@" "$T" "$W" <<'Q' | say
 import glob, json, re, statistics as st, sys
-side, label, wall, T, W = sys.argv[1:6]
+side, label, wall, rc, T, W = sys.argv[1:7]
 def med(v): return f"{st.median(v):.0f}" if v else "-"
 def iqr(v): return f"{st.quantiles(v, n=4)[0]:.0f}-{st.quantiles(v, n=4)[2]:.0f}" if len(v) > 3 else "-"
-p, g, x = [], [], []
+p, g, p2, x = [], [], [], []
 logs = glob.glob(f"{W}/bazel-testlogs/g_*/test.log") if side == "rules" else [f"{T}/stock-{label}.log"]
 for f in logs:
-    for m in re.finditer(r"rdf-phase g_\d+ pump=(\d+) golden=(\d+)", open(f, errors="replace").read()): p.append(int(m[1]) / 1e3); g.append(int(m[2]) / 1e3)
+    for m in re.finditer(r"rdf-phase g_\d+ pump=(\d+) golden=(\d+) pump2=(\d+)", open(f, errors="replace").read()):
+        p.append(int(m[1]) / 1e3); g.append(int(m[2]) / 1e3); p2.append(int(m[3]) / 1e3)
 if side == "rules":
     for f in glob.glob(f"{W}/bazel-testlogs/g_*/test.xml"):
         for tag in re.findall(r"<testcase[^>]*>", open(f).read()):
@@ -44,53 +50,129 @@ if side == "rules":
             if a.get("name", "").startswith("golden") and "time" in a: x.append(float(a["time"]) * 1e3)
 else:
     d = {}
-    for l in open(f"{T}/stock-{label}.json"):
-        e = json.loads(l)
-        if e.get("type") == "testStart": d[e["test"]["id"]] = [e["time"], e["test"]["name"]]
-        if e.get("type") == "testDone" and e["testID"] in d and not e.get("hidden"): d[e["testID"]].append(e["time"])
+    try:
+        for l in open(f"{T}/stock-{label}.json"):
+            e = json.loads(l)
+            if e.get("type") == "testStart": d[e["test"]["id"]] = [e["time"], e["test"]["name"]]
+            if e.get("type") == "testDone" and e["testID"] in d and not e.get("hidden"): d[e["testID"]].append(e["time"])
+    except FileNotFoundError: pass
     x = [v[2] - v[0] for v in d.values() if len(v) == 3 and v[1].startswith("golden")]
-print(f"| {side} | {label} | {wall} | {len(p)} | {med(p)} ({iqr(p)}) | {med(g)} ({iqr(g)}) | {med(x)} ({iqr(x)}) |")
+print(f"| {side} | {label} | {wall} | {rc} | {len(p)} | {med(p)} ({iqr(p)}) | {med(g)} ({iqr(g)}) | {med(p2)} ({iqr(p2)}) | {med(x)} ({iqr(x)}) |")
+json.dump({"side": side, "label": label, "wall": wall, "rc": rc, "pump": p, "golden": g, "pump2": p2, "case": x}, open(f"{T}/arm-{side}-{label}.json", "w"))
 Q
 }
-stock_run() { # LABEL [ARGS...]
-  local label="$1" t rc=0 w; shift; cd "$ST"
-  t=$(now); flutter test --reporter expanded --file-reporter "json:$T/stock-$label.json" "$@" test/g > "$T/stock-$label.log" 2>&1 || rc=$?; w=$(since "$t")
-  [ "$rc" = 0 ] || { tail -40 "$T/stock-$label.log"; return 1; }
-  summ stock "$label" "$w"
+stock_run() { # LABEL MODE [ARGS...]
+  local label="$1" t rc=0 w; echo "$2" > "$K/mode"; shift 2; cd "$ST"
+  t=$(now); flutter test --concurrency=1 --reporter expanded --file-reporter "json:$T/stock-$label.json" "$@" test/g > "$T/stock-$label.log" 2>&1 || rc=$?; w=$(since "$t")
+  [ "$rc" = 0 ] || { echo "stock $label failed ($rc):"; grep -E "FAIL|Error|error:|Exception" "$T/stock-$label.log" | head -20 || true; tail -30 "$T/stock-$label.log"; cp "$T/stock-$label.log" "$O/"; }
+  summ stock "$label" "$w" "$rc"
 }
-rules_run() { # LABEL [ARGS...]
-  local label="$1" t rc=0 w; shift; cd "$W"
-  t=$(now); bazel test $BZ --profile="$O/rules-$label.json.gz" "$@" //:goldens > "$T/rules-$label.log" 2>&1 || rc=$?; w=$(since "$t")
-  [ "$rc" = 0 ] || { tail -40 "$T/rules-$label.log"; return 1; }
-  summ rules "$label" "$w"
+rules_run() { # LABEL MODE [ARGS...]
+  local label="$1" t rc=0 w; echo "$2" > "$K/mode"; shift 2; cd "$W"
+  t=$(now); bazel test $BZ --nocache_test_results --local_test_jobs=1 "$@" //:goldens > "$T/rules-$label.log" 2>&1 || rc=$?; w=$(since "$t")
+  [ "$rc" = 0 ] || { echo "rules $label failed ($rc):"; tail -40 "$T/rules-$label.log"; cp "$T/rules-$label.log" "$O/"; f=$(ls "$W"/bazel-testlogs/g_*/test.log 2> /dev/null | head -1); [ -z "$f" ] || tail -40 "$f"; }
+  summ rules "$label" "$w" "$rc"
 }
 first() {
-  echo "| side | run | wall s | tests | pumpWidget ms (IQR) | matchesGoldenFile ms (IQR) | test case ms (IQR) |" | say
-  echo "|---|---|---|---|---|---|---|" | say
-  stock_run update --update-goldens
+  cd "$ST"; last 3 flutter test --update-goldens test/g
   mkdir -p "$W/test/g/goldens"; cp "$ST"/test/g/goldens/*.png "$W/test/g/goldens/"
-  rules_run first
+  cd "$W"; last 3 bazel test $BZ //:goldens
 }
-jobs() {
-  local r j order
+install_shim() { # SIDE PATH
+  local p="$2"; chmod u+w "$(dirname "$p")" "$p" 2> /dev/null || true
+  [ -e "$p.real" ] || mv "$p" "$p.real"
+  sed -e "s#@SIDE@#$1#" -e "s#@REAL@#$p.real#" -e "s#@K@#$K#" -e "s#@ST@#$ST#" "$L/tester_shim.sh" > "$p"; chmod +x "$p"
+  echo "shim $1: $p ($(sha256sum "$p.real" | cut -c1-16), $(stat -c %s "$p.real") B)"
+}
+shims() {
+  local p rt
+  install_shim stock "$F/bin/cache/artifacts/engine/linux-x64/flutter_tester"
+  cd "$W"; rt=$(find -L bazel-bin/g_000.runfiles -name flutter_tester 2> /dev/null | head -3 | while read -r p; do readlink -f "$p"; done | sort -u)
+  [ -n "$rt" ] || rt=$(find -L "$(bazel info output_base)/external" -maxdepth 9 -name flutter_tester -type f 2> /dev/null | sort -u)
+  echo "rules' tester: $rt"; [ -n "$rt" ] || { echo "no flutter_tester of the rules found"; return 1; }
+  for p in $rt; do install_shim rules "$p"; done
+  echo "#### the two flutter_tester binaries" | say
+  sha256sum "$F/bin/cache/artifacts/engine/linux-x64/flutter_tester.real" $(for p in $rt; do echo "$p.real"; done) | sed "s#$T#\$T#; s#^#    #" | say
+  echo "| side | run | wall s | rc | tests | pumpWidget ms (IQR) | matchesGoldenFile ms (IQR) | 2nd pumpWidget ms (IQR) | test case ms (IQR) |" | say
+  echo "|---|---|---|---|---|---|---|---|---|" | say
+  stock_run capture capture; rules_run capture capture
+  echo "calls: $(wc -l < "$K/calls.log"); kernels: stock $(ls "$K/stock" | grep -c dill) rules $(ls "$K/rules" | grep -c dill)"
+  ls -la "$K/stock" | head -5; ls -la "$K/rules" | head -5
+}
+kernels() {
+  echo "#### the two test kernels of g_000 (kinfo.py)" | say
+  python3 "$L/kinfo.py" "$K/rules/g_000_test.dill" "$K/stock/g_000_test.dill" --json "$O/kinfo.json" > "$T/kinfo.txt" || true
+  head -2 "$T/kinfo.txt" | say
+  python3 - "$O/kinfo.json" <<'Q' | say
+import json, sys
+from collections import Counter
+for r in json.load(open(sys.argv[1])):
+    c = r["components"]; libs = sum(x["libraries"] for x in c); md = Counter()
+    for x in c:
+        for t, n in x["metadata"].items(): md[t] += n
+    big = ", ".join("%s B/%d libs" % (format(x["bytes"], ","), x["libraries"]) for x in sorted(c, key=lambda x: -x["bytes"])[:3])
+    name = "/".join(r["path"].split("/")[-2:]); tracked = sum(x["tracked"] for x in c)
+    mds = ", ".join("%s %d" % (t, n) for t, n in md.items()); darts = sum(1 for x in c for u in x["libs"] if u.startswith("dart:"))
+    print(f"| {name} | {r['bytes']:,} | {len(c)} components | {libs} libraries | tracked in {tracked} | largest {big} | {mds} | dart: libs {darts} |")
+Q
+  sed -n '3,$p' "$T/kinfo.txt" | grep -v "^| " | cut -c1-3000 | say || true
+  echo "all kernels: rules $(du -sb "$K/rules" | cut -f1) B in $(ls "$K/rules"/*.dill | wc -l), stock $(du -sb "$K/stock" | cut -f1) B in $(ls "$K/stock"/*.dill | wc -l)" | say
+  echo "#### the two command lines of g_000 (paths shortened)" | say
+  local s
+  for s in stock rules; do
+    echo "$s argv:" | say
+    sed -n '1,/^---$/p' "$K/$s/g_000_test.cmd" | grep -v '^---$' | sed -e "s#$T#\$T#g" -e 's#/home/runner/.cache/bazel/[^ ]*/execroot#<execroot>#' -e 's#^#    #' | say
+  done
+  python3 - "$K/stock/g_000_test.cmd" "$K/rules/g_000_test.cmd" "$T" <<'Q' | say
+import sys
+def env(p):
+    s = open(p).read().split("\n---\n", 1)[1]; d = {}
+    for l in s.splitlines():
+        if "=" in l: k, v = l.split("=", 1); d[k] = v
+    return d
+a, b, T = env(sys.argv[1]), env(sys.argv[2]), sys.argv[3]
+print("environment only under stock:", ", ".join(f"{k}={a[k].replace(T, '$T')[:120]}" for k in sorted(set(a) - set(b))))
+print("\nenvironment only under the rules:", ", ".join(f"{k}={b[k].replace(T, '$T')[:120]}" for k in sorted(set(b) - set(a)) if not k.startswith(("TEST_", "BAZEL", "RUNFILES", "JAVA_RUNFILES", "PYTHON_RUNFILES"))))
+print("\ndiffering values:", ", ".join(f"{k}: {a[k].replace(T, '$T')[:80]} | {b[k].replace(T, '$T')[:80]}" for k in sorted(set(a) & set(b)) if a[k] != b[k]))
+Q
+  echo "stock fonts.conf:"; cat "$K/fonts.conf" 2> /dev/null | sed "s#$T#\$T#g" | say || echo "none"
+}
+arms() {
+  local r a order
+  echo "| side | run | wall s | rc | tests | pumpWidget ms (IQR) | matchesGoldenFile ms (IQR) | 2nd pumpWidget ms (IQR) | test case ms (IQR) |" | say
+  echo "|---|---|---|---|---|---|---|---|---|" | say
   for r in 1 2; do
-    [ $r = 1 ] && order="1 2 4" || order="4 2 1"
-    for j in $order; do
-      rules_run "j$j-r$r" --nocache_test_results --local_test_jobs=$j
-      stock_run "c$j-r$r" --concurrency=$j
+    [ $r = 1 ] && order="R0 S0 Rxk Sxk Rfc Snofc Sntw" || order="Sntw Snofc Rfc Sxk Rxk S0 R0"
+    for a in $order; do
+      case $a in
+        R0) rules_run "plain-r$r" plain ;;
+        S0) stock_run "plain-r$r" plain ;;
+        Rxk) rules_run "stock-kernel-r$r" xk ;;
+        Sxk) stock_run "rules-kernel-r$r" xk ;;
+        Rfc) rules_run "fontconfig-r$r" fc ;;
+        Snofc) stock_run "no-fontconfig-r$r" nofc ;;
+        Sntw) stock_run "no-track-r$r" plain --no-track-widget-creation ;;
+      esac
     done
   done
-  python3 - "$O" <<'Q' | say
-import glob, gzip, json, statistics as st, sys
-print("\n| rules run | TestRunner actions | mean s | median s | sum s |\n|---|---|---|---|---|")
-for f in sorted(glob.glob(sys.argv[1] + "/rules-j*.json.gz")):
-    d = [e["dur"] / 1e6 for e in json.load(gzip.open(f))["traceEvents"] if e.get("ph") == "X" and e.get("cat") == "action processing" and (e.get("args", {}).get("mnemonic") == "TestRunner")]
-    if d: print(f"| {f.split('/')[-1][6:-8]} | {len(d)} | {st.mean(d):.2f} | {st.median(d):.2f} | {sum(d):.1f} |")
+  python3 - "$T" <<'Q' | say
+import glob, json, statistics as st, sys
+d = {}
+for f in glob.glob(sys.argv[1] + "/arm-*.json"):
+    j = json.load(open(f)); k = (j["side"], j["label"].rsplit("-r", 1)[0])
+    if k[1] == "capture": continue
+    for m in ("pump", "golden", "pump2", "case"): d.setdefault(k, {}).setdefault(m, []).extend(j[m])
+print("\n| harness | run (both rounds) | n | pumpWidget ms | matchesGoldenFile ms | 2nd pumpWidget ms | test case ms |\n|---|---|---|---|---|---|---|")
+for k in sorted(d):
+    v = d[k]; md = lambda m: f"{st.median(v[m]):.1f}" if v[m] else "-"
+    print(f"| {k[0]} | {k[1]} | {len(v['pump'])} | {md('pump')} | {md('golden')} | {md('pump2')} | {md('case')} |")
 Q
 }
 smoke check
 section setup setup
 section first first setup
-section jobs jobs first
+section shims shims first
+section kernels kernels shims
+section arms arms shims
 (cd "$W" && bazel shutdown) || true
 finish
