@@ -286,4 +286,5 @@ plugin it cannot build still loads, so `bazel run //:apple_pin` runs to write it
   generated text, above),
   `ios/Flutter/Flutter.podspec`, and on the first run its build phases into `Runner.xcodeproj`.
 - Not tried: CocoaPods plugins named in a Podfile (`plugin 'cocoapods-…'`), private spec repositories
-  (they need credentials in the container), `use_modular_headers!`, macOS desktop (`macos/Podfile`).
+  (they need credentials in the container), `use_modular_headers!`, macOS desktop (`macos/Podfile`): the model
+  for macOS plugins is experimental ([API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).

@@ -15,6 +15,8 @@
 
 Bazel rule set for building Dart applications and libraries.
 
+> **API stability.** What is public, how a name is deprecated, and what is experimental: [API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md).
+
 ## Installation
 
 `ai_rules_dart` is released from [`Mivr/ai_rules_dart`](https://github.com/Mivr/ai_rules_dart), the repository that holds `rules_dart` and `rules_flutter`, each with its own tags and releases (`rules_dart-v<version>`). The notes of a release carry the block to paste, with the archive's real `integrity` hash, so every downloaded byte is verified. Add to your `MODULE.bazel`:
@@ -1213,6 +1215,9 @@ dart_wasm_binary(
 ```
 
 ### Recorded uses and link hooks
+
+Experimental: `dart_link_hook` may change in a minor release (see the
+[API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
 
 A package can ship a `hook/link.dart` that decides what to include from how the
 program uses the package: the compiler records each constant instance of a

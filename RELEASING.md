@@ -19,6 +19,10 @@ be newer than its baseline in `.github/release.json` (`v0.28.3`, `v0.30.2`), whi
 before the modules moved here; after that the module's own tags count. A tag whose release the gate refused stays
 used: `rules_dart-v0.29.1` is the next number, never `v0.29.0` again.
 
+From 1.0.0 the number follows [docs/API-STABILITY.md](docs/API-STABILITY.md): a release with a breaking change is a
+major release, and a deprecated name is removed only in one. The notes of every release end with a link to that page
+(the `footer` of each module's `cliff.toml`), and `docs/public-api.md` between two tags shows what the API gained or lost.
+
 ## Off until the owner turns it on
 
 Every job that tags, releases or publishes runs only when the repository variable `RELEASES_ENABLED` is `true`

@@ -913,7 +913,7 @@ FLUTTER_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
         default = True,
     ),
     "link_hook_assets": attr.string_list(
-        doc = "Data assets the packages' link hooks emit, each " +
+        doc = "Experimental. Data assets the packages' link hooks emit, each " +
               "`package:<package>/<name>`. In a release or profile build " +
               "the compiler records the uses of `@RecordUse` classes " +
               "(`--recorded-uses`), each listed package's `hook/link.dart` " +

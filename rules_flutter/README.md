@@ -15,7 +15,7 @@
 
 Bazel rules for building Flutter apps.
 
-> **Status: alpha.** It works today, but the public API may still change. Feedback and contributions are welcome.
+> **Status: alpha until 1.0.0.** It works today, but the public API may still change; from 1.0.0 it follows the [API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md). Feedback and contributions are welcome.
 
 rules_flutter compiles Dart to kernel or AOT native code, bundles assets, and packages the result for macOS, iOS, Android, Linux, Windows, and the web. It builds on [ai_rules_dart](https://github.com/Mivr/ai_rules_dart) for Dart compilation and hands platform packaging to the rulesets that already do it well: `rules_apple`, `rules_android`, and friends. For development, `flutter_dev` builds the app with Bazel and hands it to the stock `flutter` tool, which gives you hot reload, hot restart, DevTools, the IDE debuggers and its `--machine` protocol; a debug agent package lets a script drive the running app through that protocol.
 
@@ -739,6 +739,7 @@ A debug app then has `Runner.app/flutter_assets/...` at its root. An AOT
 
 #### Add-to-app xcframeworks
 
+Experimental (see the [API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
 `flutter_ios_xcframeworks` produces the xcframework set Flutter's add-to-app
 docs ask an existing Xcode project to link, without building an
 `ios_application` with Bazel:
@@ -1171,6 +1172,7 @@ ABI: the AOT library, the native libraries of the Dart graph and `flutter_assets
 
 #### Android library (AAR) for a native host app
 
+Experimental (see the [API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
 `flutter_android_aar` packages a `flutter_application` as an Android library, for a native Android
 app that embeds a Flutter module (add-to-app). The archive is made by one action over declared
 inputs.
@@ -1583,7 +1585,7 @@ flutter_application(
 | `extra_gen_snapshot_options` | Extra flags for `gen_snapshot`: only the allow-list in `flutter/private/flutter_aot_compile.bzl`. Set `analyze_size = True` on the app target to get the size JSON instead of passing `--print-instructions-sizes-to`. `--no-obfuscate` fails with `obfuscate = True` and `--no-dwarf-stack-traces` fails with `split_debug_info = True`. |
 | `track_widget_creation` | Record widget creation locations for the DevTools inspector and the stock tool's hot reload. Default `True`, as in stock `flutter`; applies to debug and profile builds, never to release. |
 | `tree_shake_icons` | Keep only the icon glyphs the app uses, in release and profile builds. Default `True`. |
-| `link_hook_assets` | The data assets packages' link hooks emit, each `package:<package>/<name>`. See [Link hooks](#link-hooks). |
+| `link_hook_assets` | Experimental. The data assets packages' link hooks emit, each `package:<package>/<name>`. See [Link hooks](#link-hooks). |
 | `min_os_version` | Minimum Apple deployment target, passed to `gen_snapshot` as `--macho-min-os-version`. |
 
 **Obfuscated releases.** `obfuscate` renames Dart identifiers and forces `--strip`, so pair it with `split_debug_info` to keep the symbols for deobfuscation. `gen_snapshot` also writes an obfuscation map next to the snapshot; fetch it with `bazel build :my_app --output_groups=obfuscation_map` (or read `FlutterApplicationInfo.obfuscation_map`). For an Android build, `<name>_debug_info` (`.symbols`) and `<name>_obfuscation_map` of a profile or release `flutter_android_app` hold the files of the build that ships in the APK, per ABI. `extra_gen_snapshot_options` is an allow-list: only flags that read or write no file and change neither the snapshot kind, outputs, target nor debugging info. `--save-obfuscation-map` and `--save-debugging-info` fail analysis — use `obfuscate` and `split_debug_info` instead; `--print-instructions-sizes-to` fails analysis — use `analyze_size = True` instead — and `--no-strip` fails with `obfuscate`.
@@ -2224,7 +2226,8 @@ Bazel builds the app; the stock `flutter` tool installs, launches, reloads, rest
 package config and the links to generated sources that the stock tool and the IDE read, and runs
 `flutter run --use-application-binary` or `flutter attach`. Every option other than `--bazel*` is
 the stock tool's, so `-d`, `--machine`, `--dart-define` and the IDE plugins work as with
-`flutter run`.
+`flutter run`. On iOS and macOS, and with Windows and Linux targets, `flutter_dev` is experimental: it may change in
+a minor release ([API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
 
 ```sh
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_android -d emulator-5554

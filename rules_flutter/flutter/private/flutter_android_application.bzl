@@ -413,7 +413,7 @@ and `application` to the matching `//flutter/platforms` target, packages
     toolchains = [
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
-    doc = """Packages a `flutter_application` as an Android library (AAR) for a native host app.
+    doc = """Experimental. Packages a `flutter_application` as an Android library (AAR) for a native host app.
 
 Emits `<name>.aar` holding `jni/<abi>/libapp.so` (the AOT-compiled Dart library for
 `android_abi`), `assets/flutter_assets/`, an `AndroidManifest.xml` with `package_name`,

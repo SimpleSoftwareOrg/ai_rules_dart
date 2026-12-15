@@ -46,6 +46,15 @@ To run every hook without installing anything beyond Bazel:
 bazel run @multitool//tools/prek -- -C "$PWD" run --all-files
 ```
 
+## Changing the public API
+
+What is public, and how a public name is deprecated and removed, is in
+[docs/API-STABILITY.md](../docs/API-STABILITY.md) at the repository root. A change that adds, removes or renames a
+public name, attribute, field, flag or Gazelle directive also updates the generated list: run
+`python3 -I docs/public_api_test.py --update` from the repository root and commit `docs/public-api.md` (the
+`public-api-list` hook fails until you do). Start the doc text of an experimental part with "Experimental." and of a
+deprecated one with "Deprecated.", naming the replacement.
+
 ## Commit messages
 
 Commits follow the conventional-commit format and the `Changelog:` trailer
