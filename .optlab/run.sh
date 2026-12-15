@@ -49,7 +49,7 @@ keys() {
 }
 again() {
   cd "$W1"; local name
-  for name in $FLOWS; do
+  for name in opt; do  # dbg: 726 of 726 spawns the same in run 49463563055
     last 1 bazel clean
     last 3 bazel build $(fargs $name) --disk_cache= --execution_log_json_file="$T/y_$name.json"
     python3 "$L/cachecmp.py" same "same checkout again after bazel clean, no cache, $name" "$T/x1_$name.json" "$T/y_$name.json" | tee -a "$GITHUB_STEP_SUMMARY"

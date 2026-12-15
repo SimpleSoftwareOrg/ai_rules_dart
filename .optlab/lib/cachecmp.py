@@ -96,4 +96,5 @@ def same(title, f1, f2):
     print()
 
 
-{"keys": keys, "same": same}[sys.argv[1]](*sys.argv[2:])
+if __name__ == "__main__":
+    {"keys": keys, "same": same}[sys.argv[1]](*sys.argv[2:])
