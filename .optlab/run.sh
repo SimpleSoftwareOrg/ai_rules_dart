@@ -28,10 +28,7 @@ traced() { # WS NAME then bazel command lines separated by ';'
   local ws=$1 n=$2 cmds=$3 pid spid c
   cd "$ws"
   pid=$(bazel info server_pid 2> /dev/null)
-  # every thread of the server: a spawn from a thread strace is not attached to is not followed
-  local pargs=(); for t in /proc/"$pid"/task/*; do pargs+=(-p "${t##*/}"); done
-  echo "attaching to ${#pargs[@]} / 2 threads of $pid"
-  sudo strace -f -v -qq -s 4096 -e trace="$TR" -o "$T/$n.trace" "${pargs[@]}" & spid=$!
+  sudo strace -f -v -qq -s 4096 -e trace="$TR" -o "$T/$n.trace" -p "$pid" & spid=$!
   sleep 3
   IFS=';' read -r -a parts <<< "$cmds"
   for c in "${parts[@]}"; do
