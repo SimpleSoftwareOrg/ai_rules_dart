@@ -28,11 +28,13 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 // ignore: avoid_relative_lib_imports, reason: compiled in place through `srcs`.
 import '../../guard/lib/directive_guard.dart';
 import 'kernel_module_import_check.dart';
-import 'lib/worker_protocol.dart' show expandParamFiles;
+import 'lib/worker_protocol.dart' show WorkerRequest, expandParamFiles;
+import 'lib/worker_serve.dart';
 
 export 'kernel_module_import_check.dart';
 
@@ -177,30 +179,50 @@ ImportCheckRequest _request(ImportCheckArgs args) {
   return (label: args.label, allowedPackages: args.packages, sources: sources);
 }
 
-/// Runs the check over [argv], whose `@<params>` arguments are expanded.
+/// Runs the check over [argv], whose `@<params>` arguments are expanded, and
+/// writes what it found to stderr.
 int run(List<String> argv) {
+  final WorkResult result = check(argv);
+  if (result.output.isNotEmpty) stderr.writeln(result.output);
+  return result.exitCode;
+}
+
+/// Runs the check over [argv] and answers the exit code and what it found.
+WorkResult check(List<String> argv) {
   final ImportCheckArgs args;
   try {
     args = parseArgs(expandParamFiles(argv));
   } on FormatException catch (e) {
-    stderr.writeln('$_tool: ${e.message}');
-    return 64;
+    return (exitCode: 64, output: '$_tool: ${e.message}');
   } on FileSystemException catch (e) {
-    stderr.writeln('$_tool: cannot read ${e.path}: ${e.message}');
-    return 64;
+    return (
+      exitCode: 64,
+      output: '$_tool: cannot read ${e.path}: ${e.message}',
+    );
   }
   final ImportCheckRequest request = _request(args);
   final List<String> lines = checkDirectives(request, args.refused);
   if (lines.isNotEmpty) {
-    stderr.writeln(lines.join('\n'));
-    return 1;
+    return (exitCode: 1, output: lines.join('\n'));
   }
   final out = File(args.output);
   out.parent.createSync(recursive: true);
   out.writeAsStringSync('');
-  return 0;
+  return (exitCode: 0, output: '');
 }
 
-void main(List<String> argv) {
-  exitCode = run(argv);
+Future<void> main(List<String> argv) async {
+  if (!argv.contains('--persistent_worker')) {
+    exitCode = run(argv);
+    return;
+  }
+  await serveWorker(
+    input: stdin,
+    output: stdout,
+    maxConcurrent: 1,
+    handle: (Uint8List frame, _) async =>
+        check(WorkerRequest.read(frame).arguments),
+  );
+  await stdout.flush();
+  exit(0);
 }

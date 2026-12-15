@@ -19,6 +19,7 @@ dart_binary(
     srcs = [
         "hook_c_compiler.dart",
         "hook_file_system.dart",
+        "unused_inputs.dart",
     ],
     code_assets_from_deps = False,
     compile_mode = "aot-snapshot",
@@ -64,6 +65,18 @@ dart_test(
     deps = [
         "@ext_pub_deps//:code_assets",
         "@ext_pub_deps//:hooks",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# Which inputs of a hook action Bazel may ignore when they change.
+dart_test(
+    name = "unused_inputs_test",
+    size = "small",
+    srcs = ["unused_inputs.dart"],
+    main = "unused_inputs_test.dart",
+    deps = [
+        "@ext_pub_deps//:path",
         "@ext_pub_deps//:test",
     ],
 )

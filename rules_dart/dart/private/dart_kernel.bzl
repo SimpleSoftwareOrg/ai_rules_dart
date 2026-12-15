@@ -890,11 +890,14 @@ def _kmod_declare_outputs(ctx, output, packages, scheme, unused_inputs):
 def _name_shards(sources):
     """How many shards a module of `sources` source files writes its exported names in.
 
-    The smallest power of two at least `sources`, from 16 to 4096: a name the
-    module adds reruns a dependant only when the name's shard holds a name the
-    dependant looks up, so more shards rerun fewer dependants, and each is a
-    file of the module and an input of each dependant.
+    One below 16 sources: a file looks up tens of names, so it hits nearly every
+    shard of a few, and each shard is a file of the module and an input of each
+    dependant. From 16 sources the smallest power of two at least `sources`, up
+    to 4096: a name the module adds reruns a dependant only when the name's
+    shard holds a name the dependant looks up, so many shards rerun fewer.
     """
+    if sources < 16:
+        return 1
     shards = 16
     for _ in range(8):
         if shards >= sources or shards >= 4096:
@@ -1982,7 +1985,7 @@ def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
 
 def _lib_kernel_seed_base(ctx, name, dep_closure, kmod, package_name, own_records, target):
     """Links the shared test base dill. Returns a struct with `base_dill`, `base_keys`, `base_kmods`, and `unseeded_base_kmods`, or None."""
-    if target == "vm" and hasattr(ctx.executable, "_kernel_link") and "test" in [package_name] + [r.package_name for r in own_records]:
+    if target == "vm" and getattr(ctx.executable, "_kernel_link", None) != None and "test" in [package_name] + [r.package_name for r in own_records]:
         base_dill = ctx.actions.declare_file(name + ".base.dill")
         base_keys = ctx.actions.declare_file(name + ".base.keys")
         seeded_dep_kmods = [
