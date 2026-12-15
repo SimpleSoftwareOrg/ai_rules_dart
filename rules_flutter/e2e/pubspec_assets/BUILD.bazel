@@ -14,13 +14,24 @@ flutter_application(
     ],
 )
 
+# The app's version file (`FlutterApplicationInfo.version_file`).
+filegroup(
+    name = "app_version",
+    srcs = [":app"],
+    output_group = "version",
+)
+
 # What the bundle holds: the directory the app names in package `licensed`,
 # and that package's additional licence in NOTICES, as `flutter build bundle`
-# writes them with Flutter 3.50.
+# writes them with Flutter 3.50. And the app's version, from the pubspec or
+# `--@rules_flutter//flutter:build_number` (`EXPECTED_BUILD_NUMBER`).
 dart_test(
     name = "bundle_test",
     size = "small",
-    data = [":app"],
+    data = [
+        ":app",
+        ":app_version",
+    ],
     main = "test/bundle_test.dart",
     deps = [
         "@deps//:test",

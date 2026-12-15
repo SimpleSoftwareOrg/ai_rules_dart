@@ -21,6 +21,7 @@ reads the app's kernel; a debug build never does, so a Dart edit does not
 rerun it.
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@flutter_pub_hubs//:hubs.bzl", "PUB_HUBS", "PUB_HUBS_BY_PACKAGE")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "dart_info_no_package", "owned_package_records")
@@ -131,11 +132,13 @@ BUNDLE_ATTRS = {
     ),
     "build_name": attr.string(
         doc = "The version name, as `flutter build --build-name` takes it; by default the " +
-              "pubspec's `version`. It reaches `version.json`.",
+              "pubspec's `version`. An application's `--@rules_flutter//flutter:build_name` " +
+              "wins over it. It reaches `version.json`.",
     ),
     "build_number": attr.string(
         doc = "The build number, as `flutter build --build-number` takes it; by default " +
-              "the pubspec's. It reaches `version.json`.",
+              "the pubspec's. An application's `--@rules_flutter//flutter:build_number` " +
+              "wins over it. It reaches `version.json`.",
     ),
     "asset_transformers": attr.label_keyed_string_dict(
         doc = "Executables run for the pubspec's asset `transformers`, each to the " +
@@ -160,6 +163,86 @@ _TOOL_PLATFORMS = {
     "web": "web-javascript",
     "windows": "windows-x64",
 }
+
+# The flags of the app's version. Only application rules take them: a test
+# shares this file's bundle with them, and a test that read them would run
+# again for each new CI build number.
+APP_VERSION_FLAG_ATTRS = {
+    "_build_name_flag": attr.label(
+        doc = "The `//flutter:build_name` flag, which wins over `build_name`.",
+        default = Label("//flutter:build_name"),
+        providers = [BuildSettingInfo],
+    ),
+    "_build_number_flag": attr.label(
+        doc = "The `//flutter:build_number` flag, which wins over `build_number`.",
+        default = Label("//flutter:build_number"),
+        providers = [BuildSettingInfo],
+    ),
+}
+
+def app_version(ctx):
+    """The version name and build number of an app, as far as the build knows them.
+
+    Each is the flag of `APP_VERSION_FLAG_ATTRS` when the rule takes it and it
+    is set, else the rule's attribute. The pubspec's `version`, the last
+    source, is read only in an action (`app_version_file`).
+
+    Args:
+      ctx: The rule context; its rule has `BUNDLE_ATTRS`.
+
+    Returns:
+      `struct(build_name, build_number)`, each `""` when neither says.
+    """
+
+    def pick(name):
+        flag = getattr(ctx.attr, "_%s_flag" % name, None)
+        if flag and flag[BuildSettingInfo].value:
+            return flag[BuildSettingInfo].value
+        return getattr(ctx.attr, name, "")
+
+    return struct(build_name = pick("build_name"), build_number = pick("build_number"))
+
+def app_version_file(ctx, flutter_sdk_info, version):
+    """Writes the app's version as JSON: `{"build_name": ..., "build_number": ...}`.
+
+    A value `version` leaves empty is the pubspec's `version`, read as
+    `flutter build` reads it (`FlutterManifest.buildName`, `buildNumber`) by
+    the asset tool; `""` when the pubspec says none either. When `version`
+    has both, or the rule names no pubspec, no action reads one.
+
+    Args:
+      ctx: The rule context; its rule has `BUNDLE_ATTRS`.
+      flutter_sdk_info: The resolved `FlutterSdkInfo`.
+      version: `app_version(ctx)`.
+
+    Returns:
+      The JSON File, `<name>.version.json`.
+    """
+    out = ctx.actions.declare_file(ctx.label.name + ".version.json")
+    if (version.build_name and version.build_number) or not ctx.file.pubspec:
+        ctx.actions.write(out, json.encode({"build_name": version.build_name, "build_number": version.build_number}))
+        return out
+    tool = flutter_assets_tool_of(flutter_sdk_info, ctx.label)
+    args = ctx.actions.args()
+    args.add("--pubspec", ctx.file.pubspec)
+    if version.build_name:
+        args.add("--build-name", version.build_name)
+    if version.build_number:
+        args.add("--build-number", version.build_number)
+    args.add("--out", out)
+    _run_tool(
+        ctx,
+        tool,
+        "version",
+        args,
+        [ctx.file.pubspec],
+        [],
+        [],
+        [out],
+        "FlutterAppVersion",
+        "Reading the version of %{label}",
+    )
+    return out
 
 def _exec_root(short_path):
     """The exec-root-relative path of a source directory, from its short path."""
@@ -226,8 +309,12 @@ def _bundle_pubspec(ctx, package_name):
 def _sanitized(name):
     return "".join([c if c.isalnum() or c == "_" else "_" for c in name.elems()]).lower()
 
-def _common_args(ctx, tool, flutter_sdk_info, mode, flavor, args, inputs, extra_project_files = {}):
-    """The arguments and inputs every command shares."""
+def _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, inputs, extra_project_files = {}):
+    """The arguments and inputs every command shares.
+
+    `version` is the app's `app_version`, or None for the rule's own
+    `build_name` and `build_number`.
+    """
     package_name = getattr(ctx.attr, "package_name", "") or _sanitized(ctx.label.name)
     pubspec = _bundle_pubspec(ctx, package_name)
     project = _dir_short_path(pubspec)
@@ -238,10 +325,12 @@ def _common_args(ctx, tool, flutter_sdk_info, mode, flavor, args, inputs, extra_
     args.add("--mode", mode)
     if flavor:
         args.add("--flavor", flavor)
-    if getattr(ctx.attr, "build_name", ""):
-        args.add("--build-name", ctx.attr.build_name)
-    if getattr(ctx.attr, "build_number", ""):
-        args.add("--build-number", ctx.attr.build_number)
+    if version == None:
+        version = struct(build_name = getattr(ctx.attr, "build_name", ""), build_number = getattr(ctx.attr, "build_number", ""))
+    if version.build_name:
+        args.add("--build-name", version.build_name)
+    if version.build_number:
+        args.add("--build-number", version.build_number)
     args.add("--project-file", "pubspec.yaml=" + pubspec.path)
     inputs.append(pubspec)
     for rel in sorted(extra_project_files):
@@ -364,6 +453,7 @@ def flutter_bundle(
         target_platform,
         mode,
         flavor = None,
+        version = None,
         recorded_uses = None,
         data_assets = None,
         native_assets_manifest = None,
@@ -377,6 +467,8 @@ def flutter_bundle(
       target_platform: `android`, `ios`, `linux`, `macos`, `windows` or `tester`.
       mode: `debug`, `profile` or `release`.
       flavor: The flavor, or None.
+      version: The app's `app_version`, which reaches `version.json`; None
+        for the rule's own `build_name` and `build_number`.
       recorded_uses: What the icon tree shaker reads in release and profile,
         by the line's `icon_tree_shaker`: the File the AOT compile recorded
         the app's uses to, or the app's kernel; unused in debug.
@@ -395,7 +487,7 @@ def flutter_bundle(
     inputs = []
     args.add("--out", output_dir.path)
     args.add("--platform", _TOOL_PLATFORMS[target_platform])
-    package_files, tools = _common_args(ctx, tool, flutter_sdk_info, mode, flavor, args, inputs)
+    package_files, tools = _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, inputs)
     transitive = [package_files] + _icon_tree_shaking(ctx, flutter_sdk_info, mode, recorded_uses != None, recorded_uses, args, inputs)
     if data_assets:
         # lint-allow: depset-flatten each hook data asset's file is an input and its package and name an argument; a link hook yields a handful
@@ -429,6 +521,7 @@ def flutter_web_bundle(
         web_build,
         web_sdk_files,
         flavor = None,
+        version = None,
         shake_icons = False,
         icon_kernel = None,
         base_href = None,
@@ -455,6 +548,8 @@ def flutter_web_bundle(
       web_sdk_files: The Flutter web SDK's files (`flutter_js/flutter.js`,
         `canvaskit/...`).
       flavor: The flavor, or None.
+      version: The app's `app_version`, which reaches `version.json`; None
+        for the rule's own `build_name` and `build_number`.
       shake_icons: Whether the icon fonts are shaken in release and profile,
         from the uses the web compilers recorded (they are among `web_build`)
         or, on a line whose shaker reads the kernel, from `icon_kernel`.
@@ -506,7 +601,7 @@ def flutter_web_bundle(
     if dev_bootstrap:
         args.add("--dev-bootstrap", dev_bootstrap.path)
         outputs.append(dev_bootstrap)
-    package_files, tools = _common_args(ctx, tool, flutter_sdk_info, mode, flavor, args, inputs, extra_project_files)
+    package_files, tools = _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, inputs, extra_project_files)
     transitive = [package_files] + _icon_tree_shaking(ctx, flutter_sdk_info, mode, shake_icons, icon_kernel, args, inputs)
     args.add("--sdk", "packages/flutter_tools/lib/src/web/file_generators/js/flutter_service_worker.js=" + tool.service_worker.path)
     inputs.append(tool.service_worker)

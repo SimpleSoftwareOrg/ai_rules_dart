@@ -19,10 +19,6 @@ load(
     "runfiles_path",
 )
 load(
-    "//flutter:providers.bzl",
-    "FlutterApplicationInfo",
-)
-load(
     "//flutter/private:app_entrypoint.bzl",
     "app_main_location",
 )
@@ -34,6 +30,8 @@ load(
     "KERNEL_COMPILE_ATTRS",
     "PLATFORM_CONSTRAINT_ATTRS",
 )
+load("//flutter/private:flutter_application.bzl", "flutter_application_info")
+load("//flutter/private:flutter_bundle.bzl", "app_version", "app_version_file")
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
 load(
     "//flutter/private:flutter_integration_android_app.bzl",
@@ -128,6 +126,9 @@ def _android_integration_app_providers(ctx, setup, sources, native_assets, kerne
         The provider list.
     """
     native_libs = integration_test_native_libs(ctx)
+
+    # A test app: its version is its own attributes' or its pubspec's, never the flags'.
+    version = app_version(ctx)
     default_files = [
         assets,
         sources.package_config.config_file,
@@ -139,17 +140,21 @@ def _android_integration_app_providers(ctx, setup, sources, native_assets, kerne
         default_files.append(kernel_dill)
     return [
         DefaultInfo(files = depset(default_files)),
-        FlutterApplicationInfo(
+        flutter_application_info(
+            ctx,
+            setup.sdk,
+            mode = setup.mode,
+            version = version,
+            version_file = app_version_file(ctx, setup.sdk, version),
+            debug_info = None,
             aot_output = aot_output,
             aot_strip = setup.strip if aot_output != None else False,
             kernel_dill = kernel_dill if setup.is_debug else None,
             flutter_assets = assets,
-            icu_data = setup.sdk.icu_data,
             native_libs = native_libs,
-            is_debug = setup.is_debug,
             package_config = sources.package_config.config_file,
             native_assets_manifest = native_assets.manifest,
-            bundled_code_assets = native_assets.bundled,
+            bundled_code_assets = native_assets.bundled_code_assets,
             bundled_data_assets = native_assets.data_assets,
             apple_privacy_manifests = sources.plugins.apple_privacy_manifests,
             plugins = sources.plugins.all_plugins,

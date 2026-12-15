@@ -23,7 +23,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 # buildifier: disable=bzl-visibility
 load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_import_support")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterDarwinFrameworkInfo")
-load("//flutter/private:code_assets.bzl", "native_asset_framework_name")
+load("//flutter/private:code_assets.bzl", "apple_code_asset_libraries", "native_asset_framework_name")
 load("//flutter/private:constants.bzl", "IOS_MINIMUM_OS_VERSION")
 
 visibility(["//flutter/..."])
@@ -524,7 +524,7 @@ def _flutter_ios_native_frameworks_impl(ctx):
     native-assets manifest records (see code_assets.bzl).
     """
     app_info = ctx.attr.application[FlutterApplicationInfo]
-    dylibs = list(app_info.native_libs) + app_info.bundled_code_assets
+    dylibs = list(app_info.native_libs) + apple_code_asset_libraries(ctx.label, app_info)
     minimum_os_version = ctx.attr.minimum_os_version
     is_device = apple_support.target_environment_from_rule_ctx(ctx) == "device"
     vtool_platform = "ios" if is_device else "iossim"

@@ -41,7 +41,7 @@ load(
     "resolve_exec_dart_vm",
     "resolve_flutter_sdk_info",
 )
-load("//flutter/private:flutter_bundle.bzl", "BUNDLE_ATTRS", write_web_bundle = "flutter_web_bundle")
+load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
 load("//flutter/private:flutter_kernel_module.bzl", "MODULAR_KERNEL_ATTRS", "flutter_kernel_module_aspect")
 load(
@@ -408,6 +408,7 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
         flutter_sdk_info,
         tool_dir,
         mode = build.mode,
+        version = app_version(ctx),
         web_build = program.compile_outputs + program.dart2js_dirs,
         # lint-allow: depset-flatten only flutter.js and the renderer are picked out of the web SDK's files by path, which Args cannot do for inputs
         web_sdk_files = ctx.attr._web_sdk[DefaultInfo].files.to_list() if ctx.attr._web_sdk else [],
@@ -693,7 +694,7 @@ _WEB_APPLICATION_ATTRS["deps"] = attr.label_list(
     providers = [DartInfo],
     aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
 )
-_WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS | LAYERING_CHECK_ATTRS | BUNDLE_ATTRS)
+_WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS | LAYERING_CHECK_ATTRS | BUNDLE_ATTRS | APP_VERSION_FLAG_ATTRS)
 
 # Reaches the analysis closure only — see `analyzable_info` in the impl. No
 # BUILD file names it and no compile action's inputs change.

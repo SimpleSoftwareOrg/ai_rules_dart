@@ -155,11 +155,12 @@ def _flutter_android_bundle_impl(ctx):
         ))
     flutter_assets = app_info.flutter_assets
     app_assets = flutter_assets
-    native_libs = list(app_info.native_libs)
+    code_assets = app_info.bundled_code_assets
+    native_libs = list(app_info.native_libs) + code_assets.libraries
 
-    # The code assets' bundle directories (build hooks, `flutter_native_asset`): their libraries
+    # The code assets' bundle directory (build hooks, `flutter_native_asset`): its libraries
     # are packaged under `lib/<abi>/` with the app's other native libraries.
-    code_asset_dirs = list(app_info.bundled_code_assets)
+    code_asset_dirs = [code_assets.directory] if code_assets.directory else []
 
     kernel_dill = app_info.kernel_dill
 

@@ -7,9 +7,10 @@
 // with its package config, an `Environment` and the context globals) out of
 // the files the action declares, and calls it.
 //
-// Usage: flutter_assets_tool <assets|web|gen-l10n> @<params file>
+// Usage: flutter_assets_tool <assets|web|gen-l10n|version> @<params file>
 //
-// The params file holds one option per line; see `_parser` for the options.
+// The params file holds one option per line; see `_parser` for the options
+// (and `_versionParser` for those of `version`).
 
 import 'dart:async';
 import 'dart:convert';
@@ -43,6 +44,7 @@ import 'package:flutter_tools/src/build_system/targets/web.dart';
 import 'package:flutter_tools/src/cache.dart';
 import 'package:flutter_tools/src/dart/package_map.dart';
 import 'package:flutter_tools/src/devfs.dart';
+import 'package:flutter_tools/src/flutter_manifest.dart';
 import 'package:flutter_tools/src/git.dart';
 import 'package:flutter_tools/src/isolated/native_assets/dart_hook_result.dart';
 import 'package:flutter_tools/src/isolated/native_assets/native_assets.dart'
@@ -132,15 +134,27 @@ ArgParser get _parser => ArgParser()
   ..addFlag('use-local-canvaskit')
   ..addFlag('verbose');
 
+// The options of `version`, which reads only the pubspec.
+ArgParser get _versionParser => ArgParser()
+  ..addOption('pubspec')
+  ..addOption('build-name')
+  ..addOption('build-number')
+  ..addOption('out', mandatory: true);
+
 Future<void> main(List<String> argv) async {
   if (argv.isEmpty ||
-      !const <String>{'assets', 'web', 'gen-l10n'}.contains(argv.first)) {
+      !const <String>{
+        'assets',
+        'web',
+        'gen-l10n',
+        'version',
+      }.contains(argv.first)) {
     io.stderr.writeln(
-      'usage: flutter_assets_tool <assets|web|gen-l10n> @<params file>',
+      'usage: flutter_assets_tool <assets|web|gen-l10n|version> @<params file>',
     );
     io.exit(64);
   }
-  final ArgResults args = _parser.parse(<String>[
+  final options = <String>[
     for (final String arg in argv.skip(1))
       if (arg.startsWith('@'))
         ...io.File(arg.substring(1))
@@ -148,11 +162,48 @@ Future<void> main(List<String> argv) async {
             .where((String l) => l.isNotEmpty)
       else
         arg,
-  ]);
-  final int code = await _run(argv.first, args);
+  ];
+  final int code = argv.first == 'version'
+      ? _version(_versionParser.parse(options))
+      : await _run(argv.first, _parser.parse(options));
   await io.stdout.flush();
   await io.stderr.flush();
   io.exit(code);
+}
+
+/// Writes the app's version, `{"build_name": ..., "build_number": ...}`:
+/// `--build-name` and `--build-number` when given, else what `flutter build`
+/// takes from the pubspec's `version` (`FlutterManifest.buildName` and
+/// `buildNumber`). A value none of them gives is an empty text.
+int _version(ArgResults args) {
+  String? buildName = args.option('build-name');
+  String? buildNumber = args.option('build-number');
+  final String? pubspec = args.option('pubspec');
+  if (pubspec != null && (buildName == null || buildNumber == null)) {
+    const Platform platform = LocalPlatform();
+    final logger = StdoutLogger(
+      terminal: AnsiTerminal(stdio: Stdio(), platform: platform),
+      stdio: Stdio(),
+      outputPreferences: OutputPreferences(wrapText: false),
+    );
+    final FlutterManifest? manifest = FlutterManifest.createFromString(
+      io.File(pubspec).readAsStringSync(),
+      logger: logger,
+    );
+    if (manifest == null) {
+      logger.printError('$pubspec is not a valid pubspec');
+      return 1;
+    }
+    buildName ??= manifest.buildName;
+    buildNumber ??= manifest.buildNumber;
+  }
+  io.File(args.option('out')!).writeAsStringSync(
+    jsonEncode(<String, String>{
+      'build_name': buildName ?? '',
+      'build_number': buildNumber ?? '',
+    }),
+  );
+  return 0;
 }
 
 /// The action's working directory. The tool reads the current directory as

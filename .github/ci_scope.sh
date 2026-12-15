@@ -103,9 +103,11 @@ inert_dart() {
 # workflows cannot change a Flutter job. Markdown is no label of any rules_flutter graph
 # (the evidence of macos_inert_paths.txt); rules_flutter/docs is NOT inert as a directory: it has a
 # BUILD.bazel whose doc-extract tests `bazel test //...` runs. rules_dart/tools/{e2e_runner,vm,
-# repo_contents_cache} and preset.bazelrc are NOT listed: Flutter jobs read them.
+# repo_contents_cache} and preset.bazelrc are NOT listed: Flutter jobs read them. Nor is
+# rules_flutter/README.md: //docs:readme_providers_test reads its provider tables.
 inert_flutter() {
   case "$1" in
+    rules_flutter/README.md) return 1 ;;
     *.md | rules_dart/LICENSE | rules_flutter/LICENSE | rules_dart/cliff.toml | rules_flutter/cliff.toml) return 0 ;;
     .github/release.json) return 0 ;;
     rules_dart/docs/* | rules_dart/ai-docs/*) return 0 ;;
@@ -141,6 +143,8 @@ inert_flutter_others() {
     rules_flutter/flutter/private/apple_pin.bzl | rules_flutter/flutter/private/swiftpm_pin*.bzl) return 0 ;;
     rules_flutter/flutter/private/swiftpm_model/* | rules_flutter/tests/swiftpm_*/*) return 0 ;;
     rules_flutter/docs/swiftpm-model-data/*) return 0 ;;
+    # Read only by //docs:readme_providers_test, which the unit-test leg runs.
+    rules_flutter/README.md) return 0 ;;
   esac
   return 1
 }

@@ -401,9 +401,10 @@ def _flutter_windows_bundle_impl(ctx):
     app_info = ctx.attr.application[FlutterApplicationInfo]
     flutter_assets = app_info.flutter_assets
     icu_data = app_info.icu_data
-    native_libs = list(app_info.native_libs)
-    code_asset_dirs = app_info.bundled_code_assets
-    is_debug = app_info.is_debug
+    code_assets = app_info.bundled_code_assets
+    native_libs = list(app_info.native_libs) + code_assets.libraries
+    code_asset_dirs = [code_assets.directory] if code_assets.directory else []
+    is_debug = app_info.mode == "debug"
 
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
 
