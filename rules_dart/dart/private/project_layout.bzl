@@ -27,19 +27,30 @@ def _pkg_record(pkg):
         getattr(pkg, "version", "") or "",
     )
 
+def _layout_path(f):
+    # A generated file by its path below its configuration's output root, so
+    # the manifest is the same in every configuration (`-c` mode, test
+    # transition): a FileWrite's content is not path-mapped. The action that
+    # reads the manifest passes the paths themselves, `--layout-gen`, in the
+    # same order (`add_layout_args`).
+    return f.path if f.is_source else "=" + f.path[len(f.root.path) + 1:]
+
+def _gen_path(f):
+    return None if f.is_source else f.path
+
 def _file_record(f):
     return "file\t%s\t%s\t%s\t%s" % (
-        f.path,
+        _layout_path(f),
         f.short_path,
         f.owner.workspace_root if f.owner != None else "",
         "1" if f.is_directory else "0",
     )
 
 def _own_record(f):
-    return "own\t%s\t%s" % (f.path, f.short_path)
+    return "own\t%s\t%s" % (_layout_path(f), f.short_path)
 
 def _options_record(f):
-    return "options\t%s\t%s" % (f.path, f.short_path)
+    return "options\t%s\t%s" % (_layout_path(f), f.short_path)
 
 def project_layout(ctx, config, packages, files, own, name, sdk_version, all_packages_named):
     """Writes the manifest of a project holding every options file `config` lists.
@@ -99,6 +110,8 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
         name = name,
         manifest = manifest,
         inputs = depset(direct = direct, transitive = transitive),
+        # The groups in the manifest's order, for `--layout-gen`.
+        groups = staged + [own, config.options_files],
     )
 
 def layout_directory(ctx, layout, action_name):
@@ -124,6 +137,7 @@ def layout_directory(ctx, layout, action_name):
         proj_name = layout.name + ".proj",
         inputs = layout.inputs,
         manifest = layout.manifest,
+        groups = layout.groups,
     )
 
 def add_layout_args(args, staged):
@@ -135,6 +149,11 @@ def add_layout_args(args, staged):
         its `proj_path`.
     """
     args.add("--layout", staged.manifest)
+
+    # The generated files' paths, in the manifest's order: mapped by path
+    # mapping, unlike the manifest's content (see `_layout_path`).
+    for group in staged.groups:
+        args.add_all(group, map_each = _gen_path, before_each = "--layout-gen", expand_directories = False)
 
     # The directory as a `File`, not `proj_path`: path mapping maps a `File` only.
     args.add_all([staged.dir], before_each = "--project", format_each = "%s/" + staged.proj_name.replace("%", "%%"), expand_directories = False)

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# E33 = E27 + generated files named in the layout manifest by their path below the output root, their real paths passed
+# by the reading action (`--layout-gen`, path-mapped): a generated library must now lint under mapping and hit across -c.
 # E27 path mapping for the analysis actions (#853 follow-up): DartAnalyzerSummary, DartAnalyze, DartFormat and DartFix pass the
 # stage and project directories as Files (format_each) instead of `.path` strings, on top of #853's prototype (B = this branch).
 # What maps, what a -c opt / -c dbg lint then takes from a fastbuild disk cache, why the rest misses, the test
@@ -14,11 +16,22 @@ tiny() { ws tiny "$HEAD" --layers 2 --files 2 --tests 2 --bin; mapws tiny; cd "$
   if $BZ build $X --output_groups=+dart_format //... > "$OUT/fmt.log" 2>&1; then touch "$OUT/fmt_ok"; echo "format check passes: lint = analyze + format"
   else grep -E "ERROR|rror" "$OUT/fmt.log" | head -20 || true; echo "format check fails on the generated workspace: lint = analyze only"; fi
   $BZ build $MAP $(xf) --keep_going //... 2>&1 | grep -E "ERROR|rror:|processes" | head -30 || true; $BZ shutdown; }
-gen() { # a library with a generated source beside a source one, and one above it, linted under mapping: the layout manifest names
-  # generated files by their unmapped `.path` (written by a FileWrite, which path mapping does not touch)
+gen() { # a library with a generated source beside a source one, and one above it, linted plain, then mapped in fastbuild
+  # and -c opt from one disk cache: the -c opt lint must take every analysis action of g and g2 from the cache
   ws gm "$HEAD" --layers 1 --gen; mapws gm; cd "$WS/gm"; last 2 $BZ build $(xf) //g/... //g2/...
-  local rc=0; $BZ build $MAP $(xf) --keep_going //g/... //g2/... > "$OUT/gen-map.log" 2>&1 || rc=$?
-  say "- generated library linted under mapping: exit $rc"; grep -E "ERROR|rror:|No such|processes" "$OUT/gen-map.log" | head -20 || true; $BZ shutdown; }
+  local rc=0; $BZ build $MAP $(xf) --disk_cache="$RUNNER_TEMP/dcg" --keep_going //g/... //g2/... > "$OUT/gen-map.log" 2>&1 || rc=$?
+  say "- generated library linted under mapping: exit $rc"; grep -E "ERROR|rror:|No such|processes" "$OUT/gen-map.log" | head -20 || true
+  rc=0; $BZ build $MAP $(xf) -c opt --disk_cache="$RUNNER_TEMP/dcg" --execution_log_json_file="$OUT/gen-opt.json" //g/... //g2/... > "$OUT/gen-opt.log" 2>&1 || rc=$?
+  say "- then -c opt under mapping from that cache: exit $rc, $(grep -E 'processes' "$OUT/gen-opt.log" | tail -1)"
+  python3 - "$OUT/gen-opt.json" <<'Q' | tee -a "$GITHUB_STEP_SUMMARY"
+import collections, sys, os
+sys.path.insert(0, os.environ["LAB"]); from keys import spawns, norm
+c = collections.defaultdict(collections.Counter)
+for e in spawns(sys.argv[1]):
+    n = norm(e); c[n["m"]]["s"] += 1; c[n["m"]]["hit"] += n["hit"]
+print("  - -c opt spawns (hits/all): " + ", ".join(f"{m} {v['hit']}/{v['s']}" for m, v in sorted(c.items())))
+Q
+  $BZ shutdown; }
 pm() { ws pmB "$HEAD" --layers 3 --files 3 --tests 6 --bin; PM_TAG=B- python3 "$LAB/pm.py" "$WS/pmB" "$BZ" $(xf)
   local r; r=$(ls "$OUT"/pm-B-round*.json | sort | tail -1)
   KEYS_NORM=1 python3 "$LAB/keys.py" "why -c opt misses, against the last mapped fastbuild" "$r" "$OUT/pm-B-c-opt.json"
@@ -51,12 +64,11 @@ eq() { # -c opt lint outputs: built with mapping from a fastbuild disk cache (m)
   python3 "$LAB/same.py" "-c opt summaries, digests, analyze/format stamps, modules, kernels: mapped from a fastbuild cache against plain" "$OUT/opt-u.sha" "$OUT/opt-m.sha"; }
 tests() { cd "$HEAD/rules_dart"; local rc=0 t
   t=$($BZ query 'attr(name, "analy|summar|format|fix|layout|lint", tests(//dart/tests/...)) except attr(tags, "manual", //dart/tests/...)' 2>/dev/null | tr '\n' ' ')
+  t="$t //dart/private/tools:project_layout_test //dart/private/tools:analyze_runner_test //dart/private/tools:analysis_session_test //dart/private/tools:analyzer_summary_test //dart/private/tools:analyzer_summary_excludes_test //dart/private/tools:fix_runner_test //dart/private/tools:format_runner_test"
   echo "$(echo $t | wc -w) tests"; $BZ test --keep_going --test_output=errors -- $t > "$OUT/tests.log" 2>&1 || rc=$?
   grep -E "^//.*(FAILED|NO STATUS)|Executed|ERROR" "$OUT/tests.log" | head -40 || true; [ $rc = 0 ] || tail -n 120 "$OUT/tests.log"; $BZ shutdown; return $rc; }
 smoke tiny
-section pm pm
-section eq eq
-section dup dup
 section gen gen
+section pm pm
 section tests tests
 finish
