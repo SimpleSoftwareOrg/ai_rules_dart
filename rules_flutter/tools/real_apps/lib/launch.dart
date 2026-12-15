@@ -40,6 +40,7 @@ class LaunchResult {
     required this.status,
     required this.message,
     this.screenshot,
+    this.knownIssue,
   });
 
   /// `android_emulator` or `ios_simulator`.
@@ -55,12 +56,17 @@ class LaunchResult {
   /// directory.
   final String? screenshot;
 
+  /// For a launch skipped because of a known failure of its build: the issue
+  /// that tracks it.
+  final String? knownIssue;
+
   /// The report file's JSON.
   Map<String, Object?> toJson() => {
     'device': device,
     'status': status.name,
     'message': message,
     'screenshot': ?screenshot,
+    'known_issue': ?knownIssue,
   };
 }
 
@@ -104,31 +110,51 @@ class LaunchOptions {
   final BuildResult? build;
 }
 
-/// Why a launch is skipped: the command that builds its app failed in
-/// [build]. Null when it did not, or no command builds it.
-String? skipReason(LaunchTarget launch, BuildResult? build) {
+/// The failure of the command that builds [launch]'s app in [build], if it
+/// failed.
+StepFailure? _buildFailure(LaunchTarget launch, BuildResult? build) {
   final String? command = launch.builtBy;
   if (command == null || build == null) return null;
   for (final StepFailure failure in build.failures) {
-    if (failure.command != command) continue;
-    final String? known = failure.knownIssue;
-    return known == null
-        ? 'not built: "$command" failed (see the build)'
-        : 'not built: "$command" failed as known ($known)';
+    if (failure.command == command) return failure;
   }
   return null;
 }
 
+/// `#667` for a link to issue 667, else the link itself.
+String issueName(String link) {
+  final RegExpMatch? m = RegExp(r'/issues/(\d+)$').firstMatch(link);
+  return m == null ? link : '#${m.group(1)}';
+}
+
+/// Why a launch is skipped: the command that builds its app failed in
+/// [build]. Null when it did not, or no command builds it.
+String? skipReason(LaunchTarget launch, BuildResult? build) {
+  final StepFailure? failure = _buildFailure(launch, build);
+  if (failure == null) return null;
+  final String? known = failure.knownIssue;
+  return known == null
+      ? 'not built: "${failure.command}" failed (see the build)'
+      : 'not built: "${failure.command}" failed as known failure '
+            '${issueName(known)} ($known)';
+}
+
 /// Starts the app on each device of its `launch` entries that runs on the
-/// host, one after the other.
+/// host, one after the other. An app with no such device is an error: the
+/// workflow starts the launch only where the app has one.
 Future<List<LaunchResult>> launchRealApp(LaunchOptions options) async {
-  Directory(options.shotsDir).createSync(recursive: true);
-  final results = <LaunchResult>[];
   final List<LaunchTarget> here = [
     for (final LaunchTarget l in options.app.launch)
       if (l.host == options.host) l,
   ];
-  if (here.isEmpty) return results;
+  if (here.isEmpty) {
+    throw RealAppException(
+      '${options.app.name} has no launch on ${options.host}: its app.yaml '
+      'names ${options.app.launch.map((l) => l.device).join(', ').ifEmpty('no device')}',
+    );
+  }
+  Directory(options.shotsDir).createSync(recursive: true);
+  final results = <LaunchResult>[];
   final String kept = keptDirFor(
     options.keepRoot,
     p.join(options.workDir, 'app'),
@@ -147,6 +173,7 @@ Future<List<LaunchResult>> launchRealApp(LaunchOptions options) async {
             device: launch.device,
             status: LaunchStatus.skipped,
             message: skip,
+            knownIssue: _buildFailure(launch, options.build)?.knownIssue,
           ),
         );
         continue;
@@ -159,13 +186,37 @@ Future<List<LaunchResult>> launchRealApp(LaunchOptions options) async {
   return results;
 }
 
+extension on String {
+  String ifEmpty(String other) => isEmpty ? other : this;
+}
+
+/// The job summary of the launches of [app] on [host], in Markdown. A
+/// skipped launch names the issue of its known failure.
+String launchSummary(String app, String host, List<LaunchResult> results) {
+  final b = StringBuffer('### Launch of $app on $host\n\n');
+  for (final r in results) {
+    final String what = switch (r.status) {
+      LaunchStatus.started => 'started',
+      LaunchStatus.failed => '**failed**',
+      LaunchStatus.skipped =>
+        r.knownIssue == null
+            ? 'skipped: its build failed'
+            : 'skipped: known failure ${issueName(r.knownIssue!)}',
+    };
+    b.writeln('- `${r.device}`: $what. ${_oneLine(r.message)}');
+  }
+  return b.toString();
+}
+
+String _oneLine(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
 Future<LaunchResult> _launchOne(
   LaunchTarget launch,
   _Workspace workspace,
   LaunchOptions options,
 ) async {
   final base = '${options.app.name}-${launch.device}';
-  _Device? device;
+  LaunchDevice? device;
   try {
     final extension = launch.device == 'android_emulator' ? '.apk' : '.ipa';
     final String built = await workspace.output(launch, extension);
@@ -195,7 +246,11 @@ Future<LaunchResult> _launchOne(
     );
   }
   try {
-    return await _watch(launch, device, p.join(options.shotsDir, '$base.png'));
+    return await watchLaunch(
+      launch,
+      device,
+      p.join(options.shotsDir, '$base.png'),
+    );
   } on Object catch (error) {
     return LaunchResult(
       device: launch.device,
@@ -207,61 +262,149 @@ Future<LaunchResult> _launchOne(
   }
 }
 
-/// Starts the app and looks at its screen every few seconds, for at most
-/// [budget]: the first screen counts once the app runs, it is not blank, at
-/// least [settle] after the start, and the device's own sign of a drawn app
-/// is there. The app must still run [after] later.
-Future<LaunchResult> _watch(
+/// A device the app starts on: the Android emulator or the iOS simulator.
+abstract class LaunchDevice {
+  /// Boots the device.
+  Future<void> boot();
+
+  /// Installs the built app.
+  Future<void> install(String built);
+
+  /// Starts the app [id] and returns the id of its process.
+  Future<int> start(String id);
+
+  /// The id of the process of the app [id], or null when it does not run.
+  Future<int?> pid(String id);
+
+  /// Null when the app [id] is in front (its window has the focus), else
+  /// what is.
+  Future<String?> foreground(String id);
+
+  /// Null when the device saw the app [id] draw its first Flutter frame,
+  /// else what it waits for.
+  Future<String?> firstFrame(String id);
+
+  /// The screen now.
+  Future<Screen> screen();
+
+  /// Saves a picture of the screen as PNG at [path].
+  Future<void> picture(String path);
+
+  /// Saves the device's log next to the pictures.
+  Future<void> collectLogs();
+
+  /// Stops and removes the device.
+  Future<void> dispose();
+}
+
+/// Starts the app on [device] and looks at it every [poll], for at most
+/// [budget]. The first screen counts when, all at once:
+///
+/// - the process that started still runs (not a new one after a crash),
+/// - the app is in front, not the launcher, a system dialog or another app,
+/// - the device saw the app draw its first Flutter frame, so a native
+///   launch screen no longer shows,
+/// - the screen is not blank, and it is the same as [poll] before (at most
+///   [maxChange] of it changed): a splash animation or a page that still
+///   loads is waited out,
+/// - and [settle] has passed since the start.
+///
+/// After it, the same process must still run, in front, [after] later.
+Future<LaunchResult> watchLaunch(
   LaunchTarget launch,
-  _Device device,
+  LaunchDevice device,
   String picture, {
   Duration budget = const Duration(seconds: 150),
+  Duration poll = const Duration(seconds: 3),
   Duration settle = const Duration(seconds: 10),
   Duration after = const Duration(seconds: 5),
+  Duration gone = const Duration(seconds: 20),
+  double maxChange = 0.02,
 }) async {
   final clock = Stopwatch()..start();
-  await device.start(launch.id);
+  final int started = await device.start(launch.id);
   ScreenVerdict? verdict;
+  Screen? previous;
   String? waiting;
+  String? fatal;
   var ok = false;
   while (clock.elapsed < budget) {
-    await Future<void>.delayed(const Duration(seconds: 3));
-    if (!await device.running(launch.id)) {
+    await Future<void>.delayed(poll);
+    final int? now = await device.pid(launch.id);
+    if (now == null) {
       waiting = 'the app does not run (it ended, or never started)';
-      if (clock.elapsed > const Duration(seconds: 20)) {
-        break;
-      }
+      previous = null;
+      if (clock.elapsed > gone) break;
       continue;
     }
-    verdict = judgeScreen(await device.screen());
-    final String? sign = await device.drawn(launch.id);
-    if (verdict.blank) {
-      waiting = 'the screen is blank ($verdict)';
-    } else if (sign != null) {
-      waiting = sign;
-    } else if (clock.elapsed < settle) {
-      waiting = 'settling';
-    } else {
-      ok = true;
+    if (now != started) {
+      fatal = 'the app started again (process $started, then $now)';
       break;
     }
+    final String? front = await device.foreground(launch.id);
+    if (front != null) {
+      waiting = 'the app is not in front: $front';
+      previous = null;
+      continue;
+    }
+    final String? frame = await device.firstFrame(launch.id);
+    if (frame != null) {
+      waiting = frame;
+      previous = null;
+      continue;
+    }
+    final Screen screen = await device.screen();
+    verdict = judgeScreen(screen);
+    final before = previous;
+    previous = screen;
+    if (verdict.blank) {
+      waiting = 'the screen is blank ($verdict)';
+      continue;
+    }
+    if (before == null) {
+      waiting = 'one picture of the screen so far';
+      continue;
+    }
+    final double change = screenChange(before, screen);
+    if (change > maxChange) {
+      waiting =
+          'the screen still changes (${(change * 100).toStringAsFixed(1)}% '
+          'in ${poll.inSeconds}s)';
+      continue;
+    }
+    if (clock.elapsed < settle) {
+      waiting = 'settling';
+      continue;
+    }
+    ok = true;
+    break;
   }
+  final int firstScreen = clock.elapsed.inSeconds;
   if (ok) {
     await Future<void>.delayed(after);
-    if (!await device.running(launch.id)) {
+    final int? now = await device.pid(launch.id);
+    if (now != started) {
       ok = false;
-      waiting = 'the app ended after its first screen';
+      fatal = now == null
+          ? 'the app ended after its first screen'
+          : 'the app started again after its first screen';
+    } else {
+      final String? front = await device.foreground(launch.id);
+      if (front != null) {
+        ok = false;
+        fatal = 'the app left the front after its first screen: $front';
+      }
     }
   }
   await device.picture(picture);
   await device.collectLogs();
-  final int seconds = clock.elapsed.inSeconds;
   return LaunchResult(
     device: launch.device,
     status: ok ? LaunchStatus.started : LaunchStatus.failed,
     message: ok
-        ? 'first screen after ${seconds}s, $verdict'
-        : 'no first screen in ${seconds}s: $waiting',
+        ? 'first screen after ${firstScreen}s, in front, stable for '
+              '${poll.inSeconds}s, $verdict'
+        : fatal ?? 'no first screen in ${firstScreen}s: $waiting',
     screenshot: p.basename(picture),
   );
 }
@@ -342,22 +485,6 @@ class _Workspace {
   }
 }
 
-/// A device the app starts on.
-abstract class _Device {
-  Future<void> boot();
-  Future<void> install(String built);
-  Future<void> start(String id);
-  Future<bool> running(String id);
-
-  /// Null when the device sees that the app has drawn, else what it waits
-  /// for.
-  Future<String?> drawn(String id);
-  Future<Screen> screen();
-  Future<void> picture(String path);
-  Future<void> collectLogs();
-  Future<void> dispose();
-}
-
 /// What [_run] returns: the exit code (-1 after a timeout), standard output
 /// and standard error.
 typedef _Ran = ({int code, Uint8List out, String err});
@@ -418,7 +545,7 @@ Future<String> _checked(
 /// The pinned headless Android emulator of `flutter_integration_test`
 /// (`flutter_integration_test_android.dart`: the same AVD, x86_64 API 35
 /// `aosp_atd`, with KVM), booted in a scratch home of its own.
-class _Emulator implements _Device {
+class _Emulator implements LaunchDevice {
   _Emulator({required this.runtime, required this.scratch, required this.logs});
 
   final String runtime;
@@ -530,7 +657,7 @@ class _Emulator implements _Device {
   }
 
   @override
-  Future<void> start(String id) async {
+  Future<int> start(String id) async {
     final String resolved = await _shell([
       'shell',
       'cmd',
@@ -550,22 +677,60 @@ class _Emulator implements _Device {
             '$id has no launcher activity: $resolved',
           ),
         );
-    await _shell(['shell', 'am', 'start', '-W', '-n', component]);
+    final String started = await _shell([
+      'shell',
+      'am',
+      'start',
+      '-W',
+      '-n',
+      component,
+    ], timeout: const Duration(minutes: 2));
+    if (!started.contains('Status: ok')) {
+      throw RealAppException('am start did not start $component: $started');
+    }
+    for (var i = 0; i < 10; i++) {
+      final int? found = await pid(id);
+      if (found != null) return found;
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    throw RealAppException('$id has no process after am start');
   }
 
   @override
-  Future<bool> running(String id) async {
+  Future<int?> pid(String id) async {
     final _Ran r = await _run(
       _adb,
       ['-s', _serial, 'shell', 'pidof', id],
       environment: _env,
     );
-    return r.code == 0 && utf8.decode(r.out).trim().isNotEmpty;
+    if (r.code != 0) return null;
+    final List<String> pids = utf8.decode(r.out).trim().split(RegExp(r'\s+'));
+    return pids.length == 1 ? int.tryParse(pids.single) : null;
   }
 
-  /// A Flutter app on Android draws into a SurfaceView of its activity.
   @override
-  Future<String?> drawn(String id) async {
+  Future<String?> foreground(String id) async => androidForeground(
+    await _shell(['shell', 'dumpsys', 'activity', 'activities']),
+    await _shell(['shell', 'dumpsys', 'window', 'windows']),
+    id,
+  );
+
+  /// `FlutterActivity` holds back the first draw of its window until Flutter
+  /// has drawn its first frame (`delayFirstAndroidViewDraw`, with the
+  /// default render mode `surface`), so the system's "Displayed" line comes
+  /// after it. The SurfaceView shows that Flutter draws into the window.
+  @override
+  Future<String?> firstFrame(String id) async {
+    final String log = await _shell([
+      'logcat',
+      '-d',
+      '-s',
+      'ActivityTaskManager:I',
+    ]);
+    if (!log.contains('Displayed $id/')) {
+      return 'the system has not displayed the app (no "Displayed $id/" in '
+          'the log)';
+    }
     final String layers = await _shell([
       'shell',
       'dumpsys',
@@ -576,7 +741,7 @@ class _Emulator implements _Device {
             .convert(layers)
             .any((l) => l.contains('SurfaceView') && l.contains(id))
         ? null
-        : 'the app has no SurfaceView yet (Flutter has not attached)';
+        : 'the app has no SurfaceView (Flutter has not attached)';
   }
 
   @override
@@ -708,7 +873,7 @@ const String launcherAvdConfig =
 
 /// A simulator of its own on the newest iOS runtime, created for the launch
 /// and deleted after it.
-class _Simulator implements _Device {
+class _Simulator implements LaunchDevice {
   _Simulator({required this.name, required this.scratch, required this.logs});
 
   final String name;
@@ -717,7 +882,9 @@ class _Simulator implements _Device {
   String? _udid;
   Process? _logStream;
   IOSink? _log;
-  var _vmService = false;
+  Uri? _vmService;
+  final Map<String, String> _roles = {};
+  String? _focal;
 
   String get _id => _udid!;
 
@@ -763,10 +930,11 @@ class _Simulator implements _Device {
     );
   }
 
-  /// A debug Flutter app says where its Dart VM service listens once Dart
-  /// runs: the device's sign of a started app.
+  /// Streams the simulator's log from before the start: the app's lines
+  /// (its Dart VM service) and RunningBoard's role of each app, which says
+  /// which app is in front.
   @override
-  Future<void> start(String id) async {
+  Future<int> start(String id) async {
     Directory(p.dirname(logs)).createSync(recursive: true);
     _log = File('$logs.log.txt').openWrite();
     final Process stream = await Process.start(
@@ -780,27 +948,47 @@ class _Simulator implements _Device {
         '--style',
         'compact',
         '--predicate',
-        'eventMessage contains "Dart VM service" OR eventMessage contains[c] "flutter"',
+        _logPredicate,
       ],
       environment: Platform.environment,
       includeParentEnvironment: false,
     );
     _logStream = stream;
+    final ready = Completer<void>();
     stream.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .listen(
-          (line) {
-            _log?.writeln(line);
-            if (line.contains('Dart VM service')) _vmService = true;
-          },
-        );
+        .listen((line) {
+          if (!ready.isCompleted) ready.complete();
+          final ({String app, String role})? role = runningBoardRole(line);
+          if (role != null) {
+            _roles[role.app] = role.role;
+            if (role.role == focalRole) _focal = role.app;
+            return;
+          }
+          _log?.writeln(line);
+          _vmService ??= vmServiceUri(line);
+        });
     unawaited(stream.stderr.drain<void>());
-    await _checked('xcrun', ['simctl', 'launch', _id, id]);
+    // `log stream` prints its filter first: from then on it sees every line.
+    await ready.future.timeout(
+      const Duration(seconds: 30),
+      onTimeout: () =>
+          throw const RealAppException('the log stream did not start'),
+    );
+    final String out = await _checked('xcrun', ['simctl', 'launch', _id, id]);
+    final RegExpMatch? m = RegExp(
+      '^${RegExp.escape(id)}: (\\d+)\$',
+      multiLine: true,
+    ).firstMatch(out);
+    if (m == null) {
+      throw RealAppException('simctl launch gave no process: $out');
+    }
+    return int.parse(m.group(1)!);
   }
 
   @override
-  Future<bool> running(String id) async {
+  Future<int?> pid(String id) async {
     final String list = await _checked('xcrun', [
       'simctl',
       'spawn',
@@ -809,17 +997,78 @@ class _Simulator implements _Device {
       'list',
     ]);
     // `PID Status Label`; the app's label is UIKitApplication:<id>[...].
-    return const LineSplitter().convert(list).any((l) {
+    for (final String l in const LineSplitter().convert(list)) {
       final List<String> f = l.trim().split(RegExp(r'\s+'));
-      return f.length >= 3 &&
-          f[2].startsWith('UIKitApplication:$id[') &&
-          int.tryParse(f[0]) != null;
-    });
+      if (f.length >= 3 && f[2].startsWith('UIKitApplication:$id[')) {
+        return int.tryParse(f[0]);
+      }
+    }
+    return null;
   }
 
   @override
-  Future<String?> drawn(String id) async =>
-      _vmService ? null : 'the app has not said where its Dart VM service is';
+  Future<String?> foreground(String id) async {
+    if (_roles[id] == focalRole && _focal == id) return null;
+    return 'RunningBoard gives it the role ${_roles[id] ?? 'none yet'}'
+        '${_focal != null && _focal != id ? '; in front: $_focal' : ''}';
+  }
+
+  /// A debug Flutter app serves its Dart VM service; the Flutter binding's
+  /// service extension `didSendFirstFrameRasterizedEvent` says whether the
+  /// first frame was drawn.
+  @override
+  Future<String?> firstFrame(String id) async {
+    final Uri? service = _vmService;
+    if (service == null) {
+      return 'the app has not said where its Dart VM service is';
+    }
+    try {
+      final Object? vm = await _vmGet(service, 'getVM', const {});
+      final List<String> isolates = [
+        for (final Object? i
+            in (vm is Map ? vm['isolates'] : null) as List? ?? const [])
+          if (i is Map && i['id'] is String) i['id']! as String,
+      ];
+      for (final isolate in isolates) {
+        final Object? r = await _vmGet(
+          service,
+          'ext.flutter.didSendFirstFrameRasterizedEvent',
+          {'isolateId': isolate},
+        );
+        if (r is Map && r['enabled'] == 'true') return null;
+      }
+      return 'the app has not drawn its first frame (Dart VM service)';
+    } on Object catch (error) {
+      return 'the Dart VM service did not answer: $error';
+    }
+  }
+
+  /// Calls [method] of the VM service at [service] over HTTP and returns its
+  /// result, or null after an error.
+  static Future<Object?> _vmGet(
+    Uri service,
+    String method,
+    Map<String, String> params,
+  ) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final Uri uri = service
+          .resolve(method)
+          .replace(queryParameters: params.isEmpty ? null : params);
+      final HttpClientRequest request = await client.getUrl(uri);
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 10),
+      );
+      final String body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 10));
+      final Object? json = jsonDecode(body);
+      return json is Map ? json['result'] : null;
+    } finally {
+      client.close(force: true);
+    }
+  }
 
   @override
   Future<Screen> screen() async {
@@ -858,6 +1107,64 @@ class _Simulator implements _Device {
     await _run('xcrun', ['simctl', 'shutdown', _id]);
     await _run('xcrun', ['simctl', 'delete', _id]);
   }
+}
+
+/// What the simulator's log stream keeps: the app's lines (its Dart VM
+/// service) and RunningBoard's role of each app.
+const String _logPredicate =
+    'eventMessage contains "Dart VM service" OR '
+    'eventMessage contains[c] "flutter" OR '
+    '(process == "runningboardd" AND '
+    'eventMessage BEGINSWITH "Calculated state for app<")';
+
+/// RunningBoard's role of the app in front, which the user works with.
+const String focalRole = 'UserInteractiveFocal';
+
+/// The app and its role in a line of RunningBoard, else null. The line
+/// reads, for example,
+/// `Calculated state for app<com.example((null))>: running-active`
+/// followed by `(role: UserInteractiveFocal)`.
+({String app, String role})? runningBoardRole(String line) {
+  final RegExpMatch? m = RegExp(
+    r'Calculated state for app<([^\s(<>]+)\(.*?\(role: (\w+)\)',
+  ).firstMatch(line);
+  return m == null ? null : (app: m.group(1)!, role: m.group(2)!);
+}
+
+/// The address in `The Dart VM service is listening on http://...`, with a
+/// trailing `/`, else null.
+Uri? vmServiceUri(String line) {
+  final RegExpMatch? m = RegExp(
+    r'Dart VM service is listening on (https?://\S+)',
+  ).firstMatch(line);
+  if (m == null) return null;
+  final String url = m.group(1)!;
+  return Uri.tryParse(url.endsWith('/') ? url : '$url/');
+}
+
+/// Null when the app [id] is in front on Android, else what is: the top
+/// resumed activity in [activities] (`dumpsys activity activities`) and the
+/// window with the focus in [windows] (`dumpsys window windows`) must both
+/// be the app's. A system dialog over the app takes the focus.
+String? androidForeground(String activities, String windows, String id) {
+  String? find(String text, RegExp line) {
+    for (final String l in const LineSplitter().convert(text)) {
+      final RegExpMatch? m = line.firstMatch(l);
+      if (m != null) return m.group(1)!.trim();
+    }
+    return null;
+  }
+
+  final String? resumed = find(
+    activities,
+    RegExp(
+      r'^\s*(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:]\s*(.*)$',
+    ),
+  );
+  final String? focus = find(windows, RegExp(r'^\s*mCurrentFocus=(.*)$'));
+  bool app(String? s) => s != null && s.contains(' $id/');
+  if (app(resumed) && app(focus)) return null;
+  return 'resumed activity: ${resumed ?? 'none'}; focus: ${focus ?? 'none'}';
 }
 
 /// The runtime and the device type of a simulator.

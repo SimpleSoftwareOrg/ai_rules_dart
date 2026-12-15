@@ -283,9 +283,19 @@ launch:
       const build = BuildResult(
         app: 'demo',
         host: 'linux',
-        failures: [StepFailure(command: 'apk', knownIssue: 'https://x/667')],
+        failures: [
+          StepFailure(
+            command: 'apk',
+            knownIssue: 'https://github.com/o/r/issues/667',
+          ),
+        ],
       );
-      expect(skipReason(launch, build), contains('as known (https://x/667)'));
+      expect(
+        skipReason(launch, build),
+        contains(
+          'as known failure #667 (https://github.com/o/r/issues/667)',
+        ),
+      );
     });
 
     test('another failure of its command skips it too', () {
@@ -313,6 +323,310 @@ launch:
         failures: [StepFailure(command: 'apk')],
       );
       expect(skipReason(own, build), isNull);
+    });
+  });
+
+  group('launchSummary', () {
+    test('names each launch, and the issue of a skipped one', () {
+      final String summary = launchSummary('zulip', 'linux', const [
+        LaunchResult(
+          device: 'android_emulator',
+          status: LaunchStatus.skipped,
+          message: 'not built:\n"apk" failed',
+          knownIssue: 'https://github.com/o/r/issues/667',
+        ),
+        LaunchResult(
+          device: 'ios_simulator',
+          status: LaunchStatus.failed,
+          message: 'no first screen',
+        ),
+      ]);
+      expect(summary, startsWith('### Launch of zulip on linux\n'));
+      expect(
+        summary,
+        contains(
+          '- `android_emulator`: skipped: known failure #667. '
+          'not built: "apk" failed\n',
+        ),
+      );
+      expect(summary, contains('- `ios_simulator`: **failed**.'));
+    });
+
+    test('issueName', () {
+      expect(issueName('https://github.com/o/r/issues/430'), '#430');
+      expect(issueName('https://example.com/x'), 'https://example.com/x');
+    });
+  });
+
+  test('an app with no launch on the host fails', () async {
+    final app = RealApp(
+      name: 'demo',
+      directory: tmp.path,
+      repository: 'https://github.com/example/app',
+      commit: '0123456789abcdef0123456789abcdef01234567',
+      licence: 'MIT',
+      version: '1.0.0',
+      flutter: '3.47.7',
+      hosts: const ['linux', 'macos'],
+      pubGet: const [],
+      knownFailures: const [],
+      launch: const [
+        LaunchTarget(
+          device: 'ios_simulator',
+          target: '//:ios',
+          flags: [],
+          id: 'x',
+        ),
+      ],
+    );
+    await expectLater(
+      launchRealApp(
+        LaunchOptions(
+          app: app,
+          workDir: tmp.path,
+          keepRoot: tmp.path,
+          host: 'linux',
+          shotsDir: p.join(tmp.path, 'shots'),
+        ),
+      ),
+      throwsA(
+        isA<RealAppException>().having(
+          (e) => e.message,
+          'message',
+          contains('has no launch on linux'),
+        ),
+      ),
+    );
+  });
+
+  group('device outputs', () {
+    test('runningBoardRole', () {
+      expect(
+        runningBoardRole(
+          '2026-12-15 23:44:01.304 Df runningboardd[60652:5a5e494] '
+          '[com.apple.runningboard:monitor] Calculated state for '
+          'app<com.apple.mobilecal((null))>: running-active (role: '
+          'UserInteractiveFocal) (endowments: {(',
+        ),
+        (app: 'com.apple.mobilecal', role: focalRole),
+      );
+      expect(
+        runningBoardRole(
+          'Calculated state for app<org.zulip.Zulip(501)>: running-active '
+          '(role: Background) (endowments',
+        ),
+        (app: 'org.zulip.Zulip', role: 'Background'),
+      );
+      expect(runningBoardRole('Calculated state for extension<x>'), isNull);
+    });
+
+    test('vmServiceUri', () {
+      expect(
+        vmServiceUri(
+          'Runner[1:2] flutter: The Dart VM service is listening on '
+          'http://127.0.0.1:50300/AbCd=/',
+        ),
+        Uri.parse('http://127.0.0.1:50300/AbCd=/'),
+      );
+      expect(
+        vmServiceUri('Dart VM service is listening on http://[::1]:1/t'),
+        Uri.parse('http://[::1]:1/t/'),
+      );
+      expect(vmServiceUri('flutter: hello'), isNull);
+    });
+
+    group('androidForeground', () {
+      const id = 'com.example.app';
+      const front =
+          '  topResumedActivity=ActivityRecord{1a2b u0 '
+          'com.example.app/.MainActivity t12}\n';
+      const focus =
+          '  mCurrentFocus=Window{3c4d u0 '
+          'com.example.app/com.example.app.MainActivity}\n';
+
+      test('the app in front', () {
+        expect(androidForeground(front, focus, id), isNull);
+        // Older releases name it mResumedActivity.
+        expect(
+          androidForeground(
+            front.replaceFirst('topResumedActivity', 'mResumedActivity'),
+            focus,
+            id,
+          ),
+          isNull,
+        );
+      });
+
+      test('the launcher in front', () {
+        expect(
+          androidForeground(
+            '  topResumedActivity=ActivityRecord{9 u0 '
+                'com.android.launcher3/.uioverrides.QuickstepLauncher t1}\n',
+            '  mCurrentFocus=Window{8 u0 com.android.launcher3/x}\n',
+            id,
+          ),
+          contains('com.android.launcher3'),
+        );
+      });
+
+      test('a system dialog over the app', () {
+        expect(
+          androidForeground(
+            front,
+            '  mCurrentFocus=Window{5 u0 Application Not Responding: '
+            'com.example.app}\n',
+            id,
+          ),
+          contains('Application Not Responding'),
+        );
+        expect(
+          androidForeground(front, '  mCurrentFocus=null\n', id),
+          isNotNull,
+        );
+      });
+
+      test('another app whose id starts the same', () {
+        expect(
+          androidForeground(
+            front.replaceAll(id, '$id.debug'),
+            focus.replaceAll(id, '$id.debug'),
+            id,
+          ),
+          isNotNull,
+        );
+      });
+    });
+  });
+
+  group('screenChange', () {
+    test('the same screen, and one with a new clock, do not change', () {
+      final Screen a = _screen(480, 800, paint: _pattern);
+      expect(screenChange(a, _screen(480, 800, paint: _pattern)), 0);
+      // The status bar is left out.
+      final Screen clock = _screen(
+        480,
+        800,
+        paint: (rgba) {
+          _pattern(rgba);
+          for (var i = 0; i < 480 * 40; i++) {
+            rgba[i * 4] ^= 0xff;
+          }
+        },
+      );
+      expect(screenChange(a, clock), 0);
+    });
+
+    test('a new page changes', () {
+      final Screen a = _screen(480, 800, paint: _pattern);
+      final Screen b = _screen(
+        480,
+        800,
+        color: 0x204060,
+        paint: (rgba) {
+          _pattern(rgba);
+          for (int i = 480 * 200; i < 480 * 600; i++) {
+            rgba[i * 4 + 2] ^= 0x80;
+          }
+        },
+      );
+      expect(screenChange(a, b), greaterThan(0.4));
+      expect(screenChange(a, _screen(10, 10)), 1);
+    });
+  });
+
+  group('watchLaunch', () {
+    const launch = LaunchTarget(
+      device: 'android_emulator',
+      target: '//:apk',
+      flags: [],
+      id: 'com.example.app',
+    );
+
+    Future<LaunchResult> watch(_FakeDevice device) => watchLaunch(
+      launch,
+      device,
+      p.join(tmp.path, 'shot.png'),
+      budget: const Duration(milliseconds: 400),
+      poll: const Duration(milliseconds: 1),
+      settle: Duration.zero,
+      after: const Duration(milliseconds: 1),
+      gone: const Duration(milliseconds: 100),
+    );
+
+    final Screen page = _screen(480, 800, paint: _pattern);
+    final Screen splash = _screen(480, 800, color: 0x0f62fe);
+
+    test('a stable drawn screen of the app in front counts', () async {
+      final device = _FakeDevice(screens: [splash, splash, page, page, page]);
+      final LaunchResult r = await watch(device);
+      expect(r.status, LaunchStatus.started, reason: r.message);
+      expect(r.message, contains('in front, stable'));
+      expect(device.pictures, 1);
+    });
+
+    test('a splash, however long, never counts', () async {
+      final LaunchResult r = await watch(_FakeDevice(screens: [splash]));
+      expect(r.status, LaunchStatus.failed);
+      expect(r.message, contains('the screen is blank'));
+    });
+
+    test('a screen that keeps changing never counts', () async {
+      final Screen other = _screen(
+        480,
+        800,
+        paint: (rgba) {
+          _pattern(rgba);
+          for (int i = 480 * 100; i < 480 * 700; i++) {
+            rgba[i * 4 + 1] ^= 0x80;
+          }
+        },
+      );
+      final LaunchResult r = await watch(
+        _FakeDevice(
+          screens: [
+            for (var i = 0; i < 5000; i++)
+              if (i.isEven) page else other,
+          ],
+        ),
+      );
+      expect(r.status, LaunchStatus.failed);
+      expect(r.message, contains('the screen still changes'));
+    });
+
+    test(
+      'a drawn screen of something in front of the app does not count',
+      () async {
+        final LaunchResult r = await watch(
+          _FakeDevice(screens: [page], front: 'focus: a system dialog'),
+        );
+        expect(r.status, LaunchStatus.failed);
+        expect(r.message, contains('not in front: focus: a system dialog'));
+      },
+    );
+
+    test('before the first frame nothing counts', () async {
+      final LaunchResult r = await watch(
+        _FakeDevice(screens: [page], frame: 'no first frame'),
+      );
+      expect(r.status, LaunchStatus.failed);
+      expect(r.message, contains('no first frame'));
+    });
+
+    test('an app that started again fails', () async {
+      final LaunchResult r = await watch(
+        _FakeDevice(screens: [page], pids: [100, 101]),
+      );
+      expect(r.status, LaunchStatus.failed);
+      expect(r.message, 'the app started again (process 100, then 101)');
+    });
+
+    test('an app that ends after its first screen fails', () async {
+      // Two looks at the screen, then the app is gone.
+      final device = _FakeDevice(screens: [page], pids: [100, 100])
+        ..pidsThen = null;
+      final LaunchResult r = await watch(device);
+      expect(r.status, LaunchStatus.failed);
+      expect(r.message, 'the app ended after its first screen');
     });
   });
 
@@ -415,3 +729,56 @@ launch:
 
 List<int> _le32(int v) =>
     (ByteData(4)..setInt32(0, v, Endian.little)).buffer.asUint8List();
+
+/// Colors that change from row to row and column to column: a drawn page.
+void _pattern(Uint8List rgba) {
+  for (var i = 0; i < rgba.length ~/ 4; i++) {
+    final int y = i ~/ 480;
+    rgba[i * 4] = y ~/ 4 & 0xff;
+    rgba[i * 4 + 1] = (i % 480) ~/ 2 & 0xff;
+  }
+}
+
+/// A device that shows [screens] one after the other (the last one stays),
+/// whose app runs as [pids] say (then as [pidsThen]), with [front] and
+/// [frame] as its answers.
+class _FakeDevice implements LaunchDevice {
+  _FakeDevice({
+    required this.screens,
+    this.pids = const [100],
+    this.front,
+    this.frame,
+  }) : pidsThen = pids.last;
+
+  final List<Screen> screens;
+  final List<int> pids;
+  int? pidsThen;
+  final String? front;
+  final String? frame;
+  var _screen = 0;
+  var _pid = 0;
+  int pictures = 0;
+
+  @override
+  Future<void> boot() async {}
+  @override
+  Future<void> install(String built) async {}
+  @override
+  Future<int> start(String id) async => pids.first;
+  @override
+  Future<int?> pid(String id) async =>
+      _pid < pids.length ? pids[_pid++] : pidsThen;
+  @override
+  Future<String?> foreground(String id) async => front;
+  @override
+  Future<String?> firstFrame(String id) async => frame;
+  @override
+  Future<Screen> screen() async =>
+      screens[_screen < screens.length ? _screen++ : screens.length - 1];
+  @override
+  Future<void> picture(String path) async => pictures++;
+  @override
+  Future<void> collectLogs() async {}
+  @override
+  Future<void> dispose() async {}
+}

@@ -122,18 +122,32 @@ launch:
 
 - **Android.** The release APK starts in the emulator that `flutter_integration_test` boots: x86_64, API 35 `aosp_atd`,
   with the same AVD (`launch_test` compares them). It comes from the `@flutter_android_headless_runtime` of the gate's
-  own checkout. The first screen counts when the app's process runs, its activity has a `SurfaceView` (Flutter has
-  attached), and the screen is not blank, 10 seconds after the start or later.
+  own checkout.
 - **iOS.** The simulator runs debug builds only, so the launch builds the app with `-c dbg` for the simulator, in a
-  simulator it creates on the newest iOS runtime and deletes after. The first screen counts when the app has logged
-  where its Dart VM service listens (Dart runs) and the screen is not blank.
-- **Blank.** One color covers 97% or more of the screen without its top and bottom 8% (the system's bars), or it has
-  fewer than 8 colors. A splash with a small logo is blank.
-- The app must still run 5 seconds after its first screen. It has 150 seconds in all.
+  simulator it creates on the newest iOS runtime and deletes after. **This does not prove the release app on iOS:** the
+  app's Dart runs in the JIT VM, not as the AOT code of a release build, and the app is not signed. Nothing here runs a
+  release build's AOT snapshot or a signed app on iOS; that needs a device (#430).
+
+The first screen counts only when all of these hold at once, checked every 3 seconds for at most 150 seconds:
+
+- **The same process runs.** A new process (a crash and a restart) fails the launch.
+- **The app is in front.** Android: the top resumed activity and the window with the focus are the app's (a system
+  dialog over the app takes the focus). iOS: RunningBoard gives the app the role `UserInteractiveFocal`, and no app got
+  it after.
+- **Flutter drew its first frame.** Android: the system logged `Displayed <id>/...`, which `FlutterActivity` holds back
+  until Flutter's first frame, and the app has a `SurfaceView`. iOS: the Flutter binding's service extension
+  `didSendFirstFrameRasterizedEvent`, asked through the app's Dart VM service, says so. A native launch screen never
+  counts.
+- **The screen is not blank and stable.** One color covers less than 97% of the screen without its top and bottom 8%
+  (the system's bars), it has 8 colors or more, and at most 2% of it changed since the picture 3 seconds before: a splash
+  animation or a page that still loads is waited out.
+- 10 seconds have passed since the start.
+
+The same process must still run, in front, 5 seconds later.
 
 `built_by` names the `e2e.yaml` command that builds the target already. When that command failed, the launch is skipped
-with a notice: a known failure is reported by the build, not twice. Without `built_by` the launch builds the target
-itself, and its failure is the launch's.
+with a notice, and the job summary names the issue of the known failure: it is reported by the build, not twice. Without
+`built_by` the launch builds the target itself, and its failure is the launch's.
 
 The launch builds where the build left the app: the job runs the build with `E2E_KEEP_ROOT`, which keeps the staged
 workspace and its output base, and then
@@ -141,7 +155,8 @@ workspace and its output base, and then
 (`--android-runtime=<dir>` on Linux). The artifact `real-apps-launch-<app>-<host>` holds the picture of each first
 screen (`<app>-<device>.png`), the device's log (logcat, or the app's log lines on iOS), and `launch.json` with each
 result. Look at the pictures: the check tells a drawn screen from a blank one, not the right screen from a wrong one.
-Nothing of the app is uploaded. A launch that fails makes the job red.
+Nothing of the app is uploaded. A launch that fails makes the job red, and so does a launch step for an app with no
+`launch` on that host.
 
 ## Updating an app
 

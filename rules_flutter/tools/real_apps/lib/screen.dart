@@ -161,3 +161,23 @@ ScreenVerdict judgeScreen(
     colors: counts.length,
   );
 }
+
+/// The share of [a] that differs in [b], from 0 (the same) to 1: of about
+/// 40,000 pixels without the top and bottom [edge] (the system's bars, whose
+/// clock changes), those whose color differs by more than a few steps.
+/// Screens of different sizes differ completely.
+double screenChange(Screen a, Screen b, {double edge = 0.08}) {
+  if (a.width != b.width || a.height != b.height) return 1;
+  final int top = (a.height * edge).floor();
+  final int bottom = a.height - top;
+  final int n = ((a.width * (bottom - top)) / 40000).ceil().clamp(1, 64);
+  var total = 0;
+  var changed = 0;
+  for (var y = top; y < bottom; y += n) {
+    for (var x = 0; x < a.width; x += n) {
+      total++;
+      if (a.rgb(x, y) & 0xf8f8f8 != b.rgb(x, y) & 0xf8f8f8) changed++;
+    }
+  }
+  return total == 0 ? 0 : changed / total;
+}

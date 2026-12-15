@@ -286,12 +286,18 @@ Future<int> _launch(String name, ArgResults args) async {
         stderr.writeln('${actions ? '::error::' : ''}$line');
     }
   }
-  if (results.isEmpty) {
-    stdout.writeln(
-      'real_apps: ${app.name} starts on no device of ${args['host']}',
+  // The job summary names each launch; a skipped one names the issue of its
+  // known failure.
+  final String? summary = Platform.environment['GITHUB_STEP_SUMMARY'];
+  if (summary != null && summary.isNotEmpty) {
+    File(summary).writeAsStringSync(
+      launchSummary(app.name, args['host'] as String, results),
+      mode: FileMode.append,
     );
   }
-  return results.any((r) => r.status == LaunchStatus.failed) ? 1 : 0;
+  return results.isEmpty || results.any((r) => r.status == LaunchStatus.failed)
+      ? 1
+      : 0;
 }
 
 /// The checkout of this repository: the parent of the module `bazel run` ran
