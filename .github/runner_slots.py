@@ -22,8 +22,10 @@ attempt, its slots and its timeouts.
 HOW THE CAP HOLDS, at every moment. A job's group is an entry of a list that stands in the workflow; the plan only says
 which. So whatever the plan answers, or when it dies, the group is one of that list, runner-budget.sh counts the list
 against the cap, and GitHub runs one job of a group at a time. Two plans that choose the same slot make a queue, never
-one more runner. That does not need the plans to know of each other; they do so only to spread the jobs well: the jobs
-`changes` run one at a time (their group), so a plan nearly always sees what the one before it chose.
+one more runner. That does not need the plans to know of each other; they do so only to spread the jobs well. The jobs
+`changes` run in four groups (rb-tiny-changes), so plans run side by side, and GitHub shows a run's jobs in their groups
+only a moment after its plan: each plan logs the minutes it puts on each slot (`planned:`), and a plan reads that line of
+every run whose `changes` ended in the last RECENT seconds, so three plans in one minute take other slots.
 
 WORKFLOWS OF A BRANCH hold the cap only when each of their jobs takes a group that runner-budget.sh counts on main, with
 `queue: max`. The plan asks GitHub which groups are in use, not the files of main, so it sees them. Background work that may
@@ -31,19 +33,24 @@ wait asks --idle first and starts one job of at most 15 minutes in each slot tha
 Then CI goes around those slots, and when all are full it waits for one short job.
 
 The plan takes the longest job first, each on the slot with the fewest minutes before it. It reads what runs and waits
-with 5 to 15 API calls; without an answer it spreads the jobs evenly, starting at another slot for every run.
+in every run that is not done (one API call each, one or two more for a young run with no job on a slot yet), and a
+group that the repository's list of groups misses; without an answer it spreads the jobs evenly, starting at another
+slot for every run.
 
 After a split, a new job or a new part: name it with its minutes in runner-slots.json (a guess will do), then --write.
 --plan and --report need only Python and gh, the others PyYAML.
 """
 import argparse
 import concurrent.futures
+import datetime
+import http.client
 import json
 import os
 import re
 import statistics
 import subprocess
 import sys
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(HERE, "runner-slots.json")
@@ -52,8 +59,13 @@ PREFIX = "rb-ci-"
 PROOF = ("schedule", "workflow_dispatch")  # the runs that a release gate takes as proof: nightlies and dispatches
 GAP = 0.25  # minutes until the next job of a slot has its runner
 UNKNOWN = 10  # minutes of a slot that is in use by a job the plan knows nothing of
-RUNS = 10  # so many other runs a plan looks into, the oldest first
-CALLS = 200  # API calls that a plan leaves to the other jobs: the token of all runs together has 1,000 an hour
+RUNS = 100  # so many other active runs a plan looks into, the oldest first (all of them, in practice)
+RECENT = 150  # seconds: a run whose `changes` ended this recently counts by the plan it logged, which its groups may not show yet
+YOUNG = 900  # seconds: only a run created this recently can have such a plan (its jobs are read to know)
+READS = 4  # so many such runs a plan reads at most, the newest first: two API calls each
+LOW_RUNS = 10  # the runs a plan looks into when the token has only 1,000 calls an hour
+STATUSES = ("in_progress", "queued", "pending", "waiting")  # a run that is not done
+CALLS = 200  # API calls that a plan leaves to the other jobs: the token of all runs together has 1,000 or 15,000 an hour
 KEYS = ("leg", "part", "shard", "name")  # the matrix value that tells the jobs of a matrix apart
 FILES = ("dart-ci.yaml", "flutter-ci.yaml")
 
@@ -332,21 +344,111 @@ def in_use(api):
     return names
 
 
-def occupied(api, table, own_run):
-    """{group: minutes of the jobs in it} of every group that is in use in the repository."""
+def active_runs(api, own_run):
+    """The runs of CI that are not done, but this one, the oldest first: every one, by status."""
+    runs = {}
+    for w in FILES:
+        for status in STATUSES:
+            for r in api(f"workflows/{w}/runs?status={status}&per_page=100")["workflow_runs"]:
+                if r["id"] != own_run:
+                    runs[r["id"]] = r
+    return [runs[i] for i in sorted(runs)][:RUNS]
+
+
+PLANNED = re.compile(r"^(?:\S+ )?planned: (\{[^\n]{0,4094}\})[ \t\r]*$", re.M)  # one line of at most 4 KB
+LOG_BYTES = 1 << 20  # of a job's log, at most this much is read
+TRUSTED = ("push", "merge_group", "schedule", "workflow_dispatch")  # events whose runs run main's workflow files
+
+
+def trusted(run):
+    """Whether a run's log can be believed: an event of this repository's own branches, or a pull request from a branch
+    of this repository. A fork's run, or a run of another event, can print anything into its log."""
+    if run.get("event") in TRUSTED:
+        return True
+    head, base = (run.get("head_repository") or {}).get("full_name"), (run.get("repository") or {}).get("full_name")
+    return run.get("event") == "pull_request" and head is not None and head == base
+
+
+def parse_planned(text, slots):
+    """{slot: minutes} of one `planned:` line, None when it is anything else: only the slots in `slots`, each with a number
+    from 0 to 360. Never raises, whatever the line holds (a log is the text of another run)."""
+    try:
+        value = json.loads(text)
+        if not isinstance(value, dict) or not value:
+            return None
+        out = {}
+        for slot, minutes in value.items():
+            if slot not in slots or isinstance(minutes, bool) or not isinstance(minutes, (int, float)):
+                return None
+            minutes = float(minutes)
+            if not (0 <= minutes <= 360):  # also NaN
+                return None
+            out[slot] = minutes
+        return out
+    except Exception:  # deep nesting (RecursionError), a huge number (OverflowError), anything: not a plan
+        return None
+
+
+def planned_of(api, log, run, now, slots):
+    """{slot: minutes} that `run` planned for the jobs it starts, when its `changes` job ended within RECENT seconds, else None.
+    `log(job_id)`: the text of a job's log. `slots`: the slots that a plan may name."""
+    if not trusted(run):
+        return None
+    jobs = api(f"runs/{run['id']}/jobs?per_page=100")["jobs"]
+    changes = [j for j in jobs if j["name"].lower().startswith("changes") and j.get("completed_at")]
+    for job in changes:
+        ended = datetime.datetime.fromisoformat(job["completed_at"].replace("Z", "+00:00"))
+        if (now - ended).total_seconds() <= RECENT:
+            found = PLANNED.findall((log(job["id"]) or "")[:LOG_BYTES])
+            if found:
+                return parse_planned(found[-1], slots)
+    return None
+
+
+def occupied(api, table, own_run, log=None, now=None, runs_cap=RUNS, reads=READS):
+    """{group: minutes of the jobs in it} of every group that is in use in the repository.
+
+    Every active run counts by the jobs in its groups. A run whose plan was made a moment ago counts by that plan as well
+    (its `planned:` line, read from the log of its `changes` job): GitHub may not list its jobs in their groups yet."""
     names = in_use(api)
     minutes = {n: j["minutes"] for jobs in table["jobs"].values() for n, j in jobs.items()}
-    runs = [r["id"] for w in FILES for r in api(f"workflows/{w}/runs?per_page=30")["workflow_runs"] if r["status"] != "completed" and r["id"] != own_run]
-    runs = sorted(runs)[:RUNS]
-    loads = {}
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    runs = active_runs(api, own_run)[:runs_cap]
+    # The slots that another run's plan may name: CI's own, never a release slot (those GitHub is asked about below).
+    own = set(slot_names(table)[: len(slot_names(table)) - len(release_slots(table))])
+    loads, recent = {}, {}
+
+    def created(run):
+        return datetime.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) if run.get("created_at") else now
+
+    def of_run(run):
+        groups = api(f"runs/{run['id']}/concurrency_groups?per_page=100")["concurrency_groups"]
+        return run, groups
+
     with concurrent.futures.ThreadPoolExecutor(8) as threads:
-        for run in threads.map(lambda run: api(f"runs/{run}/concurrency_groups?per_page=100"), runs):
-            for g in run["concurrency_groups"]:
-                for member in g["group_members"]:
-                    left = minutes.get(member.get("job_name"), UNKNOWN)
-                    # How long a running job has been at it is not in the answer: half of it is left, on average.
-                    loads[g["group_name"]] = loads.get(g["group_name"], 0) + (left / 2 if member["status"] == "in_progress" else left)
-    out = {name: loads.get(name, UNKNOWN) for name in names}
+        answers = list(threads.map(of_run, runs))
+    # A trusted run of the last YOUNG seconds with no job on a slot yet may have planned a moment ago: a call more (its
+    # jobs), two if so, for the newest READS of them. It then counts by its plan alone, which holds whatever of it GitHub
+    # shows already.
+    young = sorted((run for run, groups in answers if log is not None and trusted(run) and (now - created(run)).total_seconds() <= YOUNG
+                    and not any(g["group_name"].startswith(PREFIX) for g in groups)), key=created, reverse=True)[:reads]
+    with concurrent.futures.ThreadPoolExecutor(8) as threads:
+        plans = dict(zip((run["id"] for run in young), threads.map(lambda run: planned_of(api, log, run, now, own), young)))
+    for run, groups in answers:
+        planned = plans.get(run["id"])
+        if planned is not None:
+            groups = []
+        for g in groups:
+            for member in g["group_members"]:
+                left = minutes.get(member.get("job_name"), UNKNOWN)
+                # How long a running job has been at it is not in the answer: half of it is left, on average.
+                loads[g["group_name"]] = loads.get(g["group_name"], 0) + (left / 2 if member["status"] == "in_progress" else left)
+        for slot, m in (planned or {}).items():
+            recent[slot] = recent.get(slot, 0) + m
+    # A group that a run's answer names is in use, also when the list of the repository misses it.
+    out = {**{name: UNKNOWN for name in names}, **loads}
+    for slot, m in recent.items():
+        out[slot] = out.get(slot, 0) + m
     # The list of groups in use misses some that are: a plan lends a release slot only when GitHub says it is empty.
     rel = release_slots(table)
     with concurrent.futures.ThreadPoolExecutor(8) as threads:
@@ -386,6 +488,30 @@ def plan(workflow, event, table, run, occupancy):
     return out
 
 
+def planned(workflow, event, table, slots, skip=()):
+    """{slot: minutes} of the jobs of `slots` (a plan) that this run starts: of its kind, and not left out (`skip`, job ids)."""
+    names, jobs = slot_names(table), table["jobs"][workflow]
+    kind = event if event in ("push", "pull_request", "merge_group") else "nightly"
+    out = {}
+    for name, job in jobs.items():
+        index = slots.get(job["job"], {}).get(job["value"])
+        if index is not None and has(job.get("only"), kind) and job["job"] not in skip:
+            out[names[index]] = round(out.get(names[index], 0) + job["minutes"] + GAP, 2)
+    return out
+
+
+def gh_log(job_id):
+    """The log of a job of this repository, '' without one (the API answers with a link to it)."""
+    try:
+        request = urllib.request.Request(f"https://api.github.com/repos/{os.environ['REPO']}/actions/jobs/{job_id}/logs")
+        # Not to the storage that the link points at: it takes no token.
+        request.add_unredirected_header("Authorization", f"Bearer {os.environ.get('GH_TOKEN', '')}")
+        with urllib.request.urlopen(request, timeout=20) as answer:
+            return answer.read(LOG_BYTES).decode("utf-8", "replace")
+    except Exception:  # a log is only a hint: a refusal, a timeout, a body cut off (IncompleteRead) is no plan
+        return ""
+
+
 def gh_api(path):
     done = subprocess.run(["gh", "api", f"repos/{os.environ['REPO']}/actions/{path}"], capture_output=True, text=True, timeout=20)
     if done.returncode and path.startswith("concurrency_groups/") and "HTTP 404" in done.stderr:
@@ -398,11 +524,15 @@ def plan_run(workflow, table):
     run = int(os.environ["GITHUB_RUN_ID"])
     try:
         left = json.loads(subprocess.run(["gh", "api", "rate_limit"], check=True, capture_output=True, text=True, timeout=20).stdout)
-        if left["resources"]["core"]["remaining"] < CALLS:
+        core = left["resources"]["core"]
+        print(f"API calls of the token: {core.get('remaining')} of {core.get('limit')} an hour left", file=sys.stderr)
+        if core["remaining"] < CALLS:
             raise ValueError("few API calls are left")
-        occupancy = occupied(gh_api, table, run)
-    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as error:
-        print(f"::notice title=CI slots::GitHub did not say which slots are in use ({str(error)[:200]}); the jobs are spread evenly.", file=sys.stderr)
+        # A token of 1,000 calls an hour (not Enterprise Cloud's 15,000): the 10 oldest runs and one plan of a moment ago.
+        low = core.get("limit", 0) <= 1000
+        occupancy = occupied(gh_api, table, run, gh_log, runs_cap=LOW_RUNS if low else RUNS, reads=1 if low else READS)
+    except Exception as error:  # whatever went wrong, the run plans: an even spread, never a red `changes`
+        print(f"::notice title=CI slots::GitHub did not say which slots are in use ({type(error).__name__}: {str(error)[:200]}); the jobs are spread evenly.", file=sys.stderr)
         occupancy = None
     slots = plan(workflow, os.environ["GITHUB_EVENT_NAME"], table, run, occupancy)
     names = slot_names(table)
@@ -412,6 +542,12 @@ def plan_run(workflow, table):
             count[names[index]] = count.get(names[index], 0) + 1
     print(f"in use: {json.dumps(occupancy)}", file=sys.stderr)
     print(f"jobs per slot: {json.dumps(count)}", file=sys.stderr)
+    # For the plans of the next moments (occupied() reads this line): the minutes that this run puts on each slot.
+    try:
+        skip = json.loads(os.environ.get("SKIP") or "[]")
+    except ValueError:
+        skip = []
+    print("planned: " + json.dumps(planned(workflow, os.environ["GITHUB_EVENT_NAME"], table, slots, skip), separators=(",", ":")), file=sys.stderr)
     print("slots=" + json.dumps(slots, separators=(",", ":")))
 
 
@@ -471,11 +607,56 @@ def selftest():
         return get
 
     member = lambda name, status="pending": {"job_name": name, "status": status}
+    # The answers that list the runs that are not done: {workflow: {status: [run]}}.
+    active = lambda runs: {f"workflows/{w}/runs?status={st}&per_page=100": {"workflow_runs": runs.get(w, {}).get(st, [])} for w in FILES for st in STATUSES}
+
+    def race(read_plans):
+        """Three runs plan within one minute (20:43:39, 20:44:13, 20:44:49 on 2026-12-15), each before GitHub lists the
+        jobs of the ones before it in their groups. The slots that each takes, by run."""
+        wide = {**table, "own": 12}
+        now = datetime.datetime(2026, 12, 15, 20, 45, tzinfo=datetime.timezone.utc)
+        done, logs, taken = [], {}, {}
+        for run, ended in ((101, "20:43:40"), (102, "20:44:14"), (103, "20:44:50")):
+            answers = {"concurrency_groups?per_page=100": {"total_count": 0, "concurrency_groups": []},
+                       **active({"dart-ci.yaml": {"in_progress": [{"id": r, "created_at": "2026-12-15T20:41:00Z", "event": "merge_group"} for r, _ in done]}})}
+            for r, end in done:
+                answers[f"runs/{r}/concurrency_groups?per_page=100"] = {"concurrency_groups": []}
+                answers[f"runs/{r}/jobs?per_page=100"] = {"jobs": [{"id": r * 10, "name": "changes (does Windows need to run?)", "completed_at": f"2026-12-15T{end}Z"}]}
+            slots = plan("dart-ci.yaml", "merge_group", wide, run, occupied(api(answers), wide, run, logs.get if read_plans else None, now))
+            mine = planned("dart-ci.yaml", "merge_group", wide, slots)
+            logs[run * 10] = "2026-12-15T" + ended + ".1Z planned: " + json.dumps(mine)
+            taken[run] = set(mine)
+            done.append((run, ended))
+        return taken
+
+    disjoint = lambda taken: all(not (taken[a] & taken[b]) for a in taken for b in taken if a < b)
+
+    def read(line, **run):
+        """What a plan makes of one other run (a merge group's unless `run` says else) that logged `line` 30 s ago."""
+        other = {"id": 7, "created_at": "2026-12-15T20:41:00Z", "event": "merge_group", **run}
+        answers = {"concurrency_groups?per_page=100": {"total_count": 0, "concurrency_groups": []}, **active({"dart-ci.yaml": {"in_progress": [other]}}),
+                   "runs/7/concurrency_groups?per_page=100": {"concurrency_groups": []},
+                   "runs/7/jobs?per_page=100": {"jobs": [{"id": 70, "name": "changes (does Windows need to run?)", "completed_at": "2026-12-15T20:44:30Z"}]}}
+        now = datetime.datetime(2026, 12, 15, 20, 45, tzinfo=datetime.timezone.utc)
+        return occupied(api(answers), table, 9, {70: "2026-12-15T20:44:29.1Z planned: " + line}.get, now)
+
+    repo = {"full_name": "o/r"}
+
+    def cut_off():
+        real = urllib.request.urlopen
+
+        def broken(*args, **kwargs):
+            raise http.client.IncompleteRead(b"partial")
+
+        urllib.request.urlopen = broken
+        try:
+            return gh_log(1) == ""
+        finally:
+            urllib.request.urlopen = real
     answers = {
         "concurrency_groups?per_page=100": {"total_count": 101, "concurrency_groups": [{"group_name": "rb-ci-01"}, {"group_name": "rb-ci-02"}]},
         "concurrency_groups?per_page=100&page=2": {"concurrency_groups": [{"group_name": "rb-full-1"}]},
-        "workflows/dart-ci.yaml/runs?per_page=30": {"workflow_runs": [{"id": 1, "status": "in_progress"}, {"id": 2, "status": "completed"}, {"id": 9, "status": "in_progress"}]},
-        "workflows/flutter-ci.yaml/runs?per_page=30": {"workflow_runs": [{"id": 3, "status": "pending"}]},
+        **active({"dart-ci.yaml": {"in_progress": [{"id": 1}, {"id": 9}]}, "flutter-ci.yaml": {"pending": [{"id": 3}]}}),
         "runs/1/concurrency_groups?per_page=100": {"concurrency_groups": [{"group_name": "rb-ci-01", "group_members": [member("t (2)", "in_progress"), member("q")]}]},
         "runs/3/concurrency_groups?per_page=100": {"concurrency_groups": [{"group_name": "rb-ci-01", "group_members": [member("e (a b)")]}]},
     }
@@ -511,6 +692,22 @@ def selftest():
         ("a job that does not wait for the plan", any("needs the job" in p for p in broken(lambda w, t: w["q"].pop("needs")))),
         ("another matrix value", any("another job id" in p for p in broken(lambda w, t: t["t (1)"].update(value="3")))),
         ("what is in use", occupied(api(answers), table, 9) == {"rb-ci-01": 10, "rb-ci-02": UNKNOWN, "rb-full-1": UNKNOWN}),
+        ("a group that a run names but the list of the repository misses", occupied(api({**answers, "runs/3/concurrency_groups?per_page=100": {"concurrency_groups": [{"group_name": "rb-ci-03", "group_members": [member("e (a b)")]}]}}), table, 9)["rb-ci-03"] == 5),
+        ("every run that is not done, not only the oldest", occupied(api({**answers, **active({"dart-ci.yaml": {"in_progress": [{"id": i} for i in range(20, 40)], "queued": [{"id": 1}]}}), **{f"runs/{i}/concurrency_groups?per_page=100": {"concurrency_groups": [{"group_name": "rb-ci-02", "group_members": [member("q")]}]} for i in range(20, 40)}}), table, 9)["rb-ci-02"] == 20 * 3),
+        ("three plans in one minute that read the plans before them take other slots", disjoint(race(True))),
+        ("without them they take the same", not disjoint(race(False))),
+        ("a log cut off is no log, and no failure", cut_off()),
+        ("a plan of another run counts", read('{"rb-ci-02": 7.5}') == {"rb-ci-02": 7.5}),
+        ("deep nesting is no plan, and no failure", read('{"rb-ci-01": ' + "[" * 2000 + "]" * 2000 + "}") == {}),
+        ("a huge number is none", read('{"rb-ci-01": 1' + "0" * 400 + ', "rb-ci-02": 1.5}') == {}),
+        ("nor NaN, a negative, a bool, a string, more than 360", all(read('{"rb-ci-01": %s}' % v) == {} for v in ("NaN", "-1", "true", '"5"', "361", "Infinity"))),
+        ("nor a slot that is not CI's", read('{"rb-full-1": 5}') == {} and read('{"rb-ci-01": 5, "x": 1}') == {}),
+        ("nor a list", read("[1]") == {} and read("{}") == {}),
+        ("nor a line of more than 4 KB", read('{"rb-ci-01": 1' + " " * 5000 + "}") == {}),
+        ("a fork's pull request is not read", read('{"rb-ci-02": 7.5}', event="pull_request", head_repository={"full_name": "f/r"}, repository=repo) == {}),
+        ("one from a branch of the repository is", read('{"rb-ci-02": 7.5}', event="pull_request", head_repository=repo, repository=repo) == {"rb-ci-02": 7.5}),
+        ("nor a run of another event", read('{"rb-ci-02": 7.5}', event="issue_comment") == {}),
+        ("a plan logs only the jobs that its run starts", planned("dart-ci.yaml", "pull_request", table, {"t": {"1": 0, "2": 1}, "q": {"": 2}, "night": {"": 2}}, ["t"]) == {"rb-ci-03": 3.25}),
         ("the longest first, each on the slot with the least before it", pull({}) == {"t": {"1": 0, "2": 1}, "q": {"": 2}, "night": {"": 2}}),
         ("an idle group of another workflow is not taken", pull({"rb-full-1": 0}) == pull({})),
         ("a table that borrows a group", any("only its own slots" in p for p in check(flows(), {**table, "borrowed": ["rb-full-1"]}))),
