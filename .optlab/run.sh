@@ -34,7 +34,6 @@ variants() {
     last 3 bazel build -c opt --profile="$O/$v.json.gz" //:android_release_apk
     echo "## $v: $((SECONDS - t)) s"; python3 "$L/prof.py" "$O/$v.json.gz" | grep -E "FlutterKernelCompile|FlutterAotElf"
     cp -L bazel-bin/android_release_apk.apk "/tmp/$v.apk"; echo "$v $(sizes /tmp/$v.apk)" | tee -a /tmp/sizes.txt
-    [ $v = D ] && bazel aquery -c opt 'mnemonic("FlutterKernelCompile", //:android_release_apk)' 2>/dev/null | grep -oE -- "--(target-os|delete-tostring-package-uri)[= ][^ ]*" | sort | uniq -c
   done
   cp /tmp/compile.orig "$C"
 }
@@ -74,7 +73,7 @@ compare() {
 
 smoke check
 section variants variants
-section pairs pairs variants
 section stock stock
 section compare compare variants stock
+section pairs pairs variants
 finish
