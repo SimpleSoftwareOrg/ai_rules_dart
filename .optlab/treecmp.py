@@ -3,7 +3,7 @@
 files only in one, files whose bytes differ (with a diff of small text files), AssetManifest.bin decoded (StandardMessageCodec)
 in its stored order and as a sorted map, AssetManifest.bin.json decoded too, FontManifest.json, NOTICES.Z unpacked.
 Markdown to stdout; a JSON summary to --json."""
-import base64, difflib, hashlib, json, os, struct, sys, zlib
+import base64, difflib, gzip, hashlib, json, os, struct, sys, zlib
 
 def smc(b):
     """StandardMessageCodec (Flutter's binary codec) -> Python, keeping map order."""
@@ -41,6 +41,16 @@ def plain(v):
 def order(v):
     return [str(k) for k, _ in v["__map__"]] if isinstance(v, dict) and "__map__" in v else []
 
+def unz(b):
+    try: return gzip.decompress(b)
+    except OSError: return zlib.decompress(b)
+
+def norm(v):
+    """A manifest with each asset's variants in path order: what a reader sees, whatever order the listing gave."""
+    if isinstance(v, dict): return {k: norm(x) for k, x in v.items()}
+    if isinstance(v, list): return sorted((norm(x) for x in v), key=lambda x: json.dumps(x, sort_keys=True))
+    return v
+
 def scan(root):
     out = {}
     for d, _, fs in os.walk(root):
@@ -73,8 +83,8 @@ def main():
         if k.endswith((".bin", ".bin.json")):
             a, c = readable(S[k], k), readable(B[k], k)
             pa, pc = plain(a), plain(c); oa, oc = order(a), order(c)
-            res["manifest"][k] = {"content_equal": pa == pc, "order_equal": oa == oc, "keys": len(pa) if isinstance(pa, dict) else None}
-            print(f"\n#### {k}: content equal {pa == pc}, key order equal {oa == oc}, {len(oa)} / {len(oc)} keys")
+            res["manifest"][k] = {"content_equal": pa == pc, "equal_up_to_variant_order": norm(pa) == norm(pc), "key_order_equal": oa == oc, "keys": len(pa) if isinstance(pa, dict) else None}
+            print(f"\n#### {k}: content equal {pa == pc}, equal up to the order of variants {norm(pa) == norm(pc)}, key order equal {oa == oc}, {len(oa)} / {len(oc)} keys")
             if pa != pc and isinstance(pa, dict) and isinstance(pc, dict):
                 for key in sorted(set(pa) | set(pc)):
                     if pa.get(key) != pc.get(key): print(f"- `{key}`: stock `{json.dumps(pa.get(key))[:300]}` bazel `{json.dumps(pc.get(key))[:300]}`")
@@ -87,7 +97,7 @@ def main():
             res["manifest"][k] = {"content_equal": a == c, "bytes_equal": open(S[k], "rb").read() == open(B[k], "rb").read()}
             print(f"\n#### {k}: equal {a == c}\n\n```\nstock {json.dumps(a)[:1500]}\nbazel {json.dumps(c)[:1500]}\n```")
         elif k.endswith("NOTICES.Z"):
-            a, c = zlib.decompress(open(S[k], "rb").read()), zlib.decompress(open(B[k], "rb").read())
+            a, c = unz(open(S[k], "rb").read()), unz(open(B[k], "rb").read())
             res["manifest"][k] = {"text_equal": a == c, "bytes_equal": open(S[k], "rb").read() == open(B[k], "rb").read()}
             print(f"\n#### {k}: unpacked equal {a == c} ({len(a)} / {len(c)} B)")
             if a != c:

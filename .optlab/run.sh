@@ -92,10 +92,10 @@ stock_builds() {
 }
 compare() {
   cd "$T/out"
-  python3 "$L/treecmp.py" "Linux release flutter_assets: stock against the rules" stock-linux/data/flutter_assets bazel-linux/data/flutter_assets --json "$O/cmp-linux.json" | tee "$O/cmp-linux.md"
-  python3 "$L/treecmp.py" "Linux release --flavor alpha flutter_assets" stock-linux-alpha/data/flutter_assets bazel-linux-alpha/data/flutter_assets --json "$O/cmp-alpha.json" | tee "$O/cmp-alpha.md"
-  python3 "$L/treecmp.py" "web release (JS): the whole build/web" stock-web bazel-web --json "$O/cmp-web.json" | tee "$O/cmp-web.md"
-  python3 "$L/treecmp.py" "gen-l10n output: stock flutter build against the rules' FlutterGenL10n" stock-l10n bazel-l10n --json "$O/cmp-l10n.json" | tee "$O/cmp-l10n.md"
+  python3 "$L/treecmp.py" "Linux release flutter_assets: stock against the rules" stock-linux/data/flutter_assets bazel-linux/data/flutter_assets --json "$O/cmp-linux.json" | tee "$O/cmp-linux.md" || true
+  python3 "$L/treecmp.py" "Linux release --flavor alpha flutter_assets" stock-linux-alpha/data/flutter_assets bazel-linux-alpha/data/flutter_assets --json "$O/cmp-alpha.json" | tee "$O/cmp-alpha.md" || true
+  python3 "$L/treecmp.py" "web release (JS): the whole build/web" stock-web bazel-web --json "$O/cmp-web.json" | tee "$O/cmp-web.md" || true
+  python3 "$L/treecmp.py" "gen-l10n output: stock flutter build against the rules' FlutterGenL10n" stock-l10n bazel-l10n --json "$O/cmp-l10n.json" | tee "$O/cmp-l10n.md" || true
   echo "#### the transformed assets (first lines)"
   for d in stock-linux bazel-linux; do echo "$d: tx/t000.txt: $(tail -1 "$d/data/flutter_assets/tx/t000.txt" 2> /dev/null); misc/chain.txt: $(tr '\n' '|' < "$d/data/flutter_assets/misc/chain.txt" 2> /dev/null)"; done
   python3 - "$O" <<'Q' | say
@@ -152,6 +152,6 @@ smoke check
 section bazel bazel_builds
 section stock stock_builds
 section compare compare bazel stock
-section cost cost bazel stock
+# cost: measured in run 49510675336 (format on/off, transformers on/off); not repeated
 (cd "$W" && bazel shutdown) || true
 finish
