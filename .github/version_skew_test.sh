@@ -72,7 +72,27 @@ else
   failures=$((failures + 1))
 fi
 FAKE_REFUSED="rules_flutter-v0.53.0 rules_flutter-v0.11.0" check "the floor release itself is tested" rules_flutter-v0.10.0 "$s"
-FAKE_REFUSED="rules_flutter-v0.53.0 rules_flutter-v0.11.0 rules_flutter-v0.10.0" check "never one below the floor" none "$s"
+FAKE_REFUSED="rules_flutter-v0.53.0 rules_flutter-v0.11.0 rules_flutter-v0.10.0" check "every one at or above the floor refused: red, never one below it" "error: refuses every rules_flutter release at or above the floor 0.10.0" "$s"
+FAKE_REFUSED="rules_flutter-v0.53.0 rules_flutter-v0.11.0 rules_flutter-v0.10.0 rules_flutter-v0.9.0" check "every release refused: red" "error: refuses every rules_flutter release, so none can be tested" "$s"
+out="$(FAKE_COUNT="$tmp/count" PATH="$tmp/bin:$PATH" REPO=o/r VERSION_SKEW_PICK_ONLY=1 VERSION_SKEW_CHECK="$tmp/bin/check" \
+  VERSION_SKEW_FLOOR="$tmp/floor" FAKE_REFUSED="rules_flutter-v0.53.0 rules_flutter-v0.11.0 rules_flutter-v0.10.0 rules_flutter-v0.9.0" bash "$s" 2>&1)" || true
+if grep -Fxq "  rules_flutter-v0.53.0: the release rules_flutter-v0.53.0 lacks its archive or the attestation of it" <<<"$out" &&
+  grep -Fxq "  rules_flutter-v0.9.0: the release rules_flutter-v0.9.0 lacks its archive or the attestation of it" <<<"$out"; then
+  echo "ok: the red lists every refusal"
+else
+  echo "FAIL: the red lists every refusal: got '$out'"
+  failures=$((failures + 1))
+fi
+printf '0.12.0\n' >"$tmp/floor_next_minor"
+printf '0.11.4\n' >"$tmp/floor_patch"
+printf '0.13.0\n' >"$tmp/floor_two_minors"
+printf '1.0.0\n' >"$tmp/floor_next_major"
+FAKE_TAGS="rules_flutter-v0.9.0 rules_flutter-v0.11.0" FLOOR="$tmp/floor_next_minor" check "a floor one minor above the newest verified release: skipped, passes" none "$s"
+FAKE_TAGS="rules_flutter-v0.9.0 rules_flutter-v0.11.0" FLOOR="$tmp/floor_patch" check "a floor a patch above it: skipped, passes" none "$s"
+FAKE_TAGS="rules_flutter-v0.9.0 rules_flutter-v0.11.0" FLOOR="$tmp/floor_two_minors" check "a floor two minors above it: red" "error: the floor 0.13.0 (.github/version_skew_floor.txt) is more than one minor above the newest verified release rules_flutter-v0.11.0, at most 0.12.0" "$s"
+FAKE_TAGS="rules_flutter-v0.9.0 rules_flutter-v0.11.0" FLOOR="$tmp/floor_next_major" check "a floor of the next major: red" "error: (the floor in the docs of rules_flutter: dependencies)" "$s"
+FAKE_TAGS="rules_flutter-v0.9.0 rules_flutter-v0.11.0" FAKE_REFUSED="rules_flutter-v0.11.0" FLOOR="$tmp/floor_next_minor" check "the cap counts verified releases only" "error: at most 0.10.0" "$s"
+FAKE_TAGS="rules_flutter-v0.13.0 rules_flutter-v0.11.0" FAKE_REFUSED="rules_flutter-v0.13.0" FLOOR="$tmp/floor_next_minor" check "a refused release above the floor is red, not a skip" "error: refuses every rules_flutter release at or above the floor 0.12.0" "$s"
 FAKE_TAGS="rules_flutter-v0.9.0 rules_dart-v0.46.0" check "nothing at or above the floor" none "$s"
 FAKE_TAGS="" check "no release at all" none "$s"
 FAKE_TAGS="rules_flutter-v1.2.3 rules_flutter-v0.99.0" check "a new major is the newest" rules_flutter-v1.2.3 "$s"

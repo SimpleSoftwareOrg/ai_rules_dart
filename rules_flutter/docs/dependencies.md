@@ -113,7 +113,8 @@ CI tests the pair in both directions:
   newest first and tests the first one that `release_check.sh` accepts (this
   repository's own release, cut from `main`, its archive attested by the
   release workflow); one that it refuses, such as one without its archive, is
-  passed over with a notice. It checks that the downloaded archive has the
+  passed over with a notice. When it refuses every release, or every one at or
+  above the floor, the step is red and lists the refusals. It checks that the downloaded archive has the
   attested sha256, unpacks it, copies `e2e/smoke` and `e2e/hello_world` from
   the release's tag, takes this checkout's `rules_dart` with
   `--override_module`, and runs `bazel build --nobuild //...` in the first and
@@ -125,16 +126,20 @@ CI tests the pair in both directions:
 
 `.github/version_skew_floor.txt` holds one version: the oldest `rules_flutter`
 release that must work with this `rules_dart`. The step never tests a release
-below it. When no verified release is at or above it, the step says that it
-is skipped because of the floor, and passes.
+below it. When no release is at or above it, the step says that it is
+skipped because of the floor, and passes. The floor may be at most one minor
+above the newest verified release (after `rules_flutter` X.Y.Z, at most
+X.(Y+1).0, the next release); a higher floor is red. A new major of
+`rules_flutter` therefore needs its first release before the floor moves to
+it.
 
 When the step is red, the change to `rules_dart` removes or changes something
 that the released `rules_flutter` uses (a user would see
 `file '...' does not contain symbol '...'` in a module they did not write).
 Either keep the old name as a deprecated alias until the next major, or make
 it a deliberate breaking change: mark it as breaking, and raise the floor in
-the same pull request to the `rules_flutter` version that will work with it
-(one that is not released yet). The step is then skipped until that version is
+the same pull request to the next `rules_flutter` version, which will work
+with it (one that is not released yet, at most one minor above the newest). The step is then skipped until that version is
 out. The releases go in this order: `rules_dart` first, then its floor pull
 request (`rules_flutter` requires the new `rules_dart`), then `rules_flutter`.
 Once that `rules_flutter` is released, the step tests it again.

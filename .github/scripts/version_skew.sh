@@ -15,8 +15,10 @@
 #    own pull request. A release in SKIPPED below is passed over. The first one that release_check.sh
 #    accepts is tested: one of this repository's own, cut from main, its archive attested by the
 #    release workflow. One that it refuses (made by hand, no archive, ...) is passed over with a
-#    notice, never red. When none is left, the step says so and passes: nothing at or above the floor
-#    is released yet. `--release` tests that one release (it must pass release_check.sh too).
+#    notice. Red, with the refusals: when it refuses every release, or every one at or above the
+#    floor. When no release is at or above the floor, the step says so and passes, as long as the
+#    floor is at most one minor above the newest verified release (X.Y.Z allows X.(Y+1).0); a floor
+#    above that is red. `--release` tests that one release (it must pass release_check.sh too).
 # 2. Its archive, unpacked into DIR (default: a new temporary directory), when its sha256 is the one
 #    attested. The archive holds one e2e workspace, smoke; smoke and hello_world are copied from the
 #    release's tag, over it. Their `local_path_override` of ai_rules_flutter (`../..`) is then the
@@ -120,11 +122,13 @@ else
   candidates="$({ grep -E "$TAG_RE" "$scratch/tags" || true; } | sort -rV)"
 fi
 
+# Newest first, until the first release that the check accepts: the newest verified one. Below the floor
+# the walk goes on only to find that one, for the cap of the floor.
 picked=""
+verified=""
+refused=""    # "<tag>: <why>" a line, every refusal
+refused_up="" # the same, at or above the floor
 for tag in $candidates; do
-  if [ -z "$release" ] && ! at_least "${tag#rules_flutter-v}" "$floor"; then
-    break # newest first: every one after it is below the floor too
-  fi
   if grep -Fxq "$tag" <<<"$skipped"; then
     notice "$tag is passed over: it is in SKIPPED of version_skew.sh"
     continue
@@ -137,13 +141,43 @@ for tag in $candidates; do
     [ "$try" = 3 ] || { echo "version_skew: checking $tag got no answer (try $try of 3), again in $((try * pause)) s" >&2; sleep $((try * pause)); }
   done
   case "$rc" in
-    0) picked="$tag"; break ;;
-    3) notice "$tag is passed over: $(tail -n 1 "$scratch/check")" ;;
+    0) verified="$tag"; break ;;
+    3)
+      why="$(tail -n 1 "$scratch/check")"
+      notice "$tag is passed over: $why"
+      refused="$refused$tag: $why"$'\n'
+      [ -n "$release" ] || ! at_least "${tag#rules_flutter-v}" "$floor" || refused_up="$refused_up$tag: $why"$'\n'
+      ;;
     *) cat "$scratch/check" >&2; die "checking the release $tag failed three times (exit $rc): GitHub or Sigstore did not answer" ;;
   esac
 done
+refusals() { # refusals <message> <lines>: red, with each refusal
+  echo "::error title=version skew::$1"
+  printf '%s' "$2" | sed 's/^/  /' >&2
+  die "$1"
+}
+if [ -n "$release" ]; then
+  [ -n "$verified" ] || die "the release $release is not one to test (see above)"
+  picked="$verified"
+elif [ -n "$verified" ] && at_least "${verified#rules_flutter-v}" "$floor"; then
+  picked="$verified"
+else
+  [ -n "$verified" ] || [ -z "$refused" ] ||
+    refusals "release_check.sh refuses every rules_flutter release, so none can be tested:" "$refused"
+  [ -z "$refused_up" ] ||
+    refusals "release_check.sh refuses every rules_flutter release at or above the floor $floor:" "$refused_up"
+  # The cap: at most one minor above the newest verified release (rules_flutter/docs/dependencies.md).
+  if [ -n "$verified" ]; then
+    IFS=. read -r major minor _ <<<"${verified#rules_flutter-v}"
+    cap="$major.$((minor + 1)).0"
+    if ! at_least "$cap" "$floor"; then
+      msg="the floor $floor (.github/version_skew_floor.txt) is more than one minor above the newest verified release $verified, at most $cap: raise it only to the next rules_flutter release (the floor in the docs of rules_flutter: dependencies)"
+      echo "::error title=version skew::$msg"
+      die "$msg"
+    fi
+  fi
+fi
 if [ -z "$picked" ]; then
-  [ -z "$release" ] || die "the release $release is not one to test (see above)"
   [ -n "${VERSION_SKEW_PICK_ONLY:-}" ] && { echo none; exit 0; }
   notice "skipped: no verified rules_flutter release at or above the floor $floor (.github/version_skew_floor.txt) yet"
   exit 0
