@@ -26,7 +26,8 @@ jobs:
     concurrency:
       # The commit message checks, which every pull request starts, take one slot of their own: never one that a job of
       # a release gate's runs takes (runner_slots.py, outside_problems).
-      group: rb-misc-commits
+      # One of three slots, by the pull request's number (else the run's); the first is the push checks' own.
+      group: ${{ format('rb-misc-commits{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '4') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '8')) && '-3' || '') }}
       queue: max
     timeout-minutes: 15
     steps:
