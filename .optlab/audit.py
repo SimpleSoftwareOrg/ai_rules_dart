@@ -32,8 +32,16 @@ for aqf in aq.split(","):
       for i in a.get("inputDepSetIds", []): ins |= expand(i)
       actions[tuple(a.get("arguments", []))] = (a["mnemonic"], ins, [art[o] for o in a.get("outputIds", [])])
 print(f"aquery: {len(actions)} actions", flush=True)
+# argv differs from aquery's when a params file is involved: fall back to an output path named in argv
+by_out = {}
+for k, v in actions.items():
+    for o in v[2]: by_out.setdefault(o, v)
 
 # --- trace
+# A clone inside the sandbox's PID namespace returns the namespace pid; `strace --pidns-translation` appends the pid
+# strace sees, which is the one its later lines carry.
+RET = r"= (\d+)(?: /\* (\d+) in strace's PID NS \*/)?$"
+def child(mm): return int(mm.group(mm.lastindex))  # the translated pid when given
 line_re = re.compile(r"^(\d+)\s+(.*)$")  # strace pads pids to 5 columns
 str_re = re.compile(r'"((?:[^"\\]|\\.)*)"')
 parent = {}; cwd = {}; root = {}; argv_of = {}; sandbox_argv = {}
@@ -55,15 +63,15 @@ with open(trace, errors="replace") as f:
         if not m: continue
         pid, rest = int(m.group(1)), m.group(2); n += 1
         if rest.startswith("<... "):
-            mm = re.match(r"<\.\.\. (clone3?|vfork|fork) resumed>.*= (\d+)$", rest)
+            mm = re.match(r"<\.\.\. (clone3?|vfork|fork) resumed>.*" + RET, rest)
             if mm:
-                c = int(mm.group(2)); parent[c] = pid; cwd[c] = cwd.get(pid); root[c] = root.get(pid)
+                c = child(mm); parent[c] = pid; cwd[c] = cwd.get(pid); root[c] = root.get(pid)
             continue
         call = rest.split("(", 1)[0]
         if call in ("clone", "clone3", "vfork", "fork"):
-            mm = re.search(r"= (\d+)$", rest)
+            mm = re.search(RET, rest)
             if mm:
-                c = int(mm.group(1)); parent[c] = pid; cwd[c] = cwd.get(pid); root[c] = root.get(pid)
+                c = child(mm); parent[c] = pid; cwd[c] = cwd.get(pid); root[c] = root.get(pid)
             continue
         if call == "execve":
             arr = rest[rest.find("["): rest.find("]", rest.find("[")) + 1] if "[" in rest else ""
@@ -110,7 +118,15 @@ unmatched = collections.Counter()
 for w, argv in sandbox_argv.items():
     a = actions.get(tuple(argv))
     if a is None:
-        unmatched[os.path.basename(argv[0]) if argv else "?"] += 1; continue
+        for t in argv[2:]:  # not the tool itself, which is some other action's output
+            v = t.split("=", 1)[-1].lstrip("@")
+            for u in (t, v, re.sub(r"-\d+\.params$", "", v)):  # Bazel names a params file after the first output
+                if u in by_out: a = by_out[u]; break
+            if a is not None: break
+    if a is None:
+        unmatched[os.path.basename(argv[0]) if argv else "?"] += 1
+        if sum(unmatched.values()) <= 5: open(out + ".unmatched.txt", "a").write(" ".join(argv)[:3000] + "\n")
+        continue
     mn, ins, outs = a; t = touched.get(w, set())
     tdirs = set()
     for p in t:
