@@ -10,7 +10,9 @@
 - `:jni`: an AAR with native libraries only: no code, no rules, no profile.
 
 The model has a `release` variant, made from its `debug` variant as the pin writes one (the release
-engine, the release variant of each project).
+engine, the release variant of each project). Its bundle settings and dependency report are those of
+the real release pin of `e2e/other_line`, whose Maven classpath is this one but for the engine version,
+with this model's engine.
 
 Gradle is not run: `android/gradlew` stands in for it and hands out the AARs of `android/fixtures/`
 (made with the JDK's `javac` and the NDK's `clang`: one stub plugin class and one vendor class in the

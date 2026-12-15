@@ -241,6 +241,11 @@ final class GradleAar {
    * the shrinker rules (`META-INF/proguard`, `META-INF/com.android.tools`) are joined, as R8 would
    * read the rules of each jar; manifests and signatures are dropped (a merged jar is not a signed one). Entry times are
    * fixed, so the output depends only on the content.
+   *
+   * AGP picks the rules of each jar on its own: those under `META-INF/com.android.tools/r8*` when the
+   * jar has any, else those under `META-INF/proguard`. The merged jar is read as one jar, so when any
+   * jar has targeted rules, the `META-INF/proguard` rules of a jar without them move to
+   * `META-INF/com.android.tools/r8/` (every R8 version) and those of a jar with them are left out.
    */
   static void mergeJars(Path classes, ZipFile aar, List<String> bundled, Path scratch) throws IOException {
     List<Path> all = new ArrayList<>();
@@ -260,13 +265,20 @@ final class GradleAar {
     Path merged = classes.resolveSibling(classes.getFileName() + ".merged");
     Set<String> seen = new HashSet<>();
     Map<String, ByteArrayOutputStream> texts = new TreeMap<>();
+    List<Boolean> targeted = new ArrayList<>();
+    for (Path jar : jars) targeted.add(hasTargetedRules(jar));
+    boolean anyTargeted = targeted.contains(true);
     try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(merged))) {
-      for (Path jar : jars) {
-        try (ZipFile z = new ZipFile(jar.toFile())) {
+      for (int j = 0; j < jars.size(); j++) {
+        try (ZipFile z = new ZipFile(jars.get(j).toFile())) {
           for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
             ZipEntry entry = e.nextElement();
             String n = entry.getName();
             if (entry.isDirectory() || dropped(n)) continue;
+            if (anyTargeted && n.startsWith(LEGACY_RULES)) {
+              if (targeted.get(j)) continue;
+              n = ALL_R8_RULES + n.substring(LEGACY_RULES.length());
+            }
             if (joined(n)) {
               ByteArrayOutputStream list = texts.computeIfAbsent(n, k -> new ByteArrayOutputStream());
               try (InputStream in = z.getInputStream(entry)) {
@@ -293,9 +305,27 @@ final class GradleAar {
     Files.move(merged, classes, StandardCopyOption.REPLACE_EXISTING);
   }
 
+  private static final String LEGACY_RULES = "META-INF/proguard/";
+  private static final String TOOLS_RULES = "META-INF/com.android.tools/";
+  private static final String ALL_R8_RULES = TOOLS_RULES + "r8/";
+
+  /** Whether a jar has rules for R8 under `META-INF/com.android.tools/r8*`, which AGP then reads instead of `META-INF/proguard`. */
+  private static boolean hasTargetedRules(Path jar) throws IOException {
+    try (ZipFile z = new ZipFile(jar.toFile())) {
+      for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
+        ZipEntry entry = e.nextElement();
+        String n = entry.getName();
+        if (entry.isDirectory() || !n.startsWith(TOOLS_RULES)) continue;
+        String[] parts = n.substring(TOOLS_RULES.length()).split("/", 2);
+        if (parts.length == 2 && parts[0].startsWith("r8")) return true;
+      }
+    }
+    return false;
+  }
+
   /** Entries whose texts are joined when jars have them under the same name. */
   private static boolean joined(String n) {
-    return n.startsWith("META-INF/services/") || n.startsWith("META-INF/proguard/") || n.startsWith("META-INF/com.android.tools/");
+    return n.startsWith("META-INF/services/") || n.startsWith(LEGACY_RULES) || n.startsWith(TOOLS_RULES);
   }
 
   private static void putEntry(ZipOutputStream out, String name) throws IOException {

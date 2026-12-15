@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -154,23 +155,58 @@ public final class GradleAarTest {
   }
 
   // Shrinker rules in two bundled jars under one name: R8 would read both, so both are in the merged jar.
+  // AGP picks each jar's rules on its own (`com.android.tools/r8*` if it has any, else `proguard`),
+  // and the merged jar keeps that choice.
   private static void bundledRules(Path tmp) throws Exception {
-    Path root = Files.createDirectories(tmp.resolve("rules"));
-    byte[] aar = zip(entries(
-        "AndroidManifest.xml", "<manifest/>",
-        "classes.jar", zip(entries("p/Own.class", "own", "META-INF/proguard/p.pro", "-keep class p.Own")),
-        "libs/a.jar", zip(entries("p/A.class", "a", "META-INF/proguard/p.pro", "-keep class p.A\n",
-            "META-INF/com.android.tools/r8/p.pro", "-keep class p.A8")),
-        "libs/b.jar", zip(entries("p/B.class", "b", "META-INF/proguard/p.pro", "-keep class p.B",
-            "META-INF/com.android.tools/r8/p.pro", "-keep class p.B8"))));
-    Path android = android(root, aar, "");
-    StringBuilder err = new StringBuilder();
-    check(run(args(root, android, "out"), env(root, null), err) == 0, "an AAR with rules in its jars builds: " + err);
-    Map<String, String> merged = read(root.resolve("out/classes.jar"));
+    Map<String, String> merged = mergedRules(tmp, "legacy",
+        zip(entries("p/Own.class", "own", "META-INF/proguard/p.pro", "-keep class p.Own")),
+        zip(entries("p/A.class", "a", "META-INF/proguard/p.pro", "-keep class p.A\n")),
+        zip(entries("p/B.class", "b", "META-INF/proguard/p.pro", "-keep class p.B")));
     check("-keep class p.Own\n-keep class p.A\n-keep class p.B\n".equals(merged.get("META-INF/proguard/p.pro")),
-        "rule files of one name are joined in jar order, got " + merged.get("META-INF/proguard/p.pro"));
+        "rule files of one name are joined in jar order, got " + merged);
+
+    merged = mergedRules(tmp, "targeted",
+        zip(entries("p/Own.class", "own")),
+        zip(entries("p/A.class", "a", "META-INF/com.android.tools/r8/p.pro", "-keep class p.A8")),
+        zip(entries("p/B.class", "b", "META-INF/com.android.tools/r8/p.pro", "-keep class p.B8")));
     check("-keep class p.A8\n-keep class p.B8\n".equals(merged.get("META-INF/com.android.tools/r8/p.pro")),
-        "targeted rule files of one name are joined, got " + merged.get("META-INF/com.android.tools/r8/p.pro"));
+        "targeted rule files of one name are joined, got " + merged);
+
+    // One jar with only META-INF/proguard rules, another with only com.android.tools/r8 rules: R8
+    // reads both. In one jar the targeted rules would hide the others, so those move beside them.
+    merged = mergedRules(tmp, "mixed",
+        zip(entries("p/Own.class", "own")),
+        zip(entries("p/A.class", "a", "META-INF/proguard/a.pro", "-keep class p.A")),
+        zip(entries("p/B.class", "b", "META-INF/com.android.tools/r8/b.pro", "-keep class p.B8")));
+    check("-keep class p.A\n".equals(merged.get("META-INF/com.android.tools/r8/a.pro")),
+        "the proguard rules of a jar without targeted rules stay for every R8, got " + merged);
+    check("-keep class p.B8\n".equals(merged.get("META-INF/com.android.tools/r8/b.pro")), "the targeted rules stay, got " + merged);
+    check(merged.keySet().stream().noneMatch(n -> n.startsWith("META-INF/proguard/")), "no rule is left where R8 would not read it: " + merged.keySet());
+
+    // A jar with both kinds: AGP reads only its targeted rules, and so does R8 after the merge.
+    merged = mergedRules(tmp, "both",
+        zip(entries("p/Own.class", "own", "META-INF/proguard/own.pro", "-keep class p.Own")),
+        zip(entries("p/A.class", "a", "META-INF/proguard/a.pro", "-keep class p.ALegacy",
+            "META-INF/com.android.tools/r8-from-8.0.0/a.pro", "-keep class p.A8")));
+    check("-keep class p.Own\n".equals(merged.get("META-INF/com.android.tools/r8/own.pro")), "a jar without targeted rules keeps its rules, got " + merged);
+    check("-keep class p.A8\n".equals(merged.get("META-INF/com.android.tools/r8-from-8.0.0/a.pro")), "a jar's targeted rules stay, got " + merged);
+    check(!merged.containsValue("-keep class p.ALegacy\n") && !merged.containsValue("-keep class p.ALegacy"),
+        "the proguard rules of a jar with targeted rules are left out, as AGP leaves them: " + merged);
+  }
+
+  /** The `META-INF` rule entries of the classes jar the tool makes from these classes.jar and libs/a.jar, libs/b.jar (if given). */
+  private static Map<String, String> mergedRules(Path tmp, String name, byte[] classes, byte[] a, byte[]... b) throws Exception {
+    Path root = Files.createDirectories(tmp.resolve("rules-" + name));
+    Map<String, byte[]> e = entries("AndroidManifest.xml", "<manifest/>", "classes.jar", classes, "libs/a.jar", a);
+    if (b.length > 0) e.put("libs/b.jar", b[0]);
+    Path android = android(root, zip(e), "");
+    StringBuilder err = new StringBuilder();
+    check(run(args(root, android, "out"), env(root, null), err) == 0, "an AAR with rules in its jars builds (" + name + "): " + err);
+    Map<String, String> rules = new TreeMap<>();
+    read(root.resolve("out/classes.jar")).forEach((k, v) -> {
+      if (k.startsWith("META-INF/proguard/") || k.startsWith("META-INF/com.android.tools/")) rules.put(k, v);
+    });
+    return rules;
   }
 
   // proguard.txt and baseline-prof.txt reach their outputs; an AAR without them gives empty files;
