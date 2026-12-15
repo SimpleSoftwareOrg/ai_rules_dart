@@ -99,6 +99,39 @@ def _swift_define_argv_test_impl(ctx):
         asserts.false(env, flag in argv, "%s reached the Swift compile: %s" % (flag, argv))
     return analysistest.end(env)
 
+def _search_path_argv_test_impl(ctx):
+    """A plugin's own search path and define reach its compile, not its dependents (#929)."""
+    env = analysistest.begin(ctx)
+    argv = _action_argv(env, ctx.attr.mnemonic)
+    asserts.true(env, bool(argv), "Expected a %s action carrying argv" % ctx.attr.mnemonic)
+    for flag in ctx.attr.flags:
+        asserts.true(env, flag in argv, "%s missing from %s argv: %s" % (flag, ctx.attr.mnemonic, argv))
+    asserts.true(
+        env,
+        any([arg.endswith(ctx.attr.include) for arg in argv]),
+        "search path %s missing from %s argv: %s" % (ctx.attr.include, ctx.attr.mnemonic, argv),
+    )
+    tut = analysistest.target_under_test(env)
+    if CcInfo in tut:
+        context = tut[CcInfo].compilation_context
+        paths = context.includes.to_list() + context.quote_includes.to_list() + context.system_includes.to_list()
+        asserts.false(
+            env,
+            any([path.endswith(ctx.attr.include) for path in paths]),
+            "search path %s reaches dependents: %s" % (ctx.attr.include, paths),
+        )
+    return analysistest.end(env)
+
+_ios_search_path_argv_test = analysistest.make(
+    _search_path_argv_test_impl,
+    attrs = {
+        "flags": attr.string_list(),
+        "include": attr.string(),
+        "mnemonic": attr.string(),
+    },
+    config_settings = _apple_test_config_settings("ios"),
+)
+
 _ios_objc_define_argv_test = analysistest.make(
     _objc_define_argv_test_impl,
     config_settings = _apple_test_config_settings("ios"),
@@ -191,10 +224,52 @@ def swiftpm_local_defines_test_suite(name):
         size = "small",
         target_under_test = ":" + swift_target,
     )
+
+    # The spoke's rendering of a plugin's own target settings (`firebase_messaging`, #929): the
+    # C-family settings of an Objective-C target, and those of a Swift target (`-Xcc`).
+    include = native.package_name() + "/" + name + "_inc"
+    objc_settings = name + "_own_objc"
+    flutter_apple_plugin_library(
+        name = objc_settings,
+        srcs = [":" + objc_src],
+        module_name = objc_settings,
+        platform = "ios",
+        objc_copts = ['-DLIBRARY_NAME=\\"flutter-fire-fcm\\"'],
+        private_includes = [name + "_inc"],
+        tags = ["manual"],
+    )
+    _ios_search_path_argv_test(
+        name = name + "_own_objc_argv",
+        size = "small",
+        flags = ['-DLIBRARY_NAME="flutter-fire-fcm"'],
+        include = include,
+        mnemonic = "ObjcCompile",
+        target_under_test = ":_" + objc_settings + "__objc",
+    )
+    swift_settings = name + "_own_swift"
+    flutter_apple_plugin_library(
+        name = swift_settings,
+        srcs = [":" + swift_src],
+        module_name = swift_settings,
+        platform = "ios",
+        copts = ["-Xcc", '-DLIBRARY_NAME="swift-plugin"'],
+        private_includes = [name + "_inc"],
+        tags = ["manual"],
+    )
+    _ios_search_path_argv_test(
+        name = name + "_own_swift_argv",
+        size = "small",
+        flags = ["-Xcc", '-DLIBRARY_NAME="swift-plugin"'],
+        include = include,
+        mnemonic = "SwiftCompile",
+        target_under_test = ":" + swift_settings,
+    )
     native.test_suite(
         name = name,
         tests = [
             ":" + name + "_objc_define_argv",
             ":" + name + "_swift_define_argv",
+            ":" + name + "_own_objc_argv",
+            ":" + name + "_own_swift_argv",
         ] + string_tests,
     )

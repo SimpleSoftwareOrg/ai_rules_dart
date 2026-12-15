@@ -23,6 +23,7 @@ Usage:
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_framework_import", "apple_dynamic_xcframework_import")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 load("//flutter:providers.bzl", _FlutterApplePluginInfo = "FlutterApplePluginInfo")
@@ -198,6 +199,56 @@ def _emit_module_maps(name, deps, dep_modules, target_compatible_with, tags):
     )
     return struct(implementation_deps = [":" + maps], copts = ["@$(execpath :%s)" % maps])
 
+def _search_path_patterns(paths):
+    """The glob patterns of the headers and module maps under package-relative search paths."""
+    patterns = []
+    for path in paths:
+        path = path.rstrip("/")
+        prefix = "" if path in ("", ".") else path + "/"
+        for suffix in ("**/*.h", "**/*.modulemap"):
+            if prefix + suffix not in patterns:
+                patterns.append(prefix + suffix)
+    return patterns
+
+def _emit_plugin_search_paths(name, paths, tags, target_compatible_with):
+    """Emit the helper carrying the plugin's own `.headerSearchPath` directories.
+
+    SwiftPM passes a target's `.headerSearchPath` to its C-family compile as `-I<dir>` and to a
+    Swift compile's Clang importer as `-Xcc -I<dir>`, and to no dependent. A `cc_library` with
+    `includes` gets the directories there with the repository's exec path: the `objc_library`
+    reaches it through `implementation_deps`, the `swift_library` through `private_deps`, so
+    neither hands it on. `no_module` keeps rules_swift from writing a module map for it. rules_swift
+    takes header inputs from Clang modules only, so the headers and module maps under the paths are
+    also returned for the `swift_library`'s `swiftc_inputs`.
+
+    Args:
+        name: The plugin library's name.
+        paths: The package-relative search paths, or a `select()` of them.
+        tags: The internal targets' tags.
+        target_compatible_with: The platform constraint.
+
+    Returns:
+        None without search paths, else `struct(label, swift_inputs)`.
+    """
+    if type(paths) == "list" and not paths:
+        return None
+    found = native.glob(_search_path_patterns(paths), allow_empty = True) if type(paths) == "list" else []
+    target = "_%s__search_paths" % name
+    cc_library(
+        name = target,
+        includes = paths,
+        textual_hdrs = [f for f in found if f.endswith(".h")],
+        aspect_hints = ["@rules_swift//swift:no_module"],
+        tags = tags,
+        target_compatible_with = target_compatible_with,
+        visibility = ["//visibility:private"],
+    )
+    return struct(label = ":" + target, swift_inputs = found)
+
+def _search_path_deps(search_paths):
+    """The `implementation_deps` entry of the search-path helper, or none."""
+    return [search_paths.label] if search_paths else []
+
 def _emit_plugin_objc_target(spec, objc_files, layout):
     """Emit the inner `objc_library`; return `(objc_module_name, dep_label_or_None)`."""
     if not objc_files:
@@ -216,7 +267,7 @@ def _emit_plugin_objc_target(spec, objc_files, layout):
         enable_modules = True,
         copts = plugin_objc_copts(spec.copts, spec.objc_copts, spec.plugin_defines) + maps.copts,
         deps = deps,
-        implementation_deps = emit_plugin_private_header_dirs(spec, layout.search) + maps.implementation_deps,
+        implementation_deps = emit_plugin_private_header_dirs(spec, layout.search) + maps.implementation_deps + _search_path_deps(spec.search_paths),
         tags = spec.internal_tags,
         target_compatible_with = spec.target_compatible_with,
         visibility = ["//visibility:private"],
@@ -269,7 +320,7 @@ def _emit_plugin_mixed_objc_target(spec, objc_files, layout, swift_deps):
         enable_modules = True,
         copts = plugin_objc_copts(spec.copts, spec.objc_copts, spec.plugin_defines) + maps.copts,
         deps = [spec.framework_dep] + swift_deps + (list(spec.deps) if spec.dep_modules else []),
-        implementation_deps = emit_plugin_private_header_dirs(spec, layout.search) + maps.implementation_deps,
+        implementation_deps = emit_plugin_private_header_dirs(spec, layout.search) + maps.implementation_deps + _search_path_deps(spec.search_paths),
         tags = spec.internal_tags,
         target_compatible_with = spec.target_compatible_with,
         visibility = ["//visibility:private"],
@@ -351,6 +402,11 @@ def _emit_plugin_swift_target(
         kwargs: Extra attributes forwarded from the public macro.
     """
     swift_kwargs = dict(kwargs)
+    swiftc_inputs = [bridging_header] if bridging_header else []
+
+    if spec.search_paths:
+        swift_kwargs["private_deps"] = swift_kwargs.get("private_deps", []) + [spec.search_paths.label]
+        swiftc_inputs = swiftc_inputs + spec.search_paths.swift_inputs
     if generates_header:
         swift_kwargs["generates_header"] = True
         swift_kwargs["generated_header_name"] = "%s-Swift.h" % spec.module_name
@@ -361,7 +417,7 @@ def _emit_plugin_swift_target(
         module_name = spec.module_name,
         copts = extra_copts,
         deps = deps,
-        swiftc_inputs = [bridging_header] if bridging_header else [],
+        swiftc_inputs = swiftc_inputs,
         tags = spec.tags,
         target_compatible_with = spec.target_compatible_with,
         visibility = spec.visibility,
@@ -644,6 +700,7 @@ def flutter_apple_plugin_library(
         objc_copts = [],
         plugin_defines = [],
         includes = [],
+        private_includes = [],
         sdk_frameworks = [],
         weak_sdk_frameworks = [],
         sdk_dylibs = [],
@@ -682,6 +739,13 @@ def flutter_apple_plugin_library(
             the Swift compile, as `-D<NAME>`, because a Swift condition has no
             value. The `xtool` backend refuses a non-empty list.
         includes: Header search paths forwarded to the inner `objc_library`.
+        private_includes: Package-relative header search directories of the
+            plugin's own target (a SwiftPM `.headerSearchPath`). They reach
+            the plugin's C-family compile as `-I` and its Swift compile's
+            Clang importer as `-Xcc -I`, never the plugin's dependents, and
+            the headers under them are inputs of both compiles. A `select()`
+            is accepted; its headers are then not Swift inputs. The `xtool`
+            backend refuses a non-empty list.
         sdk_frameworks: Apple SDK frameworks to link (e.g. `["AVFoundation"]`).
         weak_sdk_frameworks: Apple SDK weak frameworks to link (e.g. `["MetricKit"]`).
         sdk_dylibs: Apple SDK dynamic libraries to link (e.g. `["c++"]`,
@@ -698,6 +762,11 @@ def flutter_apple_plugin_library(
         **kwargs: Forwarded to the underlying swift_library.
     """
     _validate_plugin_args(name, platform, backend, objc_copts)
+    if backend == "xtool" and (type(private_includes) != "list" or private_includes):
+        fail(
+            "flutter_apple_plugin_library: %s: private_includes is not supported on the xtool backend; " % name +
+            "build with backend = \"rules_apple\".",
+        )
 
     if tags == None:
         tags = ["manual"]
@@ -712,6 +781,7 @@ def flutter_apple_plugin_library(
     )
 
     xtool = backend == "xtool"
+    search_paths = None if xtool else _emit_plugin_search_paths(name, private_includes, internal_tags, target_compatible_with)
     framework_dep = ":_%s__flutter_framework" % name if xtool else _engine_framework_dep(platform, engine)
     spec = struct(
         name = name,
@@ -723,6 +793,7 @@ def flutter_apple_plugin_library(
         objc_copts = objc_copts,
         plugin_defines = plugin_defines,
         includes = includes,
+        search_paths = search_paths,
         sdk_frameworks = sdk_frameworks,
         weak_sdk_frameworks = weak_sdk_frameworks,
         sdk_dylibs = sdk_dylibs,

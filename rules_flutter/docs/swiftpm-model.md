@@ -508,10 +508,10 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
   and fails the compile with a missing header.
 - **Plugin libraries.** The siblings of a plugin's primary target (`firebase_core_objc`) get the SwiftPM
   products the primary links (the reader resolves products for the primary target only), and the plugin's
-  Objective-C libraries get the module maps of those packages (`dep_modules`). The `cSettings` defines of the
-  primary target are not read: `e2e/ios_spm_model` gives them as `ios_plugin_defines` until the hub reads
-  the model (slice 7: `flutter.pub(swiftpm_model = ...)` reads it and derives the product labels; the
-  defines are still given by hand).
+  Objective-C libraries get the module maps of those packages (`dep_modules`). The `cSettings` of the
+  primary target were not read, so `e2e/ios_spm_model` gave `firebase_messaging`'s defines as
+  `ios_plugin_defines`; the spoke now reads them from the plugin's `Package.swift` (#929), as it does for
+  the siblings, and the plugin's library gets them (`objc_copts`, `private_includes`).
 - **Resource bundles did not reach the app.** The plugin aggregator hands the runner `CcInfo` and `SwiftInfo`,
   and the plugin libraries are not its `deps`, so rules_apple's resource aspect never saw the
   `<package>_<target>.bundle` of a library's `data`. A library that links model packages now gets a

@@ -8,7 +8,8 @@ the pub spoke used to build only the one target whose directory matched
 `Sources/<pkg>`, so the others were never compiled.
 
 This file walks the plugin manifest's library products and same-package
-target dependencies, then renders one library per reached target. The
+target dependencies, then renders one library per reached target, and
+translates the primary target's own settings onto the primary library. The
 primary library depends on those libraries on the `rules_apple` backend;
 on `xtool` their files join the one xtool library, matching xtool's
 single-module compile. The walk keeps the manifest's target settings so
@@ -30,6 +31,7 @@ load(
     "local_library_name",
     "local_missing_dir_error",
     "local_settings_bundle",
+    "primary_settings_attrs",
     _render_local_target_blocks = "render_local_target_blocks",
     _with_apple_local_targets = "with_apple_local_targets",
 )
@@ -560,6 +562,24 @@ def _local_other_source_dirs(ctx, manifest_dir, primary_dir):
     primary = str(ctx.path(primary_dir))
     return [str(e) for e in sources.readdir() if e.is_dir and str(e) != primary]
 
+def _primary_is_swift(ctx, plugin, primary_dir):
+    """Whether the primary target's sources are Swift (it has `.swift` files and no `.m`/`.mm`).
+
+    Args:
+        ctx: The spoke's repository context.
+        plugin: The pub plugin name, for the bound failure.
+        primary_dir: The primary target's package-relative directory.
+
+    Returns:
+        True for a Swift target, False for a C-family (or mixed) one.
+    """
+    swift = False
+    for path in _apple_local_read_tree(ctx, primary_dir, plugin).files:
+        if path.endswith(".m") or path.endswith(".mm"):
+            return False
+        swift = swift or path.endswith(".swift")
+    return swift
+
 def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_defines, errors = None, product_labels = []):
     """Read and render one platform's plugin-local targets.
 
@@ -574,9 +594,10 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
         product_labels: The SwiftPM product labels the primary target links.
 
     Returns:
-        `struct(ok, error, text, labels, xtool_files)`.
+        `struct(ok, error, text, labels, xtool_files, primary)`: `primary` holds the
+        `primary_settings_attrs` of the primary target.
     """
-    empty = struct(ok = True, error = "", text = "", labels = [], xtool_files = [])
+    empty = struct(ok = True, error = "", text = "", labels = [], xtool_files = [], primary = [])
     if not srcs_dirs:
         return empty
     user_defines = ctx.attr.plugin_defines if hasattr(ctx.attr, "plugin_defines") else []
@@ -607,7 +628,15 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
         if not locals.ok:
             apple_refused(errors, platform, locals.error)
             return empty
+        primary = struct(ok = True, error = "", attrs = [])
+        if locals.primary != None:
+            primary = primary_settings_attrs(plugin, locals.primary, primary_dir, _primary_is_swift(ctx, plugin, primary_dir))
+        if not primary.ok:
+            apple_refused(errors, platform, primary.error)
+            return empty
         if not locals.targets:
+            if primary.attrs:
+                return struct(ok = True, error = "", text = "", labels = [], xtool_files = [], primary = primary.attrs)
             continue
         files = local_target_files(ctx, plugin, locals.targets)
         if not files.ok:
@@ -624,7 +653,14 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
         if not rendered.ok:
             apple_refused(errors, platform, rendered.error)
             return empty
-        return rendered
+        return struct(
+            ok = True,
+            error = "",
+            text = rendered.text,
+            labels = rendered.labels,
+            xtool_files = rendered.xtool_files,
+            primary = primary.attrs,
+        )
     return empty
 
 def detect_apple_local_targets(ctx, plugin, apple, errors = None, product_labels = None):

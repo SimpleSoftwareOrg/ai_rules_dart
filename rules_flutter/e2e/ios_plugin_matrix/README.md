@@ -110,9 +110,12 @@ archive.
 
 ## Two apps, one report (slice 7)
 
-SwiftPM cannot resolve the matrix's thirteen SwiftPM plugins as one app: `google_sign_in_ios` 6.3.8 needs
+SwiftPM could not resolve the matrix's thirteen SwiftPM plugins as one app: `google_sign_in_ios` 6.3.8 needed
 `googlesignin-ios` 9.x, which needs `gtm-session-fetcher` 3.x, and `firebase_messaging` 17.0.1 needs
 `firebase-ios-sdk` 13.1.1, which needs `gtm-session-fetcher` 4.x to 5.x. Stock Flutter fails the same way.
+The second app is now at `google_sign_in_ios` 6.4.1, what `google_sign_in` 7 resolves to: `googlesignin-ios`
+10.1.0 (with `gtm-session-fetcher` 5.x) and `app-check` 12.1.0, whose `AppCheckCore` is a Swift target with
+`cSettings` (#891). The split stays until a pin of one app shows the two resolve together.
 So the matrix is two apps, each with its own `pubspec.yaml`, `pubspec.lock`, `ios/` project,
 `swiftpm_model.json` and hub (`deps`):
 
@@ -145,7 +148,7 @@ Measured on a Mac (arm64, Xcode 27.2, Swift 6.4.2), 4 min 20 s for the 12 builds
 | firebase_auth | 112 | 296 | 5 |
 | firebase_messaging | 112 | 295 | 5 |
 | image_picker_ios, webview_flutter_wkwebview, url_launcher_ios, permission_handler_apple | 105 | 287 to 289 | 0 |
-| google_sign_in_ios (second app) | 115 | 290 | 7 |
+| google_sign_in_ios 6.3.8 (second app) | 115 | 290 | 7 |
 | stripe_ios (its asset catalogs compiled by rules_apple) | 107 | 318 | 1 |
 
 `stripe_ios` is `ok` and gated by `build_expected.json`: `REPORT stripe_ios: repositories=107 actions=318
