@@ -40,7 +40,7 @@ for l in range(o.layers):
         s += "".join(f"import 'src/f{k}.dart';\n" for k in range(1, o.files))
         s += f"\nclass Model{l}x{i} {{\n  const Model{l}x{i}(this.id);\n  final int id;\n}}\n\nfinal _memo = <int, int>{{}};\n\nint f(int x) {{\n  final known = _memo[x];\n  if (known != null) return known;\n  var acc = Model{l}x{i}({i}).id + x;\n"
         s += "".join(f"  acc += p{a}_{b}.f(x);\n" for a, b in ds) + "".join(f"  acc += g{k}(x);\n" for k in range(1, o.files)) + "  return _memo[x] = acc;\n}\n"
-        w(f"{d}/lib/x.dart", s)
+        w(f"{d}/lib/x.dart", s.lstrip("\n"))
         for k in range(1, o.files): w(f"{d}/lib/src/f{k}.dart", f"int g{k}(int x) => x + {k};\n")
         b = f'load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")\ndart_library(name = "{n}", srcs = glob(["lib/**/*.dart"]), package_name = "{n}", language_version = "3.11", visibility = ["//visibility:public"], deps = [{", ".join(chr(34) + f"//l{a}/p{a}_{c}" + chr(34) for a, c in ds)}])\n'
         for t in tests.get((l, i), []):
