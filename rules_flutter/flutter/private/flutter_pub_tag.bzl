@@ -127,8 +127,9 @@ flutter_pub_tag = tag_class(
             default = {},
         ),
         "swift_package_resolved": attr.label(
-            doc = "Deprecated: for an iOS app use `swiftpm_model` (`bazel run //:swiftpm_pin`) " +
-                  "instead; kept for macOS, which has no model yet, until 2.0.0. " +
+            doc = "Deprecated: an iOS app uses `swiftpm_model` (`bazel run //:swiftpm_pin`) instead, " +
+                  "or `apple_model.pin` if it builds its plugins with CocoaPods; kept for macOS, " +
+                  "which has no model yet, until 2.0.0. " +
                   "Label of the Xcode `Package.resolved` file pinning the " +
                   "app's SwiftPM dependencies " +
                   "(`ios/.../xcshareddata/swiftpm/Package.resolved`). Each " +
@@ -140,8 +141,9 @@ flutter_pub_tag = tag_class(
             allow_single_file = True,
         ),
         "swift_package_sha256": attr.string_dict(
-            doc = "Deprecated: for an iOS app use `swiftpm_model` (`bazel run //:swiftpm_pin`) " +
-                  "instead; kept for macOS, which has no model yet, until 2.0.0. " +
+            doc = "Deprecated: an iOS app uses `swiftpm_model` (`bazel run //:swiftpm_pin`) instead, " +
+                  "or `apple_model.pin` if it builds its plugins with CocoaPods; kept for macOS, " +
+                  "which has no model yet, until 2.0.0. " +
                   "SwiftPM package identity -> SHA-256 hex digest of the " +
                   "pinned source archive (the `github.com/<owner>/<repo>/archive/" +
                   "`revision`.tar.gz` the pin resolves to). Every pin needs " +
@@ -151,8 +153,9 @@ flutter_pub_tag = tag_class(
             default = {},
         ),
         "swift_package_build_files": attr.string_keyed_label_dict(
-            doc = "Deprecated: for an iOS app use `swiftpm_model` (`bazel run //:swiftpm_pin`) " +
-                  "instead; kept for macOS, which has no model yet, until 2.0.0. " +
+            doc = "Deprecated: an iOS app uses `swiftpm_model` (`bazel run //:swiftpm_pin`) instead, " +
+                  "or `apple_model.pin` if it builds its plugins with CocoaPods; kept for macOS, " +
+                  "which has no model yet, until 2.0.0. " +
                   "SwiftPM package identity -> label of a hand-written BUILD " +
                   "file replacing the generated one for that package. Each " +
                   "label resolves in the module that writes this tag (like " +

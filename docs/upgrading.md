@@ -14,12 +14,13 @@ themselves: every pod had to be mapped by hand or ignored (#756).
 
 - If you mapped pods to your own targets, map each plugin once with `ios_plugin_deps`. The label
   holds every native dependency of that plugin.
-- If you want the pods built for you, pin them with `flutter_apple_pin` (`apple_model.json`, see
-  `rules_flutter/docs/ios-pods-from-model.md`).
-- If you want Swift packages built for you, pin them with `flutter_swiftpm_pin`
-  (`swiftpm_model.json`, see `rules_flutter/docs/swiftpm-user-guide.md`).
+- If your app uses CocoaPods and you want the pods built for you, pin them with `flutter_apple_pin`
+  (`apple_model.json`, see `rules_flutter/docs/ios-pods-from-model.md`).
+- If your app uses SwiftPM and you want the Swift packages built for you, pin them with
+  `flutter_swiftpm_pin` (`swiftpm_model.json`, see `rules_flutter/docs/swiftpm-user-guide.md`).
 
-You can use both models on one hub, as stock Flutter's mixed mode does.
+Both models are stable and supported, and neither is preferred. An app can use both on one hub, as
+stock Flutter's mixed mode does.
 
 ```starlark
 # before
@@ -39,5 +40,6 @@ flutter.pub(
 ```
 
 **Deprecated in the same release, still working:** `swift_package_resolved`,
-`swift_package_sha256` and `swift_package_build_files`. An iOS app should move to `swiftpm_model`.
+`swift_package_sha256` and `swift_package_build_files`. An iOS app moves to `swiftpm_model` (or to
+`apple_model.pin` if it builds its plugins with CocoaPods).
 A macOS app keeps them until a macOS model exists. They are removed in 2.0.0.
