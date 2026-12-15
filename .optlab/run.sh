@@ -35,7 +35,7 @@ tests() { cd "$HEAD/rules_dart"; local rc=0; $BZ test --keep_going --test_output
   grep -E "^//.*(FAILED|NO STATUS)|Executed|ERROR" "$OUT/tests.log" | head -40; [ $rc = 0 ] || tail -n 120 "$OUT/tests.log"; $BZ shutdown; return $rc; }
 eq() { # -c opt outputs: built with mapping from a fastbuild disk cache (m) against built without mapping and without cache (u)
   local a; ws u "$HEAD" --layers 3 --files 3 --tests 6 --bin; ws m "$HEAD" --layers 3 --files 3 --tests 6 --bin; mapws u; mapws m
-  (cd "$WS/m"; last 1 $BZ build --disk_cache=$RUNNER_TEMP/dcm $MAP //...; last 1 $BZ build --disk_cache=$RUNNER_TEMP/dcm $MAP -c opt //...; last 1 $BZ test --disk_cache=$RUNNER_TEMP/dcm $MAP -c opt //...)
+  (cd "$WS/m"; last 1 $BZ build --disk_cache=$RUNNER_TEMP/dcm $MAP //...; last 1 $BZ build --remote_download_outputs=all --disk_cache=$RUNNER_TEMP/dcm $MAP -c opt //...; last 3 $BZ test --remote_download_outputs=all --disk_cache=$RUNNER_TEMP/dcm $MAP -c opt //...)
   (cd "$WS/u"; last 1 $BZ build -c opt //...)
   for a in u m; do (cd "$WS/$a"; find -L bazel-out/k8-opt/bin -type f \( -path '*.kmod/*' -o -path '*.koutline/*' -o -name '*.dill' -o -name '*.import_check' -o -name 'exe' \) | sort | xargs -r sha256sum > "$OUT/opt-$a.sha"; wc -l < "$OUT/opt-$a.sha"; $BZ shutdown); done
   python3 "$LAB/same.py" "-c opt modules, outlines, kernels, stamps and the AOT exe: mapped from a fastbuild cache against plain" "$OUT/opt-u.sha" "$OUT/opt-m.sha"; }
