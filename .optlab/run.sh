@@ -104,10 +104,22 @@ sizes() {
   python3 "$L/parts.py" "rules_dbg=$(ls -d "$W"/keep/dbg/*.app)" "stock_dbg=$(ls -d "$S"/build/macos/Build/Products/Debug/*.app | head -1)" | grep -v duplicate | tee "$OUT/sizes-mac-dbg.md" | head -60
   python3 "$L/parts.py" "rules_rel=$(ls -d "$W"/keep/rel/*.app)" "stock_rel=$(ls -d "$S"/build/macos/Build/Products/Release/*.app | head -1)" | grep -v duplicate | tee "$OUT/sizes-mac-rel.md" | head -60
 }
+gsi_stock() { # does stock build google_sign_in 7 for iOS (googlesignin-ios 10 -> app-check 12), which the swiftpm_model build refuses?
+  local t0; cd "$W"; last 2 flutter create --platforms=ios --project-name gsi gsi; cd gsi
+  last 2 flutter pub add google_sign_in
+  grep -A5 -E '^  google_sign_in(_ios)?:$' pubspec.lock | grep -E '^  [a-z]|version' || true
+  t0=$(now); flutter build ios --simulator --debug > "$OUT/gsi-stock.log" 2>&1; local rc=$?
+  say "stock flutter build ios --simulator --debug, google_sign_in alone: exit $rc, $(since $t0) s"
+  [ "$rc" = 0 ] || { grep -nE 'error:|Error' "$OUT/gsi-stock.log" | head -20; tail -40 "$OUT/gsi-stock.log"; }
+  find . -name Package.resolved | head -2; python3 -c "import json,glob; f=glob.glob('ios/**/Package.resolved', recursive=True)[0]; print(' '.join(p['identity'] + '@' + str(p['state'].get('version')) for p in json.load(open(f))['pins']))" || true
+  ls build/ios/iphonesimulator/Runner.app/Frameworks 2>/dev/null | head; nm -gU build/ios/iphonesimulator/Runner.app/Runner.debug.dylib 2>/dev/null | grep -c -i appcheck || true
+  return $rc
+}
 smoke smoke_fn
 section setup setup
 section rules_dbg rules_dbg setup
 section rules_rel rules_rel setup
 section stock_flow stock_flow setup
 section sizes sizes rules_dbg rules_rel stock_flow
+section gsi_stock gsi_stock
 finish
