@@ -1,0 +1,93 @@
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index 55a040768..0ca301f16 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -264,18 +264,24 @@ def add_module_source_args(args, sources, own_files):
+       own_files: Whether to name each source file as the module's own (`--own-source-file`), which the
+         unused-inputs list never names.
+     """
+-    for s in sources:
+-        if getattr(s, "dir", None) != None:
+-            args.add("--source-dir", s.uri)
+-            args.add(s.dir)
+-            continue
+-        args.add("--source", s.uri)
+-        if s.file == None:
+-            # An entry point a dependency module defines: no file is compiled.
+-            continue
+-        args.add("--input-source", s.file)
+-        if own_files:
+-            args.add("--own-source-file", s.file)
++    # The compiler collects each flag into a list of its own, so each list is
++    # added in one call: no `Args.add` per source.
++    plain = sources
++    if [s for s in sources if getattr(s, "dir", None) != None]:
++        plain = []
++        for s in sources:
++            if getattr(s, "dir", None) != None:
++                args.add("--source-dir", s.uri)
++                args.add(s.dir)
++            else:
++                plain.append(s)
++    args.add_all([s.uri for s in plain], before_each = "--source")
++
++    # An entry point a dependency module defines has no file: none is compiled.
++    files = [s.file for s in plain if s.file != None]
++    args.add_all(files, before_each = "--input-source")
++    if own_files:
++        args.add_all(files, before_each = "--own-source-file")
+ 
+ def kernel_package_config(packages, scheme = STABLE_SCHEME):
+     """The package config a module or an entry compiles against.
+@@ -1869,7 +1875,13 @@ def _lib_kernel_cyclic_srcs(deps, dep_kernels, own_srcs, single_package_name, ra
+ def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
+     """Returns the module's `struct(uri, file)` sources, named per owning member."""
+     if len(own_records) == 1:
+-        return [library_module_source(package_name, lib_root, f) for f in own_srcs]
++        # `library_module_source` without a call and a prefix per file.
++        cut = len(package_lib_prefix(lib_root))
++        base = "package:%s/" % package_name
++        return [
++            library_module_source(package_name, lib_root, f) if f.is_directory else struct(uri = base + f.short_path[cut:], file = f)
++            for f in own_srcs
++        ]
+ 
+     # A merged library's sources span its members' roots: each file is
+     # named by the member package whose `lib/` holds it.
+diff --git a/rules_dart/dart/private/kernel_library_state.bzl b/rules_dart/dart/private/kernel_library_state.bzl
+index 1d4c15a1c..58ac53420 100644
+--- a/rules_dart/dart/private/kernel_library_state.bzl
++++ b/rules_dart/dart/private/kernel_library_state.bzl
+@@ -86,8 +86,9 @@ def library_module_inputs(rule_attr, rule_files, dart_info):
+     elif own_srcs and not own_records:
+         opaque_reason = "it names no Dart package (`package_name`), so its sources have no `package:` URI"
+     elif not srcs_dir:
++        prefixes = tuple([package_lib_prefix(record.lib_root) for record in own_records])
+         for f in own_srcs:
+-            if not any([f.short_path.startswith(package_lib_prefix(record.lib_root)) for record in own_records]):
++            if not f.short_path.startswith(prefixes):
+                 opaque_reason = "its source %s is outside its package's `lib/`; move it there, or into the executable's own `srcs`" % f.short_path
+                 break
+ 
+@@ -296,6 +297,7 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
+       A struct with `dep_closure`, `dep_outline_closure`,
+       `upstream_excluded`, `owned`, and `edges`.
+     """
++    label = str(ctx.label)
+     return struct(
+         dep_closure = depset(
+             order = "postorder",
+@@ -315,11 +317,11 @@ def lib_kernel_closures(ctx, deps, dep_kernels, own_srcs):
+         ),
+         upstream_excluded = depset(transitive = [k.closure_excluded for k in dep_kernels]),
+         owned = depset(
+-            [(str(ctx.label), f.short_path) for f in own_srcs],
++            [(label, f.short_path) for f in own_srcs],
+             transitive = [k.owned for k in dep_kernels],
+         ),
+         edges = depset(
+-            [(str(ctx.label), str(dep.label)) for dep in deps],
++            [(label, str(dep.label)) for dep in deps],
+             transitive = [k.edges for k in dep_kernels],
+         ),
+     )

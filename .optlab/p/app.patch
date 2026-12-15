@@ -1,0 +1,60 @@
+diff --git a/rules_dart/dart/private/common.bzl b/rules_dart/dart/private/common.bzl
+index e1107db07..06823ca70 100644
+--- a/rules_dart/dart/private/common.bzl
++++ b/rules_dart/dart/private/common.bzl
+@@ -834,8 +834,19 @@ def generate_stable_package_config(packages, all_srcs, roots = None, scheme = ST
+ 
+     index = package_index(packages)
+     used = {name: True for name in (roots or {})}
++
++    # Files of one directory belong to one package: only a directory File, or
++    # a file named `lib`, can be a package root itself, so only they are
++    # looked up on their own.
++    seen_dirs = {}
+     for f in all_srcs:
+-        name = package_for_index(f.short_path, index)
++        short_path = f.short_path
++        cut = short_path.rfind("/") + 1
++        if not f.is_directory and short_path[cut:] != "lib":
++            if short_path[:cut] in seen_dirs:
++                continue
++            seen_dirs[short_path[:cut]] = True
++        name = package_for_index(short_path, index)
+         if name != None:
+             used[name] = True
+ 
+diff --git a/rules_flutter/flutter/private/flutter_compile.bzl b/rules_flutter/flutter/private/flutter_compile.bzl
+index 00e8a2f6b..89b3860f4 100644
+--- a/rules_flutter/flutter/private/flutter_compile.bzl
++++ b/rules_flutter/flutter/private/flutter_compile.bzl
+@@ -486,19 +486,17 @@ def _write_kernel_manifest(ctx, manifest, inputs, mounted_roots):
+         allowed_reads.append(inputs.import_dill)
+     if inputs.native_assets_manifest != None:
+         allowed_reads.append(inputs.native_assets_manifest)
+-    ctx.actions.write(
+-        output = manifest,
+-        content = "\n".join(
+-            [f.path for f in inputs.compile_sources if f != None] +
+-            ["# staged"] +
+-            ["# allowed-reads"] +
+-            [f.path for f in allowed_reads] +
+-            ["# filesystem-roots"] +
+-            mounted_roots +
+-            ["# entrypoint", inputs.main.path] +
+-            ["# output", inputs.output.path],
+-        ) + "\n",
+-    )
++    # An `Args` content is expanded when the file is written, so analysis
++    # neither formats one path per source of the closure nor keeps the text.
++    content = ctx.actions.args()
++    content.set_param_file_format("multiline")
++    content.add_all([f for f in inputs.compile_sources if f != None], expand_directories = False)
++    content.add_all(["# staged", "# allowed-reads"])
++    content.add_all(allowed_reads, expand_directories = False)
++    content.add("# filesystem-roots")
++    content.add_all(mounted_roots)
++    content.add_all(["# entrypoint", inputs.main, "# output", inputs.output], expand_directories = False)
++    ctx.actions.write(output = manifest, content = content)
+ 
+ # The parameter objects `flutter_kernel_compile_action` takes, re-exported
+ # beside it so callers load the call and its constructors from one module.

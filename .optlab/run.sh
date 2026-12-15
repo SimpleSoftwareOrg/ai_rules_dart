@@ -1,69 +1,44 @@
 #!/usr/bin/env bash
-# E35 the analysis phase on main, measured alone: 1,000 libraries (3 files each, 400 tests, 2 binaries; also with the lint
-# aspect) and the 61k-file app (debug and release). Fresh server (plain, then profiled), then BUILD edits on the warm server.
-# Starlark CPU profile (pprof, read by pp.py and go pprof), JSON trace phases, heap after gc, allocation tracker (dump --rules,
-# --skylark_memory) for the 1,000 libraries; aquery counts.
-export LAB="$HEAD/.optlab" SMOKE_LIMIT=900 SECTION_LIMIT=1100
-. "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ
-export X="--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze" JAR="$RUNNER_TEMP/instr.jar"
-tops() { # FILE TITLE
-  { echo "#### $2"; echo '```'; python3 "$LAB/pp.py" "$1" 30; echo "-- go pprof -top -lines"; go tool pprof -top -lines -nodecount=30 "$1" 2>&1 | tail -31; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"; }
-# one NAME WS TARGET FLAGS...: analysis with profile + trace on the current server; wall, configured targets, phases, tops
-one() { local n=$1 w=$2 t=$3 s e; shift 3; cd "$WS/$w"; s=$(date +%s.%N)
-  $BZ build --nobuild "$@" --starlark_cpu_profile="$OUT/$n.pprof.gz" --profile="$OUT/$n.trace.json.gz" "$t" > "$OUT/$n.log" 2>&1 || { tail -100 "$OUT/$n.log"; return 1; }
-  e=$(date +%s.%N); say "- $n: wall $(python3 -c "print(round($e - $s, 2))") s; $(grep -E 'Analyzed|INFO: Build' "$OUT/$n.log" | head -2 | paste -sd' ' -); heap after gc $($BZ info "$@" used-heap-size-after-gc 2>/dev/null)"
-  python3 "$LAB/phases.py" "$OUT/$n.trace.json.gz" | tee -a "$GITHUB_STEP_SUMMARY"; tops "$OUT/$n.pprof.gz" "Starlark CPU, $n"; }
-# plain NAME WS TARGET FLAGS...: fresh server, unprofiled, three times: the analysis wall a user sees
-plain() { local n=$1 w=$2 t=$3 i s e v=""; shift 3; cd "$WS/$w"
-  for i in 1 2 3; do $BZ shutdown; s=$(date +%s.%N); $BZ build --nobuild "$@" "$t" > "$OUT/$n.plain.log" 2>&1 || { tail -100 "$OUT/$n.plain.log"; return 1; }
-    e=$(date +%s.%N); v="$v $(python3 -c "print(round($e - $s, 2))")"; done
-  say "- $n fresh server, unprofiled: $v s; $(grep -E 'Analyzed' "$OUT/$n.plain.log" | head -1)"; }
-edit() { echo "# edit $RANDOM" >> "$WS/$1/$2"; }
-counts() { (cd "$WS/$1"; say "- $1 actions: $($BZ aquery "${@:3}" --noinclude_commandline --output=summary "$2" 2>/dev/null | grep -E '^[0-9]+ total|^  [A-Za-z]' | sort -t: -k2 -rn | head -14 | paste -sd';' - | tr -s ' ')"); }
-check() {
-  curl -fsSL -o "$JAR" https://repo1.maven.org/maven2/com/google/code/java-allocation-instrumenter/java-allocation-instrumenter/3.3.4/java-allocation-instrumenter-3.3.4.jar
-  go version; ws tiny "$HEAD" --layers 2 --files 2 --tests 2 --bin; one tiny tiny //...; $BZ shutdown
-  ws g "$HEAD" --layers 50 --files 3 --tests 400 --bin; (cd "$WS/g"; last 2 $BZ build --nobuild //...; last 2 $BZ build --nobuild $X //...)
-  [ -e "$HEAD/rules_dart/tools/.bazelversion" ] || cp "$HEAD/rules_dart/.bazelversion" "$HEAD/rules_dart/tools/"
-  (cd "$HEAD/rules_dart/tools"; last 1 bazel --output_base="$RUNNER_TEMP/tooling" run //perf:bench -- generate --profile=app61k --repo="$HEAD" --out="$WS/app"; bazel --output_base="$RUNNER_TEMP/tooling" shutdown)
-  # the BUILD file of the app's most depended-on package: the edit with the largest cone
-  python3 - "$WS/app" > "$OUT/app-leaf.txt" <<'P'
-import collections, os, re, sys
-root = sys.argv[1]; c = collections.Counter(); pk = []
-for d, _, fs in os.walk(root):
-    if "BUILD.bazel" in fs and "/bazel-" not in d: pk.append(os.path.relpath(d, root))
-for p in pk:
-    for m in set(re.findall(r'"//([^:"]+)', open(os.path.join(root, p, "BUILD.bazel")).read())): c[m] += 1
-print(c.most_common(1)[0][0] + "/BUILD.bazel")
-P
-  cat "$OUT/app-leaf.txt"; (cd "$WS/app"; last 2 $BZ build --nobuild -c dbg //app:app; last 2 $BZ build --nobuild //app:app); }
-libs() {
-  plain g-fresh g //...
-  $BZ shutdown 2>/dev/null || true; one g-fresh g //...
-  edit g l0/p0_0/BUILD.bazel; one g-leaf-build-edit g //...
-  edit g l49/p49_0/BUILD.bazel; one g-top-build-edit g //...
-  one g-define g //... --define=x=1
-  counts g //...; (cd "$WS/g"; $BZ shutdown); }
-lint() {
-  plain g-lint-fresh g //... $X
-  (cd "$WS/g"; $BZ shutdown); one g-lint-fresh g //... $X
-  edit g l0/p0_0/BUILD.bazel; one g-lint-leaf-build-edit g //... $X
-  counts g //... $X; (cd "$WS/g"; $BZ shutdown); }
-app() { local leaf; leaf=$(cat "$OUT/app-leaf.txt")
-  plain app-dbg-fresh app //app:app -c dbg; plain app-rel-fresh app //app:app
-  (cd "$WS/app"; $BZ shutdown); one app-dbg-fresh app //app:app -c dbg
-  edit app "$leaf"; one app-dbg-leaf-build-edit app //app:app -c dbg
-  (cd "$WS/app"; $BZ shutdown); one app-rel-fresh app //app:app
-  edit app "$leaf"; one app-rel-leaf-build-edit app //app:app
-  counts app //app:app -c dbg; counts app //app:app; (cd "$WS/app"; $BZ shutdown); }
-tracked() { cd "$WS/g"; local T=(bazel --output_user_root="$RUNNER_TEMP/bz" --output_base="$RUNNER_TEMP/ob-track" --host_jvm_args=-javaagent:"$JAR" --host_jvm_args=-DRULE_MEMORY_TRACKER=1)
-  last 1 "${T[@]}" build --nobuild //...; say "- g with the tracker: heap after gc $("${T[@]}" info used-heap-size-after-gc 2>/dev/null)"
-  "${T[@]}" dump --rules > "$OUT/rules_g.txt" 2>&1 || true; { echo "#### dump --rules, g"; echo '```'; head -45 "$OUT/rules_g.txt"; echo '```'; } | say
-  "${T[@]}" dump --skylark_memory="$OUT/mem_g.pprof.gz" 2>&1 | tail -1; tops "$OUT/mem_g.pprof.gz" "Starlark retained memory, g (1,000 libraries)"
-  "${T[@]}" shutdown || true; }
-smoke check
+# E37/E38 Starlark per-file work in the analysis phase, main 35ee8b369 against:
+#   app  (p/app.patch): a whole-program Flutter kernel's package config looks each DIRECTORY of the closure up once (not
+#        each file), and its declared-inputs manifest is written by Args at execution (as the web compile's already is)
+#   lib  (p/lib.patch): a library module's sources: lib/ prefixes hoisted, one `add_all` per flag instead of `args.add` per
+#        source, URIs built without two calls and a prefix per file, the label string once per target
+#   both, and control (a second copy of main: the noise of an arm).
+# Same outputs (tiny app release + debug, a Dart workspace), the 61k app's analysis (release, debug), 1,000 libraries.
+export LAB="$HEAD/.optlab" SMOKE_LIMIT=900 SECTION_LIMIT=1000
+. "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ; V="$RUNNER_TEMP/v"; mkdir -p "$V"; ALL="main control app lib both"
+rr() { python3 "$LAB/rr.py" "$@"; }
+gen61() { [ -e "$HEAD/rules_dart/tools/.bazelversion" ] || cp "$HEAD/rules_dart/.bazelversion" "$HEAD/rules_dart/tools/"
+  (cd "$HEAD/rules_dart/tools"; last 1 bazel --output_base="$RUNNER_TEMP/tooling" run //perf:bench -- generate --profile="$1" --repo="$V/main" --out="$2"; bazel --output_base="$RUNNER_TEMP/tooling" shutdown); }
+arm() { cp -a "$1" "$WS/$2$3"; (cd "$WS/$2$3"; { grep -rlF "$V/main" . --include='*.bazel' --include='.bazelrc' --include='*.bazelrc' --include='*.lock' || true; } | xargs -r sed -i "s#$V/main#$V/$3#g"); }
+sums() { (cd "$WS/$1"; find -L bazel-out/*/bin -type f \( -name '*.flutter_inputs' -o -name '*package_config.json' -o -name '*.dill' -o -path '*.kmod/*' -o -path '*.koutline/*' \) 2>/dev/null | sort | xargs -r sha256sum | sed 's# bazel-out/[^/]*/# #' > "$OUT/$1.sha"); }
+same() { if cmp -s "$OUT/$1.sha" "$OUT/$2.sha"; then say "- $1 = $2: $(wc -l < "$OUT/$1.sha") files byte-identical"; else say "- $1 vs $2: DIFFER"; diff "$OUT/$1.sha" "$OUT/$2.sha" | head -20; return 1; fi; }
+trees() { local a; for a in $ALL; do git -C "$HEAD" worktree add -q --detach "$V/$a" HEAD; case $a in main|control) ;; both) git -C "$V/$a" apply "$LAB/p/app.patch"; git -C "$V/$a" apply "$LAB/p/lib.patch";; *) git -C "$V/$a" apply "$LAB/p/$a.patch";; esac; done
+  gen61 app61k-tiny "$RUNNER_TEMP/tiny"; local rc=0
+  for a in main both; do arm "$RUNNER_TEMP/tiny" t $a; (cd "$WS/t$a"; last 2 $BZ build //app:app; last 2 $BZ build -c dbg //app:app; sums t$a; $BZ shutdown); done
+  same tmain tboth || rc=1
+  for a in main both; do ws d$a "$V/$a" --layers 3 --files 3 --tests 4 --bin; (cd "$WS/d$a"; last 2 $BZ test //... //bin:kernel //bin:exe; sums d$a; $BZ shutdown); done
+  same dmain dboth || rc=1; return $rc; }
+app61() { local a c=() d=()
+  gen61 app61k "$RUNNER_TEMP/a61"; for a in $ALL; do arm "$RUNNER_TEMP/a61" x $a; (cd "$WS/x$a"; last 1 $BZ build --nobuild //app:app; last 1 $BZ build -c dbg --nobuild //app:app)
+    c+=("$a=$(analyze x$a //app:app)"); d+=("$a=cd $WS/x$a && $BZ build -c dbg --nobuild --define=n=\$RANDOM\$RANDOM //app:app"); done
+  rr "analysis of the 61k-file app, release" 14 4 "${c[@]}"
+  rr "analysis of the 61k-file app, debug" 14 3 "${d[@]}"
+  for a in $ALL; do (cd "$WS/x$a"; $BZ build --nobuild --define=p=$RANDOM --starlark_cpu_profile="$OUT/x$a-rel.pprof.gz" //app:app > /dev/null 2>&1; $BZ build -c dbg --nobuild --define=p=$RANDOM --starlark_cpu_profile="$OUT/x$a-dbg.pprof.gz" //app:app > /dev/null 2>&1
+    for m in rel dbg; do say "- $a $m: Starlark CPU $(python3 "$LAB/pp.py" "$OUT/x$a-$m.pprof.gz" 0 | head -1 | sed 's/.*total //')"; done; $BZ shutdown); done
+  { echo '```'; for a in main both; do for m in rel dbg; do echo "== $a $m"; python3 "$LAB/pp.py" "$OUT/x$a-$m.pprof.gz" 14 | sed -n '/flat by line/,/by implementation/p'; done; done; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"; }
+libs() { local a c=()
+  for a in $ALL; do ws g$a "$V/$a" --layers 50 --files 3 --tests 400 --bin; (cd "$WS/g$a"; last 1 $BZ build --nobuild //...); c+=("$a=$(analyze g$a)"); done
+  rr "analysis of 1,000 libraries of 3 files, 400 tests, 2 binaries" 12 2 "${c[@]}"
+  for a in $ALL; do (cd "$WS/g$a"; $BZ build --nobuild --define=p=$RANDOM --starlark_cpu_profile="$OUT/g$a.pprof.gz" //... > /dev/null 2>&1
+    say "- $a: Starlark CPU $(python3 "$LAB/pp.py" "$OUT/g$a.pprof.gz" 0 | head -1 | sed 's/.*total //'), heap after gc $($BZ info used-heap-size-after-gc 2>/dev/null)"; $BZ shutdown); done; }
+tests() { local rc=0; cd "$V/both/rules_dart"; $BZ test --keep_going --test_output=errors -- //dart/tests:all > "$OUT/tests-dart.log" 2>&1 || rc=$?
+  grep -E "^//.*(FAILED|NO STATUS)|Executed|ERROR" "$OUT/tests-dart.log" | head -30 || true; $BZ shutdown
+  cd "$V/both/rules_flutter"; $BZ test --keep_going --test_output=errors -- //flutter/tests:all > "$OUT/tests-flutter.log" 2>&1 || rc=$?
+  grep -E "^//.*(FAILED|NO STATUS)|Executed|ERROR" "$OUT/tests-flutter.log" | head -30 || true; $BZ shutdown; return $rc; }
+smoke trees
+section app61 app61
 section libs libs
-section app app
-section lint lint
-section tracked tracked
+section tests tests
 finish
