@@ -198,6 +198,10 @@ FAKE
   }
   check "an install on an empty device passes" install
   check "  it removed the app first" test "$(grep -n ' uninstall ' "$tmp/xcrun-calls" | cut -d: -f1)" -lt "$(grep -n ' install ' "$tmp/xcrun-calls" | cut -d: -f1)"
+  : >"$tmp/xcrun-calls"
+  check "an install on the booted device passes" env REAL_XCRUN="$tmp/fake-xcrun" XCRUN_CALLS="$tmp/xcrun-calls" \
+    DEVICE="$tmp/device" RETRY_DELAY=0 "$root/.github/scripts/mac_bin/xcrun" simctl install booted "$app"
+  check "  its app is looked up on the booted device" has "$tmp/xcrun-calls" "simctl get_app_container booted com.example.app app"
   mkdir -p "$tmp/device/com.example.app"
   echo old >"$tmp/device/com.example.app/Runner"
   touch -r "$app/Runner" "$tmp/device/com.example.app/Runner"
