@@ -2,7 +2,8 @@
 
 The defines must reach the `.m` and `.mm` compile of an ObjC-only local
 target and the Swift compile of a local Swift target, while staying out of
-`CcInfo.compilation_context.defines` so no dependent inherits them.
+`CcInfo.compilation_context.defines` so no dependent inherits them. The same
+ObjC compiles autolink the frameworks their sources import (`-fautolink`).
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -50,6 +51,14 @@ def _action_argv(env, mnemonic):
             argv.extend(action.argv)
     return argv
 
+def _assert_autolink(env, argv):
+    """The compile autolinks what it imports: `-fautolink` follows the toolchain's `-fno-autolink` (#942)."""
+    on = [i for i, arg in enumerate(argv) if arg == "-fautolink"]
+    off = [i for i, arg in enumerate(argv) if arg == "-fno-autolink"]
+    asserts.true(env, bool(on), "-fautolink missing from ObjcCompile argv: %s" % argv)
+    if on and off:
+        asserts.true(env, off[-1] < on[-1], "-fno-autolink follows -fautolink in ObjcCompile argv: %s" % argv)
+
 def _objc_define_argv_test_impl(ctx):
     """Local cSettings copts and plugin defines reach the `.m` compile."""
     env = analysistest.begin(ctx)
@@ -57,6 +66,9 @@ def _objc_define_argv_test_impl(ctx):
     asserts.true(env, bool(argv), "Expected an ObjcCompile action carrying argv")
     for flag in ["-DLOCAL_C_DEF=7", "-DPERMISSION_CAMERA=1", "-DPLUGIN_FLAG"] + _STRING_DEFINE_ARGV:
         asserts.true(env, flag in argv, "%s missing from ObjcCompile argv: %s" % (flag, argv))
+    for action in analysistest.target_actions(env):
+        if action.mnemonic == "ObjcCompile" and action.argv != None:
+            _assert_autolink(env, action.argv)
     tut = analysistest.target_under_test(env)
     asserts.true(env, CcInfo in tut, "Expected CcInfo on %s" % tut.label)
     if CcInfo in tut:

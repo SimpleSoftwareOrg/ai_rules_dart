@@ -491,7 +491,10 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
   inputs (`implementation_deps` carries them, `copts` names the file with `$(execpath)`). Paths are
   relative to the execution root. Swift model targets generate `<Module>-Swift.h` and their map, as SwiftPM
   does, and C-family targets turn autolink back on (`-fautolink`: Apple's toolchain passes `-fno-autolink`,
-  SwiftPM's modules link what a source imports, `sqlite3` for `FirebaseMessaging`).
+  SwiftPM's modules link what a source imports, `sqlite3` for `FirebaseMessaging`). A plugin's own
+  Objective-C libraries do too: `permission_handler_apple` imports `<CoreTelephony/...>` and declares no
+  `linkerSettings`, so without it an app's link missed `-framework CoreTelephony` (#942;
+  `e2e/ios_plugin_matrix/link_app` links it).
 - **Header walk.** A search path of `../..` made every header of the package an input of every compile (7,552
   lines of BUILD file for five targets). The repository rule now lists what a target reaches: it reads the
   `#include`/`#import`/`__has_include` of the target's sources and headers (`swiftpm_header_reach.bzl`) and

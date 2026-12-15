@@ -147,7 +147,8 @@ def apple_objc_deps_test_suite(name):
     )
 
     # One ObjC source and a declared dep: the inner target takes the framework
-    # import first, then the dep, and appends objc_copts after copts.
+    # import first, then the dep, and appends objc_copts after copts. `-fautolink`
+    # comes first, so a plugin's own `-fno-autolink` wins (#942).
     objc_plugin = name + "_objc_copts_plugin"
     flutter_apple_plugin_library(
         name = objc_plugin,
@@ -170,7 +171,7 @@ def apple_objc_deps_test_suite(name):
             ":" + name + "_sample_headers",
         ],
         objc_copts = [str(c) for c in objc_rule["copts"]],
-        expected_objc_copts = ["-DSAMPLE_SWIFT=1", "-DSAMPLE_OBJC=1"],
+        expected_objc_copts = ["-fautolink", "-DSAMPLE_SWIFT=1", "-DSAMPLE_OBJC=1"],
         swift_copts = [str(c) for c in swift_rule["copts"]],
         expected_swift_copts = ["-DSAMPLE_SWIFT=1"],
     )
@@ -198,7 +199,7 @@ def apple_objc_deps_test_suite(name):
             ":" + name + "_sample_headers",
         ],
         objc_copts = [str(c) for c in plain_objc_rule["copts"]],
-        expected_objc_copts = ["-DSAMPLE_SWIFT=1"],
+        expected_objc_copts = ["-fautolink", "-DSAMPLE_SWIFT=1"],
         swift_copts = [str(c) for c in plain_swift_rule["copts"]],
         expected_swift_copts = ["-DSAMPLE_SWIFT=1"],
     )
