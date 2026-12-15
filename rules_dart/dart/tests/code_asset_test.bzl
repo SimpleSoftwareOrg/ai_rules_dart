@@ -6,7 +6,8 @@ case here asserting both that it fires and what it says.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
-load("//dart:defs.bzl", "dart_code_asset")
+load("@rules_cc//cc/common:cc_shared_library_info.bzl", "CcSharedLibraryInfo")
+load("//dart:defs.bzl", "dart_binary", "dart_code_asset", "dart_library")
 load("//dart:providers.bzl", "DartCodeAssetInfo")
 load("//dart/private:dart_code_asset.bzl", "check_registered_cc_toolchain")
 
@@ -113,6 +114,222 @@ _prebuilt_bundle_test = analysistest.make(
         "expected_asset_id": attr.string(),
         "expected_dynamic_library": attr.label(allow_single_file = [".so", ".dylib", ".dll"]),
     },
+)
+
+def _stub_shared_library_impl(ctx):
+    out = ctx.actions.declare_file(ctx.label.name + ".so")
+    ctx.actions.write(out, "stub")
+    return [
+        DefaultInfo(files = depset([out])),
+        CcSharedLibraryInfo(
+            dynamic_deps = depset(),
+            exports = [],
+            link_once_static_libs = depset(),
+            linker_input = None,
+        ),
+    ]
+
+_stub_shared_library = rule(
+    implementation = _stub_shared_library_impl,
+    doc = "Minimal CcSharedLibraryInfo provider requiring no C/C++ toolchain to analyze.",
+)
+
+def _mock_cc_toolchain_impl(ctx):
+    return [platform_common.ToolchainInfo(
+        cc = struct(_toolchain_label = ctx.attr.toolchain_label),
+    )]
+
+_mock_cc_toolchain = rule(
+    implementation = _mock_cc_toolchain_impl,
+    attrs = {
+        "toolchain_label": attr.string(mandatory = True),
+    },
+    doc = "Minimal C/C++ toolchain provider exposing `_toolchain_label` for analysis tests.",
+)
+
+def _assert_deferred_cc_toolchain_error_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    info = target[DartCodeAssetInfo]
+    expected_dynamic_lib_name = target.label.name + ".unregistered_cc_toolchain"
+    asserts.equals(env, _ASSET_ID, info.asset_id)
+    asserts.equals(env, "dynamic_loading_bundle", info.link_mode)
+    asserts.equals(env, expected_dynamic_lib_name, info.dynamic_library.basename)
+    asserts.equals(
+        env,
+        [info.dynamic_library],
+        target[DefaultInfo].files.to_list(),
+        "DefaultInfo.files carries the deferred error output",
+    )
+    asserts.equals(
+        env,
+        [target.label.name + ".assets.json", expected_dynamic_lib_name],
+        [f.basename for f in info.files],
+        "DartCodeAssetInfo.files carries the index and deferred error output",
+    )
+
+    actions = analysistest.target_actions(env)
+    err_actions = [a for a in actions if a.mnemonic == "DartCodeAssetToolchainError"]
+    asserts.equals(env, 1, len(err_actions), "expected one DartCodeAssetToolchainError action")
+    if err_actions:
+        err_action = err_actions[0]
+        asserts.equals(env, [info.dynamic_library], err_action.outputs.to_list())
+        input_basenames = [f.basename for f in err_action.inputs.to_list()]
+        expected_script_name = target.label.name + ".cc_toolchain_error.dart"
+        asserts.true(
+            env,
+            expected_script_name in input_basenames,
+            "expected error script %s in action inputs: %s" % (expected_script_name, input_basenames),
+        )
+        asserts.false(
+            env,
+            ctx.attr.forbidden_shared_library_output in input_basenames,
+            "DartCodeAssetToolchainError must not depend on shared_library outputs: %s" % input_basenames,
+        )
+        asserts.true(
+            env,
+            len(err_action.argv) >= 2 and err_action.argv[-1].endswith("/" + expected_script_name),
+            "expected DartCodeAssetToolchainError argv to run error script: %s" % err_action.argv,
+        )
+
+        expected_cc_label = ctx.attr.expected_cc_toolchain_label or None
+        expected_tc_err = check_registered_cc_toolchain(
+            target.label,
+            ctx.attr.expected_shared_library.label,
+            expected_cc_label,
+        )
+        expected_script = (
+            "import 'dart:io';\nvoid main() {\n  stderr.writeln(%s);\n  exit(1);\n}\n" %
+            json.encode(expected_tc_err).replace("$", "\\$")
+        )
+        script_writes = [
+            a
+            for a in actions
+            if a.mnemonic == "FileWrite" and any([f.basename == expected_script_name for f in a.outputs.to_list()])
+        ]
+        asserts.equals(env, 1, len(script_writes), "expected FileWrite for %s" % expected_script_name)
+        if script_writes:
+            asserts.equals(env, expected_script, script_writes[0].content)
+
+        index_writes = [
+            a
+            for a in actions
+            if a.mnemonic == "FileWrite" and any([f.basename == target.label.name + ".assets.json" for f in a.outputs.to_list()])
+        ]
+        asserts.equals(env, 1, len(index_writes), "expected FileWrite for .assets.json")
+        if index_writes:
+            asserts.true(
+                env,
+                expected_dynamic_lib_name in index_writes[0].content,
+                "expected .assets.json to reference %s: %s" % (expected_dynamic_lib_name, index_writes[0].content),
+            )
+
+    return analysistest.end(env)
+
+_DEFERRED_CC_ERROR_ATTRS = {
+    "expected_cc_toolchain_label": attr.string(default = ""),
+    "expected_shared_library": attr.label(providers = [CcSharedLibraryInfo]),
+    "forbidden_shared_library_output": attr.string(mandatory = True),
+}
+
+_deferred_missing_cc_toolchain_test = analysistest.make(
+    _assert_deferred_cc_toolchain_error_impl,
+    attrs = _DEFERRED_CC_ERROR_ATTRS,
+    config_settings = {
+        "//command_line_option:platforms": str(Label("//dart/tests/foreign_platform_fixture:android")),
+    },
+)
+
+_deferred_local_config_cc_toolchain_test = analysistest.make(
+    _assert_deferred_cc_toolchain_error_impl,
+    attrs = _DEFERRED_CC_ERROR_ATTRS,
+    config_settings = {
+        "//command_line_option:extra_toolchains": [str(Label("//dart/tests:mock_local_config_cc_toolchain"))],
+    },
+)
+
+def _pure_dart_ignores_deferred_cc_error_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    asserts.equals(
+        env,
+        [],
+        [a for a in actions if a.mnemonic == "DartNativeAssets"],
+        "code_assets_from_deps = False must not bundle native assets",
+    )
+    for action in actions:
+        for f in action.inputs.to_list():
+            asserts.false(
+                env,
+                f.basename.endswith(".unregistered_cc_toolchain"),
+                "binary with code_assets_from_deps = False must not depend on unregistered cc output: %s" % f.path,
+            )
+    return analysistest.end(env)
+
+_pure_dart_ignores_deferred_cc_error_test = analysistest.make(
+    _pure_dart_ignores_deferred_cc_error_impl,
+    config_settings = {
+        "//command_line_option:extra_toolchains": [str(Label("//dart/tests:mock_local_config_cc_toolchain"))],
+    },
+)
+
+_CodeAssetGraphActionsInfo = provider(
+    doc = "Collects actions across a target's `deps` and `code_assets` edges.",
+    fields = {
+        "actions": "depset[Action]: Transitive actions in the `deps` and `code_assets` closure.",
+    },
+)
+
+def _code_asset_graph_actions_aspect_impl(target, ctx):
+    transitive = []
+    for attr_name in ("deps", "code_assets"):
+        for dep in getattr(ctx.rule.attr, attr_name, []):
+            if _CodeAssetGraphActionsInfo in dep:
+                transitive.append(dep[_CodeAssetGraphActionsInfo].actions)
+    return [_CodeAssetGraphActionsInfo(
+        actions = depset(target.actions, transitive = transitive),
+    )]
+
+_code_asset_graph_actions_aspect = aspect(
+    implementation = _code_asset_graph_actions_aspect_impl,
+    attr_aspects = ["deps", "code_assets"],
+    doc = "Collects actions registered by a target and its `deps` / `code_assets` closure.",
+)
+
+def _binary_consumes_deferred_cc_error_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    native_assets_actions = [a for a in actions if a.mnemonic == "DartNativeAssets"]
+    asserts.equals(
+        env,
+        1,
+        len(native_assets_actions),
+        "default code_assets_from_deps = True must register DartNativeAssets",
+    )
+    if native_assets_actions:
+        input_basenames = [f.basename for f in native_assets_actions[0].inputs.to_list()]
+        asserts.true(
+            env,
+            "ca_deferred_cc_error.unregistered_cc_toolchain" in input_basenames,
+            "DartNativeAssets inputs must include deferred error output: %s" % input_basenames,
+        )
+    target = analysistest.target_under_test(env)
+    graph_actions = target[_CodeAssetGraphActionsInfo].actions.to_list()
+    toolchain_error_actions = [a for a in graph_actions if a.mnemonic == "DartCodeAssetToolchainError"]
+    asserts.equals(
+        env,
+        1,
+        len(toolchain_error_actions),
+        "DartCodeAssetToolchainError must be registered in the action graph",
+    )
+    return analysistest.end(env)
+
+_binary_consumes_deferred_cc_error_test = analysistest.make(
+    _binary_consumes_deferred_cc_error_impl,
+    config_settings = {
+        "//command_line_option:extra_toolchains": [str(Label("//dart/tests:mock_local_config_cc_toolchain"))],
+    },
+    extra_target_under_test_aspects = [_code_asset_graph_actions_aspect],
 )
 
 def code_asset_test_suite(name):
@@ -279,6 +496,83 @@ def code_asset_test_suite(name):
         size = "small",
     )
 
+    _stub_shared_library(
+        name = "ca_stub_shared",
+        tags = ["manual"],
+    )
+
+    _mock_cc_toolchain(
+        name = "mock_local_config_cc_impl",
+        toolchain_label = "@@rules_cc++cc_configure_extension+local_config_cc//:cc-compiler-k8",
+        tags = ["manual"],
+    )
+
+    native.toolchain(
+        name = "mock_local_config_cc_toolchain",
+        toolchain = ":mock_local_config_cc_impl",
+        toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+        tags = ["manual"],
+    )
+
+    dart_code_asset(
+        name = "ca_deferred_cc_error",
+        asset_id = _ASSET_ID,
+        shared_library = ":ca_stub_shared",
+        tags = ["manual"],
+    )
+
+    _deferred_missing_cc_toolchain_test(
+        name = "deferred_missing_cc_toolchain_test",
+        size = "small",
+        expected_shared_library = ":ca_stub_shared",
+        forbidden_shared_library_output = "ca_stub_shared.so",
+        target_under_test = ":ca_deferred_cc_error",
+    )
+
+    _deferred_local_config_cc_toolchain_test(
+        name = "deferred_local_config_cc_toolchain_test",
+        size = "small",
+        expected_cc_toolchain_label = "@@rules_cc++cc_configure_extension+local_config_cc//:cc-compiler-k8",
+        expected_shared_library = ":ca_stub_shared",
+        forbidden_shared_library_output = "ca_stub_shared.so",
+        target_under_test = ":ca_deferred_cc_error",
+    )
+
+    dart_library(
+        name = "ca_lib_with_deferred_cc",
+        package_name = "fixture",
+        srcs = ["lib/direct_model.dart"],
+        code_assets = [":ca_deferred_cc_error"],
+        tags = ["manual"],
+    )
+
+    dart_binary(
+        name = "ca_bin_no_code_assets",
+        code_assets_from_deps = False,
+        main = "bin/direct_main.dart",
+        tags = ["manual"],
+        deps = [":ca_lib_with_deferred_cc"],
+    )
+
+    _pure_dart_ignores_deferred_cc_error_test(
+        name = "pure_dart_ignores_deferred_cc_error_test",
+        size = "small",
+        target_under_test = ":ca_bin_no_code_assets",
+    )
+
+    dart_binary(
+        name = "ca_bin_with_code_assets",
+        main = "bin/direct_main.dart",
+        tags = ["manual"],
+        deps = [":ca_lib_with_deferred_cc"],
+    )
+
+    _binary_consumes_deferred_cc_error_test(
+        name = "binary_consumes_deferred_cc_error_test",
+        size = "small",
+        target_under_test = ":ca_bin_with_code_assets",
+    )
+
     native.test_suite(
         name = name,
         tests = [
@@ -294,5 +588,9 @@ def code_asset_test_suite(name):
             ":process_rejects_library_test",
             ":executable_rejects_system_uri_test",
             ":cc_toolchain_check_unit_test",
+            ":deferred_missing_cc_toolchain_test",
+            ":deferred_local_config_cc_toolchain_test",
+            ":pure_dart_ignores_deferred_cc_error_test",
+            ":binary_consumes_deferred_cc_error_test",
         ],
     )
