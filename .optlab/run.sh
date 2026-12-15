@@ -28,7 +28,7 @@ tmpstat() {
 }
 # step WS LABEL [FLAGS...]: one lint build in WS, timed, with the worker timing lines it wrote
 step() {
-  local w=$1 l=$2 o t0 t1; shift 2; o=$(ob "$w")
+  local w=$1 l=$2 o t0 t1 f; shift 2; o=$(ob "$w")
   for f in "$o"/bazel-workers/worker-*.log; do [ -e "$f" ] && echo "$f $(wc -c < "$f" | tr -d " ")"; done > "$RUNNER_TEMP/marks" 2>/dev/null || true
   t0=$(date +%s.%N)
   (cd "$w" && $BZ build --noshow_progress --profile="$OUT/$l.prof.gz" "${X[@]}" "${T[@]}" "$@" $TARGETS) > "$OUT/$l.log" 2>&1 || { say "$l: build failed"; tail -100 "$OUT/$l.log"; return 1; }
