@@ -585,16 +585,17 @@ jobs:
       - name: Report cache sizes
         if: always()
         run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
-  # Merge groups only (pull requests until the merge queue, 2026-12-15): every root test five times, uncached, failing on any
-  # FLAKY. It ran inside unit-tests until 2026-11-16, where it added 7+ min to
-  # that job's critical path; as its own job it runs beside unit-tests. It
-  # restores the unit-tests disk cache shard (read only) so the builds replay
-  # and only the test runs execute.
+  # Pushes to main and the nightly only: every root test five times, uncached, red on any FLAKY. It reports and never
+  # blocks, as dart-ci.yaml's `flake-sweep` (#886): `continue-on-error`, the conclusion passes over its result, and
+  # flake-sweep-report.yaml opens an issue for a red one. It ran on merge groups until 2026-12-15, where one flake
+  # dropped a pull request from the queue and its slot wait held the head of the queue. It ran inside unit-tests until
+  # 2026-11-16, where it added 7+ min to that job's critical path; as its own job it runs beside unit-tests. It
+  # restores the unit-tests disk cache shard (read only) so the builds replay and only the test runs execute.
   flake-sweep:
     defaults:
       run:
         working-directory: rules_flutter
-    name: Flake sweep (root unit tests, merge queue, part ${{ matrix.part }})
+    name: Flake sweep (root unit tests, part ${{ matrix.part }})
     # Two runners (one took 10.6 min, 2026-12-14). Part 1 takes every package that part 2 does not name.
     strategy:
       fail-fast: false
@@ -605,8 +606,9 @@ jobs:
           - part: 2
             targets: //flutter/tests/...
     needs: changes
-    if: (github.event_name == 'merge_group' && needs.changes.outputs.flutter == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'flake-sweep')
+    if: ((github.event_name == 'push' || github.event_name == 'schedule') && needs.changes.outputs.sweep == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'flake-sweep')
     runs-on: ubuntu-latest
+    continue-on-error: true
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['flake-sweep'][format('{0}', matrix.part)]] || 'ci-01' }}
       queue: max
@@ -1555,6 +1557,9 @@ jobs:
       # The jobs that pull requests never run (e2e-windows): same as `windows`, except on a push whose tree a pull request
       # run tested, which did not run them: they run there. Only a push inert since a green push skips them.
       main_only: ${{ steps.diff.outputs.main_only || steps.diff.outputs.windows }}
+      # `flake-sweep` (pushes to main and the nightly): no pull request or merge group runs it, so only a push inert since a
+      # green push skips it, as dart-ci.yaml's `sweep`.
+      sweep: ${{ steps.diff.outputs.sweep }}
       # 'false' on a pull request that changes only what Apple jobs can see (ci_scope.sh
       # flutter-others): the Android, example, integration and Windows legs skip. A push runs them.
       others: ${{ steps.diff.outputs.others }}
@@ -1606,6 +1611,7 @@ jobs:
             : > "$out"
             MODULE=flutter WORKFLOW=flutter-ci.yaml PROOF_JOB='Unit tests' EVENT="$EVENT_NAME" GITHUB_OUTPUT="$out" \
               bash .github/workflows/push_skip.sh
+            if grep -qx 'inert-since-green=true' "$out"; then echo "sweep=false" >> "$GITHUB_OUTPUT"; else echo "sweep=true" >> "$GITHUB_OUTPUT"; fi
             if grep -qx 'skip=true' "$out"; then
               echo "windows=false" >> "$GITHUB_OUTPUT"
               echo "flutter=false" >> "$GITHUB_OUTPUT"
@@ -1622,6 +1628,7 @@ jobs:
           if [ "$EVENT_NAME" != pull_request ]; then
             echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "flutter=true" >> "$GITHUB_OUTPUT"
+            echo "sweep=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The checkout is the merge commit: parent 1 is the base, so this
@@ -2111,8 +2118,14 @@ jobs:
           git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py"
           git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json"
           python3 -I "$sel/ci_select.py" --verify flutter-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json"
+      # flake-sweep only reports (continue-on-error; flake-sweep-report.yaml opens its issues): its failure, timeout or
+      # cancel never fails this check. It stays in `needs` for the step above, which verifies it when the plan leaves it out.
       - name: Fail if any job failed
-        run: echo '${{ toJSON(needs) }}' | jq -e 'with_entries(select(.value.result != "success" and .value.result != "skipped")) | length == 0'
+        env:
+          REPORT_ONLY: flake-sweep
+        run: |
+          echo "$REPORT_ONLY only reports; it ended ${{ needs.flake-sweep.result }}"
+          echo '${{ toJSON(needs) }}' | jq -e --arg ro "$REPORT_ONLY" 'with_entries(select(.key != $ro and .value.result != "success" and .value.result != "skipped")) | length == 0'
       # What the repository's Actions caches hold (they have a 10 GB cap): never fails the run.
       - name: Actions cache usage
         if: always()

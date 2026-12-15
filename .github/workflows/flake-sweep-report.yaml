@@ -1,5 +1,6 @@
 # What a red flake sweep found, as issues: one open issue per test label (flake_sweep_issue.sh). The sweeps,
-# dart-ci.yaml `flake-sweep` on a push to main and dart-full.yaml `flake-sweep-nightly`, only report: they are
+# dart-ci.yaml `flake-sweep` on a push to main, dart-full.yaml `flake-sweep-nightly`, and flutter-ci.yaml `flake-sweep`
+# on a push to main and the nightly (an issue per red job: it keeps no report of its tests), only report: they are
 # `continue-on-error`, so a red one fails neither its run nor a release (RELEASING.md, "Where CI runs").
 #
 # A workflow of its own, started when a run of either ends: the token that writes issues is never in a job that runs
@@ -10,7 +11,7 @@
 name: Flake sweep report
 on:
   workflow_run:
-    workflows: ["Dart CI", "Dart Full matrix"]
+    workflows: ["Dart CI", "Dart Full matrix", "Flutter CI"]
     types: [completed]
     branches: [main]
 permissions:

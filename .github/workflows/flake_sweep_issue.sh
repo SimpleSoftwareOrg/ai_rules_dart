@@ -50,13 +50,14 @@ if [ -n "$run" ]; then
   done
   # Each red sweep job and the artifact it leaves when its check got to write one.
   gh api --paginate "repos/$REPO/actions/runs/$run/jobs?per_page=100&filter=latest" --jq '.jobs[]
-    | select(.name | test("^(full / )?flake-sweep(-nightly| [(]part [0-9]+[)])$"))
+    | select(.name | test("^((full / )?flake-sweep(-nightly| [(]part [0-9]+[)])|Flake sweep [(]root unit tests, part [0-9]+[)])$"))
     | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
     | [.name, .conclusion, .html_url] | @tsv' >"$tmp/red"
   mkdir -p "$dir/no-report"
   while IFS=$'\t' read -r job ended url; do
     case "$job" in
       *flake-sweep-nightly) artifact=flake-sweep-nightly-report ;;
+      "Flake sweep ("*) artifact=none ;; # flutter-ci.yaml's sweep keeps no report: its red job is the report
       *) artifact="flake-sweep-push-report-part-$(sed 's/.*(part \([0-9]*\))$/\1/' <<<"$job")" ;;
     esac
     [ ! -d "$dir/$artifact" ] || continue
@@ -84,7 +85,7 @@ while [ "$i" -lt "$n" ]; do
   test_label="$(jq -r .label "$tmp/one")"
   if [ "$(jq -r .job "$tmp/one")" = true ]; then
     # A sweep job of the run, by the name the filter above matched, nothing else, goes into a title.
-    if ! grep -Eqx '(full / )?flake-sweep(-nightly| [(]part [0-9]+[)])' <<<"$test_label"; then
+    if ! grep -Eqx '(full / )?flake-sweep(-nightly| [(]part [0-9]+[)])|Flake sweep [(]root unit tests, part [0-9]+[)]' <<<"$test_label"; then
       echo "::warning::flake_sweep_issue: not a sweep job, skipped: $(head -c 200 <<<"$test_label")"
       continue
     fi

@@ -487,7 +487,16 @@ for spec in dart-ci.yaml:test dart-ci.yaml:test-windows dart-ci.yaml:quick-a dar
   esac
 done
 cond="$(awk '$0 == "  flake-sweep:" { on = 1; next } /^  [A-Za-z0-9_-]+:$/ { on = 0 } on && /^    if:/ { print; exit }' "$here/flutter-ci.yaml")"
-case "$cond" in *"github.event_name == 'merge_group' && needs.changes.outputs.flutter == 'true'"*) ok ;; *) bad "flutter-ci.yaml: flake-sweep is not the merge group's: $cond" ;; esac
+# Flutter's flake sweep only reports, on pushes to main and the nightly: never on a merge group, where one flake dropped
+# a pull request from the queue and its slot wait held the head of the queue (2026-12-15).
+case "$cond" in
+  *merge_group*) bad "flutter-ci.yaml: flake-sweep runs on merge groups: $cond" ;;
+  *"(github.event_name == 'push' || github.event_name == 'schedule') && needs.changes.outputs.sweep == 'true'"*) ok ;;
+  *) bad "flutter-ci.yaml: flake-sweep is not the push's and the nightly's: $cond" ;;
+esac
+grep -A3 '^  flake-sweep:$' "$here/flutter-ci.yaml" >/dev/null && awk '$0 == "  flake-sweep:" { on = 1; next } /^  [A-Za-z0-9_-]+:$/ { on = 0 } on' "$here/flutter-ci.yaml" \
+  | grep -qx '    continue-on-error: true' && ok || bad "flutter-ci.yaml: flake-sweep can fail its run"
+grep -q '^          REPORT_ONLY: flake-sweep$' "$here/flutter-ci.yaml" && ok || bad "flutter-ci.yaml: the conclusion does not pass over flake-sweep"
 
 # A doubt after the module's own verdict leaves skip=false as the only answer: the classifier calls the
 # diff inert for dart and fails for lint.

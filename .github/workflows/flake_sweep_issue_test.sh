@@ -138,13 +138,15 @@ echo '{"jobs": [
   {"name": "flake-sweep (part 5)", "conclusion": "cancelled", "html_url": "https://x/job/5"},
   {"name": "full / flake-sweep-nightly", "conclusion": "failure", "html_url": "https://x/job/9"},
   {"name": "flake-sweep (part 6)", "conclusion": "success", "html_url": "https://x/job/6"},
+  {"name": "Flake sweep (root unit tests, part 2)", "conclusion": "failure", "html_url": "https://x/job/12"},
   {"name": "strict (part 1)", "conclusion": "failure", "html_url": "https://x/job/7"}]}' >"$work/jobs"
 nightly='{"number": 8, "title": "Flake sweep: the job full / flake-sweep-nightly left no report", "author": {"login": "app/github-actions"}}'
 RUN=42 report "[$nightly]"
 check "no report: the test of the report that came" grep -Fq -- "--title Flake sweep: //a:t " "$work/calls"
 check "no report: part 5" grep -Fq -- "--title Flake sweep: the job flake-sweep (part 5) left no report" "$work/calls"
 check "no report: the nightly comments on its issue" test "$(calls "issue comment 8 ")" -eq 1
-check "no report: nothing else" test "$(calls "issue create")" -eq 2
+check "no report: Flutter CI's sweep" grep -Fq -- "--title Flake sweep: the job Flake sweep (root unit tests, part 2) left no report" "$work/calls"
+check "no report: nothing else" test "$(calls "issue create")" -eq 3
 check "no report: why and where" grep -Fq -- '- `the job ended cancelled and left no report: a timeout, a build failure, or no build events`' "$work/bodies"
 check "no report: the job's log" grep -Fq -- "Its log: https://x/job/5" "$work/bodies"
 RUN='1;x' report '[]'

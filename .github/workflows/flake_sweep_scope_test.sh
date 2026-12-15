@@ -72,7 +72,7 @@ done
 grep -q -- '--timing' <<<"$(job "$full" flake-sweep-nightly)" || bad "flake-sweep-nightly lost its timing rules"
 # The report: runs of main that ended, with the token that writes issues, and nothing that runs tests.
 report="$here/flake-sweep-report.yaml"
-grep -q 'workflows: \["Dart CI", "Dart Full matrix"\]' "$report" || bad "flake-sweep-report.yaml does not follow the two workflows"
+grep -q 'workflows: \["Dart CI", "Dart Full matrix", "Flutter CI"\]' "$report" || bad "flake-sweep-report.yaml does not follow the three workflows"
 grep -q "^name: Dart CI$" "$ci" && grep -q "^name: Dart Full matrix$" "$full" || bad "a workflow was renamed: flake-sweep-report.yaml no longer follows it"
 grep -q "github.event.workflow_run.head_branch == 'main'" "$report" || bad "flake-sweep-report.yaml reports branches"
 grep -q 'bazel\|uses: actions/download-artifact\|ref: \${{' "$report" && bad "flake-sweep-report.yaml runs or fetches what it should not"
