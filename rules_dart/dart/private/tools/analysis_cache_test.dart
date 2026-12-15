@@ -381,10 +381,11 @@ void main() {
       p.join(tmp.path, '$name.analyzed.unused'),
     ];
     List<String> unused(_Run r) => [
-      for (final String line in utf8
-          .decode(r.files.values.last!)
-          .split('\n')
-          .where((l) => l.isNotEmpty))
+      for (final String line
+          in utf8
+              .decode(r.files.values.last!)
+              .split('\n')
+              .where((l) => l.isNotEmpty))
         p.basename(line),
     ];
 
@@ -441,8 +442,7 @@ void main() {
       final List<String> sums = await summaries(base);
       final _Run doc = await run(
         args('docs', {
-          'u.dart':
-              "/// @docImport 'package:other/missing.dart';\nlibrary;\n",
+          'u.dart': "/// @docImport 'package:other/missing.dart';\nlibrary;\n",
         }, sums),
       );
       expect(unused(doc), isEmpty);
