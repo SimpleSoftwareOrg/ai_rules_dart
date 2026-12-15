@@ -1437,13 +1437,11 @@ typedef _AotPlan = ({
 });
 
 /// Whether the compile delegates to `dart compile` with a fresh temporary
-/// HOME directory: for an executable whose runtime is neither ELF nor PE (the
-/// native macOS Mach-O executable, which carries the snapshot in a segment) or
-/// the jit-snapshot fallback. An `aot-snapshot` is an ELF (or, on macOS, a
-/// Mach-O dylib) that `gen_snapshot` writes on every host, and a Linux or
-/// Windows `exe` is that ELF appended to the runtime ([writeAppAotElfExe]), so
-/// Windows needs no `dartdev` either. Cross-compilation targets are always ELF
-/// and never delegate to `dartdev`.
+/// HOME directory: for an executable with a non-ELF runtime (native macOS
+/// Mach-O or Windows PE executables) or the jit-snapshot fallback. An
+/// `aot-snapshot` is an ELF (or, on macOS, a Mach-O dylib) that `gen_snapshot`
+/// writes on every host, Windows included. Cross-compilation targets are
+/// always ELF and never delegate to `dartdev`.
 bool _aotDelegatesToDartCompile({
   required String dart,
   required String mode,
@@ -1453,8 +1451,8 @@ bool _aotDelegatesToDartCompile({
     !isCross &&
     (mode == 'jit-snapshot' ||
         (mode == 'exe' &&
-            !_isElfFile(File(targetDartaotruntime)) &&
-            !_isPeFile(File(targetDartaotruntime))));
+            (dart.endsWith('.exe') ||
+                !_isElfFile(File(targetDartaotruntime)))));
 
 /// Compiles through `dart compile` instead of driving `gen_snapshot` directly
 /// (see [_aotDelegatesToDartCompile]), exiting when the compile fails.
@@ -1736,17 +1734,6 @@ bool _isElfFile(File file) {
         magic[1] == 0x45 &&
         magic[2] == 0x4c &&
         magic[3] == 0x46;
-  } finally {
-    raf.closeSync();
-  }
-}
-
-bool _isPeFile(File file) {
-  if (!file.existsSync()) return false;
-  final RandomAccessFile raf = file.openSync();
-  try {
-    final Uint8List magic = raf.readSync(2);
-    return magic.length == 2 && magic[0] == 0x4d && magic[1] == 0x5a;
   } finally {
     raf.closeSync();
   }

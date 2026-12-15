@@ -208,11 +208,9 @@ f="$1/lib/greeter.dart"; if grep -q Hello "$f"; then echo "String greet(String n
 E
   ab --name "Windows: body edit, then an aot-snapshot dart_binary; A through dart compile (main), B straight through gen_snapshot" --pairs 10 --warmup 1 \
     --prep-a "bash $W/wedit.sh $W/wa" --prep-b "bash $W/wedit.sh $W/wb" --a "cd $W/wa && bazel build //:tool" --b "cd $W/wb && bazel build //:tool"
-  ab --name "Windows: body edit, then the quick start's exe dart_binary; A through dart compile (main), B gen_snapshot + the runtime with the snapshot appended, as on Linux" --pairs 10 --warmup 1 \
-    --prep-a "bash $W/wedit.sh $W/wa" --prep-b "bash $W/wedit.sh $W/wb" --a "cd $W/wa && bazel build //:app" --b "cd $W/wb && bazel build //:app"
-  for v in a b; do (cd "$W/w$v" && { bazel run //:tool 2>/dev/null; bazel run //:app 2>/dev/null; ./bazel-bin/app.exe; } >"$OUT/winaot-run-$v.txt"; bazel test //... --test_output=errors >"$OUT/winaot-test-$v.log" 2>&1 && echo "tests $v: green" || bad "winaot tests $v"; ls -l bazel-bin/tool* bazel-bin/app.exe 2>/dev/null | head -4); done
+  for v in a b; do (cd "$W/w$v" && { bazel run //:tool 2>/dev/null; bazel run //:app 2>/dev/null; ./bazel-bin/app.exe; } >"$OUT/winaot-run-$v.txt" || bad "winaot run $v"; bazel test //... --test_output=errors >"$OUT/winaot-test-$v.log" 2>&1 && echo "tests $v: green" || bad "winaot tests $v"; ls -l bazel-bin/tool* bazel-bin/app.exe 2>/dev/null | head -4); done
   mkdir -p "$SCR/wr-a" "$SCR/wr-b"; cp "$OUT/winaot-run-a.txt" "$SCR/wr-a/out"; cp "$OUT/winaot-run-b.txt" "$SCR/wr-b/out"; cat "$OUT/winaot-run-b.txt"
-  same "$SCR/wr-a" "$SCR/wr-b" "what the aot-snapshot tool and the exe print (bazel run, and app.exe started directly)"
+  same "$SCR/wr-a" "$SCR/wr-b" "what the aot-snapshot tool and the exe print (bazel run, and app.exe started directly; the exe and the link check run tools that B compiled)"
   for v in a b; do (cd "$W/w$v" && bazel shutdown); done
 }
 flutter_linux() { flutter_flow linux; }
