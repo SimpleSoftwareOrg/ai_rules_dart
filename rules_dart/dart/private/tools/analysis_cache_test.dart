@@ -362,7 +362,7 @@ void main() {
     }
 
     const base = 'class Base { int f() => 1; }\n';
-    final Map<String, String> user = {
+    final user = <String, String>{
       'u.dart': "import 'package:mid/x.dart';\nint use() => Mid().f();\n",
       'v.dart': 'int v() => 1;\n',
     };

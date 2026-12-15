@@ -2242,15 +2242,15 @@ Future<String> _unusedAnalyzeInputs(
     if (!path.endsWith('.dart')) continue;
     final FileState file = driver.fsState.getFileForPath(path);
     uris.add(file.uri.toString());
-    for (final import in file.kind.docLibraryImports) {
-      // A library a later summary may supply.
-      if (import.importedLibrarySource == null ||
-          (import is LibraryImportWithFile && !import.importedFile.exists)) {
-        return '';
-      }
-    }
+    // A library a later summary may supply.
+    final unresolved = file.kind.docLibraryImports.any(
+      (import) =>
+          import.importedLibrarySource == null ||
+          (import is LibraryImportWithFile && !import.importedFile.exists),
+    );
+    if (unresolved) return '';
   }
-  return unusedSummaryInputs(
+  return await unusedSummaryInputs(
     driver,
     uris,
     summaryArgs,
