@@ -66,17 +66,17 @@ cmpall() { # X Y: every flutter_test kernel of workspace X against Y's, by the o
 same() { # two values in every arm, all flutter_test kernels compared pairwise
   local x v
   for x in 7 12345; do
-    for v in $(arms); do value "$T/ws_$v/packages/*/BUILD.bazel" "$x"; value "$T/ws_$v/dart/*/BUILD.bazel" "$x"; (cd "$T/ws_$v" && last 1 bazel test //packages/... //dart/...); done
+    for v in $(arms); do value "$T/ws_$v/packages/*/BUILD.bazel" "$x"; value "$T/ws_$v/dart/*/BUILD.bazel" "$x"; (cd "$T/ws_$v" && last 1 bazel test //packages/... //dart/... --remote_download_outputs=all); done
     kernels a > "$T/ka.txt"; sed -n '1p;$p' "$T/ka.txt"; wc -l < "$T/ka.txt"
     echo "API=$x: A-B $(cmpall a b); A-C $(cmpall a c); B-C $(cmpall b c)" | say
     if [ "$x" = 7 ]; then
       local ra rb rc; ra="$(cd "$T/ws_a" && bazel info execution_root 2> /dev/null)"; rb="$(cd "$T/ws_b" && bazel info execution_root 2> /dev/null)"; rc="$(cd "$T/ws_c" && bazel info execution_root 2> /dev/null)"
       local k=bazel-out/k8-fastbuild/bin/packages
-      ls -la "$ra/$k/pkg0/" "$rb/$k/pkg0/"
-      sha256sum "$ra/$k/pkg0/a_test.dill" "$rb/$k/pkg0/a_test.dill" "$rc/$k/pkg0/a_test.dill" "$ra/$k/leaf0/t0_test.dill" "$rb/$k/leaf0/t0_test.dill" "$rc/$k/leaf0/t0_test.dill"
-      python3 "$L/bdiff.py" "$ra/$k/pkg0/a_test.dill" "$rb/$k/pkg0/a_test.dill"
-      python3 "$L/bdiff.py" "$ra/$k/leaf0/t0_test.dill" "$rb/$k/leaf0/t0_test.dill"
-      python3 "$L/bdiff.py" "$rb/$k/leaf0/t0_test.dill" "$rc/$k/leaf0/t0_test.dill"
+      ls -la "$ra/$k/pkg0/" "$rb/$k/pkg0/" || true
+      sha256sum "$ra/$k/pkg0/a_test.dill" "$rb/$k/pkg0/a_test.dill" "$rc/$k/pkg0/a_test.dill" "$ra/$k/leaf0/t0_test.dill" "$rb/$k/leaf0/t0_test.dill" "$rc/$k/leaf0/t0_test.dill" || true
+      python3 "$L/bdiff.py" "$ra/$k/pkg0/a_test.dill" "$rb/$k/pkg0/a_test.dill" || true
+      python3 "$L/bdiff.py" "$ra/$k/leaf0/t0_test.dill" "$rb/$k/leaf0/t0_test.dill" || true
+      python3 "$L/bdiff.py" "$rb/$k/leaf0/t0_test.dill" "$rc/$k/leaf0/t0_test.dill" || true
       python3 "$L/bdiff.py" "$ra/$k/leaf0/t0_test.flutter_entry.kmod" "$rb/$k/leaf0/t0_test.flutter_entry.kmod" || true
     fi
   done
