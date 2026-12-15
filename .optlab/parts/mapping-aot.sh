@@ -1,5 +1,5 @@
 # Does an AOT program find its code asset when the mapping in its kernel also names other targets? ffi_example on Linux, -c opt: as it is, with a second target in the kernel's mapping, and with an empty mapping (must fail if the mapping in the kernel is what counts).
-sudo apt-get install -y -qq xvfb >/dev/null 2>&1 || true
+sudo apt-get update -qq >/dev/null 2>&1 || true; sudo apt-get install -y -qq xvfb libegl1 libgles2 libgl1 libgtk-3-0 >/dev/null 2>&1 || echo "apt failed"
 F="$HEAD/rules_flutter/flutter/private/flutter_application.bzl"; cp "$F" /tmp/app.bzl; cd "$HEAD/rules_flutter/e2e/ffi_example"; bad=0
 for v in plain two-targets empty; do cp /tmp/app.bzl "$F"; V=$v python3 - "$F" <<'P'
 import os, sys
