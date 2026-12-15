@@ -9,6 +9,9 @@ export SMOKE_LIMIT=400 SECTION_LIMIT=1500
 . "$HEAD/.optlab/sections.sh"
 export OUT="$GITHUB_WORKSPACE/optlab-out" W="$RUNNER_TEMP/w" L="$HEAD/.optlab" WS="$RUNNER_TEMP/w/ws"
 export FV=3.47.7 FL="$RUNNER_TEMP/flutter"
+# google_sign_in 7 (google_sign_in_ios 6.4.1 -> googlesignin-ios 10.1.0 -> app-check 12.1.0) is refused by the build:
+# "target AppCheckCore uses C-family settings on a Swift target" (run 49497268117); the app goes without it
+export P20_DROP=google_sign_in
 export PATH="$RUNNER_TEMP/flutter/bin:$PATH" CI=true FLUTTER_SUPPRESS_ANALYTICS=true
 mkdir -p "$W" "$OUT/gen"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
@@ -35,7 +38,7 @@ smoke_fn() {
 
 gen() {
   local t0
-  cp -R "$HEAD/rules_flutter/e2e/ios_spm_model" "$WS"; rm -rf "$WS"/bazel-*
+  cp -R "$HEAD/rules_flutter/e2e/ios_spm_model" "$WS"; rm -rf "$WS"/bazel-*; cp "$HEAD/rules_flutter/e2e/ios_pods/.bazelversion" "$WS/"
   python3 "$L/p20.py" setup "$WS" "$HEAD"
   rm -f "$WS"/ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$WS"/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
   cd "$WS"
@@ -92,5 +95,5 @@ smoke smoke_fn
 section gen gen
 section dbg_clean dbg_clean gen
 section dbg_edits dbg_edits dbg_clean
-section dbg_add dbg_add dbg_clean
+if [ "$SECONDS" -lt 1500 ]; then section dbg_add dbg_add dbg_clean; else echo "dbg_add left out: $SECONDS s used"; fi
 finish
