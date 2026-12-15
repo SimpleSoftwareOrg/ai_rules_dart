@@ -24,6 +24,7 @@ configured as `deps` is, so the app's closure is configured once.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_dart//dart:utils.bzl", "DartDefinesInfo")
 load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "app_modules_transition")
 load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "flutter_kernel_module_aspect")
@@ -48,7 +49,7 @@ _bin_dir_aspect = aspect(
 
 _ProbeInfo = provider(
     doc = "What one probe's closure compiled, and where each edge configured its targets.",
-    fields = ["kmods", "deps_dirs", "module_dirs"],
+    fields = ["kmods", "deps_dirs", "module_dirs", "tool_path"],
 )
 
 def _dirs(targets):
@@ -63,6 +64,7 @@ def _app_probe_impl(ctx):
         kmods = sorted([f.path for f in kmods]),
         deps_dirs = _dirs(ctx.attr.deps),
         module_dirs = _dirs(ctx.attr.module_deps),
+        tool_path = ctx.file.tool.path if ctx.file.tool else "",
     )]
 
 # An application reduced to what the tests read: its two edges, with the transitions and aspects
@@ -78,6 +80,7 @@ _app_probe = rule(
         "defines": attr.string_list(),
         "flavor": attr.string(),
         "dart_defines": attr.label(cfg = app_modules_transition, providers = [DartDefinesInfo]),
+        "tool": attr.label(cfg = "exec", allow_single_file = True),
     },
 )
 
@@ -198,6 +201,61 @@ _opt_test = analysistest.make(
     config_settings = {"//command_line_option:compilation_mode": "opt"},
 )
 
+_SHARE_FLAVOUR_MODULES = str(Label("//flutter:share_flavour_modules"))
+
+def _share_flavour_modules_impl(_settings, attr):
+    return {
+        "//command_line_option:compilation_mode": "dbg",
+        _SHARE_FLAVOUR_MODULES: attr.share,
+    }
+
+_share_flavour_modules = transition(
+    implementation = _share_flavour_modules_impl,
+    inputs = [],
+    outputs = ["//command_line_option:compilation_mode", _SHARE_FLAVOUR_MODULES],
+)
+
+_with_share = rule(
+    implementation = _on_platform_impl,
+    attrs = {
+        "probe": attr.label(cfg = _share_flavour_modules, providers = [_ProbeInfo]),
+        "share": attr.bool(mandatory = True),
+    },
+)
+
+def _exec_tool_config_test_impl(ctx):
+    """Checks `//flutter:share_flavour_modules` stays out of exec while splitting target modules."""
+    env = analysistest.begin(ctx)
+    b = analysistest.target_under_test(env)[_CompareInfo].builds
+    shared_dev = b["_app_module_config_dev_shared"]
+    shared_prod = b["_app_module_config_prod_shared"]
+    unshared_dev = b["_app_module_config_dev_unshared"]
+    unshared_prod = b["_app_module_config_prod_unshared"]
+
+    asserts.true(env, len(shared_dev.kmods) > 0, "the probe's closure must compile modules")
+    asserts.equals(env, shared_dev.kmods, shared_prod.kmods, "shared flavours must compile the same modules")
+    asserts.equals(env, len(unshared_dev.kmods), len(unshared_prod.kmods), "unshared flavours must compile the closure's modules")
+    asserts.equals(
+        env,
+        [],
+        [k for k in unshared_prod.kmods if k in unshared_dev.kmods],
+        "unshared flavours must have distinct target module configurations",
+    )
+    asserts.false(
+        env,
+        "-ST-" in unshared_dev.tool_path,
+        "%s: tool must be built in the plain exec configuration" % unshared_dev.tool_path,
+    )
+    asserts.equals(
+        env,
+        shared_dev.tool_path,
+        unshared_dev.tool_path,
+        "tool in exec configuration must be shared across share_flavour_modules values",
+    )
+    return analysistest.end(env)
+
+_exec_tool_config_test = analysistest.make(_exec_tool_config_test_impl)
+
 # What `flutter_android_bundle`'s transition sets for one ABI: the platform (the rest is the caller's).
 def _android_platform_impl(_settings, attr):
     return {"//command_line_option:platforms": [attr.platform]}
@@ -263,14 +321,21 @@ def app_module_config_test_suite(name):
     Args:
         name: The test suite name.
     """
+    exec_tool = name + "_exec_tool"
+    write_file(name = exec_tool, out = name + "_exec_tool.txt", content = ["a tool"], tags = ["manual"])
     flavours = {
         "dev": {"defines": ["A=1"], "flavor": "dev"},
         "prod": {"defines": ["A=2"], "flavor": "prod"},
     }
     builds = []
+    share_builds = []
     for flavour, kwargs in flavours.items():
         probe = "_app_module_config_%s" % flavour
-        _app_probe(name = probe, deps = [_PLUGIN], module_deps = [_PLUGIN], tags = ["manual"], **kwargs)
+        _app_probe(name = probe, deps = [_PLUGIN], module_deps = [_PLUGIN], tool = ":" + exec_tool, tags = ["manual"], **kwargs)
+        for suffix, share in [("shared", True), ("unshared", False)]:
+            share_build = "%s_%s" % (probe, suffix)
+            _with_share(name = share_build, probe = ":" + probe, share = share, tags = ["manual"])
+            share_builds.append(":" + share_build)
         for platform, p in _APPLE_PLATFORMS.items():
             build = "%s_%s" % (probe, platform)
             _on_platform(
@@ -296,10 +361,13 @@ def app_module_config_test_suite(name):
     _debug_test(name = name + "_debug_shares_modules", target_under_test = ":_app_module_config_compare")
     _unshared_debug_test(name = name + "_debug_unshared", target_under_test = ":_app_module_config_compare")
     _opt_test(name = name + "_opt_one_closure", target_under_test = ":_app_module_config_compare")
+    _compare(name = "_app_module_config_share_compare", builds = share_builds, tags = ["manual"])
+    _exec_tool_config_test(name = name + "_share_exec_tool", target_under_test = ":_app_module_config_share_compare", size = "small")
     native.test_suite(name = name, tests = [
         ":" + name + "_debug_shares_modules",
         ":" + name + "_debug_unshared",
         ":" + name + "_opt_one_closure",
         ":" + name + "_android_debug_shares_modules",
         ":" + name + "_android_opt_one_closure",
+        ":" + name + "_share_exec_tool",
     ])
