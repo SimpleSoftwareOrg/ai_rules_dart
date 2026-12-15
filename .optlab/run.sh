@@ -39,7 +39,8 @@ check() {
 collect() { # WS NAME TESTS...: the combined report and each test's coverage.dat to $O/lcov/NAME*
   local ws="$1" name="$2" t; shift 2; cd "$ws"
   cp "$(bazel info output_path)/_coverage/_coverage_report.dat" "$O/lcov/$name.combined.lcov" || echo "no combined report for $name"
-  for t; do cp "$(bazel info bazel-testlogs)/${t#//:}/coverage.dat" "$O/lcov/$name.${t#//:}.dat" || echo "no coverage.dat for $t"; done
+  for t; do f=$(find -L bazel-out/ -path "*/testlogs/${t#//:}/coverage.dat" 2> /dev/null | head -1) || true
+    if [ -n "$f" ]; then cp "$f" "$O/lcov/$name.${t#//:}.dat"; else echo "no coverage.dat for $t"; fi; done
   ls -la "$O/lcov" | grep "$name" || true
 }
 bazel_flutter() {
@@ -64,7 +65,8 @@ bazel_dart() {
   echo "bazel coverage --combined_report=lcov (default filter) of the 3 Dart tests: rc $rc, $((SECONDS - t)) s" | say
   [ $rc = 0 ] || tail -60 "$T/dcov2.log"; cp "$T/dcov2.log" "$O/"
   collect "$DW" dart-default $DT
-  find "$(bazel info output_base)/external" -path '*/bin/dart' -type f | head -1 > "$T/dart_path"; cat "$T/dart_path"
+  find -L "$(bazel info output_base)/external" -maxdepth 4 -name dart -path "*/bin/dart" 2> /dev/null > "$T/dart_all" || true; head -5 "$T/dart_all"
+  head -1 "$T/dart_all" > "$T/dart_path"; [ -s "$T/dart_path" ] || echo "$F/bin/cache/dart-sdk/bin/dart" > "$T/dart_path"; cat "$T/dart_path"
   "$(cat "$T/dart_path")" --version
 }
 stock_flutter() {
@@ -81,7 +83,7 @@ stock_flutter() {
 }
 stock_dart() {
   wait_setup
-  local dart; dart="$(cat "$T/dart_path")"
+  local dart; dart="$(cat "$T/dart_path")"; "$dart" --version
   rm -rf "$DST"; mkdir -p "$DST"; (cd "$DW" && tar --exclude='./bazel-*' -cf - .) | (cd "$DST" && tar xf -)
   cd "$DST"; cp made.txt lib/src/made.g.dart
   "$dart" pub get > "$T/dpubget.log" 2>&1 || { tail -30 "$T/dpubget.log"; return 1; }; tail -2 "$T/dpubget.log"
@@ -90,7 +92,9 @@ stock_dart() {
   echo "stock dart test --coverage=cov of the 3 tests: rc $rc, $((SECONDS - t)) s" | say; tail -3 "$T/dtest.log"
   "$dart" run coverage:format_coverage --lcov --in=cov --out="$O/lcov/stock-dart-fmt.lcov" --report-on=lib
   "$dart" run coverage:format_coverage --lcov --in=cov --out="$O/lcov/stock-dart-fmt-ci.lcov" --report-on=lib --check-ignore
-  "$dart" run coverage:format_coverage --help > "$O/format_coverage_help.txt" 2>&1 || true
+  "$dart" run coverage:format_coverage --help > "$O/format_coverage_help.txt" 2>&1 || true; grep -A2 'check-ignore' "$O/format_coverage_help.txt" || true
+  rc=0; "$dart" test --coverage-path="$O/lcov/stock-dart-covpath.lcov" test/a_test.dart test/b_test.dart test/c_test.dart > "$T/dtest2.log" 2>&1 || rc=$?
+  echo "stock dart test --coverage-path: rc $rc" | say; tail -3 "$T/dtest2.log"
   rc=0; "$dart" run coverage:test_with_coverage > "$T/twc.log" 2>&1 || rc=$?
   echo "stock dart run coverage:test_with_coverage: rc $rc" | say; tail -3 "$T/twc.log"; cp coverage/lcov.info "$O/lcov/stock-dart-twc.lcov" || true
   "$dart" run coverage:test_with_coverage --help > "$O/twc_help.txt" 2>&1 || true
@@ -112,6 +116,8 @@ compare() {
   python3 "$L/lcovcmp.py" "Dart: dart test --coverage + format_coverage --report-on=lib vs bazel coverage combined (e2e flags)" "$o/stock-dart-fmt.lcov" "$o/dart-e2e.combined.lcov" "$DST" >> "$c"
   python3 "$L/lcovcmp.py" "Dart: format_coverage --check-ignore vs bazel coverage combined (e2e flags)" "$o/stock-dart-fmt-ci.lcov" "$o/dart-e2e.combined.lcov" "$DST" >> "$c"
   python3 "$L/lcovcmp.py" "Dart: test_with_coverage vs bazel coverage combined (e2e flags)" "$o/stock-dart-twc.lcov" "$o/dart-e2e.combined.lcov" "$DST" >> "$c"
+  python3 "$L/lcovcmp.py" "Dart: dart test --coverage-path vs bazel coverage combined (e2e flags)" "$o/stock-dart-covpath.lcov" "$o/dart-e2e.combined.lcov" "$DST" >> "$c"
+  python3 "$L/lcovcmp.py" "Flutter: stock --branch-coverage vs bazel coverage combined (e2e flags)" "$o/stock-flutter-branch.lcov" "$o/flutter-e2e.combined.lcov" "$ST" >> "$c"
   python3 "$L/lcovcmp.py" "Dart: format_coverage --check-ignore vs bazel coverage combined (default filter)" "$o/stock-dart-fmt-ci.lcov" "$o/dart-default.combined.lcov" "$DST" >> "$c"
   cat "$c" | say
   for f in "$o"/*; do echo "==== $(basename "$f")"; head -c 6000 "$f"; done
