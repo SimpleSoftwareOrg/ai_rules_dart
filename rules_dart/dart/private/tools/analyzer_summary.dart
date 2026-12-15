@@ -415,7 +415,7 @@ bool _sameBytes(Uint8List? a, Uint8List? b) {
 
 /// Executes a single `sdk`, `summarize`, or `analyze` invocation.
 Future<int> runSingleRequest(
-  List<String> args, {
+  List<String> requestArgs, {
   required StringSink outSink,
   required StringSink errSink,
   required fs.ResourceProvider resourceProvider,
@@ -426,11 +426,12 @@ Future<int> runSingleRequest(
 }) async {
   _ensureLintRulesRegistered();
   _requestCwd = null;
-  if (args.isEmpty) {
+  if (requestArgs.isEmpty) {
     return _usageError(errSink, 'a mode is required: `summarize` or `analyze`');
   }
+  final List<String> args;
   try {
-    args = expandClosureFiles(args);
+    args = expandClosureFiles(requestArgs);
   } on FileSystemException catch (e) {
     return _usageError(errSink, 'cannot read a `--closure-file`: ${e.message}');
   }
@@ -456,7 +457,7 @@ Future<int> runSingleRequest(
   // project is built here, before anything reads it, and removed afterwards.
   final ({List<String> args, String? project}) laidOut;
   try {
-    laidOut = applyLayoutArgs(args);
+    laidOut = applyLayoutArgs(args, keepClosure: true);
   } on FormatException catch (e) {
     return _usageError(errSink, e.message);
   } on LayoutException catch (e) {
@@ -1763,9 +1764,8 @@ Future<Uint8List> _buildBundle(
               loaded: loaded,
             );
       if (knownUnused == null) onUnused?.call(unused ?? _incompleteUnused);
-      File(unusedOut).writeAsStringSync(
-        unused == null ? '' : unused + closureUnused,
-      );
+      File(unusedOut)
+          .writeAsStringSync(unused == null ? '' : unused + closureUnused);
       timing?.lap('unused');
     }
     return bytes;

@@ -30,11 +30,15 @@ EDITS="new dependency in BUILD,the same one layer up,new public"; export EDITS
 edits() { python3 "$LAB/edits.py" A "$WS/A" "$BZ" --lint --only "$EDITS"; python3 "$LAB/edits.py" B "$WS/B" "$BZ" --lint --only "$EDITS"; for s in A B; do (cd "$WS/$s" && $BZ shutdown); done; }
 breaks() { # dependency changes that must change what the lint says, in both arms, with the same findings
   local s; for s in A B; do ( cd "$WS/$s"; u=l1/p1_0/lib/x.dart; ub=l1/p1_0/BUILD.bazel; cp $u $RUNNER_TEMP/u; cp $ub $RUNNER_TEMP/ub
-    grep -q extra/ex0 l0/p0_0/BUILD.bazel || python3 "$LAB/toggle.py" "$WS/$s"; $BZ build $X //... > /dev/null 2>&1 || true
+    grep -q extra/ex0 l0/p0_0/BUILD.bazel || python3 "$LAB/toggle.py" "$WS/$s"
+    # ex2: a package outside every closure (ex1 is not: l0/p0_0 -> ex0 -> ex1)
+    mkdir -p extra/ex2/lib; echo 'int ex2(int x) => x + 3;' > extra/ex2/lib/x.dart
+    printf '%s\n' 'load("@rules_dart//dart:defs.bzl", "dart_library")' 'dart_library(name = "ex2", srcs = glob(["lib/**/*.dart"]), package_name = "ex2", language_version = "3.11", visibility = ["//visibility:public"])' > extra/ex2/BUILD.bazel
+    $BZ build $X //... > /dev/null 2>&1 || true
     # 1. an import of a package that is in no dependency of l1/p1_0: fails; 2. the dependency added: passes
-    sed -i "1i import 'package:ex1/x.dart' as nex;" $u; echo 'int viaEx1(int x) => nex.ex1(x);' >> $u
+    sed -i "1i import 'package:ex2/x.dart' as nex;" $u; echo 'int viaEx2(int x) => nex.ex2(x);' >> $u
     if $BZ build --keep_going $X //l1/... > "$OUT/break1-$s.log" 2>&1; then echo "$s: break 1 was not seen"; exit 1; fi
-    sed -i 's|deps = \[|deps = ["//extra/ex1", |' $ub; last 2 $BZ build $X //...
+    sed -i 's|deps = \[|deps = ["//extra/ex2", |' $ub; last 2 $BZ build $X //...
     # 3. a dependency the source imports taken out of BUILD: fails again; 4. restored
     cp $RUNNER_TEMP/u $u; d=$(grep -o '"//l0/p0_[0-9]*"' $RUNNER_TEMP/ub | head -1); cp $RUNNER_TEMP/ub $ub; sed -i "s|$d, ||; s|, $d||; s|$d||" $ub
     if $BZ build --keep_going $X //l1/p1_0/... > "$OUT/break3-$s.log" 2>&1; then echo "$s: break 3 ($d) was not seen"; cat $ub; exit 1; fi
@@ -44,7 +48,7 @@ breaks() { # dependency changes that must change what the lint says, in both arm
 tests() { cd "$HEAD/rules_dart"; local rc=0 t d
   $BZ build //dart/private/tools:analysis_cache_test >/dev/null 2>&1 || true; d=$(find -L "$($BZ info output_base 2>/dev/null)/external" -maxdepth 4 -type f -name dart -path '*/bin/dart' 2>/dev/null | head -1); say "- formatter: $d"
   "$d" format dart/private/tools/analyzer_summary.dart dart/private/tools/project_layout.dart || true; git diff -- dart/private/tools > "$OUT/format.diff"; cat "$OUT/format.diff"; say "- lines the formatter changed: $(grep -c '^[-+][^-+]' "$OUT/format.diff")"; git checkout -- dart/private/tools
-  t=$($BZ query 'kind(test, //dart/private/tools:all)' 2>/dev/null | grep -iE "analy|layout|summary|worker|lint"; $BZ query 'kind(test, //dart/tests:all)' 2>/dev/null | grep -iE "analy|lint|summary|format|layout" | grep -v dart_analysis_test_direct)
+  t=$($BZ query 'kind(test, //dart/private/tools:all)' 2>/dev/null | grep -iE "analy|layout|summary|worker|lint|format|fix"; $BZ query 'kind(test, //dart/tests:all)' 2>/dev/null | grep -iE "analy|lint|summary|format|layout" | grep -v dart_analysis_test_direct)
   $BZ test --keep_going --test_output=errors -- $t > "$OUT/tests.log" 2>&1 || rc=$?; grep -E "PASSED|FAILED|NO STATUS|Executed|ERROR" "$OUT/tests.log" || true; [ $rc = 0 ] || tail -n 250 "$OUT/tests.log"; $BZ shutdown; return $rc; }
 smoke tiny
 section build build

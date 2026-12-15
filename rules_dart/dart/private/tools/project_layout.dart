@@ -261,8 +261,13 @@ String? packageAgreementError(List<LayoutPackage> records) {
 
 /// Removes `--layout <manifest>` from [args] and lays out the project the
 /// `--project` argument names. Returns the remaining arguments and the project
-/// laid out (null when [args] carry no `--layout`).
-({List<String> args, String? project}) applyLayoutArgs(List<String> args) {
+/// laid out (null when [args] carry no `--layout`). `--layout-closure <file>`
+/// is removed too, unless [keepClosure]: a tool that lists the inputs it did
+/// not read needs to name that file.
+({List<String> args, String? project}) applyLayoutArgs(
+  List<String> args, {
+  bool keepClosure = false,
+}) {
   final int at = args.indexOf(layoutFlag);
   if (at < 0) return (args: args, project: null);
   if (at + 1 >= args.length) {
@@ -270,15 +275,16 @@ String? packageAgreementError(List<LayoutPackage> records) {
   }
   final String manifest = args[at + 1];
   final List<String> rest = [...args.sublist(0, at), ...args.sublist(at + 2)];
+  final int closureAt = rest.indexOf('--layout-closure');
+  if (!keepClosure && closureAt >= 0 && closureAt + 1 < rest.length) {
+    rest.removeRange(closureAt, closureAt + 2);
+  }
   final int projectAt = rest.indexOf('--project');
   if (projectAt < 0 || projectAt + 1 >= rest.length) {
     throw const FormatException('`--layout` needs `--project`');
   }
   final String project = rest[projectAt + 1];
-  layOutProject(
-    LayoutManifest.parse(readLayoutText(args, manifest)),
-    project,
-  );
+  layOutProject(LayoutManifest.parse(readLayoutText(args, manifest)), project);
   return (args: rest, project: project);
 }
 
@@ -289,7 +295,7 @@ String? packageAgreementError(List<LayoutPackage> records) {
 /// did in one manifest: the first record of a name wins.
 String readLayoutText(List<String> args, String manifest) {
   final int at = args.indexOf('--layout-closure');
-  var closure = at >= 0 && at + 1 < args.length
+  String closure = at >= 0 && at + 1 < args.length
       ? File(args[at + 1]).readAsStringSync()
       : '';
   if (closure.isNotEmpty && !closure.endsWith('\n')) closure += '\n';
