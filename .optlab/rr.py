@@ -6,8 +6,8 @@ name, n, warm = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]); arms = [a.split
 for r in range(n + warm):
     k = r % len(arms)
     for a, c in arms[k:] + arms[:k]:
-        if ";;;" in c: prep, c = c.split(";;;", 1); subprocess.run(["bash", "-c", prep], check=True) # untimed
-        s = time.perf_counter(); p = subprocess.run(["bash", "-c", c], capture_output=True, text=True); d = time.perf_counter() - s
+        if ";;;" in c: prep, c = c.split(";;;", 1); subprocess.run([os.environ.get("AB_BASH", "bash"), "-c", prep], check=True) # untimed
+        s = time.perf_counter(); p = subprocess.run([os.environ.get("AB_BASH", "bash"), "-c", c], capture_output=True, text=True); d = time.perf_counter() - s
         if p.returncode: print(a, "failed:", p.stdout[-2000:], p.stderr[-4000:]); sys.exit(1)
         if r >= warm: t[a].append(d)
 def q(v): v = st.quantiles(v, n=4); return v[2] - v[0]
