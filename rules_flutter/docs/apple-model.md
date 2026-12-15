@@ -266,7 +266,8 @@ plugin it cannot build still loads, so `bazel run //:apple_pin` runs to write it
 | the plugin comes from `<dir>`, outside the app's directory, and the pin wrote it as a path of this machine (`abs:`) | the pin sees only the app's directory | move it under the app's directory and pin again |
 | the plugin is a git dependency of the app | a plugin from git is not built from the model yet | take it from a pub server, or by `path:` from a checkout under the app's directory, and pin again |
 | the plugin is a `<kind>` dependency of the app | only hosted, `path:` and Flutter SDK plugins are built from the model | the same |
-| the plugin, a plugin of the Flutter SDK, comes from `<dir>`, which is not the SDK's `packages/<name>` | the pin wrote the plugin's directory under no `flutter:` root | pin again with the Flutter SDK the app's `flutter pub get` ran with |
+| the plugin, a plugin of the Flutter SDK, comes from `<dir>`, which is not the SDK's `packages/<name>` | the pin wrote the plugin's directory under no `flutter:` root, or with a `..` part that leads out of it | pin again with the Flutter SDK the app's `flutter pub get` ran with |
+| the pod of a plugin of the Flutter SDK has a prepare_command | its pod is built from the SDK's own files, where the rules run no script | build the app with stock tooling |
 | the pod is of the plugin in `<dir>`, ... and is built in that package, which has no BUILD file | its targets are declared in its own package | write the `BUILD.bazel` above |
 | `//<dir>` calls `flutter_ios_plugin_pods()`, and the pin has no pod of this directory | the directory is not a plugin of the app the model holds, or has no podspec | pin again, or take the call out |
 | the model lists files of it that are not on disk | a source was removed or renamed after the pin | pin again |

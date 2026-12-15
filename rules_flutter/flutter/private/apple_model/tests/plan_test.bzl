@@ -150,6 +150,19 @@ def _sdk_plugin_test_impl(ctx):
     model["pods"]["integration_test"]["source"] = {"path": "abs:/sdk/packages/integration_test/ios"}
     plan = plan_pin("pin", "//:apple_model.json", model)
     asserts.true(env, "the plugin integration_test, a plugin of the Flutter SDK, comes from abs:/sdk/packages/integration_test/ios, which is not the SDK's packages/integration_test. Pin again" in plan.unusable, plan.unusable)
+
+    # A `..` part would lead out of the SDK's package: refused, though the path starts with it.
+    model["pub_packages"]["integration_test"]["dir"] = "flutter:packages/integration_test"
+    for path in ["flutter:packages/integration_test/../flutter_tools/ios", "flutter:packages/integration_test/ios/../../../bin"]:
+        model["pods"]["integration_test"]["source"] = {"path": path}
+        plan = plan_pin("pin", "//:apple_model.json", model)
+        asserts.true(env, plan.unusable and ("comes from %s, which is not the SDK's packages/integration_test" % path) in plan.unusable, plan.unusable)
+
+    # A prepare_command would run in the SDK's own files: refused, by name.
+    model["pods"]["integration_test"]["source"] = {"path": "flutter:packages/integration_test/ios"}
+    model["pods"]["integration_test"]["features"] = model["pods"]["integration_test"]["features"] | {"prepare_command": "touch x"}
+    plan = plan_pin("pin", "//:apple_model.json", model)
+    asserts.equals(env, "//:apple_model.json: the pod integration_test of the plugin integration_test, a plugin of the Flutter SDK, has a prepare_command. These rules build it from the SDK's own files and do not run a script in them; build the app with stock tooling.", plan.unusable)
     return unittest.end(env)
 
 _sdk_plugin_test = unittest.make(_sdk_plugin_test_impl)
