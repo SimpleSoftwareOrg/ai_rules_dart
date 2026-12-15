@@ -60,7 +60,10 @@ open(p, "w").write(t)
 P
   (cd "$S"; flutter precache --ios --macos 2>&1 | tail -2; flutter pub get 2>&1 | tail -2)
 }
-rules_before() { build ios-first "${IOS[@]}"; build mac-first "${MAC[@]}"; build ios-none "${IOS[@]}"; build mac-none "${MAC[@]}"; }
+rules_before() {
+  build ios-first "${IOS[@]}"; build mac-first "${MAC[@]}"; build ios-none "${IOS[@]}"; build mac-none "${MAC[@]}"
+  mkdir -p "$W/keep/ios" "$W/keep/mac"; unzip -q "$WS/bazel-bin/hello_world_ios.ipa" -d "$W/keep/ios"; unzip -q "$WS/bazel-bin/hello_world_macos.zip" -d "$W/keep/mac"
+}
 add_plugin() {
   cp "$P/pubspec.yaml" "$P/pubspec.lock" "$WS/"
   python3 - "$WS/BUILD.bazel" <<'P'
@@ -78,9 +81,14 @@ P
 }
 rules_after() { add_plugin; build ios-plugin "${IOS[@]}"; build mac-plugin "${MAC[@]}"; build ios-plugin-none "${IOS[@]}"; }
 rules_check() { cd "$WS"; for f in bazel-bin/hello_world_ios.ipa bazel-bin/hello_world_macos.zip; do echo "== $f"; unzip -l "$f" | grep -iE 'url_launcher|GeneratedPluginRegistrant|PrivacyInfo' | head -10; done; }
+sizes_dbg() { # the debug bundles of both sides, before the plugin: rules' copies were kept by rules_before
+  python3 "$L/parts.py" "rules_ios_sim_dbg=$(ls -d "$W"/keep/ios/Payload/*.app)" "stock_ios_sim_dbg=$S/build/ios/iphonesimulator/Runner.app" | grep -v duplicate | tee "$OUT/sizes-ios-dbg.md"
+  python3 "$L/parts.py" "rules_mac_dbg=$(ls -d "$W"/keep/mac/*.app)" "stock_mac_dbg=$(ls -d "$S"/build/macos/Build/Products/Debug/*.app | head -1)" | grep -v duplicate | tee "$OUT/sizes-mac-dbg.md"
+}
 stock_flow() {
   stock stock-ios-first ios --simulator --debug
   stock stock-mac-first macos --debug
+  sizes_dbg || echo "sizes failed"
   (cd "$S"; flutter pub add url_launcher 2>&1 | tail -2)
   stock stock-ios-plugin ios --simulator --debug
   stock stock-mac-plugin macos --debug
