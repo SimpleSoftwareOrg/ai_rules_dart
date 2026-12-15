@@ -65,7 +65,11 @@ _KERNEL_TESTS = [
     srcs = ["test/kernel_fixture.dart"] if name in _KERNEL_TESTS else [],
     main = "test/%s.dart" % name,
     # It runs fake `bazel` and `flutter` executables, which it writes as shell scripts.
-    target_compatible_with = _NOT_WINDOWS if name == "flutter_dev_test" else [],
+    # ios_app_test makes read-only files with `chmod`.
+    target_compatible_with = _NOT_WINDOWS if name in [
+        "flutter_dev_test",
+        "ios_app_test",
+    ] else [],
     deps = [
         ":lib",
         "@tool_deps//:test",
@@ -74,6 +78,7 @@ _KERNEL_TESTS = [
     "build_events_test",
     "defines_test",
     "flutter_dev_test",
+    "ios_app_test",
     "kernel_seed_test",
     "machine_proxy_test",
     "options_test",

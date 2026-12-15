@@ -8,6 +8,7 @@ import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/build_events.dart';
 import 'package:flutter_dev/src/defines.dart';
 import 'package:flutter_dev/src/ide.dart';
+import 'package:flutter_dev/src/ios_app.dart';
 import 'package:flutter_dev/src/kernel_seed.dart';
 import 'package:flutter_dev/src/options.dart';
 import 'package:flutter_dev/src/project_files.dart';
@@ -241,7 +242,7 @@ Future<int> _session(
     if (!options.web) {
       args.addAll(<String>[
         '--use-application-binary',
-        _appBinary(out, target),
+        _handedOver(_appBinary(out, target), projectDir),
       ]);
     }
   }
@@ -474,6 +475,20 @@ int _ide(
     'its bin/flutter is flutter_dev, everything else is ${tool.root}.',
   );
   return 0;
+}
+
+/// What the stock tool gets of [binary]: for an iOS app, the copy `stageIosApp` makes, whose file
+/// dates follow the content, so that an install over the app installed before takes every changed
+/// file (see `ios_app.dart`).
+String _handedOver(String binary, String projectDir) {
+  final watch = Stopwatch()..start();
+  final String? app = stageIosApp(binary, projectDir);
+  if (app == null) return binary;
+  stderr.writeln(
+    'flutter_dev: the iOS app, with file dates that follow the content, is $app '
+    '(${watch.elapsedMilliseconds} ms)',
+  );
+  return app;
 }
 
 /// The application binary the stock tool takes with `--use-application-binary`.
