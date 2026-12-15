@@ -423,6 +423,7 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
         web_defines = ctx.attr.web_defines,
         use_local_canvaskit = ctx.attr.use_local_canvaskit,
         dev_bootstrap = build.dev_bootstrap,
+        canvaskit_wasm_hashes = getattr(ctx.file, "_canvaskit_wasm_hashes", None) if ctx.attr._web_sdk else None,
     )
     dump_info_file = None
     if extra:
@@ -960,6 +961,12 @@ build knows which served file is a native module.
         "_web_sdk": attr.label(
             doc = "Web SDK filegroup that `flutter.js` and the renderer files are collected from.",
             default = Label("@flutter_web_sdk//:web_sdk"),
+            cfg = "exec",
+        ),
+        "_canvaskit_wasm_hashes": attr.label(
+            doc = "The `wasmHashes` entries of `_web_sdk`'s CanvasKit, computed once per toolchain.",
+            default = Label("//flutter/private:canvaskit_wasm_hashes"),
+            allow_single_file = True,
             cfg = "exec",
         ),
         "_bundle_tool": attr.label(

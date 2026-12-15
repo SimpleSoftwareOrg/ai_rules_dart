@@ -1,6 +1,7 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
+load(":flutter_bundle.bzl", "canvaskit_wasm_hashes")
 
 # The arm64 simulator platform add-to-app xcframeworks build their simulator
 # slice from. The public `//flutter/platforms` set predates Apple silicon
@@ -2005,4 +2006,11 @@ bzl_library(
         ":swiftpm_paths",
         ":swiftpm_resources",
     ],
+)
+
+# The `wasmHashes` entries of the web SDK's CanvasKit: hashed once per toolchain, not in every release web bundle.
+canvaskit_wasm_hashes(
+    name = "canvaskit_wasm_hashes",
+    web_sdk = "@flutter_web_sdk//:web_sdk",
+    visibility = ["//visibility:public"],
 )

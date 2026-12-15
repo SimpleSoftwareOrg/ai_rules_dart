@@ -441,7 +441,8 @@ def flutter_web_bundle(
         web_defines = {},
         use_local_canvaskit = False,
         dev_bootstrap = None,
-        extra_project_files = {}):
+        extra_project_files = {},
+        canvaskit_wasm_hashes = None):
     """Writes a web app's directory as `flutter build web` does, around its compiled files.
 
     Args:
@@ -478,6 +479,8 @@ def flutter_web_bundle(
       extra_project_files: Project files the rule writes itself, by path
         under the project (a test harness's `web/index.html`); they win over
         `pubspec_srcs` at the same path.
+      canvaskit_wasm_hashes: The `canvaskit_wasm_hashes` output for the
+        CanvasKit files among `web_sdk_files`, or None to hash them here.
 
     Returns:
       `output_dir`.
@@ -534,6 +537,9 @@ def flutter_web_bundle(
             args.add("--no-js-fallback")
     if source_maps:
         args.add("--source-maps")
+    if canvaskit_wasm_hashes:
+        args.add("--canvaskit-wasm-hashes", canvaskit_wasm_hashes.path)
+        inputs.append(canvaskit_wasm_hashes)
     _run_tool(
         ctx,
         tool,
@@ -673,3 +679,41 @@ def bundle_shader_sources(ctx):
         for f in ctx.files.pubspec_srcs
         if f.extension == "frag" and f.short_path.startswith(prefix)
     }
+
+def _canvaskit_wasm_hashes_impl(ctx):
+    tool = flutter_assets_tool_of(ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info, ctx.label)
+    out = ctx.actions.declare_file(ctx.label.name + ".txt")
+    args = ctx.actions.args()
+    args.add(out.path)
+    inputs = [tool.snapshot]
+
+    # lint-allow: depset-flatten the web SDK's own files, picked out by path
+    for f in ctx.attr.web_sdk[DefaultInfo].files.to_list():
+        i = f.path.find("/canvaskit/")
+        if i >= 0 and f.path.endswith(".wasm"):
+            args.add(f.path[i + len("/canvaskit/"):] + "=" + f.path)
+            inputs.append(f)
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    ctx.actions.run(
+        executable = tool.runtime,
+        arguments = [tool.snapshot.path, "wasm-hashes", args],
+        inputs = inputs,
+        outputs = [out],
+        mnemonic = "FlutterCanvasKitHashes",
+        progress_message = "Hashing the CanvasKit files of %{label}",
+        toolchain = None,
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+canvaskit_wasm_hashes = rule(
+    implementation = _canvaskit_wasm_hashes_impl,
+    attrs = {
+        "web_sdk": attr.label(
+            doc = "The web SDK filegroup whose `canvaskit/` `.wasm` files are hashed.",
+            cfg = "exec",
+        ),
+    },
+    toolchains = ["@rules_flutter//flutter:toolchain_type"],
+    doc = "The `wasmHashes` entries of the web SDK's CanvasKit, once per toolchain: what every release web bundle puts in its build config.",
+)

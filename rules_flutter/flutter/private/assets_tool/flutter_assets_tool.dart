@@ -130,9 +130,16 @@ ArgParser get _parser => ArgParser()
   // Where to write the bootstrap the dev loop serves beside a DDC build.
   ..addOption('dev-bootstrap')
   ..addFlag('use-local-canvaskit')
+  // The `wasm-hashes` command's output for the web SDK's CanvasKit: the
+  // `wasmHashes` entries the templated files would compute from it.
+  ..addOption('canvaskit-wasm-hashes')
   ..addFlag('verbose');
 
 Future<void> main(List<String> argv) async {
+  if (argv.length == 2 && argv.first == 'wasm-hashes') {
+    _writeWasmHashes(io.File(argv[1].substring(1)).readAsLinesSync());
+    return;
+  }
   if (argv.isEmpty ||
       !const <String>{'assets', 'web', 'gen-l10n'}.contains(argv.first)) {
     io.stderr.writeln(
@@ -839,7 +846,16 @@ Future<void> _web(Environment environment, ArgResults args) async {
   // templated files, then the built-in assets, then the service worker,
   // which hashes everything before it.
   await bundle.build(environment);
-  await bundle.templatedFilesTarget.build(environment);
+  final String? canvasKitHashes = args.option('canvaskit-wasm-hashes');
+  if (canvasKitHashes == null) {
+    await bundle.templatedFilesTarget.build(environment);
+  } else {
+    await _templatedFilesWithCanvasKitHashes(
+      environment,
+      bundle.templatedFilesTarget,
+      fs.file(_abs(canvasKitHashes)).readAsStringSync(),
+    );
+  }
   await WebBuiltInAssets(fs).build(environment);
   _pinServiceWorkerVersion(environment);
   await WebServiceWorker(
@@ -850,6 +866,92 @@ Future<void> _web(Environment environment, ArgResults args) async {
   final String? devBootstrap = args.option('dev-bootstrap');
   if (devBootstrap != null) {
     _writeDevBootstrap(environment, args, fs.file(_abs(devBootstrap)));
+  }
+}
+
+/// `wasm-hashes @<params file>`: the params file's first line is the file to
+/// write, every other line `<path under canvaskit/>=<file>`. Writes the
+/// entries `WebTemplatedFiles` puts first in `wasmHashes` for these files: the
+/// sha256 of each `.wasm` file by its path, in the order the tool lists the
+/// staged directory (`_SortedListings`: by path), as `jsonEncode` spells them,
+/// without the braces. The files are the toolchain's, so one action per
+/// toolchain computes what every release web bundle needs.
+void _writeWasmHashes(List<String> lines) {
+  final String sep = const LocalFileSystem().path.separator;
+  final files = <String, String>{
+    for (final String line in lines.skip(1).where((l) => l.isNotEmpty))
+      line.substring(0, line.indexOf('=')): line.substring(
+        line.indexOf('=') + 1,
+      ),
+  };
+  final List<String> names =
+      files.keys.where((String name) => name.endsWith('.wasm')).toList()
+        ..sort(
+          (String a, String b) =>
+              a.replaceAll('/', sep).compareTo(b.replaceAll('/', sep)),
+        );
+  final String json = jsonEncode(<String, String>{
+    for (final name in names)
+      name: sha256.convert(io.File(files[name]!).readAsBytesSync()).toString(),
+  });
+  io.File(lines.first).writeAsStringSync(json.substring(1, json.length - 1));
+}
+
+/// `WebTemplatedFiles` with the CanvasKit part of `wasmHashes` read from
+/// [entries] (`wasm-hashes`) instead of hashed again: the target runs with a
+/// web SDK that has `flutter_js/` but no `canvaskit/`, so it hashes only the
+/// app's own `.wasm` files, and the entries are put in front of those in each
+/// file it templated, where the tool would have put them.
+Future<void> _templatedFilesWithCanvasKitHashes(
+  Environment environment,
+  WebTemplatedFiles target,
+  String entries,
+) async {
+  final FileSystem fs = environment.fileSystem;
+  final Artifacts artifacts = environment.artifacts;
+  final String webSdk = artifacts
+      .getHostArtifact(HostArtifact.flutterWebSdk)
+      .path;
+  // `CachedLocalWebSdkArtifacts` finds the web SDK in `flutter_web_sdk/`
+  // below the path it is given.
+  final Directory withoutCanvasKit = environment.buildDir.childDirectory(
+    'web_sdk_without_canvaskit',
+  );
+  withoutCanvasKit
+      .childDirectory('flutter_web_sdk')
+      .childLink('flutter_js')
+      .createSync(fs.path.join(webSdk, 'flutter_js'), recursive: true);
+  await context.run<void>(
+    overrides: <Type, Generator>{
+      Artifacts: () => CachedLocalWebSdkArtifacts(
+        parent: artifacts,
+        webSdkPath: withoutCanvasKit.path,
+        fileSystem: fs,
+        platform: environment.platform,
+        operatingSystemUtils: context.get<OperatingSystemUtils>()!,
+      ),
+    },
+    body: () => target.build(environment),
+  );
+  withoutCanvasKit.deleteSync(recursive: true);
+  const key = '"wasmHashes":{';
+  for (final File file in <File>[
+    environment.outputDir.childFile('flutter_bootstrap.js'),
+    environment.outputDir.childFile('index.html'),
+  ]) {
+    if (!file.existsSync() || entries.isEmpty) {
+      continue;
+    }
+    final String content = file.readAsStringSync();
+    final int at = content.indexOf(key);
+    if (at < 0) {
+      continue;
+    }
+    final int end = at + key.length;
+    final String comma = content.startsWith('}', end) ? '' : ',';
+    file.writeAsStringSync(
+      '${content.substring(0, end)}$entries$comma${content.substring(end)}',
+    );
   }
 }
 
