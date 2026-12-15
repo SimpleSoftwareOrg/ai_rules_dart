@@ -9,7 +9,7 @@ export SMOKE_LIMIT=400 SECTION_LIMIT=1100
 . "$HEAD/.optlab/sections.sh"
 export OUT="$GITHUB_WORKSPACE/optlab-out" W="$RUNNER_TEMP/w" L="$HEAD/.optlab" FL="$RUNNER_TEMP/flutter"
 export PATH="$RUNNER_TEMP/flutter/bin:$PATH" CI=true FLUTTER_SUPPRESS_ANALYTICS=true
-export MODE_CFG="${MODE_CFG:-dbg}" SIDE="$(cat "$HEAD/.optlab/side" 2> /dev/null || echo pods)"
+export NOGMAPS="$(cat "$HEAD/.optlab/nogmaps" 2> /dev/null || true)" MODE_CFG="${MODE_CFG:-dbg}" SIDE="$(cat "$HEAD/.optlab/side" 2> /dev/null || echo pods)"
 mkdir -p "$W"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
 now() { python3 -c 'import time; print(time.time())'; }
@@ -57,13 +57,22 @@ assert t.count(a) == 1 and t.count(b) == 1
 open(p, "w").write(t.replace(b, 'path = "%s/rules_dart"' % root).replace(a, 'path = "%s/rules_flutter"' % root))
 P
   drop_gsi "$WS_pods"
+  if [ -n "$NOGMAPS" ]; then # google_maps_flutter out too: its iOS side (2.18.7 in this lock) is a podspec that needs the GoogleMaps pod, which swiftpm_model alone does not build
+    python3 - "$WS_pods" <<'P'
+import sys
+ws = sys.argv[1]
+for rel, a in (("pubspec.yaml", "  google_maps_flutter: ^2.19.0\n"), ("BUILD.bazel", '        "@deps//:google_maps_flutter",\n')):
+    t = open(ws + "/" + rel).read(); assert t.count(a) == 1, (rel, a); open(ws + "/" + rel, "w").write(t.replace(a, ""))
+P
+    grep -c google_maps "$WS_pods/pubspec.yaml" "$WS_pods/BUILD.bazel" "$WS_pods/lib/main.dart" || true
+  fi
 }
 setup_spm() {
   local P="$HEAD/rules_flutter/e2e/ios_pods" t0
   # the swiftpm_model twin: the SwiftPM project of ios_spm_model, ios_pods' plugins, lock and main.dart
   cp -R "$HEAD/rules_flutter/e2e/ios_spm_model" "$WS_spm"; rm -rf "$WS_spm"/bazel-*
   cp "$P/.bazelversion" "$WS_spm/.bazelversion"  # the version the e2e workspaces pin (ios_spm_model has none)
-  P20_NOLOCAL=1 P20_ONLY=image_picker,url_launcher,webview_flutter,permission_handler,firebase_core,firebase_messaging,google_maps_flutter python3 "$L/p20.py" setup "$WS_spm" "$HEAD"
+  P20_NOLOCAL=1 P20_ONLY=image_picker,url_launcher,webview_flutter,permission_handler,firebase_core,firebase_messaging$([ -n "$NOGMAPS" ] || echo ,google_maps_flutter) python3 "$L/p20.py" setup "$WS_spm" "$HEAD"
   python3 "$L/p20.py" device "$WS_spm"
   cp "$P/pubspec.lock" "$WS_spm/pubspec.lock"; cp "$WS_pods/lib/main.dart" "$WS_spm/lib/main.dart"
   rm -f "$WS_spm"/ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$WS_spm"/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
