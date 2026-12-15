@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # L7 mapping-android (#794's open question): does an Android app find its code assets when the kernel's native-assets
 # mapping is EMPTY? e2e/android_plugins (Flutter 3.50.1) with an @Native code asset of its own (and package:jni's through
-# path_provider), built as it is (A) and with an empty mapping given to the kernel compile (B); profile, release and debug
-# APKs run on the emulator (x86_64), each must print its native result.
+# path_provider), built as it is (A) and with an empty mapping given to the kernel compile (B); profile and release APKs
+# run on the emulator (x86_64), each must print its native result. (Debug left out: it needs a hermetic host C toolchain.)
 set -uo pipefail
 . "$HEAD/.optlab/sections.sh"
 L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O"
@@ -58,14 +58,13 @@ P
   fi
   last 3 bazel build -c opt //:app_profile_apk //:app_release_apk
   mkdir -p "/tmp/$1"; cp -L bazel-bin/app_profile_apk.apk bazel-bin/app_release_apk.apk "/tmp/$1/"
-  last 3 bazel build -c dbg //:app_apk; cp -L bazel-bin/app_apk.apk "/tmp/$1/"
   for a in /tmp/$1/*.apk; do echo "$a: $(unzip -l "$a" | grep -cE "lib/x86_64/lib(cov13_asset|dartjni|app)\.so") of libcov13_asset/libdartjni/libapp in x86_64; manifest: $(unzip -p "$a" assets/flutter_assets/NativeAssetsManifest.json | head -c 400)"; done
   echo "kernel mappings given to the compile:"; find -L bazel-out/ -name "*.lab_mapping.json" 2>/dev/null | head -4 | while read -r f; do echo "$f: $(head -c 300 "$f")"; done
   find -L bazel-out/ -path "*counter*" -name "*native_assets*.json" 2>/dev/null | head -6 | while read -r f; do echo "$f: $(head -c 400 "$f")"; done
   bazel shutdown; cp "$F.orig" "$F"
 }
 run_apps() { # A|B
-  python3 "$L/emu.py" "$(cat /tmp/runtime-repo)" "$1-profile=/tmp/$1/app_profile_apk.apk:dev.rdf.counter" "$1-release=/tmp/$1/app_release_apk.apk:dev.rdf.counter" "$1-debug=/tmp/$1/app_apk.apk:dev.rdf.counter"
+  python3 "$L/emu.py" "$(cat /tmp/runtime-repo)" "$1-profile=/tmp/$1/app_profile_apk.apk:dev.rdf.counter" "$1-release=/tmp/$1/app_release_apk.apk:dev.rdf.counter"
 }
 side_a() { side A; }; side_b() { side B; }; apps_a() { run_apps A; }; apps_b() { run_apps B; }
 cp "$F" "$F.orig"
