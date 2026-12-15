@@ -378,6 +378,12 @@ for Flutter's):
   with a sidecar `tools-<p>.json`. When they
   differ it writes only the sidecar, listing the files that differed, and that platform ships nothing: it builds
   its tools from source. A build that fails fails the job, and `release` needs every `tools` job.
+  Two checks also fail the job, because each ran on no machine before the archive shipped (#909: 0.44.0 shipped an
+  ELF pub scanner for macOS, and its `dartaotruntime` was killed, exit 137, at every pub fetch): a macOS set that
+  holds an ELF image, and a scanner archive that, unpacked and run on the job's own host as a pub fetch runs it
+  (`dartaotruntime scanner <archive>`), does not print `{"ok":true}` for a small clean package.
+  `release tools smoke --module=rules_dart --platform=<p> --archive=<file>` runs the second check on any scanner
+  archive, a published asset included.
   The `tools` jobs start with the tag, in parallel with the gate (they need nothing from it and publish nothing),
   so the tail after the gate is the archive build only; if the gate fails the tools run is wasted, and `release`
   still needs both.
