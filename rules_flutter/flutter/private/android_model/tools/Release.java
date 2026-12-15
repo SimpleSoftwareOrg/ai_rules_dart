@@ -365,7 +365,11 @@ final class Release {
 
       List<Path> configs = paths(a.all("--config"));
       Path rules = work.resolve("rules");
-      for (String jar : a.all("--rules-jar")) configs.addAll(embeddedRules(Paths.get(jar).toAbsolutePath(), rules, r8Version));
+      // One directory per jar: jars of one name (the classes of projects Gradle builds) do not share files.
+      List<String> rulesJars = a.all("--rules-jar");
+      for (int i = 0; i < rulesJars.size(); i++) {
+        configs.addAll(embeddedRules(Paths.get(rulesJars.get(i)).toAbsolutePath(), rules.resolve(Integer.toString(i)), r8Version));
+      }
 
       // The baseline profile: the profiles of the app and its libraries in one file (AGP's
       // mergeArtProfile), its wildcards expanded against the program (R8 reads exact rules only),

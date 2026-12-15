@@ -1798,6 +1798,17 @@
                 "https://storage.googleapis.com/download.flutter.io/io/flutter/arm64_v8a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
             ]
         },
+        "io/flutter/arm64_v8a_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
+            "coordinate": "io.flutter:arm64_v8a_release:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+            "native_libs": [
+                "lib/arm64-v8a/libflutter.so"
+            ],
+            "sha256": "d940eba5aca3b58c785ef7f093cb351c871e1410c6b122c7eb1b31a9ca18225f",
+            "size": 42168220,
+            "urls": [
+                "https://storage.googleapis.com/download.flutter.io/io/flutter/arm64_v8a_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+            ]
+        },
         "io/flutter/armeabi_v7a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
             "coordinate": "io.flutter:armeabi_v7a_debug:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
             "native_libs": [
@@ -1809,12 +1820,31 @@
                 "https://storage.googleapis.com/download.flutter.io/io/flutter/armeabi_v7a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
             ]
         },
+        "io/flutter/armeabi_v7a_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
+            "coordinate": "io.flutter:armeabi_v7a_release:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+            "native_libs": [
+                "lib/armeabi-v7a/libflutter.so"
+            ],
+            "sha256": "3909e6467c1fe6202bbf64f377f158171d6b83a86d9cbc39f67f748b217e55ad",
+            "size": 41264533,
+            "urls": [
+                "https://storage.googleapis.com/download.flutter.io/io/flutter/armeabi_v7a_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+            ]
+        },
         "io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
             "coordinate": "io.flutter:flutter_embedding_debug:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
             "sha256": "dc61d3cce023b28d0da84817bff4edcc6a72f9e8cfba93063e117292af855708",
             "size": 1589924,
             "urls": [
                 "https://storage.googleapis.com/download.flutter.io/io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+            ]
+        },
+        "io/flutter/flutter_embedding_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
+            "coordinate": "io.flutter:flutter_embedding_release:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+            "sha256": "395504a17bbc944fb69089792a70bff1bc281d302fe736341220957bddf39b6a",
+            "size": 1584072,
+            "urls": [
+                "https://storage.googleapis.com/download.flutter.io/io/flutter/flutter_embedding_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
             ]
         },
         "io/flutter/x86_64_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
@@ -1826,6 +1856,17 @@
             "size": 119914282,
             "urls": [
                 "https://storage.googleapis.com/download.flutter.io/io/flutter/x86_64_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+            ]
+        },
+        "io/flutter/x86_64_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
+            "coordinate": "io.flutter:x86_64_release:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+            "native_libs": [
+                "lib/x86_64/libflutter.so"
+            ],
+            "sha256": "75b8ec46ceb0a3813a78efd4dc631b188a2e507c6f10655c217d4ac761320347",
+            "size": 42484349,
+            "urls": [
+                "https://storage.googleapis.com/download.flutter.io/io/flutter/x86_64_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
             ]
         },
         "jakarta/activation/jakarta.activation-api/1.2.1/jakarta.activation-api-1.2.1.jar": {
@@ -2142,6 +2183,50 @@
         }
     },
     "classpaths": {
+        "cp_1046358943a0": [
+            "io/flutter/flutter_embedding_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.aar",
+            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.aar",
+            "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
+            "androidx/window/extensions/core/core/1.0.0/core-1.0.0.aar",
+            "androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.7.1/kotlinx-coroutines-android-1.7.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.7.1/kotlinx-coroutines-core-jvm-1.7.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.20/kotlin-stdlib-jdk8-1.8.20.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.20/kotlin-stdlib-jdk7-1.8.20.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.10/kotlin-stdlib-2.4.10.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+            "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
+        ],
         "cp_10d612049b0b": [
             "io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
             "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
@@ -2230,6 +2315,74 @@
             "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
         ],
+        "cp_173a3b680d05": [
+            "project::jni@release",
+            "io/flutter/flutter_embedding_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "androidx/preference/preference/1.2.1/preference-1.2.1.aar",
+            "androidx/appcompat/appcompat/1.1.0/appcompat-1.1.0.aar",
+            "androidx/fragment/fragment-ktx/1.7.1/fragment-ktx-1.7.1.aar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/recyclerview/recyclerview/1.0.0/recyclerview-1.0.0.aar",
+            "androidx/activity/activity-ktx/1.8.1/activity-ktx-1.8.1.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/legacy/legacy-support-core-ui/1.0.0/legacy-support-core-ui-1.0.0.aar",
+            "androidx/legacy/legacy-support-core-utils/1.0.0/legacy-support-core-utils-1.0.0.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/appcompat/appcompat-resources/1.1.0/appcompat-resources-1.1.0.aar",
+            "androidx/drawerlayout/drawerlayout/1.0.0/drawerlayout-1.0.0.aar",
+            "androidx/slidingpanelayout/slidingpanelayout/1.2.0/slidingpanelayout-1.2.0.aar",
+            "androidx/coordinatorlayout/coordinatorlayout/1.0.0/coordinatorlayout-1.0.0.aar",
+            "androidx/customview/customview/1.1.0/customview-1.1.0.aar",
+            "androidx/vectordrawable/vectordrawable-animated/1.1.0/vectordrawable-animated-1.1.0.aar",
+            "androidx/vectordrawable/vectordrawable/1.1.0/vectordrawable-1.1.0.aar",
+            "androidx/swiperefreshlayout/swiperefreshlayout/1.0.0/swiperefreshlayout-1.0.0.aar",
+            "androidx/asynclayoutinflater/asynclayoutinflater/1.0.0/asynclayoutinflater-1.0.0.aar",
+            "androidx/lifecycle/lifecycle-runtime-ktx/2.7.0/lifecycle-runtime-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-ktx/2.7.0/lifecycle-viewmodel-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/core/core-ktx/1.9.0/core-ktx-1.9.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/datastore/datastore-preferences-core-android/1.2.1/datastore-preferences-core.aar",
+            "androidx/datastore/datastore-core-okio-jvm/1.2.1/datastore-core-okio-jvm-1.2.1.jar",
+            "androidx/datastore/datastore-core-android/1.2.1/datastore-core.aar",
+            "androidx/datastore/datastore-preferences-android/1.2.1/datastore-preferences.aar",
+            "androidx/datastore/datastore-android/1.2.1/datastore.aar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "androidx/savedstate/savedstate-ktx/1.2.1/savedstate-ktx-1.2.1.aar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/collection/collection-ktx/1.1.0/collection-ktx-1.1.0.jar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/cursoradapter/cursoradapter/1.0.0/cursoradapter-1.0.0.aar",
+            "androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.aar",
+            "androidx/documentfile/documentfile/1.0.0/documentfile-1.0.0.aar",
+            "androidx/localbroadcastmanager/localbroadcastmanager/1.0.0/localbroadcastmanager-1.0.0.aar",
+            "androidx/print/print/1.0.0/print-1.0.0.aar",
+            "androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.9.0/kotlinx-coroutines-android-1.9.0.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.9.0/kotlinx-coroutines-core-jvm-1.9.0.jar",
+            "com/squareup/okio/okio-jvm/3.9.1/okio-jvm-3.9.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.10/kotlin-stdlib-2.4.10.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
+        ],
         "cp_2d8c506fce58": [
             "project::jni@debug",
             "io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
@@ -2291,6 +2444,208 @@
             "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.9.0/kotlinx-coroutines-core-jvm-1.9.0.jar",
             "com/squareup/okio/okio-jvm/3.9.1/okio-jvm-3.9.1.jar",
             "org/jetbrains/kotlin/kotlin-stdlib/2.4.10/kotlin-stdlib-2.4.10.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
+        ],
+        "cp_2f0805fd252d": [
+            "project::shared_preferences_android@release",
+            "project::jni@release",
+            "io/flutter/flutter_embedding_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "androidx/preference/preference/1.2.1/preference-1.2.1.aar",
+            "androidx/appcompat/appcompat/1.1.0/appcompat-1.1.0.aar",
+            "androidx/fragment/fragment-ktx/1.7.1/fragment-ktx-1.7.1.aar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/recyclerview/recyclerview/1.0.0/recyclerview-1.0.0.aar",
+            "androidx/legacy/legacy-support-core-ui/1.0.0/legacy-support-core-ui-1.0.0.aar",
+            "androidx/slidingpanelayout/slidingpanelayout/1.2.0/slidingpanelayout-1.2.0.aar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/activity/activity-ktx/1.8.1/activity-ktx-1.8.1.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/legacy/legacy-support-core-utils/1.0.0/legacy-support-core-utils-1.0.0.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/lifecycle/lifecycle-runtime-ktx/2.7.0/lifecycle-runtime-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-ktx/2.7.0/lifecycle-viewmodel-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.aar",
+            "androidx/appcompat/appcompat-resources/1.1.0/appcompat-resources-1.1.0.aar",
+            "androidx/drawerlayout/drawerlayout/1.0.0/drawerlayout-1.0.0.aar",
+            "androidx/coordinatorlayout/coordinatorlayout/1.0.0/coordinatorlayout-1.0.0.aar",
+            "androidx/customview/customview/1.1.0/customview-1.1.0.aar",
+            "androidx/transition/transition/1.4.1/transition-1.4.1.aar",
+            "androidx/vectordrawable/vectordrawable-animated/1.1.0/vectordrawable-animated-1.1.0.aar",
+            "androidx/vectordrawable/vectordrawable/1.1.0/vectordrawable-1.1.0.aar",
+            "androidx/swiperefreshlayout/swiperefreshlayout/1.0.0/swiperefreshlayout-1.0.0.aar",
+            "androidx/asynclayoutinflater/asynclayoutinflater/1.0.0/asynclayoutinflater-1.0.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/savedstate/savedstate-ktx/1.2.1/savedstate-ktx-1.2.1.aar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "androidx/datastore/datastore-preferences-external-protobuf/1.2.1/datastore-preferences-external-protobuf-1.2.1.jar",
+            "androidx/datastore/datastore-preferences-proto/1.2.1/datastore-preferences-proto-1.2.1.jar",
+            "androidx/datastore/datastore-preferences-core-android/1.2.1/datastore-preferences-core.aar",
+            "androidx/datastore/datastore-core-okio-jvm/1.2.1/datastore-core-okio-jvm-1.2.1.jar",
+            "androidx/datastore/datastore-core-android/1.2.1/datastore-core.aar",
+            "androidx/datastore/datastore-preferences-android/1.2.1/datastore-preferences.aar",
+            "androidx/datastore/datastore-android/1.2.1/datastore.aar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "androidx/collection/collection-ktx/1.1.0/collection-ktx-1.1.0.jar",
+            "androidx/window/extensions/core/core/1.0.0/core-1.0.0.aar",
+            "androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.aar",
+            "androidx/cursoradapter/cursoradapter/1.0.0/cursoradapter-1.0.0.aar",
+            "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
+            "androidx/documentfile/documentfile/1.0.0/documentfile-1.0.0.aar",
+            "androidx/localbroadcastmanager/localbroadcastmanager/1.0.0/localbroadcastmanager-1.0.0.aar",
+            "androidx/print/print/1.0.0/print-1.0.0.aar",
+            "androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.9.0/kotlinx-coroutines-android-1.9.0.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.9.0/kotlinx-coroutines-core-jvm-1.9.0.jar",
+            "com/squareup/okio/okio-jvm/3.9.1/okio-jvm-3.9.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.7.3/kotlinx-serialization-core-jvm-1.7.3.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.7.3/kotlinx-serialization-json-jvm-1.7.3.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.10/kotlin-stdlib-2.4.10.jar",
+            "io/flutter/armeabi_v7a_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "io/flutter/arm64_v8a_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "io/flutter/x86_64_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+            "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
+        ],
+        "cp_31b9a1bdd7f7": [
+            "project::jni@release",
+            "io/flutter/flutter_embedding_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "androidx/preference/preference/1.2.1/preference-1.2.1.aar",
+            "androidx/appcompat/appcompat/1.1.0/appcompat-1.1.0.aar",
+            "androidx/fragment/fragment-ktx/1.7.1/fragment-ktx-1.7.1.aar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/recyclerview/recyclerview/1.0.0/recyclerview-1.0.0.aar",
+            "androidx/legacy/legacy-support-core-ui/1.0.0/legacy-support-core-ui-1.0.0.aar",
+            "androidx/slidingpanelayout/slidingpanelayout/1.2.0/slidingpanelayout-1.2.0.aar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/activity/activity-ktx/1.8.1/activity-ktx-1.8.1.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/legacy/legacy-support-core-utils/1.0.0/legacy-support-core-utils-1.0.0.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/lifecycle/lifecycle-runtime-ktx/2.7.0/lifecycle-runtime-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-ktx/2.7.0/lifecycle-viewmodel-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.aar",
+            "androidx/appcompat/appcompat-resources/1.1.0/appcompat-resources-1.1.0.aar",
+            "androidx/drawerlayout/drawerlayout/1.0.0/drawerlayout-1.0.0.aar",
+            "androidx/coordinatorlayout/coordinatorlayout/1.0.0/coordinatorlayout-1.0.0.aar",
+            "androidx/customview/customview/1.1.0/customview-1.1.0.aar",
+            "androidx/transition/transition/1.4.1/transition-1.4.1.aar",
+            "androidx/vectordrawable/vectordrawable-animated/1.1.0/vectordrawable-animated-1.1.0.aar",
+            "androidx/vectordrawable/vectordrawable/1.1.0/vectordrawable-1.1.0.aar",
+            "androidx/swiperefreshlayout/swiperefreshlayout/1.0.0/swiperefreshlayout-1.0.0.aar",
+            "androidx/asynclayoutinflater/asynclayoutinflater/1.0.0/asynclayoutinflater-1.0.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/savedstate/savedstate-ktx/1.2.1/savedstate-ktx-1.2.1.aar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "androidx/datastore/datastore-preferences-external-protobuf/1.2.1/datastore-preferences-external-protobuf-1.2.1.jar",
+            "androidx/datastore/datastore-preferences-proto/1.2.1/datastore-preferences-proto-1.2.1.jar",
+            "androidx/datastore/datastore-preferences-core-android/1.2.1/datastore-preferences-core.aar",
+            "androidx/datastore/datastore-core-okio-jvm/1.2.1/datastore-core-okio-jvm-1.2.1.jar",
+            "androidx/datastore/datastore-core-android/1.2.1/datastore-core.aar",
+            "androidx/datastore/datastore-preferences-android/1.2.1/datastore-preferences.aar",
+            "androidx/datastore/datastore-android/1.2.1/datastore.aar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "androidx/collection/collection-ktx/1.1.0/collection-ktx-1.1.0.jar",
+            "androidx/window/extensions/core/core/1.0.0/core-1.0.0.aar",
+            "androidx/profileinstaller/profileinstaller/1.3.1/profileinstaller-1.3.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0.aar",
+            "androidx/cursoradapter/cursoradapter/1.0.0/cursoradapter-1.0.0.aar",
+            "androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0.jar",
+            "androidx/documentfile/documentfile/1.0.0/documentfile-1.0.0.aar",
+            "androidx/localbroadcastmanager/localbroadcastmanager/1.0.0/localbroadcastmanager-1.0.0.aar",
+            "androidx/print/print/1.0.0/print-1.0.0.aar",
+            "androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.9.0/kotlinx-coroutines-android-1.9.0.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.9.0/kotlinx-coroutines-core-jvm-1.9.0.jar",
+            "com/squareup/okio/okio-jvm/3.9.1/okio-jvm-3.9.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.7.3/kotlinx-serialization-core-jvm-1.7.3.jar",
+            "org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.7.3/kotlinx-serialization-json-jvm-1.7.3.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.10/kotlin-stdlib-2.4.10.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+            "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
+        ],
+        "cp_a011056628df": [
+            "project::jni@release",
+            "project::shared_preferences_android@release",
+            "io/flutter/flutter_embedding_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/core/core-ktx/1.2.0/core-ktx-1.2.0.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.7.1/kotlinx-coroutines-android-1.7.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.7.1/kotlinx-coroutines-core-jvm-1.7.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.20/kotlin-stdlib-jdk8-1.8.20.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.20/kotlin-stdlib-jdk7-1.8.20.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.10/kotlin-stdlib-2.4.10.jar",
+            "io/flutter/armeabi_v7a_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "io/flutter/arm64_v8a_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "io/flutter/x86_64_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
             "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
             "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
             "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
@@ -2398,6 +2753,45 @@
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
             "com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar"
         ],
+        "cp_f6e6c7506b49": [
+            "io/flutter/flutter_embedding_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/core/core-ktx/1.2.0/core-ktx-1.2.0.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.7.1/kotlinx-coroutines-android-1.7.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.7.1/kotlinx-coroutines-core-jvm-1.7.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.20/kotlin-stdlib-jdk8-1.8.20.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.20/kotlin-stdlib-jdk7-1.8.20.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.4.10/kotlin-stdlib-2.4.10.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
+        ],
         "cp_fe5e1dc62ab2": {
             "base": "cp_d664ae4a7a72",
             "edits": [
@@ -2429,6 +2823,7 @@
         "android/settings.gradle.kts": "153d4c0e67181f58c34d0f7694c46f6d9da7774e365c4dcb4f070c42643d54a3"
     },
     "proguard_texts": {
+        "flutter_proguard_rules.pro": "# Build the ephemeral app in a module project.\n# Prevents: Warning: library class <plugin-package> depends on program class io.flutter.plugin.**\n# This is due to plugins (libraries) depending on the embedding (the program jar)\n-dontwarn io.flutter.plugin.**\n\n# The android.** package is provided by the OS at runtime.\n-dontwarn android.**\n\n# In some cases, R8 is incorrectly stripping plugin classes. Keep\n# all implementations of FlutterPlugin until we can determine\n# why this is the case.\n# See https://github.com/flutter/flutter/issues/154580.\n-if class * implements io.flutter.embedding.engine.plugins.FlutterPlugin\n-keep,allowshrinking,allowobfuscation class <1>\n",
         "proguard-android-optimize.txt": "# This is a configuration file for ProGuard.\n# http://proguard.sourceforge.net/index.html#manual/usage.html\n#\n# Starting with version 2.2 of the Android plugin for Gradle, this file is distributed together with\n# the plugin and unpacked at build-time. The files in $ANDROID_HOME are no longer maintained and\n# will be ignored by new version of the Android plugin for Gradle.\n\n# Optimizations: If you don't want to optimize, use the proguard-android.txt configuration file\n# instead of this one, which turns off the optimization flags.\n-allowaccessmodification\n\n# Preserve some attributes that may be required for reflection.\n-keepattributes AnnotationDefault,\n                EnclosingMethod,\n                InnerClasses,\n                RuntimeVisibleAnnotations,\n                RuntimeVisibleParameterAnnotations,\n                RuntimeVisibleTypeAnnotations,\n                Signature\n\n-keep public class com.google.vending.licensing.ILicensingService\n-keep public class com.android.vending.licensing.ILicensingService\n-keep public class com.google.android.vending.licensing.ILicensingService\n-dontnote com.android.vending.licensing.ILicensingService\n-dontnote com.google.vending.licensing.ILicensingService\n-dontnote com.google.android.vending.licensing.ILicensingService\n\n# For native methods, see https://www.guardsquare.com/manual/configuration/examples#native\n-keepclasseswithmembernames,includedescriptorclasses class * {\n    native <methods>;\n}\n\n# Keep setters in Views so that animations can still work.\n-keepclassmembers public class * extends android.view.View {\n    void set*(***);\n    *** get*();\n}\n\n# We want to keep methods in Activity that could be used in the XML attribute onClick.\n-keepclassmembers class * extends android.app.Activity {\n    public void *(android.view.View);\n}\n\n# For enumeration classes, see https://www.guardsquare.com/manual/configuration/examples#enumerations\n-keepclassmembers enum * {\n    public static **[] values();\n    public static ** valueOf(java.lang.String);\n}\n\n-keepclassmembers class * implements android.os.Parcelable {\n    public static final ** CREATOR;\n}\n\n# Preserve annotated Javascript interface methods.\n-keepclassmembers class * {\n    @android.webkit.JavascriptInterface <methods>;\n}\n\n# The support libraries contains references to newer platform versions.\n# Don't warn about those in case this app is linking against an older\n# platform version. We know about them, and they are safe.\n-dontnote android.support.**\n-dontnote androidx.**\n-dontwarn android.support.**\n-dontwarn androidx.**\n\n# Understand the @Keep support annotation.\n-keep class android.support.annotation.Keep\n\n-keep @android.support.annotation.Keep class * {*;}\n\n-keepclasseswithmembers class * {\n    @android.support.annotation.Keep <methods>;\n}\n\n-keepclasseswithmembers class * {\n    @android.support.annotation.Keep <fields>;\n}\n\n-keepclasseswithmembers class * {\n    @android.support.annotation.Keep <init>(...);\n}\n\n# These classes are duplicated between android.jar and org.apache.http.legacy.jar.\n-dontnote org.apache.http.**\n-dontnote android.net.http.**\n\n# These classes are duplicated between android.jar and core-lambda-stubs.jar.\n-dontnote java.lang.invoke.**\n"
     },
     "projects": {
@@ -2707,6 +3102,1560 @@
                     "target_sdk": 36,
                     "version_code": 1073741823,
                     "version_name": "@pubspec.version@"
+                },
+                "release": {
+                    "annotation_processor_args": {
+
+                    },
+                    "application_id": "com.example.flutterapp",
+                    "build_config_fields": {
+
+                    },
+                    "build_type": "release",
+                    "bundle": {
+                        "abi_split": true,
+                        "density_split": true,
+                        "dependencies": {
+                            "libraries": [
+                                [
+                                    "org.jetbrains.kotlin:kotlin-stdlib:2.4.10",
+                                    1,
+                                    "4ec0293bc3751423b203f1d8493251c57c42e73eb6377a6b8560d0974ff0a6df"
+                                ],
+                                [
+                                    "org.jetbrains:annotations:23.0.0",
+                                    1,
+                                    "7b0f19724082cbfcbc66e5abea2b9bc92cf08a1ea11e191933ed43801eb3cd05"
+                                ],
+                                [
+                                    "io.flutter:armeabi_v7a_release:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+                                    2,
+                                    "3909e6467c1fe6202bbf64f377f158171d6b83a86d9cbc39f67f748b217e55ad"
+                                ],
+                                [
+                                    "io.flutter:arm64_v8a_release:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+                                    2,
+                                    "d940eba5aca3b58c785ef7f093cb351c871e1410c6b122c7eb1b31a9ca18225f"
+                                ],
+                                [
+                                    "io.flutter:x86_64_release:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+                                    2,
+                                    "75b8ec46ceb0a3813a78efd4dc631b188a2e507c6f10655c217d4ac761320347"
+                                ],
+                                [
+                                    "io.flutter:flutter_embedding_release:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
+                                    2,
+                                    "395504a17bbc944fb69089792a70bff1bc281d302fe736341220957bddf39b6a"
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-common:2.7.0",
+                                    0,
+                                    "533ded8ee0645a18f6653da53fe1ec5a15430e7f36a737d45e410531f30f3318"
+                                ],
+                                [
+                                    "androidx.annotation:annotation:1.9.1",
+                                    0,
+                                    ""
+                                ],
+                                [
+                                    "androidx.annotation:annotation-jvm:1.9.1",
+                                    0,
+                                    "1e343917ebf27ba96fe4dc52b1cad7fd32b738fbc6355bb6cd5b3b305d7212d0"
+                                ],
+                                [
+                                    "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0",
+                                    1,
+                                    "bd783acd2f9738845d58380f46f45b5cde95d0cb03027d56725338b26bfc4d72"
+                                ],
+                                [
+                                    "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0",
+                                    1,
+                                    ""
+                                ],
+                                [
+                                    "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0",
+                                    1,
+                                    "ad89c2892235e670f222d819cb3d81188143cb19a05b59df9889ae4269f5c70a"
+                                ],
+                                [
+                                    "org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.9.0",
+                                    1,
+                                    ""
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-common-java8:2.7.0",
+                                    0,
+                                    "c6deada2fac53b8ea6523dbda77597b128006674616f140f04df23264c6d1aa3"
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-process:2.7.0",
+                                    0,
+                                    "6fb33d9473a4933da9d98a0b12b606127e80681bd9b90309ccd2c2230863b939"
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-runtime:2.7.0",
+                                    0,
+                                    "81c6fb1dbb6a3cd7dc827d7b08e1c8142ed3a400a3422441108480e22f8937c4"
+                                ],
+                                [
+                                    "androidx.arch.core:core-common:2.2.0",
+                                    0,
+                                    "65308a06b1c00ee186cb9e19321383f043b993813f1522c47f4a3e3303bdba41"
+                                ],
+                                [
+                                    "androidx.arch.core:core-runtime:2.2.0",
+                                    0,
+                                    "a1be5e0caa2b07623862af6ae21b3ab0718123245184d0e30dea81b53f990a47"
+                                ],
+                                [
+                                    "androidx.profileinstaller:profileinstaller:1.3.1",
+                                    0,
+                                    "d0e402ec31f24028a1dc7eb6a0a3f9d9635c1459392cd734396343b73d673948"
+                                ],
+                                [
+                                    "androidx.concurrent:concurrent-futures:1.1.0",
+                                    0,
+                                    "0ce067c514a0d1049d1bebdf709e344ed3266fe9744275682937cdcb13334e9e"
+                                ],
+                                [
+                                    "com.google.guava:listenablefuture:1.0",
+                                    1,
+                                    "e4ad7607e5c0477c6f890ef26a49cb8d1bb4dffb650bab4502afee64644e3069"
+                                ],
+                                [
+                                    "androidx.startup:startup-runtime:1.1.1",
+                                    0,
+                                    "e0a6329a371262fe4c450372b70fdaf33b769ef6917094723787cfce896b1dd3"
+                                ],
+                                [
+                                    "androidx.tracing:tracing:1.2.0",
+                                    0,
+                                    "6faa90390d1fdbf0adb9a99bf99de67b94c6c6f35aea9510593a9d17973736a2"
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-livedata-core:2.7.0",
+                                    0,
+                                    "af8e11b87e030d6e3107ed39adcf01fa10d6259eb15c43cba6e7b4e3ffaedf27"
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-livedata:2.7.0",
+                                    0,
+                                    "9affa24c6160dc8cadaac9422d4f714e5009537d0243afc4bc74b5b7cf0de4ad"
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-livedata-core-ktx:2.7.0",
+                                    0,
+                                    "a97f4c2191ebdd32f99ac229597bd1a92446b01cd1a088d13494cc05cabf0def"
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-runtime-ktx:2.7.0",
+                                    0,
+                                    "ef7033b15db27569771c3c0aeb6f92392b5654216195fe74136ea3e108912ad4"
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-viewmodel:2.7.0",
+                                    0,
+                                    "4e1d92e289920cd7b50e3671b9191bd413407349cda6f602b0285464f41c1c82"
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-viewmodel-ktx:2.7.0",
+                                    0,
+                                    "b492dbfc85926471367112f6d0e5d2c9991e855c5421ab37399396cc0123e2af"
+                                ],
+                                [
+                                    "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.7.0",
+                                    0,
+                                    "57c578862e219e360c6957ff0bca6f169707b1e5582d4fa593e284f7f63e33f6"
+                                ],
+                                [
+                                    "androidx.core:core-ktx:1.13.1",
+                                    0,
+                                    "19ba50d094c7368ede1b4ccf1195ceb83e35970736593f823e5af716f8d05d70"
+                                ],
+                                [
+                                    "androidx.core:core:1.13.1",
+                                    0,
+                                    "2c27de199535675005553066597a4b20fa1eea7c228ab4ef6b32b5fe39ca1f59"
+                                ],
+                                [
+                                    "androidx.annotation:annotation-experimental:1.4.0",
+                                    0,
+                                    "c6eb7e676011ec65b32428373d450debdfc45179c4f8b3a752174fb87c17b08a"
+                                ],
+                                [
+                                    "androidx.collection:collection:1.1.0",
+                                    0,
+                                    "632a0e5407461de774409352940e292a291037724207a787820c77daf7d33b72"
+                                ],
+                                [
+                                    "androidx.interpolator:interpolator:1.0.0",
+                                    0,
+                                    "33193135a64fe21fa2c35eec6688f1a76e512606c0fc83dc1b689e37add7732a"
+                                ],
+                                [
+                                    "androidx.versionedparcelable:versionedparcelable:1.1.1",
+                                    0,
+                                    "57e8d93260d18d5b9007c9eed3c64ad159de90c8609ebfc74a347cbd514535a4"
+                                ],
+                                [
+                                    "androidx.savedstate:savedstate:1.2.1",
+                                    0,
+                                    "21a7d4bcf6bdb94ad7b9283801529300b4fbb8808ca4f191e0cdce6fd8e4705a"
+                                ],
+                                [
+                                    "androidx.savedstate:savedstate-ktx:1.2.1",
+                                    0,
+                                    "8553f87e7136c24ec5243560f48f1c32cba56daa77722f89589a5cafcb8f7894"
+                                ],
+                                [
+                                    "androidx.fragment:fragment:1.7.1",
+                                    0,
+                                    "7ddebe9d830a04963733dcb340cab4bac1e69dfca797a6d59aa7bc56282150af"
+                                ],
+                                [
+                                    "androidx.activity:activity:1.8.1",
+                                    0,
+                                    "66bc2c13bd91fb8ea09e445b21f784d3e5d3a9ec9b180cd07e0e9208c2f939c6"
+                                ],
+                                [
+                                    "androidx.activity:activity-ktx:1.8.1",
+                                    0,
+                                    "9f77caa2bbec7ceefa5c931e2f223c2b386a594ee0442d168dfeaf1c850aeb9d"
+                                ],
+                                [
+                                    "androidx.loader:loader:1.0.0",
+                                    0,
+                                    "11f735cb3b55c458d470bed9e25254375b518b4b1bad6926783a7026db0f5025"
+                                ],
+                                [
+                                    "androidx.viewpager:viewpager:1.0.0",
+                                    0,
+                                    "147af4e14a1984010d8f155e5e19d781f03c1d70dfed02a8e0d18428b8fc8682"
+                                ],
+                                [
+                                    "androidx.customview:customview:1.1.0",
+                                    0,
+                                    "01f76ab043770a97b054046f9815717b82ce0355c02967d16c61981359dc189a"
+                                ],
+                                [
+                                    "androidx.fragment:fragment-ktx:1.7.1",
+                                    0,
+                                    "8facb90718cf525eaffe6d1bd6145dff156d6ae51d3c1f8202cd058ef881f62a"
+                                ],
+                                [
+                                    "androidx.collection:collection-ktx:1.1.0",
+                                    0,
+                                    "2bfc54475c047131913361f56d0f7f019c6e5bee53eeb0eb7d94a7c499a05227"
+                                ],
+                                [
+                                    "androidx.window:window-java:1.2.0",
+                                    0,
+                                    "e3defb5ee3857757505d7ad66275dc3a0b014169301b89d6e4eec03b0e45bcab"
+                                ],
+                                [
+                                    "androidx.window:window:1.2.0",
+                                    0,
+                                    "a834c217d973112777533daf1281dab33bd778fadd2d66bebc39b5fe81a890ac"
+                                ],
+                                [
+                                    "androidx.window.extensions.core:core:1.0.0",
+                                    0,
+                                    "3100854b2dc0de5c4d88b47e1c5db30801770c821dca28189443b7624f4008ae"
+                                ],
+                                [
+                                    "com.getkeepsafe.relinker:relinker:1.4.5",
+                                    1,
+                                    "b03b4d113a9fef79400ae854c17757c2915725e6ffd1d61116eadaeb5613374a"
+                                ],
+                                [
+                                    "androidx.exifinterface:exifinterface:1.4.1",
+                                    0,
+                                    "17e17a6b86bb54074d3a7ecfa695ab920eaff4cf667a8371ed82e377580cfcf6"
+                                ],
+                                [
+                                    "org.jspecify:jspecify:1.0.0",
+                                    1,
+                                    "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab"
+                                ],
+                                [
+                                    "androidx.datastore:datastore:1.2.1",
+                                    0,
+                                    ""
+                                ],
+                                [
+                                    "androidx.datastore:datastore-android:1.2.1",
+                                    0,
+                                    "c4cc022986cce743a70ef6d0b6f8904c8fcab48ed3a5ff784202788400e0f679"
+                                ],
+                                [
+                                    "androidx.datastore:datastore-core:1.2.1",
+                                    0,
+                                    ""
+                                ],
+                                [
+                                    "androidx.datastore:datastore-core-android:1.2.1",
+                                    0,
+                                    "435edad7bcb1fbb1a2a46de7be4d6daf299479b3328ebf757ebdfe02810cbdd8"
+                                ],
+                                [
+                                    "androidx.datastore:datastore-core-okio:1.2.1",
+                                    0,
+                                    ""
+                                ],
+                                [
+                                    "androidx.datastore:datastore-core-okio-jvm:1.2.1",
+                                    0,
+                                    "7ade6239a67674834f5724428e772c4176229ed30be253ac7e52082a2907ee05"
+                                ],
+                                [
+                                    "com.squareup.okio:okio:3.9.1",
+                                    1,
+                                    ""
+                                ],
+                                [
+                                    "com.squareup.okio:okio-jvm:3.9.1",
+                                    1,
+                                    "fe6fe91378f9bfa7b08c3864828ce418005cf28acca12e8847eb65c565c37500"
+                                ],
+                                [
+                                    "org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3",
+                                    1,
+                                    ""
+                                ],
+                                [
+                                    "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.7.3",
+                                    1,
+                                    "b1e9138499ed8d20375edda3f2b1c95f3103a258eff6af9edc5ea07100f2b29c"
+                                ],
+                                [
+                                    "org.jetbrains.kotlinx:kotlinx-serialization-bom:1.7.3",
+                                    1,
+                                    ""
+                                ],
+                                [
+                                    "org.jetbrains.kotlinx:kotlinx-serialization-core:1.7.3",
+                                    1,
+                                    ""
+                                ],
+                                [
+                                    "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3",
+                                    1,
+                                    "f0adde45864144475385cf4aa7e0b7feb27f61fcf9472665ed98cc971b06b1eb"
+                                ],
+                                [
+                                    "androidx.datastore:datastore-preferences:1.2.1",
+                                    0,
+                                    ""
+                                ],
+                                [
+                                    "androidx.datastore:datastore-preferences-android:1.2.1",
+                                    0,
+                                    "de190899336602569b33a31b7fab616a457747a80fc01efc1b0c9f7228d80260"
+                                ],
+                                [
+                                    "androidx.datastore:datastore-preferences-core:1.2.1",
+                                    0,
+                                    ""
+                                ],
+                                [
+                                    "androidx.datastore:datastore-preferences-core-android:1.2.1",
+                                    0,
+                                    "48c2235e576fb015f861726e79ee9474948e37da31d2c887c16ebeb46817059f"
+                                ],
+                                [
+                                    "androidx.datastore:datastore-preferences-proto:1.2.1",
+                                    0,
+                                    "d9bbd94f78e9a6c93308eed26b8a7ed46b1f128a19c282fe36f96804e9d7c184"
+                                ],
+                                [
+                                    "androidx.datastore:datastore-preferences-external-protobuf:1.2.1",
+                                    0,
+                                    "4f09ba7fca2a073a5c5527a9b637582b93e262c2b6a89977c584d28cea838ebc"
+                                ],
+                                [
+                                    "androidx.preference:preference:1.2.1",
+                                    0,
+                                    "40ca8adfdb7effb61facb39bd9ca2e2f3a40d106743b0cd6dc9e21e8bedd4f85"
+                                ],
+                                [
+                                    "androidx.appcompat:appcompat:1.1.0",
+                                    0,
+                                    "8d7299bca44cb3bdf17f5595766acbf459fc81fee223e8686cc6acd3a42ab5c0"
+                                ],
+                                [
+                                    "androidx.cursoradapter:cursoradapter:1.0.0",
+                                    0,
+                                    "a81c8fe78815fa47df5b749deb52727ad11f9397da58b16017f4eb2c11e28564"
+                                ],
+                                [
+                                    "androidx.appcompat:appcompat-resources:1.1.0",
+                                    0,
+                                    "19944d32b46551a17c347e21894b95837fbd7baaafc9e2082794344f222f7361"
+                                ],
+                                [
+                                    "androidx.vectordrawable:vectordrawable:1.1.0",
+                                    0,
+                                    "46fd633ac01b49b7fcabc263bf098c5a8b9e9a69774d234edcca04fb02df8e26"
+                                ],
+                                [
+                                    "androidx.vectordrawable:vectordrawable-animated:1.1.0",
+                                    0,
+                                    "76da2c502371d9c38054df5e2b248d00da87809ed058f3363eae87ce5e2403f8"
+                                ],
+                                [
+                                    "androidx.drawerlayout:drawerlayout:1.0.0",
+                                    0,
+                                    "9402442cdc5a43cf62fb14f8cf98c63342d4d9d9b805c8033c6cf7e802749ac1"
+                                ],
+                                [
+                                    "androidx.recyclerview:recyclerview:1.0.0",
+                                    0,
+                                    "06956fb1ac014027ca9d2b40469a4b42aa61b4957bb11848e1ff352701ab4548"
+                                ],
+                                [
+                                    "androidx.legacy:legacy-support-core-ui:1.0.0",
+                                    0,
+                                    "0d1260c6e7e6a337f875df71b516931e703f716e90889817cd3a20fa5ac3d947"
+                                ],
+                                [
+                                    "androidx.legacy:legacy-support-core-utils:1.0.0",
+                                    0,
+                                    "a7edcf01d5b52b3034073027bc4775b78a4764bb6202bb91d61c829add8dd1c7"
+                                ],
+                                [
+                                    "androidx.documentfile:documentfile:1.0.0",
+                                    0,
+                                    "865a061ef2fad16522f8433536b8d47208c46ff7c7745197dfa1eeb481869487"
+                                ],
+                                [
+                                    "androidx.localbroadcastmanager:localbroadcastmanager:1.0.0",
+                                    0,
+                                    "e71c328ceef5c4a7d76f2d86df1b65d65fe2acf868b1a4efd84a3f34336186d8"
+                                ],
+                                [
+                                    "androidx.print:print:1.0.0",
+                                    0,
+                                    "1d5c7f3135a1bba661fc373fd72e11eb0a4adbb3396787826dd8e4190d5d9edd"
+                                ],
+                                [
+                                    "androidx.coordinatorlayout:coordinatorlayout:1.0.0",
+                                    0,
+                                    "e508c695489493374d942bf7b4ee02abf7571d25aac4c622e57d6cd5cd29eb73"
+                                ],
+                                [
+                                    "androidx.slidingpanelayout:slidingpanelayout:1.2.0",
+                                    0,
+                                    "5f53339be2a4f90a9abea3571dd59e70a8a49e7f15dd82974a3898b4652e8714"
+                                ],
+                                [
+                                    "androidx.transition:transition:1.4.1",
+                                    0,
+                                    "36d28d9ec33a8c64313842bce99c95736da5b27a6b3a513639050de82f075726"
+                                ],
+                                [
+                                    "androidx.swiperefreshlayout:swiperefreshlayout:1.0.0",
+                                    0,
+                                    "9761b3a809c9b093fd06a3c4bbc645756dec0e95b5c9da419bc9f2a3f3026e8d"
+                                ],
+                                [
+                                    "androidx.asynclayoutinflater:asynclayoutinflater:1.0.0",
+                                    0,
+                                    "f7eab60c57addd94bb06275832fe7600611beaaae1a1ec597c231956faf96c8b"
+                                ]
+                            ],
+                            "library_dependencies": [
+                                [
+                                    0,
+                                    [
+                                        1
+                                    ]
+                                ],
+                                [
+                                    5,
+                                    [
+                                        6,
+                                        13,
+                                        14,
+                                        15,
+                                        38,
+                                        7,
+                                        22,
+                                        31,
+                                        46,
+                                        49,
+                                        50
+                                    ]
+                                ],
+                                [
+                                    6,
+                                    [
+                                        7,
+                                        0,
+                                        9,
+                                        10,
+                                        13,
+                                        14,
+                                        15,
+                                        23,
+                                        27,
+                                        29,
+                                        28,
+                                        25,
+                                        24,
+                                        26
+                                    ]
+                                ],
+                                [
+                                    7,
+                                    [
+                                        8
+                                    ]
+                                ],
+                                [
+                                    8,
+                                    [
+                                        0
+                                    ]
+                                ],
+                                [
+                                    9,
+                                    [
+                                        10,
+                                        12,
+                                        0
+                                    ]
+                                ],
+                                [
+                                    10,
+                                    [
+                                        11
+                                    ]
+                                ],
+                                [
+                                    11,
+                                    [
+                                        1,
+                                        12,
+                                        0
+                                    ]
+                                ],
+                                [
+                                    12,
+                                    [
+                                        9,
+                                        11,
+                                        10
+                                    ]
+                                ],
+                                [
+                                    13,
+                                    [
+                                        7,
+                                        6,
+                                        6,
+                                        14,
+                                        15,
+                                        23,
+                                        27,
+                                        29,
+                                        28,
+                                        25,
+                                        24,
+                                        26
+                                    ]
+                                ],
+                                [
+                                    14,
+                                    [
+                                        7,
+                                        15,
+                                        21,
+                                        0,
+                                        6,
+                                        13,
+                                        15,
+                                        23,
+                                        27,
+                                        29,
+                                        28,
+                                        25,
+                                        24,
+                                        26
+                                    ]
+                                ],
+                                [
+                                    15,
+                                    [
+                                        7,
+                                        16,
+                                        17,
+                                        6,
+                                        18,
+                                        0,
+                                        6,
+                                        13,
+                                        14,
+                                        23,
+                                        27,
+                                        29,
+                                        28,
+                                        25,
+                                        24,
+                                        26
+                                    ]
+                                ],
+                                [
+                                    16,
+                                    [
+                                        7
+                                    ]
+                                ],
+                                [
+                                    17,
+                                    [
+                                        7,
+                                        16
+                                    ]
+                                ],
+                                [
+                                    18,
+                                    [
+                                        7,
+                                        19,
+                                        21,
+                                        20
+                                    ]
+                                ],
+                                [
+                                    19,
+                                    [
+                                        7,
+                                        20
+                                    ]
+                                ],
+                                [
+                                    21,
+                                    [
+                                        7,
+                                        22
+                                    ]
+                                ],
+                                [
+                                    22,
+                                    [
+                                        7
+                                    ]
+                                ],
+                                [
+                                    23,
+                                    [
+                                        16,
+                                        17,
+                                        6,
+                                        0,
+                                        6,
+                                        13,
+                                        24,
+                                        25,
+                                        14,
+                                        15,
+                                        27,
+                                        28,
+                                        29,
+                                        26
+                                    ]
+                                ],
+                                [
+                                    24,
+                                    [
+                                        16,
+                                        17,
+                                        23,
+                                        25,
+                                        0,
+                                        10,
+                                        6,
+                                        13,
+                                        23,
+                                        25,
+                                        14,
+                                        15,
+                                        26,
+                                        27,
+                                        28,
+                                        29
+                                    ]
+                                ],
+                                [
+                                    25,
+                                    [
+                                        23,
+                                        0,
+                                        6,
+                                        13,
+                                        24,
+                                        23,
+                                        14,
+                                        15,
+                                        26,
+                                        27,
+                                        28,
+                                        29
+                                    ]
+                                ],
+                                [
+                                    26,
+                                    [
+                                        7,
+                                        15,
+                                        0,
+                                        9,
+                                        6,
+                                        13,
+                                        24,
+                                        23,
+                                        25,
+                                        14,
+                                        15,
+                                        27,
+                                        28,
+                                        29
+                                    ]
+                                ],
+                                [
+                                    27,
+                                    [
+                                        7,
+                                        0,
+                                        6,
+                                        13,
+                                        24,
+                                        23,
+                                        25,
+                                        14,
+                                        15,
+                                        28,
+                                        29,
+                                        26
+                                    ]
+                                ],
+                                [
+                                    28,
+                                    [
+                                        27,
+                                        0,
+                                        9,
+                                        6,
+                                        13,
+                                        24,
+                                        23,
+                                        25,
+                                        14,
+                                        15,
+                                        27,
+                                        29,
+                                        26
+                                    ]
+                                ],
+                                [
+                                    29,
+                                    [
+                                        7,
+                                        30,
+                                        23,
+                                        27,
+                                        36,
+                                        0,
+                                        9,
+                                        6,
+                                        13,
+                                        24,
+                                        23,
+                                        25,
+                                        14,
+                                        15,
+                                        27,
+                                        28,
+                                        26
+                                    ]
+                                ],
+                                [
+                                    30,
+                                    [
+                                        7,
+                                        31,
+                                        0,
+                                        31
+                                    ]
+                                ],
+                                [
+                                    31,
+                                    [
+                                        7,
+                                        32,
+                                        33,
+                                        19,
+                                        34,
+                                        15,
+                                        35,
+                                        0,
+                                        30
+                                    ]
+                                ],
+                                [
+                                    32,
+                                    [
+                                        0
+                                    ]
+                                ],
+                                [
+                                    33,
+                                    [
+                                        7
+                                    ]
+                                ],
+                                [
+                                    34,
+                                    [
+                                        7
+                                    ]
+                                ],
+                                [
+                                    35,
+                                    [
+                                        7,
+                                        33
+                                    ]
+                                ],
+                                [
+                                    36,
+                                    [
+                                        7,
+                                        16,
+                                        6,
+                                        0,
+                                        37
+                                    ]
+                                ],
+                                [
+                                    37,
+                                    [
+                                        36,
+                                        0,
+                                        36
+                                    ]
+                                ],
+                                [
+                                    38,
+                                    [
+                                        39,
+                                        7,
+                                        32,
+                                        33,
+                                        30,
+                                        23,
+                                        15,
+                                        27,
+                                        29,
+                                        41,
+                                        18,
+                                        36,
+                                        42,
+                                        0,
+                                        44
+                                    ]
+                                ],
+                                [
+                                    39,
+                                    [
+                                        7,
+                                        33,
+                                        31,
+                                        15,
+                                        27,
+                                        29,
+                                        18,
+                                        36,
+                                        22,
+                                        0,
+                                        40
+                                    ]
+                                ],
+                                [
+                                    40,
+                                    [
+                                        39,
+                                        30,
+                                        26,
+                                        28,
+                                        37,
+                                        0,
+                                        39
+                                    ]
+                                ],
+                                [
+                                    41,
+                                    [
+                                        7,
+                                        31,
+                                        24,
+                                        27
+                                    ]
+                                ],
+                                [
+                                    42,
+                                    [
+                                        7,
+                                        31,
+                                        43
+                                    ]
+                                ],
+                                [
+                                    43,
+                                    [
+                                        7,
+                                        31,
+                                        33
+                                    ]
+                                ],
+                                [
+                                    44,
+                                    [
+                                        40,
+                                        45,
+                                        30,
+                                        38,
+                                        25,
+                                        28,
+                                        37,
+                                        0,
+                                        38
+                                    ]
+                                ],
+                                [
+                                    45,
+                                    [
+                                        0,
+                                        33
+                                    ]
+                                ],
+                                [
+                                    46,
+                                    [
+                                        31,
+                                        47,
+                                        0,
+                                        10,
+                                        47
+                                    ]
+                                ],
+                                [
+                                    47,
+                                    [
+                                        7,
+                                        33,
+                                        31,
+                                        48,
+                                        0,
+                                        9,
+                                        46
+                                    ]
+                                ],
+                                [
+                                    48,
+                                    [
+                                        7,
+                                        0
+                                    ]
+                                ],
+                                [
+                                    50,
+                                    [
+                                        7,
+                                        51
+                                    ]
+                                ],
+                                [
+                                    52,
+                                    [
+                                        53
+                                    ]
+                                ],
+                                [
+                                    53,
+                                    [
+                                        7,
+                                        54,
+                                        56,
+                                        58,
+                                        0,
+                                        10,
+                                        54,
+                                        56,
+                                        65,
+                                        67,
+                                        69,
+                                        70
+                                    ]
+                                ],
+                                [
+                                    54,
+                                    [
+                                        55
+                                    ]
+                                ],
+                                [
+                                    55,
+                                    [
+                                        7,
+                                        0,
+                                        10,
+                                        52,
+                                        56,
+                                        65,
+                                        67,
+                                        69,
+                                        70
+                                    ]
+                                ],
+                                [
+                                    56,
+                                    [
+                                        57
+                                    ]
+                                ],
+                                [
+                                    57,
+                                    [
+                                        54,
+                                        58,
+                                        0,
+                                        10,
+                                        60,
+                                        52,
+                                        54,
+                                        65,
+                                        67,
+                                        69,
+                                        70
+                                    ]
+                                ],
+                                [
+                                    58,
+                                    [
+                                        59
+                                    ]
+                                ],
+                                [
+                                    59,
+                                    [
+                                        0
+                                    ]
+                                ],
+                                [
+                                    60,
+                                    [
+                                        61
+                                    ]
+                                ],
+                                [
+                                    61,
+                                    [
+                                        62,
+                                        0,
+                                        63
+                                    ]
+                                ],
+                                [
+                                    62,
+                                    [
+                                        63,
+                                        61,
+                                        60,
+                                        64
+                                    ]
+                                ],
+                                [
+                                    63,
+                                    [
+                                        64
+                                    ]
+                                ],
+                                [
+                                    64,
+                                    [
+                                        62,
+                                        0
+                                    ]
+                                ],
+                                [
+                                    65,
+                                    [
+                                        66
+                                    ]
+                                ],
+                                [
+                                    66,
+                                    [
+                                        52,
+                                        67,
+                                        0,
+                                        10,
+                                        52,
+                                        54,
+                                        56,
+                                        67,
+                                        69,
+                                        70
+                                    ]
+                                ],
+                                [
+                                    67,
+                                    [
+                                        68
+                                    ]
+                                ],
+                                [
+                                    68,
+                                    [
+                                        54,
+                                        56,
+                                        69,
+                                        58,
+                                        0,
+                                        52,
+                                        54,
+                                        56,
+                                        65,
+                                        69,
+                                        70
+                                    ]
+                                ],
+                                [
+                                    69,
+                                    [
+                                        70,
+                                        0,
+                                        52,
+                                        54,
+                                        56,
+                                        65,
+                                        67,
+                                        70
+                                    ]
+                                ],
+                                [
+                                    70,
+                                    [
+                                        52,
+                                        54,
+                                        56,
+                                        65,
+                                        67,
+                                        69
+                                    ]
+                                ],
+                                [
+                                    71,
+                                    [
+                                        7,
+                                        72,
+                                        31,
+                                        40,
+                                        44,
+                                        78,
+                                        85,
+                                        33
+                                    ]
+                                ],
+                                [
+                                    72,
+                                    [
+                                        7,
+                                        31,
+                                        73,
+                                        38,
+                                        74,
+                                        77,
+                                        33
+                                    ]
+                                ],
+                                [
+                                    73,
+                                    [
+                                        7
+                                    ]
+                                ],
+                                [
+                                    74,
+                                    [
+                                        7,
+                                        31,
+                                        75,
+                                        76,
+                                        33
+                                    ]
+                                ],
+                                [
+                                    75,
+                                    [
+                                        7,
+                                        31,
+                                        33
+                                    ]
+                                ],
+                                [
+                                    76,
+                                    [
+                                        75,
+                                        34,
+                                        33
+                                    ]
+                                ],
+                                [
+                                    77,
+                                    [
+                                        7,
+                                        31,
+                                        43
+                                    ]
+                                ],
+                                [
+                                    78,
+                                    [
+                                        7,
+                                        31,
+                                        79
+                                    ]
+                                ],
+                                [
+                                    79,
+                                    [
+                                        7,
+                                        31,
+                                        80,
+                                        43,
+                                        42,
+                                        84,
+                                        77,
+                                        85,
+                                        34,
+                                        87,
+                                        88,
+                                        73
+                                    ]
+                                ],
+                                [
+                                    80,
+                                    [
+                                        7,
+                                        31,
+                                        81,
+                                        41,
+                                        82,
+                                        83
+                                    ]
+                                ],
+                                [
+                                    81,
+                                    [
+                                        7
+                                    ]
+                                ],
+                                [
+                                    82,
+                                    [
+                                        7
+                                    ]
+                                ],
+                                [
+                                    83,
+                                    [
+                                        7
+                                    ]
+                                ],
+                                [
+                                    84,
+                                    [
+                                        7,
+                                        31,
+                                        43
+                                    ]
+                                ],
+                                [
+                                    85,
+                                    [
+                                        7,
+                                        43,
+                                        31,
+                                        47,
+                                        86
+                                    ]
+                                ],
+                                [
+                                    86,
+                                    [
+                                        7,
+                                        31,
+                                        33
+                                    ]
+                                ],
+                                [
+                                    87,
+                                    [
+                                        7,
+                                        31,
+                                        34
+                                    ]
+                                ],
+                                [
+                                    88,
+                                    [
+                                        7,
+                                        31
+                                    ]
+                                ]
+                            ],
+                            "module_dependencies": [
+                                0,
+                                2,
+                                3,
+                                4,
+                                5,
+                                52,
+                                65,
+                                71
+                            ],
+                            "repositories": [
+                                [
+                                    "maven",
+                                    "https://dl.google.com/dl/android/maven2/"
+                                ],
+                                [
+                                    "maven",
+                                    "https://repo.maven.apache.org/maven2/"
+                                ],
+                                [
+                                    "maven",
+                                    "https://storage.googleapis.com/download.flutter.io"
+                                ],
+                                [
+                                    "maven",
+                                    "https://dl.google.com/dl/android/maven2/"
+                                ],
+                                [
+                                    "maven",
+                                    "https://repo.maven.apache.org/maven2/"
+                                ]
+                            ]
+                        },
+                        "language_split": true,
+                        "native_debug_symbols": "symbol_table",
+                        "store_archive": true,
+                        "uncompressed_globs": [
+                            "**.3[gG]2",
+                            "**.3[gG][pP]",
+                            "**.3[gG][pP][pP]",
+                            "**.3[gG][pP][pP]2",
+                            "**.[aA][aA][cC]",
+                            "**.[aA][mM][rR]",
+                            "**.[aA][wW][bB]",
+                            "**.[gG][iI][fF]",
+                            "**.[iI][mM][yY]",
+                            "**.[jJ][eE][tT]",
+                            "**.[jJ][pP][eE][gG]",
+                            "**.[jJ][pP][gG]",
+                            "**.[mM]4[aA]",
+                            "**.[mM]4[vV]",
+                            "**.[mM][iI][dD]",
+                            "**.[mM][iI][dD][iI]",
+                            "**.[mM][kK][vV]",
+                            "**.[mM][pP]2",
+                            "**.[mM][pP]3",
+                            "**.[mM][pP]4",
+                            "**.[mM][pP][eE][gG]",
+                            "**.[mM][pP][gG]",
+                            "**.[oO][gG][gG]",
+                            "**.[oO][pP][uU][sS]",
+                            "**.[pP][nN][gG]",
+                            "**.[rR][tT][tT][tT][lL]",
+                            "**.[sS][mM][fF]",
+                            "**.[tT][fF][lL][iI][tT][eE]",
+                            "**.[wW][aA][vV]",
+                            "**.[wW][eE][bB][mM]",
+                            "**.[wW][eE][bB][pP]",
+                            "**.[wW][mM][aA]",
+                            "**.[wW][mM][vV]",
+                            "**.[xX][mM][fF]"
+                        ]
+                    },
+                    "compile": "cp_a011056628df",
+                    "consumer_proguard_files": [
+
+                    ],
+                    "debuggable": false,
+                    "external_native_build": {
+                        "abi_filters": [
+
+                        ],
+                        "arguments": [
+                            "-Wno-dev",
+                            "--no-warn-unused-cli",
+                            "-DCMAKE_BUILD_TYPE=release"
+                        ],
+                        "c_flags": [
+
+                        ],
+                        "cpp_flags": [
+
+                        ],
+                        "targets": [
+
+                        ]
+                    },
+                    "flavors": [
+
+                    ],
+                    "javac_args": [
+                        "-XDstringConcat=inline"
+                    ],
+                    "kotlin": {
+                        "all_warnings_as_errors": false,
+                        "api_version": null,
+                        "free_compiler_args": [
+
+                        ],
+                        "jvm_target": "17",
+                        "language_version": null,
+                        "module_name": "android:app_release",
+                        "opt_in": [
+
+                        ],
+                        "plugin_jars": [
+
+                        ],
+                        "plugin_options": [
+
+                        ]
+                    },
+                    "ksp_args": {
+
+                    },
+                    "manifest_placeholders": {
+                        "applicationName": "android.app.Application"
+                    },
+                    "max_sdk": null,
+                    "min_sdk": 24,
+                    "minify": true,
+                    "namespace": "com.example.flutterapp",
+                    "ndk_abi_filters": [
+                        "arm64-v8a",
+                        "armeabi-v7a",
+                        "x86_64"
+                    ],
+                    "packaging": {
+                        "dex_use_legacy": true,
+                        "excludes": [
+                            "**/*.kotlin_metadata",
+                            "**/*~",
+                            "**/.*",
+                            "**/.*/**",
+                            "**/.svn/**",
+                            "**/CVS/**",
+                            "**/SCCS/**",
+                            "**/_*",
+                            "**/_*/**",
+                            "**/about.html",
+                            "**/overview.html",
+                            "**/package.html",
+                            "**/picasa.ini",
+                            "**/protobuf.meta",
+                            "**/thumbs.db",
+                            "/LICENSE",
+                            "/LICENSE.txt",
+                            "/META-INF/**/MANIFEST.MF",
+                            "/META-INF/*.DSA",
+                            "/META-INF/*.EC",
+                            "/META-INF/*.RSA",
+                            "/META-INF/*.SF",
+                            "/META-INF/*.kotlin_module",
+                            "/META-INF/LICENSE",
+                            "/META-INF/LICENSE.txt",
+                            "/META-INF/MANIFEST.MF",
+                            "/META-INF/NOTICE",
+                            "/META-INF/NOTICE.txt",
+                            "/META-INF/com.android.tools/**",
+                            "/META-INF/maven/**",
+                            "/META-INF/proguard/*",
+                            "/NOTICE",
+                            "/NOTICE.txt"
+                        ],
+                        "jni_excludes": [
+
+                        ],
+                        "jni_pick_firsts": [
+
+                        ],
+                        "jni_use_legacy": false,
+                        "merges": [
+                            "/META-INF/services/**",
+                            "jacoco-agent.properties"
+                        ],
+                        "pick_firsts": [
+
+                        ]
+                    },
+                    "proguard_files": [
+                        "text:proguard-android-optimize.txt",
+                        "text:flutter_proguard_rules.pro"
+                    ],
+                    "res_values": {
+
+                    },
+                    "runtime": "cp_2f0805fd252d",
+                    "shrink_resources": true,
+                    "signing": {
+                        "name": "debug"
+                    },
+                    "sources": {
+                        "aidl": [
+
+                        ],
+                        "assets": [
+
+                        ],
+                        "baseline_profiles": [
+
+                        ],
+                        "java": [
+                            "app:android/app/src/main/java"
+                        ],
+                        "java_resources": [
+
+                        ],
+                        "jni_libs": [
+
+                        ],
+                        "kotlin": [
+                            "app:android/app/src/main/kotlin",
+                            "app:android/app/src/main/java"
+                        ],
+                        "manifests": [
+                            "app:android/app/src/main/AndroidManifest.xml"
+                        ],
+                        "res": [
+                            "app:android/app/src/main/res"
+                        ],
+                        "shaders": [
+
+                        ],
+                        "startup_profiles": [
+
+                        ]
+                    },
+                    "target_sdk": 36,
+                    "version_code": 1073741823,
+                    "version_name": "@pubspec.version@"
                 }
             }
         },
@@ -2924,6 +4873,170 @@
                         ]
                     },
                     "target_sdk": 35
+                },
+                "release": {
+                    "annotation_processor_args": {
+
+                    },
+                    "build_config_fields": {
+
+                    },
+                    "build_type": "release",
+                    "compile": "cp_f6e6c7506b49",
+                    "consumer_proguard_files": [
+                        "pub:hosted/pub.dev/jni-1.1.2/android/consumer-rules.pro"
+                    ],
+                    "debuggable": false,
+                    "external_native_build": {
+                        "abi_filters": [
+
+                        ],
+                        "arguments": [
+
+                        ],
+                        "c_flags": [
+
+                        ],
+                        "cpp_flags": [
+
+                        ],
+                        "targets": [
+
+                        ]
+                    },
+                    "flavors": [
+
+                    ],
+                    "javac_args": [
+                        "-XDstringConcat=inline"
+                    ],
+                    "kotlin": {
+                        "all_warnings_as_errors": false,
+                        "api_version": null,
+                        "free_compiler_args": [
+
+                        ],
+                        "jvm_target": "21",
+                        "language_version": null,
+                        "module_name": "com.github.dart_lang.jni:jni_release",
+                        "opt_in": [
+
+                        ],
+                        "plugin_jars": [
+
+                        ],
+                        "plugin_options": [
+
+                        ]
+                    },
+                    "ksp_args": {
+
+                    },
+                    "manifest_placeholders": {
+
+                    },
+                    "max_sdk": null,
+                    "min_sdk": 21,
+                    "namespace": "com.github.dart_lang.jni",
+                    "ndk_abi_filters": [
+
+                    ],
+                    "packaging": {
+                        "dex_use_legacy": null,
+                        "excludes": [
+                            "**/*.kotlin_metadata",
+                            "**/*~",
+                            "**/.*",
+                            "**/.*/**",
+                            "**/.svn/**",
+                            "**/CVS/**",
+                            "**/SCCS/**",
+                            "**/_*",
+                            "**/_*/**",
+                            "**/about.html",
+                            "**/overview.html",
+                            "**/package.html",
+                            "**/picasa.ini",
+                            "**/protobuf.meta",
+                            "**/thumbs.db",
+                            "/LICENSE",
+                            "/LICENSE.txt",
+                            "/META-INF/**/MANIFEST.MF",
+                            "/META-INF/*.DSA",
+                            "/META-INF/*.EC",
+                            "/META-INF/*.RSA",
+                            "/META-INF/*.SF",
+                            "/META-INF/LICENSE",
+                            "/META-INF/LICENSE.txt",
+                            "/META-INF/MANIFEST.MF",
+                            "/META-INF/NOTICE",
+                            "/META-INF/NOTICE.txt",
+                            "/META-INF/com.android.tools/**",
+                            "/META-INF/maven/**",
+                            "/META-INF/proguard/*",
+                            "/NOTICE",
+                            "/NOTICE.txt"
+                        ],
+                        "jni_excludes": [
+
+                        ],
+                        "jni_pick_firsts": [
+
+                        ],
+                        "jni_use_legacy": null,
+                        "merges": [
+                            "/META-INF/services/**",
+                            "jacoco-agent.properties"
+                        ],
+                        "pick_firsts": [
+
+                        ]
+                    },
+                    "proguard_files": [
+
+                    ],
+                    "res_values": {
+
+                    },
+                    "runtime": "cp_1046358943a0",
+                    "sources": {
+                        "aidl": [
+
+                        ],
+                        "assets": [
+
+                        ],
+                        "baseline_profiles": [
+
+                        ],
+                        "java": [
+                            "pub:hosted/pub.dev/jni-1.1.2/android/src/main/java",
+                            "pub:hosted/pub.dev/jni-1.1.2/java/src/main/java"
+                        ],
+                        "java_resources": [
+
+                        ],
+                        "jni_libs": [
+
+                        ],
+                        "kotlin": [
+                            "pub:hosted/pub.dev/jni-1.1.2/android/src/main/java",
+                            "pub:hosted/pub.dev/jni-1.1.2/java/src/main/java"
+                        ],
+                        "manifests": [
+                            "pub:hosted/pub.dev/jni-1.1.2/android/src/main/AndroidManifest.xml"
+                        ],
+                        "res": [
+
+                        ],
+                        "shaders": [
+
+                        ],
+                        "startup_profiles": [
+
+                        ]
+                    },
+                    "target_sdk": 35
                 }
             }
         },
@@ -3085,6 +5198,153 @@
 
                     },
                     "runtime": "cp_fe5e1dc62ab2",
+                    "sources": {
+                        "aidl": [
+
+                        ],
+                        "assets": [
+
+                        ],
+                        "baseline_profiles": [
+
+                        ],
+                        "java": [
+
+                        ],
+                        "java_resources": [
+
+                        ],
+                        "jni_libs": [
+
+                        ],
+                        "kotlin": [
+                            "pub:hosted/pub.dev/shared_preferences_android-2.5.4/android/src/main/kotlin"
+                        ],
+                        "manifests": [
+                            "pub:hosted/pub.dev/shared_preferences_android-2.5.4/android/src/main/AndroidManifest.xml"
+                        ],
+                        "res": [
+
+                        ],
+                        "shaders": [
+
+                        ],
+                        "startup_profiles": [
+
+                        ]
+                    },
+                    "target_sdk": 36
+                },
+                "release": {
+                    "annotation_processor_args": {
+
+                    },
+                    "build_config_fields": {
+
+                    },
+                    "build_type": "release",
+                    "compile": "cp_173a3b680d05",
+                    "consumer_proguard_files": [
+                        "pub:hosted/pub.dev/shared_preferences_android-2.5.4/android/consumer-rules.pro"
+                    ],
+                    "debuggable": false,
+                    "flavors": [
+
+                    ],
+                    "javac_args": [
+                        "-Xlint:deprecation",
+                        "-Xlint:unchecked",
+                        "-XDstringConcat=inline"
+                    ],
+                    "kotlin": {
+                        "all_warnings_as_errors": false,
+                        "api_version": null,
+                        "free_compiler_args": [
+
+                        ],
+                        "jvm_target": "17",
+                        "language_version": null,
+                        "module_name": "io.flutter.plugins.sharedpreferences:shared_preferences_android_release",
+                        "opt_in": [
+
+                        ],
+                        "plugin_jars": [
+
+                        ],
+                        "plugin_options": [
+
+                        ]
+                    },
+                    "ksp_args": {
+
+                    },
+                    "manifest_placeholders": {
+
+                    },
+                    "max_sdk": null,
+                    "min_sdk": 24,
+                    "namespace": "io.flutter.plugins.sharedpreferences",
+                    "ndk_abi_filters": [
+
+                    ],
+                    "packaging": {
+                        "dex_use_legacy": null,
+                        "excludes": [
+                            "**/*.kotlin_metadata",
+                            "**/*~",
+                            "**/.*",
+                            "**/.*/**",
+                            "**/.svn/**",
+                            "**/CVS/**",
+                            "**/SCCS/**",
+                            "**/_*",
+                            "**/_*/**",
+                            "**/about.html",
+                            "**/overview.html",
+                            "**/package.html",
+                            "**/picasa.ini",
+                            "**/protobuf.meta",
+                            "**/thumbs.db",
+                            "/LICENSE",
+                            "/LICENSE.txt",
+                            "/META-INF/**/MANIFEST.MF",
+                            "/META-INF/*.DSA",
+                            "/META-INF/*.EC",
+                            "/META-INF/*.RSA",
+                            "/META-INF/*.SF",
+                            "/META-INF/LICENSE",
+                            "/META-INF/LICENSE.txt",
+                            "/META-INF/MANIFEST.MF",
+                            "/META-INF/NOTICE",
+                            "/META-INF/NOTICE.txt",
+                            "/META-INF/com.android.tools/**",
+                            "/META-INF/maven/**",
+                            "/META-INF/proguard/*",
+                            "/NOTICE",
+                            "/NOTICE.txt"
+                        ],
+                        "jni_excludes": [
+
+                        ],
+                        "jni_pick_firsts": [
+
+                        ],
+                        "jni_use_legacy": null,
+                        "merges": [
+                            "/META-INF/services/**",
+                            "jacoco-agent.properties"
+                        ],
+                        "pick_firsts": [
+
+                        ]
+                    },
+                    "proguard_files": [
+
+                    ],
+                    "res_values": {
+
+                    },
+                    "runtime": "cp_31b9a1bdd7f7",
                     "sources": {
                         "aidl": [
 
