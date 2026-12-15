@@ -23,6 +23,21 @@ w200() { local i; trees; gws w main --layers 10 --files 3 --bin; cd "$W/w"; last
   cp "$($BZ info output_base 2>/dev/null | tr -d '\r')"/bazel-workers/*DartKernel*.log "$OUT/" 2>/dev/null || true
   $py "$LAB/wtime.py" "$(uname -s), DartKernel worker phases, rounds 4 (new workers) and 5" "$OUT"/*DartKernel*.log | tee -a "$GITHUB_STEP_SUMMARY"
   $py "$LAB/wlog.py" "$OUT/w200-5.json" "$(uname -s), 200 libraries, round 5 (timing on)" | tee -a "$GITHUB_STEP_SUMMARY"; $BZ shutdown; }
+# item 3 lead: a module writes 18 + sources library-digest files (16 name shards at least); p/sh4.patch starts at 4 shards
+shards() { local a i c=(); trees; [ -d "$V/sh4" ] || { git -C "$HEAD" worktree add -q --detach "$V/sh4" HEAD; git -C "$V/sh4" apply "$LAB/p/sh4.patch"; }
+  for a in main sh4; do gws s$a $a --layers 10 --files 3 --bin; (cd "$W/s$a"; last 1 $BZ build //bin:kernel)
+    c+=("$a=bash $LAB/wipe.sh $W/s$a;;;cd $W/s$a && $BZ build //bin:kernel"); done
+  $py "$LAB/rr.py" "$(uname -s): every module and outline rebuilt, 200 libraries x 3 files, //bin:kernel" 8 1 "${c[@]}"
+  for a in main sh4; do (cd "$W/s$a"; for i in 1 2; do bash "$LAB/wipe.sh" "$W/s$a"; $BZ build --worker_extra_flag=DartKernel=--worker-timing --execution_log_json_file="$OUT/s$a-$i.json" //bin:kernel > "$OUT/s$a-$i.log" 2>&1; done
+    mkdir -p "$OUT/wl-$a"; cp "$($BZ info output_base 2>/dev/null | tr -d '\r')"/bazel-workers/*DartKernel*.log "$OUT/wl-$a/" 2>/dev/null || true
+    $py "$LAB/wtime.py" "$(uname -s), $a, DartKernel worker phases (2 rounds)" "$OUT/wl-$a"/*.log | tee -a "$GITHUB_STEP_SUMMARY"
+    $py "$LAB/wlog.py" "$OUT/s$a-2.json" "$(uname -s), $a, second timing round" | tee -a "$GITHUB_STEP_SUMMARY"
+    say "- $a outputs per DartKernel: $($py -c "import json,sys,collections; t=open(sys.argv[1],encoding='utf-8').read(); d=json.JSONDecoder(); i=0; c=collections.Counter()
+while t[i:].strip():
+    while t[i].isspace(): i+=1
+    e,i=d.raw_decode(t,i)
+    if e.get('mnemonic')=='DartKernel': c[len(e.get('actualOutputs') or [])]+=1
+print(dict(c))" "$OUT/s$a-2.json")"; $BZ shutdown); done; }
 q() { trees; }
 smoke q
 for x in ${SECTIONS:-cutoff w200}; do section $x $x; done
