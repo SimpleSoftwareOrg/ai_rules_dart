@@ -3,6 +3,11 @@
 # a commit of its own, which no reviewer sees: this job passes there only when every pull request in the group has
 # that status at success on its own head commit. A missing, pending, failed or errored status fails it.
 #
+# Whose status counts: only the newest `Agent review` status of a head, and only when the local pipeline's identity
+# (PIPELINE_LOGIN) set it, or github-actions[bot] from a run of agent-review.yaml or dart-floor-pr.yaml on main of this
+# repository, as its link (target_url) shows. Anyone else with write access can set a status, and can enqueue too:
+# their status, or a bot's from any other run, fails the check.
+#
 # The group: the merge queue builds it on `base_sha` (main) with one merge commit per pull request, each on the one
 # before, so the first parents of `head_sha` lead down to `base_sha` and the second parent of each is a pull
 # request's head. A commit on that path that is not such a merge (another merge method, a changed queue) fails the
@@ -26,6 +31,7 @@ jobs:
     permissions:
       statuses: read # `Agent review` on each head
       pull-requests: read # the pull request of each head
+      actions: read # the run that a github-actions[bot] status links to
     steps:
       - name: Every pull request in the group has its agent review
         env:
@@ -35,10 +41,29 @@ jobs:
           HEAD_SHA: ${{ github.event.merge_group.head_sha }}
           HEAD_REF: ${{ github.event.merge_group.head_ref }}
           BASE_REF: ${{ github.event.merge_group.base_ref }}
+          PIPELINE_LOGIN: Mivr
         shell: bash
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
+          # The link of a github-actions[bot] status -> nothing when it is a run of a review workflow on main here,
+          # else why not.
+          review_run() {
+            local id run
+            id="${1#"https://github.com/$REPO/actions/runs/"}"
+            if [ "$id" = "$1" ] || ! [[ "$id" =~ ^[0-9]+$ ]]; then
+              echo "its link is not a run of $REPO: ${1:-none}"
+              return
+            fi
+            run="$(gh api "repos/$REPO/actions/runs/$id" --jq '[.path, .head_branch, .repository.full_name, .head_repository.full_name] | join(" ")')" || {
+              echo "the run $id cannot be read"
+              return
+            }
+            case "$run" in
+              ".github/workflows/agent-review.yaml main $REPO $REPO" | ".github/workflows/dart-floor-pr.yaml main $REPO $REPO") ;;
+              *) echo "the run $id is not agent-review.yaml or dart-floor-pr.yaml on main of $REPO: $run" ;;
+            esac
+          }
           hex='^[0-9a-f]{40}$'
           [[ "$BASE_SHA" =~ $hex && "$HEAD_SHA" =~ $hex ]] || fail "the merge group has no base or head commit"
           [ "$BASE_REF" = refs/heads/main ] || fail "the merge group is not for main"
@@ -64,11 +89,21 @@ jobs:
               bad=1
               continue
             fi
-            state="$(gh api "repos/$REPO/commits/$head/status" --jq '[.statuses[] | select(.context == "Agent review")][0].state // "missing"')" || fail "cannot read the statuses of $head"
-            if [ "$state" = success ]; then
-              echo "#$pr at $head: Agent review success"
+            # Newest first: the first `Agent review` is the one GitHub shows. `|` is in no state or login.
+            newest="$(gh api "repos/$REPO/commits/$head/statuses?per_page=100" --jq '[.[] | select(.context == "Agent review")][0] // {} | [.state // "missing", .creator.login // "", .target_url // ""] | join("|")')" || fail "cannot read the statuses of $head"
+            IFS='|' read -r state creator url <<< "$newest"
+            why=""
+            if [ "$state" != success ]; then
+              why="Agent review is $state, not success"
+            elif [ "$creator" = "github-actions[bot]" ]; then
+              why="$(review_run "$url")"
+            elif [ -z "$creator" ] || [ "$creator" != "$PIPELINE_LOGIN" ]; then
+              why="Agent review was set by ${creator:-nobody}, not by $PIPELINE_LOGIN or a review workflow"
+            fi
+            if [ -z "$why" ]; then
+              echo "#$pr at $head: Agent review success by $creator"
             else
-              echo "::error::#$pr at $head: Agent review is $state, not success"
+              echo "::error::#$pr at $head: $why"
               bad=1
             fi
             last_seen="$pr"
