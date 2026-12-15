@@ -59,8 +59,10 @@ dexes = [n for n in z.namelist() if n.endswith(".dex")]
 for out, extra in ((a2, None), (b, stubs)):
     with zipfile.ZipFile(out, "w") as w:
         for i in z.infolist():
-            if i.filename.startswith("META-INF/"): continue
-            w.writestr(i, z.read(i.filename), compress_type=i.compress_type)
+            if i.filename.startswith("META-INF/") and not i.filename.startswith("META-INF/com/"): continue
+            data = z.read(i.filename)
+            j = zipfile.ZipInfo(i.filename, date_time=i.date_time); j.external_attr = i.external_attr
+            w.writestr(j, data, compress_type=i.compress_type)  # a fresh ZipInfo: writestr moves header_offset
         if extra:
             w.writestr(zipfile.ZipInfo(f"classes{len(dexes) + 1}.dex"), open(extra, "rb").read(), compress_type=zipfile.ZIP_DEFLATED)
 print("dex files of A:", dexes)
