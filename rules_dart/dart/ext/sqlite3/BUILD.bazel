@@ -1,10 +1,11 @@
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("//dart:defs.bzl", "dart_code_asset")
 
-# package:sqlite3's library on Apple OSes, where build hooks do not run yet
-# (`//dart/private:apple_hook_replacements.bzl`): a cc_shared_library over the
-# BCR `sqlite3` module, bound to sqlite3's own code-asset id. Elsewhere the
-# package's hook builds it. Goes when build hooks are proven on macOS CI.
+# package:sqlite3's library on Apple OSes, whose apps do not embed a hook's
+# library yet (`//dart/private:apple_hook_replacements.bzl`): a
+# cc_shared_library over the BCR `sqlite3` module, bound to sqlite3's own
+# code-asset id. Elsewhere the package's hook builds it. Goes when Apple apps
+# take hook libraries.
 
 cc_shared_library(
     name = "libsqlite3",

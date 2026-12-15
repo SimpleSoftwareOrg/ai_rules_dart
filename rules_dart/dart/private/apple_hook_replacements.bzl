@@ -1,13 +1,13 @@
 """Bazel-built replacements for a few packages' build hooks, on Apple targets only.
 
-Build hooks run through the SDK's hook runner on Linux, Android and Windows.
-On macOS and iOS they are not proven yet (no macOS CI has run them), so there
-a package's hook action fails, naming it, and the packages below keep the
-Bazel replacement that served them before: the spoke selects its hook off and
-this `dart_code_asset` in, on Apple OSes only. rules_flutter's
-`ext/objective_c` overlay does the same for `objective_c`.
+Build hooks run through the SDK's hook runner on Linux, Android, Windows and
+macOS. A Flutter macOS or iOS app does not embed a hook's library yet (its
+manifest action fails, naming the package), and iOS hooks do not run, so the
+packages below keep the Bazel replacement that served them before: the spoke
+selects its hook off and this `dart_code_asset` in, on Apple OSes only.
+rules_flutter's `ext/objective_c` overlay does the same for `objective_c`.
 
-Goes when build hooks are proven on macOS CI.
+Goes when Apple apps take hook libraries.
 
 Entries are version-bounded because an asset id is a path inside a particular
 version of a package. `min_version` is inclusive, `max_version` exclusive;

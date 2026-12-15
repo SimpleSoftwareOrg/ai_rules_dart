@@ -37,6 +37,7 @@ import 'package:hooks_runner/hooks_runner.dart';
 import 'package:logging/logging.dart';
 import 'package:package_config/package_config.dart';
 
+import 'hook_apple_app.dart';
 import 'hook_c_compiler.dart';
 import 'hook_file_system.dart';
 
@@ -643,7 +644,9 @@ String hookFailureMessage(
 }
 
 /// Writes the native-assets manifest the compiler embeds, and copies each
-/// bundled library to where the app loads it from.
+/// bundled library to where the app loads it from. Fails, naming the package,
+/// for a macOS or iOS app (no `--bundle`) that a hook built a library for
+/// ([appleAppHookRefusal]).
 int writeManifest(ArgResults args) {
   final target = Target.fromString(args['target'] as String);
   final style = args['style'] as String;
@@ -653,6 +656,7 @@ int writeManifest(ArgResults args) {
   if (bundle != null) Directory(bundle).createSync(recursive: true);
   final assets = <KernelAsset>[];
   final owners = <String, String>{};
+  final hookAssets = <CodeAsset>[];
   for (final dir in args['assets'] as List<String>) {
     final Map<String, Object?> json = readAssetDirectory(dir);
     for (final Object? raw
@@ -660,6 +664,8 @@ int writeManifest(ArgResults args) {
       final encoded = EncodedAsset.fromJson(raw! as Map<String, Object?>);
       if (!encoded.isCodeAsset) continue;
       final CodeAsset asset = encoded.asCodeAsset;
+      // A hook's output is a directory; a `dart_code_asset`'s index a file.
+      if (!dir.endsWith('.json')) hookAssets.add(asset);
       final String? previous = owners[asset.id];
       if (previous != null) {
         stderr.writeln(
@@ -684,6 +690,15 @@ int writeManifest(ArgResults args) {
         ),
       );
     }
+  }
+  final String? refusal = appleAppHookRefusal(
+    targetOS: target.os,
+    bundles: bundle != null,
+    hookAssets: hookAssets,
+  );
+  if (refusal != null) {
+    stderr.write(refusal);
+    return 1;
   }
   File(args['manifest'] as String).writeAsStringSync(
     args['format'] == 'flutter'

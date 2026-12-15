@@ -20,7 +20,9 @@ final _sourceFileUri = RegExp(r'file:///[!-~]*?/(hook|lib)/[!-~]*?\.dart');
 
 void main(List<String> args) {
   test('there are hook kernels to check', () {
-    expect(args, hasLength(3));
+    // native_add's, native_link's and sqlite3's; on a Mac sqlite3 keeps its
+    // Bazel replacement (`apple_hook_replacements.bzl`), which has no hook.
+    expect(args, hasLength(Platform.isMacOS ? 2 : 3));
   });
 
   for (final path in args) {

@@ -317,6 +317,8 @@ jobs:
             parallelism: 3
             # Longest first, so the long folders never start last.
             # - e2e/link_hook: native assets through link hooks, Apple linker.
+            # - e2e/build_hooks: build and link hooks of pub and path packages
+            #   compiled with Xcode's clang, loaded by a test and an AOT app.
             # - e2e/gazelle: Go gazelle binary linked by apple_support's cc.
             # - e2e/cross_compile: exe and AOT for four Linux targets from a
             #   darwin host.
@@ -332,6 +334,7 @@ jobs:
             #   (Dart 3.12.2), its module compiler, tests and AOT binary.
             folders: |
               e2e/link_hook
+              e2e/build_hooks
               e2e/gazelle
               e2e/cross_compile
               e2e/hello_world

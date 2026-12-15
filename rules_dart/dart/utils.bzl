@@ -358,8 +358,9 @@ register_hook_actions = _register_hook_actions
 # `HOOK_TARGET_ATTRS` builds for.
 HOOK_TARGET_ATTRS = _HOOK_TARGET_ATTRS
 
-# The `hook_target` OSes build hooks do not run for yet (their actions fail,
-# naming the package); goes when build hooks are proven on macOS CI.
+# The Apple `hook_target` OSes, `("macos", "ios")`. Build hooks run for a
+# macOS target since 1.0.0 and are refused for iOS; rules_flutter before 1.0.0
+# reads this list as the OSes whose app embeds each library as a File.
 APPLE_HOOK_OSES = _APPLE_HOOK_OSES
 NATIVE_ASSETS_APP_ATTRS = _NATIVE_ASSETS_APP_ATTRS
 hook_target = _hook_target

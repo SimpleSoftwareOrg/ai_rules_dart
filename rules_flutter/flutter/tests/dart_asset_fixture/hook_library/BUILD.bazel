@@ -1,5 +1,4 @@
 load("//flutter:defs.bzl", "flutter_library")
-load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 
 # A package that ships a build hook, as `flutter.pub()` generates one. Only
 # analysed: the hook action is rules_dart's, run in its own e2e workspaces.
@@ -10,6 +9,13 @@ flutter_library(
     build_hook = "hook/build.dart",
     hook_srcs = ["hook/build.dart"],
     tags = ["manual"],
-    target_compatible_with = HOST_COMPATIBLE,
+    # The hosts, and iOS, whose refusal `native_assets_test` checks.
+    target_compatible_with = select({
+        "@platforms//os:ios": [],
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "@platforms//os:windows": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
     visibility = ["//flutter/tests:__subpackages__"],
 )
