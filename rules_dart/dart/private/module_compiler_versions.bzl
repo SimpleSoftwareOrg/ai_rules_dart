@@ -38,6 +38,28 @@ MODULE_COMPILER_SDK_PACKAGES = [
 ]
 
 MODULE_COMPILER_SOURCES = {
+    "3.14.4": struct(
+        sha256 = "ee0ab598959a1596c08738170bbbbace3d6f3b68f4b0835d2f817a1248862366",
+        revision = "d3a238dfe09ec01d7a421364e6bca21e8d677ad3",
+        language_versions = {
+            "_fe_analyzer_shared": "3.11",
+            "build_integration": "3.13",
+            "front_end": "3.13",
+            "kernel": "3.13",
+            "vm": "3.12",
+        },
+    ),
+    "3.14.3": struct(
+        sha256 = "8605ac66073237f8cb1269822c99a87e8d7d5c1253c60bc58f7780703699ba78",
+        revision = "a1c36d80a694895d4174b7229251261d7d524d2d",
+        language_versions = {
+            "_fe_analyzer_shared": "3.11",
+            "build_integration": "3.13",
+            "front_end": "3.13",
+            "kernel": "3.13",
+            "vm": "3.12",
+        },
+    ),
     "3.14.2": struct(
         sha256 = "72357b13499d2fd63c5cf2304c461e25f33707854ce1f4effcb9e2fb513d25f5",
         revision = "00891b1a251ec6b56a9819c6e2fedad7a9de5372",
@@ -63,6 +85,17 @@ MODULE_COMPILER_SOURCES = {
     "3.14.0": struct(
         sha256 = "f9cdd43f4c05d7f8cbd1caea31e3505d1f81c489d008c063c7bc028364844f65",
         revision = "fa8c1270c374c1346931583a17c3b7f278d3822d",
+        language_versions = {
+            "_fe_analyzer_shared": "3.11",
+            "build_integration": "3.13",
+            "front_end": "3.13",
+            "kernel": "3.13",
+            "vm": "3.12",
+        },
+    ),
+    "3.13.7": struct(
+        sha256 = "cd2a1450f33cfeb35f180d33b836ab92a663d1335ee7f953ae3ebcb20308c99d",
+        revision = "416e33b0ffaef062a60ec966bb8c82ed2b83f128",
         language_versions = {
             "_fe_analyzer_shared": "3.11",
             "build_integration": "3.13",

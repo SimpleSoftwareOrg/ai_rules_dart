@@ -15,9 +15,11 @@ new patch replaces the minor's earlier rows. A new minor does not drop the
 oldest listed line by itself: a line is dropped only on the owner's word, with
 `--drop=` for each of its versions.
 
-**Which version is the default**: the newest listed patch of the current line (Dart 3.14.2, since 2026-12-06: Dart
-3.11.0 to 3.13.7 carry the AOT miscompile dart-lang/sdk#63413, fixed in 3.14.0). 3.14.1, 3.14.0 and the previous
-line's 3.13.5 (the Dart of Flutter 3.47.7) stay listed and selectable. A new patch is listed (steps 1 to 3) and
+**Which version is the default**: the newest listed patch of the current line (Dart 3.14.4, since 2026-12-15; the
+current line since 2026-12-06: Dart 3.11.0 to 3.13.7 carry the AOT miscompile dart-lang/sdk#63413, fixed in 3.14.0).
+3.14.3 (the Dart of Flutter 3.50.3), 3.14.2, 3.14.1, 3.14.0 and the previous line's 3.13.7 and 3.13.5 (the Dart of
+Flutter 3.47.9 and 3.47.7) stay listed and selectable: a Dart patch that a listed Flutter release carries keeps its
+rows while that release is listed, whatever the rule above says. A new patch is listed (steps 1 to 3) and
 becomes the default (step 4) unless the owner says otherwise. `e2e/other_sdk` selects the listed line that is not the
 default (today 3.13.5); when the default moves to another line, pin the line that is then not the default there and
 relock it with that stock SDK.
