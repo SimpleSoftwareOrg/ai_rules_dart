@@ -268,9 +268,39 @@ List<String> _windowsCandidateExtensions(Map<String, String> env) {
   return result;
 }
 
+/// A kept folder of a workspace and the lock that makes it this run's.
+typedef _Kept = ({String dir, RandomAccessFile lock});
+
+/// The kept folder of [workspace] under `E2E_KEEP_ROOT` in [env], locked for
+/// this run, or null: when the variable is unset (CI), or when another run
+/// holds the folder (then this run stages from nothing, as without it).
+_Kept? _keptFolder(Map<String, String> env, String workspace) {
+  final String? root = env['E2E_KEEP_ROOT'];
+  if (root == null || root.isEmpty) return null;
+  final String dir = keptDirFor(root, workspace);
+  Directory(dir).createSync(recursive: true);
+  final RandomAccessFile lock = File(
+    p.join(dir, '.lock'),
+  ).openSync(mode: FileMode.append);
+  try {
+    lock.lockSync(FileLock.exclusive);
+  } on FileSystemException {
+    lock.closeSync();
+    stderr.writeln('e2e_runner: $dir is in use; staging from nothing');
+    return null;
+  }
+  return (dir: dir, lock: lock);
+}
+
 /// Stages the workspace in [options] into an isolated scratch directory, runs
 /// all commands in its `e2e.yaml` against a dedicated `--output_base`, and runs
 /// `bazel shutdown` on that `--output_base` on every exit path.
+///
+/// With `E2E_KEEP_ROOT` set (a warm lane on a machine of its own), the staged
+/// copy and the output base stay in a folder per workspace under it: the copy
+/// is staged from nothing as always, then only the files that differ are
+/// written into the kept one, so Bazel's caches in the kept output base serve
+/// what did not change.
 Future<void> runE2e(E2eRunnerOptions options) async {
   final Map<String, String> baseEnv =
       options.environment ?? Platform.environment;
@@ -279,8 +309,10 @@ Future<void> runE2e(E2eRunnerOptions options) async {
     options.tempParent,
     baseEnv,
   ).createTempSync('e2e_');
-  final String stagedWorkspace = p.join(scratchRoot.path, 'ws');
-  final String outputBase = p.join(scratchRoot.path, 'ob');
+  final _Kept? kept = _keptFolder(baseEnv, options.workspacePath);
+  final String home = kept?.dir ?? scratchRoot.path;
+  final String stagedWorkspace = p.join(home, 'ws');
+  final String outputBase = p.join(home, 'ob');
   final String bepDir = p.join(scratchRoot.path, 'bep');
   Directory(outputBase).createSync(recursive: true);
   Directory(bepDir).createSync(recursive: true);
@@ -289,11 +321,15 @@ Future<void> runE2e(E2eRunnerOptions options) async {
   try {
     final String specFile =
         options.specPath ?? p.join(options.workspacePath, 'e2e.yaml');
+    final String fresh = kept == null
+        ? stagedWorkspace
+        : p.join(scratchRoot.path, 'ws');
     stageWorkspace(
       sourceWorkspace: options.workspacePath,
-      stagedWorkspace: stagedWorkspace,
+      stagedWorkspace: fresh,
       context: (specPath: specFile, commandName: '<spec>'),
     );
+    if (kept != null) syncTree(fresh, stagedWorkspace);
     final E2eSpec spec = loadE2eSpec(specFile);
     final state = _RunState(
       options: options,
@@ -328,6 +364,7 @@ Future<void> runE2e(E2eRunnerOptions options) async {
       isWindows: win,
     );
     deleteScratchTree(scratchRoot);
+    kept?.lock.closeSync();
   }
 }
 

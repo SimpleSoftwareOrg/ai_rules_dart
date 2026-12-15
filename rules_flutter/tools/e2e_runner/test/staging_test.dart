@@ -297,4 +297,84 @@ void _registerMutationTests() {
       );
     });
   });
+
+  group('syncTree', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('sync_tree_'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    void write(String path, String text) {
+      File(path)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(text);
+    }
+
+    test('makes the target equal and keeps unchanged files untouched', () {
+      final String src = p.join(tmp.path, 'src');
+      final String dst = p.join(tmp.path, 'dst');
+      write('$src/same.txt', 'same');
+      write('$src/changed.txt', 'new');
+      write('$src/sub/added.txt', 'added');
+      write('$src/sub.txt', 'a file where a folder was');
+      Link('$src/link').createSync('same.txt');
+      write('$dst/same.txt', 'same');
+      write('$dst/changed.txt', 'old');
+      write('$dst/gone.txt', 'gone');
+      write('$dst/gone_dir/x.txt', 'x');
+      Directory('$dst/sub.txt').createSync(recursive: true);
+      Link('$dst/link').createSync('changed.txt');
+      Link('$dst/bazel-out').createSync('/nowhere');
+      final before = DateTime(2000);
+      File('$dst/same.txt').setLastModifiedSync(before);
+
+      syncTree(src, dst);
+
+      expect(File('$dst/same.txt').lastModifiedSync(), before);
+      expect(File('$dst/changed.txt').readAsStringSync(), 'new');
+      expect(File('$dst/sub/added.txt').readAsStringSync(), 'added');
+      expect(
+        File('$dst/sub.txt').readAsStringSync(),
+        'a file where a folder was',
+      );
+      expect(Link('$dst/link').targetSync(), 'same.txt');
+      expect(File('$dst/gone.txt').existsSync(), isFalse);
+      expect(Directory('$dst/gone_dir').existsSync(), isFalse);
+      expect(Link('$dst/bazel-out').targetSync(), '/nowhere');
+    });
+
+    test('a file of the same size and date with other bytes is rewritten', () {
+      final String src = p.join(tmp.path, 'src');
+      final String dst = p.join(tmp.path, 'dst');
+      write('$src/a', 'uvw');
+      write('$dst/a', 'xyz');
+      final before = DateTime(2000);
+      File('$dst/a').setLastModifiedSync(before);
+      File('$src/a').setLastModifiedSync(before);
+      syncTree(src, dst);
+      expect(File('$dst/a').readAsStringSync(), 'uvw');
+    });
+
+    test('a file whose mode differs is rewritten', () {
+      if (Platform.isWindows) return;
+      final String src = p.join(tmp.path, 'src');
+      final String dst = p.join(tmp.path, 'dst');
+      write('$src/run.sh', 'x');
+      write('$dst/run.sh', 'x');
+      Process.runSync('chmod', <String>['755', '$src/run.sh']);
+      syncTree(src, dst);
+      expect(
+        File('$dst/run.sh').statSync().mode,
+        File('$src/run.sh').statSync().mode,
+      );
+    });
+  });
+
+  group('keptDirFor', () {
+    test('one folder per workspace, under the root, named after its path', () {
+      final String a = keptDirFor('/keep', '/repo/rules_flutter/e2e/a');
+      expect(p.dirname(a), '/keep');
+      expect(a, isNot(keptDirFor('/keep', '/repo/rules_flutter/e2e/b')));
+      expect(a, keptDirFor('/keep', '/repo/rules_flutter/e2e/a'));
+    });
+  });
 }

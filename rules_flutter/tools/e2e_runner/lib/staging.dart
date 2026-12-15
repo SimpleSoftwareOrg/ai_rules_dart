@@ -557,3 +557,92 @@ String _resolveStagedPath(
   }
   return resolved;
 }
+
+/// Makes the tree at [target] equal to the one at [source], rewriting only
+/// what differs (the kind of entry, its bytes, its mode or its link target).
+///
+/// An unchanged file keeps its times, so a Bazel output base kept beside
+/// [target] sees no change. Bazel's `bazel-*` links in [target] stay; every
+/// other entry that [source] lacks is deleted.
+void syncTree(String source, String target) {
+  Directory(target).createSync(recursive: true);
+  final wanted = <String>{};
+  for (final FileSystemEntity entry in Directory(
+    source,
+  ).listSync(followLinks: false)) {
+    final String name = p.basename(entry.path);
+    wanted.add(name);
+    final String dest = p.join(target, name);
+    final FileSystemEntityType type = FileSystemEntity.typeSync(
+      entry.path,
+      followLinks: false,
+    );
+    final FileSystemEntityType have = FileSystemEntity.typeSync(
+      dest,
+      followLinks: false,
+    );
+    if (have != FileSystemEntityType.notFound && have != type) {
+      _deleteEntry(dest, have);
+    }
+    if (type == FileSystemEntityType.directory) {
+      syncTree(entry.path, dest);
+    } else if (type == FileSystemEntityType.link) {
+      final String linkTarget = Link(entry.path).targetSync();
+      if (have == type) {
+        if (Link(dest).targetSync() == linkTarget) continue;
+        Link(dest).deleteSync();
+      }
+      Link(dest).createSync(linkTarget);
+    } else {
+      final from = File(entry.path);
+      final to = File(dest);
+      if (have == type &&
+          from.statSync().mode == to.statSync().mode &&
+          _sameBytes(from, to)) {
+        continue;
+      }
+      if (have == type) to.deleteSync();
+      from.copySync(dest);
+    }
+  }
+  for (final FileSystemEntity entry in Directory(
+    target,
+  ).listSync(followLinks: false)) {
+    final String name = p.basename(entry.path);
+    if (wanted.contains(name) || name.startsWith('bazel-')) continue;
+    _deleteEntry(
+      entry.path,
+      FileSystemEntity.typeSync(entry.path, followLinks: false),
+    );
+  }
+}
+
+void _deleteEntry(String path, FileSystemEntityType type) {
+  if (type == FileSystemEntityType.directory) {
+    Directory(path).deleteSync(recursive: true);
+  } else if (type == FileSystemEntityType.link) {
+    Link(path).deleteSync();
+  } else {
+    File(path).deleteSync();
+  }
+}
+
+bool _sameBytes(File a, File b) {
+  if (a.lengthSync() != b.lengthSync()) return false;
+  final List<int> x = a.readAsBytesSync();
+  final List<int> y = b.readAsBytesSync();
+  for (var i = 0; i < x.length; i++) {
+    if (x[i] != y[i]) return false;
+  }
+  return true;
+}
+
+/// The folder under [keepRoot] that keeps the staged copy (`ws`) and the
+/// output base (`ob`) of the workspace at [workspace] between runs: one per
+/// workspace, named after its absolute path, so it never moves.
+String keptDirFor(String keepRoot, String workspace) {
+  final String name = p
+      .normalize(p.absolute(workspace))
+      .replaceAll(RegExp('[^A-Za-z0-9._-]'), '_');
+  return p.join(keepRoot, name);
+}
