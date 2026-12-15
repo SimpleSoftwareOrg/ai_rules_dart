@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# G10 (see the block above r10) on the G9/G4 machinery.
+# G11 (see the block above first()) on the G9/G4 machinery.
 # G9 = G4 on a box with more cores than memory: 4 CPUs, a 2 GB cap (+4 GB swap), no disk cache. Does a clean Flutter
 # (-c dbg) or 600-library Dart build swap or get OOM-killed when Bazel plans with its 250 MB-per-action default? Reference:
 # the Flutter build uncapped on 4 CPUs.
@@ -7,7 +7,7 @@
 # included. fl4: 20-library Flutter app, -c dbg then -c opt //app:app. dt4: 600-library Dart workspace (package:test,
 # five dart_binary modes), build //... then the 20 tests. Same cgroup sampler as G1/G2.
 set -euo pipefail
-export SECTION_LIMIT=560 SMOKE_LIMIT=400
+export SECTION_LIMIT=1320 SMOKE_LIMIT=400
 . "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
 cd "$GITHUB_WORKSPACE"
@@ -84,32 +84,14 @@ fresh() { # NAME WS MEM SWAP CPUS NCPU STEPS
   runcg "$1" "$3" "$4" "$5" "$6" "$2" "$7" ""
   chmod -R u+w "$T/ob-$1" 2> /dev/null || true; rm -rf "$T/ob-$1" || true
 }
-# G10: what the swapping of G9's Dart build costs, and whether evicting idle workers or fewer workers avoid it. Rounds of
-# four clean builds of the 600-library workspace on 4 CPUs (fresh output base each, nothing from a disk cache):
-# ref uncapped; m2 = 2 GB cap (+4 GB swap); m2w = m2 + a total worker memory limit of 800 MB with shrinking;
-# m2i = m2 + --worker_max_instances=2. Order rotates per round.
-r10() { # ROUND
-  local order; case $1 in 1) order="ref m2 m2w m2i";; 2) order="m2i m2w m2 ref";; 3) order="m2 ref m2i m2w";; esac
-  for a in $order; do
-    case $a in
-      ref) fresh "dt-$a-$1" "$T/w600" max max 0-3 4 "build";;
-      m2) fresh "dt-$a-$1" "$T/w600" 2G 4G 0-3 4 "build";;
-      m2w) fresh_x "dt-$a-$1" "$T/w600" 2G 4G 0-3 4 "build" "--experimental_total_worker_memory_limit_mb=800 --experimental_shrink_worker_pool";;
-      m2i) fresh_x "dt-$a-$1" "$T/w600" 2G 4G 0-3 4 "build" "--worker_max_instances=2";;
-    esac
-  done
-}
-fresh_x() { runcg "$1" "$3" "$4" "$5" "$6" "$2" "$7" "$8"; chmod -R u+w "$T/ob-$1" 2> /dev/null || true; rm -rf "$T/ob-$1" || true; }
+# G11: the lint aspect alone on 1,000 generated libraries, 4 CPUs, no cap: how far the analyzer workers grow (their
+# caches are fixed budgets per process: 1,024 MB store + 30,000-file sessions), by process kind, over time.
 first() {
   cgsetup
-  gen "$T/w600" "$HEAD" --libraries=600 --lines=150000 --package-test --binary > "$OUT/logs/gen600.log" 2>&1 || { tail -60 "$OUT/logs/gen600.log"; return 1; }
-  (cd "$T/w600" && bazel --output_base="$T/ob-fetch-w" build --nobuild //... --repository_cache=$T/rc && bazel --output_base="$T/ob-fetch-w" shutdown)
+  gen "$T/w1000" "$HEAD" --libraries=1000 --lines=250000 --package-test > "$OUT/logs/gen1000.log" 2>&1 || { tail -60 "$OUT/logs/gen1000.log"; return 1; }
+  (cd "$T/w1000" && bazel --output_base="$T/ob-fetch-w" build --nobuild //... --repository_cache=$T/rc && bazel --output_base="$T/ob-fetch-w" shutdown)
 }
-one() { r10 1; }
-two() { r10 2; }
-three() { r10 3; }
+lint() { runcg lint max max 0-3 4 "$T/w1000" "lint" ""; }
 smoke first
-section one one
-section two two
-section three three
+section lint lint
 finish
