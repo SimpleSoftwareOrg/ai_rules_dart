@@ -61,9 +61,17 @@ runner() { # the generated runner, with gen_snapshot called by hand on its kerne
   "$sdk/bin/utils/$(ls "$sdk/bin/utils" | grep gen_snapshot | head -1)" --snapshot_kind=app-aot-elf --elf="$SCR/x.aot" --inlining_depth_threshold=0 "$k" || true
   command -v gdb >/dev/null && gdb -batch -ex run -ex bt -ex 'x/6i $pc' -ex 'info registers' --args "$sdk/bin/dartaotruntime" "$SCR/x.aot" --persistent_worker </dev/null 2>&1 | tail -60 || echo "no gdb"
 }
+dbg() { # where the runner crashes when a worker test starts it
+  local rc d sdk f e; cd "$HEAD/rules_dart/e2e/build_runner"; echo "$BB" >.bazelrc.user
+  sudo apt-get install -y -qq gdb >/dev/null 2>&1 || say "no gdb"; sudo sysctl -w "kernel.core_pattern=$SCR/core.%e.%p" >/dev/null; ulimit -c unlimited
+  last 2 bazel build @pub_deps//build_runner:runner @pub_deps//build_runner:sdk_summary; d="$(bazel info output_base)"; sdk="$d/external/$(ls "$d/external" | grep -E '\+dart_linux-x64$' | head -1)"
+  f="$(find -L bazel-out/k8-fastbuild/bin -name 'runner.aot' | head -1)"; e="$SCR/emb"; mkdir -p "$e"; echo 'class Ui {}' >"$e/ui.dart"; printf 'embedded_libs:\n  "dart:ui": "ui.dart"\n' >"$e/_embedder.yaml"
+  for a in "--emit-sdk-summary $SCR/s1.sum" "--emit-sdk-summary $SCR/s2.sum --embedder ui --embedder-yaml $e/_embedder.yaml"; do rc=0; (cd "$SCR" && "$sdk/bin/dartaotruntime" "$f" $a) >"$SCR/o" 2>&1 || rc=$?; say "runner $a: exit $rc $(tail -3 "$SCR/o" | tr '\n' ' ' | cut -c1-300)"; done
+  rc=0; bazel test -c fastbuild --strategy=TestRunner=local --test_output=all //worker:undeclared_dep_test >"$SCR/t.log" 2>&1 || rc=$?; say "test, local: exit $rc"; grep -E "Expected|Actual|Bad state|ok|FAIL|PASS|Error" "$SCR/t.log" | head -20
+  ls -la "$SCR"/core.* 2>/dev/null | head; for c in "$SCR"/core.*; do [ -f "$c" ] || continue; gdb -batch -ex bt -ex 'x/8i $pc-16' -ex 'info registers rip rsp' "$sdk/bin/dartaotruntime" "$c" 2>&1 | tail -40; break; done
+  rc=0; (bazel run -c fastbuild //worker:undeclared_dep_test) >"$SCR/r.log" 2>&1 || rc=$?; say "bazel run of the test: exit $rc"; grep -E "Expected|Actual|Bad state|ok|FAIL|tests passed|Some tests" "$SCR/r.log" | head -10
+}
 tests_() { cd "$HEAD/rules_dart/e2e/build_runner"; echo "$BB" >.bazelrc.user; for m in fastbuild opt; do say "worker tests, -c $m: $( (bazel test -c $m --keep_going //worker:all 2>&1 || true) | grep -E '^//|^Executed' | tr -s ' ' | tr '\n' ';')"; done; }
 SMOKE_LIMIT=300 smoke mk
-section runner runner
-section users users
-section tests tests_
+section dbg dbg
 finish
