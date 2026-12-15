@@ -460,7 +460,10 @@ sources, the app's Gradle files or the pin change. Since the machine's toolchain
 too, the result is never stored in a disk or remote cache (`no-cache`), where another machine or a
 later JDK could be served it. What the project's AAR holds is packaged as AGP would: `libs/*.jar` are
 merged into its classes, `jni/<abi>/*.so` become `lib/<abi>/*.so` for the ABIs of the app, and its code
-(it may have none) goes in the base APK of a debug build, not in a split of its own. Gradle runs one
+(it may have none) goes in the base APK of a debug build, not in a split of its own. In a release
+build its consumer rules (`proguard.txt`), the shrinker rules of its bundled jars and its baseline
+profile (`baseline-prof.txt`) reach R8 as AGP hands them on; an AAR entry the app does not use is named
+in a warning. Gradle runs one
 at a time on a machine and without a daemon: runs that overlap share the journal cache of the Gradle
 home, and a daemon that idles out while a client waits for that lock leaves the client timing out. The
 lock is a file in the Gradle home (`GRADLE_USER_HOME`, else `~/.gradle`). Gradle's client JVM gets

@@ -1,6 +1,7 @@
 // The Gradle fallback's tool (see GradleAar.java), checked on any host with a Unix shell: a fake
 // `gradlew` stands in for Gradle and hands the tool an AAR the test made, so what the tool does with
-// the AAR (bundled jars, native libraries, no code), and how it runs Gradle (one at a time, without a
+// the AAR (bundled jars, native libraries, no code, consumer rules and baseline profile, entries it
+// does not use), and how it runs Gradle (one at a time, without a
 // daemon, with IPv4 for the client), is checked without Gradle or an Android SDK.
 package rules_flutter.android;
 
@@ -84,7 +85,8 @@ public final class GradleAarTest {
         "--android", android.toString(), "--project", ":plugin", "--variant", "debug",
         "--init", root.resolve("init.gradle").toString(),
         "--classes", out.resolve("classes.jar").toString(), "--manifest", out.resolve("AndroidManifest.xml").toString(),
-        "--rtxt", out.resolve("R.txt").toString(), "--res", out.resolve("res").toString(), "--assets", out.resolve("assets").toString()));
+        "--rtxt", out.resolve("R.txt").toString(), "--res", out.resolve("res").toString(), "--assets", out.resolve("assets").toString(),
+        "--proguard", out.resolve("proguard.txt").toString(), "--baseline-profile", out.resolve("baseline-prof.txt").toString()));
     a.addAll(Arrays.asList(more));
     return a;
   }
@@ -149,6 +151,61 @@ public final class GradleAarTest {
     try (var files = Files.list(root.resolve("out"))) {
       check(files.noneMatch(f -> f.getFileName().toString().contains("bundled")), "no scratch jar is left in the output directory");
     }
+  }
+
+  // Shrinker rules in two bundled jars under one name: R8 would read both, so both are in the merged jar.
+  private static void bundledRules(Path tmp) throws Exception {
+    Path root = Files.createDirectories(tmp.resolve("rules"));
+    byte[] aar = zip(entries(
+        "AndroidManifest.xml", "<manifest/>",
+        "classes.jar", zip(entries("p/Own.class", "own", "META-INF/proguard/p.pro", "-keep class p.Own")),
+        "libs/a.jar", zip(entries("p/A.class", "a", "META-INF/proguard/p.pro", "-keep class p.A\n",
+            "META-INF/com.android.tools/r8/p.pro", "-keep class p.A8")),
+        "libs/b.jar", zip(entries("p/B.class", "b", "META-INF/proguard/p.pro", "-keep class p.B",
+            "META-INF/com.android.tools/r8/p.pro", "-keep class p.B8"))));
+    Path android = android(root, aar, "");
+    StringBuilder err = new StringBuilder();
+    check(run(args(root, android, "out"), env(root, null), err) == 0, "an AAR with rules in its jars builds: " + err);
+    Map<String, String> merged = read(root.resolve("out/classes.jar"));
+    check("-keep class p.Own\n-keep class p.A\n-keep class p.B\n".equals(merged.get("META-INF/proguard/p.pro")),
+        "rule files of one name are joined in jar order, got " + merged.get("META-INF/proguard/p.pro"));
+    check("-keep class p.A8\n-keep class p.B8\n".equals(merged.get("META-INF/com.android.tools/r8/p.pro")),
+        "targeted rule files of one name are joined, got " + merged.get("META-INF/com.android.tools/r8/p.pro"));
+  }
+
+  // proguard.txt and baseline-prof.txt reach their outputs; an AAR without them gives empty files;
+  // an entry the tool does not know is named in a warning, one it leaves out on purpose is not.
+  private static void rulesAndProfile(Path tmp) throws Exception {
+    Path root = Files.createDirectories(tmp.resolve("consumer"));
+    byte[] aar = zip(entries(
+        "AndroidManifest.xml", "<manifest/>",
+        "classes.jar", zip(entries("p/Own.class", "own")),
+        "proguard.txt", "-keep class p.Own { *; }\n",
+        "baseline-prof.txt", "HSPLp/Own;-><init>()V\n",
+        "navigation.json", "[]",
+        "lint.jar", "lint",
+        "prefab/prefab.json", "{}",
+        "META-INF/com/android/build/gradle/aar-metadata.properties", "aarFormatVersion=1.0"));
+    Path android = android(root, aar, "");
+    StringBuilder err = new StringBuilder();
+    check(run(args(root, android, "out"), env(root, null), err) == 0, "an AAR with consumer rules and a profile builds: " + err);
+    check(Files.readString(root.resolve("out/proguard.txt")).equals("-keep class p.Own { *; }\n"), "proguard.txt is the consumer rules output");
+    check(Files.readString(root.resolve("out/baseline-prof.txt")).equals("HSPLp/Own;-><init>()V\n"), "baseline-prof.txt is the profile output");
+    check(err.toString().contains("warning: project :plugin (gradle_fallback): its AAR holds navigation.json"), "an unknown entry is named in a warning: " + err);
+    check(!err.toString().contains("lint.jar") && !err.toString().contains("prefab") && !err.toString().contains("aar-metadata"),
+        "entries left out on purpose are not warned about: " + err);
+    for (String n : List.of("lint.jar", "annotations.zip", "public.txt", "prefab/x", "META-INF/com/android/build/gradle/aar-metadata.properties")) {
+      check(GradleAar.ignored(n) != null, n + " is left out on purpose, with a reason");
+    }
+    check(GradleAar.ignored("navigation.json") == null && GradleAar.ignored("prefabs") == null, "other entries are not");
+
+    Path bare = Files.createDirectories(tmp.resolve("bare"));
+    Path bareAndroid = android(bare, zip(entries("AndroidManifest.xml", "<manifest/>")), "");
+    StringBuilder bareErr = new StringBuilder();
+    check(run(args(bare, bareAndroid, "out"), env(bare, null), bareErr) == 0, "an AAR without rules or a profile builds: " + bareErr);
+    check(Files.readString(bare.resolve("out/proguard.txt")).isEmpty() && Files.readString(bare.resolve("out/baseline-prof.txt")).isEmpty(),
+        "an AAR without rules or a profile gives empty files");
+    check(bareErr.toString().isEmpty(), "a plain AAR gives no warning: " + bareErr);
   }
 
   private static void nativeLibraries(Path tmp) throws Exception {
@@ -239,6 +296,8 @@ public final class GradleAarTest {
     }
     Path tmp = Files.createTempDirectory("gradle-aar-test");
     bundledJars(tmp);
+    bundledRules(tmp);
+    rulesAndProfile(tmp);
     nativeLibraries(tmp);
     gradleRun(tmp);
     serialised(tmp);

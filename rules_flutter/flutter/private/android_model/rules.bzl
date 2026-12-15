@@ -1038,6 +1038,11 @@ def _rdf_gradle_aar_impl(ctx):
     rtxt = ctx.actions.declare_file(ctx.label.name + "/R.txt")
     res = ctx.actions.declare_directory(ctx.label.name + "/res")
     assets = ctx.actions.declare_directory(ctx.label.name + "/assets")
+
+    # The library's consumer rules and baseline profile, for a release build: empty when the AAR
+    # has none (Gradle decides, so the outputs always exist).
+    proguard = ctx.actions.declare_file(ctx.label.name + "/proguard.txt")
+    profile = ctx.actions.declare_file(ctx.label.name + "/baseline-prof.txt")
     args = _tool_args(ctx, "gradle-aar")
     args.add("--android", ctx.attr.android_dir)
     args.add("--project", ctx.attr.project)
@@ -1048,6 +1053,8 @@ def _rdf_gradle_aar_impl(ctx):
     args.add("--rtxt", rtxt)
     args.add("--res", res.path)
     args.add("--assets", assets.path)
+    args.add("--proguard", proguard)
+    args.add("--baseline-profile", profile)
 
     # The AAR's native libraries (`jni/<abi>/*.so`), one directory per ABI of the app. Their names are
     # known only once Gradle has built them, so the app packages the directories as it does the
@@ -1062,7 +1069,7 @@ def _rdf_gradle_aar_impl(ctx):
         executable = ctx.executable.tool,
         arguments = [args],
         inputs = ctx.files.srcs + [ctx.file.init],
-        outputs = [classes, manifest, rtxt, res, assets] + jni.values(),
+        outputs = [classes, manifest, rtxt, res, assets, proguard, profile] + jni.values(),
         mnemonic = "RdfGradleAar",
         progress_message = "Gradle builds project %s (gradle_fallback) for %%{label}" % ctx.attr.project,
         execution_requirements = GRADLE_AAR_EXECUTION_REQUIREMENTS,
@@ -1073,6 +1080,8 @@ def _rdf_gradle_aar_impl(ctx):
         JavaInfo(output_jar = classes, compile_jar = classes),
         OutputGroupInfo(
             assets = depset([assets]),
+            baseline_profile = depset([profile]),
+            consumer_rules = depset([proguard]),
             manifest = depset([manifest]),
             res = depset([res]),
             rtxt = depset([rtxt]),
@@ -1082,6 +1091,10 @@ def _rdf_gradle_aar_impl(ctx):
 
 rdf_gradle_aar = rule(
     doc = """One Gradle project built by Gradle itself: its AAR, unpacked.
+
+    The default output is its classes (with the jars of its `libs/` and their shrinker rules); the
+    output groups are `manifest`, `res`, `assets`, `rtxt`, `consumer_rules` (its `proguard.txt`),
+    `baseline_profile` (its `baseline-prof.txt`) and `jni_<abi>`.
 
     For a plugin project the model cannot express. It needs the stock Android toolchain on the
     machine that builds, and `flutter pub get` done in the app.""",

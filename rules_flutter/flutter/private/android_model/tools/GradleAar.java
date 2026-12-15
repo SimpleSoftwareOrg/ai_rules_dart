@@ -1,7 +1,8 @@
 // The escape hatch: one plugin project built by Gradle itself.
 //
 // `gradle-aar --android <dir> --project :name --variant debug --init <script> --classes out.jar
-//  --manifest out.xml --rtxt out.txt --res <dir> --assets <dir> [--jni <abi>=<dir>]...`
+//  --manifest out.xml --rtxt out.txt --res <dir> --assets <dir> --proguard out.txt --baseline-profile out.txt
+//  [--jni <abi>=<dir>]...`
 //
 // Runs the app's Gradle wrapper for that project's AAR and unpacks it into the declared outputs. It is
 // what the model cannot express (a Gradle plugin that generates code, say) that makes a project take
@@ -10,9 +11,14 @@
 //
 // What AGP packs into an AAR beyond classes.jar is kept as the app would get it from the AAR:
 //  - `libs/*.jar` go into classes.jar (one program, dexed with it), the first jar to define an entry
-//    winning, manifests and signatures dropped, the files of `META-INF/services` joined;
+//    winning, manifests and signatures dropped, the files of `META-INF/services` and the shrinker
+//    rules of `META-INF/proguard` and `META-INF/com.android.tools` joined;
+//  - `proguard.txt` (the library's consumer rules) and `baseline-prof.txt` (its baseline profile) go
+//    to `--proguard` and `--baseline-profile`, for R8 and the profile compiler of a release build; an
+//    AAR without one gives an empty file;
 //  - `jni/<abi>/*.so` go to the directory given for that ABI by `--jni` (an ABI of the AAR that the
 //    app does not ship is left out); the app packages them as `lib/<abi>/*.so`.
+// Any other entry is reported as a warning, except those in IGNORED, which the app does not use.
 //
 // Gradle runs one at a time on a machine (an exclusive lock on a file of the Gradle user home) and
 // without a daemon: runs that overlap fight for the user home's journal cache, and a daemon that
@@ -50,6 +56,14 @@ import java.util.zip.ZipOutputStream;
 final class GradleAar {
   private static final Object IN_PROCESS = new Object();
   private static final String IPV4 = "-Djava.net.preferIPv4Stack=true";
+
+  /** AAR entries (a name, or a directory ending in `/`) left out on purpose, each with the reason. */
+  static final Map<String, String> IGNORED = Map.of(
+      "lint.jar", "lint checks for the projects that use the library; no build output",
+      "annotations.zip", "external annotations for IDEs and lint",
+      "public.txt", "the resources the library makes public, which only lint and the IDE enforce",
+      "prefab/", "headers and libraries for the native builds of consumers; the libraries the app ships are in jni/",
+      "META-INF/com/android/build/gradle/aar-metadata.properties", "the checks AGP makes of the consuming build (compile SDK, AGP version); the pin was made by that build");
 
   static int run(List<String> args, PrintStream err) throws Exception {
     return run(args, err, System.getenv());
@@ -97,6 +111,8 @@ final class GradleAar {
     List<String> bundled = new ArrayList<>();
     boolean classes = false;
     boolean rtxt = false;
+    boolean proguard = false;
+    boolean profile = false;
     try (ZipFile z = new ZipFile(aar.toFile())) {
       for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
         ZipEntry entry = e.nextElement();
@@ -111,6 +127,12 @@ final class GradleAar {
         } else if (n.equals("R.txt")) {
           to = Paths.get(a.one("--rtxt"));
           rtxt = true;
+        } else if (n.equals("proguard.txt")) {
+          to = Paths.get(a.one("--proguard"));
+          proguard = true;
+        } else if (n.equals("baseline-prof.txt")) {
+          to = Paths.get(a.one("--baseline-profile"));
+          profile = true;
         } else if (n.startsWith("res/")) {
           to = res.resolve(n.substring(4));
         } else if (n.startsWith("assets/")) {
@@ -124,6 +146,9 @@ final class GradleAar {
                 + ", which is not jni/<abi>/<file>, so it cannot be packaged as lib/<abi>/<file>");
             return 1;
           }
+        } else if (ignored(n) == null) {
+          err.println("warning: project " + a.one("--project") + " (gradle_fallback): its AAR holds " + n
+              + ", which the app does not use");
         }
         if (to == null) continue;
         if (to.getParent() != null) Files.createDirectories(to.getParent());
@@ -138,8 +163,19 @@ final class GradleAar {
       }
     }
     if (!rtxt) Files.writeString(Paths.get(a.one("--rtxt")), "");
+    if (!proguard) Files.writeString(Paths.get(a.one("--proguard")), "");
+    if (!profile) Files.writeString(Paths.get(a.one("--baseline-profile")), "");
     Files.delete(aar);
     return 0;
+  }
+
+  /** Why an AAR entry is left out on purpose, or null when it is not. */
+  static String ignored(String n) {
+    for (Map.Entry<String, String> e : IGNORED.entrySet()) {
+      String k = e.getKey();
+      if (k.endsWith("/") ? n.startsWith(k) : n.equals(k)) return e.getValue();
+    }
+    return null;
   }
 
   /** `GRADLE_OPTS` for the client JVM: the caller's, and IPv4 unless the caller chose a stack. */
@@ -201,8 +237,9 @@ final class GradleAar {
 
   /**
    * Merges the AAR's bundled jars into `classes`, in place. The first jar to have an entry wins a
-   * duplicate (classes.jar first, then the bundled jars by name); the lists of `META-INF/services` are
-   * joined; manifests and signatures are dropped (a merged jar is not a signed one). Entry times are
+   * duplicate (classes.jar first, then the bundled jars by name); the lists of `META-INF/services` and
+   * the shrinker rules (`META-INF/proguard`, `META-INF/com.android.tools`) are joined, as R8 would
+   * read the rules of each jar; manifests and signatures are dropped (a merged jar is not a signed one). Entry times are
    * fixed, so the output depends only on the content.
    */
   static void mergeJars(Path classes, ZipFile aar, List<String> bundled, Path scratch) throws IOException {
@@ -222,7 +259,7 @@ final class GradleAar {
   static void mergeJars(Path classes, List<Path> jars) throws IOException {
     Path merged = classes.resolveSibling(classes.getFileName() + ".merged");
     Set<String> seen = new HashSet<>();
-    Map<String, ByteArrayOutputStream> services = new TreeMap<>();
+    Map<String, ByteArrayOutputStream> texts = new TreeMap<>();
     try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(merged))) {
       for (Path jar : jars) {
         try (ZipFile z = new ZipFile(jar.toFile())) {
@@ -230,8 +267,8 @@ final class GradleAar {
             ZipEntry entry = e.nextElement();
             String n = entry.getName();
             if (entry.isDirectory() || dropped(n)) continue;
-            if (n.startsWith("META-INF/services/")) {
-              ByteArrayOutputStream list = services.computeIfAbsent(n, k -> new ByteArrayOutputStream());
+            if (joined(n)) {
+              ByteArrayOutputStream list = texts.computeIfAbsent(n, k -> new ByteArrayOutputStream());
               try (InputStream in = z.getInputStream(entry)) {
                 list.write(in.readAllBytes());
               }
@@ -247,13 +284,18 @@ final class GradleAar {
           }
         }
       }
-      for (Map.Entry<String, ByteArrayOutputStream> s : services.entrySet()) {
+      for (Map.Entry<String, ByteArrayOutputStream> s : texts.entrySet()) {
         putEntry(out, s.getKey());
         out.write(s.getValue().toByteArray());
         out.closeEntry();
       }
     }
     Files.move(merged, classes, StandardCopyOption.REPLACE_EXISTING);
+  }
+
+  /** Entries whose texts are joined when jars have them under the same name. */
+  private static boolean joined(String n) {
+    return n.startsWith("META-INF/services/") || n.startsWith("META-INF/proguard/") || n.startsWith("META-INF/com.android.tools/");
   }
 
   private static void putEntry(ZipOutputStream out, String name) throws IOException {

@@ -621,8 +621,11 @@ def _gradle_project(name, path, variant, model, hub, android_dir, dex_variants, 
     rdf_res_compile(name = name + "_res", srcs = [":" + name + "_res_files"], aapt2 = hub + "aapt2", tool = hub + "tool")
     rdf_r_jar(name = name + "_r", mode = "external", deps = {":" + name + "_symbols": v["namespace"]}, tool = hub + "tool_once")
     native.filegroup(name = name + "_native", srcs = [])
-    native.filegroup(name = name + "_consumer_rules", srcs = [])
-    native.filegroup(name = name + "_profiles", srcs = [])
+
+    # What a release build of the app reads: the AAR's consumer rules and baseline profile (each an
+    # empty file when the AAR has none). Its resource files are `<name>_res_files` above.
+    rdf_output_group(name = name + "_consumer_rules", src = ":" + name, group = "consumer_rules")
+    rdf_output_group(name = name + "_profiles", src = ":" + name, group = "baseline_profile")
     done = {}
     for av in dex_variants:
         config = _dex_config(model, av)
@@ -1223,7 +1226,8 @@ def android_model_app(
         if v["sources"].get("baseline_profiles"):
             profiles.append(":" + name + "_project_profiles")
         for e in runtime:
-            if e[0] == "p" and model["projects"][e[1]]["variants"][e[2]]["sources"].get("baseline_profiles"):
+            # A project Gradle builds may have a profile in its AAR that the model does not list.
+            if e[0] == "p" and (model["projects"][e[1]]["variants"][e[2]]["sources"].get("baseline_profiles") or model["projects"][e[1]].get("gradle_fallback")):
                 profiles.append(label_of(e[1], e[2]) + "_profiles")
             elif e[0] == "a" and arts[e[1]].get("aar") and arts[e[1]]["aar"].get("baseline_prof"):
                 profiles.append(hub + artifact_target(e[1]) + "_profile")
@@ -1264,8 +1268,10 @@ def android_model_app(
             name = name + "_r8",
             deps = [":" + name + "_project", ":" + name + "_r"] + project_libs,
             jars = ext_jars,
-            # A jar's own rules apply; an AAR's are its proguard.txt.
-            rules_jars = [hub + artifact_target(a) + "_jar" for a in rt_artifacts if _has_jar(arts[a]) and not arts[a].get("aar")],
+            # A jar's own rules apply; an AAR's are its proguard.txt. The classes of a project Gradle
+            # builds hold the rules of the jars its AAR bundles (`libs/`), as their own jars would.
+            rules_jars = [hub + artifact_target(a) + "_jar" for a in rt_artifacts if _has_jar(arts[a]) and not arts[a].get("aar")] +
+                         [label_of(q, qv) for q, qv in rt_projects if model["projects"][q].get("gradle_fallback")],
             classpath = [hub + artifact_target(a) + "_jar" for a in compile_only],
             libraries = [_boot(hub, p)],
             configs = rules,
