@@ -1,0 +1,52 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 5e913a175..ab92c607b 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -3438,18 +3438,7 @@ typedef _Prepared = ({
+ /// A worker turns every input path of every request into one, and a
+ /// 20,000-file package has 20,000 of them.
+ String absoluteInputPath(String path, String cwd) {
+-  if (p.style != p.Style.posix ||
+-      path.isEmpty ||
+-      path.startsWith('./') ||
+-      path.startsWith('../') ||
+-      path == '.' ||
+-      path == '..' ||
+-      path.endsWith('/') ||
+-      path.endsWith('/.') ||
+-      path.endsWith('/..') ||
+-      path.contains('//') ||
+-      path.contains('/./') ||
+-      path.contains('/../')) {
++  if (p.style != p.Style.posix || !_plainPosixPath(path)) {
+     final ctx = p.Context(current: cwd);
+     return ctx.normalize(ctx.absolute(path));
+   }
+@@ -3457,6 +3446,27 @@ String absoluteInputPath(String path, String cwd) {
+   return cwd == '/' ? '/$path' : '$cwd/$path';
+ }
+ 
++/// Whether [path] is non-empty and has no `.` or `..` segment and no empty
++/// segment but a leading one (no `//`, no trailing `/`): one pass over the
++/// code units instead of ten scans of the string.
++bool _plainPosixPath(String path) {
++  final int n = path.length;
++  if (n == 0) return false;
++  var start = 0;
++  for (var i = 0; i <= n; i++) {
++    if (i < n && path.codeUnitAt(i) != 0x2F) continue;
++    final int len = i - start;
++    if (len == 0) {
++      if (start != 0) return false;
++    } else if (path.codeUnitAt(start) == 0x2E &&
++        (len == 1 || (len == 2 && path.codeUnitAt(start + 1) == 0x2E))) {
++      return false;
++    }
++    start = i + 1;
++  }
++  return true;
++}
++
+ /// A path made absolute and normalized.
+ String _absNorm(String path) => absoluteInputPath(path, _cwd);
+ 
