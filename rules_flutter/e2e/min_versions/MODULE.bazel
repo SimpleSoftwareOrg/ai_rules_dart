@@ -42,10 +42,9 @@ local_path_override(
 
 # Hermetic host C++ toolchain: CI images and bare hosts may have no
 # gcc/ar, and the local cc_configure detection fails without them (same
-# block as e2e/integration_android). llvm's floor is 0.8.17 (the xtool SDK
-# and the prebuilt-toolchain repos this workspace registers); llvm itself
-# asks for rules_cc 0.2.22, bazel_skylib 1.9.0 and rules_go 0.62.0, which
-# ai_rules_dart lifts further.
+# block as e2e/integration_android). llvm 0.8.17 has the toolchains this
+# workspace registers; llvm itself asks for rules_cc 0.2.22, bazel_skylib
+# 1.9.0 and rules_go 0.62.0, which ai_rules_dart lifts further.
 bazel_dep(name = "llvm", version = "0.8.17", dev_dependency = True)
 
 register_toolchains(
@@ -63,8 +62,10 @@ register_toolchains(
 # The floors that can bind are pinned exactly: a root `single_version_override`
 # makes MVS ignore any other requester, so this workspace keeps testing the
 # release rules_flutter promises instead of floating with the graph. The
-# Apple pair is the proven floor from the original workspace; rules_kotlin,
-# llvm and platforms are the remaining floors no other module asks to raise.
+# Apple pair is the proven floor from the original workspace; rules_kotlin
+# and platforms are the remaining floors no other module asks to raise. llvm
+# is no floor (rules_flutter does not depend on it): the override keeps the
+# toolchains this workspace registers at the version named above.
 #
 # The lifted floors are deliberately NOT overridden here: ai_rules_dart
 # asks for newer rules_cc, bazel_skylib and package_metadata; rules_kotlin

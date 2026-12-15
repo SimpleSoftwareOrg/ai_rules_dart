@@ -77,5 +77,4 @@ from the rules_dart toolchain.
 perf-ios.yaml run 43597846869 (500k lines) measured `ProcessAndSign` falling from
 3.3-3.6 s to 0.24-0.34 s per simulator edit. rules_apple applies the feature to
 simulator bundles only, so device and `-c opt` builds sign as before. The opt-out
-is `features = ["-apple.skip_codesign_simulator_bundles"]`. The `xtool` backend
-keeps the caller's `features`.
+is `features = ["-apple.skip_codesign_simulator_bundles"]`.

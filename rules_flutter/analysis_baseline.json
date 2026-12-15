@@ -17,9 +17,6 @@
     "avoid_dynamic_calls": 12,
     "avoid_redundant_argument_values": 1
   },
-  "flutter/private/tools/code_resources.dart": {
-    "dangling_library_doc_comments": 1
-  },
   "flutter/private/tools/crc32.dart": {
     "parameter_assignments": 1
   },
@@ -175,11 +172,6 @@
     "unintended_html_in_doc_comment": 2,
     "unnecessary_raw_strings": 2
   },
-  "flutter/private/tools/plist_info.dart": {
-    "avoid_redundant_argument_values": 4,
-    "dangling_library_doc_comments": 1,
-    "sort_constructors_first": 1
-  },
   "flutter/private/tools/plist_parse.dart": {
     "dangling_library_doc_comments": 1,
     "sort_constructors_first": 2,
@@ -272,13 +264,6 @@
     "avoid_escaping_inner_quotes": 1,
     "use_raw_strings": 2
   },
-  "flutter/private/tools/test/xtool_pack_test.dart": {
-    "avoid_redundant_argument_values": 16,
-    "directives_ordering": 1,
-    "leading_newlines_in_multiline_strings": 1,
-    "prefer_const_constructors": 6,
-    "use_raw_strings": 1
-  },
   "flutter/private/tools/test_support.dart": {
     "avoid_bool_literals_in_conditional_expressions": 1,
     "avoid_catching_errors": 1,
@@ -299,37 +284,6 @@
     "process_requires_environment": 2,
     "sort_constructors_first": 5,
     "unnecessary_brace_in_string_interps": 1
-  },
-  "flutter/private/tools/xtool_bundle.dart": {
-    "avoid_redundant_argument_values": 3,
-    "dangling_library_doc_comments": 1,
-    "parameter_assignments": 2,
-    "prefer_foreach": 1,
-    "sort_constructors_first": 2
-  },
-  "flutter/private/tools/xtool_framework.dart": {
-    "avoid_redundant_argument_values": 4,
-    "dangling_library_doc_comments": 1
-  },
-  "flutter/private/tools/xtool_hash.dart": {
-    "avoid_redundant_argument_values": 8,
-    "dangling_library_doc_comments": 1
-  },
-  "flutter/private/tools/xtool_pack.dart": {
-    "always_put_required_named_parameters_first": 1,
-    "avoid_catching_errors": 1,
-    "parameter_assignments": 3,
-    "type_annotate_public_apis": 1,
-    "unintended_html_in_doc_comment": 5
-  },
-  "flutter/private/tools/xtool_runner.dart": {
-    "always_put_required_named_parameters_first": 3,
-    "dangling_library_doc_comments": 1,
-    "sort_constructors_first": 1
-  },
-  "flutter/private/tools/xtool_stub.dart": {
-    "always_put_required_named_parameters_first": 1,
-    "dangling_library_doc_comments": 1
   },
   "flutter/private/tools/zip_reader.dart": {
     "comment_references": 4,

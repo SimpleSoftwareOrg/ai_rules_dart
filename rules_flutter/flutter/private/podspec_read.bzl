@@ -513,15 +513,12 @@ def splice_apple_podspec_link_settings(content, plugin, apple):
         if not lines and not defines:
             continue
         insert_text = "\n".join(lines) + "\n" if lines else ""
-        for suffix in ("", "_xtool"):
-            # The xtool backend compiles in one swiftc call with no define flags, so a
-            # podspec's defines reach the rules_apple target only.
-            content = _splice_apple_target(
-                content,
-                '    name = "%s_apple_%s%s",\n' % (plugin, platform, suffix),
-                insert_text,
-                [] if suffix else defines,
-            )
+        content = _splice_apple_target(
+            content,
+            '    name = "%s_apple_%s",\n' % (plugin, platform),
+            insert_text,
+            defines,
+        )
     return content
 
 def _has_darwin_srcs(srcs):

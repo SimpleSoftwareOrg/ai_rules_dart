@@ -66,15 +66,11 @@ def _with_apple_swiftpm_deps_renders_target_test_impl(ctx):
     mapped = mapped_apple_plugin_deps(label, [], ["ios/two_plat/Sources/two_plat"])
     patched = with_apple_swiftpm_deps(content, pkg, mapped.macos, mapped.ios)
 
-    asserts.equals(env, 2, len(patched.split(label)) - 1)
+    asserts.equals(env, 1, len(patched.split(label)) - 1)
     macos_device = patched.split('name = "two_plat_apple_macos",')[1].split("visibility = [")[0]
     asserts.false(env, label in macos_device)
-    macos_xtool = patched.split('name = "two_plat_apple_macos_xtool",')[1].split("visibility = [")[0]
-    asserts.false(env, label in macos_xtool)
     ios_device = patched.split('name = "two_plat_apple_ios",')[1].split("visibility = [")[0]
     asserts.true(env, label in ios_device)
-    ios_xtool = patched.split('name = "two_plat_apple_ios_xtool",')[1].split("visibility = [")[0]
-    asserts.true(env, label in ios_xtool)
     return unittest.end(env)
 
 _with_apple_swiftpm_deps_renders_target_test = unittest.make(

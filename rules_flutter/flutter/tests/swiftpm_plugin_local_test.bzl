@@ -453,35 +453,6 @@ def _binary_dependency_refusal_test_impl(ctx):
     asserts.equals(env, "binary targets in plugin manifests land in POD-10", locals.error)
     return unittest.end(env)
 
-def _xtool_appends_local_files_test_impl(ctx):
-    env = unittest.begin(ctx)
-    local = _target(
-        "plugin_objc",
-        path = "Sources/plugin_objc",
-        c_settings = [_setting("headerSearchPath", "include")],
-        public_headers_path = "include",
-    )
-    primary = _target("plugin", deps = [_same("plugin_objc")], path = "Sources/plugin")
-    model = _model([_product("plugin", ["plugin"])], [primary, local])
-    locals = plugin_local_targets("plugin", model, "ios/plugin", "ios/plugin/Sources/plugin", "ios")
-    selected = struct(
-        ok = True,
-        srcs = [],
-        c_srcs = ["ios/plugin/Sources/plugin_objc/value.m"],
-        public_hdrs = ["ios/plugin/Sources/plugin_objc/include/value.h"],
-        private_hdrs = [],
-        explicit_map = None,
-        map_in_include = False,
-    )
-    rendered = render_local_target_blocks("plugin", "ios", locals.targets, {"plugin_objc": selected})
-    content = apple_plugin_targets("plugin", ["ios/plugin/Sources/plugin"], [], "ios")
-    patched = with_apple_local_targets(content, "plugin", "ios", rendered)
-    asserts.true(env, ") + [" in patched)
-    asserts.true(env, "ios/plugin/Sources/plugin_objc/value.m" in patched)
-    asserts.true(env, "ios/plugin/Sources/plugin_objc/include/value.h" in patched)
-    asserts.true(env, "\":plugin_apple_ios__plugin_objc\"," in patched)
-    return unittest.end(env)
-
 def _byname_local_manifest(deps, with_local = False):
     """Build a plugin manifest whose primary target carries `deps`."""
     extra = ""
@@ -586,7 +557,7 @@ def _primary_clang_settings_test_impl(ctx):
 
     content = apple_plugin_targets("firebase_messaging", [_FCM_DIR], [_FCM_DIR + "/include"], "ios")
     content = with_apple_swiftpm_deps(content, "firebase_messaging", [], ["@swift_firebase-ios-sdk_0//:FirebaseMessaging"])
-    rendered = struct(ok = True, error = "", text = "", labels = [], xtool_files = [], primary = primary.attrs)
+    rendered = struct(ok = True, error = "", text = "", labels = [], primary = primary.attrs)
     patched = with_apple_local_targets(content, "firebase_messaging", "ios", rendered)
     device = _block(patched, "firebase_messaging_apple_ios")
     asserts.true(env, 'copts = ["-DSWIFT_PACKAGE"],' in device, device)
@@ -596,14 +567,10 @@ def _primary_clang_settings_test_impl(ctx):
     asserts.true(env, "\"-DCXX_DEF\",\n    ] +\n    select({\n        \"@platforms//os:ios\": [\n            \"-DIOS_ONLY\"," in device, device)
     asserts.true(env, "    private_includes = [\n        \"%s/include\",\n    ]," % _FCM_DIR in device, device)
 
-    # The xtool library has one compile and no target-local settings.
-    xtool = _block(patched, "firebase_messaging_apple_ios_xtool")
-    asserts.true(env, "objc_copts" not in xtool and "private_includes" not in xtool, xtool)
-
     # A primary without settings renders as before.
     plain = primary_settings_attrs("firebase_messaging", _target("firebase_messaging"), _FCM_DIR, False)
     asserts.equals(env, [], plain.attrs)
-    unchanged = struct(ok = True, error = "", text = "", labels = [], xtool_files = [], primary = plain.attrs)
+    unchanged = struct(ok = True, error = "", text = "", labels = [], primary = plain.attrs)
     asserts.equals(env, content, with_apple_local_targets(content, "firebase_messaging", "ios", unchanged))
     return unittest.end(env)
 
@@ -634,7 +601,7 @@ def _primary_swift_settings_test_impl(ctx):
 
     content = apple_plugin_targets("swift_plugin", [plugin_dir], [], "ios")
     content = with_apple_swiftpm_deps(content, "swift_plugin", [], ["@swift_pkg_0//:Product"])
-    rendered = struct(ok = True, error = "", text = "", labels = [], xtool_files = [], primary = primary.attrs)
+    rendered = struct(ok = True, error = "", text = "", labels = [], primary = primary.attrs)
     device = _block(with_apple_local_targets(content, "swift_plugin", "ios", rendered), "swift_plugin_apple_ios")
     asserts.true(env, "    copts = [\n        \"-DSWIFT_PACKAGE\",\n        \"-DSW_FLAG\",\n        \"-Xcc\",\n        %s,\n    ]," % repr("-DLIBRARY_NAME=\"swift-plugin\"") in device, device)
     asserts.equals(env, 1, device.count("copts = "), device)
@@ -715,7 +682,7 @@ def _primary_clang_settings_with_own_resources_test_impl(ctx):
     plugin_head = 'flutter_plugin(\n    name = "firebase_messaging",\n    visibility = ["//visibility:public"],\n)\n'
     base_content = plugin_head + apple_plugin_targets("firebase_messaging", [_FCM_DIR], [_FCM_DIR + "/include"], "ios")
     base_content = with_apple_swiftpm_deps(base_content, "firebase_messaging", [], ["@swift_firebase-ios-sdk_0//:FirebaseMessaging"])
-    rendered = struct(ok = True, error = "", text = "", labels = [], xtool_files = [], primary = primary.attrs)
+    rendered = struct(ok = True, error = "", text = "", labels = [], primary = primary.attrs)
 
     # Normal pipeline order: `with_apple_local_targets` before `swiftpm_own_content`.
     forward = swiftpm_own_content(with_apple_local_targets(base_content, "firebase_messaging", "ios", rendered), "firebase_messaging", plan)
@@ -743,8 +710,6 @@ def _primary_clang_settings_with_own_resources_test_impl(ctx):
     asserts.true(env, ":firebase_messaging_resource_accessor" in device, device)
     asserts.true(env, "@swift_firebase-ios-sdk_0//:FirebaseMessaging" in device, device)
     asserts.true(env, "    private_includes = [\n        \"%s/include\",\n    ]," % _FCM_DIR in device, device)
-    xtool = _block(forward, "firebase_messaging_apple_ios_xtool")
-    asserts.true(env, "objc_copts" not in xtool and "private_includes" not in xtool, xtool)
 
     # Reverse pipeline order (`swiftpm_own_content` before `with_apple_local_targets`) produces the
     # same single merged `objc_copts` attribute in `-include` + cSettings/cxxSettings order.
@@ -772,7 +737,7 @@ def _primary_clang_settings_with_own_resources_test_impl(ctx):
     # Platform-only cSettings (emitted initially as bare `select(...)`) also merge with `-include`.
     ios_only_target = _target("firebase_messaging", c_settings = [_setting("define", "IOS_ONLY", platforms = ["ios"])])
     ios_only_primary = primary_settings_attrs("firebase_messaging", ios_only_target, _FCM_DIR, False)
-    ios_only_rendered = struct(ok = True, error = "", text = "", labels = [], xtool_files = [], primary = ios_only_primary.attrs)
+    ios_only_rendered = struct(ok = True, error = "", text = "", labels = [], primary = ios_only_primary.attrs)
     ios_only_forward = swiftpm_own_content(
         with_apple_local_targets(base_content, "firebase_messaging", "ios", ios_only_rendered),
         "firebase_messaging",
@@ -833,7 +798,6 @@ _primary_clang_settings_test = unittest.make(_primary_clang_settings_test_impl)
 _primary_clang_settings_with_own_resources_test = unittest.make(_primary_clang_settings_with_own_resources_test_impl)
 _primary_swift_settings_test = unittest.make(_primary_swift_settings_test_impl)
 _local_swift_c_settings_test = unittest.make(_local_swift_c_settings_test_impl)
-_xtool_appends_local_files_test = unittest.make(_xtool_appends_local_files_test_impl)
 _byname_dependencies_test = unittest.make(_byname_dependencies_test_impl)
 _firebase_core_shape_test = unittest.make(_firebase_core_shape_test_impl)
 _video_player_shape_test = unittest.make(_video_player_shape_test_impl)
@@ -1206,7 +1170,6 @@ def swiftpm_plugin_local_test_suite(name):
         _render_local_plugin_defines_test,
         _primary_conditional_dep_test,
         _binary_dependency_refusal_test,
-        _xtool_appends_local_files_test,
         _byname_dependencies_test,
         _primary_clang_settings_test,
         _primary_clang_settings_with_own_resources_test,

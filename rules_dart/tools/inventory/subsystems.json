@@ -159,21 +159,15 @@
     },
     {
       "name": "apple-toolkit",
-      "note": "Apple binary toolkit (Mach-O, plist, xtool bundling) and the Linux backend",
+      "note": "Apple binary toolkit (Mach-O, plist)",
       "paths": [
         "rules_flutter/flutter/private/tools/macho_*",
         "rules_flutter/flutter/private/tools/lib/macho_*",
-        "rules_flutter/flutter/private/tools/xtool_*",
-        "rules_flutter/flutter/private/tools/code_resources.dart",
         "rules_flutter/flutter/private/tools/plist_*",
         "rules_flutter/flutter/private/tools/merge_plists.dart",
         "rules_flutter/flutter/private/tools/test/macho_*",
-        "rules_flutter/flutter/private/tools/test/xtool_*",
         "rules_flutter/flutter/private/tools/test/merge_plists_test.dart",
-        "rules_flutter/flutter/private/flutter_xtool_*",
-        "rules_flutter/flutter/private/xtool_*",
         "rules_flutter/flutter/private/flutter_plist_merge.bzl",
-        "rules_flutter/flutter/tests/*xtool*",
         "rules_flutter/flutter/tests/*macho*",
         "rules_flutter/flutter/tests/*plist*"
       ]

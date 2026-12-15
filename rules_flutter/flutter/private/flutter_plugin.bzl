@@ -256,7 +256,6 @@ def _collect_extra_apple_libraries(libs, platform, package_name, attr_name):
             files = lib[DefaultInfo].files,
             sdk_frameworks = tuple(info.sdk_frameworks) if info != None else (),
             sdk_dylibs = tuple(info.sdk_dylibs) if info != None else (),
-            framework_infos = getattr(info, "framework_infos", depset()),
             # The resource bundles of a model library (a SwiftPM target's `<Package>_<Target>.bundle`),
             # which the spoke's `flutter_apple_plugin_resources` target carries in `macos_libs`/`ios_libs`:
             # the aggregator hands them to the app, which bundles them.

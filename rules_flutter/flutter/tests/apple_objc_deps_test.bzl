@@ -1,20 +1,13 @@
 """Analysis tests for the ObjC target `flutter_apple_plugin_library` emits.
 
 The inner `objc_library` must see the plugin's declared deps, and its
-`objc_copts` must not leak into the Swift compile. A non-empty `objc_copts`
-on the `xtool` backend is refused by name before anything is emitted, so the
-refusal message is pinned directly.
+`objc_copts` must not leak into the Swift compile.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("//flutter:ios.bzl", "flutter_apple_plugin_library")
-load(
-    "//flutter/private:flutter_apple_plugin_library.bzl",
-    "objc_copts_xtool_refusal",
-    "plugin_defines_xtool_refusal",
-)
 
 visibility(["//flutter/tests/..."])
 
@@ -60,22 +53,6 @@ _objc_target_surface_test = unittest.make(
     },
 )
 
-def _objc_copts_xtool_refusal_test_impl(ctx):
-    """The xtool refusal names the plugin target, `objc_copts` and the backend."""
-    env = unittest.begin(ctx)
-    message = objc_copts_xtool_refusal(ctx.attr.plugin_name)
-    asserts.true(env, ctx.attr.plugin_name in message, "the refusal must name the plugin: %s" % message)
-    asserts.true(env, "objc_copts" in message, "the refusal must name objc_copts: %s" % message)
-    asserts.true(env, "xtool" in message, "the refusal must name the xtool backend: %s" % message)
-    return unittest.end(env)
-
-_objc_copts_xtool_refusal_test = unittest.make(
-    _objc_copts_xtool_refusal_test_impl,
-    attrs = {
-        "plugin_name": attr.string(mandatory = True),
-    },
-)
-
 def _plugin_defines_surface_test_impl(ctx):
     """The ObjC compile sees every define; Swift sees only value-less names."""
     env = unittest.begin(ctx)
@@ -95,22 +72,6 @@ _plugin_defines_surface_test = unittest.make(
         "required_objc": attr.string_list(default = []),
         "required_swift": attr.string_list(default = []),
         "swift_copts": attr.string_list(mandatory = True),
-    },
-)
-
-def _plugin_defines_xtool_refusal_test_impl(ctx):
-    """The xtool refusal names the target, `ios_plugin_defines` and the backend."""
-    env = unittest.begin(ctx)
-    message = plugin_defines_xtool_refusal(ctx.attr.plugin_name)
-    asserts.true(env, ctx.attr.plugin_name in message, "the refusal must name the plugin: %s" % message)
-    asserts.true(env, "ios_plugin_defines" in message, "the refusal must name ios_plugin_defines: %s" % message)
-    asserts.true(env, "xtool" in message, "the refusal must name the xtool backend: %s" % message)
-    return unittest.end(env)
-
-_plugin_defines_xtool_refusal_test = unittest.make(
-    _plugin_defines_xtool_refusal_test_impl,
-    attrs = {
-        "plugin_name": attr.string(mandatory = True),
     },
 )
 
@@ -283,29 +244,6 @@ def apple_objc_deps_test_suite(name):
         required_swift = ["-DPLUGIN_FLAG"],
     )
 
-    _plugin_defines_xtool_refusal_test(
-        name = name + "_plugin_defines_xtool_refusal",
-        plugin_name = name + "_plugin_defines_xtool",
-    )
-
-    # An empty objc_copts on xtool is accepted: this target would fail the
-    # package load otherwise.
-    flutter_apple_plugin_library(
-        name = name + "_xtool_empty_objc_copts",
-        srcs = [name + "_Sample.m"],
-        module_name = "apple_objc_deps_xtool",
-        platform = "ios",
-        deps = [":" + name + "_sample_headers"],
-        objc_copts = [],
-        backend = "xtool",
-        tags = ["manual"],
-    )
-
-    _objc_copts_xtool_refusal_test(
-        name = name + "_xtool_objc_copts_refusal",
-        plugin_name = name + "_xtool_objc_copts",
-    )
-
     native.test_suite(
         name = name,
         tests = [
@@ -314,7 +252,5 @@ def apple_objc_deps_test_suite(name):
             ":" + name + "_plugin_defines_objc_surface",
             ":" + name + "_plugin_defines_mixed_surface",
             ":" + name + "_plugin_defines_flag_surface",
-            ":" + name + "_plugin_defines_xtool_refusal",
-            ":" + name + "_xtool_objc_copts_refusal",
         ],
     )

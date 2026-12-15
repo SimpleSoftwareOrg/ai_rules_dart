@@ -288,7 +288,7 @@ String _testTmpDir() {
 /// when staging it as a test input (a link to a directory arrives as a real
 /// directory), so the test extracts the deterministic `App.framework.zip`
 /// exactly as every other consumer (codesign input staging, the .app
-/// assembler, the xtool packager) does, then asserts real `test -L` links.
+/// assembler) does, then asserts real `test -L` links.
 void _extractZip(Map<String, _ZipCentralEntry> entries, Directory destDir) {
   final List<String> names = entries.keys.toList()..sort();
   for (final name in names) {
@@ -439,55 +439,5 @@ void main() {
         },
       );
     }
-  });
-
-  group('macOS .app.zip bundle framework layout', () {
-    test('e2e_macos_app.app.zip embeds versioned App.framework and FlutterMacOS.framework', () {
-      final List<FileSystemEntity> appZips = _findRunfileEntities(
-        (p) => p.endsWith('/macos_test_e2e_macos_app.app.zip'),
-      );
-      expect(appZips, isNotEmpty);
-      final Map<String, _ZipCentralEntry> entries = _readZip(
-        File(appZips.first.path),
-      );
-
-      _assertFrameworkZipLayout(
-        entries,
-        prefix:
-            'macos_test_e2e_macos_app.app/Contents/Frameworks/App.framework/',
-        binaryName: 'App',
-      );
-      _assertFrameworkZipLayout(
-        entries,
-        prefix: 'macos_test_e2e_macos_app.app/Contents/Frameworks/FlutterMacOS.framework/',
-        binaryName: 'FlutterMacOS',
-      );
-    });
-
-    test('xtool macOS bundles built under different staging roots with certificate_password_env=TMPDIR are byte-identical', () {
-      final List<FileSystemEntity> zipAEntities = _findRunfileEntities(
-        (p) => p.endsWith('/macos_test_fake_xtool_macos_bundle.app.zip'),
-      );
-      final List<FileSystemEntity> zipBEntities = _findRunfileEntities(
-        (p) => p.endsWith('/macos_test_fake_xtool_macos_bundle_alt.app.zip'),
-      );
-      expect(zipAEntities, isNotEmpty);
-      expect(zipBEntities, isNotEmpty);
-
-      final fileA = File(zipAEntities.first.path);
-      final fileB = File(zipBEntities.first.path);
-      final Uint8List bytesA = fileA.readAsBytesSync();
-      final Uint8List bytesB = fileB.readAsBytesSync();
-      expect(bytesA, equals(bytesB));
-
-      final Map<String, _ZipCentralEntry> entriesA = _readZip(fileA);
-      final _ZipCentralEntry? codeRes =
-          entriesA['Runner.app/Contents/_CodeSignature/CodeResources'];
-      expect(codeRes, isNotNull);
-      expect(
-        utf8.decode(codeRes!.decodeBytes()),
-        equals('pw=\ntmpdir=\ntest_tmpdir=\n'),
-      );
-    });
   });
 }

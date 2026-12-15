@@ -64,7 +64,6 @@ load("//flutter/private:swiftpm_swift_version.bzl", "flutter_swiftpm_checks", "f
 load("//flutter/private:toolchain_selection.bzl", "select_toolchain_source")
 load("//flutter/private:tools_pin.bzl", "asset_tool_pin_json", "parse_tools_pin", "tools_pin_label_problem", "tools_pin_version_problem")
 load("//flutter/private:versions.bzl", "custom_engine_base_url", "custom_source_url", "flutter_source_sha256", "merge_custom_versions", "unknown_version_message")
-load("//flutter/private:xtool_darwin_sdk_repo.bzl", "resolve_darwin_sdk_from_modules")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model", "locked_plugin_versions", "plugin_version_problems")
 load(":repositories.bzl", "flutter_register_toolchains")
 
@@ -220,73 +219,6 @@ _flutter_plugin_overlays = tag_class(
           "dependency's roots never reach the root's hubs or another " +
           "module's hubs.",
 )
-
-_flutter_darwin_sdk = tag_class(
-    doc = (
-        "Root-module-only configuration for the opt-in xtool Darwin SDK (`@flutter_xtool_darwin_sdk`). " +
-        "Specify either `url` + `sha256` (hermetic) or `path` (local, non-hermetic). " +
-        "IMPORTANT (Apple SDK licensing): `rules_flutter` never downloads or bundles an Apple SDK by default " +
-        "(`url` and `path` both default to `\"\"`). Users must obtain and supply their own `darwin.artifactbundle` " +
-        "(`iPhoneOS.sdk`, `iPhoneSimulator.sdk`, `MacOSX.sdk`) in compliance with the Apple Xcode and Apple SDKs Agreement."
-    ),
-    attrs = {
-        "path": attr.string(
-            doc = "Optional local filesystem path to a user-supplied `darwin.artifactbundle` for the xtool backend (local, non-hermetic; mutually exclusive with `url`). Subject to Apple's SDK licensing terms.",
-            default = "",
-        ),
-        "url": attr.string(
-            doc = "Optional URL to download a user-supplied `darwin.artifactbundle` archive for the xtool backend (hermetic; requires `sha256` and is mutually exclusive with `path`). No default URL is provided; users must supply their own SDK under Apple's terms.",
-            default = "",
-        ),
-        "sha256": attr.string(
-            doc = "Required SHA-256 checksum when `url` is specified.",
-            default = "",
-        ),
-        "swift_toolchain_path": attr.string(
-            doc = "Optional local path to the Linux Swift toolchain root directory (local, non-hermetic).",
-            default = "",
-        ),
-    },
-)
-
-# Exec-host pairs the xtool repo can symlink a hermetic LLVM tree for, in a
-# fixed order shared with the repo rule (index = 2 * is_macos + is_x86_64).
-_LLVM_TOOL_EXECS = (
-    ("linux", "aarch64"),
-    ("linux", "x86_64"),
-    ("macos", "aarch64"),
-    ("macos", "x86_64"),
-)
-
-def _llvm_tool_repos_for_modules(*, modules, sdk_configured):
-    """Apparent names of llvm's per-host prebuilt-toolchain repos.
-
-    The names (`llvm-toolchain-minimal-<os>-<cpu>`) are imported into
-    rules_flutter's own repo mapping by this module's `use_repo` on llvm's
-    toolchain extension, so the xtool repo rule resolves them there — plain
-    strings cross the extension boundary because a `Label(...)` built in an
-    extension implementation cannot see them. The xtool repo only resolves
-    (fetches) the entry matching the exec host, and only when the returned
-    list is non-empty. The list is non-empty exactly when LLVM may be
-    linked: the root module opted into a Darwin SDK, or this evaluation runs
-    for rules_flutter itself (whose hermetic-LLVM script tests assert the
-    linkage with no SDK configured). Plain consumers get `[]`: no LLVM label
-    is ever built for them, so no LLVM repository is fetched.
-    Same host mapping as `resource_dir_arg` in `@llvm//toolchain:selects.bzl`.
-    """
-    self_root = False
-    for mod in modules:
-        if mod.is_root and mod.name == "ai_rules_flutter":
-            self_root = True
-            break
-    if not sdk_configured and not self_root:
-        return []
-    names = []
-    for (exec_os, exec_cpu) in _LLVM_TOOL_EXECS:
-        os_part = "darwin" if exec_os == "macos" else exec_os
-        cpu_part = "amd64" if exec_cpu == "x86_64" else "arm64"
-        names.append("llvm-toolchain-minimal-%s-%s" % (os_part, cpu_part))
-    return names
 
 def _collect_custom_tags(modules):
     """Collects `flutter.version` tags as structs for version-table merging."""
@@ -497,17 +429,12 @@ def _collect_registrations(modules):
             ))
     return registrations
 
-def _register_local_toolchain(name, local_path, lock_flutter_constraints, darwin_sdk, llvm_tool_repos, tools_pin = None):
+def _register_local_toolchain(name, local_path, lock_flutter_constraints, tools_pin = None):
     """Registers one local-SDK toolchain and its asset tool repo."""
     flutter_register_toolchains(
         name = name,
         local_path = local_path,
         flutter_constraints = lock_flutter_constraints,
-        darwin_sdk_path = darwin_sdk.path,
-        darwin_sdk_url = darwin_sdk.url,
-        darwin_sdk_sha256 = darwin_sdk.sha256,
-        darwin_sdk_swift_toolchain_path = darwin_sdk.swift_toolchain_path,
-        darwin_sdk_llvm_tool_repos = llvm_tool_repos,
         module_compiler_pin = _module_compiler_pin(name, tools_pin),
     )
     flutter_assets_tool_repo(
@@ -524,7 +451,7 @@ def _register_local_toolchain(name, local_path, lock_flutter_constraints, darwin
     )
     return struct(version = "", local_path = local_path, source_label = "")
 
-def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_repos, prebuilt_tools, tools_pin = None):
+def _register_download_toolchain(name, selected, merged, prebuilt_tools, tools_pin = None):
     """Registers one downloaded toolchain and its asset tool repo."""
     if selected not in merged.versions:
         fail(unknown_version_message(selected))
@@ -540,11 +467,6 @@ def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_r
         engine_base_url = custom_engine_base_url(selected, merged.engine_base_urls),
         source_url = version_source_url,
         source_strip_prefix = source_strip_prefix(selected, version_source_url),
-        darwin_sdk_path = darwin_sdk.path,
-        darwin_sdk_url = darwin_sdk.url,
-        darwin_sdk_sha256 = darwin_sdk.sha256,
-        darwin_sdk_swift_toolchain_path = darwin_sdk.swift_toolchain_path,
-        darwin_sdk_llvm_tool_repos = llvm_tool_repos,
         prebuilt_tools = prebuilt_tools,
         module_compiler_pin = _module_compiler_pin(name, tools_pin),
     )
@@ -567,7 +489,7 @@ def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_r
     )
     return struct(version = selected, local_path = "", source_label = source_label)
 
-def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, darwin_sdk, version_pins = {}):
+def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, version_pins = {}):
     """Registers every requested toolchain; returns name → selected info."""
     sources = {}
     for name, requests in registrations.items():
@@ -587,17 +509,11 @@ def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_con
     )
     selected_info = {}
     for name, source in sources.items():
-        llvm_tool_repos = _llvm_tool_repos_for_modules(
-            modules = module_ctx.modules,
-            sdk_configured = darwin_sdk.configured,
-        )
         if source.local_path:
             selected_info[name] = _register_local_toolchain(
                 name,
                 source.local_path,
                 lock_flutter_constraints,
-                darwin_sdk,
-                llvm_tool_repos,
                 _local_tools_pin(module_ctx, name, registrations[name]),
             )
             continue
@@ -605,8 +521,6 @@ def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_con
             name,
             source.version,
             merged,
-            darwin_sdk,
-            llvm_tool_repos,
             prebuilt.get(source.version, {}),
             version_pins.get(source.version),
         )
@@ -1333,7 +1247,6 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
 def _toolchain_extension(module_ctx):
     pub_yaml, first_locks = _read_pub_yaml(module_ctx)
     checks_by_model = _declare_swiftpm_model_repos(module_ctx, pub_yaml)
-    darwin_sdk = resolve_darwin_sdk_from_modules(module_ctx.modules)
 
     # Custom versions first: every later lookup resolves against the merged
     # tables, so a custom release behaves exactly like a stock one.
@@ -1348,7 +1261,7 @@ def _toolchain_extension(module_ctx):
     lock_flutter_constraints = _collect_lock_floors(module_ctx, pub_yaml)
 
     registrations = _collect_registrations(module_ctx.modules)
-    selected_info = _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, darwin_sdk, version_pins)
+    selected_info = _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, version_pins)
 
     # Collect user-supplied overlay roots from `flutter.plugin_overlays(...)`
     # tags. Each hub consults the root module's roots first, then its own
@@ -1393,7 +1306,6 @@ flutter = module_extension(
         "pub": flutter_pub_tag,
         "plugin_overlays": _flutter_plugin_overlays,
         "swiftpm_model": _flutter_swiftpm_model,
-        "darwin_sdk": _flutter_darwin_sdk,
     },
     doc = "Installs a Flutter SDK toolchain and optionally resolves pub dependencies including Flutter SDK packages.",
 )

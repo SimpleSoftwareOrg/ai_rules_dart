@@ -135,31 +135,14 @@ def _block(text, name):
     tail = text.partition(marker)[2]
     return tail.partition("\n)")[0] if tail else ""
 
-def _assert_xtool_frameworks(env):
-    """A podspec with defines and frameworks gives `_xtool` the frameworks and no defines."""
+def _assert_frameworks(env):
+    """A podspec with defines and frameworks gives the library both."""
     podspec = struct(frameworks = ["UIKit"], weak_frameworks = [], libraries = [], defines = ["A=1"])
     base = apple_plugin_targets("p", ["ios/Classes"], [], "ios")
     spliced = splice_apple_podspec_link_settings(base, "p", struct(ios_podspec = podspec, macos_podspec = None))
-    xtool = _block(spliced, "p_apple_ios_xtool")
-    asserts.true(env, 'sdk_frameworks = ["UIKit"],' in xtool, xtool)
-    asserts.false(env, "plugin_defines" in xtool, xtool)
     apple = _block(spliced, "p_apple_ios")
     asserts.true(env, 'sdk_frameworks = ["UIKit"],' in apple, apple)
     asserts.true(env, 'plugin_defines = ["A=1"],' in apple, apple)
-
-def _assert_xtool_no_refusal_trigger(env):
-    """A generated `_xtool` block built from a podspec with defines carries no `plugin_defines`."""
-    for platform in ("ios", "macos"):
-        podspec = _podspec(["A=1", "B=2"])
-        apple = struct(
-            ios_podspec = podspec if platform == "ios" else None,
-            macos_podspec = podspec if platform == "macos" else None,
-        )
-        base = apple_plugin_targets("p", [platform + "/Classes"], [], platform)
-        text = splice_apple_podspec_link_settings(base, "p", apple)
-        xtool = _block(text, "p_apple_%s_xtool" % platform)
-        asserts.true(env, xtool != "", text)
-        asserts.false(env, "plugin_defines" in xtool, xtool)
 
 def _splice_test_impl(ctx):
     """Podspec defines splice into one `plugin_defines`; user entries override."""
@@ -169,7 +152,6 @@ def _splice_test_impl(ctx):
     spliced = splice_apple_podspec_link_settings(base, "p", podspec_apple)
     asserts.equals(env, 1, spliced.count('    plugin_defines = ["A=1", "B=2"],'))
     asserts.equals(env, 1, spliced.count("plugin_defines = "))
-    asserts.false(env, "plugin_defines" in _block(spliced, "p_apple_ios_xtool"), spliced)
     asserts.true(env, "plugin_defines" in _block(spliced, "p_apple_ios"), spliced)
 
     none_apple = struct(ios_podspec = _podspec([]), macos_podspec = None)
@@ -177,13 +159,9 @@ def _splice_test_impl(ctx):
 
     user = apple_plugin_targets("p", ["ios/Classes"], [], "ios", ['B="x y"', "C"])
     merged = splice_apple_podspec_link_settings(user, "p", podspec_apple)
-    asserts.equals(env, 2, merged.count("plugin_defines = "))
+    asserts.equals(env, 1, merged.count("plugin_defines = "))
     asserts.equals(env, 1, merged.count('    plugin_defines = ["A=1", "B=\\"x y\\"", "C"],'))
-
-    # The user's own value still reaches the xtool target untouched (its refusal applies).
-    asserts.true(env, '    plugin_defines = ["B=\\"x y\\"", "C"],' in _block(merged, "p_apple_ios_xtool"), merged)
-    _assert_xtool_frameworks(env)
-    _assert_xtool_no_refusal_trigger(env)
+    _assert_frameworks(env)
     return unittest.end(env)
 
 _splice_test = unittest.make(_splice_test_impl)

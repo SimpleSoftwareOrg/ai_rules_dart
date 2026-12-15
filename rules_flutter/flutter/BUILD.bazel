@@ -278,7 +278,6 @@ bzl_library(
         "//flutter/private:toolchain_selection",
         "//flutter/private:tools_pin",
         "//flutter/private:versions",
-        "//flutter/private:xtool_darwin_sdk_repo",
         "//flutter/private/swiftpm_model:validate",
         "@rules_dart//dart:repositories",
         "@rules_dart//dart/pub:extensions",
@@ -294,6 +293,7 @@ bzl_library(
     srcs = ["ios.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//flutter/private:apple_backend",
         "//flutter/private:apple_pin",
         "//flutter/private:constants",
         "//flutter/private:debug_build",
@@ -304,7 +304,6 @@ bzl_library(
         "//flutter/private:flutter_ios_registrant",
         "//flutter/private:flutter_ios_xcframework",
         "//flutter/private:flutter_plist_merge",
-        "//flutter/private:flutter_xtool_bundle",
         "//flutter/private:ios_app",
         "//flutter/private:ios_sim_debug",
         "//flutter/private:swiftpm_pin",
@@ -333,6 +332,7 @@ bzl_library(
     srcs = ["macos.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//flutter/private:apple_backend",
         "//flutter/private:constants",
         "//flutter/private:flutter_apple_plugin_library",
         "//flutter/private:flutter_apple_plugins_aggregator",
@@ -340,7 +340,6 @@ bzl_library(
         "//flutter/private:flutter_macos_application",
         "//flutter/private:flutter_macos_registrant",
         "//flutter/private:flutter_plist_merge",
-        "//flutter/private:flutter_xtool_bundle",
         "//flutter/private:macos_app",
         "@bazel_skylib//rules:expand_template",
         "@rules_swift//swift",
@@ -388,7 +387,6 @@ bzl_library(
         "//flutter/private:prebuilt_tools",
         "//flutter/private:toolchains_repo",
         "//flutter/private:versions",
-        "//flutter/private:xtool_darwin_sdk_repo",
     ],
 )
 
@@ -403,7 +401,6 @@ bzl_library(
         "//flutter/private:sdk_lines",
         "//flutter/private:validation",
         "//flutter/private:versions",
-        "//flutter/private:xtool_darwin_sdk_repo",
     ],
 )
 

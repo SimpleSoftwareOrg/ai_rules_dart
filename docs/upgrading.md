@@ -53,6 +53,27 @@ Do these in order, from the workspace root. Skip a step that names something you
 One entry per breaking change, newest first. Each names the release, who is affected, the change before and after
 as code, and a `buildozer` command when one makes the change.
 
+### 1.0.0: The `xtool` backend is removed (rules_flutter)
+
+**Who is affected:** builds that target iOS or macOS on Linux with `xtool`, pass `backend = "xtool"` or
+xtool signing attributes, set `--@rules_flutter//flutter/settings:apple_backend=xtool`, call
+`flutter.darwin_sdk(...)`, or load `flutter_darwin_xcframework_import`, `flutter_xtool_ios_bundle`,
+or `flutter_xtool_macos_bundle` (#884).
+
+**What to do:** build iOS and macOS apps on a Mac with the default backend, `rules_apple`. Delete
+these from your build:
+
+- `backend = "xtool"` on `flutter_ios_app`, `flutter_macos_app`, the engines, the runner libraries,
+  and `flutter_apple_plugin_library`.
+- The signing attributes `zsign`, `certificate`, `certificate_password`, `certificate_password_env`,
+  and `certificate_password_file`.
+- `--@rules_flutter//flutter/settings:apple_backend=xtool`.
+- Any `flutter.darwin_sdk(...)` tag in `MODULE.bazel`.
+
+Replace `flutter_darwin_xcframework_import` with `flutter_apple_xcframework_import`. Replace
+`flutter_xtool_ios_bundle` and `flutter_xtool_macos_bundle` with `flutter_ios_app` and
+`flutter_macos_app`. An unsigned iOS device bundle has no replacement.
+
 ### Unreleased: Android native code on the Dart side must target at most the app's `minSdk` (rules_flutter)
 
 **Who is affected:** Android apps (`flutter_android_app`) whose Dart side packages native libraries

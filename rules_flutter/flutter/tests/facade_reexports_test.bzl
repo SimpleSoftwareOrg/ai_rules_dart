@@ -21,13 +21,7 @@ load(
     "flutter_patched_sdk_product_repo",
     "flutter_sky_engine_repo",
 )
-load(
-    "//flutter:toolchain.bzl",
-    "flutter_sdk_binary",
-    "xtool_darwin_cc_toolchain_config",
-    "xtool_darwin_sdk_status",
-    "xtool_darwin_sdk_target",
-)
+load("//flutter:toolchain.bzl", "flutter_sdk_binary")
 load(
     "//flutter:utils.bzl",
     "flutter_pub_scc_member_target",
@@ -38,7 +32,6 @@ load("//flutter/private:flutter_pub_apple.bzl", "apple_plugin_targets")
 load("//flutter/private:flutter_pub_apple_local_targets.bzl", "with_apple_local_targets")
 load("//flutter/private:flutter_pub_package_helpers.bzl", "make_flutter_test_package_bzl_content")
 load("//flutter/private:flutter_pub_scc_build.bzl", "make_scc_merged_spoke_build_content")
-load("//flutter/private:xtool_darwin_sdk_repo.bzl", "generate_xtool_darwin_sdk_build")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -63,12 +56,9 @@ def _apple_facades_test_impl(ctx):
     return unittest.end(env)
 
 def _toolchain_facade_test_impl(ctx):
-    """Asserts SDK binary and xtool Darwin SDK rules are exported on `//flutter:toolchain.bzl`."""
+    """Asserts the SDK binary rule is exported on `//flutter:toolchain.bzl`."""
     env = unittest.begin(ctx)
     asserts.true(env, flutter_sdk_binary != None)
-    asserts.true(env, xtool_darwin_cc_toolchain_config != None)
-    asserts.true(env, xtool_darwin_sdk_status != None)
-    asserts.true(env, xtool_darwin_sdk_target != None)
     return unittest.end(env)
 
 def _utils_and_repositories_facade_test_impl(ctx):
@@ -114,10 +104,6 @@ def _generated_test_package_loads_test_impl(ctx):
 def _generated_repo_loads_test_impl(ctx):
     """Asserts generated external-repository BUILD templates emit public facade loads."""
     env = unittest.begin(ctx)
-    xtool_build = generate_xtool_darwin_sdk_build(sdk_available = False)
-    asserts.true(env, "@rules_flutter//flutter:toolchain.bzl" in xtool_build, xtool_build)
-    asserts.true(env, "flutter/private:" not in xtool_build, xtool_build)
-
     scc_build = make_scc_merged_spoke_build_content("hub__scc__a__b", ["a", "b"], [])
     asserts.true(env, "@rules_flutter//flutter:utils.bzl" in scc_build, scc_build)
     asserts.true(env, "flutter/private:" not in scc_build, scc_build)
@@ -126,7 +112,6 @@ def _generated_repo_loads_test_impl(ctx):
     local_rendered = struct(
         ok = True,
         labels = [":p_apple_ios__local"],
-        xtool_files = [],
         text = 'flutter_apple_plugin_objc_library(\n    name = "p_apple_ios__local",\n)\n',
     )
     apple_patched = with_apple_local_targets(apple_base, "p", "ios", local_rendered)

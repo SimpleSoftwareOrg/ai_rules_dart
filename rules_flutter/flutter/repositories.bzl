@@ -50,7 +50,6 @@ load("//flutter/private:linux_headless_runtime_repo.bzl", "linux_headless_runtim
 load("//flutter/private:prebuilt_tools.bzl", "DART_SNAPSHOT_TOOLS", "OPTIONAL_DART_SNAPSHOT_TOOLS")
 load("//flutter/private:toolchains_repo.bzl", "CROSS_COMPILATION_PAIRS", "DESKTOP_CROSS_PAIRS", "HOST_PLATFORMS", "flutter_toolchains_repo")
 load("//flutter/private:versions.bzl", "FLUTTER_VERSIONS", "LINUX_SYSROOT_CHECKSUMS", "flutter_artifact_sha256", "flutter_source_sha256", "unknown_version_message")
-load("//flutter/private:xtool_darwin_sdk_repo.bzl", "validate_darwin_sdk_config", "xtool_darwin_sdk_repo")
 
 visibility("public")
 
@@ -406,11 +405,6 @@ def flutter_register_toolchains(
         source_strip_prefix = "",
         local_path = "",
         flutter_constraints = None,
-        darwin_sdk_path = "",
-        darwin_sdk_url = "",
-        darwin_sdk_sha256 = "",
-        darwin_sdk_swift_toolchain_path = "",
-        darwin_sdk_llvm_tool_repos = None,
         prebuilt_tools = {},
         module_compiler_pin = None):
     """Convenience macro for setting up Flutter SDK repositories.
@@ -455,13 +449,6 @@ def flutter_register_toolchains(
             checked against the local SDK's own version at fetch time. Only
             meaningful with `local_path`; None (the default) means no lock
             constrains this toolchain.
-        darwin_sdk_path: optional local path to xtool darwin.artifactbundle (local, non-hermetic)
-        darwin_sdk_url: optional URL for xtool darwin.artifactbundle archive (hermetic; requires darwin_sdk_sha256)
-        darwin_sdk_sha256: required SHA-256 checksum when darwin_sdk_url is set
-        darwin_sdk_swift_toolchain_path: optional local path to Linux Swift toolchain root (local, non-hermetic)
-        darwin_sdk_llvm_tool_repos: apparent names of llvm's per-host
-            prebuilt-toolchain repos (see the extension); the xtool repo
-            symlinks the entry matching the exec host, or nothing when empty
         prebuilt_tools: host platform → the repository of a release's
             prebuilt tools for `flutter_version` (see
             `//flutter/private:prebuilt_tools.bzl`); a host without one
@@ -472,19 +459,6 @@ def flutter_register_toolchains(
             extension, its Dart version, and what names the pin in a
             message. None without one.
     """
-    validate_darwin_sdk_config(
-        path = darwin_sdk_path,
-        url = darwin_sdk_url,
-        sha256 = darwin_sdk_sha256,
-        swift_toolchain_path = darwin_sdk_swift_toolchain_path,
-    )
-    darwin = struct(
-        path = darwin_sdk_path,
-        url = darwin_sdk_url,
-        sha256 = darwin_sdk_sha256,
-        swift_toolchain_path = darwin_sdk_swift_toolchain_path,
-        llvm_tool_repos = darwin_sdk_llvm_tool_repos,
-    )
     if local_path:
         _fail_on_local_path_conflict(
             flutter_version,
@@ -496,7 +470,7 @@ def flutter_register_toolchains(
             artifact_sha256s,
         )
         _register_local_toolchains(name, local_path, flutter_constraints = flutter_constraints or {}, module_compiler_pin = module_compiler_pin)
-        _register_shared_toolchains(name, darwin)
+        _register_shared_toolchains(name)
         return
     if not flutter_version:
         fail("flutter_register_toolchains: flutter_version is required when local_path is not set.")
@@ -544,7 +518,7 @@ def flutter_register_toolchains(
     _register_download_android_repos(name, flutter_version, engine_revision, engine_base_url, checksums)
     _register_download_ios_macos_repos(name, engine_revision, flutter_version, engine_base_url, checksums)
 
-    _register_shared_toolchains(name, darwin)
+    _register_shared_toolchains(name)
 
 def _register_download_desktop_engine_repos(
         name,
@@ -726,34 +700,15 @@ exports_files(["gen_snapshot_arm64"], visibility = ["//visibility:public"])
         user_repository_name = name,
     )
 
-def _register_shared_toolchains(name, darwin):
+def _register_shared_toolchains(name):
     """Declares the version-independent repositories behind every toolchain.
 
-    Neither the xtool Darwin SDK, the headless test runtimes, nor the
-    toolchains alias repo touches Flutter's bytes, so downloading and local
-    toolchains share them verbatim.
+    Neither the headless test runtimes nor the toolchains alias repo touches
+    Flutter's bytes, so downloading and local toolchains share them verbatim.
 
     Args:
         name: base name for all created repos, like "flutter"
-        darwin: `struct(path, url, sha256, swift_toolchain_path, llvm_tool_repos)`:
-            `path` is the optional local path to xtool darwin.artifactbundle (local, non-hermetic),
-            `url` the optional URL for xtool darwin.artifactbundle archive (hermetic; requires `sha256`),
-            `sha256` the required SHA-256 checksum when `url` is set,
-            `swift_toolchain_path` the optional local path to Linux Swift toolchain root (local, non-hermetic),
-            `llvm_tool_repos` the apparent names of llvm's per-host
-            prebuilt-toolchain repos (see the extension); the xtool repo
-            symlinks the entry matching the exec host, or nothing when empty
     """
-
-    # xtool Darwin SDK and Linux -> Darwin C++/Swift cross-toolchains repo.
-    xtool_darwin_sdk_repo(
-        name = name + "_xtool_darwin_sdk",
-        path = darwin.path,
-        url = darwin.url,
-        sha256 = darwin.sha256,
-        swift_toolchain_path = darwin.swift_toolchain_path,
-        llvm_tool_repos = darwin.llvm_tool_repos or [],
-    )
 
     # Hermetic Chrome for Testing headless shell and runtime libraries (lazy —
     # only fetched when a web flutter_integration_test is built).
