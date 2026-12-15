@@ -6,7 +6,7 @@
 #   every worker timing line, the session folders in the temp dir and the analyzer workers' open files.
 # sd: the session folders (AnalysisSessions.projectDir): 200 one-file packages + 40 tests: cold lint, API edits, -c opt,
 #   shutdown, edit after restart, a second small workspace: folders, lock files, symlinks, du, open fds per worker.
-PART=app  # app now, sd in the next run
+PART=sd  # app ran in run firstedit
 export LAB="$HEAD/.optlab/app" SMOKE_LIMIT=400 SECTION_LIMIT=1100
 . "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ
 T=(--worker_extra_flag=DartAnalyzerSummary=--worker-timing --worker_extra_flag=DartAnalyze=--worker-timing
@@ -37,11 +37,17 @@ step() {
   python3 - "$RUNNER_TEMP/marks" "$o" <<'P' | tee -a "$GITHUB_STEP_SUMMARY"
 import glob, re, sys
 marks = dict(l.rsplit(" ", 1) for l in open(sys.argv[1]).read().splitlines() if l.strip())
+import collections, os
+agg = collections.Counter()
 for f in sorted(glob.glob(sys.argv[2] + "/bazel-workers/worker-*.log")):
     h = open(f, errors="replace"); h.seek(int(marks.get(f, 0)))
     for line in h.read().splitlines():
         if ": timing " in line:
-            mn = re.search(r"worker-(\d+)-(\w+)\.log", f); print(f"    - {mn.group(2)}#{mn.group(1)}: {line.split(': timing ', 1)[1][:420]}")
+            mn = re.search(r"worker-(\d+)-(\w+)\.log", f)
+            if os.environ.get("AGG"):
+                fa = dict(re.findall(r" (mode|session|reopen|replay)=(\S+)", line)); agg[(mn.group(2), fa.get("mode", "?"), "session=" + fa.get("session", "-"), "reopen=" + fa.get("reopen", "-"), "replay=" + fa.get("replay", "-"))] += 1
+            else: print(f"    - {mn.group(2)}#{mn.group(1)}: {line.split(': timing ', 1)[1][:420]}")
+for k, n in sorted(agg.items()): print(f"    - {n} x {' '.join(k)}")
 P
 }
 edit() { python3 - "$1" "$2" <<'P'
@@ -52,10 +58,10 @@ P
 }
 setup() {
   python3 -m py_compile "$HEAD/.optlab/phase.py"
-  cp "$BASE/rules_dart/.bazelversion" "$BASE/rules_dart/tools/.bazelversion"
+  if [ "$PART" = app ]; then cp "$BASE/rules_dart/.bazelversion" "$BASE/rules_dart/tools/.bazelversion"
   (cd "$BASE/rules_dart/tools"; last 1 bazel --output_base="$RUNNER_TEMP/tooling" run --noshow_progress //perf:bench -- generate --profile=app61k --repo="$BASE" --out="$WS/app"; bazel --output_base="$RUNNER_TEMP/tooling" shutdown)
   echo "import $BASE/rules_dart/dart/consumer_big_module.bazelrc" >> "$WS/app/.bazelrc"; grep -c "$BASE" "$WS/app/MODULE.bazel"
-  ls "$WS/app/pkgs/api_models/lib/src/d0/f0.dart"
+  ls "$WS/app/pkgs/api_models/lib/src/d0/f0.dart"; fi
   python3 "$HEAD/.optlab/gen_l1.py" "$WS/sd" "$BASE/rules_dart" --layers 10 --tests 40
   python3 "$HEAD/.optlab/gen_l1.py" "$WS/sd2" "$BASE/rules_dart" --layers 1
 }
@@ -77,7 +83,7 @@ app() {
   tmpstat "end of app"; (cd "$w"; $BZ shutdown)
 }
 sd() {
-  local w="$WS/sd" C=(--disk_cache="$RUNNER_TEMP/sd.cache") i
+  export AGG=1; local w="$WS/sd" C=(--disk_cache="$RUNNER_TEMP/sd.cache") i
   export TARGETS="//..."
   tmpstat "sd: before"
   step "$w" sd-cold-lint "${C[@]}"; tmpstat "sd: after the cold lint"
