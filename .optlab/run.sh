@@ -8,7 +8,10 @@
 # how many classes are left to verify at run time), and the cold start (`am start -W -S`, TotalTime) in alternating blocks.
 # Round 2 (round 1: C made no stubs, so the hypothesis is false): B = A + stock's classes5.dex (its 777 global synthetics:
 # 769 android.* stubs, RecordTag, DesugarVarHandle ...) as classes3.dex; A2 = A re-aligned and re-signed the same way. API 24:
-# class status of A2 and B, then 3 alternating blocks of 5 cold starts each.
+# class status of A2 and B, then 3 alternating blocks of 5 cold starts each. B started 38 ms faster (1053 vs 1091 ms, p 0.017).
+# Round 4: C = this branch: D8 (dex and merge) with setEnableExperimentalMissingLibraryApiModeling(true), as Release.java
+# sets for R8, and every library dexed against android.jar: does D8 then write stock's stubs? A vs C on API 24, the block
+# order alternating (A C, C A, A C, C A).
 set -uo pipefail
 . "$HEAD/.optlab/sections.sh"
 L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O"
@@ -42,9 +45,9 @@ s_build() {
 }
 classes() {
   local x; x=$(ls "$SDK"/platforms/android-36/data/api-versions.xml "$SDK"/platform-tools/api/api-versions.xml 2> /dev/null | head -1)
-  local args=("S=$O/S.apk"); [ -f "$O/A.apk" ] && args+=("A=$O/A.apk"); [ -f "$O/C.apk" ] && args+=("C=$O/C.apk")
+  local args=("A=$O/A.apk" "C=$O/C.apk")
   python3 "$L/dexcls.py" "$x" "${args[@]}" | tee "$O/classes.md"
-  "$BT/aapt2" dump badging "$O/S.apk" | grep -E "^package|launchable|sdkVersion" || true
+  unzip -l "$O/C.apk" | grep '\.dex' || true
 }
 
 mkb() { # A2 and B: same zip writer, alignment and key
@@ -124,9 +127,12 @@ launches() { # TAG N: cold starts
 }
 emu() {
   boot
-  local v; for v in A2 B; do install "$v" && oat "$v"; done
+  local v; for v in A C; do install "$v" && oat "$v"; done
   # warm-up of the device, then alternating blocks of 5 cold starts (a block per install; the odex is rebuilt each time)
-  local r; for r in 1 2 3; do for v in A2 B; do install "$v" && launches "$v" 5; done; done
+  local r; for r in 1 2 3 4; do
+    if [ $((r % 2)) = 1 ]; then v="A C"; else v="C A"; fi
+    local x; for x in $v; do install "$x" && launches "$x" 5; done
+  done
   python3 - "$O/starts.txt" <<'Q'
 import collections, statistics, sys
 d = collections.defaultdict(list)
@@ -141,7 +147,7 @@ Q
 
 smoke check
 section a_build a_build
-section s_build s_build
-section mkb mkb a_build s_build
-section emu emu mkb
+section c_build c_build
+section classes classes a_build c_build
+section emu emu a_build c_build
 finish

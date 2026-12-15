@@ -100,6 +100,7 @@ final class Dexing {
     b.setProgramConsumer(out);
     b.setIncludeClassesChecksum(debug);
     AndroidTool.optionalSetter(b, "setEnableVerboseSyntheticNames", true);
+    if (!AndroidTool.optionalSetter(b, "setEnableExperimentalMissingLibraryApiModeling", true)) throw new IllegalStateException("optlab: no api modeling setter");
     if (debug) b.addAssertionsConfiguration(AssertionsConfiguration.Builder::compileTimeEnableAllAssertions);
     b.setGlobalSyntheticsConsumer(new GlobalSyntheticsConsumer() {
       @Override
@@ -154,6 +155,7 @@ final class Dexing {
     }
     if (inputs > 0 || !globals.isEmpty()) {
       b.addGlobalSyntheticsFiles(globals);
+      if (!AndroidTool.optionalSetter(b, "setEnableExperimentalMissingLibraryApiModeling", true)) throw new IllegalStateException("optlab: no api modeling setter");
       if (a.has("--lib")) b.addLibraryFiles(Paths.get(a.one("--lib")));
       // Native multidex: AGP merges for API 21 at least.
       b.setMinApiLevel(Math.max(21, Integer.parseInt(a.one("--min-api"))));
