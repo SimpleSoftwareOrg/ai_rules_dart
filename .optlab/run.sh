@@ -1,40 +1,40 @@
 #!/usr/bin/env bash
-# The defines of a module compile in its closure file, unread by a module that reads no define (B), against main (A).
-export LAB="$HEAD/.optlab" SMOKE_LIMIT=600 SECTION_LIMIT=900
-. "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ; D='--@rules_dart//dart:extra_dart_defines=N=$RANDOM$RANDOM'
-n() { python3 - "$1" "$2" <<'P' | tee -a "$GITHUB_STEP_SUMMARY"
-import collections, json, sys
-t = open(sys.argv[1]).read(); d = json.JSONDecoder(); i = 0; c = collections.Counter()
-while t[i:].strip():
-    while t[i].isspace(): i += 1
-    e, i = d.raw_decode(t, i); c[e.get("mnemonic")] += 1
-print(f"- {sys.argv[2]}: " + (", ".join(f"{m} {n}" for m, n in c.most_common()) or "no spawn"))
-P
-}
-X='--@rules_dart//dart:extra_dart_defines'; b() { echo "cd $WS/$1 && $BZ build ${*:2}"; }
-reads() { # a library that reads MODE, one whose const depends on it, and a test that fails unless it sees the value
-  python3 - "$WS/$1" <<'P'
-import sys
-w = sys.argv[1]
-for f, t in (("l0/p0_1/lib/x.dart", "\nconst mode = String.fromEnvironment('MODE', defaultValue: 'none');\n"), ("l1/p1_1/lib/x.dart", "")):
-    s = open(f"{w}/{f}").read()
-    if not t: i = s.index(" as p0_1;"); t = "\nconst seen = 'mode is ${p0_1.mode}';\n"
-    open(f"{w}/{f}", "w").write(s + t)
-P
-}
-sums() { (cd "$WS/$1"; find -L bazel-out/*/bin/l*/ bazel-out/*/bin/bin -type f \( -path '*.kmod/*' -o -path '*.koutline/*' -o -path '*.klib/*' -o -name '*.dill' \) | sort | xargs sha256sum > "$OUT/$1$2.sha"); }
-define() { (cd "$WS/$1"; last 3 $BZ build --execution_log_json_file="$RUNNER_TEMP/x.json" $3 //...); n "$RUNNER_TEMP/x.json" "$1, $2"; }
-steps() { for s in A B; do define $1$s "a key nobody reads" "$X=K=1"; sums $1$s .k1; define $1$s "another value of it" "$X=K=2"; define $1$s "MODE, which two libraries see" "$X=MODE=x"; sums $1$s .x
-    define $1$s "another value of MODE" "$X=MODE=y"; sums $1$s .y; define $1$s "dart.vm.product" "$X=dart.vm.product=true"; sums $1$s .p; define $1$s "no define" ""; sums $1$s .0; done
-  for k in k1 x y p 0; do python3 "$LAB/same.py" "after the step $k" "$OUT/$1A.$k.sha" "$OUT/$1B.$k.sha"; done; cmp -s "$OUT/$1B.x.sha" "$OUT/$1B.y.sha" && { echo "MODE changed nothing"; return 1; }; return 0; }
-tiny() { for s in A B; do v=$BASE; [ $s = A ] || v=$HEAD; ws s$s "$v" --layers 3 --files 3 --tests 8 --bin; reads s$s; (cd "$WS/s$s"; last 3 $BZ build //...); done; steps s; for s in A B; do (cd "$WS/s$s"; last 5 $BZ test //...; $BZ shutdown); done; }
-dart() { for s in A B; do v=$BASE; [ $s = A ] || v=$HEAD; ws $s "$v" --layers 15 --files 3 --tests 60 --bin; reads $s; (cd "$WS/$s"; last 3 $BZ build //...); done; steps ""
-  python3 "$AB" --name "another value of a define nobody reads, 300 libraries, 60 tests, 2 binaries" --pairs 6 --warmup 1 --a "$(b A "$X=N=\$RANDOM\$RANDOM" //...)" --b "$(b B "$X=N=\$RANDOM\$RANDOM" //...)"
-  python3 "$AB" --name "another value of a define two libraries see" --pairs 6 --warmup 1 --a "$(b A "$X=MODE=\$RANDOM\$RANDOM" //...)" --b "$(b B "$X=MODE=\$RANDOM\$RANDOM" //...)"
-  python3 "$AB" --name "body edit at the bottom" --pairs 8 --warmup 1 --prep-a "echo '// x' >> $WS/A/l0/p0_0/lib/x.dart" --prep-b "echo '// x' >> $WS/B/l0/p0_0/lib/x.dart" --a "$(b A //...)" --b "$(b B //...)"; for s in A B; do (cd "$WS/$s" && $BZ shutdown); done; }
-tests() { local bad=0; cd "$HEAD/rules_dart"; last 12 $BZ test --keep_going --test_output=errors -- //dart/tests:all //dart/tests/link_modules:all //dart/private/tools:all || bad=1; $BZ shutdown
-  cd "$HEAD/rules_flutter"; last 12 $BZ test --keep_going --test_output=errors -- //flutter/tests:scc_module_test //flutter/tests:kernel_target_modular_test //flutter/tests:native_assets_test //flutter/tests:validation_test //flutter/tests:unused_inputs_test //flutter/tests:registrant_twin_test //flutter/tests:language_version_test //flutter/tests:action_inputs_test || bad=1; $BZ shutdown; return $bad; }
+# The analysis of a target names the summaries it never read as unused inputs (B), against main (A).
+export LAB="$HEAD/.optlab" SMOKE_LIMIT=780 SECTION_LIMIT=700
+. "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ
+X="--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=dart_analyze"
+v() { [ "$1" = A ] && echo "$BASE" || echo "$HEAD"; }
+runs() { grep -h "processes" "$1" | tail -1; }
+tiny() { local a; for a in A B; do ws s$a "$(v $a)" --layers 3 --files 3 --tests 2 --bin
+  python3 "$LAB/edits.py" smoke-$a "$WS/s$a" "$BZ" --lint --only "new public,body of a public"; (cd "$WS/s$a" && $BZ shutdown); done; }
+A() { ws A "$BASE" --layers 10 --files 3 --tests 20 --bin; python3 "$LAB/edits.py" main "$WS/A" "$BZ" --lint --only "$EDITS"; }
+B() { ws B "$HEAD" --layers 10 --files 3 --tests 20 --bin; python3 "$LAB/edits.py" unused-list "$WS/B" "$BZ" --lint --only "$EDITS"; }
+EDITS="doc comment,body of a public,body of a private,new public,new private,const nobody,const one,new file and its,new import of a declared,new dependency in BUILD, imported"; export EDITS
+pairs() { local n; for n in A B; do (cd "$WS/$n" && $BZ shutdown); done
+  python3 "$AB" --name "lint after a new or removed public function in a leaf, 200 libraries" --pairs 12 --warmup 3 --prep-a "python3 $LAB/flip.py $WS/A" --prep-b "python3 $LAB/flip.py $WS/B" --a "cd $WS/A && $BZ build $X //..." --b "cd $WS/B && $BZ build $X //..."; }
+breaks() { # a change that breaks the users of the leaf fails in both arms, with the same findings; a body edit in a user keeps it so
+  local n; for n in A B; do ( cd "$WS/$n"; f=l0/p0_0/lib/x.dart; u=l1/p1_0/lib/x.dart; cp $f $RUNNER_TEMP/f; cp $u $RUNNER_TEMP/u
+    $BZ build $X //... > /dev/null 2>&1
+    sed -i 's/^int f(int x) {/int f(String x) {/; s/_memo\[x\]/_memo[x.length]/g; s/\.id + x;/.id + x.length;/; s/g\([12]\)(x)/g\1(x.length)/g' $f
+    if $BZ build --keep_going $X //... > "$OUT/break-$n.log" 2>&1; then echo "$n: the break was not seen"; tail -50 "$OUT/break-$n.log"; exit 1; fi
+    cp $RUNNER_TEMP/f $f; sed -i 's/  return _memo\[x\] = acc;/  acc += 2;\n  return _memo[x] = acc;/' $u; $BZ build $X //... > /dev/null 2>&1
+    sed -i 's/^int f(int x) {/int f(int x, int y) {/' $f
+    if $BZ build --keep_going $X //... > "$OUT/break2-$n.log" 2>&1; then echo "$n: the second break was not seen"; exit 1; fi
+    cp $RUNNER_TEMP/f $f; cp $RUNNER_TEMP/u $u; last 2 $BZ build $X //...; grep -hoE "^ +(error|warning|info) - .*" "$OUT/break-$n.log" "$OUT/break2-$n.log" | sort > "$OUT/found-$n.txt" ); wc -l "$OUT/found-$n.txt"; done
+  diff "$OUT/found-A.txt" "$OUT/found-B.txt"; [ -s "$OUT/found-A.txt" ]; }
+cold() { local n; for n in A B; do ws c$n "$(v $n)" --layers 5 --files 3; (cd "$WS/$n" && $BZ shutdown); done
+  python3 "$AB" --name "first lint of 100 libraries" --pairs 5 --warmup 1 --prep-a "cd $WS/cA && $BZ clean" --prep-b "cd $WS/cB && $BZ clean" --a "cd $WS/cA && $BZ build $X //..." --b "cd $WS/cB && $BZ build $X //..."; for n in A B; do (cd "$WS/c$n" && $BZ shutdown); done; }
+tests() { cd "$HEAD/rules_dart"; local rc=0 t d
+  $BZ build //dart/private/tools:analysis_cache_test >/dev/null 2>&1 || true; d=$(find -L "$($BZ info output_base 2>/dev/null)/external" -maxdepth 4 -type f -name dart -path '*/bin/dart' 2>/dev/null | head -1); say "- formatter: $d"
+  "$d" format dart/private/tools/analyzer_summary.dart dart/private/tools/analysis_cache_test.dart || true; git diff > "$OUT/format.diff"; cat "$OUT/format.diff" | tee -a "$GITHUB_STEP_SUMMARY"; say "- lines the formatter changed: $(grep -c '^[-+][^-+]' "$OUT/format.diff")"
+  (cd "$BASE/rules_dart" && say "- on main: $($BZ --output_base="$RUNNER_TEMP/obm" build //dart/tests:dart_analysis_test_direct_subject 2>&1 | grep -E 'ERROR|completed|info -' | head -4 | paste -sd' ' -)"; $BZ --output_base="$RUNNER_TEMP/obm" shutdown)
+  t=$($BZ query 'kind(test, //dart/private/tools:all)' 2>/dev/null | grep -iE "analy|worker"; $BZ query 'kind(test, //dart/tests:all)' 2>/dev/null | grep -iE "analy|lint|summary|format" | grep -v dart_analysis_test_direct)
+  $BZ test --keep_going --test_output=errors -- $t > "$OUT/tests.log" 2>&1 || rc=$?; grep -E "PASSED|FAILED|NO STATUS|Executed|ERROR" "$OUT/tests.log" || true; [ $rc = 0 ] || tail -n 250 "$OUT/tests.log"; $BZ shutdown; return $rc; }
 smoke tiny
+section main A
+section list B
 section tests tests
-section dart dart
+section pairs pairs main list
+section breaks breaks main list
+section cold cold
 finish
