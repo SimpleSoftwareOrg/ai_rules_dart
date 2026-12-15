@@ -123,28 +123,19 @@ def flutter_plugin_libraries(
 
 def flutter_native_channels(
         native_libs = [],
-        native_lib_sources = [],
-        binding_contracts = [],
         data_assets = []):
     """Groups what a target contributes to the native-code channels.
 
     Args:
       native_libs: Shared libraries this target contributes, typically from a
         plugin's `native_deps`.
-      native_lib_sources: `struct(library, sources)` pairs this target
-        contributes — the first-party sources each of its native libraries is
-        built from.
-      binding_contracts: `struct(library, contract)` pairs this target
-        contributes, one per `flutter_native_library` in its `native_deps`.
       data_assets: `FlutterDataAssetInfo` providers this target declares.
 
     Returns:
-      A struct carrying the four channels above.
+      A struct carrying the two channels above.
     """
     return struct(
         native_libs = native_libs,
-        native_lib_sources = native_lib_sources,
-        binding_contracts = binding_contracts,
         data_assets = data_assets,
     )
 
@@ -178,8 +169,6 @@ def _merge_native_channels(dep_infos, channels):
     """Merges one `flutter_native_channels` over its dependencies' contributions."""
     return struct(
         transitive_native_libs = _merge_depsets(dep_infos, channels.native_libs, "transitive_native_libs"),
-        native_lib_sources = _merge_depsets(dep_infos, channels.native_lib_sources, "native_lib_sources"),
-        binding_contracts = _merge_depsets(dep_infos, channels.binding_contracts, "binding_contracts"),
         data_assets = depset(
             direct = channels.data_assets,
             transitive = [info.data_assets for info in dep_infos],
@@ -399,8 +388,7 @@ def flutter_info(
       plugin_libraries: A `flutter_plugin_libraries()` struct with this
         target's per-platform plugin libraries.
       native_channels: A `flutter_native_channels()` struct with this target's
-        `native_libs`, `native_lib_sources`, `binding_contracts` and
-        `data_assets`.
+        `native_libs` and `data_assets`.
       stands_for: The `FlutterInfo` of one of `deps` that this target stands
         for, as a merged pub cycle's member target stands for its member's
         `_flutter_info`: the plugins that dependency declares are this
@@ -446,8 +434,6 @@ def _build_flutter_info(dep_infos, plugins, asset_channels, plugin_libraries, na
         own_plugins = tuple(own_plugins),
         near_plugins = tuple(near_plugins),
         transitive_native_libs = native.transitive_native_libs,
-        native_lib_sources = native.native_lib_sources,
-        binding_contracts = native.binding_contracts,
         apple_plugin_libraries = libraries.apple_plugin_libraries,
         linux_plugin_libraries = libraries.linux_plugin_libraries,
         windows_plugin_libraries = libraries.windows_plugin_libraries,
@@ -460,8 +446,6 @@ def _build_flutter_info(dep_infos, plugins, asset_channels, plugin_libraries, na
 _CHANNELS = (
     "plugins",
     "transitive_native_libs",
-    "native_lib_sources",
-    "binding_contracts",
     "apple_plugin_libraries",
     "linux_plugin_libraries",
     "windows_plugin_libraries",
