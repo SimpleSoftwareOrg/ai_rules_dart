@@ -24,16 +24,16 @@ snapshot() {
   local tester v; tester="$(grep 'flutter_tester$' "$T/files" | head -1 | cut -d' ' -f2)"
   # The wrapper stands for a runner that passes these five flags; with no base kernel named, the runner hands the test's own kernel over as it is.
   # The runner takes the tester from runfiles only: the wrappers go into the test's runfiles tree.
-  [ "$(basename "$R")" = _main ] && R="$(dirname "$R")" # the runfiles root: the test runs in its _main
+  # R is the test's _main; the runner maps the apparent name of the lab module (lab) to _main.
   mkdir -p "$R/lab"
   printf '#!/bin/sh\nexec %s --snapshot-asset-path=%s --vm-snapshot-data=data.bin --vm-snapshot-instr=text.bin --isolate-snapshot-data=data.bin --isolate-snapshot-instr=text.bin "$@"\n' "$tester" "$N" > "$R/lab/snap_tester"
   printf '#!/bin/sh\nexec %s "$@"\n' "$tester" > "$R/lab/plain_tester"; chmod +x "$R/lab/snap_tester" "$R/lab/plain_tester"; ls -l "$R/lab"
-  sed -E "s#^(declare -x|export) FLUTTER_TEST_TESTER=.*#export FLUTTER_TEST_TESTER=lab/plain_tester#" "$D/replay.sh" > "$D/a.sh"
-  sed -E "s#^(declare -x|export) FLUTTER_TEST_TESTER=.*#export FLUTTER_TEST_TESTER=lab/snap_tester#; /^(declare -x|export) FLUTTER_TEST_BASE_DILL=/d" "$D/replay.sh" > "$D/b.sh"
+  sed -E "s#^(declare -x|export) FLUTTER_TEST_TESTER=.*#export FLUTTER_TEST_TESTER=lab/lab/plain_tester#" "$D/replay.sh" > "$D/a.sh"
+  sed -E "s#^(declare -x|export) FLUTTER_TEST_TESTER=.*#export FLUTTER_TEST_TESTER=lab/lab/snap_tester#; /^(declare -x|export) FLUTTER_TEST_BASE_DILL=/d" "$D/replay.sh" > "$D/b.sh"
   diff "$D/a.sh" "$D/b.sh" || true
   echo "=== a"; env -i PATH="$PATH" bash "$D/a.sh" > "$T/a.out" 2>&1 || { tail -30 "$T/a.out"; return 1; }; tail -8 "$T/a.out"
   # Does the runner start without a base kernel? With the base dill named again, b runs the full kernel on the snapshot.
-  sed -E "s#^(declare -x|export) FLUTTER_TEST_TESTER=.*#export FLUTTER_TEST_TESTER=lab/snap_tester#" "$D/replay.sh" > "$D/b2.sh"
+  sed -E "s#^(declare -x|export) FLUTTER_TEST_TESTER=.*#export FLUTTER_TEST_TESTER=lab/lab/snap_tester#" "$D/replay.sh" > "$D/b2.sh"
   rm -f "$N/gs"
   for gs in $(grep 'gen_snapshot$' "$T/files" | cut -d' ' -f2 | sort -r); do
     [ -x "$gs" ] || continue
