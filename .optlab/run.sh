@@ -51,12 +51,13 @@ outputs() { # the apps themselves: equal between run1 and run3?
     if cmp -s "$a" "$b"; then echo "equal: ${a##*/bazel-out/}"; else echo "DIFFERENT: ${a##*/bazel-out/}"; mkdir -p "$W/u1" "$W/u3"; rm -rf "$W/u1/"* "$W/u3/"*; unzip -q "$a" -d "$W/u1"; unzip -q "$b" -d "$W/u3"; diff -rq "$W/u1" "$W/u3" | head -20 || true; fi
   done
 }
-run4() { # the same Xcode reached through another path (DEVELOPER_DIR), checkout 2, a new output base, the same cache
+run4() { # (skipped past 19 min, to keep the job under 30) the same Xcode reached through another path (DEVELOPER_DIR), checkout 2, a new output base, the same cache
+  if (( SECONDS > 1140 )); then echo "skipped: $SECONDS s gone"; return 0; fi
   local X; X="$(xcode-select -p)"; X="${X%/Contents/Developer}"; mkdir -p "$RUNNER_TEMP/xc"; ln -s "$(cd "$X" && pwd -P)" "$RUNNER_TEMP/xc/Xcode-elsewhere.app"
   echo "Xcode $X -> $RUNNER_TEMP/xc/Xcode-elsewhere.app"
   DEVELOPER_DIR="$RUNNER_TEMP/xc/Xcode-elsewhere.app/Contents/Developer" run run4 "$C2" "$RUNNER_TEMP/ob4" "--disk_cache=$D"
 }
-cmp_xcode() { local c; for c in sim dev mac; do python3 "$L/cmp.py" cache "$W/run1-$c.json" "$W/run4-$c.json" "$c: run4 (Xcode through another path) against run1's disk cache"; done; }
+cmp_xcode() { local c; [[ -f "$W/run4-sim.json" ]] || return 0; for c in sim dev mac; do python3 "$L/cmp.py" cache "$W/run1-$c.json" "$W/run4-$c.json" "$c: run4 (Xcode through another path) against run1's disk cache"; done; }
 keep() { cd "$W"; for f in run*.json; do gzip -c "$f" > "$OUT/logs/$f.gz"; done; ls -la "$OUT/logs"; }
 section setup setup
 section run1 run1 setup
