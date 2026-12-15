@@ -19,6 +19,8 @@ Bazel rules for building Flutter apps.
 
 rules_flutter compiles Dart to kernel or AOT native code, bundles assets, and packages the result for macOS, iOS, Android, Linux, Windows, and the web. It builds on [ai_rules_dart](https://github.com/Mivr/ai_rules_dart) for Dart compilation and hands platform packaging to the rulesets that already do it well: `rules_apple`, `rules_android`, and friends. For development, `flutter_dev` builds the app with Bazel and hands it to the stock `flutter` tool, which gives you hot reload, hot restart, DevTools, the IDE debuggers and its `--machine` protocol; a debug agent package lets a script drive the running app through that protocol.
 
+Moving an existing Flutter app? Start with the [migration guide](docs/migrating.md) and [side-by-side file ownership](docs/side-by-side.md).
+
 ## Why build Flutter with Bazel
 
 If `flutter build` works for you, here is what Bazel adds:
@@ -33,6 +35,7 @@ If `flutter build` works for you, here is what Bazel adds:
 ## Contents
 
 - [Getting started](#getting-started)
+- [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
 - [Flutter SDK versions](docs/flutter-sdk-versions.md): pins, custom releases, offline SDKs, mirrors
 - [Dependencies](#dependencies): pub packages, build hooks, native code
 - [Building for each platform](#building-for-each-platform): macOS, iOS, Android, Linux, Windows, web, cross-compiling, release permissions
@@ -41,6 +44,8 @@ If `flutter build` works for you, here is what Bazel adds:
 - [Examples](#examples)
 
 ## Getting started
+
+Moving an existing Flutter project? Follow the [step-by-step migration guide](docs/migrating.md) and check [side-by-side file ownership](docs/side-by-side.md) to keep stock `flutter` and Bazel working together.
 
 ### Requirements
 
