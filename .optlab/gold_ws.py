@@ -99,7 +99,7 @@ flutter_test_assets(
     ],
 )
 
-GOLDEN_TESTS = ["g_%03d" % i for i in range({n})]
+GOLDEN_TESTS = {[f"g_{i:03d}" for i in range(n)]!r}
 
 [flutter_test(
     name = t,
