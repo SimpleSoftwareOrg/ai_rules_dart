@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/build_events.dart';
 import 'package:flutter_dev/src/defines.dart';
+import 'package:flutter_dev/src/entry.dart';
 import 'package:flutter_dev/src/ide.dart';
 import 'package:flutter_dev/src/ios_app.dart';
 import 'package:flutter_dev/src/kernel_seed.dart';
@@ -209,8 +210,18 @@ Future<int> _session(
     );
   }
 
+  // The file the app starts from, for the stock tool's `--target`: it compiles `lib/main.dart`
+  // otherwise, at its first compile on the web and at every hot restart elsewhere.
+  final String? entry = entryPoint(
+    main: app.main,
+    label: app.label,
+    workspace: workspace,
+    projectDir: projectDir,
+    given: targetOption(options.commandArgs),
+  );
+
   if (options.command == 'ide') {
-    return _ide(options, self, projectDir, target, tool);
+    return _ide(options, self, projectDir, target, tool, entry);
   }
 
   // 3. Hand over: with the app's own defines, the stock compiler starting from the kernel Bazel
@@ -245,6 +256,9 @@ Future<int> _session(
         _handedOver(_appBinary(out, target), projectDir),
       ]);
     }
+  }
+  if (entry != null && targetOption(options.commandArgs) == null) {
+    args.addAll(<String>['--target', entry]);
   }
   if (seed != null) args.add('--initialize-from-dill=$seed');
   String? pidFile;
@@ -443,11 +457,14 @@ int _ide(
   String projectDir,
   String target,
   StockTool tool,
+  String? entry,
 ) {
   final String installed = installTool(projectDir, self);
   final List<String> flags = options.ownFlags;
-  final String launch = const JsonEncoder.withIndent('  ')
-      .convert(vscodeLaunch(target: target, flags: flags));
+  final String program = entry ?? 'lib/main.dart';
+  final String launch = const JsonEncoder.withIndent('  ').convert(
+    vscodeLaunch(target: target, flags: flags, program: program),
+  );
   if (writeNew('$projectDir/.vscode/launch.json', '$launch\n')) {
     stderr.writeln('flutter_dev: wrote .vscode/launch.json');
   } else {
@@ -460,7 +477,7 @@ int _ide(
   final runConfig = '.run/flutter_dev$name.run.xml';
   if (writeNew(
     '$projectDir/$runConfig',
-    intellijRunConfiguration(target: target, flags: flags),
+    intellijRunConfiguration(target: target, flags: flags, program: program),
   )) {
     stderr.writeln('flutter_dev: wrote $runConfig');
   }

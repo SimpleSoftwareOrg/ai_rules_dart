@@ -187,7 +187,7 @@ flutter_dev: build a Flutter app with Bazel, then hand it to the stock `flutter`
 `run` and `attach` build the target (`-c dbg`, or `-c opt` with --profile or --release), write
 .dart_tool/package_config.json and .dart_tool/package_graph.json, link the generated Dart sources
 into the source tree, and run stock `flutter run --use-application-binary <the build>` or
-`flutter attach`. The stock tool then installs, launches, hot reloads, hot restarts, serves
+`flutter attach`, with the app's main as --target. The stock tool then installs, launches, hot reloads, hot restarts, serves
 DevTools and debugs. One hot restart follows the launch, so breakpoints bind from the start.
 `-d chrome` hands the sources to stock `flutter run -d chrome`, which compiles them itself.
 `ide` does the same set-up and writes launch configurations for VS Code and IntelliJ.

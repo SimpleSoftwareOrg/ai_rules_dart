@@ -1,7 +1,7 @@
 /// Launch configurations that debug through this tool (W10-2).
 ///
 /// VS Code: the Dart extension runs a `customTool` in place of `flutter`, with the stock
-/// arguments (`run --machine --start-paused ... --target lib/main.dart -d <device>`) after the
+/// arguments (`run --machine --start-paused ... --target <program> -d <device>`) after the
 /// ones the configuration gives. IntelliJ has no such setting: its Flutter plugin always runs
 /// `<Flutter SDK>/bin/flutter`. So the tool writes an SDK shim whose `bin/flutter` is this tool and
 /// whose other entries link to the real SDK; the project's Flutter SDK path is set to the shim.
@@ -29,17 +29,19 @@ String installTool(String projectDir, String self) {
   return dest.path;
 }
 
-/// The VS Code launch configurations: run and attach, both through the tool.
+/// The VS Code launch configurations: run and attach, both through the tool, of the app that
+/// starts from [program] (relative to the project).
 Map<String, Object?> vscodeLaunch({
   required String target,
   required List<String> flags,
+  required String program,
 }) {
   Map<String, Object?> config(String request) => <String, Object?>{
     'name': 'flutter_dev ${request == 'launch' ? 'run' : 'attach'} $target',
     'type': 'dart',
     'request': request,
     'cwd': r'${workspaceFolder}',
-    'program': 'lib/main.dart',
+    'program': program,
     'customTool': '\${workspaceFolder}/$toolDir/flutter_dev',
     'customToolReplacesArgs': 0,
     'toolArgs': flags,
@@ -50,10 +52,12 @@ Map<String, Object?> vscodeLaunch({
   };
 }
 
-/// The IntelliJ run configuration (`.run/*.run.xml`) of the Flutter plugin.
+/// The IntelliJ run configuration (`.run/*.run.xml`) of the Flutter plugin, of the app that starts
+/// from [program] (relative to the project).
 String intellijRunConfiguration({
   required String target,
   required List<String> flags,
+  required String program,
 }) {
   String attr(String s) =>
       const HtmlEscape(HtmlEscapeMode.attribute).convert(s);
@@ -61,7 +65,7 @@ String intellijRunConfiguration({
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="${attr('flutter_dev run $target')}" type="FlutterRunConfigurationType" factoryName="Flutter">
     <option name="additionalArgs" value="${attr(flags.join(' '))}" />
-    <option name="filePath" value="\$PROJECT_DIR\$/lib/main.dart" />
+    <option name="filePath" value="\$PROJECT_DIR\$/${attr(program)}" />
     <method v="2" />
   </configuration>
 </component>

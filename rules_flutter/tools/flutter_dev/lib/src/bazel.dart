@@ -171,6 +171,7 @@ class AppInfo {
     required this.packageConfig,
     this.kernel,
     this.defines,
+    this.main,
   });
 
   /// Reads the one application description among [outputs] of [target].
@@ -206,6 +207,7 @@ class AppInfo {
       package: json['package'] as String?,
       flutterVersion: json['flutterVersion'] as String?,
       packageConfig: outputs.absolute(json['packageConfig']! as String),
+      main: json['main'] as String?,
       kernel: kernel == null
           ? null
           : SeedKernel(
@@ -243,6 +245,10 @@ class AppInfo {
 
   /// The defines it compiled with; null from rules that do not name them.
   final AppDefines? defines;
+
+  /// Its entry file, relative to the workspace (`../<repo>/...` in another repository); null from
+  /// rules that do not name it.
+  final String? main;
 }
 
 /// A generated Dart source the app compiles.

@@ -28,7 +28,7 @@ IDE read:
   action to a build of the app; a web session does not ask for it.
 - `flutter_stock_dev_generated`: every generated Dart source of the main
   repository that a target lists in `srcs` (gen-l10n output, builder output),
-  with a JSON file per such target mapping each source to the target that
+  and an application's `main` when it is generated, with a JSON file per such target mapping each source to the target that
   generates it, and a JSON file per `flutter_gen_l10n` target. The tool links
   each source into the source tree, where the stock generator would write it,
   and builds the generating targets in the top-level configuration, so that
@@ -62,9 +62,16 @@ STOCK_DEV_PACKAGES_GROUP = "flutter_stock_dev_packages"
 
 _FLUTTER_TOOLCHAIN = "@rules_flutter//flutter:toolchain_type"
 
-def _generated_dart_srcs(ctx):
-    """The generated Dart files of the main repository this target lists in `srcs`."""
-    srcs = getattr(ctx.rule.files, "srcs", None) or []
+def _generated_dart_srcs(ctx, application):
+    """The generated Dart files of the main repository this target lists in `srcs`.
+
+    An application's `main` too when it is generated: the stock tool gets it as `--target`, so it
+    must be at its source path as well.
+    """
+    srcs = list(getattr(ctx.rule.files, "srcs", None) or [])
+    main = getattr(ctx.rule.file, "main", None) if application else None
+    if main and main not in srcs:
+        srcs.append(main)
     return [
         f
         for f in srcs
@@ -85,13 +92,17 @@ def _stock_dev_record(ctx, app, env):
     after the `dart_defines` file's lines), which `flutter_dev` passes to the stock tool.
     `kernel` and `trackWidgetCreation` describe the debug kernel, for the stock compiler to start
     from: the file, and whether it tracks widget creation. None outside debug.
+    `main` is the application's entry file, relative to the workspace (`../<repo>/...` in another
+    repository), which `flutter_dev` gives the stock tool as its `--target`.
     """
     toolchain = ctx.toolchains[_FLUTTER_TOOLCHAIN]
     sdk = getattr(toolchain, "flutter_sdk_info", None) if toolchain else None
+    main = getattr(ctx.rule.file, "main", None)
     record = {
         "debug": app.is_debug,
         "flutterVersion": sdk.version if sdk else None,
         "label": str(ctx.label),
+        "main": main.short_path if main else None,
         "package": getattr(ctx.rule.attr, "package_name", None),
         "packageConfig": app.package_config.path,
         "kernel": None,
@@ -156,7 +167,10 @@ def _flutter_dev_files_aspect_impl(target, ctx):
 
     # Each generated source with the target that generates it, so the tool can rebuild that
     # target alone. A source two targets list is written twice, with the same content.
-    own_generated = _generated_dart_srcs(ctx)
+    own_generated = _generated_dart_srcs(
+        ctx,
+        application = FlutterApplicationInfo in target and _forwarded_application(ctx) == None,
+    )
     if own_generated:
         generators = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev_generated.json")
         ctx.actions.write(generators, json.encode({"sources": {f.short_path: str(f.owner) for f in own_generated}}))
