@@ -278,6 +278,12 @@ repos:
         language: system
         files: ^\.github/workflows/flake_sweep_issue(_test)?\.sh$
         pass_filenames: false
+      - id: agent-review-gate-test
+        name: agent review gate (merge queue) tests
+        entry: bash .github/workflows/agent_review_gate_test.sh
+        language: system
+        files: ^\.github/workflows/(agent-review-gate\.yaml|agent_review_gate_test\.sh)$
+        pass_filenames: false
       - id: flake-sweep-scope-test
         name: dart flake sweep scope (not on pull requests) tests
         entry: bash .github/workflows/flake_sweep_scope_test.sh
