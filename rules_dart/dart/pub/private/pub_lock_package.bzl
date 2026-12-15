@@ -95,6 +95,66 @@ def trim_gzip_trailing_nulls(data):
         return stripped + "\0\0"
     return stripped
 
+def trim_pub_archive_padding(ctx, archive):
+    """Rewrites a downloaded `.tar.gz` without the NUL padding past its gzip trailer.
+
+    pub.dev serves some tarballs padded with trailing NUL bytes past the
+    8-byte RFC 1952 gzip trailer (observed as of 2026-04 on `nested@1.0.0`,
+    among others). Bazel's built-in `GzipCompressorInputStream` rejects
+    trailing bytes after the trailer with `Garbage after a valid .gz stream`,
+    so every hosted archive goes through here before `ctx.extract`. The
+    archive's sha256 was checked on the bytes as served.
+
+    Args:
+      ctx: A repository_ctx or module_ctx.
+      archive: The downloaded archive: a path string or `Path`.
+    """
+    raw = ctx.read(archive, watch = "no")
+    trimmed = trim_gzip_trailing_nulls(raw)
+    if trimmed == raw:
+        return
+
+    # `module_ctx` has no `delete`; its `file` overwrites in place.
+    if hasattr(ctx, "delete"):
+        ctx.delete(archive)
+    ctx.file(archive, trimmed, executable = False)
+
+def fetch_hosted_pub_archive(ctx, *, name, url, sha256, fetch_error, output = ""):
+    """Downloads, checks and extracts one hosted package archive.
+
+    The one path from a hosted archive URL to an extracted package tree in a
+    repository rule: download against the pinned sha256, trim the gzip
+    padding (`trim_pub_archive_padding`), refuse hostile tar headers before
+    the extractor trusts them (a hard-link entry, an absolute or
+    package-escaping symlink entry, or an absolute or climbing entry path),
+    extract, delete the archive, and check the extracted tree's symlinks.
+
+    Args:
+      ctx: The repository rule context.
+      name: The pub package name, for diagnostics.
+      url: The archive URL.
+      sha256: The archive's pinned SHA-256.
+      fetch_error: The failure message when the download fails (Bazel prints
+        the cause on a WARNING line before it).
+      output: The directory to extract into, relative to the repository root
+        (`""` for the root itself).
+    """
+    archive = "_%s.tar.gz" % (output or "archive")
+    result = pinned_download(
+        ctx,
+        url = url,
+        output = archive,
+        sha256 = sha256.strip(),
+        allow_fail = True,
+    )
+    if not result.success:
+        fail(fetch_error)
+    trim_pub_archive_padding(ctx, archive)
+    _run_pub_archive_scan(ctx, archive, name)
+    ctx.extract(archive, output = output)
+    ctx.delete(archive)
+    _check_package_symlinks(ctx, name, output)
+
 def _pub_lock_write_build(ctx, rule_name):
     """Reads the staged `pubspec.yaml` and writes the spoke `BUILD.bazel`.
 
@@ -202,10 +262,11 @@ def fetch_pub_lock_archive(ctx):
     The fetch half of `pub_lock_package`, shared with rule sets that build a
     package repository of their own on top of it (rules_flutter's
     `flutter_pub_package`): it reads the `package_name`, `version`, `sha256`
-    and `url` attributes of `PUB_LOCK_PACKAGE_ATTRS`. The archive is
-    downloaded against its sha256, its trailing gzip padding is trimmed, the
-    header scanner refuses hostile entries before the extractor runs, and the
-    extracted tree's symlinks are checked before anything reads it.
+    and `url` attributes of `PUB_LOCK_PACKAGE_ATTRS` and fetches through
+    `fetch_hosted_pub_archive`: the archive is downloaded against its sha256,
+    its trailing gzip padding is trimmed, the header scanner refuses hostile
+    entries before the extractor runs, and the extracted tree's symlinks are
+    checked before anything reads it.
 
     Args:
       ctx: The repository rule context.
@@ -218,38 +279,13 @@ def fetch_pub_lock_archive(ctx):
     if err:
         fail(err)
 
-    url = ctx.attr.url
-
-    # pub.dev serves some tarballs padded with trailing NUL bytes past the
-    # 8-byte RFC 1952 gzip trailer (observed as of 2026-04 on `nested@1.0.0`,
-    # among others). Bazel's built-in `GzipCompressorInputStream` rejects
-    # trailing bytes after the trailer with `Garbage after a valid .gz stream`.
-    #
-    # Download the archive (verifying its sha256), strip any trailing NUL
-    # padding past the gzip trailer, and unpack with `ctx.extract`.
-    result = pinned_download(
+    fetch_hosted_pub_archive(
         ctx,
-        url = url,
-        output = "_archive.tar.gz",
-        sha256 = ctx.attr.sha256.strip(),
-        allow_fail = True,
+        name = ctx.attr.package_name,
+        url = ctx.attr.url,
+        sha256 = ctx.attr.sha256,
+        fetch_error = archive_fetch_error(ctx.attr.package_name, ctx.attr.version, ctx.attr.url),
     )
-    if not result.success:
-        fail(archive_fetch_error(ctx.attr.package_name, ctx.attr.version, url))
-    raw_archive = ctx.read("_archive.tar.gz", watch = "no")
-    trimmed_archive = trim_gzip_trailing_nulls(raw_archive)
-    if trimmed_archive != raw_archive:
-        ctx.delete("_archive.tar.gz")
-        ctx.file("_archive.tar.gz", trimmed_archive, executable = False)
-
-    # Run the AOT header scanner over the archive file before the extractor
-    # trusts it: a hard-link entry, an absolute or package-escaping symlink
-    # entry, or an absolute or climbing entry path fails the fetch here, not
-    # after its links hit the filesystem.
-    _run_pub_archive_scan(ctx, "_archive.tar.gz", ctx.attr.package_name)
-    ctx.extract("_archive.tar.gz")
-    ctx.delete("_archive.tar.gz")
-    _check_package_symlinks(ctx, ctx.attr.package_name)
 
 def _pub_lock_package_impl(ctx):
     fetch_pub_lock_archive(ctx)
