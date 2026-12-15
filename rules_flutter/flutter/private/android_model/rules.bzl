@@ -912,7 +912,7 @@ def _rdf_bundle_impl(ctx):
     else:
         args.add("--keystore", ctx.file._debug_keystore)
         inputs.append(ctx.file._debug_keystore)
-    _tool(ctx, args, depset(inputs, transitive = entries), [out], "RdfBundle", "Bundling %{label}")
+    _tool(ctx, args, depset(inputs, transitive = entries), [out], "RdfBundle", "Bundling %{label}", worker = True)
     return [
         DefaultInfo(files = depset([out])),
         OutputGroupInfo(_validation = depset(ctx.files.validations)),
