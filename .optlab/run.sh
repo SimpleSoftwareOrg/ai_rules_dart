@@ -9,12 +9,12 @@ export SMOKE_LIMIT=400 SECTION_LIMIT=1100
 . "$HEAD/.optlab/sections.sh"
 export OUT="$GITHUB_WORKSPACE/optlab-out" W="$RUNNER_TEMP/w" L="$HEAD/.optlab" FL="$RUNNER_TEMP/flutter"
 export PATH="$RUNNER_TEMP/flutter/bin:$PATH" CI=true FLUTTER_SUPPRESS_ANALYTICS=true
-export MODE_CFG="${MODE_CFG:-dbg}"
+export MODE_CFG="${MODE_CFG:-dbg}" SIDE="$(cat "$HEAD/.optlab/side" 2> /dev/null || echo pods)"
 mkdir -p "$W"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
 now() { python3 -c 'import time; print(time.time())'; }
 since() { python3 -c "import time; print('%.2f' % (time.time() - $1))"; }
-say "$(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(xcodebuild -version | tr '\n' ' '); config $MODE_CFG"
+say "$(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(xcodebuild -version | tr '\n' ' '); config $MODE_CFG, side $SIDE"
 FLAGS=(--repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0 --verbose_failures --color=no --curses=no)
 if [ "$MODE_CFG" = dbg ]; then CFG=(-c dbg --ios_multi_cpus=sim_arm64 //:app); APP=app; else CFG=(-c opt --ios_multi_cpus=arm64 //:app_device); APP=app_device; fi
 WS_pods="$W/pods"; WS_spm="$W/spm"
@@ -47,7 +47,7 @@ smoke_fn() {
 }
 
 setup() {
-  local P="$HEAD/rules_flutter/e2e/ios_pods" t0
+  local P="$HEAD/rules_flutter/e2e/ios_pods"
   cp -R "$P" "$WS_pods"; rm -rf "$WS_pods"/bazel-*
   python3 - "$WS_pods/MODULE.bazel" "$HEAD" <<'P'
 import sys
@@ -57,6 +57,9 @@ assert t.count(a) == 1 and t.count(b) == 1
 open(p, "w").write(t.replace(b, 'path = "%s/rules_dart"' % root).replace(a, 'path = "%s/rules_flutter"' % root))
 P
   drop_gsi "$WS_pods"
+}
+setup_spm() {
+  local P="$HEAD/rules_flutter/e2e/ios_pods" t0
   # the swiftpm_model twin: the SwiftPM project of ios_spm_model, ios_pods' plugins, lock and main.dart
   cp -R "$HEAD/rules_flutter/e2e/ios_spm_model" "$WS_spm"; rm -rf "$WS_spm"/bazel-*
   cp "$P/.bazelversion" "$WS_spm/.bazelversion"  # the version the e2e workspaces pin (ios_spm_model has none)
@@ -73,7 +76,7 @@ P
   say "spm: pin (tool built) $(since $t0) s; $(grep -E 'swiftpm_pin:' "$OUT/pin.log" | tail -2 | tr '\n' ' ')"
   (cd "$WS_spm"; bazel --output_base="$RUNNER_TEMP/ob-pin" shutdown)
   python3 "$L/p20.py" model "$WS_spm"
-  ls -la "$WS_spm/swiftpm_model.json" "$WS_pods/apple_model.json"
+  ls -la "$WS_spm/swiftpm_model.json"
   python3 - "$WS_pods/apple_model.json" "$WS_spm/swiftpm_model.json" <<'P'
 import json, sys
 a = json.load(open(sys.argv[1])); s = json.load(open(sys.argv[2]))
@@ -125,6 +128,9 @@ flow_m() { # MODE: clean build (downloads present), no-op, three Dart edits; the
   rm -rf "$W/app-$m"; mkdir -p "$W/app-$m"; unzip -q "$ipa" -d "$W/app-$m"
   du -sk "$W/app-$m"/Payload/*.app | awk '{printf "app %.2f MB\n", $1 / 1024}'
   find "$W/app-$m"/Payload/*.app -type f | wc -l
+  (cd "$W/app-$m"/Payload/*.app && find . -type f -exec stat -f '%z %N' {} + | sort -k2) > "$OUT/files-$m-$MODE_CFG.txt"
+  python3 "$L/parts.py" "$m=$(ls -d "$W/app-$m"/Payload/*.app)" | tee "$OUT/parts-$m-$MODE_CFG.md" | head -80
+  local b; b=$(ls -d "$W/app-$m"/Payload/*.app); b="$b/$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$b/Info.plist")"; ls -la "$b"; otool -L "$b" | tee "$OUT/otool-$m-$MODE_CFG.txt" | head -40
 }
 flow_pods() { flow_m pods; }
 flow_spm() { flow_m spm; }
@@ -141,11 +147,14 @@ compare() {
 
 smoke smoke_fn
 section setup setup
-section pin_pods pin_pods setup
-section pin_spm_again pin_spm_again setup
-section fetch_pods fetch_pods pin_pods
-section flow_pods flow_pods fetch_pods
-section fetch_spm fetch_spm setup
-section flow_spm flow_spm fetch_spm
-section compare compare flow_pods flow_spm
+if [ "$SIDE" = pods ]; then
+  section pin_pods pin_pods setup
+  section fetch_pods fetch_pods pin_pods
+  section flow_pods flow_pods fetch_pods
+else
+  section setup_spm setup_spm setup
+  section pin_spm_again pin_spm_again setup_spm
+  section fetch_spm fetch_spm setup_spm
+  section flow_spm flow_spm fetch_spm
+fi
 finish
