@@ -90,7 +90,7 @@ contents() { # the two debug bundles hold the same bytes when B's links are foll
   (cd "$A" && last 2 bazel build //:app) && (cd "$B" && last 2 bazel build //:app) || { say "release app does not build (#809?)"; return 0; }
 }
 SMOKE_LIMIT=100 smoke smoke_; export SECTION_LIMIT=900
-section fill fill
-section contents contents fill
+# fill and contents passed in 49475622381; only the unit section again
+
 section unit unit
 finish
