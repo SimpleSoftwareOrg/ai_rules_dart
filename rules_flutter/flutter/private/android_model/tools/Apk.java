@@ -655,7 +655,62 @@ final class Apk {
    * `pack`: one APK (the whole app, the base or a split) from its parts, in the order AGP writes them:
    * literal entries, dex, native libraries, zip parts (assets), the linked resources, Java resources.
    */
+  // Lab (optlab/L7/apk-phases): where a pack request spends its time. Appends one JSON line per request to
+  // /tmp/rdfapk-phases.jsonl; with /tmp/rdfapk-replay present, packs the same request 3 more times to a temp file.
+  static final class Phases {
+    final long start = System.nanoTime();
+    long last = start;
+    final StringBuilder sb = new StringBuilder();
+    void mark(String name) {
+      long now = System.nanoTime();
+      sb.append(",\"").append(name).append("\":").append((now - last) / 1000000);
+      last = now;
+    }
+  }
+
+  private static long gcMillis() {
+    long t = 0;
+    for (java.lang.management.GarbageCollectorMXBean b : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) t += Math.max(0, b.getCollectionTime());
+    return t;
+  }
+
+  private static int requests = 0;
+
   static void pack(List<String> args) throws Exception {
+    int n;
+    synchronized (Apk.class) {
+      n = ++requests;
+    }
+    run(args, "real", n);
+    if (Files.exists(Paths.get("/tmp/rdfapk-replay"))) {
+      Files.write(Paths.get("/tmp/rdfapk-args-" + n + ".txt"), args, StandardCharsets.UTF_8);
+      for (int k = 1; k <= 3; k++) {
+        List<String> copy = new ArrayList<>(args);
+        int i = copy.indexOf("--out");
+        Path tmp = Paths.get("/tmp/rdfapk-replay-" + k + ".apk");
+        copy.set(i + 1, tmp.toString());
+        run(copy, "replay" + k, n);
+        Files.deleteIfExists(tmp);
+      }
+    }
+  }
+
+  private static void run(List<String> args, String kind, int n) throws Exception {
+    Phases ph = new Phases();
+    long gc0 = gcMillis();
+    long cpu0 = java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime();
+    packOnce(args, ph);
+    long cpu = (java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime() - cpu0) / 1000000;
+    String out = args.get(args.indexOf("--out") + 1);
+    long size = Files.exists(Paths.get(out)) ? Files.size(Paths.get(out)) : -1;
+    Runtime rt = Runtime.getRuntime();
+    String line = "{\"n\":" + n + ",\"kind\":\"" + kind + "\",\"out\":\"" + Paths.get(out).getFileName() + "\",\"bytes\":" + size
+        + ",\"total\":" + (System.nanoTime() - ph.start) / 1000000 + ",\"cpu\":" + cpu + ",\"gc\":" + (gcMillis() - gc0)
+        + ",\"heap_mb\":" + (rt.totalMemory() - rt.freeMemory()) / 1048576 + ",\"args\":" + args.size() + ph.sb + "}\n";
+    Files.writeString(Paths.get("/tmp/rdfapk-phases.jsonl"), line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+  }
+
+  static void packOnce(List<String> args, Phases ph) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--dex-store", "--native-compress", "--v1", "--no-v2", "--v3", "--release", "--unsigned"));
     // A debug build packages fast; a release build with the default level, as AGP does.
     int level = a.has("--release") ? DEFLATE_DEFAULT : DEFLATE_FAST;
@@ -677,6 +732,7 @@ final class Apk {
           int eq = spec.indexOf('=');
           z.add(spec.substring(0, eq), Files.readAllBytes(Paths.get(spec.substring(eq + 1))), STORE, 4);
         }
+        ph.mark("entries");
         int dex = 0;
         boolean dexStore = a.has("--dex-store");
         for (String d : a.all("--dex")) {
@@ -699,6 +755,7 @@ final class Apk {
             }
           }
         }
+        ph.mark("dex");
         boolean nativeCompress = a.has("--native-compress");
         int pageAlign = Integer.parseInt(a.opt("--page-align") == null ? "16384" : a.opt("--page-align"));
         Map<String, Path> natives = new LinkedHashMap<>();
@@ -723,7 +780,9 @@ final class Apk {
             z.store(n.getKey(), n.getValue(), pageAlign);
           }
         }
+        ph.mark("natives");
         writeStoredFiles(z, a);
+        ph.mark("stored");
         List<String> abis = a.all("--abi");
         for (String part : a.all("--zip")) {
           ZipIn in = new ZipIn(Paths.get(part));
@@ -738,6 +797,7 @@ final class Apk {
             z.copy(in, e, e.name, lib && e.method == 0 ? pageAlign : 4);
           }
         }
+        ph.mark("zips");
         for (String ap : a.all("--resources")) {
           ZipIn in = new ZipIn(Paths.get(ap));
           open.add(in);
@@ -745,8 +805,11 @@ final class Apk {
             if (!e.name.endsWith("/") && !z.has(e.name)) z.copy(in, e, e.name, 4);
           }
         }
+        ph.mark("resources");
         writeJavaResources(z, open, a.all("--java-res"), excludes, pickFirsts, merges, level, "");
+        ph.mark("javares");
       }
+      ph.mark("close");
     } finally {
       for (ZipIn in : open) in.close();
     }
@@ -756,8 +819,11 @@ final class Apk {
       return;
     }
     ApkSigner.SignerConfig config = signer(a.one("--keystore"), a.one("--ks-pass"), a.one("--key-alias"), a.one("--key-pass"));
+    ph.mark("signer");
     sign(config, unsigned, out, Integer.parseInt(a.one("--min-sdk")), a.has("--v1"), !a.has("--no-v2"), a.has("--v3"));
+    ph.mark("sign");
     Files.delete(unsigned);
+    ph.mark("delete");
   }
 
   /**

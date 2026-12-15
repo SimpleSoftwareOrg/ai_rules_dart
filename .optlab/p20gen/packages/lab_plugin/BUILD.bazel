@@ -1,0 +1,16 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
+
+flutter_plugin(
+    name = "lab_plugin",
+    package_name = "lab_plugin",
+    srcs = glob(["lib/**/*.dart"]),
+    android_package = "dev.rdf.lab_plugin",
+    data = ["pubspec.yaml"],
+    platforms = ["android"],
+    plugin_class = "LabPlugin",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@deps//:flutter",
+        "@deps//:plugin_platform_interface",
+    ],
+)

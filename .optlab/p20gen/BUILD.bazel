@@ -1,0 +1,78 @@
+load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app", "flutter_android_bundle_test")
+load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+
+flutter_application(
+    name = "counter",
+    package_name = "counter",
+    srcs = glob(["lib/**/*.dart"]),
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    # The app is built for Android only (the `flutter_android_app`s below transition it). The Apple
+    # sides of its plugins are not set up (firebase_messaging's needs the Firebase SwiftPM package
+    # and the hub has no `swift_package_resolved`), so on a macOS host, where `//...` would analyse
+    # `//:counter` itself as a macOS build, the target is skipped instead.
+    target_compatible_with = select({
+        "@platforms//os:ios": ["@platforms//:incompatible"],
+        "@platforms//os:macos": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        "@deps//:camera",
+        "@deps//:cupertino_icons",
+        "@deps//:firebase_core",
+        "@deps//:firebase_messaging",
+        "@deps//:flutter",
+        "@deps//:flutter_local_notifications",
+        "@deps//:google_maps_flutter_android",
+        "@deps//:google_maps_flutter_platform_interface",
+        "@deps//:path_provider",
+        "@deps//:shared_preferences",
+        "@deps//:url_launcher",
+        "@deps//:webview_flutter",
+        "@deps//:image_picker",
+        "@deps//:video_player",
+        "@deps//:connectivity_plus",
+        "@deps//:device_info_plus",
+        "@deps//:package_info_plus",
+        "@deps//:sqflite",
+        "@deps//:geolocator",
+        "@deps//:share_plus",
+        "@deps//:firebase_analytics",
+        "//packages/lab_plugin",
+    ],
+)
+
+# `bazel run //:android_pin` writes android_model.json (Gradle evaluates the build once).
+flutter_android_pin(name = "android_pin")
+
+# `//:app` is the split APKs of a debug build, `//:app_apk` the whole APK.
+flutter_android_app(
+    name = "app",
+    application = ":counter",
+    # package:jni builds libdartjni.so with CMake in Gradle; here the Dart side builds it.
+    native_built_elsewhere = [":jni"],
+)
+
+# The release build: R8, resource shrinking, the AOT library per ABI; `//:app_release_apk` is the whole
+# APK, `//:app_release_apk_armeabi_v7a`, `//:app_release_apk_arm64_v8a` and `//:app_release_apk_x86_64` are
+# what `--split-per-abi` gives. The ABIs are the model's: the three of a stock release build.
+flutter_android_app(
+    name = "app_release",
+    application = ":counter",
+    native_built_elsewhere = [":jni"],
+    split_per_abi = True,
+    variant = "release",
+)
+
+# The profile build: the AOT library with the profile engine.
+flutter_android_app(
+    name = "app_profile",
+    application = ":counter",
+    native_built_elsewhere = [":jni"],
+    variant = "profile",
+)
+
+# What was built: every plugin's code and its own R class, the engine for three ABIs, the Java
+# resources of the Maven libraries under the app's packaging rules, each plugin's code in its own
+# split and the Dart payload in its own.
