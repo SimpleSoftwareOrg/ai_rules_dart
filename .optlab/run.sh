@@ -1,86 +1,111 @@
 #!/usr/bin/env bash
-# L3 h11 (7th agent): the analyzer worker's per-request closure costs, replayed: the 300 deepest requests of a clean lint of
-# 1,000 one-file libraries (DartAnalyze and DartAnalyzerSummary), one fresh worker per arm and round, alternating, outputs
-# and responses compared (replay.py). Tools: gate = all7 + #862 + #863 + #874 + knob (/tmp/optlab-store-on: store on for
-# every request); once (+ once.patch), once2 (+ once.patch + once2.patch: listed summaries read past the bounded provider),
-# pub (+ pub.patch), salt (+ salt.patch), all (+ once once2 pub salt dead).
-# R1 gate mode (store off for one-file requests): gate once once2 pub all. R2 store on: gate salt all, with the salt check
-# file for a last check run of salt. Then perf of the deepest requests on `all` (what is left).
+# L3 h10 (7th agent), Bazel-level, on gate = all7 + #862 + #863 + #874 + knob (store as gate decides unless /tmp/optlab-store-on):
+# w1: clean lint of 1,000 one-file libraries x5, gate vs all (= gate + once once2 pub salt dead), outputs hashed, plus the
+# diagnostics workspace for all. w2: 200 libraries of 20 files (the gate keeps the store for these requests), gate vs salt,
+# clean lint x4 + API edit of the lowest layer x6. tests: everything that covers the patches (stack + gatetests + once once2
+# pub salt dead); a failing test runs again on stack + gatetests alone and its failing cases are compared.
 set -euo pipefail
-export SECTION_LIMIT=1000 SMOKE_LIMIT=300
+export SECTION_LIMIT=1100 SMOKE_LIMIT=300
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
-W="$RUNNER_TEMP/ws"; S="$HEAD/.optlab/scale.py"; SC="$OUT/scale"
-STACK=(asp links s1 p0 fa b1 s3 p0a paths gate knob)
-export EXTRA="--remote_download_outputs=all"
+W="$RUNNER_TEMP/ws"; F="$HEAD/.optlab/flow.py"
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze)
 B() { bazel --host_jvm_args=-Xmx3g "$@"; }
+STACK=(asp links s1 p0 fa b1 s3 p0a paths gate)
+rd() { echo "$GITHUB_WORKSPACE/arm-$1/rules_dart"; }
+timing() { local m; for m in DartAnalyze DartAnalyzerSummary; do echo "build --worker_extra_flag=$m=--worker-timing"; done >> "$1/.bazelrc"; }
 setup() {
-  python3 -m py_compile "$S" "$REPLAY" "$HEAD/.optlab/fold.py" "$HEAD/.optlab/gen_l1.py"
+  python3 -m py_compile "$F"
   rm -f /tmp/optlab-store-on /tmp/optlab-salt-check
-  arm gate "${STACK[@]}"
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/seed" "$GITHUB_WORKSPACE/arm-gate/rules_dart" --layers 1
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/g-50" "$GITHUB_WORKSPACE/arm-gate/rules_dart" --layers 50
+  arm gate "${STACK[@]}" knob; arm salt "${STACK[@]}" knob salt; arm all "${STACK[@]}" knob once once2 pub salt dead
+  arm tfull "${STACK[@]}" gatetests once once2 pub salt dead; arm tbase "${STACK[@]}" gatetests
+  local a
+  for a in gate salt all; do python3 "$HEAD/.optlab/gen_l1.py" "$W/seed-$a" "$(rd "$a")" --layers 1; done
+  for a in gate all; do python3 "$HEAD/.optlab/gen_l1.py" "$W/$a" "$(rd "$a")" --layers 50; timing "$W/$a"; diagws "$W/diag-$a" "$(rd "$a")"; done
+  for a in gate salt; do python3 "$HEAD/.optlab/gen_l1.py" "$W/${a}w2" "$(rd "$a")" --layers 10 --files 20; timing "$W/${a}w2"; done
 }
-tools() {
-  build_tool gate "${STACK[@]}"
-  build_tool once "${STACK[@]}" once
-  build_tool once2 "${STACK[@]}" once once2
-  build_tool pub "${STACK[@]}" pub
-  build_tool salt "${STACK[@]}" salt
-  build_tool all "${STACK[@]}" once once2 pub salt dead
-  (cd "$BASE/rules_dart" && bazel shutdown)
-  ls -la "$TOOLS"; [ -f "$TOOLS/gate.aot" ]
+seed() {
+  local a
+  for a in gate salt all; do
+    (cd "$W/seed-$a"; B build --noshow_progress --disk_cache="$W/$a.cache" "${X[@]}" //l0/p0_0 > "$OUT/seed-$a.txt" 2>&1 || { tail -100 "$OUT/seed-$a.txt"; exit 1; }
+     say "seed $a: $(pick processes "$OUT/seed-$a.txt" | tail -1)"; B shutdown)
+    cp -r "$W/$a.cache" "$W/${a}w2.cache"; cp -r "$W/$a.cache" "$W/diag-$a.cache"
+  done
 }
-graph() {
-  (cd "$W/seed"; B build --noshow_progress --disk_cache="$W/g.cache" "${X[@]}" //l0/p0_0 > "$OUT/seed.txt" 2>&1 || { tail -100 "$OUT/seed.txt"; exit 1; }; B shutdown)
-  python3 "$S" run g-50 "$W/g-50" "$W/g.cache"
-  python3 "$S" table
+outputs() { # ARM WS
+  (cd "$2/bazel-bin" && find . \( -name '*.sum' -o -name '*.summary.digest' -o -name '*.unused_inputs' -o -name '*.analyzed' -o -name '*.stamp' \) -type f | sort | xargs sha256sum) > "$OUT/outputs-$1.txt"
 }
-capture() {
-  local E; E=$(cat "$SC/g-50.execroot")
-  python3 "$REPLAY" capture --aquery="$RUNNER_TEMP/aq-g-50.json" --execroot="$E" --out="$RUNNER_TEMP/req.json" | tee -a "$GITHUB_STEP_SUMMARY"
-  python3 - "$RUNNER_TEMP/req.json" <<'PY'
-import json, sys
-r = json.load(open(sys.argv[1])); print(len(r), "requests;", r[0]["launch"][:2])
-for m in ("DartAnalyze", "DartAnalyzerSummary"):
-    x = sorted(sum(a == "--summary" for a in q["args"]) for q in r if q["mnemonic"] == m); print(m, len(x), "summaries min/median/max", x[0], x[len(x)//2], x[-1])
-PY
+same() { say "outputs $1 $2: $(wc -l < "$OUT/outputs-gate$1.txt") files, $(diff "$OUT/outputs-gate$1.txt" "$OUT/outputs-$2$1.txt" | grep -c '^[<>]' || true) lines differ from gate"; }
+diagws() { # DIR RULES: the diagnostics workspace
+  python3 "$HEAD/.optlab/gen_l1.py" "$1" "$2" --layers 5 --files 2 --tests 10 --identity --options
+  printf 'analyzer:\n  errors: {}\nlinter:\n  rules:\n    - implementation_imports\n    - depend_on_referenced_packages\n    - unnecessary_import\n    - always_specify_types\n    - avoid_relative_lib_imports\n' > "$1/analysis_options.yaml"
+  cat > "$1/l4/p4_0/lib/bad.dart" <<'D'
+import 'package:p0_1/src/f1.dart';
+import 'package:p3_0/x.dart';
+import 'package:p3_1/x.dart' as unused;
+import 'package:p2_2/x.dart';
+import 'package:nowhere/x.dart';
+import 'package:test/test.dart';
+
+final values = <int>[g1(1), f(2)];
+int bad() => values.length;
+D
 }
-armargs() { local a out=(); for a in "$@"; do [ -f "$TOOLS/$a.aot" ] && out+=(--arm "$a=$TOOLS/$a.aot"); done; echo "${out[@]}"; }
-r1() {
+diag() {
   rm -f /tmp/optlab-store-on /tmp/optlab-salt-check
-  local E; E=$(cat "$SC/g-50.execroot")
-  # shellcheck disable=SC2046
-  python3 "$REPLAY" run --name r1-deep-gate-mode --requests="$RUNNER_TEMP/req.json" --execroot="$E" --flag=--worker-timing \
-    --last=300 --rounds=5 --budget=420 $(armargs gate once once2 pub all)
+  local a
+  for a in gate all; do
+    (cd "$W/diag-$a"; B build --noshow_progress -k --disk_cache="$W/diag-$a.cache" "${X[@]}" //... > "$OUT/diag-$a.txt" 2>&1 || true
+     pick -E '^ *(info|warning|error) - | - [a-z_]+$' "$OUT/diag-$a.txt" | sort > "$OUT/diag-$a.findings"; B shutdown)
+    say "diag $a: $(wc -l < "$OUT/diag-$a.findings") finding lines; $(pick -c 'ERROR:' "$OUT/diag-$a.txt") ERROR lines"
+  done
+  if diff "$OUT/diag-gate.findings" "$OUT/diag-all.findings"; then say "diag all: findings identical to gate"; else say "diag all: FINDINGS DIFFER"; fi
 }
-r2() {
-  touch /tmp/optlab-store-on
-  local E; E=$(cat "$SC/g-50.execroot")
-  # shellcheck disable=SC2046
-  python3 "$REPLAY" run --name r2-deep-store-on --requests="$RUNNER_TEMP/req.json" --execroot="$E" --flag=--worker-timing \
-    --last=300 --rounds=5 --budget=360 $(armargs gate salt all)
-  touch /tmp/optlab-salt-check
-  # shellcheck disable=SC2046
-  python3 "$REPLAY" run --name r2-check --requests="$RUNNER_TEMP/req.json" --execroot="$E" --last=300 --rounds=1 --warmup=0 $(armargs gate salt)
-  say "salt check (300 deepest, store on): salt same $(grep -c 'optlab: salt same' optlab-out/r2-check.salt.log || true), SALT MISMATCH $(grep -c 'SALT MISMATCH' optlab-out/r2-check.salt.log || true), identity same $(grep -c 'optlab: identity same' optlab-out/r2-check.salt.log || true), IDENTITY MISMATCH $(grep -c 'IDENTITY MISMATCH' optlab-out/r2-check.salt.log || true)"
+w1() {
   rm -f /tmp/optlab-store-on /tmp/optlab-salt-check
+  FLAGS="--disk_cache={ws}.run --remote_download_outputs=all" WTIME=1 GROUPS_=+dart_analyze BUDGET=480 python3 "$F" clean-lint-1000 clean 5 gate="$W/gate" all="$W/all"
+  outputs gate "$W/gate"; outputs all "$W/all"; same "" all
+  local a; for a in gate all; do (cd "$W/$a" && B shutdown); done
 }
-perfrun() {
-  rm -f /tmp/optlab-store-on /tmp/optlab-salt-check
-  (sudo apt-get update -qq && sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)") > "$OUT/apt.log" 2>&1 || { tail -20 "$OUT/apt.log"; echo "perf install failed"; return 1; }
-  sudo sysctl -qw kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
-  local E; E=$(cat "$SC/g-50.execroot"); local a=all; [ -f "$TOOLS/all.aot" ] || a=gate
-  local P=(--requests="$RUNNER_TEMP/req.json" --execroot="$E" --flag=--worker-timing --arm "$a=$TOOLS/$a.aot")
-  python3 "$REPLAY" perf --name perf-an-deep "${P[@]}" --mnemonics=DartAnalyze --last=100
-  python3 "$REPLAY" perf --name perf-sum-deep "${P[@]}" --mnemonics=DartAnalyzerSummary --last=100
+w2() {
+  rm -f /tmp/optlab-store-on
+  FLAGS="--disk_cache={ws}.run --remote_download_outputs=all" WTIME=1 GROUPS_=+dart_analyze BUDGET=300 python3 "$F" clean-w2 clean 4 gate="$W/gatew2" salt="$W/saltw2"
+  outputs gatew2 "$W/gatew2"; outputs saltw2 "$W/saltw2"; same w2 salt
+  FLAGS="" WTIME=1 GROUPS_=+dart_analyze EDIT=l0/p0_1/lib/x.dart BUDGET=200 python3 "$F" api-edit-w2 api-edit 6 gate="$W/gatew2" salt="$W/saltw2"
+  local a; for a in gate salt; do (cd "$W/${a}w2" && B shutdown); done
+}
+pick_tests() {
+  { bazel query --noshow_progress 'filter("analy|worker|layout|summar|session|cache|timing|offsets", tests(//dart/private/tools/...) except attr(tags, "manual", tests(//dart/private/tools/...)))' 2>/dev/null
+    bazel query --noshow_progress 'filter("analy|layout|summar|format|fix|lint", tests(//dart/tests/...) except attr(tags, "manual", tests(//dart/tests/...)))' 2>/dev/null; } | sort -u
+}
+cases() { # TEST ARM: failing case lines of a test's log
+  local log="$GITHUB_WORKSPACE/arm-$2/rules_dart/bazel-testlogs/${1#//}"; log="${log/://}/test.log"
+  pick -E '\[E\]|^  (Expected|Actual|Which)' "$log" | sed -E 's/^[0-9:+ ~-]+//' | sort -u | head -40
+}
+tests() {
+  cd "$GITHUB_WORKSPACE/arm-tfull/rules_dart"
+  pick_tests > "$OUT/tests.list"; say "tests: $(wc -l < "$OUT/tests.list")"
+  bazel test --noshow_progress -k --test_output=errors $(cat "$OUT/tests.list") > "$OUT/tests-tfull.txt" 2>&1 || true
+  say "tfull: $(pick -c ' PASSED' "$OUT/tests-tfull.txt") passed, $(pick -c -E ' (FAILED|TIMEOUT|NO STATUS)' "$OUT/tests-tfull.txt") failed; $(pick -E '^Executed' "$OUT/tests-tfull.txt" | tail -1)"
+  pick -E '^//.* (FAILED|TIMEOUT|NO STATUS)' "$OUT/tests-tfull.txt" | awk '{print $1}' > "$OUT/failed.list"
+  pick -E '^ERROR' "$OUT/tests-tfull.txt" | head -20
+  local t; for t in $(cat "$OUT/failed.list"); do cases "$t" tfull > "$OUT/cases-tfull-$(basename "$t").txt"; done
+  bazel shutdown
+  [ -s "$OUT/failed.list" ] || return 0
+  cd "$GITHUB_WORKSPACE/arm-tbase/rules_dart"
+  bazel test --noshow_progress -k --test_output=errors $(cat "$OUT/failed.list") > "$OUT/tests-tbase.txt" 2>&1 || true
+  pick -E '^//.* (PASSED|FAILED|TIMEOUT|NO STATUS)' "$OUT/tests-tbase.txt" | cut -c1-200 | tee -a "$GITHUB_STEP_SUMMARY"
+  for t in $(cat "$OUT/failed.list"); do
+    cases "$t" tbase > "$OUT/cases-tbase-$(basename "$t").txt"
+    if diff "$OUT/cases-tbase-$(basename "$t").txt" "$OUT/cases-tfull-$(basename "$t").txt" > "$OUT/cases-$(basename "$t").diff"; then say "$t: same failing cases without the patches"
+    else say "$t: FAILING CASES DIFFER:"; head -30 "$OUT/cases-$(basename "$t").diff" | tee -a "$GITHUB_STEP_SUMMARY"; fi
+  done
+  bazel shutdown
 }
 smoke setup
-section tools tools smoke
-section graph graph tools
-section capture capture graph
-section r1 r1 capture
-section r2 r2 capture
-section perf perfrun capture
+section seed seed smoke
+section diag diag seed
+section w1 w1 seed
+section w2 w2 seed
+section tests tests smoke
 finish
