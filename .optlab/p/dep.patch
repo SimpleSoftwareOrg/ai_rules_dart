@@ -1,0 +1,92 @@
+diff --git a/rules_flutter/flutter/private/common.bzl b/rules_flutter/flutter/private/common.bzl
+index e3103c899..02d0feb69 100644
+--- a/rules_flutter/flutter/private/common.bzl
++++ b/rules_flutter/flutter/private/common.bzl
+@@ -209,6 +209,10 @@ def _kernel_source_inputs(ctx):
+         app_pkg_name = app_pkg_name,
+         app_lib_root = app_lib_root,
+         colocate_inputs = colocate_inputs,
++        srcs_depset = depset(
++            ctx.files.srcs + ([ctx.file.main] if ctx.file.main else []),
++            transitive = [collect_transitive_srcs(deps)],
++        ),
+     )
+ 
+ def _resolve_kernel_platform_dill(platform_dill, aot, mode, flutter_sdk_info):
+@@ -386,9 +390,9 @@ def _kernel_package_config(ctx, st):
+ 
+ def _compile_full_kernel(ctx, flutter_sdk_info, st, reg, flags, plan):
+     pc = _kernel_package_config(ctx, st)
+-    all_srcs = pc.srcs
++    all_srcs = st.srcs_depset
+     if reg.registrant:
+-        all_srcs = all_srcs + [reg.registrant]
++        all_srcs = depset([reg.registrant], transitive = [all_srcs])
+ 
+     # Resolve the kernel entrypoint: the user's main, keyed by its package:
+     # URI, as the stock tool's compiler keys it.
+diff --git a/rules_flutter/flutter/private/flutter_compile.bzl b/rules_flutter/flutter/private/flutter_compile.bzl
+index 00e8a2f6b..991b5e367 100644
+--- a/rules_flutter/flutter/private/flutter_compile.bzl
++++ b/rules_flutter/flutter/private/flutter_compile.bzl
+@@ -241,6 +241,7 @@ def _run_kernel_action(ctx, run):
+         arguments = ["--declared-inputs", run.manifest.path, run.args],
+         inputs = depset(
+             direct = run.direct_inputs + [run.dartaotruntime, run.kernel_filter_tool, run.manifest],
++            transitive = run.transitive_inputs,
+         ),
+         outputs = run.outputs,
+         mnemonic = "FlutterKernelCompile",
+@@ -430,6 +431,7 @@ def _kernel_action_inputs(inputs):
+ 
+     Returns `struct(direct_inputs, outputs)`.
+     """
++    transitive_inputs = []
+     if inputs.from_dill != None:
+         direct_inputs = [
+             inputs.main,
+@@ -444,7 +446,11 @@ def _kernel_action_inputs(inputs):
+             inputs.package_config,
+             inputs.frontend_server,
+             inputs.platform_dill,
+-        ] + inputs.srcs
++        ]
++        if type(inputs.srcs) == "depset":
++            transitive_inputs = [inputs.srcs]
++        else:
++            direct_inputs = direct_inputs + inputs.srcs
+     if inputs.native_assets_manifest != None:
+         direct_inputs.append(inputs.native_assets_manifest)
+     if inputs.import_dill != None:
+@@ -453,7 +459,7 @@ def _kernel_action_inputs(inputs):
+     outputs = [inputs.output]
+     if inputs.recorded_uses != None:
+         outputs.append(inputs.recorded_uses)
+-    return struct(direct_inputs = direct_inputs, outputs = outputs)
++    return struct(direct_inputs = direct_inputs, transitive_inputs = transitive_inputs, outputs = outputs)
+ 
+ def _write_kernel_manifest(ctx, manifest, inputs, mounted_roots):
+     """Writes the declared-inputs manifest `kernel_filter` guards against.
+@@ -598,7 +604,13 @@ def flutter_kernel_compile_action(ctx, tools, sources, outputs, options, dills,
+         options.define_flagfiles,
+     )
+ 
+-    compile_sources = [sources.main] if dills.from_dill != None else [sources.main] + sources.srcs
++    if dills.from_dill != None:
++        compile_sources = [sources.main]
++    elif type(sources.srcs) == "depset":
++        # lint-allow: depset-flatten terminal: the whole-program compile's mounted roots and manifest name every source
++        compile_sources = [sources.main] + sources.srcs.to_list()
++    else:
++        compile_sources = [sources.main] + sources.srcs
+     mounted_roots = _mount_kernel_sources(
+         ctx,
+         args,
+@@ -633,6 +645,7 @@ def flutter_kernel_compile_action(ctx, tools, sources, outputs, options, dills,
+         args = args,
+         manifest = manifest,
+         direct_inputs = action_io.direct_inputs,
++        transitive_inputs = action_io.transitive_inputs,
+         outputs = action_io.outputs,
+         env = env,
+         dartaotruntime = tools.dartaotruntime,
