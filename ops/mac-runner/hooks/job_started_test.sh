@@ -93,7 +93,24 @@ check "a stranger re-runs a listed person's push" "$br" 1 kept GITHUB_ACTOR=Mivr
 grep -q 're-run all jobs' "$t/log" || { echo "FAIL the refusal of a re-run does not say what to do"; fails=$((fails + 1)); }
 check "the event's sender is a stranger" "$br" 1 kept "${me[@]}"
 check "a line that is no login-id pair allows nothing" "$br" 1 kept GITHUB_ACTOR=broken GITHUB_ACTOR_ID= GITHUB_TRIGGERING_ACTOR=broken
-check "a comment does not end the id" "$br" 0 gone GITHUB_ACTOR=mayaganeva GITHUB_ACTOR_ID=91487174 GITHUB_TRIGGERING_ACTOR=mayaganeva GITHUB_EVENT_PATH="$t/mine.json"
+# Anybody but Mivr only with a root-owned separate-user beside the hook, which a job cannot make.
+event maya.json $repo "" 91487174
+maya=(GITHUB_ACTOR=mayaganeva GITHUB_ACTOR_ID=91487174 GITHUB_TRIGGERING_ACTOR=mayaganeva GITHUB_EVENT_PATH="$t/maya.json")
+check "another listed person, the runners run as the owner" "$br" 1 kept "${maya[@]}"
+grep -q 'ignoring mayaganeva' "$t/log" || { echo "FAIL the hook does not say why it ignores a listed person"; fails=$((fails + 1)); }
+echo "$(id -un)" > "$t/hooks/separate-user"
+check "another listed person, separate-user owned by the job's user" "$br" 1 kept "${maya[@]}"
+rm "$t/hooks/separate-user"; ln -s /etc/hosts "$t/hooks/separate-user"
+check "another listed person, separate-user a link to a root file" "$br" 1 kept "${maya[@]}"
+rm "$t/hooks/separate-user"
+if [ "$(id -u)" != 0 ] && sudo -n true 2>/dev/null; then
+  # Only where the test may use sudo (never in CI): the marker as the owner sets it up.
+  echo "$(id -un)" | sudo -n tee "$t/hooks/separate-user" >/dev/null && sudo -n chown 0 "$t/hooks/separate-user" && sudo -n chmod 644 "$t/hooks/separate-user"
+  check "another listed person, a root-owned separate-user naming this user" "$br" 0 gone "${maya[@]}"
+  echo other | sudo -n tee "$t/hooks/separate-user" >/dev/null
+  check "another listed person, a root-owned separate-user naming another user" "$br" 1 kept "${maya[@]}"
+  sudo -n rm -f "$t/hooks/separate-user"
+fi
 check "a dispatch on a branch by a listed person" "$br" 0 gone "${me[@]}" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_EVENT_PATH="$t/mine.json"
 check "a dispatch on a branch by a stranger" "$br" 1 kept GITHUB_EVENT_NAME=workflow_dispatch
 check "a tag pushed by a listed person" "$wf/flutter-full.yaml@refs/tags/v1" 1 kept "${me[@]}" GITHUB_EVENT_PATH="$t/mine.json"

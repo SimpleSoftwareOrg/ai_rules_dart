@@ -55,15 +55,37 @@ if [ -n "$wf" ] && [ "$file" != "$wf" ]; then
     case "$file" in
       "$GITHUB_REPOSITORY"/.github/workflows/*)
         # Absolute path: nothing a job may set (PATH) decides which program reads the event.
-        if verdict="$(/usr/bin/python3 -I - "$actors" "$ref" <<'PY' 2>&1
-import json, os, re, sys
-actors_file, ref = sys.argv[1], sys.argv[2]
+        if verdict="$(/usr/bin/python3 -I - "$actors" "$ref" "${0%/*}" <<'PY' 2>&1
+import json, os, pwd, re, stat, sys
+actors_file, ref, hooks = sys.argv[1], sys.argv[2], sys.argv[3]
 env = os.environ
 listed = {}
 for line in open(actors_file):
     f = line.split("#", 1)[0].split()
     if len(f) == 2 and re.fullmatch(r"[0-9]+", f[1]):
         listed[f[0]] = f[1]
+# The id of Mivr. Anybody else on the list runs only when the runners run as a user of their own
+# without credentials (README, "Only Mivr until the runners have a user of their own"): a file
+# `separate-user` beside this hook, owned by root, writable by nobody else, not a link, whose
+# first word is the user this hook runs as, and that user is not root. A job runs as that user,
+# so it cannot make such a file; while the runners run as the owner, the other lines are ignored.
+MIVR = "19507580"
+def separate_user():
+    try:
+        st = os.lstat(os.path.join(hooks, "separate-user"))
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+            return False
+        with open(os.path.join(hooks, "separate-user")) as f:
+            words = f.read().split()
+        me = pwd.getpwuid(os.getuid()).pw_name
+        return os.getuid() != 0 and words[:1] == [me]
+    except (OSError, KeyError):
+        return False
+if not separate_user():
+    others = sorted(k for k, v in listed.items() if v != MIVR)
+    if others:
+        print(f"ignoring {', '.join(others)} in allow-actors: the runners do not run as a user of their own (no valid separate-user)", file=sys.stderr)
+    listed = {k: v for k, v in listed.items() if v == MIVR}
 def no(why):
     print(why)
     sys.exit(1)

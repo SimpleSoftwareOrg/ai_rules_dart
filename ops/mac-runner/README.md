@@ -104,7 +104,15 @@ Before anybody else goes on the list, the runners need a user without credential
    `allow-refs`, and the plists owned by root and not writable by that user; give the user write
    access only to its home, tmp and the jobs' work folders.
 4. Publish the heartbeat from the owner's account (it needs `gh`), not from the runner user.
-5. Then add the other people to `allow-actors`.
+5. Write the marker beside each instance's hook, as root: `echo ci-runner | sudo tee
+   hooks/separate-user && sudo chown root:wheel hooks/separate-user && sudo chmod 644
+   hooks/separate-user`.
+6. Then add the other people to `allow-actors`.
+
+The hook enforces this: every line of `allow-actors` but Mivr's id (19507580) is ignored, with a
+line in the job's log, unless `separate-user` beside the hook is a regular file (not a link)
+owned by root, writable by nobody else, whose first word is the user the hook runs as, and that
+user is not root. A job runs as that user, so it cannot make such a file.
 
 ### Job hooks
 
