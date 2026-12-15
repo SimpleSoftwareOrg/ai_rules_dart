@@ -6,3 +6,6 @@ commands:
   - name: modular debug kernel is consistent and loads in the dart VM
     run: bazel test //:kernel_consistency_test --test_output=errors
     min_tests_executed: 1
+  - name: release bundle runner is PIE with build-id and clean RUNPATH
+    run: bazel test -c opt //:verify_linux_bundle_test --test_output=errors
+    min_tests_executed: 1
