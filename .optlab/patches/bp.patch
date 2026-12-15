@@ -1,0 +1,93 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index d8eea7dd5..c172f551f 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -4065,12 +4065,16 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
+       return null;
+     }
+     final result = <String>{...restrictedRoots};
++    final bool posix = ctx.style == p.Style.posix;
+     for (final String raw in allowedUnderRestrictedRoot) {
+       String cur = _norm(ctx, raw);
+       while (true) {
+-        result.add(cur);
++        // A directory added before had its ancestors added with it.
++        if (!result.add(cur)) break;
+         if (restrictedRoots.contains(cur) ||
+-            !restrictedRoots.any((r) => ctx.isWithin(r, cur))) {
++            !restrictedRoots.any(
++              (r) => posix ? _posixWithin(r, cur) : ctx.isWithin(r, cur),
++            )) {
+           break;
+         }
+         final String parent = ctx.dirname(cur);
+@@ -4128,8 +4132,8 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
+     final p.Context ctx = pathContext;
+     final String norm = _norm(ctx, rawPath);
+     if (ctx.style != p.context.style ||
+-        ctx.equals(primaryRoot, norm) ||
+-        ctx.isWithin(primaryRoot, norm)) {
++        _same(primaryRoot, norm) ||
++        _within(primaryRoot, norm)) {
+       return norm;
+     }
+     // A listed file outside the project (a summary, the SDK summary) is read
+@@ -4140,7 +4144,7 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
+ 
+   bool isBoundaryFolder(String normPath) =>
+       boundaryRoots.contains(normPath) ||
+-      pathContext.isWithin(normPath, primaryRoot);
++      _within(normPath, primaryRoot);
+ 
+   bool isBlockedPath(String rawPath) {
+     final p.Context ctx = pathContext;
+@@ -4149,13 +4153,22 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
+     if (allowedFiles.contains(normPath)) return false;
+     final String base = ctx.basename(normPath);
+     if (blockAnalysisOptions && _isBlockedOptionsBasename(base)) return true;
+-    if (ctx.equals(normPath, primaryRoot) ||
+-        ctx.isWithin(primaryRoot, normPath)) {
++    if (_same(normPath, primaryRoot) || _within(primaryRoot, normPath)) {
+       return false;
+     }
+     return _isBlockedOutsidePrimary(normPath, base);
+   }
+ 
++  /// `pathContext.isWithin(root, path)` and `pathContext.equals(a, b)` for the
++  /// normalized absolute paths the provider compares: on POSIX a prefix test
++  /// and `==`.
++  bool _within(String root, String path) => pathContext.style == p.Style.posix
++      ? _posixWithin(root, path)
++      : pathContext.isWithin(root, path);
++
++  bool _same(String a, String b) =>
++      pathContext.style == p.Style.posix ? a == b : pathContext.equals(a, b);
++
+   /// Whether [normPath] sits under a restricted root without an allowance.
+   bool _isUnderRestrictedRoot(String normPath) {
+     final p.Context ctx = pathContext;
+@@ -4187,13 +4200,13 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
+     final p.Context ctx = pathContext;
+     if (_alwaysBlockedWorkspaceBasenames.contains(base)) return true;
+     final String parentDir = ctx.dirname(normPath);
+-    if (ctx.isWithin(parentDir, primaryRoot) ||
++    if (_within(parentDir, primaryRoot) ||
+         boundaryRoots.contains(parentDir)) {
+       return _isBlockedAncestorProbe(base, parentDir);
+     }
+     if (ctx.basename(parentDir) == '.dart_tool') {
+       final String grandParent = ctx.dirname(parentDir);
+-      return ctx.isWithin(grandParent, primaryRoot) ||
++      return _within(grandParent, primaryRoot) ||
+           boundaryRoots.contains(grandParent);
+     }
+     return false;
+@@ -4205,7 +4218,7 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
+     if (_ancestorProbeBasenames.contains(base)) return true;
+     // Also block `<ancestor>/.dart_tool/package_config.json`.
+     if (ctx.basename(parentDir) != '.dart_tool') return false;
+-    return ctx.isWithin(ctx.dirname(parentDir), primaryRoot) ||
++    return _within(ctx.dirname(parentDir), primaryRoot) ||
+         boundaryRoots.contains(ctx.dirname(parentDir));
+   }
+ 
