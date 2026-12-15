@@ -29,6 +29,14 @@ platform() {
   say "bazelisk + Bazel 9.3.0 + a first server start: $(python3 -c "import time;print(f'{time.time()-$t0/1e9:.2f}')") s"
 }
 
+st() { # WS NAME BAZEL-ARGS...: one phase, timed, with a profile and its summary
+  local d="$1" n="$2" t0 rc=0 s; shift 2; t0=$(date +%s%N)
+  (cd "$d" && bazel "$@" --profile="$(nat "$OUT/$n.gz")" --noslim_profile --experimental_profile_include_target_label) >"$OUT/$n.log" 2>&1 || rc=$?
+  s=$(python3 -c "import time;print(f'{time.time()-$t0/1e9:.2f}')")
+  say "| $n | $s s | exit $rc | $(grep -E '^INFO: (Analyzed|Elapsed|[0-9]+ process)' "$OUT/$n.log" | sed 's/INFO: //' | tr '\n' ' ' | cut -c1-200) |"
+  [ $rc = 0 ] || { tail -60 "$OUT/$n.log"; bad "$n: exit $rc"; return 0; }
+  python3 "$P" "$OUT/$n.gz" 15 | head -40
+}
 qf() { # DIR CHECKOUT: rules_flutter's README quick start (the counter app, its widget test) on CHECKOUT's rules
   local d="$1" R; R=$(nat "$2"); mkdir -p "$d/test"; cp -r "$BASE/rules_flutter/e2e/android_modules/lib" "$d/"
   cp "$BASE/rules_flutter/e2e/android_modules/pubspec.yaml" "$BASE/rules_flutter/e2e/android_modules/pubspec.lock" "$d/"
