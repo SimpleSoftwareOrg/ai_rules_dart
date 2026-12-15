@@ -330,6 +330,14 @@ _parseDart2WasmArgs(List<String> args) {
     } else if (arg == '--no-source-maps') {
       noSourceMaps = true;
       forwardArgs.add(arg);
+    } else if (RegExp(r'^-O[0-9]$').hasMatch(arg)) {
+      // As `dart compile wasm` hands the level to the compiler: spelled out,
+      // and from -O1 up with the `opt` phase, which runs wasm-opt. Without
+      // the phase the compiler stops after code generation and a release
+      // module ships unoptimized (3.6 times the size).
+      final int level = int.parse(arg.substring(2));
+      forwardArgs.add('--optimization-level=$level');
+      if (level >= 1) forwardArgs.add('--phases=cfe,tfa,codegen,opt');
     } else if (arg.startsWith('-')) {
       forwardArgs.add(arg);
     } else {
