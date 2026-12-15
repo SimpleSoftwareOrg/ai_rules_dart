@@ -125,5 +125,19 @@ check "no step removes an app without the proof" not git grep -nE 'simctl uninst
 check "each install comes after it" eval \
   '[ "$(grep -cE "xcrun simctl install " .github/workflows/flutter-full.yaml)" = "$(grep -cE "simulator_uninstall\.sh.* \|\| exit 1$" .github/workflows/flutter-full.yaml)" ]'
 
+# The legs of the Mac mini's own run take a job of their own, self-hosted only, in a group of their own: in the hosted
+# pool's groups a leg waited for another run's hosted job while the Mac was idle (2026-12-15).
+job() { awk -v n="  $1:" '$0 == n {f=1; print; next} f && /^  [A-Za-z0-9_-]+:$/ {exit} f {print}' .github/workflows/flutter-full.yaml; }
+has() { local j; j="$(job "$1")"; shift; grep -q "$@" <<< "$j"; } # has <job> <grep args>: no early pipe exit under pipefail
+mac_labels="    runs-on: \${{ fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\",\"ai-rules-mac\"]') }}"
+check "the Mac's legs run in e2e-macos-self, only for the input mac" has e2e-macos-self -x "    if: needs.dedupe.outputs.count != '0' && inputs.mac"
+check "e2e-macos-self runs on the Mac mini only" has e2e-macos-self -xF "$mac_labels"
+check "e2e-macos-self has a group of its own" eval \
+  '[ "$(job e2e-macos-self | sed -n "s/^      group: //p")" = mac-mini-legs ] && [ "$(grep -c "group: mac-mini-legs" .github/workflows/flutter-full.yaml)" = 1 ]'
+check "e2e-macos-self runs the same steps" has e2e-macos-self -x "    steps: \*macos-steps"
+check "e2e-macos leaves the Mac's run to it" has e2e-macos -E "^    if: .* && !inputs\.mac$"
+check "e2e-macos never names the Mac's input in runs-on" not has e2e-macos -E "^    runs-on: .*inputs\.mac"
+check "the conclusion waits for it" has conclusion -E "^    needs: \[.*e2e-macos-self.*\]"
+
 echo "mac_simulator_test: $passed passed, $failed failed"
 [ "$failed" = 0 ]
