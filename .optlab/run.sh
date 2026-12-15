@@ -10,7 +10,7 @@ set -uo pipefail
 L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O"
 printf 'common --noshow_progress\ncommon --color=no\ncommon --repository_cache=%s\n' "$RUNNER_TEMP/repo-cache" >> ~/.bazelrc
 sudo fallocate -l 6G /extra.swap && sudo chmod 600 /extra.swap && sudo mkswap /extra.swap > /dev/null && sudo swapon /extra.swap
-SECTION_LIMIT=1000
+SECTION_LIMIT=1300
 W="$HEAD/rules_flutter/e2e/integration_linux"; S="$RUNNER_TEMP/stock/integration_linux"; F="$RUNNER_TEMP/flutter"
 export PATH="$F/bin:$PATH"
 N=10
@@ -130,7 +130,7 @@ P
   python3 "$L/editlog.py" clean="$O/x-clean1.json" app-edit-1="$O/x-app1-1.json" app-edit-2="$O/x-app1-2.json" test-edit-1="$O/x-test1-1.json" | head -80
 }
 
-suite() {
+suite_gen() {
   # Prototype: all ten test files in one program (one kernel per edit instead of ten), one app run for all of them.
   cd "$W"
   {
@@ -163,21 +163,37 @@ flutter_integration_test(
     ],
 )
 B
-  bz suite-first //:lab_all
-  grep -c "lab_[0-9] increments counter" "$(bazel info $BZ_FLAGS bazel-testlogs 2> /dev/null)/lab_all/test.log" || tail -30 "$(bazel info $BZ_FLAGS bazel-testlogs 2> /dev/null)/lab_all/test.log"
-  local i
-  for i in 1 2 3; do bz suite-run-$i //:lab_all --nocache_test_results; done
-  for i in 1 2 3; do
-    sed -i "s|You have pushed the button[^']*:|You have pushed the button (c$i) times:|" lib/main.dart
-    bz suite-app-$i //:lab_all
+}
+pairs() { # pairs MODE: A = ten targets, B = the same ten files as one program; an app edit before every build
+  cd "$W"; local mode=$1 i flags
+  if [ "$mode" = release ]; then flags="-c fastbuild"; else flags="-c dbg"; fi
+  bz $mode-first-sep $T10 $flags; bz $mode-first-all //:lab_all $flags
+  for i in 1 2 3 4 5; do
+    sed -i "s|You have pushed the button[^']*:|You have pushed the button ($mode a$i) times:|" lib/main.dart
+    bz $mode-A-$i $T10 $flags
+    sed -i "s|You have pushed the button[^']*:|You have pushed the button ($mode b$i) times:|" lib/main.dart
+    bz $mode-B-$i //:lab_all $flags
   done
-  python3 "$L/prof.py" "$O/p-suite-app-3.json.gz" --top 15
-  for i in 1 2; do
-    sed -i "s|You have pushed the button[^']*:|You have pushed the button (d$i) times:|" lib/main.dart
-    bz suite-sep-app-$i $T10
-  done
-  python3 "$L/prof.py" "$O/p-suite-sep-app-2.json.gz" --top 15
-  bazel shutdown
+  python3 - "$O" "$mode" <<'Q'
+import gzip, json, statistics as st, sys, math
+O, mode = sys.argv[1:]
+def wall(tag):
+    ev = json.load(gzip.open(f"{O}/p-{tag}.json.gz"))["traceEvents"]
+    xs = [e for e in ev if e.get("ph") == "X"]
+    return (max(e["ts"] + e["dur"] for e in xs) - min(e["ts"] for e in xs)) / 1e6
+def mn(tag, m):
+    ev = json.load(gzip.open(f"{O}/p-{tag}.json.gz"))["traceEvents"]
+    return sum(e["dur"] for e in ev if e.get("ph") == "X" and (e.get("args") or {}).get("mnemonic") == m) / 1e6
+A = [wall(f"{mode}-A-{i}") for i in range(1, 6)]; B = [wall(f"{mode}-B-{i}") for i in range(1, 6)]
+d = [b - a for a, b in zip(A, B)]; k = sum(1 for x in d if x < 0); n = len(d)
+p = sum(math.comb(n, j) for j in range(0, min(k, n - k) + 1)) * 2 / 2 ** n
+print(f"### {mode}: app edit, then `bazel test`; A = 10 targets (one test file each), B = one target, the 10 files as one program (5 pairs, A B alternating)")
+print(f"| | A median (min..max) | B median (min..max) | B-A median of pairs | B faster | sign test p |\n|---|---|---|---|---|---|")
+print(f"| profile span | {st.median(A):.2f} ({min(A):.2f}..{max(A):.2f}) | {st.median(B):.2f} ({min(B):.2f}..{max(B):.2f}) | {st.median(d):+.2f} s | {k}/{n} | {min(p, 1):.3f} |")
+for m in ("FlutterKernelCompile", "FlutterAotElf", "TestRunner", "FlutterLinuxBundle", "DartAnalyze"):
+    a = st.median(mn(f"{mode}-A-{i}", m) for i in range(1, 6)); b = st.median(mn(f"{mode}-B-{i}", m) for i in range(1, 6))
+    print(f"| {m} summed | {a:.2f} | {b:.2f} | | | |")
+Q
 }
 bazel10() {
   cd "$W"
@@ -229,9 +245,10 @@ stock() {
 }
 
 smoke check
-section bazel1 bazel1
-section bazel10 bazel10 bazel1
-section suite suite bazel10
-section stock_setup stock_setup
-section stock stock stock_setup
+# round 3: the A/B of ten targets against one program, in release (the default `bazel test`) and debug
+suite_gen
+pairs_release() { pairs release; }
+pairs_debug() { pairs debug; }
+section release pairs_release
+section debug pairs_debug
 finish
