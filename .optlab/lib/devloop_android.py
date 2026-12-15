@@ -92,12 +92,15 @@ R = {n: {"start": [], "edited start": [], "relaunch": [], "warm-up (installs)": 
 logdir = os.path.dirname(out)
 
 
-def one_start(n, d, argv, key):
-    s = Session(d, argv, f"{logdir}/devloop-{n}.log")
-    try:
-        t = s.started(); R[n][key].append(t); R[n]["marks"].append({k: round(v, 3) for k, v in s.marks.items()} | {"key": key})
-        print(f"{n} {key}: {t:.2f} s {dict((k, round(v, 2)) for k, v in s.marks.items())}", flush=True)
-    finally: s.stop()
+def one_start(n, d, argv, key, tries=3):
+    for k in range(tries):
+        s = Session(d, argv, f"{logdir}/devloop-{n}.log")
+        try:
+            t = s.started(); R[n][key].append(t); R[n]["marks"].append({k: round(v, 3) for k, v in s.marks.items()} | {"key": key})
+            print(f"{n} {key}: {t:.2f} s {dict((k, round(v, 2)) for k, v in s.marks.items())}", flush=True); return
+        except RuntimeError as e:
+            print(f"{n} {key}: start FAILED ({e}); last lines: {[l for _, l in s.raw[-3:]]}; retry", flush=True)
+        finally: s.stop(); time.sleep(2)
 
 
 def logged(s, text, timeout=15):
