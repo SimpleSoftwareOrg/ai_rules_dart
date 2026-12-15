@@ -23,8 +23,10 @@ jobs:
       && github.event.workflow_run.head_repository.full_name == github.repository
       && contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event.workflow_run.event)
     runs-on: ubuntu-slim
+    # A group of its own would take a runner of the cap (.github/runner-budget.sh). It shares the perf benches' one:
+    # they are rare and nothing waits on them, and a report may wait behind one, unlike the CI jobs of the tiny groups.
     concurrency:
-      group: rb-tiny-flake-report
+      group: rb-misc-perf
       queue: max
     timeout-minutes: 10
     permissions:
