@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# G2 small machines, Flutter: a generated 600-library Flutter graph (flutter_library each, one flutter_application on
-# top), `bazel build -c dbg //app:app` (modules through the kernel workers) then `-c opt //app:app` (whole-program AOT
-# kernel and gen_snapshot), as a whole inside a cgroup v2: ref = 4 CPUs, no cap; c2m4 = 2 CPUs, 4 GB + 4 GB swap;
-# c2m6 = 2 CPUs, 6 GB + 4 GB swap. Same sampler as G1 (memory by process kind, OOM kills, major faults).
+# G4 a fresh CI box with 2 CPUs and 4 GB (+4 GB swap), no disk cache: everything compiled, tools and package:flutter
+# included. fl4: 20-library Flutter app, -c dbg then -c opt //app:app. dt4: 600-library Dart workspace (package:test,
+# five dart_binary modes), build //... then the 20 tests. Same cgroup sampler as G1/G2.
 set -euo pipefail
-export SECTION_LIMIT=480 SMOKE_LIMIT=900
+export SECTION_LIMIT=720 SMOKE_LIMIT=600
 . "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
 cd "$GITHUB_WORKSPACE"
@@ -70,24 +69,21 @@ salt() { # SRC DST NAME: a copy of the workspace whose every Dart source differs
 first() {
   cgsetup
   gen "$T/f20" "$HEAD" --libraries=20 --lines=5000 --flutter > "$OUT/logs/genf20.log" 2>&1 || { tail -60 "$OUT/logs/genf20.log"; return 1; }
-  gen "$T/f600" "$HEAD" --libraries=600 --lines=150000 --flutter > "$OUT/logs/genf600.log" 2>&1 || { tail -60 "$OUT/logs/genf600.log"; return 1; }
-  ls "$T/f600" "$T/f600/app"
-  runcg smoke max max 0-3 4 "$T/f20" "appdbg appopt" ""
-  cat "$R/smoke/steps.tsv"
-  if grep -qv $'\t0\t' "$R/smoke/steps.tsv"; then echo "smoke: a step failed"; return 1; fi
-  test -s "$R/smoke.json"
+  gen "$T/w600" "$HEAD" --libraries=600 --lines=150000 --package-test --binary > "$OUT/logs/gen600.log" 2>&1 || { tail -60 "$OUT/logs/gen600.log"; return 1; }
+  # downloads only, into the shared repository cache (a CI box with a warm download cache, nothing built)
+  (cd "$T/f20" && bazel --output_base="$T/ob-fetch-f" build --nobuild -c dbg //app:app --repository_cache=$T/rc && bazel --output_base="$T/ob-fetch-f" build --nobuild -c opt //app:app --repository_cache=$T/rc && bazel --output_base="$T/ob-fetch-f" shutdown)
+  (cd "$T/w600" && bazel --output_base="$T/ob-fetch-w" build --nobuild //... --repository_cache=$T/rc && bazel --output_base="$T/ob-fetch-w" shutdown)
 }
-arm() { # NAME MEM SWAP CPUS NCPU EXTRA
-  salt "$T/f600" "$T/w-$1" "$1"
-  runcg "$1" "$2" "$3" "$4" "$5" "$T/w-$1" "appdbg appopt" "$6"
-  chmod -R u+w "$T/ob-$1" 2> /dev/null || true; rm -rf "$T/w-$1" "$T/ob-$1" || true
+# Nothing from a disk cache: every tool, package:flutter and the user's code are compiled, as on a fresh CI box.
+COMMON="--repository_cache=$T/rc --worker_verbose --nocache_test_results"
+fresh() { # NAME WS MEM SWAP CPUS NCPU STEPS
+  runcg "$1" "$3" "$4" "$5" "$6" "$2" "$7" ""
+  chmod -R u+w "$T/ob-$1" 2> /dev/null || true; rm -rf "$T/ob-$1" || true
 }
-ref() { arm ref max max 0-3 4 ""; }
-c2m4() { arm c2m4 4G 4G 0-1 2 ""; }
-c2m6() { arm c2m6 6G 4G 0-1 2 ""; }
+fl4() { fresh fl4 "$T/f20" 4G 4G 0-1 2 "appdbg appopt"; }
+dt4() { fresh dt4 "$T/w600" 4G 4G 0-1 2 "build test"; }
 
 smoke first
-section ref ref
-section c2m4 c2m4
-section c2m6 c2m6
+section fl4 fl4
+section dt4 dt4
 finish
