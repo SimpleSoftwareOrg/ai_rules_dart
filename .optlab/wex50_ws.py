@@ -12,6 +12,6 @@ def blocks(text):  # top-level package name -> its block in a pubspec.lock
     return {m[1]: m[0] for m in re.finditer(r"^  ([a-z_0-9]+):\n(?:    .*\n?)*", body, re.M)}
 mine, other = open(f"{out}/pubspec.lock").read(), open(f"{repo}/rules_flutter/e2e/other_line/pubspec.lock").read()
 mb, ob = blocks(mine), blocks(other)
-new = "packages:\n" + "".join((ob.get(k) or mb[k]).rstrip("\n") + "\n" for k in sorted(mb)) + "sdks:" + other.split("\nsdks:", 1)[1]
+new = "packages:\n" + "".join((ob.get(k) or mb[k]).rstrip("\n") + "\n" for k in sorted(set(mb) | {"listen"}))  # 3.50's package:flutter depends on package:listen (ChangeNotifier) + "sdks:" + other.split("\nsdks:", 1)[1]
 open(f"{out}/pubspec.lock", "w").write(mine.split("packages:\n", 1)[0] + new)
 print(open(f"{out}/pubspec.lock").read())
