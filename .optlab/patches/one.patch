@@ -1,0 +1,29 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index befe2df63..cc1f0123d 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -1063,14 +1063,16 @@ Future<int> _summarizeFromSession(
+   ];
+   final digestSink = _IdentityDigest();
+   final ByteConversionSink sink = sha256.startChunkedConversion(digestSink);
+-  final Uint8List zero = Uint8List(1);
+-  sink.add(utf8.encode(Directory.current.path));
+-  for (final String arg in rawArgs) {
+-    sink
+-      ..add(zero)
+-      ..add(utf8.encode(arg));
+-  }
+-  sink.add(zero);
++  // The same bytes as before, given to the hash in one piece: per small
++  // piece the hash pays a fixed cost, and a deep request has ~3,600 of them.
++  sink.add(
++    utf8.encode(
++      (StringBuffer(Directory.current.path)
++            ..writeAll([for (final String arg in rawArgs) '\u0000$arg'])
++            ..write('\u0000'))
++          .toString(),
++    ),
++  );
+   // The lines' hashes are added up (see [LineHashSum]): no sort.
+   final sum = LineHashSum();
+   for (final String path in others) {
