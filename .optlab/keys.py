@@ -94,4 +94,5 @@ def main():
     json.dump(dict(per={m: dict(c) for m, c in per.items()}, reasons={m: dict(c) for m, c in reasons.items()}, rows=rows[:3000]),
               open(os.path.join(os.environ.get("OUT", "."), "keys-" + "".join(ch if ch.isalnum() else "_" for ch in name) + ".json"), "w"), indent=1)
 
-main()
+if __name__ == "__main__":
+    main()

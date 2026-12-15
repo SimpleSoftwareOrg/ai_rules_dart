@@ -10,7 +10,7 @@ MAP="--config=map"
 # mapws WS: the path-mapping flags as --config=map in the workspace's .bazelrc
 mapws() { printf '%s\n' 'common:map --experimental_output_paths=strip' 'common:map --modify_execution_info=^(DartKernel|DartKernelBig|DartKernelLink|DartImportCheck)$=+supports-path-mapping' >> "$WS/$1/.bazelrc"; }
 tiny() { ws tiny "$HEAD" --layers 2 --files 2 --tests 2 --bin; mapws tiny; cd "$WS/tiny"; last 3 $BZ build //...; $BZ build $MAP //... 2>&1 | grep -E "ERROR|rror:|processes" | head -30 || true; $BZ shutdown; }
-pm() { ws pm "$HEAD" --layers 5 --files 3 --tests 10 --bin; python3 "$LAB/pm.py" "$WS/pm" "$BZ" $X; (cd "$WS/pm" && $BZ shutdown); }
+pm() { ws pm$1 "$(v $1)" --layers 3 --files 3 --tests 6 --bin; PM_TAG=$1- python3 "$LAB/pm.py" "$WS/pm$1" "$BZ" $X; (cd "$WS/pm$1" && $BZ shutdown); }
 same() { local s; for s in A B; do ws s$s "$(v $s)" --layers 5 --files 3 --tests 10 --bin; (cd "$WS/s$s"; last 2 $BZ build //...
     find -L bazel-out/*/bin -type f \( -path '*.kmod/*' -o -path '*.koutline/*' -o -path '*.klib/*' -o -name '*.dill' -o -name '*.import_check' \) | sort | xargs sha256sum > "$OUT/s$s.sha"; $BZ shutdown); done
   python3 "$LAB/same.py" "without the flag, main against the prototype" "$OUT/sA.sha" "$OUT/sB.sha"; }
@@ -24,8 +24,9 @@ cost() { # B only: clean fastbuild build with and without mapping (sandboxed wor
 tests() { cd "$HEAD/rules_dart"; local rc=0; $BZ test --keep_going --test_output=errors -- //dart/tests:all > "$OUT/tests.log" 2>&1 || rc=$?
   grep -E "^//.*(FAILED|NO STATUS)|Executed|ERROR" "$OUT/tests.log" | head -40; [ $rc = 0 ] || tail -n 120 "$OUT/tests.log"; $BZ shutdown; return $rc; }
 smoke tiny
-section pm pm
+section pm-main pm A
+section pm-prototype pm B
 section same same
-section cost cost
+# section cost cost: next run, once the prototype maps every Dart action
 section tests tests
 finish

@@ -8,11 +8,11 @@ differ from a build without path mapping (control, first)."""
 import collections, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(__file__)); from keys import spawns, norm  # noqa: E402
 ws, bzl = sys.argv[1:3]; extra = sys.argv[3:]; os.chdir(ws)
-out = os.environ["OUT"]; tmp = os.environ["RUNNER_TEMP"]; dc = os.path.join(tmp, "pm-cache"); summ = open(os.environ["GITHUB_STEP_SUMMARY"], "a")
+out = os.environ["OUT"]; tmp = os.environ["RUNNER_TEMP"]; tag0 = os.environ.get("PM_TAG", ""); dc = os.path.join(tmp, f"pm-cache{tag0}"); summ = open(os.environ["GITHUB_STEP_SUMMARY"], "a")
 def say(s): print(s, flush=True); summ.write(s + "\n"); summ.flush()
 def regex(left_out): return "^(?!(" + "|".join(sorted(left_out)) + ")$)Dart.*$" if left_out else "^Dart.*$"
 def build(tag, flags):
-    log = os.path.join(out, f"pm-{tag}.json"); t = time.time()
+    tag = tag0 + tag; log = os.path.join(out, f"pm-{tag}.json"); t = time.time()
     r = subprocess.run([bzl, "build", "--keep_going", "--noshow_progress", f"--execution_log_json_file={log}", f"--disk_cache={dc}", *extra, *flags, "//..."], capture_output=True, text=True)
     open(os.path.join(out, f"pm-{tag}.log"), "w").write(r.stderr)
     s = [norm(e) for e in spawns(log)] if os.path.exists(log) else []
