@@ -383,8 +383,8 @@ jobs:
         working-directory: rules_flutter
     name: macOS ${{ matrix.tier }} (${{ matrix.name }})
     needs: [dedupe, route]
-    if: needs.dedupe.outputs.count != '0' && !contains(needs.route.outputs.runs_on, 'self-hosted')
-    runs-on: ${{ fromJSON(inputs.mac && '["self-hosted","macOS","ARM64","ai-rules-mac"]' || needs.route.outputs.runs_on) }}
+    if: needs.dedupe.outputs.count != '0' && !contains(needs.route.outputs.runs_on, 'self-hosted') && !inputs.mac
+    runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
     concurrency:
       # 12 groups. The nightly and an `all` dispatch have more legs: those share, the shortest first.
       group: rb-mac-flutter-full-${{ fromJSON('["01","02","03","04","05","06","07","08","09","10","11","12","12","11","10","09","08","07","06","05","04"]')[strategy.job-index] || '03' }}
@@ -2600,6 +2600,28 @@ jobs:
         if: always() && runner.environment == 'self-hosted'
         working-directory: .
         run: .github/scripts/mac_simulator.sh delete
+  # The legs of the Mac mini's own run (input `mac`, started by the `mac` job). A group of their own: the Mac takes one
+  # job at a time anyway, and in the hosted pool's groups (rb-mac-*) a leg waited for another run's hosted job while
+  # the Mac was idle, until the watcher sent it to hosted macOS (2026-12-15). Self-hosted jobs are outside the cap.
+  e2e-macos-self:
+    defaults:
+      run:
+        working-directory: rules_flutter
+    name: macOS ${{ matrix.tier }} (${{ matrix.name }})
+    needs: [dedupe]
+    if: needs.dedupe.outputs.count != '0' && inputs.mac
+    runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","ai-rules-mac"]') }}
+    concurrency:
+      group: mac-mini-legs
+      queue: max
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.dedupe.outputs.matrix) }}
+    env:
+      STAGE_SET: ${{ matrix.stages }}
+      POD_SHAPES: ${{ matrix.shapes || ' app app_signed app_stock_registrant app_static ' }}
+    steps: *macos-steps
   e2e-macos-fallback:
     defaults:
       run:
@@ -2838,7 +2860,7 @@ jobs:
   conclusion:
     name: Conclusion
     # Not `mac`: when the watcher fails, every leg runs in e2e-macos-fallback.
-    needs: [dedupe, route, e2e-macos, e2e-macos-mac, e2e-macos-fallback, e2e-linux-nightly]
+    needs: [dedupe, route, e2e-macos, e2e-macos-self, e2e-macos-mac, e2e-macos-fallback, e2e-linux-nightly]
     if: always()
     outputs:
       # "true" for a partial run (a dispatch with `legs`): never a proof.
