@@ -820,6 +820,9 @@ jobs:
           # a report never stops a stage.
           cat > "$RUNNER_TEMP/report.sh" <<'EOF'
           out="$RUNNER_TEMP/out"
+          # The waits of a launch: for an event, never a fixed time.
+          # shellcheck source=/dev/null
+          . "$GITHUB_WORKSPACE/.github/scripts/launch_wait.sh"
 
           # stage <id> <ok|FAILED|skipped> <words>: one line of the stage table.
           stage() { echo "$*" | tee -a "$out/stages.txt"; }
@@ -1161,25 +1164,12 @@ jobs:
             fi
             xcrun simctl spawn "$udid" log stream --level debug --style compact --predicate "$predicate" > "$stream" 2>&1 &
             stream_pid=$!
-            sleep 3
+            wait_until 30 stream_started "$stream" || echo "$name: log stream did not start in 30 s; the log store is read instead"
             xcrun simctl launch --console-pty "$udid" "$BUNDLE_ID" >> "$console" 2>&1 &
             console_pid=$!
-            for n in $(seq 1 90); do
-              sleep 2
-              grep -a -q 'rdf-pods done' "$console" "$stream" && break
-              # Stop waiting once the app is gone: its console has closed and launchd lists it no more.
-              if [ "$n" -gt 15 ] && ! kill -0 "$console_pid" 2> /dev/null &&
-                ! xcrun simctl spawn "$udid" launchctl list 2> /dev/null | grep -q "$BUNDLE_ID"; then
-                echo "$name: the app exited after about $((n * 2)) s"
-                break
-              fi
-            done
-            sleep 2
+            wait_for_app rdf-pods "$udid" "$BUNDLE_ID" "$console_pid" "$console" "$stream" | sed "s/^/$name: /"
             xcrun simctl terminate "$udid" "$BUNDLE_ID" > /dev/null 2>&1
-            # No `wait`: a process that ignored the signal would hold the stage until the job's timeout.
-            kill "$stream_pid" "$console_pid" 2> /dev/null
-            sleep 1
-            kill -9 "$stream_pid" "$console_pid" 2> /dev/null
+            stop_all "$stream_pid" "$console_pid"
             lines "$console" "$stream" > "$plugins"
             : > "$store"
             # Reading the store takes about a minute, so only when the stream's lines are in doubt.
@@ -1199,8 +1189,7 @@ jobs:
             fi
             echo "== $name: $(grep -c . "$plugins") plugin lines"
             cat "$plugins"
-            # A crash leaves a report on the host a few seconds later.
-            sleep 5
+            wait_for_crash_report rdf-pods "$console" "$stream" "$RUNNER_TEMP/launch-$name.start"
             find "$HOME/Library/Logs/DiagnosticReports" -type f -newer "$RUNNER_TEMP/launch-$name.start" 2> /dev/null | head -3 | while read -r report; do
               echo "$name: crash report $report"
               head -c 30000 "$report" > "$out/crash-$name-$(basename "$report").txt"
@@ -1948,6 +1937,9 @@ jobs:
           # a report never stops a stage.
           cat > "$RUNNER_TEMP/report.sh" <<'EOF'
           out="$RUNNER_TEMP/out"
+          # The waits of a launch: for an event, never a fixed time.
+          # shellcheck source=/dev/null
+          . "$GITHUB_WORKSPACE/.github/scripts/launch_wait.sh"
 
           # stage <id> <ok|FAILED> <words>: one line of the stage table.
           stage() { echo "$*" | tee -a "$out/stages.txt"; }
@@ -2085,25 +2077,12 @@ jobs:
               sha "$container/$FRAMEWORK_BIN" > "$out/installed-$name.sha"
               xcrun simctl spawn "$udid" log stream --level debug --style compact --predicate "$predicate" > "$stream" 2>&1 &
               stream_pid=$!
-              sleep 3
+              wait_until 30 stream_started "$stream" || echo "$name: log stream did not start in 30 s; the log store is read instead"
               xcrun simctl launch --console-pty "$udid" "$BUNDLE_ID" >> "$console" 2>&1 &
               console_pid=$!
-              for n in $(seq 1 90); do
-                sleep 2
-                grep -a -q "$mark done" "$console" "$stream" && break
-                # Stop waiting once the app is gone: its console has closed and launchd lists it no more.
-                if [ "$n" -gt 15 ] && ! kill -0 "$console_pid" 2> /dev/null &&
-                  ! xcrun simctl spawn "$udid" launchctl list 2> /dev/null | grep -q "$BUNDLE_ID"; then
-                  echo "$name: the app exited after about $((n * 2)) s"
-                  break
-                fi
-              done
-              sleep 2
+              wait_for_app "$mark" "$udid" "$BUNDLE_ID" "$console_pid" "$console" "$stream" | sed "s/^/$name: /"
               xcrun simctl terminate "$udid" "$BUNDLE_ID" > /dev/null 2>&1
-              # No `wait`: a process that ignored the signal would hold the stage until the timeout.
-              kill "$stream_pid" "$console_pid" 2> /dev/null
-              sleep 1
-              kill -9 "$stream_pid" "$console_pid" 2> /dev/null
+              stop_all "$stream_pid" "$console_pid"
               capture "$plugins" "$console" "$stream"
               : > "$store"
               # Reading the store takes time, so only when the stream's lines are in doubt.
@@ -2123,8 +2102,7 @@ jobs:
               fi
               echo "== $name: $(grep -c . "$plugins") lines (attempt $attempt)"
               cat "$plugins"
-              # A crash leaves a report on the host a few seconds later.
-              sleep 5
+              wait_for_crash_report "$mark" "$console" "$stream" "$RUNNER_TEMP/launch-$name.start"
               find "$HOME/Library/Logs/DiagnosticReports" -type f -newer "$RUNNER_TEMP/launch-$name.start" 2> /dev/null | head -3 | while read -r report; do
                 echo "$name: crash report $report"
                 head -c 30000 "$report" > "$out/crash-$name-$(basename "$report").txt"
