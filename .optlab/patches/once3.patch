@@ -1,0 +1,60 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index ab92c607b..d8eea7dd5 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -1552,6 +1552,7 @@ typedef _SummaryOpened = ({
+     paths: [...summaryPaths, sdkSummaryPath],
+   );
+   preReadSummariesOf[driver] = _withSdkBundle(driver, bundles, sdkSummaryPath);
++  _openedBundles[collection] = (request: _request, bundles: bundles);
+   if (fine) {
+     // Building them loads every library, and the unused-inputs list tells
+     // what a link used by what it loaded: so it is done apart.
+@@ -1864,6 +1865,11 @@ Future<Uint8List> _buildBundle(
+             summaryArgs,
+             summaryProvider!,
+             loaded: loaded,
++            bundles: switch (_openedBundles[collection]) {
++              (:final int request, :final bundles) when request == _request =>
++                bundles,
++              _ => null,
++            },
+           );
+       if (knownUnused == null) onUnused?.call(unused);
+       File(unusedOut).writeAsStringSync(unused);
+@@ -1904,6 +1910,7 @@ Future<String> unusedSummaryInputs(
+   List<String> summaryArgs,
+   fs.ResourceProvider provider, {
+   Set<String>? loaded,
++  Map<String, PackageBundleReader>? bundles,
+ }) async {
+   final Set<String> read = loaded ?? {};
+   read.addAll([
+@@ -1919,9 +1926,10 @@ Future<String> unusedSummaryInputs(
+   }
+   final lines = <String>[];
+   for (final arg in summaryArgs) {
+-    final reader = PackageBundleReader(
+-      provider.getFile(_absNorm(arg)).readAsBytesSync(),
+-    );
++    final String path = _absNorm(arg);
++    final PackageBundleReader reader =
++        bundles?[path] ??
++        PackageBundleReader(provider.getFile(path).readAsBytesSync());
+     if (reader.libraries.isEmpty) return '';
+     final bool used = reader.libraries.any(
+       (l) =>
+@@ -2118,6 +2126,13 @@ Map<String, PackageBundleReader> _readSummaryBundles(
+     ),
+ };
+ 
++/// The summary bundles a summarize request read when it opened a collection,
++/// by path, and which request that was: the request's unused-inputs list
++/// takes them instead of reading and parsing each file a third time. A later
++/// request that keeps the collection reads the files as they are then.
++final Expando<({int request, Map<String, PackageBundleReader> bundles})>
++_openedBundles = Expando('opened summary bundles');
++
+ /// [bundles] and the SDK summary [driver]'s SDK read, at [sdkSummaryPath].
+ Map<String, PackageBundleReader> _withSdkBundle(
+   AnalysisDriver driver,
