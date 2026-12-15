@@ -492,6 +492,9 @@ gwf="$(merge_onto "$ahead" .github/workflows/dart-ci.yaml workflow)"            
 gwf2="$(merge_onto "$ahead" .github/workflows/flutter-ci.yaml workflow2)"
 gscope="$(merge_onto "$ahead" .github/ci_scope.sh 'cat >/dev/null; echo inert')"  # an edit of the classifier
 gkey="$(merge_onto "$ahead" rules_flutter/MODULE.bazel key)"                       # a cache-key file of Flutter
+# A base whose classifier calls everything inert for dart and fails for lint: the skip falls back to everything.
+lint_base="$(merge_onto "$ahead" .github/ci_scope.sh 'cat >/dev/null; [ "$1" != lint ] || exit 2; echo inert')"
+glint="$(merge_onto "$lint_base" rules_flutter/flutter/private/late.bzl late)"
 git -C "$repo" checkout -q "$home_branch"
 reset
 case_ group_ahead_proves_dart true "dart jobs skipped, proved by group ahead $ahead" "$g952" merge_group PUSH_SKIP_GROUP_BASE="$ahead"
@@ -507,6 +510,9 @@ case_ group_ahead_workflow_file false "jobs run:" "$gwf" merge_group PUSH_SKIP_G
 case_ group_ahead_workflow_file_flutter false "jobs run:" "$gwf2" merge_group PUSH_SKIP_GROUP_BASE="$ahead" MODULE=flutter WORKFLOW=flutter-ci.yaml PROOF_JOB='Unit tests'
 case_ group_ahead_classifier_edit false "jobs run:" "$gscope" merge_group PUSH_SKIP_GROUP_BASE="$ahead"
 case_ group_ahead_cache_key false "hashed into a cache key" "$gkey" merge_group PUSH_SKIP_GROUP_BASE="$ahead" PUSH_SKIP_CACHE_KEYS='rules_flutter/MODULE.bazel'
+# group-ahead only once the skip is final: a doubt after the module's verdict runs everything and claims no proof.
+case_ group_ahead_late_doubt false "ci_scope.sh lint failed" "$glint" merge_group PUSH_SKIP_GROUP_BASE="$lint_base" PUSH_SKIP_LINT=1 OPS_RE='^x'
+if grep -q '^group-ahead=' "$out"; then bad "group_ahead_late_doubt: group-ahead written for a run that runs everything"; else ok; fi
 # Only a merge group, only onto its own base, only with a base in the checkout.
 case_ group_ahead_not_on_a_push false "jobs run:" "$g952" push PUSH_SKIP_GROUP_BASE="$ahead"
 case_ group_ahead_without_a_base false "jobs run:" "$g952" merge_group

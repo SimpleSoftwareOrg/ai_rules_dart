@@ -180,6 +180,7 @@ finish_skip() {
     emit ops "$ops"
   fi
   emit inert-since-green "$([ "$1" = inert ] && echo true || echo false)"
+  [ -z "$group_ahead_of" ] || emit group-ahead "$group_ahead_of"
   emit skip true
   exit 0
 }
@@ -188,6 +189,7 @@ head_tree="$(git rev-parse "$SHA^{tree}")" || doubt "cannot read the tree of $SH
 scope="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/push_skip_ci_scope.$$.sh"
 trap 'rm -f "$scope"' EXIT
 files=""
+group_ahead_of="" # rule G: the base of the group ahead that proves the module, written once the skip is final
 
 # ---- Rule 0: the merge group of this very commit passed ----
 # The merge queue (method MERGE) moves main to the commit its merge group tested. A push whose commit a
@@ -238,6 +240,10 @@ fi
 # (or main) proves. Exact as rule 1 is: the commit must be a merge onto the base, the classifier is the base's
 # copy (an edit of it, or of a CI workflow, is never inert), the whole diff is classified, and a file hashed into a
 # cache key runs everything. Pushes, pull requests and the nightly never read the variable.
+# SAFE ONLY WHILE THE QUEUE'S GROUPING IS ALLGREEN (the `main` ruleset, merge_queue.grouping_strategy): every
+# group's own required checks must pass before it merges, so the group ahead is proven before this one lands.
+# Under HEADGREEN an inner group merges on the checks of the group behind it, and a module this rule skips
+# there would land on main proven by nothing: switch this rule off before changing the grouping.
 group_base="${PUSH_SKIP_GROUP_BASE:-}"
 if [ "$EVENT" = merge_group ] && [ -n "$group_base" ]; then
   base_commit="$(git rev-parse -q --verify "$group_base^{commit}" 2>/dev/null)" || base_commit=""
@@ -258,7 +264,9 @@ if [ "$EVENT" = merge_group ] && [ -n "$group_base" ]; then
       0)
         summary "$MODULE jobs skipped, proved by group ahead $base_commit: this pull request's own diff ($(grep -c . <<<"$paths" || true) files) is inert for $MODULE, and the queue merges this group only after the group ahead (or main) passed"
         emit proof-of "$base_commit"
-        emit group-ahead "$base_commit"
+        # group-ahead is written by finish_skip, only once the skip is final: a doubt in it runs everything, and
+        # the conclusion must not record a proof then.
+        group_ahead_of="$base_commit"
         files="$paths"
         finish_skip inert
         ;;
