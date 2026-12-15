@@ -1,5 +1,27 @@
 schema: mivr-e2e-spec/1
 commands:
+  # First: Bazel prints the notice when it analyses a bundle, and not
+  # again while that analysis is cached.
+  - name: each Windows app prints the beta notice
+    run: bazel build --nobuild //:app //:app_bazel_runner
+    expect:
+      exit_code: 0
+      output_contains:
+        - "//:app: Windows apps are beta in rules_flutter. Known limits: https://github.com/SimpleSoftwareOrg/ai_rules_dart/"
+        - "#windows-and-linux-known-limits"
+        - "//:app_bazel_runner: Windows apps are beta in rules_flutter."
+  - name: the beta notice turns off
+    run: bazel build --nobuild --@rules_flutter//flutter:desktop_beta_notice=false //:app //:app_bazel_runner
+    expect:
+      exit_code: 0
+      output_not_contains: apps are beta
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 4
+  - name: a committed registrant that lacks a plugin fails and says how to write it again
+    run: bazel build //stale_registrant:app
+    expect:
+      non_zero: true
+      output_contains:
+        - "stale_registrant/windows/flutter/generated_plugin_registrant.cc does not register the plugin native_greeter (NativeGreeterPluginCApiRegisterWithRegistrar)"
+        - "run `flutter pub get` in stale_registrant"

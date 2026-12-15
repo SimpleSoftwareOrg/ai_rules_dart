@@ -1,0 +1,22 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
+load("@rules_flutter//flutter:linux.bzl", "flutter_linux_plugin_library")
+
+# A native Linux plugin whose registration function does nothing: enough for
+# an up-to-date registrant to link.
+flutter_linux_plugin_library(
+    name = "native_greeter_linux",
+    srcs = ["linux/native_greeter_plugin.cc"],
+    hdrs = ["linux/include/native_greeter/native_greeter_plugin.h"],
+    includes = ["linux/include"],
+    tags = ["manual"],
+)
+
+flutter_plugin(
+    name = "native_greeter",
+    package_name = "native_greeter",
+    linux_libs = [":native_greeter_linux"],
+    platforms = ["linux"],
+    plugin_class = "NativeGreeterPlugin",
+    tags = ["manual"],
+    visibility = ["//stale_registrant:__pkg__"],
+)

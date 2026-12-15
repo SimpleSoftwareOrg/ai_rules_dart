@@ -1547,6 +1547,32 @@ flutter_windows_bundle(
 
 </details>
 
+### Windows and Linux: known limits
+
+Windows and Linux apps are beta. Some of their builds are green although the app is not complete. Each Windows or Linux app prints a notice when Bazel analyses it, with a line for each limit below that touches the app:
+
+```
+DEBUG: ...: //:my_app_windows: Windows apps are beta in rules_flutter. Known limits: <this section>
+  - data folder: %APPDATA%\my_app_windows. Stock Flutter uses CompanyName and ProductName of Runner.rc.
+  - FFI plugins: sodium_libs. Check that their libraries are in the bundle.
+  Turn this off: --@rules_flutter//flutter:desktop_beta_notice=false
+```
+
+- **Windows version resource** ([#452](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/452)). `windows/runner/Runner.rc` is not compiled, so the `.exe` has no `CompanyName` and no `ProductName`. `path_provider_windows` builds the data folder from these two, so the app uses `%APPDATA%\<app_name>`, not `%APPDATA%\<CompanyName>\<ProductName>` as with `flutter build windows`. The notice names the folder when the app has `path_provider_windows`.
+- **Plugin registrant** ([#454](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/454)). A checked-in `linux/flutter/generated_plugin_registrant.cc` or `windows/flutter/generated_plugin_registrant.cc` is compiled as it is; the rules do not write it again when the plugins change. A native plugin the file does not register would be compiled and never registered (`MissingPluginException` at run time), so the build fails and names the plugin. The fix is `flutter pub get` in the app folder, which writes the file again; check it in. Without the file, the rules generate the registrant.
+- **Plugin libraries** ([#461](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/461)). The prebuilt DLLs and `.so` files a plugin names in its CMake file, and the libraries of FFI plugins, are not copied into the bundle. The app fails when it loads them. The notice names the app's FFI plugins.
+
+The switches, for `.bazelrc`:
+
+```
+# No beta notice.
+common --@rules_flutter//flutter:desktop_beta_notice=false
+# No check of a checked-in plugin registrant.
+build --features=-flutter_registrant_check
+```
+
+Bazel prints the notice only when it analyses the app again, and `--ui_event_filters=-debug` hides it.
+
 ### Web
 
 Run `flutter create --platforms=web .` first so `web/` has its `index.html`, `manifest.json`, and icons. Add `flutter_web_sdk` to `use_repo`.
