@@ -11,9 +11,9 @@ L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O"
 source "$L/setup.sh"
 sudo fallocate -l 8G /extra.swap && sudo chmod 600 /extra.swap && sudo mkswap /extra.swap > /dev/null && sudo swapon /extra.swap
 sudo chmod 666 /dev/kvm
-SECTION_LIMIT=1400
+SECTION_LIMIT=1750
 W="$HEAD/rules_flutter/e2e/integration_android"
-N=${LAB_N:-5}; PAIRS=${LAB_PAIRS:-5}
+N=${LAB_N:-10}; PAIRS=${LAB_PAIRS:-3}
 ROWS="$O/rows.jsonl"; : > "$ROWS"
 TA=$(for i in $(seq 0 $((N - 1))); do printf '//:lab_%d ' "$i"; done); TB="//:lab_all$N"
 FLAGS="--worker_quit_after_build --test_output=errors --nocache_test_results"
