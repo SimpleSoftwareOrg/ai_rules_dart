@@ -7,8 +7,10 @@ import 'dart:io';
 
 Future<void> main(List<String> a) async {
   final WebSocket ws = await WebSocket.connect(a[0]);
-  final String file = a[1];
-  final int line = int.parse(a[2]);
+  final String dump = a[1];
+  final List<(String, int)> spots = [
+    for (final String x in a.skip(2)) (x.substring(0, x.lastIndexOf(':')), int.parse(x.substring(x.lastIndexOf(':') + 1))),
+  ];
   var id = 0;
   final pending = <String, Completer<Map<String, Object?>>>{};
   ws.listen((Object? m) {
@@ -35,26 +37,20 @@ Future<void> main(List<String> a) async {
       continue;
     }
     final Object? root = (result['rootLib'] as Map?)?['uri'];
-    final List<Object?> mains = [
-      for (final Object? l in (result['libraries'] as List? ?? const []))
-        if (((l! as Map)['uri'] as String).endsWith('main.dart')) (l as Map)['uri'],
+    final List<Object?> libs = [
+      for (final Object? l in (result['libraries'] as List? ?? const [])) (l! as Map)['uri'],
     ];
-    final Map<String, Object?> look = await call('lookupPackageUris', {'isolateId': isoId, 'uris': [file]});
-    final Object? mapped = ((look['result'] as Map?)?['uris'] as List?)?.first;
-    final Map<String, Object?> bp = await call('addBreakpointWithScriptUri', {
-      'isolateId': isoId,
-      'scriptUri': mapped ?? file,
-      'line': line,
-    });
-    final bpr = bp['result'] as Map?;
-    print(jsonEncode({
-      'isolate': iso['name'],
-      'root': root,
-      'main libraries': mains,
-      'package uri of the file': mapped,
-      'breakpoint': bpr == null ? 'ERROR ${(bp['error'] as Map?)?['message']}' : (bpr['resolved'] == true ? 'resolved' : 'NOT resolved'),
-    }));
-    if (bpr?['id'] != null) await call('removeBreakpoint', {'isolateId': isoId, 'breakpointId': bpr!['id']});
+    if (iso['name'] == 'main') File(dump).writeAsStringSync(libs.join('\n'));
+    final out = <String, Object?>{'isolate': iso['name'], 'root': root, 'libraries': libs.length};
+    for (final (String file, int line) in spots) {
+      final Map<String, Object?> look = await call('lookupPackageUris', {'isolateId': isoId, 'uris': [file]});
+      final Object? mapped = ((look['result'] as Map?)?['uris'] as List?)?.first;
+      final Map<String, Object?> bp = await call('addBreakpointWithScriptUri', {'isolateId': isoId, 'scriptUri': mapped ?? file, 'line': line});
+      final bpr = bp['result'] as Map?;
+      out['${mapped ?? file}:$line'] = bpr == null ? 'ERROR ${(bp['error'] as Map?)?['message']}' : (bpr['resolved'] == true ? 'resolved' : 'NOT resolved');
+      if (bpr?['id'] != null) await call('removeBreakpoint', {'isolateId': isoId, 'breakpointId': bpr!['id']});
+    }
+    print(jsonEncode(out));
   }
   await ws.close();
   exit(0);

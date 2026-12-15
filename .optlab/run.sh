@@ -38,7 +38,7 @@ fdev() {
 loop() {
   (Xvfb :99 -screen 0 1280x1024x24 > /dev/null 2>&1 &) ; sleep 2
   local fd="\"$RUNNER_TEMP/fd.sh\", \"run\", \"--bazel-target=//:app_linux\", \"--bazel-flutter=$F\", \"-d\", \"linux\", \"--machine\""
-  python3 "$L/devloop2.py" "$O/devloop.json" 8 0 4 2 \
+  python3 "$L/devloop2.py" "$O/devloop.json" 0 0 0 0 \
     "stock=$S=[\"flutter\", \"run\", \"-d\", \"linux\", \"--machine\"]" \
     "fd_main=$W=[$fd]" \
     "fd_seed=$W=[\"env\", \"FLUTTER_DEV_LAB_SEED_LAUNCH=1\", $fd]" \

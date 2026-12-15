@@ -4,7 +4,7 @@ Per side: one untimed start (builds), then STARTS timed starts (process start to
 EDITED_STARTS starts each after a body edit of lib/main.dart, then one session with RELOADS hot reloads after an edit
 (request to response) and RESTARTS hot restarts. Starts alternate between the sides (A B B A ...). Marks of a start: the
 times of stderr lines `flutter_dev: <flutter ...>` (hand-over) and the tool's app.start / app.debugPort events."""
-import json, os, re, statistics as st, subprocess as sp, sys, threading, time
+import collections, json, os, re, statistics as st, subprocess as sp, sys, threading, time
 
 out, starts, edited, reloads, restarts = sys.argv[1], *map(int, sys.argv[2:6])
 DART = os.environ["LAB_DART"]; BP = os.environ["LAB_BP"]; TIMED = os.environ.get("LAB_TIMED", "").split()
@@ -24,7 +24,7 @@ def edit(d):
 class Session:
     rid = 1000
     def __init__(self, d, argv, log):
-        self.t0 = time.perf_counter(); self.marks = {}; self.events = []; self.responses = {}; self.cv = threading.Condition(); self.app = None; self.ws = None
+        self.t0 = time.perf_counter(); self.marks = {}; self.events = []; self.responses = {}; self.cv = threading.Condition(); self.app = None; self.ws = None; self.raw = []
         self.log = open(log, "a"); self.log.write(f"\n=== {argv}\n")
         self.p = sp.Popen(argv, cwd=d, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, bufsize=1, start_new_session=True)
         threading.Thread(target=self._out, daemon=True).start(); threading.Thread(target=self._err, daemon=True).start()
@@ -34,7 +34,9 @@ class Session:
     def _out(self):
         for l in self.p.stdout:
             self.log.write(f"{self.now():8.3f} > {l}"); t = l.strip()
-            if not (t.startswith("[{") and t.endswith("}]")): continue
+            if not (t.startswith("[{") and t.endswith("}]")):
+                with self.cv: self.raw.append((self.now(), t)); self.cv.notify_all()
+                continue
             try: msgs = json.loads(t)
             except ValueError: continue
             with self.cv:
@@ -96,34 +98,45 @@ def one_start(n, d, argv, key):
 
 
 def logged(s, text, timeout=15):
-    try: s.wait(lambda: any(e[1] == "app.log" and text in json.dumps(e[2]) for e in s.events), timeout); return True
+    try: s.wait(lambda: any(text in l for _, l in s.raw), timeout); return True
     except RuntimeError: return False
 
 
-def bp(s, d, what):
+LIBS = {}
+def bp(s, d, n, what):
     lines = open(d + "/lib/main.dart").read().split("\n"); line = next(i + 1 for i, l in enumerate(lines) if "_counter++" in l)
-    r = sp.run([DART, BP, s.ws, "file://" + os.path.realpath(d) + "/lib/main.dart", str(line)], capture_output=True, text=True, timeout=120)
-    out = (r.stdout + r.stderr).strip().replace("\n", " || ")[:900]; print(f"  breakpoint {what}: {out}", flush=True); return out
+    lib = os.path.realpath(d) + "/packages/counter_lib/lib/counter_lib.dart"; lline = next(i + 1 for i, l in enumerate(open(lib).read().split("\n")) if "final String mark" in l)
+    dump = f"{logdir}/libs-{n}-{what.replace(' ', '_')}.txt"
+    r = sp.run([DART, BP, s.ws, dump, "file://" + os.path.realpath(d) + f"/lib/main.dart:{line}", f"file://{lib}:{lline}"], capture_output=True, text=True, timeout=180)
+    out = (r.stdout + r.stderr).strip().replace("\n", " || ")[:1200]; print(f"  breakpoints {what}: {out}", flush=True)
+    if os.path.exists(dump): LIBS[(n, what)] = set(open(dump).read().split())
 
 
-def checks(n, d, argv):
+def reload(s, k, label):
+    t, ok, r = s.request("app.restart", {"appId": s.app, "fullRestart": False, "pause": False, "reason": "lab"})
+    msg = (r.get("result") or {}).get("message") if isinstance(r.get("result"), dict) else r.get("error")
+    print(f"  {label}: {t:.3f} s ok={ok} ({str(msg)[:300]}); the edit ran: {logged(s, f'lab-edit {k}')}", flush=True)
+
+
+def checks(n, d, argv, risky=None):
     print(f"== checks of {n}", flush=True)
     s = Session(d, argv, f"{logdir}/devloop-{n}.log")
     try:
         s.started(600); time.sleep(1.0)
-        print(f"  started; main ran {sum(1 for e in s.events if e[1] == 'app.log' and 'rdf-plugin temp=' in json.dumps(e[2]))} time(s) (initState prints)", flush=True)
-        bp(s, d, "after start")
-        edit(d); k = edit_no[0]; time.sleep(0.3)
-        t, ok, r = s.request("app.restart", {"appId": s.app, "fullRestart": False, "pause": False, "reason": "lab"})
-        print(f"  reload 1: {t:.3f} s ok={ok}; the edit ran: {logged(s, f'lab-edit {k}')}", flush=True)
-        bp(s, d, "after reload")
+        print(f"  started; the app printed rdf-mark {sum(1 for _, l in s.raw if 'rdf-mark' in l)} time(s)", flush=True)
+        bp(s, d, n, "after start")
+        edit(d); k = edit_no[0]; time.sleep(0.3); reload(s, k, "reload 1")
+        bp(s, d, n, "after reload")
+        if risky:
+            p = d + "/lib/main.dart"; src = open(p).read()
+            open(p, "w").write(f"// ignore: unused_import\nimport '{risky}' as labx;\n" + src); edit(d); k = edit_no[0]; time.sleep(0.3)
+            reload(s, k, f"reload importing {risky} (a library of the stock program only)")
+            open(p, "w").write(open(p).read().replace(f"// ignore: unused_import\nimport '{risky}' as labx;\n", ""))
         edit(d); k = edit_no[0]; time.sleep(0.3)
         t, ok, r = s.request("app.restart", {"appId": s.app, "fullRestart": True, "pause": False, "reason": "lab"})
         print(f"  restart: {t:.3f} s ok={ok}; the edit ran: {logged(s, f'lab-edit {k}')}", flush=True)
-        bp(s, d, "after restart")
-        edit(d); k = edit_no[0]; time.sleep(0.3)
-        t, ok, r = s.request("app.restart", {"appId": s.app, "fullRestart": False, "pause": False, "reason": "lab"})
-        print(f"  reload 2: {t:.3f} s ok={ok}; the edit ran: {logged(s, f'lab-edit {k}')}", flush=True)
+        bp(s, d, n, "after restart")
+        edit(d); k = edit_no[0]; time.sleep(0.3); reload(s, k, "reload 2")
     except Exception as e: print(f"  checks of {n} FAILED: {e}", flush=True)
     finally: s.stop()
 
@@ -150,7 +163,16 @@ for n, d, argv in sides:
             t, ok, r = s.request("app.restart", {"appId": s.app, "fullRestart": True, "pause": False, "reason": "lab"})
             R[n]["restart"].append(t); print(f"{n} restart {i}: {t:.3f} s ok={ok}", flush=True)
     finally: s.stop()
-for n, d, argv in ALL: checks(n, d, argv)
+byname = {n: (n, d, argv) for n, d, argv in ALL}
+for n in ("fd_norestart", "fd_main"): checks(*byname[n])
+bazel_prog, stock_prog = LIBS.get(("fd_norestart", "after start"), set()), LIBS.get(("fd_main", "after start"), set())
+extra = sorted(stock_prog - bazel_prog); fewer = sorted(bazel_prog - stock_prog)
+print(f"\nlibraries: Bazel's program {len(bazel_prog)}, the stock program {len(stock_prog)}; only in the stock program {len(extra)}, only in Bazel's {len(fewer)}")
+pk = collections.Counter(u.split("/")[0] for u in extra); print("  only in the stock program, by package:", dict(pk.most_common(30))); print("  e.g.", extra[:8]); print("  only in Bazel's:", fewer[:10])
+cfg = json.load(open(byname["fd_seed"][1] + "/.dart_tool/package_config.json"))["packages"]; names = {p["name"] for p in cfg}
+risky = next((u for u in extra if u.startswith("package:") and u[8:].split("/")[0] in names and not u.startswith("package:flutter/")), None)
+print("  risky import for the next checks:", risky)
+for n in ("fd_seed", "stock"): checks(*byname[n], risky=risky)
 json.dump(R, open(out, "w"), indent=1)
 f = lambda v: f"{st.median(v):.2f} ({min(v):.2f}..{max(v):.2f}, n={len(v)})" if v else "-"
 print("\n| step | " + " | ".join(n for n, _, _ in sides) + " |\n|---|" + "---|" * len(sides))
