@@ -1,83 +1,60 @@
 #!/usr/bin/env bash
-# D1 (third agent of L3): the life of a dart_binary by mode (item 5, Linux); the suite isolate of a package:test test from a
-# snapshot, a ceiling (item 1); what a shard costs (item 2); the web runner's phases before `dart compile` (item 3).
-# HEAD = base + the web runner as AOT (#805) + lab-only phase timing in web_compile_runner.dart (off unless its variable is set).
+# M1, the one macOS job of L3: the life of a dart_binary by mode (as d1 on Linux); the snapshot launcher that looks in
+# the runfiles tree first (v-launcher) against main's; an aot-snapshot binary without the SDK's JIT runtime in its
+# runfiles (v-aotrunfiles) runs; the JIT VM with and without the kernel service beside it.
 set -euo pipefail
-export SECTION_LIMIT=600 SMOKE_LIMIT=1200
+export SECTION_LIMIT=600 SMOKE_LIMIT=1100
 . "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
 cd "$GITHUB_WORKSPACE"; DC="--disk_cache=$T/dc"; N="$HEAD/.optlab/abn.py"
-binws() { # NAME LIBRARIES TARGETS...: a --binary graph with an aot-snapshot target and the two web binaries
-  local n=$1 l=$2; shift 2
-  gen "$T/$n" "$HEAD" --libraries="$l" --lines=$((l * 250)) --binary > "$OUT/logs/gen-$n.log" 2>&1 || { tail -50 "$OUT/logs/gen-$n.log"; return 1; }
+binws() { # NAME REPO TARGETS...
+  local n=$1 r=$2; shift 2
+  gen "$T/$n" "$r" --libraries=60 --lines=15000 --binary > "$OUT/logs/gen-$n.log" 2>&1 || { tail -50 "$OUT/logs/gen-$n.log"; return 1; }
   python3 - "$T/$n/bin/BUILD.bazel" <<'PY'
 import re, sys
 p = sys.argv[1]; s = open(p).read(); deps = re.search(r"    deps = \[.*?\],\n", s, re.S)[0]
-s = s.replace('"dart_binary")', '"dart_binary", "dart_js_binary", "dart_wasm_binary")', 1)
-for rule in ("js", "wasm"): s += f'\ndart_{rule}_binary(\n    name = "{rule}",\n    main = "main.dart",\n{deps})\n'
 s += f'\ndart_binary(\n    name = "aot",\n    main = "main.dart",\n    compile_mode = "aot-snapshot",\n{deps})\n'
 open(p, "w").write(s)
 PY
   (cd "$T/$n"; bz build "$DC" "$@")
 }
-testws() { # the 20-library package:test graph with shard targets
-  gen "$T/p20" "$HEAD" --libraries=20 --lines=5000 --package-test > "$OUT/logs/gen-p20.log" 2>&1 || { tail -50 "$OUT/logs/gen-p20.log"; return 1; }
-  cat >> "$T/p20/tests/BUILD.bazel" <<'B'
-
-[dart_test(
-    name = "%s_%d" % (kind, n),
-    main = "test/%s_test.dart" % kind,
-    shard_count = n if n > 1 else None,
-    tags = ["manual"],
-    deps = ["@pub_deps//:test"],
-) for n in [1, 2, 4, 8] for kind in ["small", "large"]]
-B
-  { echo "import 'package:test/test.dart';"; echo "void main() {"; for i in $(seq 0 9); do echo "  test('c$i', () { expect($i + 1, $((i + 1))); });"; done; echo "}"; } > "$T/p20/tests/test/small_test.dart"
-  cat > "$T/p20/tests/test/large_test.dart" <<'D'
-import 'package:test/test.dart';
-
-int spin(int ms) {
-  final sw = Stopwatch()..start();
-  var x = 0;
-  while (sw.elapsedMilliseconds < ms) {
-    x++;
-  }
-  return x;
-}
-
-void main() {
-  // A fixture that every shard pays again: 200 ms.
-  setUpAll(() => spin(200));
-  for (var i = 0; i < 40; i++) {
-    test('c$i', () => expect(spin(50), greaterThan(0)));
-  }
-}
-D
-  cd "$T/p20"; bz build "$DC" //tests:all //tests:small_1 //tests:small_2 //tests:small_4 //tests:small_8 //tests:large_1 //tests:large_2 //tests:large_4 //tests:large_8
-  bz run "$DC" --script_path="$T/p20.sh" //tests:t0_test
-  bz test "$DC" //tests:small_8 //tests:large_2
-}
 first() {
-  sudo apt-get install -y -qq strace > "$OUT/logs/apt.log" 2>&1 || true
-  binws b60 60 //bin:auto //bin:jit //bin:aot //bin:exe_src //bin:kernel //bin:js //bin:wasm
-  testws
+  git -C "$HEAD" worktree add --detach "$T/r-launcher" origin/optlab/L3/v-launcher > /dev/null
+  git -C "$HEAD" worktree add --detach "$T/r-lean" origin/optlab/L3/v-aotrunfiles > /dev/null
+  binws ma "$BASE" //bin:auto //bin:jit //bin:aot //bin:exe_src //bin:kernel
+  binws mc "$T/r-launcher" //bin:jit //bin:aot
+  binws mb "$T/r-lean" //bin:aot
 }
-binlife() { cd "$T/b60"; python3 "$HEAD/.optlab/binlife.py" "$T/b60" 15 auto jit aot exe_src; }
-suitesnap() { python3 "$HEAD/.optlab/suitesnap.py" 15 "p20=$T/p20:$T/p20.sh"; }
-web() { python3 "$HEAD/.optlab/webphases.py" "$T/b60" //bin:js 10; python3 "$HEAD/.optlab/webphases.py" "$T/b60" //bin:wasm 6; (cd "$T/b60"; bazel shutdown); }
-web600() { binws b600 600 //bin:js; python3 "$HEAD/.optlab/webphases.py" "$T/b600" //bin:js 6; (cd "$T/b600"; bazel shutdown); }
-t() { echo "cd $T/p20 && bazel test $DC --nocache_test_results --jobs=4 //tests:$1"; }
-c() { echo "cd $T/p20 && bazel coverage $DC --nocache_test_results --jobs=4 //tests:$1"; }
-shards() {
-  python3 "$N" shards_small 8 1 "s1=$(t small_1)" "s2=$(t small_2)" "s4=$(t small_4)" "s8=$(t small_8)"
-  python3 "$N" shards_large 6 1 "s1=$(t large_1)" "s2=$(t large_2)" "s4=$(t large_4)" "s8=$(t large_8)"
-  local k n; for k in small large; do for n in 1 2 4 8; do (cd "$T/p20"; bazel test $DC --nocache_test_results --jobs=4 --profile="$OUT/$k$n.gz" "//tests:${k}_$n" > /dev/null 2>&1; echo "### ${k}_$n"; prof "$OUT/$k$n.gz" | grep -E '^\| (mnemonic|TestRunner)|^categories'); done; done
-  python3 "$N" shards_small_coverage 5 1 "s1=$(c small_1)" "s2=$(c small_2)" "s8=$(c small_8)"
+binlife() { cd "$T/ma"; python3 "$HEAD/.optlab/binlife.py" "$T/ma" 15 auto jit aot exe_src; }
+launcher() {
+  local v t d out; for v in ma mc; do for t in aot jit; do
+    d=$(find "$(cd "$T/$v" && bazel info output_path 2>/dev/null)" -type d -name "$t.sh.runfiles" | head -1)
+    echo "cd $d/_main && ${d%.runfiles}" > "$T/l-$v-$t"
+    out=$(bash "$T/l-$v-$t"); echo "$v $t from the tree prints $out" | tee -a "$SUM"
+    rm -rf "$T/mo-$v-$t"; mkdir -p "$T/mo-$v-$t"; cp "${d%.runfiles}" "$T/mo-$v-$t/$t.sh"; cp "${d%.runfiles}.runfiles_manifest" "$T/mo-$v-$t/$t.sh.runfiles_manifest"
+    out=$(cd "$T/mo-$v-$t" && env -u RUNFILES_DIR ./$t.sh); echo "$v $t from its manifest alone prints $out" | tee -a "$SUM"
+  done; done
+  python3 "$N" mac_launcher_aot 30 2 "main=bash $T/l-ma-aot" "tree_first=bash $T/l-mc-aot"
+  python3 "$N" mac_launcher_jit 30 2 "main=bash $T/l-ma-jit" "tree_first=bash $T/l-mc-jit"
+}
+lean() {
+  local v d; for v in ma mb; do
+    d=$(find "$(cd "$T/$v" && bazel info output_path 2>/dev/null)" -type d -name 'aot.sh.runfiles' | head -1)
+    echo "$v: runfiles of //bin:aot: $(find -L "$d" -type f | wc -l) files, $(du -shL "$d" | cut -f1)" | tee -a "$SUM"
+    (cd "$T/$v"; echo "$v: bazel run //bin:aot prints: $(bazel run //bin:aot 2>/dev/null | tail -1)" | tee -a "$SUM")
+  done
+}
+kservice() {
+  local ob sdk dill jit root; ob=$(cd "$T/ma" && bazel info output_base 2>/dev/null); root=$(cd "$T/ma" && bazel info execution_root 2>/dev/null)
+  sdk=$(dirname "$(dirname "$(ls "$ob"/external/*/bin/dartvm | head -1)")"); echo "SDK $sdk"
+  dill="$root/$(cd "$T/ma" && bazel cquery //bin:kernel --output=files 2>/dev/null | grep '\.dill$' | head -1)"
+  jit="$root/$(cd "$T/ma" && bazel cquery //bin:jit --output=files 2>/dev/null | grep '\.jit$' | head -1)"
+  echo 'void main() {}' > "$T/hello.dart"; HOME="$T" "$sdk/bin/dart" compile kernel "$T/hello.dart" -o "$T/hello.dill" > /dev/null
+  python3 "$HEAD/.optlab/kservice.py" "$sdk" 15 "$T/hello.dill" "$dill" "$jit"
 }
 smoke first
 section binlife binlife
-section suitesnap suitesnap
-section web web
-section shards shards
-
+section launcher launcher
+section lean lean
+section kservice kservice
 finish
