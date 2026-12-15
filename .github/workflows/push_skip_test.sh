@@ -471,6 +471,55 @@ for wf in dart-ci.yaml flutter-ci.yaml; do
   [ "$(out="$merge_group_out" main_only_of "$wf")" = false ] && ok || bad "$wf: a push that its merge group proved runs the main-only jobs again"
 done
 
+# 14. Rule G, the group ahead: a merge group whose pull request's own diff (merge_group.base_sha..HEAD) is inert for
+# the module skips it; the group ahead, which the queue merges first, proves the rest. Replays #952's group of
+# 2026-12-15: a rules_flutter-only pull request behind a rules_dart one (#948) ran all of Dart CI.
+# merge_onto <base> <path> <content>: a pull request's one commit on <base>, merged onto it (method MERGE); prints the merge.
+merge_onto() {
+  local head
+  git -C "$repo" checkout -q --detach "$1"
+  head="$(commit_at "$2" "$3")"
+  git -C "$repo" checkout -q --detach "$1"
+  git -C "$repo" merge -q --no-ff -m "group $3" "$head"
+  git -C "$repo" rev-parse HEAD
+}
+home_branch="$(git -C "$repo" symbolic-ref --short HEAD)"
+main_tip="$(commit_at .github/ci_scope.sh "$(cat "$classifier")")" # the real classifier again (a case above replaced it)
+ahead="$(merge_onto "$main_tip" rules_dart/dart/private/ahead.bzl 948)"             # the group ahead: a rules_dart pull request
+g952="$(merge_onto "$ahead" rules_flutter/flutter/private/dev.bzl 952)"             # rules_flutter only, behind it
+gdart="$(merge_onto "$ahead" rules_dart/dart/private/other.bzl dart-only)"          # the inverse: rules_dart only
+gwf="$(merge_onto "$ahead" .github/workflows/dart-ci.yaml workflow)"              # a module's own workflow: never inert for it
+gwf2="$(merge_onto "$ahead" .github/workflows/flutter-ci.yaml workflow2)"
+gscope="$(merge_onto "$ahead" .github/ci_scope.sh 'cat >/dev/null; echo inert')"  # an edit of the classifier
+gkey="$(merge_onto "$ahead" rules_flutter/MODULE.bazel key)"                       # a cache-key file of Flutter
+git -C "$repo" checkout -q "$home_branch"
+reset
+case_ group_ahead_proves_dart true "dart jobs skipped, proved by group ahead $ahead" "$g952" merge_group PUSH_SKIP_GROUP_BASE="$ahead"
+want_out group_ahead_output "group-ahead=$ahead"
+want_out group_ahead_proof_of "proof-of=$ahead"
+want_out group_ahead_main_only "inert-since-green=true"
+case_ group_ahead_lint true "proved by group ahead" "$g952" merge_group PUSH_SKIP_GROUP_BASE="$ahead" PUSH_SKIP_LINT=1 OPS_RE='^x'
+want_out group_ahead_lint_still_runs "lint=true"
+case_ group_ahead_flutter_runs false "jobs run:" "$g952" merge_group PUSH_SKIP_GROUP_BASE="$ahead" MODULE=flutter WORKFLOW=flutter-ci.yaml PROOF_JOB='Unit tests'
+case_ group_ahead_inverse_dart_runs false "jobs run:" "$gdart" merge_group PUSH_SKIP_GROUP_BASE="$ahead"
+case_ group_ahead_inverse_flutter_runs false "jobs run:" "$gdart" merge_group PUSH_SKIP_GROUP_BASE="$ahead" MODULE=flutter WORKFLOW=flutter-ci.yaml PROOF_JOB='Unit tests'
+case_ group_ahead_workflow_file false "jobs run:" "$gwf" merge_group PUSH_SKIP_GROUP_BASE="$ahead"
+case_ group_ahead_workflow_file_flutter false "jobs run:" "$gwf2" merge_group PUSH_SKIP_GROUP_BASE="$ahead" MODULE=flutter WORKFLOW=flutter-ci.yaml PROOF_JOB='Unit tests'
+case_ group_ahead_classifier_edit false "jobs run:" "$gscope" merge_group PUSH_SKIP_GROUP_BASE="$ahead"
+case_ group_ahead_cache_key false "hashed into a cache key" "$gkey" merge_group PUSH_SKIP_GROUP_BASE="$ahead" PUSH_SKIP_CACHE_KEYS='rules_flutter/MODULE.bazel'
+# Only a merge group, only onto its own base, only with a base in the checkout.
+case_ group_ahead_not_on_a_push false "jobs run:" "$g952" push PUSH_SKIP_GROUP_BASE="$ahead"
+case_ group_ahead_without_a_base false "jobs run:" "$g952" merge_group
+case_ group_ahead_another_base false "jobs run:" "$g952" merge_group PUSH_SKIP_GROUP_BASE="$main_tip"
+grep -q "is not a merge onto the group's base" "$work/log" && ok || bad "group_ahead_another_base: no reason in the log: $(cat "$work/log")"
+case_ group_ahead_unknown_base false "jobs run:" "$g952" merge_group PUSH_SKIP_GROUP_BASE=0123456789abcdef0123456789abcdef01234567
+# Both workflows hand the base to push_skip.sh on merge groups only, and their conclusions record the proof.
+for wf in dart-ci.yaml flutter-ci.yaml; do
+  grep -qx '          PUSH_SKIP_GROUP_BASE: ${{ github.event.merge_group.base_sha }}' "$here/$wf" && ok || bad "$wf: no PUSH_SKIP_GROUP_BASE from merge_group.base_sha"
+  grep -q 'jobs proved by group ahead \$BASE' "$here/$wf" && ok || bad "$wf: the conclusion does not record the proof by the group ahead"
+  grep -qx '      group_ahead: ${{ steps.[a-z]*.outputs.group_ahead }}' "$here/$wf" && ok || bad "$wf: changes has no group_ahead output"
+done
+
 # The merge queue: a pull request runs the quick checks only, and every heavy job runs on the merge group, as on a push.
 # The required checks (both conclusions, PR commit messages) report on merge groups.
 for wf in dart-ci.yaml flutter-ci.yaml pr-commit-messages.yaml; do
@@ -549,7 +598,8 @@ for spec in dart-ci.yaml:classify flutter-ci.yaml:diff; do
     "push_inert_since_green push false skip=true,inert-since-green=true false" "draft pull_request true - false" \
     "push_proved_by_its_merge_group push false skip=true,inert-since-green=false,merge-group=true false" \
     "merge_group_that_runs merge_group false skip=false true" "merge_group_proved_by_a_pull_request merge_group false skip=true,inert-since-green=false true" \
-    "merge_group_inert_since_green merge_group false skip=true,inert-since-green=true false"; do
+    "merge_group_inert_since_green merge_group false skip=true,inert-since-green=true false" \
+    "merge_group_proved_by_the_group_ahead merge_group false skip=true,inert-since-green=true,group-ahead=abc false"; do
     read -r name event draft says want <<<"$c"
     got_out="$work/main-only.$wf.$name"
     : >"$got_out"
