@@ -12,6 +12,7 @@ say "$(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(xcodebuild -versio
 export TREE="--@rules_apple//apple/build_settings:use_tree_artifacts_outputs"
 export DEV="-c opt --ios_multi_cpus=arm64 --@rules_apple//apple/build_settings:signing_certificate_name=- //:optlab_device"
 export SIM="-c dbg --ios_multi_cpus=sim_arm64 //:hello_world_ios"
+export NOC="--modify_execution_info=^(BundleTreeApp|BundleApp|ProcessAndSign|ImportedDynamicFrameworkProcessor|FlutterIOSCopyAssets|FlutterIOSDebugAssets)$=+no-cache"
 export COMMON="--repository_cache=$RUNNER_TEMP/rc --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0 --color=no --curses=no --verbose_failures"
 ws() { case "$1" in a) echo "$EA";; b) echo "$EB";; c) echo "$EC";; esac; }
 B() { local s="$1"; shift; (cd "$(ws $s)"; bazel --output_base="$RUNNER_TEMP/ob-$s" build $COMMON "$@"); }
@@ -39,8 +40,8 @@ setup() {
   git -C "$CB" log --oneline -1; git -C "$HEAD" diff --stat "$(git -C "$CB" rev-parse HEAD)" HEAD -- rules_flutter | tail -2
   device_setup
 }
-app_of() { # SIDE CONFIG-WORD: the .app directory a tree build left
-  find "$RUNNER_TEMP/ob-$1/execroot/_main/bazel-out" -maxdepth 4 -type d -name "$2.app" -path "*$3*" 2>/dev/null | head -1
+app_of() { # SIDE TARGET CONFIG-WORD: the .app directory a tree build left
+  ls -d "$RUNNER_TEMP/ob-$1/execroot/_main/bazel-out/"*"$3"*/bin/"$2"_archive-root/Payload/*.app 2>/dev/null | head -1
 }
 describe() { # SIDE TARGET CONFIG-GLOB
   local a; a="$(app_of "$1" "$2" "$3")"; [ -n "$a" ] || { echo "$1: no $2.app"; return 0; }
@@ -50,9 +51,9 @@ describe() { # SIDE TARGET CONFIG-GLOB
   (cd "$a" && find . -type f -o -type l | sort | while read -r f; do echo "$f $(shasum -a 256 < "$f" | cut -c1-16)"; done) > "$W/list-$1-$2-${3//[^a-z]/}"
   echo "   $(wc -l < "$W/list-$1-$2-${3//[^a-z]/}") files and links"
 }
-dev_tree() { local s; for s in a b c; do try $s devtree $TREE --disk_cache="$D" $DEV; done
+dev_tree() { local s; for s in a b c; do try $s devtree $TREE --disk_cache="$D" "$NOC" $DEV; done
   for s in a b c; do describe $s optlab_device "-opt"; done
-  for s in b c; do [ -f "$W/list-$s-optlab_device-opt" ] && { echo "== A vs $s (device, tree):"; diff "$W/list-a-optlab_device-opt" "$W/list-$s-optlab_device-opt" | head -12 || true; }; done; }
+  for s in b c; do if [ -f "$W/list-$s-optlab_device-opt" ]; then echo "== A vs $s (device, tree):"; diff "$W/list-a-optlab_device-opt" "$W/list-$s-optlab_device-opt" | head -12 || true; fi; done; }
 dev_tree_ab() { # asset edit, device release, tree bundler: main against #792 as filed if that built, else against C
   local o=b; [ "$(cat "$W/ok-devtree-b")" = 1 ] || o=c
   python3 "$L/ab.py" --name "device release asset edit, tree bundler, main vs $o" --pairs 8 --warmup 1 \
@@ -60,11 +61,11 @@ dev_tree_ab() { # asset edit, device release, tree bundler: main against #792 as
     --prep-b "python3 $L/edit.py $(ws $o) asset" --b "cd $(ws $o) && bazel --output_base=$RUNNER_TEMP/ob-$o build $COMMON $TREE $DEV"
   local s; for s in a $o; do python3 "$L/edit.py" "$(ws $s)" asset; B $s $TREE $DEV --profile="$OUT/devtree-$s.json.gz" > "$OUT/devtree-p-$s.log" 2>&1; python3 "$L/prof.py" "$OUT/devtree-$s.json.gz" "device tree asset edit $s" 10; done
 }
-sim_tree() { local s; for s in a c; do try $s simtree $TREE --disk_cache="$D" $SIM; done
-  for s in a c; do describe $s hello_world_ios "-dbg"; done
-  [ -f "$W/list-c-hello_world_ios-dbg" ] && { echo "== A vs C (sim dbg, tree):"; diff "$W/list-a-hello_world_ios-dbg" "$W/list-c-hello_world_ios-dbg" | head -12 || true; }
+sim_tree() { local s; for s in a b c; do try $s simtree $TREE --disk_cache="$D" "$NOC" $SIM; done
+  for s in a b c; do describe $s hello_world_ios "-dbg"; done
+  for s in b c; do [ -f "$W/list-$s-hello_world_ios-dbg" ] && { echo "== A vs $s (sim dbg, tree):"; diff "$W/list-a-hello_world_ios-dbg" "$W/list-$s-hello_world_ios-dbg" | head -12 || true; }; done
   [ "$(cat "$W/ok-simtree-c")" = 1 ]; }
-sim_zip() { try c simzip --disk_cache="$D" $SIM; [ "$(cat "$W/ok-simzip-c")" = 1 ]; }
+sim_zip() { try c simzip --disk_cache="$D" "$NOC" $SIM; [ "$(cat "$W/ok-simzip-c")" = 1 ]; }
 dev_zip_ab() { # the default zip bundler: main vs C (the symlink path), as #792 measured; skipped late in the job
   if (( SECONDS > 1260 )); then echo "skipped: $SECONDS s gone"; return 0; fi
   python3 "$L/ab.py" --name "device release asset edit, zip bundler, main vs C" --pairs 6 --warmup 1 \
