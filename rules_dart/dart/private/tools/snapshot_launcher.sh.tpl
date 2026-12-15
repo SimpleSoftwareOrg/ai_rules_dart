@@ -9,15 +9,26 @@ set -euo pipefail
 runner_rlocation='@RULES_DART_RUNNER@'
 snapshot_rlocation='@RULES_DART_SNAPSHOT@'
 
-# Resolves a runfiles-relative key. The lookup order matches the Windows
-# template and kernel_launcher.dart: RUNFILES_MANIFEST_FILE, the manifests
-# next to this file, then RUNFILES_DIR and the runfiles trees next to it. A
-# manifest line is `<key> <absolute path>`; the path may contain spaces. On
-# failure every place that was looked at is printed.
+# Resolves a runfiles-relative key into REPLY (no subshell). A runfiles tree
+# is looked in first, as Bazel's own runfiles.bash does: one `-e` test, where a
+# manifest costs an awk process per key. Without a tree (Windows-style
+# `--noenable_runfiles`, a manifest-only RUNFILES_DIR) the manifests are read:
+# RUNFILES_MANIFEST_FILE, then the ones next to this file. A manifest line is
+# `<key> <absolute path>`; the path may contain spaces. On failure every place
+# that was looked at is printed.
 resolve_runfile() {
   local key="$1"
   local candidate manifest root
   local looked=()
+  for root in "${RUNFILES_DIR:-}" "$0.runfiles" "$0.exe.runfiles"; do
+    [[ -n "$root" ]] || continue
+    candidate="${root}/${key}"
+    looked+=("dir ${candidate}")
+    if [[ -e "$candidate" ]]; then
+      REPLY="$candidate"
+      return 0
+    fi
+  done
   for manifest in "${RUNFILES_MANIFEST_FILE:-}" "$0.runfiles_manifest" \
     "$0.runfiles/MANIFEST" "$0.exe.runfiles_manifest"; do
     [[ -n "$manifest" ]] || continue
@@ -25,16 +36,7 @@ resolve_runfile() {
     [[ -f "$manifest" ]] || continue
     candidate="$(awk -v key="$key" '$1 == key { sub(/^[^ ]+ /, ""); print; exit }' "$manifest")"
     if [[ -n "$candidate" ]]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-  done
-  for root in "${RUNFILES_DIR:-}" "$0.runfiles" "$0.exe.runfiles"; do
-    [[ -n "$root" ]] || continue
-    candidate="${root}/${key}"
-    looked+=("dir ${candidate}")
-    if [[ -e "$candidate" ]]; then
-      printf '%s\n' "$candidate"
+      REPLY="$candidate"
       return 0
     fi
   done
@@ -43,6 +45,8 @@ resolve_runfile() {
   return 1
 }
 
-runner="$(resolve_runfile "$runner_rlocation")"
-snapshot="$(resolve_runfile "$snapshot_rlocation")"
+resolve_runfile "$runner_rlocation"
+runner="$REPLY"
+resolve_runfile "$snapshot_rlocation"
+snapshot="$REPLY"
 exec "$runner" "$snapshot" "$@"
