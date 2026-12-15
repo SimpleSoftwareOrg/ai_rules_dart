@@ -1,0 +1,42 @@
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index 55a040768..0bbd00ed2 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -913,7 +913,8 @@ def declare_library_digests(ctx, name, koutline, srcs):
+     for f in srcs:
+         if f.is_directory:
+             return None
+-        keys[f.path[len(f.root.path) + 1:] if f.root.path else f.path] = True
++        # The path below the file's root; a source's root is the exec root (`""`).
++        keys[f.path.removeprefix(f.root.path + "/")] = True
+     if not keys:
+         return None
+     keys = sorted(keys)
+diff --git a/rules_flutter/flutter/private/flutter_kernel_module.bzl b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+index efed6ac3a..0f271060b 100644
+--- a/rules_flutter/flutter/private/flutter_kernel_module.bzl
++++ b/rules_flutter/flutter/private/flutter_kernel_module.bzl
+@@ -220,6 +220,10 @@ def _is_manual(ctx):
+ 
+ def _dedup_module_sources(sources):
+     """Deduplicates `struct(uri, file)` entries by `uri`, preferring generated files over source files, as `_module_roots` orders the roots."""
++    by_uri = {s.uri: s for s in sources}
++    if len(by_uri) == len(sources):
++        # No URI twice, the usual case: nothing to choose.
++        return sources
+     by_uri = {}
+     order = []
+     for s in sources:
+@@ -265,6 +269,12 @@ def _module_roots(ctx, files):
+         empty when there is no file (the compiler then uses its working
+         directory, the exec root).
+     """
++    if not [f for f in files if f != None and not f.is_source and not f.is_directory]:
++        # Only sources, the usual case: no file can shadow another, so they share the exec root.
++        for f in files:
++            if f != None and not f.is_directory:
++                return ["."]
++        return []
+     seen = {}
+     for f in files:
+         if f == None or f.is_directory:
