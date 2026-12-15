@@ -1,0 +1,90 @@
+"""DevTools as `flutter build web --wasm --release --source-maps --no-minify-wasm` builds it (tool/build_release.sh)."""
+
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
+
+# The regular dependencies of pubspec.yaml; the members of the workspace by their label.
+flutter_library(
+    name = "devtools_app",
+    package_name = "devtools_app",
+    srcs = glob(["lib/**/*.dart"]),
+    deps = [
+        "//packages/devtools_app_shared",
+        "//packages/devtools_extensions",
+        "//packages/devtools_shared",
+        "@deps//:async",
+        "@deps//:collection",
+        "@deps//:cupertino_ui",
+        "@deps//:dap",
+        "@deps//:dds_service_extensions",
+        "@deps//:dtd",
+        "@deps//:file",
+        "@deps//:file_selector",
+        "@deps//:fixnum",
+        "@deps//:flutter",
+        "@deps//:flutter_markdown",
+        "@deps//:flutter_web_plugins",
+        "@deps//:http",
+        "@deps//:image",
+        "@deps//:intl",
+        "@deps//:json_rpc_2",
+        "@deps//:logging",
+        "@deps//:material_ui",
+        "@deps//:meta",
+        "@deps//:mime",
+        "@deps//:path",
+        "@deps//:perfetto_ui_compiled",
+        "@deps//:pointer_interceptor",
+        "@deps//:provider",
+        "@deps//:source_map_stack_trace",
+        "@deps//:source_maps",
+        "@deps//:sse",
+        "@deps//:stack_trace",
+        "@deps//:string_scanner",
+        "@deps//:unified_analytics",
+        "@deps//:vm_service",
+        "@deps//:vm_service_protos",
+        "@deps//:vm_snapshot_analysis",
+        "@deps//:web",
+    ],
+)
+
+# The release web app: dart2wasm with the dart2js fallback, as the default (release) build makes it.
+# The bundle is the directory `app_web`.
+flutter_web_app(
+    name = "app",
+    package_name = "devtools_app",
+    main = "lib/main.dart",
+    minify_wasm = "false",
+    # What the pubspec's `assets` and `fonts` name; `web/` is added by the macro.
+    pubspec_srcs = glob([
+        "assets/**",
+        "fonts/**",
+        "icons/**",
+    ]),
+    source_maps = True,
+    deps = [":devtools_app"],
+)
+
+# The bundle: the page, the two programs, the version of pubspec.yaml, and an asset of the path
+# package perfetto_ui_compiled.
+genrule(
+    name = "app_check",
+    srcs = [":app"],
+    outs = ["app_check.txt"],
+    cmd = """
+set -eu
+dir=
+for f in $(execpaths :app); do case "$$f" in */app_web) dir="$$f" ;; esac; done
+[ -n "$$dir" ] || { echo "//packages/devtools_app:app has no app_web: $(execpaths :app)" >&2; exit 1; }
+for f in index.html flutter_bootstrap.js main.dart.wasm main.dart.mjs main.dart.js version.json \
+    assets/packages/perfetto_ui_compiled/dist/index.html; do
+  [ -f "$$dir/$$f" ] || { echo "the bundle has no $$f" >&2; exit 1; }
+done
+for want in '"app_name":"devtools_app"' '"version":"2.64.0-dev.0"'; do
+  tr -d ' \\n' < "$$dir/version.json" | grep -qF "$$want" || {
+    echo "version.json does not say $$want:" >&2; cat "$$dir/version.json" >&2; exit 1; }
+done
+(cd "$$dir" && find . -maxdepth 1 | sort) > $@
+""",
+)

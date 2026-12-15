@@ -1,0 +1,43 @@
+"""Wonderous (gskinnerTeam/flutter-wonderous-app), built from the release archives of the rules.
+
+Everything here is new: the app's own files are not changed. The real-app gate
+(`bazel run //tools/real_apps -- wonderous` in rules_flutter) appends the `archive_override` blocks of
+the two rule archives to this file; a user writes the ones the release notes give. The pins
+(`android_model.json`, `apple_model.json`) are written by the first commands of e2e.yaml, from the
+app's own Gradle and CocoaPods; a user runs the same two commands once and checks the files in.
+"""
+
+module(name = "wonderous_real_app")
+
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "0.0.0", repo_name = "rules_dart")
+bazel_dep(name = "apple_support", version = "2.9.1")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "rules_apple", version = "5.2.0")
+bazel_dep(name = "rules_kotlin", version = "2.4.20")
+bazel_dep(name = "rules_swift", version = "4.1.2")
+
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.toolchain(flutter_version = "3.47.7")
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+)
+use_repo(flutter, "deps", "flutter_toolchains")
+
+register_toolchains("@flutter_toolchains//:all")
+
+# Android: the app's Gradle project, as Gradle evaluated it (`bazel run //:android_pin`).
+android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
+android_model.pin(model = "//:android_model.json")
+use_repo(android_model, "android_model")
+
+register_toolchains("@android_model//:kotlin_toolchain")
+
+# iOS: the app's Podfile, as CocoaPods installed it (`bazel run //:apple_pin`).
+apple_model = use_extension("@rules_flutter//flutter:ios.bzl", "apple_model")
+apple_model.pin(
+    lock = "//:pubspec.lock",
+    model = "//:apple_model.json",
+)
+use_repo(apple_model, "apple_model")

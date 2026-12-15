@@ -1,0 +1,22 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# The regular dependencies of pubspec.yaml.
+flutter_library(
+    name = "devtools_extensions",
+    package_name = "devtools_extensions",
+    srcs = glob(["lib/**/*.dart"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//packages/devtools_app_shared",
+        "//packages/devtools_shared",
+        "@deps//:args",
+        "@deps//:flutter",
+        "@deps//:io",
+        "@deps//:logging",
+        "@deps//:material_ui",
+        "@deps//:path",
+        "@deps//:vm_service",
+        "@deps//:web",
+        "@deps//:yaml",
+    ],
+)

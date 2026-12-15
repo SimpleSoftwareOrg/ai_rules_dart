@@ -1,0 +1,232 @@
+"""Wonderous: the release APK and app bundle, and the unsigned release iOS app with its widget."""
+
+load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app", "flutter_android_bundle_test")
+load("@apple_model//:defs.bzl", "flutter_ios_app")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_apple//apple:ios.bzl", "ios_extension")
+load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
+load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
+load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin")
+load("@rules_swift//swift:swift.bzl", "swift_library")
+
+exports_files([
+    "apple_model.json",
+    "pubspec.lock",
+])
+
+# The regular dependencies of pubspec.yaml.
+flutter_library(
+    name = "lib",
+    package_name = "wonders",
+    srcs = glob(["lib/**/*.dart"]),
+    deps = [
+        "@deps//:collection",
+        "@deps//:desktop_window",
+        "@deps//:drop_cap_text",
+        "@deps//:equatable",
+        "@deps//:extra_alignments",
+        "@deps//:flextras",
+        "@deps//:flutter",
+        "@deps//:flutter_animate",
+        "@deps//:flutter_circular_text",
+        "@deps//:flutter_displaymode",
+        "@deps//:flutter_localizations",
+        "@deps//:flutter_native_splash",
+        "@deps//:flutter_staggered_grid_view",
+        "@deps//:flutter_svg",
+        "@deps//:gap",
+        "@deps//:get_it",
+        "@deps//:get_it_mixin",
+        "@deps//:go_router",
+        "@deps//:google_maps_flutter",
+        "@deps//:home_widget",
+        "@deps//:http",
+        "@deps//:image",
+        "@deps//:image_fade",
+        "@deps//:intl",
+        "@deps//:internet_connection_checker",
+        "@deps//:package_info_plus",
+        "@deps//:particle_field",
+        "@deps//:path_provider",
+        "@deps//:pointer_interceptor",
+        "@deps//:provider",
+        "@deps//:rnd",
+        "@deps//:shared_preferences",
+        "@deps//:sized_context",
+        "@deps//:smooth_page_indicator",
+        "@deps//:unsplash_client",
+        "@deps//:url_launcher",
+        "@deps//:webview_flutter",
+        "@deps//:youtube_player_iframe",
+    ],
+)
+
+# The localizations of l10n.yaml are generated in the build.
+flutter_application(
+    name = "wonders",
+    package_name = "wonders",
+    main = "lib/main.dart",
+    # What the pubspec's `assets` and `fonts` name.
+    pubspec_srcs = glob([
+        "assets/fonts/**",
+        "assets/images/**",
+    ]),
+    deps = [":lib"],
+)
+
+# =============================================================================
+# Android: `flutter build apk --release` and `flutter build appbundle`
+# =============================================================================
+
+# `bazel run //:android_pin` writes android_model.json from the app's Gradle project.
+flutter_android_pin(name = "android_pin")
+
+# `//:android_release_apk` and `//:android_release_bundle`.
+flutter_android_app(
+    name = "android_release",
+    application = ":wonders",
+    variant = "release",
+)
+
+# The version of pubspec.yaml (2.2.7+236), the code of the app, its fonts, and the ABIs of a
+# stock release APK.
+flutter_android_apk_test(
+    name = "android_release_test",
+    absent_entries = ["assets/flutter_assets/kernel_blob.bin"],
+    app = "android_release",
+    classes = ["Lcom/gskinner/flutter/wonders/MainActivity;"],
+    entries = [
+        "assets/flutter_assets/assets/fonts/CinzelDecorative-Regular.ttf",
+        "lib/arm64-v8a/libapp.so",
+        "lib/arm64-v8a/libflutter.so",
+        "lib/armeabi-v7a/libapp.so",
+        "lib/armeabi-v7a/libflutter.so",
+        "lib/x86_64/libapp.so",
+        "lib/x86_64/libflutter.so",
+    ],
+    version_code = 236,
+    version_name = "2.2.7",
+)
+
+flutter_android_bundle_test(
+    name = "android_release_bundle_test",
+    app = "android_release",
+    entries = [
+        "base/lib/arm64-v8a/libapp.so",
+        "base/lib/armeabi-v7a/libapp.so",
+        "base/lib/x86_64/libapp.so",
+    ],
+)
+
+# The application id of the release APK, as `aapt2 dump badging` reads it from the manifest.
+genrule(
+    name = "android_application_id",
+    srcs = [":android_release_apk"],
+    outs = ["android_application_id.txt"],
+    cmd = """
+$(execpath @android_model//:aapt2) dump badging $(execpath :android_release_apk) > $@
+grep -q "^package: name='com.gskinner.flutter.wonders' " $@ || {
+  echo "the release APK's application id is not com.gskinner.flutter.wonders:" >&2
+  head -n 1 $@ >&2
+  exit 1
+}
+""",
+    tools = ["@android_model//:aapt2"],
+)
+
+build_test(
+    name = "android_application_id_test",
+    size = "small",
+    targets = [":android_application_id"],
+)
+
+# =============================================================================
+# iOS: `flutter build ipa --release --no-codesign`, with the widget extension
+# =============================================================================
+
+# `bazel run //:apple_pin` writes apple_model.json from the app's Podfile.
+flutter_apple_pin(name = "apple_pin")
+
+# Xcode takes these from the pubspec (FLUTTER_BUILD_NAME, FLUTTER_BUILD_NUMBER); here they are
+# written down, for the app and its extension alike.
+apple_bundle_version(
+    name = "version",
+    build_version = "236",
+    short_version_string = "2.2.7",
+)
+
+# An unsigned device build still names a profile; it is never read.
+write_file(
+    name = "placeholder_profile",
+    out = "placeholder.mobileprovision",
+    content = [],
+)
+
+swift_library(
+    name = "widget_lib",
+    srcs = glob(["ios/WonderousWidget/*.swift"]),
+    module_name = "WonderousWidget",
+    tags = ["manual"],
+)
+
+ios_extension(
+    name = "widget",
+    bundle_id = "com.gskinner.flutter.wonders.Wonderous-Widget",
+    entitlements = "ios/WonderousWidgetExtension.entitlements",
+    families = ["iphone"],
+    features = ["disable_legacy_signing"],
+    infoplists = [
+        "ios/WonderousWidget/Info.plist",
+        "ios/WonderousWidget/Bazel-Info.plist",
+    ],
+    minimum_os_version = "16.0",
+    provisioning_profile = ":placeholder.mobileprovision",
+    tags = ["manual"],
+    version = ":version",
+    deps = [":widget_lib"],
+)
+
+flutter_ios_app(
+    name = "ios_release",
+    application = ":wonders",
+    bundle_id = "com.gskinner.flutter.wonders",
+    extensions = [":widget"],
+    features = ["disable_legacy_signing"],
+    provisioning_profile = ":placeholder.mobileprovision",
+    tags = ["manual"],
+    version = ":version",
+)
+
+# The .ipa of `bazel build -c opt --ios_multi_cpus=arm64 //:ios_release`: the bundle id and the
+# version of the pubspec, and the widget extension in PlugIns/ with its version. macOS only.
+genrule(
+    name = "ios_release_check",
+    srcs = [":ios_release"],
+    outs = ["ios_release_check.txt"],
+    cmd = """
+set -eu
+ipa=
+for f in $(execpaths :ios_release); do case "$$f" in *.ipa) ipa="$$f" ;; esac; done
+[ -n "$$ipa" ] || { echo "//:ios_release has no .ipa: $(execpaths :ios_release)" >&2; exit 1; }
+d="$$(mktemp -d)"
+unzip -q "$$ipa" -d "$$d"
+app="$$(ls -d "$$d"/Payload/*.app)"
+check() {
+  v="$$(/usr/libexec/PlistBuddy -c "Print :$$2" "$$1/Info.plist" 2>&1)" || true
+  [ "$$v" = "$$3" ] || { echo "$${1#$$d/}/Info.plist: $$2 is '$$v', not '$$3'" >&2; exit 1; }
+}
+check "$$app" CFBundleIdentifier com.gskinner.flutter.wonders
+check "$$app" CFBundleShortVersionString 2.2.7
+check "$$app" CFBundleVersion 236
+ext="$$(ls -d "$$app"/PlugIns/*.appex 2>/dev/null || true)"
+[ -n "$$ext" ] || { echo "the app has no extension in PlugIns/" >&2; exit 1; }
+check "$$ext" NSExtension:NSExtensionPointIdentifier com.apple.widgetkit-extension
+check "$$ext" CFBundleIdentifier com.gskinner.flutter.wonders.Wonderous-Widget
+check "$$ext" CFBundleVersion 236
+(cd "$$app" && find . -maxdepth 2 | sort) > $@
+rm -rf "$$d"
+""",
+    tags = ["manual"],
+)

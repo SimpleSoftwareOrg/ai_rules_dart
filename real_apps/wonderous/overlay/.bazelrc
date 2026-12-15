@@ -1,0 +1,6 @@
+# The Android tools the pin names (R8, the manifest merger, bundletool) are compiled for Java 21+.
+common --java_runtime_version=remotejdk_25
+common --tool_java_language_version=25
+common --tool_java_runtime_version=remotejdk_25
+
+try-import %workspace%/.bazelrc.user
