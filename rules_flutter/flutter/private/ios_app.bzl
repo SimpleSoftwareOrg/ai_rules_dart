@@ -14,6 +14,7 @@ load("@rules_apple//apple:ios.bzl", "ios_application")
 load("@rules_apple//apple:resources.bzl", "apple_resource_group")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_swift//swift:swift.bzl", "swift_library")
+load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
 load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load(
@@ -129,18 +130,17 @@ def _ios_resolve_entitlements(name, entitlements, additional_entitlements, inter
         resolved = "__%s_entitlements" % name
     return resolved
 
-def _ios_discover_app_icons(app_icons, backend):
-    """Discovers the conventional asset catalog `flutter create` writes.
+def _ios_discover_app_icons(app_icons, resources, backend):
+    """Discovers the asset catalog `flutter create` writes, split for rules_apple.
 
     `None` means discover, `[]` means ship none: both states are sayable, and
     an app with no catalog at all is the second without having to write it.
+    The other sets of the catalog (the launch image, images, colours) are
+    compiled with the icon either way; see `asset_catalog.bzl`.
     """
-    if app_icons == None and backend == "rules_apple":
-        return native.glob(
-            ["ios/Runner/Assets.xcassets/AppIcon.appiconset/**"],
-            allow_empty = True,
-        )
-    return app_icons
+    if backend != "rules_apple":
+        return struct(app_icons = app_icons, caller_resources = resources, resources = [])
+    return discover_asset_catalog("ios/Runner", app_icons, resources, alternate_icons = True)
 
 def _ios_registrant_settings(generated_registrant, exclude_plugins):
     """Groups the plugin-registrant options the app passes down.
@@ -787,6 +787,7 @@ def flutter_ios_app(
         provisioning_profile = None,
         signing = True,
         app_icons = None,
+        accent_color = None,
         resources = [],
         runner_deps = [],
         srcs = None,
@@ -895,18 +896,26 @@ def flutter_ios_app(
             (`zsign`, `certificate`, `certificate_password_file`,
             `certificate_password_env`, `certificate_password`).
         app_icons: The app icon, as the files of an `.appiconset` or of an
-            Icon Composer `.icon` bundle. Defaults to the conventional
-            `ios/Runner/Assets.xcassets/AppIcon.appiconset` that
-            `flutter create` writes — so an app that has never thought about
-            this ships the icon it already has on disk, which is what
-            `flutter build ios` does with the same tree. Pass a list to name a
-            different one; pass `[]` to ship no icon. rules_apple refuses an
-            `.appiconset` and a `.icon` bundle together, so name exactly one.
-            Discovery is per-platform and its absence is silent: a tree
-            that only ever ran `flutter create --platforms=macos .` has no
-            catalog here, and an app with neither a catalog nor an
-            `app_icons` has said nothing either way, so it ships no icon and
-            there is nothing to report.
+            Icon Composer `.icon` bundle. Defaults to what Xcode takes from
+            the tree `flutter create` writes: `ios/Runner/AppIcon.icon` when
+            that folder exists (Xcode 26 or newer), else
+            `ios/Runner/Assets.xcassets/AppIcon.appiconset`. Other icon sets
+            of the catalog are left out, so that a dev or staging icon does
+            not become an alternate icon of the store app; a catalog with
+            icon sets but no `AppIcon` gives no icon. Each set left out
+            gets a load-time warning that says how to use it. To ship alternate icons, pass every set here
+            with `primary_app_icon`. Pass `[]` to ship no icon. rules_apple
+            refuses an `.appiconset` and a `.icon` bundle together, so name
+            exactly one kind. Every other set of `ios/Runner/Assets.xcassets`
+            (the launch image, images, colours, data) is compiled into
+            `Assets.car` whatever this says; a file of it whose path is also
+            a string in `resources` is taken once.
+        accent_color: The name of a colour set in the app's asset catalog
+            to use as the app's accent colour (Xcode's
+            `ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME`, which
+            `flutter create`'s project does not set). Adds
+            `NSAccentColorName` to the Info.plist, as actool's
+            `--accent-color` does. `rules_apple` backend only.
         resources: Extra resources. Main.storyboard is wired separately,
             through the runner library, so that ibtool resolves its classes
             against the runner's module. Resources passed here are compiled
@@ -1053,7 +1062,11 @@ def flutter_ios_app(
     #
     # `None` means discover, `[]` means ship none: both states are sayable, and
     # an app with no catalog at all is the second without having to write it.
-    app_icons = _ios_discover_app_icons(app_icons, backend)
+    catalog = _ios_discover_app_icons(app_icons, resources, backend)
+    app_icons = catalog.app_icons
+    if accent_color and backend != "rules_apple":
+        fail("flutter_ios_app(name = %r): accent_color needs the rules_apple backend (actool)" % name)
+    accent_plists = accent_color_plist(name, accent_color, catalog.resources, resources, meta.internal_tags)
 
     # -- Internal targets (all __{name}_ prefixed) --
 
@@ -1115,10 +1128,10 @@ def flutter_ios_app(
         families = families,
         minimum_os_version = minimum_os_version,
         version = version,
-        selected_infoplists = selected_infoplists,
+        selected_infoplists = selected_infoplists + accent_plists,
         actual_launch_storyboard = _ios_resolve_launch_storyboard(launch_storyboard, backend),
         app_icons = app_icons,
-        resources = resources,
+        resources = catalog.caller_resources + catalog.resources,
         entitlements = entitlements,
         provisioning_profile = provisioning_profile,
         registrant = ":__%s_registrant" % name if generated_registrant else None,

@@ -16,6 +16,7 @@ load(":apple_private_headers_test.bzl", "apple_private_headers_test_suite")
 load(":apple_shared_engine_test.bzl", "apple_shared_engine_test_suite")
 load(":architecture_fixtures.bzl", "architecture_fixtures")
 load(":artifact_urls_test.bzl", "artifact_urls_test_suite")
+load(":asset_catalog_test.bzl", "asset_catalog_test_suite")
 load(":assets_tool_link_test.bzl", "assets_tool_link_test_suite")
 load(":common_test.bzl", "common_test_suite")
 load(":compile_api_test.bzl", "compile_api_test_suite")
@@ -329,6 +330,8 @@ app_entrypoint_test_suite(name = "app_entrypoint_test")
 app_module_config_test_suite(name = "app_module_config_test")
 
 agent_uris_test_suite(name = "agent_uris_test")
+
+asset_catalog_test_suite(name = "asset_catalog_test")
 
 pub_packages_default_test_suite(name = "pub_packages_default_test")
 

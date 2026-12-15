@@ -87,6 +87,9 @@ flutter_application(
 
 flutter_macos_app(
     name = "hello_world_macos",
+    # The colour set of macos/Runner/Assets.xcassets that `verify_asset_catalog_test` finds as
+    # the accent colour (Xcode's ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME).
+    accent_color = "BrandColor",
     app_name = "Hello World",
     application = ":hello_world_app",
     bundle_id = "com.example.helloworld",
@@ -105,6 +108,8 @@ flutter_xtool_macos_bundle(
 
 flutter_ios_app(
     name = "hello_world_ios",
+    # As on macOS: a colour set of ios/Runner/Assets.xcassets as the accent colour.
+    accent_color = "BrandColor",
     app_name = "Hello World",
     application = ":hello_world_app",
     bundle_id = "com.example.helloworld",
@@ -1126,6 +1131,22 @@ dart_test(
     size = "medium",
     data = [":hello_world_macos"],
     main = "test/verify_macos_app_icon_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+# The whole Runner asset catalog, on iOS and macOS (#423): `assetutil --info`
+# on each bundle's Assets.car lists the colour set and the image set the
+# runner's AppDelegate loads (and iOS's LaunchImage), AppIcon but not the
+# AppIcon-dev set beside it; the Info.plist names the icon and the accent
+# colour.
+dart_test(
+    name = "verify_asset_catalog_test",
+    size = "medium",
+    data = [
+        ":hello_world_ios_simulator",
+        ":hello_world_macos",
+    ],
+    main = "test/verify_asset_catalog_test.dart",
     target_compatible_with = ["@platforms//os:macos"],
 )
 

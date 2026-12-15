@@ -541,7 +541,8 @@ flutter_macos_app(
 | `version` | An `apple_bundle_version` target. Defaults to `"1.0"`. |
 | `entitlements` | Replaces the entitlements wiring. By default the macro finds `macos/Runner/DebugProfile.entitlements` and `Release.entitlements` and picks one by compilation mode. |
 | `additional_entitlements` | Entitlement plist files merged into the selected base in every compilation mode. See [Release builds and permissions](#release-builds-and-permissions). |
-| `app_icons` | Defaults to the `AppIcon.appiconset` in `macos/Runner/Assets.xcassets`. See [App icons](#app-icons). |
+| `app_icons` | Defaults to the `AppIcon.appiconset` in `macos/Runner/Assets.xcassets`. The other sets of the catalog are compiled whatever it says. See [App icons](#app-icons). |
+| `accent_color` | The name of a colour set in the catalog to use as the accent colour (`NSAccentColorName`). See [App icons](#app-icons). |
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, in `runner_deps`. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
 
@@ -647,7 +648,8 @@ flutter_ios_app(
 | `additional_entitlements` | Entitlement plist files merged into the base in every compilation mode. Works even when the app has no entitlements file. See [Release builds and permissions](#release-builds-and-permissions). |
 | `provisioning_profile` | A `.mobileprovision` file, usually a `local_provisioning_profile` target. Required for device builds, unused by simulator builds. See [Running on an iOS device](#running-on-an-ios-device). |
 | `signing` | Whether to code sign the bundle. Defaults to `True`. On `rules_apple`, a device build always needs a `provisioning_profile`, so `False` is refused at analysis; an unsigned device bundle is the `xtool` backend's output. See [Unsigned device builds](#unsigned-device-builds). Separately, on `rules_apple` a `-c dbg` simulator bundle skips code signing by default (`apple.skip_codesign_simulator_bundles`); `features = ["-apple.skip_codesign_simulator_bundles"]` signs it as before, and device and `-c opt` builds are unaffected. |
-| `app_icons` | Defaults to the `AppIcon.appiconset` in `ios/Runner/Assets.xcassets`. See [App icons](#app-icons). |
+| `app_icons` | Defaults to the `AppIcon.appiconset` in `ios/Runner/Assets.xcassets`. The other sets of the catalog (the launch image, images, colours) are compiled whatever it says. See [App icons](#app-icons). |
+| `accent_color` | The name of a colour set in the catalog to use as the accent colour (`NSAccentColorName`). See [App icons](#app-icons). |
 | `runner_deps` | `swift_library` targets linked into the runner. See [App Intents](#app-intents). |
 | `runner_provided_plugins` | Pub package names of plugins whose native code the runner provides itself, from its own CocoaPods for example. Their Apple plugin libraries from the pub hub are neither built nor linked; the registrant still registers them. See [Plugins the runner provides](#plugins-the-runner-provides). |
 | `exclude_plugins` | Plugin module names left out of the registrant. iOS only: the Android, Linux, macOS and Windows registrants take no such attribute and always register every collected native plugin. See [iOS plugin registrant](#ios-plugin-registrant). |
@@ -1016,11 +1018,25 @@ A file a flag names is given by its path from the workspace root, and must also 
 
 ### App icons
 
-On Apple platforms the icon comes from an asset catalog. `actool` compiles the catalog and needs to be told which set inside it is the app icon, which is what `rules_apple`'s `app_icons` attribute does and what listing the same PNGs under `resources` cannot. `flutter_ios_app` and `flutter_macos_app` find the `AppIcon.appiconset` that `flutter create` wrote and forward it, so an app that never mentions its icon ships the one in its tree, the same as `flutter build`.
+On Apple platforms the icon comes from an asset catalog. Xcode compiles the whole `Runner/Assets.xcassets` with one `actool` call: every image, colour and data set goes into the app's `Assets.car`, the set the project names as the app icon becomes the icon, and `actool`'s partial `Info.plist` (the icon's name) is merged into the app's. `flutter_ios_app` and `flutter_macos_app` do the same without reading the Xcode project. They glob the catalog, give its `AppIcon.appiconset` to `rules_apple`'s `app_icons` and the other sets to its `resources`, and `rules_apple` compiles both with one `actool` call into one `Assets.car`. An app that never mentions its catalog ships the icon, the launch image and the images and colours in its tree, the same as `flutter build`, and Bazel rebuilds the app when one of them changes.
 
-To ship a different icon, pass `app_icons` the files of an `.appiconset` or of an Icon Composer `.icon` bundle. `rules_apple` 4.5+ generates the older sizes from an `.icon` bundle. Name one or the other, not both. `app_icons = []` ships no icon.
+What the macros take from `ios/Runner` (and from `macos/Runner` for `flutter_macos_app`):
 
-Discovery is per platform, and a missing catalog is not an error. A tree made with `flutter create --platforms=ios .` has `ios/Runner/Assets.xcassets` and no macOS counterpart, so the iOS app gets its icon and the macOS app gets the placeholder. If one platform shows your icon and the other does not, check for the catalog first.
+| In the tree | Taken as | Unless |
+|---|---|---|
+| `Assets.xcassets/AppIcon.appiconset` | The app icon | You pass `app_icons`, or an `AppIcon.icon` folder exists |
+| `AppIcon.icon` (Icon Composer, beside the catalog) | The app icon, and every `.appiconset` is left out (`rules_apple` refuses both). Needs Xcode 26 or newer: with an older Xcode, delete the folder or pass `app_icons` | You pass `app_icons` |
+| Other `.appiconset` sets, such as `AppIcon-dev` | Nothing: as alternate icons they would put a dev or staging icon into the store app | You pass them in `app_icons` (iOS: with `primary_app_icon`) |
+| Every other set of `Assets.xcassets` (`LaunchImage`, image, colour, data and symbol sets) | Compiled into `Assets.car` | A file whose path is also a string in your `resources` is taken from there instead |
+| `Info.plist`, `Runner.entitlements` (iOS), the entitlements pair (macOS), `Base.lproj` storyboards | See the attribute tables above | |
+
+To ship a different icon, pass `app_icons` the files of an `.appiconset` or of an Icon Composer `.icon` bundle. `rules_apple` 4.5+ generates the older sizes from an `.icon` bundle. Name one kind, not both. `app_icons = []` ships no icon, and the other sets of the catalog are still compiled. Every icon set left out gets a warning at load time that names it and says how to use it (as the icon, or on iOS as an alternate icon with `primary_app_icon`); passing `app_icons` ends the warnings. A catalog with icon sets but none called `AppIcon` gives no icon.
+
+`accent_color = "<name>"` makes a colour set of the catalog the app's accent colour, as Xcode's `ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME` does (`flutter create`'s project sets none). It adds `NSAccentColorName` to the `Info.plist` and fails at load time if no `<name>.colorset` is in the catalog or in `resources`. `rules_apple` backend only.
+
+`resources = glob(["ios/Runner/Assets.xcassets/**"])` in an older BUILD file is no longer needed and can be removed. It still builds: the files of the discovered icon set are dropped from that list, so the icon stays the icon, and the other files are taken from `resources` once.
+
+Discovery is per platform, and a missing catalog is not an error. A tree made with `flutter create --platforms=ios .` has `ios/Runner/Assets.xcassets` and no macOS counterpart, so the iOS app gets its icon and the macOS app gets the placeholder. If one platform shows your icon and the other does not, check for the catalog first. The `xtool` backend has no `actool` and takes nothing from the catalog.
 
 macOS icons use the platform's own grid rather than a full-bleed square: the rounded shape sits inset to roughly 824 of the 1024-point canvas, which is what makes it line up with other Dock icons. The rules pass the catalog through untouched.
 
