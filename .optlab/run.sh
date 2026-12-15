@@ -1,49 +1,51 @@
 #!/usr/bin/env bash
-# L2, second agent, run 4: the lane's issues together ("all7": 760 asp, 783 links, 802 s1, 810 p0, 812 fa, 821 b1, 822 s3) against
-# main, through Bazel: clean lint (tools from a disk cache), an API edit of the lowest layer and a leaf body edit, at 300 packages
-# with 60 tests, then one clean lint each at 1,000 packages in 50 layers. 815 (prebuilt analyzer) acts on a first lint only: not here.
+# L2, second agent: the life of the analyzer workers at 1,000 packages of one file in 50 layers, on main with 783 (links; main alone
+# takes minutes per clean lint here). life1k: cold lint after a server start, then 12 edits in the same server; processes, RSS and CPU
+# sampled, --worker-timing lines (sessions, store, replay). pool: clean lint with summary and analyze requests in one worker pool
+# (links + onepool) against two pools, 2 rounds.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
-F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"
-X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format)
-B() { bazel --host_jvm_args=-Xmx2500m "$@"; }
+F="$HEAD/.optlab/flow.py"; L="$HEAD/.optlab/life.py"; W="$RUNNER_TEMP/ws"; PH="$RUNNER_TEMP/phase"
 T=(--worker_extra_flag=DartAnalyzerSummary=--worker-timing --worker_extra_flag=DartAnalyze=--worker-timing)
-
+X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze)
+B() { bazel --host_jvm_args=-Xmx2500m "$@"; }
+O() { (cd "$W/$1" && B info output_base 2> /dev/null); }
 setup() {
-  arm all7 asp links s1 p0 fa b1 s3
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/main" "$BASE/rules_dart" --layers 15 --tests 60 --identity --options
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/all7" "$GITHUB_WORKSPACE/arm-all7/rules_dart" --layers 15 --tests 60 --identity --options
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/main1k" "$BASE/rules_dart" --layers 50 --options
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/all71k" "$GITHUB_WORKSPACE/arm-all7/rules_dart" --layers 50 --options
+  arm links links; arm pool links onepool
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/links" "$GITHUB_WORKSPACE/arm-links/rules_dart" --layers 50
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/pool" "$GITHUB_WORKSPACE/arm-pool/rules_dart" --layers 50
 }
-
-# The tools of each arm into its disk cache: a lint of one package of the lowest layer, and of its test.
 seed() {
-  local a
-  for a in main all7; do
-    (cd "$W/$a"; B build --noshow_progress -k --disk_cache="$W/$a.cache" "${X[@]}" "${T[@]}" //l0/... > "$OUT/seed-$a.txt" 2>&1 || { tail -80 "$OUT/seed-$a.txt"; exit 1; }
-     grep processes "$OUT/seed-$a.txt" | tail -1; B clean 2> /dev/null; B shutdown)
-    cp -r "$W/$a.cache" "$W/${a}1k.cache"
-  done
+  (cd "$W/links"; B build --noshow_progress --disk_cache="$W/shared.cache" "${X[@]}" "${T[@]}" //l0/p0_0 > "$OUT/seed.txt" 2>&1 || { tail -60 "$OUT/seed.txt"; exit 1; }; B clean 2> /dev/null)
+  cp -r "$W/shared.cache" "$W/links.cache"; cp -r "$W/shared.cache" "$W/pool.cache"
+  { echo "links=$(O links)"; echo "pool=$(O pool)"; } > "$RUNNER_TEMP/roots"; cat "$RUNNER_TEMP/roots"
 }
-
-flows300() {
-  export FLAGS="--disk_cache={ws}.run ${T[*]}" WTIME=1 GROUPS_=+dart_analyze,+dart_format
-  BUDGET=420 python3 "$F" clean-lint-300-tests clean 6 main="$W/main" all7="$W/all7"
-  EDIT=l0/p0_0/lib/x.dart BUDGET=120 python3 "$F" api-edit-300 api-edit 6 main="$W/main" all7="$W/all7"
-  EDIT=l14/p14_0/lib/x.dart BUDGET=40 python3 "$F" leaf-edit-300 body-edit 10 main="$W/main" all7="$W/all7"
-  for a in main all7; do (cd "$W/$a" && B shutdown); done
+start_sampler() { rm -f "$RUNNER_TEMP/$1.stop"; python3 "$L" sample "$OUT/samples-$1.tsv" "$RUNNER_TEMP/$1.stop" "$PH" $(cat "$RUNNER_TEMP/roots") & echo $! > "$RUNNER_TEMP/$1.pid"; }
+stop_sampler() { touch "$RUNNER_TEMP/$1.stop"; wait "$(cat "$RUNNER_TEMP/$1.pid")" 2> /dev/null || true; }
+fresh() { rm -rf "$W/$1.run"; cp -r "$W/$1.cache" "$W/$1.run"; }
+life1k() {
+  start_sampler life1k
+  cd "$W/links"; B shutdown; B clean 2> /dev/null; fresh links; rm -f "$(O links)"/bazel-workers/*.log
+  echo cold > "$PH"; local t0=$SECONDS
+  B build --noshow_progress --disk_cache="$W/links.run" "${X[@]}" "${T[@]}" //... > "$OUT/life1k-cold.txt" 2>&1 || { tail -80 "$OUT/life1k-cold.txt"; exit 1; }
+  say "life1k cold lint: $((SECONDS - t0)) s; $(grep processes "$OUT/life1k-cold.txt" | tail -1)"
+  KINDS="leaf-body mid-body mid-comment mid-api" FLAGS="--disk_cache=$W/links.run ${X[*]} ${T[*]}" python3 "$L" session "$W/links" 12 "$PH" life1k-session
+  echo idle > "$PH"; sleep 3
+  mkdir -p "$OUT/logs-life1k"; cp "$(O links)"/bazel-workers/*.log "$OUT/logs-life1k/" 2> /dev/null || true
+  stop_sampler life1k; B shutdown
+  python3 "$L" report "$OUT/samples-life1k.tsv" "$OUT/logs-life1k" life1k
+  grep -h "session=" "$OUT"/logs-life1k/*DartAnalyze.log | head -5 | cut -c1-400 || true
 }
-
-flows1k() {
-  export FLAGS="--disk_cache={ws}.run ${T[*]}" WTIME=1 GROUPS_=+dart_analyze,+dart_format
-  BUDGET=1 python3 "$F" clean-lint-1000 clean 1 main="$W/main1k" all7="$W/all71k"
-  for a in main1k all71k; do (cd "$W/$a" && B shutdown); done
+pool() {
+  start_sampler pool; echo ab > "$PH"
+  FLAGS="--disk_cache={ws}.run ${T[*]}" WTIME=1 GROUPS_=+dart_analyze BUDGET=200 python3 "$F" pool-clean-1000 clean 2 links="$W/links" pool="$W/pool"
+  stop_sampler pool
+  python3 "$L" report "$OUT/samples-pool.tsv" /nonexistent pool-processes
+  for a in links pool; do (cd "$W/$a" && B shutdown); done
 }
-
 smoke setup
 section seed seed smoke
-section flows300 flows300 seed
-section flows1k flows1k seed
+section life1k life1k seed
+section pool pool seed
 finish
