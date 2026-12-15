@@ -419,6 +419,30 @@ void _registerMutationTests() {
       );
       clearTestLogs(p.join(tmp.path, 'none'));
     });
+
+    test('deletes read-only folders Bazel leaves', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('clear_ro_');
+      addTearDown(() {
+        Process.runSync('chmod', <String>['-R', 'u+rwx', tmp.path]);
+        tmp.deleteSync(recursive: true);
+      });
+      final String logs = p.join(
+        tmp.path,
+        'ob',
+        'execroot',
+        '_main',
+        'bazel-out',
+        'darwin-fastbuild',
+        'testlogs',
+      );
+      final String outputs = p.join(logs, 't', 'test.outputs');
+      File(p.join(outputs, 'outputs.zip'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('zip');
+      Process.runSync('chmod', <String>['0555', outputs]);
+      clearTestLogs(p.join(tmp.path, 'ob'));
+      expect(Directory(logs).existsSync(), isFalse);
+    }, testOn: '!windows');
   });
 
   group('keptDirFor', () {

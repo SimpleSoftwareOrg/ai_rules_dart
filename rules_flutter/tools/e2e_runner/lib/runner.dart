@@ -792,7 +792,7 @@ void deleteScratchTree(Directory scratchRoot) {
     return;
   }
   try {
-    _makeTreeWritable(scratchRoot);
+    makeTreeWritable(scratchRoot);
     scratchRoot.deleteSync(recursive: true);
   } on FileSystemException catch (e) {
     stderr.writeln(
@@ -803,28 +803,6 @@ void deleteScratchTree(Directory scratchRoot) {
     stderr.writeln(
       'warning: e2e_runner could not delete scratch tree '
       '${scratchRoot.path}: $e',
-    );
-  }
-}
-
-/// Adds owner read, write and search permission to every entry under [root]
-/// (and [root] itself) so it can be deleted. `chmod -R` and `attrib /S /D` do
-/// not follow symlinks.
-void _makeTreeWritable(Directory root) {
-  final ProcessResult result = Platform.isWindows
-      ? Process.runSync('cmd', <String>[
-          '/c',
-          'attrib',
-          '-r',
-          p.join(root.path, '*'),
-          '/s',
-          '/d',
-        ])
-      : Process.runSync('chmod', <String>['-R', 'u+rwx', root.path]);
-  if (result.exitCode != 0) {
-    stderr.writeln(
-      'warning: e2e_runner could not make ${root.path} writable '
-      '(exit ${result.exitCode}): ${result.stderr}',
     );
   }
 }

@@ -622,6 +622,7 @@ void _syncTree(String source, String target, {required bool top}) {
 
 void _deleteEntry(String path, FileSystemEntityType type) {
   if (type == FileSystemEntityType.directory) {
+    makeTreeWritable(Directory(path));
     Directory(path).deleteSync(recursive: true);
   } else if (type == FileSystemEntityType.link) {
     Link(path).deleteSync();
@@ -668,7 +669,32 @@ void clearTestLogs(String outputBase) {
     for (final FileSystemEntity config in out.listSync(followLinks: false)) {
       if (config is! Directory) continue;
       final logs = Directory(p.join(config.path, 'testlogs'));
-      if (logs.existsSync()) logs.deleteSync(recursive: true);
+      if (!logs.existsSync()) continue;
+      // Bazel leaves read-only folders here (`test.outputs` is 0555).
+      makeTreeWritable(logs);
+      logs.deleteSync(recursive: true);
     }
+  }
+}
+
+/// Adds owner read, write and search permission to every entry under [root]
+/// (and [root] itself) so it can be deleted. `chmod -R` and `attrib /S /D` do
+/// not follow symlinks.
+void makeTreeWritable(Directory root) {
+  final ProcessResult result = Platform.isWindows
+      ? Process.runSync('cmd', <String>[
+          '/c',
+          'attrib',
+          '-r',
+          p.join(root.path, '*'),
+          '/s',
+          '/d',
+        ])
+      : Process.runSync('chmod', <String>['-R', 'u+rwx', root.path]);
+  if (result.exitCode != 0) {
+    stderr.writeln(
+      'warning: e2e_runner could not make ${root.path} writable '
+      '(exit ${result.exitCode}): ${result.stderr}',
+    );
   }
 }
