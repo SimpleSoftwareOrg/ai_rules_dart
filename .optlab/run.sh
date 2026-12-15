@@ -16,7 +16,7 @@ export PY
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
 export SMOKE_LIMIT=1500 SECTION_LIMIT=2100
-STACK="${STACK:-main s783 s802}"; ROUNDS=5; BUDGET=1250; RUN=winstack1
+STACK="${STACK:-s802 s810 s862 s863}"; ROUNDS=5; BUDGET=1100; RUN=winstack2; FMT=1
 W="$RUNNER_TEMP/ws"
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze)
 T=(--worker_extra_flag=DartAnalyzerSummary=--worker-timing --worker_extra_flag=DartAnalyze=--worker-timing)
@@ -75,7 +75,33 @@ lint() {
     say "outputs $a: $(wc -l < "$OUT/outputs-$a.txt") files; lines differing from $first: $(diff "$OUT/outputs-$first.txt" "$OUT/outputs-$a.txt" | grep -c '^[<>]' || true)"
   done
 }
+fmtlaps() {
+  # item 3: where a Windows format check request (46 ms against Linux's 11 ms by the execution log) spends its time.
+  # main + flaps.patch (format_runner writes its phase times to the worker log), format check only, 3 clean rounds.
+  arm fmt flaps
+  $PY "$HEAD/.optlab/gen_l1.py" "$W/fmt" "$GITHUB_WORKSPACE/arm-fmt/rules_dart" --layers 15
+  (cd "$W/fmt"; last 3 B build --noshow_progress --disk_cache="$W/fmt.cache" --aspects=@rules_dart//dart:analyze.bzl%dart_analyze \
+    --output_groups=+dart_format //l0/p0_0; B clean; B shutdown)
+  FLAGS="--disk_cache={ws}.run --execution_log_json_file={ws}.exec.json --execution_log_sort=false" GROUPS_=+dart_format \
+    COUNT="DartFormat" $PY "$HEAD/.optlab/flow.py" fmtlaps clean 3 fmt="$W/fmt"
+  $PY "$HEAD/.optlab/exlog.py" "$W/fmt.exec.json" "fmtlaps, last round" DartFormat
+  local ob; ob="$(cd "$W/fmt" && B info output_base 2> /dev/null | tr -d '\r')"
+  $PY - "$ob" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+import glob, re, statistics as st, sys, collections
+ph = collections.defaultdict(list)
+for f in glob.glob(sys.argv[1] + "/bazel-workers/*.log"):
+    for l in open(f, errors="replace"):
+        if "optlab-fmt " not in l: continue
+        for k, v in re.findall(r"(\w+)=(\d+)", l): ph[k].append(int(v) / 1000)
+n = len(ph["total"]); print(f"### fmtlaps: format_runner phases in the worker, {n} requests (3 rounds), ms")
+print("| phase | median | p90 | sum s |\n|---|---|---|---|")
+for k, v in ph.items():
+    v = sorted(v); print(f"| {k} | {st.median(v):.2f} | {v[int(len(v) * .9)]:.2f} | {sum(v) / 1000:.2f} |")
+PY
+  (cd "$W/fmt"; B shutdown)
+}
 smoke setup
 section seed seed smoke
 section lint lint seed
+[ -z "${FMT:-}" ] || section fmtlaps fmtlaps smoke
 finish

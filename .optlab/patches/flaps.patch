@@ -1,0 +1,96 @@
+diff --git a/rules_dart/dart/private/tools/format_runner.dart b/rules_dart/dart/private/tools/format_runner.dart
+index d4264bc88..c9898f08d 100644
+--- a/rules_dart/dart/private/tools/format_runner.dart
++++ b/rules_dart/dart/private/tools/format_runner.dart
+@@ -46,14 +46,30 @@ Future<void> main(List<String> rawArgs) async {
+   if (rc != 0) exit(rc);
+ }
+ 
++/// Lab: phase times of a format request, written to the worker log.
++final StringBuffer _laps = StringBuffer();
++final Stopwatch _lapSw = Stopwatch();
++void _lap(String name) {
++  _laps.write(' $name=${_lapSw.elapsedMicroseconds}');
++  _lapSw
++    ..reset()
++    ..start();
++}
++
+ Future<void> _runPersistentWorker() async {
+   await for (final bytes in WorkerFrames(stdin)) {
++    final total = Stopwatch()..start();
++    _laps.clear();
++    _lapSw
++      ..reset()
++      ..start();
+     final request = WorkerRequest.read(bytes);
+     if (request.cancel) continue;
+     final output = StringBuffer();
+     var code = 1;
+     try {
+       final List<String> expanded = expandParamFiles(request.arguments);
++      _lap('params');
+       code = await runFormatRequest(expanded, outSink: output, errSink: output);
+     } on Object catch (e, st) {
+       // A worker must answer every request, so this stays broad; the error
+@@ -74,6 +90,8 @@ Future<void> _runPersistentWorker() async {
+       ).write(),
+     );
+     await stdout.flush();
++    _lap('respond');
++    stderr.writeln('optlab-fmt total=${total.elapsedMicroseconds}$_laps');
+   }
+ }
+ 
+@@ -233,6 +251,7 @@ Future<int> runFormatRequest(
+   final ({List<String> args, String? project}) laidOut;
+   try {
+     laidOut = applyLayoutArgs(args);
++    _lap('layout');
+   } on FormatException catch (e) {
+     errSink.writeln('format_runner: ${e.message}');
+     return 64;
+@@ -243,7 +262,9 @@ Future<int> runFormatRequest(
+   try {
+     return await _runFormat(laidOut.args, outSink: outSink, errSink: errSink);
+   } finally {
++    _lap('run');
+     if (laidOut.project case final String project) removeLayout(project);
++    _lap('remove');
+   }
+ }
+ 
+@@ -258,7 +279,9 @@ Future<int> _runFormat(
+   final String stamp = parsed.stamp;
+   final String languageVersion = parsed.languageVersion;
+ 
++  _lap('args');
+   final Set<String>? allowedSrcPaths = pruneStagedSrcFiles(project);
++  _lap('prune');
+ 
+   final List<String>? files = _readFormatManifest(
+     project: project,
+@@ -267,6 +290,7 @@ Future<int> _runFormat(
+     errSink: errSink,
+   );
+   if (files == null) return 1;
++  _lap('manifest');
+   final String projectRoot = p.normalize(p.absolute(project));
+   final String srcRoot = p.normalize(p.join(projectRoot, 'src'));
+ 
+@@ -304,6 +328,7 @@ Future<int> _runFormat(
+     errBuf: errBuf,
+   );
+ 
++  _lap('mode');
+   final stopwatch = Stopwatch()..start();
+   final ({int changedCount, bool hadError}) outcome = await session.formatFiles(
+     files,
+@@ -312,6 +337,7 @@ Future<int> _runFormat(
+     outBuf: outBuf,
+   );
+   stopwatch.stop();
++  _lap('format');
+   return _reportFormatResult((
+     project: project,
+     stamp: stamp,
