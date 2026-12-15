@@ -1,6 +1,5 @@
 {
   "own": 43,
-  "borrowed": ["rb-full-1", "rb-full-2", "rb-full-3", "rb-misc-perf", "rb-misc-release", "rb-tools-linux"],
   "jobs": {
     "dart-ci.yaml": {
       "test (ubuntu-latest, shard 1)": {"minutes": 10.9, "job": "test", "value": "1"},

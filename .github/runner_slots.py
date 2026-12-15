@@ -9,9 +9,8 @@
   runner_slots.py --idle       the slots of CI that nothing uses now, for background work (REPO=owner/name; 1 or 2 API calls)
 
 A slot is a concurrency group: one job at a time, the next ones wait without a runner, also those of other runs. CI owns
-the slots `rb-ci-NN`. The groups in `borrowed` belong to other workflows; a plan uses one for one job at most, and only when it
-is idle. Not among them: the groups of jobs that run for hours (agents, release gates) and those of short jobs that every
-run waits for.
+the slots `rb-ci-NN` and takes no other group, even an idle one: a release job or another workflow never waits behind a job
+of CI, and a re-run of a job, which keeps the plan of its first attempt, joins a slot of CI and nothing else.
 
 HOW THE CAP HOLDS, at every moment. A job's group is an entry of a list that stands in the workflow; the plan only says
 which. So whatever the plan answers, or when it dies, the group is one of that list, runner-budget.sh counts the list
@@ -78,7 +77,7 @@ def title(job_id, job, row):
 
 
 def slot_names(table):
-    return [f"{PREFIX}{i:02d}" for i in range(1, table["own"] + 1)] + table["borrowed"]
+    return [f"{PREFIX}{i:02d}" for i in range(1, table["own"] + 1)]
 
 
 def group(job_id, key, table):
@@ -113,6 +112,8 @@ def pool(workflows):
 
 def check(workflows, table):
     jobs, problems = pool(workflows)
+    if sorted(table) != ["jobs", "own"]:
+        problems.append(f"runner-slots.json has {sorted(set(table) - {'jobs', 'own'})}: CI takes only its own slots")
     for workflow, names in jobs.items():
         known = table["jobs"].get(workflow, {})
         problems += [f"{workflow}: no minutes for '{n}' in runner-slots.json" for n in names if n not in known]
@@ -189,7 +190,7 @@ def save(table):
         f'    "{w}": {{\n' + ",\n".join(f"      {json.dumps(n)}: {json.dumps(j)}" for n, j in names.items()) + "\n    }" for w, names in table["jobs"].items()
     )
     with open(TABLE, "w", encoding="utf-8") as out:
-        out.write(f'{{\n  "own": {table["own"]},\n  "borrowed": {json.dumps(table["borrowed"])},\n  "jobs": {{\n{body}\n  }}\n}}\n')
+        out.write(f'{{\n  "own": {table["own"]},\n  "jobs": {{\n{body}\n  }}\n}}\n')
 
 
 def assign(work, loads, start):
@@ -200,10 +201,7 @@ def assign(work, loads, start):
     loads, out = dict(loads), {}
     for name, minutes in work:
         out[name] = min(loads, key=lambda slot: (loads[slot], turn[slot]))
-        if out[name].startswith(PREFIX):
-            loads[out[name]] += minutes + GAP
-        else:
-            del loads[out[name]]  # one job at most: its owner comes back
+        loads[out[name]] += minutes + GAP
     return out
 
 
@@ -237,12 +235,11 @@ def plan(workflow, event, table, run, occupancy):
     """The slots of a run as {job id: {matrix value: index in slot_names}}. `occupancy`: occupied(), None without an answer."""
     names = slot_names(table)
     busy = occupancy or {}
-    free = [n for n in names if n.startswith(PREFIX) or (occupancy is not None and n not in busy)]
     jobs = table["jobs"][workflow]
     kind = event if event in ("push", "pull_request") else "nightly"
     # The jobs that this kind of run has come first, then the longest.
     work = sorted(jobs, key=lambda n: (jobs[n].get("only", kind) != kind, -jobs[n]["minutes"]))
-    chosen = assign([(n, jobs[n]["minutes"]) for n in work], {n: busy.get(n, 0) for n in free}, run)
+    chosen = assign([(n, jobs[n]["minutes"]) for n in work], {n: busy.get(n, 0) for n in names}, run)
     out = {}
     for name, slot in chosen.items():
         out.setdefault(jobs[name]["job"], {})[jobs[name]["value"]] = names.index(slot)
@@ -310,7 +307,7 @@ def report(table, times):
 
 def selftest():
     shards = {"include": [{"shard": 1}, {"shard": 2}]}
-    table = {"own": 2, "borrowed": ["rb-full-1"], "jobs": {
+    table = {"own": 3, "jobs": {
         "dart-ci.yaml": {"t (1)": {"minutes": 9, "job": "t", "value": "1"}, "t (2)": {"minutes": 4, "job": "t", "value": "2"}, "q": {"minutes": 3, "job": "q", "value": ""}, "night": {"minutes": 20, "only": "nightly", "job": "night", "value": ""}},
         "flutter-ci.yaml": {"e (a b)": {"minutes": 5, "job": "e", "value": "a b"}}}}
     job = lambda job_id, key, name, rows=None: {"name": name, "needs": "changes", "concurrency": {"group": group(job_id, key, table), "queue": "max"}, **({"strategy": {"matrix": rows}} if rows else {})}
@@ -344,7 +341,7 @@ def selftest():
     gates = lambda *jobs: gate_problems({w: {"jobs": {j: {"concurrency": {"group": g}} for x, j, g in jobs if x == w}} for w, _, _ in jobs})
     cases = [
         ("as written", check(flows(), table) == []),
-        ("the group", group("q", None, table) == "rb-${{ fromJSON('[\"ci-01\",\"ci-02\",\"full-1\"]')[fromJSON(needs.changes.outputs.slots || '{}')['q']['']] || 'ci-01' }}"),
+        ("the group", group("q", None, table) == "rb-${{ fromJSON('[\"ci-01\",\"ci-02\",\"ci-03\"]')[fromJSON(needs.changes.outputs.slots || '{}')['q']['']] || 'ci-01' }}"),
         ("a job without minutes", any("no minutes for 'q'" in p for p in broken(lambda w, t: t.pop("q")))),
         ("minutes without a job", any("no job on a slot" in p for p in broken(lambda w, t: w.pop("q")))),
         ("another group", any("the group of q" in p for p in broken(lambda w, t: w["q"]["concurrency"].update(group="rb-ci-01")))),
@@ -353,12 +350,13 @@ def selftest():
         ("a job that does not wait for the plan", any("needs the job" in p for p in broken(lambda w, t: w["q"].pop("needs")))),
         ("another matrix value", any("another job id" in p for p in broken(lambda w, t: t["t (1)"].update(value="3")))),
         ("what is in use", occupied(api(answers), table, 9) == {"rb-ci-01": 10, "rb-ci-02": UNKNOWN, "rb-full-1": UNKNOWN}),
-        ("the longest on the idle slots, a borrowed one once", pull({}) == {"t": {"1": 0, "2": 1}, "q": {"": 2}, "night": {"": 1}}),
-        ("not on a borrowed slot in use", pull({"rb-full-1": 1}) == {"t": {"1": 0, "2": 1}, "q": {"": 1}, "night": {"": 1}}),
-        ("not behind another run", pull({"rb-ci-01": 30, "rb-full-1": 1})["t"] == {"1": 1, "2": 1}),
+        ("the longest first, each on the slot with the least before it", pull({}) == {"t": {"1": 0, "2": 1}, "q": {"": 2}, "night": {"": 2}}),
+        ("an idle group of another workflow is not taken", pull({"rb-full-1": 0}) == pull({})),
+        ("a table that borrows a group", any("only its own slots" in p for p in check(flows(), {**table, "borrowed": ["rb-full-1"]}))),
+        ("not behind another run", pull({"rb-ci-01": 30, "rb-full-1": 1})["t"] == {"1": 1, "2": 2}),
         ("the nightly's longest first", plan("dart-ci.yaml", "schedule", table, 0, {"rb-full-1": 1})["night"] == {"": 0}),
         ("every slot that a plan can name is in the list", all(0 <= i < 3 for o in (None, {}, {"rb-full-1": 1}, {"rb-ci-02": 99}) for run in range(5) for v in pull(o, run).values() for i in v.values())),
-        ("no answer: only its own slots", {i for v in pull(None).values() for i in v.values()} == {0, 1}),
+        ("no answer: spread evenly", {i for v in pull(None).values() for i in v.values()} == {0, 1, 2}),
         ("no answer: each run at another slot", pull(None, 1)["t"]["1"] == 1),
         ("a time that moved", report(table, {"dart-ci.yaml": {"t (1)": 14, "q": 5}, "flutter-ci.yaml": {}}) == ["dart-ci.yaml: t (1) takes 14 min, runner-slots.json says 9"]),
         ("gates of their own", gates(("dart-release.yaml", "gate", "a"), ("flutter-release.yaml", "gate", "b"), ("x.yaml", "y", "c")) == []),
