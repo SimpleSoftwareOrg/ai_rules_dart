@@ -1,0 +1,279 @@
+diff --git a/rules_dart/dart/private/dart_analyze_aspect.bzl b/rules_dart/dart/private/dart_analyze_aspect.bzl
+index 84a5d9002..b2de56395 100644
+--- a/rules_dart/dart/private/dart_analyze_aspect.bzl
++++ b/rules_dart/dart/private/dart_analyze_aspect.bzl
+@@ -136,6 +136,12 @@ DartAnalysisConfigInfo = provider(
+             "File | None: the optional whole per-file, per-rule diagnostic " +
+             "baseline the aspect slices per target."
+         ),
++        "format_options_files": (
++            "list[File] | None: for each of `options_files`, in order, the part " +
++            "the format check reads (`include:`, `formatter:`, `analyzer: " +
++            "enable-experiment:`), staged in its place for that check; None " +
++            "without an exec toolchain."
++        ),
+     },
+ )
+ 
+@@ -155,6 +161,45 @@ DartFixOutputsInfo = provider(
+     },
+ )
+ 
++def _format_options_files(ctx, options_files):
++    """Declares the action writing the format check's part of each options file.
++
++    A format check reads three parts of an options file: `include:`,
++    `formatter:` and `analyzer: enable-experiment:`. Staging these alone, in
++    a file whose bytes change only when they do, keeps every other edit of
++    the options (a lint rule, an `errors:` entry, a comment) from running each
++    target's format check again with nothing it reads changed.
++
++    Returns:
++      The files, one per options file and in its order, or None without an
++      exec toolchain.
++    """
++    toolchain = ctx.toolchains[_TOOLCHAIN]
++    if toolchain == None or not options_files:
++        return None
++    dart_sdk_info = toolchain.dart_sdk_info
++    outs = [ctx.actions.declare_file("%s.format_options/%s" % (ctx.label.name, f.short_path)) for f in options_files]
++    args = ctx.actions.args()
++    args.add("--format-options")
++    for f, out in zip(options_files, outs):
++        args.add(f)
++        args.add(out)
++    ctx.actions.run(
++        executable = dart_sdk_info.dart,
++        arguments = [ctx.executable._format_tool.path, args],
++        inputs = options_files + [ctx.executable._format_tool],
++        tools = depset(
++            direct = [ctx.executable._format_tool, dart_sdk_info.dart],
++            transitive = [dart_sdk_info.runtime_files],
++        ),
++        outputs = outs,
++        mnemonic = "DartFormatOptions",
++        progress_message = "Keeping the formatter's part of the analysis options of %{label}",
++        env = writable_home_env(dart_sdk_info.dart, outs[0]),
++        toolchain = _TOOLCHAIN,
++    )
++    return outs
++
+ def _dart_analysis_config_impl(ctx):
+     """Validates and collects a repository's options files and optional baseline."""
+     options_files = []
+@@ -194,6 +239,7 @@ def _dart_analysis_config_impl(ctx):
+         packages = packages,
+         files = files,
+         baseline = ctx.file.baseline,
++        format_options_files = _format_options_files(ctx, options_files),
+     )
+     if validated != None:
+         return [DefaultInfo(files = depset([validated])), info]
+@@ -232,6 +278,12 @@ dart_analysis_config = rule(
+             executable = True,
+             cfg = "exec",
+         ),
++        "_format_tool": attr.label(
++            doc = "Writes the format check's part of each options file. Defaults to `//dart/private/tools:format_runner`.",
++            default = "//dart/private/tools:format_runner",
++            executable = True,
++            cfg = "exec",
++        ),
+     },
+     toolchains = [config_common.toolchain_type(_TOOLCHAIN, mandatory = False)],
+     provides = [DartAnalysisConfigInfo],
+@@ -689,7 +741,8 @@ def _analyze_format_checks(ctx, info, srcs, opts, summary_staged):
+       The list of format-check outputs, one per language version, sorted by version.
+     """
+     by_version = _format_language_versions(info, srcs.own_paths)
+-    if summary_staged != None and not srcs.generated:
++    derived = getattr(opts.config, "format_options_files", None)
++    if summary_staged != None and not srcs.generated and not derived:
+         format_staged = summary_staged
+     else:
+         format_staged = project_layout(
+@@ -701,6 +754,7 @@ def _analyze_format_checks(ctx, info, srcs, opts, summary_staged):
+             srcs.name + ".format",
+             opts.sdk_version,
+             all_packages_named = False,
++            format_options = True,
+         )
+     return [
+         _format(
+diff --git a/rules_dart/dart/private/project_layout.bzl b/rules_dart/dart/private/project_layout.bzl
+index 4a6095a3b..351e4019c 100644
+--- a/rules_dart/dart/private/project_layout.bzl
++++ b/rules_dart/dart/private/project_layout.bzl
+@@ -41,7 +41,33 @@ def _own_record(f):
+ def _options_record(f):
+     return "options\t%s\t%s" % (f.path, f.short_path)
+ 
+-def project_layout(ctx, config, packages, files, own, name, sdk_version, all_packages_named):
++def _governing_options(config, own):
++    """The listed options files in a directory above one of `own`.
++
++    The analyzer and the formatter find a file's options by walking up from
++    it, and a relative `include:` of an options file names one above it, so
++    no other listed options file is read; staging one would make its every
++    edit re-run this target's actions with nothing they read changed.
++    """
++    by_dir = {f.short_path.rpartition("/")[0]: True for f in config.options_files}
++    if not by_dir:
++        return []
++    found = {}
++    seen = {}
++    for f in own:
++        d = f.short_path.rpartition("/")[0]
++        for _ in range(256):
++            if d in seen:
++                break
++            seen[d] = True
++            if d in by_dir:
++                found[d] = True
++            if not d:
++                break
++            d = d.rpartition("/")[0]
++    return [f for f in config.options_files if f.short_path.rpartition("/")[0] in found]
++
++def project_layout(ctx, config, packages, files, own, name, sdk_version, all_packages_named, format_options = False):
+     """Writes the manifest of a project holding every options file `config` lists.
+ 
+     The counterpart of `stage_config_project(..., copy_external = False)`:
+@@ -61,6 +87,9 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
+         package that states no `language_version`.
+       all_packages_named: Name every external package in the config, not
+         only those with files staged.
++      format_options: Stage the config's `format_options_files` in place of
++        its options files, for a format check: the part of each that the
++        formatter reads.
+ 
+     Returns:
+       `struct(name, manifest, inputs)`: `inputs` is a depset of the manifest
+@@ -79,11 +108,23 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
+         args.add_all(pkgs, map_each = _pkg_record)
+     args.add("origin\tthe analysis config %s" % ctx.attr._config.label)
+     args.add_all(config.packages, map_each = _pkg_record)
+-    staged = files + [config.files, config.options_files]
+-    for group in staged:
++    options_files = _governing_options(config, own)
++    derived = getattr(config, "format_options_files", None) if format_options else None
++    for group in files + [config.files]:
+         args.add_all(group, map_each = _file_record, expand_directories = False)
+-    args.add_all(own, map_each = _own_record, expand_directories = False)
+-    args.add_all(config.options_files, map_each = _options_record, expand_directories = False)
++    if derived:
++        # Each at the workspace path of the options file it stands for.
++        stand_in = {f.short_path: d for f, d in zip(config.options_files, derived)}
++        pairs = [(f, stand_in[f.short_path]) for f in options_files]
++        args.add_all(["file\t%s\t%s\t\t0" % (d.path, f.short_path) for f, d in pairs])
++        args.add_all(own, map_each = _own_record, expand_directories = False)
++        args.add_all(["options\t%s\t%s" % (d.path, f.short_path) for f, d in pairs])
++        options_files = [d for _, d in pairs]
++    else:
++        args.add_all(options_files, map_each = _file_record, expand_directories = False)
++        args.add_all(own, map_each = _own_record, expand_directories = False)
++        args.add_all(options_files, map_each = _options_record, expand_directories = False)
++    staged = files + [config.files, options_files]
+ 
+     manifest = ctx.actions.declare_file(name + ".layout")
+     ctx.actions.write(output = manifest, content = args)
+diff --git a/rules_dart/dart/private/tools/BUILD.bazel b/rules_dart/dart/private/tools/BUILD.bazel
+index ac9148df1..455bffceb 100644
+--- a/rules_dart/dart/private/tools/BUILD.bazel
++++ b/rules_dart/dart/private/tools/BUILD.bazel
+@@ -621,6 +621,7 @@ dart_binary(
+         "@ext_pub_deps//:package_config",
+         "@ext_pub_deps//:path",
+         "@ext_pub_deps//:pub_semver",
++        "@ext_pub_deps//:yaml",
+     ],
+ )
+ 
+@@ -1274,6 +1275,7 @@ dart_test(
+         "@ext_pub_deps//:path",
+         "@ext_pub_deps//:pub_semver",
+         "@ext_pub_deps//:test",
++        "@ext_pub_deps//:yaml",
+     ],
+ )
+ 
+diff --git a/rules_dart/dart/private/tools/format_runner.dart b/rules_dart/dart/private/tools/format_runner.dart
+index d4264bc88..db52a91ac 100644
+--- a/rules_dart/dart/private/tools/format_runner.dart
++++ b/rules_dart/dart/private/tools/format_runner.dart
+@@ -30,6 +30,7 @@ import 'package:path/path.dart' as p;
+ import 'package:pub_semver/pub_semver.dart';
+ import 'package:rules_dart_worker/worker_protocol.dart';
+ import 'package:rules_dart_worker/worker_tool_fs.dart';
++import 'package:yaml/yaml.dart';
+ 
+ import 'private_home.dart';
+ import 'project_layout.dart';
+@@ -38,6 +39,9 @@ const _argvBudget = 8000;
+ 
+ Future<void> main(List<String> rawArgs) async {
+   final List<String> args = expandParamFiles(rawArgs);
++  if (args.isNotEmpty && args.first == formatOptionsFlag) {
++    exit(writeFormatOptions(args.sublist(1)));
++  }
+   if (args.contains('--persistent_worker')) {
+     await _runPersistentWorker();
+     exit(0);
+@@ -77,6 +81,57 @@ Future<void> _runPersistentWorker() async {
+   }
+ }
+ 
++/// The one-shot mode of `dart_analysis_config`: `--format-options IN OUT...`.
++const formatOptionsFlag = '--format-options';
++
++/// Writes, for each `IN OUT` pair, the part of the analysis options file IN
++/// that this runner reads (`include:`, `formatter:` and `analyzer:
++/// enable-experiment:`, see [_FormatSession.findOptions]) to OUT, as JSON, which
++/// is YAML. The format checks stage OUT where IN would be, so an edit of any
++/// other part of IN (a lint rule, an `errors:` entry, a comment) leaves OUT's
++/// bytes as they were and no format check runs again. A file that is not a
++/// YAML map is copied as it is, for the check to report as it does today.
++int writeFormatOptions(List<String> pairs) {
++  if (pairs.length.isOdd) {
++    stderr.writeln('format_runner: $formatOptionsFlag takes IN OUT pairs');
++    return 2;
++  }
++  for (var i = 0; i < pairs.length; i += 2) {
++    final String text = File(pairs[i]).readAsStringSync();
++    var out = text;
++    try {
++      if (loadYaml(text) case final YamlMap doc) {
++        final kept = <String, Object?>{
++          for (final key in const ['include', 'formatter'])
++            if (doc.containsKey(key)) key: _plainYaml(doc[key]),
++        };
++        if (doc['analyzer'] case final YamlMap analyzer
++            when analyzer.containsKey('enable-experiment')) {
++          kept['analyzer'] = {
++            'enable-experiment': _plainYaml(analyzer['enable-experiment']),
++          };
++        }
++        out = '${const JsonEncoder.withIndent('  ').convert(kept)}\n';
++      }
++    } on YamlException {
++      // Copied as it is: the check reports it as it would.
++    }
++    File(pairs[i + 1])
++      ..parent.createSync(recursive: true)
++      ..writeAsStringSync(out);
++  }
++  return 0;
++}
++
++/// [value] as plain maps, lists and scalars, for [JsonEncoder].
++Object? _plainYaml(Object? value) => switch (value) {
++  final YamlMap map => {
++    for (final e in map.entries) '${e.key}': _plainYaml(e.value),
++  },
++  final YamlList list => [for (final v in list) _plainYaml(v)],
++  _ => value,
++};
++
+ /// The SDK `<major>.<minor>` series whose `dart format` rules match the
+ /// vendored `package:dart_style`, and the minimum patch within that series.
+ /// Mirrors `FORMATTER_SDK_SERIES` and `FORMATTER_MIN_SDK_PATCH` in
