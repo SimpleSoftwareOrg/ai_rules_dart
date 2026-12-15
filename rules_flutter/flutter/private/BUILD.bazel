@@ -208,6 +208,24 @@ bzl_library(
 )
 
 bzl_library(
+    name = "engine_artifacts_repo",
+    srcs = ["engine_artifacts_repo.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":artifact_urls",
+        ":download",
+        ":engine_helpers",
+        ":engine_repo_files",
+        ":engine_support_repos",
+        ":local_sdk",
+        ":pub_lock_sdks",
+        ":repo_metadata",
+        ":sdk_lines",
+        ":toolchains_repo",
+    ],
+)
+
+bzl_library(
     name = "engine_support_repos",
     srcs = ["engine_support_repos.bzl"],
     visibility = ["//visibility:public"],
@@ -952,7 +970,7 @@ bzl_library(
     deps = [
         ":flutter_pub_apple_byname",
         ":flutter_pub_apple_deps",
-        ":flutter_pub_lock_hub",
+        ":flutter_pub_hub_read",
         ":flutter_pub_plugin_deps",
         ":flutter_pub_walk",
         ":podspec_read",
@@ -1125,10 +1143,19 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_pub_hub_read",
+    srcs = ["flutter_pub_hub_read.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
     name = "flutter_pub_lock_hub",
     srcs = ["flutter_pub_lock_hub.bzl"],
     visibility = ["//visibility:public"],
-    deps = ["@rules_dart//dart/pub:pub_plan"],
+    deps = [
+        ":flutter_pub_hub_read",
+        "@rules_dart//dart/pub:pub_plan",
+    ],
 )
 
 bzl_library(
@@ -1154,7 +1181,6 @@ bzl_library(
         ":flutter_pub_apple",
         ":flutter_pub_apple_local",
         ":flutter_pub_git",
-        ":flutter_pub_lock_hub",
         ":flutter_pub_mirror",
         ":flutter_pub_package_helpers",
         ":flutter_pub_plugin_defines",
