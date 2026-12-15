@@ -60,7 +60,7 @@ bazel_builds() {
   [ -n "$web" ] && { rm -rf "$T/out/bazel-web"; cp -rL "$web" "$T/out/bazel-web"; } || echo "no web output"
   mkdir -p "$T/out/bazel-l10n"
   bazel cquery -c opt --output=files --output_groups=+untranslated_messages //:_gen_l10n 2> /dev/null | while read -r f; do
-    r=$(echo "$f" | sed 's#^bazel-out/[^/]*/bin/##'); mkdir -p "$T/out/bazel-l10n/$(dirname "$r")"; cp "$f" "$T/out/bazel-l10n/$r"; done
+    r=$(echo "$f" | sed 's#^bazel-out/[^/]*/bin/##'); mkdir -p "$T/out/bazel-l10n/$(dirname "$r")"; cp "$f" "$T/out/bazel-l10n/$r" || true; done || true
   (cd "$T/out" && find bazel-l10n -type f | sort)
   echo "#### the FlutterAssets and FlutterGenL10n actions (-c opt)"
   bazel aquery -c opt 'mnemonic("FlutterAssets|FlutterGenL10n", //:app_flutter + //:_gen_l10n)' --output=text 2> /dev/null | grep -E "^action|Mnemonic|  Arguments" | cut -c1-600 | head -12 || true

@@ -183,6 +183,7 @@ w("lib/l10n/app_en.arb", en)
 w("lib/l10n/app_de.arb", '{\n  "@@locale": "de",\n  "appTitle": "Zähler",\n  "genMark": "gen0-de",\n  "itemCount": "{count, plural, =0{keine} =1{ein Eintrag} other{{count} Einträge}}",\n  "pronoun": "{gender, select, male{er} female{sie} other{sie}}",\n  "dated": "Heute ist {date}, Sie schulden {amount}",\n  "escaped": "Klammern \'{\' und \'}\'",\n  "untranslatedOnly": "nur Englisch?"\n}\n')
 w("lib/l10n/app_pt.arb", '{\n  "@@locale": "pt",\n  "appTitle": "Contador",\n  "genMark": "gen0-pt"\n}\n')
 w("lib/l10n/app_pt_BR.arb", '{\n  "appTitle": "Contador (BR)",\n  "genMark": "gen0-pt-BR"\n}\n')
+w("lib/l10n/app_zh.arb", '{\n  "@@locale": "zh",\n  "appTitle": "\u8ba1\u6570\u5668",\n  "genMark": "gen0-zh-base"\n}\n')  # the fallback zh_Hant_TW needs
 w("lib/l10n/app_zh_Hant_TW.arb", '{\n  "appTitle": "計數器",\n  "genMark": "gen0-zh"\n}\n')
 w("lib/l10n/app_es.arb", '{\n  "@@locale": "es",\n  "appTitle": "Contador",\n  "genMark": "gen0-es"\n}\n')
 edit("lib/main.dart", lambda s: s.replace("AppLocalizations.of(context)!", "AppLocalizations.of(context)"))  # nullable-getter: false
