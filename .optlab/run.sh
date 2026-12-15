@@ -43,6 +43,7 @@ shipped() { # the modules a release would carry (kernels only in the disk cache)
   python3 "$L/modules.py" "modules of a test" "$(bazel info output_path 2> /dev/null)" test --save "$T/test.json" | say
   last 2 bazel build --disk_cache="$DC" "$ONLY_KERNELS" -c dbg "$APP"
   python3 "$L/modules.py" "modules of a debug app" "$(bazel info output_path 2> /dev/null)" app --save "$T/app.json" | say
+  mkdir -p "$GITHUB_WORKSPACE/optlab-out"; cp "$T/test.json" "$GITHUB_WORKSPACE/optlab-out/modules_test_linux.json"; cp "$T/app.json" "$GITHUB_WORKSPACE/optlab-out/modules_app_linux.json"
   echo "disk cache of the shipped kernels: $(du -sb "$DC" | cut -f1) bytes, $(find "$DC" -type f | wc -l) files" | say
   local E base pl gs; E="$(bazel info output_base 2> /dev/null)/external"
   base="$(find -L bazel-bin/external -name 'flutter_test.flutter_base.dill' | head -1)"; pl="$(find -L "$E"/ai_rules_flutter++flutter+flutter_linux-x64 -path '*patched-sdk/flutter_patched_sdk/platform_strong.dill' | head -1)"
