@@ -22,12 +22,10 @@ A PART is one job of a run (one entry of a matrix), named as GitHub shows it. It
     name, and so on. The jobs `changes` and `conclusion`, this script and ci-inputs.json are inputs of every part.
 The FINGERPRINT is the hash of all that, worked out from the git tree. No run says what it tested.
 
-A JOB is left out when every part of it that this kind of run has, has a PROOF: a run in which the job of the same name really
-ran and passed, whose tree gives the same fingerprint:
-  - a push to main or the nightly: the tree of its commit, which must be on main;
-  - a pull request from a branch of this repository: the merge of its head into the main of that moment, worked out here
-    from the commits that GitHub names. The run's own word (the step `tested-tree`) must agree, else it is no proof.
-A dispatch, a push to another branch, a fork and a skipped job prove nothing. A proof is good for MAX_DAYS, because the runner
+A JOB is left out when every part of it that this kind of run has, has a PROOF: a push to main or a nightly on main, of a commit
+on main's first-parent history, in which the job of the same name really ran and passed, and whose tree gives the same
+fingerprint. A pull request run proves nothing: it runs the workflow of its base branch, which a writer can point at a branch
+of their own, and it restores caches of its own scope. A dispatch, a push to another branch and a skipped job prove nothing. A proof is good for MAX_DAYS, because the runner
 images and the network change without a commit. Whatever cannot be looked up or worked out runs. `keep` in ci-inputs.json
 names jobs that always run on a kind of run (those that save a cache on main).
 The release gate never reads any of this: it wants cold runs of the released commit (release_gate.sh).
@@ -236,26 +234,19 @@ def when(text):
 class Proofs:
     """The earlier runs of a workflow and what they prove. `api(path)` answers for repos/<repo>/actions/<path>."""
 
-    def __init__(self, git, inputs, api, repo, workflow, now, trust="repository"):
-        self.git, self.inputs, self.api, self.repo, self.workflow, self.now, self.trust = git, inputs, api, repo, workflow, now, trust
+    def __init__(self, git, inputs, api, repo, workflow, now):
+        self.git, self.inputs, self.api, self.repo, self.workflow, self.now = git, inputs, api, repo, workflow, now
         self.main = [line.split() for line in git("log", "--first-parent", "--max-count=600", "--format=%H %ct", "refs/remotes/origin/main").splitlines()]
 
     def tree(self, run):
-        """The tree that a run tested, worked out from commits; None when a run of this kind proves nothing."""
-        if not run["path"].startswith(f".github/workflows/{self.workflow}"):
+        """The tree of the commit that a push to main or a nightly tested; None for any other run, which proves nothing. A pull
+        request run proves nothing: it runs the workflow of its base branch, which need not be main's."""
+        if not run["path"].startswith(f".github/workflows/{self.workflow}") or run["event"] not in ("push", "schedule"):
             return None
         sha = run["head_sha"]
-        if run["event"] in ("push", "schedule"):
-            if run["head_branch"] != "main" or sha not in {commit for commit, _ in self.main}:
-                return None
-            return self.git("rev-parse", f"{sha}^{{tree}}").strip()
-        if self.trust == "main" or run["event"] != "pull_request" or (run.get("head_repository") or {}).get("full_name") != self.repo:
+        if run["head_branch"] != "main" or sha not in {commit for commit, _ in self.main}:
             return None
-        base = next((commit for commit, at in self.main if int(at) <= when(run["created_at"])), None)
-        try:
-            return base and self.git("merge-tree", "--write-tree", base, sha).split("\n")[0]
-        except subprocess.CalledProcessError:
-            return None  # a conflict, or a commit that is not here
+        return self.git("rev-parse", f"{sha}^{{tree}}").strip()
 
     def jobs(self, run):
         """{name: job} of the newest attempt."""
@@ -273,7 +264,6 @@ class Proofs:
         files = {part: self.inputs.files_hash(tree, self.workflow, part) for part in parts}
         runs = self.api(f"workflows/{self.workflow}/runs?per_page=100")["workflow_runs"]
         runs = [r for r in runs if r["id"] != own_run and self.now - MAX_DAYS * 86400 < when(r["created_at"]) < self.now]
-        self.fetch([r["head_sha"] for r in runs if r["event"] == "pull_request" and (r.get("head_repository") or {}).get("full_name") == self.repo])
         covers = []
         for run in runs:
             tested = self.tree(run)
@@ -295,8 +285,6 @@ class Proofs:
                 break
             run, tested, same = covers.pop(0)
             jobs = self.jobs(run)
-            if run["event"] == "pull_request" and not self.said(jobs, tested):
-                continue
             before = len(found)
             for part in same - set(found):
                 job = jobs.get(part)
@@ -305,14 +293,6 @@ class Proofs:
             useful += len(found) > before
         return found
 
-    @staticmethod
-    def said(jobs, tree):
-        return any(step["name"] == f"tested-tree {tree}" and step["conclusion"] == "success" for job in jobs.values() for step in job.get("steps") or [])
-
-    def fetch(self, commits):
-        missing = [c for c in dict.fromkeys(commits) if subprocess.run(["git", "-C", self.git.root, "cat-file", "-e", c], capture_output=True, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}).returncode]
-        if missing:
-            subprocess.run(["git", "-C", self.git.root, "fetch", "-q", "--no-tags", "--filter=blob:none", "origin", *missing], capture_output=True, check=False)
 
 
 def gh_api(path, raw=False):
@@ -401,8 +381,6 @@ def verify(workflow, root, manifest, skip, proofs, needs, api=gh_api, repo=None,
                     run = api(f"runs/{run_id}")
                     tested = when(run["created_at"]) > now - MAX_DAYS * 86400 and proofs_of.tree(run)
                     listed = proofs_of.jobs(run) if tested else {}
-                    if run["event"] == "pull_request" and tested and not proofs_of.said(listed, tested):
-                        tested = None
                     runs[run_id] = (tested, listed)
                 except (subprocess.SubprocessError, KeyError, ValueError) as error:
                     runs[run_id] = (None, {})
@@ -411,7 +389,7 @@ def verify(workflow, root, manifest, skip, proofs, needs, api=gh_api, repo=None,
             tested, listed = runs[run_id]
             done = listed.get(part) or {}
             if not tested:
-                problems.append(f"{part}: the run {run_id} proves nothing (not a push to main, a nightly or a pull request of this repository, or too old)")
+                problems.append(f"{part}: the run {run_id} proves nothing (not a push to main or a nightly, or too old)")
             elif done.get("id") != job_id or done.get("conclusion") != "success":
                 problems.append(f"{part}: the job {job_id} is not a passed job of that name in the run {run_id}")
             elif inputs.fingerprint(tested, workflow, part) != inputs.fingerprint(tree, workflow, part):

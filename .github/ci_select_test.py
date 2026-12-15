@@ -317,10 +317,10 @@ def proof_problems():
 
             return api
 
-        def find(*runs, trust="repository", tree=None):
+        def find(*runs, tree=None):
             api = fake(*runs)
             repo = s.Git(root)
-            found = s.Proofs(repo, s.Inputs(repo, data), api, "o/r", DART, now, trust).find(tree or git("rev-parse", f"{last}^{{tree}}"), ["a", "b"], 99)
+            found = s.Proofs(repo, s.Inputs(repo, data), api, "o/r", DART, now).find(tree or git("rev-parse", f"{last}^{{tree}}"), ["a", "b"], 99)
             return "".join(sorted(found))
 
         earlier = run(head_sha=second, created_at=now - 7500, done=now - 7000)
@@ -328,7 +328,11 @@ def proof_problems():
             ("a push to main proves", "ab", find(run())),
             ("the nightly proves", "ab", find(run(event="schedule"))),
             ("an older commit proves what did not change", "b", find(earlier)),
-            ("a pull request proves the tree of its merge", "ab", find(run(**pull))),
+            ("a pull request of this repository proves nothing", "", find(run(**pull))),
+            ("nor one from a branch called main on a commit of main", "", find(run(event="pull_request"))),
+            # A stacked pull request into a writer's branch runs that branch's workflow, which can pass anything and name
+            # the tree of main and its head: no proof either.
+            ("a stacked pull request that names the tree of main and its head", "", find(run(**{**pull, "head_branch": "x"}))),
             ("two runs together", "ab", find(run(jobs={"a": "success", "b": "failure"}), {**earlier, "id": 2})),
             ("a failed job is no proof", "b", find(run(jobs={"a": "failure", "b": "success"}))),
             ("a skipped job is no proof", "a", find(run(jobs={"a": "success", "b": "skipped"}))),
@@ -340,8 +344,6 @@ def proof_problems():
             ("a fork's pull request is no proof", "", find(run(**pull, head_repository={"full_name": "x/r"}))),
             ("nor one whose repository is gone", "", find(run(**pull, head_repository=None))),
             ("a pull request that names another tree is no proof", "", find(run(**{**pull, "tree": "0" * 40}))),
-            ("a pull request is no proof where only main counts", "", find(run(**pull), trust="main")),
-            ("a push is one there", "ab", find(run(), trust="main")),
             ("another workflow is no proof", "", find(run(path=".github/workflows/x.yaml"))),
             ("an old run is no proof", "", find(run(created_at=now - 8 * 86400))),
             ("a job that ended after this moment is no proof", "", find(run(done=now + 10))),
@@ -382,7 +384,7 @@ def proof_problems():
             ("a proof in another repository", ["a"], verify(skip, {**proofs, "a": proofs["a"].replace("o/r", "o/x")}, skipped, run())),
             ("a proof that names another job", ["a"], verify(skip, {**proofs, "a": proofs["b"]}, skipped, run())),
             ("a proof whose job failed", ["a"], verify(skip, proofs, skipped, run(jobs={"a": "failure", "b": "success"}))),
-            ("a proof from a pull request", [], verify(skip, proofs, skipped, run(**pull))),
+            ("a proof from a pull request", ["a", "b"], verify(skip, proofs, skipped, run(**pull))),
             ("a pull request that names another tree", ["a", "b"], verify(skip, proofs, skipped, run(**{**pull, "tree": "0" * 40}))),
             ("a proof from a fork", ["a", "b"], verify(skip, proofs, skipped, run(**pull, head_repository={"full_name": "x/r"}))),
             ("a proof with other inputs", ["a"], verify(skip, {**proofs, "a": proofs["a"].replace("runs/1/job/100", "runs/2/job/200")}, skipped, run(), other)),
