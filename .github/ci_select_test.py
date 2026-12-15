@@ -88,6 +88,7 @@ BREAKING = [
     ("a workspace that only shard 3 builds", {"rules_dart/e2e/pub_fetch_powershell/MODULE.bazel": add()}, ["test (windows-latest, shard 3)", "test (ubuntu-latest, shard 3)"], NONE),
     ("the fixture a quick check expects to fail", {"rules_dart/dart/tests/lint_baseline_fixture/BUILD.bazel": add()}, ["quick-c*"], NONE),
     ("the test of the runfiles library, which the coverage check measures", {"rules_dart/dart/runfiles/test/runfiles_test.dart": add("//\n")}, ["quick-f*"], NONE),
+    ("a package of rules_dart that the script of run_home queries", {"rules_dart/gazelle/dart/BUILD.bazel": add()}, ["quick-d*"], NONE),
     ("the Gazelle plugin that an e2e workspace builds", {"rules_dart/gazelle/dart/BUILD.bazel": add()}, ["test (ubuntu-latest, shard 16)", "test (ubuntu-latest, shard 17)", "test (windows-latest, shard 9)", "test (windows-latest, shard 22)", "e2e-floor (shard 1)", "e2e-floor (shard 10)"], NONE),
     ("the floor table that min_versions reads", {"rules_flutter/flutter/tests/dependency_floors.json": add("\n")}, NONE, ["E2E Linux integration (min_versions, run_home)"]),
     ("the iOS runner that pub_scc builds", {"rules_flutter/flutter/private/runners/ios/AppDelegate.swift": add("//\n")}, NONE, ["E2E Linux examples (cross_compile_example, pub_scc)"]),
@@ -198,6 +199,10 @@ def manifest_problems():
     for workflow, part, area, path, chain in ci_select_reads.lacking(graph, inputs, runner_slots.load(), data["parts"], {DART: "dart", FLUTTER: "flutter"}):
         through = " <- ".join(":".join(str(x) for x in node[1:3] if x) for node in chain[1:4])
         problems.append(f"{workflow}: {part} reads {path}{' through ' + through if through else ''}, and does not declare '{area}'")
+    by_hand = data.get("by_hand", {})
+    found = graph.unresolved()
+    problems += [f"{path}:{line}: can't resolve the label `{text}`: write it whole, or declare what it names by hand and list the file under `by_hand` in ci-inputs.json" for path, line, text in found if path not in by_hand]
+    problems += [f"`by_hand` lists {path}, which has no label the check can't resolve" for path in by_hand if path not in {f[0] for f in found}]
     # A test next to the tools counts as a test's file only while nothing but its own test target names it.
     own = [os.path.basename(p) for p in paths if p.startswith("rules_dart/dart/private/tools/") and p.endswith("_test.dart") and inputs.area(p) == "dart:tests"]
     for path in [p for p in paths if p.startswith("rules_dart/") and p.endswith((".bazel", ".bzl"))]:
@@ -411,8 +416,56 @@ def changed(git, root, workflow, text):
     return tree
 
 
+def reads_problems():
+    """ci_select_reads.py on a small repository: scripts, e2e.yaml, and the labels it cannot resolve."""
+    import ci_select_reads as r
+
+    files = {
+        "m/MODULE.bazel": 'module(name = "m")\n',
+        "m/BUILD.bazel": 'filegroup(name = "top", srcs = ["top.txt"])\n',
+        "m/top.txt": "",
+        "m/a/BUILD.bazel": 'filegroup(name = "a", srcs = ["a.txt"])\n',
+        "m/a/a.txt": "",
+        "m/b/BUILD.bazel": 'filegroup(name = "b", srcs = ["b.txt"])\n',
+        "m/b/b.txt": "",
+        "m/c/BUILD.bazel": 'filegroup(name = "c", srcs = ["c.txt"])\n',
+        "m/c/c.txt": "",
+        "m/e2e/w/MODULE.bazel": 'bazel_dep(name = "m", version = "0")\nlocal_path_override(module_name = "m", path = "../..")\n',
+        "m/e2e/w/BUILD.bazel": "",
+        "m/e2e/w/e2e.yaml": "commands:\n  - bazel build @m//c:c\n",
+        "m/e2e/w/query.sh": "#!/bin/sh\nbazel query 'kind(alias, @m//...)'\n./more.sh\n",
+        "m/e2e/w/more.sh": "#!/bin/sh\nbazel build //:x @m//b:b\n",
+        "m/e2e/v/MODULE.bazel": 'bazel_dep(name = "m", version = "0")\nlocal_path_override(module_name = "m", path = "../..")\n',
+        "m/e2e/v/BUILD.bazel": "",
+        "m/e2e/v/run.sh": "#!/bin/sh\n./next.sh\n",
+        "m/e2e/v/next.sh": "#!/bin/sh\nbazel build @m//a:a\n",
+    }
+    graph = r.Graph(list(files), lambda p: files.get(p, ""))
+
+    def read(run, folder="m/e2e/w"):
+        nodes, _ = r.starts(graph, {"steps": [{"working-directory": folder, "run": run}]}, {}, "m")
+        return {p for p in graph.closure(nodes) if p.endswith(".txt")}
+
+    def unresolved(text):
+        return [t for _, _, t in r.Graph({"m/MODULE.bazel": 'module(name = "m")\n', "m/x/BUILD.bazel": text}, lambda p: {"m/MODULE.bazel": 'module(name = "m")\n', "m/x/BUILD.bazel": text}[p]).unresolved()]
+
+    cases = [
+        ("a script that a step runs, which queries the whole module", {"m/top.txt", "m/a/a.txt", "m/b/b.txt", "m/c/c.txt"}, read("./query.sh")),
+        ("a script that the step's script runs", {"m/a/a.txt"}, read("./run.sh", "m/e2e/v")),
+        ("the commands of the workspace's e2e.yaml", {"m/c/c.txt"}, read("true")),
+        ("a package that `+` puts together", ["//a/"], unresolved('filegroup(name = "x", srcs = ["//a/" + "b:b"])\n')),
+        ("a package of a module that `+` finishes", ["@m//a/"], unresolved('filegroup(name = "x", srcs = ["@m//a/" + "b"])\n')),
+        ("a package that .format() fills in", ["@m//{}:c"], unresolved('filegroup(name = "x", srcs = ["@m//{}:c".format("a")])\n')),
+        ("a package that `%` fills in", ["//a/%s:c"], unresolved('filegroup(name = "x", srcs = ["//a/%s:c" % "b"])\n')),
+        ("a package that an f-string fills in", ["//{}:c"], unresolved('x = f"//{y}:c"\n')),
+        ("but not a name that code finishes", [], unresolved('filegroup(name = "x", srcs = ["//a:" + "b", "//a:%s" % "a"])\n')),
+        ("nor a label written out from its parts, nor another repository", [], unresolved('x = "//%s:%s" % (a, b)\ny = "@platforms//os:%s" % c\nz = "@{}__{}//:x".format(a, b)\n')),
+    ]
+    return [f"reads: {what}: wanted {wanted}, got {got}" for what, wanted, got in cases if got != wanted]
+
+
 def main():
-    problems = manifest_problems() + planted_changes() + proof_problems()
+    problems = manifest_problems() + planted_changes() + proof_problems() + reads_problems()
     print("\n".join(problems) if problems else f"ok: {len(BREAKING)} breaking and {len(HARMLESS)} harmless changes")
     return 1 if problems else 0
 

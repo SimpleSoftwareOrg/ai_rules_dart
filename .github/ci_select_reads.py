@@ -23,9 +23,12 @@ import os
 import posixpath
 import re
 
+PLACEHELD = re.compile(r"(@@?[\w.+~{}%-]*)?//([\w./+{}%-]*)(:[\w./+@={}%-]*)?")
+HOLE = re.compile(r"%[sr]|\{[^}]*\}")
 LABEL = re.compile(r"(?<![\w:/@])(@@?[\w.+~-]*)?//([\w./+-]*)(?::([^\s\"',)]*))?")
 WHOLE_LABEL = re.compile(r"(@@?[\w.+~-]*)?//[\w./+-]*(:[\w./+@=-]*)?")
 STEP_LABEL = re.compile(r"(?<![\w:/@\\-])(-?)((?:@@?[\w.+~-]*)?//[\w./+-]*(?::[^\s\"',)]*)?)")
+SCRIPT = re.compile(r"(?<![\w-])((?:\.{1,2}/|[\w.-]+/)*[\w.-]+\.(?:sh|bash|py|ps1))\b")
 CD = re.compile(r"\bcd +(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)")
 BUILD = ("BUILD.bazel", "BUILD")
 # Calls and arguments that name no input: who may see a target, its tags, the platforms it is for.
@@ -119,6 +122,20 @@ class Graph:
     def resolve(self, string, workspace, package, origin=None):
         """The nodes that a string of a file in this workspace (and package, for a BUILD file) names."""
         out = []
+        shaped = PLACEHELD.fullmatch(string)
+        if shaped and HOLE.search(string):
+            # A label that `%` or `.format()` fills in: by its package when the code fills in only the name, by every
+            # package below the literal start of the package otherwise (unresolved() fails on that one unless declared).
+            repo, pkg, name = shaped[1], shaped[2], (shaped[3] or ":")[1:]
+            if repo and HOLE.search(repo):
+                return []  # a repository that code names is one a repository rule writes, never a module of this one
+            base = self.repos(workspace).get(repo.lstrip("@")) if repo else workspace
+            if base is None:
+                return []
+            if HOLE.search(pkg):
+                return self.resolve("//" + HOLE.split(pkg)[0].rpartition("/")[0] + "/...", base, None) if HOLE.split(pkg)[0].rpartition("/")[0] else self.resolve("//...", base, None)
+            folder = posixpath.normpath(posixpath.join(base, pkg)) if pkg else base
+            return [("some", folder, origin)] if folder in self.packages else []
         for m in LABEL.finditer(string):
             repo, pkg, name = m[1], m[2], m[3]
             if repo:
@@ -365,7 +382,7 @@ class Graph:
             elif node[0] == "target":
                 # made by a macro (whose targets start with its name), by a loop, or an output that a call lists; Bazel has
                 # no other targets, so a name that none of them makes belongs to a repository that a repository rule writes
-                chosen = [k for k in names if node[2].startswith(k) or node[2] in targets[k][0]] + star
+                chosen = [k for k in names if node[2].startswith(k) or k.startswith(node[2]) or node[2] in targets[k][0]] + star
             elif node[0] == "some":
                 spelled = (self.spelled(node[2]) if node[2] else set()) | set(targets.get("*", ([], []))[0])
                 chosen = [k for k in names if k in spelled]
@@ -383,6 +400,45 @@ class Graph:
                     add(self.resolve(s[6:], workspace, package) if s.startswith(" load ") else self.resolve(s, workspace, package, build), node)
         self.parent = parent
         return files
+
+    def unresolved(self):
+        """[(path, line, text)] of the labels in BUILD, .bzl and MODULE.bazel files whose package code puts together: a
+        string like "//pkg/" or "@rules_x//pkg/" that `+` extends, or one whose package `%`, `.format()` or an f-string
+        fills in. The check cannot tell which packages those name, so it fails on them. Not counted: a name that code finishes
+        ("//pkg:" + name, "//pkg:%s"; every target of the package counts), a label written out from its parts alone
+        ("//%s:%s"), and a repository that code names or that is not a module of this repository."""
+        local = {name for w in self.workspaces for name in self.repos(w)}
+        out = []
+
+        def package_built(text, extended):
+            m = PLACEHELD.fullmatch(text)
+            if not m or "//" not in text or "://" in text:
+                return False
+            repo, pkg, name = m[1] or "", m[2], m[3]
+            if repo and (HOLE.search(repo) or repo.lstrip("@").rstrip("+") not in local):
+                return False
+            if not HOLE.sub("", repo.lstrip("@") + pkg + (name or "")).strip("/:"):
+                return False  # written out from parts alone
+            return bool(HOLE.search(pkg)) or (extended and name is None)
+
+        for path in sorted(self.paths):
+            if not (posixpath.basename(path) in (*BUILD, "MODULE.bazel") or path.endswith(".bzl")):
+                continue
+            tree = self.parsed(path)
+            for n in ast.walk(tree) if tree else []:
+                texts = []
+                if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+                    texts = [(side.value, True) for side in (n.left, n.right) if isinstance(side, ast.Constant) and isinstance(side.value, str)]
+                elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mod) and isinstance(n.left, ast.Constant) and isinstance(n.left.value, str):
+                    texts = [(n.left.value, False)]
+                elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "format" and isinstance(n.func.value, ast.Constant) and isinstance(n.func.value.value, str):
+                    texts = [(n.func.value.value, False)]
+                elif isinstance(n, ast.JoinedStr):
+                    texts = [("".join(v.value if isinstance(v, ast.Constant) else "{}" for v in n.values), False)]
+                for text, extended in texts:
+                    if package_built(text, extended):
+                        out.append((path, n.lineno, text))
+        return out
 
     def why(self, path):
         """The chain of nodes through which the last closure reached a file."""
@@ -437,6 +493,33 @@ def segments(cwd, script, initial):
     return out
 
 
+def scripts(graph, pieces, levels=2):
+    """[(folders, text)] of the scripts that pieces run, and of those that these run (`levels` deep in all). A script runs in
+    the folder it was started from; one that a script names is found beside it, or from that folder. Its own file counts as
+    read ([(folders, "", path)] pieces carry it), unless it lies in a .github folder, which the job's own inputs cover."""
+    out, seen = [], set()
+    todo = [(where, text, None) for where, text in pieces]
+    for _ in range(levels):
+        found = []
+        for where, text, beside in todo:
+            for m in SCRIPT.finditer(text):
+                name = re.sub(r"^\$\{?\w+\}?/", "", m[1])
+                places = [posixpath.normpath(posixpath.join(w, name)) for w in where] + [posixpath.normpath(name)]
+                if beside:
+                    places.append(posixpath.join(beside, posixpath.basename(name)))
+                for path in places:
+                    if path in graph.paths and (path, tuple(sorted(where))) not in seen:
+                        seen.add((path, tuple(sorted(where))))
+                        script = "\n".join(l for l in graph.text(path).splitlines() if not l.lstrip().startswith("#"))
+                        cwd = sorted(where)[0] if where else posixpath.dirname(path)
+                        found += [(w, t, posixpath.dirname(path)) for w, t in segments(cwd, script, where)]
+                        out.append((where, "", path))
+                        break
+        out += [(w, t) for w, t, _ in found]
+        todo = found
+    return out
+
+
 def starts(graph, job, row, module):
     """The nodes a part starts from, and the e2e workspaces it runs in."""
     import yaml
@@ -454,12 +537,27 @@ def starts(graph, job, row, module):
         initial = folders if folders and cwd == home else {cwd}
         pieces.append((initial, substitute(yaml.safe_dump({k: v for k, v in step.items() if k != "run"}, width=10**6), row)))
         pieces += segments(cwd, substitute(str(step.get("run") or ""), row), initial)
-    for where, text in pieces:
+    pieces += scripts(graph, pieces)
+
+    def workspaces_in(text):
         for m in re.finditer(r"\b(rules_(dart|flutter)/)?e2e/([a-z0-9_]+)", text):
             for mod in [m[2]] if m[2] else [module, other]:
                 if f"rules_{mod}/e2e/{m[3]}" in graph.workspaces:
                     spaces.add(f"rules_{mod}/e2e/{m[3]}")
                     break
+
+    for piece in pieces:
+        workspaces_in(piece[1])
+        spaces |= {w for w in piece[0] if w in graph.workspaces and "/e2e/" in w}
+    # The commands of each e2e workspace it runs (its e2e.yaml), in that workspace, and the scripts they run.
+    specs = [({space}, graph.text(space + "/e2e.yaml")) for space in sorted(spaces) if space + "/e2e.yaml" in graph.paths]
+    pieces += specs + scripts(graph, specs)
+    for piece in pieces:
+        where, text = piece[0], piece[1]
+        if len(piece) == 3:
+            if not piece[2].startswith(".github/") and "/.github/" not in piece[2]:
+                nodes.append(("file", piece[2]))
+            continue
         bases = {graph.workspace(w + "/x") for w in where} - {""}
         for m in STEP_LABEL.finditer(text):
             found = [n for b in sorted(bases) for n in graph.resolve(m[2], b, None)]
@@ -525,7 +623,7 @@ def graph_of(root, files=None):
             if line:
                 meta, path = line.split("\t", 1)
                 files[path] = " ".join(meta.split()[:2])
-    wanted = {p: m.split()[1] for p, m in files.items() if posixpath.basename(p) in (*BUILD, "MODULE.bazel", ".bazelignore") or p.endswith(".bzl")}
+    wanted = {p: m.split()[1] for p, m in files.items() if posixpath.basename(p) in (*BUILD, "MODULE.bazel", ".bazelignore", "e2e.yaml") or p.endswith((".bzl", ".sh", ".bash", ".py", ".ps1"))}
     blobs = sorted(set(wanted.values()))
     out = subprocess.run(["git", "-C", root, "cat-file", "--batch"], input="\n".join(blobs).encode() + b"\n", check=True, capture_output=True).stdout
     texts, pos = {}, 0

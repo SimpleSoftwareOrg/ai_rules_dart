@@ -90,6 +90,7 @@
   ],
   "always": {"dart-ci.yaml": ["dart:core"], "flutter-ci.yaml": ["dart:core", "flutter:core"]},
   "name_only": [".github/ci_scope.sh", ".github/macos_inert_paths.txt", ".github/macos_relevance_legs.txt"],
+  "by_hand": {"rules_flutter/e2e/android_model_red/MODULE.bazel": "its cases are packages of the workspace itself, which a part that runs it reads whole", "rules_flutter/flutter/private/flutter_pub_scc_build.bzl": "writes the BUILD file of a repository that a repository rule makes: the label names a package there, not one of this repository", "rules_dart/dart/tests/modular_chain_test.bzl": "its fixture packages chain_<n> lie in dart/tests, which every part that loads them declares", "rules_flutter/flutter/tests/lock_plugins_fixture/BUILD.bazel": "its member packages lie below it, in flutter:tests"},
   "parts": {
     "dart-ci.yaml": {
       "test (ubuntu-latest, shard 1)": {"job": "test", "reads": ["dart:e2e/smoke", "dart:gazelle", "dart:tests", "dart:tools"]},
@@ -150,7 +151,7 @@
       "format-hermeticity (manifest runfiles)": {"job": "format-hermeticity", "reads": ["dart:e2e/analysis", "dart:e2e/analysis_failure"]},
       "quick-a (expected-failure, resolution and fetch)": {"job": "quick-a", "reads": ["dart:e2e/digest_mismatch", "dart:e2e/layering_check", "dart:e2e/link_hook", "dart:e2e/pub_git_unpinned_ref", "dart:e2e/pub_lock_conflict", "dart:e2e/pub_lock_scc", "dart:e2e/pub_lock_unpinned", "dart:e2e/pub_package_unpinned", "dart:e2e/pub_scanner_intruder", "dart:e2e/pub_scc_unpinned_member", "dart:e2e/pub_spoke_blank_sha", "dart:e2e/pub_spoke_malformed_sha", "dart:e2e/pub_symlink", "dart:e2e/sdk_unknown_version"]},
       "quick-c (expected-failure, analysis and tests)": {"job": "quick-c", "reads": ["dart:e2e/analysis_failure", "dart:e2e/analyze_composition", "dart:e2e/dart_test", "dart:tests"]},
-      "quick-d (hermetic canary, run-home)": {"job": "quick-d", "reads": ["dart:e2e/hermetic_canary", "dart:e2e/run_home", "dart:tests"]},
+      "quick-d (hermetic canary, run-home)": {"job": "quick-d", "reads": ["dart:e2e/hermetic_canary", "dart:e2e/run_home", "dart:gazelle", "dart:tests"]},
       "quick-f (coverage)": {"job": "quick-f", "reads": ["dart:e2e/coverage", "dart:tests"]},
       "quick-b (hermetic-strict)": {"job": "quick-b", "reads": ["dart:e2e/codegen", "dart:e2e/hello_world", "dart:tests"]},
       "quick-e (dbg-mode, reproducibility)": {"job": "quick-e", "reads": ["dart:e2e/dart_test", "dart:e2e/hello_world", "dart:e2e/pub_lock_*", "dart:e2e/repro_canary", "dart:tests", "dart:tools"]},
