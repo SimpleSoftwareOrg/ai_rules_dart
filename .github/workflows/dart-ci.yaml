@@ -491,8 +491,10 @@ jobs:
         with:
           module-root: rules_dart
           bazelisk-cache: ${{ github.event_name != 'schedule' && !inputs.uncached }}
-          # Only Bazel itself comes from a cache. The repository cache (1.5 GB) won about as much time as its
-          # restore took, and on a push to main every job packed it, for up to 114 s on Windows (2026-12-14).
+          # Only Bazel itself comes from this action's caches. On Linux the repository cache (1.5 GB) won about
+          # as much time as its restore took, and on a push to main every job packed it, for up to 114 s on
+          # Windows (2026-12-14). Windows restores a repository cache of its own below ("Restore the repository
+          # cache (Windows)"), which a single job saves.
           disk-cache: false
           external-cache: false
           repository-cache: false
@@ -556,6 +558,32 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force "D:/_bazel-disk" | Out-Null
           Add-Content ~/.bazelrc "`nbuild --disk_cache=D:/_bazel-disk"
+      # Windows only: the repository cache that one job, windows-repo-cache in dart-windows-repo-cache.yaml, saves
+      # on a push to main that changes a MODULE.bazel or a lock file. Without it every Windows shard downloads
+      # its external repositories again while Bazel analyses: #372 turned it off, and 23 shards then spent
+      # 16 to 82 min more in analysis per run, with the same work and the same critical paths (2026-12-14).
+      # Restore only, never a save here; schedule and `uncached` runs stay cold. Downloads in the cache are
+      # found by their checksum, so an old or missing entry only costs the download.
+      # The key is the one dart-windows-repo-cache.yaml saves: both take it from windows_repo_cache_key.sh.
+      - name: Key of the repository cache (Windows)
+        id: repo-cache-key
+        if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'windows-latest'
+        shell: bash
+        run: echo "key=$(bash ../.github/scripts/windows_repo_cache_key.sh)" | tee -a "$GITHUB_OUTPUT"
+      - name: Restore the repository cache (Windows)
+        if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'windows-latest'
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: D:/_bazel-repo
+          key: ${{ steps.repo-cache-key.outputs.key }}
+          restore-keys: dart-win-repo-v1-
+      - name: Point Bazel at the repository cache (Windows)
+        if: github.event_name != 'schedule' && !inputs.uncached && matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "D:/_bazel-repo" | Out-Null
+          Add-Content ~/.bazelrc "`ncommon --repository_cache=D:/_bazel-repo"
       # CI-WIN1: repository fetches survive a network blip: Bazel's own
       # downloads are retried, and gazelle's Go modules (`fetch_repo`, which
       # does not go through Bazel's downloader) fall back from
