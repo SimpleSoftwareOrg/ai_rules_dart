@@ -1,7 +1,8 @@
 # Checks the commits of a pull request against the commit policy in AGENTS.md (conventional
 # subject, `Changelog:` trailer rules) before it merges, that none adds a large file
-# (.github/large_blobs.sh) and that each breaking one has an entry in docs/upgrading.md
-# (.github/upgrade_entry.sh); a required check of main. The push
+# (.github/large_blobs.sh), that each breaking one has an entry in docs/upgrading.md
+# (.github/upgrade_entry.sh), and that no public API line goes away since the last release
+# without a breaking mark (docs/api_release_check.py); a required check of main. The push
 # checks (dart-commit-messages.yaml, flutter-commit-messages.yaml) stay as the record on main.
 name: PR commit messages
 on:
@@ -56,6 +57,19 @@ jobs:
           git show "$BASE:.github/upgrade_entry.sh" > "$RUNNER_TEMP/upgrade_entry.sh" 2>/dev/null \
             || cp .github/upgrade_entry.sh "$RUNNER_TEMP/upgrade_entry.sh"
           bash "$RUNNER_TEMP/upgrade_entry.sh" "$BASE" "$HEAD"
+      # docs/api_release_check.py: a line of <module>/docs/api.txt that is gone since the module's last release
+      # tag needs a breaking commit (`!`) that removes it, unless it was experimental or beta. Needs the tags,
+      # which fetch-depth 0 brings.
+      - name: API lines gone since the last release are marked breaking
+        working-directory: .
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          # The base commit's copy, when it has one: a pull request does not decide its own rule.
+          git show "$BASE:docs/api_release_check.py" > "$RUNNER_TEMP/api_release_check.py" 2>/dev/null \
+            || cp docs/api_release_check.py "$RUNNER_TEMP/api_release_check.py"
+          python3 -I "$RUNNER_TEMP/api_release_check.py" --check --head "$HEAD"
       - name: Enable and verify Linux user namespaces
         run: .github/scripts/enable_linux_sandbox.sh
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0

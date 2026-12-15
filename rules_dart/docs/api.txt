@@ -1,0 +1,1028 @@
+# Public API of rules_dart, one line per item, without doc text. Written by
+#   python3 -I docs/public_api_test.py --update
+# at the repository root; edit only the output_group lines by hand.
+#
+# - Lines starting with `@` come from the doc extracts of //docs, and
+#   //docs:api_test checks them: rules with their attributes (type, then
+#   default or mandatory), macros and functions with their parameters,
+#   providers with their fields, module extensions with their tags.
+# - `flag` lines are the public flags of the BUILD files, with their defaults.
+# - `output_group` lines name the output groups users read, by rule.
+#
+# A line ending in [experimental], [beta] or [deprecated] has that status
+# (docs/API-STABILITY.md). docs/api_release_check.py compares the file with the
+# last release tag: a line that goes away or changes needs `!` in the title of
+# the commit that removes it, unless it was experimental or beta.
+
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr code_assets LABEL_LIST default=[]
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr code_assets_from_deps BOOLEAN default=True
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr compile_mode STRING default="exe"
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr dart_compile_flags STRING_LIST default=[]
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr data LABEL_LIST default=[]
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr defines STRING_LIST default=[]
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr deps LABEL_LIST default=[]
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr identity_from_pubspec BOOLEAN default=False
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr language_version STRING default=""
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr launcher BOOLEAN default=False
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr link_modules BOOLEAN default=True
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr main LABEL mandatory
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr modular_kernel BOOLEAN default=True
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr package LABEL default=None
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr package_name STRING default=""
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr record_use BOOLEAN default=False
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr snapshot_launcher BOOLEAN default=True
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr split_debug_info BOOLEAN default=False
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr srcs LABEL_LIST default=[]
+@rules_dart//dart/private:dart_binary.bzl dart_binary attr use_compile_wrapper BOOLEAN default=True
+@rules_dart//dart/private:dart_binary.bzl dart_binary rule
+@rules_dart//dart/private:dart_library.bzl dart_library attr build_hook LABEL default=None
+@rules_dart//dart/private:dart_library.bzl dart_library attr code_assets LABEL_LIST default=[]
+@rules_dart//dart/private:dart_library.bzl dart_library attr data LABEL_LIST default=[]
+@rules_dart//dart/private:dart_library.bzl dart_library attr deps LABEL_LIST default=[]
+@rules_dart//dart/private:dart_library.bzl dart_library attr hook_data LABEL_LIST default=[]
+@rules_dart//dart/private:dart_library.bzl dart_library attr hook_network BOOLEAN default=False
+@rules_dart//dart/private:dart_library.bzl dart_library attr hook_pubspec STRING default=""
+@rules_dart//dart/private:dart_library.bzl dart_library attr hook_srcs LABEL_LIST default=[]
+@rules_dart//dart/private:dart_library.bzl dart_library attr hook_user_defines STRING default=""
+@rules_dart//dart/private:dart_library.bzl dart_library attr language_version STRING default=""
+@rules_dart//dart/private:dart_library.bzl dart_library attr link_hook LABEL default=None
+@rules_dart//dart/private:dart_library.bzl dart_library attr members LABEL_LIST default=[]
+@rules_dart//dart/private:dart_library.bzl dart_library attr package LABEL default=None
+@rules_dart//dart/private:dart_library.bzl dart_library attr package_name STRING default=""
+@rules_dart//dart/private:dart_library.bzl dart_library attr resources LABEL_LIST default=[]
+@rules_dart//dart/private:dart_library.bzl dart_library attr srcs LABEL_LIST default=[]
+@rules_dart//dart/private:dart_library.bzl dart_library attr srcs_dir LABEL default=None
+@rules_dart//dart/private:dart_library.bzl dart_library attr version STRING default=""
+@rules_dart//dart/private:dart_library.bzl dart_library rule
+@rules_dart//dart/private:dart_test.bzl dart_test attr code_assets LABEL_LIST default=[]
+@rules_dart//dart/private:dart_test.bzl dart_test attr code_assets_from_deps BOOLEAN default=True
+@rules_dart//dart/private:dart_test.bzl dart_test attr data LABEL_LIST default=[]
+@rules_dart//dart/private:dart_test.bzl dart_test attr defines STRING_LIST default=[]
+@rules_dart//dart/private:dart_test.bzl dart_test attr deps LABEL_LIST default=[]
+@rules_dart//dart/private:dart_test.bzl dart_test attr env STRING_DICT default={}
+@rules_dart//dart/private:dart_test.bzl dart_test attr env_inherit STRING_LIST default=[]
+@rules_dart//dart/private:dart_test.bzl dart_test attr exclude_tags STRING_LIST default=[]
+@rules_dart//dart/private:dart_test.bzl dart_test attr identity_from_pubspec BOOLEAN default=False
+@rules_dart//dart/private:dart_test.bzl dart_test attr include_tags STRING_LIST default=[]
+@rules_dart//dart/private:dart_test.bzl dart_test attr language_version STRING default=""
+@rules_dart//dart/private:dart_test.bzl dart_test attr main LABEL mandatory
+@rules_dart//dart/private:dart_test.bzl dart_test attr package LABEL default=None
+@rules_dart//dart/private:dart_test.bzl dart_test attr package_name STRING default=""
+@rules_dart//dart/private:dart_test.bzl dart_test attr pubspec LABEL default=None
+@rules_dart//dart/private:dart_test.bzl dart_test attr srcs LABEL_LIST default=[]
+@rules_dart//dart/private:dart_test.bzl dart_test rule
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test function
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test param **kwargs
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test param locks mandatory
+@rules_dart//dart/pub/plan:defs.bzl pub_plan_test param name mandatory
+@rules_dart//dart/pub:defs.bzl parse_semver function
+@rules_dart//dart/pub:defs.bzl parse_semver param version mandatory
+@rules_dart//dart/pub:defs.bzl pub_package attr deps STRING_LIST default=[]
+@rules_dart//dart/pub:defs.bzl pub_package attr package_files STRING_LIST default=["pubspec.yaml", "LICENSE*"]
+@rules_dart//dart/pub:defs.bzl pub_package attr package_name STRING mandatory
+@rules_dart//dart/pub:defs.bzl pub_package attr sha256 STRING mandatory
+@rules_dart//dart/pub:defs.bzl pub_package attr version STRING mandatory
+@rules_dart//dart/pub:defs.bzl pub_package repository_rule
+@rules_dart//dart/pub:defs.bzl semver_gt function
+@rules_dart//dart/pub:defs.bzl semver_gt param a mandatory
+@rules_dart//dart/pub:defs.bzl semver_gt param b mandatory
+@rules_dart//dart/pub:extensions.bzl plan_scope_sccs function
+@rules_dart//dart/pub:extensions.bzl plan_scope_sccs param explicit_deps mandatory
+@rules_dart//dart/pub:extensions.bzl plan_scope_sccs param hub_names mandatory
+@rules_dart//dart/pub:extensions.bzl plan_scope_sccs param package_deps mandatory
+@rules_dart//dart/pub:extensions.bzl plan_scope_sccs param scope_names mandatory
+@rules_dart//dart/pub:extensions.bzl plan_scope_sccs param spoke_prefix mandatory
+@rules_dart//dart/pub:extensions.bzl pub module_extension
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr hook_data LABEL_STRING_DICT default={}
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr hook_network STRING_LIST default=[]
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr isolated BOOLEAN default=False
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr lock LABEL mandatory
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr name NAME mandatory
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr on_version_conflict STRING default="error"
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr package_files STRING_LIST default=["pubspec.yaml", "LICENSE*"]
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr plan LABEL default=None
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr workspace_members LABEL_LIST default=[]
+@rules_dart//dart/pub:extensions.bzl pub tag package
+@rules_dart//dart/pub:extensions.bzl pub tag package attr deps STRING_LIST default=[]
+@rules_dart//dart/pub:extensions.bzl pub tag package attr name NAME mandatory
+@rules_dart//dart/pub:extensions.bzl pub tag package attr package_files STRING_LIST default=["pubspec.yaml", "LICENSE*"]
+@rules_dart//dart/pub:extensions.bzl pub tag package attr sha256 STRING mandatory
+@rules_dart//dart/pub:extensions.bzl pub tag package attr version STRING mandatory
+@rules_dart//dart/pub:extensions.bzl pub tag project
+@rules_dart//dart/pub:extensions.bzl pub tag project attr lock LABEL mandatory
+@rules_dart//dart/pub:extensions.bzl resolve_pub_packages function
+@rules_dart//dart/pub:extensions.bzl resolve_pub_packages param lock_tags mandatory
+@rules_dart//dart/pub:extensions.bzl resolve_pub_packages param package_tags mandatory
+@rules_dart//dart/pub:extensions.bzl scc_member_entries function
+@rules_dart//dart/pub:extensions.bzl scc_member_entries param git_pkgs mandatory
+@rules_dart//dart/pub:extensions.bzl scc_member_entries param hosted mandatory
+@rules_dart//dart/pub:extensions.bzl scc_member_entries param labels mandatory
+@rules_dart//dart/pub:extensions.bzl scc_member_entries param members mandatory
+@rules_dart//dart/pub:extensions.bzl scc_member_entries param plans mandatory
+@rules_dart//dart/pub:extensions.bzl touch_scanner_runtime_label function
+@rules_dart//dart/pub:extensions.bzl touch_scanner_runtime_label param ctx mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_materialize function
+@rules_dart//dart/pub:pinned_sources.bzl git_materialize param bare_rel mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_materialize param ctx mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_materialize param output mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_materialize param resolved_ref mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_materialize param spec mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_materialize param what mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_transport_fetch function
+@rules_dart//dart/pub:pinned_sources.bzl git_transport_fetch param bare_rel mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_transport_fetch param ctx mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_transport_fetch param resolved_ref mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_transport_fetch param url mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_transport_fetch param what mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_version_error function
+@rules_dart//dart/pub:pinned_sources.bzl git_version_error param output mandatory
+@rules_dart//dart/pub:pinned_sources.bzl git_version_error param what mandatory
+@rules_dart//dart/pub:pinned_sources.bzl normalize_git_file_url function
+@rules_dart//dart/pub:pinned_sources.bzl normalize_git_file_url param url mandatory
+@rules_dart//dart/pub:pinned_sources.bzl parse_git_version function
+@rules_dart//dart/pub:pinned_sources.bzl parse_git_version param output mandatory
+@rules_dart//dart/pub:pinned_sources.bzl pinned_source_error function
+@rules_dart//dart/pub:pinned_sources.bzl pinned_source_error param package_name mandatory
+@rules_dart//dart/pub:pinned_sources.bzl pinned_source_error param resolved_ref default=None
+@rules_dart//dart/pub:pinned_sources.bzl pinned_source_error param rule default="pub package"
+@rules_dart//dart/pub:pinned_sources.bzl pinned_source_error param sha256 default=None
+@rules_dart//dart/pub:pinned_sources.bzl pinned_source_error param source mandatory
+@rules_dart//dart/pub:pinned_sources.bzl pinned_source_error param version mandatory
+@rules_dart//dart/pub:project.bzl index_bzl function
+@rules_dart//dart/pub:project.bzl index_bzl param entries mandatory
+@rules_dart//dart/pub:project.bzl index_bzl param origin mandatory
+@rules_dart//dart/pub:project.bzl project_dirs function
+@rules_dart//dart/pub:project.bzl project_dirs param locks mandatory
+@rules_dart//dart/pub:project.bzl project_dirs param module_ctx mandatory
+@rules_dart//dart/pub:project.bzl project_index attr projects STRING_LIST default=[]
+@rules_dart//dart/pub:project.bzl project_index attr scan LABEL default=None
+@rules_dart//dart/pub:project.bzl project_index repository_rule
+@rules_dart//dart/pub:project.bzl project_struct function
+@rules_dart//dart/pub:project.bzl project_struct param extra default=""
+@rules_dart//dart/pub:project.bzl project_struct param facts mandatory
+@rules_dart//dart/pub:project.bzl projects_facts function
+@rules_dart//dart/pub:project.bzl projects_facts param projects mandatory
+@rules_dart//dart/pub:project.bzl projects_facts param rctx mandatory
+@rules_dart//dart/pub:project.bzl pubspec_language_version function
+@rules_dart//dart/pub:project.bzl pubspec_language_version param spec mandatory
+@rules_dart//dart/pub:project.bzl yaml_to_json_batches function
+@rules_dart//dart/pub:project.bzl yaml_to_json_batches param names mandatory
+@rules_dart//dart/pub:project.bzl yaml_to_json_batches param paths mandatory
+@rules_dart//dart/pub:project.bzl yaml_to_json_batches param rctx mandatory
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr build_runner_version STRING default=""
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr builder_packages STRING_DICT default={}
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr explicit_packages STRING_LIST default=[]
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr files STRING_DICT default={}
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr hub_name STRING mandatory
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr local_targets STRING_DICT default={}
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr package_graph STRING default=""
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr packages STRING_LIST mandatory
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr scc_targets STRING_DICT default={}
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr spoke_prefix STRING default=""
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub attr unavailable STRING_DICT default={}
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub repository_rule
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub_content function
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub_content param explicit_packages mandatory
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub_content param local_targets default={}
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub_content param packages mandatory
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub_content param scc_targets default={}
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub_content param spoke_prefix mandatory
+@rules_dart//dart/pub:pub_lock_hub.bzl pub_lock_hub_content param unavailable default={}
+@rules_dart//dart/pub:pub_lock_package.bzl archive_fetch_error function
+@rules_dart//dart/pub:pub_lock_package.bzl archive_fetch_error param listing default=None
+@rules_dart//dart/pub:pub_lock_package.bzl archive_fetch_error param name mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl archive_fetch_error param url mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl archive_fetch_error param version mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl archive_fetch_error param version_document default=None
+@rules_dart//dart/pub:pub_lock_package.bzl derive_language_version function
+@rules_dart//dart/pub:pub_lock_package.bzl derive_language_version param sdk_constraint mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl fetch_pub_lock_archive function
+@rules_dart//dart/pub:pub_lock_package.bzl fetch_pub_lock_archive param ctx mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl hook_attrs_block function
+@rules_dart//dart/pub:pub_lock_package.bzl hook_attrs_block param build_hook mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl hook_attrs_block param link_hook mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl hook_attrs_block param package_name default=""
+@rules_dart//dart/pub:pub_lock_package.bzl hook_attrs_block param settings mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl hook_attrs_block param version default=""
+@rules_dart//dart/pub:pub_lock_package.bzl hook_repo_attrs function
+@rules_dart//dart/pub:pub_lock_package.bzl hook_repo_attrs param settings mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl hook_settings_of_repo function
+@rules_dart//dart/pub:pub_lock_package.bzl hook_settings_of_repo param attr mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl lock_hook_settings function
+@rules_dart//dart/pub:pub_lock_package.bzl lock_hook_settings param ctx mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl lock_hook_settings param lock_tags mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl lock_hook_settings param shared_scope mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl make_dart_library_build_content function
+@rules_dart//dart/pub:pub_lock_package.bzl make_dart_library_build_content param deps mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl make_dart_library_build_content param hooks default=""
+@rules_dart//dart/pub:pub_lock_package.bzl make_dart_library_build_content param language_version mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl make_dart_library_build_content param name mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl make_dart_library_build_content param package_files default=["pubspec.yaml", "LICENSE*"]
+@rules_dart//dart/pub:pub_lock_package.bzl make_dart_library_build_content param version default=""
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr deps STRING_LIST default=[]
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr hook_data STRING_LIST default=[]
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr hook_network BOOLEAN default=False
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr hook_pubspec STRING default=""
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr hook_user_defines STRING default=""
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr package_files STRING_LIST default=["pubspec.yaml", "LICENSE*"]
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr package_name STRING mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr path STRING default="."
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr planned_deps STRING_LIST default=[]
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr resolved_ref STRING mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr url STRING mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package attr version STRING mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_git_package repository_rule
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr deps STRING_LIST default=[]
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr hook_data STRING_LIST default=[]
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr hook_network BOOLEAN default=False
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr hook_pubspec STRING default=""
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr hook_user_defines STRING default=""
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr package_files STRING_LIST default=["pubspec.yaml", "LICENSE*"]
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr package_name STRING mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr planned_deps STRING_LIST default=[]
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr sha256 STRING mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr url STRING mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package attr version STRING mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package repository_rule
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package_sha256_error function
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package_sha256_error param package_name mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package_sha256_error param sha256 mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl pub_lock_package_sha256_error param version mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl run_pub_archive_scan function
+@rules_dart//dart/pub:pub_lock_package.bzl run_pub_archive_scan param archive_path mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl run_pub_archive_scan param ctx mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl run_pub_archive_scan param package_name mandatory
+@rules_dart//dart/pub:pub_lock_package.bzl trim_gzip_trailing_nulls function
+@rules_dart//dart/pub:pub_lock_package.bzl trim_gzip_trailing_nulls param data mandatory
+@rules_dart//dart/pub:pub_lock_scc.bzl make_dart_package_member_build_content function
+@rules_dart//dart/pub:pub_lock_scc.bzl make_dart_package_member_build_content param hook_error default=""
+@rules_dart//dart/pub:pub_lock_scc.bzl make_dart_package_member_build_content param language_version mandatory
+@rules_dart//dart/pub:pub_lock_scc.bzl make_dart_package_member_build_content param link_hook default=""
+@rules_dart//dart/pub:pub_lock_scc.bzl make_dart_package_member_build_content param merged_label default="//:merged"
+@rules_dart//dart/pub:pub_lock_scc.bzl make_dart_package_member_build_content param name mandatory
+@rules_dart//dart/pub:pub_lock_scc.bzl make_dart_package_member_build_content param package_files default=["pubspec.yaml", "LICENSE*"]
+@rules_dart//dart/pub:pub_lock_scc.bzl make_dart_package_member_build_content param version default=""
+@rules_dart//dart/pub:pub_lock_scc.bzl make_scc_merged_build_content function
+@rules_dart//dart/pub:pub_lock_scc.bzl make_scc_merged_build_content param dep_labels mandatory
+@rules_dart//dart/pub:pub_lock_scc.bzl make_scc_merged_build_content param members mandatory
+@rules_dart//dart/pub:pub_lock_scc.bzl make_scc_merged_build_content param repo_name mandatory
+@rules_dart//dart/pub:pub_lock_scc.bzl pub_lock_scc_package attr members_json STRING mandatory
+@rules_dart//dart/pub:pub_lock_scc.bzl pub_lock_scc_package attr repo_name STRING mandatory
+@rules_dart//dart/pub:pub_lock_scc.bzl pub_lock_scc_package repository_rule
+@rules_dart//dart/pub:pub_lock_scc.bzl scc_member_hook_error function
+@rules_dart//dart/pub:pub_lock_scc.bzl scc_member_hook_error param name mandatory
+@rules_dart//dart/pub:pub_lock_scc.bzl scc_member_hook_error param repo mandatory
+@rules_dart//dart/pub:pub_plan.bzl hosted_plan_key function
+@rules_dart//dart/pub:pub_plan.bzl hosted_plan_key param base_url mandatory
+@rules_dart//dart/pub:pub_plan.bzl hosted_plan_key param name mandatory
+@rules_dart//dart/pub:pub_plan.bzl hosted_plan_key param sha256 mandatory
+@rules_dart//dart/pub:pub_plan.bzl hosted_plan_key param version mandatory
+@rules_dart//dart/pub:pub_plan.bzl own_dep_labels function
+@rules_dart//dart/pub:pub_plan.bzl own_dep_labels param deps mandatory
+@rules_dart//dart/pub:pub_plan.bzl own_dep_labels param labels mandatory
+@rules_dart//dart/pub:pub_plan.bzl own_dep_labels param name mandatory
+@rules_dart//dart/pub:pub_plan.bzl package_graph_json function
+@rules_dart//dart/pub:pub_plan.bzl package_graph_json param deps mandatory
+@rules_dart//dart/pub:pub_plan.bzl package_graph_json param versions mandatory
+@rules_dart//dart/pub:pub_plan.bzl plan_pub_graph function
+@rules_dart//dart/pub:pub_plan.bzl plan_pub_graph param ctx mandatory
+@rules_dart//dart/pub:pub_plan.bzl plan_pub_graph param recorded mandatory
+@rules_dart//dart/pub:pub_plan.bzl plan_pub_graph param rule default="pub.from_lock"
+@rules_dart//dart/pub:pub_plan.bzl plan_pub_graph param scopes mandatory
+@rules_dart//dart/pub:pub_plan.bzl plan_pub_graph param shipped default={}
+@rules_dart//dart/pub:pub_plan.bzl plan_scope_sccs function
+@rules_dart//dart/pub:pub_plan.bzl plan_scope_sccs param explicit_deps mandatory
+@rules_dart//dart/pub:pub_plan.bzl plan_scope_sccs param hub_names mandatory
+@rules_dart//dart/pub:pub_plan.bzl plan_scope_sccs param package_deps mandatory
+@rules_dart//dart/pub:pub_plan.bzl plan_scope_sccs param scope_names mandatory
+@rules_dart//dart/pub:pub_plan.bzl plan_scope_sccs param spoke_prefix mandatory
+@rules_dart//dart/pub:pub_plan.bzl read_pub_plans function
+@rules_dart//dart/pub:pub_plan.bzl read_pub_plans param ctx mandatory
+@rules_dart//dart/pub:pub_plan.bzl read_pub_plans param labels mandatory
+@rules_dart//dart/pub:pub_scan.bzl check_package_symlinks function
+@rules_dart//dart/pub:pub_scan.bzl check_package_symlinks param ctx mandatory
+@rules_dart//dart/pub:pub_scan.bzl check_package_symlinks param package_name mandatory
+@rules_dart//dart/pub:pub_scan.bzl check_package_symlinks param root default=""
+@rules_dart//dart/pub:pub_scan.bzl run_pub_archive_scan function
+@rules_dart//dart/pub:pub_scan.bzl run_pub_archive_scan param archive_path mandatory
+@rules_dart//dart/pub:pub_scan.bzl run_pub_archive_scan param ctx mandatory
+@rules_dart//dart/pub:pub_scan.bzl run_pub_archive_scan param package_name mandatory
+@rules_dart//dart/pub:pub_scan.bzl run_pub_archive_scans function
+@rules_dart//dart/pub:pub_scan.bzl run_pub_archive_scans param archives mandatory
+@rules_dart//dart/pub:pub_scan.bzl run_pub_archive_scans param ctx mandatory
+@rules_dart//dart/pub:pub_scanner.bzl pub_scanner_repo attr dart_version STRING mandatory
+@rules_dart//dart/pub:pub_scanner.bzl pub_scanner_repo attr prebuilt STRING_LIST_DICT default={}
+@rules_dart//dart/pub:pub_scanner.bzl pub_scanner_repo attr scanner_src STRING mandatory
+@rules_dart//dart/pub:pub_scanner.bzl pub_scanner_repo repository_rule
+@rules_dart//dart/pub:pub_scc.bzl compute_sccs function
+@rules_dart//dart/pub:pub_scc.bzl compute_sccs param dep_map mandatory
+@rules_dart//dart/pub:pub_scc.bzl fact_deps_error function
+@rules_dart//dart/pub:pub_scc.bzl fact_deps_error param key mandatory
+@rules_dart//dart/pub:pub_scc.bzl fact_deps_error param value mandatory
+@rules_dart//dart/pub:pub_scc.bzl git_fact_key function
+@rules_dart//dart/pub:pub_scc.bzl git_fact_key param package_name mandatory
+@rules_dart//dart/pub:pub_scc.bzl git_fact_key param path mandatory
+@rules_dart//dart/pub:pub_scc.bzl git_fact_key param resolved_ref mandatory
+@rules_dart//dart/pub:pub_scc.bzl git_fact_key param schema mandatory
+@rules_dart//dart/pub:pub_scc.bzl hosted_fact_key function
+@rules_dart//dart/pub:pub_scc.bzl hosted_fact_key param package_name mandatory
+@rules_dart//dart/pub:pub_scc.bzl hosted_fact_key param schema mandatory
+@rules_dart//dart/pub:pub_scc.bzl hosted_fact_key param sha256 mandatory
+@rules_dart//dart/pub:pub_scc.bzl hosted_fact_key param version mandatory
+@rules_dart//dart/pub:pub_scc.bzl lookup_fact_deps function
+@rules_dart//dart/pub:pub_scc.bzl lookup_fact_deps param facts mandatory
+@rules_dart//dart/pub:pub_scc.bzl lookup_fact_deps param key mandatory
+@rules_dart//dart/pub:pub_scc.bzl package_dep_graph function
+@rules_dart//dart/pub:pub_scc.bzl package_dep_graph param explicit_deps mandatory
+@rules_dart//dart/pub:pub_scc.bzl package_dep_graph param hub_names mandatory
+@rules_dart//dart/pub:pub_scc.bzl package_dep_graph param package_deps mandatory
+@rules_dart//dart/pub:pub_scc.bzl package_dep_graph param scope_names mandatory
+@rules_dart//dart/pub:pub_scc.bzl package_dep_graph param spoke_prefixes mandatory
+@rules_dart//dart/pub:pub_scc.bzl parser_schema function
+@rules_dart//dart/pub:pub_scc.bzl parser_schema param parser_texts mandatory
+@rules_dart//dart/pub:pub_scc.bzl parser_texts_digest function
+@rules_dart//dart/pub:pub_scc.bzl parser_texts_digest param parser_texts mandatory
+@rules_dart//dart/pub:pub_scc.bzl record_scope_facts function
+@rules_dart//dart/pub:pub_scc.bzl record_scope_facts param miss_deps mandatory
+@rules_dart//dart/pub:pub_scc.bzl record_scope_facts param recorded mandatory
+@rules_dart//dart/pub:pub_scc.bzl record_scope_facts param split mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_member_deps_error function
+@rules_dart//dart/pub:pub_scc.bzl scc_member_deps_error param member_name mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_member_deps_error param planned_deps mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_member_deps_error param real_deps mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_member_deps_error param repo_name mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_members_connectivity_error function
+@rules_dart//dart/pub:pub_scc.bzl scc_members_connectivity_error param real_deps mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_members_connectivity_error param repo_name mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_planned_deps_error function
+@rules_dart//dart/pub:pub_scc.bzl scc_planned_deps_error param member_name mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_planned_deps_error param planned mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_planned_deps_error param repo_name mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_repo_name function
+@rules_dart//dart/pub:pub_scc.bzl scc_repo_name param members mandatory
+@rules_dart//dart/pub:pub_scc.bzl scc_repo_name param spoke_prefix mandatory
+@rules_dart//dart/pub:pub_scc.bzl scope_pubspec_path function
+@rules_dart//dart/pub:pub_scc.bzl scope_pubspec_path param ctx mandatory
+@rules_dart//dart/pub:pub_scc.bzl scope_pubspec_path param out mandatory
+@rules_dart//dart/pub:pub_scc.bzl scope_pubspec_path param package_name mandatory
+@rules_dart//dart/pub:pub_scc.bzl scratch_pubspec_error function
+@rules_dart//dart/pub:pub_scc.bzl scratch_pubspec_error param check mandatory
+@rules_dart//dart/pub:pub_scc.bzl split_scope_facts function
+@rules_dart//dart/pub:pub_scc.bzl split_scope_facts param facts mandatory
+@rules_dart//dart/pub:pub_scc.bzl split_scope_facts param git_pkgs mandatory
+@rules_dart//dart/pub:pub_scc.bzl split_scope_facts param hosted mandatory
+@rules_dart//dart/pub:pub_scc.bzl split_scope_facts param schema mandatory
+@rules_dart//dart/pub:pub_scc.bzl spoke_planned_deps_error function
+@rules_dart//dart/pub:pub_scc.bzl spoke_planned_deps_error param package_name mandatory
+@rules_dart//dart/pub:pub_scc.bzl spoke_planned_deps_error param planned mandatory
+@rules_dart//dart/pub:pub_scc.bzl spoke_planned_deps_error param real_deps mandatory
+@rules_dart//dart/pub:pub_scc.bzl spoke_planned_deps_error param repo_name mandatory
+@rules_dart//dart/pub:pub_scc.bzl spoke_planned_deps_error param rule_name mandatory
+@rules_dart//dart/pub:yaml.bzl lock_packages function
+@rules_dart//dart/pub:yaml.bzl lock_packages param data mandatory
+@rules_dart//dart/pub:yaml.bzl lock_packages param lock_label default="pubspec.lock"
+@rules_dart//dart/pub:yaml.bzl lock_packages_or_error function
+@rules_dart//dart/pub:yaml.bzl lock_packages_or_error param data mandatory
+@rules_dart//dart/pub:yaml.bzl lock_packages_or_error param lock_label default="pubspec.lock"
+@rules_dart//dart/pub:yaml.bzl pubspec_deps function
+@rules_dart//dart/pub:yaml.bzl pubspec_deps param data mandatory
+@rules_dart//dart/pub:yaml.bzl pubspec_environment_error function
+@rules_dart//dart/pub:yaml.bzl pubspec_environment_error param data mandatory
+@rules_dart//dart/pub:yaml.bzl pubspec_environment_error param pubspec_label default="pubspec.yaml"
+@rules_dart//dart/pub:yaml.bzl pubspec_sdk_constraint function
+@rules_dart//dart/pub:yaml.bzl pubspec_sdk_constraint param data mandatory
+@rules_dart//dart/pub:yaml.bzl yaml_to_json function
+@rules_dart//dart/pub:yaml.bzl yaml_to_json param ctx mandatory
+@rules_dart//dart/pub:yaml.bzl yaml_to_json param names default=None
+@rules_dart//dart/pub:yaml.bzl yaml_to_json param paths mandatory
+@rules_dart//dart/pub:yaml.bzl yaml_to_json_or_error function
+@rules_dart//dart/pub:yaml.bzl yaml_to_json_or_error param ctx mandatory
+@rules_dart//dart/pub:yaml.bzl yaml_to_json_or_error param names default=None
+@rules_dart//dart/pub:yaml.bzl yaml_to_json_or_error param paths mandatory
+@rules_dart//dart:analyze.bzl dart_analyze aspect
+@rules_dart//dart:defs.bzl DartCodeAssetInfo field asset_id
+@rules_dart//dart:defs.bzl DartCodeAssetInfo field dynamic_library
+@rules_dart//dart:defs.bzl DartCodeAssetInfo field files
+@rules_dart//dart:defs.bzl DartCodeAssetInfo field link_mode
+@rules_dart//dart:defs.bzl DartCodeAssetInfo field system_uri
+@rules_dart//dart:defs.bzl DartCodeAssetInfo provider
+@rules_dart//dart:defs.bzl build_runner_sdk_summary attr embedder LABEL default=None
+@rules_dart//dart:defs.bzl build_runner_sdk_summary attr runner LABEL mandatory
+@rules_dart//dart:defs.bzl build_runner_sdk_summary rule
+@rules_dart//dart:defs.bzl dart_analysis_config attr baseline LABEL default=None
+@rules_dart//dart:defs.bzl dart_analysis_config attr options LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_analysis_config rule
+@rules_dart//dart:defs.bzl dart_analysis_options attr deps LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_analysis_options attr src LABEL mandatory
+@rules_dart//dart:defs.bzl dart_analysis_options rule
+@rules_dart//dart:defs.bzl dart_analysis_test attr targets LABEL_LIST mandatory
+@rules_dart//dart:defs.bzl dart_analysis_test rule
+@rules_dart//dart:defs.bzl dart_binary function
+@rules_dart//dart:defs.bzl dart_binary param **kwargs
+@rules_dart//dart:defs.bzl dart_binary param name mandatory
+@rules_dart//dart:defs.bzl dart_build_runner function
+@rules_dart//dart:defs.bzl dart_build_runner param **kwargs
+@rules_dart//dart:defs.bzl dart_build_runner param build_runner_args default=[]
+@rules_dart//dart:defs.bzl dart_build_runner param data default=[]
+@rules_dart//dart:defs.bzl dart_build_runner param deps default=[]
+@rules_dart//dart:defs.bzl dart_build_runner param name mandatory
+@rules_dart//dart:defs.bzl dart_build_runner param outs mandatory
+@rules_dart//dart:defs.bzl dart_build_runner param pubspec default="pubspec.yaml"
+@rules_dart//dart:defs.bzl dart_build_runner param runner mandatory
+@rules_dart//dart:defs.bzl dart_build_runner param sdk_summary default=None
+@rules_dart//dart:defs.bzl dart_build_runner param srcs default=None
+@rules_dart//dart:defs.bzl dart_code_asset attr asset_id STRING mandatory
+@rules_dart//dart:defs.bzl dart_code_asset attr link_mode STRING default="dynamic_loading_bundle"
+@rules_dart//dart:defs.bzl dart_code_asset attr prebuilt LABEL default=None
+@rules_dart//dart:defs.bzl dart_code_asset attr shared_library LABEL default=None
+@rules_dart//dart:defs.bzl dart_code_asset attr system_uri STRING default=""
+@rules_dart//dart:defs.bzl dart_code_asset rule
+@rules_dart//dart:defs.bzl dart_fix attr target LABEL mandatory
+@rules_dart//dart:defs.bzl dart_fix rule
+@rules_dart//dart:defs.bzl dart_format rule
+@rules_dart//dart:defs.bzl dart_js_binary attr dart_compile_flags STRING_LIST default=[]
+@rules_dart//dart:defs.bzl dart_js_binary attr defines STRING_LIST default=[]
+@rules_dart//dart:defs.bzl dart_js_binary attr deps LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_js_binary attr identity_from_pubspec BOOLEAN default=False
+@rules_dart//dart:defs.bzl dart_js_binary attr language_version STRING default=""
+@rules_dart//dart:defs.bzl dart_js_binary attr main LABEL mandatory
+@rules_dart//dart:defs.bzl dart_js_binary attr package LABEL default=None
+@rules_dart//dart:defs.bzl dart_js_binary attr package_name STRING default=""
+@rules_dart//dart:defs.bzl dart_js_binary attr srcs LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_js_binary rule
+@rules_dart//dart:defs.bzl dart_library function
+@rules_dart//dart:defs.bzl dart_library param **kwargs
+@rules_dart//dart:defs.bzl dart_library param name mandatory
+@rules_dart//dart:defs.bzl dart_link_hook attr data_assets STRING_LIST default=[] [experimental]
+@rules_dart//dart:defs.bzl dart_link_hook attr deps LABEL_LIST default=[] [experimental]
+@rules_dart//dart:defs.bzl dart_link_hook attr recorded_uses LABEL mandatory [experimental]
+@rules_dart//dart:defs.bzl dart_link_hook rule [experimental]
+@rules_dart//dart:defs.bzl dart_package_member attr code_assets LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_package_member attr data LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_package_member attr hook_error STRING default=""
+@rules_dart//dart:defs.bzl dart_package_member attr language_version STRING default=""
+@rules_dart//dart:defs.bzl dart_package_member attr link_hook LABEL default=None
+@rules_dart//dart:defs.bzl dart_package_member attr package LABEL default=None
+@rules_dart//dart:defs.bzl dart_package_member attr package_name STRING default=""
+@rules_dart//dart:defs.bzl dart_package_member attr resources LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_package_member attr srcs LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_package_member attr version STRING default=""
+@rules_dart//dart:defs.bzl dart_package_member rule
+@rules_dart//dart:defs.bzl dart_package_metadata attr language_version STRING default=""
+@rules_dart//dart:defs.bzl dart_package_metadata attr package_name STRING mandatory
+@rules_dart//dart:defs.bzl dart_package_metadata rule
+@rules_dart//dart:defs.bzl dart_source_set attr replace_prefixes STRING_DICT default={}
+@rules_dart//dart:defs.bzl dart_source_set attr root_paths STRING_LIST default=["."]
+@rules_dart//dart:defs.bzl dart_source_set attr srcs LABEL_LIST mandatory
+@rules_dart//dart:defs.bzl dart_source_set rule
+@rules_dart//dart:defs.bzl dart_test function
+@rules_dart//dart:defs.bzl dart_test param **kwargs
+@rules_dart//dart:defs.bzl dart_test param name mandatory
+@rules_dart//dart:defs.bzl dart_wasm_binary attr dart_compile_flags STRING_LIST default=[]
+@rules_dart//dart:defs.bzl dart_wasm_binary attr defines STRING_LIST default=[]
+@rules_dart//dart:defs.bzl dart_wasm_binary attr deps LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_wasm_binary attr identity_from_pubspec BOOLEAN default=False
+@rules_dart//dart:defs.bzl dart_wasm_binary attr language_version STRING default=""
+@rules_dart//dart:defs.bzl dart_wasm_binary attr main LABEL mandatory
+@rules_dart//dart:defs.bzl dart_wasm_binary attr package LABEL default=None
+@rules_dart//dart:defs.bzl dart_wasm_binary attr package_name STRING default=""
+@rules_dart//dart:defs.bzl dart_wasm_binary attr srcs LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_wasm_binary rule
+@rules_dart//dart:extensions.bzl dart module_extension
+@rules_dart//dart:extensions.bzl dart tag toolchain
+@rules_dart//dart:extensions.bzl dart tag toolchain attr dart_version STRING mandatory
+@rules_dart//dart:extensions.bzl dart tag toolchain attr name NAME default="dart"
+@rules_dart//dart:import_check.bzl dart_import_check_aspect aspect
+@rules_dart//dart:import_check.bzl executable_import_check function
+@rules_dart//dart:import_check.bzl executable_import_check param ctx mandatory
+@rules_dart//dart:import_check.bzl executable_import_check param own_record mandatory
+@rules_dart//dart:import_check.bzl library_import_check function
+@rules_dart//dart:import_check.bzl library_import_check param ctx mandatory
+@rules_dart//dart:import_check.bzl library_import_check param refused default=None
+@rules_dart//dart:import_check.bzl library_import_check param suffix default=".import_check"
+@rules_dart//dart:import_check.bzl library_import_check param target mandatory
+@rules_dart//dart:prebuilt_tools.bzl prebuilt_dart_tool attr compile_mode STRING mandatory
+@rules_dart//dart:prebuilt_tools.bzl prebuilt_dart_tool attr sdk_version STRING mandatory
+@rules_dart//dart:prebuilt_tools.bzl prebuilt_dart_tool attr src LABEL mandatory
+@rules_dart//dart:prebuilt_tools.bzl prebuilt_dart_tool rule
+@rules_dart//dart:prebuilt_tools.bzl prebuilt_tools_table function
+@rules_dart//dart:prebuilt_tools.bzl prebuilt_tools_table param module_ctx mandatory
+@rules_dart//dart:prebuilt_tools.bzl prebuilt_tools_table param table default=Label("//dart/private:prebuilt_tools.json")
+@rules_dart//dart:project.bzl add_project_files function
+@rules_dart//dart:project.bzl add_project_files param attr mandatory
+@rules_dart//dart:project.bzl add_project_files param files mandatory
+@rules_dart//dart:project.bzl add_project_files param kwargs mandatory
+@rules_dart//dart:project.bzl project_test_files function
+@rules_dart//dart:project.bzl project_test_files param kwargs mandatory
+@rules_dart//dart:project.bzl project_test_files param project mandatory
+@rules_dart//dart:project.bzl project_test_files param rule_name mandatory
+@rules_dart//dart:project.bzl project_test_files param tree default=None
+@rules_dart//dart:project.bzl project_test_tree function
+@rules_dart//dart:project.bzl project_test_tree param config default=None
+@rules_dart//dart:providers.bzl DartAnalysisOptionsInfo field file
+@rules_dart//dart:providers.bzl DartAnalysisOptionsInfo field packages
+@rules_dart//dart:providers.bzl DartAnalysisOptionsInfo field transitive_resources
+@rules_dart//dart:providers.bzl DartAnalysisOptionsInfo field transitive_srcs
+@rules_dart//dart:providers.bzl DartAnalysisOptionsInfo provider
+@rules_dart//dart:providers.bzl DartAnalyzableInfo field dart_info
+@rules_dart//dart:providers.bzl DartAnalyzableInfo field package_srcs
+@rules_dart//dart:providers.bzl DartAnalyzableInfo field srcs
+@rules_dart//dart:providers.bzl DartAnalyzableInfo provider
+@rules_dart//dart:providers.bzl DartCodeAssetInfo field asset_id
+@rules_dart//dart:providers.bzl DartCodeAssetInfo field dynamic_library
+@rules_dart//dart:providers.bzl DartCodeAssetInfo field files
+@rules_dart//dart:providers.bzl DartCodeAssetInfo field link_mode
+@rules_dart//dart:providers.bzl DartCodeAssetInfo field system_uri
+@rules_dart//dart:providers.bzl DartCodeAssetInfo provider
+@rules_dart//dart:providers.bzl DartCompileInfo field compile_mode
+@rules_dart//dart:providers.bzl DartCompileInfo field executable
+@rules_dart//dart:providers.bzl DartCompileInfo field sdk_version
+@rules_dart//dart:providers.bzl DartCompileInfo provider
+@rules_dart//dart:providers.bzl DartDataAssetInfo field assets
+@rules_dart//dart:providers.bzl DartDataAssetInfo provider
+@rules_dart//dart:providers.bzl DartImportCheckInfo field stamps
+@rules_dart//dart:providers.bzl DartImportCheckInfo provider
+@rules_dart//dart:providers.bzl DartInfo field closure_facts
+@rules_dart//dart:providers.bzl DartInfo field lib_root
+@rules_dart//dart:providers.bzl DartInfo field owned_packages
+@rules_dart//dart:providers.bzl DartInfo field package_files
+@rules_dart//dart:providers.bzl DartInfo field package_name
+@rules_dart//dart:providers.bzl DartInfo field transitive_native_assets
+@rules_dart//dart:providers.bzl DartInfo field transitive_package_files
+@rules_dart//dart:providers.bzl DartInfo field transitive_packages
+@rules_dart//dart:providers.bzl DartInfo field transitive_resources
+@rules_dart//dart:providers.bzl DartInfo field transitive_srcs
+@rules_dart//dart:providers.bzl DartInfo provider
+@rules_dart//dart:providers.bzl DartKernelInfo field base_dill
+@rules_dart//dart:providers.bzl DartKernelInfo field base_keys
+@rules_dart//dart:providers.bzl DartKernelInfo field base_kmods
+@rules_dart//dart:providers.bzl DartKernelInfo field closure_excluded
+@rules_dart//dart:providers.bzl DartKernelInfo field cross_pkg_srcs
+@rules_dart//dart:providers.bzl DartKernelInfo field edges [experimental]
+@rules_dart//dart:providers.bzl DartKernelInfo field kmod
+@rules_dart//dart:providers.bzl DartKernelInfo field koutline
+@rules_dart//dart:providers.bzl DartKernelInfo field library_digests
+@rules_dart//dart:providers.bzl DartKernelInfo field modular
+@rules_dart//dart:providers.bzl DartKernelInfo field not_modular
+@rules_dart//dart:providers.bzl DartKernelInfo field outline_inputs
+@rules_dart//dart:providers.bzl DartKernelInfo field owned [experimental]
+@rules_dart//dart:providers.bzl DartKernelInfo field static_outlines
+@rules_dart//dart:providers.bzl DartKernelInfo field transitive_kmods
+@rules_dart//dart:providers.bzl DartKernelInfo field transitive_koutlines
+@rules_dart//dart:providers.bzl DartKernelInfo field unseeded_base_kmods
+@rules_dart//dart:providers.bzl DartKernelInfo provider
+@rules_dart//dart:providers.bzl DartPackageConfigInfo field file
+@rules_dart//dart:providers.bzl DartPackageConfigInfo provider
+@rules_dart//dart:providers.bzl DartPackageInfo field hook_error
+@rules_dart//dart:providers.bzl DartPackageInfo field hooks
+@rules_dart//dart:providers.bzl DartPackageInfo field language_version
+@rules_dart//dart:providers.bzl DartPackageInfo field lib_root
+@rules_dart//dart:providers.bzl DartPackageInfo field link_hook
+@rules_dart//dart:providers.bzl DartPackageInfo field native_assets
+@rules_dart//dart:providers.bzl DartPackageInfo field package_name
+@rules_dart//dart:providers.bzl DartPackageInfo field version
+@rules_dart//dart:providers.bzl DartPackageInfo provider
+@rules_dart//dart:providers.bzl DartPackageMetadataInfo field language_version
+@rules_dart//dart:providers.bzl DartPackageMetadataInfo field package_name
+@rules_dart//dart:providers.bzl DartPackageMetadataInfo provider
+@rules_dart//dart:providers.bzl DartRecordedUsesInfo field file
+@rules_dart//dart:providers.bzl DartRecordedUsesInfo field kind
+@rules_dart//dart:providers.bzl DartRecordedUsesInfo provider
+@rules_dart//dart:providers.bzl DartTestRunnerInfo field runner
+@rules_dart//dart:providers.bzl DartTestRunnerInfo field sdk_version
+@rules_dart//dart:providers.bzl DartTestRunnerInfo provider
+@rules_dart//dart:providers.bzl DartTestRunnerSnapshotInfo field snapshot
+@rules_dart//dart:providers.bzl DartTestRunnerSnapshotInfo provider
+@rules_dart//dart:repositories.bzl dart_cross_repositories attr dart_version STRING mandatory
+@rules_dart//dart:repositories.bzl dart_cross_repositories attr host_platform STRING mandatory
+@rules_dart//dart:repositories.bzl dart_cross_repositories attr target_platform STRING mandatory
+@rules_dart//dart:repositories.bzl dart_cross_repositories repository_rule
+@rules_dart//dart:repositories.bzl dart_register_toolchains function
+@rules_dart//dart:repositories.bzl dart_register_toolchains param **kwargs
+@rules_dart//dart:repositories.bzl dart_register_toolchains param name mandatory
+@rules_dart//dart:repositories.bzl dart_register_toolchains param prebuilt_tools_repos default={}
+@rules_dart//dart:repositories.bzl dart_repositories attr cross_repo_prefix STRING default=""
+@rules_dart//dart:repositories.bzl dart_repositories attr dart_version STRING mandatory
+@rules_dart//dart:repositories.bzl dart_repositories attr platform STRING mandatory
+@rules_dart//dart:repositories.bzl dart_repositories attr prebuilt_tools_repo STRING default=""
+@rules_dart//dart:repositories.bzl dart_repositories repository_rule
+@rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains function
+@rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param cross_targets default=()
+@rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param dart mandatory
+@rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param prebuilt_tools default=None
+@rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param prefix default=""
+@rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param sdk_root_name default="sdk_root"
+@rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param version mandatory
+@rules_dart//dart:toolchain.bzl DartSdkInfo field analyze_files
+@rules_dart//dart:toolchain.bzl DartSdkInfo field compile_files
+@rules_dart//dart:toolchain.bzl DartSdkInfo field cross_dartaotruntime
+@rules_dart//dart:toolchain.bzl DartSdkInfo field cross_gen_snapshot
+@rules_dart//dart:toolchain.bzl DartSdkInfo field dart
+@rules_dart//dart:toolchain.bzl DartSdkInfo field kernel_module_files
+@rules_dart//dart:toolchain.bzl DartSdkInfo field module_compiler
+@rules_dart//dart:toolchain.bzl DartSdkInfo field patched_gen_kernel
+@rules_dart//dart:toolchain.bzl DartSdkInfo field prebuilt_tools
+@rules_dart//dart:toolchain.bzl DartSdkInfo field runtime_files
+@rules_dart//dart:toolchain.bzl DartSdkInfo field sdk_root
+@rules_dart//dart:toolchain.bzl DartSdkInfo field target_arch
+@rules_dart//dart:toolchain.bzl DartSdkInfo field target_os
+@rules_dart//dart:toolchain.bzl DartSdkInfo field tool_files
+@rules_dart//dart:toolchain.bzl DartSdkInfo field version
+@rules_dart//dart:toolchain.bzl DartSdkInfo provider
+@rules_dart//dart:toolchain.bzl dart_toolchain attr analyze_files LABEL default=None
+@rules_dart//dart:toolchain.bzl dart_toolchain attr compile_files LABEL default=None
+@rules_dart//dart:toolchain.bzl dart_toolchain attr cross_dartaotruntime LABEL default=None
+@rules_dart//dart:toolchain.bzl dart_toolchain attr cross_gen_snapshot LABEL default=None
+@rules_dart//dart:toolchain.bzl dart_toolchain attr dart LABEL mandatory
+@rules_dart//dart:toolchain.bzl dart_toolchain attr module_compiler LABEL default=None
+@rules_dart//dart:toolchain.bzl dart_toolchain attr prebuilt_tools LABEL_DICT_UNARY default={}
+@rules_dart//dart:toolchain.bzl dart_toolchain attr runtime_files LABEL default=None
+@rules_dart//dart:toolchain.bzl dart_toolchain attr sdk_root LABEL mandatory
+@rules_dart//dart:toolchain.bzl dart_toolchain attr target_arch STRING default=""
+@rules_dart//dart:toolchain.bzl dart_toolchain attr target_os STRING default=""
+@rules_dart//dart:toolchain.bzl dart_toolchain attr version STRING mandatory
+@rules_dart//dart:toolchain.bzl dart_toolchain rule
+@rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains function
+@rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param cross_targets default=()
+@rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param dart mandatory
+@rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param prebuilt_tools default=None
+@rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param prefix default=""
+@rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param sdk_root_name default="sdk_root"
+@rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param version mandatory
+@rules_dart//dart:toolchain.bzl module_compiler_sources attr packages STRING_DICT mandatory
+@rules_dart//dart:toolchain.bzl module_compiler_sources attr revision STRING mandatory
+@rules_dart//dart:toolchain.bzl module_compiler_sources attr srcs LABEL_LIST mandatory
+@rules_dart//dart:toolchain.bzl module_compiler_sources rule
+@rules_dart//dart:utils.bzl DartDefinesInfo field flagfile
+@rules_dart//dart:utils.bzl DartDefinesInfo provider
+@rules_dart//dart:utils.bzl DartKernelInfo field base_dill
+@rules_dart//dart:utils.bzl DartKernelInfo field base_keys
+@rules_dart//dart:utils.bzl DartKernelInfo field base_kmods
+@rules_dart//dart:utils.bzl DartKernelInfo field closure_excluded
+@rules_dart//dart:utils.bzl DartKernelInfo field cross_pkg_srcs
+@rules_dart//dart:utils.bzl DartKernelInfo field edges [experimental]
+@rules_dart//dart:utils.bzl DartKernelInfo field kmod
+@rules_dart//dart:utils.bzl DartKernelInfo field koutline
+@rules_dart//dart:utils.bzl DartKernelInfo field library_digests
+@rules_dart//dart:utils.bzl DartKernelInfo field modular
+@rules_dart//dart:utils.bzl DartKernelInfo field not_modular
+@rules_dart//dart:utils.bzl DartKernelInfo field outline_inputs
+@rules_dart//dart:utils.bzl DartKernelInfo field owned [experimental]
+@rules_dart//dart:utils.bzl DartKernelInfo field static_outlines
+@rules_dart//dart:utils.bzl DartKernelInfo field transitive_kmods
+@rules_dart//dart:utils.bzl DartKernelInfo field transitive_koutlines
+@rules_dart//dart:utils.bzl DartKernelInfo field unseeded_base_kmods
+@rules_dart//dart:utils.bzl DartKernelInfo provider
+@rules_dart//dart:utils.bzl add_library_digest_args function
+@rules_dart//dart:utils.bzl add_library_digest_args param args mandatory
+@rules_dart//dart:utils.bzl add_library_digest_args param dep_digests mandatory
+@rules_dart//dart:utils.bzl add_library_digest_args param library_digests mandatory
+@rules_dart//dart:utils.bzl add_module_source_args function
+@rules_dart//dart:utils.bzl add_module_source_args param args mandatory
+@rules_dart//dart:utils.bzl add_module_source_args param own_files mandatory
+@rules_dart//dart:utils.bzl add_module_source_args param sources mandatory
+@rules_dart//dart:utils.bzl add_package_records function
+@rules_dart//dart:utils.bzl add_package_records param args mandatory
+@rules_dart//dart:utils.bzl add_package_records param packages mandatory
+@rules_dart//dart:utils.bzl canonical_dart_defines function
+@rules_dart//dart:utils.bzl canonical_dart_defines param defines mandatory
+@rules_dart//dart:utils.bzl collect_native_assets function
+@rules_dart//dart:utils.bzl collect_native_assets param deps mandatory
+@rules_dart//dart:utils.bzl collect_packages function
+@rules_dart//dart:utils.bzl collect_packages param deps mandatory
+@rules_dart//dart:utils.bzl collect_transitive_resources function
+@rules_dart//dart:utils.bzl collect_transitive_resources param deps mandatory
+@rules_dart//dart:utils.bzl collect_transitive_srcs function
+@rules_dart//dart:utils.bzl collect_transitive_srcs param deps mandatory
+@rules_dart//dart:utils.bzl colocate_entrypoint function
+@rules_dart//dart:utils.bzl colocate_entrypoint param ctx mandatory
+@rules_dart//dart:utils.bzl colocate_entrypoint param main mandatory
+@rules_dart//dart:utils.bzl colocate_entrypoint param own_srcs mandatory
+@rules_dart//dart:utils.bzl colocate_packages function
+@rules_dart//dart:utils.bzl colocate_packages param all_srcs mandatory
+@rules_dart//dart:utils.bzl colocate_packages param ctx mandatory
+@rules_dart//dart:utils.bzl colocate_packages param members default={}
+@rules_dart//dart:utils.bzl colocate_packages param packages mandatory
+@rules_dart//dart:utils.bzl dart_analyzable_info function
+@rules_dart//dart:utils.bzl dart_analyzable_info param deps default=[]
+@rules_dart//dart:utils.bzl dart_analyzable_info param srcs default=[]
+@rules_dart//dart:utils.bzl dart_analyzable_info_with_package function
+@rules_dart//dart:utils.bzl dart_analyzable_info_with_package param code_assets default=[]
+@rules_dart//dart:utils.bzl dart_analyzable_info_with_package param deps default=[]
+@rules_dart//dart:utils.bzl dart_analyzable_info_with_package param label mandatory
+@rules_dart//dart:utils.bzl dart_analyzable_info_with_package param package mandatory
+@rules_dart//dart:utils.bzl dart_analyzable_info_with_package param package_srcs default=[]
+@rules_dart//dart:utils.bzl dart_analyzable_info_with_package param resources default=[]
+@rules_dart//dart:utils.bzl dart_analyzable_info_with_package param srcs default=[]
+@rules_dart//dart:utils.bzl dart_info function
+@rules_dart//dart:utils.bzl dart_info param code_assets default=[]
+@rules_dart//dart:utils.bzl dart_info param deps default=[]
+@rules_dart//dart:utils.bzl dart_info param hooks default=None
+@rules_dart//dart:utils.bzl dart_info param label mandatory
+@rules_dart//dart:utils.bzl dart_info param link_hook default=None
+@rules_dart//dart:utils.bzl dart_info param package mandatory
+@rules_dart//dart:utils.bzl dart_info param resources default=[]
+@rules_dart//dart:utils.bzl dart_info param srcs default=[]
+@rules_dart//dart:utils.bzl dart_info_multi function
+@rules_dart//dart:utils.bzl dart_info_multi param deps default=[]
+@rules_dart//dart:utils.bzl dart_info_multi param label mandatory
+@rules_dart//dart:utils.bzl dart_info_multi param package_files default=[]
+@rules_dart//dart:utils.bzl dart_info_multi param records mandatory
+@rules_dart//dart:utils.bzl dart_info_multi param resources default=[]
+@rules_dart//dart:utils.bzl dart_info_multi param srcs default=[]
+@rules_dart//dart:utils.bzl dart_info_no_package function
+@rules_dart//dart:utils.bzl dart_info_no_package param deps default=[]
+@rules_dart//dart:utils.bzl dart_kernel_module_aspect aspect
+@rules_dart//dart:utils.bzl dart_kernel_module_aspect attr compile_mode STRING default="kernel"
+@rules_dart//dart:utils.bzl dart_kernel_module_aspect attr link_modules BOOLEAN default=True
+@rules_dart//dart:utils.bzl dart_kernel_module_aspect attr modular_kernel BOOLEAN default=True
+@rules_dart//dart:utils.bzl dart_link_hook_actions function
+@rules_dart//dart:utils.bzl dart_link_hook_actions param ctx mandatory
+@rules_dart//dart:utils.bzl dart_link_hook_actions param data_asset_ids mandatory
+@rules_dart//dart:utils.bzl dart_link_hook_actions param deps mandatory
+@rules_dart//dart:utils.bzl dart_link_hook_actions param name mandatory
+@rules_dart//dart:utils.bzl dart_link_hook_actions param recorded_uses mandatory
+@rules_dart//dart:utils.bzl dart_link_hook_actions param runner mandatory
+@rules_dart//dart:utils.bzl dart_link_hook_actions param sdk mandatory
+@rules_dart//dart:utils.bzl dart_package_identity function
+@rules_dart//dart:utils.bzl dart_package_identity param language_version mandatory
+@rules_dart//dart:utils.bzl dart_package_identity param lib_root mandatory
+@rules_dart//dart:utils.bzl dart_package_identity param package_files default=[]
+@rules_dart//dart:utils.bzl dart_package_identity param package_name mandatory
+@rules_dart//dart:utils.bzl dart_package_identity param version default=""
+@rules_dart//dart:utils.bzl dart_test_kernel attr code_assets LABEL_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_kernel attr code_assets_from_deps BOOLEAN default=True
+@rules_dart//dart:utils.bzl dart_test_kernel attr defines STRING_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_kernel attr deps LABEL_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_kernel attr identity_from_pubspec BOOLEAN default=False
+@rules_dart//dart:utils.bzl dart_test_kernel attr language_version STRING default=""
+@rules_dart//dart:utils.bzl dart_test_kernel attr main LABEL mandatory
+@rules_dart//dart:utils.bzl dart_test_kernel attr package LABEL default=None
+@rules_dart//dart:utils.bzl dart_test_kernel attr package_name STRING default=""
+@rules_dart//dart:utils.bzl dart_test_kernel attr srcs LABEL_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_kernel rule
+@rules_dart//dart:utils.bzl dart_test_package attr library LABEL mandatory
+@rules_dart//dart:utils.bzl dart_test_package attr runner LABEL mandatory
+@rules_dart//dart:utils.bzl dart_test_package attr snapshot LABEL default=None
+@rules_dart//dart:utils.bzl dart_test_package rule
+@rules_dart//dart:utils.bzl dart_test_runner_main rule
+@rules_dart//dart:utils.bzl dart_test_runner_snapshot attr runner LABEL mandatory
+@rules_dart//dart:utils.bzl dart_test_runner_snapshot attr training LABEL mandatory
+@rules_dart//dart:utils.bzl dart_test_runner_snapshot rule
+@rules_dart//dart:utils.bzl declare_hooks function
+@rules_dart//dart:utils.bzl declare_hooks param ctx mandatory
+@rules_dart//dart:utils.bzl declare_hooks param own_resources mandatory
+@rules_dart//dart:utils.bzl declare_hooks param own_srcs mandatory
+@rules_dart//dart:utils.bzl declare_library_digests function
+@rules_dart//dart:utils.bzl declare_library_digests param ctx mandatory
+@rules_dart//dart:utils.bzl declare_library_digests param koutline mandatory
+@rules_dart//dart:utils.bzl declare_library_digests param name mandatory
+@rules_dart//dart:utils.bzl declare_library_digests param srcs mandatory
+@rules_dart//dart:utils.bzl dep_kernels_or_none function
+@rules_dart//dart:utils.bzl dep_kernels_or_none param deps mandatory
+@rules_dart//dart:utils.bzl dep_library_digests function
+@rules_dart//dart:utils.bzl dep_library_digests param dep_kernels mandatory
+@rules_dart//dart:utils.bzl derive_lib_root function
+@rules_dart//dart:utils.bzl derive_lib_root param label_package mandatory
+@rules_dart//dart:utils.bzl derive_lib_root param workspace_root mandatory
+@rules_dart//dart:utils.bzl derive_package_name function
+@rules_dart//dart:utils.bzl derive_package_name param label_name mandatory
+@rules_dart//dart:utils.bzl derive_package_name param label_package mandatory
+@rules_dart//dart:utils.bzl derive_package_name param package_name_attr mandatory
+@rules_dart//dart:utils.bzl duplicated_source function
+@rules_dart//dart:utils.bzl duplicated_source param edges mandatory
+@rules_dart//dart:utils.bzl duplicated_source param own_paths mandatory
+@rules_dart//dart:utils.bzl duplicated_source param owned mandatory
+@rules_dart//dart:utils.bzl duplicated_source_message function
+@rules_dart//dart:utils.bzl duplicated_source_message param found mandatory
+@rules_dart//dart:utils.bzl duplicated_source_message param main default=None
+@rules_dart//dart:utils.bzl duplicated_source_message param program mandatory
+@rules_dart//dart:utils.bzl duplicated_source_owners function
+@rules_dart//dart:utils.bzl duplicated_source_owners param edges mandatory
+@rules_dart//dart:utils.bzl duplicated_source_owners param own_paths mandatory
+@rules_dart//dart:utils.bzl duplicated_source_owners param owned mandatory
+@rules_dart//dart:utils.bzl entry_point_library function
+@rules_dart//dart:utils.bzl entry_point_library param deps mandatory
+@rules_dart//dart:utils.bzl entry_point_library param main mandatory
+@rules_dart//dart:utils.bzl entry_source_uri function
+@rules_dart//dart:utils.bzl entry_source_uri param scheme default="org-dartlang-root"
+@rules_dart//dart:utils.bzl entry_source_uri param short_path mandatory
+@rules_dart//dart:utils.bzl entry_sources function
+@rules_dart//dart:utils.bzl entry_sources param files mandatory
+@rules_dart//dart:utils.bzl entry_sources param scheme default="org-dartlang-root"
+@rules_dart//dart:utils.bzl entry_sources_from_library function
+@rules_dart//dart:utils.bzl entry_sources_from_library param entry_point mandatory
+@rules_dart//dart:utils.bzl entry_sources_from_library param sources mandatory
+@rules_dart//dart:utils.bzl executable_dart_defines function
+@rules_dart//dart:utils.bzl executable_dart_defines param ctx mandatory
+@rules_dart//dart:utils.bzl executable_defines_settings function
+@rules_dart//dart:utils.bzl executable_defines_settings param defines default=[]
+@rules_dart//dart:utils.bzl executable_defines_settings param defines_file default=None
+@rules_dart//dart:utils.bzl find_kernel_module_tools function
+@rules_dart//dart:utils.bzl find_kernel_module_tools param dart_sdk_info mandatory
+@rules_dart//dart:utils.bzl first_per_package function
+@rules_dart//dart:utils.bzl first_per_package param records mandatory
+@rules_dart//dart:utils.bzl generate_package_config function
+@rules_dart//dart:utils.bzl generate_package_config param all_srcs mandatory
+@rules_dart//dart:utils.bzl generate_package_config param config_file mandatory
+@rules_dart//dart:utils.bzl generate_package_config param packages mandatory
+@rules_dart//dart:utils.bzl generate_package_config param roots default={}
+@rules_dart//dart:utils.bzl generate_package_config_content function
+@rules_dart//dart:utils.bzl generate_package_config_content param packages mandatory
+@rules_dart//dart:utils.bzl generate_package_config_content param prefix mandatory
+@rules_dart//dart:utils.bzl generate_stable_package_config function
+@rules_dart//dart:utils.bzl generate_stable_package_config param all_srcs mandatory
+@rules_dart//dart:utils.bzl generate_stable_package_config param packages mandatory
+@rules_dart//dart:utils.bzl generate_stable_package_config param roots default=None
+@rules_dart//dart:utils.bzl generate_stable_package_config param scheme default="org-dartlang-root"
+@rules_dart//dart:utils.bzl global_dart_defines function
+@rules_dart//dart:utils.bzl global_dart_defines param ctx mandatory
+@rules_dart//dart:utils.bzl has_cross_pkg_cycle function
+@rules_dart//dart:utils.bzl has_cross_pkg_cycle param dep_packages mandatory
+@rules_dart//dart:utils.bzl has_cross_pkg_cycle param edges default=[]
+@rules_dart//dart:utils.bzl has_cross_pkg_cycle param is_executable default=False
+@rules_dart//dart:utils.bzl has_cross_pkg_cycle param non_standalone default=False
+@rules_dart//dart:utils.bzl has_cross_pkg_cycle param own_package mandatory
+@rules_dart//dart:utils.bzl has_cross_pkg_cycle param owned default=[]
+@rules_dart//dart:utils.bzl has_cross_pkg_cycle param packages default=[]
+@rules_dart//dart:utils.bzl hook_errors function
+@rules_dart//dart:utils.bzl hook_errors param label mandatory
+@rules_dart//dart:utils.bzl hook_errors param packages mandatory
+@rules_dart//dart:utils.bzl hook_target function
+@rules_dart//dart:utils.bzl hook_target param ctx mandatory
+@rules_dart//dart:utils.bzl kernel_compile_settings function
+@rules_dart//dart:utils.bzl kernel_compile_settings param extra_frontend_flags default=[]
+@rules_dart//dart:utils.bzl kernel_compile_settings param platform_dill default=None
+@rules_dart//dart:utils.bzl kernel_compile_settings param product default=True
+@rules_dart//dart:utils.bzl kernel_compile_settings param scheme default="org-dartlang-root"
+@rules_dart//dart:utils.bzl kernel_compile_settings param target default="vm"
+@rules_dart//dart:utils.bzl kernel_keep_args function
+@rules_dart//dart:utils.bzl kernel_keep_args param mnemonic mandatory
+@rules_dart//dart:utils.bzl kernel_link_action function
+@rules_dart//dart:utils.bzl kernel_link_action param base_keys default=None
+@rules_dart//dart:utils.bzl kernel_link_action param ctx mandatory
+@rules_dart//dart:utils.bzl kernel_link_action param dep_kmods mandatory
+@rules_dart//dart:utils.bzl kernel_link_action param entry default=None
+@rules_dart//dart:utils.bzl kernel_link_action param output default=None
+@rules_dart//dart:utils.bzl kernel_link_action param platform_dill default=None
+@rules_dart//dart:utils.bzl kernel_link_action param seed_modules default=[]
+@rules_dart//dart:utils.bzl kernel_link_action param write_keys default=None
+@rules_dart//dart:utils.bzl kernel_mnemonic function
+@rules_dart//dart:utils.bzl kernel_mnemonic param sources mandatory
+@rules_dart//dart:utils.bzl kernel_module_action function
+@rules_dart//dart:utils.bzl kernel_module_action param compile mandatory
+@rules_dart//dart:utils.bzl kernel_module_action param ctx mandatory
+@rules_dart//dart:utils.bzl kernel_module_action param inputs mandatory
+@rules_dart//dart:utils.bzl kernel_module_action param options mandatory
+@rules_dart//dart:utils.bzl kernel_module_action param outputs mandatory
+@rules_dart//dart:utils.bzl kernel_module_action param tools mandatory
+@rules_dart//dart:utils.bzl kernel_module_inputs function
+@rules_dart//dart:utils.bzl kernel_module_inputs param dep_kmods mandatory
+@rules_dart//dart:utils.bzl kernel_module_inputs param dep_library_digests default=()
+@rules_dart//dart:utils.bzl kernel_module_inputs param extra_inputs default=None
+@rules_dart//dart:utils.bzl kernel_module_inputs param packages mandatory
+@rules_dart//dart:utils.bzl kernel_module_inputs param sources mandatory
+@rules_dart//dart:utils.bzl kernel_module_options function
+@rules_dart//dart:utils.bzl kernel_module_options param check_imports default=False
+@rules_dart//dart:utils.bzl kernel_module_options param define_file default=None
+@rules_dart//dart:utils.bzl kernel_module_options param defines mandatory
+@rules_dart//dart:utils.bzl kernel_module_options param direct_packages default=()
+@rules_dart//dart:utils.bzl kernel_module_options param droppable mandatory
+@rules_dart//dart:utils.bzl kernel_module_options param native_assets default=None
+@rules_dart//dart:utils.bzl kernel_module_options param own_packages default=()
+@rules_dart//dart:utils.bzl kernel_module_options param refused_libraries default=()
+@rules_dart//dart:utils.bzl kernel_module_options param target_label default=None
+@rules_dart//dart:utils.bzl kernel_module_outputs function
+@rules_dart//dart:utils.bzl kernel_module_outputs param closed_outline default=False
+@rules_dart//dart:utils.bzl kernel_module_outputs param koutline default=None
+@rules_dart//dart:utils.bzl kernel_module_outputs param library_digests default=None
+@rules_dart//dart:utils.bzl kernel_module_outputs param output mandatory
+@rules_dart//dart:utils.bzl kernel_module_outputs param unused_inputs default=False
+@rules_dart//dart:utils.bzl kernel_package_config function
+@rules_dart//dart:utils.bzl kernel_package_config param packages mandatory
+@rules_dart//dart:utils.bzl kernel_package_config param scheme default="org-dartlang-root"
+@rules_dart//dart:utils.bzl kernel_packages_consistent function
+@rules_dart//dart:utils.bzl kernel_packages_consistent param records mandatory
+@rules_dart//dart:utils.bzl kernel_tools_for function
+@rules_dart//dart:utils.bzl kernel_tools_for param ctx mandatory
+@rules_dart//dart:utils.bzl kernel_uri function
+@rules_dart//dart:utils.bzl kernel_uri param path mandatory
+@rules_dart//dart:utils.bzl library_kernel_info function
+@rules_dart//dart:utils.bzl library_kernel_info param compile mandatory
+@rules_dart//dart:utils.bzl library_kernel_info param ctx mandatory
+@rules_dart//dart:utils.bzl library_kernel_info param library mandatory
+@rules_dart//dart:utils.bzl library_kernel_info param options mandatory
+@rules_dart//dart:utils.bzl library_kernel_options function
+@rules_dart//dart:utils.bzl library_kernel_options param non_standalone default=False
+@rules_dart//dart:utils.bzl library_kernel_options param opaque mandatory
+@rules_dart//dart:utils.bzl library_kernel_options param rule_deps default=None
+@rules_dart//dart:utils.bzl library_kernel_options param unused_inputs default=False
+@rules_dart//dart:utils.bzl library_kernel_sources function
+@rules_dart//dart:utils.bzl library_kernel_sources param lib_root mandatory
+@rules_dart//dart:utils.bzl library_kernel_sources param own_record default=None
+@rules_dart//dart:utils.bzl library_kernel_sources param own_records default=None
+@rules_dart//dart:utils.bzl library_kernel_sources param own_srcs mandatory
+@rules_dart//dart:utils.bzl library_kernel_sources param package_name mandatory
+@rules_dart//dart:utils.bzl library_module_source function
+@rules_dart//dart:utils.bzl library_module_source param f mandatory
+@rules_dart//dart:utils.bzl library_module_source param lib_root mandatory
+@rules_dart//dart:utils.bzl library_module_source param package_name mandatory
+@rules_dart//dart:utils.bzl library_source_uri function
+@rules_dart//dart:utils.bzl library_source_uri param lib_root mandatory
+@rules_dart//dart:utils.bzl library_source_uri param package_name mandatory
+@rules_dart//dart:utils.bzl library_source_uri param short_path mandatory
+@rules_dart//dart:utils.bzl link_hook_runner_attr function
+@rules_dart//dart:utils.bzl modular_executable_kernel function
+@rules_dart//dart:utils.bzl modular_executable_kernel param compile mandatory
+@rules_dart//dart:utils.bzl modular_executable_kernel param ctx mandatory
+@rules_dart//dart:utils.bzl modular_executable_kernel param dep_kernels mandatory
+@rules_dart//dart:utils.bzl modular_executable_kernel param link mandatory
+@rules_dart//dart:utils.bzl modular_executable_kernel param native_assets default=None
+@rules_dart//dart:utils.bzl modular_executable_kernel param output mandatory
+@rules_dart//dart:utils.bzl modular_executable_kernel param own_defines default=[]
+@rules_dart//dart:utils.bzl modular_executable_kernel param packages mandatory
+@rules_dart//dart:utils.bzl modular_executable_kernel param sources mandatory
+@rules_dart//dart:utils.bzl modular_executable_kernel param tools mandatory
+@rules_dart//dart:utils.bzl modular_executable_tools function
+@rules_dart//dart:utils.bzl modular_executable_tools param aot_link default=False
+@rules_dart//dart:utils.bzl modular_executable_tools param closure default=None
+@rules_dart//dart:utils.bzl modular_executable_tools param compile_flags default=[]
+@rules_dart//dart:utils.bzl modular_executable_tools param ctx mandatory
+@rules_dart//dart:utils.bzl modular_executable_tools param kernel_mode mandatory
+@rules_dart//dart:utils.bzl modular_executable_tools param own_defines default=[]
+@rules_dart//dart:utils.bzl modular_executable_tools param own_files mandatory
+@rules_dart//dart:utils.bzl modular_executable_tools param own_record mandatory
+@rules_dart//dart:utils.bzl modular_executable_tools param resolved_assets default=[]
+@rules_dart//dart:utils.bzl modular_executable_tools param target_sdk default=None
+@rules_dart//dart:utils.bzl multi_root_uri function
+@rules_dart//dart:utils.bzl multi_root_uri param scheme default="org-dartlang-root"
+@rules_dart//dart:utils.bzl multi_root_uri param short_path mandatory
+@rules_dart//dart:utils.bzl native_assets_manifest function
+@rules_dart//dart:utils.bzl native_assets_manifest param assets mandatory
+@rules_dart//dart:utils.bzl native_assets_manifest param bundle default=True
+@rules_dart//dart:utils.bzl native_assets_manifest param bundle_path default=None
+@rules_dart//dart:utils.bzl native_assets_manifest param ctx mandatory
+@rules_dart//dart:utils.bzl native_assets_manifest param format default="dart"
+@rules_dart//dart:utils.bzl native_assets_manifest param lib_dir default=""
+@rules_dart//dart:utils.bzl native_assets_manifest param name mandatory
+@rules_dart//dart:utils.bzl native_assets_manifest param relative_to default=None
+@rules_dart//dart:utils.bzl native_assets_manifest param runfiles_prefix default=""
+@rules_dart//dart:utils.bzl native_assets_manifest param style default="relative"
+@rules_dart//dart:utils.bzl native_assets_manifest param target mandatory
+@rules_dart//dart:utils.bzl no_kernel_module function
+@rules_dart//dart:utils.bzl no_kernel_module param reason default=None
+@rules_dart//dart:utils.bzl owned_package_records function
+@rules_dart//dart:utils.bzl owned_package_records param info mandatory
+@rules_dart//dart:utils.bzl package_of_source function
+@rules_dart//dart:utils.bzl package_of_source param packages mandatory
+@rules_dart//dart:utils.bzl package_of_source param short_path mandatory
+@rules_dart//dart:utils.bzl parse_data_asset_ids function
+@rules_dart//dart:utils.bzl parse_data_asset_ids param ids mandatory
+@rules_dart//dart:utils.bzl parse_data_asset_ids param label mandatory
+@rules_dart//dart:utils.bzl pinned_download function
+@rules_dart//dart:utils.bzl pinned_download param **kwargs
+@rules_dart//dart:utils.bzl pinned_download param ctx mandatory
+@rules_dart//dart:utils.bzl pinned_download param sha256 mandatory
+@rules_dart//dart:utils.bzl pinned_download_and_extract function
+@rules_dart//dart:utils.bzl pinned_download_and_extract param **kwargs
+@rules_dart//dart:utils.bzl pinned_download_and_extract param ctx mandatory
+@rules_dart//dart:utils.bzl pinned_download_and_extract param sha256 mandatory
+@rules_dart//dart:utils.bzl register_hook_actions function
+@rules_dart//dart:utils.bzl register_hook_actions param ctx mandatory
+@rules_dart//dart:utils.bzl register_hook_actions param dep_infos mandatory
+@rules_dart//dart:utils.bzl register_hook_actions param hooks mandatory
+@rules_dart//dart:utils.bzl register_hook_actions param package mandatory
+@rules_dart//dart:utils.bzl runfiles_path function
+@rules_dart//dart:utils.bzl runfiles_path param f mandatory
+@rules_dart//dart:utils.bzl runfiles_path param workspace_name mandatory
+@rules_dart//dart:utils.bzl shared_source_scan_needed function
+@rules_dart//dart:utils.bzl shared_source_scan_needed param dep_infos mandatory
+@rules_dart//dart:utils.bzl shared_source_scan_needed param own_paths mandatory
+@rules_dart//dart:utils.bzl stable_entry_path function
+@rules_dart//dart:utils.bzl stable_entry_path param ctx mandatory
+@rules_dart//dart:utils.bzl stable_entry_path param exec_path mandatory
+@rules_dart//dart:utils.bzl stable_path function
+@rules_dart//dart:utils.bzl stable_path param path mandatory
+
+flag @rules_dart//dart:analysis_config label_flag default="//dart/private:empty_analysis_config"
+flag @rules_dart//dart:analyzer_split_summaries bool_flag default=False
+flag @rules_dart//dart:analyzer_summaries bool_flag default=True
+flag @rules_dart//dart:analyzer_summary_tool label_flag default="//dart/private/tools:analyzer_summary"
+flag @rules_dart//dart:auto_binary_mode string_flag default="kernel"
+flag @rules_dart//dart:closed_outlines bool_flag default=False [experimental]
+flag @rules_dart//dart:extra_dart_defines dart_defines_flag default=[]
+flag @rules_dart//dart:hook_android_api int_flag default=24
+flag @rules_dart//dart:jit_snapshot_fallback bool_flag default=False
+flag @rules_dart//dart:jit_snapshot_lock_timeout int_flag default=300
+flag @rules_dart//dart:link_modules bool_flag default=True
+flag @rules_dart//dart:refused_dart_libraries refused_dart_libraries_flag default=[]
+flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
+
+# Output groups (by hand): output_group <rule or macro> <group>
+output_group dart_analyze dart_analyze
+output_group dart_analyze dart_format
+output_group dart_binary debug_info
+output_group dart_binary snapshot
+output_group dart_fix dart_fix_fixes
+output_group dart_fix dart_fix_manifest

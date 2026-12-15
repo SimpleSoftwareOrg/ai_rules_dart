@@ -146,3 +146,24 @@ dart_test(
         "@ext_pub_deps//:test",
     ],
 )
+
+# `docs/api.txt` is the public API, one line per item; `api_test` fails when
+# its extract lines (those starting with `@`) are not what the extracts give.
+# `python3 -I docs/public_api_test.py --update` at the repository root writes
+# the file again: it runs `bazel run //docs:api_test -- --write=PATH` for the
+# extract lines and adds the flag lines itself.
+dart_test(
+    name = "api_test",
+    size = "small",
+    args = ["$(rlocationpaths :all_doc_extracts)"],
+    data = [
+        "api.txt",
+        ":all_doc_extracts",
+    ],
+    main = "//tool/doc_check:test/api_text_runner.dart",
+    deps = [
+        "//dart/runfiles",
+        "//tool/doc_check:doc_check_lib",
+        "@ext_pub_deps//:test",
+    ],
+)

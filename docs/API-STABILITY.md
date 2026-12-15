@@ -220,6 +220,12 @@ macro a `Targets:` section in its docstring, which the test can then read.
 
 1. Change the code and its doc text ("Experimental." or "Deprecated." first, where it applies).
 2. Run `python3 -I docs/public_api_test.py --update` from the repository root and commit `docs/public-api.md`; it also
-   drops the notes in `public_api_notes.json` that the change completes.
+   drops the notes in `public_api_notes.json` that the change completes. It also writes `rules_dart/docs/api.txt` and
+   `rules_flutter/docs/api.txt` (it runs `bazel run //docs:api_test -- --write=PATH` in each module), the API as one
+   line per attribute, parameter, field, tag, flag and output group, with types and defaults; commit them too.
+   `//docs:api_test` of each module fails while its file is behind the code. Output groups are the one part written
+   by hand there (`output_group <rule or macro> <group>`).
 3. A removal or rename of a stable name follows [Deprecation](#deprecation); a breaking change also needs the `!`
-   commit and the upgrade steps.
+   commit and the upgrade steps. The `PR commit messages` check compares each `api.txt` with the module's last
+   release tag (`docs/api_release_check.py`): a line that is gone or changed (a new default too) needs a commit with
+   `!` in its title that removes it, unless the line was experimental or beta. Added lines need nothing.

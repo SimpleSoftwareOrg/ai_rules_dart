@@ -86,7 +86,16 @@ repos:
         name: public API list equals the code
         entry: python3 -I docs/public_api_test.py
         language: system
-        files: ^(docs/(API-STABILITY\.md|public-api\.md|public_api_notes\.json|public_api_test\.py)|rules_(dart|flutter)/(.*/)?([^/]*\.bzl|BUILD(\.bazel)?)|rules_dart/gazelle/dart/[^/]*\.go)$
+        files: ^(docs/(API-STABILITY\.md|public-api\.md|public_api_notes\.json|public_api_test\.py)|rules_(dart|flutter)/docs/api\.txt|rules_(dart|flutter)/(.*/)?([^/]*\.bzl|BUILD(\.bazel)?)|rules_dart/gazelle/dart/[^/]*\.go)$
+        pass_filenames: false
+  # The release comparison of <module>/docs/api.txt (CI runs it with --check): its unit tests, no git.
+  - repo: local
+    hooks:
+      - id: api-release-check-test
+        name: API release check unit tests
+        entry: python3 -I docs/api_release_check.py
+        language: system
+        files: ^docs/api_release_check\.py$
         pass_filenames: false
   # The memory report script: a fake cgroup directory, no network, a second.
   - repo: local

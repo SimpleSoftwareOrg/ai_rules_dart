@@ -129,3 +129,137 @@ Map<String, Object> _paramApi(ParamDoc param) => {
   'mandatory': param.mandatory,
   'default': param.defaultValue,
 };
+
+/// The words that mark an entry whose doc text starts with them, as
+/// `docs/public_api_test.py` reads them.
+const _statusWords = ['experimental', 'deprecated', 'beta'];
+
+/// `experimental`, `deprecated`, `beta` or '' from the start of [doc].
+///
+/// A provider field's doc may start with its type (`depset[File]: Beta. ...`):
+/// the word after the type counts too.
+String apiStatus(String doc) {
+  final String head = doc.trimLeft().replaceFirst(RegExp('^#+'), '').trimLeft();
+  final RegExpMatch? typed = RegExp(r'^[\w\[\](), |]{1,40}:\s+')
+      .firstMatch(head);
+  for (final String candidate in [
+    head,
+    if (typed != null) head.substring(typed.end),
+  ]) {
+    for (final String word in _statusWords) {
+      if (candidate.toLowerCase().startsWith(word)) return word;
+    }
+  }
+  return '';
+}
+
+/// The public API of the extracts as sorted lines, one per item, without doc text.
+///
+/// Every line starts with the public file and the symbol, so a line stands
+/// alone: `@rules_dart//dart:defs.bzl dart_library function`, `... param
+/// srcs default=[]`, `... attr deps LABEL_LIST default=[]`, `... field
+/// sources`, `... tag toolchain attr version STRING mandatory`. An entry
+/// marked by its doc text, or whose symbol is, ends in `[experimental]`,
+/// `[beta]` or `[deprecated]`. Attributes every rule has (`natively_defined`,
+/// a rule's `name`) and names starting with `_` are left out. [repo] names the
+/// module (`rules_dart`).
+String emitApiText(List<ModuleDoc> modules, {required String repo}) {
+  final lines = <String>{};
+  for (final module in modules) {
+    final String file = module.file.startsWith('//')
+        ? '@$repo${module.file}'
+        : module.file;
+    void add(String status, String text) =>
+        lines.add(status.isEmpty ? '$file $text' : '$file $text [$status]');
+    for (final SymbolDoc symbol in module.symbols.where(_isPublic)) {
+      final String status = apiStatus(symbol.doc);
+      add(status, '${symbol.name} ${symbol.kind}');
+      for (final AttributeDoc a in symbol.attributes.where(_isOwnAttribute)) {
+        add(_or(status, a.doc), '${symbol.name} attr ${_attributeLine(a)}');
+      }
+      for (final SymbolDoc tag in symbol.children) {
+        final String tagStatus = _or(status, tag.doc);
+        add(tagStatus, '${symbol.name} tag ${tag.name}');
+        for (final AttributeDoc a in tag.attributes) {
+          if (a.nativelyDefined || a.name.startsWith('_')) continue;
+          add(
+            _or(tagStatus, a.doc),
+            '${symbol.name} tag ${tag.name} attr ${_attributeLine(a)}',
+          );
+        }
+      }
+    }
+    for (final ProviderDoc provider in module.providers.where(_isPublic)) {
+      final String status = apiStatus(provider.doc);
+      add(status, '${provider.name} provider');
+      provider.fields.forEach(
+        (name, doc) => add(_or(status, doc), '${provider.name} field $name'),
+      );
+    }
+    for (final FunctionDoc function in module.functions.where(_isPublic)) {
+      final String status = apiStatus(function.doc);
+      add(status, '${function.name} function');
+      for (final ParamDoc p in function.params) {
+        add(_or(status, p.doc), '${function.name} param ${_paramLine(p)}');
+      }
+    }
+  }
+  final List<String> sorted = lines.toList()..sort();
+  return sorted.isEmpty ? '' : '${sorted.join('\n')}\n';
+}
+
+/// `name` (type NAME) is every rule's; native attributes are Bazel's.
+bool _isOwnAttribute(AttributeDoc a) =>
+    !a.nativelyDefined && !a.name.startsWith('_') && a.type != 1;
+
+/// The symbol's [status], else the one [doc] gives.
+String _or(String status, String doc) =>
+    status.isNotEmpty ? status : apiStatus(doc);
+
+String _oneLine(String value) => value.trim().replaceAll(RegExp(r'\s+'), ' ');
+
+String _attributeLine(AttributeDoc a) {
+  final String type = a.type < _attributeTypes.length
+      ? _attributeTypes[a.type]
+      : 'UNKNOWN';
+  return a.mandatory
+      ? '${a.name} $type mandatory'
+      : '${a.name} $type default=${_oneLine(a.defaultValue)}';
+}
+
+String _paramLine(ParamDoc p) => switch (p.role) {
+  4 => '*${p.name}',
+  5 => '**${p.name}',
+  _ =>
+    p.mandatory
+        ? '${p.name} mandatory'
+        : '${p.name} default=${_oneLine(p.defaultValue)}',
+};
+
+/// The lines of a `docs/api.txt` that the extracts give: those starting with `@`.
+List<String> extractApiLines(String apiText) => [
+  for (final line in apiText.split('\n'))
+    if (line.startsWith('@')) line,
+];
+
+/// What `docs/api.txt` says the extracts give that they do not (`removed`),
+/// and the other way round (`added`); both empty when the file is current.
+({List<String> removed, List<String> added}) apiTextDiff(
+  String apiText,
+  String generated,
+) {
+  final List<String> want = extractApiLines(generated);
+  final List<String> have = extractApiLines(apiText);
+  final Set<String> wantSet = want.toSet();
+  final Set<String> haveSet = have.toSet();
+  return (
+    removed: [
+      for (final l in have)
+        if (!wantSet.contains(l)) l,
+    ],
+    added: [
+      for (final l in want)
+        if (!haveSet.contains(l)) l,
+    ],
+  );
+}
