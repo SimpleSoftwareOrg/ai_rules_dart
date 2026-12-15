@@ -64,21 +64,22 @@ contents() {
   grep -E 'Mnemonic|Outputs|Command Line' -A2 "$OUT/aquery.txt" | head -60 || true
 }
 relink_ab() {
-  python3 "$L/ab.py" --name "iOS device release, runner Swift edit (relink): two SwiftStdlibCopy vs one" --pairs 10 --warmup 1 \
-    --prep-a "python3 $L/edit.py $E swift_ios" --a "cd $E && bazel --output_base=$RUNNER_TEMP/ob-a build $COMMON $DEV" \
-    --prep-b "python3 $L/edit.py $E swift_ios" --b "cd $E && bazel --output_base=$RUNNER_TEMP/ob-b build $COMMON $XB $DEV"
+  python3 "$L/ab.py" --name "iOS device release, runner Swift edit (relink): two SwiftStdlibCopy vs one" --pairs 12 --warmup 1 \
+    --prep-a "python3 $L/edit.py $E swift_ios_class" --a "cd $E && bazel --output_base=$RUNNER_TEMP/ob-a build $COMMON $DEV" \
+    --prep-b "python3 $L/edit.py $E swift_ios_class" --b "cd $E && bazel --output_base=$RUNNER_TEMP/ob-b build $COMMON $XB $DEV"
 }
 profiles() { local s i
   for s in a b; do for i in 1 2; do
-    python3 "$L/edit.py" "$E" swift_ios
+    python3 "$L/edit.py" "$E" swift_ios_class
     B $s $DEV --profile="$OUT/edit-$s-$i.json.gz" > "$OUT/edit-$s-$i.log" 2>&1 || { tail -100 "$OUT/edit-$s-$i.log"; return 1; }
     say "$s swift edit $i: $(grep -E 'processes?:|Critical Path' "$OUT/edit-$s-$i.log" | tr '\n' ' ')"
     python3 "$L/prof.py" "$OUT/edit-$s-$i.json.gz" "$s swift edit $i" 14
+    ls -la "$RUNNER_TEMP"/ob-$s/execroot/_main/bazel-out/ios_arm64-opt-*/bin/optlab_device-intermediates/swiftlibs* 2> /dev/null | head -12 || true
   done; done
 }
 
 section first first
-section contents contents first
 section relink_ab relink_ab first
 section profiles profiles first
+section contents contents first
 finish
