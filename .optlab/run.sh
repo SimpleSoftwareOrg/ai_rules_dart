@@ -63,12 +63,12 @@ runner() { # the generated runner, with gen_snapshot called by hand on its kerne
 }
 dbg() { # where the runner crashes when a worker test starts it
   local rc d sdk f e; cd "$HEAD/rules_dart/e2e/build_runner"; echo "$BB" >.bazelrc.user
-  sudo apt-get install -y -qq gdb >/dev/null 2>&1 || say "no gdb"; sudo sysctl -w "kernel.core_pattern=$SCR/core.%e.%p" >/dev/null; ulimit -c unlimited
+  (sudo apt-get update -qq && sudo apt-get install -y -qq gdb) >/dev/null 2>&1 || say "no gdb"; sudo sysctl -w "kernel.core_pattern=$SCR/core.%e.%p" >/dev/null; ulimit -c unlimited
   last 2 bazel build @pub_deps//build_runner:runner @pub_deps//build_runner:sdk_summary; d="$(bazel info output_base)"; sdk="$d/external/$(ls "$d/external" | grep -E '\+dart_linux-x64$' | head -1)"
-  f="$(find -L bazel-out/k8-fastbuild/bin -name 'runner.aot' | head -1)"; e="$SCR/emb"; mkdir -p "$e"; echo 'class Ui {}' >"$e/ui.dart"; printf 'embedded_libs:\n  "dart:ui": "ui.dart"\n' >"$e/_embedder.yaml"
-  for a in "--emit-sdk-summary $SCR/s1.sum" "--emit-sdk-summary $SCR/s2.sum --embedder ui --embedder-yaml $e/_embedder.yaml"; do rc=0; (cd "$SCR" && "$sdk/bin/dartaotruntime" "$f" $a) >"$SCR/o" 2>&1 || rc=$?; say "runner $a: exit $rc $(tail -3 "$SCR/o" | tr '\n' ' ' | cut -c1-300)"; done
-  rc=0; bazel test -c fastbuild --strategy=TestRunner=local --test_output=all //worker:undeclared_dep_test >"$SCR/t.log" 2>&1 || rc=$?; say "test, local: exit $rc"; grep -E "Expected|Actual|Bad state|ok|FAIL|PASS|Error" "$SCR/t.log" | head -20
-  ls -la "$SCR"/core.* 2>/dev/null | head; for c in "$SCR"/core.*; do [ -f "$c" ] || continue; gdb -batch -ex bt -ex 'x/8i $pc-16' -ex 'info registers rip rsp' "$sdk/bin/dartaotruntime" "$c" 2>&1 | tail -40; break; done
+  f="$PWD/$(find -L bazel-out/k8-fastbuild/bin -name 'runner.aot' | head -1)"; say "$(file -L "$f" | cut -c1-200)"; e="$SCR/emb"; mkdir -p "$e"; echo 'class Ui {}' >"$e/ui.dart"; printf 'embedded_libs:\n  "dart:ui": "ui.dart"\n' >"$e/_embedder.yaml"
+  for a in "--emit-sdk-summary $SCR/s1.sum" "--emit-sdk-summary $SCR/s2.sum --embedder ui --embedder-yaml $e/_embedder.yaml"; do rc=0; (cd "$SCR" && "$f" $a) >"$SCR/o" 2>&1 || rc=$?; say "runner $a: exit $rc $(tail -3 "$SCR/o" | tr '\n' ' ' | cut -c1-300)"; done
+  rc=0; bazel test -c fastbuild --strategy=TestRunner=local --test_output=all //worker:undeclared_dep_test >"$SCR/t.log" 2>&1 || rc=$?; say "test, local: exit $rc"; grep -vE "^(INFO|Loading|Analyzing|\[)" "$SCR/t.log" | grep -v "Broken pipe" | head -60
+  ls -la "$SCR"/core.* 2>/dev/null | head; for c in "$SCR"/core.*; do [ -f "$c" ] || continue; command -v gdb >/dev/null && gdb -batch -ex bt -ex 'x/8i $pc-16' -ex 'info registers rip rsp' -ex 'info sharedlibrary' "$f" "$c" 2>&1 | tail -50; break; done
   rc=0; (bazel run -c fastbuild //worker:undeclared_dep_test) >"$SCR/r.log" 2>&1 || rc=$?; say "bazel run of the test: exit $rc"; grep -E "Expected|Actual|Bad state|ok|FAIL|tests passed|Some tests" "$SCR/r.log" | head -10
 }
 tests_() { cd "$HEAD/rules_dart/e2e/build_runner"; echo "$BB" >.bazelrc.user; for m in fastbuild opt; do say "worker tests, -c $m: $( (bazel test -c $m --keep_going //worker:all 2>&1 || true) | grep -E '^//|^Executed' | tr -s ' ' | tr '\n' ';')"; done; }
