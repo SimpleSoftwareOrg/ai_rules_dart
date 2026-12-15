@@ -405,6 +405,15 @@ for wf in dart-ci flutter-ci; do
     *"main' && github.event_name != 'push' && format('::{0}', github.run_id) || '' }}" | *"main' && github.event_name != 'push' && format('::{0}', github.run_id) || ''}}") ok ;;
     *) bad "$wf.yaml: a nightly or a dispatch on main shares the group of the pushes, or the pushes have none: $group" ;;
   esac
+  # A pull request's group is keyed by its number: a branch name (head_ref) can be `refs/heads/main` or `main`.
+  case "$group" in
+    *"github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number)"*) ok ;;
+    *) bad "$wf.yaml: a pull request's group is not keyed by its number: $group" ;;
+  esac
+  case "$group" in
+    *head_ref*) bad "$wf.yaml: the group reads the branch name of a pull request: $group" ;;
+    *) ok ;;
+  esac
   case "$cancel" in
     *"github.ref_type != 'tag' && github.ref"*"!= "*main*) ok ;;
     *) bad "$wf.yaml: a run on main or on a tag may be cancelled in progress: $cancel" ;;
