@@ -92,6 +92,36 @@ leak into a consumer graph:
 through a `local_path_override`, which supplies the version the source
 `MODULE.bazel` intentionally leaves out.
 
+## A released rules_flutter with a newer rules_dart
+
+MVS takes the highest `ai_rules_dart` that anybody in the graph asks for, so a
+project can get a `rules_flutter` release together with a `rules_dart` that
+is newer than its floor. The supported pairs: **each `rules_flutter` release
+works with every `rules_dart` of the same major whose version is at least the
+floor in its release notes** ("Requires `ai_rules_dart` X or newer"). For
+example, `rules_flutter` 1.x works with each `rules_dart` 1.y where y is at
+least that floor. Before 1.0 only the newest `rules_flutter` release is tested;
+there is no promise for older 0.x pairs.
+
+CI tests the pair in both directions:
+
+- the new `rules_flutter` with the released `rules_dart`: the floor pull
+  request after each `rules_dart` release (`dart-floor-pr.yaml`);
+- the newest `rules_flutter` release with the new `rules_dart`: the step
+  "version skew" of Dart CI's job `quick-d`, on every change to `rules_dart`
+  (`.github/scripts/version_skew.sh`). It unpacks the release archive, copies
+  `e2e/smoke` and `e2e/hello_world` from the release's tag, takes this
+  checkout's `rules_dart` with `--override_module`, runs
+  `bazel build --nobuild //...` in the first and the `flutter_test` targets of
+  the second. A release that was broken from the start is listed in the
+  script's `SKIPPED`; the next older one is then tested.
+
+When that step is red, the change to `rules_dart` removes or changes
+something that the released `rules_flutter` uses (a user would see
+`file '...' does not contain symbol '...'` in a module they did not write).
+Keep the old name as a deprecated alias until the next major, or mark the
+change as breaking.
+
 ## The version-floor trade-off
 
 Bazel's MVS picks the *maximum* of the versions in the graph, so a floor is a

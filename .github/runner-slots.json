@@ -62,7 +62,7 @@
       "format-hermeticity (manifest runfiles)": {"minutes": 2.2, "job": "format-hermeticity", "value": "manifest runfiles"},
       "quick-a (expected-failure, resolution and fetch)": {"minutes": 5.3, "only": "main", "job": "quick-a", "value": ""},
       "quick-c (expected-failure, analysis and tests)": {"minutes": 9.5, "only": "main", "job": "quick-c", "value": ""},
-      "quick-d (hermetic canary, run-home)": {"minutes": 3.9, "only": "main", "job": "quick-d", "value": ""},
+      "quick-d (hermetic canary, run-home, version skew)": {"minutes": 9.0, "only": "main", "job": "quick-d", "value": ""},
       "quick-f (coverage)": {"minutes": 7.7, "only": "main", "job": "quick-f", "value": ""},
       "quick-b (hermetic-strict)": {"minutes": 9.9, "only": "main", "job": "quick-b", "value": ""},
       "quick-e (dbg-mode, reproducibility)": {"minutes": 3.2, "only": "main", "job": "quick-e", "value": ""},
