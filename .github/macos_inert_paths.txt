@@ -214,7 +214,6 @@ inert flutter rules_flutter/e2e/ios_lock_refusals/*
 inert flutter rules_flutter/e2e/linux_example/*
 inert flutter rules_flutter/e2e/macos_example/*
 inert flutter rules_flutter/e2e/multi_window_example/*
-inert flutter rules_flutter/e2e/podfile_lock_red/*
 inert flutter rules_flutter/e2e/pub_cycle_breaks/*
 inert flutter rules_flutter/e2e/pub_flutter_shape_red/*
 inert flutter rules_flutter/e2e/pub_hosted_escape/*

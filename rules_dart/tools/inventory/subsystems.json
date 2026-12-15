@@ -49,11 +49,9 @@
     },
     {
       "name": "flutter-lock-scanners",
-      "note": "Flutter's checks over the decoded `sdks:` block of pubspec.lock and over Podfile.lock (line scanners before the converter; the name keeps the ledger series)",
+      "note": "Flutter's checks over the decoded `sdks:` block of pubspec.lock (line scanners before the converter; the name keeps the ledger series)",
       "paths": [
         "rules_flutter/flutter/private/pub_lock_sdks.bzl",
-        "rules_flutter/flutter/private/podfile_lock*",
-        "rules_flutter/flutter/tests/podfile_lock*",
         "rules_flutter/flutter/tests/pub_lock_sdks*"
       ]
     },

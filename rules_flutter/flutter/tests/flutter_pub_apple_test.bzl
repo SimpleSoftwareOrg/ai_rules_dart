@@ -435,7 +435,8 @@ def _missing_resolved_fails_test_impl(ctx):
     asserts.true(env, not selected.ok)
     asserts.true(env, "spm_bigint_plugin" in selected.error)
     asserts.true(env, "bigint" in selected.error)
-    asserts.true(env, "swift_package_resolved" in selected.error)
+    asserts.true(env, "bazel run //:swiftpm_pin" in selected.error)
+    asserts.true(env, "swiftpm_model" in selected.error)
     return unittest.end(env)
 
 def _unreadable_manifest_without_packages_builds_on_test_impl(ctx):
@@ -599,7 +600,7 @@ def _unmapped_product_without_resolved_keeps_refusal_test_impl(ctx):
         _pins(resolved = ""),
     )
     asserts.true(env, not selected.ok)
-    asserts.true(env, "swift_package_resolved" in selected.error)
+    asserts.true(env, "bazel run //:swiftpm_pin" in selected.error)
     asserts.true(env, selected.error.endswith(_BIGINT_MAP_HINT))
     return unittest.end(env)
 
@@ -778,7 +779,6 @@ def _fake_spoke_ctx(files, dirs, written = None, plugin_native_deps = None):
     return struct(
         attr = struct(
             plugin_native_deps = plugin_native_deps,
-            podfile_lock = None,
             package_resolved = "//:Package.resolved",
             package_sha256 = "//:package_sha256.json",
             ios_native_deps = None,

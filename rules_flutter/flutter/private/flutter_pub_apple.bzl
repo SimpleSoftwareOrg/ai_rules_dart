@@ -22,7 +22,6 @@ load(
     _apple_swiftpm_synthetic_manifest = "apple_swiftpm_synthetic_manifest",
     _select_apple_swiftpm_deps = "select_apple_swiftpm_deps",
 )
-load(":flutter_pub_apple_pods.bzl", "detect_apple_cocoapods_deps")
 load(":flutter_pub_lock_hub.bzl", "hub_package_finder")
 load(":flutter_pub_plugin_deps.bzl", "mapped_apple_plugin_deps")
 load(":flutter_pub_walk.bzl", "PUB_WALK_BOUND", "has_files_under_walk")
@@ -1105,9 +1104,6 @@ def detect_apple_swiftpm_deps(ctx, package_name, apple, errors = None):
 
     def detect_platform(*args):
         return _detect_apple_swiftpm_platform(errors = errors, *args)
-
-    if hasattr(ctx.attr, "podfile_lock") and ctx.attr.podfile_lock != None:
-        return detect_apple_cocoapods_deps(ctx, package_name, apple, detect_platform)
 
     resolved, sha = ctx.attr.package_resolved, ctx.attr.package_sha256
     ndeps, hub = ctx.attr.ios_native_deps, ctx.attr.hub_name

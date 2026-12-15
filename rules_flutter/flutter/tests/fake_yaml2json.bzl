@@ -4,7 +4,7 @@
 `ctx.execute([yaml2json, "--batch", files...])` and decodes one JSON line
 per document, `{"file", "doc", "duplicate_keys", "data"}`. A mock context
 built with these pieces answers that call from the decoded mapping the test
-holds, so unit tests hand rules_flutter exactly what a real `Podfile.lock`
+holds, so unit tests hand rules_flutter exactly what a real `pubspec.lock`
 or `pubspec.yaml` converts to. The mock's `path()` must return a YAML
 file's key itself (a string), so that key is the file name on the command
 line.

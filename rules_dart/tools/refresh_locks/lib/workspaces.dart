@@ -36,7 +36,6 @@ const expectedFailures = <String, String>{
   'rules_dart/e2e/pub_lock_conflict': 'conflicting versions across lock files',
   'rules_dart/e2e/pub_lock_unpinned': 'has no sha256',
   'rules_dart/e2e/sdk_unknown_version': "instead of '9.9.9'",
-  'rules_flutter/e2e/podfile_lock_red': 'cannot read YAML',
   'rules_dart/e2e/pub_symlink': _placeholderRegistry,
   'rules_dart/e2e/pub_symlink/cycle': _placeholderRegistry,
   'rules_dart/e2e/pub_lock_scc/spoke_facts': _placeholderRegistry,

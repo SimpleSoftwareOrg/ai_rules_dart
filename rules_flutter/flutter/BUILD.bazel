@@ -180,8 +180,6 @@ bzl_library(
         "//flutter/private:artifact_urls",
         "//flutter/private:flutter_assets_tool_repo",
         "//flutter/private:flutter_l10n_repo",
-        "//flutter/private:flutter_pub_apple_pods",
-        "//flutter/private:flutter_pub_apple_pods_hub",
         "//flutter/private:flutter_pub_apple_swiftpm",
         "//flutter/private:flutter_pub_apple_swiftpm_repo",
         "//flutter/private:flutter_pub_cycle_breaks",

@@ -89,7 +89,7 @@ and is locked and pinned again with that line's stock SDK.
   in each (and `git checkout` the `analysis_options.yaml` it rewrites and the
   Linux `generated_plugin_registrant.*` of `build_hooks` and `linux_example`,
   and delete the files it adds outside `.gitignore`). The lock-only fixtures
-  (`dual_hub`, `podfile_lock_red`, `pub_cycle_breaks`,
+  (`dual_hub`, `pub_cycle_breaks`,
   `pub_flutter_shape_red`) have no pubspec and stay
 - Every Android app: the `com.android.application` and
   `org.jetbrains.kotlin.android` versions of `android/settings.gradle(.kts)` must

@@ -1,18 +1,17 @@
-# iOS real-plugin matrix (POD-2, POD-11)
+# iOS real-plugin matrix (POD-2)
 
 This workspace pins thirteen real Flutter plugins (and `google_sign_in_app/` a fourteenth, see "Two apps")
 and records what the pinned
-rules_flutter checkout does with each one today in both SwiftPM mode (POD-2)
-and CocoaPods mode (POD-11). It turns the design's "today" column into a
+rules_flutter checkout does with each one today in SwiftPM mode (POD-2). The
+CocoaPods mode it also measured (POD-11) was removed in 1.0.0 (#756):
+apps that need pods pin them with `flutter_apple_pin` (`e2e/ios_pods`). It turns the design's "today" column into a
 measurement, so a change that fixes or breaks a real plugin fails a gate
 instead of going unnoticed: on Linux the workspace's spec asserts what each
-spoke does, on macOS two runners build the spokes that resolve.
+spoke does, on macOS a runner builds the spokes that resolve.
 
 `pubspec.yaml` pins the versions; `pubspec.lock` is resolved with the pinned
 Flutter toolchain, and every hosted entry carries its sha256. The SwiftPM-mode
 `flutter.pub` hub is named `deps`, so its spoke is `@deps__<plugin>`.
-The CocoaPods-mode hub is named `deps_pods` (`ios_podfile_lock = "//:Podfile.lock"`),
-so its spoke is `@deps_pods__<plugin>`.
 
 ## Linux: the workspace's spec
 
@@ -23,19 +22,15 @@ needs a Mac says so with `os: [macos]`.
 workspace (`bazel run //tools/e2e_runner -- --workspace=e2e/ios_plugin_matrix
 --bazel=bazel` from the `rules_flutter` root; `e2e-linux-nightly` in
 `flutter-full.yaml` does this). It runs `bazel test //...` (the lock build test
-and the two runners' self-tests), then one command per pinned plugin and hub:
+and the runner's self-test), then one command per pinned plugin and hub:
 
 - A spoke whose Apple side resolves is queried (`bazel query
   @deps__<plugin>//:all`) and the query must succeed.
 - A spoke the rules refuse is refused where an Apple build reaches it, not at fetch. In SwiftPM mode the hub
   reads `swiftpm_model.json` (see "Two apps"), so none is refused: `bazel build --nobuild
   --platforms=...ios_arm64 @deps__stripe_ios//:stripe_ios_apple_ios` succeeds, its `Resources/StripeiOS.xcassets`
-  compiled by rules_apple's `apple_resource_bundle`.
-  In CocoaPods mode eight plugins are refused with the unresolved pod and its locked version in the message,
-  `sentry_flutter` (which ships no podspec) with the SwiftPM reason, and `flutter_inappwebview_ios`, in both
-  modes and where an Apple build reaches it (not at fetch), because its podspec declares resources. Four
-  plugins resolve in CocoaPods mode. `google_sign_in_ios` is not in this workspace's CocoaPods run any more:
-  it lives in the second app, which has no `Podfile.lock`.
+  compiled by rules_apple's `apple_resource_bundle`. `flutter_inappwebview_ios` is refused where an Apple
+  build reaches it (not at fetch), because its podspec declares resources.
 - A spoke has no Android targets (a plugin's Android side is built from the
   app's pinned Gradle model, see `docs/android-model.md`), so none of this
   evaluates an Android side.
@@ -75,36 +70,6 @@ Ten entries map to `ok` and require exit 0: `image_picker_ios` (POD-1 builds its
 A failing build prints its command and the last 30 lines of its output.
 The other expected-ok plugins, `google_maps_flutter_ios` and `google_mlkit_commons`, have no
 `Package.swift` and are printed as `RECORD` without gating.
-
-### CocoaPods mode (`run_pods_matrix.py`)
-
-```sh
-python3 run_pods_matrix.py
-python3 run_pods_matrix.py --self-test    # offline; runs as :run_pods_matrix_test
-```
-
-The runner reads `expected_pods.json` (`ok` or `refused`, as above) and
-`build_expected_pods.json`, building each `ok` spoke's iOS device library for
-the `ios_arm64` target platform:
-
-```sh
-bazel build --platforms=@rules_flutter//flutter/platforms:ios_arm64 @deps_pods__<plugin>//:<plugin>_apple_ios
-```
-
-`build_expected_pods.json` gates all four `ok` builds and must not be
-empty (the runner exits at once when it is). `image_picker_ios`,
-`webview_flutter_wkwebview`, `url_launcher_ios` and `permission_handler_apple`
-all map to `ok`, which requires exit 0: all four `ok` plugins build cleanly.
-
-A plugin not listed in the file still prints `RECORD` without failing. Any
-build that exits non-zero prints its `bazel build ...` command and the last 30
-lines of its output; passing builds print neither.
-
-The runner first reads `pubspec.yaml` and requires `expected_pods.json` to have
-a row for every non-SDK package under `dependencies:`. An unreadable
-`pubspec.yaml`, one without plugins, or a missing row fails with a message
-naming each missing plugin. `--self-test` covers the summary exit codes, the
-failing-build output, the coverage check and the `file not found` gate offline.
 
 ## Regenerating the lock
 

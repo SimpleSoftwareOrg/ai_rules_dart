@@ -811,23 +811,6 @@ pub_spoke_plugin_native_deps_attr = attr.label(
     default = None,
 )
 
-pub_spoke_podfile_lock_attr = attr.label(
-    doc = "Label of the hub's `ios_podfile_lock` file, named in messages and " +
-          "never read: set means CocoaPods mode, where the plugin's pods come " +
-          "from `ios_pods`. Unset (the default) means SwiftPM mode.",
-    allow_single_file = True,
-    default = None,
-)
-
-pub_spoke_ios_pods_attr = attr.string(
-    doc = "In CocoaPods mode, this plugin's own slice of `ios_podfile_lock`: " +
-          "JSON `{\"kept\": [pod], \"pods\": {pod: resolution}}`, the pods " +
-          "its lock entries depend on, each resolved as the hub resolves it. " +
-          "Empty when the lock lists no pod for the package. Only a change to " +
-          "this slice refetches the spoke, not every `Podfile.lock` edit.",
-    default = "",
-)
-
 pub_spoke_swiftpm_own_attr = attr.string(
     doc = "From a `swiftpm_model.json` with `plugins.<name>.own` (schema 2): JSON " +
           "`{\"own\": <the plugin's own package>, \"root\": <the plugin's SwiftPM directory>}`. " +
@@ -848,15 +831,12 @@ def pub_spoke_swiftpm_rule_attrs(attrs):
 
     Returns:
         The same dict with `package_resolved`, `package_sha256`,
-        `ios_native_deps`, `plugin_native_deps`, `podfile_lock` and
-        `ios_pods` added.
+        `ios_native_deps`, `plugin_native_deps` and `swiftpm_own` added.
     """
     attrs["package_resolved"] = pub_spoke_package_resolved_attr
     attrs["package_sha256"] = pub_spoke_package_sha256_attr
     attrs["ios_native_deps"] = pub_spoke_ios_native_deps_attr
     attrs["plugin_native_deps"] = pub_spoke_plugin_native_deps_attr
-    attrs["podfile_lock"] = pub_spoke_podfile_lock_attr
-    attrs["ios_pods"] = pub_spoke_ios_pods_attr
     attrs["swiftpm_own"] = pub_spoke_swiftpm_own_attr
     return attrs
 
@@ -881,9 +861,8 @@ def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_nam
         plugin_name: The pub package name to look up in `ios_plugin_deps`.
 
     Returns:
-        `struct(package_resolved, package_sha256[, podfile_lock][, ios_native_deps][, plugin_deps])`:
-        the resolved label, the checksum-file label, the CocoaPods lock
-        label when the tag declares one or native deps are requested, the
+        `struct(package_resolved, package_sha256[, ios_native_deps][, plugin_deps])`:
+        the resolved label, the checksum-file label, the
         native-deps-file label when requested, and the plugin's mapped
         native dependency label. Each is None when unset; the native-deps
         label is constant for every spoke of a named hub.
@@ -897,8 +876,6 @@ def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_nam
         "package_resolved": resolved,
         "package_sha256": sha256,
     }
-    if hasattr(pub_tag, "ios_podfile_lock") or include_native_deps:
-        out["podfile_lock"] = pub_tag.ios_podfile_lock if hasattr(pub_tag, "ios_podfile_lock") else None
     if include_native_deps:
         out["ios_native_deps"] = ("@%s//:ios_native_deps.json" % hub_name) if hub_name else None
     if include_plugin:

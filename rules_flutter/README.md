@@ -333,7 +333,9 @@ and no Gradle runs in a build. See [docs/android-model.md](docs/android-model.md
 
 ### iOS native (SwiftPM) dependencies
 
-An app whose plugins use SwiftPM packages is best built from a model that SwiftPM itself evaluated (`bazel run //:swiftpm_pin`, `flutter.pub(swiftpm_model = ...)`): it needs no digest by hand and builds packages that the reader below refuses, such as those with resources or binary targets. See [iOS plugins with Swift Package Manager](docs/swiftpm-user-guide.md). The rest of this section is the way without a model.
+An iOS app whose plugins use SwiftPM packages is built from a model that SwiftPM itself evaluated (`bazel run //:swiftpm_pin`, `flutter.pub(swiftpm_model = ...)`): it needs no digest by hand and builds packages that the reader below refuses, such as those with resources or binary targets. See [iOS plugins with Swift Package Manager](docs/swiftpm-user-guide.md). `swift_package_product_deps` (below) stays for both ways.
+
+**Deprecated:** the rest of this section, the reader of `Package.resolved` (`swift_package_resolved`, `swift_package_sha256`, `swift_package_build_files`), reads 4 of the 20 packages measured in [docs/swiftpm-model.md](docs/swiftpm-model.md). It keeps working in 1.x and prints nothing, because it is still the only pinned way for macOS plugins until a macOS model exists; it goes away in 2.0.0. An iOS app uses `swiftpm_model` instead, or `apple_model.pin` if it builds its plugins with CocoaPods.
 
 An iOS app's SwiftPM pins (`ios/.../xcshareddata/swiftpm/Package.resolved`, versions 2 and 3) become one spoke repository per pin, holding the pinned sources and a BUILD file translated from the package's `Package.swift`:
 
@@ -620,8 +622,16 @@ macos_application(
 
 Requires Xcode. Run `flutter create --platforms=ios .` first so `ios/Runner/` exists, and add `flutter_ios_engine` to `use_repo`.
 
-An app in CocoaPods mode can instead build its plugins from a model CocoaPods writes once (`bazel run //:apple_pin`): [docs/apple-model.md](docs/apple-model.md) for the pin and the file.
-[docs/ios-pods-from-model.md](docs/ios-pods-from-model.md) for declaring it (`apple_model.pin`) and what the build makes of it.
+Plugins whose iOS code needs other native packages get them from a pinned model, the way stock Flutter gets them from CocoaPods or SwiftPM. Pick by what your app's pubspec turns on:
+
+| Your app | Use |
+|---|---|
+| no plugin needs another pod or a remote Swift package | nothing |
+| CocoaPods (SwiftPM off in the pubspec) | `apple_model.pin`: `bazel run //:apple_pin` ([the pin](docs/apple-model.md), [the build](docs/ios-pods-from-model.md)) |
+| SwiftPM (Flutter's default since 3.44) | `swiftpm_model`: `bazel run //:swiftpm_pin`, then `flutter.pub(swiftpm_model = "//:swiftpm_model.json")` ([guide](docs/swiftpm-user-guide.md)) |
+| SwiftPM, with plugins that have only a podspec that needs pods | both models on one hub, as stock mixed mode |
+
+Both models are stable and supported for all of 1.x, and neither is recommended over the other. A plugin whose native dependencies a program computes maps them by hand with [`ios_plugin_deps`](#ios-plugin-native-dependencies-ios_plugin_deps). The older reader of `Package.resolved` (`swift_package_resolved`) is [deprecated](#ios-native-swiftpm-dependencies), and the `Podfile.lock` reader was removed in 1.0.0: see [Upgrading](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md).
 
 ```starlark
 load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app")

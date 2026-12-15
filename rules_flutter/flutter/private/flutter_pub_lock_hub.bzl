@@ -39,9 +39,7 @@ def hub_scc_targets(merged_members):
 def ios_native_deps_json(swift_package_product_deps):
     """Renders the hub's `ios_native_deps.json`.
 
-    It holds the SwiftPM product mapping only: a plugin spoke's CocoaPods
-    resolutions come from its own `Podfile.lock` slice (its `ios_pods`
-    attribute), so a pod mapping never changes this file.
+    It holds the SwiftPM product mapping only.
 
     Each label is already canonical (the extension serialised it from the
     module that wrote the tag), so a spoke's generated BUILD file can name it

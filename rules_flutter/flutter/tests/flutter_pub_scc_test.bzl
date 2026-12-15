@@ -19,12 +19,6 @@ load(
     "apple_swiftpm_pins",
     "select_apple_swiftpm_deps",
 )
-load(
-    "//flutter/private:flutter_pub_apple_pods.bzl",
-    "detect_apple_cocoapods_deps",
-    "precompute_hub_apple_pods",
-    "spoke_ios_pods",
-)
 load("//flutter/private:flutter_pub_cycle_breaks.bzl", "apply_cycle_breaks")
 load("//flutter/private:flutter_pub_package.bzl", "spoke_dep_labels")
 load(
@@ -44,14 +38,13 @@ load(
     "//flutter/private:flutter_pub_scc_target.bzl",
     "flutter_pub_scc_member_target",
 )
-load("//flutter/private:podfile_lock.bzl", "read_podfile_lock")
 load("//flutter/tests:fake_yaml2json.bzl", "fake_yaml2json_execute", "fake_yaml2json_watch")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
 
 def _spoke_dep_labels_routing_test_impl(ctx):
-    """Spoke deps go through the hub; SwiftPM and CocoaPods sibling plugins resolve via scc_targets."""
+    """Spoke deps go through the hub; SwiftPM sibling plugins resolve via scc_targets."""
     env = unittest.begin(ctx)
 
     scc_targets = {
@@ -98,63 +91,7 @@ let package = Package(
     )
     asserts.equals(env, "", selected.error)
     asserts.equals(env, ["@hub__scc__cycle_a__cycle_b//:cycle_b_apple_ios"], selected.labels)
-
-    _check_cocoapods_scc_routing(env, scc_targets)
     return unittest.end(env)
-
-def _check_cocoapods_scc_routing(env, scc_targets):
-    """Verify CocoaPods sibling plugin resolution routes through scc_targets."""
-    podfile_text = {
-        "PODS": [
-            "Flutter (1.0.0)",
-            {"cycle_a (0.1.0)": ["Flutter", "cycle_b (= 0.1.0)"]},
-            {"cycle_b (0.1.0)": ["Flutter"]},
-        ],
-        "DEPENDENCIES": [
-            "cycle_a (from `.symlinks/plugins/cycle_a/ios`)",
-            "cycle_b (from `.symlinks/plugins/cycle_b/ios`)",
-        ],
-        "EXTERNAL SOURCES": {
-            "cycle_a": {":path": ".symlinks/plugins/cycle_a/ios"},
-            "cycle_b": {":path": ".symlinks/plugins/cycle_b/ios"},
-        },
-        "COCOAPODS": "1.14.3",
-    }
-    parsed = read_podfile_lock(podfile_text, "//:Podfile.lock")
-    precomputed = precompute_hub_apple_pods(
-        "hub",
-        ["cycle_a", "cycle_b"],
-        parsed,
-        "//:Podfile.lock",
-        {},
-        [],
-    )
-    hub_json = json.encode({"swift_package_product_deps": {}, "version": 1})
-
-    # No `Podfile.lock` among the files: the member reads only its own
-    # slice, passed as an attribute.
-    files = {
-        "//:ios_native_deps.json": hub_json,
-        "//:pub_packages.json": json.encode({"packages": ["cycle_a", "cycle_b"], "scc_targets": scc_targets}),
-    }
-    pod_ctx = struct(
-        attr = struct(
-            hub_name = "hub",
-            podfile_lock = "//:Podfile.lock",
-            ios_pods = spoke_ios_pods(parsed, precomputed)["cycle_a"],
-            ios_native_deps = "//:ios_native_deps.json",
-            hub_packages = "//:pub_packages.json",
-        ),
-        read = lambda p: files[str(p)],
-        path = lambda _p: struct(exists = True),
-    )
-    pod_deps = detect_apple_cocoapods_deps(
-        pod_ctx,
-        "cycle_a",
-        struct(macos_srcs = [], ios_srcs = ["ios/Classes"]),
-        lambda _ctx, _pkg, _plat: [],
-    )
-    asserts.equals(env, ["@hub__scc__cycle_a__cycle_b//:cycle_b_apple_ios"], pod_deps.ios)
 
 def _plan_sccs(deps, cycle_breaks):
     """Plans one hub's cycles the way `flutter.pub` does: breaks first, then rules_dart's planner."""

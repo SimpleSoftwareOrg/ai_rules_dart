@@ -25,13 +25,16 @@ commands:
       non_zero: true
       output_contains:
         - 'Flutter plugin "firebase_core": its macos side cannot be built'
-        - 'sets no `swift_package_resolved`'
+        - 'macOS apps have no `swiftpm_model` yet'
+        - 'Map it with flutter.pub(swift_package_product_deps = '
   - name: an iOS app with firebase_core is refused where it reaches the plugin's iOS side
     os: [linux]
     run: bazel build --nobuild --config=linux_analysis -c dbg //macos_refused:app_with_plugin
     expect:
       non_zero: true
-      output_contains: 'Flutter plugin "firebase_core": its ios side cannot be built'
+      output_contains:
+        - 'Flutter plugin "firebase_core": its ios side cannot be built'
+        - 'pin the app''s Swift packages with `bazel run //:swiftpm_pin`'
   - name: an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side
     os: [linux]
     run: bazel build --nobuild --config=linux_analysis -c dbg //fetch_refused:app_with_plugin
@@ -47,13 +50,16 @@ commands:
       non_zero: true
       output_contains:
         - 'Flutter plugin "firebase_core": its macos side cannot be built'
-        - 'sets no `swift_package_resolved`'
+        - 'macOS apps have no `swiftpm_model` yet'
+        - 'Map it with flutter.pub(swift_package_product_deps = '
   - name: on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side
     os: [macos]
     run: bazel build --nobuild -c dbg --ios_multi_cpus=sim_arm64 //macos_refused:app_with_plugin
     expect:
       non_zero: true
-      output_contains: 'Flutter plugin "firebase_core": its ios side cannot be built'
+      output_contains:
+        - 'Flutter plugin "firebase_core": its ios side cannot be built'
+        - 'pin the app''s Swift packages with `bazel run //:swiftpm_pin`'
   - name: on a Mac, an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side
     os: [macos]
     run: bazel build --nobuild -c dbg --ios_multi_cpus=sim_arm64 //fetch_refused:app_with_plugin
@@ -94,13 +100,16 @@ commands:
       non_zero: true
       output_contains:
         - 'Flutter plugin "firebase_core": its macos side cannot be built'
-        - 'sets no `swift_package_resolved`'
+        - 'macOS apps have no `swiftpm_model` yet'
+        - 'Map it with flutter.pub(swift_package_product_deps = '
   - name: Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side
     os: [linux]
     run: bazel build --nobuild --config=linux_analysis -c dbg //macos_refused:app_with_plugin
     expect:
       non_zero: true
-      output_contains: 'Flutter plugin "firebase_core": its ios side cannot be built'
+      output_contains:
+        - 'Flutter plugin "firebase_core": its ios side cannot be built'
+        - 'pin the app''s Swift packages with `bazel run //:swiftpm_pin`'
   - name: Flutter 3.50.1, an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side
     os: [linux]
     run: bazel build --nobuild --config=linux_analysis -c dbg //fetch_refused:app_with_plugin
@@ -116,13 +125,16 @@ commands:
       non_zero: true
       output_contains:
         - 'Flutter plugin "firebase_core": its macos side cannot be built'
-        - 'sets no `swift_package_resolved`'
+        - 'macOS apps have no `swiftpm_model` yet'
+        - 'Map it with flutter.pub(swift_package_product_deps = '
   - name: Flutter 3.50.1, on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side
     os: [macos]
     run: bazel build --nobuild -c dbg --ios_multi_cpus=sim_arm64 //macos_refused:app_with_plugin
     expect:
       non_zero: true
-      output_contains: 'Flutter plugin "firebase_core": its ios side cannot be built'
+      output_contains:
+        - 'Flutter plugin "firebase_core": its ios side cannot be built'
+        - 'pin the app''s Swift packages with `bazel run //:swiftpm_pin`'
   - name: Flutter 3.50.1, on a Mac, an iOS app with flutter_inappwebview_ios is refused where it reaches the plugin's iOS side
     os: [macos]
     run: bazel build --nobuild -c dbg --ios_multi_cpus=sim_arm64 //fetch_refused:app_with_plugin

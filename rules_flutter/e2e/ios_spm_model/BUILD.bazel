@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app", "flutter_swiftpm_pin")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
@@ -32,6 +33,26 @@ flutter_ios_app(
     name = "app",
     application = ":app_flutter",
     bundle_id = "dev.rdf.iosSpmModel",
+    resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+)
+
+# The app for a device in release (`-c opt --ios_multi_cpus=arm64`): the AOT engine, the app's AOT
+# snapshot and every package of the model linked into the app binary. rules_apple builds no device
+# bundle without a provisioning profile; nothing here has a signing identity, so the profile is an
+# empty stand-in and `disable_legacy_signing` leaves every binary unsigned, as `flutter build ios
+# --release --no-codesign` does (the same as `e2e/ios_pods`'s `//:app_device`).
+write_file(
+    name = "placeholder_profile",
+    out = "placeholder.mobileprovision",
+    content = [],
+)
+
+flutter_ios_app(
+    name = "app_device",
+    application = ":app_flutter",
+    bundle_id = "dev.rdf.iosSpmModel",
+    features = ["disable_legacy_signing"],
+    provisioning_profile = ":placeholder.mobileprovision",
     resources = ["ios/Flutter/AppFrameworkInfo.plist"],
 )
 

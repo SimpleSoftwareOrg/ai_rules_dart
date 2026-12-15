@@ -127,7 +127,10 @@ flutter_pub_tag = tag_class(
             default = {},
         ),
         "swift_package_resolved": attr.label(
-            doc = "Label of the Xcode `Package.resolved` file pinning the " +
+            doc = "Deprecated: an iOS app uses `swiftpm_model` (`bazel run //:swiftpm_pin`) instead, " +
+                  "or `apple_model.pin` if it builds its plugins with CocoaPods; kept for macOS, " +
+                  "which has no model yet, until 2.0.0. " +
+                  "Label of the Xcode `Package.resolved` file pinning the " +
                   "app's SwiftPM dependencies " +
                   "(`ios/.../xcshareddata/swiftpm/Package.resolved`). Each " +
                   "pin becomes a `<hub>__swiftpm-<identity>` spoke holding " +
@@ -138,7 +141,10 @@ flutter_pub_tag = tag_class(
             allow_single_file = True,
         ),
         "swift_package_sha256": attr.string_dict(
-            doc = "SwiftPM package identity -> SHA-256 hex digest of the " +
+            doc = "Deprecated: an iOS app uses `swiftpm_model` (`bazel run //:swiftpm_pin`) instead, " +
+                  "or `apple_model.pin` if it builds its plugins with CocoaPods; kept for macOS, " +
+                  "which has no model yet, until 2.0.0. " +
+                  "SwiftPM package identity -> SHA-256 hex digest of the " +
                   "pinned source archive (the `github.com/<owner>/<repo>/archive/" +
                   "`revision`.tar.gz` the pin resolves to). Every pin needs " +
                   "an entry: a pin without one fails its spoke fetch before " +
@@ -147,7 +153,10 @@ flutter_pub_tag = tag_class(
             default = {},
         ),
         "swift_package_build_files": attr.string_keyed_label_dict(
-            doc = "SwiftPM package identity -> label of a hand-written BUILD " +
+            doc = "Deprecated: an iOS app uses `swiftpm_model` (`bazel run //:swiftpm_pin`) instead, " +
+                  "or `apple_model.pin` if it builds its plugins with CocoaPods; kept for macOS, " +
+                  "which has no model yet, until 2.0.0. " +
+                  "SwiftPM package identity -> label of a hand-written BUILD " +
                   "file replacing the generated one for that package. Each " +
                   "label resolves in the module that writes this tag (like " +
                   "`lock` and `swift_package_resolved`), so `//third_party:" +
@@ -181,28 +190,6 @@ flutter_pub_tag = tag_class(
                   "evaluation. Empty by default.",
             default = {},
         ),
-        "ios_pod_deps": attr.string_keyed_label_dict(
-            doc = "CocoaPods pod name -> label of the Bazel target that " +
-                  "provides it. It applies to every plugin in CocoaPods " +
-                  "mode, and in SwiftPM mode to plugins without a " +
-                  "`Package.swift`. A key may name a subspec " +
-                  "(`\"Firebase/Auth\"`), which wins over its root pod " +
-                  "(`\"Firebase\"`). The mapping wins over binary pods, the " +
-                  "built-in pod-to-SwiftPM table and every version check: " +
-                  "you take the version decision. A pod that resolves " +
-                  "nowhere fails the fetch of the plugin that needs it, " +
-                  "naming the plugin, the pod and this attribute. Labels " +
-                  "resolve in the module that writes this tag.",
-            default = {},
-        ),
-        "ios_pod_ignore": attr.string_list(
-            doc = "Pod names (root or `Root/Subspec`) that need no Bazel " +
-                  "target and must not fail the fetch. This is a " +
-                  "declaration you make deliberately; it is never a " +
-                  "default. `Flutter` and `FlutterMacOS` are always " +
-                  "skipped because the rules link the engine themselves.",
-            default = [],
-        ),
         "swift_package_product_deps": attr.string_keyed_label_dict(
             doc = "`<identity>:<product>` -> label of the Bazel target that " +
                   "provides that SwiftPM product. A plugin's `Package.swift` " +
@@ -219,20 +206,6 @@ flutter_pub_tag = tag_class(
                   "repository `swift_<identity>_<sha256>`, and each product the plugins name becomes a " +
                   "`swift_package_product_deps` entry, so none is written by hand. A key given in both is an " +
                   "error. A hub without it declares no such repository. Root-module-only.",
-            allow_single_file = True,
-        ),
-        "ios_podfile_lock": attr.label(
-            doc = "Label of the app's CocoaPods `Podfile.lock` (for " +
-                  "example `//app/ios:Podfile.lock`). Setting it puts the " +
-                  "hub in CocoaPods mode: every Apple plugin's native " +
-                  "dependencies are the pods its entry in this lock lists " +
-                  "(CocoaPods' own resolution of every podspec, Ruby logic, " +
-                  "`ENV` and `$` globals included), and every pod version " +
-                  "comes from this lock. A plugin with no entry that ships " +
-                  "a `Package.swift` falls back to its SwiftPM product " +
-                  "dependencies, as Flutter's mixed mode does. " +
-                  "rules_flutter never runs `pod`: your `pod install` " +
-                  "writes this file. Unset (the default) means SwiftPM mode.",
             allow_single_file = True,
         ),
     } | HOOK_TAG_ATTRS,
