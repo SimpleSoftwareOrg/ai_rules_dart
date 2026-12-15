@@ -928,7 +928,8 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
         part = struct(
             stem = stem,
             # A depset holds the recipe: its values are immutable.
-            sources = tuple(spec.sources),
+            sources = None if spec.source_key else tuple(spec.sources),
+            source_key = spec.source_key,
             records = (tuple(spec.records[0]), spec.records[1]),
             digest_srcs = tuple(digest_srcs),
             platform_dill = flutter_sdk_info.platform_kernel_dill,
@@ -1040,6 +1041,9 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
             sources.append(library_module_source(name, root_of[name], f))
     else:
         sources = [library_module_source(package_name, job.lib_root, f) for f in job.own_srcs]
+    # A recipe rebuilds a one-package module's sources from its files (`_recipe_sources`) instead of keeping a
+    # struct per source for the life of the analysis: only an application with an environment reads it.
+    source_key = (package_name, job.lib_root) if package_name else None
     spec = struct(
         target_name = target_name,
         sources = sources,
@@ -1050,6 +1054,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         frontend_flags = job.frontend_flags,
         dep_library_digests = job.dep_library_digests,
         record_env = job.recipes != None,
+        source_key = source_key,
     )
     kmod, koutline, excluded, library_digests, part = _compile_main_kmod(
         ctx = ctx,
@@ -1534,6 +1539,19 @@ def flutter_closure_twins(ctx):
     # lint-allow: depset-flatten terminal, and bounded: one twin per SDK `flutter` module of the closure
     return depset(transitive = [getattr(i, "registrant_twins", None) or depset() for i in infos]).to_list()
 
+def _recipe_sources(part):
+    """A recipe's module sources, as `kernel_module_inputs` takes them.
+
+    Args:
+        part: `node.plain` or `node.twin` of a recipe.
+
+    Returns:
+        A list of `struct(uri, file)`, the same `_compile_target_kernels` compiled the shared module from.
+    """
+    if part.sources != None:
+        return list(part.sources)
+    return [library_module_source(part.source_key[0], part.source_key[1], f) for f in part.digest_srcs]
+
 def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
     """Registers the per-flavour fix-up of one shared module (`flavour_module_kernels`).
 
@@ -1559,7 +1577,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
         ctx = ctx,
         tools = node.tools,
         module = struct(
-            sources = list(part.sources),
+            sources = _recipe_sources(part),
             packages = (list(part.records[0]), part.records[1]),
             dep_kmods = dep_outlines,
             output = kmod,
