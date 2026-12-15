@@ -339,12 +339,14 @@ local_path_override(
 
   group('keptDirFor', () {
     test('one folder per workspace, under the root, named after its path', () {
-      final a = keptDirFor('/keep', '/repo/rules_dart/e2e/a');
-      final b = keptDirFor('/keep', '/repo/rules_dart/e2e/b');
-      expect(a, startsWith('/keep/'));
+      // An absolute root on every host: `/keep` is relative on Windows.
+      final root = normalizePath('${Directory.systemTemp.path}/keep');
+      final a = keptDirFor(root, '/repo/rules_dart/e2e/a');
+      final b = keptDirFor(root, '/repo/rules_dart/e2e/b');
+      expect(a, startsWith('$root${Platform.pathSeparator}'));
       expect(a, isNot(b));
-      expect(a, keptDirFor('/keep', '/repo/rules_dart/e2e/a'));
-      expect(a.substring('/keep/'.length), isNot(contains('/')));
+      expect(a, keptDirFor(root, '/repo/rules_dart/e2e/a'));
+      expect(a.substring(root.length + 1), isNot(matches(r'[/\\]')));
     });
   });
 }
