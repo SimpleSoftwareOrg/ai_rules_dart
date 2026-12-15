@@ -328,8 +328,30 @@ class IosPlatformLauncher implements PlatformLauncher {
   String _resolveAppDir() {
     if (Directory(appPath).existsSync()) {
       final plist = File('$appPath/Info.plist');
-      if (!plist.existsSync()) return appPath;
-      return File(plist.resolveSymbolicLinksSync()).parent.path;
+      var source = appPath;
+      if (plist.existsSync()) {
+        source = File(plist.resolveSymbolicLinksSync()).parent.path;
+      }
+      // simctl refuses Bazel's read-only output (EACCES): install a writable
+      // clone. `cp -c` clones on APFS, so no byte is copied.
+      final scratch = Directory(
+        '$baseTempDir/ios_integration_${pid}_'
+        '${DateTime.now().microsecondsSinceEpoch}',
+      )..createSync(recursive: true);
+      _scratchDir = scratch;
+      final dest = '${scratch.path}/${source.split('/').last}';
+      for (final args in [
+        ['cp', '-cR', source, dest],
+        ['chmod', '-R', 'u+w', dest],
+      ]) {
+        final r = Process.runSync(args.first, args.sublist(1));
+        if (r.exitCode != 0) {
+          throw StateError(
+            'iOS simulator failed to stage "$source": ${r.stderr}',
+          );
+        }
+      }
+      return dest;
     }
     if (!File(appPath).existsSync()) {
       throw StateError(

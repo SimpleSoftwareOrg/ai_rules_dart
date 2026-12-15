@@ -47,7 +47,7 @@ P
 }
 edits() { pairs edit 6; for t in app_test_zip app_test; do python3 "$L/prof.py" "$OUT/edit6-$t.json.gz" "edit $t" 30; done; }
 rerun() { pairs rerun 6; }
-unit() { git -C "$HEAD" worktree add --detach "$RUNNER_TEMP/clean" 350a8feda; cd "$RUNNER_TEMP/clean/rules_flutter"; last 15 bazel --output_base="$RUNNER_TEMP/ob2" test --color=no --curses=no //flutter/tests:ios_integration_test_test //flutter/private/tools:flutter_integration_test_ios_test; }
+unit() { git -C "$HEAD" worktree add --detach "$RUNNER_TEMP/clean" 350a8feda; git -C "$RUNNER_TEMP/clean" apply "$HEAD/.optlab/stage.patch"; cd "$RUNNER_TEMP/clean/rules_flutter"; last 15 bazel --output_base="$RUNNER_TEMP/ob2" test --color=no --curses=no //flutter/tests:ios_integration_test_test //flutter/private/tools:flutter_integration_test_ios_test; }
 section first first
 section warm warm first
 section edits edits warm
