@@ -1437,9 +1437,11 @@ typedef _AotPlan = ({
 });
 
 /// Whether the compile delegates to `dart compile` with a fresh temporary
-/// HOME directory: on non-ELF targets (e.g. native macOS Mach-O executables or
-/// Windows) or jit-snapshot fallback on Windows. Cross-compilation targets are
-/// always ELF and never delegate to `dartdev`.
+/// HOME directory: on Windows, for the jit-snapshot fallback, and for an
+/// executable whose runtime is neither ELF nor a 64-bit Mach-O image with the
+/// space `dart compile exe` reserves for the snapshot (see
+/// [writeAppAotMachOExe]). Cross-compilation targets are always ELF and never
+/// delegate to `dartdev`.
 bool _aotDelegatesToDartCompile({
   required String dart,
   required String mode,
@@ -1449,7 +1451,9 @@ bool _aotDelegatesToDartCompile({
     !isCross &&
     (mode == 'jit-snapshot' ||
         dart.endsWith('.exe') ||
-        (mode == 'exe' && !_isElfFile(File(targetDartaotruntime))));
+        (mode == 'exe' &&
+            !_isElfFile(File(targetDartaotruntime)) &&
+            !_isMachOExeRuntime(File(targetDartaotruntime))));
 
 /// Compiles through `dart compile` instead of driving `gen_snapshot` directly
 /// (see [_aotDelegatesToDartCompile]), exiting when the compile fails.
@@ -1631,8 +1635,12 @@ int _runAotDirect(_AotPlan plan) {
     );
     if (active.exitCode != 0) return active.exitCode;
 
+    // A Mach-O snapshot that is not stripped names its own path (an N_OSO
+    // symbol): beside the output it is the same in every build.
     final String elfPath = plan.mode == 'aot-snapshot'
         ? plan.outputPath
+        : plan.mode == 'exe' && _isMachOExeRuntime(File(plan.targetDartaotruntime))
+        ? '${plan.outputPath}.snapshot.dylib'
         : '${tmpDir.path}/snapshot.elf';
     final int gsExitCode = _snapshotElfAndLink(
       plan: plan,
@@ -1701,19 +1709,36 @@ int _snapshotElfAndLink({
   required String activeDill,
   required Map<String, String> homeEnv,
 }) {
+  final runtime = File(plan.targetDartaotruntime);
+  // A macOS executable carries the snapshot as a Mach-O dylib, as `dart
+  // compile exe` writes it.
+  final bool machoExe = plan.mode == 'exe' && _isMachOExeRuntime(runtime);
   final int gsExitCode = runGenSnapshotElf(
     genSnapshot: plan.genSnapshot,
     elfPath: elfPath,
-    macho: linkSnapshotAsMachO(mode: plan.mode, targetOs: plan.targetOs),
+    macho:
+        machoExe ||
+        linkSnapshotAsMachO(mode: plan.mode, targetOs: plan.targetOs),
     enableAsserts: plan.args.enableAsserts,
     extraGenSnapshotOptions: plan.args.extraGenSnapshotOptions,
     activeDill: activeDill,
     homeEnv: homeEnv,
   );
   if (gsExitCode != 0) return gsExitCode;
+  if (machoExe) {
+    try {
+      return writeAppAotMachOExe(
+        dartaotruntime: runtime,
+        snapshot: File(elfPath),
+        output: File(plan.outputPath),
+      );
+    } finally {
+      File(elfPath).deleteSync();
+    }
+  }
   if (plan.mode == 'exe') {
     writeAppAotElfExe(
-      dartaotruntime: File(plan.targetDartaotruntime),
+      dartaotruntime: runtime,
       snapshotElf: File(elfPath),
       output: File(plan.outputPath),
     );
@@ -1782,6 +1807,255 @@ void writeAppAotElfExe({
     raf.closeSync();
   }
   chmodFile(output.path, 0x1ed);
+}
+
+/// The page size `dart compile exe` aligns the snapshot of a Mach-O
+/// executable to (16 KiB, the arm64 macOS page size).
+const int _machOSegmentAlignment = 1 << 14;
+
+/// The name of the `LC_NOTE` that points the macOS `dartaotruntime` at the
+/// snapshot inside its own file.
+const String _machOSnapshotNote = '__dart_app_snap';
+
+/// The empty segment that reserves header space for that note in the SDK's
+/// `dartaotruntime`.
+const String _machOReservedSegment = '__CUSTOM';
+
+/// The load commands of a 64-bit little-endian Mach-O [image]: the header
+/// size including the commands, the reserved segment, the `__LINKEDIT`
+/// segment and the code signature, or null when [image] is not such a file or
+/// cannot take a snapshot (no reserved segment, a snapshot already there).
+({int headersSize, int reservedAt, int linkeditAt, bool signed})? _machOLayout(
+  Uint8List image,
+) {
+  if (image.length < 32) return null;
+  final src = ByteData.sublistView(image);
+  if (src.getUint32(0, Endian.little) != 0xfeedfacf) return null;
+  final int count = src.getUint32(16, Endian.little);
+  final int headersSize = 32 + src.getUint32(20, Endian.little);
+  if (headersSize > image.length) return null;
+  int? reservedAt;
+  int? linkeditAt;
+  var signed = false;
+  var at = 32;
+  for (var i = 0; i < count; i++) {
+    final int cmd = src.getUint32(at, Endian.little);
+    final int size = src.getUint32(at + 4, Endian.little);
+    if (size < 8 || at + size > headersSize) return null;
+    if (cmd == 0x1) return null; // a 32-bit segment in a 64-bit image
+    if ((cmd & 0x7fffffff) == 0x19) {
+      final String name = String.fromCharCodes(
+        image.sublist(at + 8, at + 24).takeWhile((c) => c != 0),
+      );
+      if (name == _machOReservedSegment) reservedAt = at;
+      if (name == '__LINKEDIT') linkeditAt = at;
+    }
+    if ((cmd & 0x7fffffff) == 0x31 &&
+        String.fromCharCodes(
+              image.sublist(at + 8, at + 24).takeWhile((c) => c != 0),
+            ) ==
+            _machOSnapshotNote) {
+      return null;
+    }
+    if ((cmd & 0x7fffffff) == 0x1d) signed = true;
+    at += size;
+  }
+  if (reservedAt == null || linkeditAt == null) return null;
+  return (
+    headersSize: headersSize,
+    reservedAt: reservedAt,
+    linkeditAt: linkeditAt,
+    signed: signed,
+  );
+}
+
+/// Whether [file] is a macOS `dartaotruntime` that [writeAppAotMachOExe] can
+/// turn into an executable. Only on a macOS host, which signs the result.
+bool _isMachOExeRuntime(File file) {
+  if (!Platform.isMacOS || !file.existsSync()) return false;
+  final RandomAccessFile raf = file.openSync();
+  try {
+    final Uint8List head = raf.readSync(32);
+    if (head.length < 32) return false;
+    final int size =
+        32 + ByteData.sublistView(head).getUint32(20, Endian.little);
+    raf.setPositionSync(0);
+    return _machOLayout(raf.readSync(size)) != null;
+  } finally {
+    raf.closeSync();
+  }
+}
+
+int _alignUp(int size, int base) =>
+    size % base == 0 ? size : size + base - size % base;
+
+/// Writes a self-contained macOS AOT executable to [output]: the Mach-O image
+/// [dartaotruntime] with [snapshot] (a Mach-O dylib from `gen_snapshot`)
+/// inserted before its `__LINKEDIT` contents and an `LC_NOTE` named
+/// `__dart_app_snap` pointing at it, then ad-hoc signed again with
+/// `codesign`. The bytes are those `dart compile exe` writes
+/// (`writeAppendedMachOExecutable` in the SDK's
+/// `pkg/dart2native/lib/dart2native_macho.dart`): the reserved `__CUSTOM`
+/// segment command is dropped for the note, every file offset at or after
+/// `__LINKEDIT` moves by the snapshot's 16 KiB-aligned size, memory addresses
+/// stay. Returns the exit code: nonzero when `codesign` failed.
+int writeAppAotMachOExe({
+  required File dartaotruntime,
+  required File snapshot,
+  required File output,
+}) {
+  final Uint8List rt = dartaotruntime.readAsBytesSync();
+  final Uint8List snap = snapshot.readAsBytesSync();
+  final layout = _machOLayout(rt);
+  if (layout == null) {
+    throw FormatException(
+      'not a Mach-O runtime with room for a snapshot: ${dartaotruntime.path}',
+    );
+  }
+  final src = ByteData.sublistView(rt);
+  final int linkeditOffset = src.getUint64(
+    layout.linkeditAt + 40,
+    Endian.little,
+  );
+  final int noteOffset = _alignUp(linkeditOffset, _machOSegmentAlignment);
+  final int snapshotEnd = _alignUp(
+    noteOffset + snap.length,
+    _machOSegmentAlignment,
+  );
+  final int shift = snapshotEnd - linkeditOffset;
+  int moved(int offset) => offset >= linkeditOffset ? offset + shift : offset;
+
+  final head = BytesBuilder(copy: false);
+  final int reservedSize = src.getUint32(
+    layout.reservedAt + 4,
+    Endian.little,
+  );
+  final header = Uint8List.fromList(rt.sublist(0, 32));
+  ByteData.sublistView(header).setUint32(
+    20,
+    layout.headersSize - 32 - reservedSize + 40,
+    Endian.little,
+  );
+  head.add(header);
+  var at = 32;
+  while (at < layout.headersSize) {
+    final int cmd = src.getUint32(at, Endian.little);
+    final int size = src.getUint32(at + 4, Endian.little);
+    if (at == layout.reservedAt) {
+      at += size;
+      continue;
+    }
+    if (at == layout.linkeditAt) {
+      final note = Uint8List(40);
+      note.setAll(8, _machOSnapshotNote.codeUnits);
+      ByteData.sublistView(note)
+        ..setUint32(0, 0x31, Endian.little)
+        ..setUint32(4, 40, Endian.little)
+        ..setUint64(24, noteOffset, Endian.little)
+        ..setUint64(32, snap.length, Endian.little);
+      head.add(note);
+    }
+    final command = Uint8List.fromList(rt.sublist(at, at + size));
+    final c = ByteData.sublistView(command);
+    void move32(int field) => c.setUint32(
+      field,
+      moved(c.getUint32(field, Endian.little)),
+      Endian.little,
+    );
+    void move64(int field) => c.setUint64(
+      field,
+      moved(c.getUint64(field, Endian.little)),
+      Endian.little,
+    );
+    // The fields `MachOLoadCommand.adjust` moves in the SDK's macho.dart. As
+    // there, a command whose type does not carry LC_REQ_DYLD matches with or
+    // without that bit.
+    switch (cmd) {
+      case 0x80000028: // LC_MAIN
+        move64(8);
+      case 0x80000033 || 0x80000034: // LC_DYLD_EXPORTS_TRIE, _CHAINED_FIXUPS
+        move32(8);
+      case 0x80000035: // LC_FILESET_ENTRY
+        move64(16);
+      default:
+        switch (cmd & 0x7fffffff) {
+          case 0x19: // LC_SEGMENT_64 and its sections
+            move64(40);
+            final int sections = c.getUint32(64, Endian.little);
+            for (var s = 0; s < sections; s++) {
+              move32(72 + 80 * s + 48);
+              move32(72 + 80 * s + 56);
+            }
+          case 0x2: // LC_SYMTAB
+            move32(8);
+            move32(16);
+          case 0xb: // LC_DYSYMTAB
+            for (final f in const [32, 40, 48, 56, 64, 72]) {
+              move32(f);
+            }
+          // LC_CODE_SIGNATURE, LC_SEGMENT_SPLIT_INFO, LC_FUNCTION_STARTS,
+          // LC_DATA_IN_CODE, LC_DYLIB_CODE_SIGN_DRS,
+          // LC_LINKER_OPTIMIZATION_HINT, LC_ENCRYPTION_INFO(_64)
+          case 0x1d || 0x1e || 0x26 || 0x29 || 0x2b || 0x2e || 0x21 || 0x2c:
+            move32(8);
+          case 0x22: // LC_DYLD_INFO(_ONLY)
+            for (final f in const [8, 16, 24, 32, 40]) {
+              move32(f);
+            }
+          case 0x31: // LC_NOTE
+            move64(24);
+        }
+    }
+    head.add(command);
+    at += size;
+  }
+  final Uint8List headers = head.takeBytes();
+  if (headers.length > layout.headersSize) {
+    throw StateError('the snapshot note does not fit into the headers');
+  }
+  output.parent.createSync(recursive: true);
+  if (output.existsSync()) output.deleteSync();
+  final RandomAccessFile raf = output.openSync(mode: FileMode.writeOnly);
+  try {
+    raf
+      ..writeFromSync(headers)
+      ..writeFromSync(Uint8List(layout.headersSize - headers.length))
+      ..writeFromSync(rt, layout.headersSize, linkeditOffset)
+      ..writeFromSync(Uint8List(noteOffset - linkeditOffset))
+      ..writeFromSync(snap)
+      ..writeFromSync(Uint8List(snapshotEnd - noteOffset - snap.length))
+      ..writeFromSync(rt, linkeditOffset);
+  } finally {
+    raf.closeSync();
+  }
+  if (layout.signed) {
+    // As `dart compile exe`: the runtime's signature no longer matches its
+    // pages, and arm64 macOS runs only signed code. An ad-hoc signature,
+    // linker-signed where `codesign` knows the option (macOS 11 and later).
+    final codesign = File('/usr/bin/codesign').existsSync()
+        ? '/usr/bin/codesign'
+        : 'codesign';
+    var res = Process.runSync(codesign, [
+      '-o',
+      'linker-signed',
+      '-f',
+      '-s',
+      '-',
+      output.path,
+    ]);
+    if (res.exitCode != 0) {
+      res = Process.runSync(codesign, ['-f', '-s', '-', output.path]);
+    }
+    if (res.exitCode != 0) {
+      stdout.write(res.stdout as String);
+      stderr
+        ..write(res.stderr as String)
+        ..writeln('app_jit_snapshot --aot: codesign failed for ${output.path}');
+      return res.exitCode;
+    }
+  }
+  chmodFile(output.path, 0x1ed);
+  return 0;
 }
 
 typedef _MallocNative = ffi.Pointer<ffi.Uint8> Function(ffi.Size);
