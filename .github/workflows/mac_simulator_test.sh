@@ -143,6 +143,24 @@ check "the conclusion waits for it" has conclusion -E "^    needs: \[.*e2e-macos
 # there, one at a time.
 max_age="$(sed -n 's/^MAX_AGE="\${MAX_AGE:-\([0-9]*\)}"$/\1/p' .github/scripts/mac_simulator.sh)"
 core_limit="$(grep -oE '"tier":"core".*"timeout":[0-9]+' .github/workflows/flutter-full.yaml | grep -oE '[0-9]+$' | sort -n | tail -1)"
+# The watcher's ready step is the last setup step of the Mac's legs, after its simulator and caches and before any
+# Bazel call; e2e-macos-self runs the same steps (#882's Xcode refresh among them).
+ready_fits() { # each job read once into a variable: no early pipe exit under pipefail
+  local ready macos self steps at_ready at_create at_caches at_bazel
+  ready="$(job mac | sed -n 's/^          READY_STEP: //p')"
+  macos="$(job e2e-macos)"
+  self="$(job e2e-macos-self)"
+  steps="$(grep -n -- '^      - name: \|mac_simulator.sh create' <<<"$macos")"
+  at_ready="$(grep -F -- "- name: $ready" <<<"$steps" | cut -d: -f1)"
+  at_create="$(grep -F -- 'mac_simulator.sh create' <<<"$steps" | cut -d: -f1)"
+  at_caches="$(grep -F -- "- name: Use the Mac mini's own caches" <<<"$steps" | cut -d: -f1)"
+  at_bazel="$(grep -nE '^ +[^#]*\bbazel (test|build|run|query|aquery|fetch)\b' <<<"$macos" | sed -n 1p | cut -d: -f1)"
+  [ "$ready" = "Configure Xcode again when it changed (Mac mini)" ] && [ "$(grep -cF -- "- name: $ready" <<<"$steps")" = 1 ] &&
+    [ "$at_create" -lt "$at_ready" ] && [ "$at_caches" -lt "$at_ready" ] && [ "$at_ready" -lt "$at_bazel" ] &&
+    grep -qx '    steps: \*macos-steps' <<<"$self" && grep -qx '    steps: &macos-steps' <<<"$macos"
+}
+check "the watcher's ready step ends the Mac's setup, in both macOS jobs" ready_fits
+
 # The watcher waits for nobody: its group is its own, in this workflow and every other.
 own_group() { [ "$(job mac | sed -n "s/^      group: //p")" = rb-misc-mac-watch ] && [ "$(cat .github/workflows/*.yaml | grep -c "group: rb-misc-mac-watch$")" = 1 ]; }
 check "the mac job has a group of its own" own_group
