@@ -29,7 +29,7 @@ bb_up() { git clone -q --depth 1 https://github.com/buildbarn/bb-deployments "$B
   local p="$WS/probe" i rc=1; mkdir -p "$p"; cp "$HEAD/rules_dart/.bazelversion" "$p/"; echo 'module(name = "probe")' > "$p/MODULE.bazel"
   printf 'genrule(name = "g", outs = ["o.txt"], cmd = "(uname -a; id; cat /etc/os-release | head -2; ls /) > $@")\n' > "$p/BUILD.bazel"
   cd "$p"; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    if $BZ build --spawn_strategy=remote $RX //:g > "$OUT/probe.log" 2>&1; then rc=0; break; fi; sleep 10; done
+    if $BZ build --spawn_strategy=remote $RX --remote_download_toplevel //:g > "$OUT/probe.log" 2>&1; then rc=0; break; fi; sleep 10; done
   tail -5 "$OUT/probe.log"; [ "$rc" = 0 ] || { tail -60 "$OUT/probe.log"; bblogs; return 1; }
   cat bazel-bin/o.txt; $BZ shutdown; }
 init() { trees; bb_up; }
