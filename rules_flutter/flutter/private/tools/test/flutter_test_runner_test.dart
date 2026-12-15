@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
@@ -543,5 +544,126 @@ void main() {
         throwsArgumentError,
       );
     });
+  });
+
+  group('combineDillFiles', () {
+    late Directory tmpDir;
+
+    setUp(() {
+      tmpDir = Directory.systemTemp.createTempSync('combine_dill_test_');
+    });
+
+    tearDown(() {
+      if (tmpDir.existsSync()) {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    File writeBytes(String name, List<int> bytes) {
+      return File('${tmpDir.path}/$name')..writeAsBytesSync(bytes);
+    }
+
+    test(
+      'concatenates delta then base byte-for-byte including non-UTF8 bytes',
+      () {
+        const deltaBytes = <int>[
+          0x00,
+          0xFF,
+          0x80,
+          0xFE,
+          0x90,
+          0xAB,
+          0x0D,
+          0x0A,
+        ];
+        const baseBytes = <int>[0xC3, 0x28, 0xFF, 0x00, 0x7F, 0x81, 0xEF];
+        final File deltaFile = writeBytes('delta.dill', deltaBytes);
+        final File baseFile = writeBytes('base.dill', baseBytes);
+        final outFile = File('${tmpDir.path}/combined.dill');
+
+        runner.combineDillFiles(deltaFile.path, baseFile.path, outFile);
+
+        expect(outFile.readAsBytesSync(), [...deltaBytes, ...baseBytes]);
+      },
+    );
+
+    test('streams multi-chunk files preserving every byte in order', () {
+      final deltaBytes = Uint8List(320 * 1024 + 17);
+      for (var i = 0; i < deltaBytes.length; i++) {
+        deltaBytes[i] = (i * 31 + (i >> 8)) & 0xFF;
+      }
+      final baseBytes = Uint8List(400 * 1024 + 29);
+      for (var i = 0; i < baseBytes.length; i++) {
+        baseBytes[i] = ((i * 17) ^ (i >> 7) ^ 0xA5) & 0xFF;
+      }
+      final File deltaFile = writeBytes('large_delta.dill', deltaBytes);
+      final File baseFile = writeBytes('large_base.dill', baseBytes);
+      final outFile = File('${tmpDir.path}/large_combined.dill');
+
+      runner.combineDillFiles(deltaFile.path, baseFile.path, outFile);
+
+      final Uint8List actual = outFile.readAsBytesSync();
+      expect(actual.length, deltaBytes.length + baseBytes.length);
+      expect(actual.sublist(0, deltaBytes.length), deltaBytes);
+      expect(actual.sublist(deltaBytes.length), baseBytes);
+    });
+
+    test('handles empty delta and empty base edge cases', () {
+      final File emptyFile = writeBytes('empty.dill', const []);
+      final File nonEmptyFile = writeBytes('non_empty.dill', const [
+        1,
+        2,
+        3,
+        4,
+      ]);
+
+      final outEmptyDelta = File('${tmpDir.path}/empty_delta.dill');
+      runner.combineDillFiles(emptyFile.path, nonEmptyFile.path, outEmptyDelta);
+      expect(outEmptyDelta.readAsBytesSync(), const [1, 2, 3, 4]);
+
+      final outEmptyBase = File('${tmpDir.path}/empty_base.dill');
+      runner.combineDillFiles(nonEmptyFile.path, emptyFile.path, outEmptyBase);
+      expect(outEmptyBase.readAsBytesSync(), const [1, 2, 3, 4]);
+
+      final outBothEmpty = File('${tmpDir.path}/both_empty.dill');
+      runner.combineDillFiles(emptyFile.path, emptyFile.path, outBothEmpty);
+      expect(outBothEmpty.existsSync(), isTrue);
+      expect(outBothEmpty.readAsBytesSync(), isEmpty);
+    });
+
+    test('throws on missing delta without leaving a partial output file', () {
+      final File baseFile = writeBytes('base.dill', const [1, 2, 3]);
+      final outFile = File('${tmpDir.path}/out_missing_delta.dill');
+
+      expect(
+        () => runner.combineDillFiles(
+          '${tmpDir.path}/missing_delta.dill',
+          baseFile.path,
+          outFile,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(outFile.existsSync(), isFalse);
+    });
+
+    test(
+      'throws on missing base without leaving partial delta bytes behind',
+      () {
+        final deltaBytes = Uint8List(128 * 1024)
+          ..fillRange(0, 128 * 1024, 0x5A);
+        final File deltaFile = writeBytes('delta.dill', deltaBytes);
+        final outFile = File('${tmpDir.path}/out_missing_base.dill');
+
+        expect(
+          () => runner.combineDillFiles(
+            deltaFile.path,
+            '${tmpDir.path}/missing_base.dill',
+            outFile,
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(outFile.existsSync(), isFalse);
+      },
+    );
   });
 }
