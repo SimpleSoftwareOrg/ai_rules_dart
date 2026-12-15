@@ -114,6 +114,8 @@ class CoverageConfig {
   /// client, so the Dart Development Service, a process of its own between the
   /// VM and its clients that shares one VM among several, is not started.
   List<String> get vmFlags => [
+    // The VM's built-in service, which needs no SDK snapshot beside the VM.
+    '--disable-experimental-vm-service',
     '--pause-isolates-on-exit',
     '--enable-vm-service=0',
     '--no-dds',
