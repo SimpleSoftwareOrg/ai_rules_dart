@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# #749 alone and inside the bundle: the five prebuilt tools with and without #457's shipped framework modules.
-#   R0 main   R1 +749 tools   R2a +457 modules without 749   R2 +749 +457  (first test 7 rounds, first debug app 5 rounds)
-# ws_a = main's rules, ws_b = #749 (+ #793's runner patch, unused here). One kernels-only disk cache per tree.
-# Also link_check (rules_dart), which no release prebuilds: added to PREBUILT_TOOLS here, timed on a plain Dart exe (first_cli).
+# Again R2a against R2 (#457 modules without and with #749), now with the timed builds writing nothing but kernels to the
+# disk cache: in bundle2 R2a's first round wrote the tools there and later rounds took them (round 0: 9.78 s vs 7.67 s).
+# And link_check (rules_dart) prebuilt, timed on a plain Dart exe, 12 rounds.
 set -euo pipefail
 sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which two workspaces would share
 export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" SMOKE_LIMIT=400; export DC="$T/dc" N="$T/snap"
@@ -49,23 +48,19 @@ first_runs() { # every variant once, untimed, and the tests pass in each
   for v in a b; do cd "$T/ws_$v"; last 2 bazel test //packages/... --test_output=errors; last 1 bazel build -c dbg "$APP"; done
   for v in a b; do echo "ws_$v: $(grep -ho 'tests="[0-9]*" failures="[0-9]*"' "$T"/ws_$v/bazel-testlogs/packages/*/*/test.xml | sort | uniq -c | tr '\n' ' ')" | say; done
 }
-first_test() {
-  python3 "$L/multi.py" first_test 7 \
-    "R0 main|bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel test $TEST" \
-    "R1 +749 tools|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel test $TEST" \
-    "R2a +457 modules, no 749|bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel test --disk_cache=${DC}a $TEST" \
-    "R2 +749 +457|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel test --disk_cache=${DC}b $TEST"
+first_test() { # the timed builds read the kernels-only caches and write nothing else to them (no tool from an earlier round)
+  python3 "$L/multi.py" first_test 10 \
+    "R2a +457 modules, no 749|bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel test --disk_cache=${DC}a '$ONLY_KERNELS' $TEST" \
+    "R2 +749 +457|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel test --disk_cache=${DC}b '$ONLY_KERNELS' $TEST"
 }
 first_app() {
-  python3 "$L/multi.py" first_debug_app 5 \
-    "R0 main|bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel build -c dbg $APP" \
-    "R1 +749 tools|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel build -c dbg $APP" \
-    "R2a +457 modules, no 749|bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel build -c dbg --disk_cache=${DC}a $APP" \
-    "R2 +749 +457|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel build -c dbg --disk_cache=${DC}b $APP"
+  python3 "$L/multi.py" first_debug_app 8 \
+    "R2a +457 modules, no 749|bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel build -c dbg --disk_cache=${DC}a '$ONLY_KERNELS' $APP" \
+    "R2 +749 +457|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel build -c dbg --disk_cache=${DC}b '$ONLY_KERNELS' $APP"
 }
 first_cli() { # a plain Dart exe after `bazel clean`: link_check from source (main) or prebuilt (this branch)
   local v; for v in a b; do cd "$T/ws_$v"; last 2 bazel build //tool:cli; ./bazel-bin/tool/cli; done
-  python3 "$L/multi.py" first_dart_exe 7 \
+  python3 "$L/multi.py" first_dart_exe 12 \
     "R0 main|cli $T/ws_a; bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel build //tool:cli" \
     "R1 +link_check prebuilt|cli $T/ws_b; bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel build //tool:cli"
   for v in a b; do
@@ -74,10 +69,10 @@ first_cli() { # a plain Dart exe after `bazel clean`: link_check from source (ma
     python3 "$L/logs.py" "first Dart exe, ws_$v" "$T/pc_$v.gz" "$T/xc_$v.json" | head -24
   done
 }
-left() { # the first test with the modules, without and with 749: the critical path and the actions by mnemonic
+left() { # the first test with the modules, without and with 749: which actions ran and where from
   local v; for v in a b; do
     bash "$L/new.sh" "$T/ws_$v"; cd "$T/ws_$v"
-    last 2 bazel test --disk_cache="$DC$v" "$TEST" --profile="$T/p_$v.gz" --execution_log_json_file="$T/x_$v.json"
+    last 2 bazel test --disk_cache="$DC$v" "$ONLY_KERNELS" "$TEST" --profile="$T/p_$v.gz" --execution_log_json_file="$T/x_$v.json"
     python3 "$L/logs.py" "first test with the modules, ws_$v" "$T/p_$v.gz" "$T/x_$v.json" | head -30
   done
 }
