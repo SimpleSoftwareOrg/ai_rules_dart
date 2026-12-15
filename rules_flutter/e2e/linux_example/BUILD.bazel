@@ -23,6 +23,43 @@ flutter_application(
     ],
 )
 
+flutter_application(
+    name = "app_flutter_release",
+    package_name = "linux_example_release",
+    main = "lib/main.dart",
+    obfuscate = True,
+    pub_packages = "@deps//packages",
+    split_debug_info = True,
+    deps = [
+        "@deps//:flutter",
+    ],
+)
+
+filegroup(
+    name = "app_release_debug_info",
+    srcs = [":app_flutter_release"],
+    output_group = "debug_info",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+filegroup(
+    name = "app_release_obfuscation_map",
+    srcs = [":app_flutter_release"],
+    output_group = "obfuscation_map",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+dart_test(
+    name = "verify_linux_release_symbols_test",
+    size = "small",
+    data = [
+        ":app_release_debug_info",
+        ":app_release_obfuscation_map",
+    ],
+    main = "test/verify_linux_release_symbols_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 # The app again, over a pure-Dart plugin with `dartPluginClass`, so its debug
 # kernel carries a generated plugin registrant. Not a bundle: only
 # `:app_debug_kernel` reads it.

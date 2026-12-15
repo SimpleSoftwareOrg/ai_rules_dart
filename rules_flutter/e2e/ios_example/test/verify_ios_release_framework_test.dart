@@ -54,7 +54,7 @@ const _snapshotExports = {'_kDartSnapshotText', '_kDartSnapshotData'};
 const _obfuscatedClass = 'MyApp';
 
 /// Basename of the split-debug-info file the release application emits.
-const _symbolsName = 'app_flutter_release.symbols';
+const _symbolsName = 'app_flutter_release.ios-arm64.symbols';
 
 /// Path suffix of the subset icon font inside a framework's `flutter_assets`.
 const _fontSuffix = 'flutter_assets/fonts/MaterialIcons-Regular.otf';

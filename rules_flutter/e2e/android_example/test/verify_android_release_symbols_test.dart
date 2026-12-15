@@ -39,8 +39,8 @@ const _canaryClass = 'ObfuscationCanaryRelease';
 
 const _libAppEntry = 'lib/arm64-v8a/libapp.so';
 const _fontEntry = 'assets/flutter_assets/fonts/MaterialIcons-Regular.otf';
-const _symbolsName = 'app_flutter_release.symbols';
-const _mapName = 'app_flutter_release.obfuscation_map.json';
+const _symbolsName = 'app_flutter_release.android-arm64.symbols';
+const _mapName = 'app_flutter_release.android-arm64.obfuscation_map.json';
 
 void main() {
   final srcDir = Platform.environment['TEST_SRCDIR'];

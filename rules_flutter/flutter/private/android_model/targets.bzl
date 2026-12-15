@@ -1435,7 +1435,9 @@ def android_model_app(
         if aot:
             # `name_debug_info` and `name_obfuscation_map`: what `--split-debug-info` and `--obfuscate`
             # write beside a stock build, per ABI (`split_debug_info`, `obfuscate` of the
-            # application). Empty when the application sets neither. Keep them with the release.
+            # application), named `<application>.<platform>-<arch>.symbols` and
+            # `<application>.<platform>-<arch>.obfuscation_map.json` so all ABIs stay distinct in
+            # one directory. Empty when the application sets neither. Keep them with the release.
             for group in ("debug_info", "obfuscation_map"):
                 native.filegroup(
                     name = "%s_%s" % (name, group),

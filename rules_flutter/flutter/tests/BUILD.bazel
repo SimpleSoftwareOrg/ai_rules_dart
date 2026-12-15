@@ -419,6 +419,41 @@ build_test(
     targets = [":aot_split_debug_target"],
 )
 
+filegroup(
+    name = "aot_split_debug_symbols",
+    srcs = [":aot_split_debug_target"],
+    output_group = "debug_info",
+    tags = ["manual"],
+    target_compatible_with = HOST_COMPATIBLE,
+)
+
+filegroup(
+    name = "aot_split_debug_map",
+    srcs = [":aot_split_debug_target"],
+    output_group = "obfuscation_map",
+    tags = ["manual"],
+    target_compatible_with = HOST_COMPATIBLE,
+)
+
+dart_test(
+    name = "aot_split_debug_outputs_test",
+    size = "small",
+    data = [
+        ":aot_split_debug_map",
+        ":aot_split_debug_symbols",
+    ],
+    env = {
+        "SYMBOLS": "$(rlocationpath :aot_split_debug_symbols)",
+        "OBFUSCATION_MAP": "$(rlocationpath :aot_split_debug_map)",
+    },
+    main = "aot_split_debug_outputs_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
 aot_flags_test_suite(name = "aot_flags_test")
 
 flutter_pub_scc_test_suite(name = "flutter_pub_scc_test")
