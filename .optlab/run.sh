@@ -114,38 +114,29 @@ for f in sorted(glob.glob(f"{sys.argv[1]}/*.json")):
 Q
 }
 
-# A new file in a path package during the dev loop, imported by an edit, then r and R.
-HNEW=($'lib/main.dart|import \'package:native_add/native_add.dart\';|import \'package:native_add/native_add.dart\';\nimport \'package:native_add/extra.dart\' as extra;' \
-  $'lib/main.dart|line = \'mark=${naMark()}|line = \'extra=${extra.extraMark()} mark=${naMark()}')
-WNEW=($'lib/diag.dart|import \'package:flutter/services.dart\';|import \'package:counter_lib/extra.dart\' as extra;\nimport \'package:flutter/services.dart\';' \
-  $'lib/diag.dart|\'buildName=$_buildName|\'extra=${extra.extraMark()} buildName=$_buildName')
-r5_h() { wait_setup; xvfb; cd "$H"
-  NEWFILE="native_add/lib/extra.dart|String extraMark() => 'x1';\n" python3 "$L/devprobe.py" "$D" hooks-fdev-newfile desk "$H" "${HNEW[@]}" -- \
-    "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
-  grep -n -i -E 'error|extra' "$D/hooks-fdev-newfile.log" | head -20 || true
-  python3 -c "import json,sys; d=json.load(open(sys.argv[1])); [print(p['name'], p['rootUri'][:170]) for p in d['packages'] if p['name'] in ('native_add','counter_lib')]" "$H/.dart_tool/package_config.json" || true
-  ls -la "$(bazel info output_base 2> /dev/null)/external/" 2> /dev/null | grep -i native_add || true
+# The analyzer (what an IDE shows) on the package config flutter_dev writes, after a new file in a path package.
+addfile() { # DIR FILE: a new file in a path package, imported and used by FILE
+  printf "String extraMark() => 'x1';\n" > "$1/lib/extra.dart"
 }
-r5_w() { wait_setup; xvfb; cd "$W"
-  NEWFILE="packages/counter_lib/lib/extra.dart|String extraMark() => 'x1';\n" python3 "$L/devprobe.py" "$D" fdev-linux-newfile desk "$W" "${WNEW[@]}" -- \
-    "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux -t lib/main_dev.dart
-  grep -n -i -E 'error|extra' "$D/fdev-linux-newfile.log" | head -10 || true; }
-r5_s() { wait_setup; xvfb; cd "$ST"
-  NEWFILE="packages/counter_lib/lib/extra.dart|String extraMark() => 'x1';\n" python3 "$L/devprobe.py" "$D" stock-linux-newfile desk "$ST" "${WNEW[@]}" -- \
-    flutter run -d linux --flavor dev "${STOCK[@]}"; }
-r5_h_again() { # flutter_dev run again after the new file: does the Bazel side see it (spoke refetched)?
-  wait_setup; xvfb; cd "$H"
-  printf "String extraMark() => 'x1';\n" > native_add/lib/extra.dart
+r6_h() { wait_setup; cd "$H"
+  last 5 "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" > /dev/null 2>&1 || true
+  bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app_linux --bazel-flutter="$F" > "$D/h-ide1.log" 2>&1 || { tail -30 "$D/h-ide1.log"; return 1; }
+  addfile native_add
   sed -i "s#import 'package:native_add/native_add.dart';#import 'package:native_add/native_add.dart';\nimport 'package:native_add/extra.dart' as extra;#; s#line = 'mark=\${naMark()}#line = 'extra=\${extra.extraMark()} mark=\${naMark()}#" lib/main.dart
-  grep -n extra lib/main.dart | head
-  python3 "$L/devprobe.py" "$D" hooks-fdev-newfile-rerun desk "$H" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
+  echo "== hub path package, analyze before flutter_dev runs again"; flutter analyze --no-pub lib/main.dart 2>&1 | tail -8 || true
+  bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app_linux --bazel-flutter="$F" > "$D/h-ide2.log" 2>&1 || true
+  echo "== hub path package, analyze after flutter_dev ide again"; flutter analyze --no-pub lib/main.dart 2>&1 | tail -8 || true
+}
+r6_w() { wait_setup; cd "$W"
+  bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app_linux --bazel-flutter="$F" > "$D/w-ide1.log" 2>&1 || { tail -30 "$D/w-ide1.log"; return 1; }
+  addfile packages/counter_lib
+  sed -i "s#import 'package:flutter/services.dart';#import 'package:counter_lib/extra.dart' as extra;\nimport 'package:flutter/services.dart';#; s#'buildName=\$_buildName#'extra=\${extra.extraMark()} buildName=\$_buildName#" lib/diag.dart
+  grep -n extra lib/diag.dart
+  echo "== workspace package, analyze"; flutter analyze --no-pub lib/diag.dart 2>&1 | tail -8 || true
 }
 
 smoke check
-SECTION_LIMIT=600 section hnew r5_h
-SECTION_LIMIT=420 section wnew r5_w
-SECTION_LIMIT=300 section snew r5_s
-SECTION_LIMIT=420 section hagain r5_h_again hnew
-section summary summary
+SECTION_LIMIT=600 section han r6_h
+SECTION_LIMIT=420 section wan r6_w
 (cd "$W" && bazel shutdown) || true; (cd "$H" && bazel shutdown) || true
 finish
