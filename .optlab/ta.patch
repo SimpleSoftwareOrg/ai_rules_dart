@@ -1,0 +1,29 @@
+diff --git a/rules_flutter/flutter/private/flutter_test.bzl b/rules_flutter/flutter/private/flutter_test.bzl
+index 886962c3a..20b497f13 100644
+--- a/rules_flutter/flutter/private/flutter_test.bzl
++++ b/rules_flutter/flutter/private/flutter_test.bzl
+@@ -228,6 +228,12 @@ def _shared_test_assets(ctx, native_assets):
+     # The tree `//flutter:test_assets` names, for a test with nothing of its
+     # own to bundle; None when the flag is unset or the test has something.
+     # lint-allow: depset-flatten the flag names one flutter_test_assets target whose DefaultInfo is a single tree artifact
++    if ctx.attr.test_assets:
++        # lint-allow: depset-flatten one flutter_test_assets target, a single tree artifact
++        own = ctx.attr.test_assets[DefaultInfo].files.to_list()
++        if len(own) != 1:
++            fail("%s: `test_assets` must name one `flutter_test_assets` target." % ctx.label)
++        return own[0]
+     files = ctx.attr._test_assets[DefaultInfo].files.to_list()
+     if not files:
+         return None
+@@ -499,6 +505,11 @@ _TEST_ATTRS["_test_assets"] = attr.label(
+     default = Label("//flutter:test_assets"),
+ )
+ 
++_TEST_ATTRS["test_assets"] = attr.label(
++    doc = "A `flutter_test_assets` target built from the same pubspec, files and packages, whose tree " +
++          "the test runs with instead of bundling its own.",
++)
++
+ _TEST_ATTRS["enable_impeller"] = attr.bool(
+     doc = "Render with Impeller in flutter_tester, as `flutter test " +
+           "--enable-impeller` does, instead of software Skia. A test that " +
