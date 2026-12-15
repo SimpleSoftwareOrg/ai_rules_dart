@@ -30,19 +30,7 @@ line() { # VERSION
     --a "cd $T/ws_$f && bazel test --nocache_test_results --test_env=OPTLAB_OFF=1 //packages/..." --b "cd $T/ws_$f && bazel test --nocache_test_results --test_env=OPTLAB_SNAPSHOT_DIR=$N //packages/..."
   bazel shutdown
 }
-probe() { # 3.44.8: which form of the core snapshot its gen_snapshot takes
-  local f=3.44.8 N="$T/snap_3.44.8" E base pl gs rc; cd "$T/ws_$f"; last 2 bazel build //packages/...
-  E="$(bazel info output_base 2> /dev/null)/external"
-  base="$(find -L bazel-bin/external -name 'flutter_test.flutter_base.dill' | head -1)"; pl="$(find -L "$E" -maxdepth 6 -path '*flutter_linux-x64*/patched-sdk/flutter_patched_sdk/platform_strong.dill' | head -1)"
-  gs="$(find -L "$E" -maxdepth 4 -path '*flutter_linux-x64*/host-tools/gen_snapshot' | head -1)"; mkdir -p "$N/j"; cat "$pl" "$base" > "$N/all.dill"
-  "$gs" --version 2>&1 | head -3 || true
-  set +e
-  "$gs" --snapshot_kind=core --snapshot_data="$N/data.bin" --snapshot_text="$N/text.bin" "$N/all.dill" 2>&1 | head -20; echo "plain core: rc ${PIPESTATUS[0]}"
-  "$gs" --snapshot_kind=core --enable_asserts --snapshot_data="$N/data.bin" --snapshot_text="$N/text.bin" "$N/all.dill" 2>&1 | head -20; echo "core with asserts: rc ${PIPESTATUS[0]}"
-  "$gs" --snapshot_kind=core --enable_mirrors=false --enable_asserts --vm_snapshot_data="$N/data.bin" --vm_snapshot_instructions="$N/text.bin" --isolate_snapshot_data="$N/iso.bin" --isolate_snapshot_instructions="$N/iso_text.bin" "$N/all.dill" 2>&1 | head -20; rc=${PIPESTATUS[0]}; echo "four-file core: rc $rc"
-  "$gs" --snapshot_kind=core --snapshot_data="$N/x.bin" --snapshot_text="$N/xt.bin" "$pl" 2>&1 | head -5; echo "platform alone: rc ${PIPESTATUS[0]}"
-  set -e; ls -l "$N"
-}
+l344() { line 3.44.8; }
 smoke check
 section flutter_3_44 l344
 finish
