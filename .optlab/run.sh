@@ -74,11 +74,7 @@ run_b() {
   ls -la "$WS"/bazel-bin/ | head -5; (cd "$WS"; find -L bazel-bin/optlab_drive_test.runfiles -maxdepth 3 -name '*.app' -o -maxdepth 3 -name '*.ipa' | head)
 }
 unit() { cd "$HEAD/rules_flutter"; last 25 bazel --output_base="$RUNNER_TEMP/ob2" test --color=no --curses=no //flutter/tests:flutter_drive_test_test //flutter/tests:ios_integration_test_test //flutter/private/tools:flutter_drive_runner_test //flutter/private/tools:flutter_integration_test_ios_test; }
-section setup setup
-section first first setup
-section b_drive b_drive first
-section a_drive a_drive b_drive
-section b_again b_again a_drive
-section run_b run_b b_drive
-section unit unit
+# second run: the unit and analysis tests only (the first, 49455992678, measured; its unit section failed only on the format of the new test)
+unit_all() { cd "$HEAD/rules_flutter"; last 40 bazel --output_base="$RUNNER_TEMP/ob2" test --color=no --curses=no --test_output=errors //flutter/tests:flutter_drive_test_test //flutter/tests:ios_integration_test_test //flutter/private/tools:all; }
+section unit unit_all
 finish
