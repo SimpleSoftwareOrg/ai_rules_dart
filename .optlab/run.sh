@@ -60,7 +60,7 @@ compare() { # both sides from the same paths, one after the other: every reposit
   local v R d="$SCR/same" o="$SCR/ob-same"; for v in a b; do [ $v = a ] && R="$BASE" || R="$HEAD"
     rm -rf "$d"; mkdir -p "$d"; cp -r "$R/rules_dart" "$R/rules_flutter" "$d/"; conf "$d/$E" "$o"
     (cd "$d/$E" && full "same-$v" bazel $AN); (cd "$d/$E" && bazel aquery -c dbg --output=text //:app_apk 2>"$OUT/aq-$v.log") >"$SCR/aq.$v"
-    (cd "$o/external" && for r in $(ls | grep -v '\.marker$' | grep -E 'ai_rules_flutter|ai_rules_dart'); do echo "$r $(find -L "$r" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)"; done) >"$SCR/sum.$v"
+    (cd "$o/external" && for r in $(ls | grep -v '\.marker$' | grep -E 'ai_rules_(flutter|dart)\+\+'); do echo "$r $(find -L "$r" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)"; done) >"$SCR/sum.$v"
     (cd "$d/$E" && bazel shutdown); chmod -R u+w "$o" 2>/dev/null || true; rm -rf "$o"; done
   say "$(wc -l <"$SCR/sum.a") repositories of rules_dart and rules_flutter, $(grep -c '^action ' "$SCR/aq.a") actions"
   same "$SCR/sum.a" "$SCR/sum.b" "repository contents"; same "$SCR/aq.a" "$SCR/aq.b" "action graph of //:app_apk"

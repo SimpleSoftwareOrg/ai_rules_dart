@@ -122,7 +122,8 @@ def _lazy_repo_file_aliases(os_name, exe_suffix, user_repo_name, platform, repos
 # The architectures with a `flutter_android_engine_<arch>` repository (the engine jar
 # `flutter_android_aar` hands out). 32-bit ARM has none: an app built from its Gradle model takes
 # the engine of every ABI from the pin, and only the AOT compiler of the ABI comes from these rules.
-_ANDROID_ENGINE_JAR_ARCHS = ["arm64", "x64"]
+ANDROID_ENGINE_JAR_ARCHS = ["arm64", "x64"]
+_ANDROID_ENGINE_JAR_ARCHS = ANDROID_ENGINE_JAR_ARCHS
 
 def _flutter_engine_artifacts_local_impl(repository_ctx):
     """Sources the core host artifacts out of a pre-extracted local SDK.
@@ -488,7 +489,7 @@ def _engine_snapshot_selects(
     if profile_repo:
         profile_gen_snapshot_select_arm = '\n        "@rules_flutter//flutter/private:profile": "@{profile_repo}//:{profile_gen_snapshot}",'.format(
             profile_repo = profile_repo,
-            profile_gen_snapshot = _profile_gen_snapshot_path(os_name),
+            profile_gen_snapshot = profile_gen_snapshot_path(os_name),
         )
 
     # Linux sysroot: point to the sysroot repo for hermetic GTK3 builds.
@@ -906,3 +907,13 @@ flutter_engine_artifacts = repository_rule(
         ),
     },
 )
+
+def profile_gen_snapshot_path(os_name):
+    """Where the profile gen_snapshot sits inside a host profile repo.
+
+    macOS publishes it in a host tools archive; Linux and Windows bundle it
+    with the desktop engine, as they do the release one.
+    """
+    if os_name == "macos":
+        return "host-tools/gen_snapshot"
+    return "engine/gen_snapshot" + (".exe" if os_name == "windows" else "")

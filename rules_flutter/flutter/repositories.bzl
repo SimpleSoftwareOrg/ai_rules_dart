@@ -18,12 +18,14 @@ load(
 load("//flutter/private:chrome_headless_shell_repo.bzl", "chrome_headless_shell_repo")
 load(
     "//flutter/private:engine_artifacts_repo.bzl",
+    _ANDROID_ENGINE_JAR_ARCHS = "ANDROID_ENGINE_JAR_ARCHS",
     _dartdev_patch_vm_files = "dartdev_patch_vm_files",
     _flutter_engine_artifacts = "flutter_engine_artifacts",
     _flutter_font_subset_repo = "flutter_font_subset_repo",
     _flutter_host_tools_release_repo = "flutter_host_tools_release_repo",
     _flutter_material_fonts_repo = "flutter_material_fonts_repo",
     _flutter_patched_sdk_product_repo = "flutter_patched_sdk_product_repo",
+    _profile_gen_snapshot_path = "profile_gen_snapshot_path",
 )
 load(
     "//flutter/private:engine_helpers.bzl",
@@ -58,16 +60,6 @@ flutter_font_subset_repo = _flutter_font_subset_repo
 flutter_host_tools_release_repo = _flutter_host_tools_release_repo
 flutter_material_fonts_repo = _flutter_material_fonts_repo
 flutter_patched_sdk_product_repo = _flutter_patched_sdk_product_repo
-
-def _profile_gen_snapshot_path(os_name):
-    """Where the profile gen_snapshot sits inside a host profile repo.
-
-    macOS publishes it in a host tools archive; Linux and Windows bundle it
-    with the desktop engine, as they do the release one.
-    """
-    if os_name == "macos":
-        return "host-tools/gen_snapshot"
-    return "engine/gen_snapshot" + (".exe" if os_name == "windows" else "")
 
 def _host_profile_repo(name, platform, flutter_version, engine_revision, checksums = None, engine_base_url = ""):
     """Declares the profile gen_snapshot and desktop engine for a host platform."""
