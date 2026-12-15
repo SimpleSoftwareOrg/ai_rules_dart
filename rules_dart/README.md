@@ -1039,7 +1039,11 @@ Options files from other repositories are refused; to share a ruleset across
 modules, `include:` it from an options file of your own and put its package in
 that `dart_analysis_options`'s `deps`. Tag a target `no-dart-analyze` to skip
 its analysis, and `no-dart-format` to skip its format check; each tag leaves
-the other check in place.
+the other check in place. `rules_dart` does not run analyzer plugins: when a
+governing `analysis_options.yaml` (or an included file) lists top-level
+`plugins:`, `dart_analyze` warns and writes the warning to its output file; set
+`ignore_plugins = True` on `dart_analysis_config` to hide it, or
+`fatal_plugins = True` to fail analysis instead.
 
 A `dart_binary`, `dart_test`, `dart_js_binary` or `dart_wasm_binary` has its
 entrypoint checked, which is how you lint a `main.dart`: it sits outside any

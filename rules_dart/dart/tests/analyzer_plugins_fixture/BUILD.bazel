@@ -1,0 +1,44 @@
+load("//dart:defs.bzl", "dart_analysis_config")
+
+package(default_visibility = ["//dart/tests:__subpackages__"])
+
+dart_analysis_config(
+    name = "top_config",
+    options = ["//dart/tests/analyzer_plugins_fixture/top:options"],
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "top_ignore_config",
+    ignore_plugins = True,
+    options = ["//dart/tests/analyzer_plugins_fixture/top:options"],
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "top_fatal_config",
+    fatal_plugins = True,
+    options = ["//dart/tests/analyzer_plugins_fixture/top:options"],
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "rel_include_config",
+    options = [
+        "//dart/tests/analyzer_plugins_fixture/rel_include:options",
+        "//dart/tests/analyzer_plugins_fixture/rel_include:sub_options",
+    ],
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "quiet_cases_config",
+    options = [
+        "//dart/tests/analyzer_plugins_fixture/empty_val:options",
+        "//dart/tests/analyzer_plugins_fixture/empty_map:options",
+        "//dart/tests/analyzer_plugins_fixture/legacy:options",
+        "//dart/tests/analyzer_plugins_fixture/clean:options",
+        "//dart/tests/analyzer_plugins_fixture/uses_unlisted:options",
+    ],
+    tags = ["manual"],
+)

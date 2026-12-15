@@ -207,6 +207,7 @@ dart_binary(
     name = "analyze_runner",
     srcs = [
         "analysis_baseline.dart",
+        "analysis_plugins.dart",
         "analyze_runner_machine.dart",
         "analyze_runner_staged_prune.dart",
         "baseline_json.dart",
@@ -221,7 +222,11 @@ dart_binary(
     main = "analyze_runner.dart",
     modular_kernel = False,
     visibility = ["//dart:__subpackages__"],
-    deps = ["//dart/guard:directive_guard"],
+    deps = [
+        "//dart/guard:directive_guard",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:yaml",
+    ],
 )
 
 # Slices the whole analysis baseline to one target's files for the aspect.
@@ -264,6 +269,7 @@ dart_test(
     size = "small",
     srcs = [
         "analysis_baseline.dart",
+        "analysis_plugins.dart",
         "analyze_runner.dart",
         "analyze_runner_machine.dart",
         "analyze_runner_staged_prune.dart",
@@ -289,7 +295,9 @@ dart_test(
     deps = [
         "//dart/guard:directive_guard",
         "//dart/runfiles",
+        "@ext_pub_deps//:path",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -301,6 +309,7 @@ dart_binary(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary_lints.dart",
         "baseline_json.dart",
@@ -329,6 +338,7 @@ dart_binary(
         "@ext_pub_deps//:glob",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -340,6 +350,7 @@ dart_binary(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary_lints.dart",
         "baseline_json.dart",
@@ -366,6 +377,7 @@ dart_binary(
         "@ext_pub_deps//:glob",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -907,6 +919,7 @@ dart_test(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
@@ -932,6 +945,7 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -942,6 +956,7 @@ dart_test(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
@@ -969,6 +984,7 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -979,6 +995,7 @@ dart_test(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
@@ -1003,6 +1020,7 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -1013,6 +1031,7 @@ dart_test(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
@@ -1039,6 +1058,54 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)
+
+dart_test(
+    name = "analysis_plugins_test",
+    size = "small",
+    srcs = [
+        "analysis_baseline.dart",
+        "analysis_cache.dart",
+        "analysis_model.dart",
+        "analysis_plugins.dart",
+        "analyzed_files.dart",
+        "analyzer_summary.dart",
+        "analyzer_summary_lints.dart",
+        "baseline_json.dart",
+        "bundle_manifests.dart",
+        "lib/worker_timing.dart",
+        "library_loading.dart",
+        "library_requirements.dart",
+        "project_layout.dart",
+        "summary_offsets.dart",
+    ],
+    args = [
+        "$(rlocationpath :analyze_runner)",
+        "$(rlocationpath @dart_toolchains//sdk/default:dart)",
+    ],
+    data = [
+        ":analyze_runner",
+        "@dart_toolchains//sdk/default:analyze_files",
+        "@dart_toolchains//sdk/default:dart",
+        "@dart_toolchains//sdk/default:runtime_files",
+    ],
+    main = "analysis_plugins_test.dart",
+    deps = [
+        ":worker_protocol",
+        ":worker_tool_fs",
+        "//dart/guard:directive_guard",
+        "//dart/lints:rules_dart_project_lints",
+        "//dart/runfiles",
+        "//third_party/dart_linter:linter",
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:crypto",
+        "@ext_pub_deps//:glob",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -1050,6 +1117,7 @@ dart_test(
         "analysis_baseline.dart",
         "analysis_cache.dart",
         "analysis_model.dart",
+        "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
@@ -1084,6 +1152,7 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 

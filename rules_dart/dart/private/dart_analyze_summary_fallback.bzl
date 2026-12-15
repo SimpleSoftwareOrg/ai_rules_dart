@@ -32,7 +32,7 @@ visibility(["//dart/..."])
 # loads this file: one string, two spellings, no import cycle.
 _TOOLCHAIN = "//dart:exec_tools_toolchain_type"
 
-def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_inputs, own_paths, baseline):
+def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_inputs, own_paths, baseline, ignore_plugins = False, fatal_plugins = False):
     """Declares the summary-mode `dart analyze`; returns the stamp it writes on success.
 
     `layout` holds the target's own files and the options alone, and
@@ -51,6 +51,8 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
       sdk_inputs: The analyzing SDK's input files.
       own_paths: The target's own `src/`-relative file paths being checked.
       baseline: The sliced per-target baseline, or None.
+      ignore_plugins: Whether to suppress warnings about top-level `plugins:`.
+      fatal_plugins: Whether to fail analysis on top-level `plugins:`.
 
     Returns:
       The stamp the analyze action writes on success.
@@ -67,6 +69,10 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
     add_layout_args(args, staged)
     args.add("--stamp", stamp)
     args.add("--fatal-infos")
+    if ignore_plugins:
+        args.add("--ignore-plugins")
+    if fatal_plugins:
+        args.add("--fatal-plugins")
     if baseline != None:
         args.add("--baseline", baseline)
     args.add("--sdk-summary", sdk_summary)

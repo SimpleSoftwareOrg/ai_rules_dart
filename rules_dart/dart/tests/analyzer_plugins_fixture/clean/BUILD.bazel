@@ -1,0 +1,17 @@
+load("//dart:defs.bzl", "dart_analysis_options", "dart_library")
+
+package(default_visibility = ["//dart/tests:__subpackages__"])
+
+dart_library(
+    name = "clean_lib",
+    package_name = "clean_pkg",
+    srcs = ["lib/clean.dart"],
+    tags = ["manual"],
+    deps = ["@ext_pub_deps//:meta"],
+)
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    tags = ["manual"],
+)
