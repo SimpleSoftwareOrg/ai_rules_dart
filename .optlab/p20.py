@@ -32,7 +32,8 @@ PLUGINS = [  # (pub name, constraint, Dart import)
     ("google_sign_in", "^7.2.0", "google_sign_in/google_sign_in.dart"),
 ]
 DROP = [p for p in os.environ.get("P20_DROP", "").split(",") if p]
-LOCAL = ["lab_swift", "lab_objc"]
+ONLY = [p for p in os.environ.get("P20_ONLY", "").split(",") if p]  # e.g. the eight plugins of e2e/ios_pods
+LOCAL = [] if os.environ.get("P20_NOLOCAL") else ["lab_swift", "lab_objc"]
 
 SWIFT_PUBSPEC = """name: {n}
 description: A local plugin of the optlab app.
@@ -135,7 +136,7 @@ def sub(path, a, b, count=1):
 
 
 def plugins():
-    return [p for p in PLUGINS if p[0] not in DROP]
+    return [p for p in PLUGINS if p[0] not in DROP and (not ONLY or p[0] in ONLY)]
 
 
 def setup(ws, head):
@@ -153,8 +154,13 @@ def setup(ws, head):
     t = open(p).read()
     deps = "".join("  %s: %s\n" % (n, v) for n, v, _ in plugins()) + "".join("  %s:\n    path: packages/%s\n" % (n, n) for n in LOCAL)
     t = re.sub(r"  firebase_core: [^\n]*\n  firebase_messaging: [^\n]*\n", deps, t)
-    assert "lab_objc" in t, t
+    assert "path_provider" in t or ONLY, t
     open(p, "w").write(t)
+    b = os.path.join(ws, "BUILD.bazel")
+    lines = "".join('        "@deps//:%s",\n' % n for n in sorted([n for n, _, _ in plugins()] + LOCAL + ["flutter"]))
+    sub(b, '        "@deps//:firebase_core",\n        "@deps//:firebase_messaging",\n        "@deps//:flutter",\n', lines)
+    if not LOCAL:
+        return
     # local plugins
     base = os.path.join(ws, "packages")
     w(f"{base}/lab_swift/pubspec.yaml", SWIFT_PUBSPEC.format(n="lab_swift", cls="LabSwiftPlugin"))
@@ -189,9 +195,6 @@ void main() {
   );
 }
 """)
-    b = os.path.join(ws, "BUILD.bazel")
-    lines = "".join('        "@deps//:%s",\n' % n for n in sorted([n for n, _, _ in plugins()] + LOCAL + ["flutter"]))
-    sub(b, '        "@deps//:firebase_core",\n        "@deps//:firebase_messaging",\n        "@deps//:flutter",\n', lines)
 
 
 def model(ws):
@@ -231,6 +234,31 @@ def edit(ws, kind, n):
         sys.exit("unknown edit " + kind)
 
 
+DEVICE = """
+# The app for a device in release, as e2e/ios_pods has it: an empty stand-in profile, nothing signed.
+write_file(
+    name = "placeholder_profile",
+    out = "placeholder.mobileprovision",
+    content = [],
+)
+
+flutter_ios_app(
+    name = "app_device",
+    application = ":app_flutter",
+    bundle_id = "dev.rdf.iosSpmModel",
+    features = ["disable_legacy_signing"],
+    provisioning_profile = ":placeholder.mobileprovision",
+    resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+)
+"""
+
+
+def device(ws):
+    b = os.path.join(ws, "BUILD.bazel")
+    t = open(b).read()
+    open(b, "w").write('load("@bazel_skylib//rules:write_file.bzl", "write_file")\n' + t + DEVICE)
+
+
 def add(ws, name, ver):
     p = os.path.join(ws, "pubspec.yaml")
     sub(p, "  lab_swift:\n", "  %s: %s\n  lab_swift:\n" % (name, ver))
@@ -243,4 +271,5 @@ if __name__ == "__main__":
     elif c == "model": model(sys.argv[2])
     elif c == "edit": edit(sys.argv[2], sys.argv[3], sys.argv[4])
     elif c == "add": add(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif c == "device": device(sys.argv[2])
     else: sys.exit(__doc__)
