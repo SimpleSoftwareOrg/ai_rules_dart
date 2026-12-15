@@ -228,7 +228,11 @@ Future<int> _session(
     projectDir,
     buildStart,
   );
+  // LAB: FLUTTER_DEV_LAB_APK names an APK to hand over instead of Bazel's (the same app with the
+  // seed as its kernel) and leaves out the restart.
+  final String? labApk = Platform.environment['FLUTTER_DEV_LAB_APK'];
   final bool restart =
+      labApk == null &&
       options.autoRestart &&
       options.mode == Mode.debug &&
       !options.noHot &&
@@ -241,7 +245,7 @@ Future<int> _session(
     if (!options.web) {
       args.addAll(<String>[
         '--use-application-binary',
-        _appBinary(out, target),
+        labApk ?? _appBinary(out, target),
       ]);
     }
   }
