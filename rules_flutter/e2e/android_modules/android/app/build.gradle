@@ -56,6 +56,14 @@ android {
     }
 
     signingConfigs {
+        // The app's own debug key, a PKCS12 store checked in for the test (as a team shares one, so
+        // that Google Sign-In knows its SHA-1). The pin records it; Bazel signs debug builds with it.
+        debug {
+            storeFile = file('../../keys/debug.p12')
+            storePassword = 'rdf-debug-store'
+            keyAlias = 'rdfdebug'
+            keyPassword = 'rdf-debug-store'
+        }
         release {
             keyAlias = keystoreProperties['keyAlias']
             keyPassword = keystoreProperties['keyPassword']

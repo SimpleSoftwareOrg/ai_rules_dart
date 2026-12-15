@@ -9,3 +9,5 @@ local.properties
 key.properties
 *.jks
 *.keystore
+# Debug keys of the test, no secret (see BUILD.bazel).
+!/keys/*

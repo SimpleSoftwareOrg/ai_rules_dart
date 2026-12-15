@@ -338,6 +338,23 @@ def rdfSha256(File f) {
   return md.digest().encodeHex().toString()
 }
 
+// The signing configuration a variant uses: its build type's, else its first flavor's that has one,
+// else the default config's.
+def rdfSigningConfig(Object a, Object v) {
+  def sc = rdfTry({ a.buildTypes.findByName(v.buildType)?.signingConfig })
+  rdfTry({ v.productFlavors.collect { it.second } }, []).each { fn -> if (sc == null) sc = rdfTry({ a.productFlavors.findByName(fn)?.signingConfig }) }
+  if (sc == null) sc = rdfTry({ a.defaultConfig.signingConfig })
+  return sc
+}
+
+// AGP's own debug key store of this user (~/.android/debug.keystore, or under ANDROID_USER_HOME):
+// out of the build on purpose, so that builds are the same on every machine.
+def rdfDefaultDebugKeystore(File f) {
+  if (f.name != 'debug.keystore') return false
+  def dir = f.parentFile
+  return dir.name == '.android' || [System.getenv('ANDROID_USER_HOME'), System.getenv('ANDROID_PREFS_ROOT')].findAll { it }.any { new File(it).absolutePath == dir.absolutePath }
+}
+
 def rdfTry(Closure c, Object dflt = null) {
   try { def r = c(); return r == null ? dflt : r } catch (Throwable e) { return dflt }
 }
@@ -802,6 +819,28 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       pj.external_native_build = new TreeMap([cmake: rdfRel(cmake, roots), cmake_version: rdfTry({ a.externalNativeBuild.cmake.version }), ndk_build: rdfRel(ndkBuild, roots)].findAll { it.value != null })
     }
 
+    // The key store of the `debug` signing configuration, when a debuggable variant signs with it and
+    // it is in the workspace: the build signs debug builds with it, as Gradle does. Its alias and
+    // passwords too: Gradle's debug key has them in the clear. Never those of another configuration,
+    // which may be a release key's.
+    def debugStore = null
+    if (pj.type == 'application' && (rdfVariants[p.path] ?: []).any { v ->
+          rdfTry({ a.buildTypes.findByName(v.buildType)?.debuggable }, false) && rdfTry({ rdfSigningConfig(a, v)?.name }) == 'debug' }) {
+      def sc = rdfTry({ a.signingConfigs.findByName('debug') })
+      def f = rdfTry({ sc.storeFile })
+      if (f != null) {
+        f = f.toPath().toAbsolutePath().normalize().toFile()
+        def rel = rdfRel(f, roots)
+        if (rel.startsWith('app:') || rel.startsWith('ws:')) {
+          debugStore = new TreeMap([store: rel, alias: rdfTry({ sc.keyAlias }), store_password: rdfTry({ sc.storePassword }), key_password: rdfTry({ sc.keyPassword })].findAll { it.value != null })
+        } else if (!rdfDefaultDebugKeystore(f)) {
+          // Printed: the pin runs Gradle with -q, which drops logger.warn.
+          println("rdf: warning: the debug key store ${f} of project ${p.path} is outside the Bazel workspace; Bazel signs debug builds with " +
+              "@rules_flutter//flutter:android_debug_keystore instead. Move it into the workspace, or set `debug_keystore` of flutter_android_app.")
+        }
+      }
+    }
+
     def variants = new TreeMap()
     (rdfVariants[p.path] ?: []).sort { it.name }.each { v ->
       def debuggable = rdfTry({ a.buildTypes.findByName(v.buildType)?.debuggable }, false)
@@ -820,14 +859,14 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         vj.version_code = rdfTry({ out.versionCode.getOrNull() })
         vj.version_name = rdfTry({ out.versionName.getOrNull() })
         // Which signing configuration the variant uses and which schemes it signs with. Never the
-        // keystore, the alias or a password: those reach a build from outside (see docs/android-model.md).
+        // keystore, the alias or a password of a release key: those reach a build from outside (see
+        // docs/android-model.md). The debug configuration's key store is recorded (`debugStore`).
         def bt = rdfTry({ a.buildTypes.findByName(v.buildType) })
-        def sc = rdfTry({ bt?.signingConfig })
-        rdfTry({ v.productFlavors.collect { it.second } }, []).each { fn -> if (sc == null) sc = rdfTry({ a.productFlavors.findByName(fn)?.signingConfig }) }
-        if (sc == null) sc = rdfTry({ a.defaultConfig.signingConfig })
+        def sc = rdfTry({ rdfSigningConfig(a, v) })
         if (sc != null) {
           vj.signing = new TreeMap([name: sc.name] + ['v1', 'v2', 'v3', 'v4'].collectEntries { n ->
             [(n): rdfTry({ sc."enable${n.toUpperCase()}Signing" })] }.findAll { it.value != null })
+          if (sc.name == 'debug' && debugStore != null) vj.signing.putAll(debugStore)
         }
         vj.minify = rdfTry({ bt?.minifyEnabled }, false)
         vj.shrink_resources = rdfTry({ bt?.shrinkResources }, false)

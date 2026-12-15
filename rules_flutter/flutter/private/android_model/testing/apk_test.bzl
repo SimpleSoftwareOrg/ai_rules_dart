@@ -24,6 +24,7 @@ def android_apk_test(
         strings = {},
         string_files = {},
         signed = True,
+        certificate_sha256 = None,
         **kwargs):
     """Builds `app`'s APKs and checks them.
 
@@ -53,6 +54,8 @@ def android_apk_test(
         package) that holds the string's value.
       signed: False for a release whose signing configuration is not the debug one: the build must
         leave it unsigned.
+      certificate_sha256: the SHA-256 fingerprint of the certificate the APK and every split must be
+        signed with (`keytool -list -v` prints it), for example that of the debug key store.
       **kwargs: common test attributes.
     """
     apk = ":%s_apk%s" % (app, ("_" + abi.replace("-", "_")) if abi else "")
@@ -87,6 +90,8 @@ def android_apk_test(
         args += ["--string-file", "%s=$(rootpath %s)" % (rname, values)]
     if not signed:
         args += ["--signed", "false"]
+    if certificate_sha256:
+        args += ["--certificate-sha256", certificate_sha256]
     java_test(
         name = name,
         size = kwargs.pop("size", "small"),
@@ -107,6 +112,7 @@ def android_bundle_test(
         version_name = None,
         version_code = None,
         signed = True,
+        certificate_sha256 = None,
         **kwargs):
     """Builds `app`'s app bundle and checks it.
 
@@ -122,6 +128,7 @@ def android_bundle_test(
       version_name: the versionName of the base module's manifest.
       version_code: the versionCode of the base module's manifest.
       signed: False for a release whose signing configuration is not the debug one.
+      certificate_sha256: the SHA-256 fingerprint of the certificate the bundle must be signed with.
       **kwargs: common test attributes.
     """
     bundle = ":%s_bundle" % app
@@ -140,6 +147,8 @@ def android_bundle_test(
         args += ["--no-entry", _quoted(e)]
     if not signed:
         args += ["--signed", "false"]
+    if certificate_sha256:
+        args += ["--certificate-sha256", certificate_sha256]
     java_test(
         name = name,
         size = kwargs.pop("size", "small"),

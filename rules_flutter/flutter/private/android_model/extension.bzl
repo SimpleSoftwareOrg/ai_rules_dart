@@ -286,6 +286,14 @@ def _hub_impl(ctx):
         ctx.symlink(source, "ws/" + rel)
         linked.append(rel)
 
+    # The debug key store the pin recorded, when it is in the workspace but not in the app's package:
+    # linked like a project, so that the app's build reads it by a label of the hub.
+    for p in model["projects"].values():
+        for v in p["variants"].values() if p["type"] == "application" else []:
+            root, _, rel = ((v.get("signing") or {}).get("store") or "").partition(":")
+            if root == "ws" and not ctx.path("ws/" + rel).exists:
+                ctx.symlink(ctx.path(str(ctx.workspace_root) + "/" + rel), "ws/" + rel)
+
     # Plugin projects of the Flutter SDK itself (integration_test): linked from the SDK's packages,
     # which the Flutter toolchain of the build already has. Only an app with such a plugin reads them.
     for p in model["projects"].values():

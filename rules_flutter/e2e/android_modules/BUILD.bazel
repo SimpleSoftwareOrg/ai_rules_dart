@@ -21,10 +21,47 @@ flutter_android_pin(
     init_scripts = ["pin.init.gradle"],
 )
 
-# `//:app` is the split APKs of a debug build, `//:app_apk` the whole APK.
+# `//:app` is the split APKs of a debug build, `//:app_apk` the whole APK. They are signed with the key
+# store of the Gradle file's `signingConfigs.debug`, keys/debug.p12, which the pin recorded.
 flutter_android_app(
     name = "app",
     application = ":counter",
+)
+
+# The SHA-256 of keys/debug.p12 (PKCS12) and keys/attr.jks (JKS): test keys, no secret.
+_PINNED_DEBUG_KEY = "0A:9C:E3:D6:FC:F3:99:CA:DD:19:9E:0A:52:07:0C:15:47:35:E8:9F:A0:E5:3D:95:84:16:1B:E2:81:D8:1C:8F"
+
+_ATTR_DEBUG_KEY = "54:79:45:24:AD:34:4B:B4:D9:28:E5:EF:91:79:17:D6:2B:2C:6B:05:78:71:77:5C:53:73:9E:99:9B:FF:8F:EA"
+
+# The debug bundle is signed with the same key.
+flutter_android_bundle_test(
+    name = "app_bundle_test",
+    app = "app",
+    certificate_sha256 = _PINNED_DEBUG_KEY,
+)
+
+# A key store named in Bazel wins over the pin's: a JKS store whose key has a password of its own.
+flutter_android_app(
+    name = "app_attr_key",
+    abis = ["x86_64"],
+    application = ":counter",
+    debug_key_alias = "attrkey",
+    debug_key_password = "rdf-attr-key",
+    debug_keystore = "keys/attr.jks",
+    debug_keystore_password = "rdf-attr-store",
+)
+
+flutter_android_apk_test(
+    name = "app_attr_key_test",
+    app = "app_attr_key",
+    certificate_sha256 = _ATTR_DEBUG_KEY,
+    splits = [
+        "app",
+        "dart",
+        "p_java_lib__debug",
+        "p_kapt_lib__debug",
+        "p_ksp_lib__debug",
+    ],
 )
 
 # What was built: the classes the three processors generated, each library's own R class, the assets
@@ -35,6 +72,7 @@ flutter_android_apk_test(
     name = "app_test",
     absent_entries = ["META-INF/*.kotlin_module"],
     app = "app",
+    certificate_sha256 = _PINNED_DEBUG_KEY,
     classes = [
         "Ldev/rdf/ksplib/GreetingJsonAdapter;",
         "Ldev/rdf/kaptlib/DaggerGarage;",

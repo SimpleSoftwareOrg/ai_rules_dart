@@ -190,7 +190,7 @@ final class Bundle {
         Files.move(unsigned, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
       } else {
         // The debug key; a bundle is signed as a jar.
-        new com.android.apksig.ApkSigner.Builder(List.of(Apk.signer(a.one("--keystore"), "android", "androiddebugkey", "android")))
+        new com.android.apksig.ApkSigner.Builder(List.of(Apk.signer(a.one("--keystore"), a.one("--ks-pass"), a.one("--key-alias"), a.one("--key-pass"))))
             .setInputApk(unsigned.toFile())
             .setOutputApk(out.toFile())
             .setMinSdkVersion(Integer.parseInt(a.one("--min-sdk")))

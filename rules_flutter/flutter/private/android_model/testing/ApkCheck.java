@@ -4,9 +4,9 @@
 //   ApkCheck --apk app.apk [--split name=split.apk ...] [--class Lpkg/Name; ...] [--no-class ...]
 //            [--entry path ...] [--no-entry glob ...] [--split-class name=Lpkg/Name; ...]
 //            [--version-name 1.0.0] [--version-code 4] [--badging "application-label:'Name'" ...]
-//            [--string name=regex ...] [--string-file name=values.xml ...] [--aapt2 path]
+//            [--string name=regex ...] [--string-file name=values.xml ...] [--aapt2 path] [--certificate-sha256 AB:CD:...]
 //   ApkCheck --bundle app.aab [--entry path ...] [--no-entry glob ...] [--version-name 1.0.0]
-//            [--version-code 4] [--aapt2 path] [--signed false]
+//            [--version-code 4] [--aapt2 path] [--signed false] [--certificate-sha256 AB:CD:...]
 package rules_flutter.android.testing;
 
 import java.io.ByteArrayOutputStream;
@@ -38,8 +38,55 @@ public final class ApkCheck {
   // False for a release left unsigned by the build (its key signs it outside the build).
   private static boolean expectSigned = true;
 
+  // The SHA-256 fingerprint of the certificate every signature must carry (hex, colons allowed), or null.
+  private static String expectCertificate = null;
+
   private static void check(boolean ok, String message) {
     if (!ok) failures.add(message);
+  }
+
+  static String fingerprint(byte[] der) throws Exception {
+    return java.util.HexFormat.ofDelimiter(":").withUpperCase().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(der));
+  }
+
+  private static void checkCertificate(String path, List<byte[]> certificates) throws Exception {
+    if (expectCertificate == null || !expectSigned) return;
+    String want = expectCertificate.replace(":", "").toUpperCase(java.util.Locale.ROOT);
+    List<String> got = new ArrayList<>();
+    for (byte[] c : certificates) got.add(fingerprint(c));
+    check(got.size() == 1 && got.get(0).replace(":", "").equals(want), path + " is signed with " + got + ", not with the certificate " + expectCertificate);
+  }
+
+  private static ByteBuffer lengthPrefixed(ByteBuffer b) {
+    int n = b.getInt();
+    ByteBuffer s = b.slice(b.position(), n).order(ByteOrder.LITTLE_ENDIAN);
+    b.position(b.position() + n);
+    return s;
+  }
+
+  /** The certificates of the v2 signers (block id 0x7109871a) of an APK Signing Block. */
+  static List<byte[]> v2Certificates(byte[] block) {
+    List<byte[]> out = new ArrayList<>();
+    ByteBuffer b = ByteBuffer.wrap(block).order(ByteOrder.LITTLE_ENDIAN);
+    for (int at = 8; at + 12 <= block.length - 24;) {
+      long length = b.getLong(at);
+      if (b.getInt(at + 8) == 0x7109871a) {
+        ByteBuffer signers = lengthPrefixed(b.slice(at + 12, (int) length - 4).order(ByteOrder.LITTLE_ENDIAN));
+        while (signers.hasRemaining()) {
+          ByteBuffer signedData = lengthPrefixed(lengthPrefixed(signers));
+          lengthPrefixed(signedData); // digests
+          ByteBuffer certificates = lengthPrefixed(signedData);
+          while (certificates.hasRemaining()) {
+            ByteBuffer c = lengthPrefixed(certificates);
+            byte[] der = new byte[c.remaining()];
+            c.get(der);
+            out.add(der);
+          }
+        }
+      }
+      at += 8 + (int) length;
+    }
+    return out;
   }
 
   /** The class descriptors a dex file defines. */
@@ -105,6 +152,15 @@ public final class ApkCheck {
         raw.readFully(magic);
         boolean signed = new String(magic, StandardCharsets.US_ASCII).equals("APK Sig Block 42");
         check(signed == expectSigned, path + (expectSigned ? " has no APK signature block (v2)" : " is signed, and the build should have left it unsigned"));
+        if (signed && expectCertificate != null) {
+          byte[] footer = new byte[24];
+          raw.seek(cdOffset - 24);
+          raw.readFully(footer);
+          byte[] block = new byte[(int) ByteBuffer.wrap(footer, 0, 8).order(ByteOrder.LITTLE_ENDIAN).getLong() + 8];
+          raw.seek(cdOffset - block.length);
+          raw.readFully(block);
+          checkCertificate(path, v2Certificates(block));
+        }
         for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
           ZipEntry entry = e.nextElement();
           entries.put(entry.getName(), entry);
@@ -126,6 +182,7 @@ public final class ApkCheck {
     Map<String, List<String>> opt = new HashMap<>();
     for (int i = 0; i + 1 < args.length; i += 2) opt.computeIfAbsent(args[i], k -> new ArrayList<>()).add(args[i + 1]);
     expectSigned = !opt.getOrDefault("--signed", List.of("true")).get(0).equals("false");
+    expectCertificate = opt.containsKey("--certificate-sha256") ? opt.get("--certificate-sha256").get(0) : null;
     if (opt.containsKey("--bundle")) {
       bundle(opt);
       return;
@@ -283,6 +340,22 @@ public final class ApkCheck {
     }
     boolean signed = entries.stream().anyMatch(e -> e.startsWith("META-INF/") && e.endsWith(".SF"));
     check(signed == expectSigned, path + (expectSigned ? " is not signed" : " is signed, and the build should have left it unsigned"));
+    if (signed && expectCertificate != null) {
+      // Signed as a jar: the signer of the manifest's entries, verified.
+      try (java.util.jar.JarFile jar = new java.util.jar.JarFile(new java.io.File(path), true)) {
+        java.util.jar.JarEntry entry = jar.getJarEntry("base/manifest/AndroidManifest.xml");
+        if (entry != null) {
+          try (InputStream in = jar.getInputStream(entry)) {
+            in.readAllBytes();
+          }
+          List<byte[]> certificates = new ArrayList<>();
+          for (java.security.cert.Certificate c : entry.getCertificates() == null ? new java.security.cert.Certificate[0] : entry.getCertificates()) {
+            certificates.add(c.getEncoded());
+          }
+          checkCertificate(path, certificates);
+        }
+      }
+    }
     if (!failures.isEmpty()) {
       for (String f : failures) System.err.println("FAIL: " + f);
       System.exit(1);

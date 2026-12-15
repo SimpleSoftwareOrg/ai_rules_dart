@@ -48,6 +48,27 @@ def _tool(ctx, args, inputs, outputs, mnemonic, progress, worker = False):
         execution_requirements = _WORKER if worker else {},
     )
 
+# The debug key: what signs a debug build, and a release whose signing configuration is the debug one.
+# A key store of the user's (`debug_keystore`, from the app or the pin), else the one
+# `--@rules_flutter//flutter:android_debug_keystore` names, which is the checked-in key of these rules
+# unless a developer sets it. Its passwords are no secret: Gradle's debug key has them in the clear.
+_DEBUG_KEY_ATTRS = {
+    "debug_key_alias": attr.string(default = "androiddebugkey", doc = "The alias of the debug key in its key store."),
+    "debug_key_password": attr.string(default = "android", doc = "The password of the debug key."),
+    "debug_keystore": attr.label(allow_single_file = True, doc = "The key store of the debug key; `_debug_keystore_flag` when unset."),
+    "debug_keystore_password": attr.string(default = "android", doc = "The password of the debug key store."),
+    "_debug_keystore_flag": attr.label(allow_single_file = True, default = "//flutter:android_debug_keystore"),
+}
+
+def _add_debug_key(ctx, args):
+    """Adds the debug key's arguments to `args`; returns its key store file."""
+    keystore = ctx.file.debug_keystore or ctx.file._debug_keystore_flag
+    args.add("--keystore", keystore)
+    args.add("--ks-pass", ctx.attr.debug_keystore_password)
+    args.add("--key-alias", ctx.attr.debug_key_alias)
+    args.add("--key-pass", ctx.attr.debug_key_password)
+    return keystore
+
 # ---------------------------------------------------------------------------------------------------
 # D8, first step: one jar (or one project's jars) to one dex archive, in a persistent worker.
 
@@ -959,11 +980,8 @@ def _rdf_apk_impl(ctx):
         # `bazel run <name>_sign`, outside the action graph.
         args.add("--unsigned")
     else:
-        # The debug key, which is no secret: the same one for every build of these rules.
-        args.add("--keystore", ctx.file._debug_keystore)
-        args.add("--ks-pass", "android")
-        args.add("--key-alias", "androiddebugkey")
-        args.add("--key-pass", "android")
+        # The debug key (see _DEBUG_KEY_ATTRS).
+        inputs.append(_add_debug_key(ctx, args))
         args.add("--min-sdk", ctx.attr.min_sdk)
         v1 = ctx.attr.v1_signing
         if v1 == "true" or (v1 == "" and ctx.attr.min_sdk < 24):
@@ -972,7 +990,6 @@ def _rdf_apk_impl(ctx):
             args.add("--no-v2")
         if ctx.attr.v3_signing == "true":
             args.add("--v3")
-        inputs.append(ctx.file._debug_keystore)
     _tool(ctx, args, depset(inputs, transitive = entries + stored), [out], "RdfApk", "Packaging and signing %{label}", worker = True)
     providers = [
         DefaultInfo(files = depset([out])),
@@ -1009,7 +1026,7 @@ rdf_apk = rule(
         "signing": attr.string(
             default = "debug",
             values = ["debug", "none"],
-            doc = "`debug`: signed here with the debug key. `none`: left unsigned; a release key signs outside the build.",
+            doc = "`debug`: signed here with the debug key (`debug_keystore`). `none`: left unsigned; a release key signs outside the build.",
         ),
         "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
         "v1_signing": attr.string(values = ["", "true", "false"], doc = "The signing configuration's enableV1Signing; empty for AGP's default."),
@@ -1017,8 +1034,7 @@ rdf_apk = rule(
         "v3_signing": attr.string(values = ["", "true", "false"]),
         "validations": attr.label_list(allow_files = True, doc = "Checks that must pass for this APK to build (the pin is not stale)."),
         "zips": attr.label_list(allow_files = True),
-        "_debug_keystore": attr.label(allow_single_file = True, default = "//flutter/private/android_model:debug.keystore"),
-    },
+    } | _DEBUG_KEY_ATTRS,
 )
 
 # ---------------------------------------------------------------------------------------------------
@@ -1060,8 +1076,7 @@ def _rdf_bundle_impl(ctx):
     if unsigned:
         args.add("--unsigned")
     else:
-        args.add("--keystore", ctx.file._debug_keystore)
-        inputs.append(ctx.file._debug_keystore)
+        inputs.append(_add_debug_key(ctx, args))
     _tool(ctx, args, depset(inputs, transitive = entries), [out], "RdfBundle", "Bundling %{label}")
     return [
         DefaultInfo(files = depset([out])),
@@ -1121,8 +1136,7 @@ rdf_bundle = rule(
         "uncompressed_globs": attr.string_list(),
         "validations": attr.label_list(allow_files = True),
         "zips": attr.label_list(allow_files = True, doc = "Asset parts (entries under assets/)."),
-        "_debug_keystore": attr.label(allow_single_file = True, default = "//flutter/private/android_model:debug.keystore"),
-    },
+    } | _DEBUG_KEY_ATTRS,
 )
 
 # ---------------------------------------------------------------------------------------------------

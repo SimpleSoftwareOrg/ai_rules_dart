@@ -145,3 +145,16 @@ java_test(
     main_class = "rules_flutter.android.InstallTest",
     use_testrunner = False,
 )
+
+# The checked-in debug key has the alias, passwords and fingerprints the docs give (a pre-commit hook,
+# android-debug-key-doc, compares the docs with this test); checked on every host.
+java_test(
+    name = "debug_key_test",
+    size = "small",
+    srcs = ["DebugKeyTest.java"],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.testing.DebugKeyTest",
+    # On the class path, read the same way on every host.
+    resources = ["//flutter/private/android_model:debug.keystore"],
+    use_testrunner = False,
+)

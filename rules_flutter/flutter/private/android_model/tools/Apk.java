@@ -603,12 +603,31 @@ final class Apk {
 
   private static final Map<String, ApkSigner.SignerConfig> SIGNERS = new HashMap<>();
 
+  /**
+   * The signer of a key store's key, JKS or PKCS12. Kept for the worker's next request, by the key
+   * store's content: the user's key store can change between builds at the same path.
+   */
   static synchronized ApkSigner.SignerConfig signer(String keystore, String storePass, String alias, String keyPass) throws Exception {
-    String key = keystore + "\n" + alias;
+    byte[] content = Files.readAllBytes(Paths.get(keystore));
+    String key = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content))
+        + "\n" + alias + "\n" + storePass + "\n" + keyPass;
     ApkSigner.SignerConfig c = SIGNERS.get(key);
     if (c == null) {
-      KeyStore ks = KeyStore.getInstance(new File(keystore), storePass.toCharArray());
-      PrivateKey pk = (PrivateKey) ks.getKey(alias, keyPass.toCharArray());
+      KeyStore ks;
+      try {
+        ks = KeyStore.getInstance(new File(keystore), storePass.toCharArray());
+      } catch (java.security.KeyStoreException | IOException e) {
+        throw new IOException("cannot open the debug key store " + keystore + " with its password (debug_keystore_password): " + e.getMessage(), e);
+      }
+      if (!ks.containsAlias(alias)) {
+        throw new IOException("no key " + alias + " in " + keystore + " (debug_key_alias); it has " + java.util.Collections.list(ks.aliases()));
+      }
+      PrivateKey pk;
+      try {
+        pk = (PrivateKey) ks.getKey(alias, keyPass.toCharArray());
+      } catch (java.security.UnrecoverableKeyException e) {
+        throw new IOException("cannot read the key " + alias + " of " + keystore + " with its password (debug_key_password)", e);
+      }
       if (pk == null) throw new IOException("no key " + alias + " in " + keystore);
       List<X509Certificate> certs = new ArrayList<>();
       for (Certificate cert : ks.getCertificateChain(alias)) certs.add((X509Certificate) cert);
