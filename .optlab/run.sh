@@ -16,7 +16,7 @@ export PY
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
 export SMOKE_LIMIT=1500 SECTION_LIMIT=2100
-STACK="${STACK:-s802 s810 s862 s863}"; ROUNDS=5; BUDGET=1100; RUN=winstack2; FMT=1
+STACK="${STACK:-s863 s874 s904 s823}"; ROUNDS=5; BUDGET=1100; RUN=winstack3
 W="$RUNNER_TEMP/ws"
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze)
 T=(--worker_extra_flag=DartAnalyzerSummary=--worker-timing --worker_extra_flag=DartAnalyze=--worker-timing)
