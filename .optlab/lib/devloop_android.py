@@ -27,7 +27,7 @@ class Session:
     rid = 1000
     def __init__(self, d, argv, log):
         self.t0 = time.perf_counter(); self.marks = {}; self.events = []; self.responses = {}; self.cv = threading.Condition(); self.app = None; self.ws = None; self.raw = []
-        self.log = open(log, "a"); self.log.write(f"\n=== {argv}\n")
+        self.log = open(log, "a", buffering=1); self.log.write(f"\n=== {argv}\n")
         self.p = sp.Popen(argv, cwd=d, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, bufsize=1, start_new_session=True)
         threading.Thread(target=self._out, daemon=True).start(); threading.Thread(target=self._err, daemon=True).start()
 
