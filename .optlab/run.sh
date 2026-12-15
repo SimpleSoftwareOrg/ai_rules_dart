@@ -68,19 +68,24 @@ herm() { # NAME DIR TESTS...: the usual sandbox, then hermetic; TESTS are the ta
   compare "$T/h/$n-usual.sha" "$T/h/$n-hermetic.sha" "$n" | tee -a "$SUM"
   scan "$ob" "$T/h/$n.stamp" "$n" | tee -a "$SUM"
 }
-first() { cd "$HEAD/rules_dart/e2e/web_app" && bazel --output_base="$T/ob-web" query //... > /dev/null; }
-web() { herm web "$HEAD/rules_dart/e2e/web_app" //...; bazel --output_base="$T/ob-web" shutdown; }
-tools() {
-  cd "$HEAD/rules_dart"; local ob="$T/ob-tools" rc=0 t
-  t=$(bazel --output_base="$ob" query 'attr(size, "small", tests(//dart/private/tools:all)) + //dart/private/tools:module_compiler_test + //dart/private/tools:analysis_cache_test + //dart/private/tools:comma_patch_test + //dart/private/tools:summary_offsets_test' 2> /dev/null)
-  echo "$(echo "$t" | wc -l) tests"; touch "$T/h/tools.stamp"; sleep 1
-  bazel --output_base="$ob" test "${H[@]}" $t > "$OUT/logs/tools-htest.log" 2>&1 || rc=$?
-  echo "tools HERMETIC test: exit $rc, $(grep -h '^Executed' "$OUT/logs/tools-htest.log" || true)" | tee -a "$SUM"; failures "$OUT/logs/tools-htest.log" | tee -a "$SUM"
+first() { cd "$HEAD/rules_dart" && bazel --output_base="$T/ob-all" query 'tests(//dart/...)' > "$T/h/all.txt" 2> /dev/null; echo "$(wc -l < "$T/h/all.txt") tests under //dart"; }
+# Every rules_dart test under //dart not run in f3, hermetic (--test_timeout=150 caps a hang), then each failure again
+# in the usual sandbox as the control: a test failing only hermetic reads something it does not declare.
+rest() {
+  cd "$HEAD/rules_dart"; local ob="$T/ob-all" rc=0 t f
+  t=$(bazel --output_base="$ob" query 'tests(//dart/...) except (attr(size, "small", tests(//dart/private/tools:all)) + //dart/private/tools:module_compiler_test + //dart/private/tools:analysis_cache_test + //dart/private/tools:comma_patch_test + //dart/private/tools:summary_offsets_test)' 2> /dev/null)
+  echo "$(echo "$t" | wc -l) tests"; touch "$T/h/rest.stamp"; sleep 1
+  bazel --output_base="$ob" test "${H[@]}" --test_timeout=150 $t > "$OUT/logs/rest-htest.log" 2>&1 || rc=$?
+  echo "rest HERMETIC test: exit $rc, $(grep -h '^Executed' "$OUT/logs/rest-htest.log" || true)" | tee -a "$SUM"; failures "$OUT/logs/rest-htest.log" | tee -a "$SUM"
+  grep -E '(FAILED|TIMEOUT|NO STATUS) in|FAILED TO BUILD' "$OUT/logs/rest-htest.log" | awk '{print $1}' | sort -u > "$T/h/rest-failed.txt"
   failedlogs "$ob"
-  scan "$ob" "$T/h/tools.stamp" tools | tee -a "$SUM"
+  scan "$ob" "$T/h/rest.stamp" rest | tee -a "$SUM"
+  f=$(cat "$T/h/rest-failed.txt"; echo //dart/private/tools:summary_offsets_test //dart/private/tools:analysis_cache_test //dart/private/tools:kernel_launcher_test)
+  rc=0; bazel --output_base="$ob" test --keep_going --nocache_test_results --test_timeout=150 $f > "$OUT/logs/rest-control.log" 2>&1 || rc=$?
+  echo "control, usual sandbox, the hermetic failures (+ f3's three): exit $rc" | tee -a "$SUM"
+  grep -E '(PASSED|FAILED|TIMEOUT|NO STATUS) in|FAILED TO BUILD' "$OUT/logs/rest-control.log" | tr -s ' ' | tee -a "$SUM"
   bazel --output_base="$ob" shutdown
 }
 smoke first
-section web web
-section tools tools
+section rest rest
 finish
