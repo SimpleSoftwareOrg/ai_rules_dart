@@ -1,5 +1,7 @@
 // The Gradle plugins the pin accepts without a setting (`rdfKnownPlugins` of model.init.gradle), and
-// the pin's error for any other plugin; checked on every host. gradle_plugins_doc_test.sh (a
+// the pin's error for any other plugin; likewise the Gradle task classes the rules stand in for
+// (`rdfReplayedTaskClasses`) and the error for any other task a variant's build waits for. Checked on
+// every host. gradle_plugins_doc_test.sh (a
 // pre-commit hook) compares the list with the table of docs/android-model.md.
 package rules_flutter.android;
 
@@ -40,9 +42,14 @@ public final class GradlePluginsTest {
 
   /** The quoted entries of `ext.rdfKnownPlugins = [ ... ]`, comments left out. */
   static TreeSet<String> knownPlugins(String script) {
-    int start = script.indexOf("ext.rdfKnownPlugins = [");
+    return list(script, "rdfKnownPlugins");
+  }
+
+  /** The quoted entries of `ext.<name> = [ ... ]`, comments left out. */
+  static TreeSet<String> list(String script, String name) {
+    int start = script.indexOf("ext." + name + " = [");
     int end = script.indexOf("\n]\n", start);
-    if (start < 0 || end < 0) throw new IllegalStateException("model.init.gradle has no `ext.rdfKnownPlugins = [ ... ]`");
+    if (start < 0 || end < 0) throw new IllegalStateException("model.init.gradle has no `ext." + name + " = [ ... ]`");
     TreeSet<String> out = new TreeSet<>();
     for (String line : script.substring(start, end).split("\n")) {
       String code = line.replaceFirst("//.*$", "");
@@ -88,6 +95,47 @@ public final class GradlePluginsTest {
         script.contains("applies the Gradle plugin ${cls}, which the rules cannot stand in for; if it leaves the app as it is (it only tests, checks or uploads), list it in `ignored_gradle_plugins` of the pin target"));
     expect("the pin reads -Prdf.ignored_plugins", script.contains("prop('rdf.ignored_plugins')"));
     expect("the pin records the ignored classes", script.contains("pj.ignored_gradle_plugins = ignored"));
+
+    // Tasks: classes seen in the task graphs of real pins (AGP 8 and 9, Flutter 3.47) are replayed;
+    // a task class of Gradle itself, of buildSrc or of another plugin is not.
+    TreeSet<String> replayed = list(script, "rdfReplayedTaskClasses");
+    for (String cls : List.of(
+        "com.android.build.gradle.tasks.MergeSourceSetFolders",
+        "com.android.build.gradle.internal.tasks.ValidateResourcesTask",
+        "com.android.build.gradle.tasks.GenerateResValues",
+        "com.flutter.gradle.tasks.FlutterTask",
+        "com.flutter.gradle.tasks.CopyFlutterJniLibsTask",
+        "org.jetbrains.kotlin.gradle.tasks.KotlinCompile",
+        "org.jetbrains.kotlin.gradle.internal.KaptGenerateStubsTask",
+        "com.google.devtools.ksp.gradle.KspAATask",
+        "com.google.gms.googleservices.GoogleServicesTask")) {
+      expect("task class replayed: " + cls, matches(replayed, cls));
+    }
+    for (String cls : List.of(
+        "org.gradle.api.tasks.Exec",
+        "org.gradle.api.tasks.Copy",
+        "org.gradle.api.tasks.Sync",
+        "org.gradle.api.DefaultTask",
+        "de.undercouch.gradle.tasks.download.Download",
+        "SetupNativeTask")) {
+      expect("task class not replayed: " + cls, !matches(replayed, cls));
+    }
+    expect("a DefaultTask without actions is a lifecycle task",
+        script.contains("cls == 'org.gradle.api.DefaultTask' && t.actions.isEmpty()"));
+    for (String root : List.of("'preBuild'", "\"pre${V}Build\"", "\"merge${V}JniLibFolders\"", "\"merge${V}Assets\"",
+        "\"generate${V}Sources\"", "\"generate${V}Resources\"")) {
+      expect("the walk starts at " + root, script.contains(root));
+    }
+    expect("the error names the task and its class",
+        script.contains("the Gradle task ${t.path} (${cls}) runs when Gradle builds ${vns.unique().join(', ')}, and the pin does not run it: its output is not part of the model"));
+    expect("the error for a plugin project names gradle_fallback and ignored_gradle_tasks",
+        script.contains("list ${p.path} in `gradle_fallback` of the pin target, so Gradle builds it and runs the task, or, if the task changes nothing the app is built from (a lint or report task), list `${t.name}` in `ignored_gradle_tasks`"));
+    expect("the error for the app names ignored_gradle_tasks",
+        script.contains("then list `${t.name}` in `ignored_gradle_tasks` of the pin target"));
+    expect("the pin reads -Prdf.ignored_tasks", script.contains("prop('rdf.ignored_tasks')"));
+    expect("an entry matches a task by name or path", script.contains("it == t.name || it == t.path"));
+    expect("the pin records the ignored tasks", script.contains("pj.ignored_gradle_tasks = ignoredT as List"));
+    expect("the pin prints an unused entry", script.contains("rdf: ignored_gradle_tasks: ${it} matches no task"));
 
     if (failures > 0) {
       System.err.println(failures + " failure(s)");

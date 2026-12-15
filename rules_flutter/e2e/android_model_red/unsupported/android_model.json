@@ -653,6 +653,9 @@
             "ignored_gradle_plugins": [
                 "com.example.FooPlugin"
             ],
+            "ignored_gradle_tasks": [
+                ":app:setupLibs"
+            ],
             "java": {
                 "core_library_desugaring": false,
                 "source": "17",
