@@ -24,22 +24,23 @@ timing() {
   mkdir -p "$OUT/prof"
   # build, not test: the tests are the same on both sides and ran green above; the Go part is the same in build and test
   python3 "$AB" --name ext_exemplar_clean_build --pairs 3 --warmup 0 --prep-a 'bz clean' --prep-b 'bz clean' \
-    --a 'bz build //... --profile="$OUT/prof/a-$(date +%s).gz" >/dev/null 2>&1; python3 "$HEAD/.optlab/profsum.py" "$OUT"/prof/a-*.gz | tail -1 >&2' \
-    --b 'bz build --target_pattern_file=test_targets.txt --profile="$OUT/prof/b-$(date +%s).gz" >/dev/null 2>&1; python3 "$HEAD/.optlab/profsum.py" "$OUT"/prof/b-*.gz | tail -1 >&2'
+    --a 'bz build //... --profile="$OUT/prof/a-$(date +%s).gz" >"$OUT/a.build.log" 2>&1' \
+    --b 'bz build --target_pattern_file=test_targets.txt --profile="$OUT/prof/b-$(date +%s).gz" >"$OUT/b.build.log" 2>&1'
   python3 "$HEAD/.optlab/profsum.py" "$OUT"/prof/a-*.gz "$OUT"/prof/b-*.gz
-  for f in "$OUT"/prof/a-*.gz; do python3 "$HEAD/.optlab/prof.py" "$f" 12 | sed -n '/actions,/,/categories/p'; break; done
+  for f in "$OUT"/prof/a-*.gz; do python3 "$HEAD/.optlab/prof.py" "$f" 12 | sed -n '/actions,/,/categories/p' || true; break; done
 }
 run_gazelle() {
-  bz clean
+  mkdir -p "$OUT/prof"; bz clean
   local t=$SECONDS
-  bz run //:gazelle --profile="$OUT/prof/gazelle-run.gz" >"$OUT/gazelle-run.log" 2>&1 || { tail -80 "$OUT/gazelle-run.log"; return 1; }
+  bz run //:gazelle --profile="$OUT/prof/gazelle-run.gz" >"$OUT/gazelle-run.log" 2>&1 || { tail -80 "$OUT/gazelle-run.log"; git -C "$BASE" checkout -- rules_dart/e2e/ext_exemplar; return 1; }
   echo "bazel run //:gazelle after bazel clean: $((SECONDS - t)) s"
-  python3 "$HEAD/.optlab/prof.py" "$OUT/prof/gazelle-run.gz" 12 | sed -n '/actions,/,/categories/p'
-  t=$SECONDS; bz run //:gazelle >/dev/null 2>&1; echo "again, warm: $((SECONDS - t)) s"
-  echo "BUILD files changed by gazelle: $(git -C "$BASE" status --porcelain -- rules_dart/e2e/ext_exemplar | wc -l)"
+  t=$SECONDS; bz run //:gazelle >/dev/null 2>&1 || true; echo "again, warm: $((SECONDS - t)) s"
+  echo "files changed by gazelle: $(git -C "$BASE" status --porcelain -- rules_dart/e2e/ext_exemplar | wc -l)"
   git -C "$BASE" status --porcelain -- rules_dart/e2e/ext_exemplar | head -20 || true
   git -C "$BASE" diff --stat -- rules_dart/e2e/ext_exemplar | tail -3 || true
   git -C "$BASE" checkout -- rules_dart/e2e/ext_exemplar  # the timing below builds the checked-in files
+  git -C "$BASE" clean -fdq -- rules_dart/e2e/ext_exemplar || true
+  python3 "$HEAD/.optlab/prof.py" "$OUT/prof/gazelle-run.gz" 12 | sed -n '/actions,/,/categories/p' || true
 }
 SMOKE_LIMIT=100 smoke true
 export SECTION_LIMIT=1000
