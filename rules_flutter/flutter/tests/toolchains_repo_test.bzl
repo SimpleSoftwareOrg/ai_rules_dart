@@ -804,7 +804,7 @@ def toolchains_repo_test_suite(name):
         name = name + "_apple_cross_app",
         package_name = "apple_cross_fixture",
         main = "lib/language_version_main.dart",
-        min_os_version = "14.0",
+        minimum_os_version = "14.0",
         tags = ["manual"],
     )
     flutter_aot_target(
@@ -812,7 +812,7 @@ def toolchains_repo_test_suite(name):
         package_name = "apple_cross_fixture",
         main = "lib/language_version_main.dart",
         defines = ["TEST=1"],
-        min_os_version = "14.0",
+        minimum_os_version = "14.0",
         tags = ["manual"],
     )
 

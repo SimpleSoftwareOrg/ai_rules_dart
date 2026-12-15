@@ -389,7 +389,7 @@ A key store and its passwords are never in a checked-in file, an attribute, an a
 from its own pin carries it with `aars`:
 
 ```starlark
-flutter_android_aar(name = "module_aar", application = ":module", package_name = "com.example.module", android_abi = "x86_64")
+flutter_android_aar(name = "module_aar", application = ":module", android_package = "com.example.module", android_abi = "x86_64")
 
 flutter_android_app(name = "host_app", variant = "release", aars = [":module_aar"])
 ```

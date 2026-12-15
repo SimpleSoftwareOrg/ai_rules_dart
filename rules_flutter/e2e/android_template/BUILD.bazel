@@ -82,8 +82,8 @@ flutter_android_app(
 # `flutter build aar`: the module as an AAR, built with `-c opt` (e2e.yaml).
 flutter_android_aar(
     name = "module_aar",
-    package_name = "dev.rdf.android_template.module",
     android_abi = "arm64-v8a",
+    android_package = "dev.rdf.android_template.module",
     application = ":app",
     tags = ["manual"],
 )

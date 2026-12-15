@@ -225,6 +225,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":common",
+        ":validation",
         "//flutter:providers",
     ],
 )
@@ -259,6 +260,7 @@ bzl_library(
         ":flutter_info",
         ":flutter_kernel_module",
         ":platform_constraints",
+        ":validation",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
     ],
@@ -332,6 +334,7 @@ bzl_library(
         ":flutter_kernel_module",
         ":layering_check",
         ":native_sources",
+        ":validation",
         "//flutter:providers",
         "@apple_support//lib:apple_support",
         "@bazel_skylib//lib:dicts",
@@ -651,6 +654,7 @@ bzl_library(
         ":flutter_kernel_module",
         ":layering_check",
         ":native_sources",
+        ":validation",
         "//flutter:providers",
         "//flutter/private/android_model:rules",
         "@rules_dart//dart:providers",
@@ -664,6 +668,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":layering_check",
+        ":validation",
         "//flutter:providers",
         "//flutter/private/android_model:rules",
         "@rules_dart//dart:providers",
@@ -708,6 +713,7 @@ bzl_library(
     deps = [
         ":code_assets",
         ":constants",
+        ":validation",
         "//flutter:providers",
         "@apple_support//lib:apple_support",
         "@bazel_skylib//lib:dicts",
@@ -847,6 +853,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":constants",
+        ":validation",
         "//flutter:providers",
         "@apple_support//lib:apple_support",
         "@bazel_skylib//lib:dicts",

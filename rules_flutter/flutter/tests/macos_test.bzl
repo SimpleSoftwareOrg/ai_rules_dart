@@ -1616,6 +1616,73 @@ def _split_kernel_tests(name):
         name + "_release_kernel_blob_test",
     ]
 
+def _macos_framework_analyzes_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    asserts.true(env, DefaultInfo in tut)
+    return analysistest.end(env)
+
+_macos_framework_analyzes_test = analysistest.make(
+    _macos_framework_analyzes_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+        str(Label("//flutter/settings:apple_backend")): "xtool",
+    },
+)
+
+def _macos_min_os_comparison_tests(name):
+    """Fixtures and analysis tests for `flutter_macos_app` minimum OS comparison."""
+    fake_application(
+        name = name + "_min_os_app_set",
+        debug = False,
+        macho_aot = True,
+        minimum_os_version = "14.0",
+        tags = ["manual"],
+    )
+    fake_application(
+        name = name + "_min_os_app_unset",
+        debug = False,
+        macho_aot = True,
+        tags = ["manual"],
+    )
+    common_kwargs = {
+        "srcs": [
+            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
+        ],
+        "info_plist": "@rules_flutter//flutter/private/runners/macos:Info.plist",
+        "entitlements": ":" + name + "_sample_macos_entitlements",
+        "engine": ":" + name + "_fake_macos_xcframework",
+        "backend": "xtool",
+        "tags": ["manual"],
+    }
+    cases = {
+        "_min_os_differs": (name + "_min_os_app_set", "13.0"),
+        "_min_os_equal": (name + "_min_os_app_set", "14.0"),
+        "_min_os_bundle_unset": (name + "_min_os_app_set", None),
+        "_min_os_app_unset": (name + "_min_os_app_unset", "13.0"),
+    }
+    tests = []
+    for suffix, (app_target, bundle_min_os) in cases.items():
+        app_name = name + suffix + "_macos_app"
+        kwargs = dict(common_kwargs)
+        if bundle_min_os != None:
+            kwargs["minimum_os_version"] = bundle_min_os
+        flutter_macos_app(
+            name = app_name,
+            application = ":" + app_target,
+            bundle_id = "com.example.macos.minos" + suffix.replace("_", "."),
+            **kwargs
+        )
+        test_name = name + suffix + "_test"
+        _macos_framework_analyzes_test(
+            name = test_name,
+            target_under_test = ":__%s_app_framework" % app_name,
+        )
+        tests.append(test_name)
+    return tests
+
 def macos_test_suite(name):
     small_unittest_suite(name + "_bundle_id", _t0_test, _t1_test, _t2_test)
     small_unittest_suite(name + "_minimum_os_version", _t3_test)
@@ -1625,7 +1692,8 @@ def macos_test_suite(name):
             ":" + t
             for t in [name + "_bundle_id", name + "_minimum_os_version"] +
                      _bundling_tests(name) +
-                     _split_kernel_tests(name)
+                     _split_kernel_tests(name) +
+                     _macos_min_os_comparison_tests(name)
         ],
     )
 

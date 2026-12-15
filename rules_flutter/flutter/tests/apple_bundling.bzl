@@ -194,6 +194,7 @@ def _fake_application_impl(ctx):
         linux_plugin_libraries = depset(),
         windows_plugin_libraries = depset(),
         icu_data = icu_data,
+        minimum_os_version = ctx.attr.minimum_os_version or None,
     )]
 
 fake_application = rule(
@@ -208,6 +209,7 @@ fake_application = rule(
         "debug": attr.bool(default = False),
         "fat_macho": attr.bool(default = False),
         "macho_aot": attr.bool(default = True),
+        "minimum_os_version": attr.string(default = ""),
         "native_libs": attr.string_list(),
         "plugin_class": attr.string(default = ""),
         "plugin_name": attr.string(default = ""),

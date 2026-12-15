@@ -166,7 +166,7 @@ def _macos_build_frameworks(name, application, patching, backend, engine, intern
     _flutter_macos_framework_rule(
         name = "__%s_app_framework" % name,
         application = application,
-        minimum_os_version = patching.minimum_os_version,
+        minimum_os_version = patching.minimum_os_version if patching.explicit_minimum_os_version else "",
         allow_non_macho = patching.allow_non_macho,
         split_debug_kernel = split_kernel,
         tags = internal_tags,
@@ -422,7 +422,7 @@ def flutter_macos_app(
         application,
         bundle_id,
         app_name = None,
-        minimum_os_version = MACOS_MINIMUM_OS_VERSION,
+        minimum_os_version = None,
         info_plist = None,
         version = None,
         additional_contents = {},
@@ -475,7 +475,7 @@ def flutter_macos_app(
         application: A flutter_application target (required).
         bundle_id: CFBundleIdentifier (required — rules_apple constraint).
         app_name: User-facing display name (menu bar, window title). Defaults to name.
-        minimum_os_version: Minimum macOS version.
+        minimum_os_version: Minimum macOS version. Defaults to `MACOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional macos/Runner/Info.plist.
         version: An apple_bundle_version target. Defaults to "1.0".
         additional_contents: Extra content for the bundle (merged with Flutter defaults).
@@ -559,6 +559,10 @@ def flutter_macos_app(
     if backend not in ("rules_apple", "xtool"):
         fail("flutter_macos_app: backend must be 'rules_apple' or 'xtool', got %r" % backend)
 
+    explicit_minimum_os_version = minimum_os_version != None
+    if minimum_os_version == None:
+        minimum_os_version = MACOS_MINIMUM_OS_VERSION
+
     display_name = app_name or name
     tags = kwargs.pop("tags", ["manual"])
     internal_tags = tags if "manual" in tags else tags + ["manual"]
@@ -578,7 +582,11 @@ def flutter_macos_app(
 
     # -- Internal targets (all __{name}_ prefixed) --
 
-    patching = struct(minimum_os_version = minimum_os_version, allow_non_macho = allow_non_macho)
+    patching = struct(
+        minimum_os_version = minimum_os_version,
+        explicit_minimum_os_version = explicit_minimum_os_version,
+        allow_non_macho = allow_non_macho,
+    )
     engine_target = _macos_build_frameworks(name, application, patching, backend, engine, internal_tags)
 
     # 5. Discover runner Swift sources and build swift_library.

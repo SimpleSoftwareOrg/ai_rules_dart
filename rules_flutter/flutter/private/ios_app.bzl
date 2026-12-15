@@ -200,7 +200,7 @@ def _ios_build_frameworks(name, application, patching, backend, engine, registra
     _flutter_ios_framework_rule(
         name = "__%s_app_framework" % name,
         application = "__%s_intermediates" % name,
-        minimum_os_version = patching.minimum_os_version,
+        minimum_os_version = patching.minimum_os_version if patching.explicit_minimum_os_version else "",
         allow_non_macho = patching.allow_non_macho,
         split_debug_assets = backend == "rules_apple",
         tags = internal_tags,
@@ -778,7 +778,7 @@ def flutter_ios_app(
         bundle_id,
         families = ["iphone"],
         app_name = None,
-        minimum_os_version = IOS_MINIMUM_OS_VERSION,
+        minimum_os_version = None,
         info_plist = None,
         version = None,
         launch_storyboard = None,
@@ -846,7 +846,7 @@ def flutter_ios_app(
         bundle_id: CFBundleIdentifier (required — rules_apple constraint).
         families: Device families (default ["iphone"]; `flutter create` targets iPhone and iPad. An iPhone-only app runs in a small window on iPadOS. Adding "ipad" makes actool reject the 76x76@1x icon in `flutter create`'s icon set, so drop that entry first).
         app_name: User-facing display name. Defaults to name.
-        minimum_os_version: Minimum iOS version.
+        minimum_os_version: Minimum iOS version. Defaults to `IOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional ios/Runner/Info.plist. The macro
             substitutes `$(PRODUCT_MODULE_NAME)` in the conventional plist
             with the runner's module name; an overriding plist that spells
@@ -1009,6 +1009,10 @@ def flutter_ios_app(
     if backend not in ("rules_apple", "xtool"):
         fail("flutter_ios_app: backend must be 'rules_apple' or 'xtool', got %r" % backend)
 
+    explicit_minimum_os_version = minimum_os_version != None
+    if minimum_os_version == None:
+        minimum_os_version = IOS_MINIMUM_OS_VERSION
+
     meta = _ios_bundle_context(name, app_name, backend, signing, provisioning_profile, kwargs)
     validate_minimum_os_version("flutter_ios_app", name, minimum_os_version, _IOS_MINIMUM_OS_VERSION, "iOS")
     registrant = _ios_registrant_settings(generated_registrant, exclude_plugins)
@@ -1057,7 +1061,11 @@ def flutter_ios_app(
 
     # -- Internal targets (all __{name}_ prefixed) --
 
-    patching = struct(minimum_os_version = minimum_os_version, allow_non_macho = allow_non_macho)
+    patching = struct(
+        minimum_os_version = minimum_os_version,
+        explicit_minimum_os_version = explicit_minimum_os_version,
+        allow_non_macho = allow_non_macho,
+    )
     engine_target = _ios_build_frameworks(name, application, patching, backend, engine, registrant, meta.internal_tags)
     _ios_build_native_frameworks(name, application, patching, meta.internal_tags)
 

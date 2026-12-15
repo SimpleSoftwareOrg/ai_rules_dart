@@ -930,9 +930,12 @@ FLUTTER_APPLICATION_ATTRS = KERNEL_COMPILE_ATTRS | {
               "Requires all IconData instances to be const. Only applies to release builds.",
         default = True,
     ),
-    "min_os_version": attr.string(
+    "minimum_os_version": attr.string(
         doc = "Minimum OS deployment target for Apple platforms (iOS/macOS). " +
               "Passed to gen_snapshot as --macho-min-os-version. " +
               "Platform-specific bundle rules set appropriate defaults.",
+    ),
+    "min_os_version": attr.string(
+        doc = "Deprecated. Use `minimum_os_version` instead; removed in 2.0.0.",
     ),
 }

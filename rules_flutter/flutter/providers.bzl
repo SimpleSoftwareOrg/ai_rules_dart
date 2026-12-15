@@ -337,6 +337,8 @@ def _flutter_application_info_init(**fields):
             "when gen_snapshot ran with --strip, else False (False when " +
             "there is no AOT output)",
         )
+    if "minimum_os_version" not in fields:
+        fields["minimum_os_version"] = None
     return fields
 
 # `provider()` with `init` returns the validating constructor plus a raw
@@ -365,6 +367,7 @@ ran with `--strip`, else False (False when there is no AOT output).""",
         "apple_plugin_libraries": "depset[struct]: Aggregated Apple plugin swift_libraries, same shape as `FlutterInfo.apple_plugin_libraries`. Read by the runner aggregator to merge per-platform link/compile inputs.",
         "linux_plugin_libraries": "depset[struct]: Aggregated Linux plugin source bundles, same shape as `FlutterInfo.linux_plugin_libraries`. The Linux runner folds these into its compile.",
         "windows_plugin_libraries": "depset[struct]: Aggregated Windows plugin source bundles, same shape as `FlutterInfo.windows_plugin_libraries`. The Windows runner folds these into its compile.",
+        "minimum_os_version": "str or None: Explicit minimum Apple OS deployment target passed to `flutter_application`, or None when unset.",
     },
     init = _flutter_application_info_init,
 )

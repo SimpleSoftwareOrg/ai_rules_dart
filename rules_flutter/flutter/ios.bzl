@@ -86,6 +86,7 @@ load(
 load(
     "//flutter/private:ios_sim_debug.bzl",
     _flutter_drive_test = "flutter_drive_test",
+    _flutter_ios_simulator_debug_app = "flutter_ios_simulator_debug_app",
     _ios_sim_debug_app = "ios_sim_debug_app",
 )
 load("//flutter/private:swiftpm_pin.bzl", _flutter_swiftpm_pin = "flutter_swiftpm_pin")
@@ -204,6 +205,9 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_
 # for hand-rolled simulator tests. See `flutter_ios_simulator_build` below
 # for the `-c dbg`-only variant.
 # rule_test_coverage: no-actions
+flutter_ios_simulator_debug_app = _flutter_ios_simulator_debug_app
+
+# rule_test_coverage: no-actions
 ios_sim_debug_app = _ios_sim_debug_app
 
 # Runs a host-side driver script against an app launched on the iOS simulator
@@ -288,7 +292,7 @@ flutter_apple_plugin_library = _flutter_apple_plugin_library_macro
 # rule_test_coverage: no-actions
 flutter_apple_plugins_aggregator = _flutter_apple_plugins_aggregator
 
-def flutter_ios_framework_gen(name, application, minimum_os_version = IOS_MINIMUM_OS_VERSION, **kwargs):
+def flutter_ios_framework_gen(name, application, minimum_os_version = None, **kwargs):
     """Generates App.framework and wraps it as apple_dynamic_framework_import.
 
     Chains: flutter_application → intermediates → framework assembly → import.
@@ -300,7 +304,7 @@ def flutter_ios_framework_gen(name, application, minimum_os_version = IOS_MINIMU
     Args:
         name: Target name. Add to ios_application deps.
         application: A flutter_application target.
-        minimum_os_version: Minimum iOS deployment target.
+        minimum_os_version: Minimum iOS deployment target. Defaults to `IOS_MINIMUM_OS_VERSION`.
         **kwargs: Additional arguments (e.g. visibility, tags).
     """
     tags = kwargs.pop("tags", ["manual"])
@@ -315,7 +319,7 @@ def flutter_ios_framework_gen(name, application, minimum_os_version = IOS_MINIMU
     _flutter_ios_framework_rule(
         name = "__%s_framework" % name,
         application = "__%s_intermediates" % name,
-        minimum_os_version = minimum_os_version,
+        minimum_os_version = minimum_os_version or "",
         tags = internal_tags,
     )
 

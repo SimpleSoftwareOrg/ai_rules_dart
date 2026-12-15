@@ -15,6 +15,7 @@ load("//flutter/private:flutter_defines_files.bzl", "debug_defines_transition")
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
 load("//flutter/private:flutter_kernel_module.bzl", "flutter_kernel_module_aspect")
 load("//flutter/private:platform_constraints.bzl", "target_platform_from_constraints")
+load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 
 visibility(["//flutter/..."])
 
@@ -37,7 +38,7 @@ def _check_aot_cross_compile(flutter_sdk_info, is_debug):
             ),
         )
 
-def _aot_target_compile_action(ctx, platform, flutter_sdk_info, kernel_dill, strip, extra_flags, extra_outputs):
+def _aot_target_compile_action(ctx, platform, flutter_sdk_info, kernel_dill, strip, extra_flags, extra_outputs, min_os_version):
     """Registers the Mach-O or ELF gen_snapshot action and returns the output file."""
     if platform.is_ios or platform.is_macos:
         output = ctx.actions.declare_file(ctx.label.name + ".dylib")
@@ -47,7 +48,7 @@ def _aot_target_compile_action(ctx, platform, flutter_sdk_info, kernel_dill, str
             kernel_dill = kernel_dill,
             output = output,
             macho = macho_snapshot_options(
-                min_os_version = ctx.attr.min_os_version if ctx.attr.min_os_version else None,
+                min_os_version = min_os_version if min_os_version else None,
             ),
             strip = strip,
             extra_flags = extra_flags,
@@ -69,6 +70,7 @@ def _aot_target_compile_action(ctx, platform, flutter_sdk_info, kernel_dill, str
 
 def _flutter_aot_target_impl(ctx):
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
+    min_os_version = resolve_deprecated_attr(ctx, "minimum_os_version", "min_os_version", "flutter_aot_target")
 
     is_debug = flutter_build_mode(ctx) == "debug"
 
@@ -117,6 +119,7 @@ def _flutter_aot_target_impl(ctx):
         strip,
         extra_flags,
         extra_outputs,
+        min_os_version,
     )
 
     output_groups = {}
@@ -146,6 +149,7 @@ _AOT_ATTRS = KERNEL_COMPILE_ATTRS | {k: v for k, v in FLUTTER_APPLICATION_ATTRS.
     "obfuscate",
     "split_debug_info",
     "extra_gen_snapshot_options",
+    "minimum_os_version",
     "min_os_version",
 )} | MODULAR_KERNEL_ATTRS | {
     # A debug build returns the JIT kernel, which is the entry module linked with these modules.

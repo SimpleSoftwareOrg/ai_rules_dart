@@ -28,6 +28,7 @@ load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_imp
 load("@rules_apple//apple/internal:providers.bzl", "new_applebinaryinfo", "new_applebundleinfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterDarwinFrameworkInfo")
 load("//flutter/private:constants.bzl", "MACOS_MINIMUM_OS_VERSION")
+load("//flutter/private:validation.bzl", "warn_minimum_os_version_mismatch")
 
 visibility(["//flutter/..."])
 
@@ -231,7 +232,14 @@ def _flutter_macos_framework_impl(ctx):
     flutter_sdk_info = ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info
     is_debug = app_info.is_debug
     flutter_assets = app_info.flutter_assets
-    minimum_os_version = ctx.attr.minimum_os_version
+    minimum_os_version = ctx.attr.minimum_os_version or MACOS_MINIMUM_OS_VERSION
+    warn_minimum_os_version_mismatch(
+        ctx,
+        "flutter_macos_app",
+        "flutter_macos_framework",
+        app_info,
+        minimum_os_version,
+    )
     target_arch = apple_support.target_arch_from_rule_ctx(ctx)
     stub_arch = "arm64" if target_arch == "arm64" else "x86_64"
 
@@ -326,8 +334,8 @@ flutter_macos_framework = rule(
                 providers = [FlutterApplicationInfo],
             ),
             "minimum_os_version": attr.string(
-                doc = "Minimum macOS deployment target version.",
-                default = MACOS_MINIMUM_OS_VERSION,
+                doc = "Minimum macOS deployment target version. Defaults to `MACOS_MINIMUM_OS_VERSION` when empty.",
+                default = "",
             ),
             "split_debug_kernel": attr.bool(
                 doc = "Leave the debug (JIT) `kernel_blob.bin` out of `App.framework.zip`, so a Dart edit does not rebuild the zip. The bundle must then carry a `flutter_macos_kernel_blob` target at `Frameworks/App.framework/Versions/A/Resources/flutter_assets`, or the app has no Dart code. Ignored by a release or profile build. `flutter_macos_app` sets it on the `rules_apple` backend.",

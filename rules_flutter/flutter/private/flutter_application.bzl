@@ -26,6 +26,7 @@ load("//flutter/private:flutter_defines_files.bzl", "DART_DEFINES_DOC", "SHARE_F
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect", "flutter_infos_of")
 load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect")
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "layering_check_for", "layering_toolchains")
+load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 
 visibility(["//flutter/..."])
 
@@ -100,7 +101,7 @@ def _compile_application_kernel(
         ),
     )
 
-def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, kernel_dill, strip):
+def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, kernel_dill, strip, min_os_version):
     """Runs Step 2: AOT compile in the platform's format (release only).
 
     Collects gen_snapshot extra flags from user attrs (shared with
@@ -136,7 +137,7 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
             kernel_dill = kernel_dill,
             output = aot_output,
             macho = macho_snapshot_options(
-                min_os_version = ctx.attr.min_os_version if ctx.attr.min_os_version else None,
+                min_os_version = min_os_version if min_os_version else None,
             ),
             strip = strip,
             extra_flags = extra_flags,
@@ -281,6 +282,7 @@ def _application_providers(flutter_sdk_info, is_debug, outputs, plugins, android
             apple_plugin_libraries = plugins.apple_plugin_libraries,
             linux_plugin_libraries = plugins.linux_plugin_libraries,
             windows_plugin_libraries = plugins.windows_plugin_libraries,
+            minimum_os_version = outputs.minimum_os_version,
         ),
     ]
     providers.append(OutputGroupInfo(**output_groups))
@@ -298,6 +300,7 @@ def _prepare_native_assets(ctx):
 
 def _flutter_application_impl(ctx):
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
+    min_os_version = resolve_deprecated_attr(ctx, "minimum_os_version", "min_os_version", "flutter_application")
 
     is_debug = flutter_build_mode(ctx) == "debug"
 
@@ -354,6 +357,7 @@ def _flutter_application_impl(ctx):
         platform.is_macos,
         compilation.kernel_dill,
         strip,
+        min_os_version,
     )
 
     native_libs = _collect_application_native_libs(ctx)
@@ -427,6 +431,7 @@ def _flutter_application_impl(ctx):
         flutter_assets = flutter_assets,
         native_libs = native_libs,
         default_files = default_files,
+        minimum_os_version = min_os_version if min_os_version else None,
     )
 
     # For an Android app built from its Gradle model: the plugins with an Android side, which the
