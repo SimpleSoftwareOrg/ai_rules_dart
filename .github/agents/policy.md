@@ -55,8 +55,9 @@ two fixes), choose by these, in order:
 1. Correctness first: never leave a silent wrong result. Prefer a clear build error that names
    the target and the fix over guessing.
 2. No silent breaking change. A change that can make a working build fail, or change its
-   outputs, is either opt-in, or it ships with `!` in the subject and a `Changelog:` line that
-   says what users do; prefer opt-in when both are reasonable.
+   outputs, is either opt-in, or it ships with `!` in the subject, a `Changelog:` line that
+   says what users do and, in the same commit, an entry in `docs/upgrading.md` (CI fails a
+   breaking commit without one); prefer opt-in when both are reasonable.
 3. Follow the ADRs (`rules_dart/docs/adr`, `rules_flutter/docs/adr`) and the two-tier API
    pattern (convenience macro over composable rules). A choice that contradicts an ADR needs a
    new ADR in the same PR.

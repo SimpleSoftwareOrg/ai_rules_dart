@@ -105,6 +105,7 @@ bazel test //...
 - [Quick start](#quick-start)
 - [Next step](#next-step)
 - [Installation](#installation)
+  - [Upgrading](#upgrading)
 - [Usage](#usage)
   - [Running the Dart SDK](#running-the-dart-sdk)
   - [Rules](#rules)
@@ -161,6 +162,12 @@ the rules is 3.14's; on 3.14 it formats in process, as 3.14's `dart format` does
 On 3.12 `dart_analyze` runs the SDK's own `dart analyze` (see
 [Static analysis and formatting](#static-analysis-and-formatting)): a lint rule that SDK does not know is reported, so
 use a lint set made for 3.12.
+
+### Upgrading
+
+The steps of an upgrade, and what to change in your files after each breaking change, are on one page:
+[docs/upgrading.md](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md) (in the
+repository, not in the release archive). Each release note links to it.
 
 ## Usage
 
