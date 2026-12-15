@@ -842,15 +842,17 @@ Future<void> _web(Environment environment, ArgResults args) async {
   final bundle = WebReleaseBundle(compileConfigs, const NoOpAnalytics());
   // In the order the build system runs them: the release bundle and the
   // templated files, then the built-in assets, then the service worker,
-  // which hashes everything before it.
+  // which hashes everything before it. The version is pinned before the
+  // built-in assets: they are the SDK's CanvasKit and `flutter.js` (38 MB),
+  // named by the engine revision and the `wasmHashes` the bootstrap carries.
   await bundle.build(environment);
   _optlab('release-bundle');
   await bundle.templatedFilesTarget.build(environment);
   _optlab('templated');
-  await WebBuiltInAssets(fs).build(environment);
-  _optlab('built-in-assets');
   _pinServiceWorkerVersion(environment);
   _optlab('pin-sw-version');
+  await WebBuiltInAssets(fs).build(environment);
+  _optlab('built-in-assets');
   await WebServiceWorker(
     fs,
     compileConfigs,
