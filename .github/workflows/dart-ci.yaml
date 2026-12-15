@@ -562,8 +562,10 @@ jobs:
       # on a push to main that changes a MODULE.bazel or a lock file. Without it every Windows shard downloads
       # its external repositories again while Bazel analyses: #372 turned it off, and 23 shards then spent
       # 16 to 82 min more in analysis per run, with the same work and the same critical paths (2026-12-14).
-      # Restore only, never a save here; schedule and `uncached` runs stay cold. Downloads in the cache are
-      # found by their checksum, so an old or missing entry only costs the download.
+      # Restore only, never a save here; schedule and `uncached` runs stay cold. The cache holds downloads only
+      # (`--repo_contents_cache=` here and in the saver): Bazel finds each by its checksum, so an old or missing
+      # entry only costs the download. Extracted repositories are not kept: they made the entry 4 GB, and Bazel
+      # would reuse them unchecked.
       # Only main saves these entries. A pull request or branch could save one in its own scope (the cache action
       # does that), revert the commit that did it and turn green from what is left: Bazel reuses the extracted
       # repositories of the cache without checking them again. So a shard restores nothing when its own scope or its
@@ -606,7 +608,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "D:/_bazel-repo" | Out-Null
-          Add-Content ~/.bazelrc "`ncommon --repository_cache=D:/_bazel-repo"
+          Add-Content ~/.bazelrc "`ncommon --repository_cache=D:/_bazel-repo`ncommon --repo_contents_cache="
       # CI-WIN1: repository fetches survive a network blip: Bazel's own
       # downloads are retried, and gazelle's Go modules (`fetch_repo`, which
       # does not go through Bazel's downloader) fall back from

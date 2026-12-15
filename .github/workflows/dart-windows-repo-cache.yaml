@@ -8,8 +8,9 @@ name: Dart Windows repository cache
 # The key (windows_repo_cache_key.sh) changes when an external repository can change: a MODULE.bazel, a lock
 # file or the Bazel version of rules_dart; the paths below start the job for the same files. The job starts from an
 # empty cache, so the entry holds what the shards need now and nothing older, then deletes main's older entries of
-# the same prefix (the repository's caches share 10 GB). Bazel finds a download by its checksum and an extracted
-# repository by the hash of its definition: a stale or missing entry only costs the shards time.
+# the same prefix (the repository's caches share 10 GB). It keeps downloads only (`--repo_contents_cache=`, as the
+# shards): Bazel finds each by its checksum, so a stale or missing entry only costs the shards time. With Bazel 9's
+# extracted repositories the entry was 4 GB compressed and its restore cost more than it saved (2026-12-15).
 # windows_repo_cache_test.sh checks the key, the paths and the prune step.
 on:
   push:
@@ -65,6 +66,7 @@ jobs:
           bazelrc: |
             common --announce_rc
             common --repository_cache=D:/_bazel-repo
+            common --repo_contents_cache=
             startup --host_jvm_args=-Xmx4g
       - name: Make repository fetches resilient (Windows)
         if: steps.have.outputs.cache-hit != 'true'
@@ -90,7 +92,7 @@ jobs:
             echo "::endgroup::"
             echo "$folder: $((SECONDS - start)) s"
           done
-          du -sh /d/_bazel-repo || true
+          du -sh /d/_bazel-repo /d/_bazel-repo/* || true
       - uses: actions/cache/save@v4
         if: steps.have.outputs.cache-hit != 'true'
         with:
