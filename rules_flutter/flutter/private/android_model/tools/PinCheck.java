@@ -21,7 +21,8 @@ import java.util.List;
 final class PinCheck {
   /**
    * `pincheck --out stamp --pin "<command>" --model <label> --input <path>=<sha256>=<file or empty> ...
-   * [--optional-input <path>=<sha256 or absent>=<file or empty> ...] [--plugin-list <file> --plugin "<name> <version>" ...]`: `--plugin-list` is the build's own list
+   * [--optional-input <path>=<sha256 or absent>=<file or empty> ...] [--input-dir <dir>=<sha256 of
+   * its sorted file list> --input-dir-file <path of a file there now> ...] [--plugin-list <file> --plugin "<name> <version>" ...]`: `--plugin-list` is the build's own list
    * (`complete` or `partial`, then the plugins that have an Android side, a line each, `=<name>
    * <version>` for each package of the lock the list covers, and `~<name>` for each it does not),
    * `--plugin` the pin's. `--pin-records-packages` says the pin records every package of the lock it
@@ -35,6 +36,18 @@ final class PinCheck {
     List<String> changed = new ArrayList<>();
     for (String spec : a.all("--input")) changed(spec, changed);
     for (String spec : a.all("--optional-input")) changed(spec, changed);
+    // A directory of build logic: the sha256 of the sorted paths of its files, one a line.
+    for (String spec : a.all("--input-dir")) {
+      String dir = spec.substring(0, spec.lastIndexOf('='));
+      List<String> files = new ArrayList<>();
+      for (String f : a.all("--input-dir-file")) if (f.startsWith(dir + "/")) files.add(f.substring(dir.length() + 1));
+      java.util.Collections.sort(files);
+      MessageDigest md = MessageDigest.getInstance("SHA-256");
+      for (String f : files) md.update((f + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      if (!HexFormat.of().formatHex(md.digest()).equals(spec.substring(spec.lastIndexOf('=') + 1))) {
+        changed.add(dir + "/ (files added or removed)");
+      }
+    }
     List<String> plugins = new ArrayList<>();
     // Plugins of the pin whose package the lock holds at the pinned version but whose Bazel target
     // declares no Android side: pinning again cannot change what Gradle reads from the pubspec.

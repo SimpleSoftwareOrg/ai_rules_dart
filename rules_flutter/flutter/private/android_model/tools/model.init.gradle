@@ -31,28 +31,45 @@ gradle.allprojects { p ->
 
 // The scripts the build applies with `apply from:` (in a settings or build file), which the pin
 // records: Gradle keeps no list of them, but announces each as it applies it (the build operation
-// that build scans read). Init scripts are not recorded. Gradle's internal API: where it is not
-// there, the pin says so. The listener lives in the daemon, so it is removed once every project has
-// been evaluated.
+// that build scans read). Init scripts are not recorded; a script from a URL is named in a warning.
+// This is Gradle's internal API, so every use of it is guarded: where it is missing or has changed,
+// the pin says so and goes on. The listener lives in the daemon, so it is removed once every project
+// has been evaluated.
 ext.rdfAppliedScripts = new java.util.concurrent.ConcurrentSkipListSet()
-ext.rdfAppliedScriptsUnknown = false
+ext.rdfAppliedUrls = new java.util.concurrent.ConcurrentSkipListSet()
+ext.rdfAppliedScriptsUnknown = new java.util.concurrent.atomic.AtomicBoolean(false)
 if (gradle.parent == null && gradle.startParameter.taskNames.any { it.endsWith('rdfAndroidModel') }) {
+  def scripts = rdfAppliedScripts
+  def urls = rdfAppliedUrls
+  def unknown = rdfAppliedScriptsUnknown
   try {
-    def manager = gradle.services.get(org.gradle.internal.operations.BuildOperationListenerManager)
-    def details = org.gradle.configuration.ApplyScriptPluginBuildOperationType.Details
-    def scripts = rdfAppliedScripts
-    def listener = [
-      started: { d, e ->
-        def x = d.details
-        if (details.isInstance(x) && x.file != null && x.targetType != 'gradle') scripts << x.file
-      },
-      progress: { id, e -> },
-      finished: { d, e -> },
-    ] as org.gradle.internal.operations.BuildOperationListener
+    def manager = gradle.services.get(Class.forName('org.gradle.internal.operations.BuildOperationListenerManager'))
+    def details = Class.forName('org.gradle.configuration.ApplyScriptPluginBuildOperationType$Details')
+    def iface = Class.forName('org.gradle.internal.operations.BuildOperationListener')
+    def listener = java.lang.reflect.Proxy.newProxyInstance(iface.classLoader, [iface] as Class[],
+        { proxy, method, args ->
+          if (method.declaringClass == Object) {
+            if (method.name == 'equals') return proxy.is(args[0])
+            if (method.name == 'hashCode') return System.identityHashCode(proxy)
+            return 'rdf applied scripts'
+          }
+          try {
+            def x = method.name == 'started' ? args[0].details : null
+            if (x != null && details.isInstance(x) && x.targetType != 'gradle') {
+              if (x.file != null) scripts << x.file.toString()
+              else if (x.uri != null) urls << x.uri.toString()
+            }
+          } catch (Throwable e) {
+            unknown.set(true)
+          }
+          return null
+        } as java.lang.reflect.InvocationHandler)
     manager.addListener(listener)
-    gradle.projectsEvaluated { manager.removeListener(listener) }
+    gradle.projectsEvaluated {
+      try { manager.removeListener(listener) } catch (Throwable e) { unknown.set(true) }
+    }
   } catch (Throwable e) {
-    ext.rdfAppliedScriptsUnknown = true
+    unknown.set(true)
   }
 }
 
@@ -909,37 +926,75 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     if (r.startsWith('app:')) inputs[r.substring(4)] = rdfSha256(f)
     else if (!skipped(r)) outside << f.absolutePath
   }
-  // Every file of a directory of build logic (buildSrc, an included build), without what Gradle,
-  // Kotlin and IDEs write into it: hidden entries and the `build` directory of each of its projects.
+  // Every file of a directory of build logic (buildSrc, an included build), and the list of them
+  // (`input_dirs`: the sha256 of their sorted paths, so that a file added makes the pin stale too),
+  // without what is no source: hidden entries (`.gradle/`, `.idea/`, `.kotlin/`) and folders named
+  // `build`, `bin` or `out` (Gradle's and IDEs' output), at any depth. The build's globs leave out the
+  // same (targets.bzl).
+  def dirs = new TreeMap()
   def addTree
-  addTree = { File dir, boolean top ->
-    def gradleProject = top || ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'].any { new File(dir, it).isFile() }
+  addTree = { File dir, String rel, List found ->
     rdfTry({ dir.listFiles() }, []).sort { it.name }.each { f ->
-      if (f.name.startsWith('.') || (gradleProject && f.name == 'build' && f.isDirectory())) return
-      if (f.isDirectory()) addTree(f, false) else addInput(f)
+      if (f.name.startsWith('.') || (f.isDirectory() && f.name in ['build', 'bin', 'out'])) return
+      if (f.isDirectory()) addTree(f, rel + f.name + '/', found)
+      else if (f.isFile()) { addInput(f); found << rel + f.name }
     }
   }
   def addBuild = { File dir ->
     def r = rdfRel(dir, roots)
-    if (r.startsWith('app:')) addTree(dir, true)
-    else if (!skipped(r)) outside << dir.absolutePath + '/'
+    if (r.startsWith('app:') && r.length() > 4) {
+      def found = []
+      addTree(dir, '', found)
+      // Gradle leaves a `buildSrc/.gradle/` behind where there is no buildSrc: no build logic.
+      if (!found) return
+      def md = MessageDigest.getInstance('SHA-256')
+      found.sort().each { md.update((it + '\n').getBytes('UTF-8')) }
+      dirs[r.substring(4)] = md.digest().encodeHex().toString()
+    } else if (!skipped(r)) outside << dir.absolutePath + '/'
   }
   addInput(rdfTry({ g.settings.settingsScript.resource.file }) ?: rdfTry({ new File(g.startParameter.settingsFile ?: '') }))
   ['settings.gradle', 'settings.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties'].each { addInput(new File(root.projectDir, it)) }
-  // Version catalogs.
+  // Version catalogs: those of gradle/, and each file a catalog of the settings imports
+  // (`versionCatalogs { create("x") { from(files("...")) } }`), which Gradle keeps in its internal
+  // builder. A published catalog (`from("group:name:version")`) is fetched by version: not recorded.
   rdfTry({ new File(root.projectDir, 'gradle').listFiles() }, []).findAll { it.name.endsWith('.toml') }.each { addInput(it) }
+  rdfTry({ g.settings.dependencyResolutionManagement.versionCatalogs.toList() }, []).each { b ->
+    try {
+      def imported = null
+      for (def c = b.class; c != null && imported == null; c = c.superclass) {
+        def field = c.declaredFields.find { it.name == 'importedCatalog' }
+        if (field != null) { field.accessible = true; imported = field.get(b); if (imported == null) return }
+      }
+      if (imported == null) throw new NoSuchFieldException('importedCatalog')
+      def nf = imported.class.declaredFields.find { it.name == 'notation' }
+      nf.accessible = true
+      def notation = nf.get(imported)
+      if (notation instanceof org.gradle.api.file.FileCollection) notation.files.each { addInput(it) }
+      else if (notation instanceof File) addInput(notation)
+    } catch (Throwable e) {
+      println "rdf: warning: this Gradle does not say which file the version catalog `${rdfTry({ b.name })}` comes from; a change of it does not make the pin stale"
+    }
+  }
   root.allprojects.each { p ->
     addInput(p.buildFile)
+    addInput(new File(p.projectDir, 'gradle.properties'))
     if (p.extensions.findByName('android') != null) {
       rdfTry({ p.projectDir.listFiles() }, []).each { f -> if (f.name.endsWith('.pro') || f.name.endsWith('.gradle') || f.name.endsWith('.gradle.kts')) addInput(f) }
     }
   }
+  // The Gradle home's gradle.properties is the machine's: named, not recorded.
+  def homeProperties = new File(g.gradleUserHomeDir, 'gradle.properties')
+  if (homeProperties.isFile()) println "rdf: warning: ${homeProperties} sets Gradle properties for every build of this machine; the pin does not record it, so pin again after it changes, and keep what the app needs in android/gradle.properties"
   def buildSrc = new File(root.projectDir, 'buildSrc')
   if (buildSrc.isDirectory()) addBuild(buildSrc)
   // Builds the app's settings include (Flutter's own Gradle plugin is one, in the Flutter SDK: not recorded).
   rdfTry({ g.includedBuilds*.projectDir }, []).each { addBuild(it) }
   // Scripts that a Gradle file applies (`apply from:`), as Gradle applied them (rdfAppliedScripts).
   rdfAppliedScripts.each { addInput(new File(it)) }
+  if (rdfAppliedUrls) {
+    println "rdf: warning: the build applies scripts from URLs; the pin does not record them, so a change of one does not make it stale:"
+    rdfAppliedUrls.each { println "  ${it}" }
+  }
   ctx.googleServices.each { key, files ->
     if (!reach.contains(key)) return
     files.each { File f ->
@@ -950,7 +1005,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       else if (f.isFile() && !skipped(r)) outside << f.absolutePath
     }
   }
-  if (rdfAppliedScriptsUnknown) println "rdf: warning: this Gradle does not say which scripts the build applies (`apply from:`); a change of one does not make the pin stale"
+  if (rdfAppliedScriptsUnknown.get()) println "rdf: warning: this Gradle does not say which scripts the build applies (`apply from:`); a change of one does not make the pin stale"
   // A directory stands for the files in it.
   def outsideDirs = outside.findAll { it.endsWith('/') }
   outside.removeAll { f -> outsideDirs.any { it != f && f.startsWith(it) } }
@@ -960,6 +1015,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   }
   model.inputs = inputs
   // Only when the build has such files: the pin of an app without them stays as it was.
+  if (dirs) model.input_dirs = dirs
   if (optional) model.optional_inputs = optional
 
   // Of the pub lock, what the Android side depends on: the plugins that have an Android side (the

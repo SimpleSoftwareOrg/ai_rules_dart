@@ -237,6 +237,18 @@ def _hub_input(model, path):
             return True
     return False
 
+# What a directory of build logic (`input_dirs` of the pin: buildSrc, an included build) holds that
+# is no source, as tools/model.init.gradle leaves it out: hidden entries and output folders.
+_PIN_DIR_EXCLUDES = ["/**/.*", "/**/.*/**", "/**/build/**", "/**/bin/**", "/**/out/**"]
+
+def _pin_files(model, optional):
+    """The app's files of the pin (`inputs`, the files of `input_dirs`, with `optional` `optional_inputs`), in one glob."""
+    dirs = [d for d in model.get("input_dirs", {}) if not _hub_input(model, d + "/")]
+    include = [f for f in model["inputs"] if not _hub_input(model, f)] + [d + "/**" for d in dirs]
+    if optional:
+        include += [f for f in model.get("optional_inputs", {}) if not _hub_input(model, f)]
+    return native.glob(include, exclude = [d + e for d in dirs for e in _PIN_DIR_EXCLUDES], allow_empty = True)
+
 def _crunch(p, build_type):
     for b in p["build_types"]:
         if b["name"] == build_type:
@@ -1046,11 +1058,12 @@ def android_model_app(
         records_packages = "lock_packages" in model,
         plugin_list = plugin_list,
         inputs = model["inputs"],
+        # The sha256 of each directory's list of files: a file added there makes the pin stale.
+        input_dirs = model.get("input_dirs", {}),
         # Each with its hash or `absent`: a file that appears makes the pin stale too. A glob sees it.
         optional_inputs = model.get("optional_inputs", {}),
         # The Gradle files of the workspace's library projects are read where the hub links them.
-        srcs = native.glob([f for f in model["inputs"] if not _hub_input(model, f)], allow_empty = True) + [hub + "pin_inputs"] +
-               native.glob([f for f in model.get("optional_inputs", {}) if not _hub_input(model, f)], allow_empty = True) + [hub + "pin_optional_inputs"],
+        srcs = _pin_files(model, True) + [hub + "pin_inputs", hub + "pin_optional_inputs"],
         hub_prefix = _path("app:", False, info),
         model = info["model_label"],
         pin_command = info["pin_command"],
@@ -1091,7 +1104,7 @@ def android_model_app(
                 hub,
                 (native.package_name() + "/android").lstrip("/"),
                 [v],
-                native.glob([f for f in model["inputs"] if not _hub_input(model, f)], allow_empty = True) + [hub + "pin_inputs", info["model_label"]],
+                _pin_files(model, False) + [hub + "pin_inputs", info["model_label"]],
                 gradle_abis,
             )
             asset_trees[":" + target + "_assets_files"] = "assets"

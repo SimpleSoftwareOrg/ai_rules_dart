@@ -40,9 +40,13 @@ public final class PinCheckTest {
     Path run = Files.createDirectories(dir.resolve("run" + runs++));
     Path out = run.resolve("stamp");
     List<String> args = new ArrayList<>(List.of("--out", out.toString(), "--pin", PIN, "--model", "//:android_model.json"));
-    // `?<spec>`: an optional input (a file Gradle reads only when it exists).
+    // `?<spec>`: an optional input (a file Gradle reads only when it exists); `dir:<dir>=<sha256>` a
+    // directory's list of files as the pin has it, `ls:<path>` a file there now.
     for (String input : inputs) {
-      args.addAll(input.startsWith("?") ? List.of("--optional-input", input.substring(1)) : List.of("--input", input));
+      if (input.startsWith("?")) args.addAll(List.of("--optional-input", input.substring(1)));
+      else if (input.startsWith("dir:")) args.addAll(List.of("--input-dir", input.substring(4)));
+      else if (input.startsWith("ls:")) args.addAll(List.of("--input-dir-file", input.substring(3)));
+      else args.addAll(List.of("--input", input));
     }
     if (list != null) {
       Path file = run.resolve("app.android_plugins");
@@ -139,6 +143,29 @@ public final class PinCheckTest {
         "a removed optional input",
         check(pin, lock, List.of("?android/app/src/dev/google-services.json=" + servicesSum + "=")),
         "  android/app/src/dev/google-services.json (removed)");
+    // A directory of build logic (buildSrc): its list of files, sorted, a path a line.
+    String listing = sha256("src/main/java/A.java\nsrc/main/kotlin/B.kt\n".getBytes(StandardCharsets.UTF_8));
+    passes(
+        "a directory with the files the pin listed",
+        check(pin, lock, List.of(
+            "dir:android/buildSrc=" + listing,
+            "ls:android/buildSrc/src/main/kotlin/B.kt",
+            "ls:android/buildSrc/src/main/java/A.java",
+            "ls:android/buildSrcOther/C.kt")));
+    fails(
+        "a file added to a directory",
+        check(pin, lock, List.of(
+            "dir:android/buildSrc=" + listing,
+            "ls:android/buildSrc/src/main/java/A.java",
+            "ls:android/buildSrc/src/main/java/Added.java",
+            "ls:android/buildSrc/src/main/kotlin/B.kt")),
+        "  android/buildSrc/ (files added or removed)",
+        "  " + PIN);
+    fails(
+        "a file removed from a directory",
+        check(pin, lock, List.of("dir:android/buildSrc=" + listing, "ls:android/buildSrc/src/main/java/A.java")),
+        "  android/buildSrc/ (files added or removed)");
+
     // A pin written before the rules recorded optional inputs has none: nothing to compare.
     passes("no optional inputs", check(pin, lock, List.of("android/app/build.gradle.kts=" + sum + "=" + gradle)));
 

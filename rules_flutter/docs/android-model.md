@@ -36,12 +36,15 @@ Pin again and commit the result:
 
 The files the pin records (`inputs`, each with its sha256; paths relative to the app):
 
-- `android/settings.gradle(.kts)`, `android/gradle.properties`, `android/gradle/wrapper/gradle-wrapper.properties`
-  and every version catalog `android/gradle/*.toml`;
-- the build file of each project in the app's folder, and the `*.gradle`, `*.gradle.kts` and `*.pro`
-  files beside the build file of each Android project;
-- every file of `android/buildSrc/` and of each build that the settings include (`includeBuild`), without
-  hidden files and folders (`.gradle/`, `.kotlin/`) and the `build/` folder of each of their projects;
+- `android/settings.gradle(.kts)`, the wrapper's `android/gradle/wrapper/gradle-wrapper.properties`,
+  every version catalog `android/gradle/*.toml`, and each file a catalog of the settings imports
+  (`versionCatalogs { create("x") { from(files("...")) } }`; a published catalog is fetched by version);
+- the build file and `gradle.properties` of each project in the app's folder (the root one too), and the
+  `*.gradle`, `*.gradle.kts` and `*.pro` files beside the build file of each Android project;
+- every file of `android/buildSrc/` and of each build that the settings include (`includeBuild`) in the
+  app's folder, and the list of those files (`input_dirs`, so that a file added there makes the pin stale);
+  both leave out hidden files and folders (`.gradle/`, `.idea/`, `.kotlin/`) and folders named `build`,
+  `bin` or `out` at any depth, which Gradle and IDEs write and a checkout does not have;
 - each script that a settings or build file applies (`apply from:`), as Gradle reports it.
 
 Apart from those (`optional_inputs`), each `google-services.json` that the google-services plugin looks
@@ -52,10 +55,15 @@ app would otherwise keep the values of the file Gradle saw. A project that Gradl
 (`gradle_fallback`) does not depend on these files, so changing one does not build it again.
 
 Plugin projects of the pub cache, the Flutter SDK (Flutter's own Gradle plugin is an included build) and
-the init scripts of the pin are not recorded. A file of the build outside the app's folder (a shared
-`buildSrc`, a script or included build above the app) is not recorded either: the pin prints a warning
-that names it, and a change of it needs a new pin by hand. A pin written before a rules version recorded
-one of these files still builds; pin again to get the check.
+the init scripts of the pin are not recorded. The pin prints a warning, and records nothing, for what
+it cannot check: a file of the build outside the app's folder (a shared `buildSrc`, a script or included
+build above the app), a script applied from a URL, and the Gradle home's `gradle.properties` (keep what
+the app needs in `android/gradle.properties`). Pin again by hand after one of those changes. The list of
+applied scripts and of imported catalogs comes from Gradle's internal API; where a Gradle version does
+not have it, the pin says so and goes on without them.
+
+A pin written before a rules version recorded one of these files still builds. Where the app has such
+files, `android_pin --check` reports that pin as not current after the upgrade: pin again once.
 
 The rest of `pubspec.lock` is not the Android side's business: a package that is Dart only can be
 added or upgraded without a new pin. The pin holds the list (`android_plugins`: the names

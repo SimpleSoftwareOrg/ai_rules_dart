@@ -1,0 +1,3 @@
+// Applied by app/build.gradle.kts (`apply from:`): the pin records it, so a change makes it stale
+// (e2e.yaml).
+ext.rdfBuildLogic = RdfBuildLogic.NAME
