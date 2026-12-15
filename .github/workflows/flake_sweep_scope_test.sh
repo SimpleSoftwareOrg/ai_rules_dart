@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Guards where the Dart flake sweeps run and that they only report: the two-run sweep of dart-ci.yaml not on pull
 # requests, on pushes to main and on demand; the nightly ten-run sweep of dart-full.yaml on the schedule and on
-# dispatches, not on tags. Both are `continue-on-error` and in no `conclusion`, so a red sweep fails neither its run nor
-# a release (owner decision 2026-12-15), and flake-sweep-report.yaml files what they found. No test job may be
+# dispatches, not on tags. Both are `continue-on-error`, and the conclusion of dart-ci.yaml, which needs the sweep, passes over its
+# result, so a red sweep fails neither its run nor a release (owner decision 2026-12-15), and flake-sweep-report.yaml files what they found. No test job may be
 # `continue-on-error`. Reads the workflow text; offline, seconds.
 set -o errexit -o nounset -o pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,10 +23,26 @@ grep -q "needs.changes.outputs.sweep == 'true'" <<<"$cond" || bad "flake-sweep i
 grep -q '^      flake_sweep:$' "$ci" || bad "dart-ci.yaml has no flake_sweep dispatch input"
 # `push` is limited to main, so the sweep runs there and nowhere else.
 sed -n '/^  push:$/,/^  pull_request:$/p' "$ci" | grep -q 'branches: \[main\]' || bad "dart-ci.yaml push trigger is not limited to main"
-# conclusion: does not need the sweep, and fails only on failure or cancelled.
+# conclusion: needs the sweep (it verifies a sweep that the plan left out), and its last check fails on a job that failed
+# or was cancelled, but never on the sweep: run that check's script on the results it may see.
 concl="$(job "$ci" conclusion)"
-grep -q '^      - flake-sweep$' <<<"$concl" && bad "conclusion needs flake-sweep: a red sweep would fail the run"
+grep -q '^      - flake-sweep$' <<<"$concl" || bad "conclusion does not need flake-sweep: ci_select.py cannot verify a sweep left out"
 grep -q "contains(needs.\*.result, 'failure') || contains(needs.\*.result, 'cancelled')" <<<"$concl" || bad "conclusion no longer fails on failure/cancelled only"
+grep -q '^          REPORT_ONLY: flake-sweep$' <<<"$concl" || bad "conclusion's last check does not pass over flake-sweep alone"
+program="$(awk "/^          python3 -I -c '\$/ {f=1; next} f && /^          '\$/ {exit} f {print substr(\$0, 11)}" <<<"$concl")"
+[ -n "$program" ] || bad "conclusion's last check has no python3 -I -c script"
+verdict() { # NEEDS json, wanted exit code, what
+  local rc=0
+  NEEDS="$1" REPORT_ONLY=flake-sweep python3 -I -c "$program" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = "$2" ] || bad "conclusion's last check exits $rc, want $2: $3"
+}
+verdict '{"test":{"result":"success"},"flake-sweep":{"result":"failure"}}' 0 "a failed or timed-out sweep"
+verdict '{"test":{"result":"success"},"flake-sweep":{"result":"cancelled"}}' 0 "a cancelled sweep"
+verdict '{"test":{"result":"success"},"flake-sweep":{"result":"skipped"}}' 0 "a sweep left out"
+verdict '{"test":{"result":"success"},"flake-sweep":{"result":"success"}}' 0 "all green"
+verdict '{"test":{"result":"failure"},"flake-sweep":{"result":"success"}}' 1 "a failed test job"
+verdict '{"test":{"result":"cancelled"},"flake-sweep":{"result":"failure"}}' 1 "a cancelled test job beside a red sweep"
+verdict '{"test-windows":{"result":"failure"},"flake-sweep":{"result":"failure"}}' 1 "a failed job beside a red sweep"
 grep -q "skipped" <<<"$concl" && bad "conclusion mentions skipped: a skipped sweep must pass it by not failing"
 # The nightly sweep of the Full workflow: on the schedule, not on tags, where the release gate would wait for it.
 nightly="$(job "$full" flake-sweep-nightly)"

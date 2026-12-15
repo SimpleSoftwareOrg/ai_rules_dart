@@ -206,8 +206,9 @@ test shards were green, and it was the longest job. To sweep a branch before mer
 `gh workflow run dart-ci.yaml --ref <branch> -f flake_sweep=true` (this runs the whole Dart CI on the branch, hosted
 runners, not just the sweep).
 
-The sweeps report and never block a release (owner decision 2026-12-15). Each is `continue-on-error` and in no
-`conclusion`, so a red sweep fails neither its run nor anything that reads the run: the release gate,
+The sweeps report and never block a release (owner decision 2026-12-15). Each is `continue-on-error`, and the
+`conclusion` of Dart CI, which needs the push sweep only to verify it when the selection leaves it out, passes over its
+result; so a red sweep fails neither its run nor anything that reads the run: the release gate,
 `auto_release.sh` and the merge checks see the test jobs only, and a flake or a timeout in one of those still fails
 it. The sweep's own job stays red, and `flake-sweep-report.yaml` opens an issue per test label (label `flake-sweep`,
 title "Flake sweep: <label>") with the rule it tripped and the end of the log of the run that failed, or of the

@@ -3121,8 +3121,10 @@ jobs:
   # (267, 8 with a red sweep) it never failed while the test shards were green, and it was
   # the longest job of a pull request (14.5 min), so a pull request no longer runs it; a
   # new flake shows within hours of the merge. It reports and never blocks (owner decision
-  # 2026-12-15): `continue-on-error`, not in `conclusion.needs`, so a red sweep fails neither
-  # the push run, which auto_release.sh reads, nor anything else; flake-sweep-report.yaml opens
+  # 2026-12-15): `continue-on-error`, and the conclusion's last check passes over its result
+  # (it stays in `conclusion.needs` so that the conclusion verifies it when the plan leaves it
+  # out), so a red sweep fails neither the push run, which auto_release.sh reads, nor anything
+  # else; flake-sweep-report.yaml opens
   # an issue per test. A flake in the `test` shards still fails them. The nightly ten-run sweep, with the cases in random order
   # and each test's p95 checked against its `size` and `shard_count`, is
   # `flake-sweep-nightly` in full.yaml. The cache inputs follow the `test`
@@ -3488,6 +3490,7 @@ jobs:
       - quick-f
       - pre-commit
       - mod-tidy
+      - flake-sweep
       - ban-list-lint
       - ops-tests
     runs-on: ubuntu-slim
@@ -3525,6 +3528,25 @@ jobs:
           git show HEAD^1:.github/ci_select.py > "$sel/ci_select.py"
           git show HEAD^1:.github/ci-inputs.json > "$sel/ci-inputs.json"
           python3 -I "$sel/ci_select.py" --verify dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json"
+      # flake-sweep only reports (continue-on-error; flake-sweep-report.yaml opens its issues), so its failure,
+      # timeout or cancel never fails this check; it stays in `needs` for the step above, which verifies it when the
+      # plan leaves it out. Every other job fails this check when it failed or was cancelled
+      # (flake_sweep_scope_test.sh runs this step's script).
       - name: Fail if any job did not succeed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          REPORT_ONLY: flake-sweep
+        shell: bash
+        run: |
+          python3 -I -c '
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          report_only = os.environ["REPORT_ONLY"].split()
+          for job in report_only:
+              print(job, "only reports; it ended", needs.get(job, {}).get("result"))
+          bad = sorted(j for j, n in needs.items() if j not in report_only and n.get("result") in ("failure", "cancelled"))
+          for job in bad:
+              print("::error::" + job + " did not succeed")
+          sys.exit(1 if bad else 0)
+          '
