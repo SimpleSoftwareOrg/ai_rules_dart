@@ -102,7 +102,7 @@ class CoverageConfig {
   List<String> get vmFlags => [
     '--pause-isolates-on-exit',
     '--enable-vm-service=0',
-    '--branch-coverage',
+    if (!labNoBranch) '--branch-coverage',
     '--write-service-info=$serviceInfoPath',
   ];
 }
@@ -442,6 +442,7 @@ class CoverageSession {
   /// Starts collecting from [vm], which must
   /// have been started with [CoverageConfig.vmFlags].
   factory CoverageSession.attach(CoverageConfig config, Process vm) {
+    labMark('vm_started');
     return CoverageSession._(config, _collect(config, vm));
   }
 
@@ -460,6 +461,7 @@ class CoverageSession {
   }
 
   Future<int> _finish(int vmCode) async {
+    labMark('suite_done');
     try {
       final _Collected collected = await _collected.timeout(
         _finishTimeout,
@@ -491,6 +493,7 @@ class CoverageSession {
     final String? error = result.error;
     if (error != null) return _failed(vmCode, error);
     File(_config.output).writeAsStringSync(result.lcov);
+    labMark('lcov_written');
     return vmCode;
   }
 
@@ -539,7 +542,9 @@ Future<_Collected> _collectFrom(
       exited,
     );
     final problems = <String>[];
+    labMark('uri_seen');
     final _CollectorService service = await _connect(uri);
+    labMark('connected');
     final Stdout realStderr = stderr;
     final Map<String, dynamic> json = await IOOverrides.runZoned(
       () => collect(
@@ -548,12 +553,13 @@ Future<_Collected> _collectFrom(
         true,
         false,
         scope,
-        functionCoverage: true,
-        branchCoverage: true,
+        functionCoverage: !labNoFunctions,
+        branchCoverage: !labNoBranch,
         serviceOverrideForTesting: service,
       ),
       stderr: () => _ErrorTap(realStderr, problems),
     );
+    labMark('collected');
     return (json: json, problems: problems, inputs: inputs);
   } on CoverageFailure catch (e) {
     return (json: null, problems: [e.message], inputs: null);
@@ -677,4 +683,19 @@ Uri? _readServiceUri(File info) {
     // The VM is still writing the file: read it again.
     return null;
   }
+}
+
+// Lab only (optlab L3): phase marks and switches, off unless their variables are set.
+final String? _labTiming = Platform.environment['RULES_DART_LAB_TIMING'];
+final bool labNoBranch = Platform.environment['RULES_DART_LAB_NO_BRANCH'] == '1';
+final bool labNoFunctions = Platform.environment['RULES_DART_LAB_NO_FUNCTIONS'] == '1';
+
+/// Appends `<what> <microseconds since the epoch>` to RULES_DART_LAB_TIMING.
+void labMark(String what) {
+  final String? path = _labTiming;
+  if (path == null || path.isEmpty) return;
+  File(path).writeAsStringSync(
+    '$what ${DateTime.now().microsecondsSinceEpoch}\n',
+    mode: FileMode.append,
+  );
 }

@@ -58,6 +58,7 @@ import 'test_runner_workspace.dart' as staging;
 /// test.log, and the launcher exits with the VM even if the test leaked a
 /// process that holds those streams open.
 Future<void> main(List<String> args) async {
+  labMark('runner_main');
   final Map<String, String> env = Platform.environment;
   final String? dartKey = env['RULES_DART_DART'];
   final String? dillKey = env['RULES_DART_DILL'];
