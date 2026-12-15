@@ -18,7 +18,7 @@ KT="$P/packages/lab_plugin/android/src/main/kotlin/dev/rdf/lab_plugin/LabPlugin.
 PH=/tmp/rdfapk-phases.jsonl
 now() { date +%s.%N; }
 
-check() { test -f "$HEAD/.optlab/p20gen/android_model.json"; grep -q "rdfapk-phases" "$HEAD/rules_flutter/flutter/private/android_model/tools/Apk.java"; df -h / /tmp | tail -2; cat /sys/block/*/queue/rotational 2> /dev/null | head -3; sysctl vm.dirty_ratio vm.dirty_background_ratio vm.dirty_expire_centisecs; }
+check() { test -f "$HEAD/.optlab/p20gen/android_model.json"; grep -q "rdfapk-phases" "$HEAD/rules_flutter/flutter/private/android_model/tools/Apk.java"; df -h / /tmp || true; lsblk -d -o NAME,ROTA,SIZE || true; sysctl vm.dirty_ratio vm.dirty_background_ratio vm.dirty_expire_centisecs || true; }
 
 flutter_sdk() {
   local t=$SECONDS
