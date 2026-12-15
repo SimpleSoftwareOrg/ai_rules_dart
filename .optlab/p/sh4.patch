@@ -1,0 +1,15 @@
+diff --git a/rules_dart/dart/private/dart_kernel.bzl b/rules_dart/dart/private/dart_kernel.bzl
+index 55a040768..5dddf8e3c 100644
+--- a/rules_dart/dart/private/dart_kernel.bzl
++++ b/rules_dart/dart/private/dart_kernel.bzl
+@@ -877,8 +877,8 @@ def _name_shards(sources):
+     dependant looks up, so more shards rerun fewer dependants, and each is a
+     file of the module and an input of each dependant.
+     """
+-    shards = 16
+-    for _ in range(8):
++    shards = 4
++    for _ in range(10):
+         if shards >= sources or shards >= 4096:
+             break
+         shards *= 2
