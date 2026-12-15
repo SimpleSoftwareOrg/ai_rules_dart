@@ -19,9 +19,9 @@ line() { # VERSION
   # Before 3.50 gen_snapshot writes the core snapshot as four files (the VM's and the isolate's).
   /usr/bin/time -f "$f core snapshot: %e s, %M kB" "$gs" --snapshot_kind=core --enable_mirrors=false --enable_asserts --vm_snapshot_data="$N/data.bin" --vm_snapshot_instructions="$N/text.bin" \
     --isolate_snapshot_data="$N/iso.bin" --isolate_snapshot_instructions="$N/iso_text.bin" "$N/all.dill" 2>&1 | tail -3 | say
-  /usr/bin/time -f "$f app-jit snapshot: %e s, %M kB" "$gs" --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all \
+  /usr/bin/time -f "$f app-jit snapshot: %e s, %M kB" -o /dev/stdout "$gs" --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all \
     --load_vm_snapshot_data="$N/data.bin" --load_vm_snapshot_instructions="$N/text.bin" --load_isolate_snapshot_data="$N/iso.bin" --load_isolate_snapshot_instructions="$N/iso_text.bin" \
-    --snapshot_data="$N/j/data.bin" --snapshot_text="$N/j/text.bin" "$N/all.dill" 2>&1 | tail -3 | say
+    --isolate_snapshot_data="$N/j/data.bin" --isolate_snapshot_instructions="$N/j/text.bin" "$N/all.dill" > "$T/gs.out" 2>&1 || { head -5 "$T/gs.out"; return 1; }; tail -1 "$T/gs.out" | say
   rm "$N/all.dill"; du -b "$N"/j/*.bin | say
   last 3 bazel test //packages/... --test_env=OPTLAB_OFF=1 --test_output=errors
   last 3 bazel test //packages/... --test_env=OPTLAB_SNAPSHOT_DIR="$N" --test_output=errors
