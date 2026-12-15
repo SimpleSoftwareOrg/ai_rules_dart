@@ -1,0 +1,15 @@
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart	2026-12-15 10:28:39
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart	2026-12-15 10:28:39
+@@ -652,7 +652,11 @@
+     cache.timing?.fact('replay', replayed ? 'hit' : 'miss');
+     if (replayed) return 0;
+     final AnalysisSessions? sessions = cache.cache?.sessions;
+-    if (sessions != null) {
++    // A request too small to keep a session never takes a session folder
++    // (and its lock) in the temp directory.
++    if (sessions != null &&
++        args.all('source').length + args.all('dep-source').length >=
++            sessions.minFiles) {
+       final int? code = await _summarizeInSession(
+         rawArgs,
+         identity.key,

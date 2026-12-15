@@ -64,6 +64,10 @@ setup() {
   ls "$WS/app/pkgs/api_models/lib/src/d0/f0.dart"; fi
   python3 "$HEAD/.optlab/gen_l1.py" "$WS/sd" "$BASE/rules_dart" --layers 10 --tests 40
   python3 "$HEAD/.optlab/gen_l1.py" "$WS/sd2" "$BASE/rules_dart" --layers 1
+  if [ "$PART" = sd ]; then
+    git -C "$BASE" worktree add -q --detach "$RUNNER_TEMP/fix" HEAD; git -C "$RUNNER_TEMP/fix" apply "$HEAD/.optlab/patches/sdfix.patch"; git -C "$RUNNER_TEMP/fix" diff --stat
+    python3 "$HEAD/.optlab/gen_l1.py" "$WS/sdfix" "$RUNNER_TEMP/fix/rules_dart" --layers 10 --tests 40
+  fi
 }
 app() {
   local w="$WS/app" f="$WS/app/pkgs/api_models/lib/src/d0/f0.dart" D
@@ -95,6 +99,26 @@ sd() {
   (cd "$w"; $BZ shutdown); (cd "$WS/sd2"; $BZ shutdown); tmpstat "sd: end"
   find /tmp/rules_dart_analyze -maxdepth 1 -type d | head -5 || true
 }
+# the same workspace with the analyzer tool patched (summary requests below --analysis-session-min-files take no folder)
+fix() {
+  export AGG=1 TARGETS="//..."; local C=(--disk_cache="$RUNNER_TEMP/sd.cache") a
+  rm -rf /tmp/rules_dart_analyze; tmpstat "fix: before"
+  for a in sd sdfix; do
+    edit "$WS/$a/l0/p0_0/lib/x.dart" 4  # the state sd's last fastbuild lint saw
+    step "$WS/$a" "$a-final-lint" "${C[@]}"
+    (cd "$WS/$a/bazel-bin" && find . -path '*.runfiles' -prune -o -type f -print | sort | xargs -r sha256sum) > "$OUT/files-$a.txt"
+  done
+  tmpstat "fix: after sd's lint (no-op) and sdfix's cold lint"
+  step "$WS/sdfix" sdfix-lint-opt "${C[@]}" -c opt; tmpstat "fix: after sdfix -c opt"
+  say "outputs: sd $(wc -l < "$OUT/files-sd.txt") files, sdfix $(wc -l < "$OUT/files-sdfix.txt"), differing: $(join -1 2 -2 2 <(sort -k2 "$OUT/files-sd.txt") <(sort -k2 "$OUT/files-sdfix.txt") | awk '$2 != $3' | wc -l), only in one: $(join -v1 -v2 -1 2 -2 2 <(sort -k2 "$OUT/files-sd.txt") <(sort -k2 "$OUT/files-sdfix.txt") | wc -l)"
+  join -1 2 -2 2 <(sort -k2 "$OUT/files-sd.txt") <(sort -k2 "$OUT/files-sdfix.txt") | awk '$2 != $3 {print $1}' | head -10
+  (cd "$WS/sd"; $BZ shutdown); (cd "$WS/sdfix"; $BZ shutdown)
+}
+tests() {
+  cd "$RUNNER_TEMP/fix/rules_dart"
+  $BZ test --noshow_progress --test_output=errors //dart/private/tools:analysis_session_test //dart/private/tools:analysis_cache_test //dart/private/tools:analyzer_summary_test //dart/private/tools:analyzer_summary_excludes_test > "$OUT/tests.log" 2>&1 || say "tests exit $?"
+  grep -E '^//|Executed|^ERROR' "$OUT/tests.log" | cut -c1-300 | head -20 | tee -a "$GITHUB_STEP_SUMMARY"; $BZ shutdown
+}
 smoke setup
-case "${PART:-app}" in app) section app app smoke;; sd) section sd sd smoke;; esac
+case "${PART:-app}" in app) section app app smoke;; sd) section sd sd smoke; section fix fix sd; section tests tests smoke;; esac
 finish
