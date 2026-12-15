@@ -54,7 +54,7 @@ timing() {
   for v in a b; do /usr/bin/time -f "$v: %e s, user %U, sys %S, %M kB" env -i PATH="$PATH" bash "$D/$v.sh" 2>&1 | tail -1 | tee -a "$S"; done
 }
 jit() { # an app-jit snapshot of the framework, compiled without a training run (--compile_all), on top of the core one
-  local gs; gs="$(cat "$N/gs")"; mkdir -p "$N/j"
+  local gs R; gs="$(cat "$N/gs")"; mkdir -p "$N/j"; R="$(sed -n "s/^cd '\(.*\)'$/\1/p" "$D/replay.sh")"
   "$gs" --help --verbose 2>&1 | grep -E "^--(compile_all|enable_asserts|load_vm|snapshot_kind|optimization_counter)" | head || true
   /usr/bin/time -f '%e s %M kB' "$gs" --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all \
     --load_vm_snapshot_data="$N/data.bin" --load_vm_snapshot_instructions="$N/text.bin" --load_isolate_snapshot_data="$N/data.bin" --load_isolate_snapshot_instructions="$N/text.bin" \
@@ -70,6 +70,5 @@ jit() { # an app-jit snapshot of the framework, compiled without a training run 
 smoke check
 section build build
 section snapshot snapshot build
-section timing timing snapshot
 section jit jit snapshot
 finish
