@@ -763,8 +763,6 @@ import %workspace%/third_party/rules_dart/dart/consumer.bazelrc
 
 Each setting, and what it saves:
 
-- `--reuse_sandbox_directories` saves the time to delete and recreate a sandbox
-  directory for every action.
 - `--nobuild_runfile_links` saves linking a runfiles tree for every binary and
   test on each build; use `--build_runfile_links` to run a built binary outside
   `bazel run`.
@@ -780,6 +778,89 @@ Each setting, and what it saves:
   themselves and are built once without it.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
+Earlier versions of the file also set `--reuse_sandbox_directories`. It is
+Bazel's default on every Bazel these rules support (9.0 and later), so the line
+did nothing and was removed; keeping it in your own copy is harmless.
+
+#### A disk cache
+
+Of the settings that only you can set, a disk cache measured largest. Without one,
+Bazel runs every action again after `bazel clean`, in a second checkout or
+`git worktree` of the same project (each has its own output base), and after
+an edit that brings a file back to an earlier state (an undo, `git stash`,
+switching back to a branch): its action cache keeps only the last result of
+each output. A disk cache keeps the results of every workspace that points to
+it. Add it to your `.bazelrc` (or `.bazelrc.user`) from the first build on:
+
+```
+# .bazelrc
+import %workspace%/third_party/rules_dart/dart/consumer.bazelrc
+
+# One cache for every checkout and worktree on this machine: a second checkout,
+# `bazel clean` and an undone edit reuse earlier results.
+common --disk_cache=~/.cache/bazel-disk-cache
+common --experimental_disk_cache_gc_max_size=10G
+```
+
+Measured on the two quick starts, rules_flutter's (`flutter create`'s counter
+app, `bazel test //:widget_test`) and rules_dart's (`bazel test
+//:greeter_test`), with the released rules_flutter 0.51.0 and rules_dart
+0.45.0, Bazel 9.3.0, on GitHub-hosted `ubuntu-latest` (4 CPUs); medians of 5
+or 10 alternating pairs, each workspace with its own output base
+([#838](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/838)):
+
+| Flow                                                                     | Without | With the cache | Faster with it |
+| ------------------------------------------------------------------------ | ------- | -------------- | -------------- |
+| Counter app, first test in a second checkout (cache filled by the first) | 32.5 s  | 10.5 s         | 5 of 5 pairs   |
+| Counter app, `bazel clean`, then the test                                | 18.9 s  | 2.5 s          | 5 of 5         |
+| Counter app, an edit undone, then the test                               | 1.12 s  | 0.21 s         | 10 of 10       |
+| Dart quick start, an edit undone, then the test                          | 0.51 s  | 0.24 s         | 10 of 10       |
+| Counter app, a new edit, then the test (cost)                            | 1.522 s | 1.549 s        | 1 of 10        |
+| Dart quick start, a new edit, then the test (cost)                       | 0.585 s | 0.602 s        | 4 of 10        |
+| Counter app, first test into an empty cache (cost)                       | 32.0 s  | 34.0 s         | 0 of 5         |
+
+What it costs:
+
+- **Time:** 0.01-0.02 s on each edit Bazel has not seen before, and about 6%
+  on a first build into an empty cache, which writes every output. On a CI
+  runner that starts with an empty cache each time, it is only that cost.
+- **Disk:** about 100 MB for each quick start after its first test (101 MB the
+  counter app, 97 MB the Dart quick start). A test edit adds almost nothing
+  (under 0.01 MB); each edit of an executable stores its whole-program files
+  again (20.6 MB for the Dart quick start's `app`), so 100 such edits add about
+  2 GB. That is why the second line bounds the cache.
+
+Without a bound Bazel never shrinks a disk cache.
+`--experimental_disk_cache_gc_max_size` (its name in Bazel 9) has the server
+delete the entries used longest ago until the cache is under that size (`K`,
+`M`, `G` or `T`), in the background once the server has been idle for 5 minutes
+(`--experimental_disk_cache_gc_idle_delay`). `--experimental_disk_cache_gc_max_age`
+bounds entries by age instead, and both can be set. Bazel 10 renames the flags
+to `--disk_cache_gc_max_size` (and so on) and still accepts the
+`--experimental_` names.
+
+Where to keep it:
+
+- Bazel expands a leading `~/` in the path to your home directory (on Windows,
+  your user profile, `C:\Users\<you>`) and creates the directory, so the line
+  above works unchanged on Linux, macOS and Windows. A bazelrc does not expand
+  environment variables such as `$XDG_CACHE_HOME` or `%LOCALAPPDATA%`.
+- `~/.cache` is the cache folder on Linux; Bazel keeps its own output root in
+  `~/.cache/bazel`. On macOS the system's cache folder is `~/Library/Caches`,
+  where Bazel 9 keeps its output root (`~/Library/Caches/bazel`);
+  `~/Library/Caches/bazel-disk-cache` works as well as `~/.cache/...`. On
+  Windows Bazel keeps its output root in the user profile too.
+- Use one path in every workspace so that they share the cache.
+- Keep it in a directory only you can write to. Bazel trusts every entry of a
+  disk cache, so whoever can write there can change what your builds produce.
+
+Added to a workspace that already has a build, the flag makes the next build
+run every action once more (all 719 actions of rules_flutter's
+`e2e/ios_spm_model`), so set it before the first build. For the first iOS and
+macOS build, where a filled cache skips compiling the Swift worker, see
+rules_flutter's [A cache for the iOS build](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/ios-build-cache.md).
+Not measured: macOS (APFS clones may change the costs), a large workspace
+(the cost of writing to the cache grows with the outputs), and a remote cache.
 
 #### The edit-loop preset
 
@@ -807,7 +888,11 @@ import %workspace%/third_party/rules_dart/dart/dev.bazelrc
   134 s) did not change (1.00 and 1.01). Watching needs inotify watches: check
   `cat /proc/sys/fs/inotify/max_user_watches` and, when a large workspace
   (about one watch per directory) exhausts it, raise it with
-  `sudo sysctl fs.inotify.max_user_watches=1048576`. macOS was not measured.
+  `sudo sysctl fs.inotify.max_user_watches=1048576`. On Windows it was no
+  faster: +0.30 s on a `-c dbg` edit and build of the counter app as a Windows
+  desktop app (`windows-latest`, 10 pairs, 4 faster;
+  [#838](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/838)).
+  macOS was not measured.
 
 Measured and left out, so that you do not have to repeat the runs (the same
 workspace, the same pairing; a ratio under 1 is faster than the command
@@ -825,6 +910,23 @@ without the flag, and identical commands paired against each other ranged
   faster (1.07-1.08, 0.84-1.34 over repeats) and keeps the idle workers' memory.
 - VM flags for `dart_test` gain about 5% (a separate measurement), within the
   noise of one run.
+
+Also measured and left out, on the quick starts of
+[A disk cache](#a-disk-cache) with the same pairing (Linux unless it says
+Windows; "4 of 5" is how many pairs were faster with the setting):
+
+- `--remote_cache_compression` on the disk cache: slower after `bazel clean`
+  (1.86 s to 2.50 s, 0 of 5), and the cache was no smaller (100 MB both).
+- `startup --digest_function=blake3`: +0.001 s on an edit and test (5 of 10);
+  -0.20 s of 25.9 s after `bazel clean` and a server restart (4 of 5).
+- `--experimental_repository_cache_hardlinks`: -0.29 s of 17.5 s on the fetch
+  in a new output base with a warm repository cache (3 of 4).
+- `--noexperimental_check_external_repository_files`: under 0.02 s either way
+  on an edit and test, a test with nothing changed and a server restart
+  (Linux), and +0.008 s on a Windows edit and build (5 of 10).
+- `--noexperimental_check_output_files` on Windows: +0.012 s on an edit and
+  build (5 of 10); -0.106 s on a build with nothing to do (9 of 10), with the
+  missed `bazel-out` changes above.
 
 Analysis and format checks do not belong in the loop of a test run. A
 `.bazelrc` with `test --aspects=//dart:analyze.bzl%dart_analyze` and

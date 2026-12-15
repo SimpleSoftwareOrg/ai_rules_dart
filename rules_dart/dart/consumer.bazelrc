@@ -15,10 +15,6 @@
 # repository's own `.bazelrc` (through `tools/preset.bazelrc`) where it
 # carries one.
 
-# Reuse sandbox directories between actions instead of deleting and recreating
-# them, which saves sandbox setup time when many actions of one kind run.
-common --reuse_sandbox_directories
-
 # Do not create a runfiles tree for a binary or test until it is run, which
 # saves linking every runfile on each build. Run a built binary outside
 # `bazel run` with `--build_runfile_links`.
