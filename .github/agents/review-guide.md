@@ -27,7 +27,8 @@ reviews here keep finding. [`policy.md`](policy.md) wins where the two differ.
    - a PR body without verification, risks or overlaps
    - `Closes` for work that is not done
 6. **Rebases, stacks, re-reviews.**
-   - Rebases: `git range-diff`.
+   - Rebases: `git range-diff`; a rebase-only re-verdict needs all the conditions of section 5,
+     else a full read.
    - Stacked PRs: the PR's own commits only.
    - Re-reviews: every earlier finding marked fixed, partly fixed or not, and the new diff
      reviewed.
@@ -46,8 +47,9 @@ Read, in this order:
 
 ```sh
 gh pr view N --json title,body,author,headRefName,baseRefName,headRefOid,isCrossRepository,commits,files
-gh issue view I --json title,body,author,authorAssociation,labels
-gh api "repos/OWNER/REPO/issues/I/comments?per_page=100" \
+gh issue view I --json title,body,author,labels
+gh api "repos/{owner}/{repo}/issues/I" --jq '{user: .user.login, assoc: .author_association}'
+gh api "repos/{owner}/{repo}/issues/I/comments?per_page=100" \
   --jq '.[] | {id, user: .user.login, assoc: .author_association, body: .body[0:200]}'
 git fetch origin "pull/N/head:review-N" && git log --format='%H%n%B' origin/main..review-N
 git diff origin/main...review-N --stat
@@ -153,7 +155,7 @@ exception. Look for:
   ```sh
   git worktree add ../review-N review-N
   cd ../review-N/rules_flutter
-  bazel test --disk_cache= --nocache_test_results //flutter/tests:the_test
+  bazel test --disk_cache= --nocache_test_results //flutter/private/tools:defines_files_test
   ```
 
   Then shut the Bazel server down when you are done (`bazel shutdown`).
@@ -240,14 +242,31 @@ Each one is a finding; most are blocking.
 git range-diff OLD_BASE..OLD_HEAD NEW_BASE..NEW_HEAD
 ```
 
-- Every commit shows `=` (same patch), or `!` with only context lines changed: the earlier
-  review still holds for the code. Check that what `main` gained in between does not change what
-  the code means (a renamed helper, a new caller), and say "range-diff only" in the summary.
-  Example: #976 at 1abe0b933. Both earlier commits were `=`, so only the added fix commit was
-  read in full.
-- An added or removed commit, a changed hunk, or a conflict resolution: review that part in full,
-  as new code. Example: #995's rebase onto #973 resolved a conflict in `build_hooks.bzl`, which
-  the review read and confirmed.
+A rebase-only re-verdict (no new full read) is allowed only when **all** of these hold:
+
+- an earlier verdict of the same pass approved the old head;
+- every commit in the range-diff is `=` (same patch), or `!` with only context lines changed;
+- no conflict was resolved;
+- none of the paths the PR touches changed on `main` between the old and the new base. This
+  includes every `.github/` file it touches. The diff below must be empty:
+
+  ```sh
+  git diff --stat OLD_BASE NEW_BASE -- $(git diff --name-only NEW_BASE...NEW_HEAD)
+  ```
+
+The re-verdict cites the earlier approved SHA ("range-diff only against approved OLD_HEAD") and
+shows the range-diff and the empty diff above.
+
+Otherwise both passes read again. The security pass reads every touched file under a protected
+path in full, as on a first review. The correctness pass reads every added or changed commit,
+every conflict resolution, and every touched file that `main` changed.
+
+Examples:
+
+- #976 at 1abe0b933: both earlier commits were `=`, but a fix commit was added, so that commit
+  was read in full.
+- #995's rebase onto #973 resolved a conflict in `build_hooks.bzl`, which the review read and
+  confirmed.
 
 ## 6. Stacked PRs
 
