@@ -74,19 +74,24 @@ first() {
 }
 uuid() { dwarfdump --uuid "$1" 2> /dev/null | sed 's/ (.*//; s/^UUID: //' | tr '\n' ' '; }
 paths() { grep -E '^\s+bazel-(out|bin)/' "$1" | sed 's/^ *//' | grep -E "$2" || true; }
+keep() { # LOG DIR: copies the files a --show_result log names into DIR now, before another build repoints bazel-bin
+  local f; rm -rf "$2"; mkdir -p "$2"
+  for f in $(paths "$1" '\.symbols$|obfuscation_map|hello_world_macos_obf\.zip$'); do cp -L "$f" "$2/" && echo "  $f -> $(readlink -f "$f" | sed 's|.*/bazel-out/|bazel-out/|')"; done
+}
 check() {
   cd "$E"
-  B "${ASPECT[@]}" --show_result=50 > "$W/aspect.log" 2>&1; grep -A8 'up-to-date' "$W/aspect.log" | head -30
+  B "${ASPECT[@]}" --show_result=50 > "$W/aspect.log" 2>&1; keep "$W/aspect.log" "$W/a"
   rules readme-way "${README[@]}"
-  B "${README[@]}" --show_result=50 > "$W/readme.log" 2>&1; grep -A8 'up-to-date' "$W/readme.log" | head -30
-  say "#### the symbols of each way against the App that ships"
-  local f z
-  for f in $(paths "$W/aspect.log" '\.symbols$|obfuscation_map') $(paths "$W/readme.log" '\.symbols$|obfuscation_map'); do
-    say "    $f $(stat -f %z "$f") B sha $(shasum -a 256 "$f" | cut -c1-12) UUID $(uuid "$f")"
+  B "${README[@]}" --show_result=50 > "$W/readme.log" 2>&1; keep "$W/readme.log" "$W/r"
+  say "#### the symbols of each way against the App that ships (copied right after each build)"
+  local f
+  for f in "$W"/a/* "$W"/r/*; do
+    say "    ${f#$W/} $(stat -f %z "$f") B sha $(shasum -a 256 "$f" | cut -c1-12) UUID $(uuid "$f")"
   done
-  z=$(paths "$W/aspect.log" 'hello_world_macos_obf\.zip$' | head -1); rm -rf "$W/x"; mkdir -p "$W/x"; unzip -q "$z" -d "$W/x"
+  rm -rf "$W/x"; mkdir -p "$W/x"; unzip -q "$W/a/hello_world_macos_obf.zip" -d "$W/x"
   f=$(find "$W/x" -path '*App.framework/Versions/A/App' -type f | head -1)
-  say "    shipped App ($z) $(stat -f %z "$f") B UUID $(uuid "$f")"
+  say "    shipped App $(stat -f %z "$f") B UUID $(uuid "$f")"
+  dwarfdump --lookup 0x0 "$f" > /dev/null 2>&1 || true
 }
 edits() {
   local i
@@ -100,5 +105,5 @@ edits() {
 smoke smoke_fn
 section first first
 section check check first
-section edits edits first
+# section edits edits  # round 1 (run 49546706323) has the timings first
 finish
