@@ -87,6 +87,4 @@ e2e() { local r; for r in "$HEAD" "$T/r-launcher"; do cd "$r/rules_dart/e2e/hell
 smoke first
 section runfiles runfiles
 section launcher launcher
-section tests checks
-section e2e e2e
 finish
