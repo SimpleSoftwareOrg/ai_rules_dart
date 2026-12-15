@@ -3,6 +3,9 @@ commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 6
+    expect:
+      # The template app's libraries are ready for 16 KB pages, the RELRO rule too.
+      output_not_contains: 'not ready for Android devices with 16 KB memory pages'
   - name: the version from the flags
     run: >-
       bazel test --test_output=errors
@@ -16,3 +19,13 @@ commands:
     min_tests_executed: 5
   - name: the module as an AAR
     run: bazel build -c opt //:module_aar
+  - name: the 16 KB page check of the release build gets every 64-bit library with where it comes from
+    run: bazel aquery 'mnemonic("RdfPageSizeCheck", //:android_release_page_size_check)' --output=text
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'pagesize'
+        - 'lib/arm64-v8a/libflutter.so'
+        - 'io.flutter:arm64_v8a_release:1.0.0-'
+        - 'lib/x86_64/libapp.so'
+        - '//:app (the Dart AOT library)'

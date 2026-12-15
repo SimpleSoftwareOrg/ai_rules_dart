@@ -11,6 +11,8 @@ java_library(
     srcs = [
         "ApkCheck.java",
         "SignCheck.java",
+        "//flutter/private/android_model/tools:PageSize.java",
+        "//flutter/private/android_model/tools:ToolArgs.java",
     ],
     javacopts = ["-XepDisableAllChecks"],
     visibility = ["//visibility:public"],
@@ -39,6 +41,21 @@ java_test(
     ],
     javacopts = ["-XepDisableAllChecks"],
     main_class = "rules_flutter.android.NoCompressTest",
+    use_testrunner = False,
+)
+
+# The 16 KB page check of native libraries against made-up ELF files: LOAD alignment, the RELRO
+# rule, 32-bit and non-ELF files, origins and levels of the message; checked on every host.
+java_test(
+    name = "page_size_test",
+    size = "small",
+    srcs = [
+        "PageSizeTest.java",
+        "//flutter/private/android_model/tools:PageSize.java",
+        "//flutter/private/android_model/tools:ToolArgs.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.PageSizeTest",
     use_testrunner = False,
 )
 

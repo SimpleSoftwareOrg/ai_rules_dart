@@ -131,6 +131,7 @@ public final class AndroidTool {
         case "nativeassets": return Apk.nativeAssets(rest, err);
         case "nativedir": return Apk.nativeDir(rest, err);
         case "nativesymbols": return Apk.nativeSymbols(rest, err);
+        case "pagesize": return PageSize.run(rest, err);
         case "dependencies": Bundle.dependencies(rest); return 0;
         default:
           err.println("unknown command " + tool);

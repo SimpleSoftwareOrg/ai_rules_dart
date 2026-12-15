@@ -161,8 +161,9 @@ register_toolchains("@androidndk//:all")
 - **Version.** 0.1.5 is the first release that loads on Bazel 9; 0.1.2 and 0.1.3 use a `cc_library`
   builtin that Bazel 9 removed.
 - **16 KB pages.** 0.1.5 links every arm64 library with a 4 KB page size, and a device that boots with
-  16 KB pages refuses to load it: the APK builds and installs, and the app dies on launch. The fix is
-  upstream but not in a release yet; the e2e workspaces take it with an override until one has it:
+  16 KB pages refuses to load it: the APK builds and installs, and the app dies on launch (the build
+  says so, see [16 KB memory pages](#16-kb-memory-pages)). The fix is upstream but not in a release
+  yet; the e2e workspaces take it with an override until one has it:
 
   ```starlark
   archive_override(
@@ -762,12 +763,48 @@ one entry: list `uploadDebugSymbols`, `uploadProfileSymbols` and `uploadReleaseS
 ignored in each project (`ignored_gradle_tasks` of the project in the pin file), and every build of the
 app prints them. An entry that matches no task is printed by the pin.
 
+## 16 KB memory pages
+
+New Android devices can use memory pages of 16 KB. A 64-bit native library (`arm64-v8a`, `x86_64`)
+linked for 4 KB pages does not load there: the app dies at start, or runs in a compatibility mode
+with a warning. Google Play requires 16 KB support of every app that targets Android 15 (API level
+35) or higher, and from 1 February 2027 it refuses an update without it
+([page sizes](https://developer.android.com/guide/practices/page-sizes), read 2026-12-15; the
+date was moved before, so read it again).
+
+Every build of `flutter_android_app` checks the 64-bit libraries it packages, as Google's page
+asks:
+
+- each `LOAD` segment is aligned to at least 16 KB (`p_align` 16384), and
+- a `GNU_RELRO` segment ends at a multiple of 16 KB, or no writable data follows it in its `LOAD`
+  segment (else the page that turns read-only after loading holds data that is written later).
+
+One message names every library that fails, why, and where it comes from: the Maven coordinate,
+the Gradle project, or the label (the Dart side's AOT library, FFI libraries and code assets of
+build hooks, an AAR of `aars`):
+
+```
+warning: 1 native library is not ready for Android devices with 16 KB memory pages:
+  lib/arm64-v8a/libfoo.so (from com.example:foo:1.2.0): a LOAD segment is aligned to 4 KB, not 16 KB
+```
+
+`page_size_check` of `flutter_android_app` says what it is: `"warn"` (the default) prints the
+message, `"error"` fails the APKs and the bundle, `"off"` checks nothing. The check is an action of
+its own (`<name>_page_size_check`), so the message is printed when it runs, not again from the cache.
+32-bit libraries are not checked; a library of legacy (compressed) packaging is, as it has the same
+problem. A library that `packaging.jniLibs.excludes` leaves out is not checked.
+
+The fixes: update the library to a version built for 16 KB pages, or link it with
+`-Wl,-z,max-page-size=16384` (NDK r28 and later do this by default; for the RELRO rule of NDK r27
+and older, also `-Wl,-z,common-page-size=16384`). A prebuilt library cannot be fixed by the build.
+
 ## Testing what was built
 
 `flutter_android_apk_test` of the pin's `defs.bzl` builds an app's APKs and checks them: classes and
 entries that must (or must not) be there, which split holds what, the version, and always that no class
-is defined twice, that native libraries are stored uncompressed at 16 KB boundaries, that the APK is
-signed, and that the splits hold what the whole APK holds. `abi = "x86_64"` checks that ABI's APK of
+is defined twice, that native libraries are stored uncompressed at 16 KB boundaries and that the 64-bit
+ones are ready for [16 KB pages](#16-kb-memory-pages) (`page_size = False` for an app that packages
+one that is not), that the APK is signed, and that the splits hold what the whole APK holds. `abi = "x86_64"` checks that ABI's APK of
 an app built with `split_per_abi`. `certificate_sha256` checks that the APK and its splits are signed
 with that certificate (the SHA-256 that `keytool -list -v` prints). `flutter_android_bundle_test` does
 the same for the app bundle, with `version_code` and `version_name` read from its manifest.

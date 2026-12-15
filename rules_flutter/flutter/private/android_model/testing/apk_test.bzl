@@ -25,12 +25,14 @@ def android_apk_test(
         string_files = {},
         signed = True,
         certificate_sha256 = None,
+        page_size = True,
         **kwargs):
     """Builds `app`'s APKs and checks them.
 
     Always checked: the whole APK defines no class twice, holds no class file, stores native
     libraries uncompressed at 16 KB boundaries, and is signed (v2); with `splits`, the splits hold
-    the same classes and files as the whole APK and no class twice.
+    the same classes and files as the whole APK and no class twice. With `page_size`, its 64-bit
+    native libraries are ready for 16 KB memory pages (as `page_size_check` of the app checks them).
 
     Args:
       name: test name.
@@ -56,6 +58,8 @@ def android_apk_test(
         leave it unsigned.
       certificate_sha256: the SHA-256 fingerprint of the certificate the APK and every split must be
         signed with (`keytool -list -v` prints it), for example that of the debug key store.
+      page_size: False for an app that packages a 64-bit native library that is not ready for 16 KB
+        memory pages (a LOAD segment aligned to less, or a RELRO segment that ends inside a page).
       **kwargs: common test attributes.
     """
     apk = ":%s_apk%s" % (app, ("_" + abi.replace("-", "_")) if abi else "")
@@ -92,6 +96,8 @@ def android_apk_test(
         args += ["--signed", "false"]
     if certificate_sha256:
         args += ["--certificate-sha256", certificate_sha256]
+    if not page_size:
+        args += ["--page-size", "false"]
     java_test(
         name = name,
         size = kwargs.pop("size", "small"),
@@ -113,11 +119,13 @@ def android_bundle_test(
         version_code = None,
         signed = True,
         certificate_sha256 = None,
+        page_size = True,
         **kwargs):
     """Builds `app`'s app bundle and checks it.
 
     Always checked: the bundle has a `base` module with a manifest, a resource table and dex files,
-    and a bundle configuration, and is signed as a jar (or, with `signed = False`, is not).
+    and a bundle configuration, and is signed as a jar (or, with `signed = False`, is not). With
+    `page_size`, its 64-bit native libraries are ready for 16 KB memory pages.
 
     Args:
       name: test name.
@@ -129,6 +137,7 @@ def android_bundle_test(
       version_code: the versionCode of the base module's manifest.
       signed: False for a release whose signing configuration is not the debug one.
       certificate_sha256: the SHA-256 fingerprint of the certificate the bundle must be signed with.
+      page_size: False for an app that packages a 64-bit native library not ready for 16 KB pages.
       **kwargs: common test attributes.
     """
     bundle = ":%s_bundle" % app
@@ -149,6 +158,8 @@ def android_bundle_test(
         args += ["--signed", "false"]
     if certificate_sha256:
         args += ["--certificate-sha256", certificate_sha256]
+    if not page_size:
+        args += ["--page-size", "false"]
     java_test(
         name = name,
         size = kwargs.pop("size", "small"),

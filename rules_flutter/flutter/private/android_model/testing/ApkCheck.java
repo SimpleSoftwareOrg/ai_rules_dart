@@ -4,9 +4,9 @@
 //   ApkCheck --apk app.apk [--split name=split.apk ...] [--class Lpkg/Name; ...] [--no-class ...]
 //            [--entry path ...] [--no-entry glob ...] [--split-class name=Lpkg/Name; ...]
 //            [--version-name 1.0.0] [--version-code 4] [--badging "application-label:'Name'" ...]
-//            [--string name=regex ...] [--string-file name=values.xml ...] [--aapt2 path] [--certificate-sha256 AB:CD:...]
+//            [--string name=regex ...] [--string-file name=values.xml ...] [--aapt2 path] [--certificate-sha256 AB:CD:...] [--page-size true|false]
 //   ApkCheck --bundle app.aab [--entry path ...] [--no-entry glob ...] [--version-name 1.0.0]
-//            [--version-code 4] [--aapt2 path] [--signed false] [--certificate-sha256 AB:CD:...]
+//            [--version-code 4] [--aapt2 path] [--signed false] [--certificate-sha256 AB:CD:...] [--page-size true|false]
 package rules_flutter.android.testing;
 
 import java.io.ByteArrayOutputStream;
@@ -31,6 +31,7 @@ import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
+import rules_flutter.android.PageSize;
 
 public final class ApkCheck {
   private static final List<String> failures = new ArrayList<>();
@@ -164,6 +165,7 @@ public final class ApkCheck {
         for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
           ZipEntry entry = e.nextElement();
           entries.put(entry.getName(), entry);
+          pageSize(z, entry, path);
           if (entry.getName().matches("classes\\d*\\.dex")) {
             try (InputStream in = z.getInputStream(entry)) {
               classes.addAll(dexClasses(in.readAllBytes()));
@@ -172,6 +174,25 @@ public final class ApkCheck {
         }
       }
     }
+  }
+
+  // False for an app that packages a 64-bit library not ready for 16 KB pages on purpose.
+  private static boolean checkPageSize = true;
+
+  /** A 64-bit native library of an APK (`lib/<abi>/x.so`) or of a bundle module (`base/lib/<abi>/x.so`). */
+  private static boolean library64(String entry) {
+    return entry.matches("([^/]+/)?lib/(arm64-v8a|x86_64)/[^/]+\\.so");
+  }
+
+  /** The 16 KB page check of the build (PageSize), on what the build packaged. */
+  private static void pageSize(ZipFile z, ZipEntry entry, String path) throws Exception {
+    if (!checkPageSize || !library64(entry.getName())) return;
+    byte[] content;
+    try (InputStream in = z.getInputStream(entry)) {
+      content = in.readAllBytes();
+    }
+    List<String> problems = PageSize.problems(ByteBuffer.wrap(content));
+    check(problems.isEmpty(), entry.getName() + " in " + path + " is not ready for 16 KB memory pages: " + String.join("; ", problems));
   }
 
   private static boolean synthetic(String cls) {
@@ -183,6 +204,7 @@ public final class ApkCheck {
     for (int i = 0; i + 1 < args.length; i += 2) opt.computeIfAbsent(args[i], k -> new ArrayList<>()).add(args[i + 1]);
     expectSigned = !opt.getOrDefault("--signed", List.of("true")).get(0).equals("false");
     expectCertificate = opt.containsKey("--certificate-sha256") ? opt.get("--certificate-sha256").get(0) : null;
+    checkPageSize = !opt.getOrDefault("--page-size", List.of("true")).get(0).equals("false");
     if (opt.containsKey("--bundle")) {
       bundle(opt);
       return;
@@ -310,7 +332,11 @@ public final class ApkCheck {
     String path = opt.get("--bundle").get(0);
     TreeSet<String> entries = new TreeSet<>();
     try (ZipFile z = new ZipFile(path)) {
-      for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) entries.add(e.nextElement().getName());
+      for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
+        ZipEntry entry = e.nextElement();
+        entries.add(entry.getName());
+        pageSize(z, entry, path);
+      }
     }
     for (String e : List.of("BundleConfig.pb", "base/manifest/AndroidManifest.xml", "base/resources.pb", "base/dex/classes.dex")) {
       check(entries.contains(e), "entry " + e + " is not in " + path);

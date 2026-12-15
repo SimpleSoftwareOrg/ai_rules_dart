@@ -38,6 +38,7 @@ load(
     "rdf_native_dir",
     "rdf_native_libs",
     "rdf_output_group",
+    "rdf_page_size_check",
     "rdf_pin_check",
     "rdf_r8",
     "rdf_r_jar",
@@ -49,7 +50,7 @@ load(
     "rdf_zip_part",
 )
 
-_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NoCompress.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java"]
+_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NoCompress.java", "PageSize.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java"]
 
 # ABIs the Dart side can build native code for (the AOT library of a profile or release build, FFI
 # libraries, code assets).
@@ -1263,6 +1264,7 @@ def android_model_app(
         aars = [],
         manifest_values = {},
         debug_key = None,
+        page_size_check = "warn",
         visibility = None,
         tags = None):
     """The Android app of a pinned Gradle model, one variant of it.
@@ -1306,6 +1308,10 @@ def android_model_app(
         `signingConfigs.debug`. When None: the key store the pin recorded for the `debug` signing
         configuration (as `name_debug_key`), else the key `--@rules_flutter//flutter:android_debug_key`
         names, by default the checked-in key of these rules (see "Debug key" in docs/android-model.md).
+      page_size_check: what a 64-bit native library that is not ready for devices with 16 KB memory
+        pages is (a LOAD segment aligned to less than 16 KB, or a RELRO segment that ends inside a
+        16 KB page with writable data after it): `warn` (one message that names each library and
+        where it comes from), `error` (the APKs and the bundle fail to build) or `off`.
       visibility: visibility of `name`, `name_apk` and the per-ABI APKs.
       tags: optional Bazel tags applied to the app's generated targets.
 
@@ -1418,6 +1424,8 @@ def android_model_app(
                 repr([a for a in abis if a in _DART_ABIS] or _DART_ABIS),
                 name,
             ))
+    if page_size_check not in ("warn", "error", "off"):
+        fail("android_model: `page_size_check` of `%s` is \"warn\", \"error\" or \"off\", not %s" % (name, repr(page_size_check)))
     if split_per_abi and not abis:
         fail("android_model: `split_per_abi` needs the ABIs: set `abis` on `%s` (the model has no ndk.abiFilters)" % name)
     version = _app_version(name, v, model, info, hub, application, abis, split_per_abi, r, t)
@@ -1824,9 +1832,13 @@ def android_model_app(
 
     # Native libraries, per ABI: of the AARs, the plugin projects and the app, and the Dart side's
     # (the AOT library of a profile or release build as libapp.so, FFI libraries, code assets).
+    # Each with where it comes from, for the 16 KB page check.
     native_srcs = [hub + artifact_target(a) + "_native" for a in rt_artifacts if _has_native(arts[a])]
+    native_origins = [arts[a]["coordinate"] for a in rt_artifacts if _has_native(arts[a])]
     native_srcs += [label_of(q, qv) + "_native" for q, qv in rt_projects] + [":" + name + "_project_native"]
+    native_origins += ["Gradle project " + q for q, _ in rt_projects] + ["Gradle project " + app_path]
     native_of = {}
+    native_parts = []
 
     # What the app bundle keeps of the native libraries before they are stripped, as AGP does
     # (`ndk.debugSymbolLevel`; by default the symbol tables of a build that is not debuggable).
@@ -1836,8 +1848,9 @@ def android_model_app(
     symbol_parts = []
     for abi in abis or [""]:
         target = name + "_native" + ("_" + abi.replace("-", "_") if abi else "")
-        rdf_native_libs(name = target, srcs = native_srcs, abis = [abi] if abi else [], strip = hub + "llvm_strip", tool = hub + "tool_once", **(symbols | t))
+        rdf_native_libs(name = target, srcs = native_srcs, origins = native_origins, abis = [abi] if abi else [], strip = hub + "llvm_strip", tool = hub + "tool_once", **(symbols | t))
         native_of[abi] = [":" + target]
+        native_parts.append(":" + target)
         symbol_parts.append(target)
     dart_zip = []
     dart_files = {}
@@ -1845,6 +1858,7 @@ def android_model_app(
     native_dir_parts = []
     if application:
         dart_abis = _dart_abis(abis)
+        app_label = str(native.package_relative_label(application)).replace("@@//", "//", 1)
         for abi in dart_abis:
             bundle = "%s_bundle_%s" % (name, abi.replace("-", "_"))
             flutter_android_variant_bundle(
@@ -1862,23 +1876,49 @@ def android_model_app(
                 native_debug_symbols = aot and bool(symbols),
             )
             rdf_output_group(name = bundle + "_native", src = ":" + bundle, group = "plugin_native_libs")
-            rdf_native_libs(name = bundle + "_native_stripped", srcs = [":" + bundle + "_native"], abi = abi, strip = hub + "llvm_strip", tool = hub + "tool_once", **symbols)
+            rdf_native_libs(
+                name = bundle + "_native_stripped",
+                srcs = [":" + bundle + "_native"],
+                origins = ["%s (native libraries of the Dart side)" % app_label],
+                abi = abi,
+                strip = hub + "llvm_strip",
+                tool = hub + "tool_once",
+                **symbols
+            )
             dart_libs = [":" + bundle + "_native_stripped"]
             symbol_parts.append(bundle + "_native_stripped")
 
             # The libraries of build hooks: a directory per ABI, listed when it is built.
             rdf_output_group(name = bundle + "_native_dirs", src = ":" + bundle, group = "native_lib_dirs")
-            rdf_native_dir(name = bundle + "_native_dir", srcs = [":" + bundle + "_native_dirs"], abi = abi, strip = hub + "llvm_strip", tool = hub + "tool_once", **symbols)
+            rdf_native_dir(
+                name = bundle + "_native_dir",
+                srcs = [":" + bundle + "_native_dirs"],
+                origins = ["%s (code assets of build hooks)" % app_label],
+                abi = abi,
+                strip = hub + "llvm_strip",
+                tool = hub + "tool_once",
+                **symbols
+            )
             native_dir_parts.append(":" + bundle + "_native_dir")
             symbol_parts.append(bundle + "_native_dir")
             for group in ("debug_info", "obfuscation_map"):
                 rdf_output_group(name = "%s_%s" % (bundle, group), src = ":" + bundle, group = group, optional = True)
             if aot:
                 rdf_output_group(name = bundle + "_aot", src = ":" + bundle, group = "aot")
-                rdf_native_libs(name = bundle + "_libapp", srcs = [":" + bundle + "_aot"], abi = abi, rename = "libapp.so", strip = hub + "llvm_strip", tool = hub + "tool_once", **symbols)
+                rdf_native_libs(
+                    name = bundle + "_libapp",
+                    srcs = [":" + bundle + "_aot"],
+                    origins = ["%s (the Dart AOT library)" % app_label],
+                    abi = abi,
+                    rename = "libapp.so",
+                    strip = hub + "llvm_strip",
+                    tool = hub + "tool_once",
+                    **symbols
+                )
                 dart_libs.append(":" + bundle + "_libapp")
                 symbol_parts.append(bundle + "_libapp")
             native_of[abi if abis else ""] = native_of.get(abi if abis else "", []) + dart_libs
+            native_parts += dart_libs
 
         # `name_symbols`: what `--split-debug-info` and `--obfuscate` write beside a stock build, the
         # `.symbols` file of each ABI (output group `debug_info`) and the obfuscation map (output group
@@ -1923,6 +1963,7 @@ def android_model_app(
             rdf_native_dir(
                 name = part,
                 srcs = [label_of(q, qv) + "_jni_" + abi.replace("-", "_") for q, qv in rt_projects if q in fallback_jni],
+                origins = ["Gradle project %s (gradle_fallback)" % q for q, _ in rt_projects if q in fallback_jni],
                 abi = abi,
                 strip = hub + "llvm_strip",
                 tool = hub + "tool_once",
@@ -1930,6 +1971,19 @@ def android_model_app(
             )
             native_dir_parts.append(":" + part)
             symbol_parts.append(part)
+
+    # The 16 KB page check of every native library the app packages: one message for all of them.
+    validations = [":" + name + "_pin_check"]
+    if page_size_check != "off":
+        rdf_page_size_check(
+            name = name + "_page_size_check",
+            natives = native_parts + native_dir_parts,
+            zips = {p: "%s (an AAR of this build)" % str(native.package_relative_label(aar)).replace("@@//", "//", 1) for p, aar in zip(aar_parts, aars)},
+            jni_excludes = packaging["jni_excludes"],
+            level = page_size_check,
+            tool = hub + "tool_once",
+        )
+        validations.append(":" + name + "_page_size_check")
 
     # Assets of the app, its library projects and the AARs.
     asset_srcs = [":" + name + "_project_assets"]
@@ -1977,7 +2031,7 @@ def android_model_app(
         merges = packaging["merges"],
         jni_excludes = packaging["jni_excludes"],
         jni_pick_firsts = packaging["jni_pick_firsts"],
-        validations = [":" + name + "_pin_check"],
+        validations = validations,
         release = not debuggable,
         signing = "debug" if sign_here else "none",
         v1_signing = flag("v1"),
@@ -2081,7 +2135,7 @@ def android_model_app(
         jni_excludes = packaging["jni_excludes"],
         jni_pick_firsts = packaging["jni_pick_firsts"],
         signing = "debug" if sign_here else "none",
-        validations = [":" + name + "_pin_check"],
+        validations = validations,
         tool = hub + "tool_once",
         visibility = visibility,
         **(java_resources | key_kwargs | t)
