@@ -433,6 +433,17 @@ printf '{"app": "zulip", "host": "macos", "status": "known", "failures": [{"comm
   >"$FAKE/gate-reports/real-apps-report-zulip-macos/zulip-macos.json"
 apps_run "$work/p11" "$work/out4"
 expect_fail "a known failure of another issue" "zulip on macos: known" --commit="$known" --out="$work/p11" --step=apps --accept=667,1021
+# A report that says known but lists no failure, or no failures at all, is refused.
+printf '{"app": "zulip", "host": "macos", "status": "known", "failures": [], "not_seen": []}\n' \
+  >"$FAKE/gate-reports/real-apps-report-zulip-macos/zulip-macos.json"
+apps_run "$work/p12" "$work/out4"
+expect_fail "known with no failure" "zulip on macos: known, but the report names no known failure" \
+  --commit="$known" --out="$work/p12" --step=apps --accept=667,1021,430
+printf '{"app": "zulip", "host": "macos", "status": "known"}\n' \
+  >"$FAKE/gate-reports/real-apps-report-zulip-macos/zulip-macos.json"
+apps_run "$work/p13" "$work/out4"
+expect_fail "known without failures" "zulip on macos: known, but the report names no known failure" \
+  --commit="$known" --out="$work/p13" --step=apps --accept=667,1021,430
 echo "$cand" >"$FAKE/main.sha"
 
 apps_run "$work/p9"

@@ -335,9 +335,13 @@ marked "person"; the steps and the results go into the release's issue (#757 for
 3. **Real apps.** Run the real-app gate (`real-apps.yaml`) on the commit, which makes its archives with `--commit`, for
    Wonderous, Zulip and DevTools, with no known failure in their `real_apps/<app>/app.yaml` but those of the limits the
    release accepts (below). On iOS these apps use `apple_model.pin`. Compare the gate's archives with those of step 2.
-4. **Start the apps.** Start Wonderous and Zulip from the release builds of step 3 in an Android emulator and in the iOS
-   simulator, and check the first screen. The apps are other people's code: they run on GitHub-hosted runners only, never
-   on our own machines.
+4. **Start the apps.** The gate's build jobs start Wonderous and Zulip after their build and check the first screen
+   ([real_apps/README.md](real_apps/README.md), "Starting the apps"): the release APK in an Android emulator, and a debug
+   build in the iOS simulator. Look at the pictures in the `real-apps-launch-*` artifacts. The apps are other people's
+   code: they run on GitHub-hosted runners only, never on our own machines. **What the iOS launch does not prove:** the
+   simulator runs debug builds only, so it runs the app's Dart in the JIT VM, not the AOT code of a release build, and an
+   app that is not signed. A release build's AOT snapshot and its signing are proven by no step here: the unsigned iOS
+   release build of step 3 only builds, and running a signed release app needs a device (#430, Backlog).
 5. **When something fails,** open an issue for it. After the fix, start again at step 1. Repeat step 4 only when the
    fix changes what goes into the apps. When an issue is moved out of the milestone to make room for a fault, take it
    out of the candidate issue's dependencies and name the limit in the docs and the release notes: its known failures
