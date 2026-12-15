@@ -10,6 +10,7 @@ for r in range(n + warm):
         s = time.perf_counter(); p = subprocess.run([os.environ.get("AB_BASH", "bash"), "-c", c], capture_output=True, text=True); d = time.perf_counter() - s
         if p.returncode: print(a, "failed:", p.stdout[-2000:], p.stderr[-4000:]); sys.exit(1)
         if r >= warm: t[a].append(d)
+        print(f'round {r} {a} {d:.3f} s', flush=True)
 def q(v): v = st.quantiles(v, n=4); return v[2] - v[0]
 base = t[arms[0][0]]; out = [f"### {name} ({n} rounds of {len(arms)} arms, {warm} warm-up rounds)", "", "| arm | median | median of deltas | change | IQR | faster in | sign test p | first, last round |", "|---|---|---|---|---|---|---|---|"]
 for a, _ in arms:

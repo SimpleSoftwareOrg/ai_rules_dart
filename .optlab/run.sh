@@ -32,7 +32,7 @@ files() { local a; for a in main flag; do (cd "$W/r$a"; bash "$LAB/wipe.sh" "$W/
     $py "$LAB/outs.py" "$OUT/files-$a.json" "$a" | tee -a "$GITHUB_STEP_SUMMARY"; $py "$LAB/wlog.py" "$OUT/files-$a.json" "$a, all modules rebuilt" > "$OUT/wlog-$a.md"
     grep -E "^\| DartKernel " "$OUT/wlog-$a.md" | tee -a "$GITHUB_STEP_SUMMARY" || true); done; }
 rr() { $py "$LAB/rr.py" "$@"; }
-rebuild() { local a c=(); for a in $ARMS; do c+=("$a=bash $LAB/wipe.sh $W/r$a;;;cd $W/r$a && $BZ build //bin:kernel"); done
+rebuild() { local a c=(); for a in $ARMS; do op r$a > "$OUT/op-$a"; c+=("$a=$py $LAB/wipe.py $(cat "$OUT/op-$a");;;cd $W/r$a && $BZ build //bin:kernel"); done
   rr "$(uname -s): every module and outline rebuilt (wipe), 200 libraries x 3 files, //bin:kernel" "${N_RE:-12}" 1 "${c[@]}"; }
 body() { local a c=(); for a in $ARMS; do c+=("$a=$py $LAB/body.py $W/r$a;;;cd $W/r$a && $BZ build //bin:kernel"); done
   rr "$(uname -s): body edit of the bottom library (l0/p0_0 src/f1.dart), //bin:kernel" "${N_BODY:-15}" 1 "${c[@]}"; }
@@ -44,14 +44,9 @@ phases() { local a; for a in main flag; do (cd "$W/r$a"; for i in 1 2; do bash "
     mkdir -p "$OUT/wl-$a"; cp "$(dirname "$(dirname "$(dirname "$(op r$a)")")")"/bazel-workers/*DartKernel*.log "$OUT/wl-$a/" 2>/dev/null || cp "$($BZ info output_base 2>/dev/null | tr -d '\r')"/bazel-workers/*DartKernel*.log "$OUT/wl-$a/"
     $py "$LAB/wtime.py" "$(uname -s), $a, DartKernel worker phases (2 rebuilds; first has new workers)" "$OUT/wl-$a"/*.log | tee -a "$GITHUB_STEP_SUMMARY"); done; }
 cleanup() { local a; for a in $ARMS; do (cd "$W/r$a"; $BZ shutdown); done; }
-[ "$WIN" = 1 ] && export N_RE=10 N_BODY=10 N_API=10 N_TESTS=2
-smoke small
-section setup setup
-section files files setup
-section rebuild rebuild setup
-section body body setup
-section api api setup
-section same same setup
-section phases phases setup
+[ "$WIN" = 1 ] && export N_RE=8 N_BODY=10 N_API=10 N_TESTS=2
+# B3: the rebuild flow only (B2's ran past its limit: one bash chmod/rm per directory in wipe.sh); one-process wipe.py
+smoke setup
+section rebuild rebuild
 cleanup
 finish
