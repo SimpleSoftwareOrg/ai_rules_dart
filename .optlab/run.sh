@@ -60,21 +60,19 @@ setup() {
   python3 "$HEAD/.optlab/gen_l1.py" "$WS/sd2" "$BASE/rules_dart" --layers 1
 }
 app() {
-  local w="$WS/app" f="$WS/app/pkgs/api_models/lib/src/d0/f0.dart" D
+  # Restart with a filled --analysis-cache-dir (README 908-911) against a restart without one. Arms alternate; each
+  # edit right after `bazel shutdown`; the tier is filled by the arm's earlier runs and given 30 s to finish writing.
+  local w="$WS/app" f="$WS/app/pkgs/api_models/lib/src/d0/f0.dart" D i
   export TARGETS="//pkgs/core_big //pkgs/api_models"
   D=(--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=$RUNNER_TEMP/acd-a --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-dir=$RUNNER_TEMP/acd-s)
-  tmpstat "before anything"
-  step "$w" cold-lint; tmpstat "after the cold lint"
-  for i in 1 2 3; do edit "$f" "$i"; step "$w" "api-edit-$i"; done; tmpstat "after 3 API edits"
-  (cd "$w"; $BZ shutdown); tmpstat "after bazel shutdown"
-  edit "$f" 4; step "$w" "api-edit-4-after-restart-no-tier"
-  edit "$f" 5; step "$w" "api-edit-5-warm"
-  edit "$f" 6; step "$w" "api-edit-6-tier-new-workers" "${D[@]}"
-  edit "$f" 7; step "$w" "api-edit-7-tier-warm" "${D[@]}"; du -sk "$RUNNER_TEMP"/acd-* | tee -a "$GITHUB_STEP_SUMMARY"
-  (cd "$w"; $BZ shutdown); edit "$f" 8; step "$w" "api-edit-8-after-restart-tier" "${D[@]}"
-  (cd "$w"; $BZ shutdown); edit "$f" 9; step "$w" "api-edit-9-after-restart-no-tier"
-  (cd "$w"; $BZ shutdown); edit "$f" 10; step "$w" "api-edit-10-after-restart-tier" "${D[@]}"
-  tmpstat "end of app"; (cd "$w"; $BZ shutdown)
+  step "$w" cold-lint-tier "${D[@]}"
+  edit "$f" 1; step "$w" api-edit-1-tier "${D[@]}"; sleep 30; (du -sk "$RUNNER_TEMP"/acd-a "$RUNNER_TEMP"/acd-s 2>/dev/null || true) | tee -a "$GITHUB_STEP_SUMMARY"
+  for i in 2 3 4 5 6 7; do
+    (cd "$w"; $BZ shutdown); edit "$f" "$i"
+    if [ $((i % 2)) = 0 ]; then step "$w" "api-edit-$i-after-restart-tier" "${D[@]}"; sleep 30; else step "$w" "api-edit-$i-after-restart-no-tier"; fi
+  done
+  (du -sk "$RUNNER_TEMP"/acd-a "$RUNNER_TEMP"/acd-s 2>/dev/null || true) | tee -a "$GITHUB_STEP_SUMMARY"
+  (cd "$w"; $BZ shutdown)
 }
 sd() {
   local w="$WS/sd" C=(--disk_cache="$RUNNER_TEMP/sd.cache") i
