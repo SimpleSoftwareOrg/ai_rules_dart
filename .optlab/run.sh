@@ -78,8 +78,9 @@ rules_rel() {
 rel_add() {
   OBN=ob2 # a plugin added: pubspec, pub get, Flutter's SwiftPM package and Xcode's resolution, the pin, the release build
   local t0 t1; t1=$(now); cd "$WS"
-  python3 "$L/p20.py" add "$WS" battery_plus ^7.0.0
-  t0=$(now); last 3 flutter pub get; say "add battery_plus: pub get $(since $t0) s"
+  python3 "$L/p20.py" add "$WS" sensors_plus any
+  t0=$(now); last 3 flutter pub get; say "add sensors_plus: pub get $(since $t0) s"
+  grep -A3 "^  sensors_plus:" pubspec.lock 2> /dev/null | grep version || true
   t0=$(now); last 3 flutter build ios --config-only --debug --simulator; say "add: flutter build ios --config-only $(since $t0) s"
   t0=$(now); last 3 xcodebuild -resolvePackageDependencies -workspace ios/Runner.xcworkspace -scheme Runner; say "add: xcodebuild -resolvePackageDependencies $(since $t0) s"
   python3 "$L/p20.py" unmodel "$WS"
