@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -53,5 +55,92 @@ void main() {
       declaredPath(p.join('a', 'app'), 'lib/b.dart'),
       p.join('a', 'app', 'lib', 'b.dart'),
     );
+  });
+
+  test('posixAssetPath converts Windows and POSIX paths to asset paths', () {
+    expect(
+      posixAssetPath(
+        r'c:\users\runner\packages\app',
+        r'c:\users\runner\packages\app\lib\src\db\database.dart',
+        context: p.windows,
+      ),
+      'lib/src/db/database.dart',
+    );
+    expect(
+      posixAssetPath(
+        r'c:\users\runner\packages\app',
+        r'c:\users\runner\packages\app\.env',
+        context: p.windows,
+      ),
+      '.env',
+    );
+    expect(
+      posixAssetPath(
+        '/tmp/packages/app',
+        '/tmp/packages/app/lib/item.dart',
+        context: p.posix,
+      ),
+      'lib/item.dart',
+    );
+  });
+
+  test('packageConfigJson emits valid file:// URIs on Windows and POSIX', () {
+    final winJson = json.decode(
+      packageConfigJson(const [
+        (
+          name: 'app',
+          dir: r'C:\tmp\dart_build_runner\targets\0\packages\app',
+          languageVersion: '3.13',
+        ),
+        (
+          name: 'extra',
+          dir: r'C:\exec\external\pub__extra',
+          languageVersion: null,
+        ),
+      ], windows: true),
+    ) as Map<String, Object?>;
+    expect(winJson['configVersion'], 2);
+    expect(winJson['packages'], [
+      {
+        'name': 'app',
+        'rootUri': 'file:///C:/tmp/dart_build_runner/targets/0/packages/app/',
+        'packageUri': 'lib/',
+        'languageVersion': '3.13',
+      },
+      {
+        'name': 'extra',
+        'rootUri': 'file:///C:/exec/external/pub__extra/',
+        'packageUri': 'lib/',
+      },
+    ]);
+
+    final posixJson = json.decode(
+      packageConfigJson(const [
+        (
+          name: 'app',
+          dir: '/tmp/dart_build_runner/targets/0/packages/app',
+          languageVersion: '3.13',
+        ),
+        (
+          name: 'extra',
+          dir: '/exec/external/pub__extra',
+          languageVersion: '3.9',
+        ),
+      ], windows: false),
+    ) as Map<String, Object?>;
+    expect(posixJson['packages'], [
+      {
+        'name': 'app',
+        'rootUri': 'file:///tmp/dart_build_runner/targets/0/packages/app/',
+        'packageUri': 'lib/',
+        'languageVersion': '3.13',
+      },
+      {
+        'name': 'extra',
+        'rootUri': 'file:///exec/external/pub__extra/',
+        'packageUri': 'lib/',
+        'languageVersion': '3.9',
+      },
+    ]);
   });
 }

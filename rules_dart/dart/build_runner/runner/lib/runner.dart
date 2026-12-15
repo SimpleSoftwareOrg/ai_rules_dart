@@ -79,6 +79,7 @@ import 'package:build_runner/src/io/asset_finder.dart';
 import 'package:build_runner/src/io/filesystem.dart';
 import 'package:build_runner/src/io/reader_writer.dart';
 import 'package:build_runner/src/logging/build_log.dart';
+import 'package:build_runner/src/logging/build_log_logger.dart';
 import 'package:built_collection/built_collection.dart';
 import 'package:glob/glob.dart';
 import 'package:logging/logging.dart';
@@ -205,7 +206,8 @@ class _Request {
           if (parts[2].isNotEmpty) r.languageVersions[parts[0]] = parts[2];
         case '--dep':
           final parts = value.split('=');
-          if (parts.length != 2) throw ArgumentError('--dep wants <name>=<name>');
+          if (parts.length != 2)
+            throw ArgumentError('--dep wants <name>=<name>');
           r.targetDeps.putIfAbsent(parts[0], () => []).add(parts[1]);
         default:
           throw ArgumentError('Unknown argument: $a');
@@ -233,9 +235,9 @@ Future<List<String>> _expandArgs(List<String> args) async {
   // Bazel passes a params file as the only argument; elsewhere an argument
   // starting with `@` is a value (a label).
   if (args.length != 1 || !args.single.startsWith('@')) return args;
-  return (await File(args.single.substring(1)).readAsLines())
-      .where((l) => l.isNotEmpty)
-      .toList();
+  return (await File(
+    args.single.substring(1),
+  ).readAsLines()).where((l) => l.isNotEmpty).toList();
 }
 
 class _Runner {
@@ -243,21 +245,21 @@ class _Runner {
   final Map<String, String> buildYamls;
 
   /// Where relative paths in requests point: the directory Bazel started the
-  /// process in. The process itself works in [_scratch], because
-  /// `build_runner` keeps its SDK summary under `.dart_tool` of the current
-  /// directory.
+  /// process in. Each build temporarily switches `Directory.current` to the
+  /// target's staged root package directory.
   final String _execRoot = Directory.current.path;
   late final Directory _scratch = _makeScratch();
 
   /// What the targets know of each other's packages.
   final _analysis = TargetAnalysis();
 
-  /// The path and digest of the SDK summary currently under
-  /// `.dart_tool/build_resolvers`.
-  String? _seededSummary;
-
   /// Numbers the scratch directories of target states.
   var _stateCount = 0;
+
+  /// Stable scratch directory per worker target so builders that cache
+  /// `.dart_tool/package_config.json` across builds of the same target keep
+  /// seeing a valid package directory when state is rebuilt.
+  final _targetDirs = <String, String>{};
 
   /// Build series of recent targets, least recently used first.
   final _targets = LinkedHashMap<String, _TargetState>();
@@ -270,7 +272,6 @@ class _Runner {
 
   Directory _makeScratch() {
     final dir = Directory.systemTemp.createTempSync('dart_build_runner');
-    Directory(p.join(dir.path, '.dart_tool')).createSync();
     // What the parent `build_runner` process hands its child: the package
     // config. Only the SDK summary check reads it (for where `analyzer` and
     // `build_runner` are); every build gets its own package config.
@@ -282,7 +283,8 @@ class _Runner {
           for (final name in ['analyzer', 'build_runner'])
             {
               'name': name,
-              'rootUri': Uri.directory(p.join(dir.path, 'process', name)).toString(),
+              'rootUri': Uri.directory(p.join(dir.path, 'process', name))
+                  .toString(),
               'packageUri': 'lib/',
             },
         ],
@@ -291,13 +293,12 @@ class _Runner {
     buildProcessState.deserializeAndSet(
       json.encode({'packageConfigUri': p.toUri(config.path).toString()}),
     );
-    Directory.current = dir;
     return dir;
   }
 
   Future<void> close() async {
     for (final state in _targets.values) {
-      await state.series.close();
+      await state.close();
     }
     _targets.clear();
     try {
@@ -341,7 +342,10 @@ class _Runner {
 
   /// Runs one request. [digests] are the request's input digests in a
   /// worker, or `null` when there is no previous state to build on.
-  Future<_Response> handle(List<String> args, Map<String, String>? digests) async {
+  Future<_Response> handle(
+    List<String> args,
+    Map<String, String>? digests,
+  ) async {
     final log = StringBuffer();
     final sw = Stopwatch()..start();
     final request = _Request.parse(args, _execRoot);
@@ -389,15 +393,6 @@ class _Runner {
     final model = _PackageModel.load(request, buildYamls);
     final root = model.root;
 
-    var state = _targets.remove(request.target);
-    final updates = state == null || digests == null
-        ? null
-        : await state.updatesFor(request, digests, model);
-    if (updates == null && state != null) {
-      await state.series.close();
-      state = null;
-    }
-
     final records = <LogRecord>[];
     buildLog.configuration = buildLog.configuration.rebuild((b) {
       b.mode = BuildLogMode.build;
@@ -411,40 +406,74 @@ class _Runner {
         BuildFilter(Glob(_escape(root)), Glob(_escape(asset))),
     }.build();
 
-    final isNew = state == null;
-    if (state == null) {
-      state = await _TargetState.create(
-        request: request,
-        model: model,
-        factories: factories,
-        scratch: p.join(_scratch.path, 'targets', '${_stateCount++}'),
-        filters: filters,
-        onLog: records.add,
-        resolversFor: (packages) => _analysis.resolversFor(
-          packages,
-          sdkSummary: request.sdkSummary!,
-          sdkSummaryDigest: digests?[request.sdkSummary],
-        ),
-      );
-    }
-    // Also for a kept state: its first build may not have read the summary, and
-    // another target may have put its own there since.
-    if (!TargetAnalysis.isShared) await _seedSdkSummary(request, digests);
-    final result = await state.series.run(
-      updates ?? {},
-      recentlyBootstrapped: isNew,
-      buildFilters: filters,
-    );
-    state.digests = digests ?? const {};
-    if (digests != null) {
-      _targets[request.target!] = state;
-      while (_targets.length > _maxTargets) {
-        final oldest = _targets.keys.first;
-        await _targets.remove(oldest)!.series.close();
+    var state = _targets.remove(request.target);
+    final previousDir = Directory.current;
+    late final BuildResult result;
+    try {
+      Set<AssetId>? updates;
+      if (state != null && digests != null) {
+        // Point Directory.current at this target's staged root package
+        // directory while syncing, checking buildExtensions, and running.
+        // Process-global Directory.current is safe only because a persistent
+        // worker serves one request after another sequentially; multiplex
+        // workers (`supports-multiplex-workers`) would race on it and break.
+        Directory.current = state.rootPath;
+        updates = await state.updatesFor(request, digests, model);
+        if (updates == null) {
+          Directory.current = previousDir;
+          await state.close();
+          state = null;
+        }
+      } else if (state != null) {
+        await state.close();
+        state = null;
       }
-    } else {
-      await state.series.close();
+
+      final isNew = state == null;
+      if (state == null) {
+        final scratch = digests != null && request.target != null
+            ? _targetDirs.putIfAbsent(
+                request.target!,
+                () => p.join(_scratch.path, 'targets', '${_stateCount++}'),
+              )
+            : p.join(_scratch.path, 'targets', '${_stateCount++}');
+        state = await _TargetState.create(
+          request: request,
+          model: model,
+          factories: factories,
+          scratch: scratch,
+          deleteScratchOnClose: digests == null,
+          filters: filters,
+          onLog: records.add,
+          resolversFor: (packages) => _analysis.resolversFor(
+            packages,
+            sdkSummary: request.sdkSummary!,
+            sdkSummaryDigest: digests?[request.sdkSummary],
+          ),
+          // Set Directory.current to the staged root package directory before
+          // `BuildSpec.load`, because builder factories may inspect files on
+          // disk. Safe only for sequential single-request workers; multiplex
+          // workers would break this.
+          beforeLoad: (rootPath) => Directory.current = rootPath,
+        );
+      }
+      Directory.current = state.rootPath;
+      // Also for a kept state: its first build may not have read the summary,
+      // and a previous build may have deleted or replaced it.
+      if (!TargetAnalysis.isShared) {
+        await _seedSdkSummary(state, request, digests);
+      }
+      result = await state.series.run(
+        updates ?? {},
+        recentlyBootstrapped: isNew,
+        buildFilters: filters,
+      );
+    } catch (_) {
+      Directory.current = previousDir;
+      await state?.close();
+      rethrow;
     }
+    Directory.current = previousDir;
 
     for (final r in records) {
       if (r.level >= Level.WARNING || request.timings) {
@@ -455,7 +484,7 @@ class _Runner {
     }
     if (result.status != BuildStatus.success) {
       // Start the next build of this target from nothing.
-      await _targets.remove(request.target)?.series.close();
+      await state.close();
       log.writeln(
         'build_runner failed${result.errors.isEmpty ? '' : ':\n${result.errors.join('\n')}'}',
       );
@@ -464,6 +493,7 @@ class _Runner {
 
     final globErrors = state.undeclaredGlobMatches(result, request.undeclared);
     if (globErrors.isNotEmpty) {
+      await state.close();
       log.writeln(globErrors.join('\n'));
       return false;
     }
@@ -515,39 +545,49 @@ class _Runner {
         ', of the root package: '
         '${state.plan.buildStepPlan.buildPhases.inBuildPhases.where((phase) => phase.package == root).length}',
       );
+      await state.close();
       return false;
+    }
+
+    if (digests != null) {
+      state.digests = digests;
+      _targets[request.target!] = state;
+      while (_targets.length > _maxTargets) {
+        final oldest = _targets.keys.first;
+        await _targets.remove(oldest)!.close();
+      }
+    } else {
+      await state.close();
     }
     return true;
   }
 
   /// Puts the request's SDK summary where `build_runner`'s
-  /// `defaultSdkSummaryGenerator` looks for it, with the dependency file that
-  /// generator writes beside it, so it is taken as fresh and not rebuilt.
+  /// `defaultSdkSummaryGenerator` looks for it in [state]'s package directory,
+  /// with the dependency file that generator writes beside it, so it is taken
+  /// as fresh and not rebuilt.
   Future<void> _seedSdkSummary(
+    _TargetState state,
     _Request request,
     Map<String, String>? digests,
   ) async {
     final summary = request.sdkSummary!;
     final seed = '$summary ${digests?[summary]}';
-    if (seed == _seededSummary) return;
-    final dir = Directory(p.join('.dart_tool', 'build_resolvers'))
-      ..createSync(recursive: true);
+    final dir = Directory(
+      p.join(state.rootPath, '.dart_tool', 'build_resolvers'),
+    );
     final target = p.join(dir.path, 'sdk.sum');
+    if (seed == state.diskStage.seededSummary &&
+        File(target).existsSync() &&
+        File('$target.deps').existsSync()) {
+      return;
+    }
+    dir.createSync(recursive: true);
     // A worker that serves a second summary (another configuration's)
     // replaces the first. The bytes are written rather than copied: a copy
     // keeps the Bazel output's read-only mode, which Windows then refuses
     // to delete or overwrite.
-    final previous = File(target);
-    if (previous.existsSync()) {
-      try {
-        previous.deleteSync();
-      } on FileSystemException {
-        // A read-only copy an older runner left: Windows renames it.
-        final stamp = DateTime.now().microsecondsSinceEpoch;
-        previous.renameSync('$target.$pid.$stamp.old');
-      }
-    }
-    File(target).writeAsBytesSync(File(summary).readAsBytesSync());
+    _writeWritableBytesSync(target, File(summary).readAsBytesSync());
     final config = await loadPackageConfigUri(
       Uri.parse(buildProcessState.packageConfigUri),
     );
@@ -560,7 +600,7 @@ class _Runner {
         'build_runner': packagePath('build_runner'),
       }),
     );
-    _seededSummary = seed;
+    state.diskStage.seededSummary = seed;
   }
 }
 
@@ -595,7 +635,10 @@ class _PackageModel {
     this.rootConfigYamls,
   );
 
-  static _PackageModel load(_Request request, Map<String, String> builderYamls) {
+  static _PackageModel load(
+    _Request request,
+    Map<String, String> builderYamls,
+  ) {
     final pubspec = _readYaml(request.pubspec!);
     final root = pubspec['name'] as String;
     final rootDir = p.dirname(request.pubspec!);
@@ -634,8 +677,7 @@ class _PackageModel {
         }
       }
       if (owner == null) continue;
-      final rel = p.posix.joinAll(p.split(p.relative(input, from: owner.value)));
-      assets[input] = AssetId(owner.key, rel);
+      assets[input] = AssetId(owner.key, posixAssetPath(owner.value, input));
     }
 
     String? inputText(String package, String path) {
@@ -647,8 +689,9 @@ class _PackageModel {
       return null;
     }
 
-    final graph = json.decode(File(request.packageGraph!).readAsStringSync())
-        as Map<String, Object?>;
+    final graph = json.decode(
+      File(request.packageGraph!).readAsStringSync(),
+    ) as Map<String, Object?>;
     final dependencies = <String, List<String>>{};
     for (final entry in (graph['packages'] as List? ?? const []).cast<Map>()) {
       dependencies[entry['name'] as String] = [
@@ -659,11 +702,13 @@ class _PackageModel {
     // Packages outside the lock (the user's own, Flutter's) state their
     // dependencies in their pubspec when it is an input, else in the `deps` of
     // their targets; the root's dev dependencies count, as in pub's graph.
-    List<String> pubspecDeps(Map<Object?, Object?> spec, {required bool dev}) => [
-      ...((spec['dependencies'] as Map?)?.keys.cast<String>() ?? const []),
-      if (dev)
-        ...((spec['dev_dependencies'] as Map?)?.keys.cast<String>() ?? const []),
-    ];
+    List<String> pubspecDeps(Map<Object?, Object?> spec, {required bool dev}) =>
+        [
+          ...((spec['dependencies'] as Map?)?.keys.cast<String>() ?? const []),
+          if (dev)
+            ...((spec['dev_dependencies'] as Map?)?.keys.cast<String>() ??
+                const []),
+        ];
     dependencies[root] = pubspecDeps(pubspec, dev: true);
     final languageVersions = <String, LanguageVersion?>{
       root: _languageVersionOf(pubspec),
@@ -671,7 +716,9 @@ class _PackageModel {
     for (final name in dirs.keys) {
       if (name == root) continue;
       final declared = request.languageVersions[name];
-      languageVersions[name] = declared == null ? null : LanguageVersion.parse(declared);
+      languageVersions[name] = declared == null
+          ? null
+          : LanguageVersion.parse(declared);
       if (!dependencies.containsKey(name)) {
         final text = inputText(name, 'pubspec.yaml');
         dependencies[name] = text == null
@@ -685,7 +732,11 @@ class _PackageModel {
     // dependency of the user's given in `data`), else the one captured from
     // a builder package in the entry point.
     final buildYamls = <String, String>{};
-    for (final name in {...dirs.keys, ...dependencies.keys, ...builderYamls.keys}) {
+    for (final name in {
+      ...dirs.keys,
+      ...dependencies.keys,
+      ...builderYamls.keys,
+    }) {
       final yaml = inputText(name, 'build.yaml') ?? builderYamls[name];
       if (yaml != null) buildYamls[name] = yaml;
     }
@@ -786,7 +837,12 @@ LanguageVersion? _languageVersionOf(Map<Object?, Object?> pubspec) {
 /// One target's build series and what it was built from.
 class _TargetState {
   final String signature;
+  final String scratchDir;
+  final bool deleteScratchOnClose;
+  final String rootName;
   final String rootPath;
+  final BuilderFactories factories;
+  final _RootDiskStage diskStage;
   final _DeclaredFilesystem fs;
   final BuildSeries series;
   final BuildPlan plan;
@@ -804,7 +860,12 @@ class _TargetState {
 
   _TargetState._(
     this.signature,
+    this.scratchDir,
+    this.deleteScratchOnClose,
+    this.rootName,
     this.rootPath,
+    this.factories,
+    this.diskStage,
     this.fs,
     this.series,
     this.plan,
@@ -813,14 +874,26 @@ class _TargetState {
     this.packagePaths,
   );
 
+  Future<void> close() async {
+    await series.close();
+    if (!deleteScratchOnClose) return;
+    try {
+      Directory(scratchDir).deleteSync(recursive: true);
+    } on FileSystemException {
+      // Best effort: the directory is under the system temp.
+    }
+  }
+
   static Future<_TargetState> create({
     required _Request request,
     required _PackageModel model,
     required BuilderFactories factories,
     required String scratch,
+    required bool deleteScratchOnClose,
     required BuiltSet<BuildFilter> filters,
     required void Function(LogRecord) onLog,
     required Resolvers Function(PackageConfig) resolversFor,
+    required void Function(String rootPath) beforeLoad,
   }) async {
     final root = model.root;
     final fs = _DeclaredFilesystem();
@@ -832,6 +905,15 @@ class _TargetState {
     // because the root depends on the builder's package.
     final names = {...model.dirs.keys, ...model.dependencies.keys}.toList()
       ..sort();
+    final packagesDir = Directory(p.join(scratch, 'packages'));
+    if (packagesDir.existsSync()) {
+      for (final entity in packagesDir.listSync(followLinks: false)) {
+        final name = p.basename(entity.path);
+        if (name != root) {
+          entity.deleteSync(recursive: true);
+        }
+      }
+    }
     for (final name in names) {
       final dir = p.canonicalize(p.join(scratch, 'packages', name));
       Directory(dir).createSync(recursive: true);
@@ -859,7 +941,8 @@ class _TargetState {
         // this build (Flutter's); it is left out, as nothing here reads it.
         dependencies: [
           for (final d in model.dependencies[name] ?? const <String>[])
-            if (model.dirs.containsKey(d) || model.dependencies.containsKey(d)) d,
+            if (model.dirs.containsKey(d) || model.dependencies.containsKey(d))
+              d,
         ],
       );
       configPackages.add(
@@ -871,6 +954,14 @@ class _TargetState {
         ),
       );
     }
+
+    final rootPath = packagePaths[root]!;
+    final diskStage = _RootDiskStage(rootPath, root);
+    // Stage the root package's declared files and `.dart_tool/package_config.json`
+    // before `BuildSpec.load` runs builder factories, which may read them via
+    // `dart:io`.
+    diskStage.sync(request, model, null, null);
+    beforeLoad(rootPath);
 
     final assetsByPackage = <String, Set<AssetId>>{};
     _fillInputs(fs, assetsByPackage, packagePaths, model);
@@ -894,7 +985,9 @@ class _TargetState {
       ...request.buildRunnerArgs,
     ]);
     if (commandLine == null) {
-      throw ArgumentError('Not `build_runner build` flags: ${request.buildRunnerArgs}');
+      throw ArgumentError(
+        'Not `build_runner build` flags: ${request.buildRunnerArgs}',
+      );
     }
     if (commandLine.rest.isNotEmpty ||
         (commandLine.outputs?.isNotEmpty ?? false) ||
@@ -907,7 +1000,7 @@ class _TargetState {
     }
     final options = BuildOptions.parse(
       commandLine,
-      buildPaths: BuildPaths(packagePath: packagePaths[root]!, buildWorkspace: false),
+      buildPaths: BuildPaths(packagePath: rootPath, buildWorkspace: false),
       currentPackage: root,
       restIsBuildDirs: true,
     ).copyWith(buildFilters: filters);
@@ -929,7 +1022,12 @@ class _TargetState {
     final plan = await BuildPlan.load(spec);
     final state = _TargetState._(
       request.signature,
-      packagePaths[root]!,
+      scratch,
+      deleteScratchOnClose,
+      root,
+      rootPath,
+      factories,
+      diskStage,
       fs,
       BuildSeries(plan),
       plan,
@@ -964,16 +1062,17 @@ class _TargetState {
     assets = model.assets;
   }
 
-  /// Points this state at the inputs of [request] and returns the assets the
-  /// next build has to look at again, or `null` when it cannot build on the
-  /// previous one.
+  /// Points this state at the inputs of [request], syncs the staged disk copy
+  /// of the root package, and returns the assets the next build has to look at
+  /// again, or `null` when it cannot build on the previous one.
   ///
   /// `build_runner` leaves out the changes that cannot count in its own `watch`.
-  /// An edit it leaves out is in a file whose content nothing has read, or whose
-  /// content is what the build wrote there. An added or removed file that it
-  /// leaves out is different: the state goes on saying whether the file exists.
-  /// A source that imports the file later would then find it missing, or a
-  /// builder would still find it in a search, so such a state is dropped.
+  /// An edit it leaves out is in a file whose content nothing read through
+  /// `BuildStep`, or whose content is what the build wrote there. For the root
+  /// package, a builder may also have read that file via `dart:io` (such as
+  /// `.env`), so any unaccepted root change drops the state. An added or
+  /// removed file may also change a builder's `buildExtensions` when its
+  /// factory inspects files on disk, which likewise drops the state.
   Future<Set<AssetId>?> updatesFor(
     _Request request,
     Map<String, String> newDigests,
@@ -981,13 +1080,71 @@ class _TargetState {
   ) async {
     final changes = _changesTo(request, newDigests, model);
     if (changes == null) return null;
+
+    diskStage.sync(request, model, digests, newDigests);
+
+    if (changes.any((c) => c.type != ChangeType.MODIFY) &&
+        _buildExtensionsChanged()) {
+      return null;
+    }
+
     updateInputs(model);
     final filtered = await series.filterChanges(changes);
     final accepted = {for (final c in filtered.accepted) c.id};
     final lost = changes.any(
-      (c) => c.type != ChangeType.MODIFY && !accepted.contains(c.id),
+      (c) =>
+          !accepted.contains(c.id) &&
+          (c.type != ChangeType.MODIFY || c.id.package == model.root),
     );
     return lost ? null : accepted;
+  }
+
+  bool _buildExtensionsChanged() {
+    final phases = plan.buildStepPlan.buildPhases.inBuildPhases;
+    final counts = <(String, String), int>{};
+    for (final phase in phases) {
+      counts[(phase.key, phase.package)] =
+          (counts[(phase.key, phase.package)] ?? 0) + 1;
+    }
+    final seen = <(String, String), int>{};
+    for (final phase in phases) {
+      final key = (phase.key, phase.package);
+      final idx = seen[key] ?? 0;
+      seen[key] = idx + 1;
+      final list = factories.builderFactories[phase.key];
+      if (list == null || list.isEmpty) return true;
+      final groupSize = counts[key]! ~/ list.length;
+      final factoryIndex = groupSize <= 1 ? idx : idx ~/ groupSize;
+      if (factoryIndex >= list.length) return true;
+      final factory = list[factoryIndex];
+      final rebuilt = BuildLogLogger.scopeLogSync(
+        () => factory(phase.options),
+        buildLog.loggerForOther(phase.key),
+      );
+      if (rebuilt == null ||
+          !_buildExtensionsEqual(
+            rebuilt.buildExtensions,
+            phase.builder.buildExtensions,
+          )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _buildExtensionsEqual(
+    Map<String, List<String>> a,
+    Map<String, List<String>> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (final e in a.entries) {
+      final other = b[e.key];
+      if (other == null || other.length != e.value.length) return false;
+      for (var i = 0; i < e.value.length; i++) {
+        if (e.value[i] != other[i]) return false;
+      }
+    }
+    return true;
   }
 
   /// The asset changes from the previous request to [request], or `null`
@@ -997,7 +1154,7 @@ class _TargetState {
     Map<String, String> newDigests,
     _PackageModel model,
   ) {
-    if (request.signature != signature) return null;
+    if (request.signature != signature || model.root != rootName) return null;
     final changes = <AssetChange>[];
     final paths = {...digests.keys, ...newDigests.keys};
     for (final path in paths) {
@@ -1030,7 +1187,10 @@ class _TargetState {
 
   /// Builder globs of this build that could match a file of the root package
   /// that is not an input, or a file a builder would generate from one.
-  List<String> undeclaredGlobMatches(BuildResult result, List<String> undeclared) {
+  List<String> undeclaredGlobMatches(
+    BuildResult result,
+    List<String> undeclared,
+  ) {
     if (undeclared.isEmpty) return const [];
     final root = plan.buildSpec.buildPackages.outputRoot;
     final shadow = <AssetId, AssetId>{
@@ -1040,7 +1200,8 @@ class _TargetState {
       if (phase.package != root) continue;
       for (final entry in shadow.entries.toList()) {
         final id = entry.key;
-        if (!phase.targetSources.matches(id) || !phase.generateFor.matches(id)) {
+        if (!phase.targetSources.matches(id) ||
+            !phase.generateFor.matches(id)) {
           continue;
         }
         for (final out in expectedOutputs(phase.builder, id)) {
@@ -1072,6 +1233,206 @@ class _TargetState {
 String _escape(String s) =>
     s.replaceAllMapped(RegExp(r'[*?\[\]{}\\,]'), (m) => '\\${m[0]}');
 
+class _StagedInput {
+  final String inputPath;
+  final int length;
+  final int hash1;
+  final int hash2;
+  _StagedInput(this.inputPath, this.length, this.hash1, this.hash2);
+}
+
+/// Manages the writable scratch copy of the root package's declared files and
+/// `.dart_tool/package_config.json` on disk.
+class _RootDiskStage {
+  final String rootDir;
+  final String rootName;
+  final Map<String, _StagedInput> _staged = {};
+  String? _packageConfigContent;
+  String? seededSummary;
+
+  _RootDiskStage(this.rootDir, this.rootName);
+
+  void sync(
+    _Request request,
+    _PackageModel model,
+    Map<String, String>? prevDigests,
+    Map<String, String>? newDigests,
+  ) {
+    Directory(rootDir).createSync(recursive: true);
+
+    final expectedInputs = <String, String>{
+      for (final e in model.assets.entries)
+        if (e.value.package == model.root) e.value.path: e.key,
+    };
+    expectedInputs.putIfAbsent('pubspec.yaml', () => request.pubspec!);
+
+    for (final assetPath in _staged.keys.toList()) {
+      if (!expectedInputs.containsKey(assetPath)) {
+        _deleteEntityAndPruneParents(declaredPath(rootDir, assetPath), rootDir);
+        _staged.remove(assetPath);
+      }
+    }
+
+    for (final e in expectedInputs.entries) {
+      final assetPath = e.key;
+      final inputPath = e.value;
+      final diskPath = declaredPath(rootDir, assetPath);
+      final prev = _staged[assetPath];
+      final bazelUnchanged =
+          prev != null &&
+          prev.inputPath == inputPath &&
+          prevDigests != null &&
+          newDigests != null &&
+          prevDigests[inputPath] != null &&
+          prevDigests[inputPath] == newDigests[inputPath];
+      if (bazelUnchanged &&
+          FileSystemEntity.typeSync(diskPath, followLinks: false) ==
+              FileSystemEntityType.file) {
+        final onDisk = File(diskPath).readAsBytesSync();
+        final (len, h1, h2) = _digestBytes(onDisk);
+        if (len == prev.length && h1 == prev.hash1 && h2 == prev.hash2) {
+          continue;
+        }
+      }
+      // Write raw bytes rather than copying or linking: Bazel inputs are
+      // read-only, a copy keeps the read-only mode, and a symlink would allow
+      // mutating builders to modify the source tree.
+      final bytes = File(inputPath).readAsBytesSync();
+      _writeWritableBytesSync(diskPath, bytes);
+      final (len, h1, h2) = _digestBytes(bytes);
+      _staged[assetPath] = _StagedInput(inputPath, len, h1, h2);
+    }
+
+    final configText = packageConfigJson([
+      (
+        name: rootName,
+        dir: rootDir,
+        languageVersion: _formatLanguageVersion(
+          model.languageVersions[rootName],
+        ),
+      ),
+      for (final name
+          in (model.dirs.keys.where((n) => n != rootName).toList()..sort()))
+        (
+          name: name,
+          dir: _realPackageDir(model.dirs[name]!),
+          languageVersion: _formatLanguageVersion(model.languageVersions[name]),
+        ),
+    ]);
+    final configPath = declaredPath(rootDir, '.dart_tool/package_config.json');
+    final configExists =
+        FileSystemEntity.typeSync(configPath, followLinks: false) ==
+        FileSystemEntityType.file;
+    if (!configExists ||
+        _packageConfigContent != configText ||
+        File(configPath).readAsStringSync() != configText) {
+      _writeWritableBytesSync(
+        configPath,
+        Uint8List.fromList(utf8.encode(configText)),
+      );
+      _packageConfigContent = configText;
+    }
+
+    _removeExtraneousDiskEntries();
+  }
+
+  void _removeExtraneousDiskEntries() {
+    final allowedFiles = <String>{
+      ..._staged.keys,
+      '.dart_tool/package_config.json',
+      '.dart_tool/build_resolvers/sdk.sum',
+      '.dart_tool/build_resolvers/sdk.sum.deps',
+    };
+    final allowedDirs = <String>{};
+    for (final file in allowedFiles) {
+      var dir = p.posix.dirname(file);
+      while (dir != '.' && dir.isNotEmpty) {
+        if (!allowedDirs.add(dir)) break;
+        dir = p.posix.dirname(dir);
+      }
+    }
+
+    void cleanDir(Directory dir) {
+      for (final entity in dir.listSync(followLinks: false)) {
+        final rel = posixAssetPath(rootDir, entity.path);
+        if (entity is Directory) {
+          if (!allowedDirs.contains(rel)) {
+            entity.deleteSync(recursive: true);
+          } else {
+            cleanDir(entity);
+          }
+        } else if (!allowedFiles.contains(rel)) {
+          _deleteFileOrLinkSync(entity.path);
+        }
+      }
+    }
+
+    cleanDir(Directory(rootDir));
+  }
+
+  static String? _formatLanguageVersion(LanguageVersion? v) =>
+      v == null ? null : '${v.major}.${v.minor}';
+
+  static String _realPackageDir(List<String> candidates) {
+    for (final dir in candidates) {
+      if (Directory(dir).existsSync()) return dir;
+    }
+    return candidates.first;
+  }
+
+  static (int, int, int) _digestBytes(List<int> bytes) {
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b9;
+    for (var i = 0; i < bytes.length; i++) {
+      final b = bytes[i];
+      h1 = ((h1 ^ b) * 0x01000193) & 0x7fffffff;
+      h2 = ((h2 * 33 + b) ^ (i & 0xff)) & 0x7fffffff;
+    }
+    return (bytes.length, h1, h2);
+  }
+}
+
+void _writeWritableBytesSync(String path, Uint8List bytes) {
+  final file = File(path);
+  file.parent.createSync(recursive: true);
+  final type = FileSystemEntity.typeSync(path, followLinks: false);
+  if (type == FileSystemEntityType.directory) {
+    Directory(path).deleteSync(recursive: true);
+  } else if (type != FileSystemEntityType.notFound) {
+    _deleteFileOrLinkSync(path);
+  }
+  file.writeAsBytesSync(bytes);
+}
+
+void _deleteFileOrLinkSync(String path) {
+  final type = FileSystemEntity.typeSync(path, followLinks: false);
+  if (type == FileSystemEntityType.notFound) return;
+  try {
+    if (type == FileSystemEntityType.link) {
+      Link(path).deleteSync();
+    } else if (type == FileSystemEntityType.directory) {
+      Directory(path).deleteSync(recursive: true);
+    } else {
+      File(path).deleteSync();
+    }
+  } on FileSystemException {
+    // A read-only copy an older runner or builder left: Windows renames it.
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    File(path).renameSync('$path.$pid.$stamp.old');
+  }
+}
+
+void _deleteEntityAndPruneParents(String path, String stopAtDir) {
+  _deleteFileOrLinkSync(path);
+  var dir = Directory(p.dirname(path));
+  while (!p.equals(dir.path, stopAtDir) && p.isWithin(stopAtDir, dir.path)) {
+    if (!dir.existsSync() || dir.listSync(followLinks: false).isNotEmpty) {
+      break;
+    }
+    dir.deleteSync();
+    dir = dir.parent;
+  }
+}
 
 /// Declared inputs, read from disk on demand, plus an in-memory overlay for
 /// everything the build writes or deletes.
