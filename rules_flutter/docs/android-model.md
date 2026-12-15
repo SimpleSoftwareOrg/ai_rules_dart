@@ -199,7 +199,8 @@ sets its own values, those are used. A flavor's `versionNameSuffix` is kept. A G
 older Flutter template reads `flutter.versionCode` and `flutter.versionName` from
 `android/local.properties` itself: for the time of its Gradle run the pin writes the markers there and
 then puts the file's own bytes back, so such an app also gets the pubspec's version (pin it again once
-if its pin predates this). Where the pinned version code still is not the pubspec's although that file
+if its pin predates this). Each write renames a complete copy over the file, so a pin run stopped at any
+point leaves the file whole, and the next run puts its bytes back. Where the pinned version code still is not the pubspec's although that file
 reads `flutter.versionCode` itself, the pin warns and names the fix, `versionCode = flutter.versionCode`.
 
 ## Where the Maven artifacts come from
