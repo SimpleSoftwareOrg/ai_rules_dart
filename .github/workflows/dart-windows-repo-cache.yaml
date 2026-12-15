@@ -85,14 +85,17 @@ jobs:
             echo "9.3.0" > "$ws/$folder/.bazelversion"
             echo "::group::$folder"
             start=$SECONDS
-            if ! (cd "$ws/$folder" && MSYS2_ARG_CONV_EXCL="*" bazel --output_base="$RUNNER_TEMP/b/$slug" test --nobuild --keep_going -- //...); then
+            # `test --nobuild` analyses (and so fetches) what the tests need, then exits 1: "Unable to run tests".
+            (cd "$ws/$folder" && MSYS2_ARG_CONV_EXCL="*" bazel --output_base="$RUNNER_TEMP/b/$slug" test --nobuild --keep_going -- //...) 2>&1 \
+              | tee "$RUNNER_TEMP/fetch.log" || true
+            if ! grep -q '^INFO: Build completed successfully' "$RUNNER_TEMP/fetch.log"; then
               echo "::warning::fetching for $folder failed; the shards fetch what is missing"
             fi
             (cd "$ws/$folder" && bazel --output_base="$RUNNER_TEMP/b/$slug" shutdown) || true
             echo "::endgroup::"
             echo "$folder: $((SECONDS - start)) s"
           done
-          du -sh /d/_bazel-repo /d/_bazel-repo/* || true
+          du -sh /d/_bazel-repo/* /d/_bazel-repo || true
       - uses: actions/cache/save@v4
         if: steps.have.outputs.cache-hit != 'true'
         with:
