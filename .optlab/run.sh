@@ -119,7 +119,7 @@ fetch_pods() { fetch_m pods; }
 fetch_spm() { fetch_m spm; }
 
 flow_m() { # MODE: clean build (downloads present), no-op, three Dart edits; the bundle kept
-  local m=$1 ws="WS_$m" i
+  local m=$1; local ws="WS_$m" i
   build "$m" "$m-clean" "${CFG[@]}"
   python3 "$L/perplugin_ios.py" "$W/x-$m-clean.json" | head -45
   python3 "$L/execlog.py" "$W/x-$m-clean.json" | head -30
