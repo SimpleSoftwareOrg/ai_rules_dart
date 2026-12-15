@@ -2,9 +2,9 @@
 
 A first build used to compile rules_dart's tools from source before it
 compiled any of the user's code: the module compiler of the SDK (its kernel,
-then its AOT snapshot, about 15 s on the critical path), the compile wrapper,
-the layering check, the kernel linker, the test runner, the build_runner
-launcher, and, while fetching, the pub archive scanner. A release builds them
+then its AOT snapshot, about 15 s on the critical path), the compile wrapper, the layering check, the kernel linker, the analyzer summary
+tool, the test runner, the build_runner launcher, and, while fetching, the pub
+archive scanner. A release builds them
 once per Dart SDK version and host platform, on that platform, and ships each
 set as one archive beside the module's source archive, and the scanner as one
 more (see `RELEASING.md`). The released module carries the table
@@ -58,6 +58,7 @@ visibility("public")
 # its prebuilt form is used only with that SDK version; an `exe` carries its
 # own runtime.
 PREBUILT_TOOLS = {
+    "analyzer_summary": "aot-snapshot",
     "compile_wrapper": "aot-snapshot",
     "import_check": "aot-snapshot",
     "kernel_launcher": "exe",

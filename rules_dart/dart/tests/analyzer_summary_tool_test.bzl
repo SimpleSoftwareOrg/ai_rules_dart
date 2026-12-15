@@ -18,7 +18,7 @@ def _default_tool_test_impl(ctx):
     target = analysistest.target_under_test(env)
     asserts.equals(
         env,
-        Label("//dart/private/tools:analyzer_summary"),
+        Label("@rules_dart_tools//:analyzer_summary"),
         target.label,
         "the default `//dart:analyzer_summary_tool` worker",
     )
@@ -34,7 +34,7 @@ def _alias_tool_test_impl(ctx):
     target = analysistest.target_under_test(env)
     asserts.equals(
         env,
-        Label("//dart/private/tools:analyzer_summary"),
+        Label("@rules_dart_tools//:analyzer_summary"),
         target.label,
         "`//dart/private:analyzer_summary_tool` with summaries on",
     )

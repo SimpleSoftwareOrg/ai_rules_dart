@@ -61,6 +61,7 @@ load(":modular_chain_test.bzl", "modular_chain_test_suite")
 load(":module_compiler_pin_test.bzl", "module_compiler_pin_test_suite")
 load(":one_debug_path_test.bzl", "refused_unpinned_sdk_test", "source_dir_module_test")
 load(":pinned_sources_test.bzl", "pinned_sources_test_suite")
+load(":prebuilt_tools_test.bzl", "prebuilt_tools_test_suite")
 load(":project_staging_test.bzl", "project_staging_test_suite")
 load(":provider_shape_test.bzl", "provider_shape_probe")
 load(":ruleset_api_reexports_test.bzl", "ruleset_api_reexports_test_suite")
@@ -160,6 +161,8 @@ snapshot_patch_test_suite(name = "snapshot_patch_test")
 analyzer_summary_test_suite(name = "analyzer_summary_version_test")
 
 analyzer_summary_tool_test_suite(name = "analyzer_summary_tool")
+
+prebuilt_tools_test_suite(name = "prebuilt_tools_test")
 
 # A library under an SDK without a module compiler fails at analysis, so the
 # synthetic SDK names a stand-in one: these toolchains serve analysis tests

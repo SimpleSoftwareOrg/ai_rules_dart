@@ -1,0 +1,268 @@
+"""Tests for `PREBUILT_TOOLS`, `dart_prebuilt_or_source`, and `analyzer_summary` hub wiring.
+
+Pins that:
+- `PREBUILT_TOOLS` and `SNAPSHOT_TOOLS` include `"analyzer_summary": "aot-snapshot"`;
+- `@rules_dart_tools//:analyzer_summary` resolves via `dart_prebuilt_or_source` to
+  the source target when no prebuilt archive is carried, and to the prebuilt
+  tool when `DartSdkInfo.prebuilt_tools` provides one;
+- `analyzer_sdk_summary`, `dart_analyzer_summary`, and `dart_analyze` (in both
+  summary mode and full-source fallback) consume the hub tool and still respect
+  `--//dart:analyzer_summary_tool=...` overrides.
+"""
+
+load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
+load("@rules_testing//lib:util.bzl", "util")
+load("//dart:providers.bzl", "DartCompileInfo")
+load("//dart:toolchain.bzl", "dart_toolchain")
+load("//dart/private:dart_analyze_aspect.bzl", "dart_analyze")
+load("//dart/private:dart_analyzer_summary.bzl", "dart_analyzer_summary")
+load(
+    "//dart/private:prebuilt_tools.bzl",
+    "PREBUILT_TOOLS",
+    "SNAPSHOT_TOOLS",
+    "prebuilt_dart_tool",
+    "prebuilt_tool_labels",
+)
+load("//dart/private:versions.bzl", "TOOL_VERSIONS")
+load(":small_suite.bzl", "small_unittest_suite")
+load(":summaries_flag_test_lib.bzl", "SUMMARIES_FLAG")
+
+visibility(["//dart/..."])
+
+_TESTING_ASPECT = util.make_testing_aspect([dart_analyze, dart_analyzer_summary])
+_TOOL_FLAG = str(Label("//dart:analyzer_summary_tool"))
+
+def _prebuilt_tools_table_test_impl(ctx):
+    """Checks `PREBUILT_TOOLS` and `SNAPSHOT_TOOLS` include `analyzer_summary`."""
+    env = unittest.begin(ctx)
+    asserts.equals(
+        env,
+        "aot-snapshot",
+        PREBUILT_TOOLS.get("analyzer_summary"),
+        "PREBUILT_TOOLS must include analyzer_summary as aot-snapshot",
+    )
+    asserts.equals(
+        env,
+        "aot-snapshot",
+        PREBUILT_TOOLS.get("kernel_link"),
+        "PREBUILT_TOOLS must include kernel_link as aot-snapshot",
+    )
+    asserts.true(
+        env,
+        "analyzer_summary" in SNAPSHOT_TOOLS,
+        "SNAPSHOT_TOOLS must include analyzer_summary",
+    )
+    asserts.equals(
+        env,
+        sorted([name for name, mode in PREBUILT_TOOLS.items() if mode == "aot-snapshot"]),
+        SNAPSHOT_TOOLS,
+        "SNAPSHOT_TOOLS must equal sorted aot-snapshot entries in PREBUILT_TOOLS",
+    )
+    labels = prebuilt_tool_labels("@fake_archive")
+    asserts.equals(
+        env,
+        "@fake_archive//:analyzer_summary",
+        labels.tools.get("analyzer_summary"),
+        "prebuilt_tool_labels must expose analyzer_summary",
+    )
+    return unittest.end(env)
+
+_prebuilt_tools_table_test = unittest.make(_prebuilt_tools_table_test_impl)
+
+def _hub_resolves_to_source_test_impl(env, target):
+    """Checks `@rules_dart_tools//:analyzer_summary` falls back to source without an archive."""
+    env.expect.that_str(target[DartCompileInfo].compile_mode).equals("aot-snapshot")
+    exe = target[DefaultInfo].files_to_run.executable
+    env.expect.that_str(exe.basename).equals("analyzer_summary.aot")
+    producing = [a for a in target.actions if exe in a.outputs.to_list()]
+    env.expect.that_int(len(producing)).equals(1)
+    inputs = [f.short_path for f in producing[0].inputs.to_list()]
+    env.expect.that_bool(any([p.endswith("dart/private/tools/analyzer_summary.aot") for p in inputs])).equals(True)
+
+def _hub_resolves_to_prebuilt_test_impl(env, target):
+    """Checks `@rules_dart_tools//:analyzer_summary` picks the toolchain's prebuilt snapshot."""
+    env.expect.that_str(target[DartCompileInfo].compile_mode).equals("aot-snapshot")
+    exe = target[DefaultInfo].files_to_run.executable
+    env.expect.that_str(exe.basename).contains("fake_prebuilt_analyzer_summary.aot")
+    producing = [a for a in target.actions if exe in a.outputs.to_list()]
+    env.expect.that_int(len(producing)).equals(1)
+    inputs = [f.short_path for f in producing[0].inputs.to_list()]
+    env.expect.that_bool(any([p.endswith("fake_prebuilt_analyzer_summary.aot") for p in inputs])).equals(True)
+    env.expect.that_bool(any([p.endswith("dart/private/tools/analyzer_summary.aot") for p in inputs])).equals(False)
+
+def _sdk_summary_uses_prebuilt_test_impl(env, target):
+    """Checks `analyzer_sdk_summary` runs the prebuilt tool when the toolchain carries one."""
+    action = env.expect.that_target(target).action_named("DartAnalyzerSdkSummary")
+    inputs = [f.basename for f in action.actual.inputs.to_list()]
+    env.expect.that_bool(any(["fake_prebuilt_analyzer_summary.aot" in b for b in inputs])).equals(True)
+
+def _analyze_uses_prebuilt_test_impl(env, target):
+    """Checks `DartAnalyze` runs the prebuilt tool in both summary and fallback modes."""
+    action = env.expect.that_target(target).action_named("DartAnalyze")
+    inputs = [f.basename for f in action.actual.inputs.to_list()]
+    env.expect.that_bool(any(["fake_prebuilt_analyzer_summary.aot" in b for b in inputs])).equals(True)
+
+def _summarize_uses_prebuilt_test_impl(env, target):
+    """Checks `DartAnalyzerSummary` runs the prebuilt tool."""
+    action = env.expect.that_target(target).action_named("DartAnalyzerSummary")
+    inputs = [f.basename for f in action.actual.inputs.to_list()]
+    env.expect.that_bool(any(["fake_prebuilt_analyzer_summary.aot" in b for b in inputs])).equals(True)
+
+def _prebuilt_set_includes_analyzer_summary_test_impl(env, target):
+    """Checks `//dart/private/tools:prebuilt_set` stages `analyzer_summary.aot`."""
+    basenames = [f.basename for f in target[DefaultInfo].files.to_list()]
+    env.expect.that_bool("analyzer_summary.aot" in basenames).equals(True)
+    env.expect.that_bool("tools.json" in basenames).equals(True)
+
+def _analyze_override_beats_prebuilt_test_impl(env, target):
+    """Checks `--//dart:analyzer_summary_tool=...` overrides the prebuilt hub tool."""
+    action = env.expect.that_target(target).action_named("DartAnalyze")
+    inputs = [f.basename for f in action.actual.inputs.to_list()]
+    env.expect.that_bool(any(["noop" in b for b in inputs])).equals(True)
+    env.expect.that_bool(any(["fake_prebuilt_analyzer_summary.aot" in b for b in inputs])).equals(False)
+
+def prebuilt_tools_test_suite(name):
+    """Declares unit and analysis tests for `PREBUILT_TOOLS` and `analyzer_summary` hub wiring.
+
+    Args:
+      name: Name prefix of the generated test targets and `test_suite`.
+    """
+    small_unittest_suite(
+        name + "_unit",
+        _prebuilt_tools_table_test,
+    )
+
+    fake_aot = name + "_fake_prebuilt_aot"
+    write_file(
+        name = fake_aot,
+        out = name + "_fake_prebuilt_analyzer_summary.aot",
+        content = ["fake prebuilt snapshot"],
+        tags = ["manual"],
+    )
+    fake_prebuilt = name + "_fake_prebuilt_tool"
+    prebuilt_dart_tool(
+        name = fake_prebuilt,
+        src = ":" + fake_aot,
+        compile_mode = "aot-snapshot",
+        sdk_version = TOOL_VERSIONS.keys()[0],
+        tags = ["manual"],
+    )
+    prebuilt_dart_tc = name + "_prebuilt_dart_toolchain"
+    dart_toolchain(
+        name = prebuilt_dart_tc,
+        analyze_files = "@dart_toolchains//sdk/default:analyze_files",
+        compile_files = "@dart_toolchains//sdk/default:compile_files",
+        dart = "@dart_toolchains//sdk/default:dart",
+        module_compiler = "@dart_toolchains//sdk/default:dart",
+        prebuilt_tools = {"analyzer_summary": ":" + fake_prebuilt},
+        runtime_files = "@dart_toolchains//sdk/default:runtime_files",
+        sdk_root = "@dart_toolchains//sdk/default:sdk_root",
+        tags = ["manual"],
+        version = TOOL_VERSIONS.keys()[0],
+    )
+    prebuilt_exec_tc = name + "_prebuilt_exec_toolchain"
+    native.toolchain(
+        name = prebuilt_exec_tc,
+        toolchain = ":" + prebuilt_dart_tc,
+        toolchain_type = "//dart:exec_tools_toolchain_type",
+    )
+    prebuilt_config = {
+        "//command_line_option:extra_toolchains": [str(Label(":" + prebuilt_exec_tc))],
+    }
+
+    analysis_test(
+        name = name + "_hub_source_fallback",
+        attr_values = {"size": "small"},
+        impl = _hub_resolves_to_source_test_impl,
+        target = "@rules_dart_tools//:analyzer_summary",
+    )
+    analysis_test(
+        name = name + "_hub_prebuilt",
+        attr_values = {"size": "small"},
+        config_settings = prebuilt_config,
+        impl = _hub_resolves_to_prebuilt_test_impl,
+        target = "@rules_dart_tools//:analyzer_summary",
+    )
+    analysis_test(
+        name = name + "_sdk_summary_prebuilt",
+        attr_values = {"size": "small"},
+        config_settings = prebuilt_config,
+        impl = _sdk_summary_uses_prebuilt_test_impl,
+        target = "//dart/private:analyzer_sdk_summary",
+    )
+    analysis_test(
+        name = name + "_summarize_prebuilt",
+        attr_values = {"size": "small"},
+        config_settings = dict(prebuilt_config, **{SUMMARIES_FLAG: True}),
+        impl = _summarize_uses_prebuilt_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/dep:dep",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_prebuilt_set_includes_analyzer_summary",
+        attr_values = {"size": "small"},
+        impl = _prebuilt_set_includes_analyzer_summary_test_impl,
+        target = "//dart/private/tools:prebuilt_set",
+    )
+    analysis_test(
+        name = name + "_analyze_summary_mode_prebuilt",
+        attr_values = {"size": "small"},
+        config_settings = dict(prebuilt_config, **{SUMMARIES_FLAG: True}),
+        impl = _analyze_uses_prebuilt_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_analyze_fallback_mode_prebuilt",
+        attr_values = {"size": "small"},
+        config_settings = dict(prebuilt_config, **{SUMMARIES_FLAG: False}),
+        impl = _analyze_uses_prebuilt_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_analyze_override_beats_prebuilt",
+        attr_values = {"size": "small"},
+        config_settings = dict(
+            prebuilt_config,
+            **{
+                SUMMARIES_FLAG: True,
+                _TOOL_FLAG: str(Label("//dart/private/tools:noop")),
+            }
+        ),
+        impl = _analyze_override_beats_prebuilt_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_analyze_fallback_override_beats_prebuilt",
+        attr_values = {"size": "small"},
+        config_settings = dict(
+            prebuilt_config,
+            **{
+                SUMMARIES_FLAG: False,
+                _TOOL_FLAG: str(Label("//dart/private/tools:noop")),
+            }
+        ),
+        impl = _analyze_override_beats_prebuilt_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+
+    native.test_suite(
+        name = name,
+        tests = [
+            ":" + name + "_unit",
+            ":" + name + "_hub_source_fallback",
+            ":" + name + "_hub_prebuilt",
+            ":" + name + "_sdk_summary_prebuilt",
+            ":" + name + "_summarize_prebuilt",
+            ":" + name + "_prebuilt_set_includes_analyzer_summary",
+            ":" + name + "_analyze_summary_mode_prebuilt",
+            ":" + name + "_analyze_fallback_mode_prebuilt",
+            ":" + name + "_analyze_override_beats_prebuilt",
+            ":" + name + "_analyze_fallback_override_beats_prebuilt",
+        ],
+    )

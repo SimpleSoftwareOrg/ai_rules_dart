@@ -317,7 +317,10 @@ dart_binary(
     modular_kernel = False,
     # Run by `dartaotruntime` on the raw snapshot (see `aot_tool.bzl`).
     snapshot_launcher = False,
-    visibility = ["//dart:__subpackages__"],
+    visibility = [
+        "//dart:__subpackages__",
+        "@rules_dart_tools//:__pkg__",
+    ],
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
@@ -1354,6 +1357,7 @@ dart_prebuilt_tool_set(
     # in //dart/pub/private:pub_scanner_repo.bzl.
     pub_scanner = "@dart_pub_scanner//:snapshot",
     tools = [
+        ":analyzer_summary",
         ":compile_wrapper",
         ":import_check",
         ":kernel_launcher",
