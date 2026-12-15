@@ -26,9 +26,13 @@ first() {
   binws mb "$T/r-lean" //bin:aot
 }
 binlife() { cd "$T/ma"; python3 "$HEAD/.optlab/binlife.py" "$T/ma" 15 auto jit aot exe_src; }
+rfdir() { # WS TARGET: the runfiles tree of //bin:TARGET's launcher
+  local b; b="$(cd "$T/$1" && bazel info bazel-bin 2>/dev/null)/bin"; ls -d "$b/$2".runfiles "$b/$2".*.runfiles 2>/dev/null | head -1
+  [ -n "$(ls -d "$b/$2".runfiles "$b/$2".*.runfiles 2>/dev/null | head -1)" ] || { echo "no runfiles tree for $2 in $b: $(ls "$b" | grep "^$2" | tr '\n' ' ')" >&2; return 1; }
+}
 launcher() {
   local v t d out; for v in ma mc; do for t in aot jit; do
-    d=$(find "$(cd "$T/$v" && bazel info output_path 2>/dev/null)" -type d -name "$t.sh.runfiles" | head -1)
+    d=$(rfdir "$v" "$t")
     echo "cd $d/_main && ${d%.runfiles}" > "$T/l-$v-$t"
     out=$(bash "$T/l-$v-$t"); echo "$v $t from the tree prints $out" | tee -a "$SUM"
     rm -rf "$T/mo-$v-$t"; mkdir -p "$T/mo-$v-$t"; cp "${d%.runfiles}" "$T/mo-$v-$t/$t.sh"; cp "${d%.runfiles}.runfiles_manifest" "$T/mo-$v-$t/$t.sh.runfiles_manifest"
@@ -39,7 +43,7 @@ launcher() {
 }
 lean() {
   local v d; for v in ma mb; do
-    d=$(find "$(cd "$T/$v" && bazel info output_path 2>/dev/null)" -type d -name 'aot.sh.runfiles' | head -1)
+    d=$(rfdir "$v" aot)
     echo "$v: runfiles of //bin:aot: $(find -L "$d" -type f | wc -l) files, $(du -shL "$d" | cut -f1)" | tee -a "$SUM"
     (cd "$T/$v"; echo "$v: bazel run //bin:aot prints: $(bazel run //bin:aot 2>/dev/null | tail -1)" | tee -a "$SUM")
   done
