@@ -354,7 +354,7 @@ jobs:
           MATRIX: ${{ needs.dedupe.outputs.matrix }}
           JOB_PREFIX: "macOS core ("
           # The last step of the Mac's own setup: a leg that fails up to there runs on hosted macOS instead.
-          READY_STEP: Configure Xcode again when it changed (Mac mini)
+          READY_STEP: Warm tree (Mac mini)
           # A leg takes under 5 minutes there (2026-12-14).
           START_LIMIT: 240
           LEG_LIMIT: 600
