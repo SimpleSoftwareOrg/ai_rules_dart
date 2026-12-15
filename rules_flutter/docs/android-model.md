@@ -414,6 +414,9 @@ Android projects in the host's Gradle build.
 - The code is compiled by the Java and Kotlin compilers of the Bazel workspace, not by Gradle's, so
   compiler-made names (lambda numbers, synthetic classes) can differ; R8 then names classes in
   another order. Given the same class files, R8's output here is byte for byte the stock one.
+- On Android Gradle plugin 8, resources are shrunk by R8 itself, as plugin 9 does by default; plugin 8
+  shrinks them in a pass of its own after R8 (`android.r8.optimizedResourceShrinking` is off there).
+  Both leave out the resources the code does not reach, so the two APKs can keep other unused ones.
 
 ## What is not built, and how it fails
 
@@ -485,27 +488,55 @@ bundle verifies as a jar signed with it. No key is checked in.
 
 The build's tools are compiled, in the pin's repository, against the libraries of the Android Gradle
 plugin the pin names, so an app is built with its own plugin's R8, aapt2, manifest merger and
-bundletool. Two versions are built and tested in this repository: 9.1.1, the oldest that Flutter
-3.50 accepts, and 9.3.1, the one its `flutter create` template names (`e2e/android_template` is that
-app, untouched). R8, D8, L8 and trace references are driven through the API R8 publishes
-(`R8Command`, `D8Command`, `L8Command`, `TraceReferencesCommand`), which holds from one version to
-the next. The resource compiler, the manifest merger, the R class writer, the baseline profile
-compiler and the dependency report are classes of the plugin itself, which a later version can change.
+bundletool. R8, D8, L8 and trace references are driven through the API R8 publishes (`R8Command`,
+`D8Command`, `L8Command`, `TraceReferencesCommand`), which holds from one version to the next. The
+resource compiler, the manifest merger, the R class writer, the baseline profile compiler and the
+dependency report are classes of the plugin itself, which a later version can change. The pin
+records how the plugin runs R8 where a Gradle property decides, by the plugin's own default: plugin 9
+reads keep rules strictly and shrinks resources in R8, plugin 8 does neither.
 
-The tools also compile against the libraries of plugin 8: the two things plugin 9's libraries have and
-plugin 8's lack (R8's `setEnableVerboseSyntheticNames`, the logger parameter of the resource parser's
-`parseResourceSourceSetDirectory`) are used when the libraries have them. `e2e/android_agp8` builds
-`tool_lib` against plugin 8.11.1's libraries (R8 8.11.18, manifest merger 31.11.1, bundletool 1.18.1)
-and runs the tools' test on them, as `e2e/android_template` runs it on 9.3.1's. That checks the tools,
-not a whole app build on plugin 8: the Flutter 3.50 tool itself refuses a plugin older than 9.1.1.
+The versions built and tested in this repository, per Flutter version:
 
-A pin with a plugin outside 9.1.1 to 9.3.1 is built all the same, and Bazel prints, when it reads the
-pin:
+| Flutter | Android Gradle plugin | Pin command |
+|---|---|---|
+| 3.50 | 9.1.1 (the oldest it accepts) to 9.3.1 (its template's, `e2e/android_template`) | `bazel run //:android_pin` |
+| 3.47 | 8.11.1 (the oldest it accepts), with Gradle 8.14 and Kotlin 2.2.20 (`e2e/android_agp8`); 9.1.1 (most e2e apps) | `bazel run //:android_pin` |
+| 3.44 | 9.0.1 (its template's, `e2e/oldest_line`) | `bazel run //:android_pin` |
+
+`e2e/android_agp8` is the project `flutter create` wrote with the plugin, Gradle and Kotlin versions
+changed and nothing else: it builds debug and release APKs and runs the debug app on the emulator.
+Plugin 8 on Flutter 3.47 needs nothing: the project of an older `flutter create`, at its versions,
+is pinned and built as it is (the Flutter tool warns that support for them ends soon).
+
+**Experimental, not supported: plugin 8 on Flutter 3.50.** It rests on a property internal to
+Flutter, which a later Flutter release can drop, and the pin warns for it. `e2e/android_agp812`
+(plugin 8.12.0, Gradle 9.0.0, Kotlin 2.2.20, Flutter 3.50.1) builds it in CI, as an early warning,
+pinned with:
+
+```
+bazel run //:android_pin -- -- -PskipDependencyChecks=true -Pflutter.internal.agpVersion=8.12.0
+```
+
+It needs two Gradle properties at the pin, and no file changes. The Gradle
+plugin of Flutter 3.50 stops a build below plugin 9.1.1, Gradle 9.3.1 and Kotlin 2.4.10;
+`-PskipDependencyChecks=true` is what `flutter build --android-skip-build-dependency-validation` sets.
+It is also compiled against plugin 9.1.1's API and fails to apply to a plugin 8 build (a
+`NoSuchMethodError` for `ApplicationExtension.getDefaultConfig()`), in a stock build as here;
+`-Pflutter.internal.agpVersion=<the app's plugin version>` compiles it against the app's plugin
+instead. That property is the Flutter Gradle plugin's own and internal: a later Flutter release can
+drop it. The pin then records Kotlin 2.4.10: the Kotlin Gradle plugin that Flutter's plugin brings
+wins over the app's 2.2.20. `--check` takes the same arguments
+(`bazel run //:android_pin -- --check -- -PskipDependencyChecks=true ...`). A build reads the pin
+alone and needs neither.
+
+A pin with a plugin outside the tested versions (8.11.1, and 9.0.1 to 9.3.1) is built all the same,
+and Bazel prints, when it reads the pin (8.12.0 too, which is experimental):
 
 ```
 android_model: //:android_model.json was pinned with Android Gradle plugin 9.4.0. The build tools of
-these rules are compiled against the libraries of the plugin the pin names, and are tested with 9.1.1
-to 9.3.1. It may just work; if `tool_lib` does not compile or a tool fails, this is the reason: ...
+these rules are compiled against the libraries of the plugin the pin names, and are tested with 8.11.1
+and 9.0.1 to 9.3.1. It may just work; if `tool_lib` does not compile or a tool fails, this is the
+reason: ...
 ```
 
 ## Hosts

@@ -35,7 +35,7 @@ rules call `flutter_sdk_line(version)`.
 | `framework_shader_dirs` | `material/shaders`, `widgets/shaders` | as 3.50 | `material/shaders` | `widgets/shaders` is new in 3.47 |
 | `assets_tool_api` | `api_3_50` | `api_3_47` | `api_3_47` | `TargetPlatform.fromName`, `writeBundle(platform:)` |
 | `test_bundle_native_assets_manifest` | yes | no | no | #192800 |
-| `android_gradle_plugin` (oldest the apps use, template) | 9.1.1, 9.3.1 | 9.1.0, 9.1.0 | 9.0.1, 9.0.1 | `templateAndroidGradlePluginVersion`; the floors stay stock's |
+| `android_gradle_plugin` (oldest the apps use, template) | 9.1.1, 9.3.1 | 8.11.1, 9.1.0 | 9.0.1, 9.0.1 | `templateAndroidGradlePluginVersion`; the floors stay stock's; plugin 8 is tested at 8.11.1 alone |
 
 A line is a release's `<major>.<minor>`: every patch, a custom release and a
 local SDK take their line's entry by the version they carry, and a version

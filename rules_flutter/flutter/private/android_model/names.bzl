@@ -11,29 +11,39 @@ def _numbers(version):
         out.append(int(part) if part.isdigit() else 0)
     return out
 
-# The Android Gradle plugin versions the build tools are built and tested with (e2e workspaces): from
-# the oldest to the newest of the supported Flutter lines' (`android_gradle_plugin` in
-# `sdk_lines.bzl`: the oldest an e2e app of the line uses, and the version its `flutter create`
-# template names). The tools are compiled against the libraries of the AGP the pin names: R8, D8, L8
-# and trace references through the API R8 publishes, which holds from one version to the next; the
-# resource compiler, the manifest merger, the R class writer and the baseline profile compiler through
-# AGP's own classes, which need not.
-AGP_TESTED = (
-    sorted([line.android_gradle_plugin[0] for line in FLUTTER_SDK_LINES.values()], key = _numbers)[0],
-    sorted([line.android_gradle_plugin[1] for line in FLUTTER_SDK_LINES.values()], key = _numbers)[-1],
-)
+def _tested_ranges():
+    by_major = {}
+    for line in FLUTTER_SDK_LINES.values():
+        for version in line.android_gradle_plugin:
+            major = _numbers(version)[0]
+            by_major[major] = sorted(by_major.get(major, []) + [version], key = _numbers)
+    return [(by_major[m][0], by_major[m][-1]) for m in sorted(by_major.keys())]
+
+# The Android Gradle plugin versions the build tools are built and tested with (e2e workspaces), as
+# one range per major version, oldest first: from the oldest to the newest version of that major that
+# the supported Flutter lines name (`android_gradle_plugin` in `sdk_lines.bzl`: the oldest an e2e app
+# of the line uses, and the version its `flutter create` template names). Per major, so that plugin 8
+# is tested only where an e2e app is (8.11.1), not up to the first 9. The tools are compiled against
+# the libraries of the AGP the pin names: R8, D8, L8 and trace references through the API R8
+# publishes, which holds from one version to the next; the resource compiler, the manifest merger, the
+# R class writer and the baseline profile compiler through AGP's own classes, which need not.
+AGP_TESTED = _tested_ranges()
 
 def agp_tested(version):
-    """Whether an Android Gradle plugin version is within the range the tools are tested with.
+    """Whether an Android Gradle plugin version is within a range the tools are tested with.
 
     Args:
       version: the version a pin records (`tools.agp`), for example `9.3.1` or `9.4.0-alpha02`.
 
     Returns:
-      True when it is at or above the first and at or below the last of `AGP_TESTED`.
+      True when it is at or above the first and at or below the last of one range of `AGP_TESTED`.
     """
     v = _numbers(version)
-    return _numbers(AGP_TESTED[0]) <= v and v <= _numbers(AGP_TESTED[1])
+    return len([r for r in AGP_TESTED if _numbers(r[0]) <= v and v <= _numbers(r[1])]) > 0
+
+def agp_tested_text():
+    """`AGP_TESTED` for a message, for example `8.11.1 and 9.0.1 to 9.3.1`."""
+    return " and ".join([lo if lo == hi else "%s to %s" % (lo, hi) for lo, hi in AGP_TESTED])
 
 def _san(s):
     out = []

@@ -230,6 +230,44 @@ def _reached(model, v):
         todo += _projects(model, q, "runtime") + _projects(model, q, "compile")
     return seen.keys()
 
+def _agp_major(model):
+    """The major version of the Android Gradle plugin the pin was written with; 9 when it is not known."""
+    major = ((model.get("tools") or {}).get("agp") or "9").split(".")[0]
+    return int(major) if major.isdigit() else 9
+
+def _registrant(text, model, v):
+    """The Android plugin registrant of one app variant, from the one the pin recorded.
+
+    The pin records the registrant `flutter pub get` wrote, which registers every plugin. The Flutter
+    Gradle plugin leaves a dev dependency's plugin (`integration_test`) out of the release build type,
+    and the Flutter tool writes that build's registrant without it; here, a plugin whose project the
+    variant does not build loses its block (`try { ... } catch ... { Log.e(TAG, "Error registering
+    plugin <name>, ...") }`), as its class would not compile. A plugin's Gradle project is `:<name>`.
+    """
+    reached = {q: True for q, _ in _reached(model, v)}
+    names = [k[1:] for k, p in model["projects"].items() if p["type"] != "application" and k not in reached]
+    if not names:
+        return text
+    marks = ["\"Error registering plugin %s, " % n for n in names]
+    lines = text.split("\n")
+    out = []
+    block = None
+    for line in lines:
+        if block == None and line == "    try {":
+            block = [line]
+        elif block != None:
+            block.append(line)
+            if line == "    }":
+                body = "\n".join(block)
+                if not [m for m in marks if m in body]:
+                    out.extend(block)
+                block = None
+        else:
+            out.append(line)
+    if block != None:
+        out.extend(block)
+    return "\n".join(out)
+
 def _hub_input(model, path):
     """Whether a pin input (a path relative to the app) lies in a library project of the app's tree."""
     for p in model["projects"].values():
@@ -1002,7 +1040,11 @@ def android_model_app(
         if not f.startswith("text:") and _path(f, True, info) == None:
             problems.append("project %s: the shrinker rules file %s is outside the app" % (app_path, f))
     r8_flags = p.get("r8") or {}
-    if shrink_resources and r8_flags.get("optimized_resource_shrinking") == False:
+
+    # Resources are shrunk by R8 itself, plugin 9's default. Plugin 8 shrinks them in a pass of its
+    # own after R8 unless the property says otherwise; its app is shrunk the plugin 9 way here (see
+    # docs/android-model.md, "What a release build has that differs from the stock one").
+    if shrink_resources and r8_flags.get("optimized_resource_shrinking") == False and _agp_major(model) >= 9:
         problems.append("project %s: android.r8.optimizedResourceShrinking=false (resources are shrunk by R8 itself, AGP's default)" % app_path)
     message = _problems_message(problems, info["pin_command"])
     if message:
@@ -1187,9 +1229,12 @@ def android_model_app(
     )
 
     # The app's own code. The plugin registrant is the one the Flutter tool wrote when the model was
-    # pinned; a copy in the source tree (not checked in by a stock project) is left out.
+    # pinned, without the plugins this variant does not build (`_registrant`); a copy in the source
+    # tree (not checked in by a stock project) is left out.
     generated = []
     for rel, text in (model.get("generated_sources") or {}).items():
+        if rel.endswith("/GeneratedPluginRegistrant.java"):
+            text = _registrant(text, model, v)
         gen = "%s_src_%d" % (name, len(generated))
         write_file(name = gen, out = "%s_gen/%s" % (name, rel), content = text.split("\n"))
         generated.append(":" + gen)

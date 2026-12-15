@@ -14,7 +14,7 @@ holds the plugin sources (the pub archives, by the hash pub recorded) and the ge
 load("@rules_dart//dart/pub:yaml.bzl", "yaml_to_json")
 load("//flutter/private:download.bzl", "pinned_download", "pinned_download_and_extract")
 load(":maven.bzl", "maven_urls", "unavailable", "workspace_urls")
-load(":names.bzl", "AGP_TESTED", "SCHEMA", "agp_tested", "artifact_repo")
+load(":names.bzl", "SCHEMA", "agp_tested", "agp_tested_text", "artifact_repo")
 
 # Without a usable pin, or without the Android SDK the pin needs, the hub still loads: so that
 # `bazel run //:android_pin` can run in the package that calls `flutter_android_app`, and so that the
@@ -199,9 +199,9 @@ def _hub_impl(ctx):
     if agp and not agp_tested(agp):
         # buildifier: disable=print
         print(("android_model: %s was pinned with Android Gradle plugin %s. The build tools of these rules are compiled against " +
-               "the libraries of the plugin the pin names, and are tested with %s to %s. It may just work; if `tool_lib` does not " +
+               "the libraries of the plugin the pin names, and are tested with %s. It may just work; if `tool_lib` does not " +
                "compile or a tool fails, this is the reason: use a version in that range, or a release of these rules that names yours.") %
-              (_shown(ctx.attr.model), agp, AGP_TESTED[0], AGP_TESTED[1]))
+              (_shown(ctx.attr.model), agp, agp_tested_text()))
 
     # Without the SDK, or without a package the pin needs, only the Android targets are refused (when
     # they are built): the package that loads defs.bzl also holds the app's web, iOS and test targets.
