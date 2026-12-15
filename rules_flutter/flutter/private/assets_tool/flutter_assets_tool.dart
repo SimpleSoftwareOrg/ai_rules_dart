@@ -132,6 +132,8 @@ ArgParser get _parser => ArgParser()
   ..addFlag('use-local-canvaskit')
   ..addFlag('verbose');
 
+final Stopwatch _optlabClock = Stopwatch()..start();
+void _optlab(String phase) => io.stderr.writeln('optlab-phase $phase ${_optlabClock.elapsedMilliseconds}');
 Future<void> main(List<String> argv) async {
   if (argv.isEmpty ||
       !const <String>{'assets', 'web', 'gen-l10n'}.contains(argv.first)) {
@@ -307,6 +309,7 @@ Future<int> _run(String command, ArgResults args) async {
       // first, or the failure to delete hides why the action failed.
       fs.currentDirectory = _execRoot;
       scratch.deleteSync(recursive: true);
+      _optlab('scratch-deleted');
     }
   }
 }
@@ -787,6 +790,7 @@ Future<void> _web(Environment environment, ArgResults args) async {
       'one; list its files in pubspec_srcs.',
     );
   }
+  _optlab('web-start');
   _placeAppDill(environment, args);
   for (final String path in args.multiOption('web-build').map(_abs)) {
     final FileSystemEntity entity = fs.isDirectorySync(path)
@@ -834,19 +838,25 @@ Future<void> _web(Environment environment, ArgResults args) async {
         WasmCompilerConfig(sourceMaps: sourceMaps, dryRun: true),
     ],
   ];
+  _optlab('copied-web-build');
   final bundle = WebReleaseBundle(compileConfigs, const NoOpAnalytics());
   // In the order the build system runs them: the release bundle and the
   // templated files, then the built-in assets, then the service worker,
   // which hashes everything before it.
   await bundle.build(environment);
+  _optlab('release-bundle');
   await bundle.templatedFilesTarget.build(environment);
+  _optlab('templated');
   await WebBuiltInAssets(fs).build(environment);
+  _optlab('built-in-assets');
   _pinServiceWorkerVersion(environment);
+  _optlab('pin-sw-version');
   await WebServiceWorker(
     fs,
     compileConfigs,
     const NoOpAnalytics(),
   ).build(environment);
+  _optlab('service-worker');
   final String? devBootstrap = args.option('dev-bootstrap');
   if (devBootstrap != null) {
     _writeDevBootstrap(environment, args, fs.file(_abs(devBootstrap)));
