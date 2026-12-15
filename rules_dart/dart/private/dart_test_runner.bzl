@@ -267,6 +267,11 @@ def dart_test_runner_snapshot_impl(ctx):
     args.add("--")
     args.add("runner.dill")
     args.add("--precompiled=precompiled")
+    # The flags every test run passes (`suiteCommand` in test_runner.dart), so
+    # the snapshot holds the code of the reporters and the timeout a test takes.
+    args.add("--reporter=expanded")
+    args.add("--timeout=300s")
+    args.add("--file-reporter=json:training_report.json")
     args.add(training.test_path)
     ctx.actions.run(
         executable = exec_sdk.dart,
