@@ -7,7 +7,8 @@ F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; export ARMS="base b1 pre" GROUPS
 arm base; arm b1 b1; arm pre
 build_tool base
 gzip -k9 "$TOOLS/base.aot"; say "analyzer_summary.aot: $(stat -c %s "$TOOLS/base.aot") bytes, gzip $(stat -c %s "$TOOLS/base.aot.gz")"
-V=$(cat "$(cd "$BASE/rules_dart" && bazel info output_base 2>/dev/null)"/external/*dart*sdk*linux*x64*/version 2>/dev/null | sort | uniq -c | sort -rn | awk 'NR==1{print $2}'); say "SDK $V"
+OB=$(cd "$BASE/rules_dart" && bazel info output_base 2>/dev/null); V=$(cat "$OB"/external/*dart_linux-x64*/version 2>/dev/null | head -1 || true); say "SDK $V"
+[ -n "$V" ] || { ls "$OB/external" | grep -i dart | head; exit 1; }
 (cd "$BASE/rules_dart" && bazel shutdown)
 T="$GITHUB_WORKSPACE/arm-pre/rules_dart/dart/private/tools"; mkdir -p "$T/prebuilt_aot"; cp "$TOOLS/base.aot" "$T/prebuilt_aot/analyzer_summary.aot"
 python3 - "$T/BUILD.bazel" "$V" <<'PY'
