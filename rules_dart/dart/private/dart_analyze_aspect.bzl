@@ -273,7 +273,7 @@ def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline):
         outputs = [stamp, staged.dir],
         mnemonic = "DartAnalyze",
         progress_message = "Analyzing Dart sources of %{label}",
-        env = writable_home_env(dart_sdk_info.dart, stamp),
+        env = writable_home_env(dart_sdk_info.dart),
         toolchain = _TOOLCHAIN,
     )
     return stamp
@@ -578,7 +578,7 @@ def _format(ctx, name, layout, own_paths, language_version):
     # toolchain SDK's `<major>.<minor>`, said out loud so neither the vendored
     # formatter's `latestLanguageVersion` nor a staged config can answer instead.
     args.add("--language-version", mode.language_version)
-    env = writable_home_env(dart_sdk_info.dart, stamp)
+    env = writable_home_env(dart_sdk_info.dart)
     ctx.actions.run(
         executable = dart_sdk_info.dart,
         arguments = [ctx.executable._format_tool.path, args],
@@ -742,7 +742,7 @@ def _analyze_fix_outputs(ctx, name, layout, own_paths, sdk_inputs, dart_sdk_info
         outputs = [fixes, manifest, scratch, staged.dir],
         mnemonic = "DartFix",
         progress_message = "Computing Dart fixes for %{label}",
-        env = writable_home_env(dart_sdk_info.dart, manifest),
+        env = writable_home_env(dart_sdk_info.dart),
         toolchain = _TOOLCHAIN,
     )
     return fixes, manifest

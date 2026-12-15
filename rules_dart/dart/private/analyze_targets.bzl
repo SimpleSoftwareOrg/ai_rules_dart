@@ -213,7 +213,7 @@ def _run_baseline_tool(ctx, dart_sdk_info, config_label, baseline, out, args, ac
         outputs = [out],
         mnemonic = action.mnemonic,
         progress_message = action.progress_message,
-        env = writable_home_env(dart_sdk_info.dart, out),
+        env = writable_home_env(dart_sdk_info.dart),
         toolchain = _TOOLCHAIN,
     )
 

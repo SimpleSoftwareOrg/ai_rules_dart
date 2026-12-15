@@ -157,7 +157,7 @@ def _kernel_run_wrapper(ctx, dart_sdk_info, st, tools, args, outputs, gen_snapsh
         outputs = outputs,
         mnemonic = "DartKernel",
         progress_message = "Compiling Dart kernel %s" % ctx.label,
-        env = writable_home_env(dart_sdk_info.dart, outputs[0]),
+        env = writable_home_env(dart_sdk_info.dart),
         toolchain = st.toolchain_type,
     )
 
@@ -173,7 +173,7 @@ def _kernel_run_direct(ctx, dart_sdk_info, tools, args, direct, outputs, toolcha
         outputs = outputs,
         mnemonic = "DartKernel",
         progress_message = "Compiling Dart kernel %s" % ctx.label,
-        env = writable_home_env(dart_sdk_info.dart, outputs[0]),
+        env = writable_home_env(dart_sdk_info.dart),
         toolchain = toolchain_type,
     )
 

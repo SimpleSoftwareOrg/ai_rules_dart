@@ -141,7 +141,7 @@ def _dart_web_compile(ctx, compile_mode):
     # the sandbox's `file:///` working directory into the source maps.
     args.add("%s:///src/%s" % (STABLE_SCHEME, ctx.file.main.short_path))
 
-    env = writable_home_env(dart_sdk_info.dart, output)
+    env = writable_home_env(dart_sdk_info.dart)
 
     ctx.actions.run(
         executable = copy_tc.dart,

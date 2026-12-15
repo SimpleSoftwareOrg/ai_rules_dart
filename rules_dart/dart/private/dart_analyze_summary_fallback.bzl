@@ -92,7 +92,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
         outputs = [stamp, staged.dir],
         mnemonic = mnemonic,
         progress_message = "Analyzing Dart sources of %{label} against summaries",
-        env = writable_home_env(dart_sdk_info.dart, stamp),
+        env = writable_home_env(dart_sdk_info.dart),
         execution_requirements = {
             "supports-workers": "1",
             "requires-worker-protocol": "proto",

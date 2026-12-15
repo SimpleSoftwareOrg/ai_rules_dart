@@ -487,7 +487,7 @@ def _analyzer_sdk_summary_impl(ctx):
         outputs = [summary],
         mnemonic = "DartAnalyzerSdkSummary",
         progress_message = "Summarizing the Dart SDK for analysis",
-        env = writable_home_env(dart_sdk_info.dart, summary),
+        env = writable_home_env(dart_sdk_info.dart),
         toolchain = _TOOLCHAIN,
     )
     return [DefaultInfo(files = depset([summary]))]
@@ -739,7 +739,7 @@ def _build_embedder_sdk_summary(ctx, info, files, embedder_yaml):
         outputs = [embedder_sdk],
         mnemonic = "DartAnalyzerSdkSummary",
         progress_message = "Summarizing Dart embedder SDK %{label}",
-        env = writable_home_env(dart_sdk_info.dart, embedder_sdk),
+        env = writable_home_env(dart_sdk_info.dart),
         toolchain = _TOOLCHAIN,
     )
     return embedder_sdk
@@ -1169,7 +1169,7 @@ def _summary_run_action(ctx, info, own_records, action, closure):
         unused_inputs_list = unused_inputs,
         mnemonic = analysis_mnemonic("DartAnalyzerSummary", len(action.srcs)),
         progress_message = "Summarizing Dart library %{label}",
-        env = writable_home_env(dart_sdk_info.dart, summary),
+        env = writable_home_env(dart_sdk_info.dart),
         # Singleplex: the analyzer worker serves one request at a time, keeps process-wide
         # state (registered lint rules, context-collection counters) and splits its summary
         # cache budget across the singleplex pool, so it cannot answer concurrent requests.

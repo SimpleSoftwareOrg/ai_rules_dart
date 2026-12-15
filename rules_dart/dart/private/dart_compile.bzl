@@ -256,7 +256,7 @@ def _jit_snapshot_action(ctx, dart_sdk_info, st, main):
         outputs = [output],
         mnemonic = "DartJitSnapshot",
         progress_message = "Compiling Dart jit-snapshot %s" % ctx.label,
-        env = writable_home_env(dart_bin, output),
+        env = writable_home_env(dart_bin),
         # With the fallback allowed the trained bytes may be this host's
         # private-scratch ones, so the action must never reach a shared cache.
         # Without it no dict is built and the action is as before.
@@ -471,7 +471,7 @@ def _compile_aot_wrapper(ctx, dart_sdk_info, st, compile_main, compile_main_path
         outputs = outputs,
         mnemonic = "DartCompile",
         progress_message = "Compiling Dart %s %s" % (st.compile_mode, ctx.label),
-        env = writable_home_env(dart_bin, st.output),
+        env = writable_home_env(dart_bin),
         toolchain = st.toolchain_type,
     )
     return True
@@ -495,7 +495,7 @@ def _compile_dart_compile(ctx, dart_sdk_info, st, compile_main, compile_main_pat
     args.add("-o", st.output)
     args.add(compile_main_path if compile_main_path != None else compile_main)
 
-    env = writable_home_env(dart_bin, st.output)
+    env = writable_home_env(dart_bin)
 
     direct_inputs = [compile_main] + compile_srcs
     if st.cross_gen_snapshot != None and st.compile_mode in ("exe", "aot-snapshot"):

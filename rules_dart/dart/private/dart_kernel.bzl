@@ -1209,7 +1209,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         unused_inputs_list = unused_inputs_list,
         mnemonic = mnemonic,
         progress_message = "Compiling Dart kernel module %s" % outputs.output.short_path,
-        env = writable_home_env(tools.dartaotruntime, outputs.output),
+        env = writable_home_env(tools.dartaotruntime),
         # Not multiplexed: the front end compiles one module at a time, so Bazel
         # runs as many worker processes as `--worker_max_instances` allows, each
         # with its own loaded platform and outlines.
@@ -1313,7 +1313,7 @@ def kernel_link_action(
         outputs = outputs,
         mnemonic = "DartKernelLink",
         progress_message = "Linking Dart kernel %s" % ctx.label,
-        env = writable_home_env(exec_sdk.dart if exec_sdk != None else executable, output),
+        env = writable_home_env(exec_sdk.dart if exec_sdk != None else executable),
         # Singleplex on purpose: `kernel_link` serves one request at a time and keeps its
         # manifest and `.dill` caches unsynchronized, so it cannot answer concurrent requests.
         execution_requirements = {

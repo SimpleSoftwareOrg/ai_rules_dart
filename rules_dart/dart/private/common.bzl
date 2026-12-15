@@ -550,14 +550,14 @@ def sdk_dartvm(dart_sdk_info):
             return f
     return None
 
-def writable_home_env(dart, beside = None):
+def writable_home_env(dart):
     """The environment an SDK build action sets so it never uses a shared home.
 
     The `dart` CLI and analysis server write state under the user's home
     directory (`.dart-tool`, `.dart`, `.dartServer`). Clearing `HOME` (and
     `USERPROFILE` / `LOCALAPPDATA` on Windows) in the action environment
     prevents any process from falling back to a shared host or package
-    directory (`~`, `/tmp`, `beside.dirname`), while keeping `env` identical
+    directory (`~`, `/tmp`), while keeping `env` identical
     across every action of a mnemonic and configuration so persistent workers
     share a single worker key. Each runner creates its own private directory
     under the system temp directory at run time for the SDK subprocesses it
@@ -565,12 +565,10 @@ def writable_home_env(dart, beside = None):
 
     Args:
       dart: The SDK's `dart` File, whose basename identifies the platform.
-      beside: Unused; retained for caller compatibility.
 
     Returns:
       A dict for `ctx.actions.run(env = ...)`.
     """
-    _ = beside
     if dart.basename.endswith(".exe"):
         return {"USERPROFILE": "", "LOCALAPPDATA": ""}
     return {"HOME": ""}
