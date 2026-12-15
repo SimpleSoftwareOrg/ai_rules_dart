@@ -5,9 +5,6 @@ which files, names, attributes and flags are public, how a name goes away, and w
 before you depend on a name or plan an upgrade. Versions of Flutter, Dart, Bazel and Xcode are a separate page
 (`docs/SUPPORT.md`, issue #433).
 
-Status: a proposal until the owner approves the numbers below (2 minor releases, 90 days, 2.0.0) and the experimental
-list (issue #432).
-
 ## What is public
 
 The public API is every name in [public-api.md](public-api.md). That list is made from the code by
@@ -23,6 +20,8 @@ that test until the list says the same. The rule it applies:
   runnable targets (`bazel run @rules_dart//dart`, `bazel run @rules_flutter//flutter:pub`,
   `bazel run @rules_flutter//tools/flutter_dev`, `bazel run @rules_dart//dart/pub/plan`), `bzl_library` targets and
   exported files.
+- **Build features**: the features a rule reads, which you turn on or off with `--features` or
+  `package(features = ...)`, such as `dart_layering_check` and `analyze_size`.
 - **Gazelle**: the directives of the Dart Gazelle plugin, and the plugin's label `@rules_dart//gazelle/dart`, which
   stays in `rules_dart` for all of 1.x (`rules_dart/docs/adr/0007-gazelle-plugin-in-the-core-module.md`).
 - **Made when a repository is fetched**, so not in the list but public all the same: the macros of a pin's repository
@@ -186,12 +185,15 @@ changes.
 ## Changes pending in open pull requests
 
 [public_api_notes.json](public_api_notes.json) marks the entries of public-api.md that an open pull request removes,
-deprecates or adds (#961, #956, #957, #965, #964, #920, #918, #930, #946, #948, and issue #921). These changes are not
-in that list, because the test cannot read them:
+deprecates or adds (#961, #956, #957, #965, #964, #920, #918, #930, #946, #948, and issue #921). One change is not in
+that list, because the test cannot read it:
 
 - #958 adds the target `<app>_crashlytics_id` of `flutter_android_app` (an Android release with the Crashlytics Gradle
   plugin).
-- #965 adds the feature `flutter_registrant_check` (`--features=-flutter_registrant_check` turns the check off).
+
+Targets that a macro makes beside the one you name (this one, `<name>_debug_info`, `<name>_obfuscation_map`) are
+listed here by hand for now. A follow-up gives each public macro a `Targets:` section in its docstring, which the test
+can then read.
 
 ## How a change to the API is made
 

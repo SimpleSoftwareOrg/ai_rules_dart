@@ -15,6 +15,9 @@ hand and never falls behind:
   passes `**kwargs` to; for a provider: its fields;
 - every target of a public package with `//visibility:public` (flags, config
   settings, toolchain types, runnable targets, `exports_files`);
+- the build features a rule reads (`"name" in ctx.features` or
+  `ctx.disabled_features`, also through a constant), which a user turns on or
+  off with `--features` or `package(features = ...)`;
 - the Gazelle directives of the Dart Gazelle plugin.
 
 A name, attribute or field whose doc text starts with "Experimental",
@@ -633,6 +636,43 @@ def gazelle_directives(tree):
     return [Entry("gazelle:" + n, "`# gazelle:%s`" % n) for n in sorted(names)]
 
 
+# Folders whose rules are tests or fixtures: a feature they read is not one users set.
+TEST_DIRS = {"tests", "test", "testdata", "e2e", "example", "examples", "references"}
+
+
+def _is_feature_set(node):
+    """Whether an expression is `<x>.features`, `<x>.disabled_features` or `getattr(<x>, "features", ...)`."""
+    if isinstance(node, ast.Attribute):
+        return node.attr in ("features", "disabled_features")
+    if isinstance(node, ast.Call) and call_name(node) == "getattr" and len(node.args) >= 2:
+        name = node.args[1]
+        return isinstance(name, ast.Constant) and name.value in ("features", "disabled_features")
+    return False
+
+
+def build_features(tree, resolver, module):
+    """The build features the rules of a module read, from every .bzl file outside tests and tools."""
+    found = set()
+    for path in sorted(tree.files):
+        parts = path.split("/")
+        if parts[0] != module or not path.endswith(".bzl") or any(p in TEST_DIRS for p in parts[1:-1]):
+            continue
+        if len(parts) > 2 and parts[1] in MODULE_ONLY:
+            continue
+        for node in ast.walk(tree.parse(path)):
+            if not isinstance(node, ast.Compare) or len(node.ops) != 1 or not isinstance(node.ops[0], (ast.In, ast.NotIn)):
+                continue
+            if not _is_feature_set(node.comparators[0]):
+                continue
+            _, value = resolver.resolve_expr(path, node.left)
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                found.add(value.value)
+    return [
+        Entry("feature:" + f, "`%s` (feature: `--features=%s` turns it on, `--features=-%s` off)" % (f, f, f))
+        for f in sorted(found)
+    ]
+
+
 def collect(tree):
     """{module: [(heading, [entries])]} of the whole public API."""
     resolver = Resolver(tree)
@@ -655,6 +695,7 @@ def collect(tree):
         for path in builds:
             targets.extend(package_targets(tree, path))
         sections.append(("Public targets (flags, settings, toolchain types, tools, files)", targets))
+        sections.append(("Build features", build_features(tree, resolver, module)))
         if module == "rules_dart":
             sections.append(("Gazelle directives", gazelle_directives(tree)))
         result[module] = sections
@@ -745,8 +786,9 @@ until it updates this file, so the diff of this file is the API change of the pu
   API-STABILITY.md for what each one allows.
 - **pending**: an open pull request changes the entry ([`public_api_notes.json`](public_api_notes.json)).
 - Attributes, parameters and fields starting with `_` are not listed: they are not public.
-- Not listed, because they are made when a repository is fetched: the rules of a pin's repository (such as
-  `flutter_android_app` in `@android_model//:defs.bzl`) and the targets of the pub hubs. API-STABILITY.md lists them.
+- Not listed, because they are made when a repository is fetched or by a macro: the rules of a pin's repository (such
+  as `flutter_android_app` in `@android_model//:defs.bzl`), the targets of the pub hubs, and the targets a macro makes
+  beside the one you name (such as `<name>_debug_info`). API-STABILITY.md lists them.
 """
 
 
@@ -842,6 +884,14 @@ class ParserTest(unittest.TestCase):
             'Info = provider(doc = "Info.", fields = {"a": "Deprecated. Old.", "b": "New."})\n'
         ),
         "rules_dart/dart/private/hidden.bzl": 'visibility("public")\nx = 1\n',
+        "rules_dart/dart/private/check.bzl": (
+            'CHECK = "dart_check"\n'
+            "def _impl(ctx):\n"
+            "    if CHECK in ctx.disabled_features or \"dart_size\" in getattr(ctx, \"features\", []):\n"
+            "        return []\n"
+            '    return "unrelated" in ctx.attr.names\n'
+        ),
+        "rules_dart/dart/tests/fixture.bzl": 'def _impl(ctx):\n    return "test_only" in ctx.features\n',
         "rules_dart/dart/tests/BUILD.bazel": 'bool_flag(name = "t", visibility = ["//visibility:public"])\n',
         "rules_dart/gazelle/dart/language.go": (
             'const splitDirective = "dart_split"\n'
@@ -876,6 +926,10 @@ class ParserTest(unittest.TestCase):
         self.assertNotIn("dart/tests:t", text)
         self.assertIn("- `# gazelle:dart_package_name`", text)
         self.assertIn("- `# gazelle:dart_split`", text)
+        self.assertIn("- `dart_check` (feature:", text)
+        self.assertIn("- `dart_size` (feature:", text)
+        self.assertNotIn("unrelated", text)
+        self.assertNotIn("test_only", text)
 
     def test_notes_must_match_the_list(self):
         api = self.api()

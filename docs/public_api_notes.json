@@ -475,6 +475,12 @@
       "note": "prints a beta notice for Windows and Linux apps (#445)"
     },
     {
+      "id": "feature:flutter_registrant_check",
+      "kind": "add",
+      "by": "#965",
+      "note": "prints a beta notice for Windows and Linux apps (#445)"
+    },
+    {
       "id": "@rules_flutter//flutter:defs.bzl%flutter_native_library.binding_contract",
       "kind": "deprecate",
       "by": "issue #921",

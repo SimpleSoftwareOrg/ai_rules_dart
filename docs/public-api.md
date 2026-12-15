@@ -10,8 +10,9 @@ until it updates this file, so the diff of this file is the API change of the pu
   API-STABILITY.md for what each one allows.
 - **pending**: an open pull request changes the entry ([`public_api_notes.json`](public_api_notes.json)).
 - Attributes, parameters and fields starting with `_` are not listed: they are not public.
-- Not listed, because they are made when a repository is fetched: the rules of a pin's repository (such as
-  `flutter_android_app` in `@android_model//:defs.bzl`) and the targets of the pub hubs. API-STABILITY.md lists them.
+- Not listed, because they are made when a repository is fetched or by a macro: the rules of a pin's repository (such
+  as `flutter_android_app` in `@android_model//:defs.bzl`), the targets of the pub hubs, and the targets a macro makes
+  beside the one you name (such as `<name>_debug_info`). API-STABILITY.md lists them.
 
 ## rules_dart
 
@@ -1211,6 +1212,10 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart/pub/plan:defs` (bzl_library)
 - `@rules_dart//dart/runfiles:runfiles` (dart_library)
 - `@rules_dart//gazelle/dart:dart` (go_library)
+
+### Build features
+
+- `dart_layering_check` (feature: `--features=dart_layering_check` turns it on, `--features=-dart_layering_check` off)
 
 ### Gazelle directives
 
@@ -2512,6 +2517,11 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//tools/flutter_dev:flutter_dev` (dart_binary)
 - `@rules_flutter//tools/swiftpm_pin:swiftpm_pin` (dart_binary)
 
+### Build features
+
+- `analyze_size` (feature: `--features=analyze_size` turns it on, `--features=-analyze_size` off)
+- `dart_layering_check` (feature: `--features=dart_layering_check` turns it on, `--features=-dart_layering_check` off)
+
 ## Pending additions
 
 Entries an open pull request adds; each leaves this section when it merges.
@@ -2532,4 +2542,5 @@ Entries an open pull request adds; each leaves this section when it merges.
 - `@rules_flutter//flutter:providers.bzl%FlutterApplicationInfo.target_cpu` (#930: completes FlutterApplicationInfo and adds the build name and number flags (#402))
 - `@rules_flutter//flutter:providers.bzl%FlutterApplicationInfo.target_os` (#930: completes FlutterApplicationInfo and adds the build name and number flags (#402))
 - `@rules_flutter//flutter:providers.bzl%FlutterApplicationInfo.version_file` (#930: completes FlutterApplicationInfo and adds the build name and number flags (#402))
+- `feature:flutter_registrant_check` (#965: prints a beta notice for Windows and Linux apps (#445))
 - `gazelle:dart_per_directory` (#964: writes one BUILD file per Dart package with Gazelle (#396))
