@@ -191,18 +191,31 @@ If one of these is different, turn it off (`gh variable set AUTO_RELEASE_ENABLED
 ## Where CI runs
 
 Two repository variables, unset by default (hosted runners), send a few Linux jobs to the self-hosted Xeon runners
-(`ops/ci-runner/README.md` lists the jobs): `CI_LINUX_RUNNER=xeon` for the Full workflows' `coverage` and
-`flake-sweep-nightly`, which a release's gate reads, and `CI_PR_RUNNER=xeon` for two Dart jobs (`test` shard 1 and
+(`ops/ci-runner/README.md` lists the jobs): `CI_LINUX_RUNNER=xeon` for the Full workflows' `coverage`, which a
+release's gate reads, and the nightly `flake-sweep-nightly`, and `CI_PR_RUNNER=xeon` for two Dart jobs (`test` shard 1 and
 `e2e-floor` shard 3) and the two Flutter Android legs (`integration_android`, `gradle models 1`) of same-repository
 pull requests. Fork pull requests never run there. If the Xeons are down, release runs queue: `gh variable set
 CI_LINUX_RUNNER --body hosted` (or `gh variable delete CI_LINUX_RUNNER`) and re-run the queued jobs. A cold run on a Xeon
 uses no remote cache, but it does read the downloads that the host keeps.
 
-The Dart `flake-sweep` (two runs of every test) runs on pushes to main, not on pull requests: in two weeks of pull
-request runs it never failed while the test shards were green, and it was the longest job. A new flake shows within
-hours of the merge, and the nightly and tag `flake-sweep-nightly` (ten runs) is the one a release's gate reads. To
-sweep a branch before merging: `gh workflow run dart-ci.yaml --ref <branch> -f flake_sweep=true` (this runs the whole
-Dart CI on the branch, hosted runners, not just the sweep).
+The Dart flake sweeps run every test again and again to find one that fails only now and then, or that comes too close
+to its timeout: `flake-sweep` in Dart CI twice on each push to main, and `flake-sweep-nightly` in Dart Full ten times
+a night, the cases in random order, with the timing rules (a p95 over half of the test's timeout, or over 120 s
+without shards). Neither runs on pull requests: in two weeks of pull request runs the sweep never failed while the
+test shards were green, and it was the longest job. To sweep a branch before merging:
+`gh workflow run dart-ci.yaml --ref <branch> -f flake_sweep=true` (this runs the whole Dart CI on the branch, hosted
+runners, not just the sweep).
+
+The sweeps report and never block a release (owner decision 2026-12-15). Each is `continue-on-error`, and the
+`conclusion` of Dart CI, which needs the push sweep only to verify it when the selection leaves it out, passes over its
+result; so a red sweep fails neither its run nor anything that reads the run: the release gate,
+`auto_release.sh` and the merge checks see the test jobs only, and a flake or a timeout in one of those still fails
+it. The sweep's own job stays red, and `flake-sweep-report.yaml` opens an issue per test label (label `flake-sweep`,
+title "Flake sweep: <label>") with the rule it tripped and the end of the log of the run that failed, or of the
+slowest; a later red sweep of the same label comments there. A sweep job that fails without naming a test (a
+timeout, a build failure) gets an issue "Flake sweep: the job <job> left no report". Close the issue when the test is
+fixed. Release runs
+on a tag do not run the nightly sweep, since nothing there waits for it.
 
 ## Before the first tag
 

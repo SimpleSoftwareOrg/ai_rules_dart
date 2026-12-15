@@ -147,7 +147,7 @@ request workflows only; the other for the Full workflows.
 
 | Variable | Routes (to `self-hosted, linux, x64, aird-xeon`) | When |
 |---|---|---|
-| `CI_LINUX_RUNNER` | `dart-full.yaml`: `coverage`, `flake-sweep-nightly` | push to main, nightly, dispatch, release gate (never a fork pull request) |
+| `CI_LINUX_RUNNER` | `dart-full.yaml`: `coverage`, and `flake-sweep-nightly` (nightly and dispatch only, never on a tag: the gate does not read it) | push to main, nightly, dispatch, release gate (never a fork pull request) |
 | `CI_LINUX_RUNNER` | `flutter-full.yaml`: `e2e-linux-nightly` (android_example) | same as above |
 | `CI_PR_RUNNER` | `dart-ci.yaml`: `test (ubuntu-latest, shard 1)` and `shard 2`, `e2e-floor (shard 3)`, `flake-sweep` (same expression, runs on pushes to main only, hosted); `flutter-ci.yaml`: none (the `E2E Linux Android` legs run hosted) | same-repository pull requests only |
 
