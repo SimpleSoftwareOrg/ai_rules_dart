@@ -14,9 +14,9 @@ name: Real apps
 # actions/cache). The build jobs have `contents: read`, no secret, and upload only their report (a
 # small JSON file, read as data by the issues job).
 #
-# Runner budget: every job queues on an existing group of the nightly full runs (rb-full-2 on Linux,
-# rb-mac-dart-full on macOS), so the totals of runner-budget.sh do not change; the Linux jobs of
-# the gate run one after the other.
+# Runner budget: two groups of the gate's own, one slot each, hosted runners only: rb-misc-real-apps
+# for every Linux job (they run one after the other) and rb-mac-real-apps for the macOS build. No
+# job of a release's proof runs shares them (runner_slots.py), and runner-budget.sh counts both.
 on:
   schedule:
     - cron: "17 4 * * 1"
@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
-      group: rb-full-2
+      group: rb-misc-real-apps
       queue: max
     permissions:
       # Makes the branch real-apps-gate.
@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency:
-      group: rb-full-2
+      group: rb-misc-real-apps
       queue: max
     permissions:
       contents: read
@@ -126,7 +126,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     concurrency:
-      group: ${{ matrix.host == 'macos' && 'rb-mac-dart-full' || 'rb-full-2' }}
+      group: ${{ matrix.host == 'macos' && 'rb-mac-real-apps' || 'rb-misc-real-apps' }}
       queue: max
     permissions:
       contents: read
@@ -190,7 +190,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
-      group: rb-full-2
+      group: rb-misc-real-apps
       queue: max
     permissions:
       contents: read
