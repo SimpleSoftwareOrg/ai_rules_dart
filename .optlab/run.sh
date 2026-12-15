@@ -29,7 +29,7 @@ capture() {
   $PY "$HEAD/.optlab/gen_l1.py" "$W/ws" "$BASE/rules_dart" --layers 15
   cd "$W/ws"
   # tools into a disk cache first (lint300 starts every round from a copy of it), then the lint that is captured
-  last 3 B build --noshow_progress --disk_cache="$W/ws.cache" "${X[@]}" //l0/p0_0
+  last 3 B build --noshow_progress --disk_cache="$W/ws.cache" "${X[@]}" --output_groups=+dart_format //l0/p0_0
   local t=$SECONDS
   last 3 B build --noshow_progress "${X[@]}" //...
   say "first lint of 300 packages (tools built): $((SECONDS - t)) s"
@@ -47,16 +47,17 @@ replay() {
   local er; er="$(cat "$RUNNER_TEMP/execroot")"
   say "execroot $er (${#er} characters); system temp: TMPDIR=${TMPDIR:-} TMP=${TMP:-}; explicit arm $XARM=$XDIR"
   $PY "$REPLAY" run --name "short-300-$(uname -s | cut -c1-6)" --requests="$R" --execroot="$er" --flag=--worker-timing --last=200 \
-    --rounds=6 --budget=900 --arm nosess="$TOOLS/short.aot" --arm short="$TOOLS/short.aot" --arm "$XARM=$TOOLS/short.aot" \
+    --rounds=5 --budget=900 --arm nosess="$TOOLS/short.aot" --arm short="$TOOLS/short.aot" --arm "$XARM=$TOOLS/short.aot" \
     --armflag nosess=--analysis-session-files=0 \
     --armflag short=--analysis-session-files=0 --armflag short=--optlab-short-root=pid \
     --armflag "$XARM=--analysis-session-files=0" --armflag "$XARM=--optlab-short-root=$XDIR"
 }
 lint300() {
   # a clean lint of the replay's tree with main's rules, tools from a fresh copy of the seeded disk cache each round
-  FLAGS="--disk_cache={ws}.run --worker_extra_flag=DartAnalyze=--worker-timing --worker_extra_flag=DartAnalyzerSummary=--worker-timing" \
-    WTIME=1 GROUPS_=+dart_analyze BUDGET=900 COUNT="DartAnalyze DartAnalyzerSummary DartFormat DartImportCheck DartKernel DartOutlineStable" \
+  FLAGS="--disk_cache={ws}.run --worker_extra_flag=DartAnalyze=--worker-timing --worker_extra_flag=DartAnalyzerSummary=--worker-timing --execution_log_json_file={ws}.exec.json --execution_log_sort=false" \
+    WTIME=1 GROUPS_=+dart_analyze,+dart_format BUDGET=700 COUNT="DartAnalyze DartAnalyzerSummary DartFormat DartImportCheck DartKernel DartOutlineStable" \
     $PY "$HEAD/.optlab/flow.py" "lint300-$(uname -s | cut -c1-6)" clean 3 main="$W/ws"
+  $PY "$HEAD/.optlab/exlog.py" "$W/ws.exec.json" "lint300-$(uname -s | cut -c1-6), last round" DartAnalyze DartAnalyzerSummary DartFormat
   (cd "$W/ws"; B shutdown)
 }
 smoke setup
