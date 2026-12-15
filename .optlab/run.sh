@@ -66,12 +66,12 @@ same() { # one value in every arm, all kernels compared pairwise; the first diff
     echo "API=$x: A-B $(cmpall a b); A-C $(cmpall a c); B-C $(cmpall b c)" | say
     [ "$x" = 7 ] || continue
     for v in b c; do
-      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/pkg0/a_test.dill" "$T/ws_$v/bazel-bin/packages/pkg0/a_test.dill" | head -20
-      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/leaf0/t0_test.dill" "$T/ws_$v/bazel-bin/packages/leaf0/t0_test.dill" | head -20
-      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/leaf0/t0_test.flutter_entry.kmod" "$T/ws_$v/bazel-bin/packages/leaf0/t0_test.flutter_entry.kmod" | head -20
+      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/pkg0/a_test.dill" "$T/ws_$v/bazel-bin/packages/pkg0/a_test.dill"
+      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/leaf0/t0_test.dill" "$T/ws_$v/bazel-bin/packages/leaf0/t0_test.dill"
+      python3 "$L/bdiff.py" "$T/ws_a/bazel-bin/packages/leaf0/t0_test.flutter_entry.kmod" "$T/ws_$v/bazel-bin/packages/leaf0/t0_test.flutter_entry.kmod"
     done
-    find -L "$T/ws_a/bazel-bin/dart" -maxdepth 3 -name '*.dill' | head -3
-    ls -la "$T/ws_a/bazel-bin/packages/leaf0/" | head -30
+    find -L "$T/ws_a/bazel-bin/dart" -maxdepth 3 -name '*.dill' > "$T/dd.txt"; sed -n 1,3p "$T/dd.txt"
+    ls -la "$T/ws_a/bazel-bin/packages/leaf0/"
   done
 }
 smoke check
