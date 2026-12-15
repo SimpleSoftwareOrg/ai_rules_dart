@@ -139,7 +139,7 @@ def fetch_hosted_pub_archive(ctx, *, name, url, sha256, fetch_error, output = ""
       output: The directory to extract into, relative to the repository root
         (`""` for the root itself).
     """
-    archive = "_%s.tar.gz" % (output or "archive")
+    archive = "_%s.tar.gz" % (output or "package")
     result = pinned_download(
         ctx,
         url = url,
