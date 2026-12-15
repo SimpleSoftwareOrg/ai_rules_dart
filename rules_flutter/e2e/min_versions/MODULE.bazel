@@ -124,8 +124,9 @@ flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
 # then copied here. Every hosted entry carries a sha256; the two `sdk`
 # entries resolve against the pinned toolchain, not the network. The lock
 # records no `flutter:` sdk floor (only `flutter pub` writes one), so the
-# extension's newer-resolver check is skipped — the build against 3.47.7
-# itself is the proof.
+# extension's newer-resolver check is skipped — the build against the
+# default (3.47.9, whose framework packages pin the same versions) itself is
+# the proof.
 flutter.pub(
     name = "deps",
     lock = "//:pubspec.lock",

@@ -16,14 +16,14 @@ sha256.
 
 ## Release lines
 
-The tables list three stable lines: 3.47.7, the default, and its newer patch
-3.47.9 (`flutter.toolchain(flutter_version = "3.47.9")`), 3.50.3 and 3.50.1, the
+The tables list three stable lines: 3.47.9, the default, and the older patch
+3.47.7 (`flutter.toolchain(flutter_version = "3.47.7")`), 3.50.3 and 3.50.1, the
 current stable line (`flutter.toolchain(flutter_version = "3.50.3")`), and
 3.44.8, for apps not yet on 3.47 (`flutter.toolchain(flutter_version =
 "3.44.8")`; the 3.44 line is held at the release its users run, not its newest
 patch). The
 default is the line the rules' users are on, not the newest listed release: a
-workspace that names no version gets 3.47.7. Where stock builds differently from one line to the next, the
+workspace that names no version gets 3.47.9. Where stock builds differently from one line to the next, the
 rules follow the line of the SDK they build with, and
 `flutter/private/sdk_lines.bzl` is the one place that says how:
 `FLUTTER_SDK_LINES` has an entry per line, each field naming the stock change
@@ -44,7 +44,7 @@ local SDK take their line's entry by the version they carry, and a version
 between two lines takes the older one's. Every e2e workspace builds on the
 default unless it exists for the other line and says so; `e2e/other_line` is
 the proof of the line that is not the default: a project stock 3.47.7 made,
-locked and pinned again with stock 3.50.1, built and shipped on 3.50.1.
+locked with stock 3.50.1 and pinned again with stock 3.50.3, built and shipped on 3.50.3.
 `e2e/oldest_line` is the proof of the oldest line: a project stock 3.44 made,
 pinned with stock 3.44.8, built and shipped on 3.44.8; `e2e/ios_path_plugin`
 builds its iOS app on 3.44.8 too (`line_3_44/`, with the 3.44 project's own
@@ -84,7 +84,7 @@ older stable, a rebuild, an enterprise engine. Budget for it up front: every
 release needs its `engine_revision`, `source_sha256`, `material_fonts_url`,
 and one `artifact_sha256` entry per artifact the repositories fetch — 60 for
 each listed release, the same set `ARTIFACT_CHECKSUMS` lists per stock version
-(`e2e/smoke`'s `3.47.70` tag copies the default 3.47.7's set verbatim):
+(`e2e/smoke`'s `3.47.70` tag copies the default 3.47.9's set verbatim):
 
 ```starlark
 flutter.version(
@@ -123,7 +123,7 @@ directory, a vendored source tarball). They are per-release origins, not
 general mirrors: plain host mirroring stays Bazel's job — see below.
 
 `e2e/smoke` registers release `3.47.70`, an enterprise-style rebuild label
-over the default 3.47.7's bytes, and resolves a toolchain from it. `material_fonts_url`
+over the default 3.47.9's bytes, and resolves a toolchain from it. `material_fonts_url`
 takes a GCS path as above; a full `https://` URL is used as-is.
 
 That is enough to fetch the release, not to build an app with it: its asset

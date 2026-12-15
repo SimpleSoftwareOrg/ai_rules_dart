@@ -51,7 +51,7 @@ Moving an existing Flutter project? Follow the [step-by-step migration guide](do
 
 | Platform | What you need |
 |---|---|
-| All | Bazel 9 or newer. The rules download Flutter 3.47.7 themselves, the default (the line the rules' users are on), or its newer patch 3.47.9, or 3.50.3 (or 3.50.1), the current stable line, with `flutter.toolchain(flutter_version = "3.50.3")`, or 3.44.8, the 3.44 line (Dart 3.12.2) for apps not yet on 3.47, with `flutter.toolchain(flutter_version = "3.44.8")` (see [Flutter SDK versions](docs/flutter-sdk-versions.md#release-lines)). |
+| All | Bazel 9 or newer. The rules download Flutter 3.47.9 themselves, the default (the line the rules' users are on; 3.47.7 stays selectable), or 3.50.3 (or 3.50.1), the current stable line, with `flutter.toolchain(flutter_version = "3.50.3")`, or 3.44.8, the 3.44 line (Dart 3.12.2) for apps not yet on 3.47, with `flutter.toolchain(flutter_version = "3.44.8")` (see [Flutter SDK versions](docs/flutter-sdk-versions.md#release-lines)). |
 | macOS | Xcode, for `rules_apple` and `rules_swift`. |
 | iOS | Xcode. The simulator needs no signing identity. A physical device does; see [Running on an iOS device](#running-on-an-ios-device). |
 | Android | The Android SDK with the packages the pin names, the NDK among them, at `ANDROID_HOME`. `ANDROID_NDK_HOME` only for native code on the Dart side (FFI, `package:jni`), through `rules_android_ndk` 0.1.5 or newer. Without the SDK, the other platforms still build. See [Android](#android). |
@@ -86,7 +86,7 @@ archive_override(
 )
 
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
-flutter.toolchain(flutter_version = "3.47.7")
+flutter.toolchain(flutter_version = "3.47.9")
 flutter.pub(
     name = "deps",
     lock = "//:pubspec.lock",
@@ -2238,7 +2238,7 @@ sdk = resolve_flutter_sdk_info(ctx)
 
 | Field | Type | Description |
 |---|---|---|
-| `version` | `str` | The Flutter SDK version, for example `"3.47.7"`. |
+| `version` | `str` | The Flutter SDK version, for example `"3.47.9"`. |
 | `engine_revision` | `str` | The engine commit hash. |
 | `version_defines` | `list[str]` | The `KEY=VALUE` defines `flutter build` adds to every compile from its SDK (`FLUTTER_VERSION`, `FLUTTER_CHANNEL`, `FLUTTER_GIT_URL`, `FLUTTER_FRAMEWORK_REVISION`, `FLUTTER_ENGINE_REVISION`, `FLUTTER_DART_VERSION`), which `FlutterVersion` reads; one the toolchain does not know is left out. |
 | `dart` | `File` | Deprecated. The `dart` executable from the bundled Dart SDK; prefer `@rules_dart//dart:exec_tools_toolchain_type`. |

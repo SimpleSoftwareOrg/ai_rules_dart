@@ -141,7 +141,7 @@ consumer_caller(
 )
 
 # A root-registered custom release resolves exactly like a stock one. Only
-# the Linux toolchain is checked: the engine revision is 3.47.7's, so every
+# the Linux toolchain is checked: the engine revision is 3.47.9's, so every
 # fetched byte is cache-shared with the stock toolchain above. The
 # dart_sdk_files target forces the host repo fetch, so its engine artifacts
 # are checksum-verified against the merged custom table.

@@ -484,8 +484,8 @@ for Flutter's):
   source. `--repo_env=RULES_DART_TOOLS=source` does the same for a consumer of a release, in both modules.
 - An SDK bump needs nothing here: the release builds the tools of whatever SDK the tag pins.
 - The set is one per module, for its default line (rules_dart: Dart 3.14.4, the newest listed patch; rules_flutter:
-  Flutter 3.47.7, the customers' line, not the newest listed one). A workspace that selects another line (Dart 3.13.5,
-  Flutter 3.50.1) builds its module compiler,
+  Flutter 3.47.9, the customers' line, not the newest listed one). A workspace that selects another line (Dart 3.13.5,
+  Flutter 3.50.3) builds its module compiler,
   snapshot tools and asset tool from source, about 16 s more on a first build, and takes the pub scanner, which carries
   its own runtime, prebuilt. CI runs `e2e/other_sdk` and `e2e/other_line` on every change, so the release gate's proof
   runs include that line.
