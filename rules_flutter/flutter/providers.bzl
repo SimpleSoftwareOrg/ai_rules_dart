@@ -15,8 +15,11 @@ directly on `ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sd
 Lazy-fetched fields (`gen_snapshot`, `platform_kernel_dill_product`, \
 `const_finder`, `font_subset`, `engine_library`, `linux_sysroot`, \
 `material_icons_font`) live on optional sub-toolchains so builds only fetch \
-the repositories they need. Custom rules that read those fields should \
-declare `toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIONAL_TOOLCHAINS` \
+the repositories they need. Generated primary `flutter_toolchain` targets \
+leave `gen_snapshot`, `platform_kernel_dill_product`, `engine_library`, and \
+`linux_sysroot` unset (and `$(GEN_SNAPSHOT)` empty); custom rules that read \
+those fields should declare \
+`toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIONAL_TOOLCHAINS` \
 (or the specific sub-toolchain types they need) and call \
 `resolve_flutter_sdk_info(ctx)`.""",
     fields = {

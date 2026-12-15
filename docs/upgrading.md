@@ -5,6 +5,22 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### Unreleased: `FlutterSdkInfo` lazy fields and `$(GEN_SNAPSHOT)` are unset on primary `flutter_toolchain` (rules_flutter)
+
+**Who is affected:** custom Starlark rules that read `gen_snapshot`,
+`platform_kernel_dill_product`, `engine_library`, or `linux_sysroot` directly
+from `ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info`
+without `resolve_flutter_sdk_info(ctx)`, and targets expanding `$(GEN_SNAPSHOT)`
+from `@rules_flutter//flutter:toolchain_type` (#825). Built-in rules and rules
+already using `FLUTTER_OPTIONAL_TOOLCHAINS` with `resolve_flutter_sdk_info(ctx)`
+are unaffected.
+
+**What to do:** declare `FLUTTER_OPTIONAL_TOOLCHAINS` (or the matching
+sub-toolchain types: `aot_toolchain_type`, `product_tools_toolchain_type`,
+`desktop_engine_toolchain_type`) in your rule's `toolchains` and read the
+merged provider from `resolve_flutter_sdk_info(ctx)`. Read
+`resolve_flutter_sdk_info(ctx).gen_snapshot` instead of `$(GEN_SNAPSHOT)`.
+
 ### Unreleased: `flutter_engine_artifacts` requires `engine_revision` and `*_sha256` when called directly (rules_flutter)
 
 **Who is affected:** direct callers of `flutter_engine_artifacts` (from

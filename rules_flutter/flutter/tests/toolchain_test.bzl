@@ -1,7 +1,7 @@
 """Unit tests for engine helpers and provider definitions."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
-load("//flutter:providers.bzl", "FlutterSdkInfo", "resolve_exec_dart", "resolve_exec_dart_vm", "resolve_flutter_sdk_info")
+load("//flutter:providers.bzl", "FLUTTER_OPTIONAL_TOOLCHAINS", "FlutterSdkInfo", "resolve_exec_dart", "resolve_exec_dart_vm", "resolve_flutter_sdk_info")
 load("//flutter:toolchain.bzl", "flutter_toolchain")
 load("//flutter/private:common.bzl", "KERNEL_COMPILE_ATTRS", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target")
 load("//flutter/private:engine_helpers.bzl", "dart_binary_name", "dartaotruntime_binary_name", "engine_arch_for_os", "platform_to_arch", "platform_to_os")
@@ -414,7 +414,7 @@ def _engine_arch_for_os_test_impl(ctx):
 
 _PrimaryToolchainProbeInfo = provider(
     doc = "Probe provider for primary toolchain analysis tests.",
-    fields = ["sdk_info", "gen_snapshot_var", "is_linux"],
+    fields = ["sdk_info", "gen_snapshot_var", "is_linux", "is_windows"],
 )
 
 def _primary_toolchain_probe_impl(ctx):
@@ -422,11 +422,15 @@ def _primary_toolchain_probe_impl(ctx):
     is_linux = ctx.target_platform_has_constraint(
         ctx.attr._linux_constraint[platform_common.ConstraintValueInfo],
     )
+    is_windows = ctx.target_platform_has_constraint(
+        ctx.attr._windows_constraint[platform_common.ConstraintValueInfo],
+    )
     return [
         _PrimaryToolchainProbeInfo(
             sdk_info = sdk_info,
             gen_snapshot_var = ctx.expand_make_variables("test", "$(GEN_SNAPSHOT)", {}),
             is_linux = is_linux,
+            is_windows = is_windows,
         ),
     ]
 
@@ -434,8 +438,35 @@ _primary_toolchain_probe = rule(
     implementation = _primary_toolchain_probe_impl,
     attrs = {
         "_linux_constraint": attr.label(default = "@platforms//os:linux"),
+        "_windows_constraint": attr.label(default = "@platforms//os:windows"),
     },
     toolchains = ["@rules_flutter//flutter:toolchain_type"],
+)
+
+def _resolved_toolchain_probe_impl(ctx):
+    sdk_info = resolve_flutter_sdk_info(ctx)
+    is_linux = ctx.target_platform_has_constraint(
+        ctx.attr._linux_constraint[platform_common.ConstraintValueInfo],
+    )
+    is_windows = ctx.target_platform_has_constraint(
+        ctx.attr._windows_constraint[platform_common.ConstraintValueInfo],
+    )
+    return [
+        _PrimaryToolchainProbeInfo(
+            sdk_info = sdk_info,
+            gen_snapshot_var = "",
+            is_linux = is_linux,
+            is_windows = is_windows,
+        ),
+    ]
+
+_resolved_toolchain_probe = rule(
+    implementation = _resolved_toolchain_probe_impl,
+    attrs = {
+        "_linux_constraint": attr.label(default = "@platforms//os:linux"),
+        "_windows_constraint": attr.label(default = "@platforms//os:windows"),
+    },
+    toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIONAL_TOOLCHAINS,
 )
 
 def _primary_toolchain_host_test_impl(ctx):
@@ -444,7 +475,7 @@ def _primary_toolchain_host_test_impl(ctx):
     probe = tut[_PrimaryToolchainProbeInfo]
     sdk_info = probe.sdk_info
 
-    asserts.true(env, sdk_info.gen_snapshot != None, "Expected primary toolchain gen_snapshot to be populated")
+    asserts.equals(env, None, sdk_info.gen_snapshot, "Expected primary toolchain gen_snapshot to be None (supplied by aot_toolchain)")
     asserts.equals(
         env,
         sdk_info.line.icon_tree_shaker == "const_finder",
@@ -452,13 +483,11 @@ def _primary_toolchain_host_test_impl(ctx):
         "Expected primary toolchain const_finder to be populated exactly on a line whose icon tree shaker runs it",
     )
     asserts.true(env, sdk_info.font_subset != None, "Expected primary toolchain font_subset to be populated")
-    asserts.true(env, sdk_info.platform_kernel_dill_product != None, "Expected primary toolchain platform_kernel_dill_product to be populated")
+    asserts.equals(env, None, sdk_info.platform_kernel_dill_product, "Expected primary toolchain platform_kernel_dill_product to be None (supplied by product_tools_toolchain)")
     asserts.true(env, sdk_info.material_icons_font != None, "Expected primary toolchain material_icons_font to be populated")
-    asserts.true(env, sdk_info.engine_library != None, "Expected primary toolchain engine_library to be populated on desktop host")
-    if probe.is_linux:
-        asserts.true(env, sdk_info.linux_sysroot != None, "Expected primary toolchain linux_sysroot to be populated on Linux host")
-    if sdk_info.gen_snapshot != None:
-        asserts.equals(env, sdk_info.gen_snapshot.path, probe.gen_snapshot_var, "Expected $(GEN_SNAPSHOT) to expand to gen_snapshot path")
+    asserts.equals(env, None, sdk_info.engine_library, "Expected primary toolchain engine_library to be None (supplied by desktop_engine_toolchain)")
+    asserts.equals(env, None, sdk_info.linux_sysroot, "Expected primary toolchain linux_sysroot to be None (supplied by desktop_engine_toolchain)")
+    asserts.equals(env, "", probe.gen_snapshot_var, "Expected $(GEN_SNAPSHOT) to be empty on primary toolchain")
     return analysistest.end(env)
 
 _primary_toolchain_host_test = analysistest.make(_primary_toolchain_host_test_impl)
@@ -469,7 +498,7 @@ def _primary_toolchain_android_test_impl(ctx):
     probe = tut[_PrimaryToolchainProbeInfo]
     sdk_info = probe.sdk_info
 
-    asserts.true(env, sdk_info.gen_snapshot != None, "Expected Android cross toolchain gen_snapshot to be populated")
+    asserts.equals(env, None, sdk_info.gen_snapshot, "Expected Android cross primary toolchain gen_snapshot to be None (supplied by aot_toolchain)")
     asserts.equals(
         env,
         sdk_info.line.icon_tree_shaker == "const_finder",
@@ -477,16 +506,71 @@ def _primary_toolchain_android_test_impl(ctx):
         "Expected Android cross toolchain const_finder to be populated exactly on a line whose icon tree shaker runs it",
     )
     asserts.true(env, sdk_info.font_subset != None, "Expected Android cross toolchain font_subset to be populated")
-    asserts.true(env, sdk_info.platform_kernel_dill_product != None, "Expected Android cross toolchain platform_kernel_dill_product to be populated")
+    asserts.equals(env, None, sdk_info.platform_kernel_dill_product, "Expected Android cross primary toolchain platform_kernel_dill_product to be None (supplied by product_tools_toolchain)")
     asserts.true(env, sdk_info.material_icons_font != None, "Expected Android cross toolchain material_icons_font to be populated")
-    if sdk_info.gen_snapshot != None:
-        asserts.equals(env, sdk_info.gen_snapshot.path, probe.gen_snapshot_var, "Expected $(GEN_SNAPSHOT) to expand to Android gen_snapshot path")
+    asserts.equals(env, "", probe.gen_snapshot_var, "Expected $(GEN_SNAPSHOT) to be empty on Android cross primary toolchain")
     return analysistest.end(env)
 
 _primary_toolchain_android_test = analysistest.make(
     _primary_toolchain_android_test_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64")),
+    },
+)
+
+def _resolved_toolchain_opt_host_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    probe = tut[_PrimaryToolchainProbeInfo]
+    sdk_info = probe.sdk_info
+
+    asserts.true(env, sdk_info.gen_snapshot != None, "Expected resolved gen_snapshot in opt via aot_toolchain")
+    asserts.true(env, sdk_info.platform_kernel_dill_product != None, "Expected resolved platform_kernel_dill_product in opt via product_tools_toolchain")
+    if probe.is_linux or probe.is_windows:
+        asserts.true(env, sdk_info.engine_library != None, "Expected resolved engine_library via desktop_engine_toolchain")
+    if probe.is_linux:
+        asserts.true(env, sdk_info.linux_sysroot != None, "Expected resolved linux_sysroot via desktop_engine_toolchain")
+    return analysistest.end(env)
+
+_resolved_toolchain_opt_host_test = analysistest.make(
+    _resolved_toolchain_opt_host_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        str(Label("//flutter:profile")): False,
+    },
+)
+
+def _resolved_toolchain_dbg_host_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    sdk_info = tut[_PrimaryToolchainProbeInfo].sdk_info
+
+    asserts.equals(env, None, sdk_info.platform_kernel_dill_product, "Expected platform_kernel_dill_product to be None in dbg")
+    return analysistest.end(env)
+
+_resolved_toolchain_dbg_host_test = analysistest.make(
+    _resolved_toolchain_dbg_host_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        str(Label("//flutter:profile")): False,
+    },
+)
+
+def _resolved_toolchain_opt_android_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    tut = analysistest.target_under_test(env)
+    sdk_info = tut[_PrimaryToolchainProbeInfo].sdk_info
+
+    asserts.true(env, sdk_info.gen_snapshot != None, "Expected resolved Android gen_snapshot in opt via aot_toolchain")
+    asserts.true(env, sdk_info.platform_kernel_dill_product != None, "Expected resolved Android platform_kernel_dill_product in opt via product_tools_toolchain")
+    return analysistest.end(env)
+
+_resolved_toolchain_opt_android_test = analysistest.make(
+    _resolved_toolchain_opt_android_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64")),
+        str(Label("//flutter:profile")): False,
     },
 )
 
@@ -509,6 +593,10 @@ def toolchain_test_suite(name):
         name = name + "_primary_probe",
         tags = ["manual"],
     )
+    _resolved_toolchain_probe(
+        name = name + "_resolved_probe",
+        tags = ["manual"],
+    )
     _primary_toolchain_host_test(
         name = name + "_primary_host_test",
         target_under_test = ":" + name + "_primary_probe",
@@ -516,6 +604,18 @@ def toolchain_test_suite(name):
     _primary_toolchain_android_test(
         name = name + "_primary_android_test",
         target_under_test = ":" + name + "_primary_probe",
+    )
+    _resolved_toolchain_opt_host_test(
+        name = name + "_resolved_opt_host_test",
+        target_under_test = ":" + name + "_resolved_probe",
+    )
+    _resolved_toolchain_dbg_host_test(
+        name = name + "_resolved_dbg_host_test",
+        target_under_test = ":" + name + "_resolved_probe",
+    )
+    _resolved_toolchain_opt_android_test(
+        name = name + "_resolved_opt_android_test",
+        target_under_test = ":" + name + "_resolved_probe",
     )
     _missing_exec_dart_rule(
         name = name + "_missing_exec_dart_fixture",
@@ -560,6 +660,9 @@ def toolchain_test_suite(name):
             ":" + name + "_unit",
             ":" + name + "_primary_host_test",
             ":" + name + "_primary_android_test",
+            ":" + name + "_resolved_opt_host_test",
+            ":" + name + "_resolved_dbg_host_test",
+            ":" + name + "_resolved_opt_android_test",
             ":" + name + "_unresolved_exec_dart_test",
             ":" + name + "_unresolved_exec_dart_vm_test",
             ":" + name + "_unresolved_product_dill_test",

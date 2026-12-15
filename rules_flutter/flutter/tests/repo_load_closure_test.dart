@@ -355,4 +355,35 @@ void main() {
           'found $forbidden (full closure: ${result.files})',
     );
   });
+
+  test('maven_artifact.bzl closure excludes extension.bzl, names.bzl, sdk_lines.bzl, and yaml.bzl', () {
+    const _BzlFile entry = (
+      repo: 'rules_flutter',
+      pkg: 'flutter/private/android_model',
+      file: 'maven_artifact.bzl',
+    );
+    final _ClosureResult result = _transitiveClosure(roots, entry);
+    expect(
+      result.missing,
+      isEmpty,
+      reason: 'Missing files in maven_artifact.bzl closure: ${result.missing}',
+    );
+
+    final List<String> forbidden = result.files.where((path) {
+      return const {
+        'extension.bzl',
+        'names.bzl',
+        'sdk_lines.bzl',
+        'yaml.bzl',
+      }.contains(path.split('/').last);
+    }).toList();
+
+    expect(
+      forbidden,
+      isEmpty,
+      reason:
+          'maven_artifact.bzl closure must exclude extension.bzl, names.bzl, sdk_lines.bzl, and yaml.bzl; '
+          'found $forbidden (full closure: ${result.files})',
+    );
+  });
 }

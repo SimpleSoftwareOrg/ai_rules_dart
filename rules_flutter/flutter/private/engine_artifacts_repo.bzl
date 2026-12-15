@@ -469,10 +469,10 @@ def dartdev_patch_vm_files(name):
     return vm_files
 
 def _engine_library_selects(profile_repo, os_name, engine_release_repo, engine_debug_repo):
-    """The `engine_library` aliases and `flutter_toolchain` select attributes."""
+    """The `engine_library` aliases and `flutter_desktop_engine_toolchain` select attribute."""
 
     # :engine_library (release) and :engine_debug_library (debug) alias the lazy
-    # desktop engine repos; flutter_toolchain selects between them by build mode.
+    # desktop engine repos; desktop_engine_toolchain selects between them by build mode.
     engine_aliases = """alias(
     name = "engine_library",
     actual = "@{engine_release_repo}//:engine_library",
@@ -500,7 +500,7 @@ alias(
         profile_engine_select_arm = profile_engine_select_arm,
     )
     desktop_engine_library_attr = "" if os_name == "macos" else engine_library_attr
-    return engine_aliases, engine_library_attr, desktop_engine_library_attr
+    return engine_aliases, desktop_engine_library_attr
 
 def _engine_snapshot_selects(
         repository_ctx,
@@ -603,8 +603,8 @@ def _write_engine_artifacts_build(
     )
 
     # :engine_library (release) and :engine_debug_library (debug) alias the lazy
-    # desktop engine repos; flutter_toolchain selects between them by build mode.
-    engine_aliases, engine_library_attr, desktop_engine_library_attr = _engine_library_selects(
+    # desktop engine repos; desktop_engine_toolchain selects between them by build mode.
+    engine_aliases, desktop_engine_library_attr = _engine_library_selects(
         repository_ctx.attr.profile_repo_name,
         os_name,
         engine_release_repo,
@@ -634,7 +634,6 @@ def _write_engine_artifacts_build(
         dartdev_aot_snapshot = "dart-sdk/bin/snapshots/dartdev_aot.dart.snapshot",
         dartaotruntime_bin = dartaotruntime_bin,
         engine_aliases = engine_aliases,
-        engine_library_attr = engine_library_attr,
         desktop_engine_library_attr = desktop_engine_library_attr,
         gen_snapshot_release_actual = gen_snapshot_release_actual,
         profile_gen_snapshot_select_arm = profile_gen_snapshot_select_arm,
@@ -807,25 +806,18 @@ flutter_toolchain(
     dartaotruntime = "dart-sdk/bin/{dartaotruntime_bin}",
     dart_toolchain = ":dart_toolchain",
     assets_tool = ":assets_tool",
-{engine_library_attr}
     engine_revision = "{engine_revision}",
     flutter_tester = "host-tools/flutter_tester{exe_suffix}",
     font_subset = ":font-subset-tools/font-subset{exe_suffix}",
     frontend_server = "host-tools/frontend_server_aot.dart.snapshot",
-    gen_snapshot = select({{
-        "@rules_flutter//flutter/private:dbg": "host-tools/gen_snapshot{exe_suffix}",{profile_gen_snapshot_select_arm}
-        "//conditions:default": ":gen_snapshot_release",
-    }}),
     icu_data = "host-tools/icudtl.dat",
     impellerc = "host-tools/impellerc{exe_suffix}",
-{linux_sysroot_attr}
     material_icons_font = ":material-fonts/MaterialIcons-Regular.otf",
     vm_isolate_snapshot = "host-tools/vm_isolate_snapshot.bin",
     isolate_snapshot = "host-tools/isolate_snapshot.bin",
     shader_lib = ":shader_lib_files",
     patched_sdk = ":patched_sdk",
     platform_kernel_dill = "patched-sdk/flutter_patched_sdk/platform_strong.dill",
-    platform_kernel_dill_product = ":patched-sdk-product/flutter_patched_sdk_product/platform_strong.dill",
     version = "{flutter_version}",
     visibility = ["//visibility:public"],
 )

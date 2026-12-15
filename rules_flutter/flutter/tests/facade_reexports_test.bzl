@@ -39,6 +39,7 @@ load("//flutter/private:flutter_pub_apple_local_targets.bzl", "with_apple_local_
 load("//flutter/private:flutter_pub_package_helpers.bzl", "make_flutter_test_package_bzl_content")
 load("//flutter/private:flutter_pub_scc_build.bzl", "make_scc_merged_spoke_build_content")
 load("//flutter/private:xtool_darwin_sdk_repo.bzl", "generate_xtool_darwin_sdk_build")
+load("//flutter/private/android_model:extension.bzl", _reexported_maven_artifact = "maven_artifact")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -50,6 +51,7 @@ def _android_facade_test_impl(ctx):
     asserts.true(env, flutter_android_pin != None)
     asserts.true(env, flutter_android_aar != None)
     asserts.true(env, flutter_android_bundle != None)
+    asserts.true(env, _reexported_maven_artifact != None)
     return unittest.end(env)
 
 def _apple_facades_test_impl(ctx):

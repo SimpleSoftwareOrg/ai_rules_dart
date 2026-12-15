@@ -313,6 +313,8 @@ dart_test(
         "//flutter/private:flutter_pub_hub_read",
         "//flutter/private:flutter_pub_package",
         "//flutter/private:flutter_pub_scc_spoke",
+        "//flutter/private/android_model:extension",
+        "//flutter/private/android_model:maven_artifact",
         "@rules_dart//dart/pub:yaml.bzl",
     ],
     env = {
