@@ -18,6 +18,7 @@ one() { # WORKSPACE
 }
 SMOKE_LIMIT=100 smoke true
 export SECTION_LIMIT=1100
-section hello_world one hello_world
-section linux_example one linux_example
+hw() { one hello_world; }; le() { one linux_example; }
+section hello_world hw
+section linux_example le
 finish
