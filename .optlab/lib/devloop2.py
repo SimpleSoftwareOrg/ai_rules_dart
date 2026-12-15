@@ -131,13 +131,13 @@ def checks(n, d, argv, risky=None):
             p = d + "/lib/main.dart"; src = open(p).read()
             open(p, "w").write(f"// ignore: unused_import\nimport '{risky}' as labx;\n" + src); edit(d); k = edit_no[0]; time.sleep(0.3)
             reload(s, k, f"reload importing {risky} (a library of the stock program only)")
-            open(p, "w").write(open(p).read().replace(f"// ignore: unused_import\nimport '{risky}' as labx;\n", ""))
+            src = open(p).read(); open(p, "w").write(src.replace(f"// ignore: unused_import\nimport '{risky}' as labx;\n", ""))
         edit(d); k = edit_no[0]; time.sleep(0.3)
         t, ok, r = s.request("app.restart", {"appId": s.app, "fullRestart": True, "pause": False, "reason": "lab"})
         print(f"  restart: {t:.3f} s ok={ok}; the edit ran: {logged(s, f'lab-edit {k}')}", flush=True)
         bp(s, d, n, "after restart")
         edit(d); k = edit_no[0]; time.sleep(0.3); reload(s, k, "reload 2")
-    except Exception as e: print(f"  checks of {n} FAILED: {e}", flush=True)
+    except Exception as e: print(f"  checks of {n} FAILED: {e!r}", flush=True)
     finally: s.stop()
 
 

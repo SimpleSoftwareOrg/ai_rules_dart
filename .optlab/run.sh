@@ -50,8 +50,13 @@ unit() {
   cd "$HEAD/rules_flutter"; last 15 bazel test //tools/flutter_dev:flutter_dev_test //tools/flutter_dev:seed_test //tools/flutter_dev:machine_proxy_test
 }
 
+tests() {
+  cd "$HEAD/rules_flutter"; local t=$SECONDS
+  last 12 bazel test //tools/flutter_dev:all --test_output=errors; echo "flutter_dev tests: $((SECONDS - t)) s"
+}
 smoke check
 section setup setup
 section fdev fdev setup
 section loop loop setup fdev
+section tests tests
 finish
