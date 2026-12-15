@@ -33,7 +33,13 @@ edits() { # item 4 on main: the rows E14 left open (doc comment was an artefact 
   ws e "$BASE" --layers 5 --files 3 --tests 10 --bin; python3 "$LAB/edits.py" main "$WS/e" "$BZ" --lint --only "doc comment,comment at the end,value of a const,new file nobody imports,file nobody imports removed,pubspec.lock"; (cd "$WS/e" && $BZ shutdown); }
 tests() { cd "$HEAD/rules_dart"; local rc=0; $BZ test --keep_going --test_output=errors -- //dart/tests:all > "$OUT/tests.log" 2>&1 || rc=$?
   grep -E "^//.*(FAILED|NO STATUS)|Executed|ERROR" "$OUT/tests.log" | head -40; [ $rc = 0 ] || tail -n 120 "$OUT/tests.log"; $BZ shutdown; return $rc; }
+eq() { # -c opt outputs: built with mapping from a fastbuild disk cache (m) against built without mapping and without cache (u)
+  local a; ws u "$HEAD" --layers 3 --files 3 --tests 6 --bin; ws m "$HEAD" --layers 3 --files 3 --tests 6 --bin; mapws u; mapws m
+  (cd "$WS/m"; last 1 $BZ build --disk_cache=$RUNNER_TEMP/dcm $MAP //...; last 1 $BZ build --disk_cache=$RUNNER_TEMP/dcm $MAP -c opt //...; last 1 $BZ test --disk_cache=$RUNNER_TEMP/dcm $MAP -c opt //...)
+  (cd "$WS/u"; last 1 $BZ build -c opt //...)
+  for a in u m; do (cd "$WS/$a"; find -L bazel-out/k8-opt/bin -type f \( -path '*.kmod/*' -o -path '*.koutline/*' -o -name '*.dill' -o -name '*.import_check' -o -name 'exe' \) | sort | xargs -r sha256sum > "$OUT/opt-$a.sha"; wc -l < "$OUT/opt-$a.sha"; $BZ shutdown); done
+  python3 "$LAB/same.py" "-c opt modules, outlines, kernels, stamps and the AOT exe: mapped from a fastbuild cache against plain" "$OUT/opt-u.sha" "$OUT/opt-m.sha"; }
 smoke tiny
-section cost cost
-# pm: run 49480165150; same: 8,994 outputs equal without the flag (run 49471291770); tests: 479/479 there
+section eq eq
+# pm: run 49480165150; cost: run 49483547288; same (no flag): 8,994 equal and tests 479/479 in run 49471291770
 finish
