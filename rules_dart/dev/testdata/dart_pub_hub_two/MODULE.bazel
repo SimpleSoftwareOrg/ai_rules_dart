@@ -1,0 +1,10 @@
+pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")
+pub.from_lock(
+    name = "app_deps",
+    lock = "//app:pubspec.lock",
+)
+pub.from_lock(
+    name = "tool_deps",
+    lock = "//tool:pubspec.lock",
+)
+use_repo(pub, "app_deps", "tool_deps")

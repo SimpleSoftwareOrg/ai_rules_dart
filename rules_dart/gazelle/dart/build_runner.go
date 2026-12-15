@@ -40,7 +40,6 @@ const (
 	// below.
 	buildRunnerDirective = "dart_build_runner"
 	buildRunnerOff       = "off"
-	defaultHub           = "pub_deps"
 	buildRunnerKind      = "dart_build_runner"
 	sdkSummaryKind       = "build_runner_sdk_summary"
 
@@ -91,8 +90,10 @@ type factsResult struct {
 }
 
 // buildRunnerSetting returns the hub of the directory's code generation, "" when
-// it is switched off, and whether a directive names it.
-func buildRunnerSetting(c *config.Config) (hub string, explicit bool) {
+// it is switched off, and whether a directive names it. Without
+// `dart_build_runner` it is the hub of the pub labels (pub_hub.go), else
+// `pub_deps`; none when `# gazelle:dart_pub_deps_repo` is set empty.
+func (d *dartLang) buildRunnerSetting(c *config.Config) (hub string, explicit bool) {
 	if c.Exts != nil {
 		if v, ok := c.Exts[buildRunnerDirective].(string); ok && v != "" {
 			if v == buildRunnerOff {
@@ -100,9 +101,12 @@ func buildRunnerSetting(c *config.Config) (hub string, explicit bool) {
 			}
 			return v, true
 		}
-		if v, ok := c.Exts["dart_pub_deps_repo"].(string); ok && v != "" {
-			return v, false
-		}
+	}
+	switch hc := d.pubHub(c); {
+	case hc.perPackage:
+		return "", false
+	case hc.hub != "":
+		return hc.hub, false
 	}
 	return defaultHub, false
 }
@@ -111,7 +115,7 @@ func buildRunnerSetting(c *config.Config) (hub string, explicit bool) {
 // nil when there are none: switched off, no facts file, or no builder that
 // writes to the source tree.
 func (d *dartLang) codegenFor(c *config.Config) *codegen {
-	hub, explicit := buildRunnerSetting(c)
+	hub, explicit := d.buildRunnerSetting(c)
 	if hub == "" {
 		return nil
 	}
