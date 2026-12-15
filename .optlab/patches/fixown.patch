@@ -1,0 +1,57 @@
+diff --git a/rules_dart/dart/private/tools/fix_runner.dart b/rules_dart/dart/private/tools/fix_runner.dart
+index d2566223d..dfd8c09c1 100644
+--- a/rules_dart/dart/private/tools/fix_runner.dart
++++ b/rules_dart/dart/private/tools/fix_runner.dart
+@@ -48,7 +48,10 @@ void _fix(List<String> args) {
+ 
+   final _StagedFix staged = _stageFixProject(parsed);
+ 
+-  final ProcessResult result = _runDartFix(parsed.dart, parsed.scratch);
++  final ProcessResult result = _runDartFix(
++    parsed.dart,
++    _fixRoot(parsed.scratch, staged.writeBack.keys),
++  );
+ 
+   // Bazel echoes any action output, and this action runs whenever fixes are
+   // asked for: its progress chatter is printed only when it fails. What it
+@@ -169,6 +172,40 @@ _StagedFix _stageFixProject(_FixArgs parsed) {
+   return (writeBack: writeBack, stripped: stripped);
+ }
+ 
++/// Lab (fixown): the narrowest directory of the scratch copy that holds every
++/// file to fix and no other Dart file, so `dart fix` neither analyzes nor
++/// fixes the closure it only resolves against; [scratch] when there is none.
++String _fixRoot(String scratch, Iterable<String> own) {
++  List<String>? common;
++  for (final String o in own) {
++    final List<String> parts = o.split('/')..removeLast();
++    if (common == null) {
++      common = parts;
++      continue;
++    }
++    var i = 0;
++    while (i < common.length && i < parts.length && common[i] == parts[i]) {
++      i++;
++    }
++    common = common.sublist(0, i);
++  }
++  if (common == null || common.length < 2 || common.first != 'src') {
++    return scratch;
++  }
++  final String root = '$scratch/${common.join('/')}';
++  final Set<String> ownSet = own.toSet();
++  for (final FileSystemEntity e in Directory(
++    root,
++  ).listSync(recursive: true, followLinks: false)) {
++    if (e is File &&
++        e.path.endsWith('.dart') &&
++        !ownSet.contains(_relative(scratch, e.path))) {
++      return scratch;
++    }
++  }
++  return root;
++}
++
+ /// Runs `dart fix --apply` over [scratch] with a hermetic home directory.
+ ProcessResult _runDartFix(String dart, String scratch) => withPrivateHome(
+   'rules_dart_fix_home.',

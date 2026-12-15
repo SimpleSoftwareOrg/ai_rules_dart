@@ -1,0 +1,36 @@
+diff --git a/rules_dart/dart/private/dart_analyze_aspect.bzl b/rules_dart/dart/private/dart_analyze_aspect.bzl
+index 84a5d9002..3e6de62d9 100644
+--- a/rules_dart/dart/private/dart_analyze_aspect.bzl
++++ b/rules_dart/dart/private/dart_analyze_aspect.bzl
+@@ -689,19 +689,18 @@ def _analyze_format_checks(ctx, info, srcs, opts, summary_staged):
+       The list of format-check outputs, one per language version, sorted by version.
+     """
+     by_version = _format_language_versions(info, srcs.own_paths)
+-    if summary_staged != None and not srcs.generated:
+-        format_staged = summary_staged
+-    else:
+-        format_staged = project_layout(
+-            ctx,
+-            opts.config,
+-            [],
+-            [srcs.own.values()],
+-            srcs.own.values(),
+-            srcs.name + ".format",
+-            opts.sdk_version,
+-            all_packages_named = False,
+-        )
++    # Lab (fown): the format check always gets its own small layout, never the
++    # summary one, whose package config names every package of the closure.
++    format_staged = project_layout(
++        ctx,
++        opts.config,
++        [],
++        [srcs.own.values()],
++        srcs.own.values(),
++        srcs.name + ".format",
++        opts.sdk_version,
++        all_packages_named = False,
++    )
+     return [
+         _format(
+             ctx,
