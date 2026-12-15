@@ -33,6 +33,10 @@
 @rules_flutter//flutter/private/tools:web_guard	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:xtool_pack	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/gen_l10n:gen_l10n	exec build tool (AOT); outputs only, no CLI spawn
+# - //flutter/private:tester_shaders is a flutter_test_assets target, not
+#   executable: `kind(test, ...)` returns it only because the rule's name
+#   holds "test". It is only built, as flutter_test's shared shader tree.
+@rules_flutter//flutter/private:tester_shaders	flutter_test_assets tree, not executable (matched by name only); built, never run, no CLI spawn
 # - The //flutter/private/... unit tests are `bazel run`-able Dart test
 #   binaries, but they test pure functions (bytes in, bytes out) and never
 #   spawn the telemetry CLIs; rules_dart's dart_test launcher already

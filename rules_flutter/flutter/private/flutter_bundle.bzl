@@ -367,7 +367,8 @@ def flutter_bundle(
         recorded_uses = None,
         data_assets = None,
         native_assets_manifest = None,
-        deferred_components = False):
+        deferred_components = False,
+        framework_shaders = None):
     """Writes `flutter_assets/` as `flutter build` does for `target_platform`.
 
     Args:
@@ -384,6 +385,9 @@ def flutter_bundle(
         assets, bundled at `packages/<package>/<name>`.
       native_assets_manifest: The `NativeAssetsManifest.json` to bundle, or None.
       deferred_components: Whether deferred components' assets are split out.
+      framework_shaders: A `flutter_assets/` tree bundled from the same SDK for
+        the same `target_platform`, or None. The framework's own shaders are
+        copied from it instead of compiled again: the same bytes.
 
     Returns:
       `output_dir`.
@@ -407,6 +411,9 @@ def flutter_bundle(
         inputs.append(native_assets_manifest)
     if deferred_components:
         args.add("--deferred-components")
+    if framework_shaders:
+        args.add("--framework-shaders", framework_shaders.path)
+        inputs.append(framework_shaders)
     _run_tool(
         ctx,
         tool,

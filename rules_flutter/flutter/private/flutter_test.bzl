@@ -256,6 +256,8 @@ def _flutter_test_assets(ctx, flutter_sdk_info, native_assets):
         target_platform = "tester",
         mode = "debug",
         native_assets_manifest = native_assets.manifest if native_assets.any and flutter_sdk_info.line.test_bundle_native_assets_manifest else None,
+        # The framework's shaders, compiled once for every test (#370).
+        framework_shaders = ctx.file._tester_shaders,
     )
     return flutter_assets
 
@@ -497,6 +499,13 @@ _TEST_ATTRS["_test_assets"] = attr.label(
     doc = "The shared `flutter_assets/` tree (`//flutter:test_assets`), used by a test " +
           "with nothing of its own to bundle.",
     default = Label("//flutter:test_assets"),
+)
+
+_TEST_ATTRS["_tester_shaders"] = attr.label(
+    doc = "A `flutter_assets/` tree of nothing for `flutter_tester`: the framework's " +
+          "shaders, compiled once for every test that bundles its own tree.",
+    default = Label("//flutter/private:tester_shaders"),
+    allow_single_file = True,
 )
 
 _TEST_ATTRS["enable_impeller"] = attr.bool(
