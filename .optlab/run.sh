@@ -41,6 +41,13 @@ survey_one() { # WORKSPACE COMMAND
   echo "  disk: output base $OBM MB (external $EXM, execroot $(ms "$OB/execroot") MB), downloads $DL MB in $DLF files, contents cache $CC MB"
   du -sm "$OB/external"/* 2>/dev/null | sort -rn | head -8 | sed 's/^/    ext /' || true
   find "$RCW/content_addressable" -type f -size +5M -exec ls -l {} + 2>/dev/null | awk '{print $5}' | sort -rn | head -8 | tr '\n' ' ' | sed 's/^/    largest downloads (bytes): /' || true; echo
+  # what the downloads are (the checkout's tables name each sha256) and what the contents cache holds per repository
+  local f h
+  for f in $(find "$RCW/content_addressable" -name file -size +3M 2>/dev/null); do
+    h=$(basename "$(dirname "$f")")
+    echo "    dl $(($(stat -c %s "$f") / 1000000)) MB $h $(cd "$BASE" && git grep -h -m1 -B2 "$h" -- '*.bzl' '*.json' '*.lock' 2>/dev/null | tr -s ' \n' ' ' | cut -c1-160 || true)"
+  done
+  for f in "$OB"/external/*; do [ -L "$f" ] && echo "$(du -smL "$f" 2>/dev/null | cut -f1) $(basename "$f")"; done | sort -rn | head -10 | sed 's/^/    contents /' || true
   down; wipe "$OB"
   bz warm; WX=$X_; WSS=$S_
   # the edit: a Dart source the command builds
