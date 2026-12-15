@@ -1,0 +1,56 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 7225b38af..6be4919d7 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -1006,31 +1006,31 @@ Future<int> _summarizeFromSession(
+     for (final String f in args.all('dep-from')) _absNorm(f),
+   };
+   if (!sources.every(digests.containsKey)) return null;
++  // The paths in order, each followed by its digest's own bytes, fed to the
++  // hash as they come: no hex text and no joined copy of everything.
+   final List<String> others = [
+-    for (final MapEntry<String, Uint8List> e in digests.entries)
+-      if (!sources.contains(e.key)) '${e.key}\t${_hexBytes(e.value)}',
++    for (final String path in digests.keys)
++      if (!sources.contains(path)) path,
+   ]..sort();
+-  final key = sha256
+-      .convert(
+-        utf8.encode(
+-          [Directory.current.path, ...rawArgs, '', ...others].join('\u0000'),
+-        ),
+-      )
+-      .toString();
++  late final String key;
++  final ByteConversionSink sink = sha256.startChunkedConversion(
++    ChunkedConversionSink.withCallback((done) => key = done.single.toString()),
++  );
++  for (final String part in [Directory.current.path, ...rawArgs, '']) {
++    sink
++      ..add(utf8.encode(part))
++      ..add(const [0]);
++  }
++  for (final String path in others) {
++    sink
++      ..add(utf8.encode(path))
++      ..add(const [9])
++      ..add(digests[path]!);
++  }
++  sink.close();
+   return (key: key, sources: sources);
+ }
+ 
+-String _hexBytes(Uint8List bytes) {
+-  final codes = Uint8List(bytes.length * 2);
+-  for (var i = 0; i < bytes.length; i++) {
+-    codes[2 * i] = _hexDigits[bytes[i] >> 4];
+-    codes[2 * i + 1] = _hexDigits[bytes[i] & 15];
+-  }
+-  return String.fromCharCodes(codes);
+-}
+-
+-final Uint8List _hexDigits = ascii.encode('0123456789abcdef');
+-
+ /// Writes what the recorded request of the same identity wrote, when every
+ /// source whose digest changed since is one of the package's own and has the
+ /// API signature recorded for it. Leaves [stageDir] existing and empty, as

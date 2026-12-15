@@ -1,0 +1,25 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 7225b38af..8c5abcc06 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -1211,10 +1211,20 @@ String? _layOutSummary(AnalyzerArgs args, String stageDir) {
+     for (final String entry in args.all('own-root'))
+       entry.split('\t').first: entry.split('\t').last,
+   };
++  // A dependency the request reads from a summary needs no entry: the analyzer
++  // would look for each of its directories, which do not exist. One without a
++  // summary is staged below `_deps`.
++  final String depsDir = p.normalize(p.join(summaryRoot, '_deps'));
++  final stagedDeps = <String>{
++    for (final String link in [...args.all('dep-source'), ...args.all('dep-dir')])
++      if (p.isWithin(depsDir, p.normalize(link)))
++        p.split(p.relative(p.normalize(link), from: depsDir)).first,
++  };
+   final entries = <String>[];
+   for (final record in records) {
+     final List<String> f = record.split('\t');
+     if (f.length != 3) return 'bad --package-record `$record`';
++    if (ownRoots[f[0]] == null && !stagedDeps.contains(_mangle(f[0]))) continue;
+     final String name = f[0];
+     final String libRoot = f[1];
+     final String languageVersion = f[2];

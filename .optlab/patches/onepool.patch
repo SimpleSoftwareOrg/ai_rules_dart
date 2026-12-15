@@ -1,0 +1,26 @@
+diff --git a/rules_dart/dart/private/dart_analyze_summary_fallback.bzl b/rules_dart/dart/private/dart_analyze_summary_fallback.bzl
+index 7fad31565..b2ef8c559 100644
+--- a/rules_dart/dart/private/dart_analyze_summary_fallback.bzl
++++ b/rules_dart/dart/private/dart_analyze_summary_fallback.bzl
+@@ -96,6 +96,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
+         execution_requirements = {
+             "supports-workers": "1",
+             "requires-worker-protocol": "proto",
++            "worker-key-mnemonic": mnemonic,
+         },
+         toolchain = _TOOLCHAIN,
+     )
+diff --git a/rules_dart/dart/private/dart_analyzer_summary.bzl b/rules_dart/dart/private/dart_analyzer_summary.bzl
+index 7b5b5e9ae..7255f7912 100644
+--- a/rules_dart/dart/private/dart_analyzer_summary.bzl
++++ b/rules_dart/dart/private/dart_analyzer_summary.bzl
+@@ -1176,6 +1176,9 @@ def _summary_run_action(ctx, info, own_records, action, closure):
+         execution_requirements = {
+             "supports-workers": "1",
+             "requires-worker-protocol": "proto",
++            # One pool with the analyze actions of the same tool: a target's analysis finds the parsed units and
++            # summaries its summary request left in the process.
++            "worker-key-mnemonic": analysis_mnemonic("DartAnalyze", len(action.srcs)),
+         },
+         toolchain = _TOOLCHAIN,
+     )
