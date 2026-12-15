@@ -4,8 +4,9 @@
 # inputs, hard-linked; / not mounted except the system directories below, so no $HOME, /opt, /usr/local, output base or
 # host SDK), /tmp (hermetic by default in Bazel 9: the flag is gone), no network, sandboxed workers, --sandbox_debug. Reported: actions and tests that fail only
 # there, outputs whose bytes differ, and every file an action left in its sandbox (a write outside its outputs).
-# g20: generated 20-library graph with package:test tests and binaries, on v-covlegacy (main + the legacy VM service
-# flag for coverage, #829/#832), plus `bazel coverage`. hello: e2e/hello_world (all compile modes, analysis, format).
+# F6: which coverage VM flags work in the hermetic sandbox (no SDK file but the declared runtime_files): main,
+# v-covlegacy (--disable-experimental-vm-service, #829/#832), v-nodds (#377's nine + #795 + #796 --no-dds),
+# v-covherm (legacy service + --no-dds). Compiles come from a shared disk cache (f2: hermetic-clean); the test runs.
 set -euo pipefail
 export SECTION_LIMIT=900 SMOKE_LIMIT=900
 . "$HEAD/.optlab/lib.sh"
@@ -68,29 +69,26 @@ herm() { # NAME DIR TESTS...: the usual sandbox, then hermetic; TESTS are the ta
   compare "$T/h/$n-usual.sha" "$T/h/$n-hermetic.sha" "$n" | tee -a "$SUM"
   scan "$ob" "$T/h/$n.stamp" "$n" | tee -a "$SUM"
 }
+TREES="main:BASE leg:v-covlegacy nodds:v-nodds herm:v-covherm"
 first() {
-  git -C "$HEAD" worktree add --detach "$T/r-leg" origin/optlab/L3/v-covlegacy > /dev/null
-  gen "$T/g20" "$T/r-leg" --libraries=20 --lines=5000 --package-test --binary > "$OUT/logs/gen-g20.log" 2>&1 || { tail -50 "$OUT/logs/gen-g20.log"; return 1; }
-  ls "$T/g20"
-  cd "$T/g20"; bazel --output_base="$T/ob-g20" query 'kind(".*_test|dart_binary", //...)' 2> /dev/null | head -20
+  local t n r; for t in $TREES; do n=${t%%:*}; r=${t#*:}
+    if [ "$r" = BASE ]; then ln -s "$BASE" "$T/r-$n"; else git -C "$HEAD" worktree add --detach "$T/r-$n" "origin/optlab/L3/$r" > /dev/null; fi
+    gen "$T/w-$n" "$T/r-$n" --libraries=20 --lines=5000 --package-test > "$OUT/logs/gen-$n.log" 2>&1 || { tail -50 "$OUT/logs/gen-$n.log"; return 1; }
+    (cd "$T/w-$n" && bazel --output_base="$T/ob-$n" build --disk_cache="$T/dc" //tests:t0_test > "$OUT/logs/build-$n.log" 2>&1) || { tail -60 "$OUT/logs/build-$n.log"; return 1; }
+  done
 }
-g20() {
-  herm g20 "$T/g20" //...
-  # Coverage, with the legacy VM service flag that #832 needs; LCOV of both sandboxes compared.
-  cd "$T/g20"; local ob="$T/ob-g20" rc=0 tl
-  bazel --output_base="$ob" coverage --instrumentation_filter=^// --nocache_test_results //tests:t0_test > "$OUT/logs/g20-cov.log" 2>&1 || rc=$?
-  tl="$T/g20/bazel-testlogs"
-  echo "g20 usual coverage: exit $rc"; cat "$tl/tests/t0_test/coverage.dat" > "$T/h/cov-usual.dat" || true
-  bazel --output_base="$ob" clean; touch "$T/h/cov.stamp"; sleep 1; rc=0
-  bazel --output_base="$ob" coverage "${H[@]}" --instrumentation_filter=^// //tests:t0_test > "$OUT/logs/g20-hcov.log" 2>&1 || rc=$?
-  echo "g20 HERMETIC coverage: exit $rc" | tee -a "$SUM"; failures "$OUT/logs/g20-hcov.log" | tee -a "$SUM"; failedlogs "$ob"
-  cat "$tl/tests/t0_test/coverage.dat" > "$T/h/cov-herm.dat" || true
-  echo "g20 coverage LCOV usual vs hermetic: $(cmp -s "$T/h/cov-usual.dat" "$T/h/cov-herm.dat" && echo identical || echo DIFFERS) ($(grep -c '^DA:' "$T/h/cov-usual.dat" || true) / $(grep -c '^DA:' "$T/h/cov-herm.dat" || true) DA)" | tee -a "$SUM"
-  scan "$ob" "$T/h/cov.stamp" g20-coverage | tee -a "$SUM"
-  bazel --output_base="$ob" shutdown
+covmatrix() {
+  local t n rc tl; for t in $TREES; do n=${t%%:*}; cd "$T/w-$n"; tl="$T/w-$n/bazel-testlogs/tests/t0_test"
+    rc=0; bazel --output_base="$T/ob-$n" coverage --disk_cache="$T/dc" --nocache_test_results --instrumentation_filter=^// //tests:t0_test > "$OUT/logs/cov-$n.log" 2>&1 || rc=$?
+    cat "$tl/coverage.dat" > "$T/h/$n-usual.dat" 2> /dev/null || : > "$T/h/$n-usual.dat"
+    echo "$n usual sandbox: exit $rc, $(grep -c '^DA:' "$T/h/$n-usual.dat" || true) DA" | tee -a "$SUM"
+    rc=0; timeout 300 bazel --output_base="$T/ob-$n" coverage --disk_cache="$T/dc" "${H[@]}" --instrumentation_filter=^// //tests:t0_test > "$OUT/logs/hcov-$n.log" 2>&1 || rc=$?
+    cat "$tl/coverage.dat" > "$T/h/$n-herm.dat" 2> /dev/null || : > "$T/h/$n-herm.dat"
+    echo "$n HERMETIC: exit $rc, $(grep -c '^DA:' "$T/h/$n-herm.dat" || true) DA, LCOV vs usual: $(cmp -s "$T/h/$n-usual.dat" "$T/h/$n-herm.dat" && echo identical || echo DIFFERS); $(grep -h 'PASSED in\|FAILED in\|TIMEOUT in' "$OUT/logs/hcov-$n.log" | tr -s ' ' | head -1)" | tee -a "$SUM"
+    [ "$rc" = 0 ] || { echo "---- test.log of $n (hermetic)"; tail -30 "$tl/test.log" 2> /dev/null | cut -c1-300 | tee -a "$SUM"; }
+    bazel --output_base="$T/ob-$n" shutdown
+  done
 }
-hello() { herm hello "$HEAD/rules_dart/e2e/hello_world" //...; bazel --output_base="$T/ob-hello" shutdown; }
 smoke first
-section g20 g20
-section hello hello
+section covmatrix covmatrix
 finish
