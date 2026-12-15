@@ -1,0 +1,56 @@
+name: Restore the Bazel disk cache of a CI leg
+description: >-
+  Restores the newest entry that a push to main saved (action disk-cache-save) and points Bazel at the directory. A
+  run prefers entries of its own scope, its pull request or branch, over those of main. A pull request could so save
+  a bad entry, revert the commit that did it and turn green from what is left. Only main saves these entries, so the
+  leg runs cold when its own scope holds one, and also when GitHub does not answer. Needs `actions: read` and the env
+  of the leg's "Set disk cache key" step (DISK_CACHE_KEY, DISK_CACHE_DIR, DISK_CACHE_SHARD).
+inputs:
+  restore:
+    description: false points Bazel at an empty disk cache (the nightly, `uncached` runs)
+    required: true
+  fallback:
+    description: One more key prefix to restore, when the leg has no entry of its own
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Look for entries that main did not save
+      id: scope
+      if: inputs.restore == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        REF: ${{ github.ref }}
+        BASE_REF: ${{ github.base_ref }}
+      run: |
+        warm=true
+        for ref in "$REF" ${BASE_REF:+"refs/heads/$BASE_REF"}; do
+          [ "$ref" != refs/heads/main ] || continue
+          if ! found=$(gh api --method GET "repos/$REPO/actions/caches" -f ref="$ref" -f key="ff-disk-" --jq .total_count) || [ "$found" != 0 ]; then
+            echo "::warning::${found:-no answer about} disk cache entries of $ref: this leg runs cold"
+            warm=false
+          fi
+        done
+        echo "warm=$warm" >> "$GITHUB_OUTPUT"
+    - name: Restore disk cache
+      if: steps.scope.outputs.warm == 'true'
+      continue-on-error: true
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ env.DISK_CACHE_DIR }}
+        key: ${{ env.DISK_CACHE_KEY }}
+        restore-keys: |
+          ff-disk-${{ runner.os }}-${{ env.DISK_CACHE_SHARD }}-
+          ${{ inputs.fallback }}
+    - name: Point Bazel at the disk cache
+      shell: bash
+      run: |
+        dir="$DISK_CACHE_DIR"
+        case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
+        mkdir -p "$dir"
+        # Built files only, never a test result: neither read nor written. For every Bazel call of the leg; the e2e
+        # runner passes the same flags itself.
+        printf '\n%s\n' "build --disk_cache=$dir" "test --nocache_test_results --modify_execution_info=TestRunner=+no-cache" >> ~/.bazelrc
