@@ -36,17 +36,24 @@ def bz(ws, *a):
     if r.returncode: print(r.stderr[-3000:]); sys.exit(f"bazel {a[0]} failed")
     return r
 
+def body_fn(k): return f"int optlab() {{\n  return {k};\n}}\n"  # as dart format writes it
+
 def session(ws, rounds, phasefile, name):
     flags = os.environ.get("FLAGS", "").split()
     layers = len(glob.glob(f"{ws}/l*")); mid = layers // 2; walls = collections.defaultdict(list); rows = []
-    kinds = ["leaf-body", "mid-body", "mid-comment", "low-api"]
+    kinds = os.environ.get("KINDS", "leaf-body mid-body mid-comment low-api").split()
+    # prime: the functions the body edits change, added and built once untimed; else the first body edit of a file adds a
+    # public function, an API edit (the ~400 actions of the first mid-body edit of runs 49457597462 and 49471730395)
+    for f in {f"{ws}/l{layers - 1}/p{layers - 1}_0/lib/x.dart", f"{ws}/l{mid}/p{mid}_3/lib/x.dart"}:
+        t0 = open(f).read().split("\n// optlab\n")[0]; open(f, "w").write(t0 + "\n// optlab\n" + body_fn(0))
+    open(phasefile, "w").write("session-prime"); bz(ws, "build", "--noshow_progress", *flags, "//...")
     for i in range(rounds):
         k = kinds[i % len(kinds)]
         f = {"leaf-body": f"{ws}/l{layers - 1}/p{layers - 1}_0/lib/x.dart", "mid-body": f"{ws}/l{mid}/p{mid}_3/lib/x.dart",
-             "mid-comment": f"{ws}/l{mid}/p{mid}_5/lib/x.dart", "low-api": f"{ws}/l0/p0_1/lib/x.dart"}[k]
+             "mid-comment": f"{ws}/l{mid}/p{mid}_5/lib/x.dart", "low-api": f"{ws}/l0/p0_1/lib/x.dart", "mid-api": f"{ws}/l{mid}/p{mid}_7/lib/x.dart"}[k]
         t0 = open(f).read().split("\n// optlab\n")[0]
-        add = {"leaf-body": f"int optlab() {{ return {i}; }}\n", "mid-body": f"int optlab() {{ return {i}; }}\n",
-               "mid-comment": f"// comment {i}\n", "low-api": f"int optlab{i}() => 1;\n"}[k]
+        add = {"leaf-body": body_fn(i + 1), "mid-body": body_fn(i + 1),
+               "mid-comment": f"// comment {i}\n", "low-api": f"int optlab{i}() => 1;\n", "mid-api": f"int optlab{i}() => 1;\n"}[k]
         open(f, "w").write(t0 + "\n// optlab\n" + add); open(phasefile, "w").write(f"session-{i:03d}-{k}")
         t = time.perf_counter(); r = bz(ws, "build", "--noshow_progress", *flags, "//..."); w = time.perf_counter() - t
         pr = [l for l in r.stderr.splitlines() if "processes" in l]
@@ -103,9 +110,29 @@ def report(samples, logdir, name):
         for k, v in sorted(ph.items(), key=lambda x: -sum(x[1]))[:8]: out.append(f"| {mn} | {k} | {len(v)} | {sum(v) / 1000:.1f} |")
     t = "\n".join(out); print(t); open(os.environ.get("GITHUB_STEP_SUMMARY", "/dev/null"), "a").write(t + "\n\n")
 
+def pairs(samples, base, other, name):
+    """Phases NAME-RR-ARM (flow.py with PHASE=...): per round the peak of the summed RSS of an arm's workers; pairs, sign test."""
+    import math
+    peak = collections.defaultdict(lambda: collections.defaultdict(int))
+    for l in open(samples):
+        t, ph, p, mn, rss, hwm, cpu = l.rstrip("\n").split("\t")
+        m = re.match(rf"{re.escape(name)}-(\d+)-(\w+)(?:/(\w+))?$", ph)  # a worker of another arm's server (tag) is not this arm's
+        if m and (m.group(3) is None or m.group(3).endswith(m.group(2))): peak[(int(m.group(1)), m.group(2))][t] += int(rss)
+    rows = []
+    for r in sorted({k[0] for k in peak}):
+        a, b = peak.get((r, base)), peak.get((r, other))
+        if a and b: rows.append((max(a.values()) / 1024, max(b.values()) / 1024))
+    if not rows: print(f"{name}: no samples"); return
+    d = [y - x for x, y in rows]; w = sum(v < 0 for v in d); K = len([v for v in d if v]); e = max(w, K - w)
+    p = min(1, 2 * sum(math.comb(K, j) for j in range(e, K + 1)) / 2 ** K) if K else 1
+    t = (f"### {name}: peak RSS sum of the workers per round, MB\n\n| round | {base} | {other} |\n|---|---|---|\n" + "".join(f"| {i} | {x:.0f} | {y:.0f} |\n" for i, (x, y) in enumerate(rows))
+         + f"\nmedian {st.median(x for x, _ in rows):.0f} -> {st.median(y for _, y in rows):.0f} MB, median of pairs {st.median(d):+.0f} MB ({100 * st.median(d) / st.median(x for x, _ in rows):+.1f} %), lower in {w}/{len(d)}, sign test p {p:.3f}\n")
+    print(t); open(os.environ.get("GITHUB_STEP_SUMMARY", "/dev/null"), "a").write(t + "\n")
+
 if __name__ == "__main__":
     c = sys.argv[1]
     if c == "sample": sample(*sys.argv[2:])
     elif c == "session": session(sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5])
     elif c == "report": report(*sys.argv[2:5])
+    elif c == "pairs": pairs(*sys.argv[2:6])
     else: sys.exit("unknown command")

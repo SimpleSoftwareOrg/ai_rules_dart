@@ -9,10 +9,13 @@ def bz(ws, *a, check=True):
     if check and r.returncode: print(r.stderr[-4000:]); sys.exit(f"bazel {a[0]} failed in {ws}")
     return r
 n = [0]; OB = {}
+# A body edit changes the body of a function that is already there: as dart format writes it (the format check of the
+# lint fails otherwise), and added by an untimed build before the first round (prime), else round 1 is an API edit.
+def body_fn(k): return f"int optlab() {{\n  return {k};\n}}\n"
 def worker_logs(ws):  # the --worker-timing lines of this build: WTIME=1 notes the log sizes before it and sums the request totals written after
     if ws not in OB: OB[ws] = bz(ws, "info", "output_base").stdout.strip()
     return glob.glob(f"{OB[ws]}/bazel-workers/worker-*.log")
-def measure(ws):
+def measure(ws, final=False):
     n[0] += 1; prof = f"{ws}/.prof.gz"
     if flow == "analysis": args = ["build", "--nobuild", f"--define=bench_salt=r{n[0]}"]
     elif flow == "restart": bz(ws, "shutdown"); args = ["build"]
@@ -29,10 +32,15 @@ def measure(ws):
             subprocess.run(["rm", "-r", "-f", ws + ".run"], check=True); subprocess.run(["cp", "-r", ws + ".cache", ws + ".run"], check=True)
     elif flow in ("api-edit", "body-edit"):
         f = f"{ws}/{os.environ['EDIT']}"; t0 = open(f).read().split("\n// optlab\n")[0]
-        open(f, "w").write(t0 + "\n// optlab\n" + (f"int optlab{n[0]}() => 1;\n" if flow == "api-edit" else f"int optlab() {{ return {n[0]}; }}\n"))
+        open(f, "w").write(t0 + "\n// optlab\n" + (f"int optlab{n[0]}() => 1;\n" if flow == "api-edit" else body_fn(n[0])))
         args = ["build"]
     elif flow == "touch-all":
         for f in glob.glob(f"{ws}/l*/*/lib/x.dart") + glob.glob(f"{ws}/l*/lib/x.dart"): open(f, "a").write(f"// {n[0]}\n")
+        args = ["build"]
+    elif flow == "options-edit":  # the root options' lint rules toggle between two sets: analysis must run again, formatting need not
+        f = f"{ws}/analysis_options.yaml"; t0 = open(f).read().split("\n# optlab\n")[0].rstrip("\n") + "\n"
+        rules = ["avoid_print"] + (["prefer_single_quotes"] if n[0] % 2 else [])
+        open(f, "w").write(t0 + "\n# optlab\nlinter:\n  rules:\n" + "".join(f"    - {r}\n" for r in rules))
         args = ["build"]
     elif flow == "noop": args = ["build"]
     else: sys.exit("unknown flow")
@@ -53,15 +61,25 @@ def measure(ws):
             mn = re.search(r"worker-\d+-(\w+)\.log", f).group(1); tot = [int(x) / 1000 for x in re.findall(r": timing \S+ total=(\d+)ms", h.read())]
             m["w " + mn] = m.get("w " + mn, 0) + sum(tot); m["r " + mn] = m.get("r " + mn, 0) + len(tot)
     if flow == "analysis": m["heap_mb"] = float(re.sub("[^0-9]", "", bz(ws, "info", "used-heap-size-after-gc").stdout))
-    s = [l for l in r.stderr.splitlines() if "processes" in l or "aspect application" in l]
-    if flow == "clean": bz(ws, "clean")  # its idle workers go too
+    s = [l for l in r.stderr.splitlines() if re.search(r"\d process", l) or "aspect application" in l]
+    pl = [l for l in s if re.search(r"\d process", l)]
+    if pl:  # spawns that ran: the "N processes: ..." line, worker ones apart
+        g = re.search(r"(\d[\d,]*) worker", pl[-1]); m["worker spawns"] = int(g.group(1).replace(",", "")) if g else 0
+        g = re.search(r"(\d[\d,]*) process", pl[-1]); m["processes"] = int(g.group(1).replace(",", "")) if g else 0
+    if flow == "clean" and not final: bz(ws, "clean")  # its idle workers go too; the last round keeps bazel-bin for later sections
     return m, s
 S = {a: [] for a, _ in arms}; last = {}
+if flow in ("body-edit", "options-edit"):  # prime: a warm server and a built lint (with the function a body edit changes)
+    for a, ws in arms:
+        if flow == "body-edit":
+            f = f"{ws}/{os.environ['EDIT']}"; t0 = open(f).read().split("\n// optlab\n")[0]; open(f, "w").write(t0 + "\n// optlab\n" + body_fn(0))
+        bz(ws, "build", *ASPECT, "--noshow_progress", *os.environ.get("FLAGS", "").replace("{ws}", ws).split(), *TARGETS)
 T0 = time.perf_counter(); BUDGET = float(os.environ.get('BUDGET', '1e9'))
 for i in range(rounds):
     if time.perf_counter() - T0 > BUDGET: print('time budget used up'); break
     for a, ws in (arms if i % 2 == 0 else arms[::-1]):
-        m, last[a] = measure(ws); S[a].append(m); print(i, a, {k: round(v, 2) for k, v in m.items()}, flush=True)
+        if os.environ.get("PHASE"): open(os.environ["PHASE"], "w").write(f"{name}-{i:02d}-{a}")  # for life.py sample / pairs
+        m, last[a] = measure(ws, final=i == rounds - 1); S[a].append(m); print(i, a, {k: round(v, 2) for k, v in m.items()}, flush=True)
 base = arms[0][0]
 rows = [f"### {name}: {flow}, {len(S[base])} alternating rounds", "", f"| arm | metric | median | difference to {base} (median of pairs) | change | IQR of {base} | better in | sign test p |", "|---|---|---|---|---|---|---|---|"]
 for a, _ in arms:
