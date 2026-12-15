@@ -2,8 +2,9 @@
 
 Reads the manifest subset `flutter.pub` translates (see the README section
 "iOS native (SwiftPM) dependencies"): the tools-version first line, `import
-PackageDescription`, three top-level string/`Version`/`String` literal
-constants folded by `swiftpm_manifest_consts.bzl`, and one literal `let
+PackageDescription` (and `import Foundation`), the top-level constants folded
+by `swiftpm_manifest_consts.bzl` (string/`Version`/`String` literals, a
+`ProcessInfo` environment test and a ternary on it), and one literal `let
 package = Package(...)`. Anything else — another top-level statement, `#if`,
 any other string interpolation, other variables, or a mutation of `package` —
 fails with a message naming the identity, `Package.swift`, the line and the
@@ -46,6 +47,10 @@ def _swiftpm_fail(identity, line, detail):
         line = line,
         detail = detail,
     )
+
+# `Foundation` is what a manifest imports for `ProcessInfo`; an import adds no
+# statement the parser would have to read.
+_SWIFTPM_IMPORTS = {"Foundation": True, "PackageDescription": True}
 
 _SWIFTPM_VARIABLE_REFUSAL = "variables are not supported: the manifest must declare one literal `let package = Package(...)`"
 
@@ -840,10 +845,10 @@ def _swiftpm_parse_statement(identity, seg, acc, lenient):
     """
     line = seg[0].line if seg else 0
     snippet = " ".join([seg[i].text if i < len(seg) else "" for i in range(3)])
-    if len(seg) == 2 and seg[0].kind == "word" and seg[0].text == "import" and seg[1].kind == "word" and seg[1].text == "PackageDescription":
+    if len(seg) == 2 and seg[0].kind == "word" and seg[0].text == "import" and seg[1].kind == "word" and seg[1].text in _SWIFTPM_IMPORTS:
         return struct(ok = True, error = "", acc = acc)
     if seg and seg[0].kind == "word" and seg[0].text == "import":
-        return struct(ok = False, error = _swiftpm_fail(identity, line, "only `import PackageDescription` is supported, not `{snippet}`".format(snippet = snippet)), acc = acc)
+        return struct(ok = False, error = _swiftpm_fail(identity, line, "only `import PackageDescription` and `import Foundation` are supported, not `{snippet}`".format(snippet = snippet)), acc = acc)
     head = [(t.kind, t.text) for t in seg[:3]]
     if len(seg) >= 4 and head[0] in [("word", "let"), ("word", "var")] and head[1:] == [("word", "package"), ("punct", "=")]:
         if acc.has_package:
