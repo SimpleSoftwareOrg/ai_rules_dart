@@ -54,26 +54,29 @@ const ExpectedPlugin _fileSelectorLinux = (
 void main() {
   group('missingPlugins', () {
     test('an up-to-date Linux registrant lacks nothing', () {
-      expect(missingPlugins(_linuxRegistrant, [_urlLauncherLinux]), isEmpty);
+      expect(missingPlugins([_linuxRegistrant], [_urlLauncherLinux]), isEmpty);
     });
 
     test('an up-to-date Windows registrant lacks nothing', () {
       expect(
-        missingPlugins(_windowsRegistrant, [_urlLauncherWindows]),
+        missingPlugins([_windowsRegistrant], [_urlLauncherWindows]),
         isEmpty,
       );
     });
 
     test('an app without native plugins passes any registrant', () {
-      expect(missingPlugins('void fl_register_plugins(x) {}', []), isEmpty);
+      expect(missingPlugins(['void fl_register_plugins(x) {}'], []), isEmpty);
     });
 
     test('names a plugin added after the file was written', () {
       expect(
-        missingPlugins(_linuxRegistrant, [
-          _urlLauncherLinux,
-          _fileSelectorLinux,
-        ]),
+        missingPlugins(
+          [_linuxRegistrant],
+          [
+            _urlLauncherLinux,
+            _fileSelectorLinux,
+          ],
+        ),
         [_fileSelectorLinux],
       );
     });
@@ -85,16 +88,41 @@ void main() {
    still a comment */
 void fl_register_plugins(FlPluginRegistry* registry) {}
 ''';
-      expect(missingPlugins(source, [_fileSelectorLinux]), [
+      expect(missingPlugins([source], [_fileSelectorLinux]), [
         _fileSelectorLinux,
       ]);
     });
 
     test('a name inside a longer identifier does not count', () {
       const source = 'my_file_selector_plugin_register_with_registrar(r);';
-      expect(missingPlugins(source, [_fileSelectorLinux]), [
+      expect(missingPlugins([source], [_fileSelectorLinux]), [
         _fileSelectorLinux,
       ]);
+    });
+  });
+
+  group('missingPlugins over several files', () {
+    const part = '''
+void register_more(FlPluginRegistry* registry) {
+  file_selector_plugin_register_with_registrar(nullptr);
+}
+''';
+
+    test('a function called in another file of the registrant counts', () {
+      expect(
+        missingPlugins(
+          [_linuxRegistrant, part],
+          [_urlLauncherLinux, _fileSelectorLinux],
+        ),
+        isEmpty,
+      );
+    });
+
+    test('a function no file calls is missing', () {
+      expect(
+        missingPlugins([part], [_urlLauncherLinux, _fileSelectorLinux]),
+        [_urlLauncherLinux],
+      );
     });
   });
 
@@ -118,7 +146,7 @@ void fl_register_plugins(FlPluginRegistry* registry) {}
   group('missingMessage', () {
     test('names the plugin, the file and flutter pub get', () {
       final String message = missingMessage(
-        'app/linux/flutter/generated_plugin_registrant.cc',
+        ['app/linux/flutter/generated_plugin_registrant.cc'],
         'app',
         [_fileSelectorLinux],
       );
@@ -195,6 +223,61 @@ void fl_register_plugins(FlPluginRegistry* registry) {}
           contains('linux/flutter/generated_plugin_registrant.cc'),
           contains('flutter pub get'),
         ),
+      );
+    });
+
+    test('checks every --registrant file together', () {
+      final a = File('${dir.path}/a.cc')..writeAsStringSync(_linuxRegistrant);
+      final b = File('${dir.path}/b.cc')
+        ..writeAsStringSync('file_selector_plugin_register_with_registrar(r);');
+      List<String> twoFiles(String second) => [
+        '--registrant',
+        a.path,
+        '--shown',
+        'linux/flutter/generated_plugin_registrant.cc',
+        '--registrant',
+        second,
+        '--shown',
+        'linux/flutter/more.cc',
+        '--stamp',
+        '${dir.path}/ok',
+        '--plugin',
+        'url_launcher_linux=url_launcher_plugin_register_with_registrar',
+        '--plugin',
+        'file_selector_linux=file_selector_plugin_register_with_registrar',
+      ];
+      final err = StringBuffer();
+      expect(run(twoFiles(b.path), err), 0, reason: '$err');
+      final c = File('${dir.path}/c.cc')..writeAsStringSync('// nothing');
+      final err2 = StringBuffer();
+      expect(run(twoFiles(c.path), err2), 1);
+      expect(
+        '$err2',
+        allOf(
+          contains(
+            'linux/flutter/generated_plugin_registrant.cc, '
+            'linux/flutter/more.cc do not register the plugin '
+            'file_selector_linux',
+          ),
+          isNot(contains('url_launcher_linux (')),
+        ),
+      );
+    });
+
+    test('refuses a --shown count that differs from --registrant', () {
+      final err = StringBuffer();
+      expect(
+        run([
+          '--registrant',
+          'a.cc',
+          '--registrant',
+          'b.cc',
+          '--shown',
+          'a.cc',
+          '--stamp',
+          'ok',
+        ], err),
+        2,
       );
     });
 

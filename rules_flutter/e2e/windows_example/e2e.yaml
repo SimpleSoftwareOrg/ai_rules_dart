@@ -1,4 +1,7 @@
 schema: mivr-e2e-spec/1
+# The Windows CI job does not run this file: flutter-ci.yaml runs
+# `bazel test //...` here itself, and before it the stale_registrant build
+# (it must fail and name the plugin) and the same build with the check off.
 commands:
   # First: Bazel prints the notice when it analyses a bundle, and not
   # again while that analysis is cached.

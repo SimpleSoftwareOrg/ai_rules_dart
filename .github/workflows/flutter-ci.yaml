@@ -1873,6 +1873,32 @@ jobs:
           MSYS2_ARG_CONV_EXCL: "*"
           TARGETS: //... except filter('android', //...) except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)
         run: *hello-world-part
+      # The registrant check and the beta notice on Windows (#445). `//stale_registrant:app`
+      # is `manual`: its checked-in registrant misses the plugin `native_greeter`, so the
+      # build must fail and say so. This is the leg's first analysis, so the notice prints.
+      - name: An old plugin registrant fails (e2e/windows_example)
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        working-directory: rules_flutter/e2e/windows_example
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: |
+          out="$(mktemp)"
+          if ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build //stale_registrant:app >"$out" 2>&1; then
+            cat "$out"; echo "::error:://stale_registrant:app built; its old registrant must fail the build"; exit 1
+          fi
+          cat "$out"
+          for want in \
+            'stale_registrant/windows/flutter/generated_plugin_registrant.cc does not register the plugin native_greeter (NativeGreeterPluginCApiRegisterWithRegistrar)' \
+            'run `flutter pub get` in stale_registrant' \
+            '//stale_registrant:app: Windows apps are beta in rules_flutter.'; do
+            grep -qF -- "$want" "$out" || { echo "::error::output lacks: $want"; exit 1; }
+          done
+      - name: The registrant check turns off (e2e/windows_example)
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        working-directory: rules_flutter/e2e/windows_example
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build --features=-flutter_registrant_check //stale_registrant:app
       - name: bazel test //... (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
         working-directory: rules_flutter/e2e/windows_example

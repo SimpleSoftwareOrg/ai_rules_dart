@@ -88,7 +88,9 @@ def registrant_check(ctx, registrant_srcs, platform):
     Args:
         ctx: The runner rule's context. Reads `application`, `_registrant_check`
             and the exec Dart toolchain.
-        registrant_srcs: The registrant's `.cc` files.
+        registrant_srcs: The registrant's `.cc` files. They are checked
+            together: a plugin counts as registered when any of them calls
+            its function.
         platform: "linux" or "windows".
 
     Returns:
@@ -103,29 +105,30 @@ def registrant_check(ctx, registrant_srcs, platform):
     expected = desktop_registrar_functions(ctx.attr.application[FlutterApplicationInfo].plugins, platform)
     if not expected:
         return []
+
+    # One check over all the registrant's `.cc` files together: a registrant
+    # split over several files calls each function in one of them.
     dart_exe, dart_vm_files = resolve_exec_dart_vm(ctx)
-    stamps = []
-    for src in sources:
-        stamp = ctx.actions.declare_file("%s_registrant_check/%s.ok" % (ctx.label.name, src.basename))
-        args = ctx.actions.args()
-        args.add(ctx.executable._registrant_check)
+    stamp = ctx.actions.declare_file(ctx.label.name + "_registrant_check.ok")
+    args = ctx.actions.args()
+    args.add(ctx.executable._registrant_check)
+    for src in registrant_srcs:
         args.add("--registrant", src)
         args.add("--shown", src.short_path)
-        args.add("--app-folder", src.owner.package or ".")
-        args.add("--stamp", stamp)
-        for p in expected:
-            args.add("--plugin", "%s=%s" % (p.name, p.function))
-        ctx.actions.run(
-            executable = dart_exe,
-            arguments = [args],
-            inputs = depset([src, ctx.executable._registrant_check], transitive = [dart_vm_files]),
-            outputs = [stamp],
-            mnemonic = "FlutterRegistrantCheck",
-            progress_message = "Checking the plugin registrant %s of %%{label}" % src.short_path,
-            toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
-        )
-        stamps.append(stamp)
-    return stamps
+    args.add("--app-folder", sources[0].owner.package or ".")
+    args.add("--stamp", stamp)
+    for p in expected:
+        args.add("--plugin", "%s=%s" % (p.name, p.function))
+    ctx.actions.run(
+        executable = dart_exe,
+        arguments = [args],
+        inputs = depset(registrant_srcs + [ctx.executable._registrant_check], transitive = [dart_vm_files]),
+        outputs = [stamp],
+        mnemonic = "FlutterRegistrantCheck",
+        progress_message = "Checking the plugin registrant %s of %%{label}" % ", ".join([f.short_path for f in registrant_srcs]),
+        toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+    )
+    return [stamp]
 
 # The attribute `registrant_check` runs; a runner rule that calls it also
 # declares `@rules_dart//dart:exec_tools_toolchain_type`.

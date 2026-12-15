@@ -10,11 +10,12 @@
 ///
 /// Usage:
 ///
-///     registrant_check --registrant <path> --shown <path> --app-folder <dir>
-///         --stamp <path> [--plugin <name>=<function>]...
+///     registrant_check (--registrant <path> --shown <path>)...
+///         --app-folder <dir> --stamp <path> [--plugin <name>=<function>]...
 ///
 /// Each `--plugin` names a native plugin of the app and the registration
-/// function the registrant must call. Comments in the file do not count.
+/// function the registrant must call. The registrant is every `--registrant`
+/// file together: a call in any of them counts. Comments do not count.
 library;
 
 import 'dart:io';
@@ -66,22 +67,25 @@ Set<String> identifiers(String source) =>
         .map((m) => m[0]!)
         .toSet();
 
-/// The plugins of [expected] whose registration function [source] does not
-/// name outside a comment, in the order given.
+/// The plugins of [expected] whose registration function none of [sources]
+/// names outside a comment, in the order given.
+///
+/// The registrant may be split over several files; a function any of them
+/// calls counts.
 List<ExpectedPlugin> missingPlugins(
-  String source,
+  Iterable<String> sources,
   List<ExpectedPlugin> expected,
 ) {
-  final Set<String> names = identifiers(source);
+  final names = <String>{for (final s in sources) ...identifiers(s)};
   return [
     for (final p in expected)
       if (!names.contains(p.function)) p,
   ];
 }
 
-/// The error for a registrant at [shown] that lacks [missing].
+/// The error for a registrant made of the files [shown] that lacks [missing].
 String missingMessage(
-  String shown,
+  List<String> shown,
   String appFolder,
   List<ExpectedPlugin> missing,
 ) {
@@ -89,11 +93,13 @@ String missingMessage(
       .map((p) => '${p.name} (${p.function})')
       .join(', ');
   final plugins = missing.length == 1 ? 'plugin' : 'plugins';
-  return '$shown does not register the $plugins $list. The app would build '
-      'and throw MissingPluginException when it calls '
-      '${missing.length == 1 ? 'it' : 'them'}.\n'
-      'The file is older than the plugins of the app. Write it again: run '
-      '`flutter pub get` in $appFolder, and check in the file.\n'
+  final one = shown.length == 1;
+  return '${shown.join(', ')} ${one ? 'does' : 'do'} not register the '
+      '$plugins $list. The app would build and throw MissingPluginException '
+      'when it calls ${missing.length == 1 ? 'it' : 'them'}.\n'
+      'The ${one ? 'file is' : 'files are'} older than the plugins of the app. '
+      'Write ${one ? 'it' : 'them'} again: run `flutter pub get` in '
+      '$appFolder, and check in the ${one ? 'file' : 'files'}.\n'
       'To turn this check off: --features=-flutter_registrant_check';
 }
 
@@ -110,8 +116,8 @@ ExpectedPlugin parsePlugin(String value) {
 /// code: 0 when every plugin is registered (the stamp is written), 1 when one
 /// is missing, 2 for wrong arguments.
 int run(List<String> args, StringSink err) {
-  String? registrant;
-  String? shown;
+  final registrants = <String>[];
+  final shown = <String>[];
   String? appFolder;
   String? stamp;
   final expected = <ExpectedPlugin>[];
@@ -123,9 +129,9 @@ int run(List<String> args, StringSink err) {
     final String value = args[i + 1];
     switch (args[i]) {
       case '--registrant':
-        registrant = value;
+        registrants.add(value);
       case '--shown':
-        shown = value;
+        shown.add(value);
       case '--app-folder':
         appFolder = value;
       case '--stamp':
@@ -137,19 +143,28 @@ int run(List<String> args, StringSink err) {
         return 2;
     }
   }
-  if (registrant == null || stamp == null) {
+  if (registrants.isEmpty ||
+      stamp == null ||
+      (shown.isNotEmpty && shown.length != registrants.length)) {
     err.writeln(
-      'Usage: registrant_check --registrant <path> --stamp <path> '
-      '[--shown <path>] [--app-folder <dir>] [--plugin <name>=<function>]...',
+      'Usage: registrant_check (--registrant <path>)... --stamp <path> '
+      '[(--shown <path>)..., one per --registrant] [--app-folder <dir>] '
+      '[--plugin <name>=<function>]...',
     );
     return 2;
   }
   final List<ExpectedPlugin> missing = missingPlugins(
-    File(registrant).readAsStringSync(),
+    [for (final r in registrants) File(r).readAsStringSync()],
     expected,
   );
   if (missing.isNotEmpty) {
-    err.writeln(missingMessage(shown ?? registrant, appFolder ?? '.', missing));
+    err.writeln(
+      missingMessage(
+        shown.isEmpty ? registrants : shown,
+        appFolder ?? '.',
+        missing,
+      ),
+    );
     return 1;
   }
   File(stamp).writeAsStringSync('');
