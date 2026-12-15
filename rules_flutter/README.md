@@ -465,6 +465,11 @@ An app on `drift` or `sqlite3` 3.x compiles SQLite from source: the `user_define
 
 `e2e/build_hooks` runs `sqlite3` from source, a path package whose hook compiles C, and one with a link hook, on Linux and Android. Overlays (`ext/` and `flutter.plugin_overlays(roots = [...])`) still replace a package's generated BUILD file where its Android code needs one; a hub consults the root module's roots first, then its own module's roots. On macOS and iOS build hooks do not run yet (not yet proven on macOS CI): a package's hook fails the build, naming the package, except for `sqlite3`, `webcrypto` and `objective_c`, which keep their Bazel replacements there (rules_dart's `docs/pub.md`, "Apple targets").
 
+**Limits of 1.0.0.** Two kinds of hooks fail, and with them the builds of the real app Zulip that the release was proven on:
+
+- A hook that runs other build programs, such as `./configure` and `make`, CMake or `cargo`: a hook's action has only the C toolchain on its `PATH`. `sodium`'s hook, which builds libsodium, stops Zulip's Android and iOS simulator builds there. The way out today is an overlay with a library built by Bazel; [#667](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/667) adds the tools.
+- Any hook in a build for an iOS device (release, profile or unsigned): build hooks do not run for an iPhone yet, so Zulip's unsigned iOS release build stops at its first hook ([#430](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/430)).
+
 ### Native code from Bazel
 
 A Flutter app can depend on native code built by any Bazel rule that produces a shared library: `rules_cc`, `rules_rust`, and so on. List the library in `native_deps` and it is bundled beside the app, where `dart:ffi` can open it:
