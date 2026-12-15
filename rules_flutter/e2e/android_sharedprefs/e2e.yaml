@@ -40,6 +40,31 @@ commands:
       output_contains:
         - 'shared_preferences_android 2.5.4 (not in the pin)'
         - 'some_other_plugin 1.0.0 (in the pin, no longer in pubspec.lock)'
+  - name: a library of the Dart side built for a higher Android API than the app's minSdk fails the build and names it
+    # The pin as it was; libdartjni.so (package:jni, which shared_preferences uses) built for API 31,
+    # rules_android_ndk's default, where the app's minSdk is 24.
+    replace_in_files:
+      - path: android_model.json
+        from: '"some_other_plugin 1.0.0"'
+        to: '"shared_preferences_android 2.5.4"'
+      - path: MODULE.bazel
+        from: 'configure(api_level = 24)'
+        to: 'configure(api_level = 31)'
+    run: bazel build //:app_android_apk
+    expect:
+      non_zero: true
+      output_contains:
+        - "libdartjni.so is built for Android API 31, above the app's minSdk 24"
+        - '`android_ndk_repository_extension.configure(api_level = 24)`'
+  - name: a library listed in native_above_min_sdk is packaged although it targets a higher API
+    # Still API 31 from the step before; the app now lists libdartjni.so as known to load.
+    replace_in_files:
+      - path: BUILD.bazel
+        from: 'native_built_elsewhere = [":jni"],'
+        to: 'native_built_elsewhere = [":jni"], native_above_min_sdk = ["libdartjni.so"],'
+    run: bazel build //:app_android_apk
+    expect:
+      exit_code: 0
   - name: a file added to buildSrc after the pin fails the build and names the folder
     write_files:
       android/buildSrc/src/main/java/Added.java: "public final class Added {}\n"

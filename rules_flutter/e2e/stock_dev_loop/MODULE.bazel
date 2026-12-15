@@ -76,6 +76,10 @@ android_ndk_repository_extension = use_extension(
     "@rules_android_ndk//:extension.bzl",
     "android_ndk_repository_extension",
 )
+
+# Native code for the app's minSdk (24): rules_android_ndk targets API 31 by default, and a library
+# built for 31 fails to load on Android 9 and older (`unsupported ELF TLS symbol`).
+android_ndk_repository_extension.configure(api_level = 24)
 use_repo(android_ndk_repository_extension, "androidndk")
 
 register_toolchains("@androidndk//:all")

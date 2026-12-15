@@ -642,6 +642,8 @@ Three attributes of `flutter.pub` widen what a hook may use, as `pub.from_lock` 
 
 An app on `drift` or `sqlite3` 3.x compiles SQLite from source: the `user_defines` and `bazel_dep` / `hook_data` lines are in rules_dart's `docs/pub.md`, "Migrating from `ignore_hooks` and the curated code assets", with `hook_data` on the `flutter.pub` tag.
 
+On Android a hook builds for the API level of the build flag `--@rules_dart//dart:hook_android_api` (default 24, Flutter's default minSdk), which `flutter build` takes from the app's minSdk. An app whose minSdk is below 24 sets it in `.bazelrc`, not in `MODULE.bazel`: `build --@rules_dart//dart:hook_android_api=<minSdk>`. A hook library built for a higher API than the app's minSdk fails the Android build, naming the library (see [the NDK's API level](docs/android-model.md#the-ndks-c-toolchains-rules_android_ndk)).
+
 `e2e/build_hooks` runs `sqlite3` from source, a path package whose hook compiles C, one with a link hook and one whose hook builds nothing, on Linux and Android. Overlays (`ext/` and `flutter.plugin_overlays(roots = [...])`) still replace a package's generated BUILD file where its Android code needs one; a hub consults the root module's roots first, then its own module's roots. On a Mac the hooks run for a `flutter_test` and for a macOS app, which carries their libraries in `Contents/Frameworks` under their file names, with the install name `@rpath/<file>`, built for the app's `minimum_os_version` and signed with the app (no attribute to set); two packages whose libraries share a file name fail the build, naming both. An iOS app built for the simulator (`flutter_ios_app`, arm64 or x64) runs the hooks with the simulator SDK and carries each library as `Frameworks/<name>.framework/<name>`, with an Info.plist and the install name `@rpath/<name>.framework/<name>` (no attribute to set); a hook that builds nothing does not stop the build, and two libraries that would share a framework name fail it, naming both packages. A hand-written `ios_application` takes them from the `hook_frameworks` output group of its `flutter_ios_native_frameworks_gen` target and sets `hook_frameworks_embedded = True` there (see its docstring); until it does, a hook library fails the build, naming it. For an iOS device build hooks do not run yet: the hook action fails, naming the package; link hooks do not run for iOS. `sqlite3` and `webcrypto` keep their Bazel replacements on macOS and iOS, and `objective_c` on iOS; on macOS objective_c's own hook builds its library (rules_dart's `docs/pub.md`, "Apple targets"). `e2e/build_hooks` builds `cupertino_http` 3.3.0 for a macOS app and an iOS simulator app and calls it in both. In `e2e/ffi_example` a path package's own hook (`native_sub`) builds a library on every OS, and the macOS app calls it. `e2e/macos_example`'s `:app_hooks` calls objective_c (its own hook) and sqlite3 (the replacement).
 
 **Limits of 1.0.0.** Two kinds of hooks fail, and with them the builds of the real app Zulip that the release was proven on:
@@ -1445,8 +1447,10 @@ code on the Dart side).
 | `//:app_release_sign`, `_bundle_sign` | `bazel run` targets that sign a release whose signing configuration is not the debug one, outside the build. |
 
 `flutter_android_app` takes `application`, `variant` (a variant of the Gradle project: `debug`,
-`profile`, `release`, `devRelease`, ...), `abis`, `split_per_abi`, `native_built_elsewhere`, `aars`,
-`manifest_values` (manifest placeholders set in Bazel, over the pin's, for values that must not be
+`profile`, `release`, `devRelease`, ...), `abis`, `split_per_abi`, `native_built_elsewhere`,
+`native_above_min_sdk` (file names of prebuilt Dart-side libraries allowed to target a higher API than
+the minSdk; see [the NDK's API level](docs/android-model.md#the-ndks-c-toolchains-rules_android_ndk)),
+`aars`, `manifest_values` (manifest placeholders set in Bazel, over the pin's, for values that must not be
 pinned), `debug_key` (a `flutter_android_debug_key` of `@rules_flutter//flutter:android.bzl`: the
 key that signs debug builds; by default the Gradle file's `signingConfigs.debug` store, see "Debug
 key" in [docs/android-model.md](docs/android-model.md)), and `page_size_check` (`"warn"`, `"error"` or `"off"`: 64-bit native libraries not ready for

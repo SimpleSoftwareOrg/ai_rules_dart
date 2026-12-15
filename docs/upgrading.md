@@ -5,6 +5,30 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### Unreleased: Android native code on the Dart side must target at most the app's `minSdk` (rules_flutter)
+
+**Who is affected:** Android apps (`flutter_android_app`) whose Dart side packages native libraries
+(FFI libraries, `package:jni`, a plugin's `native_deps`, or build hooks) targeting an Android API
+level higher than the variant's `minSdk` (#894). Previously, `rules_android_ndk` defaulted to API
+31, so libraries like `libdartjni.so` built with ELF TLS and failed to load on Android 7 to 9.
+
+**What to do:** depending on where the library comes from:
+
+- **Built with the NDK's C toolchains** (`cc_shared_library`, `package:jni`, `native_deps`): call
+  `android_ndk_repository_extension.configure(api_level = <minSdk>)` in `MODULE.bazel`.
+- **Built by a package's build hook** (when `minSdk` is below 24): add
+  `build --@rules_dart//dart:hook_android_api=<minSdk>` to `.bazelrc` (the flag defaults to 24).
+- **Prebuilt** (a vendored `.so` or one downloaded by a hook): obtain a build for `minSdk` or lower,
+  raise `minSdk`, or—if the library is known to load on the older devices—list its file name in
+  `native_above_min_sdk = ["libvendor.so"]` on `flutter_android_app`.
+
+```starlark
+# MODULE.bazel (when the app's minSdk is 24)
+android_ndk = use_extension("@rules_android_ndk//:extension.bzl", "android_ndk_repository_extension")
+android_ndk.configure(api_level = 24)
+use_repo(android_ndk, "androidndk")
+```
+
 ### Unreleased: `flutter_test` honours `// coverage:ignore-*` comments and rejects unbalanced blocks (rules_flutter)
 
 **Who is affected:** `flutter_test` targets run under `bazel coverage` whose covered workspace or generated `.dart` files contain `// coverage:ignore-line`, `// coverage:ignore-start`/`// coverage:ignore-end`, or `// coverage:ignore-file` directives (#914). Targets that previously counted ignored lines will now omit them from LCOV output (matching `flutter test --coverage`), and coverage collection will fail if a covered file contains an unmatched or nested `coverage:ignore-start` / `coverage:ignore-end` directive.
