@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Why bundling the Windows desktop app costs ~0.8 s per debug edit (Linux 0.15 s): the counter app of rules_flutter's README
-# (released archives), -c dbg, many edits with profiles that record file-system work, the bundle tree, the bundle command by hand.
+# Windows: settings that skip Bazel's own file-system scans on a debug edit of the counter desktop app (rules_flutter's README,
+# released archives). Each variant is a copy of the workspace with one more .bazelrc line and its own output base.
 set -euo pipefail
 if [ "${RUNNER_OS:-}" = Windows ]; then
   export GITHUB_WORKSPACE="${GITHUB_WORKSPACE//\\//}" RUNNER_TEMP="${RUNNER_TEMP//\\//}" MSYS2_ARG_CONV_EXCL="*" MSYS_NO_PATHCONV=1
@@ -106,66 +106,33 @@ platform() {
   echo "IDART=$IDART" >"$W/ids"; echo "IFLUTTER=$IFLUTTER" >>"$W/ids"; cat "$W/ids"
 }
 
-VFS="" # profile tasks that record file-system work, when this Bazel knows them
-vfs_probe() {
-  local d="$1" t c
-  for c in "VFS_STAT VFS_DIR VFS_MD5 VFS_DELETE VFS_OPEN VFS_READ VFS_WRITE VFS_XATTR VFS_READLINK" "VFS_STAT VFS_DIR VFS_DIGEST VFS_DELETE VFS_OPEN VFS_READ VFS_WRITE" "VFS_STAT VFS_DIR"; do
-    VFS=""; for t in $c; do VFS="$VFS --experimental_profile_additional_tasks=$t"; done
-    if (cd "$d" && bazel build -c dbg --nobuild //:my_app_windows $VFS --profile="$(nat "$OUT/probe.gz")") >"$OUT/probe.log" 2>&1; then say "profile tasks: $c"; return 0; fi
-    tail -5 "$OUT/probe.log"
-  done
-  VFS=""; say "profile tasks: none of the VFS ones"
-}
+
 ed() { local f="$1/lib/main.dart"; if grep -q 'Pushed A:' "$f"; then sed -i 's/Pushed A:/Pushed B:/' "$f"; elif grep -q 'Pushed B:' "$f"; then sed -i 's/Pushed B:/Pushed A:/' "$f"; else sed -i 's/You have pushed the button this many times:/Pushed A:/' "$f"; fi; }
-bundle_tree() { # WS NAME: every file of the debug bundle
-  local d="$1"
-  (cd "$d" && find -L bazel-bin/my_app_windows -type f -printf '%s %p\n' | sort -rn) >"$OUT/$2-tree.txt" 2>/dev/null || true
-  say "$2: $(wc -l <"$OUT/$2-tree.txt") files, $(awk '{s+=$1} END {printf "%.1f MB", s/1e6}' "$OUT/$2-tree.txt"); largest:"; head -8 "$OUT/$2-tree.txt"
-  (cd "$d" && find -L bazel-bin/my_app_windows -type f | head -3 | while read f; do ls -l "$f"; attrib "$(cygpath -w "$f")" 2>/dev/null; done) || true
+variant() { # SRC DST LINE...
+  local s="$1" d="$2"; shift 2; rm -rf "$d"; mkdir -p "$d"
+  (cd "$s" && tar cf - --exclude='bazel-*' .) | (cd "$d" && tar xf -)
+  { sed "s#$(nat "$s.ob")#$(nat "$d.ob")#" "$s/.bazelrc"; for l in "$@"; do echo "$l"; done; } >"$d/.bazelrc.new"; mv "$d/.bazelrc.new" "$d/.bazelrc"; echo "== $d"; cat "$d/.bazelrc"
 }
-winbundle() {
-  . "$W/ids"; local d="$W/f" i; qf "$d" windows; cat "$d/.bazelrc"
-  say "| phase | seconds | result | Bazel says |"; say "|---|---|---|---|"
-  st "$d" b0-first-debug-app build -c dbg //:my_app_windows
-  bundle_tree "$d" debug
-  vfs_probe "$d"
-  for i in 1 2 3 4 5 6 7 8; do ed "$d"; st "$d" b1-edit-$i build -c dbg //:my_app_windows $VFS; python3 "$B" "$OUT/b1-edit-$i.gz" | tee -a "$OUT/bundle-parts.txt"; done
-  # no edit: only the bundle's output is gone, so only the bundle action runs again
-  for i in 1 2 3 4; do (cd "$d" && chmod -R u+w bazel-bin/my_app_windows/my_app_windows && rm -rf bazel-bin/my_app_windows/my_app_windows); st "$d" b2-rebundle-$i build -c dbg //:my_app_windows $VFS; python3 "$B" "$OUT/b2-rebundle-$i.gz" | tee -a "$OUT/bundle-parts.txt"; done
-  # the debug bundle's config and command, run by hand into a scratch directory
-  (cd "$d" && bazel aquery -c dbg "mnemonic('FlutterWindowsBundle', //:my_app_windows)" --output=jsonproto >"$OUT/aquery.json" 2>"$OUT/aquery.log") || bad "aquery"
-  python3 - "$OUT/aquery.json" "$d" "$W/hand" <<'PY2' || bad "bundle by hand"
-import json, os, shutil, subprocess, sys, time
-q = json.load(open(sys.argv[1])); a = q["actions"][0]; argv = a["arguments"]; ex = sys.argv[2] + ".ob/execroot/_main"
-argv[0] = os.path.join(ex, argv[0]) # Windows resolves a relative program against the parent's directory
-print("argv:", " ".join(argv)[:400])
-cfg = argv[argv.index("--config") + 1]; c = json.load(open(os.path.join(ex, cfg)))
-out = sys.argv[3]; c["output_dir"] = out; open(sys.argv[3] + ".json", "w").write(json.dumps(c))
-print("copies:", len(c.get("copies", [])), "copy_dirs:", [x["src"] for x in c.get("copy_dirs", [])])
-for i in range(5):
-    shutil.rmtree(out, ignore_errors=True); t = time.perf_counter()
-    r = subprocess.run(argv[:argv.index("--config")] + ["--config", sys.argv[3] + ".json"], cwd=ex, capture_output=True, text=True)
-    w = time.perf_counter() - t; print(f"bundle by hand {i}: {w:.3f} s, exit {r.returncode} {r.stderr[-300:]}")
-# the hello-world cost of the tool's VM: an empty config
-open(sys.argv[3] + "-empty.json", "w").write(json.dumps({"output_dir": out + "-empty", "copies": []}))
-for i in range(3):
-    t = time.perf_counter(); subprocess.run(argv[:argv.index("--config")] + ["--config", sys.argv[3] + "-empty.json"], cwd=ex, capture_output=True)
-    print(f"tool with nothing to copy {i}: {time.perf_counter() - t:.3f} s")
-import hashlib
-t = time.perf_counter(); n = 0; size = 0
-for root, _, files in os.walk(out):
-    for f in files:
-        h = hashlib.sha256(); p = os.path.join(root, f)
-        with open(p, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""): h.update(chunk); size += len(chunk)
-        n += 1
-print(f"sha256 of the bundle by python: {n} files, {size / 1e6:.1f} MB, {time.perf_counter() - t:.3f} s")
-PY2
-  (cd "$d" && bazel shutdown)
+cat >"$W/ed.sh" <<'E'
+f="$1/lib/main.dart"; if grep -q 'Pushed A:' "$f"; then sed -i 's/Pushed A:/Pushed B:/' "$f"; elif grep -q 'Pushed B:' "$f"; then sed -i 's/Pushed B:/Pushed A:/' "$f"; else sed -i 's/You have pushed the button this many times:/Pushed A:/' "$f"; fi
+E
+winsettings() {
+  . "$W/ids"; local d="$W/f" v; qf "$d" windows
+  variant "$d" "$W/fx" 'common --noexperimental_check_output_files'
+  variant "$d" "$W/fw" 'common --watchfs'
+  variant "$d" "$W/fe" 'common --noexperimental_check_external_repository_files'
+  for v in f fx fw fe; do (cd "$W/$v" && last 3 bazel build -c dbg //:my_app_windows) || bad "fill $v"; done
+  for v in x w e; do
+    ab --name "Windows counter app: body edit, then bazel build -c dbg; A README, B + $(tail -1 "$W/f$v/.bazelrc")" --pairs 10 --warmup 1 \
+      --prep-a "bash $W/ed.sh $W/f" --prep-b "bash $W/ed.sh $W/f$v" --a "cd $W/f && bazel build -c dbg //:my_app_windows" --b "cd $W/f$v && bazel build -c dbg //:my_app_windows"
+  done
+  ab --name "Windows counter app: nothing changed, bazel build -c dbg; A README, B + --noexperimental_check_output_files" --pairs 10 --warmup 1 \
+    --a "cd $W/f && bazel build -c dbg //:my_app_windows" --b "cd $W/fx && bazel build -c dbg //:my_app_windows"
+  for v in f fx fw fe; do (cd "$W/$v" && bazel shutdown) || true; done
 }
-smoke_() { python3 -m py_compile "$P" "$B"; bash -n "$HEAD/.optlab/run.sh"; platform; }
-SMOKE_LIMIT=300 smoke smoke_
+smoke_() { python3 -m py_compile "$P"; bash -n "$HEAD/.optlab/run.sh"; platform; }
+SMOKE_LIMIT=300 smoke smoke_; export SECTION_LIMIT=1500
 case "$MODE" in
-  windows-bundle) section winbundle winbundle ;;
+  windows-settings) section winsettings winsettings ;;
 esac
 finish
