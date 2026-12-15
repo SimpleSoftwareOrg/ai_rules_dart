@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# G1 small machines: a user's session (clean build of //..., the 20 tests, the lint aspect, a leaf body edit + tests)
-# on a generated 600-library / 150k-line workspace (package:test tests, the five dart_binary modes), run as a whole
-# (client, server, workers, tests) inside a cgroup v2 with a memory cap and on 2 or 4 CPUs (taskset + matching
-# --local_resources/--jobs, memory budget 67 % of the cap as Bazel computes it on such a host). Sampled: cgroup memory
-# (anon, file, swap), RSS of every process by kind, worker counts, OOM kills, major faults; what stays resident after.
-# Arms: ref (4 CPUs, no cap), c2m4 (2 CPUs, 4 GB + 4 GB swap), c2m4w (c2m4 + --experimental_total_worker_memory_limit_mb),
-# c2m8 (2 CPUs, 8 GB + 4 GB swap). Tool actions come from a disk cache warmed by the smoke; every library is salted per
-# arm, so the user's code is compiled each time.
+# G2 small machines, Flutter: a generated 600-library Flutter graph (flutter_library each, one flutter_application on
+# top), `bazel build -c dbg //app:app` (modules through the kernel workers) then `-c opt //app:app` (whole-program AOT
+# kernel and gen_snapshot), as a whole inside a cgroup v2: ref = 4 CPUs, no cap; c2m4 = 2 CPUs, 4 GB + 4 GB swap;
+# c2m6 = 2 CPUs, 6 GB + 4 GB swap. Same sampler as G1 (memory by process kind, OOM kills, major faults).
 set -euo pipefail
-export SECTION_LIMIT=420 SMOKE_LIMIT=1100
+export SECTION_LIMIT=480 SMOKE_LIMIT=900
 . "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
 cd "$GITHUB_WORKSPACE"
@@ -73,27 +69,25 @@ salt() { # SRC DST NAME: a copy of the workspace whose every Dart source differs
 
 first() {
   cgsetup
-  gen "$T/w20" "$HEAD" --libraries=20 --lines=5000 --package-test --binary > "$OUT/logs/gen20.log" 2>&1 || { tail -60 "$OUT/logs/gen20.log"; return 1; }
-  gen "$T/w600" "$HEAD" --libraries=600 --lines=150000 --package-test --binary > "$OUT/logs/gen600.log" 2>&1 || { tail -60 "$OUT/logs/gen600.log"; return 1; }
-  ls "$T/w600"; cat "$T/w600/.bazelrc"; ls "$T/w600/bin" || true
-  runcg smoke max max 0-3 4 "$T/w20" "build test lint edit" ""
+  gen "$T/f20" "$HEAD" --libraries=20 --lines=5000 --flutter > "$OUT/logs/genf20.log" 2>&1 || { tail -60 "$OUT/logs/genf20.log"; return 1; }
+  gen "$T/f600" "$HEAD" --libraries=600 --lines=150000 --flutter > "$OUT/logs/genf600.log" 2>&1 || { tail -60 "$OUT/logs/genf600.log"; return 1; }
+  ls "$T/f600" "$T/f600/app"
+  runcg smoke max max 0-3 4 "$T/f20" "appdbg appopt" ""
   cat "$R/smoke/steps.tsv"
   if grep -qv $'\t0\t' "$R/smoke/steps.tsv"; then echo "smoke: a step failed"; return 1; fi
   test -s "$R/smoke.json"
 }
 arm() { # NAME MEM SWAP CPUS NCPU EXTRA
-  salt "$T/w600" "$T/w-$1" "$1"
-  runcg "$1" "$2" "$3" "$4" "$5" "$T/w-$1" "build test lint edit" "$6"
+  salt "$T/f600" "$T/w-$1" "$1"
+  runcg "$1" "$2" "$3" "$4" "$5" "$T/w-$1" "appdbg appopt" "$6"
   chmod -R u+w "$T/ob-$1" 2> /dev/null || true; rm -rf "$T/w-$1" "$T/ob-$1" || true
 }
 ref() { arm ref max max 0-3 4 ""; }
 c2m4() { arm c2m4 4G 4G 0-1 2 ""; }
-c2m4w() { arm c2m4w 4G 4G 0-1 2 "--experimental_total_worker_memory_limit_mb=1200"; }
-c2m8() { arm c2m8 8G 4G 0-1 2 ""; }
+c2m6() { arm c2m6 6G 4G 0-1 2 ""; }
 
 smoke first
 section ref ref
 section c2m4 c2m4
-section c2m4w c2m4w
-section c2m8 c2m8
+section c2m6 c2m6
 finish
