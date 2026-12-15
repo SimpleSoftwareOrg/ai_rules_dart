@@ -16,34 +16,38 @@ load(":flutter_drive_test.bzl", _flutter_drive_test = "flutter_drive_test")
 visibility(["//flutter/..."])
 
 _PROFILE_FLAG = str(Label("//flutter:profile"))
+_TREE_OUTPUTS_FLAG = str(Label("@rules_apple//apple/build_settings:use_tree_artifacts_outputs"))
 
 # The iOS-simulator leg of `flutter_drive_test` lives with the other simulator
 # rules so that `ios.bzl` exports it from one place.
 flutter_drive_test = _flutter_drive_test
 
-def ios_sim_debug_transition_impl(_settings, _attr):
+def ios_sim_debug_transition_impl(settings, attr):
     """Transition implementation that selects a debug simulator build.
 
     Args:
-      _settings: The incoming build settings; unused because the outputs are fixed.
-      _attr: The attributes of the transitioned rule; unused.
+      settings: The incoming build settings: whether rules_apple writes app directories.
+      attr: The attributes of the transitioned rule: `app_directory` asks for a directory.
 
     Returns:
-      A dict setting `-c dbg`, `--ios_multi_cpus=sim_arm64` and clearing `//flutter:profile`.
+      A dict setting `-c dbg`, `--ios_multi_cpus=sim_arm64`, clearing `//flutter:profile` and
+      choosing between an `.ipa` and an `.app` directory.
     """
     return {
         "//command_line_option:compilation_mode": "dbg",
         "//command_line_option:ios_multi_cpus": ["sim_arm64"],
         _PROFILE_FLAG: False,
+        _TREE_OUTPUTS_FLAG: attr.app_directory or settings[_TREE_OUTPUTS_FLAG],
     }
 
 _ios_sim_debug_transition = transition(
     implementation = ios_sim_debug_transition_impl,
-    inputs = [],
+    inputs = [_TREE_OUTPUTS_FLAG],
     outputs = [
         "//command_line_option:compilation_mode",
         "//command_line_option:ios_multi_cpus",
         _PROFILE_FLAG,
+        _TREE_OUTPUTS_FLAG,
     ],
 )
 
@@ -59,6 +63,9 @@ ios_sim_debug_app = rule(
             cfg = _ios_sim_debug_transition,
             mandatory = True,
             doc = "The ios_application to rebuild for the simulator in debug.",
+        ),
+        "app_directory": attr.bool(
+            doc = "Whether the app comes as an `.app` directory instead of an `.ipa`. `simctl install` takes the directory, so nothing is packed and unpacked.",
         ),
         "_allowlist_function_transition": attr.label(
             default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
