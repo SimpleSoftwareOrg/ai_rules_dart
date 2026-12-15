@@ -39,9 +39,9 @@ EOB
   printf "import 'package:greeter/greeter.dart';\nvoid main() => print(greet('world'));\n" > "$d/bin/main.dart"
   printf "import 'package:greeter/greeter.dart';\nimport 'package:test/test.dart';\nvoid main() { test('greets', () => expect(greet('x'), 'Hello, x!')); }\n" > "$d/test/greeter_test.dart"
   printf 'startup --output_base=%s\ncommon --repository_cache=%s\ncommon --noshow_progress\n' "$W/o$a" "$W/rc" > "$d/.bazelrc"; cat "$W/t$a/rules_dart/.bazelversion" > "$d/.bazelversion"; }
-wipe() { bash "$LAB/wipe.sh" "$W/$1"; }
+wipe() { bash "$LAB/wipe.sh" "$W/$1" -v; }
 log() { # ARM NAME: one more wiped round with an execution log: spawns and summed wall time per mnemonic
-  wipe $1; (cd "$W/$1" && bazel test --execution_log_json_file="$W/x$1.json" //:greeter_test > /dev/null 2>&1)
+  wipe $1; (cd "$W/$1" && last 3 bazel test --execution_log_json_file="$(cygpath -m "$W/x$1.json")" //:greeter_test); ls -la "$W/x$1.json"; head -c 600 "$W/x$1.json"; echo
   python "$LAB/spawns.py" "$W/x$1.json" "$1, $2" | tee -a "$GITHUB_STEP_SUMMARY"; cp "$W/x$1.json" "$OUT/exec-$1-$2.json"; }
 setup() { local a; for a in $ARMS; do git -C "$HEAD" worktree add -q --detach "$W/t$a" "$(rev $a)"; qd $a; done
   for a in $ARMS; do (cd "$W/$a"; s=$SECONDS; last 4 bazel test //:greeter_test; say "- first test, $a: $((SECONDS - s)) s"; last 2 bazel run //:app); done
