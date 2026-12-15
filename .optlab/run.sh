@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # L2, second agent: #835 on top of #760's aspect (asp). This tree: a dart_library registers no module; a parameterless
-# dart_vm_module_aspect, required by dart_kernel_module_aspect, registers it below Dart executables, and the test aspect
-# registers a library's test module as its DartKernelInfo. Does anything break? suite: the rules_dart suite (as for 760).
+# dart_vm_module_aspect, required by dart_kernel_module_aspect and dart_test_module_aspect, registers it below Dart
+# executables and tests only. Does anything break? suite: the rules_dart suite (as for 760).
 # flutter: rules_flutter e2e workspaces, base against this tree (analysis, registered actions, debug kernel bytes, flutter
 # tests). dartws: a Dart workspace (100 packages, 2 files, 20 tests, a kernel and an exe binary), asp against this tree:
 # registered actions, programs' bytes, tests.

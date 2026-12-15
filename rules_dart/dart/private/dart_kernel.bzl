@@ -2202,11 +2202,6 @@ def _dart_test_module_aspect_impl(target, ctx):
         # A target that forwards a library, with its `DartKernelInfo` or without.
         forwarded = (DartTestModuleInfo,) if own_module else (DartKernelInfo, DartKernelCycleInfo, DartTestModuleInfo)
         return [library[provider] for provider in forwarded if provider in library]
-    if not own_module and ctx.rule.kind == "dart_library":
-        # The library registers no module of its own: its test module is the one a test reads.
-        info, cycle = _aspect_module(target, ctx, product = False, own_module = True)
-        if info.modular:
-            return [info, cycle, DartTestModuleInfo(kernel = info)]
     if not own_module:
         return list(_aspect_module(target, ctx, product = False, own_module = False))
     kmod = target[DartKernelInfo].kmod
@@ -2219,6 +2214,7 @@ def _dart_test_module_aspect_impl(target, ctx):
 dart_test_module_aspect = aspect(
     implementation = _dart_test_module_aspect_impl,
     attr_aspects = ["deps", "library"],
+    requires = [dart_vm_module_aspect],
     attrs = KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR,
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     doc = "Compiles each `dart_library` in a test's closure once more, with `dart.vm.product` false. A library registers its own module alone, so one no test reaches pays nothing.",
