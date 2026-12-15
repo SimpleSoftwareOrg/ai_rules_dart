@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# L3 h26 (8th agent): ip again with enough pairs (h25 had 4: -19.3 %, 4/4): big summary requests of the 61k app, 6 rounds;
+# and ip on the 300 deepest DartAnalyzerSummary requests of 1,000 one-file libraries (store off), where it should be neutral.
+# (h25 header follows)
 # L3 h25 (8th agent). Base lr = L2's stack + #862 #863 #874 + every L3 change (once once2 rr once3 pub salt dead norm mk ms sess rb).
 # h24's big replays died: the 61k app runs the tools on Flutter's dartaotruntime, ours are built with rules_dart's Dart
 # ("Wrong full snapshot version"): the replays now name the runtime of the g-50 execroot.
@@ -30,10 +33,7 @@ setup() {
 }
 tools() {
   build_tool lr "${STACK[@]}" "${FILED[@]}"
-  build_tool lrsdk "${STACK[@]}" "${FILED[@]}" sdk1
   build_tool lrip "${STACK[@]}" "${FILED[@]}" ip
-  build_tool lrwk "${STACK[@]}" "${FILED[@]}" wk
-  build_tool lrbp "${STACK[@]}" "${FILED[@]}" bp
   (cd "$BASE/rules_dart" && bazel shutdown)
   ls -la "$TOOLS"; [ -f "$TOOLS/lr.aot" ]
 }
@@ -47,10 +47,10 @@ graph1() {
   (cd "$W/g-50" && B shutdown) || true
 }
 ra() {
-  [ -f "$TOOLS/lrsdk.aot" ] || { say "lrsdk did not build"; return 1; }
+  [ -f "$TOOLS/lrip.aot" ] || { say "lrip did not build"; return 1; }
   local E; E=$(cat "$SC/g-50.execroot")
-  python3 "$REPLAY" run --name ra-analyze-sdk1-store-off --requests="$RUNNER_TEMP/req-g-50.json" --execroot="$E" --flag=--worker-timing \
-    --mnemonics=DartAnalyze --last=300 --rounds=7 --budget=240 --arm "lr=$TOOLS/lr.aot" --arm "lrsdk=$TOOLS/lrsdk.aot"
+  python3 "$REPLAY" run --name rs-summary-ip-store-off --requests="$RUNNER_TEMP/req-g-50.json" --execroot="$E" --flag=--worker-timing \
+    --mnemonics=DartAnalyzerSummary --last=300 --rounds=7 --budget=200 --arm "lr=$TOOLS/lr.aot" --arm "lrip=$TOOLS/lrip.aot"
 }
 app() {
   local t0 t1
@@ -63,7 +63,7 @@ app() {
 }
 bigsum() {
   python3 "$REPLAY" run --name big-summary-ip --requests="$RUNNER_TEMP/req-app.json" --execroot="$(cat "$OUT/app.execroot")" --runtime="$(cat "$OUT/rt.txt")" --flag=--worker-timing \
-    --mnemonics=DartAnalyzerSummaryBig --rounds=5 --budget=240 --arm "lr=$TOOLS/lr.aot" --arm "lrip=$TOOLS/lrip.aot"
+    --mnemonics=DartAnalyzerSummaryBig --rounds=6 --budget=480 --arm "lr=$TOOLS/lr.aot" --arm "lrip=$TOOLS/lrip.aot"
 }
 bigan() {
   python3 "$REPLAY" run --name big-analyze-wk-bp --requests="$RUNNER_TEMP/req-app.json" --execroot="$(cat "$OUT/app.execroot")" --runtime="$(cat "$OUT/rt.txt")" --flag=--worker-timing \
@@ -94,9 +94,6 @@ section tools tools smoke
 section seed seed tools
 section graph1 graph1 seed
 section app app tools
-section bigperf bigperf app graph1
 section bigsum bigsum app graph1
-section bigan bigan app graph1
 section ra ra graph1
-section tests tests smoke
 finish
