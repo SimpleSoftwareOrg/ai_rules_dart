@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# L7 parity-debug: the DEBUG APK of the same app from the rules (main, `//:<app>_apk`, the default -c fastbuild) and from stock
+# L7 parity-profile: as parity-debug, for the PROFILE APK (`flutter build apk --profile`, `//:<app>_apk` of the profile variant,
+# -c opt). parity-debug: the DEBUG APK of the same app from the rules (main, `//:<app>_apk`, the default -c fastbuild) and from stock
 # `flutter build apk --debug` (what `flutter run` installs). Kit of parity-android: release APK and AAB of the same app from the
 # rules and from stock `flutter build apk|appbundle --release`, compared entry by entry (lib/parity.py: manifest items, resources, res/ and assets/, dex classes and counts, native
 # libraries stripped and 16 KB aligned, signing schemes, BundleConfig, APK sets from bundletool; lib/r8cmp.py: R8's keep rules
@@ -45,29 +46,29 @@ t_setup() {
 
 bazel_side() { # bazel_side DIR TAG APK_TARGET
   local d=$1 tag=$2 t=$SECONDS; cd "$d"
-  last 5 bazel build --profile="$O/$tag-bazel.json.gz" "$3"
-  echo "$tag Bazel clean debug APK: $((SECONDS - t)) s"
+  last 5 bazel build -c opt --profile="$O/$tag-bazel.json.gz" "$3"
+  echo "$tag Bazel clean profile APK: $((SECONDS - t)) s"
   python3 "$L/prof.py" "$O/$tag-bazel.json.gz" --top 10 || true
-  local apk; apk=$(bazel cquery --output=files "$3" 2> /dev/null | grep '\.apk$' | head -1)
+  local apk; apk=$(bazel cquery -c opt --output=files "$3" 2> /dev/null | grep '\.apk$' | head -1)
   echo "output: $apk"; cp "$apk" "$O/$tag-bazel.apk"
   bazel shutdown
 }
 stock_side() { # stock_side DIR TAG VERSION
   local d=$1 tag=$2 fl="$RUNNER_TEMP/flutter-$3/bin/flutter" t=$SECONDS; cd "$d"
-  last 6 "$fl" build apk --debug; echo "$tag stock debug apk: $((SECONDS - t)) s"
-  cp build/app/outputs/flutter-apk/app-debug.apk "$O/$tag-stock.apk"
+  last 6 "$fl" build apk --profile; echo "$tag stock profile apk: $((SECONDS - t)) s"
+  cp build/app/outputs/flutter-apk/app-profile.apk "$O/$tag-stock.apk"
   mkdir -p "$O/$tag-stock-gradle"; cp "$(find build/app/intermediates/merged_manifests -name AndroidManifest.xml | head -1)" "$O/$tag-stock-gradle/merged-AndroidManifest.xml" || true
-  cp build/app/outputs/logs/manifest-merger-debug-report.txt "$O/$tag-stock-gradle/" 2> /dev/null || true
+  cp build/app/outputs/logs/manifest-merger-profile-report.txt "$O/$tag-stock-gradle/" 2> /dev/null || true
   (cd android && ./gradlew --stop > /dev/null 2>&1) || true; pkill -f GradleDaemon || true; pkill -f KotlinCompileDaemon || true
 }
 compare() { # compare TAG
   python3 "$L/parity.py" "$O/$1-dumps" "$BT" "$BTJ" "$KS" "bazel=$O/$1-bazel.apk" "stock=$O/$1-stock.apk" | tee "$O/$1-apk.md"
 }
 
-p20_bazel() { bazel_side "$P" p20 //:app_apk; }
+p20_bazel() { bazel_side "$P" p20 //:app_profile_apk; }
 p20_stock() { stock_side "$P" p20 3.47.7; }
 p20_compare() { compare p20; }
-t_bazel() { bazel_side "$T" tpl //:android_apk; }
+t_bazel() { bazel_side "$T" tpl //:android_profile_apk; }
 t_stock() { stock_side "$TS" tpl 3.50.1; }
 t_compare() { compare tpl; }
 
