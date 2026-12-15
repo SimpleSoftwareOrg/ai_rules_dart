@@ -5,7 +5,17 @@ import 'dart:io';
 
 import 'package:coverage/coverage.dart';
 import 'package:vm_service/vm_service.dart'
-    show Class, Func, FuncRef, Library, Obj, VmService;
+    show
+        Class,
+        ClassRef,
+        Func,
+        FuncRef,
+        Library,
+        Obj,
+        Script,
+        ScriptRef,
+        SourceReport,
+        VmService;
 
 /// LCOV collection for `bazel coverage`, used by the `dart_test` launcher.
 ///
@@ -621,7 +631,56 @@ class _CollectorService extends VmService {
     for (final FuncRef function in functions ?? const []) {
       if (function.id case final String id) _functions[id] = function;
     }
+    if (labPrefetch) {
+      switch (object) {
+        case Script(:final library?):
+          if (library.id case final String id) _prefetch(isolateId, id);
+        case Library(:final classes?):
+          for (final ClassRef c in classes) {
+            if (c.id case final String id) _prefetch(isolateId, id);
+          }
+        default:
+      }
+    }
     return object;
+  }
+
+  /// Asks for an object `collect` will ask for later, without waiting: the
+  /// requests overlap on the socket instead of one round trip each.
+  void _prefetch(String isolateId, String objectId) {
+    unawaited(getObject(isolateId, objectId).then<void>((_) {}, onError: (_) {}));
+  }
+
+  @override
+  Future<SourceReport> getSourceReport(
+    String isolateId,
+    List<String> reports, {
+    String? scriptId,
+    int? tokenPos,
+    int? endTokenPos,
+    bool? forceCompile,
+    bool? reportLines,
+    List<String>? libraryFilters,
+    List<String>? librariesAlreadyCompiled,
+  }) async {
+    final SourceReport report = await super.getSourceReport(
+      isolateId,
+      reports,
+      scriptId: scriptId,
+      tokenPos: tokenPos,
+      endTokenPos: endTokenPos,
+      forceCompile: forceCompile,
+      reportLines: reportLines,
+      libraryFilters: libraryFilters,
+      librariesAlreadyCompiled: librariesAlreadyCompiled,
+    );
+    labMark('source_report');
+    if (labPrefetch) {
+      for (final ScriptRef script in report.scripts ?? const <ScriptRef>[]) {
+        if (script.id case final String id) _prefetch(isolateId, id);
+      }
+    }
+    return report;
   }
 }
 
@@ -695,6 +754,7 @@ final String _labSwitch = (() {
 })();
 final bool labNoBranch = _labSwitch.contains('nobranch') || _labSwitch == 'lines';
 final bool labNoFunctions = _labSwitch.contains('nofunc') || _labSwitch == 'lines';
+final bool labPrefetch = _labSwitch.contains('prefetch');
 
 /// Appends `<what> <microseconds since the epoch> <switch>` to RULES_DART_LAB_TIMING.
 void labMark(String what) {
