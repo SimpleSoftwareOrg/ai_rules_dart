@@ -198,6 +198,7 @@ const Map<String, HostPlan> linuxPlans = {
       'a model that lists a file the path plugin does not have is refused',
       'a plugin from git is refused',
       'a plugin outside the workspace is refused',
+      'a pod whose own module map names a header it does not have is refused',
       'the pin tool still builds while the model is refused',
     ],
   ),
