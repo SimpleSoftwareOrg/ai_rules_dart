@@ -163,8 +163,8 @@ const _testToken = '0123456789abcdef0123456789abcdef';
 launcher.HarnessBinding _testBinding() =>
     const launcher.HarnessBinding(port: 4242, token: _testToken);
 
-/// Boots through [spawner] against an `.app` directory input (no extraction),
-/// capturing the launch.
+/// Boots through [spawner] against an `.app` directory input (installed as a
+/// writable clone, no extraction), capturing the launch.
 Future<({ios.IosPlatformLauncher launcher, Map<String, Object?> launch})>
 bootAppDir(
   FakeSimctlSpawner spawner,
@@ -639,6 +639,36 @@ void main() {
       expect(spawner.killed.single, startsWith('xcrun simctl install '));
     });
 
+    test('installs a writable clone of a read-only app directory', () async {
+      final appDir = Directory('${tmp.path}/TestApp.app')..createSync();
+      final plist = File('${appDir.path}/Info.plist')..writeAsStringSync('x');
+      Process.runSync('chmod', ['-R', 'a-w', appDir.path]);
+      final spawner = FakeSimctlSpawner(
+        {
+          ...bootStubs('udid-clone'),
+          'xcrun simctl get_app_container udid-clone com.example.testapp data':
+              containerStub('${tmp.path}/container-clone'),
+        },
+        prefixAnswers: {
+          'xcrun simctl install udid-clone ': const CannedSimctl(),
+        },
+      );
+      try {
+        await bootAppDir(spawner, appDir);
+        final String install = spawner.started.firstWhere(
+          (s) => s.startsWith('xcrun simctl install udid-clone '),
+        );
+        final String installed = install.split(' ').last;
+        expect(installed, isNot(appDir.path));
+        expect(installed, endsWith('/TestApp.app'));
+        expect(File('$installed/Info.plist').readAsStringSync(), 'x');
+        File('$installed/Info.plist').writeAsStringSync('y');
+        expect(plist.readAsStringSync(), 'x');
+      } finally {
+        Process.runSync('chmod', ['-R', 'u+w', appDir.path]);
+      }
+    });
+
     test('a failed install names the step and the exit', () async {
       final appDir = Directory('${tmp.path}/TestApp.app')..createSync();
       final spawner = FakeSimctlSpawner(
@@ -936,19 +966,23 @@ void main() {
   group('dispose', () {
     test('a failing terminate does not escape dispose', () async {
       final appDir = Directory('${tmp.path}/TestApp.app')..createSync();
-      final spawner = FakeSimctlSpawner({
-        ...bootStubs('udid-flaky'),
-        'xcrun simctl install udid-flaky ${appDir.path}': const CannedSimctl(),
-        'xcrun simctl get_app_container udid-flaky com.example.testapp data':
-            containerStub('${tmp.path}/container-flaky'),
-        'xcrun simctl terminate udid-flaky com.example.testapp':
-            const CannedSimctl(
-              exitCode: 1,
-              stderrText: 'no such process\n',
-            ),
-        'xcrun simctl uninstall udid-flaky com.example.testapp':
-            const CannedSimctl(),
-      });
+      final spawner = FakeSimctlSpawner(
+        {
+          ...bootStubs('udid-flaky'),
+          'xcrun simctl get_app_container udid-flaky com.example.testapp data':
+              containerStub('${tmp.path}/container-flaky'),
+          'xcrun simctl terminate udid-flaky com.example.testapp':
+              const CannedSimctl(
+                exitCode: 1,
+                stderrText: 'no such process\n',
+              ),
+          'xcrun simctl uninstall udid-flaky com.example.testapp':
+              const CannedSimctl(),
+        },
+        prefixAnswers: {
+          'xcrun simctl install udid-flaky ': const CannedSimctl(),
+        },
+      );
       final (:ios.IosPlatformLauncher launcher, :Map<String, Object?> launch) =
           await bootAppDir(spawner, appDir);
 
