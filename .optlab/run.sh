@@ -33,13 +33,14 @@ rules() {
 stock() {
   local t=$SECONDS
   git clone -q --depth 1 -b 3.47.7 https://github.com/flutter/flutter.git "$F"
-  export PATH="$F/bin:$PATH"; flutter config --no-analytics > /dev/null 2>&1 || true
+  export PATH="$(cygpath -u "$F")/bin:$PATH"; command -v flutter; flutter config --no-analytics > /dev/null 2>&1 || true
   cd "$T"; rm -rf stock; last 2 flutter create --platforms=windows --project-name windows_example stock
   cp "$W/lib/main.dart" stock/lib/main.dart; cp "$W/pubspec.yaml" "$W/pubspec.lock" stock/
   cd stock; last 2 flutter pub get; flutter build windows --release > "$O/stock-win.log" 2>&1 || { tail -60 "$O/stock-win.log"; return 1; }
   grep -i "tree-shaken" "$O/stock-win.log" | say || true
   echo "stock: flutter build windows --release $((SECONDS - t)) s (with clone)" | say
   find build/windows -name "MaterialIcons-Regular.otf" -o -name "CupertinoIcons.ttf" | while read -r f; do echo "- stock $f: $(stat -c %s "$f") B, sha256 $(sha256sum "$f" | cut -c1-16)"; done | say
+  f=$(find build/windows -name "MaterialIcons-Regular.otf" | head -1); if cmp -s "$f" "$W/bazel-bin/app/app/data/flutter_assets/fonts/MaterialIcons-Regular.otf"; then echo "- rules and stock MaterialIcons: SAME BYTES" | say; else echo "- rules and stock MaterialIcons: differ" | say; fi
 }
 smoke check
 section rules rules
