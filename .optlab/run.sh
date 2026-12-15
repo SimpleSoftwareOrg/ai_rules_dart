@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# L7 parity-ndk: libdartjni.so (package:jni, built by the rules' overlay with the NDK C toolchain of rules_android_ndk) in the
+# release APK of e2e/android_plugins targets API 31 (the extension's default api_level) where stock's CMake build targets 21,
+# and the app's minSdk is 24. A: main as it is. B: the workspace with android_ndk_repository_extension.configure(api_level = 24).
+# C: stock's library (flutter build apk --release, Flutter 3.47.7, from run 49509325701). Each one dlopen()ed by a test program
+# (NDK clang, API 24) on an x86_64 emulator of Android 9 (API 28) and Android 10 (API 29).
+set -uo pipefail
+. "$HEAD/.optlab/sections.sh"
+L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O/so"
+source "$L/setup.sh"
+source "$L/sides.sh"
+sudo fallocate -l 8G /extra.swap && sudo chmod 600 /extra.swap && sudo mkswap /extra.swap > /dev/null && sudo swapon /extra.swap
+SECTION_LIMIT=900
+W="$HEAD/rules_flutter/e2e/android_plugins"; SDK="$ANDROID_HOME"; ADB="$SDK/platform-tools/adb"
+CLANG="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang"
+
+check() { python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$L/ndknote.py"; ls "$CLANG"; test -f "$HEAD/.optlab/fix/stock-x86_64-libdartjni.so"; ls -la /dev/kvm; }
+
+lib_of() { # lib_of TAG: the x86_64 and arm64 libdartjni.so of the release split APKs
+  local t
+  for t in x86_64 arm64_v8a; do
+    local apk; apk=$(bazel cquery -c opt --output=files "//:app_release_apk_$t" 2> /dev/null | grep '\.apk$' | head -1)
+    unzip -p "$apk" "lib/${t/_v8a/-v8a}/libdartjni.so" > "$O/so/$1-$t-libdartjni.so"
+  done
+  python3 "$L/ndknote.py" "$O/so/$1"-*.so
+}
+build_a() {
+  cd "$W"; local t=$SECONDS
+  last 3 bazel build -c opt //:app_release_apk_x86_64 //:app_release_apk_arm64_v8a; echo "A built in $((SECONDS - t)) s"
+  lib_of A
+}
+build_b() {
+  cd "$W"
+  python3 - MODULE.bazel <<'Q'
+import sys
+p = sys.argv[1]; s = open(p).read(); a = 'use_repo(android_ndk_repository_extension, "androidndk")'
+assert s.count(a) == 1
+open(p, "w").write(s.replace(a, "android_ndk_repository_extension.configure(api_level = 24)\n" + a))
+Q
+  grep -n "configure(api_level" MODULE.bazel
+  local t=$SECONDS
+  last 3 bazel build -c opt --lockfile_mode=update //:app_release_apk_x86_64 //:app_release_apk_arm64_v8a; echo "B built in $((SECONDS - t)) s"
+  lib_of B
+  cp "$HEAD/.optlab/fix/stock-x86_64-libdartjni.so" "$O/so/C-x86_64-libdartjni.so"; python3 "$L/ndknote.py" "$O/so/C-x86_64-libdartjni.so"
+  git -C "$HEAD" checkout -q -- rules_flutter/e2e/android_plugins/MODULE.bazel rules_flutter/e2e/android_plugins/MODULE.bazel.lock
+  bazel shutdown
+}
+
+emu() { # emu API: boot an x86_64 emulator of that API level, dlopen A, B and C on it
+  local api=$1 img="system-images;android-$1;default;x86_64" t=$SECONDS
+  sudo chmod 666 /dev/kvm
+  yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$img" > "$O/sdk-$api.log" 2>&1 || { tail -30 "$O/sdk-$api.log"; return 1; }
+  echo "image $api: $((SECONDS - t)) s"
+  echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n "t$api" -k "$img" --force > /dev/null
+  "$SDK/emulator/emulator" -avd "t$api" -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -no-snapshot -wipe-data \
+    -port 5554 > "$O/emu-$api.log" 2>&1 &
+  "$ADB" wait-for-device
+  local i=0
+  until [ "$("$ADB" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
+    i=$((i + 1)); [ "$i" -lt 240 ] || { tail -40 "$O/emu-$api.log"; return 1; }; sleep 1
+  done
+  echo "booted API $api in $((SECONDS - t)) s: $("$ADB" shell getprop ro.build.version.release | tr -d '\r') / sdk $("$ADB" shell getprop ro.build.version.sdk | tr -d '\r') / $("$ADB" shell getprop ro.product.cpu.abi | tr -d '\r')"
+  "$CLANG" -o "$RUNNER_TEMP/dl" "$HEAD/.optlab/fix/dl.c"
+  "$ADB" push "$RUNNER_TEMP/dl" /data/local/tmp/dl > /dev/null
+  local f
+  for f in A B C; do "$ADB" push "$O/so/$f-x86_64-libdartjni.so" "/data/local/tmp/$f/libdartjni.so" > /dev/null; done
+  "$ADB" shell chmod 755 /data/local/tmp/dl
+  "$ADB" shell /data/local/tmp/dl /data/local/tmp/A/libdartjni.so /data/local/tmp/B/libdartjni.so /data/local/tmp/C/libdartjni.so | tee "$O/dlopen-$api.txt"
+  "$ADB" emu kill > /dev/null 2>&1 || true; sleep 5; pkill -f qemu-system || true
+}
+emu28() { emu 28; }
+emu29() { emu 29; }
+
+smoke check
+section build_a build_a
+section build_b build_b build_a
+section emu28 emu28 build_b
+section emu29 emu29 build_b
+finish
