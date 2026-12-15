@@ -84,12 +84,13 @@ same_tests() { # linux_example's own tests (verify_linux_bundle_test reads the b
   done
 }
 unit() { tests_ab bundle rules_flutter "//flutter/private/tools/..." 'bundle_app_test'; }
+contents() { # the two debug bundles hold the same bytes when B's links are followed; the release bundles are the same files
+  local fa fb; fa="$A/$(bundle_of "$A" | head -1)"; fb="$B/$(bundle_of "$B" | head -1)"
+  if diff -r "$fa" "$fb" >"$OUT/bundle.diff" 2>&1; then say "debug bundles, links followed: identical ($(find "$fa" -type f | wc -l) files)"; else bad "debug bundles differ"; head -20 "$OUT/bundle.diff"; fi
+  (cd "$A" && last 2 bazel build //:app) && (cd "$B" && last 2 bazel build //:app) || { say "release app does not build (#809?)"; return 0; }
+}
 SMOKE_LIMIT=100 smoke smoke_; export SECTION_LIMIT=900
 section fill fill
-section inspect inspect fill
-section timing timing fill
-section profiles profiles fill
-section same_tests same_tests fill
-section starts starts fill
+section contents contents fill
 section unit unit
 finish

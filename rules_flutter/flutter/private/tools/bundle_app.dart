@@ -63,7 +63,7 @@ Future<void> main(List<String> args) async {
   // change with the app's code. Each becomes an absolute link to the file the
   // input resolves to, so neither a copy nor a new digest is made per edit.
   final List<dynamic> links = (config['links'] as List<dynamic>?) ?? [];
-  for (final link in links) {
+  for (final link in links.cast<Map<String, dynamic>>()) {
     final src = link['src'] as String;
     final dst = '$outputDir/${link['dst']}';
     final Directory dstDir = File(dst).parent;
@@ -83,7 +83,7 @@ Future<void> main(List<String> args) async {
       Directory(src),
       Directory(dst),
       exclude,
-      link: (copy['link'] as bool?) ?? false,
+      link: ((copy as Map<String, dynamic>)['link'] as bool?) ?? false,
     );
   }
 
