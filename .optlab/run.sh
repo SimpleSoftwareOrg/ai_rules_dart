@@ -111,7 +111,8 @@ for v in ('asis','unsigned','inplace'):
   r=[x for x in rows if x['kind']==v]
   if not r: continue
   t=[x['total'] for x in r]; sg=[x.get('sign',0) for x in r]; pre=[x['total']-x.get('sign',0)-x.get('signer',0)-x.get('delete',0) for x in r]; c=[x['cpu'] for x in r]
-  print(f"| {v} | {len(r)} | {st.median(t):.0f} ({min(t)}..{max(t)}) | {st.median(sg):.0f} | {st.median(pre):.0f} | {st.median(c):.0f} |")A=[x['total'] for x in rows if x['kind']=='asis']; B=[x['total'] for x in rows if x['kind']=='inplace']
+  print(f"| {v} | {len(r)} | {st.median(t):.0f} ({min(t)}..{max(t)}) | {st.median(sg):.0f} | {st.median(pre):.0f} | {st.median(c):.0f} |")
+A=[x['total'] for x in rows if x['kind']=='asis']; B=[x['total'] for x in rows if x['kind']=='inplace']
 d=[b-a for a,b in zip(A,B)]; w=sum(1 for x in d if x<0); n=len(d)
 from math import comb
 p=min(1.0, 2*sum(comb(n,i) for i in range(0, min(w, n-w)+1))/2**n) if n else 1
