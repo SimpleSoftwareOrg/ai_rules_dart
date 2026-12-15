@@ -155,7 +155,8 @@ merge() { # the rules' test kernels re-written as ONE component each (merge.dart
   echo "module compiler sources: $(basename "$mc"); Dart $(cat "$F/bin/cache/dart-sdk/version"); all: $(ls -d "$ob"/external/*dart_module_compiler_* | xargs -n1 basename | tr '\n' ' ')" | say
   python3 "$L/mkcfg.py" "$mc" > "$T/merge_cfg.json"
   mkdir -p "$K/merged" "$T/rules-g"; cp "$K/rules"/g_*_test.dill "$T/rules-g/"
-  "$F/bin/cache/dart-sdk/bin/dart" --packages="$T/merge_cfg.json" "$L/merge.dart" "$T/rules-g" "$K/merged" > "$O/merge.txt" 2>&1 || { tail -30 "$O/merge.txt"; return 1; }
+  pd="$F/bin/cache/artifacts/engine/common/flutter_patched_sdk/platform_strong.dill"; [ -e "$pd" ] || pd=$(find "$F/bin/cache/artifacts" -name platform_strong.dill | head -1); echo "platform: ${pd##*/artifacts/}" | say
+  "$F/bin/cache/dart-sdk/bin/dart" --packages="$T/merge_cfg.json" "$L/merge.dart" "$T/rules-g" "$K/merged" "$pd" > "$O/merge.txt" 2>&1 || { tail -30 "$O/merge.txt"; return 1; }
   head -3 "$O/merge.txt" | say
   echo "merge: $(grep -c ' ms$' "$O/merge.txt") kernels, $(ls "$K/merged"/*.dill | wc -l) files" | say
   [ "$(ls "$K/merged"/g_*_test.dill | wc -l)" = "$N" ] && touch "$K/merged-ok"
