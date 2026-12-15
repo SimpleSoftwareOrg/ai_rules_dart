@@ -71,7 +71,7 @@ def _flutter_android_debug_key_impl(ctx):
 
 flutter_android_debug_key = rule(
     doc = """A debug key: what `flutter_android_app(debug_key = ...)` and the flag
-    `--@rules_flutter//flutter:android_debug_keystore` name, as Gradle's `signingConfigs.debug`.
+    `--@rules_flutter//flutter:android_debug_key` name, as Gradle's `signingConfigs.debug`.
 
     Its passwords are no secret: they are in the action graph and the build's logs, as Gradle's
     debug key has them in the clear. Never use an upload or release key as a debug key.""",
@@ -86,11 +86,11 @@ flutter_android_debug_key = rule(
 
 # The debug key: what signs a debug build, and a release whose signing configuration is the debug one.
 # `debug_key` (the app's, or the one of the pin's store), else the one
-# `--@rules_flutter//flutter:android_debug_keystore` names, which is the checked-in key of these rules
+# `--@rules_flutter//flutter:android_debug_key` names, which is the checked-in key of these rules
 # unless a developer sets it.
 _DEBUG_KEY_ATTRS = {
     "debug_key": attr.label(providers = [FlutterAndroidDebugKeyInfo], doc = "A `flutter_android_debug_key`; `_debug_key_flag` when unset."),
-    "_debug_key_flag": attr.label(providers = [FlutterAndroidDebugKeyInfo], default = "//flutter:android_debug_keystore"),
+    "_debug_key_flag": attr.label(providers = [FlutterAndroidDebugKeyInfo], default = "//flutter:android_debug_key"),
 }
 
 def _add_debug_key(ctx, args):

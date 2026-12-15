@@ -1304,7 +1304,7 @@ def android_model_app(
       debug_key: a `flutter_android_debug_key` (`@rules_flutter//flutter:android.bzl`), whose key
         signs a debug build, and a release whose signing configuration is the debug one, as Gradle's
         `signingConfigs.debug`. When None: the key store the pin recorded for the `debug` signing
-        configuration (as `name_debug_key`), else the key `--@rules_flutter//flutter:android_debug_keystore`
+        configuration (as `name_debug_key`), else the key `--@rules_flutter//flutter:android_debug_key`
         names, by default the checked-in key of these rules (see "Debug key" in docs/android-model.md).
       visibility: visibility of `name`, `name_apk` and the per-ABI APKs.
       tags: optional Bazel tags applied to the app's generated targets.

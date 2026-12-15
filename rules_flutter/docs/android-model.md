@@ -519,9 +519,9 @@ first that wins:
    other signing configuration (`release`, an upload key) names the same file. Otherwise the pin
    prints a warning that names the reason and records nothing (no warning for Gradle's default,
    `~/.android/debug.keystore`). A recorded store becomes the app's target `<name>_debug_key`.
-3. The `flutter_android_debug_key` that `--@rules_flutter//flutter:android_debug_keystore` names,
+3. The `flutter_android_debug_key` that `--@rules_flutter//flutter:android_debug_key` names,
    which one developer can set in `.bazelrc.user`:
-   `build --@rules_flutter//flutter:android_debug_keystore=//:my_debug_key`. It stands for Gradle's
+   `build --@rules_flutter//flutter:android_debug_key=//:my_debug_key`. It stands for Gradle's
    `~/.android/debug.keystore`, which the build never reads, so that every machine builds the same
    APK.
 4. Otherwise the key of these rules, checked in to the repository
@@ -541,7 +541,9 @@ store (`!app/debug.keystore`) or keep it elsewhere; the pin does not record a st
 
 A debug key's passwords are no secret: the pin writes those of `signingConfigs.debug` into
 `android_model.json`, and every debug key's are in the action graph (`bazel aquery`), the build event
-protocol and the remote cache. Never use an upload or release key as the debug key.
+protocol and the remote cache. Never use an upload or release key as the debug key. The pin warns when
+it records a store whose file name or alias contains `upload` or `release`, but this rule is yours to
+keep.
 
 A service that checks the app's key, such as Google Sign-In (which fails with `DEVELOPER_ERROR`, code
 10, for a key it does not know), needs the SHA-1 of the key that signs the build. Give the app a key of

@@ -47,7 +47,7 @@ android_model = _android_model
 flutter_android_pin = _flutter_android_pin
 
 # The key that signs debug builds: `flutter_android_app(debug_key = ...)` or
-# `--@rules_flutter//flutter:android_debug_keystore` (see "Debug key" in docs/android-model.md).
+# `--@rules_flutter//flutter:android_debug_key` (see "Debug key" in docs/android-model.md).
 flutter_android_debug_key = _flutter_android_debug_key
 FlutterAndroidDebugKeyInfo = _FlutterAndroidDebugKeyInfo
 

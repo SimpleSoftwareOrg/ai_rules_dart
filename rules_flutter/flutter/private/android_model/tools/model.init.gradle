@@ -854,10 +854,17 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
           else if (ignored) skip = "git ignores it (Flutter's android/.gitignore ignores *.keystore and *.jks), so other checkouts do not have it; commit it, or set `debug_key` of flutter_android_app"
           else debugStore = new TreeMap([store: rel, alias: rdfTry({ sc.keyAlias }), store_password: rdfTry({ sc.storePassword }), key_password: rdfTry({ sc.keyPassword })].findAll { it.value != null })
         }
+        // A cheap guard: a name that says it is a release or upload key. Recorded all the same: the rule
+        // that the debug key is never such a key is the user's (see "Debug key" in docs/android-model.md).
+        def named = [f.name, rdfTry({ sc.keyAlias }) ?: ''].find { it.toLowerCase(Locale.ROOT) =~ /upload|release/ }
+        if (debugStore != null && named != null) {
+          println("rdf: warning: the debug key store ${f} of project ${p.path} is recorded with its passwords, and `${named}` looks like " +
+              "a release or upload key. Never use one as the debug key (see \"Debug key\" in docs/android-model.md).")
+        }
         // Printed: the pin runs Gradle with -q, which drops logger.warn.
         if (skip != null) {
           println("rdf: warning: the debug key store ${f} of project ${p.path} is not recorded: ${skip}. Bazel signs debug builds with " +
-              "@rules_flutter//flutter:android_debug_keystore instead (see \"Debug key\" in docs/android-model.md).")
+              "@rules_flutter//flutter:android_debug_key instead (see \"Debug key\" in docs/android-model.md).")
         }
       }
     }

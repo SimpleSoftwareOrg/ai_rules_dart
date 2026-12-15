@@ -5,7 +5,7 @@ load(":rules.bzl", "flutter_android_debug_key")
 exports_files(["debug.keystore"])
 
 # The debug key of these rules, checked in, its private key public: the default of
-# //flutter:android_debug_keystore (see "Debug key" in docs/android-model.md).
+# //flutter:android_debug_key (see "Debug key" in docs/android-model.md).
 flutter_android_debug_key(
     name = "debug_key",
     keystore = "debug.keystore",
