@@ -3,7 +3,7 @@
 # --split-debug-info` (Flutter 3.47.7, e2e/hello_world of $BASE = main, one macos-26 runner). Are the symbol files named and
 # placed as stock does (Android: #872), one per architecture? Sizes of App, .symbols, map; gen_snapshot argv on both sides;
 # Dart edit -> build time, plain release against obf+sdi on each side (stock builds x86_64 + arm64, the rules arm64 only);
-# round 2: does the symbols file a user gets (the application target, top level) belong to the App that ships (UUIDs)?
+# round 3: the App binary that ships in the obf+sdi and the plain app (round 2 looked in bazel-bin, the app sits in its own configuration).
 set -euo pipefail
 export SMOKE_LIMIT=420 SECTION_LIMIT=1000
 . "$HEAD/.optlab/sections.sh"
@@ -82,49 +82,45 @@ print(", ".join(f"{k} {v:.2f}" for k, v in sorted(m.items(), key=lambda i: -i[1]
 P
 ) |"
 }
-stock_first() {
-  say "| side | build | wall s | main parts (s) |"; say "|---|---|---|---|"
-  stock stock-obf-first --obfuscate --split-debug-info="$S/sdi"
-}
-APP=(-c opt //:hello_world_macos_obf)
-SYM=(-c opt --output_groups=+debug_info,+obfuscation_map //:hello_world_app_obf)
+APP=(-c opt //:hello_world_macos_obf //:hello_world_macos)
 rules_first() {
   say "| side | build | wall s | actions (summed s) |"; say "|---|---|---|---|"
-  rules rules-first-app "${APP[@]}"
-  rules rules-then-symbols "${SYM[@]}"
-  (cd "$E"; ls -la bazel-bin | grep -i hello_world_macos_obf || true)
+  rules rules-first-apps "${APP[@]}"
 }
 uuid() { dwarfdump --uuid "$1" 2> /dev/null | sed 's/ (.*//; s/^UUID: //' | tr '\n' ' '; }
-files() {
-  local f d
-  echo "#### the shipped App against the symbols: UUIDs (dwarfdump --uuid), bytes" | tee -a "$GITHUB_STEP_SUMMARY"
-  f=$(find "$S/build/macos/Build/Products/Release" -path '*App.framework/Versions/A/App' -type f | head -1)
-  echo "    stock App (universal) $(stat -f %z "$f") B: $(uuid "$f")" | tee -a "$GITHUB_STEP_SUMMARY"
-  for d in "$S"/sdi/*.symbols; do echo "    stock $(basename "$d") $(stat -f %z "$d") B: $(uuid "$d")"; done | tee -a "$GITHUB_STEP_SUMMARY"
-  cd "$E"; rm -rf "$W/rules-mac"; mkdir -p "$W/rules-mac"
-  for d in bazel-bin/hello_world_macos_obf.zip bazel-bin/hello_world_macos_obf.app bazel-bin/hello_world_macos_obf_archive-root; do [ -e "$d" ] && echo "rules app output: $d"; done || true
-  [ ! -f bazel-bin/hello_world_macos_obf.zip ] || unzip -q bazel-bin/hello_world_macos_obf.zip -d "$W/rules-mac"
-  find -L "$W/rules-mac" bazel-bin/ -maxdepth 6 -path '*App.framework/Versions/A/App' -type f 2> /dev/null | head -3 | while read -r f; do
-    echo "    rules shipped App ${f#$W/} $(stat -f %z "$f") B, $(lipo -info "$f" 2>&1 | sed 's/.*: //'), nm symbols $(nm "$f" 2> /dev/null | wc -l | tr -d ' '): $(uuid "$f")"; done | tee -a "$GITHUB_STEP_SUMMARY" || true
-  find -L bazel-out -name 'hello_world_app_obf.dylib' -o -name 'hello_world_app_obf.symbols' -o -name 'hello_world_app_obf.obfuscation_map.json' 2> /dev/null | sort | while read -r f; do
-    echo "    $f $(stat -f %z "$f") B $(shasum -a 256 "$f" | cut -c1-16) $(uuid "$f")"; done | tee -a "$GITHUB_STEP_SUMMARY" || true
-  f=$(find "$S/build/macos/Build/Products/Release" -path '*App.framework/Versions/A/App' -type f | head -1)
-  lipo -thin arm64 "$f" -output "$W/stock-arm64-App"; echo "    stock arm64 slice $(stat -f %z "$W/stock-arm64-App") B, nm symbols $(nm "$W/stock-arm64-App" 2> /dev/null | wc -l | tr -d ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
-  echo "#### rules gen_snapshot command" | tee -a "$GITHUB_STEP_SUMMARY"
-  (Q aquery -c opt 'mnemonic("FlutterAotMacho", //:hello_world_macos_obf)' --output=text 2> /dev/null) | grep -vE '^\s*$' | sed -n '/Command Line/,/^  [A-Z#]/p' | cut -c1-300 | head -30 | tee -a "$GITHUB_STEP_SUMMARY" || true
-}
-edits() {
-  local i
-  for i in 1 2 3; do
-    python3 "$L/edit.py" "$E" dart; rules "plain-app-edit-$i" -c opt //:hello_world_macos
-    python3 "$L/edit.py" "$E" dart; rules "obf-app-edit-$i" "${APP[@]}"
-    python3 "$L/edit.py" "$E" dart; rules "obf-app-and-symbols-edit-$i" -c opt --output_groups=+debug_info,+obfuscation_map //:hello_world_macos_obf //:hello_world_app_obf
+stock_builds() {
+  local f l
+  for l in plain obf; do
+    rm -rf "$S/build/macos"
+    if [ $l = plain ]; then stock "stock-$l"; else stock "stock-$l" --obfuscate --split-debug-info="$S/sdi"; fi
+    f=$(find "$S/build/macos/Build/Products/Release" -path '*App.framework/Versions/A/App' -type f | head -1)
+    lipo -thin arm64 "$f" -output "$W/stock-$l-arm64"
+    echo "    stock $l: App $(stat -f %z "$f") B universal, arm64 slice $(stat -f %z "$W/stock-$l-arm64") B, nm $(nm "$W/stock-$l-arm64" 2> /dev/null | wc -l | tr -d ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
+    size -m "$W/stock-$l-arm64" 2> /dev/null | grep -E 'Segment|Section __(text|const)' | tr -s ' \t' ' ' | tr '\n' ';' | cut -c1-500 | sed 's/^/      /' | tee -a "$GITHUB_STEP_SUMMARY" || true; echo
   done
+}
+files() { # the App binaries that ship (round 2 looked in bazel-bin; the app is in its own configuration)
+  local z f n
+  cd "$E"
+  find -L bazel-out -maxdepth 4 \( -name 'hello_world_macos.zip' -o -name 'hello_world_macos_obf.zip' -o -name 'hello_world_macos*.app' \) 2> /dev/null | tee "$W/apps.txt"
+  echo "#### the App binary inside each app (rules), against stock's arm64 slice of round 2 (3,794,064 B, obf+sdi)" | tee -a "$GITHUB_STEP_SUMMARY"
+  while read -r z; do
+    n=$(basename "$z"); rm -rf "$W/x/$n"; mkdir -p "$W/x/$n"
+    case "$z" in *.zip) unzip -q "$z" -d "$W/x/$n" ;; *) cp -R "$z" "$W/x/$n/" ;; esac
+    f=$(find "$W/x/$n" -path '*App.framework/Versions/A/App' -type f | head -1)
+    [ -n "$f" ] || { echo "    $z: no App"; continue; }
+    echo "    $z: App $(stat -f %z "$f") B, $(lipo -info "$f" 2>&1 | sed 's/.*: //'), nm symbols $(nm "$f" 2> /dev/null | wc -l | tr -d ' '), UUID $(uuid "$f")"
+    size -m "$f" 2> /dev/null | grep -E 'Segment|Section __(text|const)' | tr -s ' \t' ' ' | tr '\n' ';' | cut -c1-500 | sed 's/^/      /' || true; echo
+    echo "      Frameworks: $(du -sk "$(dirname "$(dirname "$(dirname "$(dirname "$f")")")")"/* 2> /dev/null | tr '\n' ' ' | sed "s#$W/x/##g")"
+  done < "$W/apps.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+  find -L bazel-out -name 'hello_world_app*.dylib' 2> /dev/null | while read -r f; do echo "    $f $(stat -f %z "$f") B, nm $(nm "$f" 2> /dev/null | wc -l | tr -d ' ')"; done | tee -a "$GITHUB_STEP_SUMMARY" || true
+  echo "#### rules FlutterAotMacho and FlutterMacOSFramework command lines" | tee -a "$GITHUB_STEP_SUMMARY"
+  Q aquery -c opt 'mnemonic("FlutterAotMacho|FlutterMacOSFramework", deps(//:hello_world_macos_obf))' --output=text > "$W/aq.txt" 2>&1 || true
+  grep -E 'Mnemonic|Command Line|^\s+(--|bazel-out|external|exec)' "$W/aq.txt" | cut -c1-250 | head -60 | tee -a "$GITHUB_STEP_SUMMARY" || true
 }
 smoke smoke_fn
 section stock_setup stock_setup
-section stock_first stock_first stock_setup
+section stock_builds stock_builds stock_setup
 section rules_first rules_first
-section files files stock_first rules_first
-section edits edits rules_first
+section files files rules_first
 finish
