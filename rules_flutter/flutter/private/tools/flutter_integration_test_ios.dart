@@ -331,10 +331,11 @@ class IosPlatformLauncher implements PlatformLauncher {
         source = File(plist.resolveSymbolicLinksSync()).parent.path;
       }
       // simctl refuses Bazel's read-only output (EACCES): install a writable
-      // clone. `cp -c` clones on APFS, so no byte is copied.
+      // clone. `cp -c` clones on APFS, so no byte is copied (the tests of
+      // this runner also run on Linux, whose cp has no -c).
       final dest = '${_newScratch().path}/${source.split('/').last}';
       for (final args in <List<String>>[
-        <String>['/bin/cp', '-cR', source, dest],
+        <String>['/bin/cp', if (Platform.isMacOS) '-c', '-R', source, dest],
         <String>['/bin/chmod', '-R', 'u+w', dest],
       ]) {
         final ProcessResult r = Process.runSync(
