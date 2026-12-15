@@ -17,7 +17,7 @@ dependant.
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME")
-load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "flutter_kernel_module_action", "flutter_kernel_module_aspect")
+load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "flutter_kernel_module_action", "flutter_kernel_module_aspect", "publish_outline")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -430,6 +430,11 @@ def _library_digests_test_impl(ctx):
     asserts.equals(env, 1, len(copies), "one DartOutlineStable action publishes the module's outline")
     if copies:
         asserts.equals(env, ["a.flutter.koutline.raw"], [f.basename for f in copies[0].inputs.to_list()], "the copy reads only the raw outline")
+        asserts.true(
+            env,
+            any(["cp -RL " in arg for arg in copies[0].argv]),
+            "DartOutlineStable must dereference sandbox symlinks with cp -RL: %s" % copies[0].argv,
+        )
     kmods = [argv[j + 1] for j in range(len(argv) - 1) if argv[j] == "--input-kmod"]
     asserts.true(env, len(kmods) > 0, "the module compiles against its dependencies' outlines")
     for k in kmods:
@@ -501,6 +506,31 @@ _declared_sources_test = unittest.make(_declared_sources_test_impl)
 _default_no_list_test = unittest.make(_default_no_list_test_impl)
 _roots_in_place_test = unittest.make(_roots_in_place_test_impl)
 
+def _outline_publish_execution_requirements_test_impl(ctx):
+    env = unittest.begin(ctx)
+    shells = []
+    fake_ctx = struct(
+        actions = struct(
+            run_shell = lambda **kw: shells.append(kw),
+        ),
+    )
+    raw = _fake_file("out/a.flutter.koutline.raw")
+    published = _fake_file("out/a.flutter.koutline")
+    publish_outline(fake_ctx, raw, published)
+    asserts.equals(env, 1, len(shells), "publish_outline registers one run_shell action")
+    if shells:
+        asserts.equals(env, "DartOutlineStable", shells[0]["mnemonic"])
+        asserts.equals(env, 'cp -RL "$1"/. "$2"/', shells[0]["command"])
+        reqs = shells[0].get("execution_requirements") or {}
+        asserts.false(
+            env,
+            "no-sandbox" in reqs,
+            "DartOutlineStable must not carry no-sandbox: %s" % reqs,
+        )
+    return unittest.end(env)
+
+_outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
+
 def unused_inputs_test_suite(name):
     """Defines tests for the kernel `unused_inputs_list` wiring.
 
@@ -517,6 +547,7 @@ def unused_inputs_test_suite(name):
         _digest_wiring_test,
         _write_closure_wiring_test,
         _static_inputs_test,
+        _outline_publish_execution_requirements_test,
     )
     _entry_unused_inputs_test(
         name = name + "_entry",
