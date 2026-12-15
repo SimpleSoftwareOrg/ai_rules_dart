@@ -54,21 +54,23 @@ rules_build() {
   python3 "$L/cmds.py" "$W/aq.json" "$X" "$OUT/stock.log" "$C"
   cmp "$X"/external/*flutter_ios_engine_release/gen_snapshot_arm64 "$FL"/bin/cache/artifacts/engine/ios-release/gen_snapshot_arm64 && echo "gen_snapshot: the same binary on both sides"
 }
-once() { local n; for n in rules_aot rules_aot_nostrip stock_aot stock_aot_on_rules_dill rules_aot_on_stock_dill rules_kernel rules_kernel_direct stock_kernel; do /usr/bin/time -p python3 "$L/runc.py" "$C/$n.json" 2>&1 | tr '\n' ' ' | sed "s/^/$n: /"; echo; done; ls -la "$C"; }
-ab() { python3 "$L/ab.py" --name "$1" --pairs "$2" --warmup 0 --a "python3 $L/runc.py $C/$3.json" --b "python3 $L/runc.py $C/$4.json"; }
-aot() {
-  ab "AOT: rules (A) against stock (B), each on its own dill, outside Bazel" 5 rules_aot stock_aot
-  ab "AOT: rules' flags on the rules dill (A) and on stock's dill (B)" 5 rules_aot rules_aot_on_stock_dill
-  ab "AOT: rules with --strip (A) and without (B)" 5 rules_aot rules_aot_nostrip
-}
-kernel() {
-  ab "kernel: rules through kernel_filter (A) against the frontend server alone (B)" 5 rules_kernel rules_kernel_direct
-  ab "kernel: rules through kernel_filter (A) against stock's command (B)" 5 rules_kernel stock_kernel
+# second run: run 49459434663 showed the commands equal outside Bazel (AOT 7.9-9.5 s both, kernel 10.7-11.5 s both). Here: the
+# same two actions inside Bazel after a Dart edit, sandboxed (A) against local (B), and the AOT command alone on the same dill.
+inbazel() {
+  local i s st dill X; X="$(B info "${DEV[@]}" execution_root 2>/dev/null)"
+  for i in 1 2 3 4 5 6; do
+    for s in sandboxed local; do
+      st=(); [[ $s == local ]] && st=(--strategy=FlutterAotMacho=local --strategy=FlutterKernelCompile=local --strategy=FlutterAssets=local)
+      python3 "$L/edit.py" "$E" dart
+      local t0=$SECONDS
+      B build "${DEV[@]}" "${st[@]}" //:optlab_device --profile="$W/p-$s-$i.json.gz" > "$W/b.log" 2>&1 || { tail -50 "$W/b.log"; return 1; }
+      echo "$i $s: build $((SECONDS - t0)) s $(grep -o 'Elapsed time: [0-9.]*s' "$W/b.log") $(python3 "$L/acts.py" "$W/p-$s-$i.json.gz" FlutterKernelCompile FlutterAotMacho FlutterAssets)"
+    done
+    /usr/bin/time -p python3 "$L/runc.py" "$C/rules_aot.json" 2>&1 | tr '\n' ' ' | sed "s/^/$i AOT alone on the new dill: /"; echo
+  done | tee "$OUT/inbazel.txt"
 }
 smoke smoke_fn
 section stock_build stock_build
 section rules_build rules_build stock_build
-section once once rules_build
-section aot aot once
-section kernel kernel once
+section inbazel inbazel rules_build
 finish
