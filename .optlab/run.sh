@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # L7 d8-stubs round 5: is stock's extra debug/profile dex (777 global synthetics, AGP 9.3.1, Flutter 3.50.1 template, minSdk
 # 24; class list in ref/stock-classes5.txt, sha256 below, from run 49544278799) what R8 9.3.16's GlobalSyntheticsGenerator
-# writes for min API 24 and android-36's android.jar? (Proposal option 1 of #935.) Rounds 1-4 are in the branch history.
+# writes for min API 24 and android-36's android.jar? (Proposal option 1 of #935.) Round 6: the globals file through a D8 merge. Rounds 1-4 are in the branch history.
 set -uo pipefail
 . "$HEAD/.optlab/sections.sh"
 L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O"
@@ -18,6 +18,11 @@ gen() { # MINAPI EXTRA...
   java -cp "$R8" com.android.tools.r8.GlobalSyntheticsGenerator --help 2>&1 | head -30 || true
   last 20 java -cp "$R8" com.android.tools.r8.GlobalSyntheticsGenerator --min-api "$1" --lib "$SDK/platforms/android-36/android.jar" --output "$d/out.zip" "${@:2}"
   ls -la "$d"; (cd "$d" && unzip -o -q out.zip && ls -la)
+  unzip -l "$d/out.zip" | tail -1; unzip -l "$d/out.zip" | awk '{print $4}' | grep -c '\.' || true
+  # what D8 makes of it: a merge of no program input with these globals, as RdfDexMerge would get them
+  mkdir -p "$d/dex"
+  last 10 java -cp "$R8" com.android.tools.r8.D8 --debug --min-api "$1" --lib "$SDK/platforms/android-36/android.jar" --globals "$d/out.zip" --output "$d/dex"
+  ls -la "$d/dex"; cp "$d"/dex/*.dex "$d/" 2> /dev/null || true
   local f; for f in "$d"/*.dex; do echo "$(basename "$f"): $(sha256sum "$f" | cut -c1-64) (stock $STOCK)"; done
   python3 - "$d" "$HEAD/.optlab/ref/stock-classes5.txt" <<'Q'
 import glob, sys, zipfile
