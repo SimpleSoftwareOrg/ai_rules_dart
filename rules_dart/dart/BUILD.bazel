@@ -28,6 +28,15 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+# Read by the doc extracts of //docs (the API snapshot); the files are public by load visibility.
+exports_files(
+    [
+        "prebuilt_tools.bzl",
+        "project.bzl",
+    ],
+    visibility = ["//docs:__pkg__"],
+)
+
 # Dart environment declarations folded into every Dart compile, after any
 # target-level `defines`. Repeatable — one define per occurrence:
 #   bazel build //app --@rules_dart//dart:extra_dart_defines=FOO=bar

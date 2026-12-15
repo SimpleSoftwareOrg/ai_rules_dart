@@ -101,7 +101,7 @@ flutter_android_debug_key = rule(
     implementation = _flutter_android_debug_key_impl,
     attrs = {
         "alias": attr.string(default = "androiddebugkey", doc = "The alias of the key in `keystore`."),
-        "key_password": attr.string(default = "android", doc = "The password of the key."),
+        "key_password": attr.string(default = "android", doc = "The password of the key in `keystore`."),
         "keystore": attr.label(allow_single_file = True, mandatory = True, doc = "The key store, JKS or PKCS12."),
         "keystore_password": attr.string(default = "android", doc = "The password of the key store."),
     },

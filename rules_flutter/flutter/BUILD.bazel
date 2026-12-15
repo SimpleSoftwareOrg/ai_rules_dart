@@ -247,6 +247,7 @@ bzl_library(
         "//flutter/private:flutter_pub_apple_swiftpm",
         "//flutter/private:flutter_pub_apple_swiftpm_repo",
         "//flutter/private:flutter_pub_cycle_breaks",
+        "//flutter/private:flutter_pub_git",
         "//flutter/private:flutter_pub_hubs",
         "//flutter/private:flutter_pub_lock_hub",
         "//flutter/private:flutter_pub_overlays",

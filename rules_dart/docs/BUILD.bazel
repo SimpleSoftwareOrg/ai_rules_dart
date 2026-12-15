@@ -15,6 +15,7 @@ _DOC_EXTRACTS = [
     ":dart_utils.doc_extract",
     ":pub_defs.doc_extract",
     ":pub_extensions.doc_extract",
+    ":pub_plan_defs.doc_extract",
 ]
 
 filegroup(
@@ -101,6 +102,12 @@ starlark_doc_extract(
     deps = ["//dart/pub:extensions"],
 )
 
+starlark_doc_extract(
+    name = "pub_plan_defs.doc_extract",
+    src = "//dart/pub/plan:defs.bzl",
+    deps = ["//dart/pub/plan:defs"],
+)
+
 _DECLARED_EXTRACTS = [
     ":" + r["name"]
     for r in existing_rules().values()
@@ -108,8 +115,8 @@ _DECLARED_EXTRACTS = [
 ]
 
 _ = (
-    None if len(_DECLARED_EXTRACTS) == 12 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
-        "expected 12 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
+    None if len(_DECLARED_EXTRACTS) == 13 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
+        "expected 13 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
             len(_DECLARED_EXTRACTS),
         ),
     )
