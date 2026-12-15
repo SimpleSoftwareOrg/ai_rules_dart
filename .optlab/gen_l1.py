@@ -7,7 +7,7 @@ gen.py OUT RULES_DART --layers N [--files K] [--tests T] [--identity] [--fakes F
 import argparse, os, shutil
 p = argparse.ArgumentParser(); p.add_argument("out"); p.add_argument("rules")
 p.add_argument("--layers", type=int, default=25); p.add_argument("--files", type=int, default=1); p.add_argument("--tests", type=int, default=0)
-p.add_argument("--identity", action="store_true"); p.add_argument("--fakes", type=int, default=0); p.add_argument("--bin", action="store_true")
+p.add_argument("--identity", action="store_true"); p.add_argument("--options", action="store_true"); p.add_argument("--baseline", action="store_true"); p.add_argument("--fakes", type=int, default=0); p.add_argument("--bin", action="store_true")
 o = p.parse_args(); W = 20
 def w(rel, t):
     f = os.path.join(o.out, rel); os.makedirs(os.path.dirname(f) or ".", exist_ok=True); open(f, "w").write(t)
@@ -23,8 +23,13 @@ register_toolchains("@dart_toolchains//:all")
 pub.from_lock(name = "pub_deps", lock = "//:pubspec.lock")
 use_repo(pub, "pub_deps")
 ''' if hub else ""))
-w(".bazelversion", open(os.path.join(o.rules, ".bazelversion")).read()); w(".bazelrc", f"import {o.rules}/dart/consumer.bazelrc\n")
-w("BUILD.bazel", 'exports_files(["pubspec.lock"])\n' if hub else "")
+w(".bazelversion", open(os.path.join(o.rules, ".bazelversion")).read()); w(".bazelrc", f"import {o.rules}/dart/consumer.bazelrc\n" + ("common --@rules_dart//dart:analysis_config=//:analysis_config\n" if o.options else ""))
+root = 'exports_files(["pubspec.lock"])\n' if hub else ""
+if o.options:  # as tools/perf generate writes it, with a baseline file when asked
+    w("analysis_options.yaml", "analyzer:\n  errors: {}\n")
+    if o.baseline: w("analysis_baseline.json", "{}\n")
+    root += 'load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options")\n' + 'dart_analysis_config(name = "analysis_config", options = [":options"]' + (', baseline = "analysis_baseline.json"' if o.baseline else "") + ')\ndart_analysis_options(name = "options", src = "analysis_options.yaml")\n'
+w("BUILD.bazel", root)
 if hub: shutil.copy(os.path.join(os.path.dirname(__file__), "pubspec.lock"), os.path.join(o.out, "pubspec.lock"))
 tests = {}
 for t in range(o.tests): tests.setdefault(((t // W) * max(1, o.layers * W // max(1, o.tests)) % o.layers, t % W), []).append(t)
