@@ -355,6 +355,11 @@ def occupied(api, table, own_run):
     return out
 
 
+def has(only, kind):
+    """Whether a run of this kind has a part that runs `only` on some kind: "main" is every kind but a pull request."""
+    return only in (None, kind) or only == "main" and kind != "pull_request"
+
+
 def plan(workflow, event, table, run, occupancy):
     """The slots of a run as {job id: {matrix value: index in slot_names}}. `occupancy`: occupied(), None without an answer."""
     names = slot_names(table)
@@ -364,11 +369,11 @@ def plan(workflow, event, table, run, occupancy):
     jobs = table["jobs"][workflow]
     kind = event if event in ("push", "pull_request") else "nightly"
     # The jobs that this kind of run has come first, then the longest.
-    work = sorted(jobs, key=lambda n: (jobs[n].get("only", kind) != kind, -jobs[n]["minutes"]))
+    work = sorted(jobs, key=lambda n: (not has(jobs[n].get("only"), kind), -jobs[n]["minutes"]))
     lent = {}
     if event not in PROOF and occupancy is not None and rel:
         # Into each release slot that GitHub says is empty, one short job of this run, the longest of them first.
-        short = [n for n in work if jobs[n].get("only", kind) == kind and jobs[n]["minutes"] <= table["lend"]["minutes"]]
+        short = [n for n in work if has(jobs[n].get("only"), kind) and jobs[n]["minutes"] <= table["lend"]["minutes"]]
         empty = sorted((n for n in rel if busy.get(n) == 0), key=lambda n: (rel.index(n) - run) % len(rel))
         lent = dict(zip(short, empty))
     slots = rel if event in PROOF and rel else own

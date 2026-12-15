@@ -134,6 +134,9 @@ green "$c1" 11
 case_ inert_since_green true "proof-of: $c1" "$c2" push
 want_out inert_since_green_output "proof-of=$c1"
 want_out inert_since_green_sweep "inert-since-green=true"
+# Inert since a green push, which ran them: the main-only jobs skip too (main_only_of is defined below).
+inert_out="$work/inert.out"
+cp "$out" "$inert_out"
 # The summary links the run.
 grep -qF "o/r/actions/runs/11" "$sum" && ok || bad "summary lacks the run link"
 # 2. Relevant since green: run. 3. Green three pushes back with a relevant change (c3) in the middle:
@@ -150,6 +153,26 @@ pr_run "$(tree_of "$c5")" 21
 case_ same_tree_as_pr_run true "actions/runs/21" "$c5" push
 want_out same_tree_output "proof-run=https://github.com/o/r/actions/runs/21"
 want_out same_tree_no_sweep_proof "inert-since-green=false"
+# The jobs that pull requests never run (Dart's test-windows-main and e2e-floor, Flutter's e2e-windows) still run on this
+# push: the pull request run that proves its tree did not run them. Each workflow's own lines decide, run on this output.
+main_only_of() { # main_only_of <workflow>: what its `changes` step makes of $out, as the job's output reads it
+  local wf="$here/$1" lines got="$work/main_only.out"
+  : >"$got"
+  if [ "$1" = dart-ci.yaml ]; then
+    lines="$(grep -F 'main_only="$(if grep -qx' "$wf" | sed 's/^ *//')"
+    [ -n "$lines" ] || { echo "none"; return; }
+    (main_only=true; eval "$lines"; echo "$main_only")
+  else
+    lines="$(grep -F 'then echo "main_only=true"' "$wf" | sed 's/^ *//')"
+    [ -n "$lines" ] || { echo "none"; return; }
+    (GITHUB_OUTPUT="$got"; eval "$lines")
+    # The job output: main_only || windows, and the skip branch writes windows=false.
+    if grep -qx 'main_only=true' "$got"; then echo true; else echo false; fi
+  fi
+}
+for wf in dart-ci.yaml flutter-ci.yaml; do
+  [ "$(main_only_of "$wf")" = true ] && ok || bad "$wf: a push whose tree a pull request run proved skips the jobs that pull requests never run"
+done
 # 5. Same tree but the PR run's test job failed, was skipped, or the tree step failed: run.
 reset
 pr_run "$(tree_of "$c5")" 22 failure
@@ -389,5 +412,19 @@ green "$d0" 900
 d1="$(commit_at README.md late)"
 case_ late_doubt false "ci_scope.sh lint failed" "$d1" push PUSH_SKIP_LINT=1 OPS_RE='^x'
 if grep -qx 'skip=true' "$out"; then bad "late_doubt: skip=true left behind"; else ok; fi
+# Inert since a green push (case 1): the main-only jobs skip.
+for wf in dart-ci.yaml flutter-ci.yaml; do
+  [ "$(out="$inert_out" main_only_of "$wf")" = false ] && ok || bad "$wf: a push inert since a green push runs the main-only jobs"
+done
+# The main-only jobs: a pull request never runs them, a push runs them on the `main_only` output. Dropping either part of
+# the `if` fails here.
+for spec in dart-ci.yaml:test-windows-main dart-ci.yaml:e2e-floor flutter-ci.yaml:e2e-windows; do
+  wf="${spec%%:*}" job="${spec#*:}"
+  cond="$(awk -v j="  $job:" '$0 == j { on = 1; next } /^  [A-Za-z0-9_-]+:$/ { on = 0 } on && /^    if:/ { print; exit }' "$here/$wf")"
+  case "$cond" in
+    *"github.event_name != 'pull_request' && needs.changes.outputs.main_only == 'true'"*) ok ;;
+    *) bad "$wf: $job must run on no pull request and on every push but an inert one (main_only): $cond" ;;
+  esac
+done
 echo "push_skip_test: $PASS passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]

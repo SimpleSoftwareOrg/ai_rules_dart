@@ -306,12 +306,17 @@ def gh_api(path, raw=False):
     return done.stdout if raw else json.loads(done.stdout)
 
 
+def has(only, kind):
+    """Whether a run of this kind has a part that runs `only` on some kind: "main" is every kind but a pull request."""
+    return only in (None, kind) or only == "main" and kind != "pull_request"
+
+
 def jobs_of(inputs, workflow, kind):
     """{job id: [its parts that a run of this kind has]}, without those that `keep` makes run."""
     keep = inputs.manifest.get("keep", {}).get(workflow, {}).get(kind, [])
     out = {}
     for part, own in inputs.manifest["parts"][workflow].items():
-        if own.get("only") in (None, kind) and own["job"] not in keep:
+        if has(own.get("only"), kind) and own["job"] not in keep:
             out.setdefault(own["job"], []).append(part)
     return out
 

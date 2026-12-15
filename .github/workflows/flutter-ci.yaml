@@ -62,7 +62,7 @@
 #     the repo checks in one job. Repo checks: `bazel mod tidy` leaves the lockfile unchanged and
 #     //tools/repo_contents_cache (repos marked reproducible are shared through
 #     the repo contents cache)
-#   e2e-windows:         (on pull requests only when `changes` finds a Windows-relevant file) hello_world and windows_example (Windows), and other_line's
+#   e2e-windows:         (main and dispatches only, never on pull requests) hello_world and windows_example (Windows), and other_line's
 #     and oldest_line's widget tests and web builds (its Android targets stay on Linux, as hello_world's)
 # android_example runs in full.yaml (nightly) only: its APK + Kotlin actions
 # would make a push job the longest one.
@@ -1539,6 +1539,9 @@ jobs:
       # pull request run already tested: they still run there, because nothing else refreshes the
       # caches (a miss costs a pull request 10.6 min instead of 4.9, see the save step).
       caches: ${{ steps.diff.outputs.caches || steps.diff.outputs.flutter }}
+      # The jobs that pull requests never run (e2e-windows): same as `windows`, except on a push whose tree a pull request
+      # run tested, which did not run them: they run there. Only a push inert since a green push skips them.
+      main_only: ${{ steps.diff.outputs.main_only || steps.diff.outputs.windows }}
       # 'false' on a pull request that changes only what Apple jobs can see (ci_scope.sh
       # flutter-others): the Android, example, integration and Windows legs skip. A push runs them.
       others: ${{ steps.diff.outputs.others }}
@@ -1579,7 +1582,7 @@ jobs:
           set -eu
           if [ "$DRAFT" = true ]; then
             echo "::notice::an agent's draft: nothing runs until it is ready for review"
-            for o in flutter windows caches others; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
+            for o in flutter windows caches others main_only; do echo "$o=false" >> "$GITHUB_OUTPUT"; done
             exit 0
           fi
           if [ "$EVENT_NAME" = push ]; then
@@ -1592,6 +1595,8 @@ jobs:
               echo "windows=false" >> "$GITHUB_OUTPUT"
               echo "flutter=false" >> "$GITHUB_OUTPUT"
               if ! grep -qx 'inert-since-green=true' "$out"; then echo "caches=true" >> "$GITHUB_OUTPUT"; fi
+              # e2e-windows, which pull requests never run: a pull request run proves nothing about it.
+              if ! grep -qx 'inert-since-green=true' "$out"; then echo "main_only=true" >> "$GITHUB_OUTPUT"; fi
             else
               echo "windows=true" >> "$GITHUB_OUTPUT"
               echo "flutter=true" >> "$GITHUB_OUTPUT"
@@ -1700,7 +1705,9 @@ jobs:
         working-directory: rules_flutter
     name: E2E (${{ matrix.leg }}, windows-latest)
     needs: changes
-    if: (needs.changes.outputs.flutter == 'true' && needs.changes.outputs.windows == 'true' && needs.changes.outputs.others != 'false') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-windows')
+    # Main (pushes and nightlies) and dispatches only, the release's cold run among them (owner decision 2026-12-15);
+    # a red one on main opens an issue (ci-main-red.yaml).
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.main_only == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-windows')
     runs-on: windows-latest
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99","ci-100","ci-101","ci-102","ci-103","ci-104","ci-105","ci-106","ci-107"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-windows'][format('{0}', matrix.leg)]] || 'ci-01' }}
