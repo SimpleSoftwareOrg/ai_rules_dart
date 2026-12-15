@@ -1,0 +1,52 @@
+diff --git a/rules_dart/dart/private/project_layout.bzl b/rules_dart/dart/private/project_layout.bzl
+index 4a6095a3b..d6abcceaf 100644
+--- a/rules_dart/dart/private/project_layout.bzl
++++ b/rules_dart/dart/private/project_layout.bzl
+@@ -41,6 +41,32 @@ def _own_record(f):
+ def _options_record(f):
+     return "options\t%s\t%s" % (f.path, f.short_path)
+ 
++def _governing_options(config, own):
++    """The listed options files in a directory above one of `own`.
++
++    The analyzer and the formatter find a file's options by walking up from
++    it, and a relative `include:` of an options file names one above it, so
++    no other listed options file is read; staging one would make its every
++    edit re-run this target's actions with nothing they read changed.
++    """
++    by_dir = {f.short_path.rpartition("/")[0]: True for f in config.options_files}
++    if not by_dir:
++        return []
++    found = {}
++    seen = {}
++    for f in own:
++        d = f.short_path.rpartition("/")[0]
++        for _ in range(256):
++            if d in seen:
++                break
++            seen[d] = True
++            if d in by_dir:
++                found[d] = True
++            if not d:
++                break
++            d = d.rpartition("/")[0]
++    return [f for f in config.options_files if f.short_path.rpartition("/")[0] in found]
++
+ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_packages_named):
+     """Writes the manifest of a project holding every options file `config` lists.
+ 
+@@ -79,11 +105,12 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
+         args.add_all(pkgs, map_each = _pkg_record)
+     args.add("origin\tthe analysis config %s" % ctx.attr._config.label)
+     args.add_all(config.packages, map_each = _pkg_record)
+-    staged = files + [config.files, config.options_files]
++    options_files = _governing_options(config, own)
++    staged = files + [config.files, options_files]
+     for group in staged:
+         args.add_all(group, map_each = _file_record, expand_directories = False)
+     args.add_all(own, map_each = _own_record, expand_directories = False)
+-    args.add_all(config.options_files, map_each = _options_record, expand_directories = False)
++    args.add_all(options_files, map_each = _options_record, expand_directories = False)
+ 
+     manifest = ctx.actions.declare_file(name + ".layout")
+     ctx.actions.write(output = manifest, content = args)

@@ -26,7 +26,11 @@ def options_comment(): put("analysis_options.yaml", text("analysis_options.yaml"
 def lint_rule(): put("analysis_options.yaml", text("analysis_options.yaml") + "linter:\n  rules:\n    - avoid_print\n"); return ["analysis_options.yaml"]
 def baseline(): N[0] += 1; put("analysis_baseline.json", json.dumps({f"l{M - 4}/p{M - 4}_0/lib/x.dart": {"avoid_print": N[0]}}) + "\n"); return ["analysis_baseline.json"]
 def noop(): return []
-EDITS = dict(noop=noop, body=body, comment=comment, doc=doc, blank=blank, api=api, added=added, options_comment=options_comment,
+def pkg_options_comment():
+    p = f"l{M}/p{M}_3/analysis_options.yaml"; put(p, text(p) + "# a comment\n"); return [p]
+def pkg_lint_rule():
+    p = f"l{M}/p{M}_3/analysis_options.yaml"; put(p, text(p) + "linter:\n  rules:\n    - always_specify_types\n"); return [p]
+EDITS = dict(pkg_options_comment=pkg_options_comment, pkg_lint_rule=pkg_lint_rule, noop=noop, body=body, comment=comment, doc=doc, blank=blank, api=api, added=added, options_comment=options_comment,
              lint_rule=lint_rule, baseline=baseline)
 
 def snapshot():
