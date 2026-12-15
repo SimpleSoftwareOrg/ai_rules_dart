@@ -1,0 +1,129 @@
+diff --git a/rules_dart/dart/private/tools/fix_runner.dart b/rules_dart/dart/private/tools/fix_runner.dart
+index d2566223d..7b2dd21d8 100644
+--- a/rules_dart/dart/private/tools/fix_runner.dart
++++ b/rules_dart/dart/private/tools/fix_runner.dart
+@@ -26,12 +26,20 @@ const _droppedReason = 'not write-back eligible';
+ /// from the staged original is self-inflicted rather than a discarded fix.
+ const _packageConfigPath = '.dart_tool/package_config.json';
+ 
++/// Lab: phase times of one fix action, to stderr.
++final Stopwatch _lapWatch = Stopwatch()..start();
++void _lap(String name) {
++  stderr.writeln('optlab-fixlap $name ${_lapWatch.elapsedMilliseconds}');
++  _lapWatch.reset();
++}
++
+ void main(List<String> rawArgs) {
+   // The project may be named by a layout manifest: built here, before
+   // anything reads it, and removed once the fixes are written.
+   final ({List<String> args, String? project}) laidOut;
+   try {
+     laidOut = applyLayoutArgs(rawArgs);
++    _lap('layout');
+   } on LayoutException catch (e) {
+     stderr.writeln(e.message);
+     exit(1);
+@@ -40,6 +48,7 @@ void main(List<String> rawArgs) {
+     _fix(laidOut.args);
+   } finally {
+     if (laidOut.project case final String project) removeLayout(project);
++    _lap('rmLayout');
+   }
+ }
+ 
+@@ -48,11 +57,15 @@ void _fix(List<String> args) {
+ 
+   final _StagedFix staged = _stageFixProject(parsed);
+ 
+-  final ProcessResult result = _runDartFix(parsed.dart, parsed.scratch);
++  final ProcessResult result = _runDartFix(
++    parsed.dart,
++    _fixRoot(parsed.scratch, staged.writeBack.keys),
++  );
+ 
+   // Bazel echoes any action output, and this action runs whenever fixes are
+   // asked for: its progress chatter is printed only when it fails. What it
+   // changed is in the manifest.
++  _lap('dartfix');
+   stderr.write(result.stderr);
+   if (result.exitCode != 0) {
+     stdout.write(result.stdout);
+@@ -60,6 +73,7 @@ void _fix(List<String> args) {
+   }
+ 
+   _emitFixes(parsed, staged.writeBack, staged.stripped);
++  _lap('emit');
+ }
+ 
+ /// Parsed `fix_runner` command line.
+@@ -133,6 +147,7 @@ typedef _StagedFix = ({Map<String, String> writeBack, Set<String> stripped});
+ _StagedFix _stageFixProject(_FixArgs parsed) {
+   final Map<String, String> writeBack = _readEligible(parsed.eligible);
+   final Set<String>? allowedSrcPaths = pruneOrphanedStagedFiles(parsed.project);
++  _lap('prune');
+ 
+   // No staged source may read the host: a `file:` URI (in any spelling), any
+   // other non-`dart:`/`package:` directive URI, a `package:` URI climbing
+@@ -143,6 +158,7 @@ _StagedFix _stageFixProject(_FixArgs parsed) {
+     projectStagedRoots(parsed.project),
+     tool: 'fix_runner',
+   );
++  _lap('guard');
+   if (violations.isNotEmpty) {
+     for (final violation in violations) {
+       stderr.writeln(violation);
+@@ -158,17 +174,54 @@ _StagedFix _stageFixProject(_FixArgs parsed) {
+       child.deleteSync(recursive: true);
+     }
+   }
++  _lap('clear');
+   copyStagedTree(
+     parsed.project,
+     parsed.scratch,
+     projectRoot: parsed.project,
+     allowedSrcPaths: allowedSrcPaths,
+   );
++  _lap('copy');
+   repointPackageConfig(parsed.project, parsed.scratch);
+   final Set<String> stripped = stripStagedProjectLintOptions(parsed.scratch);
++  _lap('options');
+   return (writeBack: writeBack, stripped: stripped);
+ }
+ 
++/// Lab (fixown): the narrowest directory of the scratch copy that holds every
++/// file to fix and no other Dart file, so `dart fix` neither analyzes nor
++/// fixes the closure it only resolves against; [scratch] when there is none.
++String _fixRoot(String scratch, Iterable<String> own) {
++  List<String>? common;
++  for (final String o in own) {
++    final List<String> parts = o.split('/')..removeLast();
++    if (common == null) {
++      common = parts;
++      continue;
++    }
++    var i = 0;
++    while (i < common.length && i < parts.length && common[i] == parts[i]) {
++      i++;
++    }
++    common = common.sublist(0, i);
++  }
++  if (common == null || common.length < 2 || common.first != 'src') {
++    return scratch;
++  }
++  final String root = '$scratch/${common.join('/')}';
++  final Set<String> ownSet = own.toSet();
++  for (final FileSystemEntity e in Directory(
++    root,
++  ).listSync(recursive: true, followLinks: false)) {
++    if (e is File &&
++        e.path.endsWith('.dart') &&
++        !ownSet.contains(_relative(scratch, e.path))) {
++      return scratch;
++    }
++  }
++  return root;
++}
++
+ /// Runs `dart fix --apply` over [scratch] with a hermetic home directory.
+ ProcessResult _runDartFix(String dart, String scratch) => withPrivateHome(
+   'rules_dart_fix_home.',
