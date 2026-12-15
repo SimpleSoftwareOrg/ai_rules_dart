@@ -1188,6 +1188,8 @@ def _test_modular_product_test_impl(ctx):
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "modular dart_test registers one DartKernel entry action")
     _assert_vm_product(env, kernel_actions[0], False, "dart_test modular entry action")
+    modules = [f.path for f in kernel_actions[0].inputs.to_list() if f.path.endswith(".koutline")]
+    asserts.true(env, modules != [] and all(["/_test_vm/" in path for path in modules]), "dart_test reads the test modules of its closure, not %s" % modules)
     return analysistest.end(env)
 
 _test_modular_product_test = analysistest.make(
@@ -1217,14 +1219,8 @@ def _library_product_test_impl(ctx):
 
 _library_product_attrs = {"expect_product": attr.bool()}
 
-# The module of a library in a `dart_test` closure: `dart_test` sets the flag.
-_library_in_test_product_test = analysistest.make(
-    _library_product_test_impl,
-    attrs = _library_product_attrs,
-    config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
-)
-
-# The module of a library in a kernel binary closure: the flag's default.
+# The module a library registers for itself. A test's is registered by
+# `dart_test_module_aspect`, below the test alone.
 _library_in_binary_product_test = analysistest.make(
     _library_product_test_impl,
     attrs = _library_product_attrs,
@@ -1483,12 +1479,6 @@ def kernel_test_suite(name):
         target_under_test = ":" + name + "_non_modular_binary_fixture",
         size = "small",
     )
-    _library_in_test_product_test(
-        name = name + "_library_in_test_product_test",
-        target_under_test = "//dart/tests/shape_fixture:shape_fixture_lib",
-        expect_product = False,
-        size = "small",
-    )
     _library_in_binary_product_test(
         name = name + "_library_in_binary_product_test",
         target_under_test = "//dart/tests/shape_fixture:shape_fixture_lib",
@@ -1610,7 +1600,6 @@ def kernel_test_suite(name):
             ":" + name + "_modular_binary_test",
             ":" + name + "_non_modular_binary_test",
             ":" + name + "_library_in_binary_product_test",
-            ":" + name + "_library_in_test_product_test",
             ":" + name + "_binary_whole_program_product_test",
             ":" + name + "_test_modular_product_test",
             ":" + name + "_user_test_runner_embeds_sources_test",
