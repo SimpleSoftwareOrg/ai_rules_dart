@@ -6,6 +6,12 @@
 # main's older entries of the prefix, and nothing when the save did not happen (run against a fake `gh`). Offline.
 set -o errexit -o nounset -o pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Run from a git hook, GIT_DIR, GIT_INDEX_FILE and their kin name the repository being committed: the `git add -A` of the
+# fake workspace below would stage its files there and drop the real ones. Note that index, then forget them all.
+outer_index="${GIT_INDEX_FILE:-$(git -C "$here" rev-parse --path-format=absolute --git-path index 2>/dev/null || true)}"
+case "$outer_index" in /* | "") ;; *) outer_index="$PWD/$outer_index" ;; esac
+outer_before="$(cksum <"$outer_index" 2>/dev/null || true)"
+for var in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do unset "$var"; done
 ci="$here/dart-ci.yaml"
 saver="$here/dart-windows-repo-cache.yaml"
 prune="$here/../scripts/repo_cache_prune.sh"
@@ -147,6 +153,9 @@ scope false 1 "$main"$'\n'"refs/pull/7/merge 1" refs/pull/7/merge main
 scope false 2 "$main"$'\n'"refs/heads/side 2" refs/pull/7/merge side
 scope false 1 "$main"$'\n'"refs/heads/side 2" refs/heads/side
 scope false 1 "$main"$'\n'"refs/pull/7/merge fail" refs/pull/7/merge main
+
+# The repository that ran this test, a commit's hook included, has the index it had.
+[ "$(cksum <"$outer_index" 2>/dev/null || true)" = "$outer_before" ] || bad "the test changed the index of the repository that ran it ($outer_index)"
 
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi
 echo "windows_repo_cache_test: all passed"
