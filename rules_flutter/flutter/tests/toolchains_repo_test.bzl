@@ -333,6 +333,17 @@ def _apple_aot_matrix_by_host_target_mode_test_impl(ctx):
         "@flutter_darwin-arm64//:host-tools/gen_snapshot" in darwin_ios_x64_build,
         "darwin-arm64 -> ios-x64 must not wire darwin-arm64 host debug gen_snapshot",
     )
+    primary_block = darwin_ios_x64_build.split("flutter_aot_toolchain(")[0]
+    asserts.false(
+        env,
+        "gen_snapshot" in primary_block,
+        "darwin-arm64 -> ios-x64 primary flutter_toolchain must not set gen_snapshot (supplied by flutter_aot_toolchain)",
+    )
+    asserts.false(
+        env,
+        "platform_kernel_dill_product" in primary_block,
+        "darwin-arm64 -> ios-x64 primary flutter_toolchain must not set platform_kernel_dill_product (supplied by product_tools_toolchain)",
+    )
     return unittest.end(env)
 
 def _xtool_darwin_sdk_build_test_impl(ctx):
