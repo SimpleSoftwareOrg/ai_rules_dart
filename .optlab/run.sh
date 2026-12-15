@@ -1,100 +1,66 @@
 #!/usr/bin/env bash
-# The prebuilt bundle as a whole: #749's five tools (a release-like archive), #457's compiled framework modules (a disk
-# cache holding only Dart kernel and outline outputs, as a release would ship them) and #793's tester snapshot (made
-# beforehand, as a release would ship it). Variants, each in a clean output base with all own code new:
-#   R0 main, today's release (table with today's prebuilt set)   R1 + #749 tools   R2 + #457 modules   R3 + #793 snapshot
-# ws_a = main's rules (R0); ws_b = #749 + #793's runner patch (R1, R2); ws_c = the same tree, tests with the snapshot (R3).
+# macOS host (one job): (1) #793: does flutter_tester on macOS start from an app-jit snapshot, whose instructions file the
+# engine maps executable? Tests pass, and warm and after-edit timings A (main) against B (runner patch + snapshot).
+# (2) #457: are the compiled framework modules of this macOS host byte-identical to the Linux host's (hashes of the
+# bundle run, committed as .optlab/modules_*_linux.json)?
 set -euo pipefail
-sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which two workspaces would share
-export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" SMOKE_LIMIT=400; export DC="$T/dc" N="$T/snap"
+sed -i.bak '/output_base/d' ~/.bazelrc 2> /dev/null || true # setup-bazel names one output base, which two workspaces would share
+export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY"; export N="$T/snap"
 . "$L/sections.sh"
 say() { tee -a "$S"; }
-TABLE=rules_flutter/flutter/private/prebuilt_tools.json
 TEST=//packages/pkg0:a_test; APP=//app:app
-ONLY_KERNELS='--modify_execution_info=^(?!Dart(Kernel|Outline)).*=+no-cache'
-mkws() { # the three workspaces
-  python3 "$L/gen.py" "$T/ws_a" "$BASE" --packages 12 --files 5; python3 "$L/gen.py" "$T/ws_b" "$HEAD" --packages 12 --files 5
-  rm -rf "$T/ws_c"; cp -R "$T/ws_b" "$T/ws_c"; echo "build --test_env=OPTLAB_SNAPSHOT_DIR=$N" >> "$T/ws_c/.bazelrc"
-}
+now() { python3 -c 'import time; print(time.time())'; }
 check() {
-  python3 -m py_compile "$L/multi.py" "$L/modules.py" "$L/reuse.py" "$L/gen.py"
+  python3 -m py_compile "$L/modules.py" "$L/gen.py"
   python3 "$AB" --name smoke_ab --pairs 2 --warmup 0 --a true --b true > /dev/null
-  python3 "$L/multi.py" smoke_multi 2 "x||true" "y|true|true" > /dev/null
-  mkws
-  local v; for v in a b c; do cd "$T/ws_$v"; last 1 bazel build --nobuild //packages/... "$APP"; done
-  cd "$T/ws_b"; last 1 bazel build --nobuild @rules_flutter//flutter/private/tools:prebuilt_set
+  ls "$L"/modules_test_linux.json "$L"/modules_app_linux.json
+  python3 "$L/gen.py" "$T/ws_a" "$BASE" --packages 12 --files 5; python3 "$L/gen.py" "$T/ws_b" "$HEAD" --packages 12 --files 5
+  echo "build --test_env=OPTLAB_SNAPSHOT_DIR=$N" >> "$T/ws_b/.bazelrc"
+  local v; for v in a b; do cd "$T/ws_$v"; last 1 bazel build --nobuild //packages/... "$APP"; done
 }
-archive() { # one release-like archive for all: today's prebuilt set plus #749's five tools
+modules() { # the framework modules of a test and a debug app on this host, against the Linux host's
   cd "$T/ws_b"
-  last 2 bazel build @rules_flutter//flutter/private/tools:prebuilt_set
-  local d="bazel-bin/external/ai_rules_flutter+/flutter/private/tools/prebuilt_set" sha ver r v
-  mkdir -p "$T/set"; cp -RL "$d"/. "$T/set/"; chmod -R u+w "$T/set"; ls -l "$T/set/files"
-  tar -C "$T/set" -czf "$T/tools.tar.gz" .
-  echo "tools archive (linux-x64): $(du -b "$T/tools.tar.gz" | cut -f1) bytes as tar.gz, $(ls "$T/set/files" | wc -l) files" | say
-  sha=$(sha256sum "$T/tools.tar.gz" | cut -d' ' -f1); ver=$(python3 -c "import json;print(json.load(open('$T/set/tools.json'))['flutter_version'])")
-  for r in "$BASE" "$HEAD"; do
-    echo "{\"tools\": {\"$ver\": {\"linux-x64\": {\"url\": \"file://$T/tools.tar.gz\", \"sha256\": \"$sha\"}}}}" > "$r/$TABLE"
-  done
-  for v in a b c; do (cd "$T/ws_$v" && bazel shutdown) || true; done
+  last 2 bazel build "$TEST"
+  python3 "$L/modules.py" "macOS host, modules of a test, against Linux" "$(bazel info output_path 2> /dev/null)" test "$L/modules_test_linux.json" --save "$GITHUB_WORKSPACE/optlab-out/modules_test_macos.json" | say
+  last 2 bazel build -c dbg "$APP"
+  python3 "$L/modules.py" "macOS host, modules of a debug app, against Linux" "$(bazel info output_path 2> /dev/null)" app "$L/modules_app_linux.json" --save "$GITHUB_WORKSPACE/optlab-out/modules_app_macos.json" | say
 }
-shipped() { # the modules a release would carry (kernels only in the disk cache), and the snapshot made from them
-  cd "$T/ws_b"
-  last 2 bazel build --disk_cache="$DC" "$ONLY_KERNELS" "$TEST"
-  python3 "$L/modules.py" "modules of a test" "$(bazel info output_path 2> /dev/null)" test --save "$T/test.json" | say
-  last 2 bazel build --disk_cache="$DC" "$ONLY_KERNELS" -c dbg "$APP"
-  python3 "$L/modules.py" "modules of a debug app" "$(bazel info output_path 2> /dev/null)" app --save "$T/app.json" | say
-  mkdir -p "$GITHUB_WORKSPACE/optlab-out"; cp "$T/test.json" "$GITHUB_WORKSPACE/optlab-out/modules_test_linux.json"; cp "$T/app.json" "$GITHUB_WORKSPACE/optlab-out/modules_app_linux.json"
-  echo "disk cache of the shipped kernels: $(du -sb "$DC" | cut -f1) bytes, $(find "$DC" -type f | wc -l) files" | say
-  local E base pl gs; E="$(bazel info output_base 2> /dev/null)/external"
-  base="$(find -L bazel-bin/external -name 'flutter_test.flutter_base.dill' | head -1)"; pl="$(find -L "$E"/ai_rules_flutter++flutter+flutter_linux-x64 -path '*patched-sdk/flutter_patched_sdk/platform_strong.dill' | head -1)"
-  gs="$E/ai_rules_flutter++flutter+flutter_linux-x64/host-tools/gen_snapshot"; ls -lL "$base" "$pl" "$gs"
+snapshot() {
+  cd "$T/ws_b"; last 2 bazel build //packages/...
+  local E base pl gs ext t0; E="$(bazel info output_base 2> /dev/null)/external"
+  ext="$(ls -d "$E"/ai_rules_flutter++flutter+flutter_darwin-* | head -1)"; echo "engine: $ext"
+  base="$(find -L bazel-bin/external -name 'flutter_test.flutter_base.dill' | head -1)"; pl="$(find -L "$ext" -path '*patched-sdk/flutter_patched_sdk/platform_strong.dill' | head -1)"
+  gs="$ext/host-tools/gen_snapshot"; ls -lL "$base" "$pl" "$gs"; file "$gs" "$ext/host-tools/flutter_tester" || true
   mkdir -p "$N/j"; cat "$pl" "$base" > "$N/all.dill"
-  /usr/bin/time -f 'core snapshot: %e s, %M kB' "$gs" --snapshot_kind=core --enable_mirrors=false --enable_asserts --snapshot_data="$N/data.bin" --snapshot_text="$N/text.bin" "$N/all.dill" 2>&1 | tail -3 | say
-  /usr/bin/time -f 'app-jit snapshot: %e s, %M kB' "$gs" --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all \
+  t0=$(now); last 3 "$gs" --snapshot_kind=core --enable_mirrors=false --enable_asserts --snapshot_data="$N/data.bin" --snapshot_text="$N/text.bin" "$N/all.dill"
+  echo "core snapshot: $(python3 -c "import time; print(round(time.time() - $t0, 2))") s" | say
+  t0=$(now); last 3 "$gs" --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all \
     --load_vm_snapshot_data="$N/data.bin" --load_vm_snapshot_instructions="$N/text.bin" --load_isolate_snapshot_data="$N/data.bin" --load_isolate_snapshot_instructions="$N/text.bin" \
-    --snapshot_data="$N/j/data.bin" --snapshot_text="$N/j/text.bin" "$N/all.dill" 2>&1 | tail -3 | say
-  rm "$N/all.dill"; echo "snapshot (linux-x64): $(du -cb "$N"/*.bin "$N"/j/*.bin | tail -1 | cut -f1) bytes, $(tar -C "$N" -czf - . | wc -c) as tar.gz" | say
+    --snapshot_data="$N/j/data.bin" --snapshot_text="$N/j/text.bin" "$N/all.dill"
+  echo "app-jit snapshot: $(python3 -c "import time; print(round(time.time() - $t0, 2))") s" | say
+  rm "$N/all.dill"; ls -l "$N" "$N/j" | say
+  echo "snapshot (macOS $(uname -m)): $(python3 -c "import os,sys; print(sum(os.path.getsize(os.path.join(r,f)) for r,_,fs in os.walk(sys.argv[1]) for f in fs))" "$N") bytes, $(tar -C "$N" -czf - . | wc -c | tr -d ' ') as tar.gz" | say
 }
-first_runs() { # every variant once, untimed, and the tests pass in each
-  local v
-  for v in a b c; do cd "$T/ws_$v"; last 2 bazel test //packages/... --test_output=errors; done
-  cd "$T/ws_b"; last 1 bazel build -c dbg "$APP"; cd "$T/ws_a"; last 1 bazel build -c dbg "$APP"
-  for v in a b c; do echo "ws_$v: $(grep -ho 'tests="[0-9]*" failures="[0-9]*"' "$T"/ws_$v/bazel-testlogs/packages/*/*/test.xml | sort | uniq -c | tr '\n' ' ')" | say; done
+first() {
+  local v; for v in a b; do cd "$T/ws_$v"; last 3 bazel test //packages/... --test_output=errors; done
+  for v in a b; do echo "$v: $(grep -ho 'tests="[0-9]*" failures="[0-9]*"' "$T"/ws_$v/bazel-testlogs/packages/*/*/test.xml | sort | uniq -c | tr '\n' ' ')" | say; done
 }
-first_test() {
-  python3 "$L/multi.py" first_test 5 \
-    "R0 main|bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel test $TEST" \
-    "R1 +749 tools|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel test $TEST" \
-    "R2 +457 modules|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel test --disk_cache=$DC $TEST" \
-    "R3 +793 snapshot|bash $L/new.sh $T/ws_c|cd $T/ws_c && bazel test --disk_cache=$DC $TEST"
+edit() { local n="$RANDOM$RANDOM"; sed -i.bak "s#^// edit .*##" "$1/packages/pkg11/test/a_test.dart"; rm -f "$1/packages/pkg11/test/a_test.dart.bak"; echo "// edit $n" >> "$1/packages/pkg11/test/a_test.dart"; }
+export -f edit
+timing() {
+  python3 "$AB" --name macos_all_12_tests_again --pairs 6 --warmup 1 --a "cd $T/ws_a && bazel test --nocache_test_results //packages/..." --b "cd $T/ws_b && bazel test --nocache_test_results //packages/..."
+  python3 "$AB" --name macos_one_test_after_an_edit_of_it --pairs 12 --warmup 1 --prep-a "edit $T/ws_a" --prep-b "edit $T/ws_b" \
+    --a "cd $T/ws_a && bazel test //packages/pkg11:a_test" --b "cd $T/ws_b && bazel test //packages/pkg11:a_test"
 }
-first_app() {
-  python3 "$L/multi.py" first_debug_app 5 \
-    "R0 main|bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel build -c dbg $APP" \
-    "R1 +749 tools|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel build -c dbg $APP" \
-    "R2 +457 modules|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel build -c dbg --disk_cache=$DC $APP"
-}
-warm() {
-  local v; for v in a b c; do cd "$T/ws_$v"; last 1 bazel test //packages/...; done
-  python3 "$L/multi.py" warm_12_tests 6 \
-    "R0 main||cd $T/ws_a && bazel test --nocache_test_results //packages/..." \
-    "R1-R2 +749 +457||cd $T/ws_b && bazel test --nocache_test_results //packages/..." \
-    "R3 +793 snapshot||cd $T/ws_c && bazel test --nocache_test_results //packages/..."
-}
-left() { # what is left of a first test with all three: the critical path and the actions by mnemonic
-  local v f; for v in a c; do
-    bash "$L/new.sh" "$T/ws_$v"; cd "$T/ws_$v"; f=""; [ $v = c ] && f="--disk_cache=$DC"
-    last 2 bazel test $f "$TEST" --profile="$T/p_$v.gz" --execution_log_json_file="$T/x_$v.json"
-    python3 "$L/logs.py" "first test, ws_$v" "$T/p_$v.gz" "$T/x_$v.json" | head -30
-  done
+coverage() {
+  local v; for v in a b; do cd "$T/ws_$v"; last 3 bazel coverage --combined_report=lcov //packages/pkg11:a_test //packages/pkg0:a_test; cp -L bazel-out/_coverage/_coverage_report.dat "$T/cov_$v.dat"; done
+  if cmp "$T/cov_a.dat" "$T/cov_b.dat"; then echo "macOS: LCOV of two tests identical ($(wc -c < "$T/cov_a.dat" | tr -d ' ') bytes)" | say; else diff "$T/cov_a.dat" "$T/cov_b.dat" | head -40; return 1; fi
 }
 smoke check
-section archive archive
-section shipped shipped archive
-section first_runs first_runs shipped
-section first_test first_test first_runs
-section first_app first_app first_runs
-section warm warm first_runs
-section left left first_runs
-for v in a b c; do (cd "$T/ws_$v" && bazel shutdown) || true; done
+section modules modules
+section snapshot snapshot
+section first first snapshot
+section timing timing first
+section coverage coverage first
+for v in a b; do (cd "$T/ws_$v" && bazel shutdown) || true; done
 finish
