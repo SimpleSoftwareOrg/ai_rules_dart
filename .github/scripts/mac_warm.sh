@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
 # The warm tree of the jobs on the Mac mini (ops/mac-runner/). mac_warm_test.sh tests this file.
 #
-#   setup  Before the first Bazel command of a job. For a push or a pull request it gives the next steps
-#          E2E_KEEP_ROOT (the e2e runners keep each workspace's staged copy and output base there, one folder per
-#          runner instance) and puts mac_warm_bin first on PATH (its `bazel` records every server the job starts). Every other event (a dispatch, the nightly, a tag: the release proof) stays cold.
+#   setup  Before the first Bazel command of a job. A job of a push to a branch or of a pull request gives the next
+#          steps E2E_KEEP_ROOT (the e2e runners keep each workspace's staged copy and output base there) and puts
+#          mac_warm_bin first on PATH (its `bazel` records every server the job starts). Every other run (the
+#          nightly, a tag, a dispatch by hand: the release proof) stays cold.
 #   stop   The job's last step, also after a failure or a cancel: stops every Bazel server the job started. The
 #          Mac has 16 GB beside the agents, so no server outlives its job.
 #
-# What is kept goes when it may no longer hold: when macOS, the simulator runtimes or a .bazelversion change (the
-# key below), or when it grows past MAC_WARM_MAX_GB (40). An Xcode change is xcode_config_refresh.sh's: it is run on
-# every kept output base. optlab's branches never run on the Mac (ops/mac-runner/hooks/job_started.sh); this
-# refuses them as well.
+# The Mac's legs run in a run that the `mac` job of a push or pull request run dispatches (mac_watch.sh), with that
+# run's `<id>-<attempt>` as the input `mac` (MAC_PARENT here). Such a dispatch is warm only when GitHub says the
+# parent run is a push or a pull request of this repository at this commit: the input alone, which anybody who may
+# dispatch can set, decides nothing. A lookup that fails is cold.
+#
+# Kept trees: one folder per runner instance, and in it one for main's pushes and one for everything else (branches,
+# pull requests), so a branch's job never leaves state that a push to main then uses. They go when they may no
+# longer hold: when macOS, the simulator runtimes or a .bazelversion change (the key below), when they grow past
+# MAC_WARM_MAX_GB (40) together, or when the disk has under MAC_WARM_MIN_FREE_GB (30) free. An Xcode change is
+# xcode_config_refresh.sh's: it is run on every kept output base. They live in ~/.cache/ai-rules-warm, which the
+# runner's job_completed.sh hook never deletes (it drops ~/.bazel, the nested output bases under
+# ~/Library/Caches/bazel and the disk and repository caches, and stops every server under $HOME, the kept ones too).
+# optlab's branches never run on the Mac (ops/mac-runner/hooks/job_started.sh); this refuses them as well.
 set -o errexit -o nounset -o pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -35,45 +45,81 @@ key() { # what the kept trees were made with; fails when any part cannot be read
   printf 'version %s\nmacOS %s\nruntimes %s\n%s\n' "$key_version" "$macos" "$runtimes" "$versions"
 }
 
+parent() { # what GitHub says of the run that dispatched this one: "<event> <head branch> <base branches...>"
+  local id="${MAC_PARENT%%-*}" repo="${GITHUB_REPOSITORY:?}"
+  [[ "${MAC_PARENT:-}" =~ ^[0-9]+-[0-9]+$ ]] || return 1
+  limit 60 gh api "repos/$repo/actions/runs/$id" --jq \
+    "select(.repository.full_name == \"$repo\" and .head_repository.full_name == \"$repo\" and .head_sha == \"${GITHUB_SHA:?}\")
+     | [.event, .head_branch] + [.pull_requests[]?.base.ref] | join(\" \")"
+}
+
+free_gb() { # free space of the disk that holds the kept trees
+  echo "${MAC_WARM_FREE_GB:-$(df -k "$1" | awk 'NR == 2 {print int($4 / 1024 / 1024)}')}"
+}
+
 setup() {
-  local ref="${GITHUB_REF:-}" head="${GITHUB_HEAD_REF:-}" base="${GITHUB_BASE_REF:-}"
+  local ref="${GITHUB_REF:-}" head="${GITHUB_HEAD_REF:-}" base="${GITHUB_BASE_REF:-}" event="${GITHUB_EVENT_NAME:-}"
+  local lane="" said
+  case "$event:${GITHUB_REF_TYPE:-branch}" in
+    push:branch) lane=branches; [ "$ref" != refs/heads/main ] || lane=main ;;
+    pull_request:branch) lane=branches ;;
+    workflow_dispatch:branch)
+      if [ -n "${MAC_PARENT:-}" ]; then
+        if said="$(parent)" && [ -n "$said" ]; then
+          read -r event head base <<<"$said"
+          case "$event" in
+            push) lane=branches; [ "$head" != main ] || [ "$ref" != refs/heads/main ] || lane=main ;;
+            pull_request) lane=branches ;;
+          esac
+          echo "the parent run ${MAC_PARENT%%-*}: $event of $head${base:+ into $base}"
+        else
+          echo "cold: GitHub did not confirm the parent run ${MAC_PARENT} as one of this repository at this commit"
+        fi
+      fi ;;
+  esac
   case "$ref" in refs/heads/optlab/*) head=optlab/ ;; esac
   case "$head $base" in
     optlab/* | *" optlab/"*)
       echo "::error::optlab's branches never run on the Mac mini ($ref ${head:+from $head }${base:+into $base})"
       return 1 ;;
   esac
-  case "${GITHUB_EVENT_NAME:-}:${GITHUB_REF_TYPE:-branch}" in
-    push:branch | pull_request:branch) ;;
-    *)
-      echo "cold: a ${GITHUB_EVENT_NAME:-?} run on ${GITHUB_REF_TYPE:-?} $ref keeps nothing (only pushes and pull requests are warm)"
-      return 0 ;;
-  esac
+  if [ -z "$lane" ]; then
+    echo "cold: a ${GITHUB_EVENT_NAME:-?} run on ${GITHUB_REF_TYPE:-?} $ref${MAC_PARENT:+ (parent $event)} keeps nothing (only pushes and pull requests are warm)"
+    return 0
+  fi
 
-  local root="${MAC_WARM_ROOT:-$HOME/.cache/ai-rules-warm}/${RUNNER_NAME:?}" now size max
+  local runner_root="${MAC_WARM_ROOT:-$HOME/.cache/ai-rules-warm}/${RUNNER_NAME:?}" now size max free
+  local root="$runner_root/$lane"
   if ! now="$(key)"; then
     echo "::warning title=Warm tree::could not read macOS, the simulator runtimes or .bazelversion: this job stays cold"
     return 0
   fi
-  if [ -f "$root/key" ] && [ "$(cat "$root/key")" = "$now" ]; then
+  mkdir -p "$runner_root"
+  free="$(free_gb "$runner_root")"
+  if [ "$free" -lt "${MAC_WARM_MIN_FREE_GB:-30}" ]; then
+    echo "::warning title=Warm tree::$free GB free, under ${MAC_WARM_MIN_FREE_GB:-30}: the kept trees go and this job stays cold"
+    wipe "$runner_root"
+    return 0
+  fi
+  if [ -f "$runner_root/key" ] && [ "$(cat "$runner_root/key")" = "$now" ]; then
     max=$((${MAC_WARM_MAX_GB:-40} * 1024 * 1024))
-    size="$(du -sk "$root" | cut -f1)"
+    size="$(du -sk "$runner_root" | cut -f1)"
     if [ "$size" -gt "$max" ]; then
       echo "the kept trees ($((size / 1024 / 1024)) GB) are over ${MAC_WARM_MAX_GB:-40} GB: starting from nothing"
-      wipe "$root"
+      wipe "$runner_root"
     else
-      echo "kept trees: $((size / 1024)) MB, $root"
+      echo "kept trees: $((size / 1024)) MB in $runner_root, this job uses $lane"
     fi
   else
     echo "the kept trees were made for something else (or there are none): starting from nothing"
-    [ ! -f "$root/key" ] || diff "$root/key" <(echo "$now") || true
-    wipe "$root"
+    [ ! -f "$runner_root/key" ] || diff "$runner_root/key" <(echo "$now") || true
+    wipe "$runner_root"
   fi
   mkdir -p "$root/e2e"
-  echo "$now" >"$root/key"
+  echo "$now" >"$runner_root/key"
 
   local refresh="${GITHUB_WORKSPACE:?}/.github/scripts/xcode_config_refresh.sh" bases=()
-  for base in "$root"/e2e/*/ob; do [ -d "$base" ] && bases+=("$base"); done
+  for base in "$runner_root"/*/e2e/*/ob; do [ -d "$base" ] && bases+=("$base"); done
   if [ -f "$refresh" ] && [ "${#bases[@]}" -gt 0 ]; then
     bash "$refresh" "${bases[@]}"
   fi

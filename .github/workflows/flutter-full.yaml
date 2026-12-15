@@ -444,12 +444,16 @@ jobs:
           # shellcheck disable=SC2086 # one output base per word
           bash ../.github/scripts/xcode_config_refresh.sh $bases
       # A push or a pull request on the Mac mini keeps each e2e workspace's staged copy and output base between its
-      # jobs (E2E_KEEP_ROOT), so an unchanged workspace builds and tests from its own earlier run. Every other run here
-      # (dispatch, nightly, tag) is cold, and no warm run is release proof. The step after the last stops every Bazel
-      # server of the job. See .github/scripts/mac_warm.sh.
+      # jobs (E2E_KEEP_ROOT), so an unchanged workspace builds and tests from its own earlier run. The Mac's legs run
+      # in a dispatch that the `mac` job makes (input `mac`): warm only when GitHub says that parent run is a push or a
+      # pull request at this commit. Every other run here (nightly, tag, a dispatch by hand) is cold, and no warm run
+      # is release proof. The step after the last stops every Bazel server of the job. See .github/scripts/mac_warm.sh.
       - name: Warm tree (Mac mini)
         if: runner.environment == 'self-hosted'
         working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_PARENT: ${{ inputs.mac }}
         run: .github/scripts/mac_warm.sh setup
       # --test_output=errors so a failure's assertion reaches this log. Without
       # it the output stays in a test.log on the runner and is discarded with

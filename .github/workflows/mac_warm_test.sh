@@ -43,6 +43,14 @@ if [ "${STOPS:-}" = 1 ]; then
   for a in "$@"; do case "$a" in --output_base=*) kill "$(cat "${a#--output_base=}/server/server.pid.txt")" ;; esac; done
 fi
 FAKE
+# GitHub's answer about the parent run: the file PARENT_RUN, through the --jq filter; GH_FAILS fails the call.
+cat >"$tmp/fake/gh" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$GH_CALLS"
+[ -z "${GH_FAILS:-}" ] || exit 1
+[ "$1 $2" = "api repos/o/r/actions/runs/77" ] && [ "$3" = --jq ] || exit 1
+jq -r "$4" "$PARENT_RUN"
+FAKE
 chmod +x "$tmp/fake/"*
 (cd "$tmp/ws" && git init -q && echo 9.3.0 >.bazelversion && echo 9.2.0 >sub/.bazelversion && git add -A &&
   git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q -m t)
@@ -53,14 +61,25 @@ export PATH="$tmp/fake:$PATH" BAZEL_CALLS="$tmp/bazel-calls" REFRESHED="$tmp/ref
 export HOME="$tmp/home" GITHUB_WORKSPACE="$tmp/ws" RUNNER_TEMP="$tmp/rt" RUNNER_NAME=mini-1
 mkdir -p "$HOME" "$RUNNER_TEMP"
 kept="$HOME/.cache/ai-rules-warm/mini-1"
+export GH_CALLS="$tmp/gh-calls" PARENT_RUN="$tmp/parent.json" GITHUB_REPOSITORY=o/r GITHUB_SHA=abc123
+parent() { # <event> <head branch> [<base>] [<sha>] [<head repo>] [<repo>]: what GitHub says of run 77
+  jq -n --arg e "$1" --arg b "$2" --arg base "${3:-}" --arg sha "${4:-abc123}" --arg hr "${5:-o/r}" --arg r "${6:-o/r}" \
+    '{event: $e, head_branch: $b, head_sha: $sha, head_repository: {full_name: $hr}, repository: {full_name: $r},
+      pull_requests: (if $base == "" then [] else [{base: {ref: $base}}] end)}' >"$PARENT_RUN"
+}
 
 setup() { # <VAR=value...>: runs `setup` for a push to main with those changes; its exit status, output in $tmp/out
   : >"$tmp/env"
   : >"$tmp/path"
   env GITHUB_ENV="$tmp/env" GITHUB_PATH="$tmp/path" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main \
-    GITHUB_REF_TYPE=branch GITHUB_HEAD_REF='' GITHUB_BASE_REF='' "$@" bash "$warm" setup >"$tmp/out" 2>&1
+    GITHUB_REF_TYPE=branch GITHUB_HEAD_REF='' GITHUB_BASE_REF='' MAC_PARENT='' MAC_WARM_FREE_GB=100 "$@" \
+    bash "$warm" setup >"$tmp/out" 2>&1
 }
-warm() { has "$tmp/env" "E2E_KEEP_ROOT=$kept/e2e" && has "$tmp/env" "MAC_WARM_SERVERS=$RUNNER_TEMP/" && has "$tmp/path" mac_warm_bin; }
+# The job's real shape on the Mac: a dispatch by the watcher, its input `mac` naming the parent run (77, attempt 1).
+mac_job() { setup GITHUB_EVENT_NAME=workflow_dispatch MAC_PARENT=77-1 "$@"; }
+warm() { # [lane]: main's kept trees, or the other lane's
+  has "$tmp/env" "^E2E_KEEP_ROOT=$kept/${1:-main}/e2e$" && has "$tmp/env" "MAC_WARM_SERVERS=$RUNNER_TEMP/" && has "$tmp/path" mac_warm_bin
+}
 cold() { [ ! -s "$tmp/env" ] && [ ! -s "$tmp/path" ]; }
 
 # Only pushes and pull requests are warm; the release proof (dispatch, nightly, tag) stays cold.
@@ -68,7 +87,55 @@ check "a push to main is warm" setup
 check "  it names the kept trees and the wrapper" warm
 check "  it records what they were made with" has "$kept/key" "runtimes .*iOS-27-2 24A1"
 check "a pull request from a branch is warm" setup GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/5/merge GITHUB_HEAD_REF=ci/x GITHUB_BASE_REF=main
-check "  warm" warm
+check "  in the other lane" warm branches
+check "a push to a branch is warm, in the other lane" setup GITHUB_REF=refs/heads/ci/x
+check "  warm" warm branches
+
+# The Mac's legs: a dispatch whose parent run GitHub names. Warm only for a push or a pull request at this commit.
+parent push main
+check "the Mac's job, its parent a push to main" mac_job
+check "  warm, in main's lane" warm
+check "  it asked GitHub about run 77" has "$GH_CALLS" "api repos/o/r/actions/runs/77"
+parent push ci/x
+check "the Mac's job, its parent a push to a branch" mac_job GITHUB_REF=refs/heads/ci/x
+check "  warm, in the other lane" warm branches
+parent push main
+check "the Mac's job on a branch, its parent naming main" mac_job GITHUB_REF=refs/heads/ci/x
+check "  not main's lane" warm branches
+parent pull_request ci/x main
+check "the Mac's job, its parent a pull request" mac_job GITHUB_REF=refs/heads/ci/x
+check "  warm, in the other lane" warm branches
+for event in schedule workflow_dispatch workflow_run release; do
+  parent "$event" main
+  check "the Mac's job, its parent a $event run, is cold" mac_job
+  check "  nothing kept" cold
+done
+parent push main "" other-sha
+check "a parent at another commit is cold" mac_job
+check "  nothing kept" cold
+parent pull_request ci/x main abc123 fork/r
+check "a parent from a fork is cold" mac_job
+check "  nothing kept" cold
+parent push main "" abc123 other/r other/r
+check "a parent of another repository is cold" mac_job
+check "  nothing kept" cold
+parent push main "" abc123 o/r other/r
+check "a run GitHub files under another repository is cold" mac_job
+check "  nothing kept" cold
+parent push main
+check "a lookup that fails is cold" mac_job GH_FAILS=1
+check "  nothing kept" cold
+: >"$GH_CALLS"
+check "an input that names no run is cold" mac_job MAC_PARENT='77; true'
+check "  nothing kept" cold
+check "  and GitHub is not asked" test ! -s "$GH_CALLS"
+check "a dispatch without the input is cold" setup GITHUB_EVENT_NAME=workflow_dispatch
+check "  nothing kept" cold
+parent pull_request optlab/x main
+check "the Mac's job, its parent a pull request from optlab/x, is refused" not mac_job GITHUB_REF=refs/heads/optlab/x
+parent pull_request ci/x optlab/y
+check "the Mac's job, its parent a pull request into optlab/y, is refused" not mac_job GITHUB_REF=refs/heads/ci/x
+check "  with its reason" has "$tmp/out" "optlab's branches never run"
 for event in workflow_dispatch schedule workflow_run release; do
   check "$event is cold" setup GITHUB_EVENT_NAME="$event"
   check "  nothing kept" cold
@@ -86,31 +153,65 @@ check "a dispatch on optlab/x is refused" not setup GITHUB_EVENT_NAME=workflow_d
 check "a branch named not-optlab/x is warm" setup GITHUB_REF=refs/heads/not-optlab/x
 
 # What is kept stays while the key holds; Bazel's read-only folders do not stop a reset.
-mkdir -p "$kept/e2e/ws1/ob/external" "$kept/e2e/ws1/ro"
-echo old >"$kept/e2e/ws1/ro/file"
-chmod 0555 "$kept/e2e/ws1/ro"
+mkdir -p "$kept/main/e2e/ws1/ob/external" "$kept/main/e2e/ws1/ro"
+echo old >"$kept/main/e2e/ws1/ro/file"
+chmod 0555 "$kept/main/e2e/ws1/ro"
 check "the same key keeps the trees" setup
-check "  kept" test -f "$kept/e2e/ws1/ro/file"
-check "  #882's Xcode check runs on every kept output base" has "$REFRESHED" "$kept/e2e/ws1/ob"
+check "  kept" test -f "$kept/main/e2e/ws1/ro/file"
+check "  #882's Xcode check runs on every kept output base" has "$REFRESHED" "$kept/main/e2e/ws1/ob"
 check "another simulator runtime build resets them" setup RUNTIME_BUILD=24A2
-check "  gone" test ! -e "$kept/e2e/ws1"
+check "  gone" test ! -e "$kept/main/e2e/ws1"
 check "  warm again" warm
-mkdir -p "$kept/e2e/ws1/ob"
+mkdir -p "$kept/main/e2e/ws1/ob"
 check "  and from now on kept" setup RUNTIME_BUILD=24A2
 check "another macOS resets them" setup RUNTIME_BUILD=24A2 MACOS_BUILD=26A2
-check "  gone" test ! -e "$kept/e2e/ws1"
-mkdir -p "$kept/e2e/ws1/ob"
+check "  gone" test ! -e "$kept/main/e2e/ws1"
+mkdir -p "$kept/main/e2e/ws1/ob"
 echo 9.4.0 >"$tmp/ws/sub/.bazelversion"
 check "another .bazelversion resets them" setup RUNTIME_BUILD=24A2 MACOS_BUILD=26A2
-check "  gone" test ! -e "$kept/e2e/ws1"
-mkdir -p "$kept/e2e/ws1/ob"
+check "  gone" test ! -e "$kept/main/e2e/ws1"
+mkdir -p "$kept/main/e2e/ws1/ob"
 check "over MAC_WARM_MAX_GB resets them" setup RUNTIME_BUILD=24A2 MACOS_BUILD=26A2 MAC_WARM_MAX_GB=0
-check "  gone" test ! -e "$kept/e2e/ws1"
+check "  gone" test ! -e "$kept/main/e2e/ws1"
 check "  warm" warm
-mkdir -p "$kept/e2e/ws1/ob"
+mkdir -p "$kept/main/e2e/ws1/ob"
 check "a key that cannot be read is cold" setup XCRUN_FAILS=1
 check "  nothing named" cold
 check "  with a warning" has "$tmp/out" "stays cold"
+
+# Two lanes per runner instance: what a branch's job keeps, a push to main never uses.
+v=(RUNTIME_BUILD=24A2 MACOS_BUILD=26A2)
+check "main's push" setup "${v[@]}"
+mkdir -p "$kept/branches/e2e/ws1/ob"
+echo planted >"$kept/branches/e2e/ws1/ob/state"
+check "a branch's push" setup "${v[@]}" GITHUB_REF=refs/heads/ci/x
+check "  keeps its lane" test -f "$kept/branches/e2e/ws1/ob/state"
+: >"$REFRESHED"
+check "main's push again" setup "${v[@]}"
+check "  uses main's lane only" warm
+check "  the branch's state stays where only branches use it" test -f "$kept/branches/e2e/ws1/ob/state"
+check "  and is not in main's lane" test ! -e "$kept/main/e2e/ws1/ob/state"
+check "  #882's Xcode check runs on the output bases of both lanes" has "$REFRESHED" "$kept/branches/e2e/ws1/ob"
+check "the cap counts both lanes" setup "${v[@]}" MAC_WARM_MAX_GB=0
+check "  both gone" test ! -e "$kept/branches/e2e/ws1"
+mkdir -p "$kept/main/e2e/ws1/ob" "$kept/branches/e2e/ws1/ob"
+check "under MAC_WARM_MIN_FREE_GB free" setup "${v[@]}" MAC_WARM_FREE_GB=29
+check "  is cold" cold
+check "  with a warning" has "$tmp/out" "29 GB free, under 30"
+check "  and both lanes go" test ! -e "$kept/main/e2e/ws1" -a ! -e "$kept/branches/e2e/ws1"
+check "30 GB free is warm" setup "${v[@]}" MAC_WARM_FREE_GB=30
+check "  warm" warm
+
+# The runner's job_completed.sh hook (root's, installed) deletes after every job; the kept trees are not among it.
+completed="${COMPLETED:-$root/ops/mac-runner/hooks/job_completed.sh}"
+survives() {
+  local d
+  for d in $(sed -n 's/^drop //p' "$completed" | tr -d '"' | sed "s|\$HOME|$HOME|g"); do
+    case "$HOME/.cache/ai-rules-warm/" in "${d%/}"/* | "${d%%\**}"*) return 1 ;; esac
+  done
+  grep -q '^drop ' "$completed"
+}
+check "job_completed.sh drops nothing the warm tree keeps" survives
 
 # The wrapper: the real Bazel gets the same arguments; every server is written down.
 export MAC_WARM_SERVERS="$tmp/servers"
