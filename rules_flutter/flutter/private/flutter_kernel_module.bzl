@@ -270,14 +270,19 @@ def _module_roots(ctx, files):
         if f == None or f.is_directory:
             continue
         _note_module_input(ctx, seen, f)
+    # One generated File per root, not the root's path: path mapping maps a File (`_app_root` reads it).
     generated = {}
     source = False
     for f in seen.values():
         if f.is_source:
             source = True
         else:
-            generated[app_scheme_location(f).root] = True
-    return generated.keys() + (["."] if source else [])
+            generated.setdefault(app_scheme_location(f).root, f)
+    return generated.values() + (["."] if source else [])
+
+def _app_root(f):
+    """`app_scheme_location(f).root` of a (possibly path-mapped) generated File."""
+    return app_scheme_location(f).root
 
 def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
     """Dedups sources and names what the compile reads; returns `(sources, package_config, roots, records)`.
@@ -327,7 +332,8 @@ def _kernel_module_base_args(ctx, package_config, roots, records, platform, opti
     args.add("--packages-file", package_config)
     if records != None:
         add_package_records(args, records)
-    args.add_all(roots, before_each = "--multi-root")
+    args.add_all([r for r in roots if type(r) != "string"], before_each = "--multi-root", map_each = _app_root)
+    args.add_all([r for r in roots if type(r) == "string"], before_each = "--multi-root")
     args.add("--multi-root-scheme", options.scheme)
 
     # The defines file first: a `-D` of the same key (the target's own defines, the global flag) wins, as in the
@@ -353,9 +359,9 @@ def _kernel_module_source_args(args, module, excluded, unused_inputs_list, optio
     """
     args.add_all(module.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, module.sources, unused_inputs_list != None)
-    args.add("--output", module.output.path)
+    args.add_all([module.output], before_each = "--output", expand_directories = False)
     if module.koutline != None:
-        args.add("--output-outline", module.koutline.path)
+        args.add_all([module.koutline], before_each = "--output-outline", expand_directories = False)
         if getattr(module, "closed_outline", False) == "static":
             args.add("--static-outline")
         elif getattr(module, "closed_outline", False):
@@ -613,7 +619,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         # of other flavours and keeps the one in use. A user's
         # `--worker_extra_flag=DartKernel=--evict-others-above-mb=N` comes later
         # and wins; `--max-rss-mb=N` drops the state in use too.
-        arguments = [tools.module_compiler.path, "--evict-others-above-mb=2048"] + kernel_keep_args(mnemonic) + [args],
+        arguments = [_startup_args(ctx, tools.module_compiler, ["--evict-others-above-mb=2048"] + kernel_keep_args(mnemonic)), args],
         inputs = depset(
             direct = direct_inputs,
             transitive = [module.dep_kmods] + ([module.extra_inputs] if module.extra_inputs else []) +
@@ -1941,3 +1947,10 @@ def flutter_modular_app_kernel(ctx, *, main, package_name, srcs, deps, output, u
         base_keys = base_keys,
     )
     return base_dill
+
+def _startup_args(ctx, tool, flags):
+    """A worker's startup arguments: the tool File (which path mapping can map), then `flags`."""
+    args = ctx.actions.args()
+    args.add(tool)
+    args.add_all(flags)
+    return args
