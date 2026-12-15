@@ -1,7 +1,7 @@
 """Unit tests of the tested range of Android Gradle plugin versions."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private/android_model:names.bzl", "AGP_TESTED", "agp_tested", "agp_tested_text")
+load("//flutter/private/android_model:names.bzl", "AGP_TESTED", "agp_at_least", "agp_tested", "agp_tested_text")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -21,7 +21,21 @@ def _agp_tested_test_impl(ctx):
     asserts.false(env, agp_tested("10.0.0-alpha01"), "a preview of a later version")
     return unittest.end(env)
 
+def _agp_at_least_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.true(env, agp_at_least("9.3.1", 9, 3), "9.3.1 >= 9.3")
+    asserts.true(env, agp_at_least("9.3.0", 9, 3), "9.3.0 >= 9.3")
+    asserts.true(env, agp_at_least("9.3.0-alpha01", 9, 3), "9.3.0-alpha01 >= 9.3")
+    asserts.true(env, agp_at_least("9.10.0", 9, 3), "9.10.0 >= 9.3 numerically")
+    asserts.true(env, agp_at_least("10.0.0", 9, 3), "10.0.0 >= 9.3")
+    asserts.false(env, agp_at_least("9.2.9", 9, 3), "9.2.9 < 9.3")
+    asserts.false(env, agp_at_least("9.1.1", 9, 3), "9.1.1 < 9.3")
+    asserts.false(env, agp_at_least("8.11.1", 9, 3), "8.11.1 < 9.3")
+    asserts.false(env, agp_at_least("", 9, 3), "empty < 9.3")
+    return unittest.end(env)
+
 _agp_tested_test = unittest.make(_agp_tested_test_impl)
+_agp_at_least_test = unittest.make(_agp_at_least_test_impl)
 
 def android_model_names_test_suite(name):
     """Defines the unit tests of `names.bzl`.
@@ -29,4 +43,4 @@ def android_model_names_test_suite(name):
     Args:
       name: The test_suite target name.
     """
-    small_unittest_suite(name, _agp_tested_test)
+    small_unittest_suite(name, _agp_tested_test, _agp_at_least_test)

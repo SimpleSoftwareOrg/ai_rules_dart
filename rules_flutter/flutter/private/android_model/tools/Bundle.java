@@ -85,6 +85,11 @@ final class Bundle {
         }
         int dex = 0;
         for (String d : a.all("--dex")) {
+          if (d.endsWith(".dex")) {
+            dex++;
+            z.add(dex == 1 ? "dex/classes.dex" : "dex/classes" + dex + ".dex", Files.readAllBytes(Paths.get(d)), Apk.DEFLATE_DEFAULT, 1);
+            continue;
+          }
           Apk.ZipIn in = new Apk.ZipIn(Paths.get(d));
           open.add(in);
           List<Apk.Entry> es = new ArrayList<>(in.entries);
