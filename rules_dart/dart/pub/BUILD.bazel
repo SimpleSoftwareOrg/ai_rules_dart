@@ -121,7 +121,6 @@ bzl_library(
     srcs = ["pub_scc.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        "//dart/pub/private:parser_sources",
         "//dart/pub/private:pub_scc_facts",
         "//dart/pub/private:pub_scc_verify",
         "//dart/pub/private:scc",

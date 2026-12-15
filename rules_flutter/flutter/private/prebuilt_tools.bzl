@@ -42,18 +42,6 @@ _TABLE = Label("//flutter/private:prebuilt_tools.json")
 _HUB = "rules_flutter_tools"
 _FLUTTER_TOOLCHAIN = Label("//flutter:toolchain_type")
 
-def table_platform(host_platform):
-    """rules_dart's key (`macos-arm64`) of a Flutter host platform (`darwin-arm64`).
-
-    Args:
-      host_platform: A key of `HOST_PLATFORMS`.
-
-    Returns:
-      The table's platform key.
-    """
-    meta = HOST_PLATFORMS[host_platform]
-    return "%s-%s" % (meta.os, meta.arch)
-
 def _host_platform(table_key):
     for host, meta in HOST_PLATFORMS.items():
         if "%s-%s" % (meta.os, meta.arch) == table_key:

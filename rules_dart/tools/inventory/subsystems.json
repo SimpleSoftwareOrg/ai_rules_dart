@@ -41,7 +41,6 @@
         "rules_dart/dart/pub/yaml.bzl",
         "rules_dart/dart/pub/private/yaml2json*",
         "rules_dart/dart/pub/private/yaml_*.bzl",
-        "rules_dart/dart/pub/private/parser_sources.bzl",
         "rules_dart/dart/pub/private/pubspec_data.bzl",
         "rules_dart/dart/pub/tests/yaml2json_*",
         "rules_dart/dart/pub/tests/pubspec_data_test.bzl"

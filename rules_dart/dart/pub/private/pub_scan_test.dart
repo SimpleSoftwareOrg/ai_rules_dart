@@ -11,8 +11,8 @@ import 'pub_scan.dart' as scan;
 /// Drives [scan.scanArchiveVerdict] — the same code the AOT-compiled
 /// `dart_pub_scanner` executable runs — over archives built inline, so the
 /// tar-shape half of the scan (ustar `prefix`, GNU `L`/`K`, pax `x`/`g`,
-/// octal sizes, gzip framing) is covered without downloading anything. The
-/// Starlark half (per-entry policy, diagnostics) is covered by
+/// octal sizes, gzip framing) and the per-entry policy are covered without
+/// downloading anything. The Starlark diagnostics are covered by
 /// `//dart/tests:pub_archive_scan_test`.
 List<int> _put(List<int> header, int offset, String text, int length) {
   final Uint8List raw = latin1.encode(text);
@@ -278,6 +278,20 @@ void main() {
     });
     test('a plain tar without gzip framing', () {
       _expectOk(_tar([_file('lib/a.dart')]));
+    });
+    test('a device entry', () {
+      _expectOk(_gz(_tar([_entry('dev/null', '3')])));
+    });
+    test('a path starting with ./', () {
+      _expectOk(_gz(_tar([_file('./lib/ok.dart')])));
+    });
+    test('a path that climbs and comes back', () {
+      _expectOk(_gz(_tar([_file('lib/../lib/ok.dart')])));
+    });
+    test('a regular file whatever its link field holds', () {
+      _expectOk(
+        _gz(_tar([_entry('lib/a.dart', '0', linkname: '/etc/passwd')])),
+      );
     });
   });
 
