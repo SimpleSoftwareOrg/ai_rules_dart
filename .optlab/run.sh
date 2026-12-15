@@ -1,96 +1,100 @@
 #!/usr/bin/env bash
-# iOS plugins at scale, part A: an app with 20 real plugins and two local ones (Swift, Objective-C), made from
-# e2e/ios_spm_model in the default swiftpm_model mode on Flutter 3.47.7: pub get, Xcode's package resolution, the pin;
-# then the rules' clean debug simulator build by phase and per plugin, no-op, Dart edits, Swift and Objective-C edits
-# in the local plugins, one plugin added (pin + build). The generated files go to the artifact (gen/) for part B
-# (release, stock `flutter build ios`).
+# #852's idea on iOS: five integration test files of e2e/integration_ios (copies of app_test.dart) as five
+# `flutter_integration_test` targets (A, as today: five apps, five installs and launches) against one target over
+# the same five files (B: a generated all_test.dart that runs each file's main in a group; no rule change).
+# After an app edit (lib/main.dart) and run-only (no edit, --nocache_test_results), 5 alternating pairs each; one
+# profile and execution log of each side after an edit (kernel, bundle, test run).
 set -uo pipefail
-export SMOKE_LIMIT=400 SECTION_LIMIT=1500
+export SMOKE_LIMIT=300 SECTION_LIMIT=1500
 . "$HEAD/.optlab/sections.sh"
-export OUT="$GITHUB_WORKSPACE/optlab-out" W="$RUNNER_TEMP/w" L="$HEAD/.optlab" WS="$RUNNER_TEMP/w/ws"
-export FV=3.47.7 FL="$RUNNER_TEMP/flutter"
-export PATH="$RUNNER_TEMP/flutter/bin:$PATH" CI=true FLUTTER_SUPPRESS_ANALYTICS=true
-mkdir -p "$W" "$OUT/gen"
+export OUT="$GITHUB_WORKSPACE/optlab-out" L="$HEAD/.optlab" E="$HEAD/rules_flutter/e2e/integration_ios"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
-now() { python3 -c 'import time; print(time.time())'; }
-since() { python3 -c "import time; print('%.2f' % (time.time() - $1))"; }
 say "$(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(xcodebuild -version | tr '\n' ' ')"
-FLAGS=(--repository_cache="$RUNNER_TEMP/rc" --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0 --verbose_failures --color=no --curses=no)
-OB="$RUNNER_TEMP/ob2"
-B() { (cd "$WS"; bazel --output_base="$OB" "$@"); }
-DBG=(-c dbg --ios_multi_cpus=sim_arm64 //:app)
-build() { # LABEL ARGS...: timed bazel build, profile, execution log
-  local label="$1" t0; shift; t0=$(now)
-  B build "${FLAGS[@]}" "$@" --profile="$OUT/$label.json.gz" --execution_log_json_file="$W/x-$label.json" > "$OUT/$label.log" 2>&1 || { grep -nE 'ERROR|error:' "$OUT/$label.log" | sed -n 1,30p; tail -100 "$OUT/$label.log"; return 1; }
-  say "$label: $(since $t0) s; $(grep -E 'processes?:|Critical Path' "$OUT/$label.log" | tr '\n' ' ')"
-  python3 "$L/prof.py" "$OUT/$label.json.gz" "$label" 25
-}
+cat >> ~/.bazelrc <<R
+common --repository_cache=$RUNNER_TEMP/rc
+common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0
+common --color=no --curses=no
+test --test_output=errors
+R
+A="//:lab_1 //:lab_2 //:lab_3 //:lab_4 //:lab_5"
+export A
+B="//:lab_all"
+export B
 
-smoke_fn() {
-  python3 -m py_compile "$L"/*.py
-  git clone --quiet --depth 1 --branch "$FV" https://github.com/flutter/flutter.git "$FL"
-  flutter config --no-analytics > /dev/null 2>&1 || true
-  last 3 flutter --version
-}
-
-gen() {
-  local t0
-  cp -R "$HEAD/rules_flutter/e2e/ios_spm_model" "$WS"; rm -rf "$WS"/bazel-*
-  python3 "$L/p20.py" setup "$WS" "$HEAD"
-  rm -f "$WS"/ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$WS"/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-  cd "$WS"
-  t0=$(now); last 15 flutter pub get; say "pub get: $(since $t0) s"
-  python3 -c "import json; d = json.load(open('.flutter-plugins-dependencies')); print('ios plugins:', len(d['plugins']['ios']), ' '.join(p['name'] for p in d['plugins']['ios']))"
-  ls ios/Flutter/ephemeral/Packages/ || true
-  t0=$(now); last 5 flutter build ios --config-only --debug --simulator; say "config-only: $(since $t0) s"
-  t0=$(now); last 40 xcodebuild -resolvePackageDependencies -workspace ios/Runner.xcworkspace -scheme Runner; say "xcodebuild -resolvePackageDependencies: $(since $t0) s"
-  ls -la ios/Runner.xcworkspace/xcshareddata/swiftpm/
-  python3 -c "import json; d = json.load(open('ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved')); print('resolved packages:', len(d['pins']), ' '.join(p['identity'] + '@' + str(p['state'].get('version')) for p in d['pins']))"
-  t0=$(now); (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" run "${FLAGS[@]}" //:swiftpm_pin) > "$OUT/pin.log" 2>&1 || { tail -100 "$OUT/pin.log"; return 1; }
-  say "pin (first, tool built): $(since $t0) s; $(grep -E 'swiftpm_pin:' "$OUT/pin.log" | tail -2 | tr '\n' ' ')"
-  python3 "$L/p20.py" model "$WS"
-  python3 -c "import json; d = json.load(open('swiftpm_model.json')); print('model:', list(d)[:12]); print({k: len(v) for k, v in d.items() if isinstance(v, (dict, list))})"
-  ls -la swiftpm_model.json
-  cp -R pubspec.yaml pubspec.lock swiftpm_model.json MODULE.bazel BUILD.bazel lib packages "$OUT/gen/"
-  cp ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$OUT/gen/"
-  t0=$(now); (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" build "${FLAGS[@]}" --nobuild "${DBG[@]}") > "$OUT/analysis.log" 2>&1 || { grep -nE 'ERROR|error:' "$OUT/analysis.log" | sed -n 1,30p; tail -60 "$OUT/analysis.log"; return 1; }
-  say "analysis (ob1, after pin): $(since $t0) s; $(grep -E 'targets? configured|packages loaded' "$OUT/analysis.log" | tail -1)"
-  (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" shutdown)
-}
-
-dbg_clean() {
-  build dbg-clean "${DBG[@]}"
-  python3 "$L/perplugin_ios.py" "$W/x-dbg-clean.json" | tee "$OUT/perplugin-dbg-clean.md"
-  python3 "$L/execlog.py" "$W/x-dbg-clean.json" | head -45
-  python3 "$L/fetched.py" "$OUT/dbg-clean.json.gz" dbg-clean | head -12
-  cd "$WS"; ls -la bazel-bin/app.ipa; unzip -l bazel-bin/app.ipa | tail -1
-  unzip -l bazel-bin/app.ipa | awk '{print $4}' | grep -E '\.bundle/$|Frameworks/[^/]+/$' | sort | head -60 || true
-}
-
-dbg_edits() {
+setup() {
+  cd "$E"; grep -q "^flutter_integration_test($" BUILD.bazel; grep -q "title: 'Integration iOS Counter'" lib/main.dart
   local i
-  build dbg-none "${DBG[@]}"
-  for i in 1 2; do python3 "$L/p20.py" edit "$WS" dart "$i"; build dbg-dart-$i "${DBG[@]}"; done
-  for i in 1 2; do python3 "$L/p20.py" edit "$WS" swift "$i"; build dbg-swift-$i "${DBG[@]}"; done
-  python3 "$L/p20.py" edit "$WS" swift_sig 1; build dbg-swiftsig-1 "${DBG[@]}"
-  for i in 1 2; do python3 "$L/p20.py" edit "$WS" objc "$i"; build dbg-objc-$i "${DBG[@]}"; done
-  python3 "$L/editlog.py" clean="$W/x-dbg-clean.json" none="$W/x-dbg-none.json" dart1="$W/x-dbg-dart-1.json" dart2="$W/x-dbg-dart-2.json" swift1="$W/x-dbg-swift-1.json" swift2="$W/x-dbg-swift-2.json" swiftsig="$W/x-dbg-swiftsig-1.json" objc1="$W/x-dbg-objc-1.json" objc2="$W/x-dbg-objc-2.json" | tail -n +45 | head -150
+  # A copy runs under its own target's bundle id: the one check of app_test.dart that names app_test's id asks the plugin instead
+  python3 - <<'P2'
+t = open("integration_test/app_test.dart").read()
+a = "    const expectedBundleId = 'com.example.app.app-test.h1715444662';\n"
+assert t.count(a) == 1
+t = t.replace(a, "    final expectedBundleId =\n        (await const IosGreetingPlugin().getAppBundleId())!;\n")
+for i in range(1, 6): open("integration_test/lab_%d_test.dart" % i, "w").write(t)
+P2
+  {
+    printf "import 'package:flutter_test/flutter_test.dart';\nimport 'package:integration_test/integration_test.dart';\n\n"
+    for i in 1 2 3 4 5; do printf "import 'lab_%d_test.dart' as lab_%d;\n" "$i" "$i"; done
+    printf "\nvoid main() {\n  IntegrationTestWidgetsFlutterBinding.ensureInitialized();\n"
+    for i in 1 2 3 4 5; do printf "  group('lab_%d', lab_%d.main);\n" "$i" "$i"; done
+    printf "}\n"
+  } > integration_test/all_test.dart
+  cat integration_test/all_test.dart
+  python3 - BUILD.bazel <<'P'
+import sys
+p = sys.argv[1]; t = open(p).read()
+s = t.index("flutter_integration_test(\n    name = \"app_test\",")
+e = t.index("\n)\n", s) + 3
+blk = t[s:e]
+assert 'srcs = ["integration_test/app_test.dart"],' in blk
+add = "\n# Lab: five test files of one app, each its own target (A) and all five as one program (B).\n"
+for i in range(1, 6):
+    add += "\n" + blk.replace('name = "app_test"', 'name = "lab_%d"' % i).replace("integration_test/app_test.dart", "integration_test/lab_%d_test.dart" % i)
+allb = blk.replace('name = "app_test"', 'name = "lab_all"').replace(
+    'srcs = ["integration_test/app_test.dart"],',
+    'srcs = ["integration_test/all_test.dart"] + ["integration_test/lab_%d_test.dart" % i for i in range(1, 6)],\n    main = "integration_test/all_test.dart",')
+open(p, "w").write(t + add + "\n" + allb)
+P
+  tail -30 BUILD.bazel
+}
+edit() { python3 - "$E/lib/main.dart" <<'P'
+import random, re, sys
+p = sys.argv[1]; t = open(p).read(); n = random.randrange(10**9)
+t2 = re.sub(r"title: 'Integration iOS Counter[^']*'", "title: 'Integration iOS Counter %d'" % n, t, count=1); assert t2 != t; open(p, "w").write(t2)
+P
+}
+export -f edit
+
+first() {
+  cd "$E"; local t=$SECONDS
+  bazel test $A $B --profile="$OUT/first.json.gz" > "$OUT/first.log" 2>&1 || { grep -nE 'ERROR|error:|FAILED' "$OUT/first.log" | head -30; tail -100 "$OUT/first.log"; return 1; }
+  say "first build and test of A and B: $((SECONDS - t)) s"; grep -E "PASSED|FAILED|Executed|processes" "$OUT/first.log" | tail -12
+  python3 "$L/prof.py" "$OUT/first.json.gz" first 15
+  ls -la bazel-testlogs/lab_all/ || true
+  grep -cE "^\s*<testcase" bazel-testlogs/lab_all/test.xml || true
+  grep -cE "^\s*<testcase" bazel-testlogs/lab_1/test.xml || true
+  grep -iE "boot|reus|simulator" bazel-testlogs/lab_1/test.log | head -8 || true
+  grep -iE "boot|reus|simulator" bazel-testlogs/lab_2/test.log | head -8 || true
 }
 
-dbg_add() {
-  local t0
-  python3 "$L/p20.py" add "$WS" battery_plus any
-  cd "$WS"; t0=$(now); last 3 flutter pub get; say "add battery_plus: pub get $(since $t0) s (not counted)"
-  t0=$(now); B run "${FLAGS[@]}" //:swiftpm_pin > "$OUT/pin-add.log" 2>&1 || { tail -100 "$OUT/pin-add.log"; return 1; }
-  say "add: pin $(since $t0) s; $(grep -E 'swiftpm_pin:' "$OUT/pin-add.log" | tail -2 | tr '\n' ' ')"
-  build dbg-add "${DBG[@]}"
-  python3 "$L/editlog.py" clean="$W/x-dbg-clean.json" add="$W/x-dbg-add.json" | tail -n +45 | head -60
-  python3 "$L/perplugin_ios.py" "$W/x-dbg-add.json" | head -30
+profiles() { # one build-and-test of each side after an edit, with profile and execution log
+  cd "$E"; local s t
+  for s in A B; do
+    edit; t=$SECONDS
+    bazel test ${!s} --profile="$OUT/edit-$s.json.gz" --execution_log_json_file="$OUT/x-edit-$s.json" > "$OUT/edit-$s.log" 2>&1 || { tail -100 "$OUT/edit-$s.log"; return 1; }
+    say "edit + test $s: $((SECONDS - t)) s; $(grep -E 'processes' "$OUT/edit-$s.log" | tail -1)"
+    python3 "$L/prof.py" "$OUT/edit-$s.json.gz" "edit-$s" 25
+    python3 "$L/execlog.py" "$OUT/x-edit-$s.json" | head -25
+  done
+  for s in lab_1 lab_2 lab_5 lab_all; do echo "== $s"; grep -E "install|launch|boot|took|elapsed|Duration|seconds" bazel-testlogs/$s/test.log | head -12 || true; grep -E "testsuite |testcase " bazel-testlogs/$s/test.xml | head -3 || true; done
 }
 
-smoke smoke_fn
-section gen gen
-section dbg_clean dbg_clean gen
-section dbg_edits dbg_edits dbg_clean
-section dbg_add dbg_add dbg_clean
+ab_edit() { cd "$GITHUB_WORKSPACE"; python3 "$L/ab.py" --name ios_integ5_edit --pairs 5 --warmup 0 --prep-a edit --prep-b edit --a "cd $E && bazel test $A" --b "cd $E && bazel test $B"; }
+ab_run() { cd "$GITHUB_WORKSPACE"; python3 "$L/ab.py" --name ios_integ5_run --pairs 5 --warmup 0 --a "cd $E && bazel test --nocache_test_results $A" --b "cd $E && bazel test --nocache_test_results $B"; }
+
+smoke setup
+section first first
+section profiles profiles first
+section ab_edit ab_edit first
+section ab_run ab_run first
 finish
