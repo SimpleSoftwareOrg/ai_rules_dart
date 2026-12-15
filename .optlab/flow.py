@@ -37,6 +37,11 @@ def measure(ws, final=False):
     elif flow == "touch-all":
         for f in glob.glob(f"{ws}/l*/*/lib/x.dart") + glob.glob(f"{ws}/l*/lib/x.dart"): open(f, "a").write(f"// {n[0]}\n")
         args = ["build"]
+    elif flow == "options-edit":  # the root options' lint rules toggle between two sets: analysis must run again, formatting need not
+        f = f"{ws}/analysis_options.yaml"; t0 = open(f).read().split("\n# optlab\n")[0].rstrip("\n") + "\n"
+        rules = ["avoid_print"] + (["prefer_single_quotes"] if n[0] % 2 else [])
+        open(f, "w").write(t0 + "\n# optlab\nlinter:\n  rules:\n" + "".join(f"    - {r}\n" for r in rules))
+        args = ["build"]
     elif flow == "noop": args = ["build"]
     else: sys.exit("unknown flow")
     if os.environ.get("CMD"): args[0] = os.environ["CMD"]
@@ -56,7 +61,11 @@ def measure(ws, final=False):
             mn = re.search(r"worker-\d+-(\w+)\.log", f).group(1); tot = [int(x) / 1000 for x in re.findall(r": timing \S+ total=(\d+)ms", h.read())]
             m["w " + mn] = m.get("w " + mn, 0) + sum(tot); m["r " + mn] = m.get("r " + mn, 0) + len(tot)
     if flow == "analysis": m["heap_mb"] = float(re.sub("[^0-9]", "", bz(ws, "info", "used-heap-size-after-gc").stdout))
-    s = [l for l in r.stderr.splitlines() if "processes" in l or "aspect application" in l]
+    s = [l for l in r.stderr.splitlines() if re.search(r"\d process", l) or "aspect application" in l]
+    pl = [l for l in s if re.search(r"\d process", l)]
+    if pl:  # spawns that ran: the "N processes: ..." line, worker ones apart
+        g = re.search(r"(\d[\d,]*) worker", pl[-1]); m["worker spawns"] = int(g.group(1).replace(",", "")) if g else 0
+        g = re.search(r"(\d[\d,]*) process", pl[-1]); m["processes"] = int(g.group(1).replace(",", "")) if g else 0
     if flow == "clean" and not final: bz(ws, "clean")  # its idle workers go too; the last round keeps bazel-bin for later sections
     return m, s
 S = {a: [] for a, _ in arms}; last = {}
