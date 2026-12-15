@@ -259,6 +259,27 @@ def device(ws):
     open(b, "w").write('load("@bazel_skylib//rules:write_file.bzl", "write_file")\n' + t + DEVICE)
 
 
+def drop(ws, names):
+    """Takes app-facing plugins out of BUILD deps and main.dart (they stay in the lock and the model)."""
+    b = os.path.join(ws, "BUILD.bazel"); m = os.path.join(ws, "lib/main.dart")
+    for n in names:
+        sub(b, '        "@deps//:%s",\n' % n, "")
+        imp = [i for nn, _, i in PLUGINS if nn == n][0]
+        sub(m, "// ignore: unused_import\nimport 'package:%s';\n" % imp, "")
+
+
+def refused(ws, log):
+    """The app-facing plugins whose iOS side a keep-going analysis refused (log of `build --nobuild --keep_going`)."""
+    text = "\n".join(l for l in open(log, errors="replace") if "ERROR" in l or "cannot be built" in l)
+    impl = set(re.findall(r"deps__([a-z0-9_]+)//", text))
+    names = [n for n, _, _ in plugins()]
+    out = set()
+    for i in impl:
+        cands = [n for n in names if i == n or i.startswith(n + "_")]
+        if cands: out.add(max(cands, key=len))
+    print(",".join(sorted(out)))
+
+
 def add(ws, name, ver):
     p = os.path.join(ws, "pubspec.yaml")
     sub(p, "  lab_swift:\n", "  %s: %s\n  lab_swift:\n" % (name, ver))
@@ -272,4 +293,6 @@ if __name__ == "__main__":
     elif c == "edit": edit(sys.argv[2], sys.argv[3], sys.argv[4])
     elif c == "add": add(sys.argv[2], sys.argv[3], sys.argv[4])
     elif c == "device": device(sys.argv[2])
+    elif c == "drop": drop(sys.argv[2], [n for n in sys.argv[3].split(",") if n])
+    elif c == "refused": refused(sys.argv[2], sys.argv[3])
     else: sys.exit(__doc__)

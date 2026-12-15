@@ -11,7 +11,9 @@ export OUT="$GITHUB_WORKSPACE/optlab-out" W="$RUNNER_TEMP/w" L="$HEAD/.optlab" W
 export FV=3.47.7 FL="$RUNNER_TEMP/flutter"
 # google_sign_in 7 (google_sign_in_ios 6.4.1 -> googlesignin-ios 10.1.0 -> app-check 12.1.0) is refused by the build:
 # "target AppCheckCore uses C-family settings on a Swift target" (run 49497268117); the app goes without it
-export P20_DROP=google_sign_in
+# firebase_analytics 13: its own Package.swift picks the product from the environment (`analyticsProduct`), which the
+# build's manifest reader refuses (run 49500029496); any other refusal is found by a keep-going analysis and dropped too
+export P20_DROP=google_sign_in,firebase_analytics
 export PATH="$RUNNER_TEMP/flutter/bin:$PATH" CI=true FLUTTER_SUPPRESS_ANALYTICS=true
 mkdir -p "$W" "$OUT/gen"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
@@ -56,8 +58,16 @@ gen() {
   ls -la swiftpm_model.json
   cp -R pubspec.yaml pubspec.lock swiftpm_model.json MODULE.bazel BUILD.bazel lib packages "$OUT/gen/"
   cp ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$OUT/gen/"
-  t0=$(now); (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" build "${FLAGS[@]}" --nobuild "${DBG[@]}") > "$OUT/analysis.log" 2>&1 || { grep -nE 'ERROR|error:' "$OUT/analysis.log" | sed -n 1,30p; tail -60 "$OUT/analysis.log"; return 1; }
-  say "analysis (ob1, after pin): $(since $t0) s; $(grep -E 'targets? configured|packages loaded' "$OUT/analysis.log" | tail -1)"
+  t0=$(now); (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" build "${FLAGS[@]}" --nobuild --keep_going "${DBG[@]}") > "$OUT/analysis.log" 2>&1
+  say "analysis (ob1, after pin, keep going): $(since $t0) s; $(grep -E 'targets? configured|packages loaded' "$OUT/analysis.log" | tail -1)"
+  grep -E 'cannot be built|no Bazel translation|which failed to fetch|^ERROR' "$OUT/analysis.log" | cut -c1-400 | head -20 || true
+  local bad; bad=$(python3 "$L/p20.py" refused "$WS" "$OUT/analysis.log"); echo "refused plugins: ${bad:-none}"
+  if [ -n "$bad" ]; then
+    say "dropped from the app (refused by the build): $bad"; python3 "$L/p20.py" drop "$WS" "$bad"
+    t0=$(now); (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" build "${FLAGS[@]}" --nobuild "${DBG[@]}") > "$OUT/analysis2.log" 2>&1 || { grep -nE 'ERROR' "$OUT/analysis2.log" | cut -c1-400 | head -20; return 1; }
+    say "analysis again: $(since $t0) s"
+  fi
+  cp BUILD.bazel lib/main.dart "$OUT/gen/"
   (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" shutdown)
 }
 
