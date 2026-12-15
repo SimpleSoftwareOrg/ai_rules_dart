@@ -144,7 +144,8 @@ void main() {
     await tester.pumpWidget(const CounterApp());
 
     // The rule-assigned `ios_bundle_id` default for this target.
-    const expectedBundleId = 'com.example.app.app-test'; // LAB ONLY: either target's id
+    // LAB ONLY: the prefix of either target's id.
+    const expectedBundleId = 'com.example.app.app-test';
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
       if (find.textContaining(expectedBundleId).evaluate().isNotEmpty) {
