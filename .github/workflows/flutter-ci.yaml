@@ -31,9 +31,8 @@
 #     pub_scc's iOS simulator bundle and plugin registrant check
 #   e2e-macos-toolchain: smoke workspace (toolchain resolution, all platforms)
 #   unit-tests:          root unit tests in two parts, plus (part 1) the digest-mismatch red fetch
-#     (e2e/digest_mismatch, expected to fail on Bazel's checksum error), the
-#     xtool red fetch (e2e/xtool_sdk_invalid, expected to fail on the
-#     nonexistent bundle path) and the pubspec-shape red fetches
+#     (e2e/digest_mismatch, expected to fail on Bazel's checksum error) and
+#     the pubspec-shape red fetches
 #     (e2e/pub_flutter_shape_red, expected to fail on the malformed
 #     `flutter.assets`/`flutter.fonts` sections and the unreadable
 #     `environment.sdk` constraints)
@@ -475,11 +474,6 @@ jobs:
       - name: Run e2e/digest_mismatch
         if: matrix.part == '1'
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/digest_mismatch --bazel=bazel
-      # Xtool red path: the invalid darwin.artifactbundle path must fail on the
-      # path diagnostic before any LLVM download starts.
-      - name: Run e2e/xtool_sdk_invalid
-        if: matrix.part == '1'
-        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/xtool_sdk_invalid --bazel=bazel
       # Pubspec-shape red paths: each malformed pubspec fails on its own refusal.
       - name: Run e2e/pub_flutter_shape_red
         if: matrix.part == '1'

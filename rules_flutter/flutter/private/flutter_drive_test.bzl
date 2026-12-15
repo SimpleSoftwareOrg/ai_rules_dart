@@ -538,7 +538,7 @@ def _inspect_ios_app(app, bundle_id):
         _, inner = _resolve_local_rule(rule_dict.get("app"))
         inner_id = inner.get("bundle_id") if inner and type(inner.get("bundle_id")) == "string" else ""
         return True, bundle_id or inner_id
-    if kind.lstrip("_") in ("ios_application", "flutter_xtool_ios_bundle"):
+    if kind.lstrip("_") == "ios_application":
         own_id = rule_dict.get("bundle_id")
         return True, bundle_id or (own_id if type(own_id) == "string" else "")
     if _rule_has_ipa_output(rule_dict):

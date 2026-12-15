@@ -134,7 +134,7 @@ def _sub_folder_warnings(runner_dir, files, given_paths, given_places, used):
         )
     return warnings
 
-def split_runner_resources(runner_dir, discovered, lproj_files, handled, runner_resources, resources, xtool, sub_folder_files = [], used = struct(paths = {}, has_select = False)):
+def split_runner_resources(runner_dir, discovered, lproj_files, handled, runner_resources, resources, sub_folder_files = [], used = struct(paths = {}, has_select = False)):
     """Chooses the Runner files for the bundle; a pure function of the paths.
 
     Args:
@@ -150,8 +150,6 @@ def split_runner_resources(runner_dir, discovered, lproj_files, handled, runner_
             and the same `.lproj` folder) is taken from there only, such as
             `ios/config/prod/GoogleService-Info.plist`. A `select()` or a
             label cannot be compared; see the `runner_resources` docs.
-        xtool: Whether the bundle is built by the xtool backend, which has no
-            `xcstringstool` and so cannot compile a string catalog.
         sub_folder_files: Every file in a sub folder of `runner_dir`. Those
             that nothing takes (not the asset catalog, an Icon Composer
             icon, a `.lproj` folder or `.xcconfig` build settings) get a
@@ -184,13 +182,6 @@ def split_runner_resources(runner_dir, discovered, lproj_files, handled, runner_
                      "(%s). List the one you want in `runner_resources` to end this warning.") % (path, given[place], place),
                 )
             continue
-        if xtool and path.endswith(".xcstrings"):
-            warnings.append(
-                ("%s is left out of the app: the xtool backend cannot compile a string catalog (it needs " +
-                 "Xcode's xcstringstool). Build with the rules_apple backend, or export it to " +
-                 "<lang>.lproj/*.strings files. `runner_resources` ends this warning.") % path,
-            )
-            continue
         taken.append(path)
     known = {p: True for p in discovered + handled}
     others = sorted([p for p in lproj_files if p not in known and _bundle_path(p) not in given])
@@ -207,7 +198,7 @@ def split_runner_resources(runner_dir, discovered, lproj_files, handled, runner_
     warnings.extend(_sub_folder_warnings(runner_dir, sub_folder_files, given_paths, given, used))
     return struct(resources = taken, warnings = warnings)
 
-def discover_runner_resources(runner_dir, handled, runner_resources, resources, xtool, used = []):
+def discover_runner_resources(runner_dir, handled, runner_resources, resources, used = []):
     """Globs the Runner folder and chooses its files; prints the warnings.
 
     Args:
@@ -216,7 +207,6 @@ def discover_runner_resources(runner_dir, handled, runner_resources, resources, 
             `split_runner_resources`).
         runner_resources: The caller's `runner_resources`.
         resources: The caller's `resources`.
-        xtool: Whether the bundle is built by the xtool backend.
         used: The values of the app's file attributes, as the caller gave
             them; files they name get no warning.
 
@@ -236,7 +226,6 @@ def discover_runner_resources(runner_dir, handled, runner_resources, resources, 
         handled = handled,
         runner_resources = runner_resources,
         resources = resources,
-        xtool = xtool,
         sub_folder_files = native.glob(
             [runner_dir + "/*/**"],
             exclude = [runner_dir + "/**/.*"],

@@ -311,7 +311,7 @@ did not fit and are decided there:
 `swift_binary_<identity>_<target>_<checksum>`, fetched by `url` with the manifest `checksum` as the sha256
 (SwiftPM's checksum is the sha256 of the zip), so the repository cache serves it. The repository rule finds the
 `.xcframework` in the zip, reads whether a slice's binary is a static archive or a dynamic library from its first
-bytes (`ar` magic or the Mach-O file type, through a universal header; no Xcode tool, so it works under xtool too)
+bytes (`ar` magic or the Mach-O file type, through a universal header; no Xcode tool, so it works on any host)
 and writes one `flutter_apple_xcframework_import` named like the target. The package repository aliases
 `<target>_lib` to it, the name the translator's product blocks and edges use for a source target. A binary target no
 plugin reaches keeps a `swiftpm_unsupported` rule. A package whose reached targets are all binary gets

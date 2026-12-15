@@ -5,10 +5,6 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//flutter:ios.bzl", "flutter_apple_plugin_library")
 load(
-    "//flutter/private:flutter_apple_plugin_library.bzl",
-    "weak_sdk_frameworks_xtool_refusal",
-)
-load(
     "//flutter/private:flutter_pub_apple.bzl",
     "apple_plugin_targets",
     "detect_apple_plugin_sources",
@@ -392,7 +388,7 @@ def _refusal_is_per_platform_test_impl(ctx):
 _refusal_is_per_platform_test = unittest.make(_refusal_is_per_platform_test_impl)
 
 def _error_message_wording_test_impl(ctx):
-    """Verify exact Message 5 wording and `xtool` `weak_sdk_frameworks` refusal helper."""
+    """Verify exact Message 5 wording."""
     env = unittest.begin(ctx)
     msg = podspec_unsupported_field_error(
         "flutter_inappwebview_ios",
@@ -407,9 +403,6 @@ def _error_message_wording_test_impl(ctx):
         "Replace the plugin's BUILD file with an overlay (flutter.plugin_overlays)."
     )
     asserts.equals(env, expected, msg)
-
-    xtool_msg = weak_sdk_frameworks_xtool_refusal("my_plugin")
-    asserts.true(env, "my_plugin" in xtool_msg and "weak_sdk_frameworks" in xtool_msg and "xtool" in xtool_msg)
     return unittest.end(env)
 
 _error_message_wording_test = unittest.make(_error_message_wording_test_impl)
@@ -701,7 +694,7 @@ def _declare_failure_probes(name):
     return test_names
 
 def _declare_plugin_library_tests(name):
-    """Declare `flutter_apple_plugin_library` pure-Swift, ObjC, and `xtool` tests."""
+    """Declare `flutter_apple_plugin_library` pure-Swift and ObjC tests."""
     write_file(
         name = name + "_swift_src",
         out = name + "_PureSwift.swift",
@@ -737,17 +730,6 @@ def _declare_plugin_library_tests(name):
         sdk_dylibs = ["sqlite3"],
         tags = ["manual"],
     )
-    xtool_weak_plugin = name + "_xtool_weak_plugin"
-    flutter_apple_plugin_library(
-        name = xtool_weak_plugin,
-        srcs = [name + "_PureSwift.swift"],
-        module_name = "xtool_weak_plugin",
-        platform = "ios",
-        backend = "xtool",
-        weak_sdk_frameworks = ["MetricKit"],
-        target_compatible_with = [],
-        tags = ["manual"],
-    )
     after = native.existing_rules()
     swift_target = after[swift_plugin]
     objc_inner = after["_" + objc_plugin + "__objc"]
@@ -760,15 +742,9 @@ def _declare_plugin_library_tests(name):
         name = name + "_pure_swift_ccinfo_test",
         target_under_test = ":" + swift_plugin,
     )
-    _expect_failure_test(
-        name = name + "_xtool_weak_refusal_analysis_test",
-        target_under_test = ":" + xtool_weak_plugin,
-        expected_messages = [xtool_weak_plugin, "weak_sdk_frameworks", "xtool"],
-    )
     return [
         ":" + name + "_plugin_macro_surface_test",
         ":" + name + "_pure_swift_ccinfo_test",
-        ":" + name + "_xtool_weak_refusal_analysis_test",
     ]
 
 def podspec_read_test_suite(name):

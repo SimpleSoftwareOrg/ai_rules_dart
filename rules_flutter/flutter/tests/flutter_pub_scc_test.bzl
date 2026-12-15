@@ -203,7 +203,7 @@ def _merged_spoke_build_2cycle_test_impl(ctx):
     asserts.true(env, "shaders/shader.frag" in member_build, member_build)
     asserts.true(env, "PrivacyInfo.xcprivacy" in member_build, member_build)
     asserts.true(env, "cycle_a_apple_macos" in member_build, member_build)
-    asserts.true(env, "cycle_a_apple_ios_xtool" in member_build, member_build)
+    asserts.true(env, "cycle_a_apple_ios" in member_build, member_build)
     asserts.true(env, "cycle_a_linux" in member_build, member_build)
     asserts.true(env, "cycle_a_windows" in member_build, member_build)
     asserts.true(env, 'link_hook = "hook/link.dart"' in member_build, member_build)

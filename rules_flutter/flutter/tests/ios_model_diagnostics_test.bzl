@@ -319,8 +319,10 @@ _ios_pods_only_fails_analysis_test = analysistest.make(
     _ios_failure_test_impl,
     expect_failure = True,
     config_settings = {
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:apple_backend")): "xtool",
+        "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
+        str(Label("//flutter:profile")): False,
         str(Label("//flutter/settings:plugins_from_model")): False,
     },
 )
@@ -333,7 +335,6 @@ _hybrid_model_passes_analysis_test = analysistest.make(
     _passes_without_error_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:apple_backend")): "rules_apple",
         str(Label("//flutter/settings:plugins_from_model")): True,
     },
 )
@@ -363,7 +364,6 @@ _notice_present_on_ios_test = analysistest.make(
     _notice_present_on_ios_test_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:apple_backend")): "xtool",
         str(Label("//flutter/settings:plugins_from_model")): False,
     },
 )
@@ -391,7 +391,6 @@ _notice_absent_on_apple_model_test = analysistest.make(
     _notice_absent_test_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:apple_backend")): "rules_apple",
         str(Label("//flutter/settings:plugins_from_model")): True,
     },
 )
@@ -400,7 +399,6 @@ _aggregator_on_ios_analyzes_test = analysistest.make(
     _passes_without_error_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:apple_backend")): "xtool",
         str(Label("//flutter/settings:plugins_from_model")): False,
     },
 )
@@ -429,9 +427,8 @@ def ios_model_diagnostics_test_suite(name):
         tags = ["manual"],
     )
     flutter_apple_plugin_library(
-        name = name + "_maps_apple_ios_xtool",
+        name = name + "_maps_apple_ios",
         srcs = [],
-        backend = "xtool",
         module_name = "google_maps_flutter_ios",
         platform = "ios",
         tags = ["manual"],
@@ -440,7 +437,7 @@ def ios_model_diagnostics_test_suite(name):
     flutter_plugin(
         name = name + "_maps_plugin",
         apple_libs = select({
-            "//flutter/settings:ios_xtool_backend": [":" + name + "_maps_apple_ios_xtool"],
+            "@platforms//os:ios": [":" + name + "_maps_apple_ios"],
             "//flutter/settings:plugins_from_model_on": [],
             "//conditions:default": [],
         }),
@@ -474,7 +471,7 @@ def ios_model_diagnostics_test_suite(name):
     flutter_plugin(
         name = name + "_plain_spm_plugin",
         ios_libs = select({
-            "//flutter/settings:ios_xtool_backend": [":" + name + "_plain_spm_notice"],
+            "@platforms//os:ios": [":" + name + "_plain_spm_notice"],
             "//flutter/settings:plugins_from_model_on": [],
             "//conditions:default": [],
         }),

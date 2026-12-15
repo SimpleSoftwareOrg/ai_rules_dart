@@ -1,11 +1,8 @@
-"""Compile a Flutter plugin's Apple sources into a swift_library or xtool plugin library.
+"""Compile a Flutter plugin's Apple sources into a swift_library.
 
 This is the rules_flutter analog of the Podfile-driven CocoaPods build a
 Flutter plugin author would otherwise rely on. It wraps `swift_library`
-with the platform's Flutter framework as a dep on the `rules_apple` backend,
-and selects a host-agnostic `flutter_xtool_apple_plugin_library` on the
-`xtool` backend so Linux -> iOS/macOS cross-builds do not require an
-Apple host `@rules_swift` toolchain.
+with the platform's Flutter framework as a dep.
 
 Public Tier-2 API: re-exported from `flutter/macos.bzl` and
 `flutter/ios.bzl` so users can wire a monorepo plugin's BUILD.bazel
@@ -27,6 +24,7 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 load("//flutter:providers.bzl", _FlutterApplePluginInfo = "FlutterApplePluginInfo")
+load(":apple_backend.bzl", "apple_backend_error", "apple_backend_message")
 load(":flutter_apple_framework_modulemap.bzl", "apple_framework_modulemap_import")
 load(
     ":flutter_apple_plugin_defines.bzl",
@@ -41,23 +39,14 @@ load(
 load(
     ":flutter_apple_plugin_library_helpers.bzl",
     _emit_plugin_swift_header_include_target = "emit_plugin_swift_header_include_target",
-    _flutter_xtool_apple_plugin_library = "flutter_xtool_apple_plugin_library",
-    _objc_copts_xtool_refusal = "objc_copts_xtool_refusal",
-    _plugin_defines_xtool_refusal = "plugin_defines_xtool_refusal",
-    _weak_sdk_frameworks_xtool_refusal = "weak_sdk_frameworks_xtool_refusal",
 )
 load(":flutter_apple_plugin_resources.bzl", "flutter_apple_plugin_resources")
 load(":flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugin_bundle = "flutter_apple_plugin_bundle")
-load(":flutter_xtool_bundle.bzl", "flutter_darwin_xcframework_import")
 load(":swiftpm_module_maps.bzl", "swiftpm_module_maps")
 
 visibility(["//flutter/..."])
 
 FlutterApplePluginInfo = _FlutterApplePluginInfo
-flutter_xtool_apple_plugin_library = _flutter_xtool_apple_plugin_library
-objc_copts_xtool_refusal = _objc_copts_xtool_refusal
-plugin_defines_xtool_refusal = _plugin_defines_xtool_refusal
-weak_sdk_frameworks_xtool_refusal = _weak_sdk_frameworks_xtool_refusal
 
 def _sdk_link_opts(frameworks, weak_frameworks, dylibs):
     """Link options naming SDK frameworks, weak frameworks and dylibs, in that order.
@@ -101,32 +90,6 @@ def _apple_plugin_engine_imports(platform, engine):
     if platform == "macos":
         return [engine] if engine else [Label("@flutter_macos_engine//:engine_library")]
     return [engine] if engine else [Label("@flutter_ios_engine//:Flutter_xcframework")]
-
-def _emit_xtool_plugin_branch(spec):
-    """Emit the framework import and host-agnostic plugin target on the `xtool` backend."""
-    flutter_darwin_xcframework_import(
-        name = spec.framework_target,
-        framework_name = "FlutterMacOS" if spec.platform == "macos" else "Flutter",
-        xcframework_imports = spec.engine_imports,
-        tags = spec.internal_tags,
-        target_compatible_with = spec.target_compatible_with,
-        visibility = ["//visibility:private"],
-    )
-    flutter_xtool_apple_plugin_library(
-        name = spec.name,
-        srcs = spec.srcs,
-        module_name = spec.module_name,
-        platform = spec.platform,
-        includes = spec.includes,
-        sdk_frameworks = spec.sdk_frameworks,
-        weak_sdk_frameworks = spec.weak_sdk_frameworks,
-        sdk_dylibs = spec.sdk_dylibs,
-        deps = [spec.framework_dep] + spec.deps,
-        plugin_defines = spec.plugin_defines,
-        tags = spec.tags,
-        target_compatible_with = spec.target_compatible_with,
-        visibility = spec.visibility,
-    )
 
 def _emit_apple_engine_framework(name, platform, imports, visibility):
     """Emit the engine import `name` + "_raw" and its module-map wrapper `name`."""
@@ -603,15 +566,6 @@ def flutter_apple_plugin_objc_library(
         visibility = visibility,
     )
 
-def _validate_plugin_args(name, platform, backend, objc_copts):
-    """Validate platform, backend, and macro-only argument compatibility."""
-    if platform not in ("macos", "ios"):
-        fail("flutter_apple_plugin_library: platform must be 'macos' or 'ios', got '%s'" % platform)
-    if backend not in ("rules_apple", "xtool"):
-        fail("flutter_apple_plugin_library: backend must be 'rules_apple' or 'xtool', got %r" % backend)
-    if backend == "xtool" and objc_copts:
-        fail(objc_copts_xtool_refusal(name))
-
 def _with_pure_swift_linkopts(spec, extra_attrs):
     """Return a copy of `extra_attrs` adding SDK framework and dylib linkopts."""
     swift_linkopts = _sdk_link_opts(spec.sdk_frameworks, spec.weak_sdk_frameworks, spec.sdk_dylibs)
@@ -731,46 +685,44 @@ def flutter_apple_plugin_library(
             `objc_library` as today.
         objc_copts: C and ObjC compile options for the inner `objc_library`
             only, appended after `copts`. They never reach the `swift_library`.
-            The `xtool` backend refuses a non-empty list, because it has no
-            separate ObjC compile.
         plugin_defines: Preprocessor defines for that plugin's Apple
             libraries, each `NAME` or `NAME=VALUE`. Every entry reaches the
             C-family compile as `-D<entry>`; only a value-less `NAME` reaches
             the Swift compile, as `-D<NAME>`, because a Swift condition has no
-            value. The `xtool` backend refuses a non-empty list.
+            value.
         includes: Header search paths forwarded to the inner `objc_library`.
         private_includes: Package-relative header search directories of the
             plugin's own target (a SwiftPM `.headerSearchPath`). They reach
             the plugin's C-family compile as `-I` and its Swift compile's
             Clang importer as `-Xcc -I`, never the plugin's dependents, and
             the headers under them are inputs of both compiles. A `select()`
-            is accepted; its headers are then not Swift inputs. The `xtool`
-            backend refuses a non-empty list.
+            is accepted; its headers are then not Swift inputs.
         sdk_frameworks: Apple SDK frameworks to link (e.g. `["AVFoundation"]`).
         weak_sdk_frameworks: Apple SDK weak frameworks to link (e.g. `["MetricKit"]`).
         sdk_dylibs: Apple SDK dynamic libraries to link (e.g. `["c++"]`,
             `["sqlite3"]`).
         engine: Optional override for the Flutter engine framework label.
-        backend: Apple bundling backend: `"rules_apple"` (default) or
-            `"xtool"` (explicit opt-in).
+        backend: Apple bundling backend: `"rules_apple"`, the default and the
+            only one. `"xtool"` was removed in 1.0.0 and fails at analysis.
         dep_modules: Whether the Objective-C sources `@import` modules of `deps` (the SwiftPM packages
             the plugin links): the compile is then given their module maps
-            (`swiftpm_module_maps.bzl`). The `xtool` backend ignores it.
+            (`swiftpm_module_maps.bzl`).
         visibility: Visibility of the generated target; defaults to the package default.
         tags: Bazel tags. Defaults to `["manual"]` so the spoke target
             is only built when something depends on it.
         **kwargs: Forwarded to the underlying swift_library.
     """
-    _validate_plugin_args(name, platform, backend, objc_copts)
-    if backend == "xtool" and (type(private_includes) != "list" or private_includes):
-        fail(
-            "flutter_apple_plugin_library: %s: private_includes is not supported on the xtool backend; " % name +
-            "build with backend = \"rules_apple\".",
-        )
+    if platform not in ("macos", "ios"):
+        fail("flutter_apple_plugin_library: platform must be 'macos' or 'ios', got '%s'" % platform)
 
     if tags == None:
         tags = ["manual"]
     internal_tags = tags if "manual" in tags else tags + ["manual"]
+
+    error = apple_backend_message("flutter_apple_plugin_library", name, backend)
+    if error:
+        apple_backend_error(name = name, message = error, tags = tags, visibility = visibility)
+        return
 
     if module_name == None:
         module_name = name
@@ -780,9 +732,7 @@ def flutter_apple_plugin_library(
         ["@platforms//os:%s" % platform],
     )
 
-    xtool = backend == "xtool"
-    search_paths = None if xtool else _emit_plugin_search_paths(name, private_includes, internal_tags, target_compatible_with)
-    framework_dep = ":_%s__flutter_framework" % name if xtool else _engine_framework_dep(platform, engine)
+    search_paths = _emit_plugin_search_paths(name, private_includes, internal_tags, target_compatible_with)
     spec = struct(
         name = name,
         srcs = srcs,
@@ -797,9 +747,7 @@ def flutter_apple_plugin_library(
         sdk_frameworks = sdk_frameworks,
         weak_sdk_frameworks = weak_sdk_frameworks,
         sdk_dylibs = sdk_dylibs,
-        engine_imports = _apple_plugin_engine_imports(platform, engine),
-        framework_target = "_%s__flutter_framework" % name,
-        framework_dep = framework_dep,
+        framework_dep = _engine_framework_dep(platform, engine),
         internal_tags = internal_tags,
         target_compatible_with = target_compatible_with,
         visibility = visibility,
@@ -807,17 +755,14 @@ def flutter_apple_plugin_library(
         dep_modules = dep_modules,
     )
 
-    if xtool:
-        _emit_xtool_plugin_branch(spec)
-    else:
-        _emit_rules_apple_plugin(spec, kwargs)
-        if dep_modules:
-            # The resource bundles of the model packages the library links: the spoke lists this target
-            # in the plugin's `macos_libs`/`ios_libs`, so `flutter_plugin` itself needs no Apple toolchain.
-            flutter_apple_plugin_resources(
-                name = "_%s__apple_resources" % name,
-                lib = ":" + name,
-                tags = internal_tags,
-                target_compatible_with = target_compatible_with,
-                visibility = ["//visibility:private"],
-            )
+    _emit_rules_apple_plugin(spec, kwargs)
+    if dep_modules:
+        # The resource bundles of the model packages the library links: the spoke lists this target
+        # in the plugin's `macos_libs`/`ios_libs`, so `flutter_plugin` itself needs no Apple toolchain.
+        flutter_apple_plugin_resources(
+            name = "_%s__apple_resources" % name,
+            lib = ":" + name,
+            tags = internal_tags,
+            target_compatible_with = target_compatible_with,
+            visibility = ["//visibility:private"],
+        )

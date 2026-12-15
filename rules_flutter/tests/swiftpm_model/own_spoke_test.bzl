@@ -96,17 +96,15 @@ def _content_test_impl(ctx):
     asserts.true(env, '[":_fake_apple_ios__apple_resources", ":_fake__own_fake__apple_resources"]' in joined, joined)
 
     # The plugin's iOS library depends on the accessor and compiles with `-include` of its header, as stock compiles
-    # the target (#892); the xtool library is left alone.
+    # the target (#892).
     library = 'flutter_apple_plugin_library(\n    name = "fake_apple_ios",\n    srcs = glob(\n        ["ios/**/*.m"],\n    ),\n    visibility = ["//visibility:public"],\n)\n'
-    xtool = library.replace('"fake_apple_ios"', '"fake_apple_ios_xtool"')
-    built = swiftpm_own_content(_CONTENT + library + xtool, "fake", plan)
+    built = swiftpm_own_content(_CONTENT + library, "fake", plan)
     ios = built[built.index('    name = "fake_apple_ios",\n'):]
     ios = ios[:ios.index("\n)")]
     asserts.true(env, '    objc_copts = ["-include", "fake_resource_bundle_accessor.h"],\n' in ios, ios)
     asserts.true(env, '    deps = [\n        ":fake_resource_accessor",\n    ],\n' in ios, ios)
     asserts.true(env, 'srcs = glob(\n        ["ios/**/*.m"],\n    ),' in ios, ios)
     asserts.equals(env, 1, built.count("objc_copts"))
-    asserts.true(env, xtool in built, built)
 
     # A library that already has `deps` (the model packages it links) gets the accessor in that list.
     linked_library = library.replace("    visibility = ", '    deps = [\n        "@swift_x//:X",\n    ],\n    visibility = ')
@@ -124,15 +122,14 @@ def _content_test_impl(ctx):
         "    visibility = ",
         '    objc_copts = [\n        "-DLIBRARY_VERSION=\\"17.0.1\\"",\n        "-DLIBRARY_NAME=\\"flutter-fire-fcm\\"",\n    ],\n    visibility = ',
     )
-    built = swiftpm_own_content(_CONTENT + multiline_objc + xtool, "fake", plan)
-    ios = built[built.index('    name = "fake_apple_ios",\n'):built.index('    name = "fake_apple_ios_xtool",\n')]
+    built = swiftpm_own_content(_CONTENT + multiline_objc, "fake", plan)
+    ios = built[built.index('    name = "fake_apple_ios",\n'):]
     asserts.equals(env, 1, ios.count("objc_copts"), ios)
     asserts.true(
         env,
         '    objc_copts = [\n        "-include",\n        "fake_resource_bundle_accessor.h",\n        "-DLIBRARY_VERSION=\\"17.0.1\\"",\n        "-DLIBRARY_NAME=\\"flutter-fire-fcm\\"",\n    ],\n' in ios,
         ios,
     )
-    asserts.true(env, xtool in built, built)
 
     # A library with both unconditional flags and a trailing `select(...)` merges cleanly too.
     mixed_objc = library.replace(

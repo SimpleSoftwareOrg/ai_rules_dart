@@ -437,17 +437,6 @@ FlutterWebInfo = provider(
     },
 )
 
-FlutterDarwinFrameworkInfo = provider(
-    doc = "Metadata and files for an Apple .framework or .xcframework slice consumed by the xtool backend.",
-    fields = {
-        "framework_name": "str: Framework module/binary name (e.g. 'Flutter', 'FlutterMacOS', 'App').",
-        "framework_dir": "str or None: Path to the .framework directory (or parent -F search dir), or the App.framework.zip archive path for `flutter_macos_framework` (which travels as its deterministic zip because Bazel does not preserve tree-artifact symlinks on input staging; the xtool backend extracts it).",
-        "framework_files": "depset[File]: All files belonging to the .framework bundle.",
-        "headers": "depset[File]: Public header files exposed by the framework.",
-        "is_dynamic": "bool: True if this is a dynamic framework that must be embedded in Frameworks/.",
-    },
-)
-
 FlutterApplePluginInfo = provider(
     doc = "Carries Apple plugin Swift/ObjC sources, headers, modulemap, and target platform ('ios' or 'macos').",
     fields = {
@@ -460,7 +449,6 @@ FlutterApplePluginInfo = provider(
         "sdk_frameworks": "list[str]: Linked Apple SDK frameworks.",
         "weak_sdk_frameworks": "list[str]: Linked Apple SDK weak frameworks.",
         "sdk_dylibs": "list[str]: Linked Apple SDK dylibs.",
-        "framework_infos": "depset[FlutterDarwinFrameworkInfo] or None: Framework imports the plugin depends on, kept structured so the xtool bundle can tell static from dynamic. `None` (not supplied) means empty.",
     },
 )
 

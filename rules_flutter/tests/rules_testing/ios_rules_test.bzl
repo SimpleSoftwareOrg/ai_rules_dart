@@ -2,21 +2,18 @@
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
+load("@rules_testing//lib:truth.bzl", "matching")
 load(
     "//flutter:ios.bzl",
     "flutter_apple_plugin_library",
     "flutter_apple_plugins_aggregator",
-    "flutter_darwin_xcframework_import",
     "flutter_ios_engine",
     "flutter_ios_info_plist_gen",
     "flutter_ios_native_frameworks_gen",
     "flutter_ios_privacy_manifests_gen",
-    "flutter_ios_registrant_gen",
     "flutter_ios_runner_lib_gen",
     "flutter_ios_simulator_build",
     "flutter_ios_simulator_build_test",
-    "flutter_xtool_bundle_version",
-    "flutter_xtool_ios_bundle",
     "ios_sim_debug_app",
 )
 load(
@@ -31,8 +28,14 @@ visibility(["//tests/..."])
 _IOS_CONFIG = {
     "//command_line_option:compilation_mode": "dbg",
     "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-    str(Label("//flutter/settings:apple_backend")): "xtool",
 }
+
+def _expect_xtool_removed(env, target, macro):
+    """Expects the analysis failure of `macro` for `backend = "xtool"`."""
+    env.expect.that_target(target).failures().contains_predicate(matching.str_matches(
+        "*%s: %s: backend = \"xtool\": the xtool backend was removed in rules_flutter 1.0.0*" % (macro, target.label.name),
+    ))
+    env.expect.that_target(target).failures().contains_predicate(matching.str_matches("*docs/upgrading.md*"))
 
 def _apple_plugins_aggregator_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
@@ -57,32 +60,8 @@ def _apple_plugins_aggregator_test(name):
         config_settings = _IOS_CONFIG,
     )
 
-def _darwin_xcframework_import_test_impl(env, target):
-    env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_no_actions(env, target)
-
-def _darwin_xcframework_import_test(name):
-    fake_macho_binary(
-        name = name + "_bin",
-        platform = "ios",
-        tags = ["manual"],
-    )
-    flutter_darwin_xcframework_import(
-        name = name + "_subject",
-        xcframework_imports = [name + "_bin"],
-        framework_name = "Flutter",
-        tags = ["manual"],
-    )
-    analysis_test(
-        name = name,
-        impl = _darwin_xcframework_import_test_impl,
-        target = name + "_subject",
-        config_settings = _IOS_CONFIG,
-    )
-
 def _ios_engine_test_impl(env, target):
-    env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_no_actions(env, target)
+    _expect_xtool_removed(env, target, "flutter_ios_engine")
 
 def _ios_engine_test(name):
     flutter_ios_engine(
@@ -95,6 +74,7 @@ def _ios_engine_test(name):
         impl = _ios_engine_test_impl,
         target = name + "_subject",
         config_settings = _IOS_CONFIG,
+        expect_failure = True,
     )
 
 def _ios_simulator_build_test_impl(env, target):
@@ -180,54 +160,6 @@ def _ios_info_plist_gen_test(name):
         config_settings = _IOS_CONFIG,
     )
 
-def _xtool_bundle_version_test_impl(env, target):
-    env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_default_outputs(env, target, [target.label.name + ".bundle_version"])
-    expect_action(env, target, "FileWrite")
-
-def _xtool_bundle_version_test(name):
-    flutter_xtool_bundle_version(
-        name = name + "_subject",
-        build_version = "1.2.3",
-        short_version_string = "1.2",
-        tags = ["manual"],
-    )
-    analysis_test(
-        name = name,
-        impl = _xtool_bundle_version_test_impl,
-        target = name + "_subject",
-        config_settings = _IOS_CONFIG,
-    )
-
-def _xtool_ios_bundle_test_impl(env, target):
-    env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_action(
-        env,
-        target,
-        "FlutterXtoolIosBundle",
-        args = ["bundle", "--platform", "ios_sim", "--app-name", "Runner"],
-    )
-
-def _xtool_ios_bundle_test(name):
-    fake_macho_binary(
-        name = name + "_bin",
-        platform = "ios",
-        tags = ["manual"],
-    )
-    flutter_xtool_ios_bundle(
-        name = name + "_subject",
-        app_name = "Runner",
-        bundle_id = "com.example.runner",
-        executable = name + "_bin",
-        tags = ["manual"],
-    )
-    analysis_test(
-        name = name,
-        impl = _xtool_ios_bundle_test_impl,
-        target = name + "_subject",
-        config_settings = _IOS_CONFIG,
-    )
-
 def _ios_native_frameworks_gen_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
     expect_action(env, target, "FlutterIOSNativeAssetFramework")
@@ -282,8 +214,7 @@ def _ios_privacy_manifests_gen_test(name):
     )
 
 def _apple_plugin_library_test_impl(env, target):
-    env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_action(env, target, "FileWrite")
+    _expect_xtool_removed(env, target, "flutter_apple_plugin_library")
 
 def _apple_plugin_library_test(name):
     write_file(
@@ -305,28 +236,14 @@ def _apple_plugin_library_test(name):
         impl = _apple_plugin_library_test_impl,
         target = name + "_subject",
         config_settings = _IOS_CONFIG,
+        expect_failure = True,
     )
 
 def _ios_runner_lib_gen_test_impl(env, target):
-    env.expect.that_target(target).has_provider(DefaultInfo)
-    expect_action(env, target, "FileWrite")
+    _expect_xtool_removed(env, target, "flutter_ios_runner_lib_gen")
 
 def _ios_runner_lib_gen_test(name):
-    fake_application(
-        name = name + "_app",
-        debug = True,
-        tags = ["manual"],
-    )
-    flutter_ios_engine(
-        name = name + "_engine",
-        backend = "xtool",
-        tags = ["manual"],
-    )
-    flutter_ios_registrant_gen(
-        name = name + "_registrant",
-        application = name + "_app",
-        tags = ["manual"],
-    )
+    # The removed backend fails before the engine and registrant are read.
     flutter_ios_runner_lib_gen(
         name = name + "_subject",
         engine = ":" + name + "_engine",
@@ -339,6 +256,7 @@ def _ios_runner_lib_gen_test(name):
         impl = _ios_runner_lib_gen_test_impl,
         target = name + "_subject",
         config_settings = _IOS_CONFIG,
+        expect_failure = True,
     )
 
 def ios_rules_test_suite(name):
@@ -351,14 +269,11 @@ def ios_rules_test_suite(name):
         name = name,
         tests = [
             _apple_plugins_aggregator_test,
-            _darwin_xcframework_import_test,
             _ios_engine_test,
             _ios_simulator_build_test,
             _ios_simulator_build_test_case,
             _ios_sim_debug_app_test,
             _ios_info_plist_gen_test,
-            _xtool_bundle_version_test,
-            _xtool_ios_bundle_test,
             _ios_native_frameworks_gen_test,
             _ios_privacy_manifests_gen_test,
             _apple_plugin_library_test,

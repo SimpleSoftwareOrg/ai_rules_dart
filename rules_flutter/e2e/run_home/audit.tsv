@@ -34,7 +34,6 @@
 @rules_flutter//flutter/private/tools:strip_native_libs	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:web_template	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:web_guard	exec build tool (AOT); outputs only, no CLI spawn
-@rules_flutter//flutter/private/tools:xtool_pack	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/gen_l10n:gen_l10n	exec build tool (AOT); outputs only, no CLI spawn
 # - //flutter/private:tester_shaders is a flutter_test_assets target, not
 #   executable: `kind(test, ...)` returns it only because the rule's name
@@ -80,7 +79,6 @@
 @rules_flutter//flutter/private/tools:strip_native_libs_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:web_guard_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:web_template_test	Dart unit test; no CLI spawn
-@rules_flutter//flutter/private/tools:xtool_pack_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:zlib_raw_static_test	Dart unit test; no CLI spawn
 # - //flutter/tests/... holds the Starlark/build test fixtures: analysis
 #   tests, action-input tests, and flutter_test/flutter_integration_test

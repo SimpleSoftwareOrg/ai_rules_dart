@@ -2,6 +2,11 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:macos.bzl", "flutter_macos_app")
 load("//flutter/tests:apple_bundling.bzl", "fake_application")
 
+# An app with no `menu_xib`, whose runner takes the package's conventional
+# macos/Runner/Base.lproj/MainMenu.xib; `//flutter/tests:macos_test` analyses
+# the menu it generates.
+package(default_visibility = ["//flutter/tests:__pkg__"])
+
 fake_application(
     name = "fake_app",
     debug = False,
@@ -23,10 +28,8 @@ flutter_macos_app(
     name = "discovered_menu_xib_app",
     srcs = ["@rules_flutter//flutter/private/runners/macos:AppDelegate.swift"],
     application = ":fake_app",
-    backend = "xtool",
     bundle_id = "com.example.macos.discoveredxib",
     entitlements = ":sample_entitlements",
     info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
     tags = ["manual"],
-    visibility = ["//flutter/tests:__pkg__"],
 )

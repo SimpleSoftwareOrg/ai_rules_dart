@@ -12,8 +12,6 @@ exports_files(
         "android_bundle.dart",
         "bundle_app.dart",
         "chmod.dart",
-        "code_resources.dart",
-        "xtool_bundle.dart",
         "crc32.dart",
         "directive_guard.dart",
         "defines_files.dart",
@@ -34,16 +32,10 @@ exports_files(
         "macho_strip.dart",
         "macho_stub.dart",
         "merge_plists.dart",
-        "plist_info.dart",
         "plist_parse.dart",
         "registrant_check.dart",
         "web_guard.dart",
         "web_template.dart",
-        "xtool_framework.dart",
-        "xtool_hash.dart",
-        "xtool_pack.dart",
-        "xtool_runner.dart",
-        "xtool_stub.dart",
         "zip_reader.dart",
         "zip_writer.dart",
         "flutter_test_runner.dart",
@@ -326,38 +318,6 @@ dart_binary(
     deps = ["@rules_dart//dart/guard:directive_guard"],
 )
 
-dart_binary(
-    name = "xtool_pack",
-    srcs = [
-        "code_resources.dart",
-        "crc32.dart",
-        "macho_cli.dart",
-        "macho_codesign.dart",
-        "macho_constants.dart",
-        "macho_copy.dart",
-        "macho_fat.dart",
-        "macho_framework.dart",
-        "macho_parse.dart",
-        "macho_patch.dart",
-        "macho_ranges.dart",
-        "macho_strip.dart",
-        "macho_stub.dart",
-        "plist_info.dart",
-        "plist_parse.dart",
-        "sha256.dart",
-        "xtool_bundle.dart",
-        "xtool_framework.dart",
-        "xtool_hash.dart",
-        "xtool_runner.dart",
-        "xtool_stub.dart",
-        "zip_writer.dart",
-    ],
-    compile_mode = "exe",
-    main = "xtool_pack.dart",
-    target_compatible_with = HOST_COMPATIBLE,
-    visibility = ["//flutter:__subpackages__"],
-)
-
 # Unit tests for the tools above.
 #
 # Each test imports its tool by relative path (`../merge_plists.dart`), so the
@@ -394,7 +354,6 @@ _UNIT_TESTS = {
         ["@rules_dart//dart/guard:directive_guard"],
     ),
     "web_template_test": ("web_template.dart", []),
-    "xtool_pack_test": ("xtool_pack.dart", []),
     "flutter_test_runner_test": (
         "flutter_test_runner.dart",
         [
@@ -450,33 +409,6 @@ _TOOL_SRCS = {
     "android_bundle.dart": [
         "crc32.dart",
         "zip_writer.dart",
-    ],
-    "xtool_pack.dart": [
-        # xtool_pack_test reads produced archives back itself, so the test
-        # carries zip_reader beyond the binary's own sources below.
-        "crc32.dart",
-        "xtool_framework.dart",
-        "zip_reader.dart",
-        "zip_writer.dart",
-        "code_resources.dart",
-        "xtool_bundle.dart",
-        "macho_cli.dart",
-        "macho_codesign.dart",
-        "macho_constants.dart",
-        "macho_copy.dart",
-        "macho_fat.dart",
-        "macho_framework.dart",
-        "macho_parse.dart",
-        "macho_patch.dart",
-        "macho_ranges.dart",
-        "macho_strip.dart",
-        "macho_stub.dart",
-        "plist_info.dart",
-        "plist_parse.dart",
-        "sha256.dart",
-        "xtool_hash.dart",
-        "xtool_runner.dart",
-        "xtool_stub.dart",
     ],
     "flutter_test_runner.dart": [
         "bazel_test_protocol.dart",
@@ -599,7 +531,6 @@ _MEDIUM_TESTS = [
     "macho_edit_test",
     "macho_section_type_test",
     "run_home_test",
-    "xtool_pack_test",
 ]
 
 [dart_test(

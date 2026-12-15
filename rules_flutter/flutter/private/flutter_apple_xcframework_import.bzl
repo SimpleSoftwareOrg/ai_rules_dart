@@ -1,11 +1,9 @@
 """Public import macro for prebuilt Apple frameworks.
 
 `flutter_apple_xcframework_import` is the one way the rules import a
-prebuilt `.xcframework` or plain `.framework`: the `rules_apple` import rules
-on macOS and `flutter_darwin_xcframework_import` on the xtool backend. The
-backend comes from the same settings `flutter_ios_app` and
-`flutter_macos_app` read, so a user's vendored framework reaches the same
-target shape as a binary pod or a SwiftPM binary target.
+prebuilt `.xcframework` or plain `.framework` with the `rules_apple` import
+rules, so a user's vendored framework reaches the same target shape as a
+binary pod or a SwiftPM binary target.
 
 Usage:
 
@@ -20,7 +18,6 @@ Usage:
 
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_framework_import", "apple_dynamic_xcframework_import", "apple_static_framework_import", "apple_static_xcframework_import")
 load(":flutter_apple_framework_modulemap.bzl", "apple_framework_modulemap_import")
-load(":flutter_xtool_bundle.bzl", "flutter_darwin_xcframework_import")
 
 visibility(["//flutter/..."])
 
@@ -106,21 +103,6 @@ def _dynamic_error(attribute):
         "depends on this one."
     ) % attribute
 
-def _xtool_error(attribute):
-    """The analysis error for an argument the xtool backend cannot carry.
-
-    Args:
-        attribute: The offending attribute name.
-
-    Returns:
-        The message text.
-    """
-    return (
-        "flutter_apple_xcframework_import: the xtool backend links prebuilt frameworks " +
-        'with -F/-framework and cannot carry "%s". Build with backend = "rules_apple" ' +
-        "on macOS, or drop the argument."
-    ) % attribute
-
 def _invalid_impl(ctx):
     fail(ctx.attr.message)
 
@@ -151,27 +133,6 @@ def _emit_error(name, message):
         message = message,
         tags = ["manual"],
     )
-
-def _backend_select(rules_apple, xtool):
-    """Select the target for the active Apple backend.
-
-    Both Darwin xtool settings select the xtool target so an iOS app and a
-    macOS app with `backend = "xtool"` agree. Anything else, including an
-    unconstrained host build, takes the `rules_apple` target, matching the
-    engine imports in `ios_app.bzl` and `macos_app.bzl`.
-
-    Args:
-        rules_apple: Label of the `rules_apple` branch target.
-        xtool: Label of the xtool branch target.
-
-    Returns:
-        A `select()` expression over the two backend settings.
-    """
-    return select({
-        Label("//flutter/settings:ios_xtool_backend"): xtool,
-        Label("//flutter/settings:macos_xtool_backend"): xtool,
-        "//conditions:default": rules_apple,
-    })
 
 def _emit_rules_apple_branch(spec):
     """Declare the `rules_apple` import target for one shape and linkage.
@@ -231,29 +192,6 @@ def _emit_rules_apple_branch(spec):
         visibility = ["//visibility:private"],
     )
 
-def _emit_xtool_branch(spec):
-    """Declare the xtool import target for any shape and linkage.
-
-    Args:
-        spec: The `struct` the public macro builds for the call.
-    """
-    offending = _first_unrepresentable(
-        spec.alwayslink,
-        spec.sdk_frameworks,
-        spec.weak_sdk_frameworks,
-        spec.sdk_dylibs,
-    )
-    if offending:
-        _emit_error(spec.xtool_name, _xtool_error(offending))
-        return
-
-    flutter_darwin_xcframework_import(
-        name = spec.xtool_name,
-        tags = ["manual"],
-        is_dynamic = spec.linkage == "dynamic",
-        xcframework_imports = [spec.framework],
-    )
-
 def flutter_apple_xcframework_import(
         name,
         framework,
@@ -264,11 +202,9 @@ def flutter_apple_xcframework_import(
         sdk_dylibs = []):
     """Import one prebuilt `.xcframework` or plain `.framework`.
 
-    The backend follows `@rules_flutter//flutter/settings:apple_backend`.
-    `rules_apple` picks the static or dynamic xcframework or framework import
-    rule from the label's shape and `linkage`; xtool always uses
-    `flutter_darwin_xcframework_import` and maps `linkage` to `is_dynamic`.
-    The macro works for both iOS and macOS.
+    It picks the `rules_apple` static or dynamic xcframework or framework
+    import rule from the label's shape and `linkage`. The macro works for
+    both iOS and macOS.
 
     Args:
         name: Name of the target that re-exports the imported framework.
@@ -301,15 +237,10 @@ def flutter_apple_xcframework_import(
         weak_sdk_frameworks = weak_sdk_frameworks,
         sdk_dylibs = sdk_dylibs,
         rules_apple_name = "_%s__rules_apple" % name,
-        xtool_name = "_%s__xtool" % name,
     )
     _emit_rules_apple_branch(spec)
-    _emit_xtool_branch(spec)
     native.alias(
         name = name,
-        actual = _backend_select(
-            ":" + spec.rules_apple_name,
-            ":" + spec.xtool_name,
-        ),
+        actual = ":" + spec.rules_apple_name,
         tags = ["manual"],
     )

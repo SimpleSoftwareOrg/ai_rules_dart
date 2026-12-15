@@ -1,14 +1,9 @@
-"""Build settings and helpers for selecting the Apple build backend.
+"""The Apple build backend flag and the message for the removed `xtool` backend.
 
-`rules_flutter` supports two backends for iOS and macOS builds:
-- `rules_apple` (default): Uses `@rules_apple` (`ios_application`,
-  `macos_application`, `apple_dynamic_framework_import`, etc.) with a local
-  Xcode installation on macOS.
-- `xtool` (explicit opt-in): Uses `@flutter_xtool_darwin_sdk`
-  (`darwin.artifactbundle` + `ld64.lld` + `llvm-lib` + `OpenAppleMacrosServer`)
-  and the hermetic pure-Dart `xtool_pack` bundler to build and package
-  unsigned `.app` / `.ipa` bundles on Linux (or signed when `zsign` is
-  configured).
+`rules_apple` is the only backend: iOS and macOS apps build on a Mac with
+Xcode. The `xtool` backend, which built them on Linux, was removed in
+rules_flutter 1.0.0. The flag and the `backend` attribute keep the value only
+to fail with `XTOOL_REMOVED`.
 """
 
 visibility(["//flutter/..."])
@@ -18,6 +13,9 @@ APPLE_BACKEND_VALUES = [
     "xtool",
 ]
 
-USE_XTOOL_BACKEND = Label("//flutter/settings:use_xtool_backend")
-IS_XTOOL_EXPLICIT = Label("//flutter/settings:is_xtool_explicit")
-IS_RULES_APPLE_EXPLICIT = Label("//flutter/settings:is_rules_apple_explicit")
+UPGRADING_URL = "https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md"
+
+XTOOL_REMOVED = (
+    "the xtool backend was removed in rules_flutter 1.0.0: build iOS and macOS apps on a Mac " +
+    "with the default backend, rules_apple; see " + UPGRADING_URL
+)

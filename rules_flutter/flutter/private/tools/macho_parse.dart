@@ -22,9 +22,8 @@ class LoadCommand {
   int get cmdsize => bytes.length;
 }
 
-/// The fields of a 72-byte `LC_SEGMENT_64` load command with 0 sections.
-/// Shared by [buildLcSegment64] and xtool_pack's stub synthesizer so a segment
-/// command is described once.
+/// The fields of a 72-byte `LC_SEGMENT_64` load command with 0 sections, as
+/// [buildLcSegment64] writes it.
 typedef Segment64Spec = ({
   String segname,
   int vmaddr,

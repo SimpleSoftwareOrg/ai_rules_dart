@@ -227,7 +227,6 @@ inert flutter rules_flutter/e2e/run_home/*
 inert flutter rules_flutter/e2e/stock_dev_loop/*
 inert flutter rules_flutter/e2e/web_example/*
 inert flutter rules_flutter/e2e/windows_example/*
-inert flutter rules_flutter/e2e/xtool_sdk_invalid/*
 
 # The floor commit (RELEASING.md step 7): `floor set` rewrites the ai_rules_dart version in
 # rules_flutter/MODULE.bazel and the e2e workspaces' MODULE.bazel, and the floor table. The

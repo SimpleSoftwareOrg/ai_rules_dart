@@ -59,10 +59,11 @@ Two tiers of API:
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_framework_import")
 load("@rules_swift//swift:swift.bzl", "swift_library")
+load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backend_message")
 load("//flutter/private:apple_pin.bzl", _flutter_apple_pin = "flutter_apple_pin")
 load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION")
 load("//flutter/private:debug_build.bzl", _debug_build = "debug_build")
-load("//flutter/private:flutter_apple_plugin_library.bzl", _flutter_apple_plugin_library_macro = "flutter_apple_plugin_library", _flutter_xtool_apple_plugin_library = "flutter_xtool_apple_plugin_library")
+load("//flutter/private:flutter_apple_plugin_library.bzl", _flutter_apple_plugin_library_macro = "flutter_apple_plugin_library")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
 load("//flutter/private:flutter_apple_xcframework_import.bzl", _flutter_apple_xcframework_import = "flutter_apple_xcframework_import")
 load(
@@ -75,7 +76,6 @@ load(
 load("//flutter/private:flutter_ios_registrant.bzl", _flutter_ios_registrant_rule = "flutter_ios_registrant")
 load("//flutter/private:flutter_ios_xcframework.bzl", _flutter_ios_xcframeworks = "flutter_ios_xcframeworks")
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge")
-load("//flutter/private:flutter_xtool_bundle.bzl", _flutter_darwin_xcframework_import = "flutter_darwin_xcframework_import", _flutter_xtool_bundle_version = "flutter_xtool_bundle_version", _flutter_xtool_ios_bundle = "flutter_xtool_ios_bundle")
 load(
     "//flutter/private:ios_app.bzl",
     _IOS_DEFAULT_LAUNCH_STORYBOARD = "IOS_DEFAULT_LAUNCH_STORYBOARD",
@@ -107,17 +107,9 @@ IOS_DEFAULT_MAIN_STORYBOARD = _IOS_DEFAULT_MAIN_STORYBOARD
 # users assembling an ios_application themselves.
 flutter_entitlements_merge = _flutter_entitlements_merge
 
-# Host-agnostic xtool xcframework import, versioning, and iOS bundle rules.
-# rule_test_coverage: no-actions
-flutter_darwin_xcframework_import = _flutter_darwin_xcframework_import
-
-# Imports one prebuilt .xcframework or .framework on the selected Apple
-# backend, for iOS and macOS alike.
+# Imports one prebuilt .xcframework or .framework, for iOS and macOS alike.
 # rule_test_coverage: no-actions
 flutter_apple_xcframework_import = _flutter_apple_xcframework_import
-
-flutter_xtool_bundle_version = _flutter_xtool_bundle_version
-flutter_xtool_ios_bundle = _flutter_xtool_ios_bundle
 
 # Tier 1 app assembly and engine import live in flutter/private/ios_app.bzl;
 # re-exported here so user BUILD files are unaffected.
@@ -444,16 +436,18 @@ def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, mod
             plugins' iOS Swift modules + link inputs into the runner;
             optional only for legacy Tier-2 setups with no native plugins.
         module_name: Swift module name (default "Runner").
-        backend: Apple bundling backend: `"rules_apple"` (default) or
-            `"xtool"` (explicit opt-in).
+        backend: Apple bundling backend: `"rules_apple"`, the default and the
+            only one. `"xtool"` was removed in 1.0.0 and fails at analysis.
         runner_provided_plugins: Pub package names of plugins whose native
             code the runner provides itself: the aggregator leaves their
             Apple plugin libraries out, so nothing builds or links them.
         **kwargs: Additional arguments passed to swift_library.
     """
-    if backend not in ("rules_apple", "xtool"):
-        fail("flutter_ios_runner_lib_gen: backend must be 'rules_apple' or 'xtool', got %r" % backend)
     tags = kwargs.pop("tags", ["manual"])
+    error = apple_backend_message("flutter_ios_runner_lib_gen", name, backend)
+    if error:
+        apple_backend_error(name = name, message = error, tags = tags, visibility = kwargs.get("visibility"))
+        return
     internal_tags = tags if "manual" in tags else tags + ["manual"]
 
     deps = [engine]
@@ -474,28 +468,17 @@ def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, mod
         "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
         "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
     ]
-    if backend == "rules_apple":
-        swift_library(
-            name = name,
-            srcs = runner_srcs,
-            data = [
-                "@rules_flutter//flutter/private/runners/ios:Base.lproj/Main.storyboard",
-            ],
-            module_name = module_name,
-            tags = tags,
-            deps = deps,
-            **kwargs
-        )
-    else:
-        _flutter_xtool_apple_plugin_library(
-            name = name,
-            srcs = runner_srcs,
-            module_name = module_name,
-            platform = "ios",
-            deps = deps,
-            tags = tags,
-            **kwargs
-        )
+    swift_library(
+        name = name,
+        srcs = runner_srcs,
+        data = [
+            "@rules_flutter//flutter/private/runners/ios:Base.lproj/Main.storyboard",
+        ],
+        module_name = module_name,
+        tags = tags,
+        deps = deps,
+        **kwargs
+    )
 
 # -- Convenience macro (Tier 1) -----------------------------------------------
 

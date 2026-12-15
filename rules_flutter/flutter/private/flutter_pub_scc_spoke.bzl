@@ -283,9 +283,7 @@ def _member_target_aliases(name, member_build):
     aliases = []
     suffixes = (
         "_apple_macos",
-        "_apple_macos_xtool",
         "_apple_ios",
-        "_apple_ios_xtool",
         "_linux",
         "_windows",
     )
