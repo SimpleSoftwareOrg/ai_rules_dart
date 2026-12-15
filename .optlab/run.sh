@@ -13,7 +13,7 @@ SECTION_LIMIT=900
 E2="$HEAD/rules_flutter/e2e"; F="$RUNNER_TEMP/flutter-3.47.7"; S="$RUNNER_TEMP/stock"
 export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
 
-check() { python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$L/linuxcmp.py"; test -d "$E2/build_hooks/linux/runner"; }
+check() { python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$L/linuxcmp.py"; python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$L/vmsrc.py"; test -d "$E2/build_hooks/linux/runner"; }
 setup() {
   local t=$SECONDS
   sudo apt-get update -qq > /dev/null 2>&1 || true
@@ -60,6 +60,17 @@ compare() { # WS
   done
 }
 
+vmsvc() { # each debug bundle of linux_example: its VM service's scripts and their source text (lib/vmsrc.py)
+  local side exe url
+  for side in bazel stock; do
+    exe=$(find "$O/linux_example-$side" -maxdepth 1 -type f -perm -u+x | head -1)
+    (cd "$O/linux_example-$side" && exec timeout 60 "$exe" > "$O/vm-$side.log" 2>&1) &
+    url=""; for _ in $(seq 40); do url=$(grep -o 'http://127.0.0.1:[0-9]*/[^ ]*/' "$O/vm-$side.log" | head -1 || true); [ -n "$url" ] && break; sleep 1; done
+    echo "== $side: $url"; sleep 5
+    python3 "$L/vmsrc.py" "$url" "$O/vm-$side.json"
+    pkill -f "$exe" || true; wait || true
+  done
+}
 hooks_bazel() { bazel_side build_hooks //:app_linux; }
 hooks_stock() { stock_side build_hooks build_hooks; }
 hooks_compare() { compare build_hooks; }
@@ -69,10 +80,8 @@ plain_compare() { compare linux_example; }
 
 smoke check
 section setup setup
-section hooks_bazel hooks_bazel
-section hooks_stock hooks_stock setup
-section hooks_compare hooks_compare hooks_bazel hooks_stock
 section plain_bazel plain_bazel
 section plain_stock plain_stock setup
 section plain_compare plain_compare plain_bazel plain_stock
+section vmsvc vmsvc plain_bazel plain_stock setup
 finish
