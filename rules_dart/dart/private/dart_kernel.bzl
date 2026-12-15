@@ -956,14 +956,15 @@ def publish_outline(ctx, raw, published):
     ctx.actions.run_shell(
         inputs = [raw],
         outputs = [published],
-        command = 'cp -R "$1"/. "$2"/',
+        command = 'cp -RL "$1"/. "$2"/',
         arguments = [raw.path, published.path],
         mnemonic = "DartOutlineStable",
         toolchain = None,
         progress_message = "Publishing Dart outline %s" % published.short_path,
-        # A spawn per library: no sandbox to set up, no remote execution, and
-        # the remote cache still serves the result.
-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
+        # -L dereferences sandbox input symlinks so published outlines hold
+        # regular files; no remote execution, and the remote cache still serves
+        # the result.
+        execution_requirements = {"no-remote-exec": "1"},
     )
 
 def dep_library_digests(dep_kernels):

@@ -56,6 +56,7 @@ load(
     "find_kernel_module_tools",
     "package_of_indexed_source",
     "package_prefix_index",
+    "publish_outline",
 )
 load("//dart/private:dart_test_runner.bzl", "dart_test_runner_main")
 load("//dart/private:kernel_params.bzl", "kernel_link_options")
@@ -923,6 +924,29 @@ def _worker_execution_requirements_test_impl(ctx):
     )
     return unittest.end(env)
 
+def _outline_publish_execution_requirements_test_impl(ctx):
+    env = unittest.begin(ctx)
+    shells = []
+    fake_ctx = struct(
+        actions = struct(
+            run_shell = lambda **kw: shells.append(kw),
+        ),
+    )
+    raw = struct(path = "out/lib.koutline.raw", short_path = "pkg/lib.koutline.raw")
+    published = struct(path = "out/lib.koutline", short_path = "pkg/lib.koutline")
+    publish_outline(fake_ctx, raw, published)
+    asserts.equals(env, 1, len(shells), "publish_outline registers one run_shell action")
+    if shells:
+        asserts.equals(env, "DartOutlineStable", shells[0]["mnemonic"])
+        asserts.equals(env, 'cp -RL "$1"/. "$2"/', shells[0]["command"])
+        reqs = shells[0].get("execution_requirements") or {}
+        asserts.false(
+            env,
+            "no-sandbox" in reqs,
+            "DartOutlineStable must not carry no-sandbox: %s" % reqs,
+        )
+    return unittest.end(env)
+
 def _unused_inputs_wiring_test_impl(ctx):
     env = unittest.begin(ctx)
     runs = []
@@ -1123,6 +1147,11 @@ def _outline_publish_test_impl(ctx):
         outs = [f.short_path for f in copies[0].outputs.to_list()]
         asserts.equals(env, [pkg + "/part_lib.koutline.raw"], ins, "the copy reads only the raw outline")
         asserts.equals(env, [pkg + "/part_lib.koutline"], outs, "the copy writes the published outline")
+        asserts.true(
+            env,
+            any(["cp -RL " in arg for arg in copies[0].argv]),
+            "DartOutlineStable must dereference sandbox symlinks with cp -RL: %s" % copies[0].argv,
+        )
 
     # The published directory is what the module's own digests pair with and
     # what dependants declare: nothing names a raw outline of a dependency.
@@ -1514,6 +1543,7 @@ def _name_shards_test_impl(ctx):
 _name_shards_test = unittest.make(_name_shards_test_impl)
 _unused_inputs_wiring_test = unittest.make(_unused_inputs_wiring_test_impl)
 _worker_execution_requirements_test = unittest.make(_worker_execution_requirements_test_impl)
+_outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
 
 def kernel_test_suite(name):
     """Declares the modular kernel unit tests as one suite.
@@ -1776,6 +1806,7 @@ def kernel_test_suite(name):
         _unused_inputs_wiring_test,
         _worker_execution_requirements_test,
         _clean_entry_needs_scan_unit_test,
+        _outline_publish_execution_requirements_test,
     )
     native.test_suite(
         name = name,
@@ -1797,6 +1828,7 @@ def kernel_test_suite(name):
             ":" + name + "_entry_unused_inputs_test",
             ":" + name + "_library_unused_inputs_test",
             ":" + name + "_library_digests_test",
+            ":" + name + "_outline_publish_test",
             ":" + name + "_closed_outline_test",
             ":" + name + "_open_outline_test",
             ":" + name + "_part_sources_inputs_test",
