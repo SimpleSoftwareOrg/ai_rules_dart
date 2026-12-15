@@ -228,7 +228,6 @@ def _fake_android_bundle_app_impl(ctx):
             is_debug = ctx.attr.with_kernel,
             native_libs = [],
             plugins = [],
-            bundled_code_assets = [],
         ),
     ]
 

@@ -16,12 +16,12 @@ This rule produces outputs that platform-specific wrappers consume:
 load("@bazel_skylib//lib:dicts.bzl", "dicts")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "DartDefinesInfo", "MODULAR_KERNEL_ATTRS", "MODULAR_KERNEL_TOOLCHAINS", "dart_link_hook_actions", "link_hook_runner_attr")
+load("@rules_dart//dart:utils.bzl", "DartDefinesInfo", "MODULAR_KERNEL_ATTRS", "MODULAR_KERNEL_TOOLCHAINS", "dart_link_hook_actions", "hook_target", "link_hook_runner_attr")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:code_assets.bzl", "FLUTTER_CODE_ASSETS_ATTRS", "flutter_code_assets")
 load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "PLATFORM_CONSTRAINT_ATTRS", "check_hook_errors", "collect_native_libs", "declare_flutter_assets_dir", "detect_target_platform", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
 load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_elf_action", "flutter_aot_gen_snapshot_flags", "flutter_aot_macho_action", "is_android_arm", "macho_snapshot_options")
-load("//flutter/private:flutter_bundle.bzl", "BUNDLE_ATTRS", "flutter_bundle", "implements_android", "lock_android_plugins")
+load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_file", "flutter_bundle", "implements_android", "lock_android_plugins")
 load("//flutter/private:flutter_defines_files.bzl", "DART_DEFINES_DOC", "SHARE_FLAVOUR_MODULES_ATTRS", "app_deps_transition", "app_modules_transition", "effective_flavor")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect", "flutter_infos_of")
 load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect")
@@ -241,11 +241,48 @@ def _application_default_files(
         default_files.append(kernel_dill)
     return default_files
 
-def _application_providers(flutter_sdk_info, is_debug, outputs, plugins, android_plugins = None):
+def flutter_application_info(ctx, flutter_sdk_info, mode, version, version_file, debug_info, **fields):
+    """The `FlutterApplicationInfo` of an application rule; every application rule makes it here.
+
+    The fields that say how the app was built (mode, flavor, package, version,
+    target, debug info) come from the rule's context, the same way for every
+    application rule; `fields` are its outputs.
+
+    Args:
+      ctx: The rule context; its rule has `package_name` (empty for the
+        target's name), `BUNDLE_ATTRS` and `FLUTTER_CODE_ASSETS_ATTRS`.
+      flutter_sdk_info: The resolved `FlutterSdkInfo`.
+      mode: `"debug"`, `"profile"` or `"release"`.
+      version: The app's `app_version`.
+      version_file: Its `app_version_file`.
+      debug_info: The split debug info File, or None.
+      **fields: The other fields of the provider.
+
+    Returns:
+      The `FlutterApplicationInfo`.
+    """
+    target = hook_target(ctx)
+    return FlutterApplicationInfo(
+        mode = mode,
+        flavor = effective_flavor(ctx) or "",
+        package_name = ctx.attr.package_name or ctx.label.name,
+        version_file = version_file,
+        build_name_override = version.build_name,
+        build_number_override = version.build_number,
+        target_os = target.os,
+        target_cpu = target.arch,
+        debug_info = depset([debug_info] if debug_info else []),
+        icu_data = flutter_sdk_info.icu_data,
+        **fields
+    )
+
+def _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, android_plugins = None):
     """Assembles the result providers for the compiled application."""
+    is_debug = mode == "debug"
     output_groups = {
         "native_assets_manifest": depset([outputs.native_assets_manifest_file]),
         "bundled_code_assets": depset(outputs.bundled_code_assets),
+        "version": depset([outputs.version_file]),
     }
     if android_plugins:
         output_groups["android_plugins"] = depset([android_plugins])
@@ -263,18 +300,22 @@ def _application_providers(flutter_sdk_info, is_debug, outputs, plugins, android
 
     providers = [
         DefaultInfo(files = depset(outputs.default_files)),
-        FlutterApplicationInfo(
+        flutter_application_info(
+            ctx,
+            flutter_sdk_info,
+            mode = mode,
+            version = outputs.version,
+            version_file = outputs.version_file,
+            debug_info = outputs.debug_info_output,
             aot_output = outputs.aot_output,
             aot_strip = outputs.aot_strip,
             obfuscation_map = outputs.obfuscation_map_output,
             kernel_dill = outputs.kernel_dill if is_debug else None,
             flutter_assets = outputs.flutter_assets,
-            icu_data = flutter_sdk_info.icu_data,
             native_libs = outputs.native_libs,
-            is_debug = is_debug,
             package_config = outputs.package_config,
             native_assets_manifest = outputs.native_assets_manifest_file,
-            bundled_code_assets = outputs.bundled_code_assets,
+            bundled_code_assets = outputs.code_assets,
             bundled_data_assets = outputs.transitive_data_assets,
             apple_privacy_manifests = plugins.apple_privacy_manifests,
             plugins = plugins.all_plugins,
@@ -294,12 +335,14 @@ def _prepare_native_assets(ctx):
         native_assets = assets.any,
         transitive_data_assets = assets.data_assets,
         bundled_code_assets = assets.bundled,
+        code_assets = assets.bundled_code_assets,
     )
 
 def _flutter_application_impl(ctx):
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
 
-    is_debug = flutter_build_mode(ctx) == "debug"
+    mode = flutter_build_mode(ctx)
+    is_debug = mode == "debug"
 
     # Profile strips like release, as `flutter build --profile` does: the
     # profiler names Dart code from the snapshot, not from native symbols.
@@ -375,13 +418,17 @@ def _flutter_application_impl(ctx):
     icon_uses = None
     if shake_icons:
         icon_uses = compilation.kernel_dill if shake_from_kernel else recorded_uses
+
+    # The version: the flags, else the attributes, else (in an action) the pubspec.
+    version = app_version(ctx)
     flutter_bundle(
         ctx,
         flutter_sdk_info,
         flutter_assets,
         target_platform = platform.target_platform,
-        mode = flutter_build_mode(ctx),
+        mode = mode,
         flavor = effective_flavor(ctx) or None,
+        version = version,
         recorded_uses = icon_uses,
         data_assets = transitive_data_assets,
         native_assets_manifest = assets.manifest_file,
@@ -417,7 +464,10 @@ def _flutter_application_impl(ctx):
         package_config = compilation.package_config,
         native_assets_manifest_file = assets.manifest_file,
         bundled_code_assets = assets.bundled_code_assets,
+        code_assets = assets.code_assets,
         transitive_data_assets = transitive_data_assets,
+        version = version,
+        version_file = app_version_file(ctx, flutter_sdk_info, version),
         aot_output = aot.aot_output,
         aot_strip = aot.strip,
         debug_info_output = aot.debug_info_output,
@@ -445,7 +495,7 @@ def _flutter_application_impl(ctx):
             lines = ["complete"] + lock.plugins + ["=" + p for p in lock.packages] + ["~" + name for name in lock.left_out]
         plugins_file = ctx.actions.declare_file(ctx.label.name + ".android_plugins")
         ctx.actions.write(plugins_file, "".join([line + "\n" for line in lines]))
-    return _application_providers(flutter_sdk_info, is_debug, outputs, plugins, plugins_file)
+    return _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, plugins_file)
 
 def _flutter_application_initializer(deps = None, **_kwargs):
     # `module_deps` is `deps` on another edge (see `app_modules_transition`), whoever declares the target.
@@ -494,6 +544,7 @@ flutter_application = rule(
             ),
         },
         PLATFORM_CONSTRAINT_ATTRS,
+        APP_VERSION_FLAG_ATTRS,
         link_hook_runner_attr(),
         LAYERING_CHECK_ATTRS,
     ),

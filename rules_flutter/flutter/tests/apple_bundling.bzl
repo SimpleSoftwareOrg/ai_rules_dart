@@ -187,7 +187,6 @@ def _fake_application_impl(ctx):
         is_debug = ctx.attr.debug,
         flutter_assets = flutter_assets,
         native_libs = [libs[path] for path in ctx.attr.native_libs],
-        bundled_code_assets = [],
         apple_privacy_manifests = depset(ctx.files.apple_privacy_manifests),
         plugins = plugins,
         apple_plugin_libraries = depset(apple_plugin_libs),

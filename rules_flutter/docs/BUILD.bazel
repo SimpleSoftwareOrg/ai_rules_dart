@@ -141,3 +141,24 @@ dart_test(
         "@tool_deps//:test",
     ],
 )
+
+# The README's table of `FlutterApplicationInfo` names exactly the provider's
+# fields, read from its doc extract.
+dart_test(
+    name = "readme_providers_test",
+    size = "small",
+    srcs = ["//tools/doc_check:lib"],
+    data = [
+        ":providers.doc_extract",
+        "//:README.md",
+    ],
+    env = {
+        "PROVIDERS_EXTRACT_RLOCATION": "$(rlocationpath :providers.doc_extract)",
+        "README_RLOCATION": "$(rlocationpath //:README.md)",
+    },
+    main = "//tools/doc_check:readme_providers_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)

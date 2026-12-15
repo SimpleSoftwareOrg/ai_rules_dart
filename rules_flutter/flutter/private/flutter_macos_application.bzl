@@ -27,6 +27,7 @@ load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_imp
 # buildifier: disable=bzl-visibility
 load("@rules_apple//apple/internal:providers.bzl", "new_applebinaryinfo", "new_applebundleinfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterDarwinFrameworkInfo")
+load("//flutter/private:code_assets.bzl", "apple_code_asset_libraries")
 load("//flutter/private:constants.bzl", "MACOS_MINIMUM_OS_VERSION")
 
 visibility(["//flutter/..."])
@@ -450,7 +451,7 @@ def _flutter_macos_native_libs_impl(ctx):
 
     # One library can arrive by both routes; the same path is the same library.
     libs_by_path = {}
-    for lib in app_info.native_libs + app_info.bundled_code_assets:
+    for lib in app_info.native_libs + apple_code_asset_libraries(ctx.label, app_info):
         libs_by_path[lib.path] = lib
 
     libs_by_basename = {}

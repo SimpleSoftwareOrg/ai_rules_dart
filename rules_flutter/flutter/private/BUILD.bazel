@@ -460,6 +460,7 @@ bzl_library(
     visibility = ["//flutter:__subpackages__"],
     deps = [
         ":flutter_assets_tool",
+        "@bazel_skylib//rules:common_settings",
         "@flutter_pub_hubs//:hubs",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
@@ -660,6 +661,8 @@ bzl_library(
     deps = [
         ":app_entrypoint",
         ":common",
+        ":flutter_application",
+        ":flutter_bundle",
         ":flutter_info",
         ":flutter_integration_android_app",
         ":flutter_integration_test_bootstrap",
@@ -863,6 +866,7 @@ bzl_library(
     srcs = ["flutter_macos_application.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":code_assets",
         ":constants",
         "//flutter:providers",
         "@apple_support//lib:apple_support",

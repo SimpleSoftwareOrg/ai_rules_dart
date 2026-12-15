@@ -71,7 +71,10 @@ flutter_application(
 - `asset_transformers`: `{":binary": "package"}`. What `dart run <package>`
   runs for the pubspec's `transformers`, offline.
 - `build_name`, `build_number`: `--build-name` and `--build-number`
-  (`version.json`).
+  (`version.json`). On an application, the flags
+  `--@rules_flutter//flutter:build_name` and `build_number` win over them;
+  they reach `version.json` of Linux and web bundles, not yet the Android,
+  iOS, macOS or Windows packaging (README, "App version").
 - `flavor`: bundles the pubspec's flavor-conditioned assets, as
   `flutter build --flavor` does.
 

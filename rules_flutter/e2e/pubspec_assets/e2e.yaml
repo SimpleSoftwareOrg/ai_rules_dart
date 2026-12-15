@@ -4,6 +4,9 @@ commands:
   - name: a packages/<name>/ directory and a dependency's licence are bundled
     run: bazel test //... --test_output=errors
     min_tests_executed: 1
+  - name: the build number flag wins over the pubspec's version
+    run: bazel test //:bundle_test --test_output=errors --@rules_flutter//flutter:build_number=128 --test_env=EXPECTED_BUILD_NUMBER=128
+    min_tests_executed: 1
   - name: a dependency's licence path outside its package is refused
     run: bazel build //escape:escape_app
     expect:

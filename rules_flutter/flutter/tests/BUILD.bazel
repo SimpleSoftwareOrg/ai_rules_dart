@@ -14,6 +14,7 @@ load(":app_module_config_test.bzl", "app_module_config_test_suite")
 load(":apple_objc_deps_test.bzl", "apple_objc_deps_test_suite")
 load(":apple_private_headers_test.bzl", "apple_private_headers_test_suite")
 load(":apple_shared_engine_test.bzl", "apple_shared_engine_test_suite")
+load(":application_info_test.bzl", "application_info_test_suite")
 load(":architecture_fixtures.bzl", "architecture_fixtures")
 load(":artifact_urls_test.bzl", "artifact_urls_test_suite")
 load(":asset_catalog_test.bzl", "asset_catalog_test_suite")
@@ -160,6 +161,8 @@ dart_test(
 )
 
 action_inputs_test_suite(name = "action_inputs_test")
+
+application_info_test_suite(name = "application_info_test")
 
 android_aar_test_suite(name = "android_aar_test")
 

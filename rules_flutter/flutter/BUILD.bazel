@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
 load("//flutter/private:build_settings.bzl", "dart_defines_flag")
 load("//flutter/private:flutter_pub.bzl", "flutter_pub")
 
@@ -50,6 +50,27 @@ alias(
 bool_flag(
     name = "profile",
     build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+# The version of the app: `flutter build --build-name` and `--build-number`.
+# Set, each wins over the application's `build_name` and `build_number` and
+# over the pubspec's `version`. Today they reach `FlutterApplicationInfo.version_file`
+# and the `version.json` of Linux and web bundles only: Android packaging still
+# takes the pubspec's version (#406), and the iOS, macOS and Windows apps do not
+# read it yet (#404). Only the application rules read them, so a new number
+# builds no test again:
+#
+#   bazel build //app --@rules_flutter//flutter:build_number=128
+string_flag(
+    name = "build_name",
+    build_setting_default = "",
+    visibility = ["//visibility:public"],
+)
+
+string_flag(
+    name = "build_number",
+    build_setting_default = "",
     visibility = ["//visibility:public"],
 )
 

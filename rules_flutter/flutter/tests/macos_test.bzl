@@ -254,7 +254,6 @@ def _aotless_application_impl(ctx):
         is_debug = False,
         package_config = dummy,
         native_assets_manifest = None,
-        bundled_code_assets = [],
         bundled_data_assets = depset(),
         apple_privacy_manifests = depset(),
         plugins = [],

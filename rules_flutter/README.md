@@ -1597,7 +1597,7 @@ flutter_application(
 | `pubspec_srcs` | The files the pubspec names: assets, fonts, shaders, and `l10n.yaml` with the files it names. A named file that is not listed fails the build, naming it. |
 | `pub_packages` | Packages of the lock (a `flutter_pub_packages` target) for the package config the bundle reads: `@<hub>//packages:main`, those the project's regular dependencies reach, or `@<hub>//packages`, every one, dev dependencies too, as `pub get` writes it. By default the `packages:main` of the `flutter.pub` hub whose lock is in the target's package, or else in the nearest enclosing package (a pub workspace member), or else of the hub the first of `deps` from one belongs to. Hubs declared with the same `lock` (an iOS plugin mode's twin) give the first one's; a package holding two different locks leaves it to the first dependency. |
 | `asset_transformers` | The executables run for the pubspec's asset `transformers`, each mapped to the package name the pubspec gives: `{":binary": "package"}`. |
-| `build_name`, `build_number` | `--build-name` and `--build-number`; by default the pubspec's `version`. They reach `version.json`. |
+| `build_name`, `build_number` | `--build-name` and `--build-number`; by default the pubspec's `version`. The flags `--@rules_flutter//flutter:build_name` and `build_number` win over them. They reach `version_file` and the `version.json` of Linux and web bundles, not yet the Android, iOS, macOS or Windows packaging. See [App version](#app-version). |
 | `flavor` | The application flavor, e.g. `"dev"` or `"prod"`. Sets `FLUTTER_APP_FLAVOR` and bundles the pubspec's assets for that flavor, as `flutter build --flavor` does. Default `""` (no flavor). |
 | `default_flavor` | Repeats the pubspec's `default-flavor`. Used as the flavor only when `flavor` is unset; an explicit `flavor` wins. rules_flutter does not check it against the pubspec. Default `""`. |
 | `native_deps` | Shared libraries to bundle for `dart:ffi`. |
@@ -2233,17 +2233,60 @@ A Flutter workspace's Dart toolchain is the Dart SDK bundled with its Flutter re
 | `plugins` | `list[struct]` | Plugin metadata, each with `name`, `platforms`, and `implements`. |
 | `transitive_native_libs` | `depset[File]` | Shared libraries from plugins' `native_deps`. |
 
-**`FlutterApplicationInfo`** is carried by `flutter_application` and consumed by the platform rules:
+**`FlutterApplicationInfo`** is carried by `flutter_application` and consumed by the platform rules. A rule of your own can make one too: `aot_strip` is required, and every field added since has the default the table names.
 
 | Field | Type | Description |
 |---|---|---|
 | `aot_output` | `File` or `None` | AOT native code. `None` in debug mode. |
+| `aot_strip` | `bool` | Required. Whether `gen_snapshot` stripped `aot_output` (`--strip`); `False` without one. |
+| `obfuscation_map` | `File` or `None` | The obfuscation map, with `obfuscate` in a profile or release build. |
 | `kernel_dill` | `File` or `None` | The kernel `.dill`. `None` in release mode. |
 | `flutter_assets` | `File` | The `flutter_assets/` tree. |
 | `icu_data` | `File` | `icudtl.dat`. |
 | `native_libs` | `list[File]` | Shared libraries from `native_deps`. |
-| `is_debug` | `bool` | `True` for a debug build. |
-| `native_plugin_registrant` | `File` or `None` | The generated plugin registrant source for desktop platforms. |
+| `mode` | `str` | `"debug"`, `"profile"` or `"release"`. Default: from `is_debug`. |
+| `is_debug` | `bool` | Deprecated: read `mode`. `True` for a debug build. |
+| `flavor` | `str` | The flavor (`flavor`, else `default_flavor`), `""` for none. Default `""`. |
+| `package_name` | `str` | The app's Dart package name. Default `""`. |
+| `version_file` | `File` or `None` | The resolved version (flag, else attribute, else pubspec), as JSON `{"build_name": "1.2.3", "build_number": "4"}`; see [App version](#app-version). Default `None`. |
+| `build_name_override`, `build_number_override` | `str` | What the build was told explicitly: the flag's value, else the attribute's; `""` when neither is set. Not the version: read `version_file`. Default `""`. |
+| `target_os`, `target_cpu` | `str` | The target as Dart's build hooks name it: `android`, `ios`, `linux`, `macos`, `windows`; `arm`, `arm64`, `ia32`, `riscv64`, `x64`. Default `""`. |
+| `debug_info` | `depset[File]` | The split debug info (`split_debug_info`). Default empty. |
+| `package_config` | `File` | The `package_config.json` of the compile. |
+| `native_assets_manifest` | `File` or `None` | The native-assets manifest, bundled as `NativeAssetsManifest.json`. |
+| `bundled_code_assets` | `struct` | `struct(directory, libraries)` on every platform: a directory of build-hook libraries (Android, Linux, Windows), or libraries by name (`dart_code_asset` on macOS and iOS). Default `struct(directory = None, libraries = [])`. |
+| `bundled_data_assets` | `depset[FlutterDataAssetInfo]` | Native Assets `DataAsset`s, bundled under `flutter_assets/packages/<package>/<name>`. |
+| `apple_privacy_manifests` | `depset[File]` | The plugins' `PrivacyInfo.xcprivacy` files. |
+| `plugins` | `list[struct]` | The plugins of the closure, with `name` and `platforms`. |
+| `apple_plugin_libraries`, `linux_plugin_libraries`, `windows_plugin_libraries` | `depset[struct]` | Unstable: only the rules' own macros read them. |
+
+A test, `//docs:readme_providers_test`, checks that this table names exactly the provider's fields.
+
+#### App version
+
+An app's version name and build number are, each, the first one set of:
+
+1. the flags `--@rules_flutter//flutter:build_name` and `--@rules_flutter//flutter:build_number`;
+2. the application's `build_name` and `build_number`;
+3. the `version:` of its pubspec (`1.2.3+4`), read in an action.
+
+What follows this today:
+
+| Output | Follows the flags and attributes |
+|---|---|
+| `FlutterApplicationInfo.version_file` (`bazel build //:app --output_groups=version`) | Yes: the resolved version, an empty text where none says. |
+| `version.json` of Linux and web bundles | Yes, as `flutter build` writes it. |
+| Android APK and bundle | Not yet: the version comes from the pubspec's `version:` (#406). |
+| iOS and macOS `Info.plist` | Not yet: `1.0` (#404). |
+| Windows runner | Not yet: no version (#404). |
+
+So a CI build number set with the flag does not reach an APK or IPA yet. `FlutterApplicationInfo.build_name_override` and `build_number_override` say only what the flag or attribute set; read `version_file` for the version.
+
+Only the application rules (`flutter_application`, `flutter_web_bundle`) read the flags: a test's bundle does not change with them, so a new CI build number runs no `flutter_test` again.
+
+```sh
+bazel build //:app_web --@rules_flutter//flutter:build_number=128
+```
 
 ## The dev loop
 

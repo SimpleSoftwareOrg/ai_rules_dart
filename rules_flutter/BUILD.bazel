@@ -49,3 +49,9 @@ license(
 
 # Exported for the dependency-floor test, which reads the declared minimums.
 exports_files(["MODULE.bazel"])
+
+# Read by //docs:readme_providers_test, which compares its provider tables with the providers.
+exports_files(
+    ["README.md"],
+    visibility = ["//docs:__pkg__"],
+)
