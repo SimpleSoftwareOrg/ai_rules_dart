@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# E35 the analysis phase on main, measured alone: 1,000 libraries (3 files each, 400 tests, 2 binaries; also with the lint
-# aspect) and the 61k-file app (debug and release). Fresh server (plain, then profiled), then BUILD edits on the warm server.
-# Starlark CPU profile (pprof, read by pp.py and go pprof), JSON trace phases, heap after gc, allocation tracker (dump --rules,
-# --skylark_memory) for the 1,000 libraries; aquery counts.
+# E39 the analysis phase AFTER the open fixes: the combined2 set (p/c2.patch = #368 #747 #787/#762 #807 #817 #834 #760-aspect, as
+# measured in run 49476626602) on main 35ee8b369. Starlark CPU profile and trace of 1,000 libraries (fresh, leaf BUILD edit,
+# define change, with lint) and the 61k app (debug, release; fresh and an edit of the most imported package's BUILD), on c2.
+# Plus a census of configurations: in how many configurations each library is analysed, on main and on c2, and what differs.
 export LAB="$HEAD/.optlab" SMOKE_LIMIT=900 SECTION_LIMIT=1100
 . "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ
 export X="--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze" JAR="$RUNNER_TEMP/instr.jar"
@@ -20,22 +20,16 @@ plain() { local n=$1 w=$2 t=$3 i s e v=""; shift 3; cd "$WS/$w"
   say "- $n fresh server, unprofiled: $v s; $(grep -E 'Analyzed' "$OUT/$n.plain.log" | head -1)"; }
 edit() { echo "# edit $RANDOM" >> "$WS/$1/$2"; }
 counts() { (cd "$WS/$1"; say "- $1 actions: $($BZ aquery "${@:3}" --noinclude_commandline --output=summary "$2" 2>/dev/null | grep -E '^[0-9]+ total|^  [A-Za-z]' | sort -t: -k2 -rn | head -14 | paste -sd';' - | tr -s ' ')"); }
+C2="$RUNNER_TEMP/c2"
 check() {
+  git -C "$HEAD" worktree add -q --detach "$C2" HEAD; git -C "$C2" apply "$LAB/p/c2.patch"
   curl -fsSL -o "$JAR" https://repo1.maven.org/maven2/com/google/code/java-allocation-instrumenter/java-allocation-instrumenter/3.3.4/java-allocation-instrumenter-3.3.4.jar
-  go version; ws tiny "$HEAD" --layers 2 --files 2 --tests 2 --bin; one tiny tiny //...; $BZ shutdown
-  ws g "$HEAD" --layers 50 --files 3 --tests 400 --bin; (cd "$WS/g"; last 2 $BZ build --nobuild //...; last 2 $BZ build --nobuild $X //...)
+  go version; ws tiny "$C2" --layers 2 --files 2 --tests 2 --bin; (cd "$WS/tiny"; last 2 $BZ build --nobuild //...; $BZ shutdown)
+  ws g "$C2" --layers 50 --files 3 --tests 400 --bin; (cd "$WS/g"; last 2 $BZ build --nobuild //...; last 2 $BZ build --nobuild $X //...)
+  ws m "$HEAD" --layers 50 --files 3 --tests 400 --bin; (cd "$WS/m"; last 2 $BZ build --nobuild //...)
   [ -e "$HEAD/rules_dart/tools/.bazelversion" ] || cp "$HEAD/rules_dart/.bazelversion" "$HEAD/rules_dart/tools/"
-  (cd "$HEAD/rules_dart/tools"; last 1 bazel --output_base="$RUNNER_TEMP/tooling" run //perf:bench -- generate --profile=app61k --repo="$HEAD" --out="$WS/app"; bazel --output_base="$RUNNER_TEMP/tooling" shutdown)
-  # the BUILD file of the app's most depended-on package: the edit with the largest cone
-  python3 - "$WS/app" > "$OUT/app-leaf.txt" <<'P'
-import collections, os, re, sys
-root = sys.argv[1]; c = collections.Counter(); pk = []
-for d, _, fs in os.walk(root):
-    if "BUILD.bazel" in fs and "/bazel-" not in d: pk.append(os.path.relpath(d, root))
-for p in pk:
-    for m in set(re.findall(r'"//([^:"]+)', open(os.path.join(root, p, "BUILD.bazel")).read())): c[m] += 1
-print(c.most_common(1)[0][0] + "/BUILD.bazel")
-P
+  (cd "$HEAD/rules_dart/tools"; last 1 bazel --output_base="$RUNNER_TEMP/tooling" run //perf:bench -- generate --profile=app61k --repo="$C2" --out="$WS/app"; bazel --output_base="$RUNNER_TEMP/tooling" shutdown)
+  echo pkgs/api_models/BUILD.bazel > "$OUT/app-leaf.txt"; ls "$WS/app/pkgs/api_models/BUILD.bazel"
   cat "$OUT/app-leaf.txt"; (cd "$WS/app"; last 2 $BZ build --nobuild -c dbg //app:app; last 2 $BZ build --nobuild //app:app); }
 libs() {
   plain g-fresh g //...
@@ -56,6 +50,13 @@ app() { local leaf; leaf=$(cat "$OUT/app-leaf.txt")
   (cd "$WS/app"; $BZ shutdown); one app-rel-fresh app //app:app
   edit app "$leaf"; one app-rel-leaf-build-edit app //app:app
   counts app //app:app -c dbg; counts app //app:app; (cd "$WS/app"; $BZ shutdown); }
+# census WS QUERY GREP: the configurations a target is analysed in, and how they differ
+census() { cd "$WS/$1"; $BZ cquery "$2" --output=label 2>/dev/null > "$OUT/cq-$1.txt" || true
+  say "- $1: $(wc -l < "$OUT/cq-$1.txt") configured targets in $2; configurations per kind: $(grep -oE '\(([0-9a-f]+|null)\)$' "$OUT/cq-$1.txt" | sort | uniq -c | sort -rn | head -8 | paste -sd' ' -)"
+  grep -E "$3" "$OUT/cq-$1.txt" | head -8 | tee -a "$GITHUB_STEP_SUMMARY"
+  local hs; hs=$(grep -E "$3" "$OUT/cq-$1.txt" | grep -oE '\([0-9a-f]+\)$' | tr -d '()' | sort -u | head -4 | tr '\n' ' ')
+  { echo '```'; $BZ config $hs 2>&1 | head -60; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"; $BZ shutdown; }
+configs() { census m 'deps(//...)' '^//l0/p0_0:p0_0 '; census g 'deps(//...)' '^//l0/p0_0:p0_0 '; census app 'deps(//app:app)' '^//pkgs/api_models:api_models '; }
 tracked() { cd "$WS/g"; local T=(bazel --output_user_root="$RUNNER_TEMP/bz" --output_base="$RUNNER_TEMP/ob-track" --host_jvm_args=-javaagent:"$JAR" --host_jvm_args=-DRULE_MEMORY_TRACKER=1)
   last 1 "${T[@]}" build --nobuild //...; say "- g with the tracker: heap after gc $("${T[@]}" info used-heap-size-after-gc 2>/dev/null)"
   "${T[@]}" dump --rules > "$OUT/rules_g.txt" 2>&1 || true; { echo "#### dump --rules, g"; echo '```'; head -45 "$OUT/rules_g.txt"; echo '```'; } | say
@@ -65,5 +66,5 @@ smoke check
 section libs libs
 section app app
 section lint lint
-section tracked tracked
+section configs configs
 finish
