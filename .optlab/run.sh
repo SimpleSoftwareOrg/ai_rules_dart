@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# L5 dev-extgen (dev-parity round 7): a GENERATED Dart source in an external module (extgen_ws.py) in the flutter_dev dev loop.
 # L5 dev-parity: does flutter_dev's dev loop run what Bazel built? Flutter 3.47.7, main's rules ($BASE).
 # W = e2e/stock_dev_loop (loop_ws.py + webdbg_ws.py + devpar_ws.py): app_flutter with main = lib/main_dev.dart, flavor "dev",
 #     defines (one with a comma) + defines_files, a dev-only flavored asset; web_js with the same main/defines + web_defines.
@@ -16,26 +17,15 @@ export H="$RUNNER_TEMP/hooks" D="$O/dev"
 
 setup() { # in the background from the start; the stock sections wait for $T/setup.rc
   local t=$SECONDS
-  python3 -m pip install -q playwright > "$T/pip.log" 2>&1 || { tail -20 "$T/pip.log"; return 1; }
-  python3 -m playwright install --with-deps chromium > "$T/pw.log" 2>&1 || { tail -20 "$T/pw.log"; return 1; }
-  sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb imagemagick > "$T/apt.log" 2>&1 || { tail -20 "$T/apt.log"; return 1; }
-  echo "playwright: $((SECONDS - t)) s"; t=$SECONDS
+  sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb > "$T/apt.log" 2>&1 || { tail -20 "$T/apt.log"; return 1; }
+  echo "apt: $((SECONDS - t)) s"; t=$SECONDS
   git clone -q --depth 1 -b 3.47.7 https://github.com/flutter/flutter.git "$F" || return 1
   flutter config --no-analytics > /dev/null 2>&1 || true; flutter --disable-analytics > /dev/null 2>&1 || true
-  flutter --version 2>&1 | tail -3; flutter precache --web --linux > /dev/null 2>&1 || true; echo "Flutter: $((SECONDS - t)) s"
-  rm -rf "$ST"; mkdir -p "$ST"; (cd "$W" && tar --exclude='./bazel-*' -cf - .) | (cd "$ST" && tar xf -)
-  cd "$ST"; flutter pub get > "$T/pubget.log" 2>&1 || { tail -30 "$T/pubget.log"; return 1; }; tail -2 "$T/pubget.log"
+  flutter --version 2>&1 | tail -3; flutter precache --linux > /dev/null 2>&1 || true; echo "Flutter: $((SECONDS - t)) s"
 }
 wait_setup() {
   local i; for i in $(seq 1 600); do [ -e "$T/setup.rc" ] && break; sleep 2; done
   cat "$T/setup.log"; [ "$(cat "$T/setup.rc" 2> /dev/null)" = 0 ] || { echo "setup failed"; return 1; }
-}
-check() {
-  for f in loop_ws webdbg_ws devpar_ws hooks_ws devprobe; do python3 -m py_compile "$L/$f.py"; done
-  python3 "$L/loop_ws.py" "$W" "$BASE"; python3 "$L/webdbg_ws.py" "$W" > /dev/null; python3 "$L/devpar_ws.py" "$W"
-  python3 "$L/hooks_ws.py" "$H" "$BASE"
-  (set +e; setup > "$T/setup.log" 2>&1; echo $? > "$T/setup.rc") &
-  cd "$W"; last 3 bazel build -c dbg --nobuild //:app_linux @rules_flutter//tools/flutter_dev
 }
 xvfb() { pgrep Xvfb > /dev/null || { (Xvfb :99 -screen 0 1280x800x24 > "$T/xvfb.log" 2>&1 &); sleep 2; }; export DISPLAY=:99; }
 exe_of() { # TARGET: the desktop executable named like the target among its outputs
@@ -44,98 +34,46 @@ exe_of() { # TARGET: the desktop executable named like the target among its outp
     if [ -d "$f" ] && [ -x "$f/$n" ]; then echo "$PWD/$f/$n"; return 0; fi
   done; bazel cquery -c dbg --output=files "$1" 2> /dev/null | head -20; return 1
 }
-w_bazel() { # the truth: the Bazel-built debug Linux app run as it is, and the debug web_js bundle
-  cd "$W"; local t=$SECONDS
-  last 5 bazel build -c dbg //:app_linux //:web_js; echo "bazel build -c dbg //:app_linux //:web_js: $((SECONDS - t)) s" | say
-  local d; d=$(bazel cquery -c dbg --output=files //:web_js 2> /dev/null | while read -r f; do if [ -f "$f/index.html" ]; then echo "$f"; fi; done | head -1) || true
-  rm -rf "$B/web-js"; cp -rL "$d" "$B/web-js"; ls "$B/web-js" | head -20
-  grep -o '<meta name="rdf-web"[^>]*>' "$B/web-js/index.html" || true
-  local x; x=$(exe_of //:app_linux); echo "exe: $x"; wait_setup > /dev/null; xvfb
-  python3 "$L/devprobe.py" "$D" bazel-linux exe "$x"
+check() {
+  for f in loop_ws webdbg_ws devpar_ws extgen_ws devprobe; do python3 -m py_compile "$L/$f.py"; done
+  python3 "$L/loop_ws.py" "$W" "$BASE"; python3 "$L/webdbg_ws.py" "$W" > /dev/null; python3 "$L/devpar_ws.py" "$W" > /dev/null
+  python3 "$L/extgen_ws.py" "$W" "$RUNNER_TEMP/extgen"
+  (set +e; setup > "$T/setup.log" 2>&1; echo $? > "$T/setup.rc") &
+  cd "$W"; last 3 bazel build -c dbg --nobuild //:app_linux @rules_flutter//tools/flutter_dev
 }
-w_static_web() { wait_setup; python3 "$L/devprobe.py" "$D" bazel-web-js static "$B/web-js"; }
 FD=(bazel run @rules_flutter//tools/flutter_dev -- run)
-EDITS=("packages/counter_lib/lib/counter_lib.dart:'lib0':'lib1'")
-w_dev_desk() {
+x_bazel() { # the truth: the Bazel-built debug Linux app with the external generated source
+  cd "$W"; local t=$SECONDS
+  last 5 bazel build -c dbg //:app_linux; echo "bazel build -c dbg //:app_linux: $((SECONDS - t)) s" | say
+  local x; x=$(exe_of //:app_linux); echo "exe: $x"; wait_setup > /dev/null; xvfb
+  python3 "$L/devprobe.py" "$D" bazel-linux-extgen exe "$x"
+}
+x_dev() { # flutter_dev's dev loop of the same target: launch (Bazel kernel), its own restart, R
   wait_setup; xvfb; cd "$W"
-  python3 "$L/devprobe.py" "$D" fdev-linux desk "$W" "${EDITS[@]}" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
-  python3 -c "import json,sys; d=json.load(open(sys.argv[1])); [print(p['name'], p['rootUri'][:150]) for p in d['packages'] if p['name'] in ('counter','counter_lib','counter_plugin')]" "$W/.dart_tool/package_config.json" || true
-}
-w_dev_desk_appedit() { # an edit of the file that reads FLUTTER_APP_FLAVOR itself, then `r`
-  wait_setup; xvfb; cd "$W"
-  python3 "$L/devprobe.py" "$D" fdev-linux-appedit desk "$W" "lib/diag.dart:String flavorAsset = '?';:String flavorAsset = '?'; // edited" -- \
-    "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
-}
-w_dev_web() {
-  wait_setup; cd "$W"
-  python3 "$L/devprobe.py" "$D" fdev-web web "$W" "${EDITS[@]}" -- "${FD[@]}" --bazel-target=//:app_flutter --bazel-flutter="$F" \
-    -d web-server --web-port 8302 --web-hostname 127.0.0.1
-}
-w_dev_web_target() { # the web app's own target, whose main, defines and web_defines differ from app_flutter's
-  wait_setup; cd "$W"
-  python3 "$L/devprobe.py" "$D" fdev-web-webjs web "$W" -- "${FD[@]}" --bazel-target=//:web_js --bazel-flutter="$F" \
-    -d web-server --web-port 8303 --web-hostname 127.0.0.1
-}
-STOCK=(-t lib/main_dev.dart --dart-define=RDF_DEF=attr --dart-define=RDF_COMMA=a,b --dart-define-from-file=defs.json)
-w_stock_desk() {
-  wait_setup; xvfb; cd "$ST"
-  python3 "$L/devprobe.py" "$D" stock-linux-flavor desk "$ST" "${EDITS[@]}" -- flutter run -d linux --flavor dev "${STOCK[@]}"
-}
-w_stock_web() {
-  wait_setup; cd "$ST"
-  python3 "$L/devprobe.py" "$D" stock-web-flavor web "$ST" "${EDITS[@]}" -- flutter run -d web-server --web-port 8304 \
-    --web-hostname 127.0.0.1 --flavor dev "${STOCK[@]}"
-}
-h_bazel() {
-  cd "$H"; local t=$SECONDS
-  last 5 bazel build -c dbg //:app_linux @rules_flutter//tools/flutter_dev; echo "hooks: bazel build -c dbg //:app_linux: $((SECONDS - t)) s" | say
-  local x; x=$(exe_of //:app_linux); echo "exe: $x"; ls -la "$(dirname "$x")" "$(dirname "$x")/lib" 2> /dev/null | head -30; wait_setup > /dev/null; xvfb
-  python3 "$L/devprobe.py" "$D" hooks-bazel-linux exe "$x"
-  find "$(dirname "$x")" -name NativeAssetsManifest.json -exec cat {} \; 2> /dev/null | head -c 1500 || true
-}
-h_dev() {
-  wait_setup; xvfb; cd "$H"
-  python3 "$L/devprobe.py" "$D" hooks-fdev-linux desk "$H" "native_add/lib/native_add.dart:'na0':'na1'" -- "${FD[@]}" \
-    --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
-  ls -la "$H/.dart_tool" "$H/build" 2> /dev/null | head -30 || true
-  find "$H/build" "$H/.dart_tool" -name 'NativeAssetsManifest.json' -o -name '*.so' 2> /dev/null | head -20 || true
-  python3 -c "import json,sys; d=json.load(open(sys.argv[1])); [print(p['name'], p['rootUri'][:170]) for p in d['packages'] if p['name'] in ('build_hooks','native_add','native_link','sqlite3')]" "$H/.dart_tool/package_config.json" || true
+  python3 "$L/devprobe.py" "$D" fdev-linux-extgen desk "$W" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
+  echo "== package config entry of extgen (flutter_dev)"
+  python3 -c "import json,sys; d=json.load(open(sys.argv[1])); [print(p['name'], p['rootUri']) for p in d['packages'] if p['name'] in ('extgen','counter_lib')]" "$W/.dart_tool/package_config.json" || true
+  local ob; ob=$(bazel info output_base 2> /dev/null); echo "== $ob/external/extgen+/lib:"; ls -la "$ob/external/extgen+/lib" 2>&1 || true
+  echo "== gen.dart outputs:"; find -L bazel-out/ -path '*extgen+/lib/gen.dart' 2> /dev/null | head || true
+  echo "== links flutter_dev made:"; cat "$W/.dart_tool/flutter_dev/state.json" 2> /dev/null | head -20 || true
+  ls -la "$W/external" 2>&1 | head -5 || true
 }
 summary() {
   python3 - "$D" <<'Q' | say
 import json, glob, os, sys
 print("| run | phase | rdf lines |\n|---|---|---|")
 for f in sorted(glob.glob(f"{sys.argv[1]}/*.json")):
-    d = json.load(open(f)); extra = {k: d.get(k) for k in ("rc", "auto_restart", "reload_seen", "restart_seen", "index_rdf_web", "error", "alive_after_25s") if k in d}
-    print(f"| {d['name']} | flags | {json.dumps(extra)[:400]} |")
+    d = json.load(open(f)); extra = {k: d.get(k) for k in ("rc", "launched", "auto_restart", "restart_seen", "error", "alive_after_25s", "flutter_dev_lines") if k in d}
+    print(f"| {d['name']} | flags | {json.dumps(extra)[:1500]} |")
     for ph, lines in d["phases"].items():
         u = list(dict.fromkeys(l.replace("console ", "") for l in lines))
         print(f"| {d['name']} | {ph} | {'<br>'.join(x[:330] for x in u[-4:])} |")
 Q
 }
 
-# The analyzer (what an IDE shows) on the package config flutter_dev writes, after a new file in a path package.
-addfile() { # DIR FILE: a new file in a path package, imported and used by FILE
-  printf "String extraMark() => 'x1';\n" > "$1/lib/extra.dart"
-}
-r6_h() { wait_setup; cd "$H"
-  bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app_linux --bazel-flutter="$F" > "$D/h-ide1.log" 2>&1 || { tail -30 "$D/h-ide1.log"; return 1; }
-  addfile native_add
-  sed -i "s#import 'package:native_add/native_add.dart';#import 'package:native_add/native_add.dart';\nimport 'package:native_add/extra.dart' as extra;#; s#line = 'mark=\${naMark()}#line = 'extra=\${extra.extraMark()} mark=\${naMark()}#" lib/main.dart
-  echo "== hub path package, analyze before flutter_dev runs again"; flutter analyze --no-pub lib/main.dart 2>&1 | tail -8 || true
-  bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app_linux --bazel-flutter="$F" > "$D/h-ide2.log" 2>&1 || true
-  echo "== hub path package, analyze after flutter_dev ide again"; flutter analyze --no-pub lib/main.dart 2>&1 | tail -8 || true
-}
-r6_w() { wait_setup; cd "$W"
-  bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app_linux --bazel-flutter="$F" > "$D/w-ide1.log" 2>&1 || { tail -30 "$D/w-ide1.log"; return 1; }
-  addfile packages/counter_lib
-  sed -i "s#import 'package:flutter/services.dart';#import 'package:counter_lib/extra.dart' as extra;\nimport 'package:flutter/services.dart';#; s#'buildName=\$_buildName#'extra=\${extra.extraMark()} buildName=\$_buildName#" lib/diag.dart
-  grep -n extra lib/diag.dart
-  echo "== workspace package, analyze"; flutter analyze --no-pub lib/diag.dart 2>&1 | tail -8 || true
-}
-
 smoke check
-SECTION_LIMIT=600 section han r6_h
-SECTION_LIMIT=420 section wan r6_w
-(cd "$W" && bazel shutdown) || true; (cd "$H" && bazel shutdown) || true
+SECTION_LIMIT=900 section xb x_bazel
+SECTION_LIMIT=600 section xd x_dev
+section sum summary
+(cd "$W" && bazel shutdown) || true
 finish
