@@ -6,6 +6,9 @@
 # per dex, the android.* ones, their API level and use as super type / interface, set differences against S.
 # Then an x86_64 emulator of Android 7.0 (API 24): for A and C (and S) the ART class status of the installed odex (oatdump:
 # how many classes are left to verify at run time), and the cold start (`am start -W -S`, TotalTime) in alternating blocks.
+# Round 2 (round 1: C made no stubs, so the hypothesis is false): B = A + stock's classes5.dex (its 777 global synthetics:
+# 769 android.* stubs, RecordTag, DesugarVarHandle ...) as classes3.dex; A2 = A re-aligned and re-signed the same way. API 24:
+# class status of A2 and B, then 3 alternating blocks of 5 cold starts each.
 set -uo pipefail
 . "$HEAD/.optlab/sections.sh"
 L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O"
@@ -44,6 +47,30 @@ classes() {
   "$BT/aapt2" dump badging "$O/S.apk" | grep -E "^package|launchable|sdkVersion" || true
 }
 
+mkb() { # A2 and B: same zip writer, alignment and key
+  local KS="$RUNNER_TEMP/lab.keystore" d="$RUNNER_TEMP/mk"; mkdir -p "$d"
+  keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias lab -dname "CN=Lab" -keyalg RSA -keysize 2048 -validity 1000 > /dev/null 2>&1
+  unzip -p "$O/S.apk" classes5.dex > "$d/stubs.dex"
+  python3 - "$O/A.apk" "$d/stubs.dex" "$d/A2u.apk" "$d/Bu.apk" <<'Q'
+import sys, zipfile
+src, stubs, a2, b = sys.argv[1:]
+z = zipfile.ZipFile(src)
+dexes = [n for n in z.namelist() if n.endswith(".dex")]
+for out, extra in ((a2, None), (b, stubs)):
+    with zipfile.ZipFile(out, "w") as w:
+        for i in z.infolist():
+            if i.filename.startswith("META-INF/"): continue
+            w.writestr(i, z.read(i.filename), compress_type=i.compress_type)
+        if extra:
+            w.writestr(zipfile.ZipInfo(f"classes{len(dexes) + 1}.dex"), open(extra, "rb").read(), compress_type=zipfile.ZIP_DEFLATED)
+print("dex files of A:", dexes)
+Q
+  local v; for v in A2 B; do
+    "$BT/zipalign" -f -P 16 4 "$d/${v}u.apk" "$O/$v.apk"
+    "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android "$O/$v.apk"
+    "$BT/apksigner" verify "$O/$v.apk"; unzip -l "$O/$v.apk" | grep '\.dex'
+  done
+}
 boot() {
   local img="system-images;android-$API;default;x86_64" t=$SECONDS
   sudo chmod 666 /dev/kvm
@@ -86,7 +113,7 @@ oat() { # TAG: class statuses of the installed odex
 launches() { # TAG N: cold starts
   local pkg act i; pkg=$(pkg_of "$O/$1.apk"); act=$(act_of "$O/$1.apk")
   for i in $(seq "$2"); do
-    "$ADB" logcat -c; sleep 1
+    "$ADB" logcat -c || true; sleep 1
     local tt; tt=$("$ADB" shell am start -W -S -n "$pkg/$act" | tr -d '\r' | sed -n 's/^TotalTime: //p')
     echo "$1 $tt" | tee -a "$O/starts.txt"; sleep 4
   done
@@ -95,10 +122,9 @@ launches() { # TAG N: cold starts
 }
 emu() {
   boot
-  local v; for v in A C S; do [ -f "$O/$v.apk" ] || continue; install "$v" && oat "$v"; done
+  local v; for v in A2 B; do install "$v" && oat "$v"; done
   # warm-up of the device, then alternating blocks of 5 cold starts (a block per install; the odex is rebuilt each time)
-  local r; for r in 1 2 3; do for v in A C; do [ -f "$O/$v.apk" ] || continue; install "$v" && launches "$v" 5; done; done
-  [ -f "$O/S.apk" ] && install S && launches S 5
+  local r; for r in 1 2 3; do for v in A2 B; do install "$v" && launches "$v" 5; done; done
   python3 - "$O/starts.txt" <<'Q'
 import collections, statistics, sys
 d = collections.defaultdict(list)
@@ -113,8 +139,7 @@ Q
 
 smoke check
 section a_build a_build
-section c_build c_build
 section s_build s_build
-section classes classes s_build
-section emu emu a_build
+section mkb mkb a_build s_build
+section emu emu mkb
 finish

@@ -213,7 +213,7 @@ def _needs_platform(v):
     # dexing transform has it: below API 24 or with core library desugaring. Without it D8 does not
     # see newer platform types (ExecutorService as AutoCloseable since API 34) and writes no helper
     # classes for them. Checked against the stock build's own intermediate dex: equal bytes.
-    return True  # optlab d8-stubs: AGP 9.3's dexing transform hypothesis (android.jar always)
+    return int(v["min_sdk"]) < 24 or bool(v.get("core_library_desugaring"))
 
 def _reached(model, v):
     """The (project, variant) pairs an app variant builds, in a stable order."""
