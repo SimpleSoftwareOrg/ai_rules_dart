@@ -1,0 +1,375 @@
+diff --git a/rules_dart/dart/private/dart_analyze_summary_fallback.bzl b/rules_dart/dart/private/dart_analyze_summary_fallback.bzl
+index 7fad31565..70786ec19 100644
+--- a/rules_dart/dart/private/dart_analyze_summary_fallback.bzl
++++ b/rules_dart/dart/private/dart_analyze_summary_fallback.bzl
+@@ -58,6 +58,10 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
+     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
+     launch = aot_tool_launch(ctx, "_summary_tool", dart_sdk_info, dart_sdk_info.analyze_files)
+     stamp = ctx.actions.declare_file(name + ".analyzed")
++
++    # The summaries none of whose libraries the analyzer read: Bazel does not
++    # check the target again when only such a one changes.
++    unused_inputs = ctx.actions.declare_file(name + ".analyzed.unused_inputs")
+     staged = layout_directory(ctx, layout, "analyze")
+     args = ctx.actions.args()
+     args.use_param_file("@%s", use_always = True)
+@@ -66,6 +70,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
+     args.add("--sdk", sdk_root_path(dart_sdk_info))
+     add_layout_args(args, staged)
+     args.add("--stamp", stamp)
++    args.add("--unused-inputs-out", unused_inputs)
+     args.add("--fatal-infos")
+     if baseline != None:
+         args.add("--baseline", baseline)
+@@ -89,7 +94,8 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
+             direct = launch.inputs,
+             transitive = [dart_sdk_info.runtime_files],
+         ),
+-        outputs = [stamp, staged.dir],
++        outputs = [stamp, staged.dir, unused_inputs],
++        unused_inputs_list = unused_inputs,
+         mnemonic = mnemonic,
+         progress_message = "Analyzing Dart sources of %{label} against summaries",
+         env = writable_home_env(dart_sdk_info.dart, stamp),
+diff --git a/rules_dart/dart/private/tools/analysis_cache.dart b/rules_dart/dart/private/tools/analysis_cache.dart
+index 8d747b1e2..b5690a1b2 100644
+--- a/rules_dart/dart/private/tools/analysis_cache.dart
++++ b/rules_dart/dart/private/tools/analysis_cache.dart
+@@ -375,6 +375,9 @@ final class SaltedByteStore implements ByteStore {
+   /// Entries [get] found.
+   int hits = 0;
+ 
++  /// Those of them made from more than one file's bytes.
++  int resultHits = 0;
++
+   /// Entries [get] did not find, or was not allowed to return.
+   int misses = 0;
+ 
+@@ -419,6 +422,7 @@ final class SaltedByteStore implements ByteStore {
+       misses++;
+     } else {
+       hits++;
++      if (!key.endsWith(_unlinkedSuffix)) resultHits++;
+       if (checksRequirements(key)) sawRequirements?.call(key, value);
+     }
+     return value;
+@@ -764,6 +768,35 @@ final class SummaryRecords {
+   }
+ }
+ 
++/// The URIs of the libraries the analyze requests of each salt read, the most
++/// recent salts only: a request given entries of earlier ones of its salt read
++/// what they did.
++final class LibrariesRead {
++  static const int _maxSalts = 512;
++
++  final Map<String, Set<String>> _bySalt = {};
++
++  /// What requests with [salt] read so far, to add to.
++  ///
++  /// A salt seen for the first time since its set was dropped has entries
++  /// nothing here accounts for, so a dropped salt is remembered as unknown.
++  Set<String> of(String salt) {
++    final Set<String> read =
++        _bySalt.remove(salt) ?? (_dropped.contains(salt) ? {'*'} : {});
++    _bySalt[salt] = read;
++    while (_bySalt.length > _maxSalts) {
++      final String oldest = _bySalt.keys.first;
++      _bySalt.remove(oldest);
++      _dropped.add(oldest);
++    }
++    return read;
++  }
++
++  final Set<String> _dropped = {};
++
++  void clear() => _bySalt.clear();
++}
++
+ /// What a worker keeps between requests, and how it checks itself.
+ final class AnalysisCache {
+   AnalysisCache({
+@@ -791,6 +824,9 @@ final class AnalysisCache {
+   /// The unused-inputs lists of summary requests that linked from source.
+   final SummarizeMemo summarizeMemo = SummarizeMemo();
+ 
++  /// The libraries analyze requests read.
++  final LibrariesRead librariesRead = LibrariesRead();
++
+   /// Whether every cached request is checked against an uncached run.
+   final bool verify;
+ 
+@@ -802,6 +838,7 @@ final class AnalysisCache {
+   Future<void> clear() async {
+     store.clear();
+     summarizeMemo.clear();
++    librariesRead.clear();
+     summaryRecords.clear();
+     await sessions?.close();
+   }
+diff --git a/rules_dart/dart/private/tools/analysis_cache_test.dart b/rules_dart/dart/private/tools/analysis_cache_test.dart
+index 1b38dc6c5..b7ac125d4 100644
+--- a/rules_dart/dart/private/tools/analysis_cache_test.dart
++++ b/rules_dart/dart/private/tools/analysis_cache_test.dart
+@@ -333,6 +333,122 @@ void main() {
+     expect(cached.printed, contains('undefined_function'));
+   });
+ 
++  group('analyze --unused-inputs-out', () {
++    /// Writes base, mid (which extends it) and other, with [base] as base's
++    /// source, and returns their summaries.
++    Future<List<String>> summaries(String base) async {
++      String sum(String name) => p.join(tmp.path, name, '$name.sum');
++      final sources = <String, (String, List<String>)>{
++        'base': (base, const []),
++        'mid': (
++          "import 'package:base/x.dart';\nclass Mid extends Base {}\n",
++          const ['base'],
++        ),
++        'other': ('int o() => 1;\n', const []),
++      };
++      for (final MapEntry(key: String name, value: (String text, deps))
++          in sources.entries) {
++        final _Run r = await run(
++          summarizeArgs(
++            name,
++            {'x.dart': text},
++            summaries: [for (final d in deps) sum(d)],
++            deps: deps,
++          ),
++        );
++        expect(r.code, 0, reason: r.printed);
++      }
++      return [for (final String name in sources.keys) sum(name)];
++    }
++
++    const base = 'class Base { int f() => 1; }\n';
++    final user = <String, String>{
++      'u.dart': "import 'package:mid/x.dart';\nint use() => Mid().f();\n",
++      'v.dart': 'int v() => 1;\n',
++    };
++    List<String> args(
++      String name,
++      Map<String, String> files,
++      List<String> sums,
++    ) => [
++      ...analyzeArgs(
++        name,
++        files,
++        summaries: sums,
++        deps: ['base', 'mid', 'other'],
++      ),
++      '--unused-inputs-out',
++      p.join(tmp.path, '$name.analyzed.unused'),
++    ];
++    List<String> unused(_Run r) => [
++      for (final String line
++          in utf8
++              .decode(r.files.values.last!)
++              .split('\n')
++              .where((l) => l.isNotEmpty))
++        p.basename(line),
++    ];
++
++    test('lists the summary no library of was read', () async {
++      final List<String> sums = await summaries(base);
++      final _Run r = await run(args('list', user, sums));
++      expect(r.code, 0, reason: r.printed);
++      expect(unused(r), ['other.sum']);
++    });
++
++    test('names what results from the store had read', () async {
++      final cache = AnalysisCache(maxBytes: 256 << 20);
++      final List<String> sums = await summaries(base);
++      expect(unused(await run(args('kept', user, sums), cache: cache)), [
++        'other.sum',
++      ]);
++      // u.dart, the only one to read mid and base, is not resolved again.
++      final _Run r = await run(
++        args('kept', {...user, 'v.dart': 'int v() => 2;\n'}, sums),
++        cache: cache,
++      );
++      expect(unused(r), ['other.sum']);
++      // A listed summary changed no result; one not listed may.
++      final _Run broken = await run(
++        args(
++          'kept',
++          user,
++          await summaries("class Base { String f() => ''; }\n"),
++        ),
++        cache: cache,
++      );
++      expect(broken.code, isNot(0));
++      expect(unused(broken), ['other.sum']);
++    });
++
++    test('is empty for results another worker stored', () async {
++      final dir = Directory(p.join(tmp.path, 'unused_disk'))..createSync();
++      AnalysisCache open() => AnalysisCache(
++        maxBytes: 256 << 20,
++        disk: DiskTier(dir.path, maxBytes: 64 << 20),
++      );
++      final List<String> sums = await summaries(base);
++      final AnalysisCache first = open();
++      expect(unused(await run(args('disk', user, sums), cache: first)), [
++        'other.sum',
++      ]);
++      await first.store.disk!.flush();
++      final _Run r = await run(args('disk', user, sums), cache: open());
++      expect(r.code, 0, reason: r.printed);
++      expect(unused(r), isEmpty);
++    });
++
++    test('is empty while an import has no library', () async {
++      final List<String> sums = await summaries(base);
++      final _Run doc = await run(
++        args('docs', {
++          'u.dart': "/// @docImport 'package:other/missing.dart';\nlibrary;\n",
++        }, sums),
++      );
++      expect(unused(doc), isEmpty);
++    });
++  });
++
+   test(
+     'a summary after a body edit reuses the linked bundles and the unused list',
+     () async {
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 7225b38af..76338e7f6 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -44,7 +44,12 @@ import 'package:analyzer/src/dart/analysis/driver.dart';
+ import 'package:analyzer/src/dart/analysis/driver_based_analysis_context.dart';
+ import 'package:analyzer/src/dart/analysis/file_content_cache.dart';
+ import 'package:analyzer/src/dart/analysis/file_state.dart'
+-    show FileKind, FileState, LibraryFileKind, PartIncludeWithFile;
++    show
++        FileKind,
++        FileState,
++        LibraryFileKind,
++        LibraryImportWithFile,
++        PartIncludeWithFile;
+ import 'package:analyzer/src/dart/analysis/library_context.dart'
+     show LibraryContext;
+ import 'package:analyzer/src/dart/analysis/library_graph.dart'
+@@ -424,6 +429,12 @@ Future<int> runSingleRequest(
+   if (args.isEmpty) {
+     return _usageError(errSink, 'a mode is required: `summarize` or `analyze`');
+   }
++  if (args.first == 'analyze') {
++    // Every input counts as used until a request names those that do not.
++    if (_unusedInputsOut(args) case final String unused) {
++      File(unused).writeAsStringSync('');
++    }
++  }
+   if (analysisCache?.sessions case final AnalysisSessions sessions
+       when args.first == 'analyze') {
+     final int? code = await _analyzeInSession(
+@@ -2022,6 +2033,7 @@ Future<int> _analyze(
+   if (prepared == null) return _failed;
+   final String project = prepared.project;
+   final String stamp = prepared.stamp;
++  final String? unusedOut = args.optional('unused-inputs-out');
+   final bool fatalInfos = prepared.fatalInfos;
+   final List<String> explicitSources = prepared.explicitSources;
+   final Set<String>? allowedSrcPaths = prepared.allowedSrcPaths;
+@@ -2076,6 +2088,13 @@ Future<int> _analyze(
+       ? LibraryRequirements(store)
+       : null;
+   store?.sawRequirements = requirements?.sawEntry;
++  // The libraries earlier requests with this salt read, whose entries this one
++  // may be given: with those, what it would have read itself.
++  final Set<String>? readBefore = store == null
++      ? null
++      : cache.cache!.librariesRead.of(store.salt);
++  // A session's later requests read libraries nothing records.
++  if (keep != null || fine) readBefore?.add(_unrecorded);
+   final AnalysisContextCollectionImpl collection = _openAnalyzeCollection(
+     boundedProvider: boundedProvider,
+     project: project,
+@@ -2119,6 +2138,7 @@ Future<int> _analyze(
+       }
+     } on LinkFailure {
+       // Thrown again, and reported, when a library that needs it is analyzed.
++      readBefore?.add(_unrecorded);
+       _replaceLibraryContext(context.driver);
+     }
+     requirements
+@@ -2146,6 +2166,20 @@ Future<int> _analyze(
+         ..fact('puts', store.puts);
+     }
+     if (findings == null) return _failed;
++    if (unusedOut != null && keep == null && findings.complete) {
++      File(unusedOut).writeAsStringSync(
++        await _unusedAnalyzeInputs(
++          context.driver,
++          analyzed,
++          args.all('summary'),
++          boundedProvider,
++          readBefore: store != null && store.resultHits > 0
++              ? (cache.cache!.store.disk == null ? readBefore! : {_unrecorded})
++              : const {},
++        ),
++      );
++      cache.timing?.lap('unused');
++    }
+     // A session answers edits of Dart files for the files it opened with, and
+     // a new analysis context reports what the analyzer threw.
+     if (keep != null &&
+@@ -2175,6 +2209,12 @@ Future<int> _analyze(
+       outSink: outSink,
+     );
+   } finally {
++    readBefore?.addAll([
++      for (final LibraryElementImpl library in _loadedLibraries(
++        collection.contexts.single.driver.libraryContext.elementFactory,
++      ))
++        library.uri.toString(),
++    ]);
+     if (!kept) {
+       await disposeContextCollection(collection);
+       cache.timing?.lap('dispose');
+@@ -2182,6 +2222,43 @@ Future<int> _analyze(
+   }
+ }
+ 
++/// Stands among the libraries requests read for those nothing recorded.
++const _unrecorded = '*';
++
++/// The unused-inputs list of one `analyze` request (see
++/// [unusedSummaryInputs]): the summaries none of whose libraries it read while
++/// it checked [analyzed], nor earlier requests whose results it was given,
++/// which read [readBefore].
++Future<String> _unusedAnalyzeInputs(
++  AnalysisDriver driver,
++  List<String> analyzed,
++  List<String> summaryArgs,
++  fs.ResourceProvider provider, {
++  required Set<String> readBefore,
++}) async {
++  if (readBefore.contains(_unrecorded)) return '';
++  final uris = <String>[];
++  for (final path in analyzed) {
++    if (!path.endsWith('.dart')) continue;
++    final FileState file = driver.fsState.getFileForPath(path);
++    uris.add(file.uri.toString());
++    // A library a later summary may supply.
++    final bool unresolved = file.kind.docLibraryImports.any(
++      (import) =>
++          import.importedLibrarySource == null ||
++          (import is LibraryImportWithFile && !import.importedFile.exists),
++    );
++    if (unresolved) return '';
++  }
++  return await unusedSummaryInputs(
++    driver,
++    uris,
++    summaryArgs,
++    provider,
++    loaded: {...readBefore},
++  );
++}
++
+ /// The salt of an analyze request's store entries (see [requestSalt]); with
+ /// [summaryDigests] false, of the entries the analyzer checks against the
+ /// manifests of the summaries' libraries, which outlive a dependency's edit.
