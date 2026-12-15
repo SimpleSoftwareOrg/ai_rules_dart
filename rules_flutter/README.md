@@ -54,6 +54,10 @@ If `flutter build` works for you, here is what Bazel adds:
 | Windows | MSVC for native builds. From macOS or Linux, a C++ cross-toolchain, debug builds only. |
 | Web | Nothing extra. Compiling Dart to WASM or JavaScript is fully hermetic. |
 
+Which Flutter, Dart, Bazel, Xcode, Android Gradle plugin and JDK versions and which hosts are tested, how long each
+stays supported, and which platforms are stable, beta or experimental:
+[docs/SUPPORT.md](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md) (in the repository, not in the release archive).
+
 ### MODULE.bazel
 
 `ai_rules_flutter` is released from [`SimpleSoftwareOrg/ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart), the repository that holds both modules, together with `ai_rules_dart`, which it builds on. Each module has its own tags and releases: `rules_flutter-v<version>` and `rules_dart-v<version>`. The notes of a `rules_flutter` release carry the block below with the archives' real versions and `integrity` hashes. Take both modules from that release with `archive_override` in your root `MODULE.bazel`; `<version>` is the `rules_flutter` release, `<dart-version>` the `rules_dart` release its notes name:

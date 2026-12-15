@@ -19,4 +19,7 @@ Each module is released on its own tag line (`rules_dart-v<version>`, `rules_flu
 repository, with its own archive, notes and registry entry; [RELEASING.md](RELEASING.md) has the steps and what is
 switched off until the owner turns it on.
 
+[docs/SUPPORT.md](docs/SUPPORT.md) says which versions of Flutter, Dart, Bazel, Xcode and the Android tools, and which
+hosts, are tested, and how long each stays supported.
+
 Both modules are licensed under the Apache License 2.0; see [LICENSE](LICENSE).

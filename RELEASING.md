@@ -547,6 +547,19 @@ must then hold `<tag>/<file>`.
    recorded for the release asset, and puts both `archive_override` blocks in the notes. The registry entry of
    `rules_flutter` needs `ai_rules_dart` at the floor on the registry first.
 
+## A line is added or dropped
+
+[docs/SUPPORT.md](docs/SUPPORT.md) is the promise to users; these steps keep it.
+
+1. **Added** (a new Flutter or Dart patch or line): within 7 days of a stock patch, 14 days of a new stable line. Follow
+   the version bump of `rules_flutter/docs/CHORES.md` or `rules_dart/docs/CHORES.md`, and in the same pull request add
+   the rows of `docs/SUPPORT.md` (the release, its Dart, its state, the Android Gradle plugin range of a new line).
+   `python3 -I docs/support_test.py` (the `support-page-test` hook) fails until the page and the code agree.
+2. **Dropped** (a Flutter line, a Dart version, a Bazel major): only on the owner's word. Remove the rows and the code
+   in one pull request; its `Changelog:` trailer names what goes, so the release note says it.
+3. **At each release**: check the Xcode rows of `docs/SUPPORT.md` against the default Xcode of the hosted
+   `macos-latest` image and the newest stable Xcode, and the date above them.
+
 ## Stop or undo
 
 | Where it is | How to stop | How to undo |

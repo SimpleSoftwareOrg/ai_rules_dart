@@ -1,0 +1,149 @@
+# Support: versions, hosts and how long they stay
+
+Which versions of Flutter, Dart, Bazel, Xcode, the Android Gradle plugin and the tool JDK `ai_rules_dart` and
+`ai_rules_flutter` work with, on which hosts, and for how long. Read this before you choose the rules or plan an
+upgrade. The tables are kept equal to the code by a test, `docs/support_test.py`: a pull request that adds or drops a
+Flutter line, a Dart version, a default or the lowest Bazel fails until this page says the same.
+
+This page is about versions. What the API of the rules promises from one release to the next is a separate policy.
+
+## The three states
+
+Each row of the version tables below has one of three states:
+
+- **tested**: CI builds and tests it, on every pull request or in the nightly, and a release needs those runs green.
+- **listed, not tested**: the rules know it (its checksums are recorded, or nothing refuses it), but no CI job runs
+  it. It is expected to work; a bug report is welcome and is fixed like any other, without a promise of when.
+- **not supported**: it does not work, or nobody checks that it does. The rules may refuse it.
+
+## Policy
+
+- **Flutter**: the newest stable line and the two before it (today 3.50, 3.47 and 3.44). A new patch of a listed line
+  is listed within 7 days of its release, a new stable line within 14 days. An old line goes away only after the
+  owner decides it, and the release that drops it says so in its notes. One line may be held at a patch: then its
+  newer patches are not listed (today 3.44 is held at 3.44.8, the release its users run).
+- **Flutter beta and main channels**: not supported. You can build with one through a custom release
+  (`flutter.version`, see [Flutter SDK versions](../rules_flutter/docs/flutter-sdk-versions.md)), at your own risk.
+- **Dart**: the Dart of each listed Flutter release, and the newest stable Dart. The default of `rules_dart` is the
+  newest listed patch of the newest line, unless the owner says otherwise.
+- **Bazel**: 9.x. Bazel 10 is supported once it is released and CI covers it (issue #533). Bazel 8 and older: no.
+- **Apple**: the Xcode of the CI's hosted macOS image (written on this page at each release) and the newest stable
+  Xcode. The lowest targets are those of the Flutter engine: iOS 15 and macOS 12 for the listed releases.
+- **CocoaPods model**: fixes only, for all of 1.x, with no end date (issue #756).
+- **Other Bazel modules**: the lowest versions in
+  [rules_flutter/docs/dependencies.md](../rules_flutter/docs/dependencies.md#declared-floors). Each one is a floor a
+  consumer can keep; Bazel's version selection picks the highest in the graph.
+
+## Platforms
+
+What you build for, and how much it may change. The same words are used for the API of the rules.
+
+- **stable**: changes only in a major release, with an entry in the upgrade steps.
+- **beta**: may change in a minor release, with a release note. Use it, and expect to change your files sometimes.
+- **experimental**: may change or go away in any release.
+
+| Target | Level |
+|---|---|
+| Dart (`rules_dart`): libraries, binaries, tests, pub, analysis, code generation | stable |
+| Android apps | stable |
+| iOS apps | stable |
+| macOS apps with plain plugins | stable |
+| Web apps | stable |
+| macOS apps with large native packages | beta |
+| Linux apps | beta |
+| Windows apps | beta |
+| `flutter_dev` on iOS and macOS | experimental |
+| Add-to-app (Android AARs, iOS xcframeworks) | experimental |
+
+## Versions
+
+### Flutter
+
+| Line | Release | Its Dart | State | Note |
+|---|---|---|---|---|
+| 3.50 | 3.50.1 | 3.14.0 | tested | the newest stable line; `rules_flutter/e2e/other_line` |
+| 3.47 | 3.47.7 | 3.13.5 | tested | the default |
+| 3.44 | 3.44.8 | 3.12.2 | tested | held at 3.44.8; `rules_flutter/e2e/oldest_line` |
+| 3.41 and older | | | not supported | |
+| beta, main | | | not supported | possible as a custom release (`flutter.version`) |
+
+A workspace that names no version gets the default. Pick another listed release with
+`flutter.toolchain(flutter_version = "...")` in your root `MODULE.bazel`.
+
+### Dart
+
+| Version | State | Note |
+|---|---|---|
+| 3.14.2 | tested | the default of `rules_dart`; every `rules_dart` test |
+| 3.14.1 | listed, not tested | |
+| 3.14.0 | tested | the Dart of Flutter 3.50.1, through `rules_flutter/e2e/other_line` |
+| 3.13.5 | tested | the Dart of Flutter 3.47.7; `rules_dart/e2e/other_sdk` |
+| 3.12.2 | tested | the Dart of Flutter 3.44.8; `rules_dart/e2e/oldest_sdk` |
+| 3.11 and older | not supported | |
+| beta, dev | not supported | |
+
+### Bazel
+
+| Version | State | Note |
+|---|---|---|
+| 9.x at the version in `rules_dart/.bazelversion` and `rules_flutter/.bazelversion` | tested | every CI job |
+| Other 9.x releases, 9.0.0 and newer | listed, not tested | `bazel_compatibility` in both `MODULE.bazel` files |
+| 10 (release candidates) | not supported | the nightly runs the `rules_dart` tests on `last_rc`, never blocking |
+| 8 and older | not supported | Bazel refuses the modules |
+
+### Apple
+
+Checked on 2026-12-15; written again at each release.
+
+| Version | State | Note |
+|---|---|---|
+| Xcode 26.6 | tested | the default Xcode of the hosted `macos-latest` image (`macos-26-arm64`) |
+| Xcode 27.3 | tested | the newest stable Xcode; the repository's self-hosted Mac, which runs `main`'s macOS jobs when it is online |
+| Other Xcode releases | listed, not tested | `rules_apple` and `rules_swift` decide which they accept |
+| Lowest iOS: 15.0 | tested | what the pinned engine is built for (`LC_BUILD_VERSION` of `Flutter.framework`) |
+| Lowest macOS: 12.0 | tested | the same, `FlutterMacOS.framework` |
+
+### Android
+
+The Android Gradle plugin is the one an app's pinned Gradle model names. The tested range of each Flutter line runs
+from the oldest the e2e apps use to the one `flutter create` names. Below the range, down to stock Flutter's own
+floor, it is listed, not tested; below that floor the Flutter Gradle plugin itself refuses the build.
+
+| Flutter line | Android Gradle plugin | State | Note |
+|---|---|---|---|
+| 3.50 | 9.1.1 to 9.3.1 | tested | stock floor: AGP 9.1.1, Kotlin 2.4.10 |
+| 3.47 | 9.1.0 | tested | stock floor: AGP 8.11.1, Kotlin 2.2.20 |
+| 3.44 | 9.0.1 | tested | stock floor: AGP 8.6.0, Kotlin 2.0.0 |
+| Any line, between the stock floor and the tested range | other releases | listed, not tested | |
+
+### Tool JDK
+
+The JDK that runs Bazel's Java tools and the Android tools an app's pin names (R8, the manifest merger, bundletool).
+
+| Tool JDK (`--tool_java_runtime_version`) | State | Note |
+|---|---|---|
+| 25 (`remotejdk_25`) | tested | the setting of the README's `.bazelrc` and of every workspace in this repository |
+| 21 to 24 | listed, not tested | the Android tools are compiled for Java 21 and newer |
+| 20 and older | not supported | `UnsupportedClassVersionError` |
+
+## Hosts
+
+The machine Bazel runs on. Which targets each host can build is in the module READMEs (for example, iOS and macOS
+release builds need a macOS host).
+
+| Host | State | Note |
+|---|---|---|
+| Linux x64 | tested | most CI jobs |
+| macOS arm64 | tested | the macOS jobs |
+| Windows x64 | tested | the `rules_dart` Windows shards and the `rules_flutter` Windows e2e legs |
+| Linux arm64 | listed, not tested | prebuilt tools are released for it |
+| macOS x64 | listed, not tested | prebuilt tools are released for it |
+| Windows arm64 | not supported | no Dart SDK of the tables is recorded for it |
+
+Flutter publishes no Android release compiler (`gen_snapshot` for `android-*-release` and `android-*-profile`) for
+Linux arm64 hosts, so Android release and profile builds need another host, such as Linux x64 or macOS.
+
+## When a version changes
+
+The maintainers' steps are in [RELEASING.md](../RELEASING.md#a-line-is-added-or-dropped): a line is added or dropped
+together with this page, and its release note says so.

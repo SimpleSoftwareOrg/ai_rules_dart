@@ -37,6 +37,9 @@ register_toolchains("@dart_toolchains//:all")
 
 The `repo_name` keeps the `@rules_dart//` labels used throughout these docs working.
 
+Which Dart and Bazel versions and which hosts are tested, and how long each stays supported:
+[docs/SUPPORT.md](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md) (in the repository, not in the release archive).
+
 A `dart.toolchain(...)` request from the root module takes precedence over
 requests from dependencies (rules_dart's included), even when the root's version
 is older; with no root request, the highest requested version is selected.
