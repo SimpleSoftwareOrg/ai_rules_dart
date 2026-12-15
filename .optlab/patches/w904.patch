@@ -1,0 +1,81 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index e20f74e9f..1204173f0 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -172,6 +172,14 @@ Future<void> _runPersistentWorker(List<String> startupArgs) async {
+   _ensureLintRulesRegistered();
+   final flags = [...startupArgs]..remove('--persistent_worker');
+   final bool timing = takeWorkerTiming(flags);
++  flags.removeWhere((String f) {
++    if (!f.startsWith('--optlab-short-root=')) return false;
++    final String v = f.substring('--optlab-short-root='.length);
++    _optlabShortRoot = v == 'pid'
++        ? p.join(Directory.systemTemp.path, 'rda.$pid')
++        : v;
++    return true;
++  });
+   AnalysisCache? analysisCache;
+   String? startupError;
+   try {
+@@ -447,6 +455,61 @@ Future<int> runSingleRequest(
+     );
+     if (code != null) return code;
+   }
++  // Lab: lay an analysis's project out under a short directory, as a
++  // session does, and print the request's paths.
++  if (_optlabShortRoot case final String root
++      when args.first == 'analyze' && args.contains(layoutFlag)) {
++    final int at = args.indexOf('--project');
++    if (at >= 0 && at + 1 < args.length) {
++      final String orig = args[at + 1];
++      final List<String> moved = [...args];
++      moved[at + 1] = p.join(root, p.basename(orig));
++      final out = StringBuffer();
++      final err = StringBuffer();
++      final String from = root;
++      final String to = p.dirname(_absNorm(orig));
++      try {
++        return await _runLaidOut(
++          moved,
++          outSink: out,
++          errSink: err,
++          resourceProvider: resourceProvider,
++          requestInputPaths: requestInputPaths,
++          analysisCache: analysisCache,
++          inputDigests: inputDigests,
++          timing: timing,
++        );
++      } finally {
++        outSink.write(out.toString().replaceAll(from, to));
++        errSink.write(err.toString().replaceAll(from, to));
++      }
++    }
++  }
++  return await _runLaidOut(
++    args,
++    outSink: outSink,
++    errSink: errSink,
++    resourceProvider: resourceProvider,
++    requestInputPaths: requestInputPaths,
++    analysisCache: analysisCache,
++    inputDigests: inputDigests,
++    timing: timing,
++  );
++}
++
++/// Lab: the root an analysis without a session lays its project out under.
++String? _optlabShortRoot;
++
++Future<int> _runLaidOut(
++  List<String> args, {
++  required StringSink outSink,
++  required StringSink errSink,
++  required fs.ResourceProvider resourceProvider,
++  Set<String>? requestInputPaths,
++  AnalysisCache? analysisCache,
++  Map<String, Uint8List> inputDigests = const {},
++  WorkerTiming? timing,
++}) async {
+   // An `analyze` request may name its project by a layout manifest: the
+   // project is built here, before anything reads it, and removed afterwards.
+   final ({List<String> args, String? project}) laidOut;

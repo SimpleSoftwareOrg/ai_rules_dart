@@ -1,0 +1,29 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 752c3be..e20f74e 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -420,6 +420,14 @@ Future<int> runSingleRequest(
+   WorkerTiming? timing,
+ }) async {
+   _ensureLintRulesRegistered();
++  // The store pays per request for every summary the request lists (its
++  // salts and identity hash one line per summary) and gains in proportion to
++  // the request's own files: a request with few of those runs without it.
++  if (analysisCache != null &&
++      inputDigests.keys.where((String k) => !k.endsWith('.sum')).length <
++          storeMinOwnInputs) {
++    analysisCache = null;
++  }
+   _requestCwd = null;
+   _resolvedDirectories.clear();
+   _aliases.clear();
+@@ -465,6 +473,9 @@ Future<int> runSingleRequest(
+   }
+ }
+ 
++/// The fewest inputs other than summaries for which a request uses the store.
++int storeMinOwnInputs = 16;
++
+ /// What a request keeps and measures across requests.
+ typedef _RequestCache = ({
+   AnalysisCache? cache,
