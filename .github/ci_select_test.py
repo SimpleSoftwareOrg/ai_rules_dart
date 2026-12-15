@@ -85,7 +85,13 @@ BREAKING = [
     ("the settings of the Flutter workspace", {"rules_flutter/.bazelrc": add()}, NONE, ALL),
     ("a lock file of an e2e workspace", {"rules_dart/e2e/hello_world/MODULE.bazel.lock": add("\n")}, ["test (ubuntu-latest, shard 18)", "test (windows-latest, shard 21)", "e2e-floor (shard 8)", "quick-b*", "quick-e*"], NONE),
     ("the spec of an e2e workspace", {"rules_dart/e2e/gazelle/e2e.yaml": add()}, ["test (ubuntu-latest, shard 8)", "test (ubuntu-latest, shard 9)", "test (windows-latest, shard 2)", "test (windows-latest, shard 18)", "e2e-floor (shard 3)", "e2e-floor (shard 9)"], NONE),
-    ("a file only Windows reads", {"rules_dart/e2e/pub_fetch_powershell/MODULE.bazel": add()}, ["test (windows-latest, shard 3)"], NONE),
+    ("a workspace that only shard 3 builds", {"rules_dart/e2e/pub_fetch_powershell/MODULE.bazel": add()}, ["test (windows-latest, shard 3)", "test (ubuntu-latest, shard 3)"], NONE),
+    ("the fixture a quick check expects to fail", {"rules_dart/dart/tests/lint_baseline_fixture/BUILD.bazel": add()}, ["quick-c*"], NONE),
+    ("the test of the runfiles library, which the coverage check measures", {"rules_dart/dart/runfiles/test/runfiles_test.dart": add("//\n")}, ["quick-f*"], NONE),
+    ("the Gazelle plugin that an e2e workspace builds", {"rules_dart/gazelle/dart/BUILD.bazel": add()}, ["test (ubuntu-latest, shard 16)", "test (ubuntu-latest, shard 17)", "test (windows-latest, shard 9)", "test (windows-latest, shard 22)", "e2e-floor (shard 1)", "e2e-floor (shard 10)"], NONE),
+    ("the floor table that min_versions reads", {"rules_flutter/flutter/tests/dependency_floors.json": add("\n")}, NONE, ["E2E Linux integration (min_versions, run_home)"]),
+    ("the iOS runner that pub_scc builds", {"rules_flutter/flutter/private/runners/ios/AppDelegate.swift": add("//\n")}, NONE, ["E2E Linux examples (cross_compile_example, pub_scc)"]),
+    ("the test of the performance notes", {"rules_flutter/ai-docs/performance/ios_spm_vs_stock_test.dart": add("//\n")}, NONE, ["Unit tests (part 1)", "Quick checks*"]),
     ("the Windows app", {"rules_flutter/e2e/windows_example/BUILD.bazel": add()}, NONE, ["E2E (windows_example, windows-latest)"]),
     ("a file only a failure step reads", {"rules_dart/e2e/digest_mismatch/MODULE.bazel": add()}, ["quick-a*"], NONE),
     ("the Apple rules", {"rules_flutter/flutter/private/apple_model/planted.dart": "x\n"}, NONE, ["Unit tests*", "E2E Linux small (apple)", "E2E Linux small (apple_pin)", "Quick checks*"]),
@@ -132,7 +138,7 @@ HARMLESS = [
     ("the docs of a module", {"rules_dart/docs/planted.md": "x\n", "rules_flutter/docs/planted.md": "x\n"}, NONE, NONE),
     ("the settings of the hooks, which a job of their own runs every time", {".pre-commit-config.yaml": add(), "rules_dart/.typos.toml": add()}, NONE, NONE),
     ("the test of a Dart tool", {"rules_dart/dart/private/tools/module_compiler_test.dart": add("//\n")}, ["test (*shard 1)", "test (*shard 1[0-9])", "test (*shard 2[0-9])", "flake-sweep*", "mod-tidy", "quick-*"], NONE),
-    ("the test of the runner of the e2e specs", {"rules_dart/tools/e2e_runner/test/spec_test.dart": add("//\n")}, ["test (ubuntu-latest, shard 6)", "test (windows-latest, shard 17)", "quick-e*"], ["Quick checks*"]),
+    ("the test of the runner of the e2e specs", {"rules_dart/tools/e2e_runner/test/spec_test.dart": add("//\n")}, ["test (ubuntu-latest, shard 1)", "test (ubuntu-latest, shard 6)", "test (windows-latest, shard 17)", "quick-e*"], ["Quick checks*"]),
     ("the operator's files", {"ops/planted.sh": "x\n"}, ["ops tests*"], NONE),
     ("an agent's rules", {".github/agents/policy.md": add("\n")}, ["ops tests*"], NONE),
     ("an e2e workspace of Flutter", {"rules_flutter/e2e/web_example/BUILD.bazel": add()}, NONE, ["E2E Linux small (web*", "Quick checks*"]),
@@ -185,15 +191,13 @@ def manifest_problems():
     for number, (pattern, _) in enumerate(inputs.rules):
         if not any(inputs_rule(inputs, p) == number for p in paths):
             problems.append(f"the rule {data['rules'][number]} matches no file")
-    # A part that tests `//...` of a module's root workspace reads every folder that this workspace has packages in.
-    for workflow, module, apart in ((DART, "dart", r"dev|tools|e2e|\.github|\.claude"), (FLUTTER, "flutter", r"e2e|\.github|\.claude")):
-        root = {inputs.area(p) for p in paths if p.startswith(f"rules_{module}/") and not re.match(rf"rules_{module}/({apart})/", p)} - {"*", "text", "hooks"}
-        for job_id, job in runner_slots.load()[workflow]["jobs"].items():
-            for row in runner_slots.entries(job):
-                part = runner_slots.title(job_id, job, row)
-                if part in data["parts"][workflow] and ("//..." in str((row or {}).get("targets", "")).split() or workflow == FLUTTER and job_id in ("unit-tests", "flake-sweep")):
-                    lacks = [a for a in root if not any(fnmatch.fnmatchcase(a, w) for w in inputs.reads(workflow, part))]
-                    problems += [f"{workflow}: {part} tests //... and does not declare '{a}'" for a in sorted(lacks)]
+    # What each part reads through Bazel (its targets, their files, the .bzl files they use), part by part.
+    import ci_select_reads
+
+    graph = ci_select_reads.graph_of(s.ROOT, git.base)
+    for workflow, part, area, path, chain in ci_select_reads.lacking(graph, inputs, runner_slots.load(), data["parts"], {DART: "dart", FLUTTER: "flutter"}):
+        through = " <- ".join(":".join(str(x) for x in node[1:3] if x) for node in chain[1:4])
+        problems.append(f"{workflow}: {part} reads {path}{' through ' + through if through else ''}, and does not declare '{area}'")
     # A test next to the tools counts as a test's file only while nothing but its own test target names it.
     own = [os.path.basename(p) for p in paths if p.startswith("rules_dart/dart/private/tools/") and p.endswith("_test.dart") and inputs.area(p) == "dart:tests"]
     for path in [p for p in paths if p.startswith("rules_dart/") and p.endswith((".bazel", ".bzl"))]:
@@ -210,8 +214,8 @@ def manifest_problems():
             if not (condition.startswith("(") and condition.endswith(") && " + s.CLAUSE.format(job_id))):
                 problems.append(f"{workflow}: {job_id}: its `if` must be `(...) && {s.CLAUSE.format(job_id)}`")
         text = s.blocks(open(os.path.join(s.HERE, "workflows", workflow), encoding="utf-8").read())[1]
-        for job, wanted in (("changes", [f"--plan {workflow}", "git show HEAD^1:.github/ci_select.py", "git show HEAD^1:.github/ci-inputs.json", "skip: ${{ steps.select.outputs.skip || '[]' }}", "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main'"]),
-                            ("conclusion", [f"--verify {workflow}", "git show HEAD^1:.github/ci_select.py", "git show HEAD^1:.github/ci-inputs.json", "NEEDS: ${{ toJSON(needs) }}"])):
+        for job, wanted in (("changes", [f"--plan {workflow}", "git show HEAD^1:.github/ci_select.py", "git show HEAD^1:.github/ci-inputs.json", "skip: ${{ steps.select.outputs.skip || '[]' }}", "planned: ${{ steps.select.outputs.planned }}", "github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main'"]),
+                            ("conclusion", [f"--verify {workflow}", "git show HEAD^1:.github/ci_select.py", "git show HEAD^1:.github/ci-inputs.json", "NEEDS: ${{ toJSON(needs) }}", "PLANNED: ${{ needs.changes.outputs.planned }}"])):
             problems += [f"{workflow}: the job {job} lacks `{w}`" for w in wanted if w not in text.get(job, "")]
         needs = jobs["conclusion"].get("needs") or []
         problems += [f"{workflow}: the conclusion does not wait for {j}" for j in mine if j not in needs]
@@ -224,24 +228,6 @@ def manifest_problems():
         module = "dart" if workflow == DART else "flutter"
         for part, own in data["parts"][workflow].items():
             problems += [f"{workflow}: {part}: nothing is in the area '{a}'" for a in own["reads"] if not any(fnmatch.fnmatchcase(x, a) for x in areas)]
-        blocks = s.blocks(open(os.path.join(s.HERE, "workflows", workflow), encoding="utf-8").read())[1]
-        for job_id, job in workflows[workflow]["jobs"].items():
-            mine = [n for n, j in data["parts"][workflow].items() if j["job"] == job_id]
-            if not mine:
-                continue
-
-            def declared(part, folder):
-                return any(fnmatch.fnmatchcase(f"{module}:{folder}", a) for a in data["parts"][workflow][part]["reads"])
-
-            # Every workspace that the job's own text names is an input of one of its parts, every one in a `folders` of its part.
-            for folder in sorted(set(re.findall(r"\be2e/[a-z0-9_]+", blocks[job_id]))):
-                if f"{module}:{folder}" in areas and not any(declared(p, folder) for p in mine):
-                    problems.append(f"{workflow}: {job_id} names {folder}, which no part of it declares")
-            for row in runner_slots.entries(job):
-                part = runner_slots.title(job_id, job, row)
-                for folder in str((row or {}).get("folders", "")).split():
-                    if part in data["parts"][workflow] and folder.startswith("e2e/") and not declared(part, folder):
-                        problems.append(f"{workflow}: {part} tests {folder} and does not declare it")
     return problems
 
 
@@ -300,7 +286,7 @@ def proof_problems():
             """The answers of GitHub about these runs."""
 
             def listed(r):
-                jobs = [{"id": r["id"] * 100 + i, "name": n, "conclusion": c, "completed_at": stamp(r["done"]), "html_url": f"https://github.com/o/r/actions/runs/{r['id']}/job/{r['id'] * 100 + i}"} for i, (n, c) in enumerate(r["jobs"].items())]
+                jobs = [{"id": r["id"] * 100 + i, "name": n, "conclusion": c, "run_attempt": r.get("attempts", {}).get(n, 1), "completed_at": stamp(r["done"]), "html_url": f"https://github.com/o/r/actions/runs/{r['id']}/job/{r['id'] * 100 + i}"} for i, (n, c) in enumerate(r["jobs"].items())]
                 jobs.append({"id": r["id"] * 100 + 99, "name": "changes", "conclusion": "success", "completed_at": stamp(r["done"]), "html_url": "", "steps": [{"name": f"tested-tree {r['tree']}", "conclusion": "success"}]})
                 return jobs
 
@@ -345,6 +331,8 @@ def proof_problems():
             ("nor one whose repository is gone", "", find(run(**pull, head_repository=None))),
             ("a pull request that names another tree is no proof", "", find(run(**{**pull, "tree": "0" * 40}))),
             ("another workflow is no proof", "", find(run(path=".github/workflows/x.yaml"))),
+            ("nor one whose path only begins with this one's", "", find(run(path=f".github/workflows/{DART}.old"))),
+            ("a job that passed only on a re-run is no proof", "b", find(run(attempts={"a": 2}))),
             ("an old run is no proof", "", find(run(created_at=now - 8 * 86400))),
             ("a job that ended after this moment is no proof", "", find(run(done=now + 10))),
             ("a run is not its own proof", "", find(run(id=99))),
@@ -384,11 +372,15 @@ def proof_problems():
             ("a proof in another repository", ["a"], verify(skip, {**proofs, "a": proofs["a"].replace("o/r", "o/x")}, skipped, run())),
             ("a proof that names another job", ["a"], verify(skip, {**proofs, "a": proofs["b"]}, skipped, run())),
             ("a proof whose job failed", ["a"], verify(skip, proofs, skipped, run(jobs={"a": "failure", "b": "success"}))),
+            ("a proof whose job passed only on a re-run", ["a"], verify(skip, proofs, skipped, run(attempts={"a": 2}))),
             ("a proof from a pull request", ["a", "b"], verify(skip, proofs, skipped, run(**pull))),
             ("a pull request that names another tree", ["a", "b"], verify(skip, proofs, skipped, run(**{**pull, "tree": "0" * 40}))),
             ("a proof from a fork", ["a", "b"], verify(skip, proofs, skipped, run(**pull, head_repository={"full_name": "x/r"}))),
             ("a proof with other inputs", ["a"], verify(skip, {**proofs, "a": proofs["a"].replace("runs/1/job/100", "runs/2/job/200")}, skipped, run(), other)),
             ("a proof that is too old", ["a", "b"], verify(skip, proofs, skipped, run(created_at=now - 8 * 86400))),
+            ("a proof that was young enough when the plan was made", [], verify(skip, proofs, skipped, run(created_at=now - 6.9 * 86400, done=now - 6.9 * 86400 + 600))),
+            ("the conclusion judges the age at the time of the plan", [], [] if s.planned(str(now - 3600), now) == now - 3600 else ["wrong"]),
+            ("but never at a time after its own", [], [] if s.planned(str(now + 3600), now) == now and s.planned("", now) is None else ["wrong"]),
             ("a job that this run cannot leave out", ["zzz"], verify(["zzz"], proofs, {"zzz": {"result": "skipped"}}, run())),
         ]
 

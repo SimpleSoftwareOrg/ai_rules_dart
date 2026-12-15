@@ -24,7 +24,7 @@ The FINGERPRINT is the hash of all that, worked out from the git tree. No run sa
 
 A JOB is left out when every part of it that this kind of run has, has a PROOF: a push to main or a nightly on main, of a commit
 on main's first-parent history, in which the job of the same name really ran and passed, and whose tree gives the same
-fingerprint. A pull request run proves nothing: it runs the workflow of its base branch, which a writer can point at a branch
+fingerprint. The job must have passed on its first attempt: one that needed a re-run may be flaky. A pull request run proves nothing: it runs the workflow of its base branch, which a writer can point at a branch
 of their own, and it restores caches of its own scope. A dispatch, a push to another branch and a skipped job prove nothing. A proof is good for MAX_DAYS, because the runner
 images and the network change without a commit. Whatever cannot be looked up or worked out runs. `keep` in ci-inputs.json
 names jobs that always run on a kind of run (those that save a cache on main).
@@ -241,7 +241,7 @@ class Proofs:
     def tree(self, run):
         """The tree of the commit that a push to main or a nightly tested; None for any other run, which proves nothing. A pull
         request run proves nothing: it runs the workflow of its base branch, which need not be main's."""
-        if not run["path"].startswith(f".github/workflows/{self.workflow}") or run["event"] not in ("push", "schedule"):
+        if run["path"] != f".github/workflows/{self.workflow}" or run["event"] not in ("push", "schedule"):
             return None
         sha = run["head_sha"]
         if run["head_branch"] != "main" or sha not in {commit for commit, _ in self.main}:
@@ -257,6 +257,11 @@ class Proofs:
             if len(answer) < 100:
                 return out
             page += 1
+
+    @staticmethod
+    def passed(job):
+        """A job passed on its first attempt: one that needed a re-run may be flaky, and proves nothing."""
+        return bool(job) and job.get("conclusion") == "success" and job.get("run_attempt") == 1 and bool(job.get("completed_at"))
 
     def find(self, tree, parts, own_run=None):
         """{part: (url, age in days)} for the parts that an earlier run proves on this tree."""
@@ -288,7 +293,7 @@ class Proofs:
             before = len(found)
             for part in same - set(found):
                 job = jobs.get(part)
-                if job and job["conclusion"] == "success" and job.get("completed_at") and when(job["completed_at"]) <= self.now:
+                if self.passed(job) and when(job["completed_at"]) <= self.now:
                     found[part] = (job["html_url"], round((self.now - when(job["completed_at"])) / 86400, 1))
             useful += len(found) > before
         return found
@@ -328,7 +333,8 @@ def select(git, inputs, api, repo, workflow, kind, own_run, now):
 
 
 def plan(workflow, root, manifest):
-    """The outputs `skip` (a JSON list of job ids) and `proofs` ({part: url}); the summary goes to $GITHUB_STEP_SUMMARY."""
+    """The outputs `skip` (a JSON list of job ids), `proofs` ({part: url}) and `planned` (the time of the plan, against which the
+    conclusion judges the age of the proofs); the summary goes to $GITHUB_STEP_SUMMARY."""
     git = Git(root)
     inputs = Inputs(git, manifest)
     kind = os.environ["GITHUB_EVENT_NAME"]
@@ -342,18 +348,26 @@ def plan(workflow, root, manifest):
     total = sum(minutes.get(p, 0) for parts in jobs.values() for p in parts)
     lines = [f"### Selection: {len(skip)} of {len(jobs)} jobs left out, about {saved:.0f} of {total:.0f} job minutes", ""]
     if skip:
-        lines.append("Each passed with the same inputs (the files it reads, its workflow text, the scripts it names) in a run on main or in a pull request of this repository:")
+        lines.append("Each passed on its first attempt with the same inputs (the files it reads, its workflow text, the scripts it names) in a push to main or a nightly:")
         lines += [f"- `{job}`: {len(jobs[job])} part{'s' * (len(jobs[job]) > 1)}, proof {proofs[jobs[job][0]]}" for job in skip]
     lines.append("Every other job runs: something it reads changed since it last passed, or no run in the last {} days proves it.".format(MAX_DAYS))
     summary(lines)
     print(f"ci-select: left out {json.dumps(skip)}", file=sys.stderr)
-    return {"skip": json.dumps(skip, separators=(",", ":")), "proofs": json.dumps(proofs, separators=(",", ":"))}
+    return {"skip": json.dumps(skip, separators=(",", ":")), "proofs": json.dumps(proofs, separators=(",", ":")), "planned": str(int(now))}
+
+
+def planned(text, real=None):
+    """The time of the plan, from the output `planned` of the job changes; None (now) without one. One from the future would
+    let old proofs live longer."""
+    real = real or datetime.datetime.now(datetime.timezone.utc).timestamp()
+    return min(int(text), real) if text.isdigit() else None
 
 
 def verify(workflow, root, manifest, skip, proofs, needs, api=gh_api, repo=None, now=None):
     """The problems of the jobs that were left out: each must be skipped or have passed, and each of its parts must have a proof
-    that holds now: the job of that name passed in that run, the run proves the tree it tested, and that tree has the same
-    fingerprint as this one."""
+    that held when the plan was made (`now`, so that a proof that ages past MAX_DAYS while the run goes on, or before a re-run
+    of its failed jobs, stays good): the job of that name passed on its first attempt in that run, the run proves the tree it
+    tested, and that tree has the same fingerprint as this one."""
     git = Git(root)
     inputs = Inputs(git, manifest)
     repo = repo or os.environ["REPO"]
@@ -390,8 +404,8 @@ def verify(workflow, root, manifest, skip, proofs, needs, api=gh_api, repo=None,
             done = listed.get(part) or {}
             if not tested:
                 problems.append(f"{part}: the run {run_id} proves nothing (not a push to main or a nightly, or too old)")
-            elif done.get("id") != job_id or done.get("conclusion") != "success":
-                problems.append(f"{part}: the job {job_id} is not a passed job of that name in the run {run_id}")
+            elif done.get("id") != job_id or not proofs_of.passed(done):
+                problems.append(f"{part}: the job {job_id} is not a job of that name that passed on its first attempt in the run {run_id}")
             elif inputs.fingerprint(tested, workflow, part) != inputs.fingerprint(tree, workflow, part):
                 problems.append(f"{part}: the run {run_id} tested other inputs")
     return problems
@@ -456,7 +470,7 @@ def main():
         return 0
     if args.verify:
         skip, proofs, needs = (json.loads(os.environ.get(n) or d) for n, d in (("SKIP", "[]"), ("PROOFS", "{}"), ("NEEDS", "{}")))
-        problems = verify(args.verify, args.root, manifest, skip, proofs, needs)
+        problems = verify(args.verify, args.root, manifest, skip, proofs, needs, now=planned(os.environ.get("PLANNED", "")))
         for problem in problems:
             print(f"::error title=Left out by mistake::{problem}")
         summary([f"Selection: {len(skip)} jobs left out, " + (f"{len(problems)} WITHOUT A PROOF THAT HOLDS" if problems else "each with a proof that holds")])

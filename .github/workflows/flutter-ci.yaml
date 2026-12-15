@@ -1547,6 +1547,7 @@ jobs:
       # The jobs that the selection leaves out (a JSON list of job ids), and the proof of each of their parts.
       skip: ${{ steps.select.outputs.skip || '[]' }}
       proofs: ${{ steps.select.outputs.proofs || '{}' }}
+      planned: ${{ steps.select.outputs.planned }}
       slots: ${{ steps.slots.outputs.slots }}
     env:
       # An agent's draft waits for the pull requests below it and changes again before it can merge:
@@ -2068,6 +2069,7 @@ jobs:
         env:
           SKIP: ${{ needs.changes.outputs.skip }}
           PROOFS: ${{ needs.changes.outputs.proofs }}
+          PLANNED: ${{ needs.changes.outputs.planned }}
           NEEDS: ${{ toJSON(needs) }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
