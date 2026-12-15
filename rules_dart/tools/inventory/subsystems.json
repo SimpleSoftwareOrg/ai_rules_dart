@@ -39,6 +39,7 @@
       "note": "The YAML converter and what reads its output: the conversion helper, the SDK-constraint grammar and the checks over decoded pubspecs. Kept under its name so the ledger series continues; it was the Starlark YAML reader (deleted)",
       "paths": [
         "rules_dart/dart/pub/yaml.bzl",
+        "rules_dart/dart/pub/internal/yaml.bzl",
         "rules_dart/dart/pub/private/yaml2json*",
         "rules_dart/dart/pub/private/yaml_*.bzl",
         "rules_dart/dart/pub/private/pubspec_data.bzl",
@@ -64,6 +65,8 @@
         "rules_dart/dart/pub/private/pub_symlink.bzl",
         "rules_dart/dart/pub/pub_scan.bzl",
         "rules_dart/dart/pub/pub_scanner.bzl",
+        "rules_dart/dart/pub/internal/pub_scan.bzl",
+        "rules_dart/dart/pub/internal/pub_scanner.bzl",
         "rules_dart/dart/pub/tests/pub_archive_scan_test.bzl",
         "rules_dart/dart/pub/tests/pub_symlink_test.bzl",
         "rules_flutter/flutter/private/flutter_pub_scan.bzl"
@@ -74,6 +77,7 @@
       "note": "Git package materialization (replace with about 150 lines)",
       "paths": [
         "rules_dart/dart/pub/private/pinned_sources.bzl",
+        "rules_dart/dart/pub/internal/pinned_sources.bzl",
         "rules_dart/dart/pub/pinned_sources.bzl",
         "rules_dart/dart/tests/git_*",
         "rules_dart/e2e/pub_lock_git/**"

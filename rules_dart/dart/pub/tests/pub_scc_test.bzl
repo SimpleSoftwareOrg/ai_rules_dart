@@ -11,9 +11,9 @@ components.
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//dart/pub:extensions.bzl", "plan_scope_sccs", "resolve_pub_packages", "scc_member_entries")
-load("//dart/pub:pub_lock_hub.bzl", "pub_lock_hub_content")
-load("//dart/pub:pub_scc.bzl", "compute_sccs", "package_dep_graph", "scc_repo_name")
-load("//dart/pub:yaml.bzl", "pubspec_deps")
+load("//dart/pub/internal:pub_lock_hub.bzl", "pub_lock_hub_content")
+load("//dart/pub/internal:pub_scc.bzl", "compute_sccs", "package_dep_graph", "scc_repo_name")
+load("//dart/pub/internal:yaml.bzl", "pubspec_deps")
 load("//dart/pub/private:build_content.bzl", "make_dart_package_member_build_content", "make_scc_merged_build_content")
 load("//dart/pub/private:scc.bzl", "normalize_pub_dep", "rewrite_vanished_spoke")
 load("//dart/tests:small_suite.bzl", "small_unittest_suite")

@@ -6,7 +6,8 @@ It returns `DartAnalyzableInfo` whose `srcs` are empty — nothing outside `lib/
 aspect finds a library's own files.
 """
 
-load("@rules_dart//dart:utils.bzl", "dart_analyzable_info_with_package", "dart_package_identity")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "dart_analyzable_info_with_package", "dart_package_identity")
 
 visibility(["//bundle_shaped", "//flutter_shaped"])
 

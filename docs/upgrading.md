@@ -5,6 +5,23 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### 1.0.0: Internal helpers moved to `dart/internal` and `dart/pub/internal` (rules_dart)
+
+**Who is affected:** rule sets and custom `.bzl` extensions that load internal helpers from
+`@rules_dart//dart:import_check.bzl`, `@rules_dart//dart:prebuilt_tools.bzl`,
+`@rules_dart//dart:project.bzl`, `@rules_dart//dart/pub:*.bzl` (other than `defs.bzl` and
+`extensions.bzl`), or the non-public helpers previously re-exported from
+`@rules_dart//dart:utils.bzl`, or that load `dart_toolchain` from
+`@rules_dart//dart:extensions.bzl` (#434). Normal `BUILD` and `MODULE.bazel` consumers are
+unaffected.
+
+**What to do:** `@rules_dart//dart:utils.bzl` now exports only the public Dart rule helpers
+(`DartKernelInfo`, `dart_info`, `dart_info_no_package`, `dart_analyzable_info`, `collect_packages`,
+`collect_transitive_srcs`, `generate_package_config`, `runfiles_path`, `derive_lib_root`,
+`derive_package_name`). Load internal helpers from `@rules_dart//dart/internal:*` and
+`@rules_dart//dart/pub/internal:*` instead (1-release compatibility shims remain at the old paths
+and print a deprecation notice on load).
+
 ### Unreleased: `flutter_engine_artifacts` requires `engine_revision` and `*_sha256` when called directly (rules_flutter)
 
 **Who is affected:** direct callers of `flutter_engine_artifacts` (from
