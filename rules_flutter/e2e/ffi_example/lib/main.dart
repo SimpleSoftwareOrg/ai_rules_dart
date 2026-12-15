@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' hide Column;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:mul_plugin/mul_plugin.dart';
+import 'package:native_sub/native_sub.dart';
 
 /// Minimal [QueryExecutorUser] so a raw drift executor can be opened without
 /// generating a database class — this app is proving a native library loads,
@@ -49,16 +50,18 @@ Future<String> _querySqlite() async {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Exercise all three native-library mechanisms and record the outcome to a
+  // Exercise all four native-library mechanisms and record the outcome to a
   // file in the app's temp dir: `add` binds via `@Native` asset-id resolution
   // (Native Assets pipeline), `mul` via classic `DynamicLibrary.open` at its
   // conventional path (`native_deps` pipeline), and sqlite3 via a code asset
-  // the pub package's own build hook builds (build-hook pipeline). The
+  // the pub package's own build hook builds (build-hook pipeline; on Apple
+  // OSes rules_dart's Bazel-built replacement), and `subtract` via the code
+  // asset the path package native_sub's own hook builds on every OS. The
   // runtime e2e tests (iOS simulator, macOS, Linux, Windows) read the file
-  // back — a deterministic signal that all three libraries actually loaded and
+  // back — a deterministic signal that all four libraries actually loaded and
   // the calls returned (more reliable than scraping log output). Success is
-  // `ffi_example_result add(3,4)=7 mul(3,4)=12 sqlite=HELLO`; a load failure
-  // records the error instead.
+  // `ffi_example_result add(3,4)=7 mul(3,4)=12 sqlite=HELLO sub(9,4)=5`; a
+  // load failure records the error instead.
   String marker;
   int addResult;
   int mulResult;
@@ -70,7 +73,7 @@ Future<void> main() async {
     sqliteVersion = parts[1];
     marker =
         'ffi_example_result add(3,4)=$addResult mul(3,4)=$mulResult '
-        'sqlite=${parts[0]}';
+        'sqlite=${parts[0]} sub(9,4)=${subtract(9, 4)}';
   } on Object catch (e) {
     // Deliberately broad: a native library that fails to load throws an Error
     // (ArgumentError from asset-id resolution or DynamicLibrary.open), not an

@@ -608,13 +608,76 @@
   },
   "facts": {
     "@@ai_rules_flutter+//flutter:extensions.bzl%flutter": {
+      "pub.plan.v1/hosted/async/2.13.1/e2eb0491ba5ddb6177742d2da23904574082139b07c1e33b8503b9f46f3e1a37/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/async-2.13.1.tar.gz",
+        "deps": [
+          "collection",
+          "meta"
+        ],
+        "sdk": "^3.4.0"
+      },
       "pub.plan.v1/hosted/characters/1.4.1/faf38497bda5ead2a8c7615f4f7939df04333478bf32e4173fcb06d428b5716b/https://pub.dev": {
         "archive_url": "https://pub.dev/api/archives/characters-1.4.1.tar.gz",
         "deps": [],
         "sdk": "^3.4.0"
       },
+      "pub.plan.v1/hosted/code_assets/2.2.0/1ef22a0be3af9370bd9481ac76db114db92bfe75d5ca2b2d7bc911764478a4d9/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/code_assets-2.2.0.tar.gz",
+        "deps": [
+          "collection",
+          "hooks",
+          "logging"
+        ],
+        "sdk": ">=3.10.0 <4.0.0"
+      },
       "pub.plan.v1/hosted/collection/1.19.1/2f5709ae4d3d59dd8f7cd309b4e023046b57d8a6c82130785d2b0e5868084e76/https://pub.dev": {
         "archive_url": "https://pub.dev/api/archives/collection-1.19.1.tar.gz",
+        "deps": [],
+        "sdk": "^3.4.0"
+      },
+      "pub.plan.v1/hosted/crypto/3.0.8/e3626ae6270383c9e3a549f34c9e4cd26c09ae6a9adaab2bf4737a00340efdc4/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/crypto-3.0.8.tar.gz",
+        "deps": [],
+        "sdk": "^3.4.0"
+      },
+      "pub.plan.v1/hosted/ffi/2.2.0/6d7fd89431262d8f3125e81b50d3847a091d846eafcd4fdb88dd06f36d705a45/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/ffi-2.2.0.tar.gz",
+        "deps": [],
+        "sdk": ">=3.7.0 <4.0.0"
+      },
+      "pub.plan.v1/hosted/file/7.0.1/a3b4f84adafef897088c160faf7dfffb7696046cb13ae90b508c2cbc95d3b8d4/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/file-7.0.1.tar.gz",
+        "deps": [
+          "meta",
+          "path"
+        ],
+        "sdk": "^3.0.0"
+      },
+      "pub.plan.v1/hosted/glob/2.2.0/218aeb56050c714f62a3182775320dfa04602b55074873e24e31bbd39bda96fb/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/glob-2.2.0.tar.gz",
+        "deps": [
+          "async",
+          "collection",
+          "file",
+          "path",
+          "string_scanner"
+        ],
+        "sdk": "^3.3.0"
+      },
+      "pub.plan.v1/hosted/hooks/2.2.0/eaac480a35ec0814146c2c48d96aaa829e0e44a7662c88ae84c9edf4bc35651f/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/hooks-2.2.0.tar.gz",
+        "deps": [
+          "collection",
+          "crypto",
+          "logging",
+          "pub_semver",
+          "record_use",
+          "yaml"
+        ],
+        "sdk": ">=3.10.0 <4.0.0"
+      },
+      "pub.plan.v1/hosted/logging/1.3.0/c8245ada5f1717ed44271ed1c26b8ce85ca3228fd2ffdb75468ab01979309d61/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/logging-1.3.0.tar.gz",
         "deps": [],
         "sdk": "^3.4.0"
       },
@@ -630,6 +693,114 @@
         "deps": [],
         "sdk": "^3.5.0"
       },
+      "pub.plan.v1/hosted/native_toolchain_c/0.19.6/120b6fc66acd8a5ddeaeb1e59b78836bb3ec9919bd9d9dfb1e2401985710c2c0/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/native_toolchain_c-0.19.6.tar.gz",
+        "deps": [
+          "code_assets",
+          "file",
+          "glob",
+          "hooks",
+          "logging",
+          "meta",
+          "process",
+          "pub_semver"
+        ],
+        "sdk": ">=3.10.0 <4.0.0"
+      },
+      "pub.plan.v1/hosted/objective_c/9.6.4/c965d264fd4b0b4dd402dce9d049b70656bf98d3ca108b9bc55d2544ceadbe5e/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/objective_c-9.6.4.tar.gz",
+        "deps": [
+          "code_assets",
+          "collection",
+          "ffi",
+          "hooks",
+          "logging",
+          "meta",
+          "pub_semver"
+        ],
+        "sdk": ">=3.10.0 <4.0.0"
+      },
+      "pub.plan.v1/hosted/path/1.9.1/75cca69d1490965be98c73ceaea117e8a04dd21217b37b292c9ddbec0d955bc5/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/path-1.9.1.tar.gz",
+        "deps": [],
+        "sdk": "^3.4.0"
+      },
+      "pub.plan.v1/hosted/platform/3.2.0/a36d119c13416516a7b5913fbe8af8531e11633d784c550b2125f76c758524ec/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/platform-3.2.0.tar.gz",
+        "deps": [
+          "meta"
+        ],
+        "sdk": "^3.10.0"
+      },
+      "pub.plan.v1/hosted/process/5.0.6/4242ba3508d37e01808bdf71ad1d5bb93a8d671bf2e7450e6b1b353fb0808891/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/process-5.0.6.tar.gz",
+        "deps": [
+          "file",
+          "path",
+          "platform"
+        ],
+        "sdk": "^3.5.0"
+      },
+      "pub.plan.v1/hosted/pub_semver/2.2.1/261236774e8b1d69cfc6b9eabbc96c40f25e7a2d6b171f3385d4f65d5734fb24/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/pub_semver-2.2.1.tar.gz",
+        "deps": [
+          "collection"
+        ],
+        "sdk": "^3.4.0"
+      },
+      "pub.plan.v1/hosted/record_use/1.1.1/1cb8564af8d43b464294411db9217f5ec04891c6f22ee2c32d73ae05e88a6bd2/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/record_use-1.1.1.tar.gz",
+        "deps": [
+          "collection",
+          "meta",
+          "pub_semver"
+        ],
+        "sdk": ">=3.10.0 <4.0.0"
+      },
+      "pub.plan.v1/hosted/source_span/1.10.2/56a02f1f4cd1a2d96303c0144c93bd6d909eea6bee6bf5a0e0b685edbd4c47ab/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/source_span-1.10.2.tar.gz",
+        "deps": [
+          "collection",
+          "path",
+          "term_glyph"
+        ],
+        "sdk": "^3.1.0"
+      },
+      "pub.plan.v1/hosted/sqlite3/3.9.3/8efa54b108f59226dbbadde218c7949e87ebccbe29eb9fa69d3dede486cb1e7d/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/sqlite3-3.9.3.tar.gz",
+        "deps": [
+          "code_assets",
+          "collection",
+          "crypto",
+          "ffi",
+          "hooks",
+          "meta",
+          "native_toolchain_c",
+          "path",
+          "typed_data",
+          "web"
+        ],
+        "sdk": ">=3.10.0 <4.0.0"
+      },
+      "pub.plan.v1/hosted/string_scanner/1.4.1/921cd31725b72fe181906c6a94d987c78e3b98c2e205b397ea399d4054872b43/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/string_scanner-1.4.1.tar.gz",
+        "deps": [
+          "source_span"
+        ],
+        "sdk": "^3.1.0"
+      },
+      "pub.plan.v1/hosted/term_glyph/1.2.2/7f554798625ea768a7518313e58f83891c7f5024f88e46e7182a4558850a4b8e/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/term_glyph-1.2.2.tar.gz",
+        "deps": [],
+        "sdk": "^3.1.0"
+      },
+      "pub.plan.v1/hosted/typed_data/1.4.0/f9049c039ebfeb4cf7a7104a675823cd72dba8297f264b6637062516699fa006/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/typed_data-1.4.0.tar.gz",
+        "deps": [
+          "collection"
+        ],
+        "sdk": "^3.5.0"
+      },
       "pub.plan.v1/hosted/vector_math/2.4.4/fa49e1674cb84acb900141714e6c6e1f9ae099827c24d141430ff6819db4e1bc/https://pub.dev": {
         "archive_url": "https://pub.dev/api/archives/vector_math-2.4.4.tar.gz",
         "deps": [],
@@ -639,6 +810,20 @@
         "archive_url": "https://pub.dev/api/archives/very_good_analysis-10.3.0.tar.gz",
         "deps": [],
         "sdk": "^3.12.0"
+      },
+      "pub.plan.v1/hosted/web/1.1.2/e119e82ac4795c7925103b7cf3768191f33941b99e7ccffbd6c645201d9f606b/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/web-1.1.2.tar.gz",
+        "deps": [],
+        "sdk": "^3.13.0"
+      },
+      "pub.plan.v1/hosted/yaml/3.1.4/f67cdd8e07d3c6329146aaef1ba043542b3134c12489f553ca9a7435d1068aea/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/yaml-3.1.4.tar.gz",
+        "deps": [
+          "collection",
+          "source_span",
+          "string_scanner"
+        ],
+        "sdk": "^3.4.0"
       }
     },
     "@@rules_go+//go:extensions.bzl%go_sdk": {

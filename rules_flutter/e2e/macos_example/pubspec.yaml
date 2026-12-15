@@ -9,6 +9,11 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Packages with build hooks, for :app_hooks: on macOS objective_c's own
+  # hook builds its library, and sqlite3's is rules_dart's Bazel-built
+  # replacement.
+  objective_c: ^9.6.4
+  sqlite3: ^3.9.2
 dev_dependencies:
   very_good_analysis: ^10.3.0
 flutter:
