@@ -1,0 +1,29 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 524403e25..5e913a175 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -4134,12 +4134,23 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
+   /// Whether [normPath] sits under a restricted root without an allowance.
+   bool _isUnderRestrictedRoot(String normPath) {
+     final p.Context ctx = pathContext;
++    final bool posix = ctx.style == p.Style.posix;
+     return restrictedRoots.isNotEmpty &&
+         allowedUnderRestrictedRoot != null &&
+-        restrictedRoots.any((r) => ctx.isWithin(r, normPath)) &&
++        restrictedRoots.any(
++          (r) => posix ? _posixWithin(r, normPath) : ctx.isWithin(r, normPath),
++        ) &&
+         !allowedUnderRestrictedRoot!.contains(normPath);
+   }
+ 
++  /// `p.isWithin(root, path)` for normalized absolute POSIX paths, which
++  /// both are here: a prefix test instead of the general comparison.
++  static bool _posixWithin(String root, String path) => root == '/'
++      ? path.length > 1 && path.startsWith('/')
++      : path.length > root.length + 1 &&
++            path.codeUnitAt(root.length) == 0x2F &&
++            path.startsWith(root);
++
+   /// Whether [base] names an options file the analysis must not read.
+   bool _isBlockedOptionsBasename(String base) =>
+       base == _optionsBasename ||
