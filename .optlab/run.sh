@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Audit of early optimisation issues, run 2: #381 measured again on main (5c7ee7d04), 12 pairs per row (the issue had 6 and 5).
+# Audit of early optimisation issues, run 3 (rule tests of #381 only; run 2 had the timings): #381 measured again on main (5c7ee7d04), 12 pairs per row (the issue had 6 and 5).
 # A = $BASE (main), B = a worktree of main with the issue's patch (.optlab/p/381.patch, from optlab/L7/integration-modular).
 # Every workspace has its own output base (no output_base in ~/.bazelrc), no disk cache, one shared repository cache.
 set -euo pipefail
@@ -54,12 +54,10 @@ rule_tests() { # the rule tests that name integration tests, on B
   cd "$T/b381/rules_flutter"
   local t; t=$(bazel query 'filter("integration", tests(//flutter/tests:all))' 2> "$OUT/query.log" | tr '\n' ' ') || { tail -100 "$OUT/query.log"; return 1; }
   echo "tests: $t"; [ -n "$t" ] || return 0
-  last 15 bazel test --test_output=errors $t; bazel shutdown
+  last 15 bazel test --test_output=errors --skip_incompatible_explicit_targets $t; bazel shutdown
 }
 
 say "base $MAIN"
 smoke check
-section first first
-section edits edits first
-section rule_tests rule_tests
+section rule_tests rule_tests # timings: run 49466951279; there this section named a macOS-only target without the skip flag
 finish
