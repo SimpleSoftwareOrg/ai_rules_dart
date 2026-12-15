@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# D12b (more rounds; the legacy service flag on the command line):
 # D12: the VM service isolate every JIT VM starts (d11: -12.6 ms wall, -45 ms CPU per test VM without it). End to end,
 # in one workspace: the snapshot `dart_runtime_service_vm.dart.snapshot` is moved out of the real SDK directory for one
 # arm and back for the other (it is no Bazel input, so Bazel's options and caches stay the same). `bazel test` of the 20
@@ -23,20 +24,22 @@ S() { local b; b=$(cat "$T/sdkbin")/snapshots; echo "mv -f $b/dart_runtime_servi
 R() { local b; b=$(cat "$T/sdkbin")/snapshots; echo "mv -f $b/dart_runtime_service_vm.dart.snapshot.off $b/dart_runtime_service_vm.dart.snapshot 2>/dev/null || true"; }
 endtoend() {
   local c="cd $T/pm && bazel test --nocache_test_results"
-  python3 "$N" test_20_of_20_service 10 1 "service=$(R) && $c //tests:all" "no_service=$(S) && $c //tests:all"
-  python3 "$N" test_1_service 12 1 "service=$(R) && $c //tests:t0_test" "no_service=$(S) && $c //tests:t0_test"
-  local d; d=$(cat "$(cat "$T/sdkbin")/../../../sdkbin" 2>/dev/null || true); local dart; dart="$(cat "$T/sdkbin")/dart"
-  python3 "$N" kernel_binary_60_service 20 2 "service=$(R) && $dart $(cat "$T/dill") > /dev/null" "no_service=$(S) && $dart $(cat "$T/dill") > /dev/null"
+  python3 "$N" test_20_of_20_service 16 2 "service=$(R) && $c //tests:all" "no_service=$(S) && $c //tests:all"
+  python3 "$N" test_1_service 16 2 "service=$(R) && $c //tests:t0_test" "no_service=$(S) && $c //tests:t0_test"
+  local dart; dart="$(cat "$T/sdkbin")/dart"
+  python3 "$N" kernel_binary_60_service 20 2 "service=$(R) && $dart $(cat "$T/dill") > /dev/null" "no_service=$(S) && $dart $(cat "$T/dill") > /dev/null" "legacy_flag=$(R) && $dart --disable-experimental-vm-service $(cat "$T/dill") > /dev/null"
   bash -c "$(R)"
 }
-coverage() {
-  cd "$T/pm"; local f="--nocache_test_results --instrumentation_filter=^//"
-  bash -c "$(R)"; if bazel coverage $f //tests:t0_test > "$OUT/logs/cov-a.log" 2>&1; then echo "coverage with the snapshot: passes" | tee -a "$SUM"; else echo "coverage with the snapshot: FAILS" | tee -a "$SUM"; fi
-  bash -c "$(S)"; if bazel coverage $f //tests:t0_test > "$OUT/logs/cov-b.log" 2>&1; then echo "coverage without the snapshot: passes" | tee -a "$SUM"; else echo "coverage without the snapshot: FAILS: $(grep -h -m3 -i 'snapshot\|service\|error' "$OUT/logs/cov-b.log" bazel-testlogs/tests/t0_test/test.log 2>/dev/null | head -3)" | tee -a "$SUM"; fi
-  if bazel coverage $f --test_env=DART_VM_OPTIONS=--disable-experimental-vm-service //tests:t0_test > "$OUT/logs/cov-c.log" 2>&1; then echo "coverage without the snapshot, --disable-experimental-vm-service: passes ($(grep -c '^DA:' bazel-testlogs/tests/t0_test/coverage.dat) DA lines)" | tee -a "$SUM"; else echo "coverage without the snapshot, --disable-experimental-vm-service: FAILS: $(grep -h -m3 -i 'snapshot\|service\|error' bazel-testlogs/tests/t0_test/test.log 2>/dev/null | head -3)" | tee -a "$SUM"; fi
+flags() { # outside Bazel: what a VM asked for a service does without the snapshot
+  local dart dill; dart="$(cat "$T/sdkbin")/dart"; dill=$(cat "$T/dill")
+  bash -c "$(S)"
+  for f in "--enable-vm-service=0" "--disable-experimental-vm-service --enable-vm-service=0" "--observe=0"; do
+    if out=$(timeout 20 "$dart" $f "$dill" 2>&1); then echo "no snapshot, dart $f: exit 0, prints $(echo "$out" | tail -1)" | tee -a "$SUM"; else echo "no snapshot, dart $f: exit $?: $(echo "$out" | head -3 | tr '\n' ' ')" | tee -a "$SUM"; fi
+  done
+  if out=$(DART_VM_OPTIONS=--disable-experimental-vm-service timeout 20 "$dart" --enable-vm-service=0 "$dill" 2>&1); then echo "no snapshot, DART_VM_OPTIONS legacy + --enable-vm-service=0: exit 0" | tee -a "$SUM"; else echo "no snapshot, DART_VM_OPTIONS legacy: exit $?: $(echo "$out" | head -2 | tr '\n' ' ')" | tee -a "$SUM"; fi
   bash -c "$(R)"
 }
 smoke first
 section endtoend endtoend
-section coverage coverage
+section flags flags
 finish
