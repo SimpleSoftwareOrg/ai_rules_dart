@@ -67,7 +67,10 @@ study (`refs/heads/optlab/*`, pull requests from it, `optlab.yaml`), which runs 
 runners only. A refused job fails; it does not fall back to hosted, so routes ask the same
 questions first: `runner-route.yaml` sends a run here only when `ours` holds, with the list from
 the repository variable `MAC_RUNNER_ACTORS` that `heartbeat.sh` publishes from `allow-actors`
-when it changes. No list, or `none`: only main's runs.
+when it changes. It publishes only the lines the hooks honor, by the same rules (Mivr's id with
+the login Mivr only; anybody else only while both instances have a valid `separate-user`), so
+the route never sends a job here that the hook refuses (`heartbeat_test.sh`). No list, or
+`none`: only main's runs.
 
 A re-run of failed jobs keeps the route of the first attempt. When somebody who is not on the
 list re-runs a listed person's failed Mac job, the hook refuses it (the triggering actor is new)
@@ -112,7 +115,14 @@ Before anybody else goes on the list, the runners need a user without credential
 The hook enforces this: every line of `allow-actors` but Mivr's id (19507580) is ignored, with a
 line in the job's log, unless `separate-user` beside the hook is a regular file (not a link)
 owned by root, writable by nobody else, whose first word is the user the hook runs as, and that
-user is not root. A job runs as that user, so it cannot make such a file.
+user is not root. A job runs as that user, so it cannot make such a file. The hook also ignores
+a line that pairs Mivr's id with another login, or `Mivr` with another id: such a typo could let
+that login re-run Mivr's jobs here.
+
+The marker is the owner's word that steps 1 to 4 are done: the hook checks that it names the user
+the runners run as, not that this user has no credentials. Written while the runners still run as
+the owner (step 5 before steps 1 to 4), it names the owner, and the protection is gone: every
+listed person's code then runs with the owner's `gh` login, keys and keychain.
 
 ### Job hooks
 

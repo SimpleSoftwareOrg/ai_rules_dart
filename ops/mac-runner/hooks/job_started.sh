@@ -58,27 +58,35 @@ if [ -n "$wf" ] && [ "$file" != "$wf" ]; then
         if verdict="$(/usr/bin/python3 -I - "$actors" "$ref" "${0%/*}" <<'PY' 2>&1
 import json, os, pwd, re, stat, sys
 actors_file, ref, hooks = sys.argv[1], sys.argv[2], sys.argv[3]
+# The hook passes three arguments. Its test runs this program alone with a fourth, which stands in
+# for the user ids (root, and the user the hook runs as), so it tests the marker checks without root.
+ids = json.loads(sys.argv[4]) if len(sys.argv) > 4 else {}
+ROOT, UID = ids.get("root", 0), ids.get("uid", os.getuid())
 env = os.environ
+MIVR = "19507580"
 listed = {}
 for line in open(actors_file):
     f = line.split("#", 1)[0].split()
     if len(f) == 2 and re.fullmatch(r"[0-9]+", f[1]):
+        # The id of Mivr belongs to the login Mivr only, and Mivr has no other id: a line that
+        # pairs them otherwise is a typo, and could let another login re-run the jobs of Mivr.
+        if (f[0] == "Mivr") != (f[1] == MIVR):
+            print(f"ignoring the line \"{f[0]} {f[1]}\" in allow-actors: {MIVR} is the id of Mivr, and only of Mivr", file=sys.stderr)
+            continue
         listed[f[0]] = f[1]
-# The id of Mivr. Anybody else on the list runs only when the runners run as a user of their own
+# Anybody but Mivr on the list runs only when the runners run as a user of their own
 # without credentials (README, "Only Mivr until the runners have a user of their own"): a file
 # `separate-user` beside this hook, owned by root, writable by nobody else, not a link, whose
 # first word is the user this hook runs as, and that user is not root. A job runs as that user,
 # so it cannot make such a file; while the runners run as the owner, the other lines are ignored.
-MIVR = "19507580"
 def separate_user():
     try:
         st = os.lstat(os.path.join(hooks, "separate-user"))
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != ROOT or st.st_mode & 0o022:
             return False
         with open(os.path.join(hooks, "separate-user")) as f:
             words = f.read().split()
-        me = pwd.getpwuid(os.getuid()).pw_name
-        return os.getuid() != 0 and words[:1] == [me]
+        return UID != ROOT and words[:1] == [pwd.getpwuid(UID).pw_name]
     except (OSError, KeyError):
         return False
 if not separate_user():
