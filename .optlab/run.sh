@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
+# G9 = G4 on a box with more cores than memory: 4 CPUs, a 2 GB cap (+4 GB swap), no disk cache. Does a clean Flutter
+# (-c dbg) or 600-library Dart build swap or get OOM-killed when Bazel plans with its 250 MB-per-action default? Reference:
+# the Flutter build uncapped on 4 CPUs.
 # G4 a fresh CI box with 2 CPUs and 4 GB (+4 GB swap), no disk cache: everything compiled, tools and package:flutter
 # included. fl4: 20-library Flutter app, -c dbg then -c opt //app:app. dt4: 600-library Dart workspace (package:test,
 # five dart_binary modes), build //... then the 20 tests. Same cgroup sampler as G1/G2.
 set -euo pipefail
-export SECTION_LIMIT=720 SMOKE_LIMIT=600
+export SECTION_LIMIT=540 SMOKE_LIMIT=600
 . "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
 cd "$GITHUB_WORKSPACE"
@@ -80,10 +83,12 @@ fresh() { # NAME WS MEM SWAP CPUS NCPU STEPS
   runcg "$1" "$3" "$4" "$5" "$6" "$2" "$7" ""
   chmod -R u+w "$T/ob-$1" 2> /dev/null || true; rm -rf "$T/ob-$1" || true
 }
-fl4() { fresh fl4 "$T/f20" 4G 4G 0-1 2 "appdbg appopt"; }
-dt4() { fresh dt4 "$T/w600" 4G 4G 0-1 2 "build test"; }
+flref() { fresh flref "$T/f20" max max 0-3 4 "appdbg"; }
+flm2() { fresh flm2 "$T/f20" 2G 4G 0-3 4 "appdbg"; }
+dtm2() { fresh dtm2 "$T/w600" 2G 4G 0-3 4 "build"; }
 
 smoke first
-section fl4 fl4
-section dt4 dt4
+section flref flref
+section flm2 flm2
+section dtm2 dtm2
 finish
