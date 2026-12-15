@@ -78,8 +78,9 @@ P
 build3() { # the app with all ten plugins, apple_model, sim debug, keep going: which plugins fail?
   local t0 rc=0; t0=$(now)
   B pods build "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pods" --keep_going "${CFG[@]}" > "$OUT/pods3.log" 2>&1 || rc=$?
-  say "pods3: apple_model build of ios_pods + firebase_analytics + sqflite (google_sign_in kept), keep going: exit $rc, $(since $t0) s; $(grep -E 'processes?:' "$OUT/pods3.log" | tail -1)"
+  say "pods3: apple_model build of ios_pods + firebase_analytics + sqflite (google_sign_in kept), pod_source flatten ignoring ._ entries (#907 fix), keep going: exit $rc, $(since $t0) s; $(grep -E 'processes?:' "$OUT/pods3.log" | tail -1)"
   grep -E '^ERROR' "$OUT/pods3.log" | cut -c1-400 | head -20 || true
+  grep -E ' error: ' "$OUT/pods3.log" | sort | uniq -c | sort -rn | cut -c1-300 | head -12 || true
   grep -oE 'deps__[a-z0-9_]+' <(grep -E '^ERROR' "$OUT/pods3.log") | sort | uniq -c || true
   grep -oE 'pods_[A-Za-z0-9_+-]+|@apple_model[^ :]*' <(grep -E '^ERROR' "$OUT/pods3.log") | sort | uniq -c | head || true
   python3 - "$WS_pods/apple_model.json" <<'P'
@@ -88,7 +89,7 @@ d = json.load(open(sys.argv[1])); pods = d.get("pods", {})
 names = sorted(pods) if isinstance(pods, dict) else []
 print("pods in the model:", len(names)); print(" ".join(n for n in names if any(k in n.lower() for k in ("analytics", "sqflite", "signin", "appcheck", "measurement", "appauth"))))
 P
-  [ "$rc" = 0 ] && { cd "$WS_pods"; ls -la bazel-bin/app.ipa 2> /dev/null; unzip -l bazel-bin/app.ipa | tail -1; } || true
+  [ "$rc" = 0 ] && { cd "$WS_pods"; ls -la bazel-bin/app.ipa 2> /dev/null; unzip -l bazel-bin/app.ipa | tail -1; unzip -l bazel-bin/app.ipa | grep -oE 'Frameworks/[^/]+[.]framework/' | sort -u | tr '\n' ' '; echo; } || true
 }
 setup_spm() {
   local P="$HEAD/rules_flutter/e2e/ios_pods" t0
@@ -211,6 +212,4 @@ smoke smoke_fn
 section setup3 setup3
 section pin_pods pin_pods setup3
 section build3 build3 pin_pods
-section diag3 diag3 pin_pods
-section build3b build3b pin_pods
 finish

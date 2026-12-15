@@ -58,7 +58,7 @@ def _fetch(ctx, fetch):
     )
     if fetch.get("flatten"):
         # cocoapods-downloader: an archive that holds one directory is that directory.
-        children = ctx.path("src").readdir()
+        children = [c for c in ctx.path("src").readdir() if not c.basename.startswith("._")]
         if len(children) == 1 and children[0].is_dir:
             return "src/" + children[0].basename
     return "src"
