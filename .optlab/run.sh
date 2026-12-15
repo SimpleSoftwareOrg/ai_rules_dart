@@ -22,7 +22,7 @@ for x in json.load(gzip.open(p))["traceEvents"]:
 l = "%s %s %.2f" % (e, s, sec); print(l, "|", ", ".join("%s x%d %.1f s" % (m, n[m], v) for m, v in c.most_common(7)), flush=True); open(out, "a").write(l + "\n")
 P
 }
-fetch() { for s in base map; do B $s hello_world build --nobuild -c dbg --ios_multi_cpus=sim_arm64 //:hello_world_ios > "$OUT/fetch-$s.log" 2>&1 || { tail -50 "$OUT/fetch-$s.log"; return 1; }; done; tail -3 "$OUT/fetch-both.log"; }
+fetch() { for s in base map; do B $s hello_world build --nobuild -c dbg --ios_multi_cpus=sim_arm64 //:hello_world_ios > "$OUT/fetch-$s.log" 2>&1 || { tail -50 "$OUT/fetch-$s.log"; return 1; }; done; tail -3 "$OUT/fetch-map.log"; }
 hello() { local i s o; for i in 1 2; do o="base map"; [ $i = 2 ] && o="map base"; for s in $o; do B $s hello_world clean > /dev/null 2>&1; one hello_world $s $i //:hello_world_ios; done; done; }
 table() { python3 - "$OUT/times.txt" <<'P'
 import statistics as st, sys
