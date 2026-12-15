@@ -41,6 +41,7 @@ use_repo(
     "deps__image_picker_ios",
     "deps__permission_handler_apple",
     "deps__sentry_flutter",
+    "deps__sqflite_darwin",
     "deps__stripe_ios",
     "deps__url_launcher_ios",
     "deps__webview_flutter_wkwebview",

@@ -15,5 +15,6 @@
     "issue": 929
   },
   "sentry_flutter": "ok",
-  "stripe_ios": "ok"
+  "stripe_ios": "ok",
+  "sqflite_darwin": "ok"
 }

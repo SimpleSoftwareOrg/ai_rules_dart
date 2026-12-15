@@ -32,9 +32,10 @@ _SPEC = json.encode({
 def _path(files, path):
     return struct(exists = path in files, is_dir = False, basename = path.rsplit("/", 1)[-1], readdir = lambda: [])
 
-def _ctx(spec):
+def _ctx(spec, written = None):
     files = {_MANIFEST: True}
-    return struct(attr = struct(swiftpm_own = spec), path = lambda p: _path(files, str(p)))
+    written = {} if written == None else written
+    return struct(attr = struct(swiftpm_own = spec), path = lambda p: _path(files, str(p)), file = lambda p, content: written.update({p: content}))
 
 _CONTENT = """load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
 
@@ -61,6 +62,13 @@ def _plan_test_impl(ctx):
     asserts.equals(env, [_MANIFEST], plan.owned)
     asserts.equals(env, [":_fake__own_fake__apple_resources"], plan.carriers)
     asserts.true(env, "flutter_apple_plugin_resources(" in plan.text and 'lib = ":fake_bundle"' in plan.text, plan.text)
+
+    # The Clang target's accessor is written into the spoke, and its library is in the BUILD text (#892).
+    written = {}
+    plan = swiftpm_own_plan(_ctx(_SPEC, written), "fake")
+    asserts.equals(env, ["_swiftpm_own/fake/fake_resource_bundle_accessor.h", "_swiftpm_own/fake/fake_resource_bundle_accessor.m"], sorted(written.keys()))
+    asserts.equals(env, [struct(label = ":fake_resource_accessor", header = "fake_resource_bundle_accessor.h")], plan.accessors)
+    asserts.true(env, 'name = "fake_resource_accessor"' in plan.text, plan.text)
     return unittest.end(env)
 
 _plan_test = unittest.make(_plan_test_impl)
@@ -79,6 +87,28 @@ def _content_test_impl(ctx):
     joined = swiftpm_own_content(linked, "fake", plan)
     asserts.equals(env, 1, joined.count("ios_libs"))
     asserts.true(env, '[":_fake_apple_ios__apple_resources", ":_fake__own_fake__apple_resources"]' in joined, joined)
+
+    # The plugin's iOS library depends on the accessor and compiles with `-include` of its header, as stock compiles
+    # the target (#892); the xtool library is left alone.
+    library = 'flutter_apple_plugin_library(\n    name = "fake_apple_ios",\n    srcs = glob(\n        ["ios/**/*.m"],\n    ),\n    visibility = ["//visibility:public"],\n)\n'
+    xtool = library.replace('"fake_apple_ios"', '"fake_apple_ios_xtool"')
+    built = swiftpm_own_content(_CONTENT + library + xtool, "fake", plan)
+    ios = built[built.index('    name = "fake_apple_ios",\n'):]
+    ios = ios[:ios.index("\n)")]
+    asserts.true(env, '    objc_copts = ["-include", "fake_resource_bundle_accessor.h"],\n' in ios, ios)
+    asserts.true(env, '    deps = [\n        ":fake_resource_accessor",\n    ],\n' in ios, ios)
+    asserts.true(env, 'srcs = glob(\n        ["ios/**/*.m"],\n    ),' in ios, ios)
+    asserts.equals(env, 1, built.count("objc_copts"))
+    asserts.true(env, xtool in built, built)
+
+    # A library that already has `deps` (the model packages it links) gets the accessor in that list.
+    linked_library = library.replace("    visibility = ", '    deps = [\n        "@swift_x//:X",\n    ],\n    visibility = ')
+    built = swiftpm_own_content(_CONTENT + linked_library, "fake", plan)
+    asserts.true(env, '    deps = [\n        ":fake_resource_accessor",\n        "@swift_x//:X",\n    ],\n' in built, built)
+    asserts.equals(env, 1, built.count("deps = ["))
+
+    # A spoke without the plugin's iOS library is not changed beyond the resources.
+    asserts.equals(env, plain, swiftpm_own_content(_CONTENT, "fake", plan))
     return unittest.end(env)
 
 _content_test = unittest.make(_content_test_impl)

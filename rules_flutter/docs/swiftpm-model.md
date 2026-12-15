@@ -232,8 +232,11 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   inside it, as in stock) with `swiftpm_model_own_build`, in the plugin's spoke (`flutter_pub_swiftpm_own.bzl`): the spoke takes `own` and
   the plugin's SwiftPM directory (`roots`) from the extension, adds the bundle targets and a `flutter_apple_plugin_resources` target per
   bundle to the plugin's `ios_libs`, and leaves the privacy manifests the bundles hold out of its loose `apple_privacy_files`, so no
-  manifest is in the app twice. No accessor is written (the code stays on the Apple model, and none of the six plugins reads its bundle at run
-  time: `Bundle.module` and `SWIFTPM_MODULE_BUNDLE` occur in none of their sources). A plugin in a dependency cycle with an `own` entry is
+  manifest is in the app twice. A Clang target also gets the `SWIFTPM_MODULE_BUNDLE` accessor stock writes for it (a header and a source in
+  the spoke's `_swiftpm_own/<target>/`, built as `<target>_resource_accessor`), and the plugin's iOS library depends on it and compiles
+  with `-include` of its header, as Xcode compiles every source of such a target. The header imports Foundation, and a plugin may rely
+  on that: `sqflite_darwin`'s private `SqfliteCursor.h` names `NSObject` without importing it (#892). A Swift target gets no
+  `Bundle.module`: that is a source of the code, which stays on the Apple model. A plugin in a dependency cycle with an `own` entry is
   refused by the extension. A plugin whose own targets have no resources has no `own`.
   Schema 1 models are refused with the re-pin message. See ADR 0008, "Addendum: schema 2".
   `version` is the plugin's version in `pubspec.lock` when the model was pinned: the locked `version` of a

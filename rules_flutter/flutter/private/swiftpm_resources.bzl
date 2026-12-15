@@ -300,6 +300,33 @@ def _clang_accessor_source(function, header, bundle):
         "",
     ])
 
+def swiftpm_clang_accessor(target_name, bundle, directory):
+    """The `SWIFTPM_MODULE_BUNDLE` accessor of a Clang target with resources, as stock SwiftPM writes it.
+
+    Stock SwiftPM (and Xcode) compiles every source of such a target with `-include` of the accessor's
+    header. The header imports Foundation, so a source of the target compiles even where its own headers
+    use `NSObject` without importing it (`sqflite_darwin`'s `SqfliteCursor.h`, #892).
+
+    Args:
+        target_name: The target name.
+        bundle: The bundle's name (`swiftpm_bundle_name`).
+        directory: The directory the header and source go in, relative to the repository root. It holds
+            nothing else, so it is the only include directory the accessor adds.
+
+    Returns:
+        `struct(header, files, hdr, src)`: the header's file name (for `-include` through the include
+        directory), the generated files (path to content), and the header's and source's paths.
+    """
+    function = _c99(target_name) + "_SWIFTPM_MODULE_BUNDLE"
+    header = target_name + "_resource_bundle_accessor.h"
+    hdr = swiftpm_join_path(directory, header)
+    src = swiftpm_join_path(directory, target_name + "_resource_bundle_accessor.m")
+    files = {
+        hdr: _clang_accessor_header(function),
+        src: _clang_accessor_source(function, header, bundle),
+    }
+    return struct(header = header, files = files, hdr = hdr, src = src)
+
 def _embed_cmd(kind, embeds):
     """The shell text of the `genrule` that writes the embedded-resources source."""
     lines = []
@@ -342,7 +369,6 @@ def swiftpm_resource_contribution(target_name, kind, root, plan):
     loads = []
     if plan.bundle:
         bundle = plan.bundle
-        function = _c99(target_name) + "_SWIFTPM_MODULE_BUNDLE"
         if kind == "swift":
             path = swiftpm_join_path(root, target_name + "_resource_bundle_accessor.swift")
             files[path] = _swift_accessor(bundle)
@@ -351,14 +377,12 @@ def swiftpm_resource_contribution(target_name, kind, root, plan):
             # The accessor lives in a directory of its own, the only include directory this adds, so a
             # dependent does not see the target's private headers.
             private = swiftpm_join_path(root, "_swiftpm_resources")
-            header = target_name + "_resource_bundle_accessor.h"
-            source = swiftpm_join_path(private, target_name + "_resource_bundle_accessor.m")
-            files[swiftpm_join_path(private, header)] = _clang_accessor_header(function)
-            files[source] = _clang_accessor_source(function, header, bundle)
-            srcs.append(source)
-            hdrs.append(swiftpm_join_path(private, header))
+            accessor = swiftpm_clang_accessor(target_name, bundle, private)
+            files.update(accessor.files)
+            srcs.append(accessor.src)
+            hdrs.append(accessor.hdr)
             includes.append(private)
-            copts += ["-include", header]
+            copts += ["-include", accessor.header]
         if plan.compiled:
             plist = swiftpm_join_path(root, target_name + "_resource_bundle_Info.plist")
             files[plist] = plan.info

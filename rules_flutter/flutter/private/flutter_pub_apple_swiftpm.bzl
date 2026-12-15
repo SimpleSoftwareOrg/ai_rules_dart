@@ -17,7 +17,7 @@ repository (`swiftpm_binary.bzl`).
 load(":swiftpm_binary.bzl", "swiftpm_binary_alias_block", "swiftpm_binary_source_free_build")
 load(":swiftpm_clang.bzl", "swiftpm_clang_module_spec", "swiftpm_generated_modulemap_content")
 load(":swiftpm_paths.bzl", "swiftpm_join_path", "swiftpm_normalize_relative_path")
-load(":swiftpm_resources.bzl", "swiftpm_resource_contribution", "swiftpm_resource_plan")
+load(":swiftpm_resources.bzl", "swiftpm_clang_accessor", "swiftpm_resource_contribution", "swiftpm_resource_plan")
 load(":swiftpm_translate.bzl", "swiftpm_c99name", "swiftpm_emit_build")
 
 visibility(["//flutter/...", "//tests/..."])
@@ -26,6 +26,8 @@ visibility(["//flutter/...", "//tests/..."])
 _APPLE_PLATFORMS = ["ios", "macos"]
 
 _UNSUPPORTED_LOAD = "load(\"@rules_flutter//flutter/private:swiftpm_unsupported.bzl\", \"swiftpm_unsupported\")"
+
+_OBJC_LIBRARY_LOAD = "load(\"@rules_cc//cc:objc_library.bzl\", \"objc_library\")"
 
 _SETTING_KINDS = {
     "define": "define",
@@ -391,7 +393,11 @@ def swiftpm_model_own_build(plugin, own, resource_files = {}):
     The plugin's code stays on the Apple (pods) model, so only what a target's resources add is built:
     for each target with resources, a `<target>_resources` rule that makes `<Package>_<Target>.bundle`
     (the privacy manifest goes inside it) and the `<target>_bundle` import that carries it into an app.
-    No accessor is written: that is a source of the code, which this does not build.
+    A Clang target also gets the `SWIFTPM_MODULE_BUNDLE` accessor stock writes for it, as the
+    `<target>_resource_accessor` library: stock compiles every source of the target with `-include` of
+    the accessor's header, which imports Foundation, and some plugins rely on that (`sqflite_darwin`,
+    #892). The spoke gives the plugin's library that `-include` (`flutter_pub_swiftpm_own.bzl`). A Swift
+    target gets no `Bundle.module`: that is a source of the code, which this does not build.
 
     Args:
         plugin: The plugin's name (its key in the model), for messages.
@@ -399,12 +405,17 @@ def swiftpm_model_own_build(plugin, own, resource_files = {}):
         resource_files: A dict of target name to what `swiftpm_list_resource_files` listed for it.
 
     Returns:
-        `struct(ok, error, text, bundles)`: `bundles` is a dict of target name to the bundle's name; on a
-        refusal `ok` is False and `error` names it.
+        `struct(ok, error, text, bundles, accessors, files)`: `bundles` is a dict of target name to the
+        bundle's name; `accessors` a dict of the name of a Clang target with a bundle to
+        `struct(label, header)`, the accessor library's label and the header's file name for `-include`;
+        `files` the accessors' files (path relative to the spoke to content), for the spoke to write. On
+        a refusal `ok` is False and `error` names it.
     """
     blocks = []
     loads = []
     bundles = {}
+    accessors = {}
+    files = {}
     for name in sorted(own["targets"].keys()):
         target = own["targets"][name]
         if not target.get("resources"):
@@ -412,13 +423,30 @@ def swiftpm_model_own_build(plugin, own, resource_files = {}):
         root = swiftpm_normalize_relative_path(target["path"]).path
         plan = swiftpm_resource_plan(own["name"], name, root, target["resources"], resource_files.get(name, {}), own.get("default_localization", ""))
         if not plan.ok:
-            return struct(ok = False, error = "plugin {plugin}: target {name} has {error}".format(plugin = repr(plugin), name = repr(name), error = plan.error), text = "", bundles = {})
+            return _own_refusal("plugin {plugin}: target {name} has {error}".format(plugin = repr(plugin), name = repr(name), error = plan.error))
         if plan.embeds:
-            return struct(ok = False, error = "plugin {plugin}: target {name} has an `embed_in_code` resource, which is code and stays on the Apple model: no bundle can hold it".format(plugin = repr(plugin), name = repr(name)), text = "", bundles = {})
+            return _own_refusal("plugin {plugin}: target {name} has an `embed_in_code` resource, which is code and stays on the Apple model: no bundle can hold it".format(plugin = repr(plugin), name = repr(name)))
         contribution = swiftpm_resource_contribution(name, target["kind"], root, plan)
         blocks += contribution.blocks
         loads += [text for text in contribution.loads if text not in loads]
         if plan.bundle:
             bundles[name] = plan.bundle
+        if plan.bundle and target["kind"] == "clang":
+            # Outside the plugin's source directories, so the plugin library's `glob` does not take it too.
+            accessor = swiftpm_clang_accessor(name, plan.bundle, "_swiftpm_own/" + swiftpm_c99name(name))
+            files.update(accessor.files)
+            library = name + "_resource_accessor"
+            accessors[name] = struct(label = ":" + library, header = accessor.header)
+            blocks.append("objc_library(\n    name = {name},\n    srcs = [{src}],\n    hdrs = [{hdr}],\n    includes = [{include}],\n    tags = [\"manual\"],\n)".format(
+                name = repr(library),
+                src = repr(accessor.src),
+                hdr = repr(accessor.hdr),
+                include = repr(accessor.hdr.rsplit("/", 1)[0]),
+            ))
+            if _OBJC_LIBRARY_LOAD not in loads:
+                loads.append(_OBJC_LIBRARY_LOAD)
     text = "\n".join(loads) + "\n\n" + "\n\n".join(blocks) + "\n" if blocks else ""
-    return struct(ok = True, error = "", text = text, bundles = bundles)
+    return struct(ok = True, error = "", text = text, bundles = bundles, accessors = accessors, files = files)
+
+def _own_refusal(error):
+    return struct(ok = False, error = error, text = "", bundles = {}, accessors = {}, files = {})

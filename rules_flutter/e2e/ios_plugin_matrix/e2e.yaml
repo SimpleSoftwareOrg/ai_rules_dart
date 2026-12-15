@@ -21,6 +21,8 @@ commands:
     run: bazel query @deps__webview_flutter_wkwebview//:all
   - name: query url_launcher_ios spoke
     run: bazel query @deps__url_launcher_ios//:all
+  - name: query sqflite_darwin spoke
+    run: bazel query @deps__sqflite_darwin//:all
   - name: query permission_handler_apple spoke
     run: bazel query @deps__permission_handler_apple//:all
   - name: the flutter_inappwebview_ios iOS side is refused where an Apple build reaches it
