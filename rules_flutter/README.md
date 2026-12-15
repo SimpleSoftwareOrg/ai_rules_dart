@@ -1769,7 +1769,7 @@ flutter_test_assets(name = "test_assets", deps = ["@deps//:flutter"])
 test --@rules_flutter//flutter:test_assets=//app:test_assets
 ```
 
-The flag is opt-in; unset, every test bundles its own tree. With it set, a test shares the tree unless it has something of its own to bundle: a `pubspec`, `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number`, or code assets. Such a test bundles its own, as before. A test on the shared tree sees the shared target's `NOTICES`, not one built from its own closure; give the test a `pubspec`, or leave the flag unset, if it needs its own.
+The flag is opt-in; unset, every test bundles its own tree, but none compiles the framework's two shaders: they are compiled once for `flutter_tester` and copied into each tree. With it set, a test shares the tree unless it has something of its own to bundle: a `pubspec`, `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number`, or code assets. Such a test bundles its own, as before. A test on the shared tree sees the shared target's `NOTICES`, not one built from its own closure; give the test a `pubspec`, or leave the flag unset, if it needs its own.
 
 #### flutter_prebuilt_test
 
