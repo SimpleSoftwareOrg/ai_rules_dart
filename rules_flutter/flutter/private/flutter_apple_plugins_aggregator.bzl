@@ -12,6 +12,7 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_cc//cc/common:objc_info.bzl", "ObjcInfo", "new_objc_provider")
 load("@rules_swift//swift:swift.bzl", "SwiftInfo", "swift_clang_module_aspect")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterApplicationInfo")
+load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
 
 visibility(["//flutter/..."])
 
@@ -134,6 +135,7 @@ flutter_apple_plugins_aggregator = rule(
                   "out, so nothing builds or links them. The registrant still registers them. " +
                   "A name that is no Apple plugin library of the application is an error.",
         ),
+        "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
     },
     doc = "Merges transitive Apple plugin libraries from a flutter_application " +
           "into a single CcInfo + SwiftInfo target the runner can depend on.",

@@ -3,3 +3,24 @@ commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 10
+  # One app holds the Dart code for one CPU type, so two fail at analysis (#428), in either order:
+  # rules_apple configures the bundle for the first one.
+  - name: a release app for arm64 and x86_64 fails at analysis with the reason
+    os: [macos]
+    run: bazel build --nobuild -c opt --macos_cpus=arm64,x86_64 //:app
+    expect:
+      non_zero: true
+      output_contains: 'flutter_macos_app: --macos_cpus has arm64 and x86_64, but these rules build the Dart code for one CPU type only. Build one app for each CPU type, on a Mac of that type. See the macOS section of the rules_flutter README.'
+      output_not_contains: No matching toolchains
+  - name: a debug app for x86_64 and arm64 fails at analysis with the reason
+    os: [macos]
+    run: bazel build --nobuild -c dbg --macos_cpus=x86_64,arm64 //:app
+    expect:
+      non_zero: true
+      output_contains: 'flutter_macos_app: --macos_cpus has x86_64 and arm64, but these rules build the Dart code for one CPU type only.'
+      output_not_contains: No matching toolchains
+  # One CPU type is never refused: with an Intel Mac execution platform, an Apple silicon Mac
+  # analyzes an x86_64 app (the Dart tools would run on the Intel Mac).
+  - name: an Intel app with an Intel Mac execution platform analyzes
+    os: [macos]
+    run: bazel build --nobuild -c opt --macos_cpus=x86_64 --extra_execution_platforms=@rules_flutter//flutter/platforms:macos_x64 //:app

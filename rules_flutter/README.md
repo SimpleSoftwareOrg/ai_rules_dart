@@ -552,6 +552,10 @@ flutter_macos_app(
 
 The output is a `.app` bundle containing `FlutterMacOS.framework`, `App.framework`, and `flutter_assets/`.
 
+One build makes the app for one CPU type, the one of the Mac that builds it. `flutter build macos --release` makes a universal app; these rules do not. `--macos_cpus` with two CPU types (`arm64,x86_64`) fails at analysis, because `App.framework` would hold the Dart code for one of them only and the app would not start on the other Mac. For an Intel app, build on an Intel Mac; for Apple silicon, on an Apple silicon Mac.
+
+`--macos_cpus` with one CPU type that is not the building Mac's (`x86_64` on an Apple silicon Mac) fails at analysis with Bazel's own error on the `flutter_application`: `While resolving toolchains for target //:app_flutter: No matching toolchains found for types: @@ai_rules_flutter+//flutter:toolchain_type`. It means that no Flutter SDK of this build compiles Dart code for that CPU type on the Mac that runs the tools. Build the app on a Mac of that CPU type, or register an execution platform of one (`--extra_execution_platforms=@rules_flutter//flutter/platforms:macos_x64` with remote execution on an Intel Mac).
+
 <details>
 <summary>Composable rules</summary>
 
