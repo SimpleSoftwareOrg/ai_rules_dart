@@ -1,0 +1,63 @@
+schema: mivr-e2e-spec/1
+# `flutter:pub get` writes the first lock. Before that, a build that needs a
+# package of a hub whose lock does not exist yet, or is empty, stops with the
+# lock and the command, on every build.
+commands:
+  - name: a hub whose lock does not exist yet names the lock and the command
+    run: bazel build --lockfile_mode=error //:uses_deps
+    expect:
+      non_zero: true
+      output_contains:
+        - 'flutter.pub hub "deps": //:pubspec.lock does not exist yet, so the hub has no packages.'
+        - 'Run: bazel run @rules_flutter//flutter:pub -- get'
+  - name: the second build shows the command again
+    run: bazel build //:uses_deps
+    expect:
+      non_zero: true
+      output_contains:
+        - 'flutter.pub hub "deps": //:pubspec.lock does not exist yet, so the hub has no packages.'
+        - 'Run: bazel run @rules_flutter//flutter:pub -- get'
+  - name: the packages of an app's default pub_packages name the command too
+    run: bazel build //:uses_packages
+    expect:
+      non_zero: true
+      output_contains:
+        - 'flutter.pub hub "deps": //:pubspec.lock does not exist yet, so the hub has no packages.'
+        - 'Run: bazel run @rules_flutter//flutter:pub -- get'
+  - name: a hub whose lock is empty names the lock and the command with its directory
+    run: bazel build //:uses_sub_deps
+    expect:
+      non_zero: true
+      output_contains:
+        - 'flutter.pub hub "sub_deps": //sub:pubspec.lock is empty, so the hub has no packages.'
+        - 'Run: bazel run @rules_flutter//flutter:pub -- get --directory sub'
+  - name: a lock with content but without packages still fails
+    write_files:
+      sub/pubspec.lock: |
+        sdks:
+          dart: ">=3.5.0 <4.0.0"
+    run: bazel build //:uses_sub_deps
+    expect:
+      non_zero: true
+      output_contains: "//sub:pubspec.lock: missing 'packages' mapping"
+  - name: flutter:pub get writes the lock of a missing file
+    write_files:
+      sub/pubspec.lock: ""
+    run: bazel run @rules_flutter//flutter:pub -- get
+  - name: flutter:pub get writes the lock of an empty file
+    run: bazel run @rules_flutter//flutter:pub -- get --directory sub
+  - name: both hubs now hold the locked packages
+    run: bazel query "@deps//:flutter + @sub_deps//:meta"
+    expect:
+      output_contains:
+        - "@deps//:flutter"
+        - "@sub_deps//:meta"
+  - name: a missing lock that no root flutter.pub names is an error naming the file
+    replace_in_files:
+      - path: MODULE.bazel
+        from: 'use_repo(flutter, "deps", "sub_deps")'
+        to: 'use_repo(flutter, "deps", "sub_deps"); flutter.swiftpm_model(model = "//:swiftpm_model.json", lock = "//sub:other.lock")'
+    run: bazel query @deps//:flutter
+    expect:
+      non_zero: true
+      output_contains: "flutter: //sub:other.lock does not exist. It is the lock of flutter.swiftpm_model(model = //:swiftpm_model.json); create it, or fix the label."

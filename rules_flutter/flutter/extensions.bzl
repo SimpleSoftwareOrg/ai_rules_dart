@@ -370,28 +370,80 @@ def _asset_tool_pin_attrs(tools_pin):
         return {}
     return {"pin": asset_tool_pin_json(tools_pin.pin.asset_tool), "tools_pin": tools_pin.where}
 
+def _workspace_label(label):
+    """A label of the main repository as a user writes it (`//:pubspec.lock`), any other as Bazel prints it."""
+    if label.repo_name == "":
+        return "//%s:%s" % (label.package, label.name)
+    return str(label)
+
+def _first_lock_message(hub_name, lock, state):
+    """What a hub without a lock yet says when something uses it: the lock and the command that writes it.
+
+    Args:
+        hub_name: The `flutter.pub` tag's name.
+        lock: The tag's `lock` label, in the main repository.
+        state: `"does not exist yet"` or `"is empty"`.
+    """
+    directory = " --directory " + lock.package if lock.package else ""
+    return (
+        "flutter.pub hub \"{hub}\": {lock} {state}, so the hub has no packages.\n" +
+        "Run: bazel run @rules_flutter//flutter:pub -- get{directory}"
+    ).format(hub = hub_name, lock = _workspace_label(lock), state = state, directory = directory)
+
 def _read_pub_yaml(module_ctx):
     """Reads every `flutter.pub` tag's `pubspec.lock` in one `yaml2json` run.
 
-    Each file is watched, so editing it re-evaluates the extension.
+    Each file is watched, whether it exists or not, so editing or creating it
+    re-evaluates the extension.
+
+    A root-module `flutter.pub` lock that does not exist yet, or is empty,
+    reads as a lock without packages (`{"packages": {}, "sdks": {}}`), so
+    that `bazel run @rules_flutter//flutter:pub -- get` can run, from this
+    extension's toolchain, and write it. The hub of such a lock is empty and
+    says so when it is used (`first_locks`). Any other file that does not
+    exist is an error naming it; an empty one fails where it is read.
 
     Args:
         module_ctx: The module extension context.
 
     Returns:
-        Dict of label string to the file's decoded top-level mapping.
+        `(pub_yaml, first_locks)`: dict of label string to the file's decoded
+        top-level mapping, and dict of the label string of each root lock read
+        as empty to `"does not exist yet"` or `"is empty"`.
     """
     labels = {}
+    users = {}
+    root_locks = {}
     for mod in module_ctx.modules:
         for pub_tag in mod.tags.pub:
             labels[str(pub_tag.lock)] = pub_tag.lock
+            users.setdefault(str(pub_tag.lock), 'the lock of flutter.pub(name = "%s")' % pub_tag.name)
+            if mod.is_root:
+                root_locks[str(pub_tag.lock)] = True
         for model_tag in mod.tags.swiftpm_model:
             if model_tag.lock != None:
                 labels[str(model_tag.lock)] = model_tag.lock
+                users.setdefault(str(model_tag.lock), "the lock of flutter.swiftpm_model(model = %s)" % _workspace_label(model_tag.model))
     names = sorted(labels.keys())
+    present = []
+    first_locks = {}
     for name in names:
         module_ctx.watch(labels[name])
-    return dict(zip(names, yaml_to_json(module_ctx, [labels[name] for name in names], names)))
+        if module_ctx.path(labels[name]).exists:
+            present.append(name)
+        elif name in root_locks:
+            first_locks[name] = "does not exist yet"
+        else:
+            fail("flutter: {file} does not exist. It is {user}; create it, or fix the label.".format(
+                file = _workspace_label(labels[name]),
+                user = users[name],
+            ))
+    pub_yaml = dict(zip(present, yaml_to_json(module_ctx, [labels[name] for name in present], present)))
+    for name in root_locks:
+        if name in first_locks or pub_yaml[name] == {}:
+            first_locks.setdefault(name, "is empty")
+            pub_yaml[name] = {"packages": {}, "sdks": {}}
+    return pub_yaml, first_locks
 
 def _collect_lock_floors(module_ctx, pub_yaml):
     """Collects pub-lock Flutter floors, keyed by lock label string.
@@ -739,13 +791,14 @@ def _create_swiftpm_spokes(hub_name, pub_tag, module_ctx):
         )
     return
 
-def _collect_pub_hub(pub_tag, selected_info, user_overlay_roots, pub_yaml):
+def _collect_pub_hub(pub_tag, selected_info, user_overlay_roots, pub_yaml, first_locks):
     """Checks one `flutter.pub` tag and classifies its lock for planning.
 
     Returns:
         A struct with the tag, its hub name, its packages by kind and its
         planning scope: the hosted and git packages, planned by rules_dart's planner
-        in the hub's own namespace (`<hub>__<package>`).
+        in the hub's own namespace (`<hub>__<package>`). `first_lock` is the
+        message of a hub whose lock does not exist yet or is empty, else "".
     """
     hub_name = pub_tag.name
 
@@ -795,6 +848,7 @@ def _collect_pub_hub(pub_tag, selected_info, user_overlay_roots, pub_yaml):
         kinds = {name: str(info.get("dependency", "")) for name, info in lock_pkgs.items() if type(info) == "dict"},
         toolchain_info = toolchain_info,
         scope = struct(hosted = hosted, git = git),
+        first_lock = _first_lock_message(hub_name, pub_tag.lock, first_locks[str(pub_tag.lock)]) if str(pub_tag.lock) in first_locks else "",
     )
 
 # How deep pub workspaces nest under a lock's directory, at most, for
@@ -1029,7 +1083,7 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings):
         spoke_prefix = hub_name,
         packages = hub.all_package_names,
         scc_targets = hub_scc_targets(graph.sccs.members),
-        files = flutter_pub_hub_files(
+        files = _first_lock_files(hub.first_lock, flutter_pub_hub_files(
             hub_name,
             hub.all_package_names,
             graph.sccs.members,
@@ -1040,8 +1094,19 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings):
                 graph.raw,
             ),
             main_packages = _hub_main_packages(module_ctx, hub, graph),
-        ),
+        )),
+        fail_message = hub.first_lock,
     )
+
+def _first_lock_files(message, files):
+    """The hub's files; for a hub without a lock yet, `packages/BUILD.bazel` stops with its message too.
+
+    An app's default `pub_packages` is the hub's `packages:main`: without this, an app
+    whose package holds the lock would build against no packages and fail on an import.
+    """
+    if message:
+        files["packages/BUILD.bazel"] = "fail(%s)\n" % json.encode(message)
+    return files
 
 def _hub_product_deps(module_ctx, pub_tag):
     """The hub's `<identity>:<product>` to label map: its own entries, and those its `swiftpm_model` implies."""
@@ -1063,7 +1128,7 @@ def _hub_main_packages(module_ctx, hub, graph):
         return None
     return hub_main_packages(hub.all_package_names, hub.kinds, graph.raw, members)
 
-def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml):
+def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, first_locks):
     """Plans every `flutter.pub` tag with rules_dart's planner and generates its repositories.
 
     All hubs are planned together: one listing request per distinct hosted
@@ -1080,6 +1145,7 @@ def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml):
                 selected_info,
                 hub_overlay_roots(root_overlay_roots, _overlay_roots_of_module(mod), mod.is_root),
                 pub_yaml,
+                first_locks,
             ))
     hook_settings = lock_hook_settings(module_ctx, [
         struct(
@@ -1198,7 +1264,7 @@ def _declare_swiftpm_model_repos(module_ctx, pub_yaml):
             )
 
 def _toolchain_extension(module_ctx):
-    pub_yaml = _read_pub_yaml(module_ctx)
+    pub_yaml, first_locks = _read_pub_yaml(module_ctx)
     _declare_swiftpm_model_repos(module_ctx, pub_yaml)
     darwin_sdk = resolve_darwin_sdk_from_modules(module_ctx.modules)
 
@@ -1227,7 +1293,7 @@ def _toolchain_extension(module_ctx):
             root_overlay_roots.extend(_overlay_roots_of_module(mod))
 
     # Handle flutter.pub() tags — resolve pubspec.lock with Flutter SDK support.
-    recorded = _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml)
+    recorded = _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, first_locks)
 
     # Which repositories are those hubs, for an app's default `pub_packages`,
     # and what gen-l10n writes for each project of their locks.

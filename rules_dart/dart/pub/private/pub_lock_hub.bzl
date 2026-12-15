@@ -167,6 +167,10 @@ exports_files(
             # A copy, not a symlink: a repository that links to files outside
             # itself is not shared through the repository contents cache.
             ctx.file(path, ctx.read(label), executable = False)
+    if ctx.attr.fail_message:
+        # Loading the package stops here, so every target of the hub fails
+        # with the message, on each build: Bazel replays a package's errors.
+        content = "fail(%s)\n" % json.encode(ctx.attr.fail_message)
     ctx.file("BUILD.bazel", content)
     return ctx.repo_metadata(reproducible = True)
 
@@ -219,6 +223,13 @@ pub_lock_hub = repository_rule(
             doc = "Package name to a message: the package gets a target that fails with the " +
                   "message when used, for a lock entry this hub cannot build (an SDK package).",
             default = {},
+        ),
+        "fail_message": attr.string(
+            doc = "When set, the hub's own `BUILD.bazel` stops loading with this message, so " +
+                  "each use of a package of the hub fails with it: for a hub whose lock does " +
+                  "not exist yet, which names the command that writes the lock. The `files` " +
+                  "are written as usual. Empty by default.",
+            default = "",
         ),
         "files": attr.string_dict(
             doc = "Extra files written into the hub, as relative path to content: what a " +
