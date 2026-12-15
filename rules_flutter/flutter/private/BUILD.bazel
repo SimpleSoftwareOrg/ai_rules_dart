@@ -301,6 +301,7 @@ bzl_library(
     srcs = ["flutter_apple_plugins_aggregator.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":macos_one_cpu",
         "//flutter:providers",
         "@rules_cc//cc/common",
         "@rules_swift//swift",
@@ -847,6 +848,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":constants",
+        ":macos_one_cpu",
         "//flutter:providers",
         "@apple_support//lib:apple_support",
         "@bazel_skylib//lib:dicts",
@@ -864,9 +866,22 @@ bzl_library(
     srcs = ["flutter_macos_registrant.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":macos_one_cpu",
         ":plugin_registrant",
         "//flutter:providers",
     ],
+)
+
+bzl_library(
+    name = "macos_one_cpu",
+    srcs = ["macos_one_cpu.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+# What `MACOS_ONE_CPU_ATTR` points at: nothing. Its transition is the check.
+filegroup(
+    name = "macos_one_cpu_check",
+    visibility = ["//visibility:public"],
 )
 
 bzl_library(

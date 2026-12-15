@@ -28,6 +28,7 @@ load("@rules_apple//apple/internal:framework_import_support.bzl", "framework_imp
 load("@rules_apple//apple/internal:providers.bzl", "new_applebinaryinfo", "new_applebundleinfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterDarwinFrameworkInfo")
 load("//flutter/private:constants.bzl", "MACOS_MINIMUM_OS_VERSION")
+load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
 
 visibility(["//flutter/..."])
 
@@ -339,10 +340,16 @@ flutter_macos_framework = rule(
                 cfg = "exec",
                 doc = "The `macho_edit` host tool validating and patching Mach-O binaries.",
             ),
+            "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
         },
     ),
+    # Optional, so that `--macos_cpus=x86_64,arm64` (rules_apple configures
+    # the bundle for the first CPU type) on an Apple silicon Mac reaches the
+    # `application` edge and fails there with the reason
+    # (`macos_one_cpu.bzl`), not with "No matching toolchains" for this
+    # target. The application needs the toolchain in the same configuration.
     toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
+        config_common.toolchain_type("@rules_flutter//flutter:toolchain_type", mandatory = False),
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
     doc = (
@@ -406,6 +413,7 @@ flutter_macos_kernel_blob = rule(
             mandatory = True,
             providers = [FlutterApplicationInfo],
         ),
+        "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
     },
     doc = (
         "The debug kernel as `kernel_blob.bin`, for a `flutter_macos_framework` " +
@@ -528,9 +536,11 @@ flutter_macos_native_libs = rule(
             cfg = "exec",
             doc = "The `macho_edit` host tool validating and patching Mach-O binaries.",
         ),
+        "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
     },
+    # Optional, as on flutter_macos_framework.
     toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
+        config_common.toolchain_type("@rules_flutter//flutter:toolchain_type", mandatory = False),
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
     doc = "Stages native .dylib files under their basenames for macOS bundling via additional_contents.",
@@ -567,6 +577,7 @@ flutter_macos_privacy_manifests = rule(
             mandatory = True,
             providers = [FlutterApplicationInfo],
         ),
+        "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
     },
     doc = "Extracts plugin `PrivacyInfo.xcprivacy` files for macOS bundling via additional_contents.",
 )
