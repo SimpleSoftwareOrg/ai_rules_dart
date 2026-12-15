@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# L2, sixth agent, run fixpairs (ubuntu-latest): #fixown proof, part 2. Run fmtfix (49542884893) measured `dart fix` of
+# L2, sixth agent, run fixwin (windows-latest): #924 (fixown) on Windows, as fixpairs did on Linux. Run fmtfix (49542884893) measured `dart fix` of
 # 40 targets of 1,000 one-file packages: fixown 233/230 -> 104/101 s, 80/80 actions faster, outputs identical.
-# Here: (1) the tests that cover fix_runner, with fixown and on main: //dart/private/tools:fix_runner_test and the e2e/fix
-# workspace (`bazel test //...`, golden manifests incl. generated parts); (2) 5 more alternating rounds of the fix build
-# of 8 of the 20 deepest targets (//l49/p49_0..7), main against fixown alone (no fown), every round from a fresh copy of a seeded cache.
+# Here, on Windows: (1) the tests that cover fix_runner, with fixown: //dart/private/tools:fix_runner_test and the e2e/fix
+# workspace; (2) 3 alternating rounds of the fix build of 4 of the 20 deepest targets (//l49/p49_0..3),
+# main against fixown, every round from a fresh copy of a seeded cache; outputs compared.
 set -euo pipefail
 
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) export MSYS2_ARG_CONV_EXCL="*" ;; esac
 for v in BASE HEAD AB GITHUB_WORKSPACE RUNNER_TEMP GITHUB_STEP_SUMMARY; do eval "export $v=\"\${$v//\\\\//}\""; done
-PY=python3; export PY
+PY=python3; { command -v python3 > /dev/null && python3 -c 1 2> /dev/null; } || PY=python
+export PY
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
-export SMOKE_LIMIT=900 SECTION_LIMIT=1100
+export SMOKE_LIMIT=1100 SECTION_LIMIT=1500
 W="$RUNNER_TEMP/ws"
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze)
 B() { bazel --host_jvm_args=-Xmx2500m "$@"; }
@@ -46,16 +48,16 @@ fix1() { # ROUND ARM
   cd "$W/$a"; B clean; rm -rf "$W/$a.run"; cp -r "$W/$a.cache" "$W/$a.run"
   t=$($PY -c 'import time; print(time.time())')
   last 2 B build --noshow_progress --disk_cache="$W/$a.run" --execution_log_json_file="$W/$a.fix$i.json" --execution_log_sort=false \
-    "${X[@]}" --output_groups=dart_fix_manifest,dart_fix_fixes //l49/p49_0 //l49/p49_1 //l49/p49_2 //l49/p49_3 //l49/p49_4 //l49/p49_5 //l49/p49_6 //l49/p49_7
+    "${X[@]}" --output_groups=dart_fix_manifest,dart_fix_fixes //l49/p49_0 //l49/p49_1 //l49/p49_2 //l49/p49_3
   echo "round $i $a fix wall $($PY -c "import time; print(round(time.time() - $t, 2))") s" | tee -a "$OUT/fix-walls.txt"
 }
 fix() {
   local i a
-  for i in 0 1 2 3 4; do
+  for i in 0 1 2; do
     if [ $((i % 2)) = 0 ]; then fix1 "$i" main; fix1 "$i" b; else fix1 "$i" b; fix1 "$i" main; fi
   done
   say "$(cat "$OUT/fix-walls.txt")"
-  $PY "$HEAD/.optlab/pairs.py" "fix of 8 targets of l49, main (A) vs fixown (B)" DartFix "$W/main.fix0.json" "$W/b.fix0.json" "$W/main.fix1.json" "$W/b.fix1.json" "$W/main.fix2.json" "$W/b.fix2.json" "$W/main.fix3.json" "$W/b.fix3.json" "$W/main.fix4.json" "$W/b.fix4.json"
+  $PY "$HEAD/.optlab/pairs.py" "fix of 4 targets of l49 on Windows, main (A) vs fixown (B)" DartFix "$W/main.fix0.json" "$W/b.fix0.json" "$W/main.fix1.json" "$W/b.fix1.json" "$W/main.fix2.json" "$W/b.fix2.json"
   for a in main b; do
     (cd "$W/$a/bazel-bin" && find . -type f \( -path '*.fixes/*' -o -name '*.fix_manifest.json' \) | sort | xargs sha256sum > "$OUT/fix-$a.txt")
   done
@@ -65,5 +67,4 @@ fix() {
 smoke setup
 section tests_b tests_b smoke
 section fix fix smoke
-section tests_main tests_main smoke
 finish
