@@ -64,7 +64,7 @@ def make_runner_extras(additional_srcs = [], system_libraries = [], system_inclu
         additional_inputs = additional_inputs,
     )
 
-def compile_and_link_runner(ctx, name, srcs, engine, flags, extras):
+def compile_and_link_runner(ctx, name, srcs, engine, flags, extras, unsupported_features = []):
     """Compile C++ sources and link into an executable using cc_common.
 
     Uses Bazel's hermetic CC toolchain for both compilation and linking.
@@ -84,6 +84,7 @@ def compile_and_link_runner(ctx, name, srcs, engine, flags, extras):
     feature_configuration = cc_common.configure_features(
         ctx = ctx,
         cc_toolchain = cc_toolchain,
+        unsupported_features = unsupported_features,
     )
 
     all_srcs = srcs + extras.additional_srcs

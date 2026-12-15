@@ -431,9 +431,12 @@ def compile_linux_runner(
             header_files = all_header_files,
             include_dir = header_dir,
         ),
+        # The stock runner (CMake on Linux) is a position-independent executable with a build-id whose only
+        # RUNPATH entry is $ORIGIN/lib: the bundle is the one place the runner runs from, so Bazel's own
+        # search paths (its _solib_ and runfiles directories) are left out.
         flags = make_runner_flags(
-            compile_flags = extra_compile,
-            link_flags = sysroot_link_flags + ["-Wl,-rpath,$ORIGIN/lib"],
+            compile_flags = extra_compile + ["-fPIE"],
+            link_flags = sysroot_link_flags + ["-pie", "-Wl,--build-id=sha1", "-Wl,-rpath,$ORIGIN/lib"],
             defines = defines,
         ),
         extras = make_runner_extras(
@@ -442,6 +445,7 @@ def compile_linux_runner(
             system_include_dirs = system_include_dirs,
             additional_inputs = sysroot_files,
         ),
+        unsupported_features = ["runtime_library_search_directories"],
     )
 
 flutter_linux_runner_lib = rule(
