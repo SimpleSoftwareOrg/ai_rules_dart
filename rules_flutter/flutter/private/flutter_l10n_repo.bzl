@@ -17,6 +17,9 @@ The names follow the Flutter tool: `output-dir` (by default `arb-dir`, by
 default `lib/l10n`) holds `output-localization-file` (by default
 `app_localizations.dart`) and one `<stem>_<language>.<extension>` per language
 of the `.arb` files; `untranslated-messages-file` is written under the project.
+Each of these paths, and `arb-dir`, is relative to the project and stays inside
+it: an absolute path, or `..` parts that lead above the project, is refused,
+naming the key (`l10n_path_error`).
 An `.arb` file's language is that of its `@@locale`, or, without one, of its
 name: the first `_`-separated part of two letters that the rest of the name can
 follow as script, region and variants (`app_en`, `app_pt_BR`, `app_zh_Hant`).
@@ -94,6 +97,31 @@ def _option(data, key, default = None):
         return None
     return _norm(value)
 
+def l10n_path_error(key, value, under = ""):
+    """Why a path option of `l10n.yaml` leaves the project, or None when it stays inside it.
+
+    gen-l10n reads and writes files at these paths, relative to the project (the directory of
+    `l10n.yaml` and `pubspec.yaml`), and the build declares them in the project's package. An absolute
+    path, or one whose `..` parts lead above the project, is refused, naming the key.
+
+    Args:
+        key: The option's name in `l10n.yaml`, for the message.
+        value: The option's value as written; a value that is not a string is the tool's to report.
+        under: The directory the value is relative to inside the project, normalised (`output-dir`
+            for `output-localization-file`); empty for the project itself.
+
+    Returns:
+        The message, or None.
+    """
+    if type(value) != "string":
+        return None
+    if is_absolute_lock_path(value):
+        return "l10n.yaml: `%s: %s` is an absolute path. Bazel builds a project's localizations inside the project: give a path relative to the directory of l10n.yaml." % (key, value)
+    rel = _norm((under + "/" if under else "") + value)
+    if rel == ".." or rel.startswith("../"):
+        return "l10n.yaml: `%s: %s` leads outside the project. Bazel builds a project's localizations inside the project: give a path relative to the directory of l10n.yaml that stays below it." % (key, value)
+    return None
+
 def _package_boundary(project_dir, rel_dir):
     """The first directory between the project and `rel_dir` that holds a BUILD file, or None."""
     path = project_dir
@@ -150,9 +178,16 @@ def _l10n_plan(project_dir, info, found, config):
         # A value of the wrong type. The action still runs, so the tool
         # reports it in its own words.
         return struct(entry = _entry(info, facts, outputs = ["lib/l10n/app_localizations.dart"], package = str(spec.get("name", ""))))
+    for key, value, under in (
+        ("arb-dir", config.get("arb-dir"), ""),
+        ("output-dir", config.get("output-dir"), ""),
+        ("output-localization-file", config.get("output-localization-file"), output_dir),
+        ("untranslated-messages-file", config.get("untranslated-messages-file"), ""),
+    ):
+        error = l10n_path_error(key, value, under)
+        if error:
+            return struct(entry = _entry(info, facts, error = error))
     for what, rel in (("arb-dir", arb_dir), ("output-dir", output_dir)):
-        if rel.startswith("..") or is_absolute_lock_path(rel):
-            return struct(entry = _entry(info, facts, error = "l10n.yaml: `%s: %s` is outside the project; Bazel builds a project's localizations inside it." % (what, rel)))
         boundary = _package_boundary(project_dir, rel)
         if boundary:
             return struct(entry = _entry(info, facts, error = (
