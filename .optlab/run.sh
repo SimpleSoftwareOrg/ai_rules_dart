@@ -1,5 +1,95 @@
 #!/usr/bin/env bash
-# The experiment. $BASE: checkout of the main commit this branch starts from. $HEAD: checkout of this branch.
-# $AB: the paired A/B timer. Put files to keep into $GITHUB_WORKSPACE/optlab-out, tables into $GITHUB_STEP_SUMMARY.
+# F2: hermeticity of the tools, test runners and coverage. Each workspace is built and tested twice in one output base:
+# with the usual sandbox, then after `bazel clean`, without a disk cache, in the hermetic Linux sandbox (only declared
+# inputs, hard-linked; / not mounted except the system directories below, so no $HOME, /opt, /usr/local, output base or
+# host SDK), hermetic /tmp, no network, sandboxed workers, --sandbox_debug. Reported: actions and tests that fail only
+# there, outputs whose bytes differ, and every file an action left in its sandbox (a write outside its outputs).
+# g20: generated 20-library graph with package:test tests and binaries, on v-covlegacy (main + the legacy VM service
+# flag for coverage, #829/#832), plus `bazel coverage`. hello: e2e/hello_world (all compile modes, analysis, format).
 set -euo pipefail
-python3 "$AB" --name self-test --pairs 5 --a "sleep 0.2" --b "sleep 0.1"
+export SECTION_LIMIT=900 SMOKE_LIMIT=900
+. "$HEAD/.optlab/lib.sh"
+. "$HEAD/.optlab/sections.sh"
+cd "$GITHUB_WORKSPACE"; mkdir -p "$T/h"
+M=(); for p in /bin /usr/bin /lib /lib64 /usr/lib /usr/libexec /usr/share /etc; do [ -e "$p" ] && M+=("--sandbox_add_mount_pair=$p"); done
+H=(--experimental_use_hermetic_linux_sandbox "${M[@]}" --incompatible_sandbox_hermetic_tmp --nosandbox_default_allow_network
+   --sandbox_fake_username --sandbox_fake_hostname --worker_sandboxing --noworker_multiplex --experimental_worker_sandbox_hardening
+   --sandbox_debug --noreuse_sandbox_directories --disk_cache= --keep_going --nocache_test_results)
+sums() { # OB > file: digest of every file Bazel wrote under bazel-out, test logs and runfiles trees left out
+  (cd "$1/execroot/_main/bazel-out" && find . -type f ! -path '*/testlogs/*' ! -path '*.runfiles/*' ! -name '*runfiles_manifest' ! -name MANIFEST -print0 | sort -z | xargs -0 -r sha256sum)
+}
+compare() { python3 - "$@" <<'PY'
+import sys, collections, re
+def load(p): return {l[66:].strip(): l[:64] for l in open(p) if len(l) > 66}
+a, b, name = load(sys.argv[1]), load(sys.argv[2]), sys.argv[3]
+miss = sorted(set(a) - set(b)); extra = sorted(set(b) - set(a)); diff = sorted(k for k in set(a) & set(b) if a[k] != b[k])
+print(f"{name}: {len(a)} outputs with the usual sandbox, {len(b)} hermetic; {len(miss)} missing in the hermetic build, {len(extra)} only there, {len(diff)} differ")
+for title, xs in (("differ", diff), ("missing", miss), ("only hermetic", extra)):
+    g = collections.Counter(re.sub(r"\d+", "N", re.sub(r"^\./[^/]+/bin/", "", k)) for k in xs)
+    for k, n in g.most_common(25): print(f"  {title}: {n} x {k}")
+PY
+}
+scan() { # OB STAMP NAME: files left in sandboxes and worker directories (one link: not an input), by place
+  local ob=$1; find "$ob/sandbox" "$ob/bazel-workers" -type f -links 1 -newer "$2" ! -name '*.log' 2> /dev/null > "$T/h/$3-left.txt" || true
+  python3 - "$T/h/$3-left.txt" "$3" <<'PY'
+import sys, collections, re
+c = collections.Counter(); kinds = collections.Counter()
+for l in open(sys.argv[1]):
+    p = l.strip()
+    p = re.sub(r".*/sandbox/[^/]+/\d+/", "<sb>/", p); p = re.sub(r".*/bazel-workers/", "<workers>/", p)
+    k = "tmp" if "_hermetic_tmp" in p or "/_tmp/" in p else "test tmp/outputs" if "/testlogs/" in p else "other"
+    kinds[k] += 1; c[(k, re.sub(r"\d+", "N", p))] += 1
+print(f"{sys.argv[2]}: files actions left behind (not inputs, not outputs): {dict(kinds)}")
+for (k, p), n in sorted(c.items(), key=lambda kv: (kv[0][0] != "other", -kv[1]))[:60]: print(f"  [{k}] {n} x {p}")
+PY
+}
+failures() { # LOG: actions and tests that failed
+  grep -E '^ERROR: .*(failed|error executing|Executing genrule)|FAILED in|TIMEOUT in|NO STATUS|INCOMPLETE|FAILED TO BUILD|Unable to find|Permission denied|No such file|Read-only file' "$1" | sort | uniq -c | sort -rn | head -60 || echo "  no failure lines"
+}
+failedlogs() { # OB: last lines of each failed test's log
+  local l; for l in $(find -L "$1/execroot/_main/bazel-out" -path '*/testlogs/*' -name test.xml 2> /dev/null | xargs -r grep -l '<failure\|<error' 2> /dev/null | head -8); do
+    echo "---- ${l%/test.xml}/test.log"; tail -25 "${l%/test.xml}/test.log" 2> /dev/null || true; done
+}
+herm() { # NAME DIR TESTS...: the usual sandbox, then hermetic; TESTS are the targets of `bazel test`
+  local n=$1 d=$2 ob="$T/ob-$1" rc; shift 2; cd "$d"
+  rc=0; bazel --output_base="$ob" build --disk_cache="$T/dc" --keep_going //... > "$OUT/logs/$n-build.log" 2>&1 || rc=$?
+  echo "$n usual build: exit $rc"; [ $rc = 0 ] || { failures "$OUT/logs/$n-build.log"; tail -40 "$OUT/logs/$n-build.log"; }
+  rc=0; bazel --output_base="$ob" test --disk_cache="$T/dc" --keep_going "$@" > "$OUT/logs/$n-test.log" 2>&1 || rc=$?
+  echo "$n usual test: exit $rc, $(grep -h '^Executed' "$OUT/logs/$n-test.log" || true)"; [ $rc = 0 ] || failures "$OUT/logs/$n-test.log"
+  sums "$ob" > "$T/h/$n-usual.sha"
+  bazel --output_base="$ob" clean; touch "$T/h/$n.stamp"; sleep 1
+  rc=0; bazel --output_base="$ob" build "${H[@]}" //... > "$OUT/logs/$n-hbuild.log" 2>&1 || rc=$?
+  echo "$n HERMETIC build: exit $rc" | tee -a "$SUM"; failures "$OUT/logs/$n-hbuild.log" | tee -a "$SUM"
+  rc=0; bazel --output_base="$ob" test "${H[@]}" "$@" > "$OUT/logs/$n-htest.log" 2>&1 || rc=$?
+  echo "$n HERMETIC test: exit $rc, $(grep -h '^Executed' "$OUT/logs/$n-htest.log" || true)" | tee -a "$SUM"; failures "$OUT/logs/$n-htest.log" | tee -a "$SUM"
+  failedlogs "$ob"
+  sums "$ob" > "$T/h/$n-hermetic.sha"
+  compare "$T/h/$n-usual.sha" "$T/h/$n-hermetic.sha" "$n" | tee -a "$SUM"
+  scan "$ob" "$T/h/$n.stamp" "$n" | tee -a "$SUM"
+}
+first() {
+  git -C "$HEAD" worktree add --detach "$T/r-leg" origin/optlab/L3/v-covlegacy > /dev/null
+  gen "$T/g20" "$T/r-leg" --libraries=20 --lines=5000 --package-test --binary > "$OUT/logs/gen-g20.log" 2>&1 || { tail -50 "$OUT/logs/gen-g20.log"; return 1; }
+  ls "$T/g20"
+  cd "$T/g20"; bazel --output_base="$T/ob-g20" query 'kind(".*_test|dart_binary", //...)' 2> /dev/null | head -20
+}
+g20() {
+  herm g20 "$T/g20" //...
+  # Coverage, with the legacy VM service flag that #832 needs; LCOV of both sandboxes compared.
+  cd "$T/g20"; local ob="$T/ob-g20" rc=0 tl
+  bazel --output_base="$ob" coverage --instrumentation_filter=^// --nocache_test_results //tests:t0_test > "$OUT/logs/g20-cov.log" 2>&1 || rc=$?
+  tl="$T/g20/bazel-testlogs"
+  echo "g20 usual coverage: exit $rc"; cat "$tl/tests/t0_test/coverage.dat" > "$T/h/cov-usual.dat" || true
+  bazel --output_base="$ob" clean; touch "$T/h/cov.stamp"; sleep 1; rc=0
+  bazel --output_base="$ob" coverage "${H[@]}" --instrumentation_filter=^// //tests:t0_test > "$OUT/logs/g20-hcov.log" 2>&1 || rc=$?
+  echo "g20 HERMETIC coverage: exit $rc" | tee -a "$SUM"; failures "$OUT/logs/g20-hcov.log" | tee -a "$SUM"; failedlogs "$ob"
+  cat "$tl/tests/t0_test/coverage.dat" > "$T/h/cov-herm.dat" || true
+  echo "g20 coverage LCOV usual vs hermetic: $(cmp -s "$T/h/cov-usual.dat" "$T/h/cov-herm.dat" && echo identical || echo DIFFERS) ($(grep -c '^DA:' "$T/h/cov-usual.dat" || true) / $(grep -c '^DA:' "$T/h/cov-herm.dat" || true) DA)" | tee -a "$SUM"
+  scan "$ob" "$T/h/cov.stamp" g20-coverage | tee -a "$SUM"
+  bazel --output_base="$ob" shutdown
+}
+hello() { herm hello "$HEAD/rules_dart/e2e/hello_world" //...; bazel --output_base="$T/ob-hello" shutdown; }
+smoke first
+section g20 g20
+section hello hello
+finish
