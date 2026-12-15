@@ -49,6 +49,11 @@ install -m 755 "$here/hooks/job_started.sh" "$here/hooks/job_completed.sh" "$sta
 # One instance runs the Xcode jobs (the first, with no STATE_DIR of its own; label ai-rules-mac):
 # all instances share Xcode's DerivedData, so only that one may clean it (hooks/job_started.sh).
 if [ -z "${2:-}" ]; then touch "$state/hooks/owns-xcode"; else rm -f "$state/hooks/owns-xcode"; fi
+# One list of the people whose branches and pull requests may run here (hooks/job_started.sh):
+# the first instance's. Another instance reads it through a link, so the two never differ. The
+# list itself is written by hand on this Mac, never from the repository.
+first_hooks="$(dirname "$runner_dir")/hooks"
+if [ -n "${2:-}" ] && [ "$state/hooks" != "$first_hooks" ]; then ln -sfn "$first_hooks/allow-actors" "$state/hooks/allow-actors"; fi
 install -m 755 "$here/heartbeat.sh" "$bin/heartbeat.sh"
 
 # The runner's environment: home, temp and hooks on the SSD, toolchains from Homebrew.

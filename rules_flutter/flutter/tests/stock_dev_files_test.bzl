@@ -8,7 +8,11 @@
   none;
 - `flutter_stock_dev_generated` holds a generated Dart source the application lists in `srcs`,
   with the JSON that maps it to its generator, and no source file;
-- the group the old dev tool reads still holds the application's whole `DefaultInfo`.
+- the group the old dev tool reads still holds the application's whole `DefaultInfo`;
+- through the iOS app wrappers (`flutter_ios_application`, `flutter_ios_model_application`), which
+  pass the application's provider on, the groups hold the one record of the application, in every
+  mode: a wrapper has no `defines` of its own (reading them failed the analysis of every iOS app),
+  and a second record would make `flutter_dev` refuse the app.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -16,6 +20,7 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "dart_defines", "flutter_application")
 load("//flutter:dev_files.bzl", "FlutterStockDevInfo", "flutter_dev_files")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_application", "flutter_ios_model_application")
 
 visibility(["//flutter/tests/..."])
 
@@ -87,6 +92,19 @@ def _release_impl(ctx):
 
 _release_test = analysistest.make(_release_impl, config_settings = _OPT)
 
+def _wrapper_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    records = [f.basename for f in target[OutputGroupInfo].flutter_stock_dev.to_list() if f.basename.endswith(".flutter_stock_dev.json")]
+    asserts.equals(env, ["_stock_dev_app.flutter_stock_dev.json"], records)
+    record = target[FlutterStockDevInfo].record
+    asserts.true(env, record["label"].endswith("//flutter/tests:_stock_dev_app"), record["label"])
+    _assert_defines(env, target)
+    return analysistest.end(env)
+
+_wrapper_test = analysistest.make(_wrapper_impl, config_settings = _DBG)
+_wrapper_release_test = analysistest.make(_wrapper_impl, config_settings = _OPT)
+
 def stock_dev_files_test_suite(name):
     """Declares the fixture application and the tests.
 
@@ -119,4 +137,25 @@ def stock_dev_files_test_suite(name):
     _probe(name = "_stock_dev_probe", dep = ":_stock_dev_app", tags = ["manual"])
     _groups_test(name = name + "_groups", target_under_test = ":_stock_dev_probe")
     _release_test(name = name + "_release", target_under_test = ":_stock_dev_probe")
-    native.test_suite(name = name, tests = [name + "_groups", name + "_release"])
+
+    # The two iOS wrappers `flutter_ios_app` puts between its `ios_application` and the application.
+    flutter_ios_application(
+        name = "_stock_dev_ios",
+        application = ":_stock_dev_app",
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    flutter_ios_model_application(
+        name = "__stock_dev_ios_model_application",
+        application = ":_stock_dev_app",
+        model = "apple_model.json",
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    tests = [name + "_groups", name + "_release"]
+    for wrapper in ["_stock_dev_ios", "__stock_dev_ios_model_application"]:
+        _probe(name = wrapper + "_probe", dep = ":" + wrapper, tags = ["manual"])
+        _wrapper_test(name = name + wrapper + "_wrapper", target_under_test = ":" + wrapper + "_probe")
+        _wrapper_release_test(name = name + wrapper + "_wrapper_release", target_under_test = ":" + wrapper + "_probe")
+        tests += [name + wrapper + "_wrapper", name + wrapper + "_wrapper_release"]
+    native.test_suite(name = name, tests = tests)

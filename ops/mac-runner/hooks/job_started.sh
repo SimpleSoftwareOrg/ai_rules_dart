@@ -1,15 +1,30 @@
 #!/bin/bash
 # Only trusted code runs here: main's copy of a workflow (main takes only reviewed, green
-# pull requests). Not a tag's: the repository has no tag ruleset, so any token that can
-# push could tag unreviewed code (release-gate runs on tags stay on hosted macOS). Every
-# same-repository branch, an agent's included, runs its own copy of each workflow at
-# `pull_request` time, before any review, and could name this runner's labels; a dispatch
-# on a branch runs that branch's copy too. GITHUB_WORKFLOW_REF names the workflow file
-# and the ref it was read from (the caller's, for a reusable workflow), split at its FIRST `@`:
-# a workflow file path holds no `@`, a branch name may (`x@refs/heads/main`), so the ref must
-# equal refs/heads/main as a whole, never match a pattern. To try a branch here, put its exact
-# ref in allow-refs beside this hook (one per line, `#` comments, e.g. `refs/heads/ci/my-branch`),
-# and take it out after.
+# pull requests), and the jobs of the people the owner lists in `allow-actors` beside this hook
+# (one `login id` pair per line, `#` comments; ids from `gh api users/<login> --jq .id`). The
+# list lives on this Mac only, so no pull request can widen it.
+#
+# A job of somebody on the list runs when all of these hold, else it is refused:
+# - the workflow file is one of this repository's (`GITHUB_WORKFLOW_REF`), read from a branch
+#   (`refs/heads/...`) for a push or a dispatch, or from a pull request's merge ref
+#   (`refs/pull/<n>/merge`) for a `pull_request` event. No other event, no tag: the repository
+#   has no tag ruleset, so any token that can push could tag unreviewed code;
+# - the event (GITHUB_EVENT_PATH) is about this repository, and for a pull request its head
+#   and base repository are this repository: a fork's pull request never runs here;
+# - the actor (login and id) and the triggering actor (login) are on the list, and so is the
+#   event's sender (id): a re-run by a listed person of a stranger's push is refused.
+# Never, whoever asks: refs under `refs/heads/optlab/`, pull requests from or into such a branch,
+# and the workflow `optlab.yaml`, by the owner's standing instruction for that study (hosted only).
+# GITHUB_WORKFLOW_REF names the workflow file and the ref it was read from (the caller's, for a
+# reusable workflow), split at its FIRST `@`: a workflow file path holds no `@`, a branch name
+# may (`x@refs/heads/main`), so the ref must equal refs/heads/main as a whole, never match a
+# pattern. To try a branch here without the list, put its exact ref in allow-refs beside this hook
+# (one per line, `#` comments, e.g. `refs/heads/ci/my-branch`),
+# and take it out after. A line may pin the commit as a second field, the full sha
+# (`refs/heads/ci/my-branch 0123...`): then only a job whose GITHUB_SHA is that commit runs, so
+# nobody else who can push to the branch runs code here meanwhile. For a `pull_request` event
+# GITHUB_SHA is the merge commit, so try a branch by push or dispatch. A line with any other
+# second field, or more fields, allows nothing.
 wf="${GITHUB_WORKFLOW_REF:-}"
 file="${wf%%@*}"
 ref="${wf#*@}"
@@ -22,11 +37,84 @@ if [ -n "$wf" ] && [ "$file" != "$wf" ]; then
   if [ "$trusted" = false ] && [ -f "$allow" ]; then
     case "$file" in
       "$GITHUB_REPOSITORY"/.github/workflows/*)
-        grep -qxF -- "$ref" <(grep -v '^#' "$allow") && { trusted=true; echo "job_started: $wf allowed by allow-refs"; } ;;
+        while read -r aref asha extra || [ -n "$aref" ]; do
+          case "$aref" in '' | '#'*) continue ;; esac
+          [ "$aref" = "$ref" ] && [ -z "$extra" ] || continue
+          if [ -z "$asha" ]; then
+            trusted=true; echo "job_started: $wf allowed by allow-refs"; break
+          fi
+          if [[ "$asha" =~ ^[0-9a-f]{40}$ ]] && [ "${GITHUB_SHA:-}" = "$asha" ]; then
+            trusted=true; echo "job_started: $wf at $asha allowed by allow-refs"; break
+          fi
+        done < "$allow" ;;
+    esac
+  fi
+  actors="${0%/*}/allow-actors"
+  [ "$0" = "${0%/*}" ] && actors=./allow-actors
+  if [ "$trusted" = false ] && [ -f "$actors" ]; then
+    case "$file" in
+      "$GITHUB_REPOSITORY"/.github/workflows/*)
+        # Absolute path: nothing a job may set (PATH) decides which program reads the event.
+        if verdict="$(/usr/bin/python3 -I - "$actors" "$ref" <<'PY' 2>&1
+import json, os, re, sys
+actors_file, ref = sys.argv[1], sys.argv[2]
+env = os.environ
+listed = {}
+for line in open(actors_file):
+    f = line.split("#", 1)[0].split()
+    if len(f) == 2 and re.fullmatch(r"[0-9]+", f[1]):
+        listed[f[0]] = f[1]
+def no(why):
+    print(why)
+    sys.exit(1)
+event, repo = env.get("GITHUB_EVENT_NAME", ""), env.get("GITHUB_REPOSITORY", "")
+if event in ("push", "workflow_dispatch"):
+    if not ref.startswith("refs/heads/"):
+        no(f"a {event} of {ref}, not of a branch")
+elif event == "pull_request":
+    if not re.fullmatch(r"refs/pull/[0-9]+/merge", ref):
+        no(f"a pull_request run of {ref}")
+else:
+    no(f"event {event or 'none'} is only trusted from main")
+try:
+    ev = json.load(open(env["GITHUB_EVENT_PATH"]))
+except Exception as e:
+    no(f"no readable event ({type(e).__name__})")
+if (ev.get("repository") or {}).get("full_name") != repo:
+    no("the event is about another repository")
+if event == "pull_request":
+    pr = ev.get("pull_request") or {}
+    head, base = pr.get("head") or {}, pr.get("base") or {}
+    if (head.get("repo") or {}).get("full_name") != repo or (base.get("repo") or {}).get("full_name") != repo:
+        no(f"a pull request from {(head.get('repo') or {}).get('full_name')}, not from a branch of {repo}")
+actor, actor_id = env.get("GITHUB_ACTOR", ""), env.get("GITHUB_ACTOR_ID", "")
+if listed.get(actor) != actor_id or not actor_id:
+    no(f"actor {actor} ({actor_id or 'no id'}) is not in allow-actors")
+if env.get("GITHUB_TRIGGERING_ACTOR", "") not in listed:
+    no(f"triggering actor {env.get('GITHUB_TRIGGERING_ACTOR') or 'none'} is not in allow-actors. "
+       "A re-run of failed jobs keeps the first attempt's route to this Mac: re-run all jobs "
+       "(the route then picks hosted), or ask a listed person to re-run")
+sender = str((ev.get("sender") or {}).get("id", ""))
+if sender not in listed.values():
+    no(f"the event's sender ({sender or 'none'}) is not in allow-actors")
+print(f"{actor} on a branch of {repo}")
+PY
+)"; then
+          trusted=true; echo "job_started: $wf allowed by allow-actors: $verdict"
+        else
+          echo "job_started: allow-actors does not allow it: $verdict"
+        fi ;;
     esac
   fi
 fi
-[ "$trusted" = true ] || { echo "job_started: refusing ${wf:-a job with no GITHUB_WORKFLOW_REF} (event ${GITHUB_EVENT_NAME:-?}): only main's workflows run on this runner"; exit 1; }
+# Never here, also when main or a list allowed it: the optlab study runs on hosted runners only.
+case "$ref" in refs/heads/optlab/*) trusted=false; echo "job_started: refusing a ref under refs/heads/optlab/" ;; esac
+case "$file" in */.github/workflows/optlab.yaml | */.github/workflows/optlab.yml) trusted=false; echo "job_started: refusing optlab.yaml" ;; esac
+if [ "$trusted" = true ] && [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
+  case "${GITHUB_HEAD_REF:-}" in optlab/*) trusted=false; echo "job_started: refusing a pull request from optlab/" ;; esac
+  case "${GITHUB_BASE_REF:-}" in optlab/*) trusted=false; echo "job_started: refusing a pull request into optlab/" ;; esac
+fi
+[ "$trusted" = true ] || { echo "job_started: refusing ${wf:-a job with no GITHUB_WORKFLOW_REF} (event ${GITHUB_EVENT_NAME:-?}, sha ${GITHUB_SHA:-?}): only main's workflows and the jobs of allow-actors run on this runner"; exit 1; }
 # Everything a job writes lives on the SSD; without it mounted, run no job.
 [ -d "$HOME" ] || { echo "job_started: $HOME is missing (is the SSD mounted?)"; exit 1; }
 # Homebrew's system git config names the macOS keychain as a credential helper, before the job's own.
