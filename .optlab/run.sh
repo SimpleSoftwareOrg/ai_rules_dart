@@ -113,22 +113,20 @@ for f in sorted(glob.glob(f"{sys.argv[1]}/*.json")):
 Q
 }
 
-AEDIT=("assets/a.txt:asset a:asset A2")
-r3_fdev_desk() { wait_setup; xvfb; cd "$W"
-  SHOT=1 python3 "$L/devprobe.py" "$D" fdev-linux-asset desk "$W" "${AEDIT[@]}" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
-  find "$W/build" -maxdepth 3 2> /dev/null | head -20 || true; }
-r3_stock_desk() { wait_setup; xvfb; cd "$ST"
-  SHOT=1 python3 "$L/devprobe.py" "$D" stock-linux-asset desk "$ST" "${AEDIT[@]}" -- flutter run -d linux --flavor dev "${STOCK[@]}"; }
-r3_fdev_web() { wait_setup; cd "$W"
-  python3 "$L/devprobe.py" "$D" fdev-web-asset web "$W" "${AEDIT[@]}" -- "${FD[@]}" --bazel-target=//:app_flutter --bazel-flutter="$F" -d web-server --web-port 8307 --web-hostname 127.0.0.1 -t lib/main_dev.dart; }
-r3_stock_web() { wait_setup; cd "$ST"
-  python3 "$L/devprobe.py" "$D" stock-web-asset web "$ST" "${AEDIT[@]}" -- flutter run -d web-server --web-port 8308 --web-hostname 127.0.0.1 "${STOCK[@]}"; }
+r4_mode() { # MODE: flutter_dev run --MODE on Linux (Bazel -c opt, AOT), what the app prints and whether the stock tool attaches
+  wait_setup; xvfb; cd "$W"
+  SHOT=1 python3 "$L/devprobe.py" "$D" "fdev-linux-$1" desk "$W" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux "--$1" -t lib/main_dev.dart
+  grep -n -E 'flutter_dev:|Error|error|VM Service|DevTools|not supported|Launching|Built' "$D/fdev-linux-$1.log" | grep -v -E '^\S*:(Loading|Analyzing)' | cut -c1-300 | head -30 || true
+}
+r4_profile() { r4_mode profile; }
+r4_release() { r4_mode release; }
+r4_stock() { wait_setup; xvfb; cd "$ST"
+  SHOT=1 python3 "$L/devprobe.py" "$D" stock-linux-profile desk "$ST" -- flutter run -d linux --profile --flavor dev "${STOCK[@]}"; }
 
 smoke check
-SECTION_LIMIT=420 section fdesk r3_fdev_desk
-SECTION_LIMIT=300 section sdesk r3_stock_desk
-SECTION_LIMIT=300 section fweb r3_fdev_web
-SECTION_LIMIT=300 section sweb r3_stock_web
+SECTION_LIMIT=600 section profile r4_profile
+SECTION_LIMIT=420 section release r4_release
+SECTION_LIMIT=300 section stockprofile r4_stock
 section summary summary
 (cd "$W" && bazel shutdown) || true
 finish
