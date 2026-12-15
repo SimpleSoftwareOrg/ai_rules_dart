@@ -165,10 +165,68 @@ final class Dexing {
     out.write(a.one("--output"), a.has("--store"));
   }
 
+  /** Split L8, first step (lab): `l8desugar --min-api N [--release] --lib f... --desugared-lib-config f --output jar jars...`. */
+  static void l8Desugar(List<String> args, PrintStream err) throws Exception {
+    AndroidTool.Args a = new AndroidTool.Args(args, List.of("--release", "--store"));
+    List<Path> jars = new ArrayList<>();
+    for (String in : a.rest) jars.add(Paths.get(in).toAbsolutePath());
+    List<Path> boot = new ArrayList<>();
+    for (String lib : a.all("--lib")) boot.add(Paths.get(lib).toAbsolutePath());
+    Release.l8Desugar(jars, Files.readString(Paths.get(a.one("--desugared-lib-config")), StandardCharsets.UTF_8), boot,
+        Integer.parseInt(a.one("--min-api")), !a.has("--release"), Paths.get(a.one("--output")).toAbsolutePath());
+  }
+
+  /** Split L8, second step (lab): `l8trace --lib f... --desugared jar --app-dex zip... [--mapping f] --out-keep f --out-map-id f`. */
+  static void l8Trace(List<String> args, PrintStream err) throws Exception {
+    AndroidTool.Args a = new AndroidTool.Args(args, List.of());
+    Path keep = Paths.get(a.one("--out-keep")).toAbsolutePath();
+    Path work = Files.createTempDirectory(keep.getParent(), "l8trace");
+    try {
+      List<Path> boot = new ArrayList<>();
+      for (String lib : a.all("--lib")) boot.add(Paths.get(lib).toAbsolutePath());
+      List<Path> appDex = new ArrayList<>();
+      for (String d : a.all("--app-dex")) appDex.add(Paths.get(d).toAbsolutePath());
+      Release.l8Trace(Paths.get(a.one("--desugared")).toAbsolutePath(), boot, appDex,
+          a.has("--mapping") ? Paths.get(a.one("--mapping")).toAbsolutePath() : null,
+          keep, Paths.get(a.one("--out-map-id")).toAbsolutePath(), work);
+    } finally {
+      Release.deleteTree(work);
+    }
+  }
+
   /** The desugared core library itself as dex: AGP's l8DexDesugarLib task for a build without shrinking. */
   static void l8(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--release", "--store"));
     DexOut out = new DexOut();
+    if (a.has("--keep-rules")) {
+      // Split L8, third step (lab): L8 with the traced keep rules.
+      Path target = Paths.get(a.one("--output")).toAbsolutePath();
+      Path work = Files.createTempDirectory(target.getParent(), "l8");
+      try {
+        List<Path> jars = new ArrayList<>();
+        for (String in : a.rest) jars.add(Paths.get(in).toAbsolutePath());
+        List<Path> boot = new ArrayList<>();
+        for (String lib : a.all("--lib")) boot.add(Paths.get(lib).toAbsolutePath());
+        Path dexDir = Files.createDirectories(work.resolve("out"));
+        Release.l8Shrunk(jars, Files.readString(Paths.get(a.one("--desugared-lib-config")), StandardCharsets.UTF_8), boot,
+            Integer.parseInt(a.one("--min-api")), !a.has("--release"), Paths.get(a.one("--desugared")).toAbsolutePath(),
+            Paths.get(a.one("--keep-rules")).toAbsolutePath(),
+            a.has("--map-id") ? Paths.get(a.one("--map-id")).toAbsolutePath() : null,
+            a.has("--profile") ? Paths.get(a.one("--profile")).toAbsolutePath() : null,
+            a.has("--out-profile") ? Paths.get(a.one("--out-profile")).toAbsolutePath() : null,
+            a.has("--out-own-mapping") ? Paths.get(a.one("--out-own-mapping")).toAbsolutePath() : null,
+            dexDir, work, err);
+        List<Path> files = new ArrayList<>();
+        try (java.util.stream.Stream<Path> s = Files.list(dexDir)) {
+          s.filter(p -> p.getFileName().toString().endsWith(".dex")).sorted().forEach(files::add);
+        }
+        for (int i = 0; i < files.size(); i++) out.files.put(i, Files.readAllBytes(files.get(i)));
+      } finally {
+        Release.deleteTree(work);
+      }
+      out.write(a.one("--output"), a.has("--store"), a.has("--release") ? Apk.DEFLATE_DEFAULT : Apk.DEFLATE_FAST);
+      return;
+    }
     if (!a.all("--app-dex").isEmpty()) {
       // A build that shrinks: the library reduced to what the app's final dex uses (AGP's own steps).
       Path target = Paths.get(a.one("--output")).toAbsolutePath();

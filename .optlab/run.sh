@@ -109,10 +109,25 @@ flush() {
   cp "$PH" "$O/" 2> /dev/null || true
 }
 
+# Round 2 of optlab/L7/l8split rides along (its rules and tools are merged here; debug builds do not use them): the
+# tests that cover the split L8 (flag default true), after the measurements.
+l8tests() {
+  (cd "$P" && bazel shutdown) || true
+  cd "$HEAD/rules_flutter/e2e/android_plugins"; local t=$SECONDS
+  last 25 bazel test -c opt --test_output=errors //:app_release_test //:app_release_armeabi_v7a_test //:app_release_x86_64_test //:app_release_bundle_test //:app_profile_test
+  echo "e2e: $((SECONDS - t)) s"
+  bazel aquery -c opt 'mnemonic("RdfL8.*", //:app_release_apk + //:app_profile_apk)' --output=summary 2> /dev/null | tail -12 || true
+  bazel shutdown
+  cd "$HEAD/rules_flutter"; t=$SECONDS
+  last 15 bazel test --test_output=errors //flutter/private/android_model/...
+  echo "android_model tests: $((SECONDS - t)) s"; bazel shutdown
+}
+
 smoke check
 section flutter_sdk flutter_sdk
 section clean clean flutter_sdk
 section edits edits clean
 section replay replay clean
 section flush flush clean
+section l8tests l8tests
 finish
