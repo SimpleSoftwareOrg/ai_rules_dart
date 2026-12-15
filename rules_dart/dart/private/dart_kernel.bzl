@@ -933,7 +933,7 @@ def declare_library_digests(ctx, name, koutline, srcs):
         inputs = depset(files),
     )
 
-def publish_outline(ctx, raw, published):
+def publish_outline(ctx, tools, raw, published):
     """Registers the action that copies a module's outline to the directory dependants declare.
 
     A body edit rewrites the outline with the bytes it had. Bazel treats the
@@ -945,21 +945,34 @@ def publish_outline(ctx, raw, published):
 
     Args:
       ctx: The rule context.
+      tools: The struct from `find_kernel_module_tools`.
       raw: The directory File the module compile writes its outline to.
       published: The directory File to copy it to, which dependants name as
         `--input-kmod` and `DartKernelInfo.koutline` reports.
     """
-    ctx.actions.run_shell(
+    args = ctx.actions.args()
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    args.add_all([raw, published], expand_directories = False)
+    ctx.actions.run(
+        executable = tools.dartaotruntime,
+        arguments = [tools.module_compiler.path, "--publish-outlines", args],
         inputs = [raw],
+        tools = [tools.dartaotruntime, tools.module_compiler],
         outputs = [published],
-        command = 'cp -R "$1"/. "$2"/',
-        arguments = [raw.path, published.path],
         mnemonic = "DartOutlineStable",
         toolchain = None,
         progress_message = "Publishing Dart outline %s" % published.short_path,
-        # A spawn per library: no sandbox to set up, no remote execution, and
-        # the remote cache still serves the result.
-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
+        env = writable_home_env(tools.dartaotruntime, published),
+        # One worker process answers every copy. No sandbox to set up, no remote
+        # execution, and the remote cache still serves the result.
+        execution_requirements = {
+            "no-sandbox": "1",
+            "no-remote-exec": "1",
+            "supports-multiplex-workers": "1",
+            "supports-workers": "1",
+            "requires-worker-protocol": "proto",
+        },
     )
 
 def dep_library_digests(dep_kernels):
@@ -2095,8 +2108,9 @@ def library_kernel_info(ctx, library, compile, options):
 
     # The compile writes the outline to a private directory and a copy action
     # publishes it as the directory dependants declare: see `publish_outline`.
-    koutline_raw = ctx.actions.declare_directory(ctx.label.name + ".koutline.raw")
+    # Nobody edits the body of an external module, so it has no copy to keep.
     koutline = ctx.actions.declare_directory(ctx.label.name + ".koutline")
+    koutline_raw = koutline if ctx.label.workspace_name else ctx.actions.declare_directory(ctx.label.name + ".koutline.raw")
     sources = _lib_kernel_sources(library.package_name, library.lib_root, library.own_srcs, own_records, graph.pkgs)
 
     # Only the rule's own module, which writes an unused-inputs list, writes
@@ -2141,7 +2155,8 @@ def library_kernel_info(ctx, library, compile, options):
         ),
         compile,
     )
-    publish_outline(ctx, koutline_raw, koutline)
+    if koutline_raw != koutline:
+        publish_outline(ctx, tools, koutline_raw, koutline)
     seeded = _lib_kernel_seed_base(ctx, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
     if seeded != None:
         bases = seeded
