@@ -4,13 +4,7 @@ load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_a
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test")
-load(
-    "@rules_flutter//flutter:linux.bzl",
-    "flutter_linux_bundle",
-    "flutter_linux_engine",
-    "flutter_linux_registrant_gen",
-    "flutter_linux_runner_lib_gen",
-)
+load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
 
 exports_files(["pubspec.lock"])
@@ -99,32 +93,10 @@ flutter_android_apk_test(
     ],
 )
 
-# The Linux bundle with the rules' own runner: the runner `flutter create` wrote in `linux/` includes
-# <gdk/gdkx.h>, which needs X11 headers the rules' sysroot does not ship (on every line).
-flutter_linux_engine(
-    name = "linux_engine",
-    target_compatible_with = ["@platforms//os:linux"],
-)
-
-flutter_linux_registrant_gen(
-    name = "linux_registrant",
-    application = ":app",
-    target_compatible_with = ["@platforms//os:linux"],
-)
-
-flutter_linux_runner_lib_gen(
-    name = "linux_runner",
-    engine = ":linux_engine",
-    gtk_app_id = "dev.rdf.other_line",
-    registrant = ":linux_registrant",
-    target_compatible_with = ["@platforms//os:linux"],
-    window_title = "other_line",
-)
-
-flutter_linux_bundle(
+flutter_linux_app(
     name = "linux",
     application = ":app",
-    runner = ":linux_runner",
+    gtk_app_id = "dev.rdf.other_line",
     target_compatible_with = ["@platforms//os:linux"],
 )
 

@@ -21,6 +21,31 @@ _ARCH_TO_DEB = {
     "arm64": "arm64",
 }
 
+def _stage_x11_include(repository_ctx):
+    """Copies `usr/include/X11` to `x11_include/X11` in isolation.
+
+    Putting `usr/include` itself on the include path would bring a second libc
+    into the compile. Both amd64 and arm64 sysroots ship `usr/include/X11`, and
+    copying avoids repository-escaping or absolute symlinks so the repo stays
+    shareable through Bazel's repo contents cache.
+    """
+    if not repository_ctx.path("usr/include/X11").exists:
+        fail("Chromium sysroot is missing usr/include/X11.")
+    if "windows" in repository_ctx.os.name.lower():
+        result = repository_ctx.execute([
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "New-Item -ItemType Directory -Force -Path 'x11_include' | Out-Null; Copy-Item -Recurse -Force 'usr/include/X11' 'x11_include/X11'",
+        ])
+    else:
+        mkdir_res = repository_ctx.execute(["mkdir", "-p", "x11_include"])
+        if mkdir_res.return_code != 0:
+            fail("Failed to create x11_include directory in sysroot: {}".format(mkdir_res.stderr))
+        result = repository_ctx.execute(["cp", "-R", "usr/include/X11", "x11_include/X11"])
+    if result.return_code != 0:
+        fail("Failed to copy usr/include/X11 to x11_include/X11: {}".format(result.stderr))
+
 def _flutter_linux_sysroot_repo_impl(repository_ctx):
     target_arch = repository_ctx.attr.target_arch
     sha256 = repository_ctx.attr.sha256
@@ -36,6 +61,8 @@ def _flutter_linux_sysroot_repo_impl(repository_ctx):
         sha256 = require_sha256(sha256, url),
         type = "tar.xz",
     )
+
+    _stage_x11_include(repository_ctx)
 
     triple = linux_multiarch_triple(target_arch)
     repository_ctx.file("BUILD.bazel", _BUILD_TEMPLATE.format(triple = triple))
@@ -63,6 +90,7 @@ filegroup(
         "usr/include/libpng16/**",
         "usr/include/libmount/**",
         "usr/include/blkid/**",
+        "x11_include/**",
         "usr/lib/{triple}/glib-2.0/**",
         "usr/lib/{triple}/dbus-1.0/**",
         "usr/lib/{triple}/*.so",
