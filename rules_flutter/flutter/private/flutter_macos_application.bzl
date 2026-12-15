@@ -229,7 +229,14 @@ def _flutter_macos_framework_impl(ctx):
     does not rebuild it. A release or profile build ignores the attribute.
     """
     app_info = ctx.attr.application[FlutterApplicationInfo]
-    flutter_sdk_info = ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info
+    flutter_toolchain = ctx.toolchains["@rules_flutter//flutter:toolchain_type"]
+    if not flutter_toolchain:
+        # Optional only so that the `--macos_cpus` check comes first; the
+        # application needs the toolchain in this configuration as well.
+        fail(("%s: no Flutter toolchain builds Dart code for this macOS CPU type on an execution " +
+              "platform of this build. Build the app on a Mac of that CPU type, or register an " +
+              "execution platform of it. See the macOS section of the rules_flutter README.") % ctx.label)
+    flutter_sdk_info = flutter_toolchain.flutter_sdk_info
     is_debug = app_info.is_debug
     flutter_assets = app_info.flutter_assets
     minimum_os_version = ctx.attr.minimum_os_version
