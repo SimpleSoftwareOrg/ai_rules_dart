@@ -115,9 +115,19 @@ same Flutter release next to them.
 
 ## Platforms
 
-Tested on Linux with an Android emulator (x86_64) and Linux desktop. iOS (`.ipa` or `.app` of an
-`ios_application`) and macOS (`.app`, or the `.zip` `rules_apple` writes) are wired the same way
-and untested.
+Tested on Linux with an Android emulator (x86_64) and Linux desktop, and on an iOS simulator
+(`flutter_ios_app`, debug). macOS (`.app`, or the `.zip` `rules_apple` writes) is wired the same way
+and untested; so are iOS devices, and iOS profile and release builds.
+
+**The iOS app it hands over.** For an iOS app (`.ipa`, or the `.app` of tree outputs) the tool gives the
+stock tool a copy in `.dart_tool/flutter_dev/ios_app/<process id>/` whose file dates follow the content, not the
+build output. `simctl install` over the app installed before keeps every file whose size and date did
+not change, and every file of Bazel's `.ipa` has the date 1980-01-01: given the `.ipa`, the stock tool
+unpacks it with those dates, and after an edit that keeps a file's size (one letter of a string) the
+simulator runs the old app, its native code included. A run makes the copy afresh; a file whose content
+did not change keeps its date, and the app's data on the device stays. Each session has its own copy,
+and a run removes the copies of sessions that have ended. A change of a file's mode alone (its size and
+content the same) is not installed.
 
 ## Driving the app from a script
 
