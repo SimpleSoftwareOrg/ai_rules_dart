@@ -27,7 +27,8 @@ action() { # the FlutterMacOSFramework action alone, same inputs, A's macho_edit
     python3 "$L/zipcmp.py" "$W/za-$m.zip" "$W/zb-$m.zip"; unzip -l "$W/za-$m.zip" | tail -1
     (cd "$root"; python3 "$L/ab.py" --name "FlutterMacOSFramework action alone, -c $m (staged copy + zip vs zip from inputs)" --pairs 12 --warmup 1 --a "bash $W/a-$m.sh" --b "bash $W/b-$m.sh")
   done; }
-tests() { (cd "$HEAD/rules_flutter"; bazel --output_base="$RUNNER_TEMP/ob-t" test $COMMON --test_output=errors //flutter/private/tools:macho_edit_test //flutter/private/tools:macho_fat_archive_test //flutter/private/tools:macho_payload_floor_test //flutter/private/tools:macho_section_type_test //flutter/private/tools:xtool_pack_test) 2>&1 | tail -15; }
+tests() { local rc=0; (cd "$HEAD/rules_flutter"; bazel --output_base="$RUNNER_TEMP/ob-t" test $COMMON --keep_going --test_output=errors //flutter/private/tools:macho_edit_test //flutter/private/tools:macho_fat_archive_test //flutter/private/tools:macho_payload_floor_test //flutter/private/tools:macho_section_type_test //flutter/private/tools:xtool_pack_test) > "$OUT/tests.log" 2>&1 || rc=$?
+  grep -vE '^(Loading|Analyzing|INFO: From|\[)' "$OUT/tests.log" | grep -iE -B2 -A12 'ERROR|error -|warning -|info -|format|PASSED|FAILED' | head -120; return $rc; }
 export TREE="--@rules_apple//apple/build_settings:use_tree_artifacts_outputs"
 tree_ab() { # #748's flag on a RELEASE macOS app: Dart edit, checkout A, zip bundler (ob-a) vs tree bundler (ob-t); disk cache on every build
   (cd "$EA"; bazel --output_base="$RUNNER_TEMP/ob-t" build $COMMON --disk_cache="$D" $TREE -c opt //:hello_world_macos) > "$OUT/tree-first.log" 2>&1 || { tail -100 "$OUT/tree-first.log"; return 1; }
@@ -45,5 +46,4 @@ tree_ab() { # #748's flag on a RELEASE macOS app: Dart edit, checkout A, zip bun
 section build build
 section action action build
 section tests tests
-section tree_ab tree_ab build
 finish

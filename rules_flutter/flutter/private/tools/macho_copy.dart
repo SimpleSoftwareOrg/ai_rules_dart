@@ -58,18 +58,34 @@ void copyDirDereferencingSync(Directory src, Directory dst) {
   }
 }
 
-/// Adds every file below [src] (symlinks followed, as [copyDirDereferencingSync]
-/// copies them) to [into] under [prefix].
-void _addTreeInputs(Directory src, String prefix, List<FrameworkZipInput> into) {
+/// A regular file entry for [writeFrameworkZipFromInputs].
+FrameworkZipInput _fileInput(
+  String path,
+  String file, {
+  bool isExecutable = false,
+}) => (path: path, file: file, linkTarget: null, isExecutable: isExecutable);
+
+/// A symbolic link entry for [writeFrameworkZipFromInputs].
+FrameworkZipInput _linkInput(String path, String target) =>
+    (path: path, file: null, linkTarget: target, isExecutable: false);
+
+/// Adds every file below [src] (symlinks followed, as
+/// [copyDirDereferencingSync] copies them) to [into] under [prefix].
+void _addTreeInputs(
+  Directory src,
+  String prefix,
+  List<FrameworkZipInput> into,
+) {
   if (!src.existsSync()) return;
   for (final entity in src.listSync(followLinks: false)) {
     final String name = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
-    String path = entity.path;
-    if (entity is Link) path = entity.resolveSymbolicLinksSync();
+    final String path = entity is Link
+        ? entity.resolveSymbolicLinksSync()
+        : entity.path;
     if (FileSystemEntity.isDirectorySync(path)) {
       _addTreeInputs(Directory(path), '$prefix/$name', into);
     } else {
-      into.add((path: '$prefix/$name', file: path, linkTarget: null, isExecutable: false));
+      into.add(_fileInput('$prefix/$name', path));
     }
   }
 }
@@ -275,25 +291,26 @@ void runAssembleMacosFramework(List<String> args) {
     // layout the staged directory below would have, and copy nothing.
     final String root = fwDir.uri.pathSegments.where((s) => s.isNotEmpty).last;
     final String name = root.substring(0, root.length - '.framework'.length);
-    final String res = '$root/Versions/A/Resources';
+    final res = '$root/Versions/A/Resources';
     final inputs = <FrameworkZipInput>[
-      (path: '$root/Versions/A/$name', file: binaryPath, linkTarget: null, isExecutable: true),
-      (path: '$res/Info.plist', file: infoPlistPath, linkTarget: null, isExecutable: false),
+      _fileInput('$root/Versions/A/$name', binaryPath, isExecutable: true),
+      _fileInput('$res/Info.plist', infoPlistPath),
     ];
     _addTreeInputs(Directory(assetsPath), '$res/flutter_assets', inputs);
-    for (final (String? src, String dst) in [
+    final blobs = <(String?, String)>[
       (parsed.kernelBlobPath, 'kernel_blob.bin'),
       (parsed.vmSnapshotPath, 'vm_snapshot_data'),
       (parsed.isolateSnapshotPath, 'isolate_snapshot_data'),
-    ]) {
+    ];
+    for (final (String? src, String dst) in blobs) {
       if (src != null && src.isNotEmpty) {
-        inputs.add((path: '$res/flutter_assets/$dst', file: src, linkTarget: null, isExecutable: false));
+        inputs.add(_fileInput('$res/flutter_assets/$dst', src));
       }
     }
     inputs.addAll([
-      (path: '$root/Versions/Current', file: null, linkTarget: 'A', isExecutable: false),
-      (path: '$root/$name', file: null, linkTarget: 'Versions/Current/$name', isExecutable: false),
-      (path: '$root/Resources', file: null, linkTarget: 'Versions/Current/Resources', isExecutable: false),
+      _linkInput('$root/Versions/Current', 'A'),
+      _linkInput('$root/$name', 'Versions/Current/$name'),
+      _linkInput('$root/Resources', 'Versions/Current/Resources'),
     ]);
     writeFrameworkZipFromInputs(inputs, zipPath);
     return;

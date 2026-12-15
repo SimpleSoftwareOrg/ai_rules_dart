@@ -73,7 +73,7 @@ typedef FrameworkZipInput = ({
 
 /// Writes the same archive as [writeFrameworkZip] straight from [inputs],
 /// without a framework directory on disk: no staging copy of the files.
-/// A later input with the same [FrameworkZipInput.path] replaces an earlier one.
+/// A later input with the same path replaces an earlier one.
 void writeFrameworkZipFromInputs(
   List<FrameworkZipInput> inputs,
   String outputPath,
