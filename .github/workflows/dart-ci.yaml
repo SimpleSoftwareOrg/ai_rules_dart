@@ -1003,6 +1003,8 @@ jobs:
       contents: read
     outputs:
       dart: ${{ steps.classify.outputs.dart }}
+      # A merge group whose pull request leaves this module alone: the base of the group ahead that proves it.
+      group_ahead: ${{ steps.classify.outputs.group_ahead }}
       windows: ${{ steps.classify.outputs.dart }}
       lint: ${{ steps.classify.outputs.lint }}
       ops: ${{ steps.classify.outputs.ops }}
@@ -1045,6 +1047,9 @@ jobs:
           SHA: ${{ github.sha }}
           # What main was before the push: rule 0 of push_skip.sh runs a push that changes a cache key.
           PUSH_SKIP_BEFORE: ${{ github.event.before }}
+          # A merge group's base (main or the group ahead): rule G of push_skip.sh skips a module that the pull
+          # request's own diff leaves alone. Empty on every other event.
+          PUSH_SKIP_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         shell: bash
         run: |
           dart=true
@@ -1069,6 +1074,8 @@ jobs:
             : > "$out"
             MODULE=dart WORKFLOW=dart-ci.yaml PROOF_JOB='test (' PUSH_SKIP_LINT=1 OPS_RE="$OPS_RE" \
               GITHUB_OUTPUT="$out" bash .github/workflows/push_skip.sh
+            # The base whose group proves the module (rule G), for the conclusion to record.
+            sed -n 's/^group-ahead=/group_ahead=/p' "$out" | tail -n 1 >> "$GITHUB_OUTPUT"
             if grep -qx 'skip=true' "$out"; then
               dart=false
               lint="$(sed -n 's/^lint=//p' "$out" | tail -n 1)"
@@ -3552,6 +3559,15 @@ jobs:
           git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py"
           git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json"
           python3 -I "$sel/ci_select.py" --verify dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json"
+      # A merge group whose pull request leaves dart alone (rule G of push_skip.sh): its jobs did not run, proved by the
+      # group ahead, which the queue merges first.
+      - name: Proved by the group ahead
+        if: needs.changes.outputs.group_ahead != ''
+        env:
+          BASE: ${{ needs.changes.outputs.group_ahead }}
+        run: |
+          echo "::notice title=Proof::dart jobs proved by group ahead $BASE: this pull request's own diff leaves dart alone"
+          echo "dart jobs proved by group ahead $BASE" >> "$GITHUB_STEP_SUMMARY"
       # flake-sweep only reports (continue-on-error; flake-sweep-report.yaml opens its issues), so its failure,
       # timeout or cancel never fails this check; it stays in `needs` for the step above, which verifies it when the
       # plan leaves it out. Every other job fails this check when it failed or was cancelled

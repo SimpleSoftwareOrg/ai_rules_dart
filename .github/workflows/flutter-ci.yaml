@@ -1550,6 +1550,8 @@ jobs:
     outputs:
       windows: ${{ steps.diff.outputs.windows }}
       flutter: ${{ steps.diff.outputs.flutter }}
+      # A merge group whose pull request leaves this module alone: the base of the group ahead that proves it.
+      group_ahead: ${{ steps.diff.outputs.group_ahead }}
       # The two legs that save a disk cache on main. Same as `flutter`, except on a push whose tree a
       # pull request run already tested: they still run there, because nothing else refreshes the
       # caches (a miss costs a pull request 10.6 min instead of 4.9, see the save step).
@@ -1590,6 +1592,9 @@ jobs:
           SHA: ${{ github.sha }}
           # What main was before the push: rule 0 of push_skip.sh runs a push that changes a cache key.
           PUSH_SKIP_BEFORE: ${{ github.event.before }}
+          # A merge group's base (main or the group ahead): rule G of push_skip.sh skips a module that the pull
+          # request's own diff leaves alone. Empty on every other event.
+          PUSH_SKIP_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           # The files hashed into this workflow's cache keys (`hashFiles` below): only main saves
           # the caches, so a push that changes one never skips. push_skip_test.sh checks this
           # list against every `hashFiles` call of the file.
@@ -1611,6 +1616,8 @@ jobs:
             : > "$out"
             MODULE=flutter WORKFLOW=flutter-ci.yaml PROOF_JOB='Unit tests' EVENT="$EVENT_NAME" GITHUB_OUTPUT="$out" \
               bash .github/workflows/push_skip.sh
+            # The base whose group proves the module (rule G), for the conclusion to record.
+            sed -n 's/^group-ahead=/group_ahead=/p' "$out" | tail -n 1 >> "$GITHUB_OUTPUT"
             if grep -qx 'inert-since-green=true' "$out"; then echo "sweep=false" >> "$GITHUB_OUTPUT"; else echo "sweep=true" >> "$GITHUB_OUTPUT"; fi
             if grep -qx 'skip=true' "$out"; then
               echo "windows=false" >> "$GITHUB_OUTPUT"
@@ -2118,6 +2125,15 @@ jobs:
           git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py"
           git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json"
           python3 -I "$sel/ci_select.py" --verify flutter-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json"
+      # A merge group whose pull request leaves flutter alone (rule G of push_skip.sh): its jobs did not run, proved by the
+      # group ahead, which the queue merges first.
+      - name: Proved by the group ahead
+        if: needs.changes.outputs.group_ahead != ''
+        env:
+          BASE: ${{ needs.changes.outputs.group_ahead }}
+        run: |
+          echo "::notice title=Proof::flutter jobs proved by group ahead $BASE: this pull request's own diff leaves flutter alone"
+          echo "flutter jobs proved by group ahead $BASE" >> "$GITHUB_STEP_SUMMARY"
       # flake-sweep only reports (continue-on-error; flake-sweep-report.yaml opens its issues): its failure, timeout or
       # cancel never fails this check. It stays in `needs` for the step above, which verifies it when the plan leaves it out.
       - name: Fail if any job failed
