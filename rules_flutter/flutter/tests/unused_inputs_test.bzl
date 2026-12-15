@@ -429,7 +429,7 @@ def _library_digests_test_impl(ctx):
     copies = [a for a in target[_ActionsInfo].actions if a.mnemonic == "DartOutlineStable" and [f for f in a.outputs.to_list() if f.basename == "a.flutter.koutline"]]
     asserts.equals(env, 1, len(copies), "one DartOutlineStable action publishes the module's outline")
     if copies:
-        asserts.equals(env, ["a.flutter.koutline.raw"], [f.basename for f in copies[0].inputs.to_list()], "the copy reads only the raw outline")
+        asserts.equals(env, ["a.flutter.koutline.raw"], [f.basename for f in copies[0].inputs.to_list() if ".koutline" in f.basename and not f.basename.endswith(".params")], "the copy reads only the raw outline")
     kmods = [argv[j + 1] for j in range(len(argv) - 1) if argv[j] == "--input-kmod"]
     asserts.true(env, len(kmods) > 0, "the module compiles against its dependencies' outlines")
     for k in kmods:

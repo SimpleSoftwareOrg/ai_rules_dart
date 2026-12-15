@@ -386,7 +386,7 @@ def _optional_kernel_outputs(module, unused_inputs_list):
     library_digests = getattr(module, "library_digests", None)
     return outputs + ([module.koutline] if module.koutline != None else []) + (library_digests.files if library_digests != None else [])
 
-def _publish_outline(ctx, raw, published):
+def _publish_outline(ctx, tools, raw, published):
     """Registers the action that copies a module's outline to the directory dependants declare.
 
     A body edit rewrites the outline with the bytes it had, and Bazel treats a
@@ -399,19 +399,33 @@ def _publish_outline(ctx, raw, published):
 
     Args:
         ctx: The rule context.
+        tools: The module's kernel tools: its `dartaotruntime` and module compiler.
         raw: The directory File the module compile writes its outline to.
         published: The directory File to copy it to: what dependants name as `--input-kmod`.
     """
-    ctx.actions.run_shell(
+    args = ctx.actions.args()
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    args.add_all([raw, published], expand_directories = False)
+    ctx.actions.run(
+        executable = tools.dartaotruntime,
+        arguments = [tools.module_compiler.path, "--publish-outlines", args],
         inputs = [raw],
+        tools = [tools.dartaotruntime, tools.module_compiler],
         outputs = [published],
-        command = 'cp -R "$1"/. "$2"/',
-        arguments = [raw.path, published.path],
         mnemonic = "DartOutlineStable",
         toolchain = None,
         progress_message = "Publishing Flutter outline %s" % published.short_path,
-        # A spawn per module: no sandbox to set up, no remote execution, and the remote cache still serves the result.
-        execution_requirements = {"no-sandbox": "1", "no-remote-exec": "1"},
+        # One worker process answers every copy, the one rules_dart's library
+        # outlines use. No sandbox to set up, no remote execution, and the
+        # remote cache still serves the result.
+        execution_requirements = {
+            "no-sandbox": "1",
+            "no-remote-exec": "1",
+            "supports-multiplex-workers": "1",
+            "supports-workers": "1",
+            "requires-worker-protocol": "proto",
+        },
     )
 
 def _closed_outlines(ctx):
@@ -925,7 +939,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
         ),
     )
     if koutline_raw != koutline:
-        _publish_outline(ctx, koutline_raw, koutline)
+        _publish_outline(ctx, tools, koutline_raw, koutline)
     part = None
     if spec.record_env:
         part = struct(
@@ -1585,7 +1599,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
         options = _flutter_module_options(env, part.platform_dill, True, list(part.frontend_flags), list(part.extra_defines)),
     )
     if koutline_raw != koutline:
-        _publish_outline(ctx, koutline_raw, koutline)
+        _publish_outline(ctx, node.tools, koutline_raw, koutline)
     return struct(kmod = kmod, koutline = koutline, excluded = excluded, marker = marker, library_digests = library_digests)
 
 def flavour_module_kernels(ctx, infos):
