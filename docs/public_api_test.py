@@ -234,8 +234,16 @@ class Scope:
         self.path = path
         self.names = {}  # name -> ("load", path or None, label, symbol) | ("assign", node) | ("def", node)
         self.visibility = None
+        lines = (tree.files.get(path) or "").splitlines()
+        self.is_shim = any(line.strip() == "# public-api: shim" for line in lines[:5])
+        shim_below_line = next(
+            (i + 1 for i, line in enumerate(lines) if line.strip() == "# public-api: shim-exports-below"),
+            None,
+        )
         module = tree.parse(path)
         for stmt in module.body if module else []:
+            if shim_below_line is not None and stmt.lineno > shim_below_line:
+                continue
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
                 name = call_name(stmt.value)
                 if name == "load" and stmt.value.args:
@@ -260,7 +268,7 @@ class Scope:
                             self.names[elt.id] = ("assign", stmt.value) if i == 0 else ("init", stmt.value)
 
     def is_public_file(self):
-        return self.visibility in (None, "public")
+        return self.visibility in (None, "public") and not self.is_shim
 
     def exported(self):
         """The names other files can load: every top-level binding but loads and `_` names."""
@@ -897,6 +905,13 @@ class ParserTest(unittest.TestCase):
             'const splitDirective = "dart_split"\n'
             'func (*dartLang) KnownDirectives() []string {\n\treturn []string{\n\t\t"dart_package_name",\n\t\tsplitDirective,\n\t}\n}\n'
         ),
+        "rules_dart/dart/shim.bzl": '# public-api: shim\nvisibility("public")\nold_helper = 1\n',
+        "rules_dart/dart/partial.bzl": (
+            'visibility("public")\n'
+            "public_val = 1\n"
+            "# public-api: shim-exports-below\n"
+            "compat_val = 2\n"
+        ),
     }
 
     def api(self):
@@ -916,6 +931,11 @@ class ParserTest(unittest.TestCase):
         self.assertNotIn("_tool", text)
         self.assertIn("- `Info` (provider)", text)
         self.assertIn("  - `a` (field) **deprecated**", text)
+        self.assertNotIn("shim.bzl", text)
+        self.assertNotIn("old_helper", text)
+        self.assertIn("### `@rules_dart//dart:partial.bzl`", text)
+        self.assertIn("- `public_val` (value)", text)
+        self.assertNotIn("compat_val", text)
 
     def test_lists_public_targets_and_directives(self):
         text = render(self.api(), [])

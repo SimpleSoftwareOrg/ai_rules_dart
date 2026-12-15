@@ -53,6 +53,23 @@ Do these in order, from the workspace root. Skip a step that names something you
 One entry per breaking change, newest first. Each names the release, who is affected, the change before and after
 as code, and a `buildozer` command when one makes the change.
 
+### 1.0.0: Internal helpers moved to `dart/internal` and `dart/pub/internal` (rules_dart)
+
+**Who is affected:** rule sets and custom `.bzl` extensions that load internal helpers from
+`@rules_dart//dart:import_check.bzl`, `@rules_dart//dart:prebuilt_tools.bzl`,
+`@rules_dart//dart:project.bzl`, `@rules_dart//dart/pub:*.bzl` (other than `defs.bzl` and
+`extensions.bzl`), or the non-public helpers previously re-exported from
+`@rules_dart//dart:utils.bzl`, or that load `dart_toolchain` from
+`@rules_dart//dart:extensions.bzl` (#434). Normal `BUILD` and `MODULE.bazel` consumers are
+unaffected.
+
+**What to do:** `@rules_dart//dart:utils.bzl` now exports only the public Dart rule helpers
+(`DartKernelInfo`, `dart_info`, `dart_info_no_package`, `dart_analyzable_info`, `collect_packages`,
+`collect_transitive_srcs`, `generate_package_config`, `runfiles_path`, `derive_lib_root`,
+`derive_package_name`). Load internal helpers from `@rules_dart//dart/internal:*` and
+`@rules_dart//dart/pub/internal:*` instead (1-release compatibility shims remain at the old paths
+and print a deprecation notice on load).
+
 ### 1.0.0: The `xtool` backend is removed (rules_flutter)
 
 **Who is affected:** builds that target iOS or macOS on Linux with `xtool`, pass `backend = "xtool"` or

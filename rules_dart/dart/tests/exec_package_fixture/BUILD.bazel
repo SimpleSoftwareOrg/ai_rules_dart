@@ -16,7 +16,7 @@ load(
     "dart_test",
     "dart_wasm_binary",
 )
-load("//dart:utils.bzl", "dart_test_kernel")
+load("//dart/internal:utils.bzl", "dart_test_kernel")
 load(
     "//dart/tests:executable_package_test.bzl",
     "executable_package_clean_closure_test",

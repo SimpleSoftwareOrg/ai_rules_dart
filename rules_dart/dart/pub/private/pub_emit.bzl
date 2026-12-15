@@ -13,7 +13,7 @@ labels name it when it joins or leaves a merged cycle, and the hubs that
 list it.
 """
 
-load("//dart/pub:pub_lock_scc.bzl", "pub_lock_scc_package")
+load("//dart/pub/internal:pub_lock_scc.bzl", "pub_lock_scc_package")
 load("//dart/pub/private:build_content.bzl", "build_yaml_target")
 load("//dart/pub/private:package_graph.bzl", "builder_packages", "package_graph_json")
 load("//dart/pub/private:pub_hooks.bzl", "hook_repo_attrs")

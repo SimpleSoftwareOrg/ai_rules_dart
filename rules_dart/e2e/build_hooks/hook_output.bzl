@@ -1,6 +1,7 @@
 """The build hook output of a library in another configuration (macOS checks)."""
 
-load("@rules_dart//dart:utils.bzl", "collect_native_assets")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "collect_native_assets")
 
 def _variant_impl(_settings, attr):
     return {

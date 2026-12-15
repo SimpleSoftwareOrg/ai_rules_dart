@@ -15,7 +15,7 @@ effectively overriding the default named toolchain due to toolchain resolution p
 load("//dart/private:module_compiler_repo.bzl", "module_compiler_repositories")
 load("//dart/private:prebuilt_tools.bzl", "prebuilt_pub_scanner", "prebuilt_tools_repo", "prebuilt_tools_repositories", "prebuilt_tools_table")
 load("//dart/private:toolchain_selection.bzl", "select_toolchain_version", "toolchain_name_override_error")
-load("//dart/pub:pub_scanner.bzl", "pub_scanner_repo")
+load("//dart/pub/internal:pub_scanner.bzl", "pub_scanner_repo")
 load("//dart/pub/private:yaml2json.bzl", "yaml2json_repository")
 load(":repositories.bzl", "dart_register_toolchains")
 
@@ -23,7 +23,7 @@ visibility("public")
 
 _DEFAULT_NAME = "dart"
 
-dart_toolchain = tag_class(
+_dart_toolchain = tag_class(
     doc = "Requests a Dart SDK toolchain: the SDK version to install and the base name of the generated repositories. Every module may request a version under the default name; only the root module may register additional names. A root request wins when present, even when older; otherwise the highest requested version is selected.",
     attrs = {
         "name": attr.string(doc = """\
@@ -121,7 +121,7 @@ def _toolchain_extension(module_ctx):
 
 dart = module_extension(
     implementation = _toolchain_extension,
-    tag_classes = {"toolchain": dart_toolchain},
+    tag_classes = {"toolchain": _dart_toolchain},
     os_dependent = False,
     arch_dependent = False,
     doc = """Installs a Dart SDK toolchain. Multiple modules may request different versions. The root module's request wins when present (even if older than a dependency's); otherwise the highest requested version is selected.""",

@@ -4,7 +4,8 @@ A sha256 that is not 64 lowercase hex digits pins nothing, so the spoke
 must fail with the checksum it got instead of handing it to the downloader.
 """
 
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "pub_lock_package")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "pub_lock_package")
 
 visibility("private")
 

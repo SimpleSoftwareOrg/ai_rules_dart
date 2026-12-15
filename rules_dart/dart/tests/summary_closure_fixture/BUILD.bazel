@@ -1,5 +1,5 @@
 load("//dart:defs.bzl", "dart_library")
-load("//dart:utils.bzl", "dart_test_package")
+load("//dart/internal:utils.bzl", "dart_test_package")
 load(
     "//dart/tests:summary_closure_test.bzl",
     "analysis_only_library",
