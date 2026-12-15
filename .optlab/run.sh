@@ -1,62 +1,39 @@
 #!/usr/bin/env bash
-# E27 path mapping for the analysis actions (#853 follow-up): DartAnalyzerSummary, DartAnalyze, DartFormat and DartFix pass the
-# stage and project directories as Files (format_each) instead of `.path` strings, on top of #853's prototype (B = this branch).
-# What maps, what a -c opt / -c dbg lint then takes from a fastbuild disk cache, why the rest misses, the test
-# configuration's duplicate actions inside one build, a generated library under mapping, outputs equal, covering tests.
-export LAB="$HEAD/.optlab" SMOKE_LIMIT=700 SECTION_LIMIT=1100
+# E31 time of the first -c opt lint after a fastbuild lint, both with path mapping and one disk cache: A = #853's prototype
+# (2f38d8e4e: kernel, link and import-check actions map; the analysis actions map but miss, `.path` strings), B = E27
+# (42da8c928: stage and project directories as Files, so DartAnalyzerSummary, DartAnalyze and DartFormat hit too).
+# Each round: a copy of the arm's post-fastbuild disk cache, `bazel clean` (server kept), then the timed -c opt lint.
+export LAB="$HEAD/.optlab" SECTION_LIMIT=900
 . "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ
-export X="--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze"
+export X="--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format"
 MAP="--config=map"
-MAPM='DartKernel|DartKernelBig|DartKernelLink|DartImportCheck|DartAnalyzerSdkSummary|DartAnalyzerSummary|DartAnalyzerSummaryBig|DartAnalyze|DartAnalyzeBig|DartFormat|DartFix|DartCompile'
-mapws() { printf '%s\n' 'common:map --experimental_output_paths=strip' "common:map --modify_execution_info=^($MAPM)\$=+supports-path-mapping" >> "$WS/$1/.bazelrc"; }
-xf() { if [ -e "$OUT/fmt_ok" ]; then echo "$X --output_groups=+dart_format"; else echo "$X"; fi; }
-tiny() { ws tiny "$HEAD" --layers 2 --files 2 --tests 2 --bin; mapws tiny; cd "$WS/tiny"; last 3 $BZ build $X //...
-  if $BZ build $X --output_groups=+dart_format //... > "$OUT/fmt.log" 2>&1; then touch "$OUT/fmt_ok"; echo "format check passes: lint = analyze + format"
-  else grep -E "ERROR|rror" "$OUT/fmt.log" | head -20 || true; echo "format check fails on the generated workspace: lint = analyze only"; fi
-  $BZ build $MAP $(xf) --keep_going //... 2>&1 | grep -E "ERROR|rror:|processes" | head -30 || true; $BZ shutdown; }
-gen() { # a library with a generated source beside a source one, and one above it, linted under mapping: the layout manifest names
-  # generated files by their unmapped `.path` (written by a FileWrite, which path mapping does not touch)
-  ws gm "$HEAD" --layers 1 --gen; mapws gm; cd "$WS/gm"; last 2 $BZ build $(xf) //g/... //g2/...
-  local rc=0; $BZ build $MAP $(xf) --keep_going //g/... //g2/... > "$OUT/gen-map.log" 2>&1 || rc=$?
-  say "- generated library linted under mapping: exit $rc"; grep -E "ERROR|rror:|No such|processes" "$OUT/gen-map.log" | head -20 || true; $BZ shutdown; }
-pm() { ws pmB "$HEAD" --layers 3 --files 3 --tests 6 --bin; PM_TAG=B- python3 "$LAB/pm.py" "$WS/pmB" "$BZ" $(xf)
-  local r; r=$(ls "$OUT"/pm-B-round*.json | sort | tail -1)
-  KEYS_NORM=1 python3 "$LAB/keys.py" "why -c opt misses, against the last mapped fastbuild" "$r" "$OUT/pm-B-c-opt.json"
-  (cd "$WS/pmB" && $BZ shutdown); }
-dup() { # one clean fastbuild lint, fresh disk cache each: the test configuration (dart_test's vm_product transition) repeats actions
-  local a; ws du "$HEAD" --layers 3 --files 3 --tests 6 --bin; ws dm "$HEAD" --layers 3 --files 3 --tests 6 --bin; mapws du; mapws dm
-  for a in du dm; do (cd "$WS/$a"; s=$(date +%s); $BZ build --disk_cache="$RUNNER_TEMP/dc-$a" --execution_log_json_file="$OUT/dup-$a.json" $([ $a = dm ] && echo $MAP) $(xf) //... > "$OUT/dup-$a.log" 2>&1
-    say "- clean fastbuild lint, $a: $(( $(date +%s) - s )) s, $(grep -E 'processes' "$OUT/dup-$a.log" | tail -1)"; $BZ shutdown); done
-  python3 - "$OUT/dup-du.json" "$OUT/dup-dm.json" <<'P' | tee -a "$GITHUB_STEP_SUMMARY"
+MAPX='DartLinkCheck|DartModuleCompilerKernel|DartModuleCompilerSnapshot|DartOutlineStable|DartTestRunnerSnapshot'
+mapws() { printf '%s\n' 'common:map --experimental_output_paths=strip' "common:map --modify_execution_info=^(?!($MAPX)\$)Dart.*\$=+supports-path-mapping" >> "$WS/$1/.bazelrc"; }
+A=2f38d8e4e
+tree() { case $1 in B) echo "$HEAD" ;; *) echo "$RUNNER_TEMP/arm-$1" ;; esac; }
+setup() { git -C "$HEAD" worktree add --detach "$(tree A)" $A > /dev/null
+  echo "A..B: $(git -C "$HEAD" diff --stat $A HEAD -- rules_dart | tail -1)"
+  local v; for v in A B; do ws $v "$(tree $v)" --layers 10 --files 3 --tests 20 --bin; mapws $v
+    (cd "$WS/$v"; s=$(date +%s); $BZ build $MAP $X --disk_cache="$RUNNER_TEMP/dc-$v" //... 2>&1 | grep -E "processes|ERROR" | head -5 || true
+     say "- $v fastbuild lint with mapping: $(( $(date +%s) - s )) s, disk cache $(du -sh "$RUNNER_TEMP/dc-$v" | cut -f1)"); done; }
+pairs() { local v cmds=()
+  for v in A B; do cmds+=("$v=rm -rf $RUNNER_TEMP/dcr-$v && cp -a $RUNNER_TEMP/dc-$v $RUNNER_TEMP/dcr-$v && cd $WS/$v && $BZ clean;;;cd $WS/$v && $BZ build $MAP $X -c opt --disk_cache=$RUNNER_TEMP/dcr-$v //..."); done
+  python3 "$LAB/rr.py" "first -c opt lint after a fastbuild lint, mapping on, 200 libraries" 6 1 "${cmds[@]}"
+  for v in A B; do (cd "$WS/$v"; $BZ clean; rm -rf "$RUNNER_TEMP/dcr-$v"; cp -a "$RUNNER_TEMP/dc-$v" "$RUNNER_TEMP/dcr-$v"
+    $BZ build $MAP $X -c opt --disk_cache="$RUNNER_TEMP/dcr-$v" --execution_log_json_file="$OUT/x-$v.json" //... 2>&1 | grep -E "processes" | sed "s/^/- $v -c opt: /" | tee -a "$GITHUB_STEP_SUMMARY"); done
+  python3 - "$OUT/x-A.json" "$OUT/x-B.json" <<'P' | tee -a "$GITHUB_STEP_SUMMARY"
 import collections, sys, os
 sys.path.insert(0, os.environ["LAB"]); from keys import spawns, norm
-print("\n| mnemonic | spawns, none | ran, none | spawns, mapped | ran, mapped |\n|---|---|---|---|---|")
+print("\n| mnemonic | spawns A | ran A | spawns B | ran B |\n|---|---|---|---|---|")
 c = {}
-for k, f in zip(("u", "m"), sys.argv[1:]):
+for k, f in zip("AB", sys.argv[1:]):
     c[k] = collections.defaultdict(collections.Counter)
     for e in spawns(f):
         n = norm(e); c[k][n["m"]]["s"] += 1; c[k][n["m"]]["ran"] += not n["hit"]
-for m in sorted(set(c["u"]) | set(c["m"]), key=lambda m: -c["u"][m]["s"]):
-    if m.startswith("Dart"): print(f"| {m} | {c['u'][m]['s']} | {c['u'][m]['ran']} | {c['m'][m]['s']} | {c['m'][m]['ran']} |")
+for m in sorted(set(c["A"]) | set(c["B"]), key=lambda m: -c["A"][m]["ran"]):
+    print(f"| {m} | {c['A'][m]['s']} | {c['A'][m]['ran']} | {c['B'][m]['s']} | {c['B'][m]['ran']} |")
 P
-}
-eq() { # -c opt lint outputs: built with mapping from a fastbuild disk cache (m) against built without mapping and without cache (u)
-  local a; ws u "$HEAD" --layers 3 --files 3 --tests 6 --bin; ws m "$HEAD" --layers 3 --files 3 --tests 6 --bin; mapws u; mapws m
-  (cd "$WS/m"; last 1 $BZ build --disk_cache="$RUNNER_TEMP/dcm" $MAP $(xf) --output_groups=+dart_analyzer_summaries //...
-    last 1 $BZ build --remote_download_outputs=all --disk_cache="$RUNNER_TEMP/dcm" $MAP $(xf) --output_groups=+dart_analyzer_summaries -c opt //...)
-  (cd "$WS/u"; last 1 $BZ build $(xf) --output_groups=+dart_analyzer_summaries -c opt //...)
-  for a in u m; do (cd "$WS/$a"; find -L bazel-out/*opt*/bin -type f \( -name '*.sum' -o -name '*.summary.digest' -o -name '*.analyzed' -o -name '*.formatted' -o -path '*.kmod/*' -o -name '*.dill' -o -name '*.import_check' \) | sed -E 's|^bazel-out/[^/]*-ST-[0-9a-f]+/|bazel-out/ST/|' | sort > "$OUT/opt-$a.list"
-    find -L bazel-out/*opt*/bin -type f \( -name '*.sum' -o -name '*.summary.digest' -o -name '*.analyzed' -o -name '*.formatted' -o -path '*.kmod/*' -o -name '*.dill' -o -name '*.import_check' \) | sort | xargs -r sha256sum | sed -E 's|  bazel-out/[^/]*-ST-[0-9a-f]+/|  bazel-out/ST/|' > "$OUT/opt-$a.sha"
-    echo "$a: $(wc -l < "$OUT/opt-$a.sha") files, $(grep -c '\.sum$' "$OUT/opt-$a.sha") summaries"; $BZ shutdown); done
-  python3 "$LAB/same.py" "-c opt summaries, digests, analyze/format stamps, modules, kernels: mapped from a fastbuild cache against plain" "$OUT/opt-u.sha" "$OUT/opt-m.sha"; }
-tests() { cd "$HEAD/rules_dart"; local rc=0 t
-  t=$($BZ query 'attr(name, "analy|summar|format|fix|layout|lint", tests(//dart/tests/...)) except attr(tags, "manual", //dart/tests/...)' 2>/dev/null | tr '\n' ' ')
-  echo "$(echo $t | wc -w) tests"; $BZ test --keep_going --test_output=errors -- $t > "$OUT/tests.log" 2>&1 || rc=$?
-  grep -E "^//.*(FAILED|NO STATUS)|Executed|ERROR" "$OUT/tests.log" | head -40 || true; [ $rc = 0 ] || tail -n 120 "$OUT/tests.log"; $BZ shutdown; return $rc; }
-smoke tiny
-section pm pm
-section eq eq
-section dup dup
-section gen gen
-section tests tests
+  for v in A B; do (cd "$WS/$v" && $BZ shutdown); done; }
+section setup setup
+section pairs pairs setup
 finish
