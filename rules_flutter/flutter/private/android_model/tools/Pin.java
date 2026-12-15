@@ -8,6 +8,7 @@
 package rules_flutter.android;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -48,6 +49,16 @@ public final class Pin {
       out.add(path.toString());
     }
     return out;
+  }
+
+  /** {@link PinVersion#open}, or the pin fails with its message (a read-only file, say). */
+  private static PinVersion openVersion(Path local) {
+    try {
+      return PinVersion.open(local);
+    } catch (IOException e) {
+      die(e.getMessage());
+      throw new AssertionError();
+    }
   }
 
   public static void main(String[] args) throws Exception {
@@ -125,10 +136,21 @@ public final class Pin {
     if (!fallback.isEmpty()) cmd.add("-Prdf.fallback=" + fallback);
     cmd.addAll(gradleArgs);
     ProcessBuilder pb = new ProcessBuilder(cmd).directory(android.toFile()).inheritIO();
-    int rc = pb.start().waitFor();
+    int rc;
+    // An app made with an older template reads its version from local.properties: the run sees the
+    // markers there (see PinVersion.java), and the file gets its own bytes back.
+    try (PinVersion version = openVersion(local)) {
+      rc = pb.start().waitFor();
+    }
     if (rc != 0 || !Files.isRegularFile(tmp) || Files.size(tmp) == 0) {
       Files.deleteIfExists(tmp);
       die("Gradle failed (exit " + rc + "); the pin file was not changed");
+    }
+    for (String script : List.of("build.gradle", "build.gradle.kts")) {
+      Path appScript = android.resolve("app").resolve(script);
+      if (!Files.isRegularFile(appScript)) continue;
+      String warning = PinVersion.warning(Files.readString(tmp), Files.readString(appScript), appDir.relativize(appScript).toString());
+      if (warning != null) System.err.println(warning);
     }
     if (check) {
       boolean same = Files.isRegularFile(target)

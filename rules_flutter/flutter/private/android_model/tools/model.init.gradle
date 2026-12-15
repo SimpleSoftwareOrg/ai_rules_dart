@@ -33,7 +33,9 @@ gradle.allprojects { p ->
 // `flutter.versionName`, which the Flutter tool derives from `version:` of pubspec.yaml and writes to
 // local.properties when it builds. The model must not depend on what that file happens to hold, so
 // Gradle evaluates the build with two markers instead; the rules put the pubspec's values in their
-// place at build time. A build file that sets its own values is recorded as it is.
+// place at build time. A build file that sets its own values is recorded as it is. An app made with
+// an older template reads the two keys of local.properties itself: the pin tool writes the same
+// markers there for the time of the run (PinVersion.java).
 ext.rdfVersionCodeMarker = '1073741823'
 ext.rdfVersionNameMarker = '@pubspec.version@'
 gradle.allprojects { p ->
