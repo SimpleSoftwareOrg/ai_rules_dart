@@ -55,14 +55,65 @@ void writeFrameworkZip(
   required String archiveRootName,
   Set<String> executableRelPaths = const {},
 }) {
-  final List<_FrameworkZipSource> entries = _collectFrameworkEntries(
-    frameworkDir,
-    archiveRootName,
-    executableRelPaths,
-  )..sort((a, b) => a.path.compareTo(b.path));
+  _writeFrameworkZipEntries(
+    _collectFrameworkEntries(frameworkDir, archiveRootName, executableRelPaths),
+    outputPath,
+    frameworkDir.path,
+  );
+}
+
+/// One entry of [writeFrameworkZipFromInputs]: a regular [file] read when it
+/// is written, or a symbolic link holding [linkTarget].
+typedef FrameworkZipInput = ({
+  String path,
+  String? file,
+  String? linkTarget,
+  bool isExecutable,
+});
+
+/// Writes the same archive as [writeFrameworkZip] straight from [inputs],
+/// without a framework directory on disk: no staging copy of the files.
+/// A later input with the same [FrameworkZipInput.path] replaces an earlier one.
+void writeFrameworkZipFromInputs(
+  List<FrameworkZipInput> inputs,
+  String outputPath,
+) {
+  final byPath = <String, _FrameworkZipSource>{};
+  for (final input in inputs) {
+    final String? target = input.linkTarget;
+    if (target != null) {
+      final Uint8List bytes = utf8.encode(target);
+      byPath[input.path] = (
+        path: input.path,
+        file: null,
+        linkTarget: bytes,
+        size: bytes.length,
+        isExecutable: false,
+      );
+    } else {
+      final file = File(input.file!);
+      final FileStat stat = file.statSync();
+      byPath[input.path] = (
+        path: input.path,
+        file: file,
+        linkTarget: null,
+        size: stat.size,
+        isExecutable: input.isExecutable || ((stat.mode & 0x49) != 0),
+      );
+    }
+  }
+  _writeFrameworkZipEntries(byPath.values.toList(), outputPath, outputPath);
+}
+
+void _writeFrameworkZipEntries(
+  List<_FrameworkZipSource> entries,
+  String outputPath,
+  String what,
+) {
+  entries.sort((a, b) => a.path.compareTo(b.path));
   if (entries.length >= _zip32MaxEntries) {
     throw StateError(
-      '${frameworkDir.path} has ${entries.length} entries; the framework '
+      '$what has ${entries.length} entries; the framework '
       'archive does not write ZIP64, which $_zip32MaxEntries or more need.',
     );
   }

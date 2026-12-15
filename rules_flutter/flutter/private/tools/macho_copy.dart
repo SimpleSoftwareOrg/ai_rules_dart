@@ -8,7 +8,8 @@ import 'dart:typed_data';
 
 import 'macho_cli.dart';
 import 'macho_constants.dart' show mhMagic64;
-import 'macho_framework.dart' show writeFrameworkZip;
+import 'macho_framework.dart'
+    show FrameworkZipInput, writeFrameworkZip, writeFrameworkZipFromInputs;
 import 'macho_fat.dart'
     show FatSlice, buildFatMachO, isFatMachO, isMachO32, isMachO64;
 import 'macho_patch.dart' show PatchOptions, patchMachO;
@@ -53,6 +54,22 @@ void copyDirDereferencingSync(Directory src, Directory dst) {
       copyDirDereferencingSync(entity, Directory(destPath));
     } else if (entity is File) {
       entity.copySync(destPath);
+    }
+  }
+}
+
+/// Adds every file below [src] (symlinks followed, as [copyDirDereferencingSync]
+/// copies them) to [into] under [prefix].
+void _addTreeInputs(Directory src, String prefix, List<FrameworkZipInput> into) {
+  if (!src.existsSync()) return;
+  for (final entity in src.listSync(followLinks: false)) {
+    final String name = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
+    String path = entity.path;
+    if (entity is Link) path = entity.resolveSymbolicLinksSync();
+    if (FileSystemEntity.isDirectorySync(path)) {
+      _addTreeInputs(Directory(path), '$prefix/$name', into);
+    } else {
+      into.add((path: '$prefix/$name', file: path, linkTarget: null, isExecutable: false));
     }
   }
 }
@@ -251,6 +268,36 @@ void runAssembleMacosFramework(List<String> args) {
   final fwDir = outputDirPath.endsWith('.framework')
       ? Directory(outputDirPath)
       : Directory('$outputDirPath/App.framework');
+
+  final String? zipPath = parsed.outputZipPath;
+  if (zipPath != null && zipPath.isNotEmpty) {
+    // The archive is the only output: write it from the inputs, with the
+    // layout the staged directory below would have, and copy nothing.
+    final String root = fwDir.uri.pathSegments.where((s) => s.isNotEmpty).last;
+    final String name = root.substring(0, root.length - '.framework'.length);
+    final String res = '$root/Versions/A/Resources';
+    final inputs = <FrameworkZipInput>[
+      (path: '$root/Versions/A/$name', file: binaryPath, linkTarget: null, isExecutable: true),
+      (path: '$res/Info.plist', file: infoPlistPath, linkTarget: null, isExecutable: false),
+    ];
+    _addTreeInputs(Directory(assetsPath), '$res/flutter_assets', inputs);
+    for (final (String? src, String dst) in [
+      (parsed.kernelBlobPath, 'kernel_blob.bin'),
+      (parsed.vmSnapshotPath, 'vm_snapshot_data'),
+      (parsed.isolateSnapshotPath, 'isolate_snapshot_data'),
+    ]) {
+      if (src != null && src.isNotEmpty) {
+        inputs.add((path: '$res/flutter_assets/$dst', file: src, linkTarget: null, isExecutable: false));
+      }
+    }
+    inputs.addAll([
+      (path: '$root/Versions/Current', file: null, linkTarget: 'A', isExecutable: false),
+      (path: '$root/$name', file: null, linkTarget: 'Versions/Current/$name', isExecutable: false),
+      (path: '$root/Resources', file: null, linkTarget: 'Versions/Current/Resources', isExecutable: false),
+    ]);
+    writeFrameworkZipFromInputs(inputs, zipPath);
+    return;
+  }
 
   // The output directory is a staging directory, not a fresh sandbox: local
   // and standalone spawn strategies reuse it between runs. Clear the
