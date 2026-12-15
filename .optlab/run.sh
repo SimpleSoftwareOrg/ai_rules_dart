@@ -46,6 +46,7 @@ lean() {
   local v d; for v in ma mb; do
     d=$(rfdir "$v" aot)
     echo "$v: runfiles of //bin:aot: $(find -L "$d" -type f | wc -l) files, $(du -shL "$d" | cut -f1)" | tee -a "$SUM"
+    find -L "$d" -type f -exec du -kL {} + | sort -rn | sed "s|$d/||; s/^/    /"
     (cd "$T/$v"; echo "$v: bazel run //bin:aot prints: $(bazel run //bin:aot 2>/dev/null | tail -1)" | tee -a "$SUM")
   done
 }
