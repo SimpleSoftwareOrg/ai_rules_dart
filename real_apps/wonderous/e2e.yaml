@@ -1,7 +1,9 @@
 schema: mivr-e2e-spec/1
 # Wonderous, from the release archives (real_apps/README.md). Android on Linux, iOS on macOS. Each
 # host first writes its pin from the app's own Gradle or CocoaPods (what `flutter pub get` wrote is
-# there: app.yaml, `pub_get`), then builds the release and checks it.
+# there: app.yaml, `pub_get`), then builds the release and checks it. On macOS it also builds the
+# debug app for the simulator, which the launch starts (app.yaml, `launch`): a failure of that build
+# is the build's, and the launch is skipped.
 commands:
   - name: android pin
     os: [linux]
@@ -16,3 +18,6 @@ commands:
   - name: unsigned ios release app with its widget, checked
     os: [macos]
     run: bazel build -c opt --ios_multi_cpus=arm64 //:ios_release //:ios_release_check
+  - name: ios simulator app with its widget, checked
+    os: [macos]
+    run: bazel build -c dbg --ios_multi_cpus=sim_arm64 //:ios_release //:ios_release_check

@@ -199,7 +199,8 @@ flutter_ios_app(
     version = ":version",
 )
 
-# The .ipa of `bazel build -c opt --ios_multi_cpus=arm64 //:ios_release`: the bundle id and the
+# The .ipa of `bazel build -c opt --ios_multi_cpus=arm64 //:ios_release`, and of the debug build for
+# the simulator that the launch starts (`-c dbg --ios_multi_cpus=sim_arm64`): the bundle id and the
 # version of the pubspec, and the widget extension in PlugIns/ with its version. macOS only.
 genrule(
     name = "ios_release_check",

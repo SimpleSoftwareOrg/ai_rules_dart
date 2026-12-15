@@ -27,3 +27,4 @@ launch:
     target: //:ios_release
     flags: [-c, dbg, --ios_multi_cpus=sim_arm64]
     id: com.gskinner.flutter.wonders
+    built_by: ios simulator app with its widget, checked
