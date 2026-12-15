@@ -1,50 +1,60 @@
 #!/usr/bin/env bash
-# L2, fifth agent, run s9bazel. Through Bazel at 1,000 one-file packages in 50 layers (every analysis has more than 1,024
-# inputs, so each opens a session nobody reuses): clean lint, alternating rounds, peak RSS sum of the analyzer workers.
-#   links:  main + #783 (laps.patch), as shipped: sessions on
-#   (sessions off alone, run 49475701059: memory -46 %, time +3.4 %)
-#   short:  short.patch, sessions off and the project laid out under <tmp>/rda.<pid> (--optlab-short-root=pid)
-# Outputs compared after the last round.
+# L2, fifth agent, run s9sum. Runs s9why/s9short (49507827753, 49511242501): an analysis's project laid out under a short
+# directory opens its analysis context 2x faster (replay -25.8 %, Bazel DartAnalyze worker time -22 %). Does the same hold
+# for summary requests, which lay their stage out in the execroot too? short2.patch = short.patch + the same for a
+# summarize request without a session (--stage-dir moved to <root>/s, printed paths mapped back, stage left empty).
+# replay: the 200 DartAnalyzerSummary requests with the most summaries of 300 one-file packages, base vs short (pid).
+# bazel: clean lint of 300 packages, laps vs short2 with the flag for both analyzer pools, 8 pairs; outputs compared.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
-export SMOKE_LIMIT=600 SECTION_LIMIT=1500
-F="$HEAD/.optlab/flow.py"; L="$HEAD/.optlab/life.py"; W="$RUNNER_TEMP/ws"; PH="$RUNNER_TEMP/phase"
-T=(--worker_extra_flag=DartAnalyzerSummary=--worker-timing --worker_extra_flag=DartAnalyze=--worker-timing)
+export SMOKE_LIMIT=900 SECTION_LIMIT=1100
+W="$RUNNER_TEMP/ws"; R="$RUNNER_TEMP/req.json"
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze)
+T=(--worker_extra_flag=DartAnalyzerSummary=--worker-timing --worker_extra_flag=DartAnalyze=--worker-timing)
 B() { bazel --host_jvm_args=-Xmx2500m "$@"; }
-O() { (cd "$W/$1" && B info output_base 2> /dev/null); }
 setup() {
-  python3 -m py_compile "$F" "$L" "$HEAD/.optlab/gen_l1.py"
-  arm laps laps; arm short short
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/links" "$GITHUB_WORKSPACE/arm-laps/rules_dart" --layers 50
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/short" "$GITHUB_WORKSPACE/arm-short/rules_dart" --layers 50
-  printf '%s\n' "build --worker_extra_flag=DartAnalyze=--analysis-session-files=0" "build --worker_extra_flag=DartAnalyze=--optlab-short-root=pid" >> "$W/short/.bazelrc"
+  python3 -m py_compile "$REPLAY" "$HEAD/.optlab/gen_l1.py" "$HEAD/.optlab/flow.py"
+  build_tool short2 short2
+  ls -la "$TOOLS"; test -s "$TOOLS/short2.aot"
+  (cd "$BASE/rules_dart" && bazel shutdown)
+  arm laps laps; arm short2 short2
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/laps" "$GITHUB_WORKSPACE/arm-laps/rules_dart" --layers 15
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/short2" "$GITHUB_WORKSPACE/arm-short2/rules_dart" --layers 15
+  printf '%s\n' "build --worker_extra_flag=DartAnalyze=--optlab-short-root=pid" "build --worker_extra_flag=DartAnalyzerSummary=--optlab-short-root=pid" >> "$W/short2/.bazelrc"
+}
+capture() {
+  python3 "$HEAD/.optlab/gen_l1.py" "$W/ws" "$BASE/rules_dart" --layers 15
+  cd "$W/ws"
+  last 3 B build --noshow_progress "${X[@]}" //...
+  B aquery --noshow_progress "${X[@]}" --include_param_files --output=jsonproto //... > "$RUNNER_TEMP/aq.json" 2> "$RUNNER_TEMP/aq.err" || { tail -40 "$RUNNER_TEMP/aq.err"; exit 1; }
+  B info execution_root 2> /dev/null > "$RUNNER_TEMP/execroot"
+  python3 "$REPLAY" capture --aquery="$RUNNER_TEMP/aq.json" --execroot="$(cat "$RUNNER_TEMP/execroot")" --out="$R" --mnemonics DartAnalyzerSummary | tee -a "$GITHUB_STEP_SUMMARY"
+  B shutdown
+}
+replay() {
+  python3 "$REPLAY" run --name sum-300 --requests="$R" --execroot="$(cat "$RUNNER_TEMP/execroot")" --flag=--worker-timing --last=200 \
+    --rounds=6 --budget=420 --arm base="$TOOLS/short2.aot" --arm short="$TOOLS/short2.aot" --armflag short=--optlab-short-root=pid
 }
 seed() {
   local a
-  for a in links short; do
-    (cd "$W/$a"; B build --noshow_progress --disk_cache="$W/$a.cache" "${X[@]}" "${T[@]}" //l0/p0_0 > "$OUT/seed-$a.txt" 2>&1 || { tail -100 "$OUT/seed-$a.txt"; exit 1; }
-     grep -E '[0-9] process' "$OUT/seed-$a.txt" | tail -1 || true; B clean 2> /dev/null; B shutdown)
+  for a in laps short2; do
+    (cd "$W/$a"; last 2 B build --noshow_progress --disk_cache="$W/$a.cache" "${X[@]}" //l0/p0_0; B clean 2> /dev/null; B shutdown)
   done
-  { echo "links=$(O links)"; echo "short=$(O short)"; } > "$RUNNER_TEMP/roots"; cat "$RUNNER_TEMP/roots"
 }
-start_sampler() { rm -f "$RUNNER_TEMP/$1.stop"; python3 "$L" sample "$OUT/samples-$1.tsv" "$RUNNER_TEMP/$1.stop" "$PH" $(cat "$RUNNER_TEMP/roots") & echo $! > "$RUNNER_TEMP/$1.pid"; }
-stop_sampler() { touch "$RUNNER_TEMP/$1.stop"; wait "$(cat "$RUNNER_TEMP/$1.pid")" 2> /dev/null || true; }
-clean1000() {
-  start_sampler c
-  PHASE="$PH" FLAGS="--disk_cache={ws}.run ${T[*]}" WTIME=1 GROUPS_=+dart_analyze BUDGET=840 python3 "$F" s9-1000 clean 4 links="$W/links" short="$W/short"
-  echo idle > "$PH"; sleep 2; stop_sampler c
-  python3 "$L" pairs "$OUT/samples-c.tsv" links short s9-1000 || true
+bazel_ab() {
+  FLAGS="--disk_cache={ws}.run ${T[*]}" WTIME=1 GROUPS_=+dart_analyze BUDGET=600 \
+    python3 "$HEAD/.optlab/flow.py" short2-clean-300 clean 8 laps="$W/laps" short2="$W/short2"
   local a
-  for a in links short; do
-    (cd "$W/$a"; B build --noshow_progress --disk_cache="$W/$a.run" "${X[@]}" "${T[@]}" //... > "$OUT/final-$a.txt" 2>&1 || { tail -50 "$OUT/final-$a.txt"; exit 1; }
+  for a in laps short2; do
+    (cd "$W/$a"; B build --noshow_progress --remote_download_outputs=all --disk_cache="$W/$a.run" "${X[@]}" //... > "$OUT/final-$a.txt" 2>&1 || { tail -50 "$OUT/final-$a.txt"; exit 1; }
      cd bazel-bin; find . \( -name '*.analyzed' -o -name '*.sum' -o -name '*.unused_inputs' -o -name '*.digest' \) | sort | xargs sha256sum > "$OUT/outputs-$a.txt"; cd ..; B shutdown)
   done
-  say "outputs: links $(wc -l < "$OUT/outputs-links.txt") files; short differs in $(diff "$OUT/outputs-links.txt" "$OUT/outputs-short.txt" | grep -c '^[<>]' || true) lines"
-  say "rda folders left in /tmp: $(ls /tmp | grep -c '^rda\.' || true)"
+  say "outputs: $(wc -l < "$OUT/outputs-laps.txt") files, $(diff "$OUT/outputs-laps.txt" "$OUT/outputs-short2.txt" | grep -c '^[<>]' || true) lines differ"
 }
 smoke setup
+section capture capture smoke
+section replay replay capture
 section seed seed smoke
-section clean1000 clean1000 seed
+section bazel_ab bazel_ab seed
 finish
