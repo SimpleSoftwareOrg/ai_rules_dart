@@ -10,11 +10,13 @@ import 'package:vm_service/vm_service.dart'
         ClassRef,
         Func,
         FuncRef,
+        IsolateRef,
         Library,
         Obj,
         Script,
         ScriptRef,
         SourceReport,
+        VM,
         VmService;
 
 /// LCOV collection for `bazel coverage`, used by the `dart_test` launcher.
@@ -454,8 +456,19 @@ class CoverageSession {
 
   /// Starts collecting from [vm], which must
   /// have been started with [CoverageConfig.vmFlags].
-  factory CoverageSession.attach(CoverageConfig config, Process vm) {
-    return CoverageSession._(config, _collect(config, vm));
+  ///
+  /// With [runnerIsRoot] the VM's root isolate is `package:test`'s runner,
+  /// which hosts the suite in an isolate group of its own: the runner's group
+  /// runs none of the test's code, so it is not collected.
+  factory CoverageSession.attach(
+    CoverageConfig config,
+    Process vm, {
+    bool runnerIsRoot = false,
+  }) {
+    return CoverageSession._(
+      config,
+      _collect(config, vm, runnerIsRoot: runnerIsRoot),
+    );
   }
 
   final CoverageConfig _config;
@@ -534,16 +547,25 @@ List<String> _readManifest(String path) {
 
 /// Collects from [vm]; if that fails, kills it, since a VM paused at exit
 /// would otherwise wait for a collector that is gone until Bazel's timeout.
-Future<_Collected> _collect(CoverageConfig config, Process vm) async {
-  final _Collected collected = await _collectFrom(config, vm.exitCode);
+Future<_Collected> _collect(
+  CoverageConfig config,
+  Process vm, {
+  required bool runnerIsRoot,
+}) async {
+  final _Collected collected = await _collectFrom(
+    config,
+    vm.exitCode,
+    runnerIsRoot: runnerIsRoot,
+  );
   if (collected.json == null) vm.kill();
   return collected;
 }
 
 Future<_Collected> _collectFrom(
   CoverageConfig config,
-  Future<int> exited,
-) async {
+  Future<int> exited, {
+  required bool runnerIsRoot,
+}) async {
   try {
     final _Inputs inputs = _readInputs(config);
     final Set<String> scope = _collectionScope(inputs);
@@ -552,7 +574,10 @@ Future<_Collected> _collectFrom(
       exited,
     );
     final problems = <String>[];
-    final _CollectorService service = await _connect(uri);
+    final _CollectorService service = await _connect(
+      uri,
+      skipRootGroup: runnerIsRoot,
+    );
     final Stdout realStderr = stderr;
     final Map<String, dynamic> json = await IOOverrides.runZoned(
       () => collect(
@@ -590,7 +615,16 @@ Future<_Collected> _collectFrom(
 /// object it will ask for follows from the source report, so they are all asked
 /// for when the report arrives, and the VM and this process work side by side.
 class _CollectorService extends VmService {
-  _CollectorService(super.inStream, super.writeMessage, {super.disposeHandler});
+  _CollectorService(
+    super.inStream,
+    super.writeMessage, {
+    super.disposeHandler,
+    this.skipRootGroup = false,
+  });
+
+  /// Whether the root isolate's group goes unreported: the `package:test`
+  /// runner, whose whole program a report would compile and list for nothing.
+  final bool skipRootGroup;
 
   final _objects = <String, Future<Obj>>{};
   final _functions = <String, FuncRef>{};
@@ -607,6 +641,9 @@ class _CollectorService extends VmService {
     List<String>? libraryFilters,
     List<String>? librariesAlreadyCompiled,
   }) async {
+    if (skipRootGroup && await _inRootGroup(isolateId)) {
+      return SourceReport(ranges: [], scripts: []);
+    }
     final SourceReport report = await super.getSourceReport(
       isolateId,
       reports,
@@ -622,6 +659,22 @@ class _CollectorService extends VmService {
       _askAhead(isolateId, script.id);
     }
     return report;
+  }
+
+  /// Whether [isolateId] belongs to the group of the VM's root isolate, which
+  /// the standalone VM names `main`.
+  Future<bool> _inRootGroup(String isolateId) async {
+    final VM vm = await getVM();
+    final List<IsolateRef> isolates = vm.isolates ?? const [];
+    final String? root = isolates
+        .where((isolate) => isolate.name == 'main')
+        .firstOrNull
+        ?.isolateGroupId;
+    final String? group = isolates
+        .where((isolate) => isolate.id == isolateId)
+        .firstOrNull
+        ?.isolateGroupId;
+    return root != null && group == root;
   }
 
   /// Asks for an object without waiting. An error reaches the collection when
@@ -680,7 +733,10 @@ class _CollectorService extends VmService {
 }
 
 /// Connects to the VM service at [uri], trying again until [_connectTimeout].
-Future<_CollectorService> _connect(Uri uri) async {
+Future<_CollectorService> _connect(
+  Uri uri, {
+  bool skipRootGroup = false,
+}) async {
   final String address = uri
       .replace(
         scheme: 'ws',
@@ -701,6 +757,7 @@ Future<_CollectorService> _connect(Uri uri) async {
         socket,
         socket.add,
         disposeHandler: socket.close,
+        skipRootGroup: skipRootGroup,
       );
     } on Exception {
       if (waited.elapsed > _connectTimeout) rethrow;
