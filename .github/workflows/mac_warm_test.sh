@@ -79,7 +79,7 @@ setup() { # <VAR=value...>: runs `setup` for a push to main with those changes; 
   : >"$tmp/env"
   : >"$tmp/path"
   env GITHUB_ENV="$tmp/env" GITHUB_PATH="$tmp/path" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main \
-    GITHUB_REF_TYPE=branch GITHUB_HEAD_REF='' GITHUB_BASE_REF='' MAC_PARENT='' MAC_WARM_FREE_GB=100 "$@" \
+    GITHUB_REF_TYPE=branch GITHUB_HEAD_REF='' GITHUB_BASE_REF='' MAC_PARENT='' MAC_WARM='' MAC_WARM_FREE_GB=100 "$@" \
     bash "$warm" setup >"$tmp/out" 2>&1
 }
 # The job's real shape on the Mac: a dispatch by the watcher, its input `mac` naming the parent run (77, attempt 1).
@@ -207,6 +207,19 @@ check "  is cold" cold
 check "  with a warning" has "$tmp/out" "29 GB free, under 30"
 check "  and both lanes go" test ! -e "$kept/main/e2e/ws1" -a ! -e "$kept/branches/e2e/ws1"
 check "30 GB free is warm" setup "${v[@]}" MAC_WARM_FREE_GB=30
+check "  warm" warm
+
+# The switch: MAC_WARM=off is cold for every run, and the kept trees go.
+mkdir -p "$kept/main/e2e/ws1/ob" "$kept/branches/e2e/ws1/ob"
+check "MAC_WARM=off, a push to main" setup "${v[@]}" MAC_WARM=off
+check "  is cold" cold
+check "  says why" has "$tmp/out" "MAC_WARM is off"
+check "  and the kept trees go" test ! -e "$kept"
+parent push main
+check "MAC_WARM=off, the Mac's job of a main push" mac_job "${v[@]}" MAC_WARM=off
+check "  is cold" cold
+check "MAC_WARM=off still refuses optlab" not setup "${v[@]}" MAC_WARM=off GITHUB_REF=refs/heads/optlab/x
+check "MAC_WARM=on is warm" setup "${v[@]}" MAC_WARM=on
 check "  warm" warm
 
 # The runner's job_completed.sh hook (root's, installed) deletes after every job; the kept trees are not among it.

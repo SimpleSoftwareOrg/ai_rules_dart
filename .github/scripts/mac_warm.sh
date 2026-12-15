@@ -20,6 +20,8 @@
 # xcode_config_refresh.sh's: it is run on every kept output base. They live in ~/.cache/ai-rules-warm, which the
 # runner's job_completed.sh hook never deletes (it drops ~/.bazel, the nested output bases under
 # ~/Library/Caches/bazel and the disk and repository caches, and stops every server under $HOME, the kept ones too).
+# The switch: the repository variable MAC_WARM=off makes every job cold and deletes the kept trees at its start
+# (`gh variable set MAC_WARM --body off`; delete the variable to turn warm on again, from nothing).
 # optlab's branches never run on the Mac (ops/mac-runner/hooks/job_started.sh); this refuses them as well.
 set -o errexit -o nounset -o pipefail
 
@@ -83,6 +85,11 @@ setup() {
       echo "::error::optlab's branches never run on the Mac mini ($ref ${head:+from $head }${base:+into $base})"
       return 1 ;;
   esac
+  if [ "${MAC_WARM:-}" = off ]; then
+    echo "cold: the repository variable MAC_WARM is off; the kept trees of this runner go"
+    wipe "${MAC_WARM_ROOT:-$HOME/.cache/ai-rules-warm}/${RUNNER_NAME:?}"
+    return 0
+  fi
   if [ -z "$lane" ]; then
     echo "cold: a ${GITHUB_EVENT_NAME:-?} run on ${GITHUB_REF_TYPE:-?} $ref${MAC_PARENT:+ (parent $event)} keeps nothing (only pushes and pull requests are warm)"
     return 0

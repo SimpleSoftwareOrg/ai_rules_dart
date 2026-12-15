@@ -454,6 +454,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MAC_PARENT: ${{ inputs.mac }}
+          # `off` turns the warm tree off at once (mac_warm.sh).
+          MAC_WARM: ${{ vars.MAC_WARM }}
         run: .github/scripts/mac_warm.sh setup
       # --test_output=errors so a failure's assertion reaches this log. Without
       # it the output stays in a test.log on the runner and is discarded with
