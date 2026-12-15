@@ -3417,6 +3417,48 @@ jobs:
           bazelrc: |
             common --announce_rc
             common --color=yes
+      # mod-tidy is cold on purpose: it proves that every module and download still resolves from its URL. On a
+      # pull request only, it restores the downloads that dart-linux-repo-cache.yaml saves on main (2 to 4 min of
+      # fetching, 2026-12-15); the merge queue, which gates main, a push and the nightly stay cold and fetch every
+      # URL. Only main saves these entries: a run restores nothing when its own scope or its base branch's (other
+      # than main) holds one, or when GitHub does not answer (as the Windows shards). Downloads only
+      # (`--repo_contents_cache=`): Bazel checks each against its checksum.
+      - name: Look for repository cache entries that main did not save (pull requests)
+        id: repo-cache-scope
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          warm=true
+          for ref in "$REF" ${BASE_REF:+"refs/heads/$BASE_REF"}; do
+            [ "$ref" != refs/heads/main ] || continue
+            if ! found=$(gh api --method GET "repos/$REPO/actions/caches" -f ref="$ref" -f key=dart-linux-repo- --jq .total_count) || [ "$found" != 0 ]; then
+              echo "::warning::${found:-no answer about} repository cache entries of $ref: mod-tidy restores none"
+              warm=false
+            fi
+          done
+          echo "warm=$warm" >> "$GITHUB_OUTPUT"
+      # The key is the one dart-linux-repo-cache.yaml saves.
+      - name: Key of the repository cache (pull requests)
+        id: repo-cache-key
+        if: github.event_name == 'pull_request'
+        run: echo "key=$(bash ../.github/scripts/windows_repo_cache_key.sh dart-linux-repo-v1-)" | tee -a "$GITHUB_OUTPUT"
+      - name: Restore the repository cache (pull requests)
+        if: github.event_name == 'pull_request' && steps.repo-cache-scope.outputs.warm == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.cache/dart-linux-repo
+          key: ${{ steps.repo-cache-key.outputs.key }}
+          restore-keys: dart-linux-repo-v1-
+      - name: Point Bazel at the repository cache (pull requests)
+        if: github.event_name == 'pull_request'
+        run: |
+          mkdir -p /home/runner/.cache/dart-linux-repo
+          printf '\ncommon --repository_cache=/home/runner/.cache/dart-linux-repo\ncommon --repo_contents_cache=\n' >> ~/.bazelrc
       - name: Tidy MODULE.bazel
         run: bazel mod tidy --lockfile_mode=refresh
       - name: Refresh the lockfile
@@ -3430,7 +3472,11 @@ jobs:
       # which only a Windows fetch declares) passes every build and test here
       # and fails this query; `test-macos` of Dart Full starts with the same
       # query and was the only job that saw it, on `main`, after the merge.
+      # Not on a pull request (it fetched the Dart SDKs of every platform, 1 to
+      # 2 min): the merge queue runs it before anything reaches main, and push,
+      # nightly and dispatch runs too.
       - name: Every branch of every select loads
+        if: github.event_name != 'pull_request'
         run: bazel query 'deps(//...)' --output=label > /dev/null
   # The ban-list lint of test shard 1, alone: it reads the checked-in sources of
   # both modules, so a pull request that is inert for rules_dart (and skips every
