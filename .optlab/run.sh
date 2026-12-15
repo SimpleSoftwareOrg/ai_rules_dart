@@ -60,5 +60,4 @@ smoke first
 section binlife binlife
 section launcher launcher
 section lean lean
-section kservice kservice
 finish
