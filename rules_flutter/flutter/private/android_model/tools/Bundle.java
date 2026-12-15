@@ -72,6 +72,9 @@ final class Bundle {
   static int run(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--uncompressed-native-libs", "--unsigned", "--no-store-archive"));
     Path out = Paths.get(a.one("--out")).toAbsolutePath();
+    long labT0 = System.nanoTime();
+    java.util.List<String> labMarks = new java.util.ArrayList<>();
+    java.util.function.Consumer<String> lab = m -> labMarks.add(m + " " + (System.nanoTime() - labT0) / 1000000);
     Path work = Files.createTempDirectory(out.getParent(), "bundle");
     List<Apk.ZipIn> open = new ArrayList<>();
     try {
@@ -135,6 +138,7 @@ final class Bundle {
             new Apk.Patterns(a.all("--merge")), Apk.DEFLATE_DEFAULT, "root/");
       }
 
+      lab.accept("module_zip");
       // AGP's PackageBundleTask: a split dimension is named only to switch it off; native libraries
       // stay uncompressed (at 16 KB boundaries) in the APKs unless the app packages them the legacy way.
       Config.SplitsConfig.Builder splits = Config.SplitsConfig.newBuilder();
@@ -178,7 +182,9 @@ final class Bundle {
           command.addMetadataFile("com.android.tools.build.debugsymbols", e.name, file);
         }
       }
+      lab.accept("symbols_written");
       command.build().execute();
+      lab.accept("bundletool");
 
       if (a.has("--unsigned")) {
         // Signed outside the build (see Sign.java).
@@ -196,10 +202,19 @@ final class Bundle {
             .build()
             .sign();
       }
+      lab.accept("signed");
       return 0;
     } finally {
       for (Apk.ZipIn in : open) in.close();
       Release.deleteTree(work);
+      lab.accept("cleaned");
+      if (System.getenv("LAB_BUNDLE_TIMES") != null || Files.isDirectory(Paths.get("/tmp/lab-bundle"))) {
+        try {
+          Files.writeString(Paths.get("/tmp/lab-bundle/times.txt"), String.join(" ", labMarks) + "\n",
+              java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        } catch (IOException ignored) {
+        }
+      }
     }
   }
 }

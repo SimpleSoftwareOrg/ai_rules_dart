@@ -79,9 +79,24 @@ tests() {
   bazel shutdown
 }
 
+phases() {
+  mkdir -p /tmp/lab-bundle; : > /tmp/lab-bundle/times.txt; local i
+  for i in 1 2 3 4 5 6; do build B "ph$i" || return 1; done
+  echo "RdfBundle phases in the worker (ms since the request, cumulative):"; cat /tmp/lab-bundle/times.txt
+  python3 - /tmp/lab-bundle/times.txt <<'Q'
+import sys, statistics as st
+rows = [l.split() for l in open(sys.argv[1]) if l.strip()]
+rows = [dict(zip(r[0::2], map(int, r[1::2]))) for r in rows][1:]  # the first may still warm classes
+prev = None; keys = list(rows[0])
+for k in keys:
+    d = [r[k] - (r[prev] if prev else 0) for r in rows]; prev = k
+    print(f"  {k}: median {st.median(d)} ms ({min(d)}..{max(d)})")
+Q
+}
+
 smoke check
+# round 2: pairs and same bytes done in run 49466529662 (-0.66 s, 8/8, same bytes, 6/6 tests); now the phases inside
 section first first
-section pairs pairs first
-section same same first
+section phases phases first
 section tests tests
 finish
