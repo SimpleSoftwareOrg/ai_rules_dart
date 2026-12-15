@@ -1,0 +1,38 @@
+diff --git a/rules_dart/dart/private/tools/analysis_cache.dart b/rules_dart/dart/private/tools/analysis_cache.dart
+index d67c8ec7b..2e9b9e6ad 100644
+--- a/rules_dart/dart/private/tools/analysis_cache.dart
++++ b/rules_dart/dart/private/tools/analysis_cache.dart
+@@ -1070,19 +1070,18 @@ String _requestSaltOld({
+ 
+ /// The key of a summary request's unused-inputs list: its salt, the API
+ /// signature of every source it links (its own and any dependency staged as
+-/// source), the libraries it writes and the summaries it lists.
++/// source) and the libraries it writes. The summaries it lists are in the
++/// salt already (their lines' sum), so they are not hashed a second time.
+ String summarizeMemoKey({
+   required String salt,
+   required Map<String, Uint8List> apiSignatures,
+   required List<String> libraryUris,
+-  required List<String> summaryArgs,
+ }) {
+   final lines = <String>[
+     salt,
+     for (final String path in apiSignatures.keys.toList()..sort())
+       'api\t$path\t${_hex(apiSignatures[path]!)}',
+     for (final String uri in libraryUris) 'lib\t$uri',
+-    for (final String arg in summaryArgs) 'arg\t$arg',
+   ];
+   return sha256.convert(utf8.encode(lines.join('\n'))).toString();
+ }
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 5a7e1b494..dcf1bc097 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -1677,7 +1677,6 @@ Future<int> _finishStagedSummary(
+         salt: store.salt,
+         apiSignatures: apiSignatures,
+         libraryUris: libUris,
+-        summaryArgs: args.all('summary'),
+       );
+       memoUnused = analysisCache.summarizeMemo.get(memoKey);
+       if (memoUnused != null) store.reads = CacheReads.all;
