@@ -3269,6 +3269,11 @@ jobs:
           cache: ${{ github.event_name == 'push' }}
           # Keep in step with prek in multitool.lock.json
           prek-version: 0.5.5
+          # It installs prek and restores (on main saves) its cache; prek_run.sh runs the hooks, so that no hook can
+          # hold the job: no pager or input for a hook, nothing left behind, a stuck hook named after 10 min.
+          install-only: true
+      - name: Run the hooks (.github/scripts/prek_run.sh)
+        run: .github/scripts/prek_run.sh --all-files
       # Owner decisions 2026-12-14 and 2026-12-15: at most 120 Linux-side and 20 macOS GitHub-hosted jobs at once in
       # this repository. Every hosted job takes a job-level concurrency group (queue: max); this computes the bound
       # from the workflow files and fails over a cap or for a hosted job without a bounded group.
