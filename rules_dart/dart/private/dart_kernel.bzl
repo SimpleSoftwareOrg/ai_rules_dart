@@ -987,7 +987,7 @@ def add_library_digest_args(args, dep_digests, library_digests):
     """
     for digests in dep_digests:
         args.add("--input-library-digests")
-        args.add(digests.koutline)
+        args.add_all([digests.koutline], expand_directories = False)
         args.add_all(digests.files[:1], map_each = _dirname)
     if library_digests != None:
         args.add("--output-library-digests")
@@ -1029,9 +1029,10 @@ def _kmod_args(ctx, args, request):
     # A module directory is one argument, not its files: `expand_directories` is off.
     args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, request.sources, request.unused_inputs_list != None)
-    args.add("--output", request.output)
+    # Directories as Files (path mapping maps a File, not a `.path` string), one value each.
+    args.add_all([request.output], before_each = "--output", expand_directories = False)
     if request.koutline != None:
-        args.add("--output-outline", request.koutline)
+        args.add_all([request.koutline], before_each = "--output-outline", expand_directories = False)
         if request.closed_outline == "static":
             args.add("--static-outline")
         elif request.closed_outline:
@@ -1266,12 +1267,12 @@ def kernel_link_action(
     if base_keys != None:
         args.add("--base-keys", base_keys)
     for seed in seed_modules:
-        args.add("--seed-module", seed)
+        args.add_all([seed], before_each = "--seed-module", expand_directories = False)
     if platform_dill != None:
         args.add("--platform", platform_dill)
     args.add(output)
     if entry != None:
-        args.add(entry)
+        args.add_all([entry], expand_directories = False)
     args.add_all(dep_kmods, expand_directories = False)
 
     direct_inputs = []
