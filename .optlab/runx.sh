@@ -23,7 +23,7 @@ w200() { local i; trees; gws w main --layers 10 --files 3 --bin; cd "$W/w"; last
   cp "$($BZ info output_base 2>/dev/null | tr -d '\r')"/bazel-workers/*DartKernel*.log "$OUT/" 2>/dev/null || true
   $py "$LAB/wtime.py" "$(uname -s), DartKernel worker phases, rounds 4 (new workers) and 5" "$OUT"/*DartKernel*.log | tee -a "$GITHUB_STEP_SUMMARY"
   $py "$LAB/wlog.py" "$OUT/w200-5.json" "$(uname -s), 200 libraries, round 5 (timing on)" | tee -a "$GITHUB_STEP_SUMMARY"; $BZ shutdown; }
-# item 3 lead: a module writes 18 + sources library-digest files (16 name shards at least); p/sh4.patch starts at 4 shards
+# item 3 lead: a module writes 18 + sources library-digest files (16 name shards at least); p/sh4.patch = #763 (one shard below 16 sources)
 shards() { local a i c=(); trees; [ -d "$V/sh4" ] || { git -C "$HEAD" worktree add -q --detach "$V/sh4" HEAD; git -C "$V/sh4" apply "$LAB/p/sh4.patch"; }
   for a in main sh4; do gws s$a $a --layers 10 --files 3 --bin; (cd "$W/s$a"; last 1 $BZ build //bin:kernel)
     c+=("$a=bash $LAB/wipe.sh $W/s$a;;;cd $W/s$a && $BZ build //bin:kernel"); done
