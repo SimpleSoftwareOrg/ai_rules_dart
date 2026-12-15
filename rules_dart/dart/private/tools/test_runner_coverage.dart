@@ -100,6 +100,7 @@ class CoverageConfig {
   List<String> get vmFlags => [
     // The VM's built-in service, which needs no SDK snapshot beside the VM.
     '--disable-experimental-vm-service',
+    '--no-dds',
     '--pause-isolates-on-exit',
     '--enable-vm-service=0',
     '--branch-coverage',
