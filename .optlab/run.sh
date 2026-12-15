@@ -19,7 +19,7 @@ setup() {
   arm asp asp
   python3 "$HEAD/.optlab/gen_l1.py" "$W/asp" "$GITHUB_WORKSPACE/arm-asp/rules_dart" --layers 5 --files 2 --tests 20 --bin
   python3 "$HEAD/.optlab/gen_l1.py" "$W/mod" "$HEAD/rules_dart" --layers 5 --files 2 --tests 20 --bin
-  (cd "$W/mod" && B build --nobuild //...) 2>&1 | tail -3
+  (cd "$W/mod" && B build --nobuild //... > "$OUT/smoke.log" 2>&1) || { grep -E "ERROR|Error|rror:" -B2 -A12 "$OUT/smoke.log" | cut -c1-600 | head -80; exit 1; }
 }
 dartws() {
   local a
