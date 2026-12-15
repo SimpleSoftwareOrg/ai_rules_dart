@@ -833,7 +833,10 @@ dart_binary(
     modular_kernel = False,
     # `dartaotruntime` runs the raw snapshot, so it must stay the executable.
     snapshot_launcher = False,
-    visibility = ["//dart:__subpackages__"],
+    visibility = [
+        "//dart:__subpackages__",
+        "@rules_dart_tools//:__pkg__",
+    ],
 )
 
 dart_test(
@@ -1358,6 +1361,7 @@ dart_prebuilt_tool_set(
         ":import_check",
         ":kernel_launcher",
         ":kernel_link",
+        ":link_check",
         ":test_runner",
     ],
     visibility = ["//visibility:public"],

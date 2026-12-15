@@ -62,6 +62,7 @@ PREBUILT_TOOLS = {
     "import_check": "aot-snapshot",
     "kernel_launcher": "exe",
     "kernel_link": "aot-snapshot",
+    "link_check": "aot-snapshot",
     "test_runner": "exe",
 }
 

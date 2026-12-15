@@ -2,6 +2,7 @@
 # #749 alone and inside the bundle: the five prebuilt tools with and without #457's shipped framework modules.
 #   R0 main   R1 +749 tools   R2a +457 modules without 749   R2 +749 +457  (first test 7 rounds, first debug app 5 rounds)
 # ws_a = main's rules, ws_b = #749 (+ #793's runner patch, unused here). One kernels-only disk cache per tree.
+# Also link_check (rules_dart), which no release prebuilds: added to PREBUILT_TOOLS here, timed on a plain Dart exe (first_cli).
 set -euo pipefail
 sed -i '/output_base/d' ~/.bazelrc # setup-bazel names one output base, which two workspaces would share
 export T="$RUNNER_TEMP" L="$HEAD/.optlab" S="$GITHUB_STEP_SUMMARY" SMOKE_LIMIT=400; export DC="$T/dc" N="$T/snap"
@@ -13,12 +14,17 @@ ONLY_KERNELS='--modify_execution_info=^(?!Dart(Kernel|Outline)).*=+no-cache'
 mkws() { # the three workspaces
   python3 "$L/gen.py" "$T/ws_a" "$BASE" --packages 12 --files 5; python3 "$L/gen.py" "$T/ws_b" "$HEAD" --packages 12 --files 5
 }
+cli() { # WORKSPACE: a plain Dart command-line tool, compiled to an exe, which links modules and so runs link_check
+  mkdir -p "$1/tool"; printf 'void main() => print("cli %s");\n' "$(date +%s%N)" > "$1/tool/cli.dart"
+  [ -f "$1/tool/BUILD.bazel" ] || printf 'load("@rules_dart//dart:defs.bzl", "dart_binary")\n\ndart_binary(name = "cli", main = "cli.dart", compile_mode = "exe")\n' > "$1/tool/BUILD.bazel"
+}
+export -f cli
 check() {
   python3 -m py_compile "$L/multi.py" "$L/modules.py" "$L/reuse.py" "$L/gen.py"
   python3 "$AB" --name smoke_ab --pairs 2 --warmup 0 --a true --b true > /dev/null
   python3 "$L/multi.py" smoke_multi 2 "x||true" "y|true|true" > /dev/null
-  mkws
-  local v; for v in a b; do cd "$T/ws_$v"; last 1 bazel build --nobuild //packages/... "$APP"; done
+  mkws; cli "$T/ws_a"; cli "$T/ws_b"
+  local v; for v in a b; do cd "$T/ws_$v"; last 1 bazel build --nobuild //packages/... "$APP" //tool:cli; done
   cd "$T/ws_b"; last 1 bazel build --nobuild @rules_flutter//flutter/private/tools:prebuilt_set
 }
 archive() { # one release-like archive for all: today's prebuilt set plus #749's five tools
@@ -57,6 +63,17 @@ first_app() {
     "R2a +457 modules, no 749|bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel build -c dbg --disk_cache=${DC}a $APP" \
     "R2 +749 +457|bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel build -c dbg --disk_cache=${DC}b $APP"
 }
+first_cli() { # a plain Dart exe after `bazel clean`: link_check from source (main) or prebuilt (this branch)
+  local v; for v in a b; do cd "$T/ws_$v"; last 2 bazel build //tool:cli; ./bazel-bin/tool/cli; done
+  python3 "$L/multi.py" first_dart_exe 7 \
+    "R0 main|cli $T/ws_a; bash $L/new.sh $T/ws_a|cd $T/ws_a && bazel build //tool:cli" \
+    "R1 +link_check prebuilt|cli $T/ws_b; bash $L/new.sh $T/ws_b|cd $T/ws_b && bazel build //tool:cli"
+  for v in a b; do
+    cli "$T/ws_$v"; bash "$L/new.sh" "$T/ws_$v"; cd "$T/ws_$v"
+    last 2 bazel build //tool:cli --profile="$T/pc_$v.gz" --execution_log_json_file="$T/xc_$v.json"
+    python3 "$L/logs.py" "first Dart exe, ws_$v" "$T/pc_$v.gz" "$T/xc_$v.json" | head -24
+  done
+}
 left() { # the first test with the modules, without and with 749: the critical path and the actions by mnemonic
   local v; for v in a b; do
     bash "$L/new.sh" "$T/ws_$v"; cd "$T/ws_$v"
@@ -70,6 +87,7 @@ section shipped shipped archive
 section first_runs first_runs shipped
 section first_test first_test first_runs
 section first_app first_app first_runs
+section first_cli first_cli first_runs
 section left left first_runs
 for v in a b; do (cd "$T/ws_$v" && bazel shutdown) || true; done
 finish

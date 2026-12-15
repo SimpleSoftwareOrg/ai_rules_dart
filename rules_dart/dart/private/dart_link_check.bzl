@@ -21,7 +21,7 @@ load("//dart/private:dart_kernel.bzl", "kernel_tools_for")
 
 visibility(["//dart/..."])
 
-LINK_CHECK_TOOL = Label("//dart/private/tools:link_check")
+LINK_CHECK_TOOL = Label("@rules_dart_tools//:link_check")
 
 _LINKED_MODES = ("exe", "aot-snapshot")
 
