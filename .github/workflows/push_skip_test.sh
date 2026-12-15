@@ -394,14 +394,20 @@ for wf in dart-ci flutter-ci; do
 done
 : "$repo_root"
 
-# Every push to main has a concurrency group of its own: a shared group holds a push back behind the run before and
-# replaces it when the next one comes, so its commit is never tested.
+# Pushes to main share one concurrency group (only the newest push matters: a newer one replaces the one that waits);
+# every other run on main (the nightly, a dispatch: the release gate's proofs) has a group of its own, so it never
+# waits behind a push or is replaced by one. Nothing on main or on a tag is cancelled in progress.
 for wf in dart-ci flutter-ci; do
   group="$(awk '/^concurrency:/ {on=1; next} /^[a-z]/ {on=0} on && /^  group:/' "$here/$wf.yaml")"
+  cancel="$(awk '/^concurrency:/ {on=1; next} /^[a-z]/ {on=0} on && /^  cancel-in-progress:/' "$here/$wf.yaml")"
   # shellcheck disable=SC2016 # the braces are the workflow's
   case "$group" in
-    *"main' && format('::{0}', github.run_id) || '' }}" | *"main' && format('::{0}', github.run_id) || ''}}") ok ;;
-    *) bad "$wf.yaml: runs on main share a concurrency group: $group" ;;
+    *"main' && github.event_name != 'push' && format('::{0}', github.run_id) || '' }}" | *"main' && github.event_name != 'push' && format('::{0}', github.run_id) || ''}}") ok ;;
+    *) bad "$wf.yaml: a nightly or a dispatch on main shares the group of the pushes, or the pushes have none: $group" ;;
+  esac
+  case "$cancel" in
+    *"github.ref_type != 'tag' && github.ref"*"!= "*main*) ok ;;
+    *) bad "$wf.yaml: a run on main or on a tag may be cancelled in progress: $cancel" ;;
   esac
 done
 

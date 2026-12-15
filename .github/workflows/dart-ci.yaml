@@ -60,12 +60,14 @@ on:
         type: boolean
 concurrency:
   # Cancel previous actions from the same PR or branch except 'main' branch.
-  # Tag runs (release dispatches) are never cancelled. On main every run (push,
-  # nightly, dispatch) has a group of its own: none waits for another, none is
-  # replaced. Pushes shared one group until December 2026: they waited 10 min and
-  # more for the run before, and every third one was replaced and never tested.
+  # Tag runs (release dispatches) are never cancelled. Pushes to main share one
+  # group (owner decision 2026-12-15: on main only the newest push matters, "if
+  # main breaks we just fix it"): one run runs, at most one waits, and a newer
+  # push replaces the waiting one; none is cancelled in progress. Every other run
+  # on main (the nightly, a dispatch: the release gate's proofs) has a group of
+  # its own and never waits for a push.
   # See https://docs.github.com/en/actions/using-jobs/using-concurrency and https://docs.github.com/en/actions/learn-github-actions/contexts for more info.
-  group: concurrency-group::${{ github.workflow }}::${{ github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}${{ github.ref_name == 'main' && format('::{0}', github.run_id) || ''}}
+  group: concurrency-group::${{ github.workflow }}::${{ github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}${{ github.ref_name == 'main' && github.event_name != 'push' && format('::{0}', github.run_id) || ''}}
   cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref_name != 'main' }}
 jobs:
   # A rehearsal, not a gate: the release's `tools` jobs (prebuilt-tools.yaml, the
