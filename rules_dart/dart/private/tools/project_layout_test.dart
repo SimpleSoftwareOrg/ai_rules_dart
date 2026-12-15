@@ -343,9 +343,8 @@ void main() {
 
     test('names each generated record by the path the action passed', () {
       const args = ['--layout', 'm', '--layout-gen', gen, '--project', 'p'];
-      final taken = takeLayoutGen(args);
-      expect(taken.args, ['--layout', 'm', '--project', 'p']);
-      expect(taken.gen, [gen]);
+      expect(takeLayoutGen(args).args, ['--layout', 'm', '--project', 'p']);
+      expect(takeLayoutGen(args).gen, [gen]);
       const textLines = [
         'name\tt',
         'file\tg/lib/a.dart\tg/lib/a.dart\t\t0',
@@ -358,7 +357,7 @@ void main() {
         'file\t$gen\tg/lib/gen.dart\t\t0',
         '',
       ];
-      final String got = resolveLayoutGen(textLines.join('\n'), taken.gen);
+      final String got = resolveLayoutGen(textLines.join('\n'), [gen]);
       expect(got, wantLines.join('\n'));
     });
 
