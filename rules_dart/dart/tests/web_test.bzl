@@ -1,6 +1,6 @@
 """Tests for the hermetic dart_js_binary/dart_wasm_binary implementation.
 
-The web compile must be a direct `dart` invocation over staged declared
+The web compile must be a direct `dartaotruntime` invocation of the runner over staged declared
 artifacts — no shell, no mktemp — with every dep package (including the
 empty-lib_root root package) present in the staged package_config.
 """
@@ -21,10 +21,11 @@ def _web_compile_is_hermetic_test_impl(ctx):
     compile_action = _find_action(env, "DartCompileWeb")
     asserts.true(env, compile_action != None, "expected a DartCompileWeb action")
     argv = compile_action.argv
+    # The runner is an AOT snapshot, run by the SDK's `dartaotruntime`; it starts `dart compile`.
     asserts.true(
         env,
-        argv[0].endswith("/dart") or argv[0].endswith("\\dart.exe") or argv[0].endswith("/dart.exe"),
-        "web compile must invoke the dart binary directly, got: %s" % argv[0],
+        argv[0].endswith("/dartaotruntime") or argv[0].endswith("\\dartaotruntime.exe") or argv[0].endswith("/dartaotruntime.exe"),
+        "web compile must invoke dartaotruntime directly, got: %s" % argv[0],
     )
     asserts.true(env, "compile" in argv, "missing `compile` in argv: %s" % argv)
     asserts.true(env, "js" in argv or "wasm" in argv, "missing mode in argv: %s" % argv)
