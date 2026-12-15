@@ -562,9 +562,12 @@ String _resolveStagedPath(
 /// what differs (the kind of entry, its bytes, its mode or its link target).
 ///
 /// An unchanged file keeps its times, so a Bazel output base kept beside
-/// [target] sees no change. Bazel's `bazel-*` links in [target] stay; every
-/// other entry that [source] lacks is deleted.
-void syncTree(String source, String target) {
+/// [target] sees no change. Bazel's `bazel-*` links at the top of [target]
+/// stay; every other entry that [source] lacks is deleted.
+void syncTree(String source, String target) =>
+    _syncTree(source, target, top: true);
+
+void _syncTree(String source, String target, {required bool top}) {
   Directory(target).createSync(recursive: true);
   final wanted = <String>{};
   for (final FileSystemEntity entry in Directory(
@@ -585,7 +588,7 @@ void syncTree(String source, String target) {
       _deleteEntry(dest, have);
     }
     if (type == FileSystemEntityType.directory) {
-      syncTree(entry.path, dest);
+      _syncTree(entry.path, dest, top: false);
     } else if (type == FileSystemEntityType.link) {
       final String linkTarget = Link(entry.path).targetSync();
       if (have == type) {
@@ -609,7 +612,7 @@ void syncTree(String source, String target) {
     target,
   ).listSync(followLinks: false)) {
     final String name = p.basename(entry.path);
-    if (wanted.contains(name) || name.startsWith('bazel-')) continue;
+    if (wanted.contains(name) || (top && name.startsWith('bazel-'))) continue;
     _deleteEntry(
       entry.path,
       FileSystemEntity.typeSync(entry.path, followLinks: false),
@@ -645,4 +648,27 @@ String keptDirFor(String keepRoot, String workspace) {
       .normalize(p.absolute(workspace))
       .replaceAll(RegExp('[^A-Za-z0-9._-]'), '_');
   return p.join(keepRoot, name);
+}
+
+/// Deletes the test logs (`execroot/*/bazel-out/*/testlogs`) of the output
+/// base at [outputBase].
+///
+/// A kept output base holds the `test.xml` and `test.log` files of earlier
+/// runs. When a command's event log names none (its test target stopped
+/// building, say), the runner falls back to scanning for them, and must then
+/// find only what this command wrote.
+void clearTestLogs(String outputBase) {
+  final execroot = Directory(p.join(outputBase, 'execroot'));
+  if (!execroot.existsSync()) return;
+  for (final FileSystemEntity workspace in execroot.listSync(
+    followLinks: false,
+  )) {
+    final out = Directory(p.join(workspace.path, 'bazel-out'));
+    if (!out.existsSync()) continue;
+    for (final FileSystemEntity config in out.listSync(followLinks: false)) {
+      if (config is! Directory) continue;
+      final logs = Directory(p.join(config.path, 'testlogs'));
+      if (logs.existsSync()) logs.deleteSync(recursive: true);
+    }
+  }
 }

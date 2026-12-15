@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 
+import 'package:e2e_runner/junit.dart';
 import 'package:e2e_runner/spec.dart';
 import 'package:e2e_runner/staging.dart';
 import 'package:path/path.dart' as p;
@@ -342,6 +343,15 @@ void _registerMutationTests() {
       expect(Link('$dst/bazel-out').targetSync(), '/nowhere');
     });
 
+    test('keeps bazel-* entries at the top only', () {
+      final String src = p.join(tmp.path, 'src');
+      final String dst = p.join(tmp.path, 'dst');
+      write('$src/sub/a.txt', 'a');
+      write('$dst/sub/bazel-stale.txt', 'stale');
+      syncTree(src, dst);
+      expect(File('$dst/sub/bazel-stale.txt').existsSync(), isFalse);
+    });
+
     test('a file of the same size and date with other bytes is rewritten', () {
       final String src = p.join(tmp.path, 'src');
       final String dst = p.join(tmp.path, 'dst');
@@ -366,6 +376,48 @@ void _registerMutationTests() {
         File('$dst/run.sh').statSync().mode,
         File('$src/run.sh').statSync().mode,
       );
+    });
+  });
+
+  group('clearTestLogs', () {
+    test('an empty event log finds no earlier test.xml after it', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('clear_logs_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final String ob = p.join(tmp.path, 'ob');
+      final String ws = p.join(tmp.path, 'ws');
+      Directory(ws).createSync();
+      final String out = p.join(ob, 'execroot', '_main', 'bazel-out');
+      final String logs = p.join(out, 'darwin-fastbuild', 'testlogs', 't');
+      File(p.join(logs, 'test.xml'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          '<testsuites><testsuite><testcase name="old"/></testsuite></testsuites>',
+        );
+      File(p.join(logs, 'test.log')).writeAsStringSync('old log');
+      File(p.join(out, 'darwin-fastbuild', 'bin', 'x'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('kept');
+      List<String> found() => findWorkspaceFilesByName(
+        fileName: 'test.xml',
+        stagedWorkspace: ws,
+        scratchOutputBase: ob,
+      );
+      expect(found(), hasLength(1));
+      clearTestLogs(ob);
+      expect(found(), isEmpty);
+      expect(
+        collectCommandTestLogs(
+          bepJsonPath: null,
+          stagedWorkspace: ws,
+          scratchOutputBase: ob,
+        ),
+        isNot(contains('old log')),
+      );
+      expect(
+        File(p.join(out, 'darwin-fastbuild', 'bin', 'x')).existsSync(),
+        isTrue,
+      );
+      clearTestLogs(p.join(tmp.path, 'none'));
     });
   });
 

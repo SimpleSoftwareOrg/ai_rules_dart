@@ -274,9 +274,11 @@ void stageWorkspace(String workspaceDir, String stagedDir, String repoRoot) {
 /// what differs (the kind of entry, its bytes, its mode or its link target).
 ///
 /// An unchanged file keeps its times, so a Bazel output base kept beside
-/// [target] sees no change. Bazel's `bazel-*` links in [target] stay; every
-/// other entry that [source] lacks is deleted.
-void syncTree(String source, String target) {
+/// [target] sees no change. Bazel's `bazel-*` links at the top of [target]
+/// stay; every other entry that [source] lacks is deleted.
+void syncTree(String source, String target) => _syncTree(source, target, true);
+
+void _syncTree(String source, String target, bool top) {
   Directory(target).createSync(recursive: true);
   final wanted = <String>{};
   for (final entry in Directory(source).listSync(followLinks: false)) {
@@ -289,7 +291,7 @@ void syncTree(String source, String target) {
       deleteTree(dest);
     }
     if (type == FileSystemEntityType.directory) {
-      syncTree(entry.path, dest);
+      _syncTree(entry.path, dest, false);
     } else if (type == FileSystemEntityType.link) {
       final linkTarget = Link(entry.path).targetSync();
       if (have == type) {
@@ -311,7 +313,7 @@ void syncTree(String source, String target) {
   }
   for (final entry in Directory(target).listSync(followLinks: false)) {
     final name = _entryName(entry);
-    if (wanted.contains(name) || name.startsWith('bazel-')) continue;
+    if (wanted.contains(name) || (top && name.startsWith('bazel-'))) continue;
     deleteTree(entry.path);
   }
 }
@@ -333,4 +335,24 @@ String keptDirFor(String keepRoot, String workspaceDir) {
   final name = normalizePath(absolutePath(workspaceDir))
       .replaceAll(RegExp('[^A-Za-z0-9._-]'), '_');
   return normalizePath('$keepRoot/$name');
+}
+
+/// Deletes the test logs (`execroot/*/bazel-out/*/testlogs`) of the output
+/// base at [outputBase].
+///
+/// A kept output base holds the `test.xml` and `test.log` files of earlier
+/// runs. When a command's event log names none (its test target stopped
+/// building, say), the runner falls back to scanning for them, and must then
+/// find only what this command wrote.
+void clearTestLogs(String outputBase) {
+  final execroot = Directory('$outputBase/execroot');
+  if (!execroot.existsSync()) return;
+  for (final workspace in execroot.listSync(followLinks: false)) {
+    final out = Directory('${workspace.path}/bazel-out');
+    if (!out.existsSync()) continue;
+    for (final config in out.listSync(followLinks: false)) {
+      if (config is! Directory) continue;
+      deleteTree('${config.path}/testlogs');
+    }
+  }
 }

@@ -124,7 +124,11 @@ class _RunState {
     required this.paths,
     required this.childEnv,
     required this.windowsMode,
+    this.kept = false,
   });
+
+  /// Whether the output base is kept between runs (`E2E_KEEP_ROOT`).
+  final bool kept;
 
   final E2eRunnerOptions options;
   final E2eSpec spec;
@@ -341,6 +345,7 @@ Future<void> runE2e(E2eRunnerOptions options) async {
       ),
       childEnv: childEnv,
       windowsMode: win,
+      kept: kept != null,
     );
     final String host = options.hostOs ?? Platform.operatingSystem;
     for (final int i in _selectCommandIndices(spec, options.commandFilter)) {
@@ -438,6 +443,9 @@ Future<void> _executeStep(_RunState state, {required int index}) async {
       context: ctx,
     );
   }
+  // A kept output base still holds earlier runs' test logs: a command whose
+  // event log names none must not be judged by them.
+  if (state.kept) clearTestLogs(state.outputBase);
   final _PreparedCommand prepared = _prepareBazelArgs(
     cmd.tokens,
     outputBase: state.outputBase,

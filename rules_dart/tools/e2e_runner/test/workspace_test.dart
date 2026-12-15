@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:e2e_runner/test_count.dart';
 import 'package:e2e_runner/workspace.dart';
 import 'package:test/test.dart';
 
@@ -273,6 +274,15 @@ local_path_override(
       expect(Link('$dst/bazel-out').targetSync(), '/nowhere');
     });
 
+    test('keeps bazel-* entries at the top only', () {
+      final src = '${tmp.path}/src';
+      final dst = '${tmp.path}/dst';
+      write('$src/sub/a.txt', 'a');
+      write('$dst/sub/bazel-stale.txt', 'stale');
+      syncTree(src, dst);
+      expect(File('$dst/sub/bazel-stale.txt').existsSync(), isFalse);
+    });
+
     test('rewrites a file whose size and bytes are equal but mode differs', () {
       if (Platform.isWindows) return;
       final src = '${tmp.path}/src';
@@ -297,6 +307,33 @@ local_path_override(
       File('$src/a').setLastModifiedSync(before);
       syncTree(src, dst);
       expect(File('$dst/a').readAsStringSync(), 'uvw');
+    });
+  });
+
+  group('clearTestLogs', () {
+    test('an empty event log finds no earlier test.xml after it', () {
+      final tmp = Directory.systemTemp.createTempSync('clear_logs_');
+      addTearDown(() => deleteTree(tmp.path));
+      final ob = '${tmp.path}/ob';
+      final logs = '$ob/execroot/_main/bazel-out/darwin-fastbuild/testlogs/t';
+      File('$logs/test.xml')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          '<testsuites><testsuite><testcase name="old"/></testsuite></testsuites>',
+        );
+      File('$logs/test.log').writeAsStringSync('old log');
+      File('$ob/execroot/_main/bazel-out/darwin-fastbuild/bin/x')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('kept');
+      expect(countNonSkippedTests('', testLogsDir: ob), 1);
+      clearTestLogs(ob);
+      expect(countNonSkippedTests('', testLogsDir: ob), 0);
+      expect(
+        File('$ob/execroot/_main/bazel-out/darwin-fastbuild/bin/x')
+            .existsSync(),
+        isTrue,
+      );
+      clearTestLogs('${tmp.path}/none');
     });
   });
 

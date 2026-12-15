@@ -289,8 +289,11 @@ final class _ExecContext {
     required this.stagedDir,
     required this.outputBase,
     required this.environment,
+    this.kept = false,
   });
 
+  /// Whether [outputBase] is kept between runs (`E2E_KEEP_ROOT`).
+  final bool kept;
   final String stagedDir;
   final String outputBase;
   final Map<String, String> environment;
@@ -336,6 +339,7 @@ int runSpec(RunnerConfig config) {
     stagedDir: normalizePath('$home/ws'),
     outputBase: normalizePath('$home/ob'),
     environment: innerEnvironment(Platform.environment),
+    kept: kept != null,
   );
   try {
     if (kept == null) {
@@ -380,6 +384,9 @@ void _runOne(
   }
   applyWriteFiles(command, context.stagedDir);
   applyReplaceInFiles(command, context.stagedDir, config.specPath);
+  // A kept output base still holds earlier runs' test logs: a command whose
+  // event log names none must not be judged by them.
+  if (context.kept) clearTestLogs(context.outputBase);
   final argv = resolveArgv(
     command.argv,
     client: config.client,
