@@ -178,7 +178,7 @@ _release_app_resource_selection_test = analysistest.make(
 )
 
 def _debug_split_assets_action_test_impl(ctx):
-    """Checks that FlutterIOSDebugAssets has no kernel input and kernel is a separate output."""
+    """Checks that the assets are linked, not copied, and the kernel is a separate output."""
     env = analysistest.begin(ctx)
     tut = analysistest.target_under_test(env)
     actions = analysistest.target_actions(env)
@@ -200,27 +200,19 @@ def _debug_split_assets_action_test_impl(ctx):
             "kernel_blob.bin Symlink must take kernel dill as input: %s" % symlink_input_names,
         )
 
-    # 2. FlutterIOSDebugAssets action has no kernel input and does not output kernel_blob.bin
-    debug_assets = [a for a in actions if a.mnemonic == "FlutterIOSDebugAssets"]
-    asserts.equals(env, 1, len(debug_assets), "expected exactly one FlutterIOSDebugAssets action")
-    if debug_assets:
-        inputs = debug_assets[0].inputs.to_list()
-        input_names = [f.basename for f in inputs]
+    # 2. No action copies the assets: the directory is a link to the app's own.
+    asserts.equals(env, [], [a.mnemonic for a in actions if a.mnemonic == "FlutterIOSDebugAssets"])
+    assets_links = [
+        a
+        for a in actions
+        if a.mnemonic == "Symlink" and any([f.basename == "flutter_assets" for f in a.outputs.to_list()])
+    ]
+    asserts.equals(env, 1, len(assets_links), "expected a Symlink action for flutter_assets")
+    if assets_links:
         asserts.false(
             env,
-            "app.dill" in input_names,
-            "FlutterIOSDebugAssets must not take app.dill as input: %s" % input_names,
-        )
-        asserts.false(
-            env,
-            any([k in inputs for k in kernel_inputs]),
-            "FlutterIOSDebugAssets must not take any kernel input: %s" % inputs,
-        )
-        outputs = [f.basename for f in debug_assets[0].outputs.to_list()]
-        asserts.false(
-            env,
-            "kernel_blob.bin" in outputs,
-            "FlutterIOSDebugAssets must not output kernel_blob.bin: %s" % outputs,
+            any([k in assets_links[0].inputs.to_list() for k in kernel_inputs]),
+            "the assets link must not take any kernel input",
         )
 
     # 3. OutputGroupInfo.flutter_assets contains both the assets directory and kernel_blob.bin
@@ -248,8 +240,12 @@ def _debug_split_incremental_cutoff_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
 
-    debug_assets = [a for a in actions if a.mnemonic == "FlutterIOSDebugAssets"]
-    asserts.equals(env, 1, len(debug_assets), "expected FlutterIOSDebugAssets action")
+    debug_assets = [
+        a
+        for a in actions
+        if a.mnemonic == "Symlink" and any([f.basename == "flutter_assets" for f in a.outputs.to_list()])
+    ]
+    asserts.equals(env, 1, len(debug_assets), "expected the Symlink action of flutter_assets")
 
     symlinks = [
         a
@@ -299,7 +295,12 @@ def _debug_bundle_contents_path_test_impl(ctx):
             "asset %s must match one of the strip prefixes %s" % (short, prefixes),
         )
 
-    expected = sorted(["flutter_assets", "flutter_assets/kernel_blob.bin"])
+    expected = [
+        "flutter_assets",
+        "flutter_assets/isolate_snapshot_data",
+        "flutter_assets/kernel_blob.bin",
+        "flutter_assets/vm_snapshot_data",
+    ]
     asserts.equals(
         env,
         expected,
@@ -421,6 +422,8 @@ def _split_debug_asset_framework_tests(name):
         expected_assets = [
             "flutter/tests/" + name + "_debug_split/App.framework/flutter_assets",
             "flutter/tests/" + name + "_debug_split/kernel/flutter_assets/kernel_blob.bin",
+            "flutter/tests/" + name + "_debug_split/kernel/flutter_assets/vm_snapshot_data",
+            "flutter/tests/" + name + "_debug_split/kernel/flutter_assets/isolate_snapshot_data",
         ],
         expected_default_assets = [],
     )
