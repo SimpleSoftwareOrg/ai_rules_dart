@@ -63,6 +63,14 @@ commands:
         - 'project :app: `minifyEnabled` on the debuggable build type `debug`'
         - 'android_model: project :app: Gradle plugin com.example.FooPlugin not run (ignored_gradle_plugins of bazel run //unsupported:android_pin)'
         - 'android_model: project :app: Gradle task :app:setupLibs not run (ignored_gradle_tasks of bazel run //unsupported:android_pin)'
+  # AGP takes an empty manifest for a library without one (zulip_plugin, a plugin with only code):
+  # nomanifest is the pin of `unsupported` with what these rules do not build taken out and the
+  # library's AndroidManifest.xml gone.
+  - name: a library project with no manifest gets an empty one
+    run: bazel query --output=build @red_nomanifest//:p_lib__debug_manifest
+    expect:
+      output_contains:
+        - 'main = "@red_nomanifest//:p_lib__debug_empty_manifest"'
   - name: a variant the pin does not hold names the ones it has
     run: bazel build --nobuild //variant:app
     expect:
