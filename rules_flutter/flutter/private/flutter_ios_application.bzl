@@ -151,8 +151,23 @@ def _patch_ios_app_binary(
         toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
     )
 
+def _tree_outputs(ctx):
+    """Whether rules_apple bundles into a directory (tree artifact): its bundler keeps a link as a link and refuses one out of the bundle."""
+    return ctx.attr._tree_outputs[BuildSettingInfo].value or ctx.var.get("apple.experimental.tree_artifact_outputs", "") in ("1", "true", "yes", "True")
+
 def _link_ios_framework_assets(ctx, flutter_assets, framework_assets):
-    """Puts flutter_assets under the framework's path: a link, since no file of it changes."""
+    """Puts flutter_assets under the framework's path: a link, since no file of it changes; a copy for the tree bundler."""
+    if _tree_outputs(ctx):
+        ctx.actions.run(
+            executable = ctx.executable._macho_edit,
+            arguments = ["copy-assets", "--src", flutter_assets.path, "--dst", framework_assets.path],
+            inputs = depset(direct = [flutter_assets, ctx.executable._macho_edit]),
+            outputs = [framework_assets],
+            mnemonic = "FlutterIOSCopyAssets",
+            progress_message = "Copying flutter_assets into App.framework",
+            toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+        )
+        return
     ctx.actions.symlink(
         output = framework_assets,
         target_file = flutter_assets,
@@ -464,6 +479,10 @@ flutter_ios_framework = rule(
                 default = Label("//flutter/settings:apple_backend"),
                 providers = [BuildSettingInfo],
                 doc = "The Apple bundling backend selected for this build, so an xtool request can be refused.",
+            ),
+            "_tree_outputs": attr.label(
+                default = Label("@rules_apple//apple/build_settings:use_tree_artifacts_outputs"),
+                providers = [BuildSettingInfo],
             ),
             "_macho_edit": attr.label(
                 default = Label("//flutter/private/tools:macho_edit"),
