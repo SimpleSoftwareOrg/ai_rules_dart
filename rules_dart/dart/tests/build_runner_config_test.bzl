@@ -19,7 +19,7 @@ The last one is about the locks whose targets share what the analyzer computed.
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartInfo")
 load("//dart:utils.bzl", "dart_package_identity")
-load("//dart/build_runner/private:build_runner.bzl", "PackageDepsInfo", "package_deps_aspect")
+load("//dart/build_runner/private:build_runner.bzl", "PackageDepsInfo", "build_runner_excluded", "package_deps_aspect")
 load("//dart/build_runner/private:versions.bzl", "shares_analysis")
 load("//dart/private:dart_info.bzl", "dart_info", "dart_info_no_package")
 
@@ -151,6 +151,51 @@ def _shares_analysis_test_impl(ctx):
 
 _shares_analysis_test = unittest.make(_shares_analysis_test_impl)
 
+_ROOT_ONLY_EXCLUDES = [
+    "bazel-*/**",
+    ".git/**",
+    "node_modules/**",
+    ".fvm/**",
+    "ios/Pods/**",
+    "macos/Pods/**",
+    "android/.gradle/**",
+]
+
+def _root_excluded_test_impl(ctx):
+    env = unittest.begin(ctx)
+    root = build_runner_excluded("")
+    sub = build_runner_excluded("sub")
+    nested = build_runner_excluded("pkgs/app")
+    asserts.equals(env, sub, nested, "every non-root package gets the same exclude list")
+    for pattern in _ROOT_ONLY_EXCLUDES:
+        asserts.true(env, pattern in root, "root package must exclude %s" % pattern)
+        asserts.false(env, pattern in sub, "non-root package must not exclude %s" % pattern)
+    for base in sub:
+        asserts.true(env, base in root, "root package must keep base exclude %s" % base)
+    return unittest.end(env)
+
+_root_excluded_test = unittest.make(_root_excluded_test_impl)
+
+def _explicit_srcs_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    inputs = [f.short_path for f in target.actions[0].inputs.to_list()]
+    asserts.true(env, any([p.endswith("/lib/gen.dart") for p in inputs]))
+    asserts.false(env, any([p.endswith("/main.dart") for p in inputs]), "explicit srcs must not be widened: %s" % inputs)
+    return analysistest.end(env)
+
+_explicit_srcs_test = analysistest.make(_explicit_srcs_test_impl)
+
+def _default_srcs_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    inputs = [f.short_path for f in target.actions[0].inputs.to_list()]
+    asserts.true(env, any([p.endswith("/lib/gen.dart") for p in inputs]))
+    asserts.true(env, any([p.endswith("/main.dart") for p in inputs]), "omitted srcs must default to package glob: %s" % inputs)
+    return analysistest.end(env)
+
+_default_srcs_test = analysistest.make(_default_srcs_test_impl)
+
 def build_runner_config_test_suite(name):
     """What a `dart_build_runner` action is given, and which runner a lock gets.
 
@@ -166,7 +211,20 @@ def build_runner_config_test_suite(name):
     _one_summary_test(name = name + "_one_summary", target_under_test = ":" + name + "_collect", size = "small")
     _package_deps(name + "_package_deps")
     _shares_analysis_test(name = name + "_shares_analysis", size = "small")
+    _root_excluded_test(name = name + "_root_excluded", size = "small")
+    _explicit_srcs_test(name = name + "_explicit_srcs", target_under_test = _FIXTURE + ":gen", size = "small")
+    _default_srcs_test(name = name + "_default_srcs", target_under_test = _FIXTURE + ":gen_default_srcs", size = "small")
     native.test_suite(
         name = name,
-        tests = [":" + name + s for s in ("_one_summary", "_package_deps", "_shares_analysis")],
+        tests = [
+            ":" + name + s
+            for s in (
+                "_one_summary",
+                "_package_deps",
+                "_shares_analysis",
+                "_root_excluded",
+                "_explicit_srcs",
+                "_default_srcs",
+            )
+        ],
     )

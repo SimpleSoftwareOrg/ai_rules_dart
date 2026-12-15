@@ -2,7 +2,67 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 42
+    min_tests_executed: 43
+  - name: root_dbg_build
+    run: bazel build -c dbg //:gen
+  - name: root_opt_build
+    run: bazel build -c opt //:gen
+  - name: root_noop_no_rerun
+    run: bazel build -c opt --subcommands //:gen
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //:gen"
+  - name: root_git_and_clutter_no_rerun
+    run: bazel build -c opt --subcommands //:gen
+    write_files:
+      .git/HEAD: "ref: refs/heads/main\n"
+      .git/refs/heads/main: "1111111111111111111111111111111111111111\n"
+      node_modules/pkg/index.js: "module.exports = {};\n"
+      .fvm/fvm_config.json: "{}\n"
+      ios/Pods/Manifest.lock: "PODS: []\n"
+      macos/Pods/Manifest.lock: "PODS: []\n"
+      android/.gradle/build.bin: "stub\n"
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //:gen"
+  - name: root_git_commit_edit_no_rerun
+    run: bazel build -c opt --subcommands //:gen
+    write_files:
+      .git/refs/heads/main: "2222222222222222222222222222222222222222\n"
+      .git/objects/ab/cdef0123456789: "blob\n"
+    expect:
+      output_not_contains:
+        - "Running build_runner builders for //:gen"
+  - name: root_query_srcs
+    run: bazel query 'labels(srcs, //:gen)'
+    expect:
+      output_contains:
+        - "//:lib/root_model.dart"
+      output_not_contains:
+        - "bazel-"
+        - ".git/"
+        - "node_modules"
+        - ".fvm"
+        - "ios/Pods"
+        - "macos/Pods"
+        - "android/.gradle"
+  - name: root_query_build
+    run: bazel query --output=build //:gen
+    expect:
+      output_not_contains:
+        - "bazel-"
+        - ".git/"
+        - "node_modules"
+        - ".fvm"
+        - "ios/Pods"
+        - "macos/Pods"
+        - "android/.gradle"
+  - name: subpackage_query_srcs
+    run: bazel query 'labels(srcs, //pkgs/json_ser:gen)'
+    expect:
+      output_contains:
+        - "//pkgs/json_ser:lib/src/user.dart"
+        - "//pkgs/json_ser:lib/src/address.dart"
   - name: old_build_runner
     run: bazel build //errors/old:gen
     expect:

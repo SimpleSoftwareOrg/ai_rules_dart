@@ -423,6 +423,16 @@ Other checks:
   the generated members. Such a library does not compile; the file is right
   again once every part is there.
 - Post-process builders that write new files are untested.
+- In the root package (`//`), `dart_build_runner`'s default glob excludes
+  `bazel-*/**` (so any real directory whose name starts with `bazel-` is
+  omitted from the default glob — list such files explicitly in `srcs` if
+  needed), as well as `.git/**`, `node_modules/**`, `.fvm/**`, `ios/Pods/**`,
+  `macos/Pods/**`, and `android/.gradle/**`.
+- Add a `.bazelignore` file at the workspace root listing Bazel's four
+  convenience symlinks (`bazel-bin`, `bazel-out`, `bazel-testlogs`,
+  `bazel-<workspace-dir>`). `.bazelignore` prevents Bazel from even walking
+  into the output tree, and is required if you pass a custom `--symlink_prefix`
+  whose link names do not start with `bazel-`.
 
 ## Migration
 

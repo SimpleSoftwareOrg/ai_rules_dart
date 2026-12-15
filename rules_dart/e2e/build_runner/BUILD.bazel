@@ -1,6 +1,41 @@
 load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
+load("@rules_dart//dart:defs.bzl", "dart_build_runner", "dart_library", "dart_test")
 
 exports_files(["pubspec.lock"])
+
+OUTS = ["lib/root_model.g.dart"]
+
+# Root-package (`//`) code generation: exercises default glob exclusions for
+# Bazel convenience symlinks (`bazel-*`) and VCS/workspace clutter (`.git`, ...).
+dart_build_runner(
+    name = "gen",
+    outs = OUTS,
+    runner = "@pub_deps//build_runner",
+    deps = ["@pub_deps//:json_annotation"],
+)
+
+dart_library(
+    name = "root_lib",
+    package_name = "build_runner_e2e",
+    srcs = [
+        "lib/root_model.dart",
+        ":lib/root_model.g.dart",
+    ],
+    language_version = "3.13",
+    deps = ["@pub_deps//:json_annotation"],
+)
+
+dart_test(
+    name = "root_model_test",
+    package_name = "build_runner_e2e",
+    size = "small",
+    language_version = "3.13",
+    main = "test/root_model_test.dart",
+    deps = [
+        ":root_lib",
+        "@pub_deps//:test",
+    ],
+)
 
 # Fails when the lock moves to a `build_runner` or `analyzer` for which the
 # targets of a worker do not share what the analyzer computed.
