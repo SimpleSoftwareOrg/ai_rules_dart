@@ -50,6 +50,7 @@ alias(
 bool_flag(
     name = "profile",
     build_setting_default = False,
+    scope = "target",
     visibility = ["//visibility:public"],
 )
 
@@ -70,7 +71,6 @@ config_setting(
 bool_flag(
     name = "share_flavour_modules",
     build_setting_default = True,
-    scope = "target",
     visibility = ["//visibility:public"],
 )
 
