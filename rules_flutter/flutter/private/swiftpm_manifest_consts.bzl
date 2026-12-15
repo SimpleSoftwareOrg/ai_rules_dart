@@ -7,7 +7,8 @@ literal declaration forms fold: `let <id> = "<value>"`, `let <id>: Version =
 way a plugin picks a product from the environment (firebase_analytics 13):
 `let <flag> = ProcessInfo.processInfo.environment["<NAME>"] != nil` (or `==
 nil`) is a Boolean read as if the variable is unset, since a Bazel build does
-not read the host's environment, and `let <id> = [!]<flag> ? "<a>" : "<b>"`
+not read the host's environment (the fold returns the variable names so a
+repository rule can refuse one that is set), and `let <id> = [!]<flag> ? "<a>" : "<b>"`
 is the string the Boolean picks. The fold walks the manifest's
 statements in file order, so a use sees only constants declared before it. It
 replaces a bare identifier used as an argument value and a whole `\\(<id>)`
@@ -186,7 +187,7 @@ def _swiftpm_is_identifier(text):
             return False
     return True
 
-_SWIFTPM_NOT_DECL = struct(form = "", name = "", value = "", line = 0, cond = "", negate = False, other = "")
+_SWIFTPM_NOT_DECL = struct(form = "", name = "", value = "", line = 0, cond = "", negate = False, other = "", var = "")
 
 _SWIFTPM_ENV_HEAD = [
     ("word", "ProcessInfo"),
@@ -215,7 +216,8 @@ def _swiftpm_env_test(value):
         value: The tokens after `let <id> =`.
 
     Returns:
-        None, or True/False: the test's value with the variable unset.
+        None, or `struct(value, var)`: the test's value with the variable
+        unset, and the variable's name.
     """
     head = len(_SWIFTPM_ENV_HEAD)
     if len(value) != head + 5:
@@ -233,7 +235,7 @@ def _swiftpm_env_test(value):
         return None
 
     # Unset, the lookup is nil: `== nil` holds and `!= nil` does not.
-    return op.text == "="
+    return struct(value = op.text == "=", var = value[head].text)
 
 def _swiftpm_declaration(seg):
     """Read one top-level statement as a foldable constant.
@@ -251,8 +253,9 @@ def _swiftpm_declaration(seg):
         seg: The statement's token list.
 
     Returns:
-        `struct(form, name, value, line, cond, negate, other)`: `form` is
-        "" for every statement outside these forms.
+        `struct(form, name, value, line, cond, negate, other, var)`: `form`
+        is "" for every statement outside these forms; `var` is the
+        variable an `env` form reads.
     """
     if not seg or seg[0].kind != "word" or seg[0].text != "let" or len(seg) < 4:
         return _SWIFTPM_NOT_DECL
@@ -268,13 +271,13 @@ def _swiftpm_declaration(seg):
         if typed and seg[4].kind == "punct" and seg[4].text == "=":
             value = seg[5]
     if value != None and _swiftpm_is_plain_str(value):
-        return struct(form = "str", name = name, value = value.text, line = line, cond = "", negate = False, other = "")
+        return struct(form = "str", name = name, value = value.text, line = line, cond = "", negate = False, other = "", var = "")
     if seg[2].kind != "punct" or seg[2].text != "=":
         return _SWIFTPM_NOT_DECL
     rhs = seg[3:]
     env = _swiftpm_env_test(rhs)
     if env != None:
-        return struct(form = "env", name = name, value = env, line = line, cond = "", negate = False, other = "")
+        return struct(form = "env", name = name, value = env.value, line = line, cond = "", negate = False, other = "", var = env.var)
     negate = rhs[0].kind == "punct" and rhs[0].text == "!"
     if negate:
         rhs = rhs[1:]
@@ -283,7 +286,7 @@ def _swiftpm_declaration(seg):
         return _SWIFTPM_NOT_DECL
     if rhs[0].text in _SWIFTPM_NON_VALUE_WORDS or not _swiftpm_is_plain_str(rhs[2]) or not _swiftpm_is_plain_str(rhs[4]):
         return _SWIFTPM_NOT_DECL
-    return struct(form = "ternary", name = name, value = rhs[2].text, line = line, cond = rhs[0].text, negate = negate, other = rhs[4].text)
+    return struct(form = "ternary", name = name, value = rhs[2].text, line = line, cond = rhs[0].text, negate = negate, other = rhs[4].text, var = "")
 
 def _swiftpm_is_value_use(tokens, index):
     """True when token `index` is a bare identifier in an argument value.
@@ -453,10 +456,12 @@ def fold_manifest_constants(identity, tokens):
         tokens: The lexed token list.
 
     Returns:
-        `struct(ok, error, tokens)`: on success `tokens` holds the manifest
-        without its folded declaration statements and with every folded use
-        replaced; on failure `error` names the identity, `Package.swift`,
-        the line and the offending identifier.
+        `struct(ok, error, tokens, env_reads)`: on success `tokens` holds
+        the manifest without its folded declaration statements and with
+        every folded use replaced, and `env_reads` lists
+        `struct(name, line)` for each environment variable a folded test
+        read as unset; on failure `error` names the identity,
+        `Package.swift`, the line and the offending identifier.
     """
     statements = swiftpm_split_statements(tokens)
 
@@ -472,6 +477,7 @@ def fold_manifest_constants(identity, tokens):
             declared[decl.name] = True
     constants = {}
     flags = {}
+    env_reads = []
     out = []
     for seg in statements:
         decl = _swiftpm_declaration(seg)
@@ -480,20 +486,21 @@ def fold_manifest_constants(identity, tokens):
             continue
         if decl.form == "env":
             flags[decl.name] = decl.value
+            env_reads.append(struct(name = decl.var, line = decl.line))
             continue
         if decl.form == "ternary":
             if decl.cond not in flags:
                 if decl.cond in declared_flags:
-                    return struct(ok = False, error = _swiftpm_before_use_error(identity, decl.line, decl.cond), tokens = [])
-                return struct(ok = False, error = _swiftpm_not_flag_error(identity, decl.line, decl.cond), tokens = [])
+                    return struct(ok = False, error = _swiftpm_before_use_error(identity, decl.line, decl.cond), tokens = [], env_reads = [])
+                return struct(ok = False, error = _swiftpm_not_flag_error(identity, decl.line, decl.cond), tokens = [], env_reads = [])
             picked = decl.value if flags[decl.cond] != decl.negate else decl.other
             constants[decl.name] = struct(value = picked, line = decl.line)
             continue
         folded = _swiftpm_fold_statement(identity, seg, constants, declared, declared_flags)
         if not folded.ok:
-            return struct(ok = False, error = folded.error, tokens = [])
+            return struct(ok = False, error = folded.error, tokens = [], env_reads = [])
         if folded.tokens:
             out.extend(folded.tokens)
             last = folded.tokens[len(folded.tokens) - 1]
             out.append(struct(kind = "nl", text = "\n", line = last.line, interp = False))
-    return struct(ok = True, error = "", tokens = out)
+    return struct(ok = True, error = "", tokens = out, env_reads = env_reads)

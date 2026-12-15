@@ -17,7 +17,7 @@ load(":download.bzl", "pinned_download_and_extract")
 load(":flutter_pub_walk.bzl", "PUB_WALK_BOUND", "has_files_bound_error")
 load(":swiftpm_clang.bzl", "swiftpm_clang_module_spec", "swiftpm_generated_modulemap_content")
 load(":swiftpm_headers.bzl", "swiftpm_split_headers")
-load(":swiftpm_manifest.bzl", "parse_swiftpm_package")
+load(":swiftpm_manifest.bzl", "parse_swiftpm_package", "swiftpm_env_set_error")
 load(":swiftpm_paths.bzl", "swiftpm_join_path", "swiftpm_normalize_relative_path")
 load(
     ":swiftpm_translate.bzl",
@@ -658,6 +658,9 @@ def _swiftpm_package_impl(ctx):
     parsed = parse_swiftpm_package(identity, ctx.read(manifest.filename))
     if not parsed.ok:
         fail(parsed.error)
+    env_error = swiftpm_env_set_error(identity, parsed.model.env_reads, ctx, False)
+    if env_error:
+        fail(env_error)
     reached = swiftpm_reachable_targets(identity, parsed.model, None, ctx.attr.hub_name)
     if not reached.ok:
         fail(reached.error)

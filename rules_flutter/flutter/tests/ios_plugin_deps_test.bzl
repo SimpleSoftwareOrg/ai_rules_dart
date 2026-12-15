@@ -291,6 +291,69 @@ _unmapped_missing_resolved_keeps_refusal_test = unittest.make(
     _unmapped_missing_resolved_keeps_refusal_test_impl,
 )
 
+_ENV_PLUGIN_MANIFEST = """// swift-tools-version: 5.9
+import Foundation
+import PackageDescription
+
+let withoutAdId = ProcessInfo.processInfo.environment["FIREBASE_ANALYTICS_WITHOUT_ADID"] != nil
+let product = withoutAdId ? "FirebaseAnalyticsCore" : "FirebaseAnalytics"
+
+let package = Package(
+    name: "env_plugin",
+    products: [.library(name: "env-plugin", targets: ["env_plugin"])],
+    dependencies: [.package(url: "https://github.com/firebase/firebase-ios-sdk", from: "13.3.0")],
+    targets: [.target(name: "env_plugin", dependencies: [.product(name: product, package: "firebase-ios-sdk")])],
+)
+"""
+
+def _env_plugin_errors(environ):
+    """The Apple refusals of a spoke whose plugin manifest reads the environment.
+
+    Args:
+        environ: The repository environment the fake context's `getenv` reads.
+
+    Returns:
+        The `errors` dict `detect_apple_swiftpm_deps` filled.
+    """
+    files = {"ios/env_plugin/Package.swift": _ENV_PLUGIN_MANIFEST}
+    fake = struct(
+        attr = struct(
+            plugin_native_deps = None,
+            podfile_lock = None,
+            package_resolved = None,
+            package_sha256 = None,
+            ios_native_deps = None,
+            hub_name = "deps",
+            pubspec_lock = None,
+        ),
+        path = lambda rel: struct(exists = str(rel) in files),
+        read = lambda rel: files[str(rel)],
+        getenv = lambda name: environ.get(name),
+    )
+    apple = struct(macos_srcs = [], ios_srcs = ["ios/env_plugin/Sources/env_plugin"])
+    errors = {}
+    detect_apple_swiftpm_deps(fake, "env_plugin", apple, errors)
+    return errors
+
+def _env_variable_set_refused_test_impl(ctx):
+    """A plugin manifest's environment variable that is set refuses the Apple side, naming the fix."""
+    env = unittest.begin(ctx)
+    error = _env_plugin_errors({"FIREBASE_ANALYTICS_WITHOUT_ADID": "true"}).get("ios", "")
+    for part in [
+        "SwiftPM package \"env_plugin\" (Package.swift line 5)",
+        "environment variable FIREBASE_ANALYTICS_WITHOUT_ADID, which is set",
+        "flutter.pub(ios_plugin_deps = {\"env_plugin\": \"<label>\"})",
+    ]:
+        asserts.true(env, part in error, "{} not in {}".format(part, error))
+
+    # Unset (another variable set does not count), the fold's branch is taken and the next check speaks.
+    error = _env_plugin_errors({"OTHER": "1"}).get("ios", "")
+    asserts.false(env, "FIREBASE_ANALYTICS_WITHOUT_ADID" in error, error)
+    asserts.true(env, "sets no `swift_package_resolved`" in error, error)
+    return unittest.end(env)
+
+_env_variable_set_refused_test = unittest.make(_env_variable_set_refused_test_impl)
+
 def ios_plugin_deps_test_suite(name):
     """Defines the `flutter.pub(ios_plugin_deps = ...)` unit tests.
 
@@ -308,4 +371,5 @@ def ios_plugin_deps_test_suite(name):
         _pub_spoke_swiftpm_attrs_test,
         _detect_apple_swiftpm_deps_short_circuits_test,
         _unmapped_missing_resolved_keeps_refusal_test,
+        _env_variable_set_refused_test,
     )

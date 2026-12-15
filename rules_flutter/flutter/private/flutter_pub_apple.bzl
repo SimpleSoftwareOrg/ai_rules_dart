@@ -27,7 +27,7 @@ load(":flutter_pub_plugin_deps.bzl", "mapped_apple_plugin_deps")
 load(":flutter_pub_walk.bzl", "PUB_WALK_BOUND", "has_files_under_walk")
 load(":podspec_read.bzl", "detect_apple_podspecs")
 load(":starlark_literal.bzl", "starlark_string_literal")
-load(":swiftpm_manifest.bzl", "parse_swiftpm_plugin_package")
+load(":swiftpm_manifest.bzl", "parse_swiftpm_plugin_package", "swiftpm_env_set_error")
 load(":swiftpm_paths.bzl", "swiftpm_normalize_relative_path")
 load(":swiftpm_resolved.bzl", "read_ios_native_deps", "read_swiftpm_checksums", "read_swiftpm_pins", "swiftpm_unpinned_errors")
 load(":swiftpm_translate.bzl", "swiftpm_is_model_label", "swiftpm_locate_package_dep")
@@ -700,7 +700,7 @@ def apple_swiftpm_manifest_products(plugin_name, manifest_text, manifest_dir, sr
         platform: `"ios"` or `"macos"`, for condition filtering.
 
     Returns:
-        `struct(ok, error, products, pkg_deps, target)`: `products` are
+        `struct(ok, error, products, pkg_deps, target, env_reads)`: `products` are
         the kept `.product` dependencies in manifest order; `pkg_deps`
         are the manifest's `.package(...)` declarations; `target` is the
         manifest target the spoke builds, or None. A manifest the parser
@@ -711,11 +711,11 @@ def apple_swiftpm_manifest_products(plugin_name, manifest_text, manifest_dir, sr
     parsed = parse_swiftpm_plugin_package(plugin_name, manifest_text)
     if not parsed.ok:
         if not apple_swiftpm_declares_package(manifest_text):
-            return struct(ok = True, error = "", products = [], pkg_deps = [], target = None)
-        return struct(ok = False, error = parsed.error, products = [], pkg_deps = [], target = None)
+            return struct(ok = True, error = "", products = [], pkg_deps = [], target = None, env_reads = [])
+        return struct(ok = False, error = parsed.error, products = [], pkg_deps = [], target = None, env_reads = [])
     target = _apple_swiftpm_manifest_target(parsed.model, manifest_dir, srcs_dirs)
     if target == None:
-        return struct(ok = True, error = "", products = [], pkg_deps = parsed.model.pkg_deps, target = None)
+        return struct(ok = True, error = "", products = [], pkg_deps = parsed.model.pkg_deps, target = None, env_reads = parsed.model.env_reads)
     local = [other.name.lower() for other in parsed.model.targets if other.name]
     pkgs = parsed.model.pkg_deps
     products = [
@@ -723,7 +723,7 @@ def apple_swiftpm_manifest_products(plugin_name, manifest_text, manifest_dir, sr
         for dep in target.deps
         if apple_swiftpm_names_product(dep, local) and _apple_swiftpm_keeps_dep(dep, pkgs, platform)
     ]
-    return struct(ok = True, error = "", products = products, pkg_deps = parsed.model.pkg_deps, target = target)
+    return struct(ok = True, error = "", products = products, pkg_deps = parsed.model.pkg_deps, target = target, env_reads = parsed.model.env_reads)
 
 def _apple_swiftpm_linked_dep(plugin_name, dep, pkg_deps, product_deps):
     """The product dependency one kept target dependency links.
@@ -1056,6 +1056,9 @@ def _detect_apple_swiftpm_platform(
         prepared = apple_swiftpm_manifest_products(package_name, ctx.read(manifest), manifest_dir, srcs_dirs, platform)
         if not prepared.ok:
             return apple_refused(errors, platform, prepared.error)
+        env_error = swiftpm_env_set_error(package_name, prepared.env_reads, ctx, True)
+        if env_error:
+            return apple_refused(errors, platform, env_error)
         if not prepared.products:
             continue
         if product_deps == None:

@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//flutter/private:flutter_pub_apple_byname.bzl", "apple_swiftpm_declares_package")
-load("//flutter/private:swiftpm_manifest.bzl", "parse_swiftpm_package", "parse_swiftpm_plugin_package")
+load("//flutter/private:swiftpm_manifest.bzl", "parse_swiftpm_package", "parse_swiftpm_plugin_package", "swiftpm_env_set_error")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -409,6 +409,7 @@ def swiftpm_manifest_test_suite(name):
         _folds_environment_product_test,
         _environment_ternary_forms_test,
         _environment_ternary_refusals_test,
+        _env_set_error_test,
     )
     native.test_suite(
         name = name,
@@ -719,6 +720,26 @@ def _folds_environment_product_test_impl(ctx):
     deps = parsed.model.targets[0].deps
     asserts.equals(env, 3, len(deps))
     asserts.equals(env, ("product", "FirebaseAnalytics", "firebase-ios-sdk"), (deps[0].kind, deps[0].name, deps[0].package))
+    asserts.equals(env, [("FIREBASE_ANALYTICS_WITHOUT_ADID", 8)], [(r.name, r.line) for r in parsed.model.env_reads])
+    return unittest.end(env)
+
+def _env_set_error_test_impl(ctx):
+    env = unittest.begin(ctx)
+    model = parse_swiftpm_plugin_package("firebase_analytics", _FIREBASE_ANALYTICS_MANIFEST).model
+    set_ctx = struct(getenv = lambda name: "true" if name == "FIREBASE_ANALYTICS_WITHOUT_ADID" else None)
+    unset_ctx = struct(getenv = lambda name: None)
+    plugin = swiftpm_env_set_error("firebase_analytics", model.env_reads, set_ctx, True)
+    asserts.true(env, "FIREBASE_ANALYTICS_WITHOUT_ADID, which is set" in plugin, plugin)
+    asserts.true(env, "SwiftPM package \"firebase_analytics\" (Package.swift line 8)" in plugin, plugin)
+    asserts.true(env, "flutter.pub(ios_plugin_deps = {\"firebase_analytics\": \"<label>\"})" in plugin, plugin)
+    package = swiftpm_env_set_error("firebase_analytics", model.env_reads, set_ctx, False)
+    asserts.true(env, "flutter.pub(swift_package_build_files = {\"firebase_analytics\": \"<label>\"})" in package, package)
+    asserts.equals(env, "", swiftpm_env_set_error("firebase_analytics", model.env_reads, unset_ctx, True))
+
+    # A manifest that reads no variable never asks the context.
+    plain = parse_swiftpm_package("mapbox", _MAPBOX_CONSTANT_MANIFEST).model
+    asserts.equals(env, [], plain.env_reads)
+    asserts.equals(env, "", swiftpm_env_set_error("mapbox", plain.env_reads, struct(), False))
     return unittest.end(env)
 
 def _ternary_product(test):
@@ -772,3 +793,4 @@ def _environment_ternary_refusals_test_impl(ctx):
 _folds_environment_product_test = unittest.make(_folds_environment_product_test_impl)
 _environment_ternary_forms_test = unittest.make(_environment_ternary_forms_test_impl)
 _environment_ternary_refusals_test = unittest.make(_environment_ternary_refusals_test_impl)
+_env_set_error_test = unittest.make(_env_set_error_test_impl)
