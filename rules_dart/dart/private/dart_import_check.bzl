@@ -139,7 +139,7 @@ def _declare_check(ctx, tool, runtime, request):
     args.add("--output", stamp)
     ctx.actions.run(
         executable = runtime,
-        arguments = [tool.path, args],
+        arguments = [_file_args(ctx, tool), args],
         inputs = depset(direct = request.srcs + [tool]),
         outputs = [stamp],
         mnemonic = "DartImportCheck",
@@ -296,3 +296,9 @@ def executable_import_check(ctx, own_record):
             direct_packages = _direct_packages(ctx.attr.deps),
         )))
     return depset(direct = stamps, transitive = _reached_stamps(ctx.attr.deps))
+
+def _file_args(ctx, f):
+    """`f`'s path as an `Args` of the File, which path mapping can map."""
+    args = ctx.actions.args()
+    args.add(f)
+    return args

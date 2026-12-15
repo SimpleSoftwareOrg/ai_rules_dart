@@ -952,7 +952,7 @@ def publish_outline(ctx, raw, published):
         inputs = [raw],
         outputs = [published],
         command = 'cp -R "$1"/. "$2"/',
-        arguments = [raw.path, published.path],
+        arguments = [_publish_args(ctx, raw, published)],
         mnemonic = "DartOutlineStable",
         toolchain = None,
         progress_message = "Publishing Dart outline %s" % published.short_path,
@@ -987,10 +987,11 @@ def add_library_digest_args(args, dep_digests, library_digests):
     """
     for digests in dep_digests:
         args.add("--input-library-digests")
-        args.add(digests.koutline.path)
-        args.add(digests.root)
+        args.add(digests.koutline)
+        args.add_all(digests.files[:1], map_each = _dirname)
     if library_digests != None:
-        args.add("--output-library-digests", library_digests.root)
+        args.add("--output-library-digests")
+        args.add_all(library_digests.files[:1], map_each = _dirname)
         args.add("--name-shards", str(library_digests.shards))
         args.add_all(library_digests.keys, before_each = "--library-digest")
 
@@ -1008,7 +1009,8 @@ def _kmod_args(ctx, args, request):
     if request.package_records != None:
         add_package_records(args, request.package_records)
     args.add("--multi-root", ".")
-    args.add("--multi-root", ctx.bin_dir.path)
+    # The output's root, not `ctx.bin_dir.path`: path mapping maps a File's root.
+    args.add_all([request.output], before_each = "--multi-root", map_each = _root_path, expand_directories = False)
     args.add("--multi-root-scheme", request.scheme)
     if request.target == "vm":
         args.add_all([
@@ -1027,9 +1029,9 @@ def _kmod_args(ctx, args, request):
     # A module directory is one argument, not its files: `expand_directories` is off.
     args.add_all(request.dep_kmods, before_each = "--input-kmod", expand_directories = False)
     add_module_source_args(args, request.sources, request.unused_inputs_list != None)
-    args.add("--output", request.output.path)
+    args.add("--output", request.output)
     if request.koutline != None:
-        args.add("--output-outline", request.koutline.path)
+        args.add("--output-outline", request.koutline)
         if request.closed_outline == "static":
             args.add("--static-outline")
         elif request.closed_outline:
@@ -1195,7 +1197,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         # flavour shares the pool. A user's
         # `--worker_extra_flag=DartKernel=--evict-others-above-mb=N` comes
         # later and wins; `--max-rss-mb=N` drops the state in use too.
-        arguments = [tools.module_compiler.path, "--evict-others-above-mb=%d" % _MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB] + kernel_keep_args(mnemonic) + [args],
+        arguments = [_startup_args(ctx, tools.module_compiler, ["--evict-others-above-mb=%d" % _MODULE_COMPILER_EVICT_OTHERS_ABOVE_MB] + kernel_keep_args(mnemonic)), args],
         inputs = depset(
             direct = direct_inputs,
             transitive = [inputs.dep_kmods] + ([inputs.extra_inputs] if inputs.extra_inputs else []) + dep_digest_inputs,
@@ -1264,12 +1266,12 @@ def kernel_link_action(
     if base_keys != None:
         args.add("--base-keys", base_keys)
     for seed in seed_modules:
-        args.add("--seed-module", seed.path)
+        args.add("--seed-module", seed)
     if platform_dill != None:
         args.add("--platform", platform_dill)
     args.add(output)
     if entry != None:
-        args.add(entry.path)
+        args.add(entry)
     args.add_all(dep_kmods, expand_directories = False)
 
     direct_inputs = []
@@ -2147,3 +2149,21 @@ dart_kernel_module_aspect = aspect(
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     doc = "Compiles each `dart_library` in a modular executable's or test's closure to a `.kmod` directory.",
 )
+
+def _dirname(f):
+    return f.dirname
+
+def _root_path(f):
+    return f.root.path
+
+def _startup_args(ctx, tool, flags):
+    """A worker's startup arguments: the tool File (which path mapping can map), then `flags`."""
+    args = ctx.actions.args()
+    args.add(tool)
+    args.add_all(flags)
+    return args
+
+def _publish_args(ctx, raw, published):
+    args = ctx.actions.args()
+    args.add_all([raw, published], expand_directories = False)
+    return args

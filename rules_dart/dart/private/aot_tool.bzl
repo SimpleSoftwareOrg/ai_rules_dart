@@ -36,7 +36,7 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
         fail(mismatch)
     tool = getattr(ctx.executable, attr_name)
     if target == None or DartCompileInfo not in target or target[DartCompileInfo].compile_mode != "aot-snapshot":
-        return struct(executable = dart_sdk_info.dart, prefix = [tool.path], inputs = [tool, dart_sdk_info.dart])
+        return struct(executable = dart_sdk_info.dart, prefix = [_tool_args(ctx, tool)], inputs = [tool, dart_sdk_info.dart])
     built_by = getattr(target[DartCompileInfo], "sdk_version", "")
     if built_by and built_by != dart_sdk_info.version:
         # A snapshot runs only on the runtime of the SDK that built it. A
@@ -60,4 +60,10 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
             dart_sdk_info.dart.path,
             ctx.var.get("TARGET_CPU", "unknown"),
         ))
-    return struct(executable = runtime, prefix = [tool.path], inputs = [tool, runtime])
+    return struct(executable = runtime, prefix = [_tool_args(ctx, tool)], inputs = [tool, runtime])
+
+def _tool_args(ctx, tool):
+    """The tool's path as an `Args` of its File, which path mapping can map (a `.path` string it cannot)."""
+    args = ctx.actions.args()
+    args.add(tool)
+    return args
