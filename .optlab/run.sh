@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# L2, third agent: run 49466718424 again as it was (dartws only), to see its 391 -> 431 once more, and the runfiles of //bin:kernel.
 # L2, second agent: #835 on top of #760's aspect (asp). This tree: a dart_library registers no module; a parameterless
 # dart_vm_module_aspect, required by dart_kernel_module_aspect and dart_test_module_aspect, registers it below Dart
 # executables and tests only. Does anything break? suite: the rules_dart suite (as for 760).
@@ -31,8 +32,11 @@ dartws() {
     B test -k --test_output=errors //... > "$OUT/dartws-$a.log" 2>&1 || say "dartws $a: exit $?"
     grep -E '^ERROR|Executed|processes' "$OUT/dartws-$a.log" | cut -c1-300 | sed "s/^/dartws $a: /" | head -8 | tee -a "$GITHUB_STEP_SUMMARY"
     (cd bazel-bin && find . -type f \( -name '*.dill' -o -name exe -o -name 'exe.exe' -o -name kernel \) ! -path '*.runfiles/*' | sort | xargs -r sha256sum) > "$OUT/programs-$a.txt"
+    cp bazel-bin/bin/kernel.dill.runfiles_manifest "$OUT/manifest-$a.txt" 2> /dev/null || (B build --noshow_progress //bin:kernel > /dev/null 2>&1; cp bazel-bin/bin/kernel.dill.runfiles_manifest "$OUT/manifest-$a.txt") || true
     B shutdown
   done
+  say "runfiles of //bin:kernel: asp $(wc -l < "$OUT/manifest-asp.txt") lines, mod $(wc -l < "$OUT/manifest-mod.txt")"
+  diff <(cut -d' ' -f1 "$OUT/manifest-asp.txt" | sort) <(cut -d' ' -f1 "$OUT/manifest-mod.txt" | sort) | head -30 || true
   say "programs: asp $(wc -l < "$OUT/programs-asp.txt") files, mod $(wc -l < "$OUT/programs-mod.txt"); of the same path, $(join "$OUT/programs-asp.txt" "$OUT/programs-mod.txt" -1 2 -2 2 2> /dev/null | wc -l) both, $(join -1 2 -2 2 <(sort -k2 "$OUT/programs-asp.txt") <(sort -k2 "$OUT/programs-mod.txt") | awk '$2 != $3' | wc -l) differ"
   join -1 2 -2 2 <(sort -k2 "$OUT/programs-asp.txt") <(sort -k2 "$OUT/programs-mod.txt") | awk '$2 != $3 {print $1}' | head -10
   diff <(awk '{print $2}' "$OUT/programs-asp.txt") <(awk '{print $2}' "$OUT/programs-mod.txt") | head -10 || true
@@ -65,6 +69,4 @@ suite() {
 }
 SMOKE_LIMIT=400 smoke setup
 section dartws dartws smoke
-section flutter flutter smoke
-section suite suite smoke
 finish
