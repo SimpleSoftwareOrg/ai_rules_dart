@@ -5,26 +5,37 @@ repository with multi-package dart_library and per-member targets carrying
 Flutter assets, fonts, shaders, and plugins.
 """
 
-load("@rules_dart//dart/pub:pinned_sources.bzl", "pinned_source_error")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pinned_sources.bzl", "pinned_source_error")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_lock_package.bzl",
+    "@rules_dart//dart/pub/internal:pub_lock_package.bzl",
     "derive_language_version",
     "trim_gzip_trailing_nulls",
 )
-load("@rules_dart//dart/pub:pub_lock_scc.bzl", "scc_member_hook_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_scc.bzl", "scc_member_hook_error")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_scan.bzl",
+    "@rules_dart//dart/pub/internal:pub_scan.bzl",
     "check_package_symlinks",
     "run_pub_archive_scan",
 )
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_scc.bzl",
+    "@rules_dart//dart/pub/internal:pub_scc.bzl",
     "scc_member_deps_error",
     "scc_members_connectivity_error",
     "scc_planned_deps_error",
 )
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:yaml.bzl",
+    "@rules_dart//dart/pub/internal:yaml.bzl",
     "pubspec_deps",
     "pubspec_environment_error",
     "pubspec_sdk_constraint",

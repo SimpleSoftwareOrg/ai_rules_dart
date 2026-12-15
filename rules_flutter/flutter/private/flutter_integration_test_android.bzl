@@ -14,9 +14,14 @@ load(
 )
 load(
     "@rules_dart//dart:utils.bzl",
-    "MODULAR_KERNEL_TOOLCHAINS",
     "derive_lib_root",
     "runfiles_path",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "MODULAR_KERNEL_TOOLCHAINS",
 )
 load(
     "//flutter/private:app_entrypoint.bzl",

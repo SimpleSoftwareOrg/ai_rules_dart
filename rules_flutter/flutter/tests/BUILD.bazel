@@ -348,10 +348,10 @@ dart_test(
         "//flutter/private:flutter_pub_hub_read",
         "//flutter/private:flutter_pub_package",
         "//flutter/private:flutter_pub_scc_spoke",
-        "@rules_dart//dart/pub:yaml.bzl",
+        "@rules_dart//dart/pub:defs.bzl",
     ],
     env = {
-        "DART_ANCHOR": "$(rlocationpath @rules_dart//dart/pub:yaml.bzl)",
+        "DART_ANCHOR": "$(rlocationpath @rules_dart//dart/pub:defs.bzl)",
         "FLUTTER_ANCHOR": "$(rlocationpath //flutter:providers.bzl)",
     },
     main = "repo_load_closure_test.dart",
@@ -534,6 +534,43 @@ android_flavor_test_suite(name = "android_flavor_test")
 flavor_test_suite(name = "flavor_test")
 
 flavor_ios_test_suite(name = "flavor_ios_test")
+
+_FLUTTER_STARLARK_DATA = [
+    "//flutter:BUILD.bazel",
+    "//flutter:android",
+    "//flutter:defs",
+    "//flutter:dev_files",
+    "//flutter:extensions",
+    "//flutter:ios",
+    "//flutter:linux",
+    "//flutter:macos",
+    "//flutter:native_assets",
+    "//flutter:providers",
+    "//flutter:repositories",
+    "//flutter:toolchain",
+    "//flutter:utils",
+    "//flutter:web",
+    "//flutter:windows",
+    "//flutter/private:BUILD.bazel",
+    "//flutter/private/android_model:BUILD.bazel",
+    "//flutter/private/android_model:extension.bzl",
+    "//flutter/private/apple_model:BUILD.bazel",
+    "//flutter/private/apple_model:extension.bzl",
+    "//flutter/private/tools:BUILD.bazel",
+    "//flutter/private/tools:flutter_sdk_kernel_binary.bzl",
+    "BUILD.bazel",
+] + glob(["*.bzl"])
+
+dart_test(
+    name = "rules_dart_loads_test",
+    size = "small",
+    data = _FLUTTER_STARLARK_DATA,
+    main = "rules_dart_loads_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
 
 architecture_fixtures(name = "arch_inv")
 

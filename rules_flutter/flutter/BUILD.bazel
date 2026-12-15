@@ -153,6 +153,11 @@ flutter_pub(
 )
 
 exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+exports_files(
     [
         "android.bzl",
         "defs.bzl",
@@ -216,7 +221,7 @@ bzl_library(
         "//flutter/private:dev_files",
         "//flutter/private:flutter_defines_files",
         "@rules_dart//dart:providers",
-        "@rules_dart//dart:utils",
+        "@rules_dart//dart/internal:utils",
     ],
 )
 
@@ -256,10 +261,10 @@ bzl_library(
         "//flutter/private/swiftpm_model:validate",
         "@rules_dart//dart:repositories",
         "@rules_dart//dart/pub:extensions",
-        "@rules_dart//dart/pub:pub_lock_hub",
-        "@rules_dart//dart/pub:pub_lock_package",
-        "@rules_dart//dart/pub:pub_plan",
-        "@rules_dart//dart/pub:yaml",
+        "@rules_dart//dart/pub/internal:pub_lock_hub",
+        "@rules_dart//dart/pub/internal:pub_lock_package",
+        "@rules_dart//dart/pub/internal:pub_plan",
+        "@rules_dart//dart/pub/internal:yaml",
     ],
 )
 

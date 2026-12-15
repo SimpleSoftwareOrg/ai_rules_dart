@@ -4,6 +4,14 @@ load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:prebuilt_tools.bzl", "DART_SNAPSHOT_TOOLS", "flutter_prebuilt_tool_set")
 load(":flutter_sdk_kernel_binary.bzl", "flutter_sdk_kernel_binary")
 
+exports_files(
+    [
+        "BUILD.bazel",
+        "flutter_sdk_kernel_binary.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
 # The sources of tools built into standalone executables. Exported so their unit
 # tests below can import them via `srcs`. Build actions reach them through their
 # compiled `dart_binary` targets rather than by file label.
@@ -675,6 +683,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         "@rules_dart//dart:utils",
+        "@rules_dart//dart/internal:utils",
     ],
 )
 

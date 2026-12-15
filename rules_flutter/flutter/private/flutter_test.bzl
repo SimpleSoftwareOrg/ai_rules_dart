@@ -49,11 +49,16 @@ cannot write there.
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
+    "derive_lib_root",
+)
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
     "MODULAR_KERNEL_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
     "dart_analyzable_info_with_package",
     "dart_package_identity",
-    "derive_lib_root",
     "entry_point_library",
 )
 load(

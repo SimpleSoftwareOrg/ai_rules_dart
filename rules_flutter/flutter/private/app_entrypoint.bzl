@@ -17,7 +17,9 @@ alive across hot restart.
 """
 
 load("@rules_dart//dart:providers.bzl", "DartPackageInfo")
-load("@rules_dart//dart:utils.bzl", "generate_stable_package_config", "package_of_source", "stable_path")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "generate_stable_package_config", "package_of_source", "stable_path")
 
 visibility(["//flutter/..."])
 

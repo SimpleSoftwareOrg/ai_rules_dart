@@ -7,7 +7,8 @@ evaluation, confined to the workspace, for the dependency names planning
 needs.
 """
 
-load("@rules_dart//dart/pub:yaml.bzl", "pubspec_deps", "yaml_to_json")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "yaml_to_json")
 load("//flutter/private:flutter_pub_mirror.bzl", "detect_case_insensitive_host", "outside_workspace_refusal", "path_spoke_resolves_outside")
 
 visibility(["//flutter/..."])

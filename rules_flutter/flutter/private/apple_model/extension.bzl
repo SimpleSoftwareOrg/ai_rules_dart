@@ -14,7 +14,8 @@ library per aggregate target of the Podfile (`Pods-Runner`), and `defs.bzl` with
 the app macro of `@rules_flutter//flutter:ios.bzl` taking its plugins from this pin.
 """
 
-load("@rules_dart//dart/pub:yaml.bzl", "yaml_to_json")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "yaml_to_json")
 load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_errors")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model")
 load(":pod_source.bzl", "pod_source")

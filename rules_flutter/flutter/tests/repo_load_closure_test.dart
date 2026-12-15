@@ -221,7 +221,7 @@ Map<String, String> _rootsFromEnv() {
         .replaceFirst(RegExp(r'/flutter/providers\.bzl$'), ''),
     'rules_dart': runfiles
         .rlocation(dartAnchor)
-        .replaceFirst(RegExp(r'/dart/pub/yaml\.bzl$'), ''),
+        .replaceFirst(RegExp(r'/dart/pub/defs\.bzl$'), ''),
   };
 }
 

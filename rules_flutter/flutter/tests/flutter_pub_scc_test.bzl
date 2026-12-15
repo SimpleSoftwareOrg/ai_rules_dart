@@ -12,8 +12,12 @@ Covers:
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("@rules_dart//dart/pub:pub_plan.bzl", "plan_scope_sccs")
-load("@rules_dart//dart/pub:pub_scc.bzl", "spoke_planned_deps_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_plan.bzl", "plan_scope_sccs")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_scc.bzl", "spoke_planned_deps_error")
 load(
     "//flutter/private:flutter_pub_apple.bzl",
     "apple_swiftpm_pins",

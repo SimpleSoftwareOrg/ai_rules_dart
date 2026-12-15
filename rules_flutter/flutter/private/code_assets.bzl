@@ -19,7 +19,8 @@ runfiles relative to the project directory for a `flutter_test`, which runs
 there out of Bazel's runfiles.
 """
 
-load("@rules_dart//dart:utils.bzl", "HOOK_TARGET_ATTRS", "NATIVE_ASSETS_APP_ATTRS", "collect_native_assets", "hook_target", "native_assets_manifest")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "HOOK_TARGET_ATTRS", "NATIVE_ASSETS_APP_ATTRS", "collect_native_assets", "hook_target", "native_assets_manifest")
 load("//flutter/private:flutter_info.bzl", "flutter_infos_of")
 
 visibility(["//flutter/..."])
