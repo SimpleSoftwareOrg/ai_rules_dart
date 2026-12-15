@@ -1,0 +1,71 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index b80588c..752c3be 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -1398,7 +1398,7 @@ typedef _SummaryOpened = ({
+   final String sdkPath = p.normalize(p.absolute(args.single('sdk')));
+   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
+   final summaryPaths = <String>[
+-    for (final s in args.all('summary')) p.normalize(p.absolute(s)),
++    for (final s in args.all('summary')) _absNorm(s),
+   ];
+   final normDepSources = <String>{
+     for (final s in args.all('dep-source'))
+@@ -1848,7 +1848,7 @@ Future<String> unusedSummaryInputs(
+   final lines = <String>[];
+   for (final arg in summaryArgs) {
+     final reader = PackageBundleReader(
+-      provider.getFile(p.normalize(p.absolute(arg))).readAsBytesSync(),
++      provider.getFile(_absNorm(arg)).readAsBytesSync(),
+     );
+     if (reader.libraries.isEmpty) return '';
+     final bool used = reader.libraries.any(
+@@ -2079,7 +2079,7 @@ Future<int> _analyze(
+   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
+   final String packagesPath = p.normalize(p.join(project, _packageConfig));
+   final summaryPaths = <String>[
+-    for (final s in args.all('summary')) p.normalize(p.absolute(s)),
++    for (final s in args.all('summary')) _absNorm(s),
+   ];
+   final String srcRoot = p.normalize(p.join(project, 'src'));
+   final BoundedResourceProvider boundedProvider =
+@@ -2246,7 +2246,7 @@ String _analyzeSalt(
+       sdkPath: p.normalize(p.absolute(args.single('sdk'))),
+       sdkSummaryPath: _absNorm(args.single('sdk-summary')),
+       summaryPaths: [
+-        for (final s in args.all('summary')) p.normalize(p.absolute(s)),
++        for (final s in args.all('summary')) _absNorm(s),
+       ],
+       packageConfigPath: p.normalize(p.join(project, _packageConfig)),
+       inputDigests: inputDigests,
+@@ -3897,8 +3897,9 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
+          allowedUnderRestrictedRoot,
+        );
+ 
+-  static String _norm(p.Context ctx, String path) =>
+-      ctx.normalize(ctx.absolute(path));
++  static String _norm(p.Context ctx, String path) => identical(ctx, p.context)
++      ? _absNorm(path)
++      : ctx.normalize(ctx.absolute(path));
+ 
+   static Set<String>? _computeAllowedRestrictedPaths(
+     p.Context ctx,
+@@ -3976,6 +3977,9 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
+         ctx.isWithin(primaryRoot, norm)) {
+       return norm;
+     }
++    // A listed file outside the project (a summary, the SDK summary) is read
++    // at the path the request names: no other name of the project leads to it.
++    if (allowedFiles.contains(norm)) return norm;
+     return _reanchorThroughSymlink(primaryRoot, norm) ?? norm;
+   }
+ 
+@@ -4267,7 +4271,7 @@ final class SummaryByteCache {
+     _currentInputDigests.clear();
+     for (final MapEntry<String, Uint8List> entry in requestInputs.entries) {
+       if (entry.key.endsWith('.sum') && entry.value.isNotEmpty) {
+-        _currentInputDigests[p.normalize(p.absolute(entry.key))] = _unpin(
++        _currentInputDigests[_absNorm(entry.key)] = _unpin(
+           entry.value,
+         );
+       }
