@@ -20,7 +20,8 @@ build.
 4. A release or profile build is another `flutter_android_app` with `variant = "release"` (or
    `"profile"`); see "Release and profile builds" below.
 
-Pin again when a Gradle file of the app changes, or the plugins of `pubspec.lock` that have an Android
+Pin again when a Gradle file of the app (or its `buildSrc`, a `google-services.json`, see below)
+changes, or the plugins of `pubspec.lock` that have an Android
 side do (one added, removed, or at another version). A build whose files or plugins differ from what the
 pin was computed from fails and names them and the command:
 
@@ -32,6 +33,29 @@ pin was computed from fails and names them and the command:
 Pin again and commit the result:
   bazel run //:android_pin
 ```
+
+The files the pin records (`inputs`, each with its sha256; paths relative to the app):
+
+- `android/settings.gradle(.kts)`, `android/gradle.properties`, `android/gradle/wrapper/gradle-wrapper.properties`
+  and every version catalog `android/gradle/*.toml`;
+- the build file of each project in the app's folder, and the `*.gradle`, `*.gradle.kts` and `*.pro`
+  files beside the build file of each Android project;
+- every file of `android/buildSrc/` and of each build that the settings include (`includeBuild`), without
+  hidden files and folders (`.gradle/`, `.kotlin/`) and the `build/` folder of each of their projects;
+- each script that a settings or build file applies (`apply from:`), as Gradle reports it.
+
+Apart from those (`optional_inputs`), each `google-services.json` that the google-services plugin looks
+for in a variant of the pin (`android/app/google-services.json`, `android/app/src/<flavor>/`,
+`src/<buildType>/`, `src/<flavor><BuildType>/`, ...), with its sha256 or `absent`. A file there that
+appears after the pin makes it stale as well (`android/app/src/prod/google-services.json (added)`): the
+app would otherwise keep the values of the file Gradle saw. A project that Gradle builds itself
+(`gradle_fallback`) does not depend on these files, so changing one does not build it again.
+
+Plugin projects of the pub cache, the Flutter SDK (Flutter's own Gradle plugin is an included build) and
+the init scripts of the pin are not recorded. A file of the build outside the app's folder (a shared
+`buildSrc`, a script or included build above the app) is not recorded either: the pin prints a warning
+that names it, and a change of it needs a new pin by hand. A pin written before a rules version recorded
+one of these files still builds; pin again to get the check.
 
 The rest of `pubspec.lock` is not the Android side's business: a package that is Dart only can be
 added or upgraded without a new pin. The pin holds the list (`android_plugins`: the names

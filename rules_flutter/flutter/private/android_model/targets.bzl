@@ -826,10 +826,16 @@ def android_model_hub_targets(name, model, info):
         if _has_native(a):
             native.alias(name = t + "_native", actual = repo + "//:native_libs")
 
-    # The pin's input files that lie in library projects of the workspace (see rdf_pin_check).
+    # The pin's input files that lie in library projects of the workspace (see rdf_pin_check), and
+    # those of its files Gradle reads only when they exist (`optional_inputs`, which a project Gradle
+    # builds itself does not get).
     native.filegroup(
         name = "pin_inputs",
         srcs = native.glob([_path("app:" + f, False, info) for f in model["inputs"] if _hub_input(model, f)], allow_empty = True),
+    )
+    native.filegroup(
+        name = "pin_optional_inputs",
+        srcs = native.glob([_path("app:" + f, False, info) for f in model.get("optional_inputs", {}) if _hub_input(model, f)], allow_empty = True),
     )
 
     # The R classes of the AARs that project code compiles against (ids not final), in one jar.
@@ -1040,8 +1046,11 @@ def android_model_app(
         records_packages = "lock_packages" in model,
         plugin_list = plugin_list,
         inputs = model["inputs"],
+        # Each with its hash or `absent`: a file that appears makes the pin stale too. A glob sees it.
+        optional_inputs = model.get("optional_inputs", {}),
         # The Gradle files of the workspace's library projects are read where the hub links them.
-        srcs = native.glob([f for f in model["inputs"] if not _hub_input(model, f)], allow_empty = True) + [hub + "pin_inputs"],
+        srcs = native.glob([f for f in model["inputs"] if not _hub_input(model, f)], allow_empty = True) + [hub + "pin_inputs"] +
+               native.glob([f for f in model.get("optional_inputs", {}) if not _hub_input(model, f)], allow_empty = True) + [hub + "pin_optional_inputs"],
         hub_prefix = _path("app:", False, info),
         model = info["model_label"],
         pin_command = info["pin_command"],

@@ -29,6 +29,33 @@ gradle.allprojects { p ->
   }
 }
 
+// The scripts the build applies with `apply from:` (in a settings or build file), which the pin
+// records: Gradle keeps no list of them, but announces each as it applies it (the build operation
+// that build scans read). Init scripts are not recorded. Gradle's internal API: where it is not
+// there, the pin says so. The listener lives in the daemon, so it is removed once every project has
+// been evaluated.
+ext.rdfAppliedScripts = new java.util.concurrent.ConcurrentSkipListSet()
+ext.rdfAppliedScriptsUnknown = false
+if (gradle.parent == null && gradle.startParameter.taskNames.any { it.endsWith('rdfAndroidModel') }) {
+  try {
+    def manager = gradle.services.get(org.gradle.internal.operations.BuildOperationListenerManager)
+    def details = org.gradle.configuration.ApplyScriptPluginBuildOperationType.Details
+    def scripts = rdfAppliedScripts
+    def listener = [
+      started: { d, e ->
+        def x = d.details
+        if (details.isInstance(x) && x.file != null && x.targetType != 'gradle') scripts << x.file
+      },
+      progress: { id, e -> },
+      finished: { d, e -> },
+    ] as org.gradle.internal.operations.BuildOperationListener
+    manager.addListener(listener)
+    gradle.projectsEvaluated { manager.removeListener(listener) }
+  } catch (Throwable e) {
+    ext.rdfAppliedScriptsUnknown = true
+  }
+}
+
 // versionCode and versionName: a Flutter app takes them from `flutter.versionCode` and
 // `flutter.versionName`, which the Flutter tool derives from `version:` of pubspec.yaml and writes to
 // local.properties when it builds. The model must not depend on what that file happens to hold, so
@@ -133,6 +160,14 @@ def rdfSha256(File f) {
 
 def rdfTry(Closure c, Object dflt = null) {
   try { def r = c(); return r == null ? dflt : r } catch (Throwable e) { return dflt }
+}
+
+// Whether a file exists under `base` with each name of its path as written, case included.
+def rdfExactFile(File f, File base) {
+  if (!f.isFile()) return false
+  def names = []
+  for (def x = f.absoluteFile; x != null && x != base.absoluteFile; x = x.parentFile) names.add(0, x)
+  return names.every { x -> rdfTry({ x.parentFile.list() as List }, []).contains(x.name) }
 }
 
 // Only directories (and files) that exist: a source set names many conventional directories.
@@ -482,7 +517,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       logger.warn("rdf: repository ${n} (${u}) is not an http repository; artifacts taken from it cannot be fetched by Bazel")
   }
 
-  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repoUrls: repoUrls, variants: rdfVariants, roots: roots, proguardTexts: new TreeMap()]
+  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repoUrls: repoUrls, variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:]]
   def projects = new TreeMap()
   def problems = []
   root.allprojects.findAll { it.extensions.findByName('android') != null }.sort { it.path }.each { p ->
@@ -643,6 +678,13 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       rdfTry({ v.resValues?.get() }, [:]).each { k, f -> rv[k.name] = new TreeMap([type: k.type, value: f.value]) }
       def gsTask = p.tasks.findByName("process${v.name.capitalize()}GoogleServices")
       if (gsTask != null) {
+        // Every google-services.json the task looks for (`src/<flavor>/`, `src/<buildType>/`, ...,
+        // the project directory); it reads the first that exists. The pin records each, with its
+        // hash or as absent, so that one added or changed later makes it stale.
+        ctx.googleServices[p.path + '@' + v.name] = rdfTry({
+          def c = gsTask.googleServicesJsonFiles
+          (c instanceof org.gradle.api.provider.Provider ? c.get() : c.files).collect { it as File }
+        }) ?: [new File(p.projectDir, 'google-services.json')]
         rdfTry({
           gsTask.outputs.files.files.each { d ->
             if (!d.isDirectory()) return
@@ -853,21 +895,72 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   // The files whose change makes this pin stale, with their hashes: the lock and the Gradle files of
   // the app (plugin projects are immutable per version, and the lock names the versions).
   def inputs = new TreeMap()
+  // Files Gradle reads only when they exist, each with its hash or `absent`: the google-services.json
+  // files the google-services plugin looks for. Apart from `inputs` because a build that Gradle runs
+  // itself (gradle_fallback) does not read them, and because a rules version that predates the key
+  // ignores it (it would take `absent` in `inputs` for a removed file).
+  def optional = new TreeMap()
+  // Files of the build that lie outside the app's folder: not recorded, said at the end.
+  def outside = new TreeSet()
+  def skipped = { String r -> ['pub:', 'flutter:', 'gradle_home:', 'android_sdk:'].any { r.startsWith(it) } }
   def addInput = { File f ->
     if (f == null || !f.exists() || !f.isFile()) return
     def r = rdfRel(f, roots)
     if (r.startsWith('app:')) inputs[r.substring(4)] = rdfSha256(f)
+    else if (!skipped(r)) outside << f.absolutePath
+  }
+  // Every file of a directory of build logic (buildSrc, an included build), without what Gradle,
+  // Kotlin and IDEs write into it: hidden entries and the `build` directory of each of its projects.
+  def addTree
+  addTree = { File dir, boolean top ->
+    def gradleProject = top || ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'].any { new File(dir, it).isFile() }
+    rdfTry({ dir.listFiles() }, []).sort { it.name }.each { f ->
+      if (f.name.startsWith('.') || (gradleProject && f.name == 'build' && f.isDirectory())) return
+      if (f.isDirectory()) addTree(f, false) else addInput(f)
+    }
+  }
+  def addBuild = { File dir ->
+    def r = rdfRel(dir, roots)
+    if (r.startsWith('app:')) addTree(dir, true)
+    else if (!skipped(r)) outside << dir.absolutePath + '/'
   }
   addInput(rdfTry({ g.settings.settingsScript.resource.file }) ?: rdfTry({ new File(g.startParameter.settingsFile ?: '') }))
-  ['settings.gradle', 'settings.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml'].each { addInput(new File(root.projectDir, it)) }
+  ['settings.gradle', 'settings.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties'].each { addInput(new File(root.projectDir, it)) }
+  // Version catalogs.
+  rdfTry({ new File(root.projectDir, 'gradle').listFiles() }, []).findAll { it.name.endsWith('.toml') }.each { addInput(it) }
   root.allprojects.each { p ->
     addInput(p.buildFile)
     if (p.extensions.findByName('android') != null) {
-      addInput(new File(p.projectDir, 'google-services.json'))
       rdfTry({ p.projectDir.listFiles() }, []).each { f -> if (f.name.endsWith('.pro') || f.name.endsWith('.gradle') || f.name.endsWith('.gradle.kts')) addInput(f) }
     }
   }
+  def buildSrc = new File(root.projectDir, 'buildSrc')
+  if (buildSrc.isDirectory()) addBuild(buildSrc)
+  // Builds the app's settings include (Flutter's own Gradle plugin is one, in the Flutter SDK: not recorded).
+  rdfTry({ g.includedBuilds*.projectDir }, []).each { addBuild(it) }
+  // Scripts that a Gradle file applies (`apply from:`), as Gradle applied them (rdfAppliedScripts).
+  rdfAppliedScripts.each { addInput(new File(it)) }
+  ctx.googleServices.each { key, files ->
+    if (!reach.contains(key)) return
+    files.each { File f ->
+      def r = rdfRel(f.absoluteFile, roots)
+      // On a file system that ignores case `src/Debug/` is `src/debug/`: a glob of the build is told
+      // apart by case, so only the name as it is written on disk is present.
+      if (r.startsWith('app:')) optional[r.substring(4)] = rdfExactFile(f, appRoot) ? rdfSha256(f) : 'absent'
+      else if (f.isFile() && !skipped(r)) outside << f.absolutePath
+    }
+  }
+  if (rdfAppliedScriptsUnknown) println "rdf: warning: this Gradle does not say which scripts the build applies (`apply from:`); a change of one does not make the pin stale"
+  // A directory stands for the files in it.
+  def outsideDirs = outside.findAll { it.endsWith('/') }
+  outside.removeAll { f -> outsideDirs.any { it != f && f.startsWith(it) } }
+  if (outside) {
+    println "rdf: warning: the build reads files outside the app's folder; the pin does not record them, so a change of one does not make it stale (pin again after one changes):"
+    outside.each { println "  ${it}" }
+  }
   model.inputs = inputs
+  // Only when the build has such files: the pin of an app without them stays as it was.
+  if (optional) model.optional_inputs = optional
 
   // Of the pub lock, what the Android side depends on: the plugins that have an Android side (the
   // Flutter tool lists them in .flutter-plugins-dependencies, which Flutter's settings plugin reads)

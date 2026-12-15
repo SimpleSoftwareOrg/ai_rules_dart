@@ -40,7 +40,10 @@ public final class PinCheckTest {
     Path run = Files.createDirectories(dir.resolve("run" + runs++));
     Path out = run.resolve("stamp");
     List<String> args = new ArrayList<>(List.of("--out", out.toString(), "--pin", PIN, "--model", "//:android_model.json"));
-    for (String input : inputs) args.addAll(List.of("--input", input));
+    // `?<spec>`: an optional input (a file Gradle reads only when it exists).
+    for (String input : inputs) {
+      args.addAll(input.startsWith("?") ? List.of("--optional-input", input.substring(1)) : List.of("--input", input));
+    }
     if (list != null) {
       Path file = run.resolve("app.android_plugins");
       Files.write(file, list);
@@ -108,6 +111,36 @@ public final class PinCheckTest {
         "Pin again and commit the result:",
         "  " + PIN);
     fails("a removed input", check(pin, lock, List.of("android/settings.gradle.kts=" + sum + "=")), "  android/settings.gradle.kts (removed)");
+
+    // The google-services.json files Gradle looks for: each with its hash, or `absent` where the pin
+    // found none. A glob gives the check a file that appeared since.
+    Path services = dir.resolve("google-services.json");
+    Files.writeString(services, "{\"project_info\": {\"project_id\": \"dev\"}}\n");
+    String servicesSum = sha256(Files.readAllBytes(services));
+    passes(
+        "optional inputs as the pin found them",
+        check(pin, lock, List.of(
+            "android/app/build.gradle.kts=" + sum + "=" + gradle,
+            "?android/app/src/dev/google-services.json=" + servicesSum + "=" + services,
+            "?android/app/src/prod/google-services.json=absent=")));
+    fails(
+        "a file Gradle would read that the pin found absent",
+        check(pin, lock, List.of(
+            "android/app/build.gradle.kts=" + sum + "=" + gradle,
+            "?android/app/src/prod/google-services.json=absent=" + services)),
+        "is stale: it was written by Gradle for other contents of",
+        "  android/app/src/prod/google-services.json (added)",
+        "  " + PIN);
+    fails(
+        "a changed optional input",
+        check(pin, lock, List.of("?android/app/src/dev/google-services.json=" + "0".repeat(64) + "=" + services)),
+        "  android/app/src/dev/google-services.json\n");
+    fails(
+        "a removed optional input",
+        check(pin, lock, List.of("?android/app/src/dev/google-services.json=" + servicesSum + "=")),
+        "  android/app/src/dev/google-services.json (removed)");
+    // A pin written before the rules recorded optional inputs has none: nothing to compare.
+    passes("no optional inputs", check(pin, lock, List.of("android/app/build.gradle.kts=" + sum + "=" + gradle)));
 
     // The plugins of the lock against the pin's.
     fails(

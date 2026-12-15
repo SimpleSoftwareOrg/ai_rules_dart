@@ -991,6 +991,9 @@ def _rdf_pin_check_impl(ctx):
     for path, sha in ctx.attr.inputs.items():
         f = by_path.get(path)
         args.add("--input", "%s=%s=%s" % (path, sha, f.path if f else ""))
+    for path, sha in ctx.attr.optional_inputs.items():
+        f = by_path.get(path)
+        args.add("--optional-input", "%s=%s=%s" % (path, sha, f.path if f else ""))
 
     # The plugins of the lock that have an Android side: the pin's against the build's.
     if ctx.attr.check_plugins and ctx.files.plugin_list:
@@ -1008,6 +1011,7 @@ rdf_pin_check = rule(
         "hub_prefix": attr.string(doc = "Where the hub links the app's directory; a file under it is named by the rest of its path."),
         "check_plugins": attr.bool(doc = "Whether the pin records its plugins (a pin of an app without Flutter has none to check)."),
         "inputs": attr.string_dict(doc = "Package-relative path to the sha256 the pin recorded."),
+        "optional_inputs": attr.string_dict(doc = "Package-relative path of a file Gradle reads only when it exists, to the sha256 the pin recorded or `absent`."),
         "model": attr.string(mandatory = True),
         "pin_command": attr.string(mandatory = True),
         "plugin_list": attr.label(allow_files = True, doc = "The build's own list, one `<name> <version>` a line (the application's `android_plugins` output group); nothing when the app names no lock."),

@@ -12,13 +12,14 @@ commands:
     expect:
       non_zero: true
       output_contains: '//schema:android_model.json has schema 1 and these rules read schema 4. Pin again: `bazel run //schema:android_pin`'
-  - name: a Gradle file changed after the pin fails the build and names the file
+  - name: a Gradle file changed after the pin, or a google-services.json added where the pin found none, fails the build and names the file
     run: bazel build //stale:app_pin_check
     expect:
       non_zero: true
       output_contains:
         - '//stale:android_model.json is stale'
         - 'android/app/build.gradle.kts'
+        - 'android/app/src/debug/google-services.json (added)'
         - 'bazel run //stale:android_pin'
   - name: what the rules do not build is named, project by project
     run: bazel build --nobuild //unsupported:app
