@@ -13,6 +13,8 @@
 # parent run is a push or a pull request of this repository at this commit: the input alone, which anybody who may
 # dispatch can set, decides nothing. A lookup that fails is cold.
 #
+# A push to main's job also moves its own Bazel output base from ~/.bazel to main/bazel (see setup).
+#
 # Kept trees: one folder per runner instance, and in it one for main's pushes and one for everything else (branches,
 # pull requests), so a branch's job never leaves state that a push to main then uses. They go when they may no
 # longer hold: when macOS, the simulator runtimes or a .bazelversion change (the key below), when they grow past
@@ -125,8 +127,19 @@ setup() {
   mkdir -p "$root/e2e"
   echo "$now" >"$runner_root/key"
 
+  # Main's legs also build their own workspaces (the stage scripts, `bazel test` of the generic legs) in an output
+  # base of main's lane instead of setup-bazel's ~/.bazel, which every other job on this Mac shares: the last
+  # `startup --output_base` in ~/.bazelrc wins. Only a warm job of a push to main writes this line, so a cold run, a
+  # branch's or MAC_WARM=off never builds in main/bazel. `stop` ends its server at the job's end.
+  if [ "$lane" = main ]; then
+    mkdir -p "$root/bazel"
+    printf '\nstartup --output_base=%s\n' "$root/bazel" >>"${HOME:?}/.bazelrc"
+    printf '%s\t%s\n' "$GITHUB_WORKSPACE/rules_flutter" "$root/bazel" >>"${RUNNER_TEMP:?}/mac-warm-servers.tsv"
+    echo "main's own workspaces build in $root/bazel, not ~/.bazel"
+  fi
+
   local refresh="${GITHUB_WORKSPACE:?}/.github/scripts/xcode_config_refresh.sh" bases=()
-  for base in "$runner_root"/*/e2e/*/ob; do [ -d "$base" ] && bases+=("$base"); done
+  for base in "$runner_root"/*/e2e/*/ob "$runner_root"/main/bazel; do [ -d "$base" ] && bases+=("$base"); done
   if [ -f "$refresh" ] && [ "${#bases[@]}" -gt 0 ]; then
     bash "$refresh" "${bases[@]}"
   fi
