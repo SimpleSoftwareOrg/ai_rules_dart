@@ -453,7 +453,7 @@ def integration_test_aot(ctx, flutter_sdk_info, kernel_dill, is_debug, strip):
     )
     return aot_output
 
-def integration_test_assets(ctx, flutter_sdk_info, target_platform, recorded_uses, is_debug, native_assets, kernel_dill = None):
+def integration_test_assets(ctx, flutter_sdk_info, target_platform, recorded_uses, is_debug, native_assets, kernel_dill = None, mode = None):
     """Builds the `flutter_assets/` tree from the app's pubspec.
 
     Args:
@@ -469,18 +469,21 @@ def integration_test_assets(ctx, flutter_sdk_info, target_platform, recorded_use
             manifest.
         kernel_dill: The app's kernel, which the icon tree shaker reads on a
             line whose shaker reads the kernel (`icon_tree_shaker`).
+        mode: Optional explicit Flutter build mode (`"debug"`, `"profile"`, or
+            `"release"`). Defaults to deriving from `is_debug` and `ctx.attr.profile`.
 
     Returns:
         The declared `flutter_assets` directory.
     """
     flavor = ctx.attr.flavor if hasattr(ctx.attr, "flavor") and ctx.attr.flavor else None
+    resolved_mode = mode if mode != None else ("debug" if is_debug else ("profile" if getattr(ctx.attr, "profile", False) else "release"))
     flutter_assets = declare_flutter_assets_dir(ctx)
     flutter_bundle(
         ctx,
         flutter_sdk_info,
         flutter_assets,
         target_platform = target_platform,
-        mode = "debug" if is_debug else ("profile" if getattr(ctx.attr, "profile", False) else "release"),
+        mode = resolved_mode,
         flavor = flavor,
         recorded_uses = _icon_uses(flutter_sdk_info, recorded_uses, is_debug, kernel_dill),
         data_assets = native_assets.data_assets,
@@ -548,7 +551,9 @@ COMMON_INTEGRATION_TEST_ATTRS["platform"] = attr.string(
     values = ["web", "linux", "android", "ios"],
 )
 COMMON_INTEGRATION_TEST_ATTRS["profile"] = attr.bool(
-    doc = "Whether to compile in profile mode.",
+    doc = "Whether to compile in profile mode. On `platform = \"android\"`, " +
+          "also maps `android_variant` to its profile build type (`debug` -> " +
+          "`profile`, `<flavor>Debug` -> `<flavor>Profile`).",
     default = False,
 )
 COMMON_INTEGRATION_TEST_ATTRS["flavor"] = attr.string(

@@ -322,6 +322,7 @@ def _flutter_linux_integration_test_impl(ctx):
         setup.is_debug,
         native_assets,
         kernel_dill,
+        mode = setup.mode,
     )
     runner = _linux_integration_test_runner(ctx, setup, sources)
     bundle = _linux_integration_test_bundle(ctx, setup, kernel_dill, aot_output, assets, runner, native_assets)

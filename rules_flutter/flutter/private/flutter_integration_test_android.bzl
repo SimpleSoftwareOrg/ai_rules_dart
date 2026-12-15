@@ -195,6 +195,7 @@ def _flutter_android_integration_app_impl(ctx):
         setup.is_debug,
         native_assets,
         kernel_dill,
+        mode = setup.mode,
     )
     return _android_integration_app_providers(ctx, setup, sources, native_assets, kernel_dill, aot_output, assets)
 
@@ -391,6 +392,44 @@ _flutter_android_integration_test = rule(
     doc = "Runs a compiled Flutter Android integration test APK inside a hermetic, pinned headless Android emulator.",
 )
 
+def resolve_android_integration_variant(variant, profile):
+    """Resolves the Android Gradle variant for `flutter_integration_test`.
+
+    When `profile` is False, `variant` is returned unchanged. When `profile` is
+    True, `"debug"` maps to `"profile"`, flavored `"<flavor>Debug"` maps to
+    `"<flavor>Profile"`, and `"profile"` / `"<flavor>Profile"` stay unchanged.
+    Any other variant (such as `"release"` or `"<flavor>Release"`) produces an
+    error because a profile Dart snapshot cannot run on a non-profile engine.
+
+    Args:
+        variant: Requested `android_variant` string.
+        profile: Boolean `profile` attribute value (or `select()`, which fails).
+
+    Returns:
+        A `struct(variant, error)` where `error` is `None` on success or an
+        error message string on invalid input.
+    """
+    if type(profile) == "select":
+        return struct(
+            variant = None,
+            error = "`profile` cannot be a `select()` with `platform = \"android\"` " +
+                    "(the Android variant is chosen at macro expansion).",
+        )
+    if not profile:
+        return struct(variant = variant, error = None)
+    if variant == "debug":
+        return struct(variant = "profile", error = None)
+    if len(variant) > len("Debug") and variant.endswith("Debug"):
+        return struct(variant = variant.removesuffix("Debug") + "Profile", error = None)
+    if variant == "profile" or (len(variant) > len("Profile") and variant.endswith("Profile")):
+        return struct(variant = variant, error = None)
+    return struct(
+        variant = None,
+        error = "`profile = True` requires a debug or profile `android_variant` " +
+                "(`debug`, `<flavor>Debug`, `profile`, or `<flavor>Profile`), " +
+                "got %r." % variant,
+    )
+
 def declare_android_integration_test(name, package_name, deps, android_app, android_variant, kwargs):
     """Declares the Android integration-test app and test targets.
 
@@ -400,7 +439,9 @@ def declare_android_integration_test(name, package_name, deps, android_app, andr
         deps: The merged dependencies.
         android_app: `flutter_android_app` of the pin's `defs.bzl` (the function), which builds
             the app's Android side from its Gradle model.
-        android_variant: The app variant to build, a debuggable one (`debug`, `devDebug`).
+        android_variant: The app variant to build (`debug`, `devDebug`, `profile`, `devProfile`).
+            When `profile = True`, debug variants map to their profile counterpart (`debug` ->
+            `profile`, `devDebug` -> `devProfile`).
         kwargs: The macro's extra attributes.
     """
     if android_app == None:
@@ -408,6 +449,9 @@ def declare_android_integration_test(name, package_name, deps, android_app, andr
               "from its Gradle model. Load `flutter_android_app` from the pin's `defs.bzl` " +
               "(`@android_model//:defs.bzl`) and pass `android_app = flutter_android_app`. " +
               "See docs/android-model.md.") % name)
+    resolved_variant = resolve_android_integration_variant(android_variant, kwargs.get("profile", False))
+    if resolved_variant.error != None:
+        fail("flutter_integration_test %s: %s" % (name, resolved_variant.error))
     helper_tags = ["manual"]
     app_kwargs = {}
     for k in ANDROID_APP_KWARG_KEYS:
@@ -428,7 +472,7 @@ def declare_android_integration_test(name, package_name, deps, android_app, andr
     app = android_app(
         name = "__%s_android" % name,
         application = ":__%s_app" % name,
-        variant = android_variant,
+        variant = resolved_variant.variant,
         abis = ["x86_64"],
         visibility = ["//visibility:private"],
     )
