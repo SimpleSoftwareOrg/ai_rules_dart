@@ -223,8 +223,6 @@ Gazelle does not read any `build.yaml` itself. Give the file to the `gazelle`
 target:
 
 ```starlark
-# gazelle:dart_pub_deps_repo pub_deps
-
 gazelle(
     name = "gazelle",
     data = ["@pub_deps//build_runner:builders.json"],
@@ -232,8 +230,11 @@ gazelle(
 )
 ```
 
-The hub is the one `# gazelle:dart_pub_deps_repo` names, or `pub_deps`. Two
-directives change that, for the directory and below:
+The hub is the one of Gazelle's pub labels: the one
+`# gazelle:dart_pub_deps_repo` names, else `pub_deps` or the only hub of the
+root `MODULE.bazel` (README, Directives), else `pub_deps`. Set empty, that
+directive leaves out code generation. Two directives change the hub, for the
+directory and below:
 
 | Directive                         | Meaning                                                                        |
 | --------------------------------- | ------------------------------------------------------------------------------ |

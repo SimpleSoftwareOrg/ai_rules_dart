@@ -89,6 +89,12 @@ WORKFLOWS = {
             "e2e/pub_lock_scc/spoke_facts",
             "e2e/pub_scanner_intruder/intruder",
             "e2e/pub_symlink/cycle",
+            # Fixtures of dev's gazelle_generation_test: the pub hubs Gazelle reads.
+            "dev/testdata/dart_pub_hub_default",
+            "dev/testdata/dart_pub_hub_none",
+            "dev/testdata/dart_pub_hub_other",
+            "dev/testdata/dart_pub_hub_per_package",
+            "dev/testdata/dart_pub_hub_two",
             "tools/conformance/overlays/counter",
             "tools/conformance/overlays/dart_pkg",
             "tools/conformance/overlays/flavors_defines",

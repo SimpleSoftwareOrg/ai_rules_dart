@@ -4,8 +4,8 @@ load("@rules_dart//dart:defs.bzl", "dart_test")
 
 # app/ is a stock Dart package: `bazel run //:gazelle -- app` writes its
 # BUILD file, code generation included (e2e.yaml checks that it is up to
-# date).
-# gazelle:dart_pub_deps_repo pub_deps
+# date). Its pub labels take the hub `pub_deps` of MODULE.bazel without a
+# `# gazelle:dart_pub_deps_repo` directive.
 
 gazelle_binary(
     name = "gazelle_bin",

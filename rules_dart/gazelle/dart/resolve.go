@@ -46,13 +46,6 @@ func (d *dartLang) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Rem
 		return
 	}
 
-	pubDepsRepo := ""
-	if c.Exts != nil {
-		if repo, ok := c.Exts["dart_pub_deps_repo"].(string); ok {
-			pubDepsRepo = repo
-		}
-	}
-
 	var deps []string
 	for _, pkg := range is.SortedPackages() {
 		// Skip self-references (importing own package)
@@ -94,14 +87,8 @@ func (d *dartLang) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.Rem
 			continue
 		}
 
-		// External repository (pub package)
-		var lbl label.Label
-		if pubDepsRepo != "" {
-			lbl = label.New(pubDepsRepo, "", pkg)
-		} else {
-			lbl = label.New(pkg, "", pkg)
-		}
-		deps = append(deps, lbl.String())
+		// A pub package, in the hub (pub_hub.go).
+		deps = append(deps, d.pubLabel(c, pkg).String())
 	}
 
 	deps = append(deps, is.local...)

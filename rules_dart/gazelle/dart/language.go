@@ -24,6 +24,10 @@ type dartLang struct {
 	factsFlag string
 	// facts caches each hub's builder facts for the run.
 	facts map[string]*factsResult
+	// hubs caches the hub of each value of `dart_pub_deps_repo` (pub_hub.go),
+	// and module the pub hubs of the root MODULE.bazel.
+	hubs   map[string]*hubChoice
+	module *moduleHubs
 }
 
 // NewLanguage creates a new Dart language extension for Gazelle.
@@ -43,7 +47,7 @@ func (*dartLang) CheckFlags(fs *flag.FlagSet, c *config.Config) error { return n
 func (*dartLang) KnownDirectives() []string {
 	return []string{
 		"dart_package_name",
-		"dart_pub_deps_repo",
+		pubDepsRepoDirective,
 		buildRunnerDirective,
 		splitLimitDirective,
 	}
@@ -61,12 +65,13 @@ func (*dartLang) Configure(c *config.Config, rel string, f *rule.File) {
 				c.Exts = make(map[string]interface{})
 			}
 			c.Exts["dart_package_name"] = d.Value
-		case "dart_pub_deps_repo":
-			// Store pub deps repository name for external dep labels
+		case pubDepsRepoDirective:
+			// The pub hub of the labels (pub_hub.go); empty for one
+			// repository per package.
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
 			}
-			c.Exts["dart_pub_deps_repo"] = d.Value
+			c.Exts[pubDepsRepoDirective] = strings.TrimSpace(d.Value)
 		case splitLimitDirective:
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})

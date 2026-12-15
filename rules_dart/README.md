@@ -458,6 +458,9 @@ Then create a root `BUILD.bazel` with the Gazelle targets:
 ```starlark
 load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")
 
+# Needed only when the pub hub has another name than `pub_deps`.
+# gazelle:dart_pub_deps_repo pub_deps
+
 gazelle_binary(
     name = "gazelle_bin",
     languages = [
@@ -504,9 +507,15 @@ what it writes and where its guess of the generated files can be wrong.
 
 Add directives as comments in a `BUILD.bazel` file to control generation:
 
-- **`# gazelle:dart_pub_deps_repo pub_deps`** — tells Gazelle which
-  external repository holds pub.dev packages. Imports like
-  `package:shelf/shelf.dart` are resolved to `@pub_deps//:shelf`.
+- **`# gazelle:dart_pub_deps_repo pub_deps`** — the pub hub (the repository
+  of a `pub.from_lock`) whose labels Gazelle writes: `package:shelf/shelf.dart`
+  resolves to `@pub_deps//:shelf`. Without the directive Gazelle reads the
+  `use_repo` lines of the root `MODULE.bazel`: the hub is `pub_deps` when it
+  is there, else the only hub there is. With no hub, labels are one
+  repository per package (`@shelf`), as `pub.package` declares them; with
+  several hubs and none `pub_deps` too, and Gazelle warns, naming the hubs.
+  Set it empty (`# gazelle:dart_pub_deps_repo`) for one repository per
+  package whatever `MODULE.bazel` holds.
 
 - **`# gazelle:dart_package_name my_app`** — explicitly sets the
   `package_name` attribute on the generated `dart_library` rule. In a directory
@@ -517,8 +526,8 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
 
 - **`# gazelle:dart_build_runner pub_deps`** — the pub hub whose builders
   Gazelle reads (`@pub_deps//build_runner:builders.json`); the default is the
-  `dart_pub_deps_repo` hub, else `pub_deps`. `off` writes no code generation
-  for the directory and below.
+  hub of `dart_pub_deps_repo` above, else `pub_deps`, and none when that is
+  set empty. `off` writes no code generation for the directory and below.
 
 - **`# gazelle:dart_split_limit 2000`** — opt-in: writes the Dart package
   (the directory of a `pubspec.yaml`) as several `dart_library` modules of at
