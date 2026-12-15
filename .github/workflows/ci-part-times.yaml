@@ -19,8 +19,8 @@ jobs:
     name: Jobs over their time
     runs-on: ubuntu-slim
     concurrency:
-      # The short jobs that decide or report share one slot with the conclusions (runner-slots.json gives CI the rest).
-      group: rb-tiny-conclusion
+      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
+      group: rb-full
       queue: max
     timeout-minutes: 10
     steps:

@@ -150,6 +150,63 @@ def gate_problems(workflows):
     return out
 
 
+GATED = ("dart-ci.yaml", "flutter-ci.yaml", "dart-full.yaml", "flutter-full.yaml")  # the runs a release gate waits for
+OUTSIDE = ("issues", "issue_comment", "pull_request", "pull_request_target", "discussion", "discussion_comment", "fork", "watch")
+BACKGROUND = ("schedule", "workflow_run")
+CALLER = re.compile(r"\$\{\{ startsWith\(github\.workflow, '([^']+)'\) && '([^']+)' \|\| '([^']+)' \}\}")
+TAG = re.compile(r"\$\{\{ github\.ref_type == 'tag' && '([^']+)' \|\| '([^']+)' \}\}")
+
+
+def outside_problems(workflows):
+    """A release gate waits for its runs at most 350 minutes. So no group that a job of those runs takes may also take a job
+    that anyone can start (an issue, a pull request: the agent workflows, the commit message checks), a long agent run or
+    background work (a schedule, a workflow_run, a group that a job takes only when not on a tag): filling that group would
+    hold the release. CI's own jobs on pull requests are the exception: they are those runs, on the slots of CI."""
+    def triggers(content):
+        on = content.get("on", content.get(True)) or {}
+        return set([on] if isinstance(on, str) else on)
+
+    def values(group, caller, tag):
+        group = str(group)
+        found = CALLER.fullmatch(group)
+        if found:  # the group of a reusable workflow that tells its callers apart by name
+            return {found[2] if caller.startswith(found[1]) else found[3]}
+        found = TAG.fullmatch(group)
+        if found:  # a job that takes a group of its own in a run on a tag
+            return {found[1] if tag else found[2]}
+        if "${{" not in group:
+            return {group}
+        return {f"rb-{v}" for v in re.findall(r'"(ci-\d+)"', group)} | set(re.findall(r"'(rb-[\w-]+)'", group)) | {group}
+
+    called = {}
+    for workflow, content in workflows.items():
+        for job in (content.get("jobs") or {}).values():
+            uses = str(job.get("uses", ""))
+            if uses.startswith("./.github/workflows/"):
+                called.setdefault(uses.rsplit("/", 1)[1], []).append(workflow)
+    gated, outside = {}, {}
+    for workflow, content in workflows.items():
+        for caller in called.get(workflow, [workflow]):
+            name = str(workflows.get(caller, {}).get("name", caller))
+            on = triggers(workflows.get(caller, {}))
+            for job_id, job in (content.get("jobs") or {}).items():
+                concurrency = job.get("concurrency")
+                group = concurrency.get("group") if isinstance(concurrency, dict) else concurrency
+                if group is None:
+                    continue
+                if caller in GATED:
+                    for value in values(group, name, True):
+                        gated.setdefault(value, []).append(f"{workflow}#{job_id}")
+                    if TAG.fullmatch(str(group)):
+                        for value in values(group, name, False):
+                            outside.setdefault(value, []).append(f"{workflow}#{job_id} (not on a tag)")
+                elif caller.startswith("agent-") or on & set(OUTSIDE + BACKGROUND):
+                    for value in values(group, name, False):
+                        outside.setdefault(value, []).append(f"{workflow}#{job_id}")
+    return [f"the group {v} takes {', '.join(sorted(set(gated[v])))}, which a release gate waits for, and {', '.join(sorted(set(outside[v])))}, which anyone can start or which is background work: give these a group of their own"
+            for v in sorted(set(gated) & set(outside))]
+
+
 def foreign_problems(workflows):
     """A job on a slot that the table does not know would make jobs wait that no plan counts."""
     known = {(w, job_id) for w, names in pool({w: workflows.get(w, {"jobs": {}}) for w in FILES})[0].items() for job_id, _, _ in names.values()}
@@ -339,6 +396,9 @@ def selftest():
     pull = lambda occupancy, run=0: plan("dart-ci.yaml", "pull_request", table, run, occupancy)
     foreign = lambda w, name, where="jobs": foreign_problems({w: {"jobs": {"j": {"concurrency": {"group": name}}}} if where == "jobs" else {"concurrency": {"group": name}, "jobs": {}}})
     gates = lambda *jobs: gate_problems({w: {"jobs": {j: {"concurrency": {"group": g}} for x, j, g in jobs if x == w}} for w, _, _ in jobs})
+    route = {"jobs": {"r": {"concurrency": {"group": "${{ startsWith(github.workflow, 'Agent') && 'rb-agent' || 'rb-tiny' }}"}}}}
+    call = {"jobs": {"route": {"uses": "./.github/workflows/route.yaml"}}}
+    side = lambda **more: outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full"}}, **call["jobs"]}}, "route.yaml": route, **more})
     cases = [
         ("as written", check(flows(), table) == []),
         ("the group", group("q", None, table) == "rb-${{ fromJSON('[\"ci-01\",\"ci-02\",\"ci-03\"]')[fromJSON(needs.changes.outputs.slots || '{}')['q']['']] || 'ci-01' }}"),
@@ -359,6 +419,14 @@ def selftest():
         ("no answer: spread evenly", {i for v in pull(None).values() for i in v.values()} == {0, 1, 2}),
         ("no answer: each run at another slot", pull(None, 1)["t"]["1"] == 1),
         ("a time that moved", report(table, {"dart-ci.yaml": {"t (1)": 14, "q": 5}, "flutter-ci.yaml": {}}) == ["dart-ci.yaml: t (1) takes 14 min, runner-slots.json says 9"]),
+        ("nothing anyone starts shares a group with a gated run", side(**{"agent-run.yaml": {"name": "Agent run", "jobs": {"a": {"concurrency": {"group": "rb-agent"}}, **call["jobs"]}}}) == []),
+        ("an agent run in the group of Full", side(**{"agent-run.yaml": {"name": "Agent run", "jobs": {"a": {"concurrency": {"group": "rb-full"}}}}}) != []),
+        ("a check of every pull request in the group of Full", side(**{"pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full"}}}}}) != []),
+        ("a reusable workflow that gives an agent run the slot of Full", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-tiny"}}}}, "route.yaml": {"jobs": {"r": {"concurrency": {"group": "rb-tiny"}}}}, "agent-run.yaml": {"name": "Agent run", "jobs": call["jobs"]}}) != []),
+        ("a run on a tag takes a group of its own", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "${{ github.ref_type == 'tag' && 'rb-rel' || 'rb-full' }}"}}}}, "n.yaml": {"on": {"schedule": []}, "jobs": {"n": {"concurrency": {"group": "rb-full"}}}}}) == []),
+        ("a run on a tag in the group of background work", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full"}}}}, "n.yaml": {"on": {"schedule": []}, "jobs": {"n": {"concurrency": {"group": "rb-full"}}}}}) != []),
+        ("a tag's group that other runs of Full take too", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "${{ github.ref_type == 'tag' && 'rb-rel' || 'rb-full' }}"}}, "s": {"concurrency": {"group": "${{ github.ref_type == 'tag' && 'rb-full' || 'rb-rel' }}"}}}}}) != []),
+        ("a push-only workflow may share", side(**{"cache.yaml": {"on": {"push": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full"}}}}}) == []),
         ("gates of their own", gates(("dart-release.yaml", "gate", "a"), ("flutter-release.yaml", "gate", "b"), ("x.yaml", "y", "c")) == []),
         ("two gates in one group", gates(("dart-release.yaml", "gate", "a"), ("flutter-release.yaml", "gate", "a")) != []),
         ("the same gate before the tag", gates(("dart-release.yaml", "gate", "a"), ("dart-tag.yaml", "proof", "a")) == []),
@@ -401,7 +469,7 @@ def main():
         save(table)
     problems = write(table) if args.write else []
     every = load(sorted(f for f in os.listdir(WORKFLOWS) if f.endswith((".yaml", ".yml"))))
-    problems += [f"selftest: {name}" for name in selftest()] + pool(every)[1] + check(every, table) + gate_problems(every) + foreign_problems(every)
+    problems += [f"selftest: {name}" for name in selftest()] + pool(every)[1] + check(every, table) + gate_problems(every) + outside_problems(every) + foreign_problems(every)
     print("\n".join("FAIL " + p for p in problems) or f"{sum(map(len, table['jobs'].values()))} jobs on {len(slot_names(table))} slots")
     if problems:
         print("To fix a group: python3 .github/runner_slots.py --write")

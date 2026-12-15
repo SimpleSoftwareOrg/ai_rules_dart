@@ -60,8 +60,9 @@ jobs:
     # ubuntu-latest this job waited 15 minutes (2026-12-12).
     runs-on: ${{ inputs.on_mac && fromJSON('["self-hosted","macOS","ARM64","ai-rules-agent"]') || 'ubuntu-slim' }}
     concurrency:
-      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
-      group: rb-full
+      # The agent workflows, which anyone starts with an issue or a pull request, take one slot of their own: never one
+      # that a job of a release gate's runs takes (runner_slots.py, outside_problems).
+      group: rb-agent
       queue: max
     timeout-minutes: 10
     permissions:

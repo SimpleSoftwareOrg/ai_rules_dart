@@ -49,7 +49,8 @@ jobs:
     if: ${{ github.event_name != 'schedule' || github.repository == 'Mivr/ai_rules_dart' }}
     runs-on: macos-latest
     concurrency:
-      group: rb-mac-misc-2
+      # A slot of its own: a benchmark never holds the macOS jobs of a release's proof runs (runner_slots.py, outside_problems).
+      group: rb-mac-perf
       queue: max
     timeout-minutes: 45
     steps:
