@@ -19,7 +19,8 @@ cold="github.event_name != 'schedule' \&\& !inputs.uncached \&\& matrix.os == 'w
 
 restore="$(step "$ci" 'Restore the repository cache (Windows)')"
 [ -n "$restore" ] || bad "dart-ci.yaml has no step 'Restore the repository cache (Windows)'"
-grep -q "if: $cold\$" <<< "$restore" || bad "the restore runs outside Windows, or on a schedule or uncached run"
+grep -q "if: $cold \&\& steps.repo-cache-scope.outputs.warm == 'true'\$" <<< "$restore" \
+  || bad "the restore runs outside Windows, on a schedule or uncached run, or when its scope holds entries main did not save"
 grep -q 'uses: actions/cache/restore@' <<< "$restore" || bad "the shards' step is not a restore-only action"
 grep -q 'continue-on-error: true' <<< "$restore" || bad "a failed restore fails the shard instead of costing time"
 point="$(step "$ci" 'Point Bazel at the repository cache (Windows)')"
@@ -108,6 +109,41 @@ got="$(run_prune dart-win-repo-v1-missing)"
 grep -q 'was not saved' "$tmp/out" || bad "prune does not warn when the save did not happen"
 FAKE_LIST="$tmp/list.json" FAKE_DELETES="$tmp/deletes" PATH="$tmp/bin:$PATH" REPO=o/r KEY=other-key GH_TOKEN=x \
   bash "$prune" dart-win-repo-v1- > /dev/null 2>&1 && bad "prune accepted a key outside its prefix"
+
+# The look at the run's own scope (as #373 for Flutter), with a fake gh that knows how many entries each ref has: a
+# shard restores only when no scope but main's holds an entry, and GitHub answered.
+scopestep="$(step "$ci" 'Look for repository cache entries that main did not save (Windows)')"
+grep -q "if: $cold\$" <<< "$scopestep" || bad "the scope step's condition differs from the restore's"
+grep -q '^        id: repo-cache-scope$' <<< "$scopestep" || bad "the scope step has no id repo-cache-scope"
+awk '/^        run: \|$/ {r=1; next} r && /^          / {sub(/^          /, ""); print; next} r {exit}' <<< "$scopestep" > "$tmp/scope.sh"
+[ -s "$tmp/scope.sh" ] || bad "cannot extract the scope step"
+grep -q 'key=dart-win-repo-' "$tmp/scope.sh" || bad "the scope step does not look for the cache's own prefix"
+perm="$(awk '$0 == "  test-windows:" {f=1; next} f && /^  [A-Za-z0-9_-]+:$/ {exit} f' "$ci" | awk '/^    permissions:$/ {f=1; next} f && /^    [a-z]/ {exit} f')"
+grep -q '^      actions: read$' <<< "$perm" || bad "test-windows cannot list the cache entries (actions: read)"
+cat > "$tmp/bin/gh" <<'G'
+#!/usr/bin/env bash
+# gh api --method GET <path> -f ref=<ref> -f key=dart-win-repo- --jq .total_count
+echo "$*" >> "$FAKE_CALLS"
+for a in "$@"; do case "$a" in ref=*) ref="${a#ref=}" ;; esac; done
+n="$(awk -v r="$ref" '$1 == r {print $2}' <<<"$FAKE_ENTRIES")"
+[ "$n" != fail ] || exit 1
+echo "${n:-0}"
+G
+scope() { # scope <want warm> <want calls> <entries: "<ref> <count>" lines> <ref> [base ref]
+  : > "$tmp/calls"; : > "$tmp/output"
+  FAKE_CALLS="$tmp/calls" FAKE_ENTRIES="$3" PATH="$tmp/bin:$PATH" REPO=o/r REF="$4" BASE_REF="${5:-}" GH_TOKEN=x GITHUB_OUTPUT="$tmp/output" \
+    bash -e "$tmp/scope.sh" > "$tmp/out" 2>&1 || bad "scope step failed: $(cat "$tmp/out")"
+  [ "$(cat "$tmp/output")" = "warm=$1" ] || bad "scope of $4 (base ${5:-none}, entries [$3]): $(cat "$tmp/output"), want warm=$1"
+  [ "$(wc -l < "$tmp/calls")" -eq "$2" ] || bad "scope of $4 (base ${5:-none}): $(wc -l < "$tmp/calls") calls, want $2"
+}
+main="refs/heads/main 1"
+scope true 0 "$main" refs/heads/main
+scope true 1 "$main" refs/pull/7/merge main
+scope true 1 "$main"$'\n'"refs/pull/8/merge 1" refs/pull/7/merge main
+scope false 1 "$main"$'\n'"refs/pull/7/merge 1" refs/pull/7/merge main
+scope false 2 "$main"$'\n'"refs/heads/side 2" refs/pull/7/merge side
+scope false 1 "$main"$'\n'"refs/heads/side 2" refs/heads/side
+scope false 1 "$main"$'\n'"refs/pull/7/merge fail" refs/pull/7/merge main
 
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi
 echo "windows_repo_cache_test: all passed"
