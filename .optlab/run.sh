@@ -4,8 +4,8 @@
 # inputs, hard-linked; / not mounted except the system directories below, so no $HOME, /opt, /usr/local, output base or
 # host SDK), /tmp (hermetic by default in Bazel 9: the flag is gone), no network, sandboxed workers, --sandbox_debug. Reported: actions and tests that fail only
 # there, outputs whose bytes differ, and every file an action left in its sandbox (a write outside its outputs).
-# g20: generated 20-library graph with package:test tests and binaries, on v-covlegacy (main + the legacy VM service
-# flag for coverage, #829/#832), plus `bazel coverage`. hello: e2e/hello_world (all compile modes, analysis, format).
+# F4: Flutter: rules_flutter/e2e/smoke (22 tests, kernel and AOT builds, a guard refusal fixture that must fail) and
+# rules_flutter/e2e/pubspec_assets (flutter build bundle assets).
 set -euo pipefail
 export SECTION_LIMIT=900 SMOKE_LIMIT=900
 . "$HEAD/.optlab/lib.sh"
@@ -68,29 +68,10 @@ herm() { # NAME DIR TESTS...: the usual sandbox, then hermetic; TESTS are the ta
   compare "$T/h/$n-usual.sha" "$T/h/$n-hermetic.sha" "$n" | tee -a "$SUM"
   scan "$ob" "$T/h/$n.stamp" "$n" | tee -a "$SUM"
 }
-first() {
-  git -C "$HEAD" worktree add --detach "$T/r-leg" origin/optlab/L3/v-covlegacy > /dev/null
-  gen "$T/g20" "$T/r-leg" --libraries=20 --lines=5000 --package-test --binary > "$OUT/logs/gen-g20.log" 2>&1 || { tail -50 "$OUT/logs/gen-g20.log"; return 1; }
-  ls "$T/g20"
-  cd "$T/g20"; bazel --output_base="$T/ob-g20" query 'kind(".*_test|dart_binary", //...)' 2> /dev/null | head -20
-}
-g20() {
-  herm g20 "$T/g20" //...
-  # Coverage, with the legacy VM service flag that #832 needs; LCOV of both sandboxes compared.
-  cd "$T/g20"; local ob="$T/ob-g20" rc=0 tl
-  bazel --output_base="$ob" coverage --instrumentation_filter=^// --nocache_test_results //tests:t0_test > "$OUT/logs/g20-cov.log" 2>&1 || rc=$?
-  tl="$T/g20/bazel-testlogs"
-  echo "g20 usual coverage: exit $rc"; cat "$tl/tests/t0_test/coverage.dat" > "$T/h/cov-usual.dat" || true
-  bazel --output_base="$ob" clean; touch "$T/h/cov.stamp"; sleep 1; rc=0
-  bazel --output_base="$ob" coverage "${H[@]}" --instrumentation_filter=^// //tests:t0_test > "$OUT/logs/g20-hcov.log" 2>&1 || rc=$?
-  echo "g20 HERMETIC coverage: exit $rc" | tee -a "$SUM"; failures "$OUT/logs/g20-hcov.log" | tee -a "$SUM"; failedlogs "$ob"
-  cat "$tl/tests/t0_test/coverage.dat" > "$T/h/cov-herm.dat" || true
-  echo "g20 coverage LCOV usual vs hermetic: $(cmp -s "$T/h/cov-usual.dat" "$T/h/cov-herm.dat" && echo identical || echo DIFFERS) ($(grep -c '^DA:' "$T/h/cov-usual.dat" || true) / $(grep -c '^DA:' "$T/h/cov-herm.dat" || true) DA)" | tee -a "$SUM"
-  scan "$ob" "$T/h/cov.stamp" g20-coverage | tee -a "$SUM"
-  bazel --output_base="$ob" shutdown
-}
-hello() { herm hello "$HEAD/rules_dart/e2e/hello_world" //...; bazel --output_base="$T/ob-hello" shutdown; }
+first() { cd "$HEAD/rules_flutter/e2e/smoke" && bazel --output_base="$T/ob-smoke" query //... > /dev/null; }
+fsmoke() { herm smoke "$HEAD/rules_flutter/e2e/smoke" //...; bazel --output_base="$T/ob-smoke" shutdown; }
+assets() { herm assets "$HEAD/rules_flutter/e2e/pubspec_assets" //...; bazel --output_base="$T/ob-assets" shutdown; }
 smoke first
-section g20 g20
-section hello hello
+section smoke fsmoke
+section assets assets
 finish
