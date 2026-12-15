@@ -125,6 +125,38 @@ typedef LaunchProcess = Future<Process> Function(
   Map<String, String> environment,
 );
 
+/// Stages the `.app` directory [appPath] for `simctl install` and returns the
+/// staged copy's path under [scratch].
+///
+/// The runfiles tree may hold the directory as links to its files; the
+/// directory they lead to is the one staged. simctl refuses Bazel's read-only
+/// output (EACCES), so the copy is writable. `cp -c` clones on APFS, so no
+/// byte is copied (the tests of the runners also run on Linux, whose cp has
+/// no -c).
+String stageAppDirectory(String appPath, Directory scratch) {
+  final plist = File('$appPath/Info.plist');
+  String source = appPath;
+  if (plist.existsSync()) {
+    source = File(plist.resolveSymbolicLinksSync()).parent.path;
+  }
+  final dest = '${scratch.path}/${source.split('/').last}';
+  for (final args in <List<String>>[
+    <String>['/bin/cp', if (Platform.isMacOS) '-c', '-R', source, dest],
+    <String>['/bin/chmod', '-R', 'u+w', dest],
+  ]) {
+    final ProcessResult r = Process.runSync(
+      args.first,
+      args.sublist(1),
+      environment: const <String, String>{},
+      includeParentEnvironment: false,
+    );
+    if (r.exitCode != 0) {
+      throw StateError('iOS simulator failed to stage "$source": ${r.stderr}');
+    }
+  }
+  return dest;
+}
+
 /// Extracts `Payload/<name>.app` from the `.ipa` bytes [ipaBytes] under
 /// [destDir], keeping executable bits and symlinks, and returns the extracted
 /// app directory's path.
@@ -325,32 +357,7 @@ class IosPlatformLauncher implements PlatformLauncher {
   /// directory they lead to is the one to install.
   String _resolveAppDir() {
     if (Directory(appPath).existsSync()) {
-      final plist = File('$appPath/Info.plist');
-      String source = appPath;
-      if (plist.existsSync()) {
-        source = File(plist.resolveSymbolicLinksSync()).parent.path;
-      }
-      // simctl refuses Bazel's read-only output (EACCES): install a writable
-      // clone. `cp -c` clones on APFS, so no byte is copied (the tests of
-      // this runner also run on Linux, whose cp has no -c).
-      final dest = '${_newScratch().path}/${source.split('/').last}';
-      for (final args in <List<String>>[
-        <String>['/bin/cp', if (Platform.isMacOS) '-c', '-R', source, dest],
-        <String>['/bin/chmod', '-R', 'u+w', dest],
-      ]) {
-        final ProcessResult r = Process.runSync(
-          args.first,
-          args.sublist(1),
-          environment: const <String, String>{},
-          includeParentEnvironment: false,
-        );
-        if (r.exitCode != 0) {
-          throw StateError(
-            'iOS simulator failed to stage "$source": ${r.stderr}',
-          );
-        }
-      }
-      return dest;
+      return stageAppDirectory(appPath, _newScratch());
     }
     if (!File(appPath).existsSync()) {
       throw StateError(

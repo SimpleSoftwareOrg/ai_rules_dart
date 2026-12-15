@@ -33,18 +33,46 @@ _DRIVE_TEST_EXECUTION_REQUIREMENTS = {"no-sandbox": ""}
 
 _EXEC_TOOLS_TOOLCHAIN = "@rules_dart//dart:exec_tools_toolchain_type"
 
+_TREE_OUTPUTS_FLAG = str(Label("@rules_apple//apple/build_settings:use_tree_artifacts_outputs"))
+
+def _ios_app_directory_transition_impl(_settings, _attr):
+    """Asks rules_apple for the `.app` directory of the iOS `app` instead of an `.ipa`.
+
+    `simctl install` takes the directory, so nothing is packed and unpacked, and
+    `ios_sim_debug_app` lands in the configuration `flutter_integration_test` uses.
+
+    Args:
+        _settings: The incoming build settings; unused.
+        _attr: The attributes of the test; unused.
+
+    Returns:
+        A dict setting `use_tree_artifacts_outputs`.
+    """
+    return {_TREE_OUTPUTS_FLAG: True}
+
+_ios_app_directory_transition = transition(
+    implementation = _ios_app_directory_transition_impl,
+    inputs = [],
+    outputs = [_TREE_OUTPUTS_FLAG],
+)
+
+def _app_target(ctx):
+    """The `app` target; a list of one under the iOS rule's transition."""
+    app = ctx.attr.app
+    return app[0] if type(app) == "list" else app
+
 def _drive_ipa(ctx):
-    """Resolves the simulator `.ipa` of an iOS `app` target, or `None`.
+    """Resolves the simulator app (`.app` directory or `.ipa`) of an iOS `app` target, or `None`.
 
     Args:
         ctx: The rule context under analysis.
 
     Returns:
-        The `.ipa` `File` of `ctx.attr.app`, or `None` when it has none.
+        The `.app` directory or `.ipa` `File` of `ctx.attr.app`, or `None` when it has neither.
     """
 
     # lint-allow: depset-flatten the app target's own outputs
-    ipas = [f for f in ctx.attr.app[DefaultInfo].files.to_list() if f.path.endswith(".ipa")]
+    ipas = [f for f in _app_target(ctx)[DefaultInfo].files.to_list() if f.path.endswith((".app", ".ipa"))]
     return ipas[0] if ipas else None
 
 def _drive_device(ctx, workspace_name):
@@ -60,16 +88,17 @@ def _drive_device(ctx, workspace_name):
     """
     if not ctx.attr.app:
         fail("%s: attribute `app` is required: pass the `<name>_apk` of a `flutter_android_app` or an iOS simulator app target." % ctx.label)
-    if RdfApkInfo in ctx.attr.app and ctx.file._android_emulator != None:
+    app = _app_target(ctx)
+    if RdfApkInfo in app and ctx.file._android_emulator != None:
         # The whole APK of an app built from the pinned Gradle model (`<name>_apk`), which names
         # its own application id.
-        apk = ctx.attr.app[RdfApkInfo].apk
+        apk = app[RdfApkInfo].apk
         return struct(
             env = {
                 "FLUTTER_DRIVE_ANDROID_ADB": runfiles_path(ctx.file._android_adb, workspace_name),
                 "FLUTTER_DRIVE_ANDROID_APK": runfiles_path(apk, workspace_name),
                 "FLUTTER_DRIVE_ANDROID_EMULATOR": runfiles_path(ctx.file._android_emulator, workspace_name),
-                "FLUTTER_DRIVE_ANDROID_PACKAGE": ctx.attr.package_name or ctx.attr.app[RdfApkInfo].application_id,
+                "FLUTTER_DRIVE_ANDROID_PACKAGE": ctx.attr.package_name or app[RdfApkInfo].application_id,
             },
             files = [apk, ctx.file._android_emulator, ctx.file._android_adb],
             transitive = ctx.files._android_runtime_all_files,
@@ -79,7 +108,7 @@ def _drive_device(ctx, workspace_name):
         fail((
             "%s: attribute `app` (%s) is neither an Android app (the `<name>_apk` of a `flutter_android_app`) nor an " +
             "iOS simulator app (an `.ipa` from `ios_sim_debug_app`)."
-        ) % (ctx.label, ctx.attr.app.label))
+        ) % (ctx.label, app.label))
     bundle_id = ctx.attr.bundle_id or ctx.attr.package_name
     ios_env = {"FLUTTER_DRIVE_IOS_APP": runfiles_path(ipa, workspace_name)}
     if bundle_id:
@@ -322,69 +351,91 @@ def _default_android_runtime(ios):
     """
     return None if ios else Label("@flutter_android_headless_runtime//:all_files")
 
+_DRIVE_TEST_ATTRS = {
+    "app": attr.label(
+        allow_files = True,
+        doc = "Required app target under test: an Android app (the `<name>_apk` of a debug `flutter_android_app` of the pin) or " +
+              "an iOS simulator app (`.ipa` from `ios_sim_debug_app`); fails analysis when invalid.",
+    ),
+    "bundle_id": attr.string(
+        doc = "Bundle identifier of an iOS simulator `app`; defaults to the app's bundle id or `package_name`.",
+    ),
+    "data": attr.label_list(
+        allow_files = True,
+        doc = "Additional runtime files staged into the host driver's runfiles; defaults to `[]`.",
+    ),
+    "deps": attr.label_list(
+        providers = [DartInfo],
+        aspects = [LAYERING_CHECK_ASPECT],
+        doc = "Dart library dependencies (from the pinned pub lock) when `driver` is a `.dart` script.",
+    ),
+    "driver": attr.label(
+        allow_files = True,
+        cfg = "exec",
+        doc = "Required host driver: a `.dart` script or an executable target (`dart_binary`) reading " +
+              "`VM_SERVICE_URL`; fails analysis when omitted.",
+    ),
+    "env": attr.string_dict(
+        doc = "Extra environment variables passed to the test (`$(rlocationpath ...)` expanded over `data`).",
+    ),
+    "ios": attr.bool(
+        doc = "Internal flag set by the macro when `app` is an iOS simulator target; defaults to `False`.",
+    ),
+    "package_name": attr.string(
+        doc = "Android application ID of `app` (for example `com.example.myapp`); required on Android.",
+    ),
+    "srcs": attr.label_list(
+        allow_files = [".dart"],
+        doc = "Extra `.dart` helper sources imported by a `.dart` script `driver`; defaults to `[]`.",
+    ),
+    "_tool": attr.label(
+        default = Label("//flutter/private/tools:flutter_drive_runner"),
+        executable = True,
+        cfg = "exec",
+        doc = "Launcher binary (`//flutter/private/tools:flutter_drive_runner`) for emulator or simulator.",
+    ),
+    "_android_emulator": attr.label(
+        default = _default_android_emulator,
+        allow_single_file = True,
+        doc = "Pinned Android `emulator` binary (`None` on iOS); defaults to the headless Android runtime.",
+    ),
+    "_android_adb": attr.label(
+        default = _default_android_adb,
+        allow_single_file = True,
+        doc = "Pinned `adb` binary (`None` on iOS); defaults to the headless Android runtime `adb` label.",
+    ),
+    "_android_runtime_all_files": attr.label(
+        default = _default_android_runtime,
+        doc = "All files of the pinned headless Android runtime (`None` on iOS); defaults to `:all_files`.",
+    ),
+} | LAYERING_CHECK_ATTRS
+
 _flutter_drive_test = rule(
     implementation = _flutter_drive_test_impl,
-    attrs = {
-        "app": attr.label(
-            allow_files = True,
-            doc = "Required app target under test: an Android app (the `<name>_apk` of a debug `flutter_android_app` of the pin) or " +
-                  "an iOS simulator app (`.ipa` from `ios_sim_debug_app`); fails analysis when invalid.",
-        ),
-        "bundle_id": attr.string(
-            doc = "Bundle identifier of an iOS simulator `app`; defaults to the app's bundle id or `package_name`.",
-        ),
-        "data": attr.label_list(
-            allow_files = True,
-            doc = "Additional runtime files staged into the host driver's runfiles; defaults to `[]`.",
-        ),
-        "deps": attr.label_list(
-            providers = [DartInfo],
-            aspects = [LAYERING_CHECK_ASPECT],
-            doc = "Dart library dependencies (from the pinned pub lock) when `driver` is a `.dart` script.",
-        ),
-        "driver": attr.label(
-            allow_files = True,
-            cfg = "exec",
-            doc = "Required host driver: a `.dart` script or an executable target (`dart_binary`) reading " +
-                  "`VM_SERVICE_URL`; fails analysis when omitted.",
-        ),
-        "env": attr.string_dict(
-            doc = "Extra environment variables passed to the test (`$(rlocationpath ...)` expanded over `data`).",
-        ),
-        "ios": attr.bool(
-            doc = "Internal flag set by the macro when `app` is an iOS simulator target; defaults to `False`.",
-        ),
-        "package_name": attr.string(
-            doc = "Android application ID of `app` (for example `com.example.myapp`); required on Android.",
-        ),
-        "srcs": attr.label_list(
-            allow_files = [".dart"],
-            doc = "Extra `.dart` helper sources imported by a `.dart` script `driver`; defaults to `[]`.",
-        ),
-        "_tool": attr.label(
-            default = Label("//flutter/private/tools:flutter_drive_runner"),
-            executable = True,
-            cfg = "exec",
-            doc = "Launcher binary (`//flutter/private/tools:flutter_drive_runner`) for emulator or simulator.",
-        ),
-        "_android_emulator": attr.label(
-            default = _default_android_emulator,
-            allow_single_file = True,
-            doc = "Pinned Android `emulator` binary (`None` on iOS); defaults to the headless Android runtime.",
-        ),
-        "_android_adb": attr.label(
-            default = _default_android_adb,
-            allow_single_file = True,
-            doc = "Pinned `adb` binary (`None` on iOS); defaults to the headless Android runtime `adb` label.",
-        ),
-        "_android_runtime_all_files": attr.label(
-            default = _default_android_runtime,
-            doc = "All files of the pinned headless Android runtime (`None` on iOS); defaults to `:all_files`.",
-        ),
-    } | LAYERING_CHECK_ATTRS,
+    attrs = _DRIVE_TEST_ATTRS,
     toolchains = [_EXEC_TOOLS_TOOLCHAIN],
     test = True,
     doc = "Runs a host Dart driver against a debug app on the Android emulator or the iOS simulator.",
+)
+
+# The iOS leg: the same test, with `app` built as an `.app` directory. A rule of its
+# own so that an Android test reads no Apple build setting.
+_flutter_drive_ios_test = rule(
+    implementation = _flutter_drive_test_impl,
+    attrs = _DRIVE_TEST_ATTRS | {
+        "app": attr.label(
+            allow_files = True,
+            cfg = _ios_app_directory_transition,
+            doc = "Required app target under test: an iOS simulator app (`ios_sim_debug_app`), built as an `.app` directory.",
+        ),
+        "_allowlist_function_transition": attr.label(
+            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+            doc = "Allowlist for the function transition on `app`.",
+        ),
+    },
+    toolchains = [_EXEC_TOOLS_TOOLCHAIN],
+    test = True,
+    doc = "Runs a host Dart driver against a debug app on the iOS simulator.",
 )
 
 _NON_IOS_WORDS = (
@@ -595,7 +646,7 @@ def flutter_drive_test(
             kwargs.setdefault("timeout", "eternal")
         if resolved_bundle_id and not kwargs.get("bundle_id"):
             kwargs["bundle_id"] = resolved_bundle_id
-    _flutter_drive_test(
+    (_flutter_drive_ios_test if ios else _flutter_drive_test)(
         name = name,
         app = app,
         driver = driver,

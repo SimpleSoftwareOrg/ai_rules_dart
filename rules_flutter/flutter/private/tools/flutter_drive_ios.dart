@@ -1,9 +1,10 @@
 /// iOS simulator leg of `flutter_drive_test`.
 ///
 /// Boots (or reuses) a simulator the way `flutter_integration_test` does,
-/// installs the debug `.ipa`, launches it and reads the app's Dart VM service
-/// URI from the launch console or, started before the launch, the simulator's
-/// unified log (whichever announces it first). The simulator shares the host's
+/// installs the debug app (an `.app` directory, staged as a writable clone, or
+/// an `.ipa`), launches it and reads the app's Dart VM service URI from the
+/// launch console or, started before the launch, the simulator's unified log
+/// (whichever announces it first). The simulator shares the host's
 /// loopback, so the URI is usable as printed. The driver runs on the host with that URI and
 /// the test's exit status is the driver's. The app is terminated and a
 /// simulator this run booted is shut down however the run ends; a timeout
@@ -331,7 +332,12 @@ class IosDriveSession {
   }
 
   String _resolveApp() {
-    if (Directory(config.app).existsSync()) return config.app;
+    if (Directory(config.app).existsSync()) {
+      return stageAppDirectory(
+        config.app,
+        Directory('$scratchPath/app')..createSync(recursive: true),
+      );
+    }
     if (!File(config.app).existsSync()) {
       throw StateError('iOS simulator app not found at "${config.app}".');
     }

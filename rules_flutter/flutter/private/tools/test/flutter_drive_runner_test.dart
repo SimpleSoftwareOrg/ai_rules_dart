@@ -133,6 +133,7 @@ void main() {
   _registerConfigTests();
   _registerIosBootTest();
   _registerIosReuseTest();
+  _registerIosStagingTest();
   _registerIosSlowTerminateTest();
   _registerIosDiscoveryTests();
 }
@@ -728,5 +729,66 @@ void runDriveTests() {
       contains('timed out after 9s during step "emulator boot"'),
     );
     await fakes.expectCleanup(forwarded: false);
+  });
+}
+
+void _registerIosStagingTest() {
+  test('iOS drive installs a writable clone of a read-only app directory', () async {
+    final Directory tmp = Directory.systemTemp.createTempSync('ios_stage_');
+    final Directory app = _writeFakeAppBundle(tmp, 'com.example.staged');
+    Process.runSync('/bin/chmod', <String>['-R', 'a-w', app.path]);
+    addTearDown(() {
+      Process.runSync('/bin/chmod', <String>['-R', 'u+w', tmp.path]);
+      tmp.deleteSync(recursive: true);
+    });
+    final spawner = _StubSpawner(
+      (cmd) => cmd.contains('list')
+          ? _simListJson(udid: 'SIM-STAGE', state: 'Booted')
+          : '',
+    );
+    final cfg = IosDriveConfig(
+      app: app.path,
+      bundleId: '',
+      driver: (executable: '/bin/driver', args: const <String>[]),
+      tmp: tmp.path,
+    );
+    final session = IosDriveSession(
+      cfg,
+      spawner: spawner,
+      consoleStarter: (_, _) async => ConsoleProcess(
+        stdout: Stream<List<int>>.value(
+          utf8.encode(
+            'flutter: The Dart VM service is listening on http://127.0.0.1:50123/tok=/\n',
+          ),
+        ),
+        stderr: const Stream<List<int>>.empty(),
+        exitCode: Completer<int>().future,
+        kill: () {},
+      ),
+    );
+    String? staged;
+    bool? writable;
+    String? plist;
+    final int status = await runIosDrive(
+      cfg,
+      session: session,
+      runDriver: (_, _, _) async {
+        staged = spawner.calls.firstWhere((c) => c.contains('install')).last;
+        final String path = '$staged/Info.plist';
+        writable = (FileStat.statSync(path).mode & 128) != 0;
+        plist = File(path).readAsStringSync();
+        return 0;
+      },
+    );
+    expect(status, 0);
+    expect(staged, isNot(app.path));
+    expect(writable, isTrue);
+    expect(plist, contains('com.example.staged'));
+    expect(
+      spawner.calls.any(
+        (c) => c.contains('terminate') && c.contains('com.example.staged'),
+      ),
+      isTrue,
+    );
   });
 }

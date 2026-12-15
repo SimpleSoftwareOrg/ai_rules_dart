@@ -1,6 +1,7 @@
 """Analysis tests for `flutter_drive_test`: its shape, its required inputs, its tags and the iOS leg."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter:android.bzl", "flutter_drive_test")
 load(
     "//flutter:ios.bzl",
@@ -37,7 +38,7 @@ _app_stub = rule(
 )
 
 def _ios_app_stub_impl(ctx):
-    """Stands in for `ios_sim_debug_app`: one `.ipa` in `DefaultInfo`.
+    """Stands in for an `ios_application`: one `.ipa`, or an `.app` directory as rules_apple's tree outputs make.
 
     Args:
         ctx: The rule context.
@@ -45,13 +46,23 @@ def _ios_app_stub_impl(ctx):
     Returns:
         The provider list for the stub iOS simulator app.
     """
-    ipa = ctx.actions.declare_file(ctx.label.name + ".ipa")
-    ctx.actions.write(ipa, "")
-    return [DefaultInfo(files = depset([ipa]))]
+    if ctx.attr._tree_outputs[BuildSettingInfo].value:
+        app = ctx.actions.declare_directory(ctx.label.name + ".app")
+        ctx.actions.run_shell(outputs = [app], command = "mkdir -p \"$1\"", arguments = [app.path])
+    else:
+        app = ctx.actions.declare_file(ctx.label.name + ".ipa")
+        ctx.actions.write(app, "")
+    return [DefaultInfo(files = depset([app]))]
 
 _ios_app_stub = rule(
     implementation = _ios_app_stub_impl,
-    doc = "A target with one `.ipa`, standing in for an iOS simulator app.",
+    attrs = {
+        "_tree_outputs": attr.label(
+            default = "@rules_apple//apple/build_settings:use_tree_artifacts_outputs",
+            doc = "rules_apple's setting for `.app` directories instead of `.ipa` files.",
+        ),
+    },
+    doc = "A target with one `.ipa` or `.app` directory, standing in for an iOS simulator app.",
 )
 
 def _not_android_impl(ctx):
@@ -143,7 +154,8 @@ def _ios_shape_test_impl(ctx):
     info = target[DefaultInfo]
     asserts.equals(env, ctx.attr.name_of_test, info.files_to_run.executable.basename)
     paths = [f.short_path for f in info.default_runfiles.files.to_list()]
-    asserts.true(env, [p for p in paths if p.endswith("_ios_app_stub.ipa")], "app .ipa missing from runfiles")
+    asserts.true(env, [p for p in paths if p.endswith("_ios_app_stub.app")], "app directory missing from runfiles (the iOS test asks for an .app directory)")
+    asserts.false(env, [p for p in paths if p.endswith(".ipa")], "an .ipa in the runfiles of the iOS test")
     for suffix in ctx.attr.expected_driver_suffixes:
         asserts.true(env, [p for p in paths if p.endswith(suffix)], "driver %s missing from runfiles" % suffix)
     asserts.true(env, [p for p in paths if p.endswith("/flutter_drive_runner")], "runner missing from runfiles")
