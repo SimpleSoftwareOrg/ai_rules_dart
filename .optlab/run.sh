@@ -10,7 +10,11 @@ source "$L/setup.sh"; source "$L/sides.sh"
 sudo fallocate -l 8G /extra.swap && sudo chmod 600 /extra.swap && sudo mkswap /extra.swap > /dev/null && sudo swapon /extra.swap
 SECTION_LIMIT=1200
 
-check() { for f in aotflags.py l8time.py; do python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$L/$f"; done; }
+check() {
+  for f in aotflags.py l8time.py; do python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$L/$f"; done
+  # The builds run in $BASE: give it the lab's timing patch of L8 (prints only; the outputs stay as they are).
+  local J=rules_flutter/flutter/private/android_model/tools/Release.java; cp "$HEAD/$J" "$BASE/$J"; grep -c "lab-l8" "$BASE/$J"
+}
 params() { # WORKSPACE NAME: build its release app, keep R8's parameter file as /tmp/NAME.tpl and the exec root as /tmp/exec-NAME
   cd "$BASE/rules_flutter/e2e/$1"; local t=$SECONDS
   last 3 bazel build -c opt --materialize_param_files --profile="$O/$2.json.gz" "$3" @android_model//:tool_deploy.jar
