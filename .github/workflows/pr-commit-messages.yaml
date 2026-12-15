@@ -20,7 +20,8 @@ jobs:
     # this required check of 80 seconds waited 11 to 21 minutes (2026-12-12).
     runs-on: ubuntu-22.04
     concurrency:
-      group: rb-misc-commits
+      # The short jobs that decide or report share one slot with the conclusions (runner-slots.json gives CI the rest).
+      group: rb-tiny-conclusion
       queue: max
     timeout-minutes: 15
     steps:

@@ -25,7 +25,8 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     concurrency:
-      group: rb-misc-perf
+      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
+      group: rb-full
       queue: max
     timeout-minutes: 300
     steps:

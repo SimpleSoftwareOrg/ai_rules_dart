@@ -42,7 +42,8 @@ jobs:
     # macOS, which has a queue of its own, started jobs within 2 min.
     runs-on: ${{ inputs.runs_on == 'hosted-macos' && 'macos-26' || 'ubuntu-latest' }}
     concurrency:
-      group: rb-agent-review
+      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
+      group: rb-full
       queue: max
     timeout-minutes: 90
     permissions:

@@ -51,7 +51,8 @@ jobs:
   route:
     runs-on: ubuntu-slim
     concurrency:
-      group: rb-tiny-route
+      # The short jobs that decide or report share one slot with the conclusions (runner-slots.json gives CI the rest).
+      group: rb-tiny-conclusion
       queue: max
     timeout-minutes: 2
     # To read the run's creation time and the jobs of active runs (the caller's route job must
