@@ -1437,8 +1437,10 @@ typedef _AotPlan = ({
 });
 
 /// Whether the compile delegates to `dart compile` with a fresh temporary
-/// HOME directory: on non-ELF targets (e.g. native macOS Mach-O executables or
-/// Windows) or jit-snapshot fallback on Windows. Cross-compilation targets are
+/// HOME directory: for an executable with a non-ELF runtime (native macOS
+/// Mach-O or Windows PE executables) or the jit-snapshot fallback. An
+/// `aot-snapshot` is an ELF (or, on macOS, a Mach-O dylib) that `gen_snapshot`
+/// writes on every host, Windows included. Cross-compilation targets are
 /// always ELF and never delegate to `dartdev`.
 bool _aotDelegatesToDartCompile({
   required String dart,
@@ -1448,8 +1450,9 @@ bool _aotDelegatesToDartCompile({
 }) =>
     !isCross &&
     (mode == 'jit-snapshot' ||
-        dart.endsWith('.exe') ||
-        (mode == 'exe' && !_isElfFile(File(targetDartaotruntime))));
+        (mode == 'exe' &&
+            (dart.endsWith('.exe') ||
+                !_isElfFile(File(targetDartaotruntime)))));
 
 /// Compiles through `dart compile` instead of driving `gen_snapshot` directly
 /// (see [_aotDelegatesToDartCompile]), exiting when the compile fails.

@@ -178,6 +178,41 @@ E
     --prep-a "bash $W/edit.sh $W/la" --prep-b "bash $W/edit.sh $W/lb" --a "cd $W/la && bazel test //..." --b "cd $W/lb && bazel test //..."
   for v in a b; do (cd "$W/l$v" && bazel shutdown); done
 }
+winaot() { # Windows: an aot-snapshot through `dart compile` (A, main) or straight through gen_snapshot as on Linux (B); tools from source on both sides
+  . "$W/ids"; local v R d
+  for v in a b; do d="$W/w$v"; [ $v = a ] && R="$BASE" || R="$HEAD"
+    qd "$d"
+    python3 - "$d/MODULE.bazel" "$(nat "$R/rules_dart")" <<'P'
+import re, sys
+p, path = sys.argv[1], sys.argv[2]; s = open(p).read()
+s = re.sub(r'archive_override\(.*?\n\)\n', 'local_path_override(module_name = "ai_rules_dart", path = "%s")\n' % path, s, flags=re.S)
+open(p, "w").write(s)
+P
+    printf 'dart_binary(name = "tool", main = "bin/main.dart", compile_mode = "aot-snapshot", deps = [":greeter"])\n' >>"$d/BUILD.bazel"
+    printf 'common --repo_env=RULES_DART_TOOLS=source\n' >>"$d/.bazelrc"
+    grep -n 'override' "$d/MODULE.bazel"
+  done
+  for v in b a; do (cd "$W/w$v" && full "winaot-fill-$v" bazel build //... --profile="$(nat "$OUT/winaot-fill-$v.gz")"); python3 "$P" "$OUT/winaot-fill-$v.gz" 8 | sed -n '/critical path/,/categories/p' | head -10
+    python3 - "$OUT/winaot-fill-$v.gz" <<'P'
+import gzip, json, sys, collections
+ev = json.load(gzip.open(sys.argv[1]))["traceEvents"]; c = collections.defaultdict(list)
+for e in ev:
+    if e.get("ph") == "X" and e.get("cat") == "action processing" and e["name"].startswith("Compiling Dart"):
+        c[" ".join(e["name"].split()[:3])].append(e["dur"] / 1e6)
+for k, x in sorted(c.items()): print(f"   {k}: {len(x)} actions, {sum(x):.2f} s, max {max(x):.2f} s")
+P
+  done
+  apart "$W/wa" "$W/wb"
+  cat >"$W/wedit.sh" <<'E'
+f="$1/lib/greeter.dart"; if grep -q Hello "$f"; then echo "String greet(String name) => 'Hi, \$name!';" >"$f"; else echo "String greet(String name) => 'Hello, \$name!';" >"$f"; fi
+E
+  ab --name "Windows: body edit, then an aot-snapshot dart_binary; A through dart compile (main), B straight through gen_snapshot" --pairs 10 --warmup 1 \
+    --prep-a "bash $W/wedit.sh $W/wa" --prep-b "bash $W/wedit.sh $W/wb" --a "cd $W/wa && bazel build //:tool" --b "cd $W/wb && bazel build //:tool"
+  for v in a b; do (cd "$W/w$v" && bazel run //:tool >"$OUT/winaot-run-$v.txt" 2>/dev/null; bazel test //... --test_output=errors >"$OUT/winaot-test-$v.log" 2>&1 && echo "tests $v: green" || bad "winaot tests $v"; ls -l bazel-bin/tool* 2>/dev/null | head -3); done
+  mkdir -p "$SCR/wr-a" "$SCR/wr-b"; cp "$OUT/winaot-run-a.txt" "$SCR/wr-a/out"; cp "$OUT/winaot-run-b.txt" "$SCR/wr-b/out"; cat "$OUT/winaot-run-b.txt"
+  same "$SCR/wr-a" "$SCR/wr-b" "what the aot-snapshot tool prints"
+  for v in a b; do (cd "$W/w$v" && bazel shutdown); done
+}
 flutter_linux() { flutter_flow linux; }
 flutter_windows() { flutter_flow windows; }
 smoke_() { python3 -m py_compile "$P"; bash -n "$HEAD/.optlab/run.sh"; platform; }
@@ -186,5 +221,6 @@ case "$MODE" in
   linux) section dart dart_flow; section flutter flutter_linux ;;
   windows-dart) section dart dart_flow; section links links ;;
   windows-flutter) section flutter flutter_windows ;;
+  windows-aot) section winaot winaot ;;
 esac
 finish
