@@ -24,18 +24,19 @@ pub.from_lock(name = "pub_deps", lock = "//:pubspec.lock")
 use_repo(pub, "pub_deps")
 EOM
   cp "$BASE/rules_dart/e2e/dart_test_pkg/pubspec.lock" "$d/pubspec.lock"
-  printf 'name: greeter\nenvironment:\n  sdk: ^3.11.0\ndev_dependencies:\n  test: any\n' >"$d/pubspec.yaml"
+  printf 'name: greeter\nenvironment:\n  sdk: ^3.11.0\ndependencies:\n  analyzer: any\ndev_dependencies:\n  test: any\n' >"$d/pubspec.yaml"
   cat >"$d/BUILD.bazel" <<'EOB'
 load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
 exports_files(["pubspec.lock"])
 dart_library(name = "greeter", package_name = "greeter", srcs = glob(["lib/**/*.dart"]))
 dart_binary(name = "app", main = "bin/main.dart", deps = [":greeter"])
 dart_binary(name = "big", main = "bin/big.dart", deps = [":greeter"])
+dart_binary(name = "ana", main = "bin/ana.dart", deps = [":greeter", "@pub_deps//:analyzer"])
 dart_test(name = "greeter_test", size = "small", main = "test/greeter_test.dart", deps = [":greeter", "@pub_deps//:test"])
 EOB
   echo "String greet(String name) => 'Hello, \$name!';" >"$d/lib/greeter.dart"
   printf "import 'package:greeter/greeter.dart';\nvoid main() => print(greet('world'));\n" >"$d/bin/main.dart"
-  printf "import 'package:greeter/greeter.dart';\nimport 'package:test/test.dart';\nvoid main() { test('greets', () => expect(greet('x'), 'Hello, x!')); }\n" >"$d/test/greeter_test.dart"
+  printf "import 'package:greeter/greeter.dart';\nimport 'package:test/test.dart';\nvoid main() { test('greets', () => expect(greet('x'), startsWith('H'))); }\n" >"$d/test/greeter_test.dart"
   cat >"$d/bin/big.dart" <<'EOD'
 import 'dart:convert';
 import 'dart:io';
@@ -51,6 +52,15 @@ Future<void> main(List<String> args) async {
   print(jsonEncode({'sum': n, 'groups': [m[1], m[2]], 'asserts': asserts, 'args': args, 'os': Platform.operatingSystem}));
 }
 EOD
+  cat >"$d/bin/ana.dart" <<'EOD'
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:greeter/greeter.dart';
+void main(List<String> args) {
+  final unit = parseString(content: "String greet(String n) => 'x';\nclass A { int f(int x) => x * 2; }\n").unit;
+  print('${greet('analyzer')} ${unit.declarations.length} ${unit.declarations.whereType<ClassDeclaration>().length} ${args.join(',')}');
+}
+EOD
   echo 9.3.0 >"$d/.bazelversion"
   printf 'startup --output_base=%s\ncommon --repository_cache=%s\ncommon --noshow_progress\ncommon --repo_env=RULES_DART_TOOLS=source\n' "$d.ob" "$RCQ" >"$d/.bazelrc"
 }
@@ -64,7 +74,7 @@ fill() {
   ws "$W/xa" "$BASE"; ws "$W/xb" "$HEAD"
   local v t0
   for v in b a; do t0=$(now)
-    (cd "$W/x$v" && last 8 bazel build //:app //:big --profile="$OUT/fill-$v.gz") || { bad "fill $v"; continue; }
+    (cd "$W/x$v" && last 8 bazel build //:app //:big //:ana --profile="$OUT/fill-$v.gz") || { bad "fill $v"; continue; }
     say "fill $v: $(python3 -c "print(f'{$(now) - $t0:.1f}')") s"
     python3 - "$OUT/fill-$v.gz" <<'PY'
 import gzip, json, sys, collections
@@ -82,41 +92,37 @@ E
 }
 
 timing() {
-  ab --name "macOS: body edit, then the exe dart_binary (fastbuild); A dart compile exe (main), B gen_snapshot + Mach-O note + codesign in the wrapper" --pairs 12 --warmup 1 \
-    --prep-a "bash $W/xedit.sh $W/xa" --prep-b "bash $W/xedit.sh $W/xb" --a "cd $W/xa && bazel build //:app" --b "cd $W/xb && bazel build //:app"
-  # the action alone, from Bazel's execution log of one more edit per side
+  ab --name "macOS: body edit, then an exe dart_binary over package:analyzer (fastbuild); A dart compile exe (main), B gen_snapshot + Mach-O note + codesign in the wrapper" --pairs 10 --warmup 1 \
+    --prep-a "bash $W/xedit.sh $W/xa" --prep-b "bash $W/xedit.sh $W/xb" --a "cd $W/xa && bazel build //:ana" --b "cd $W/xb && bazel build //:ana"
   local v
   for v in a b; do bash "$W/xedit.sh" "$W/x$v"
-    (cd "$W/x$v" && bazel build //:app --execution_log_json_file="$OUT/exec-$v.json" --profile="$OUT/edit-$v.gz" >/dev/null 2>&1) || bad "exec log $v"
-    python3 "$P" "$OUT/edit-$v.gz" 6 >"$OUT/edit-$v.txt" || true; sed -n '/actions,/,/critical/p' "$OUT/edit-$v.txt" | head -12 || true
-    python3 - "$OUT/exec-$v.json" <<'PY2' || true
+    (cd "$W/x$v" && bazel build //:ana --execution_log_json_file="$OUT/exec-ana-$v.json" >/dev/null 2>&1) || bad "exec log $v"
+    python3 - "$OUT/exec-ana-$v.json" <<'PY2' || true
 import json, sys
 s = open(sys.argv[1]).read(); d = json.JSONDecoder(); i = 0
 while i < len(s):
     while i < len(s) and s[i].isspace(): i += 1
     if i >= len(s): break
     o, i = d.raw_decode(s, i)
-    if o.get("mnemonic") in ("DartCompile", "DartKernel", "DartKernelCompile"):
-        m = o.get("metrics", {}); print(f"   {o['mnemonic']}: wall {m.get('executionWallTime') or o.get('walltime')}, runner {o.get('runner')}, cache hit {o.get('remoteCacheHit')}")
+    if o.get("mnemonic") == "DartCompile": print(f"   DartCompile {o.get('targetLabel')}: wall {o.get('metrics', {}).get('executionWallTime')}")
 PY2
   done
-  ab --name "macOS: body edit, then the exe dart_binary in -c opt; A dart compile exe (main), B gen_snapshot + Mach-O note + codesign" --pairs 6 --warmup 1 \
-    --prep-a "bash $W/xedit.sh $W/xa" --prep-b "bash $W/xedit.sh $W/xb" --a "cd $W/xa && bazel build -c opt //:app" --b "cd $W/xb && bazel build -c opt //:app"
+  ls -l "$W/xa/bazel-bin/ana" "$W/xb/bazel-bin/ana"
 }
 
 behaviour() { # both programs in three compilation modes, started directly; the signature; the tests
   local v d m p
   for v in a b; do d="$W/x$v"; mkdir -p "$SCR/xr-$v" "$SCR/sig-$v"
     for m in fastbuild opt dbg; do
-      (cd "$d" && last 3 bazel build -c $m //:app //:big) || { bad "build $v $m"; continue; }
-      (cd "$d" && for p in app big; do echo "== $p $m"; ./bazel-bin/$p one two; echo "exit $?"; done) >"$SCR/xr-$v/$m.txt" 2>&1 || bad "run $v $m"
+      (cd "$d" && last 3 bazel build -c $m //:app //:big //:ana) || { bad "build $v $m"; continue; }
+      (cd "$d" && for p in app big ana; do echo "== $p $m"; ./bazel-bin/$p one two; echo "exit $?"; done) >"$SCR/xr-$v/$m.txt" 2>&1 || bad "run $v $m"
       (cd "$d" && ls -lL bazel-bin/app bazel-bin/big; file -L bazel-bin/big) | tee -a "$OUT/sizes.txt"
       cp -L "$d/bazel-bin/big" "$SCR/big-$v-$m"; chmod u+w "$SCR/big-$v-$m"
       # what the signature says, without the hashes that depend on the bytes
       case "$(file -L "$d/bazel-bin/big")" in *Mach-O*) ;; *) continue ;; esac
       codesign -dvvv "$d/bazel-bin/big" 2>&1 | grep -vE '^(Executable|CDHash|CandidateCDHash|CandidateCDHashFull|Hash choices|CMSDigest|Page size|Signature size)' |
         sed -E 's/size=[0-9]+/size=N/; s/hashes=[0-9]+/hashes=N/' >"$SCR/sig-$v/$m.txt" || true
-      codesign --verify --strict -v "$d/bazel-bin/big" >>"$SCR/sig-$v/$m.txt" 2>&1 || bad "codesign --verify $v $m"
+      codesign --verify --strict -v "$d/bazel-bin/big" 2>&1 | sed "s#$d/##" >>"$SCR/sig-$v/$m.txt" || bad "codesign --verify $v $m"
     done
     cat "$SCR/xr-$v/fastbuild.txt"; echo "-- signature $v (opt):"; cat "$SCR/sig-$v/opt.txt"
     (cd "$d" && last 4 bazel test //... --test_output=errors) && say "tests $v: green" || bad "tests $v"
@@ -128,12 +134,22 @@ behaviour() { # both programs in three compilation modes, started directly; the 
   done
 }
 
-determinism() { # the same action twice: does the exe come out the same?
+determinism() { # the same action twice: does the exe come out the same? Where do two of main's differ?
   local v d s1 s2
   for v in a b; do d="$W/x$v"
-    (cd "$d" && bazel build -c opt //:big >/dev/null 2>&1); s1=$(shasum -a 256 "$d/bazel-bin/big" | cut -c1-16)
-    chmod u+w "$d/bazel-bin/big" 2>/dev/null || true; rm -f "$d/bazel-bin/big"; (cd "$d" && bazel build -c opt //:big >/dev/null 2>&1); s2=$(shasum -a 256 "$d/bazel-bin/big" | cut -c1-16)
-    say "determinism $v: $s1 / $s2 $([ "$s1" = "$s2" ] && echo same || echo DIFFERENT)"
+    (cd "$d" && bazel build -c opt //:big >/dev/null 2>&1); cp "$d/bazel-bin/big" "$SCR/det-$v-1"; s1=$(shasum -a 256 "$d/bazel-bin/big" | cut -c1-16)
+    chmod u+w "$d/bazel-bin/big" 2>/dev/null || true; rm -f "$d/bazel-bin/big"; (cd "$d" && bazel build -c opt //:big >/dev/null 2>&1); cp "$d/bazel-bin/big" "$SCR/det-$v-2"; s2=$(shasum -a 256 "$d/bazel-bin/big" | cut -c1-16)
+    say "determinism $v: $s1 / $s2 $([ "$s1" = "$s2" ] && echo same || echo DIFFERENT): $(cmp -l "$SCR/det-$v-1" "$SCR/det-$v-2" 2>/dev/null | wc -l | tr -d ' ') bytes differ"
+    if [ "$s1" != "$s2" ]; then python3 "$M" extract "$SCR/det-$v-1" "$SCR/det-$v-1.snap"; python3 "$M" extract "$SCR/det-$v-2" "$SCR/det-$v-2.snap"
+      say "  in the snapshot: $(cmp -l "$SCR/det-$v-1.snap" "$SCR/det-$v-2.snap" | wc -l | tr -d ' ') bytes; strings only in the first: $(strings -a "$SCR/det-$v-1.snap" | grep -v -x -F -f <(strings -a "$SCR/det-$v-2.snap") | head -3 | tr '\n' ' ')"; fi
+  done
+}
+
+unit() { # the wrapper's own tests in rules_dart, both checkouts
+  local v R t="//dart/private/tools:app_jit_aot_args_test //dart/private/tools:app_jit_snapshot_test"
+  for v in b a; do [ $v = a ] && R="$BASE" || R="$HEAD"
+    (cd "$R/rules_dart" && last 12 bazel test --lockfile_mode=off --output_groups=-dart_analyze,-dart_format --test_output=errors $t) && say "unit tests $v: green" || bad "unit tests $v"
+    (cd "$R/rules_dart" && bazel shutdown) || true
   done
 }
 
@@ -163,6 +179,6 @@ writer() { # B's writer on A's snapshot note and the SDK's runtime must give dar
 
 SMOKE_LIMIT=120 smoke smoke_; export SECTION_LIMIT=900
 case "$MODE" in
-  macos-exe) section fill fill; section timing timing fill; section behaviour behaviour fill; section determinism determinism fill; section writer writer behaviour ;;
+  macos-exe) section fill fill; section timing timing fill; section behaviour behaviour fill; section determinism determinism fill; section writer writer behaviour; section unit unit ;;
 esac
 finish

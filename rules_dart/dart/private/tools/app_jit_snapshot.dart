@@ -1639,7 +1639,8 @@ int _runAotDirect(_AotPlan plan) {
     // symbol): beside the output it is the same in every build.
     final String elfPath = plan.mode == 'aot-snapshot'
         ? plan.outputPath
-        : plan.mode == 'exe' && _isMachOExeRuntime(File(plan.targetDartaotruntime))
+        : plan.mode == 'exe' &&
+              _isMachOExeRuntime(File(plan.targetDartaotruntime))
         ? '${plan.outputPath}.snapshot.dylib'
         : '${tmpDir.path}/snapshot.elf';
     final int gsExitCode = _snapshotElfAndLink(
@@ -1926,16 +1927,11 @@ int writeAppAotMachOExe({
   int moved(int offset) => offset >= linkeditOffset ? offset + shift : offset;
 
   final head = BytesBuilder(copy: false);
-  final int reservedSize = src.getUint32(
-    layout.reservedAt + 4,
-    Endian.little,
-  );
+  final int reservedSize = src.getUint32(layout.reservedAt + 4, Endian.little);
   final header = Uint8List.fromList(rt.sublist(0, 32));
-  ByteData.sublistView(header).setUint32(
-    20,
-    layout.headersSize - 32 - reservedSize + 40,
-    Endian.little,
-  );
+  ByteData.sublistView(
+    header,
+  ).setUint32(20, layout.headersSize - 32 - reservedSize + 40, Endian.little);
   head.add(header);
   var at = 32;
   while (at < layout.headersSize) {
