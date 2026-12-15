@@ -2745,10 +2745,12 @@ jobs:
         working-directory: rules_dart/e2e/run_home
         run: ./run_home_test.sh
       # Bazel takes the highest version of a module that anybody asks for, so a project can get the last
-      # rules_flutter release with a newer rules_dart. This builds that pair: the release's archive, its
+      # rules_flutter release with a newer rules_dart. This builds that pair: the newest release that
+      # release_check.sh accepts, at or above .github/version_skew_floor.txt, its archive, its
       # e2e/smoke (`build --nobuild //...`) and e2e/hello_world (its flutter_test targets) from its tag,
       # with this checkout's rules_dart. Red: give the old name an alias, or the change breaks
-      # rules_flutter (rules_flutter/docs/dependencies.md). The script's header has the details.
+      # rules_flutter and raises the floor (rules_flutter/docs/dependencies.md). The script's header
+      # has the details.
       - name: version skew / the last rules_flutter release with this rules_dart
         if: ${{ !cancelled() }}
         working-directory: .
