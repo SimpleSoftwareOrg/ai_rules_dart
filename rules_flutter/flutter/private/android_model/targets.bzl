@@ -51,7 +51,7 @@ load(
     "rdf_zip_part",
 )
 
-_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NoCompress.java", "PageSize.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java"]
+_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NativeApi.java", "NoCompress.java", "PageSize.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java"]
 
 # ABIs the Dart side can build native code for (the AOT library of a profile or release build, FFI
 # libraries, code assets).
@@ -1263,6 +1263,7 @@ def android_model_app(
         abis = None,
         split_per_abi = False,
         native_built_elsewhere = [],
+        native_above_min_sdk = [],
         aars = [],
         manifest_values = {},
         debug_key = None,
@@ -1297,6 +1298,12 @@ def android_model_app(
         (`1000 * <ABI number> + versionCode`).
       native_built_elsewhere: Gradle paths of projects whose CMake or ndk-build library Bazel builds on
         the Dart side (it then arrives with `application`), so the model's record of it is not an error.
+      native_above_min_sdk: file names (`libvendor.so`) of the Dart side's native libraries that may
+        target a higher Android API than the variant's minSdk. Every other library of the Dart side
+        (FFI libraries, package:jni, a plugin's `native_deps`, the libraries of build hooks) whose
+        `.note.android.ident` names a higher API fails the build: it may not load on the older devices
+        the app installs on. Only for a prebuilt library known to load there; a library Bazel or a
+        build hook builds is built for the minSdk instead (see docs/android-model.md).
       aars: AARs made in this build that the app carries: a Flutter module packaged by
         `flutter_android_aar` in a native host app (add-to-app). Each gives its manifest to the merge,
         its classes to the dex and its native libraries and assets to the APK. Maven AARs are not
@@ -1355,6 +1362,9 @@ def android_model_app(
     rdf_version_text = r.rdf_version_text
     rdf_zip_part = r.rdf_zip_part
     write_file = r.write_file
+    for lib in native_above_min_sdk:
+        if "/" in lib or not lib.endswith(".so"):
+            fail("flutter_android_app %s: native_above_min_sdk takes file names of libraries (`libvendor.so`), not `%s`" % (name, lib))
     app_path, p = _app_project(model)
     if variant not in p["variants"]:
         return _unbuildable_app(name, "android_model: %s has no variant `%s` of the app (it has %s). Variants are chosen when pinning: set `variants` of the pin target and run `%s`." % (
@@ -1880,11 +1890,17 @@ def android_model_app(
                 native_debug_symbols = aot and bool(symbols),
             )
             rdf_output_group(name = bundle + "_native", src = ":" + bundle, group = "plugin_native_libs")
+
+            # The Dart side's libraries (built with the NDK's C toolchains or by build hooks, or
+            # prebuilt): each is checked to target at most the app's minSdk, but for the file names
+            # of `native_above_min_sdk`.
             rdf_native_libs(
                 name = bundle + "_native_stripped",
                 srcs = [":" + bundle + "_native"],
                 origins = ["%s (native libraries of the Dart side)" % app_label],
                 abi = abi,
+                min_sdk = min_sdk,
+                above_min_sdk = native_above_min_sdk,
                 strip = hub + "llvm_strip",
                 tool = hub + "tool_once",
                 **symbols
@@ -1899,6 +1915,8 @@ def android_model_app(
                 srcs = [":" + bundle + "_native_dirs"],
                 origins = ["%s (code assets of build hooks)" % app_label],
                 abi = abi,
+                min_sdk = min_sdk,
+                above_min_sdk = native_above_min_sdk,
                 strip = hub + "llvm_strip",
                 tool = hub + "tool_once",
                 **symbols

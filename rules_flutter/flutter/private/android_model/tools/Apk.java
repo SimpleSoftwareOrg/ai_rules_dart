@@ -336,23 +336,43 @@ final class Apk {
     Files.copy(in, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
   }
 
-  /** `strip --strip <llvm-strip> --out out.so library.so`: one library of an app, stripped (see {@link #stripLibrary}). */
+  /**
+   * `strip --strip <llvm-strip> [--min-sdk <api> [--above-min-sdk <file name>]...] --out out.so library.so`:
+   * one library of an app, stripped (see {@link #stripLibrary}). With `--min-sdk`, a library the NDK
+   * built for a higher API fails the build (see {@link NativeApi#problem}), unless its file name is
+   * one of `--above-min-sdk`.
+   */
   static int strip(List<String> args, java.io.PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
     if (a.rest.size() != 1) throw new IllegalArgumentException("strip takes one library, got " + a.rest);
-    stripLibrary(a.one("--strip"), Paths.get(a.rest.get(0)), Paths.get(a.one("--out")), err);
+    Path in = Paths.get(a.rest.get(0));
+    String problem = NativeApi.check(in.toString(), in, minSdk(a), a.all("--above-min-sdk"));
+    if (problem != null) {
+      err.println(problem);
+      return 1;
+    }
+    stripLibrary(a.one("--strip"), in, Paths.get(a.one("--out")), err);
     return 0;
   }
 
+  /** The app's minSdk that the libraries of a command are checked against; 0 for no check. */
+  static int minSdk(AndroidTool.Args a) {
+    String v = a.opt("--min-sdk");
+    return v == null ? 0 : Integer.parseInt(v);
+  }
+
   /**
-   * `nativedir --abi <abi> --strip <llvm-strip> --out part.zip <dir>...`: the native libraries of
-   * directories whose content is known only when it is built (the libraries of build hooks), as one
-   * zip part under `lib/<abi>/`, each checked to be of the ABI and stripped as AGP strips.
+   * `nativedir --abi <abi> --strip <llvm-strip> [--min-sdk <api> [--above-min-sdk <file name>]...] --out part.zip <dir>...`: the native
+   * libraries of directories whose content is known only when it is built (the libraries of build
+   * hooks), as one zip part under `lib/<abi>/`, each checked to be of the ABI (and with `--min-sdk`,
+   * built for at most that API) and stripped as AGP strips.
    */
   static int nativeDir(List<String> args, java.io.PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
     String abi = a.one("--abi");
     String strip = a.one("--strip");
+    int minSdk = minSdk(a);
+    List<String> aboveMinSdk = a.all("--above-min-sdk");
     Path tmp = Files.createTempFile(Paths.get(a.one("--out")).toAbsolutePath().getParent(), "strip", ".so");
     String symbolsOut = a.all("--symbols-out").isEmpty() ? null : a.one("--symbols-out");
     try (ZipWriter z = new ZipWriter(Paths.get(a.one("--out")));
@@ -373,6 +393,11 @@ final class Apk {
             return 1;
           }
           checkElf(entry, f);
+          String problem = NativeApi.check(entry + " (" + f + ")", f, minSdk, aboveMinSdk);
+          if (problem != null) {
+            err.println(problem);
+            return 1;
+          }
           stripLibrary(strip, f, tmp, err);
           z.add(entry, Files.readAllBytes(tmp), STORE, 4);
           if (symbols != null && !addSymbols(symbols, a.one("--objcopy"), a.one("--level"), abi + "/" + f.getFileName(), f, tmp, err)) return 1;
