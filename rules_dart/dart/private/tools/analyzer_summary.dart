@@ -86,6 +86,7 @@ import 'package:rules_dart_worker/worker_tool_fs.dart';
 import 'analysis_baseline.dart';
 import 'analysis_cache.dart';
 import 'analysis_model.dart';
+import 'analysis_plugins.dart';
 import 'analyzed_files.dart';
 import 'analyzer_summary_lints.dart';
 import 'bundle_manifests.dart';
@@ -2188,7 +2189,9 @@ Future<int> _analyze(
   cache.timing?.lap('open');
   var kept = false;
   try {
-    final DriverBasedAnalysisContext context = collection.contexts.single;
+    final DriverBasedAnalysisContext context = collection.contexts.first;
+    DriverBasedAnalysisContext contextFor(String path) =>
+        collection.contexts.length == 1 ? context : collection.contextFor(path);
     final files = AnalyzedFiles(project, context);
     final List<String> candidates =
         knownAnalyzed ??
@@ -2206,6 +2209,17 @@ Future<int> _analyze(
         ), errSink: errSink)) {
       return _failed;
     }
+    final String? pluginWarning = _checkAnalyzerPlugins(
+      project: project,
+      analyzed: analyzed,
+      explicitSources: explicitSources,
+      ignorePlugins: prepared.ignorePlugins,
+      boundedProvider: boundedProvider,
+      errSink: errSink,
+    );
+    if (pluginWarning != null && prepared.fatalPlugins) {
+      return _failed;
+    }
     // Load every library's elements before resolving any: on a new context
     // over 20,000 files that took the relink after a dependency's API edit
     // from 6.9-8.2 s to 4.7-6.0 s; linking interleaved with resolution costs
@@ -2213,11 +2227,13 @@ Future<int> _analyze(
     // loaded but what an edit unloaded.
     try {
       for (final path in analyzed) {
-        if (path.endsWith('.dart')) loadLibrary(context.driver, path);
+        if (path.endsWith('.dart')) loadLibrary(contextFor(path).driver, path);
       }
     } on LinkFailure {
       // Thrown again, and reported, when a library that needs it is analyzed.
-      _replaceLibraryContext(context.driver);
+      for (final DriverBasedAnalysisContext ctx in collection.contexts) {
+        _replaceLibraryContext(ctx.driver);
+      }
     }
     requirements
       ?..keepHashes(context.driver)
@@ -2226,7 +2242,7 @@ Future<int> _analyze(
     final byFile = <String, List<AnalysisFinding>>{};
     final _Findings? findings = await _collectAnalyzeFindings(
       project: project,
-      context: context,
+      contextFor: contextFor,
       analyzed: analyzed,
       boundedProvider: boundedProvider,
       errSink: errSink,
@@ -2249,7 +2265,8 @@ Future<int> _analyze(
     if (keep != null &&
         store != null &&
         findings.complete &&
-        !files.dependsOnLibraries) {
+        !files.dependsOnLibraries &&
+        collection.contexts.length == 1) {
       keep((
         collection: collection,
         context: context,
@@ -2261,6 +2278,7 @@ Future<int> _analyze(
         roots: projectStagedRoots(project),
         prepared: prepared,
         byFile: byFile,
+        pluginWarning: pluginWarning,
       ));
       kept = true;
     }
@@ -2271,6 +2289,7 @@ Future<int> _analyze(
       fatalInfos: fatalInfos,
       baseline: prepared.baseline,
       outSink: outSink,
+      pluginWarning: pluginWarning,
     );
   } finally {
     if (!kept) {
@@ -2316,6 +2335,7 @@ typedef _Opened = ({
   List<String> roots,
   _Prepared prepared,
   Map<String, List<AnalysisFinding>> byFile,
+  String? pluginWarning,
 });
 
 /// What an analyze session is opened with: a request of the same is
@@ -2735,6 +2755,8 @@ Future<int> _relinkSession(
         project: was.project,
         stamp: parsed.single('stamp'),
         fatalInfos: parsed.flag('fatal-infos'),
+        ignorePlugins: parsed.flag('ignore-plugins'),
+        fatalPlugins: parsed.flag('fatal-plugins'),
         explicitSources: was.explicitSources,
         allowedSrcPaths: was.allowedSrcPaths,
         baseline: baseline.value,
@@ -3116,7 +3138,7 @@ Future<int?> _answerFromSession(
     var reused = 0;
     final _Findings? findings = await _collectAnalyzeFindings(
       project: session.project,
-      context: o.context,
+      contextFor: (_) => o.context,
       analyzed: o.analyzed,
       boundedProvider: o.provider,
       errSink: errSink,
@@ -3164,12 +3186,22 @@ Future<int?> _answerFromSession(
       keep = false;
       return _failed;
     }
+    final String? pluginWarning = parsed.flag('ignore-plugins')
+        ? null
+        : o.pluginWarning;
+    if (pluginWarning != null) {
+      errSink.write(pluginWarning);
+      if (parsed.flag('fatal-plugins')) {
+        return _failed;
+      }
+    }
     return reportAnalyzeFindings(
       stamp: parsed.single('stamp'),
       findings: findings.all,
       fatalInfos: parsed.flag('fatal-infos'),
       baseline: baseline.value,
       outSink: outSink,
+      pluginWarning: pluginWarning,
     );
   } on LinkFailure {
     keep = false;
@@ -3346,6 +3378,8 @@ typedef _Prepared = ({
   String project,
   String stamp,
   bool fatalInfos,
+  bool ignorePlugins,
+  bool fatalPlugins,
   List<String> explicitSources,
   Set<String>? allowedSrcPaths,
   AnalysisBaseline? baseline,
@@ -3417,6 +3451,8 @@ _Prepared? _prepareProject(AnalyzerArgs args, {required StringSink errSink}) {
     project: project,
     stamp: args.single('stamp'),
     fatalInfos: args.flag('fatal-infos'),
+    ignorePlugins: args.flag('ignore-plugins'),
+    fatalPlugins: args.flag('fatal-plugins'),
     explicitSources: explicitSources,
     allowedSrcPaths: allowedSrcPaths,
     baseline: baseline.value,
@@ -3516,13 +3552,55 @@ Iterable<FileState> _includedBy(FileState file) => file.kind.partIncludes
 /// library of it.
 typedef _Findings = ({List<AnalysisFinding> all, bool complete});
 
+/// Checks governing user `analysis_options.yaml` files for top-level `plugins:`,
+/// writing any warning to [errSink] and returning the formatted warning text.
+String? _checkAnalyzerPlugins({
+  required String project,
+  required List<String> analyzed,
+  required List<String> explicitSources,
+  required bool ignorePlugins,
+  required BoundedResourceProvider boundedProvider,
+  required StringSink errSink,
+}) {
+  if (ignorePlugins) return null;
+  final List<String> analyzedDart = [
+    for (final String path in analyzed)
+      if (path.endsWith('.dart')) path,
+  ];
+  final List<String> sources = analyzedDart.isNotEmpty
+      ? analyzedDart
+      : [
+          for (final String path in explicitSources)
+            if (path.endsWith('.dart')) path,
+        ];
+  final List<PluginWarning> warnings = findAnalyzerPlugins(
+    project: project,
+    sources: sources,
+    fileExists: (String path) => boundedProvider.getFile(path).exists,
+    readFile: (String path) {
+      final fs.File file = boundedProvider.getFile(path);
+      if (!file.exists) return null;
+      try {
+        return file.readAsStringSync();
+      } on fs.FileSystemException {
+        return null;
+      }
+    },
+    pathContext: boundedProvider.pathContext,
+  );
+  if (warnings.isEmpty) return null;
+  final String text = formatPluginWarnings(warnings);
+  errSink.write(text);
+  return text;
+}
+
 /// The diagnostics of every analyzed file, most severe first.
 ///
 /// A library the analyzer throws an exception on is reported, and the others
 /// analyzed. Returns null after reporting a file the driver cannot analyze.
 Future<_Findings?> _collectAnalyzeFindings({
   required String project,
-  required DriverBasedAnalysisContext context,
+  required DriverBasedAnalysisContext Function(String path) contextFor,
   required List<String> analyzed,
   required BoundedResourceProvider boundedProvider,
   required StringSink errSink,
@@ -3531,9 +3609,8 @@ Future<_Findings?> _collectAnalyzeFindings({
   SaltedByteStore? store,
   LibraryRequirements? requirements,
 }) async {
-  final AnalysisDriver driver = context.driver;
   final findings = <AnalysisFinding>[];
-  final failures = _AnalyzerFailures(project, driver, analyzed, errSink);
+  final failures = _AnalyzerFailures(project, contextFor, analyzed, errSink);
   for (final path in analyzed) {
     if (reuse != null && reuse(path)) {
       final List<AnalysisFinding>? kept = byFile?[path];
@@ -3542,6 +3619,8 @@ Future<_Findings?> _collectAnalyzeFindings({
         continue;
       }
     }
+    final DriverBasedAnalysisContext context = contextFor(path);
+    final AnalysisDriver driver = context.driver;
     final int from = findings.length;
     final AnalysisOptions options = context.getAnalysisOptionsForFile(
       boundedProvider.getFile(path),
@@ -3621,10 +3700,15 @@ void _replaceLibraryContext(AnalysisDriver driver) {
 /// The libraries of a project the analyzer threw an exception on, each
 /// reported as it is added.
 final class _AnalyzerFailures {
-  _AnalyzerFailures(this._project, this._driver, this._analyzed, this._errSink);
+  _AnalyzerFailures(
+    this._project,
+    this._contextFor,
+    this._analyzed,
+    this._errSink,
+  );
 
   final String _project;
-  final AnalysisDriver _driver;
+  final DriverBasedAnalysisContext Function(String path) _contextFor;
   final List<String> _analyzed;
   final StringSink _errSink;
 
@@ -3641,14 +3725,17 @@ final class _AnalyzerFailures {
   bool reach(String path) =>
       _files.isNotEmpty &&
       (_files.contains(path) ||
-          _unlinked.contains(libraryOfFile(_driver, path).libraryCycle));
+          _unlinked.contains(
+            libraryOfFile(_contextFor(path).driver, path).libraryCycle,
+          ));
 
   /// Reports what was thrown for the file at [path] and gives the driver a
   /// new library context.
   void add(String path, Object exception, StackTrace stackTrace) {
+    final AnalysisDriver driver = _contextFor(path).driver;
     final List<LibraryFileKind> libraries = exception is LinkFailure
         ? exception.cycle.libraries
-        : [libraryOfFile(_driver, path)];
+        : [libraryOfFile(driver, path)];
     for (final library in libraries) {
       _files.addAll([for (final file in library.files) file.path]);
     }
@@ -3661,7 +3748,7 @@ final class _AnalyzerFailures {
       )
       ..writeln(stackTrace);
     if (exception is LinkFailure) {
-      final int dependents = _addDependents(exception.cycle);
+      final int dependents = _addDependents(driver, exception.cycle);
       if (dependents > 0) {
         _errSink.writeln(
           'analyzer_summary: not analyzed, as they depend on it: '
@@ -3669,16 +3756,16 @@ final class _AnalyzerFailures {
         );
       }
     }
-    _replaceLibraryContext(_driver);
+    _replaceLibraryContext(driver);
   }
 
   /// Adds [failed] and the cycles that depend on it to [_unlinked], and
   /// returns how many of the files to analyze those hold.
-  int _addDependents(LibraryCycle failed) {
+  int _addDependents(AnalysisDriver driver, LibraryCycle failed) {
     // A cycle is told its users as they are made.
     final List<LibraryCycle> ofFiles = [
       for (final path in _analyzed)
-        if (path.endsWith('.dart')) libraryOfFile(_driver, path).libraryCycle,
+        if (path.endsWith('.dart')) libraryOfFile(driver, path).libraryCycle,
     ];
     final added = <LibraryCycle>{};
     final reached = <LibraryCycle>[failed];
@@ -3709,6 +3796,7 @@ int reportAnalyzeFindings({
   required StringSink outSink,
   AnalysisBaseline? baseline,
   bool complete = true,
+  String? pluginWarning,
 }) {
   final List<AnalysisFinding> shown = [
     for (final f in findings)
@@ -3719,7 +3807,10 @@ int reportAnalyzeFindings({
   if (!complete || _findingsFail(shown, fatalInfos, report)) {
     return _failed;
   }
-  File(stamp).writeAsStringSync('analyzed\n');
+  final stampBody = pluginWarning == null || pluginWarning.isEmpty
+      ? 'analyzed\n'
+      : 'analyzed\n$pluginWarning';
+  File(stamp).writeAsStringSync(stampBody);
   return 0;
 }
 

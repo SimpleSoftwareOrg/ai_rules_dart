@@ -1,0 +1,23 @@
+load("//dart:defs.bzl", "dart_analysis_options", "dart_library")
+
+package(default_visibility = ["//dart/tests:__subpackages__"])
+
+dart_library(
+    name = "rel_include_lib",
+    package_name = "rel_include_pkg",
+    srcs = ["lib/sub/rel_sub.dart"],
+    tags = ["manual"],
+)
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    tags = ["manual"],
+    deps = ["//dart/tests/analyzer_plugins_fixture/ruleset:plugin_ruleset"],
+)
+
+dart_analysis_options(
+    name = "sub_options",
+    src = "lib/sub/analysis_options.yaml",
+    tags = ["manual"],
+)
