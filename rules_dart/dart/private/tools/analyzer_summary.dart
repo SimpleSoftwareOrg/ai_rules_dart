@@ -2243,7 +2243,7 @@ Future<String> _unusedAnalyzeInputs(
     final FileState file = driver.fsState.getFileForPath(path);
     uris.add(file.uri.toString());
     // A library a later summary may supply.
-    final unresolved = file.kind.docLibraryImports.any(
+    final bool unresolved = file.kind.docLibraryImports.any(
       (import) =>
           import.importedLibrarySource == null ||
           (import is LibraryImportWithFile && !import.importedFile.exists),

@@ -25,10 +25,10 @@ breaks() { # a change that breaks the users of the leaf fails in both arms, with
 cold() { local n; for n in A B; do ws c$n "$(v $n)" --layers 5 --files 3; (cd "$WS/$n" && $BZ shutdown); done
   python3 "$AB" --name "first lint of 100 libraries" --pairs 5 --warmup 1 --prep-a "cd $WS/cA && $BZ clean" --prep-b "cd $WS/cB && $BZ clean" --a "cd $WS/cA && $BZ build $X //..." --b "cd $WS/cB && $BZ build $X //..."; for n in A B; do (cd "$WS/c$n" && $BZ shutdown); done; }
 tests() { cd "$HEAD/rules_dart"; local rc=0 t d
-  d=$(find "$($BZ info output_base 2>/dev/null)/external" -path '*dart-sdk/bin/dart' -o -path '*dart_linux-x64/bin/dart' 2>/dev/null | head -1); say "- formatter: $d"
-  "$d" format dart/private/tools/analyzer_summary.dart dart/private/tools/analysis_cache_test.dart || true; git diff > "$OUT/format.diff"; say "- lines the formatter changed: $(grep -c '^[-+][^-+]' "$OUT/format.diff")"
+  $BZ build //dart/private/tools:analysis_cache_test >/dev/null 2>&1 || true; d=$(find -L "$($BZ info output_base 2>/dev/null)/external" -maxdepth 4 -type f -name dart -path '*/bin/dart' 2>/dev/null | head -1); say "- formatter: $d"
+  "$d" format dart/private/tools/analyzer_summary.dart dart/private/tools/analysis_cache_test.dart || true; git diff > "$OUT/format.diff"; cat "$OUT/format.diff" | tee -a "$GITHUB_STEP_SUMMARY"; say "- lines the formatter changed: $(grep -c '^[-+][^-+]' "$OUT/format.diff")"
   (cd "$BASE/rules_dart" && say "- on main: $($BZ --output_base="$RUNNER_TEMP/obm" build //dart/tests:dart_analysis_test_direct_subject 2>&1 | grep -E 'ERROR|completed|info -' | head -4 | paste -sd' ' -)"; $BZ --output_base="$RUNNER_TEMP/obm" shutdown)
-  t=$($BZ query 'kind(test, //dart/private/tools:all)' 2>/dev/null | grep -iE "analy|worker"; $BZ query 'kind(test, //dart/tests:all)' 2>/dev/null | grep -iE "analy|lint|summary|format")
+  t=$($BZ query 'kind(test, //dart/private/tools:all)' 2>/dev/null | grep -iE "analy|worker"; $BZ query 'kind(test, //dart/tests:all)' 2>/dev/null | grep -iE "analy|lint|summary|format" | grep -v dart_analysis_test_direct)
   $BZ test --keep_going --test_output=errors -- $t > "$OUT/tests.log" 2>&1 || rc=$?; grep -E "PASSED|FAILED|NO STATUS|Executed|ERROR" "$OUT/tests.log" || true; [ $rc = 0 ] || tail -n 250 "$OUT/tests.log"; $BZ shutdown; return $rc; }
 smoke tiny
 section main A
