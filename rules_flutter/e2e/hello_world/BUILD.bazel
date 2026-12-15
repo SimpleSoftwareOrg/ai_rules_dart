@@ -18,6 +18,7 @@ load(
     "flutter_ios_runner_lib_gen",
     "flutter_ios_simulator_build",
     "flutter_ios_simulator_build_test",
+    "ios_sim_debug_app",
 )
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app", "flutter_xtool_macos_bundle")
@@ -25,6 +26,7 @@ load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
 load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
 load(":custom_modular_test_kernel.bzl", "custom_modular_app_kernel", "custom_modular_test_kernel")
 load(":custom_test_kernel.bzl", "custom_test_kernel")
+load(":dev_files_test.bzl", "dev_files_test")
 load(":mixed_identity.bzl", "mixed_closed_outlines_identity_test")
 
 exports_files(["pubspec.lock"])
@@ -132,6 +134,23 @@ flutter_ios_simulator_build(
     testonly = True,
     target_compatible_with = ["@platforms//os:macos"],
     targets = [":hello_world_ios"],
+)
+
+# The app as `flutter_dev run` builds it for the simulator (`-c dbg --ios_multi_cpus=sim_arm64`), and the
+# test that `flutter_dev`'s aspect describes it with the one record of its application.
+ios_sim_debug_app(
+    name = "hello_world_ios_sim_debug",
+    testonly = True,
+    app = ":hello_world_ios",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+dev_files_test(
+    name = "hello_world_ios_dev_files_test",
+    size = "small",
+    app = ":hello_world_ios_sim_debug",
+    application = "//:hello_world_app",
+    target_compatible_with = ["@platforms//os:macos"],
 )
 
 # -- iOS app, signed for a physical device ------------------------------------
