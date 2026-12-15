@@ -57,13 +57,16 @@ java_test(
     use_testrunner = False,
 )
 
-# What `android_pin --check` compares: the pin file without the lock's packages; checked on every host.
+# What `android_pin --check` compares: the pin file without the lock's packages; the version markers
+# in local.properties during the Gradle run, and the file's own bytes after it, also after a killed run
+# and with two runs at once; checked on every host.
 java_test(
     name = "pin_test",
     size = "small",
     srcs = [
         "PinTest.java",
         "//flutter/private/android_model/tools:Pin.java",
+        "//flutter/private/android_model/tools:PinVersion.java",
     ],
     javacopts = ["-XepDisableAllChecks"],
     main_class = "rules_flutter.android.PinTest",

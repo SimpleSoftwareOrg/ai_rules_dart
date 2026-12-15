@@ -125,10 +125,21 @@ public final class Pin {
     if (!fallback.isEmpty()) cmd.add("-Prdf.fallback=" + fallback);
     cmd.addAll(gradleArgs);
     ProcessBuilder pb = new ProcessBuilder(cmd).directory(android.toFile()).inheritIO();
-    int rc = pb.start().waitFor();
+    int rc;
+    // An app made with an older template reads its version from local.properties: the run sees the
+    // markers there (see PinVersion.java), and the file gets its own bytes back.
+    try (PinVersion version = PinVersion.open(local)) {
+      rc = pb.start().waitFor();
+    }
     if (rc != 0 || !Files.isRegularFile(tmp) || Files.size(tmp) == 0) {
       Files.deleteIfExists(tmp);
       die("Gradle failed (exit " + rc + "); the pin file was not changed");
+    }
+    for (String script : List.of("build.gradle", "build.gradle.kts")) {
+      Path appScript = android.resolve("app").resolve(script);
+      if (!Files.isRegularFile(appScript)) continue;
+      String warning = PinVersion.warning(Files.readString(tmp), Files.readString(appScript), appDir.relativize(appScript).toString());
+      if (warning != null) System.err.println(warning);
     }
     if (check) {
       boolean same = Files.isRegularFile(target)

@@ -28,7 +28,9 @@ flutter_android_app(
 )
 
 # What was built: the classes the three processors generated, each library's own R class, the assets
-# of the app and of a library module, each module's code in its own split.
+# of the app and of a library module, each module's code in its own split. The version is the
+# pubspec's, although the app's Gradle file (an older Flutter template's text) reads it
+# from local.properties.
 flutter_android_apk_test(
     name = "app_test",
     absent_entries = ["META-INF/*.kotlin_module"],
@@ -68,8 +70,8 @@ flutter_android_apk_test(
         "p_kapt_lib__debug",
         "p_ksp_lib__debug",
     ],
-    version_code = 1,
-    version_name = "1.0.0",
+    version_code = 56,
+    version_name = "2.3.4",
 )
 
 # The release build. Its signing configuration is the app's own (`release`, read from
@@ -101,8 +103,8 @@ flutter_android_apk_test(
         "lib/x86_64/libapp.so",
     ],
     signed = False,
-    version_code = 1,
-    version_name = "1.0.0",
+    version_code = 56,
+    version_name = "2.3.4",
 )
 
 flutter_android_bundle_test(

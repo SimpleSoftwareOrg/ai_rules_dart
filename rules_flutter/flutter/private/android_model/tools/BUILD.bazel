@@ -14,6 +14,7 @@ exports_files([
     "NoCompress.java",
     "Pin.java",
     "PinCheck.java",
+    "PinVersion.java",
     "Release.java",
     "Resources.java",
     "Sign.java",
@@ -24,7 +25,10 @@ exports_files([
 # `bazel run //:android_pin` (see ../pin.bzl): runs Gradle once to write the pin file.
 java_library(
     name = "pin_lib",
-    srcs = ["Pin.java"],
+    srcs = [
+        "Pin.java",
+        "PinVersion.java",
+    ],
     javacopts = ["-XepDisableAllChecks"],
     visibility = ["//visibility:public"],
 )

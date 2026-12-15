@@ -195,7 +195,12 @@ unchanged: its `dart` part is a zip as before.
 `versionCode` and `versionName` are the pubspec's (`version: 1.2.3+4`), as in a stock build: where the
 app's Gradle file takes them from Flutter (`flutter.versionCode`, `flutter.versionName`), the pin holds
 a marker and the build reads `pubspec.yaml`, so a version bump needs no new pin. Where the Gradle file
-sets its own values, those are used. A flavor's `versionNameSuffix` is kept.
+sets its own values, those are used. A flavor's `versionNameSuffix` is kept. A Gradle file made from an
+older Flutter template reads `flutter.versionCode` and `flutter.versionName` from
+`android/local.properties` itself: for the time of its Gradle run the pin writes the markers there and
+then puts the file's own bytes back, so such an app also gets the pubspec's version (pin it again once
+if its pin predates this). Where the pinned version code still is not the pubspec's although that file
+reads `flutter.versionCode` itself, the pin warns and names the fix, `versionCode = flutter.versionCode`.
 
 ## Where the Maven artifacts come from
 

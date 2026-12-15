@@ -2,7 +2,8 @@
 
 `:ksp_lib` (Moshi's KSP processor, a resource of its own), `:kapt_lib` (Dagger through kapt, an asset)
 and `:java_lib` (Dagger in javac) are Gradle projects beside `:app`. The Android side is built from the
-pinned Gradle model, `android_model.json`, written by `bazel run //:android_pin`.
+pinned Gradle model, `android_model.json`, written by `bazel run //:android_pin`. The app's Gradle file
+is Groovy and reads its version from `local.properties`, as an older Flutter template did.
 """
 
 module(name = "android_modules")
