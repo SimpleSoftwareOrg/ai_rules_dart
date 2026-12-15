@@ -178,6 +178,29 @@ E
     --prep-a "bash $W/edit.sh $W/la" --prep-b "bash $W/edit.sh $W/lb" --a "cd $W/la && bazel test //..." --b "cd $W/lb && bazel test //..."
   for v in a b; do (cd "$W/l$v" && bazel shutdown); done
 }
+swift() { # rules_swift 3.1.2 (Bazel 9.3's MODULE.tools) against 3.5.0 (lazy toolchains): the Dart quick start's analysis with a new output base
+  . "$W/ids"; local v
+  for v in a b; do qd "$W/s$v"; done
+  printf 'bazel_dep(name = "rules_swift", version = "3.5.0")\n' >>"$W/sb/MODULE.bazel"
+  say "swiftc: $(command -v swiftc || echo none) $(swiftc --version 2>/dev/null | head -1)"
+  # the first of each side in this VM, B first so that A's swiftc finds no warm disk from B (B should not run it at all)
+  for v in b a; do (cd "$W/s$v" && full "swift-first-$v" bazel build --nobuild //... --profile="$OUT/swift-first-$v.gz"); python3 "$P" "$OUT/swift-first-$v.gz" 6 | head -14; done
+  for v in a b; do (cd "$W/s$v" && bazel mod graph 2>/dev/null | grep -m3 -E 'rules_swift@' ; ls "$W/s$v.ob/external" | grep -c swift_local_config || true); done
+  apart "$W/sa" "$W/sb"
+  cat >"$W/fresh.sh" <<'E'
+(cd "$1" && bazel shutdown) >/dev/null 2>&1; rm -rf "$1.ob"; [ -z "${2:-}" ] || { sync; sudo sh -c 'echo 3 >/proc/sys/vm/drop_caches'; }
+E
+  ab --name "Dart quick start, new output base, analysis (build --nobuild //...); A rules_swift 3.1.2 as Bazel 9.3 brings it, B with bazel_dep rules_swift 3.5.0" --pairs 10 --warmup 1 \
+    --prep-a "bash $W/fresh.sh $W/sa" --prep-b "bash $W/fresh.sh $W/sb" --a "cd $W/sa && bazel build --nobuild //..." --b "cd $W/sb && bazel build --nobuild //..."
+  ab --name "Dart quick start, new output base and a cold page cache (as on a new CI machine), analysis; A rules_swift 3.1.2, B 3.5.0" --pairs 5 --warmup 0 \
+    --prep-a "bash $W/fresh.sh $W/sa cold" --prep-b "bash $W/fresh.sh $W/sb cold" --a "cd $W/sa && bazel build --nobuild //..." --b "cd $W/sb && bazel build --nobuild //..."
+  ab --name "Dart quick start, server restart, analysis; A rules_swift 3.1.2, B 3.5.0" --pairs 10 --warmup 1 \
+    --prep-a "cd $W/sa && bazel shutdown" --prep-b "cd $W/sb && bazel shutdown" --a "cd $W/sa && bazel build --nobuild //..." --b "cd $W/sb && bazel build --nobuild //..."
+  # same outputs: the action graph and the test result
+  for v in a b; do (cd "$W/s$v" && full "swift-test-$v" bazel test //... --test_output=errors && bazel aquery //... --output=text 2>/dev/null | grep -v -E '^\s*(Environment|ExecutionInfo|ActionKey)' | sed "s#$W/s$v#WS#g" >"$OUT/swift-aq-$v.txt"); done
+  mkdir -p "$SCR/sq-a" "$SCR/sq-b"; cp "$OUT/swift-aq-a.txt" "$SCR/sq-a/aq"; cp "$OUT/swift-aq-b.txt" "$SCR/sq-b/aq"; same "$SCR/sq-a" "$SCR/sq-b" "action graph of the Dart quick start"
+  for v in a b; do (cd "$W/s$v" && bazel shutdown); done
+}
 flutter_linux() { flutter_flow linux; }
 flutter_windows() { flutter_flow windows; }
 smoke_() { python3 -m py_compile "$P"; bash -n "$HEAD/.optlab/run.sh"; platform; }
@@ -186,5 +209,6 @@ case "$MODE" in
   linux) section dart dart_flow; section flutter flutter_linux ;;
   windows-dart) section dart dart_flow; section links links ;;
   windows-flutter) section flutter flutter_windows ;;
+  linux-swift) section swift swift ;;
 esac
 finish
