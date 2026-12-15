@@ -332,8 +332,8 @@ class IosPlatformLauncher implements PlatformLauncher {
       }
       // simctl refuses Bazel's read-only output (EACCES): install a writable
       // clone. `cp -c` clones on APFS, so no byte is copied.
-      final String dest = '${_newScratch().path}/${source.split('/').last}';
-      for (final List<String> args in <List<String>>[
+      final dest = '${_newScratch().path}/${source.split('/').last}';
+      for (final args in <List<String>>[
         <String>['/bin/cp', '-cR', source, dest],
         <String>['/bin/chmod', '-R', 'u+w', dest],
       ]) {
