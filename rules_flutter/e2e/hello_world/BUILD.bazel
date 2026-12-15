@@ -28,6 +28,7 @@ load(":custom_modular_test_kernel.bzl", "custom_modular_app_kernel", "custom_mod
 load(":custom_test_kernel.bzl", "custom_test_kernel")
 load(":dev_files_test.bzl", "dev_files_test")
 load(":mixed_identity.bzl", "mixed_closed_outlines_identity_test")
+load(":outputs_test.bzl", "app_internals_test", "app_outputs_test")
 
 exports_files(["pubspec.lock"])
 
@@ -1184,4 +1185,105 @@ flutter_library(
         "@deps//:flutter",
         "@deps//:flutter_localized_locales",
     ],
+)
+
+# -- What each app gives (#436) -------------------------------------------------
+# One test per row of the Outputs tables in the rules_flutter README, in this
+# build's mode (a plain build is a release of the Dart side; the Android app is
+# the pin's debug variant), and that the other targets an app macro makes are
+# private and `manual`. The iOS row needs a device or simulator configuration
+# and is checked by `ios_bundle_build_test`.
+
+app_outputs_test(
+    name = "android_app_outputs_test",
+    files_end_with = [".apk"],
+    target = ":hello_world_android",
+)
+
+app_outputs_test(
+    name = "android_apk_outputs_test",
+    files_count = 1,
+    files_end_with = [".apk"],
+    target = ":hello_world_android_apk",
+)
+
+app_outputs_test(
+    name = "android_bundle_outputs_test",
+    files_count = 1,
+    files_end_with = [".aab"],
+    target = ":hello_world_android_bundle",
+)
+
+app_outputs_test(
+    name = "android_install_outputs_test",
+    executable = True,
+    target = ":hello_world_android_install",
+)
+
+# Empty in a debug build; android_example checks a release's files.
+app_outputs_test(
+    name = "android_symbols_outputs_test",
+    no_files = True,
+    output_groups = [
+        "debug_info",
+        "obfuscation_map",
+    ],
+    target = ":hello_world_android_symbols",
+)
+
+app_internals_test(
+    name = "android_internals_test",
+    app = "hello_world_android",
+    public = [
+        "",
+        "_apk",
+        "_bundle",
+        "_install",
+        "_symbols",
+    ],
+)
+
+app_outputs_test(
+    name = "linux_app_outputs_test",
+    files_count = 1,
+    files_end_with = ["hello_world_linux"],
+    target = ":hello_world_linux",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+app_internals_test(
+    name = "linux_internals_test",
+    app = "hello_world_linux",
+    public = [""],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+app_outputs_test(
+    name = "windows_app_outputs_test",
+    files_count = 1,
+    files_end_with = ["hello_world_windows"],
+    target = ":hello_world_windows",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+app_internals_test(
+    name = "windows_internals_test",
+    app = "hello_world_windows",
+    public = [""],
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+app_outputs_test(
+    name = "web_app_outputs_test",
+    files_end_with = ["hello_world_web_web"],
+    output_groups = ["dump_info"],
+    target = ":hello_world_web",
+)
+
+app_outputs_test(
+    name = "macos_app_outputs_test",
+    files_count = 1,
+    files_end_with = [".zip"],
+    target = ":hello_world_macos",
+    target_compatible_with = ["@platforms//os:macos"],
 )
