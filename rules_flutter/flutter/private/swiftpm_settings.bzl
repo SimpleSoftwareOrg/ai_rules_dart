@@ -526,9 +526,12 @@ def swiftpm_target_setting_entries(target, target_dir, target_kind):
     `linkerSettings` onto `linkopts` (`-framework <name>`, `-l<name>`).
     Every entry keeps its `.when(platforms:)` condition for `select()`
     rendering. A `.headerSearchPath` escaping the target directory is
-    refused naming it. `cSettings`/`cxxSettings` on a Swift target and
-    Swift feature settings on a C-family target are refused: there is no
-    compilation they could reach.
+    refused naming it. On a Swift target the `cSettings`/`cxxSettings`
+    reach the Clang importer, as in SwiftPM: a `.define` becomes
+    `-Xcc -Dname[=value]` in `copts` and a `.headerSearchPath` a
+    `private_includes` entry (the emitter turns it into a search path of
+    the Swift compile only). Swift feature settings on a C-family target
+    are refused: there is no compilation they could reach.
 
     `private_includes` is separate from the emitted library's public
     `includes`: a `.headerSearchPath` is target-local, so the renderer
@@ -556,19 +559,30 @@ def swiftpm_target_setting_entries(target, target_dir, target_kind):
     cxx_fold = _swiftpm_fold_clang_list(target, target_dir, cxx_settings)
     if not cxx_fold.ok:
         return _swiftpm_target_settings_failure(cxx_fold.error)
-    if (len(c_settings) + len(cxx_settings)) > 0 and target_kind == "swift":
-        msg = "{who} uses C-family settings on a Swift target, which has no Bazel translation".format(who = _swiftpm_setting_target(target.name))
-        return _swiftpm_target_settings_failure(msg)
     swift_fold = _swiftpm_fold_swift_list(target, getattr(target, "swift_settings", []), target_kind)
     if not swift_fold.ok:
         return _swiftpm_target_settings_failure(swift_fold.error)
     linkopts = _swiftpm_fold_linker_list(getattr(target, "linker_settings", []))
+    copts = swift_fold.copts
+    c_only = c_fold.flags
+    cxx = cxx_fold.flags
+    if target_kind == "swift":
+        # SwiftPM hands a Swift target's C-family settings to the Clang importer: a `.define` as
+        # `-Xcc -D...`, a `.headerSearchPath` as `-Xcc -I...` (the `private_includes`, which the
+        # emitter puts on a helper the `swift_library` reaches through `private_deps`).
+        copts = copts + [
+            struct(text = text, platforms = flag.platforms)
+            for flag in c_fold.flags + cxx_fold.flags
+            for text in ("-Xcc", flag.text)
+        ]
+        c_only = []
+        cxx = []
     return struct(
         ok = True,
         detail = "",
-        c_only = c_fold.flags,
-        cxx = cxx_fold.flags,
-        copts = swift_fold.copts,
+        c_only = c_only,
+        cxx = cxx,
+        copts = copts,
         linkopts = linkopts,
         private_includes = c_fold.private_includes + cxx_fold.private_includes,
     )

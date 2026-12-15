@@ -184,6 +184,18 @@ def apple_local_target_settings(target, target_dir, kind):
     Returns:
         The shared translator's settings struct.
     """
+    if kind == "swift" and (getattr(target, "c_settings", []) or getattr(target, "cxx_settings", [])):
+        # A plugin-local Swift library renders no search-path helper, so its C-family settings stay
+        # refused here (the SwiftPM packages' translator carries them to the Clang importer).
+        return struct(
+            ok = False,
+            detail = "target {name} uses C-family settings on a Swift target, which has no Bazel translation".format(name = repr(target.name)),
+            c_only = [],
+            cxx = [],
+            copts = [],
+            linkopts = [],
+            private_includes = [],
+        )
     translated = swiftpm_target_setting_entries(target, target_dir, kind)
     if translated.ok or kind == "swift" or "escapes the target directory" not in translated.detail:
         return translated
