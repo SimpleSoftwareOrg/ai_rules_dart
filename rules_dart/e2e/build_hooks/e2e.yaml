@@ -4,6 +4,12 @@ commands:
   - name: test
     run: bazel test --test_output=errors //...
     min_tests_executed: 3
+  # A hook's Apple library: the same bytes from two runs, an `@rpath` install
+  # name, and the app's lowest macOS.
+  - name: apple_library
+    os: [macos]
+    run: bazel test --test_output=errors //:apple_library_test
+    min_tests_executed: 1
   # On macOS sqlite3 keeps its Bazel replacement, which has no hook to refuse.
   - name: download_refused
     os: [linux, windows]

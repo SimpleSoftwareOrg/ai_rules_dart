@@ -383,10 +383,26 @@ The cache is zig's own, keyed by content, and it does not reach the outputs.
 On a macOS host, build hooks and link hooks run for macOS targets as they do
 on Linux: a `dart_test` or `dart_binary` that reaches a package with a hook
 builds, and loads the library the hook built. The hook gets Xcode's `clang`
-through Bazel's Apple toolchain, with the developer directory `xcode-select`
-names and that Xcode's macOS SDK (`SDKROOT`). The Xcode version Bazel's Apple
-toolchain names is part of each hook action's key, so another Xcode builds
-the library again rather than reusing a cached one.
+through Bazel's Apple toolchain, with the developer directory and SDK of the
+Xcode Bazel is configured for (`--xcode_version`, the `xcode_config`), as
+Bazel's own compile actions get them, not the one `xcode-select` names. The
+Xcode version is part of each hook action's key, so another Xcode builds the
+library again rather than reusing a cached one. (A C toolchain that names no
+Xcode, rules_cc's own on a Mac with only the Command Line Tools, gets the
+selected developer directory.)
+
+A library a hook links is the same file in every build: its install name is
+`@rpath/<file name>` (whatever `-install_name` the hook passed), and no path
+of the sandbox or the machine is in it. The hook gets the lowest macOS (or
+iOS) version of the app above it: rules_apple sets `--macos_minimum_os` /
+`--ios_minimum_os` from the app's `minimum_os_version` for everything the
+app contains, and the hook input carries its major version (`12.0` -> 12),
+which `native_toolchain_c` compiles for. A build without such an app (a plain
+`dart_test` or `dart_binary`, and no `--macos_minimum_os` on the command line)
+gives flutter_tools' default, macOS 13 (iOS 15). The rules never write
+another lowest version into a hook's library: a hook that brings a finished
+library ships it as it is, and when that library needs a newer OS than the
+app, the hook action prints a warning naming the package.
 
 Two limits remain:
 

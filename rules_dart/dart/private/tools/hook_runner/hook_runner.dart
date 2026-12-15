@@ -15,7 +15,8 @@
 //   hook_runner build    --dart <dart> --package <name> --hook-kernel <dill>
 //                        --record <name|root|languageVersion>... --target-os <os>
 //                        --target-arch <arch> [--cc <clang> --ar <ar> --ld <ld>
-//                        [--developer-prompt <bat>]]
+//                        [--developer-prompt <bat>]] [--pass-env <name>...]
+//                        [--macos-version <x.y> | --ios-version <x.y>]
 //                        [--user-defines <json> --pubspec <path>] --out <dir>
 //   hook_runner link     ... --build-assets <dir>... [--recorded-uses <json>]
 //                        [--declare <name>=<file>...] --out <dir>
@@ -38,6 +39,7 @@ import 'package:logging/logging.dart';
 import 'package:package_config/package_config.dart';
 
 import 'hook_apple_app.dart';
+import 'hook_apple_min_os.dart';
 import 'hook_c_compiler.dart';
 import 'hook_file_system.dart';
 
@@ -88,6 +90,7 @@ ArgParser _hookParser() => ArgParser()
   ..addOption('developer-prompt')
   ..addOption('path', defaultsTo: '/nonexistent')
   ..addMultiOption('env', splitCommas: false)
+  ..addMultiOption('pass-env', splitCommas: false)
   ..addOption('user-defines')
   ..addOption('pubspec')
   ..addFlag('linking')
@@ -297,6 +300,10 @@ Future<int> _runHook(String hook, ArgResults args) async {
       'BAZEL_EXECROOT': cwd,
       for (final e in args['env'] as List<String>)
         e.substring(0, e.indexOf('=')): e.substring(e.indexOf('=') + 1),
+      // What Bazel set for this action and the hook's tools need: on a Mac,
+      // the developer directory and SDK of the Xcode Bazel is configured for.
+      for (final name in args['pass-env'] as List<String>)
+        if (Platform.environment[name] case final String value) name: value,
     };
     final runner = NativeAssetsBuildRunner(
       logger: logger,
@@ -367,6 +374,7 @@ Future<int> _runHook(String hook, ArgResults args) async {
       return 1;
     }
     _writeAssetDirectory(json, out, packageName);
+    _warnAboveMinimumOs(args, out, packageName);
     return _copyDeclaredDataAssets(
       json,
       packageName,
@@ -377,6 +385,35 @@ Future<int> _runHook(String hook, ArgResults args) async {
     // cannot be deleted, nor the directories that hold it.
     await opened?.closeLockFiles();
     work.deleteSync(recursive: true);
+  }
+}
+
+/// Warns about each library in a build hook's output [out] whose lowest OS
+/// version is above the app's (`--macos-version`, `--ios-version`). The
+/// library itself is left as the hook made it.
+void _warnAboveMinimumOs(ArgResults args, Directory out, String packageName) {
+  final String? os = switch (args['target-os']) {
+    'macos' => 'macOS',
+    'ios' => 'iOS',
+    _ => null,
+  };
+  final appMinimum =
+      (os == 'macOS' ? args['macos-version'] : args['ios-version']) as String?;
+  if (os == null || appMinimum == null || !out.existsSync()) return;
+  final List<File> files =
+      out.listSync(recursive: true).whereType<File>().toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+  for (final file in files) {
+    final List<int>? minimum = machOMinimumOs(file.readAsBytesSync());
+    if (minimum == null) continue;
+    final String? warning = minimumOsWarning(
+      packageName: packageName,
+      library: file.uri.pathSegments.last,
+      os: os,
+      appMinimum: appMinimum,
+      libraryMinimum: minimum,
+    );
+    if (warning != null) stderr.writeln(warning);
   }
 }
 
@@ -399,11 +436,11 @@ CodeAssetExtension _codeAssetExtension(
         ? null
         : IOSCodeConfig(
             targetSdk: IOSSdk.fromString(iosSdk),
-            targetVersion: int.parse(args['ios-version'] as String),
+            targetVersion: majorVersion(args['ios-version'] as String),
           ),
     macOS: macosVersion == null
         ? null
-        : MacOSCodeConfig(targetVersion: int.parse(macosVersion)),
+        : MacOSCodeConfig(targetVersion: majorVersion(macosVersion)),
     cCompiler: cCompilerConfig(
       targetOS: os,
       cc: args['cc'] as String?,

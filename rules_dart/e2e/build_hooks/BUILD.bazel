@@ -1,4 +1,5 @@
 load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_link_hook", "dart_test")
+load(":hook_output.bzl", "hook_output")
 
 exports_files(["pubspec.yaml"])
 
@@ -71,5 +72,45 @@ dart_test(
     args = ["$(rlocationpaths :hook_kernels)"],
     data = [":hook_kernels"],
     main = "test/hook_kernel_test.dart",
+    deps = ["@pub_deps//:test"],
+)
+
+# native_add's hook run twice, at two output paths (so in two sandboxes, with
+# every absolute path it sees different), and once for an app whose lowest
+# macOS is 12.0. Its library must be the same file both times, name itself
+# by `@rpath`, and say the app's lowest macOS. macOS only: run by `e2e.yaml`'s
+# `apple_library`.
+hook_output(
+    name = "first",
+    deps = ["//native_add"],
+)
+
+hook_output(
+    name = "second",
+    android_api = 25,
+    deps = ["//native_add"],
+)
+
+hook_output(
+    name = "macos_12",
+    macos_minimum_os = "12.0",
+    deps = ["//native_add"],
+)
+
+dart_test(
+    name = "apple_library_test",
+    size = "small",
+    args = [
+        "$(rlocationpath :first)",
+        "$(rlocationpath :second)",
+        "$(rlocationpath :macos_12)",
+    ],
+    data = [
+        ":first",
+        ":macos_12",
+        ":second",
+    ],
+    main = "test/apple_library_test.dart",
+    tags = ["manual"],
     deps = ["@pub_deps//:test"],
 )

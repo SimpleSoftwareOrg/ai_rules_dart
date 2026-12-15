@@ -199,7 +199,7 @@ jobs:
           {"tier":"core","id":"hello_world","name":"hello_world (macOS app, iOS bundles)","named":"","generic":"hello_world:apple","timeout":75},
           {"tier":"core","id":"ios_path_plugin","name":"ios_path_plugin, Flutter 3.50.1 (simulator stages)","flutter":"3.50.1","stages":"core","named":" ios_path_plugin ","generic":"","timeout":75},
           {"tier":"core","id":"plugin_example","name":"plugin_example, ios_plugin_matrix","named":" ios_plugin_matrix ","generic":"plugin_example:all ios_plugin_matrix:all","timeout":75},
-          {"tier":"core","id":"toolchains","name":"toolchains (smoke, other_line, oldest_line, min_versions, pub_scc, swiftpm_model_reader, apple_pin 3.50.1)","flutter":"3.50.1","named":" smoke other_line oldest_line apple_pin swiftpm_model_reader ","generic":"min_versions:apple pub_scc:apple","timeout":75},
+          {"tier":"core","id":"toolchains","name":"toolchains (smoke, other_line, oldest_line, min_versions, pub_scc, swiftpm_model_reader, build_hooks, apple_pin 3.50.1)","flutter":"3.50.1","named":" smoke other_line oldest_line apple_pin swiftpm_model_reader build_hooks ","generic":"min_versions:apple pub_scc:apple","timeout":75},
           {"tier":"core","id":"swiftpm","name":"swiftpm (ios_spm_model, Flutter 3.47.7)","flutter":"3.47.7","named":" ios_spm_model ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_pods, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_pods ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_spm, Flutter 3.47.7 (stock SwiftPM build against its description)","flutter":"3.47.7","named":" ios_spm ","generic":"","timeout":75},
@@ -618,6 +618,11 @@ jobs:
       - name: Run e2e/smoke
         if: ${{ !cancelled() && contains(matrix.named, ' smoke ') }}
         run: bazel run //tools/e2e_runner -- --workspace=e2e/smoke --bazel=bazel
+      # Build hooks on a Mac: a `flutter_test` runs them and loads their libraries, and a macOS
+      # app refuses a library a hook built, naming the package (the spec's macOS commands).
+      - name: Run e2e/build_hooks
+        if: ${{ !cancelled() && contains(matrix.named, ' build_hooks ') }}
+        run: bazel run //tools/e2e_runner -- --workspace=e2e/build_hooks --bazel=bazel
       # ---- The Apple model (docs/apple-model.md, docs/ios-pods-from-model.md), one leg per
       # workspace and Flutter line. The workspaces are committed on 3.47.7; on 3.50.1 they take
       # `line_3_50/pubspec.lock` and that toolchain, and the one pinned model serves both lines.
