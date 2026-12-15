@@ -38,21 +38,22 @@ load(
 # from this same package, so the two can never be different versions. Built
 # once here and shared by every test that depends on `package:test`. The
 # snapshot is trained on `runner_training_test.dart`, compiled against this same
-# `package:test`.
-_TEST_RUNNER_BLOCK = """\
+# `package:test`. `{merged}` is the library that carries `package:test`'s
+# sources: the spoke's own, or a merged dependency cycle's.
+_TEST_RUNNER_TEMPLATE = """\
 dart_test_runner_main(name = "test_runner_main")
 
 dart_binary(
     name = "test_runner",
     compile_mode = "kernel",
     main = ":test_runner_main",
-    deps = [":{library}"],
+    deps = ["{merged}"],
 )
 
 dart_test_kernel(
     name = "runner_training",
     main = "@rules_dart//dart/private/tools:runner_training_test.dart",
-    deps = [":{library}"],
+    deps = ["{merged}"],
 )
 
 dart_test_runner_snapshot(
@@ -63,12 +64,14 @@ dart_test_runner_snapshot(
 
 dart_test_package(
     name = "test",
-    library = ":{library}",
+    library = "{merged}",
     runner = ":test_runner",
     snapshot = ":test_runner_snapshot",
     visibility = ["//visibility:public"],
 )
-""".format(library = _TEST_LIBRARY)
+"""
+
+_TEST_RUNNER_BLOCK = _TEST_RUNNER_TEMPLATE.format(merged = ":" + _TEST_LIBRARY)
 
 def build_yaml_target(name):
     """The name of the file group holding a package's `build.yaml`.
@@ -227,37 +230,6 @@ load(
 )
 """
 
-_MEMBER_TEST_RUNNER_BLOCK = """\
-dart_test_runner_main(name = "test_runner_main")
-
-dart_binary(
-    name = "test_runner",
-    compile_mode = "kernel",
-    main = ":test_runner_main",
-    deps = ["{merged}"],
-)
-
-dart_test_kernel(
-    name = "runner_training",
-    main = "@rules_dart//dart/private/tools:runner_training_test.dart",
-    deps = ["{merged}"],
-)
-
-dart_test_runner_snapshot(
-    name = "test_runner_snapshot",
-    runner = ":test_runner",
-    training = ":runner_training",
-)
-
-dart_test_package(
-    name = "test",
-    library = "{merged}",
-    runner = ":test_runner",
-    snapshot = ":test_runner_snapshot",
-    visibility = ["//visibility:public"],
-)
-"""
-
 def scc_member_hook_error(name, repo):
     """Why a member of a merged dependency cycle cannot run its build hook.
 
@@ -335,7 +307,7 @@ dart_package_member(
 )
 """.format(
         # `package:test` keeps its public name for the target that carries
-        # the runner beside it; see `_MEMBER_TEST_RUNNER_BLOCK`.
+        # the runner beside it; see `_TEST_RUNNER_TEMPLATE`.
         target = _TEST_LIBRARY if name == "test" else name,
         name = name,
         hook = hook_block,
@@ -348,7 +320,7 @@ dart_package_member(
         return _MEMBER_LOAD + "\n" + member + _build_yaml_block(name)
     return (
         _MEMBER_TEST_RUNNER_LOAD + "\n" + member + "\n" +
-        _MEMBER_TEST_RUNNER_BLOCK.format(merged = merged_label) +
+        _TEST_RUNNER_TEMPLATE.format(merged = merged_label) +
         _build_yaml_block(name)
     )
 
