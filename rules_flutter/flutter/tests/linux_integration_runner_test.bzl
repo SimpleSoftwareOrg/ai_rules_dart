@@ -64,18 +64,52 @@ def _windows_runner_defaults_test_impl(ctx):
 
 def _linux_integration_runner_compiles_test_impl(ctx):
     env = analysistest.begin(ctx)
-    mnemonics = [a.mnemonic for a in analysistest.target_actions(env)]
+    actions = analysistest.target_actions(env)
+    mnemonics = [a.mnemonic for a in actions]
     asserts.true(
         env,
         "CppCompile" in mnemonics,
         "the Linux integration test must compile its GTK runner, got %s" % (mnemonics,),
     )
+    asserts.false(
+        env,
+        "SolibSymlink" in mnemonics,
+        "the Linux integration test runner must not stage _solib_ symlinks, got %s" % (mnemonics,),
+    )
+    compile_actions = [a for a in actions if a.mnemonic == "CppCompile"]
+    asserts.true(
+        env,
+        any(["-fPIE" in a.argv for a in compile_actions]),
+        "the Linux integration test runner must compile with -fPIE",
+    )
+    link_actions = [a for a in actions if a.mnemonic == "CppLink"]
+    asserts.equals(env, 1, len(link_actions), "expected one CppLink action, got %s" % (mnemonics,))
+    if link_actions:
+        link_argv = link_actions[0].argv
+        for flag in ["-pie", "-Wl,--build-id=sha1", "-Wl,-rpath,$ORIGIN/lib"]:
+            asserts.true(
+                env,
+                flag in link_argv,
+                "expected %r in CppLink argv, got %r" % (flag, link_argv),
+            )
+        asserts.true(
+            env,
+            any([arg.endswith("/libflutter_linux_gtk.so") for arg in link_argv]),
+            "expected libflutter_linux_gtk.so by path in CppLink argv, got %r" % (link_argv,),
+        )
+        bad_args = [a for a in link_argv if "_solib_" in a or ".runfiles" in a]
+        asserts.equals(
+            env,
+            [],
+            bad_args,
+            "expected no _solib_ or .runfiles args in CppLink argv, got %r" % (bad_args,),
+        )
     asserts.true(
         env,
         "FlutterLinuxBundle" in mnemonics,
         "the Linux integration test must assemble its desktop bundle, got %s" % (mnemonics,),
     )
-    bundle = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterLinuxBundle"][0]
+    bundle = [a for a in actions if a.mnemonic == "FlutterLinuxBundle"][0]
     asserts.true(env, len(bundle.argv) > 0)
     asserts.true(env, any(["bundle" in arg or "--output" in arg or "--assets" in arg for arg in bundle.argv]))
     bundle_inputs = [f.basename for f in bundle.inputs.to_list()]

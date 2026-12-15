@@ -3,6 +3,7 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
+load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
 load(
     "//flutter:linux.bzl",
     "flutter_linux_app",
@@ -14,7 +15,7 @@ load(
 )
 load("//flutter:providers.bzl", "FlutterLinuxPluginInfo")
 load("//flutter/tests:apple_bundling.bzl", "fake_application")
-load(":rule_coverage.bzl", "expect_action", "expect_default_outputs", "expect_no_actions")
+load(":rule_coverage.bzl", "expect_action", "expect_argv_suffixes", "expect_default_outputs", "expect_no_actions")
 
 visibility(["//tests/..."])
 
@@ -22,6 +23,11 @@ visibility(["//tests/..."])
 # takes libflutter_linux_gtk.so from the toolchain the target platform
 # resolves, and on a macOS host that is the macOS engine.
 _LINUX_CONFIG = {
+    "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+}
+
+_LINUX_OPT_CONFIG = {
+    "//command_line_option:compilation_mode": "opt",
     "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
 }
 
@@ -74,8 +80,37 @@ def _linux_plugin_library_test(name):
         config_settings = _LINUX_CONFIG,
     )
 
+def _assert_linux_runner_pie_and_clean_link(env, target):
+    actions = target[TestingAspectInfo].actions
+    solib_actions = [a.mnemonic for a in actions if a.mnemonic == "SolibSymlink"]
+    env.expect.that_collection(solib_actions).contains_exactly([])
+
+    expect_action(env, target, "CppCompile", args = ["-fPIE"])
+
+    link_action = expect_action(
+        env,
+        target,
+        "CppLink",
+        args = ["-pie", "-Wl,--build-id=sha1", "-Wl,-rpath,$ORIGIN/lib"],
+        inputs = ["libflutter_linux_gtk.so", "libgtk-3.so"],
+    )
+    expect_argv_suffixes(link_action, ["/libflutter_linux_gtk.so", "/libgtk-3.so"])
+
+    for action in [a for a in actions if a.mnemonic == "CppLink"]:
+        bad_args = [
+            arg
+            for arg in action.argv
+            if "_solib_" in arg or ".runfiles" in arg or arg in ("-lflutter_linux_gtk", "-lgtk-3")
+        ]
+        env.expect.that_collection(bad_args).contains_exactly([])
+
 def _linux_runner_lib_gen_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
+    _assert_linux_runner_pie_and_clean_link(env, target)
+
+def _linux_runner_lib_gen_opt_test_impl(env, target):
+    env.expect.that_target(target).has_provider(DefaultInfo)
+    _assert_linux_runner_pie_and_clean_link(env, target)
 
 def _linux_runner_lib_gen_test(name):
     fake_application(
@@ -103,6 +138,34 @@ def _linux_runner_lib_gen_test(name):
         impl = _linux_runner_lib_gen_test_impl,
         target = name + "_subject",
         config_settings = _LINUX_CONFIG,
+    )
+
+def _linux_runner_lib_gen_opt_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+    )
+    flutter_linux_engine(
+        name = name + "_engine",
+        tags = ["manual"],
+    )
+    flutter_linux_registrant_gen(
+        name = name + "_registrant",
+        application = name + "_app",
+        tags = ["manual"],
+    )
+    flutter_linux_runner_lib_gen(
+        name = name + "_subject",
+        engine = name + "_engine",
+        registrant = name + "_registrant",
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _linux_runner_lib_gen_opt_test_impl,
+        target = name + "_subject",
+        config_settings = _LINUX_OPT_CONFIG,
     )
 
 def _linux_registrant_gen_test_impl(env, target):
@@ -247,6 +310,7 @@ def linux_rules_test_suite(name):
             _linux_engine_test,
             _linux_plugin_library_test,
             _linux_runner_lib_gen_test,
+            _linux_runner_lib_gen_opt_test,
             _linux_registrant_gen_test,
             _linux_bundle_test,
             _linux_app_test,

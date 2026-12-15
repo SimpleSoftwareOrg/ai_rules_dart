@@ -3,6 +3,7 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
+load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
 load("//flutter:providers.bzl", "FlutterWindowsPluginInfo")
 load(
     "//flutter:windows.bzl",
@@ -75,6 +76,13 @@ def _windows_plugin_library_test(name):
 
 def _windows_runner_lib_gen_test_impl(env, target):
     env.expect.that_target(target).has_provider(DefaultInfo)
+    actions = target[TestingAspectInfo].actions
+    for action in [a for a in actions if a.mnemonic == "CppCompile"]:
+        pie_flags = [arg for arg in action.argv if arg == "-fPIE"]
+        env.expect.that_collection(pie_flags).contains_exactly([])
+    for action in [a for a in actions if a.mnemonic == "CppLink"]:
+        linux_flags = [arg for arg in action.argv if arg in ("-pie", "-Wl,--build-id=sha1")]
+        env.expect.that_collection(linux_flags).contains_exactly([])
 
 def _windows_runner_lib_gen_test(name):
     fake_application(

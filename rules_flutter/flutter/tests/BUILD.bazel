@@ -19,6 +19,7 @@ load(":architecture_fixtures.bzl", "architecture_fixtures")
 load(":artifact_urls_test.bzl", "artifact_urls_test_suite")
 load(":asset_catalog_test.bzl", "asset_catalog_test_suite")
 load(":assets_tool_link_test.bzl", "assets_tool_link_test_suite")
+load(":cc_runner_compile_test.bzl", "cc_runner_compile_test_suite")
 load(":common_test.bzl", "common_test_suite")
 load(":compile_api_test.bzl", "compile_api_test_suite")
 load(":cpp_client_wrapper_test.bzl", "cpp_client_wrapper_test_suite")
@@ -317,6 +318,8 @@ repo_metadata_test_suite(name = "repo_metadata_test")
 platform_bundle_test_suite(name = "platform_bundle_test")
 
 linux_runner_defines_test_suite(name = "linux_runner_defines_test")
+
+cc_runner_compile_test_suite(name = "cc_runner_compile_test")
 
 linux_integration_runner_test_suite(name = "linux_integration_runner_test")
 
