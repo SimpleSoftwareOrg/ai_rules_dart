@@ -18,7 +18,7 @@ cost() { # prototype only, 60 libraries: per round a clean fastbuild build (logg
   local a; ws u "$HEAD" --layers 3 --files 3 --tests 6 --bin; ws m "$HEAD" --layers 3 --files 3 --tests 6 --bin; mapws u; mapws m
   for a in u m; do (cd "$WS/$a"; last 1 $BZ build $([ $a = m ] && echo $MAP) //...); done
   p() { echo "cd $WS/$1 && $BZ clean && rm -rf $RUNNER_TEMP/dc$1 && s=\$(date +%s.%N) && $BZ build --disk_cache=$RUNNER_TEMP/dc$1 $2 //... && python3 -c \"import time; print(time.time() - \$s)\" >> $OUT/clean-$1.txt"; }
-  python3 "$LAB/rr.py" "first -c opt build after a clean fastbuild build with a disk cache, 60 libraries, 6 tests, 2 binaries: path mapping (sandboxed workers) against none" 6 1 \
+  python3 "$LAB/rr.py" "first -c opt build after a clean fastbuild build with a disk cache, 60 libraries, 6 tests, 2 binaries: path mapping (sandboxed workers) against none" 5 0 \
     "none=$(p u '');;;cd $WS/u && $BZ build --disk_cache=$RUNNER_TEMP/dcu -c opt //..." "mapped=$(p m "$MAP");;;cd $WS/m && $BZ build --disk_cache=$RUNNER_TEMP/dcm $MAP -c opt //..."
   python3 - "$OUT/clean-u.txt" "$OUT/clean-m.txt" <<'P' | tee -a "$GITHUB_STEP_SUMMARY"
 import statistics, sys
