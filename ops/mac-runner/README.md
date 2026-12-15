@@ -44,21 +44,39 @@ access per responsible process, and for a launchd job that is the program launch
 script on the machine full disk access. `install.sh` rebuilds the launcher only when its source
 changed, since a rebuild changes its signature and macOS then drops the grant.
 
-### Only main's workflows
+### Who may run here
 
 The runner takes jobs by label, and a label is all a workflow needs to name. A pull request
-from a branch of this repository (an agent's branch included) runs its own copy of each
-workflow at `pull_request` time, before any review, so without a check a branch could run
-anything here. `hooks/job_started.sh` therefore fails every job whose `GITHUB_WORKFLOW_REF`
-is not a workflow of this repository read from `refs/heads/main` (main takes only reviewed,
-green pull requests). Tags are not trusted, since no ruleset protects them: release-gate
-runs on a tag stay on hosted macOS. A refused job fails; it does not fall back to hosted,
-so a route must send only main's runs here (`runner-route.yaml`'s `self_hosted` input).
+from a branch of this repository runs its own copy of each workflow at `pull_request` time,
+before any review, so `hooks/job_started.sh` decides from GitHub's data about the job, never
+from anything in the commit, and fails every other job:
+
+- main's workflows (`GITHUB_WORKFLOW_REF` of this repository at `refs/heads/main`), as before;
+- a push or a dispatch on a branch, or a `pull_request` run of a same-repository pull request,
+  when the actor (login and id), the triggering actor and the event's sender are in
+  `allow-actors` beside the hook. That list (`login id` per line, `#` comments) is kept on this
+  Mac by hand, never in the repository, so no pull request can widen it. The owner's choice of
+  2026-12-15: the people with write access whom the owner lists; the agents push as `Mivr`.
+  Ids: `gh api users/<login> --jq .id`. A second instance reads the first one's list through a
+  link (`install.sh`);
+- a ref in `allow-refs` (one per line, `#` comments), alone or pinned to a full commit sha as a
+  second field, to try one branch by push or dispatch without the list.
+
+Never: fork pull requests (their head repository is another), tags (no ruleset protects them,
+so release-gate runs on a tag stay on hosted macOS), other events on a branch, and the optlab
+study (`refs/heads/optlab/*`, pull requests from it, `optlab.yaml`), which runs on hosted
+runners only. A refused job fails; it does not fall back to hosted, so routes ask the same
+questions first: `runner-route.yaml` sends a run here only when `ours` holds, with the list from
+the repository variable `MAC_RUNNER_ACTORS` that `heartbeat.sh` publishes from `allow-actors`
+when it changes. No list, or `none`: only main's runs.
 
 The ref is compared whole, after the workflow ref's first `@` (a branch may be named
-`x@refs/heads/main`). To try a branch on the Mac mini, add its exact ref to `allow-refs` in the
-state folder's `hooks/` (one per line, `#` comments), for example `refs/heads/ci/my-branch`,
-and remove it when done.
+`x@refs/heads/main`). The event is read by `/usr/bin/python3`, by its full path.
+
+Not covered by the hook: a main workflow whose job checks out other code (`pull_request_target`,
+`workflow_run`) runs it as main's. None of ours does that on this runner. And the hooks folder
+and its lists belong to the account the jobs run as, so a job that runs here could change them:
+`sudo chown -R root:wheel` on each `hooks/` folder would close that.
 
 ### Job hooks
 
