@@ -33,6 +33,7 @@ wait_setup() {
 check() {
   for f in loop_ws webdbg_ws devpar_ws hooks_ws devprobe; do python3 -m py_compile "$L/$f.py"; done
   python3 "$L/loop_ws.py" "$W" "$BASE"; python3 "$L/webdbg_ws.py" "$W" > /dev/null; python3 "$L/devpar_ws.py" "$W"
+  python3 "$L/hooks_ws.py" "$H" "$BASE"
   (set +e; setup > "$T/setup.log" 2>&1; echo $? > "$T/setup.rc") &
   cd "$W"; last 3 bazel build -c dbg --nobuild //:app_linux @rules_flutter//tools/flutter_dev
 }
@@ -113,20 +114,38 @@ for f in sorted(glob.glob(f"{sys.argv[1]}/*.json")):
 Q
 }
 
-r4_mode() { # MODE: flutter_dev run --MODE on Linux (Bazel -c opt, AOT), what the app prints and whether the stock tool attaches
-  wait_setup; xvfb; cd "$W"
-  SHOT=1 python3 "$L/devprobe.py" "$D" "fdev-linux-$1" desk "$W" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux "--$1" -t lib/main_dev.dart
-  grep -n -E 'flutter_dev:|Error|error|VM Service|DevTools|not supported|Launching|Built' "$D/fdev-linux-$1.log" | grep -v -E '^\S*:(Loading|Analyzing)' | cut -c1-300 | head -30 || true
+# A new file in a path package during the dev loop, imported by an edit, then r and R.
+HNEW=($'lib/main.dart|import \'package:native_add/native_add.dart\';|import \'package:native_add/native_add.dart\';\nimport \'package:native_add/extra.dart\' as extra;' \
+  $'lib/main.dart|line = \'mark=${naMark()}|line = \'extra=${extra.extraMark()} mark=${naMark()}')
+WNEW=($'lib/diag.dart|import \'package:flutter/services.dart\';|import \'package:counter_lib/extra.dart\' as extra;\nimport \'package:flutter/services.dart\';' \
+  $'lib/diag.dart|\'buildName=$_buildName|\'extra=${extra.extraMark()} buildName=$_buildName')
+r5_h() { wait_setup; xvfb; cd "$H"
+  NEWFILE="native_add/lib/extra.dart|String extraMark() => 'x1';\n" python3 "$L/devprobe.py" "$D" hooks-fdev-newfile desk "$H" "${HNEW[@]}" -- \
+    "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
+  grep -n -i -E 'error|extra' "$D/hooks-fdev-newfile.log" | head -20 || true
+  python3 -c "import json,sys; d=json.load(open(sys.argv[1])); [print(p['name'], p['rootUri'][:170]) for p in d['packages'] if p['name'] in ('native_add','counter_lib')]" "$H/.dart_tool/package_config.json" || true
+  ls -la "$(bazel info output_base 2> /dev/null)/external/" 2> /dev/null | grep -i native_add || true
 }
-r4_profile() { r4_mode profile; }
-r4_release() { r4_mode release; }
-r4_stock() { wait_setup; xvfb; cd "$ST"
-  SHOT=1 python3 "$L/devprobe.py" "$D" stock-linux-profile desk "$ST" -- flutter run -d linux --profile --flavor dev "${STOCK[@]}"; }
+r5_w() { wait_setup; xvfb; cd "$W"
+  NEWFILE="packages/counter_lib/lib/extra.dart|String extraMark() => 'x1';\n" python3 "$L/devprobe.py" "$D" fdev-linux-newfile desk "$W" "${WNEW[@]}" -- \
+    "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux -t lib/main_dev.dart
+  grep -n -i -E 'error|extra' "$D/fdev-linux-newfile.log" | head -10 || true; }
+r5_s() { wait_setup; xvfb; cd "$ST"
+  NEWFILE="packages/counter_lib/lib/extra.dart|String extraMark() => 'x1';\n" python3 "$L/devprobe.py" "$D" stock-linux-newfile desk "$ST" "${WNEW[@]}" -- \
+    flutter run -d linux --flavor dev "${STOCK[@]}"; }
+r5_h_again() { # flutter_dev run again after the new file: does the Bazel side see it (spoke refetched)?
+  wait_setup; xvfb; cd "$H"
+  printf "String extraMark() => 'x1';\n" > native_add/lib/extra.dart
+  sed -i "s#import 'package:native_add/native_add.dart';#import 'package:native_add/native_add.dart';\nimport 'package:native_add/extra.dart' as extra;#; s#line = 'mark=\${naMark()}#line = 'extra=\${extra.extraMark()} mark=\${naMark()}#" lib/main.dart
+  grep -n extra lib/main.dart | head
+  python3 "$L/devprobe.py" "$D" hooks-fdev-newfile-rerun desk "$H" -- "${FD[@]}" --bazel-target=//:app_linux --bazel-flutter="$F" -d linux
+}
 
 smoke check
-SECTION_LIMIT=600 section profile r4_profile
-SECTION_LIMIT=420 section release r4_release
-SECTION_LIMIT=300 section stockprofile r4_stock
+SECTION_LIMIT=600 section hnew r5_h
+SECTION_LIMIT=420 section wnew r5_w
+SECTION_LIMIT=300 section snew r5_s
+SECTION_LIMIT=420 section hagain r5_h_again hnew
 section summary summary
-(cd "$W" && bazel shutdown) || true
+(cd "$W" && bazel shutdown) || true; (cd "$H" && bazel shutdown) || true
 finish

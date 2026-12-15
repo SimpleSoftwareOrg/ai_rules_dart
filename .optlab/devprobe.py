@@ -62,7 +62,7 @@ if mode == "static":
     srv.shutdown(); finish()
 
 cwd = sys.argv[4]; rest = sys.argv[5:sys.argv.index("--")]; cmd = sys.argv[sys.argv.index("--") + 1:]
-edit = rest[0].split(":", 2) if rest else None
+edits = [e.split("|", 2) if "|" in e else e.split(":", 2) for e in rest]; edit = edits[0] if edits else None
 proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=open(logp, "w"), stderr=subprocess.STDOUT, start_new_session=True)
 def log(): return open(logp, errors="replace").read()
 def wait(rx, t, after=0):
@@ -107,7 +107,13 @@ try:
         pump(8)
     phase("launch")
     if edit:
-        f = os.path.join(cwd, edit[0]); orig = open(f).read(); assert edit[1] in orig, edit; open(f, "w").write(orig.replace(edit[1], edit[2]))
+        nf = os.environ.get("NEWFILE")
+        if nf:
+            np_, content = nf.split("|", 1); os.makedirs(os.path.dirname(os.path.join(cwd, np_)), exist_ok=True)
+            open(os.path.join(cwd, np_), "w").write(content.replace("\\n", "\n")); r["newfile"] = np_
+        orig = {}
+        for e in edits:
+            f = os.path.join(cwd, e[0]); orig.setdefault(f, open(f).read()); t = open(f).read(); assert e[1] in t, e; open(f, "w").write(t.replace(e[1], e[2], 1))
         n = len(re.findall(r"Reloaded|reload", log())); key("r"); r["reload_seen"] = wait(r"Reloaded|reload", 120, after=n); pump(8)
         phase("reload")
     n = len(re.findall(r"Restarted application|Restarted app", log())); key("R"); r["restart_seen"] = wait(r"Restarted application|Restarted app", 120, after=n); pump(8)
@@ -115,7 +121,8 @@ try:
 except Exception as e:
     r["error"] = str(e)[:500]
 finally:
-    if orig is not None: open(os.path.join(cwd, edit[0]), "w").write(orig)
+    if orig:
+        for f, t in orig.items(): open(f, "w").write(t)
     if br:
         try: br.close()
         except Exception: pass
