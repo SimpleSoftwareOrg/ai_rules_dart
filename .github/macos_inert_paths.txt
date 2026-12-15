@@ -1,5 +1,5 @@
 # Paths whose change cannot alter a macOS leg of the Full workflows. Read by
-# macos_relevance.sh; see its header for the CLI and RELEASING.md ("Delta proof")
+# macos_relevance.sh; see its header for the CLI and RELEASING.md ("Inert pushes skip macOS")
 # for the policy. DEFAULT-DENY: a path that no line here names is relevant, so a
 # new directory, a new workflow or a renamed file runs the macOS legs until a
 # line is added with its evidence.
