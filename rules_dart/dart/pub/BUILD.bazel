@@ -78,6 +78,7 @@ bzl_library(
         ":pub_scan",
         "//dart/pub/private:build_content",
         "//dart/pub/private:language_version",
+        "//dart/pub/private:pub_lock_package",
         "//dart/pub/private:pub_scc_verify",
         "//dart/pub/private:pub_symlink",
         "//dart/pub/private:pubspec_data",
