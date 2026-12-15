@@ -1,96 +1,113 @@
 #!/usr/bin/env bash
-# iOS plugins at scale, part A: an app with 20 real plugins and two local ones (Swift, Objective-C), made from
-# e2e/ios_spm_model in the default swiftpm_model mode on Flutter 3.47.7: pub get, Xcode's package resolution, the pin;
-# then the rules' clean debug simulator build by phase and per plugin, no-op, Dart edits, Swift and Objective-C edits
-# in the local plugins, one plugin added (pin + build). The generated files go to the artifact (gen/) for part B
-# (release, stock `flutter build ios`).
+# macOS with a few plugins: e2e/hello_world plus url_launcher, path_provider, shared_preferences, package_info_plus,
+# device_info_plus (`flutter pub add`, one deps line each), no dependency mode (none of them reaches a remote package).
+# Rules: clean debug macOS build by phase and per plugin, no-op, Dart edits, a runner Swift edit; clean release, Dart edit.
+# Stock `flutter build macos` (3.47.7) for the same app and steps on the same runner.
 set -uo pipefail
-export SMOKE_LIMIT=400 SECTION_LIMIT=1500
+export SMOKE_LIMIT=400 SECTION_LIMIT=1100
 . "$HEAD/.optlab/sections.sh"
-export OUT="$GITHUB_WORKSPACE/optlab-out" W="$RUNNER_TEMP/w" L="$HEAD/.optlab" WS="$RUNNER_TEMP/w/ws"
+export OUT="$GITHUB_WORKSPACE/optlab-out" W="$RUNNER_TEMP/w" L="$HEAD/.optlab" WS="$RUNNER_TEMP/w/ws" S="$RUNNER_TEMP/w/stock" P="$RUNNER_TEMP/w/prep"
 export FV=3.47.7 FL="$RUNNER_TEMP/flutter"
 export PATH="$RUNNER_TEMP/flutter/bin:$PATH" CI=true FLUTTER_SUPPRESS_ANALYTICS=true
-mkdir -p "$W" "$OUT/gen"
+mkdir -p "$W"
+PLUGINS="url_launcher path_provider shared_preferences package_info_plus device_info_plus"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
 now() { python3 -c 'import time; print(time.time())'; }
 since() { python3 -c "import time; print('%.2f' % (time.time() - $1))"; }
 say "$(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(xcodebuild -version | tr '\n' ' ')"
-FLAGS=(--repository_cache="$RUNNER_TEMP/rc" --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0 --verbose_failures --color=no --curses=no)
-OB="$RUNNER_TEMP/ob2"
-B() { (cd "$WS"; bazel --output_base="$OB" "$@"); }
-DBG=(-c dbg --ios_multi_cpus=sim_arm64 //:app)
-build() { # LABEL ARGS...: timed bazel build, profile, execution log
+B() { (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob" build --repository_cache="$RUNNER_TEMP/rc" --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0 --verbose_failures --color=no --curses=no "$@"); }
+DBG=(-c dbg //:hello_world_macos)
+REL=(-c opt //:hello_world_macos)
+build() { # LABEL ARGS...
   local label="$1" t0; shift; t0=$(now)
-  B build "${FLAGS[@]}" "$@" --profile="$OUT/$label.json.gz" --execution_log_json_file="$W/x-$label.json" > "$OUT/$label.log" 2>&1 || { grep -nE 'ERROR|error:' "$OUT/$label.log" | sed -n 1,30p; tail -100 "$OUT/$label.log"; return 1; }
+  B "$@" --profile="$OUT/$label.json.gz" --execution_log_json_file="$W/x-$label.json" > "$OUT/$label.log" 2>&1 || { grep -nE 'ERROR|error:' "$OUT/$label.log" | sed -n 1,20p; tail -100 "$OUT/$label.log"; return 1; }
   say "$label: $(since $t0) s; $(grep -E 'processes?:|Critical Path' "$OUT/$label.log" | tr '\n' ' ')"
-  python3 "$L/prof.py" "$OUT/$label.json.gz" "$label" 25
+  python3 "$L/prof.py" "$OUT/$label.json.gz" "$label" 20
 }
-
+stock() { # LABEL ARGS...
+  local label="$1" t0; shift; t0=$(now)
+  (cd "$S"; PERFORMANCE_MEASUREMENT_FILE="$OUT/$label.perf.json" flutter build "$@" -v) > "$OUT/$label.log" 2>&1 || { grep -nE 'error|Error' "$OUT/$label.log" | sed -n 1,30p; tail -100 "$OUT/$label.log"; return 1; }
+  say "$label: $(since $t0) s"; python3 "$L/perf.py" "$label" "$OUT/$label.perf.json" | tee -a "$GITHUB_STEP_SUMMARY"
+}
 smoke_fn() {
   python3 -m py_compile "$L"/*.py
   git clone --quiet --depth 1 --branch "$FV" https://github.com/flutter/flutter.git "$FL"
   flutter config --no-analytics > /dev/null 2>&1 || true
   last 3 flutter --version
 }
-
-gen() {
-  local t0
-  cp -R "$HEAD/rules_flutter/e2e/ios_spm_model" "$WS"; rm -rf "$WS"/bazel-*
-  python3 "$L/p20.py" setup "$WS" "$HEAD"
-  rm -f "$WS"/ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$WS"/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-  cd "$WS"
-  t0=$(now); last 15 flutter pub get; say "pub get: $(since $t0) s"
-  python3 -c "import json; d = json.load(open('.flutter-plugins-dependencies')); print('ios plugins:', len(d['plugins']['ios']), ' '.join(p['name'] for p in d['plugins']['ios']))"
-  ls ios/Flutter/ephemeral/Packages/ || true
-  t0=$(now); last 5 flutter build ios --config-only --debug --simulator; say "config-only: $(since $t0) s"
-  t0=$(now); last 40 xcodebuild -resolvePackageDependencies -workspace ios/Runner.xcworkspace -scheme Runner; say "xcodebuild -resolvePackageDependencies: $(since $t0) s"
-  ls -la ios/Runner.xcworkspace/xcshareddata/swiftpm/
-  python3 -c "import json; d = json.load(open('ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved')); print('resolved packages:', len(d['pins']), ' '.join(p['identity'] + '@' + str(p['state'].get('version')) for p in d['pins']))"
-  t0=$(now); (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" run "${FLAGS[@]}" //:swiftpm_pin) > "$OUT/pin.log" 2>&1 || { tail -100 "$OUT/pin.log"; return 1; }
-  say "pin (first, tool built): $(since $t0) s; $(grep -E 'swiftpm_pin:' "$OUT/pin.log" | tail -2 | tr '\n' ' ')"
-  python3 "$L/p20.py" model "$WS"
-  python3 -c "import json; d = json.load(open('swiftpm_model.json')); print('model:', list(d)[:12]); print({k: len(v) for k, v in d.items() if isinstance(v, (dict, list))})"
-  ls -la swiftpm_model.json
-  cp -R pubspec.yaml pubspec.lock swiftpm_model.json MODULE.bazel BUILD.bazel lib packages "$OUT/gen/"
-  cp ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$OUT/gen/"
-  t0=$(now); (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" build "${FLAGS[@]}" --nobuild "${DBG[@]}") > "$OUT/analysis.log" 2>&1 || { grep -nE 'ERROR|error:' "$OUT/analysis.log" | sed -n 1,30p; tail -60 "$OUT/analysis.log"; return 1; }
-  say "analysis (ob1, after pin): $(since $t0) s; $(grep -E 'targets? configured|packages loaded' "$OUT/analysis.log" | tail -1)"
-  (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" shutdown)
+setup() {
+  local E="$HEAD/rules_flutter/e2e/hello_world"
+  cp -R "$E" "$WS"
+  python3 - "$WS/MODULE.bazel" "$HEAD" <<'P'
+import sys
+p, root = sys.argv[1:]; t = open(p).read()
+a, b = 'path = "../.."', 'path = "../../../rules_dart"'
+assert t.count(a) == 1 and t.count(b) == 1
+open(p, "w").write(t.replace(b, 'path = "%s/rules_dart"' % root).replace(a, 'path = "%s/rules_flutter"' % root))
+P
+  rsync -a --exclude 'BUILD.bazel' --exclude 'MODULE.bazel*' --exclude '.bazel*' --exclude '*.bzl' "$E/" "$P/"
+  (cd "$P"; flutter pub add $PLUGINS 2>&1 | tail -3)
+  cp "$P/pubspec.yaml" "$P/pubspec.lock" "$WS/"
+  python3 - "$WS/BUILD.bazel" $PLUGINS <<'P'
+import sys
+p = sys.argv[1]; names = sys.argv[2:]; t = open(p).read()
+a = '''    pubspec_srcs = _PUBSPEC_SRCS,
+    deps = [
+        "@deps//:cupertino_icons",
+        "@deps//:flutter",
+        "@deps//:flutter_localized_locales",
+        "@deps//:platform_assets",
+    ],'''
+assert t.count(a) == 2, t.count(a)
+b = a.replace('"@deps//:platform_assets",', '"@deps//:platform_assets",' + "".join('\n        "@deps//:%s",' % n for n in names))
+open(p, "w").write(t.replace(a, b, 1))
+P
+  grep -E '^  (url_launcher|path_provider|shared_preferences|package_info_plus|device_info_plus)[a-z_]*:$' -A6 "$WS/pubspec.lock" | grep -E '^  [a-z]|version' | paste - - | head -20
+  rsync -a --exclude 'BUILD.bazel' --exclude 'MODULE.bazel*' --exclude '.bazel*' --exclude '*.bzl' "$WS/" "$S/"
+  python3 - "$S/pubspec.yaml" <<'P'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+for n in ("path_probe", "path_probe_no_build", "unversioned_path"):
+    t = re.sub(r"\n  %s:\n    path: %s\n" % (n, n), "\n", t)
+open(p, "w").write(t)
+P
+  (cd "$S"; flutter precache --macos 2>&1 | tail -1; flutter pub get 2>&1 | tail -2)
 }
-
-dbg_clean() {
-  build dbg-clean "${DBG[@]}"
-  python3 "$L/perplugin_ios.py" "$W/x-dbg-clean.json" | tee "$OUT/perplugin-dbg-clean.md"
-  python3 "$L/execlog.py" "$W/x-dbg-clean.json" | head -45
-  python3 "$L/fetched.py" "$OUT/dbg-clean.json.gz" dbg-clean | head -12
-  cd "$WS"; ls -la bazel-bin/app.ipa; unzip -l bazel-bin/app.ipa | tail -1
-  unzip -l bazel-bin/app.ipa | awk '{print $4}' | grep -E '\.bundle/$|Frameworks/[^/]+/$' | sort | head -60 || true
-}
-
-dbg_edits() {
+rules_dbg() {
+  build mac-dbg-clean "${DBG[@]}"
+  python3 "$L/perplugin_ios.py" "$W/x-mac-dbg-clean.json" | tee "$OUT/perplugin-mac-dbg.md" | head -50
+  build mac-dbg-none "${DBG[@]}"
   local i
-  build dbg-none "${DBG[@]}"
-  for i in 1 2; do python3 "$L/p20.py" edit "$WS" dart "$i"; build dbg-dart-$i "${DBG[@]}"; done
-  for i in 1 2; do python3 "$L/p20.py" edit "$WS" swift "$i"; build dbg-swift-$i "${DBG[@]}"; done
-  python3 "$L/p20.py" edit "$WS" swift_sig 1; build dbg-swiftsig-1 "${DBG[@]}"
-  for i in 1 2; do python3 "$L/p20.py" edit "$WS" objc "$i"; build dbg-objc-$i "${DBG[@]}"; done
-  python3 "$L/editlog.py" clean="$W/x-dbg-clean.json" none="$W/x-dbg-none.json" dart1="$W/x-dbg-dart-1.json" dart2="$W/x-dbg-dart-2.json" swift1="$W/x-dbg-swift-1.json" swift2="$W/x-dbg-swift-2.json" swiftsig="$W/x-dbg-swiftsig-1.json" objc1="$W/x-dbg-objc-1.json" objc2="$W/x-dbg-objc-2.json" | tail -n +45 | head -150
+  for i in 1 2; do python3 "$L/edit.py" "$WS" dart; build mac-dbg-dart-$i "${DBG[@]}"; done
+  python3 "$L/edit.py" "$WS" swift_macos; build mac-dbg-swift "${DBG[@]}"
+  python3 "$L/editlog.py" clean="$W/x-mac-dbg-clean.json" none="$W/x-mac-dbg-none.json" dart1="$W/x-mac-dbg-dart-1.json" dart2="$W/x-mac-dbg-dart-2.json" swift="$W/x-mac-dbg-swift.json" | tail -n +45 | head -90
+  mkdir -p "$W/keep"; rm -rf "$W/keep/dbg"; mkdir "$W/keep/dbg"; unzip -q "$WS/bazel-bin/hello_world_macos.zip" -d "$W/keep/dbg"
+  find "$W/keep/dbg" -maxdepth 4 | grep -iE 'Frameworks/[^/]+$|PlugIns' | head -30 || true
 }
-
-dbg_add() {
-  local t0
-  python3 "$L/p20.py" add "$WS" battery_plus any
-  cd "$WS"; t0=$(now); last 3 flutter pub get; say "add battery_plus: pub get $(since $t0) s (not counted)"
-  t0=$(now); B run "${FLAGS[@]}" //:swiftpm_pin > "$OUT/pin-add.log" 2>&1 || { tail -100 "$OUT/pin-add.log"; return 1; }
-  say "add: pin $(since $t0) s; $(grep -E 'swiftpm_pin:' "$OUT/pin-add.log" | tail -2 | tr '\n' ' ')"
-  build dbg-add "${DBG[@]}"
-  python3 "$L/editlog.py" clean="$W/x-dbg-clean.json" add="$W/x-dbg-add.json" | tail -n +45 | head -60
-  python3 "$L/perplugin_ios.py" "$W/x-dbg-add.json" | head -30
+rules_rel() {
+  build mac-rel-clean "${REL[@]}"
+  python3 "$L/perplugin_ios.py" "$W/x-mac-rel-clean.json" | head -40
+  local i
+  for i in 1 2; do python3 "$L/edit.py" "$WS" dart; build mac-rel-dart-$i "${REL[@]}"; done
+  rm -rf "$W/keep/rel"; mkdir -p "$W/keep/rel"; unzip -q "$WS/bazel-bin/hello_world_macos.zip" -d "$W/keep/rel"
 }
-
+stock_flow() {
+  stock stock-mac-dbg-first macos --debug
+  local i
+  for i in 1 2; do python3 "$L/edit.py" "$S" dart; stock stock-mac-dbg-dart-$i macos --debug; done
+  python3 "$L/edit.py" "$S" swift_macos; stock stock-mac-dbg-swift macos --debug
+  stock stock-mac-dbg-none macos --debug
+  stock stock-mac-rel-first macos --release
+  python3 "$L/edit.py" "$S" dart; stock stock-mac-rel-dart macos --release
+}
+sizes() {
+  python3 "$L/parts.py" "rules_dbg=$(ls -d "$W"/keep/dbg/*.app)" "stock_dbg=$(ls -d "$S"/build/macos/Build/Products/Debug/*.app | head -1)" | grep -v duplicate | tee "$OUT/sizes-mac-dbg.md" | head -60
+  python3 "$L/parts.py" "rules_rel=$(ls -d "$W"/keep/rel/*.app)" "stock_rel=$(ls -d "$S"/build/macos/Build/Products/Release/*.app | head -1)" | grep -v duplicate | tee "$OUT/sizes-mac-rel.md" | head -60
+}
 smoke smoke_fn
-section gen gen
-section dbg_clean dbg_clean gen
-section dbg_edits dbg_edits dbg_clean
-section dbg_add dbg_add dbg_clean
+section setup setup
+section rules_dbg rules_dbg setup
+section rules_rel rules_rel setup
+section stock_flow stock_flow setup
+section sizes sizes rules_dbg rules_rel stock_flow
 finish
