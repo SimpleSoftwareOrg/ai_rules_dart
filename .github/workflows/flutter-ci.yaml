@@ -361,7 +361,7 @@ jobs:
         run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
   unit-tests:
     needs: changes
-    if: needs.changes.outputs.flutter == 'true'
+    if: (needs.changes.outputs.flutter == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'unit-tests')
     defaults:
       run:
         working-directory: rules_flutter
@@ -598,7 +598,7 @@ jobs:
           - part: 2
             targets: //flutter/tests/...
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.flutter == 'true'
+    if: (github.event_name == 'pull_request' && needs.changes.outputs.flutter == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'flake-sweep')
     runs-on: ubuntu-latest
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['flake-sweep'][format('{0}', matrix.part)]] || 'ci-01' }}
@@ -637,7 +637,7 @@ jobs:
   e2e-linux-app:
     needs: changes
     # `caches`, not `flutter`: on main this leg also saves the disk cache every pull request restores.
-    if: needs.changes.outputs.caches == 'true'
+    if: (needs.changes.outputs.caches == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-linux-app')
     defaults:
       run:
         working-directory: rules_flutter
@@ -761,7 +761,7 @@ jobs:
         uses: ./rules_flutter/.github/actions/disk-cache-save
   e2e-linux-small:
     needs: changes
-    if: needs.changes.outputs.flutter == 'true'
+    if: (needs.changes.outputs.flutter == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-linux-small')
     defaults:
       run:
         working-directory: rules_flutter
@@ -1050,7 +1050,7 @@ jobs:
   e2e-linux-integration:
     needs: changes
     # `caches`, not `flutter`: on main this leg also saves the disk cache every pull request restores.
-    if: needs.changes.outputs.caches == 'true' && needs.changes.outputs.others != 'false'
+    if: (needs.changes.outputs.caches == 'true' && needs.changes.outputs.others != 'false') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-linux-integration')
     defaults:
       run:
         working-directory: rules_flutter
@@ -1157,7 +1157,7 @@ jobs:
   # CI at 12-16 min warm; split, each half is about 6 min.
   e2e-linux-android:
     needs: changes
-    if: needs.changes.outputs.flutter == 'true' && needs.changes.outputs.others != 'false'
+    if: (needs.changes.outputs.flutter == 'true' && needs.changes.outputs.others != 'false') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-linux-android')
     defaults:
       run:
         working-directory: rules_flutter
@@ -1439,7 +1439,7 @@ jobs:
   # half of it setup and queueing for a runner).
   e2e-linux-examples:
     needs: changes
-    if: needs.changes.outputs.flutter == 'true' && needs.changes.outputs.others != 'false'
+    if: (needs.changes.outputs.flutter == 'true' && needs.changes.outputs.others != 'false') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-linux-examples')
     defaults:
       run:
         working-directory: rules_flutter
@@ -1531,7 +1531,7 @@ jobs:
     concurrency:
       group: rb-tiny-changes
       queue: max
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       windows: ${{ steps.diff.outputs.windows }}
       flutter: ${{ steps.diff.outputs.flutter }}
@@ -1544,6 +1544,9 @@ jobs:
       others: ${{ steps.diff.outputs.others }}
       # `true` on a pull request that changes e2e/ios_plugin_matrix.
       plugin_matrix: ${{ steps.diff.outputs.plugin_matrix }}
+      # The jobs that the selection leaves out (a JSON list of job ids), and the proof of each of their parts.
+      skip: ${{ steps.select.outputs.skip || '[]' }}
+      proofs: ${{ steps.select.outputs.proofs || '{}' }}
       slots: ${{ steps.slots.outputs.slots }}
     env:
       # An agent's draft waits for the pull requests below it and changes again before it can merge:
@@ -1553,7 +1556,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           # A push walks main's history (push_skip.sh); a pull request needs the merge commit and its base.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }} # not `push && 0 || 2`: 0 is false there
+          fetch-depth: 0 # all of main: the selection looks for earlier runs of its commits, and a push walks main (push_skip.sh)
           filter: blob:none
           sparse-checkout: .github
       - name: Does the pull request touch a relevant file
@@ -1663,6 +1666,25 @@ jobs:
       - name: tested-tree ${{ steps.tree.outputs.tree }}
         if: github.event_name == 'pull_request' && steps.diff.outputs.others != 'false'
         run: echo "this run tests tree ${{ steps.tree.outputs.tree }}"
+      # The jobs that passed before with the same inputs are left out (ci_select.py). The copy of the first parent decides,
+      # the base of a pull request or the commit before a push: a change cannot choose its own checks. A nightly, a
+      # dispatch, a tag and a cold run select nothing, and when the selection has no answer every job runs.
+      - name: Jobs that passed before with the same inputs
+        id: select
+        if: env.DRAFT != 'true' && (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          sel="$RUNNER_TEMP/selection"
+          mkdir -p "$sel"
+          if git show HEAD^1:.github/ci_select.py > "$sel/ci_select.py" && git show HEAD^1:.github/ci-inputs.json > "$sel/ci-inputs.json" \
+            && timeout 300 python3 -I "$sel/ci_select.py" --plan flutter-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json" > "$sel/out"; then
+            cat "$sel/out" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Selection::no selection, every job runs"
+          fi
       # Which slot every job of this run takes (a concurrency group: runner_slots.py says how the runner cap holds).
       - name: Slots for the jobs
         id: slots
@@ -1677,7 +1699,7 @@ jobs:
         working-directory: rules_flutter
     name: E2E (${{ matrix.leg }}, windows-latest)
     needs: changes
-    if: ${{ needs.changes.outputs.flutter == 'true' && needs.changes.outputs.windows == 'true' && needs.changes.outputs.others != 'false' }}
+    if: (needs.changes.outputs.flutter == 'true' && needs.changes.outputs.windows == 'true' && needs.changes.outputs.others != 'false') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-windows')
     runs-on: windows-latest
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-windows'][format('{0}', matrix.leg)]] || 'ci-01' }}
@@ -1836,7 +1858,7 @@ jobs:
   #   temporary repo contents cache.
   quick:
     needs: changes
-    if: needs.changes.outputs.flutter == 'true'
+    if: (needs.changes.outputs.flutter == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick')
     defaults:
       run:
         working-directory: rules_flutter
@@ -2023,12 +2045,39 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Flutter CI (draft, nothing ran)' || 'Flutter CI conclusion' }}
     needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick]
     if: always()
+    permissions:
+      # The proofs of the jobs left out: earlier runs and their jobs.
+      actions: read
+      contents: read
     runs-on: ubuntu-slim
     concurrency:
       group: rb-tiny-conclusion
       queue: max
     timeout-minutes: 10
     steps:
+      # Each job that the plan left out did not run, or passed, and has a proof that holds, checked again with the same copy of
+      # ci_select.py: a job left out without one fails this check (left out by mistake).
+      - uses: actions/checkout@v7
+        if: needs.changes.result == 'success' && needs.changes.outputs.skip != '[]'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+      - name: Every job left out has its proof
+        if: needs.changes.result == 'success' && needs.changes.outputs.skip != '[]'
+        env:
+          SKIP: ${{ needs.changes.outputs.skip }}
+          PROOFS: ${{ needs.changes.outputs.proofs }}
+          NEEDS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          sel="$RUNNER_TEMP/selection"
+          mkdir -p "$sel"
+          git show HEAD^1:.github/ci_select.py > "$sel/ci_select.py"
+          git show HEAD^1:.github/ci-inputs.json > "$sel/ci-inputs.json"
+          python3 -I "$sel/ci_select.py" --verify flutter-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json"
       - name: Fail if any job failed
         run: echo '${{ toJSON(needs) }}' | jq -e 'with_entries(select(.value.result != "success" and .value.result != "skipped")) | length == 0'
       # What the repository's Actions caches hold (they have a 10 GB cap): never fails the run.

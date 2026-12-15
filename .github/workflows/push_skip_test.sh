@@ -258,7 +258,7 @@ want_out lint_inert_output "lint=false"
 for wf in dart-ci.yaml flutter-ci.yaml; do
   depth="$(awk '$0 == "  changes:" { on = 1; next } /^  [A-Za-z0-9_-]+:$/ { on = 0 } on && /fetch-depth:/ { print; exit }' "$here/$wf")"
   case "$depth" in
-    *"github.event_name == 'pull_request' && 2 || 0 }}"*) ok ;;
+    *"github.event_name == 'pull_request' && 2 || 0 }}"* | *"fetch-depth: 0 "*) ok ;;
     *) bad "$wf: the changes job must check out a push in full, got: $depth" ;;
   esac
 done
