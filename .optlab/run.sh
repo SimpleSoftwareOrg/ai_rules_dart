@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # D4 (item 3): the web runner's phases before `dart compile` when the program uses pub packages (their files are staged
-# in <name>.extpkgs and the directive scan reads all of them), and at 600 libraries.
+# in <name>.extpkgs and the directive scan reads all of them), and at 600 libraries; what `dart compile` runs and what
+# dartdev costs in front of the compiler.
 # HEAD = base + the web runner as AOT (#805) + lab-only phase timing in web_compile_runner.dart (off unless its variable is set).
 set -euo pipefail
 export SECTION_LIMIT=600 SMOKE_LIMIT=1200
@@ -30,7 +31,8 @@ PY
   cd "$T/w"; bz build "$DC" //bin:js //bin:jspub //bin:wasmpub
 }
 first() { webpub; }
-pub() { local t; for t in js jspub wasmpub; do python3 "$HEAD/.optlab/webphases.py" "$T/w" "//bin:$t" 8; done; (cd "$T/w"; bazel shutdown); }
+pub() { local t; for t in js jspub wasmpub; do python3 "$HEAD/.optlab/webphases.py" "$T/w" "//bin:$t" 8; done; }
+dartdev() { local t; for t in js wasmpub; do python3 "$HEAD/.optlab/dartdev.py" "$T/w" "//bin:$t" 10; done; (cd "$T/w"; bazel shutdown); }
 web600() {
   gen "$T/b600" "$HEAD" --libraries=600 --lines=150000 --binary > "$OUT/logs/gen-b600.log" 2>&1 || { tail -50 "$OUT/logs/gen-b600.log"; return 1; }
   python3 - "$T/b600/bin/BUILD.bazel" <<'PY'
@@ -44,5 +46,6 @@ PY
 }
 smoke first
 section pub pub
+section dartdev dartdev
 section web600 web600
 finish
