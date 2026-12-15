@@ -48,7 +48,7 @@ Q
   local f
   for f in android_release_apk android_obf_apk android_obf_bundle; do cp "$(bazel cquery -c opt --output=files //:$f 2> /dev/null | grep -E '\.(apk|aab)$' | head -1)" "$O/bazel-$f.${f##*_}" 2> /dev/null || cp "$(bazel cquery -c opt --output=files //:$f 2> /dev/null | head -1)" "$O/bazel-$f.${f##*_}"; done
   mv "$O/bazel-android_obf_bundle.bundle" "$O/bazel-android_obf.aab" 2> /dev/null || true
-  mkdir -p "$O/bazel-sym"; for f in android_obf_debug_info android_obf_obfuscation_map; do bazel cquery -c opt --output=files //:$f 2> /dev/null | while read -r x; do cp "$x" "$O/bazel-sym/"; done; done
+  mkdir -p "$O/bazel-sym"; for f in android_obf_debug_info android_obf_obfuscation_map; do bazel cquery -c opt --output=files //:$f 2> /dev/null | while read -r x; do cp --no-preserve=mode "$x" "$O/bazel-sym/$(echo "$x" | sed 's#^bazel-out/[^/]*/bin/##; s#/#_#g')"; done; done
   ls -la "$O" "$O/bazel-sym"
   bazel shutdown
 }
@@ -67,7 +67,7 @@ stock_side() {
   cp build/app/outputs/bundle/release/app-release.aab "$O/stock-obf.aab"
   mkdir -p "$O/stock-sym"; cp build/sym-aab/* build/obf-map.json "$O/stock-sym/" || true
   ls -la build/sym-apk build/sym-aab "$O/stock-sym"
-  grep -E "gen_snapshot|Building|aot" "$O/stock-obf-apk.log" | grep -v "^\[ *\+[0-9]* ms\] *$" | cut -c1-400 | head -20
+  grep -E "gen_snapshot|Building|aot" "$O/stock-obf-apk.log" | grep -v "^\[ *\+[0-9]* ms\] *$" | cut -c1-400 | head -20 || true
 }
 compare() {
   python3 "$L/zipcmp.py" "bazel=$O/bazel-android_obf_apk.apk" "stock=$O/stock-obf.apk" | head -60
@@ -75,8 +75,8 @@ compare() {
   python3 "$L/elfcmp.py" "bazel=$O/bazel-android_release_apk.apk" "stock=$O/stock-release.apk" lib/arm64-v8a/libapp.so
   python3 "$L/zipcmp.py" "bazel=$O/bazel-android_obf.aab" "stock=$O/stock-obf.aab" | head -60
   python3 "$L/elfcmp.py" "bazel=$O/bazel-android_obf.aab" "stock=$O/stock-obf.aab" base/lib/arm64-v8a/libapp.so
-  for f in bazel stock; do unzip -l "$O/$f-obf.aab" 2> /dev/null | grep -i "BUNDLE-METADATA" | sed "s|^|$f: |"; done
-  unzip -l "$O/bazel-android_obf.aab" | grep -i "BUNDLE-METADATA" | sed "s|^|bazel: |"
+  unzip -l "$O/stock-obf.aab" | grep -i "BUNDLE-METADATA" | sed "s|^|stock: |" || true
+  unzip -l "$O/bazel-android_obf.aab" | grep -i "BUNDLE-METADATA" | sed "s|^|bazel: |" || true
   echo "#### symbols and maps" | say
   (cd "$O" && for f in bazel-sym/* stock-sym/*; do echo "| $f | $(stat -c %s "$f") B |"; done) | say
   python3 - "$O" <<'Q' | say
