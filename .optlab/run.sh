@@ -11,7 +11,7 @@ export SECTION_LIMIT=1100 SMOKE_LIMIT=900
 . "$HEAD/.optlab/sections.sh"
 cd "$GITHUB_WORKSPACE"
 R="$OUT/g3"; mkdir -p "$R"
-SB="--spawn_strategy=sandboxed --repository_cache=$T/rc --nobuild_runfile_links"
+SB="--spawn_strategy=sandboxed,local --repository_cache=$T/rc --nobuild_runfile_links"
 TR="process,chdir,open,openat,stat,lstat,newfstatat,statx,access,faccessat,faccessat2,readlink,readlinkat"
 
 first() {
@@ -28,7 +28,10 @@ traced() { # WS NAME then bazel command lines separated by ';'
   local ws=$1 n=$2 cmds=$3 pid spid c
   cd "$ws"
   pid=$(bazel info server_pid 2> /dev/null)
-  sudo strace -f -v -qq -s 4096 -e trace="$TR" -o "$T/$n.trace" -p "$pid" & spid=$!
+  # every thread of the server: a spawn from a thread strace is not attached to is not followed
+  local pargs=(); for t in /proc/"$pid"/task/*; do pargs+=(-p "${t##*/}"); done
+  echo "attaching to ${#pargs[@]} / 2 threads of $pid"
+  sudo strace -f -v -qq -s 4096 -e trace="$TR" -o "$T/$n.trace" "${pargs[@]}" & spid=$!
   sleep 3
   IFS=';' read -r -a parts <<< "$cmds"
   for c in "${parts[@]}"; do
@@ -37,6 +40,8 @@ traced() { # WS NAME then bazel command lines separated by ';'
   done
   sudo kill -INT "$spid" || true; wait "$spid" 2> /dev/null || true
   sudo chmod a+r "$T/$n.trace"; ls -la "$T/$n.trace"
+  grep -m 30 'execve(' "$T/$n.trace" | cut -c1-400 > "$R/$n.execve-sample.txt" || true
+  grep -c 'execve(' "$T/$n.trace" || true; grep -c 'linux-sandbox' "$T/$n.trace" || true
 }
 
 dart20() {
@@ -55,9 +60,8 @@ flutter20() {
 launcher() {
   cd "$BASE/rules_dart"
   bz test //dart/private/tools:kernel_launcher_test --nocache_test_results --build_tests_only --output_groups=-dart_analyze,-dart_format
-  local x; x=$(bazel info bazel-testlogs 2> /dev/null)
-  x=$(find -L "$(dirname "$x")" -path '*kernel_launcher_test/test.xml' 2> /dev/null | head -1)
-  [ -n "$x" ] || x=$(find -L bazel-testlogs/ -name test.xml -path '*kernel_launcher_test*' | head -1)
+  local x; x=$(find -L bazel-testlogs/ -name test.xml -path '*kernel_launcher_test*' 2> /dev/null | head -1 || true)
+  [ -n "$x" ] || { echo "no test.xml"; return 1; }
   python3 - "$x" <<'PY' | tee -a "$SUM"
 import sys, xml.etree.ElementTree as E
 t = E.parse(sys.argv[1]).getroot()
