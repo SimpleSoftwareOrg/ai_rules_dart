@@ -168,6 +168,35 @@ flow_m() { # MODE: clean build (downloads present), no-op, three Dart edits; the
 flow_pods() { flow_m pods; }
 flow_spm() { flow_m spm; }
 
+diag3() { # why the FirebaseAnalytics xcframework glob is empty: the fetched repositories and the archive's own layout
+  local d
+  for d in "$RUNNER_TEMP"/ob-pods/external/*firebaseanalytics_12_19_0 "$RUNNER_TEMP"/ob-pods/external/*googleadsondeviceconversion_3_7_0; do
+    echo "== $d"; ls -la "$d" | head -12; echo "-- src:"; ls -la "$d/src" | head -12
+    echo "-- find -L r (depth 4):"; (cd "$d" && find -L r -maxdepth 4 | head -30)
+    echo "-- BUILD:"; grep -n "xcframework" "$d/BUILD.bazel" | head -6
+  done
+  echo "== the archive as published (tar tzf)"
+  curl -sfL https://dl.google.com/firebase/ios/analytics/f02e7923f9b32c38/FirebaseAnalytics-12.19.0.tar.gz -o "$RUNNER_TEMP/fa.tgz" && tar tzvf "$RUNNER_TEMP/fa.tgz" | head -40
+  python3 - "$WS_pods/apple_model.json" <<'P'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for k in ("FirebaseAnalytics", "GoogleAdsOnDeviceConversion"):
+    print(k, json.dumps(d["pods"][k]["source"]), json.dumps(d["pods"][k]["vendored"]["xcframeworks"])[:700])
+P
+  echo "== CocoaPods' own copy"; find "$WS_pods/ios/Pods/FirebaseAnalytics" -maxdepth 3 2> /dev/null | head -20 || true
+}
+build3b() { # the same app without firebase_analytics (apple_model refuses it above): do google_sign_in and sqflite build?
+  local t0 rc=0; t0=$(now)
+  python3 - "$WS_pods/BUILD.bazel" <<'P'
+import sys
+p = sys.argv[1]; t = open(p).read(); a = '        "@deps//:firebase_analytics",\n'; assert t.count(a) == 1; open(p, "w").write(t.replace(a, ""))
+P
+  B pods build "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pods" --keep_going "${CFG[@]}" > "$OUT/pods3b.log" 2>&1 || rc=$?
+  say "pods3b: apple_model build without firebase_analytics (google_sign_in, sqflite in), keep going: exit $rc, $(since $t0) s; $(grep -E 'processes?:' "$OUT/pods3b.log" | tail -1)"
+  grep -E '^ERROR' "$OUT/pods3b.log" | cut -c1-500 | head -20 || true
+  grep -E 'error:' "$OUT/pods3b.log" | sort | uniq -c | sort -rn | cut -c1-300 | head -15 || true
+  [ "$rc" = 0 ] && { cd "$WS_pods"; ls -la bazel-bin/app.ipa 2> /dev/null; unzip -l bazel-bin/app.ipa | tail -1; unzip -l bazel-bin/app.ipa | grep -oE 'Frameworks/[^/]+\.framework/' | sort -u | tr '\n' ' '; echo; } || true
+}
 compare() {
   python3 "$L/parts.py" "pods=$(ls -d "$W"/app-pods/Payload/*.app)" "spm=$(ls -d "$W"/app-spm/Payload/*.app)" | tee "$OUT/parts-$MODE_CFG.md" | head -120
   (cd "$W/app-pods/Payload"/*.app && find . -type f | sort) > "$W/f-pods"; (cd "$W/app-spm/Payload"/*.app && find . -type f | sort) > "$W/f-spm"
@@ -182,4 +211,6 @@ smoke smoke_fn
 section setup3 setup3
 section pin_pods pin_pods setup3
 section build3 build3 pin_pods
+section diag3 diag3 pin_pods
+section build3b build3b pin_pods
 finish
