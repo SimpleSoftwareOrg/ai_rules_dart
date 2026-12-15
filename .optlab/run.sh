@@ -103,7 +103,7 @@ variant() { # SRC DST LINE...: DST is a copy of SRC's sources with LINEs added t
     for l in "$@"; do case "$l" in startup*) ;; *) echo "$l" ;; esac; done; } >"$d/.bazelrc.new"
   mv "$d/.bazelrc.new" "$d/.bazelrc"; echo "== $d/.bazelrc"; cat "$d/.bazelrc"
 }
-# edits that flip between two states, so every timed run has a real change
+# edits that flip between two states (cache hits once both states are cached)
 cat >"$W/fedit.sh" <<'E'
 f="$1/lib/main.dart"; if grep -q 'You have pushed the button this many times:' "$f"; then sed -i 's/You have pushed the button this many times:/Pushed:/' "$f"; else sed -i 's/Pushed:/You have pushed the button this many times:/' "$f"; fi
 E
@@ -112,78 +112,53 @@ f="$1/lib/greeter.dart"; if grep -q Hello "$f"; then echo "String greet(String n
 E
 down() { local d; for d in "$@"; do (cd "$d" && bazel shutdown) >/dev/null 2>&1 || true; done; }
 
+# edits never seen before: a new text each time, so a cache cannot hold the result
+cat >"$W/fnew.sh" <<'E'
+f="$1/lib/main.dart"; n=$(date +%s%N); sed -i -E "s/(You have pushed the button this many times|Pushed( [0-9]+)?):/Pushed $n:/" "$f"; grep -q "Pushed $n:" "$f"
+E
+cat >"$W/dnew.sh" <<'E'
+echo "String greet(String name) => 'Hello, \$name! $(date +%s%N)';" >"$1/lib/greeter.dart"
+E
+gone() { local d; for d in "$@"; do (cd "${d%.ob}" && bazel shutdown) >/dev/null 2>&1 || true; chmod -R u+w "$d" 2>/dev/null || true; rm -rf "$d"; done; }
+GC='common --experimental_disk_cache_gc_max_size=5G'
 smoke_() {
   python3 -m py_compile "$P" "$AB"; bash -n "$HEAD/.optlab/run.sh"
   say "$(uname -a | cut -c1-100); $(nproc) CPUs; $(free -g | awk '/Mem/{print $2" GB"}'); mode $MODE"
-  mkdir -p "$W/v"; echo 9.3.0 >"$W/v/.bazelversion"
-  # the defaults of Bazel 9.3.0 for every flag in question
-  (cd "$W/v" && bazel --output_base="$W/v.ob" help build --long 2>/dev/null) >"$OUT/help-build.txt" || true
-  grep -E -A1 -- '--\[no\](experimental_check_external_repository_files|experimental_check_output_files|legacy_external_runfiles|incompatible_strict_action_env|reuse_sandbox_directories|experimental_inmemory_dotd_files|experimental_inmemory_jdeps_files|build_runfile_links|experimental_inprocess_symlink_creation|experimental_repository_cache_hardlinks|worker_multiplex|worker_sandboxing|experimental_shrink_worker_pool|experimental_split_xml_generation|zip_undeclared_test_outputs|incompatible_exclude_starlark_flags_from_exec_config|experimental_remote_cache_compression|remote_cache_compression|experimental_worker_for_repo_fetching)|--(disk_cache|repository_cache|repo_contents_cache|jobs|experimental_disk_cache_gc_max_size|disk_cache_gc_max_size|remote_cache_compression|experimental_remote_cache_compression_threshold|remote_download_outputs|experimental_sandbox_async_tree_delete_idle_threads|experimental_worker_for_repo_fetching|http_max_parallel_downloads)[ =]' "$OUT/help-build.txt" | grep -v '^--$' | cut -c1-200 | tee "$OUT/defaults.txt" || true
-  (cd "$W/v" && bazel --output_base="$W/v.ob" help startup_options 2>/dev/null) | grep -E -A1 -- '--(digest_function|host_jvm_args|max_idle_secs)' | cut -c1-200 || true
-  (cd "$W/v" && bazel --output_base="$W/v.ob" shutdown) || true
   IDART=$(integrity "$REL/rules_dart-v$DV/rules_dart-v$DV.tar.gz"); IFLUTTER=$(integrity "$REL/rules_flutter-v$FV/rules_flutter-v$FV.tar.gz")
   echo "IDART=$IDART" >"$W/ids"; echo "IFLUTTER=$IFLUTTER" >>"$W/ids"; cat "$W/ids"
 }
-
-fill() { # the README's workspaces, first test each (downloads into the shared repository cache)
+fill() {
   . "$W/ids"; qf "$W/f"; qd "$W/d"
   (cd "$W/f" && last 4 bazel test //:widget_test) || { bad "flutter fill"; return 1; }
   (cd "$W/d" && last 4 bazel test //:greeter_test) || { bad "dart fill"; return 1; }
   down "$W/f" "$W/d"
-  say "repository cache after both: $(du -sm "$RCQ" | cut -f1) MB; output bases $(du -sm "$W/f.ob" | cut -f1) / $(du -sm "$W/d.ob" | cut -f1) MB; external files: flutter $(find -L "$W/f.ob/external" -type f 2>/dev/null | wc -l), dart $(find -L "$W/d.ob/external" -type f 2>/dev/null | wc -l)"
 }
-
-extfiles() { # --noexperimental_check_external_repository_files: no stat of every external file at the start of a command
-  variant "$W/f" "$W/fa"; variant "$W/f" "$W/fx" 'common --noexperimental_check_external_repository_files'
-  variant "$W/d" "$W/da"; variant "$W/d" "$W/dx" 'common --noexperimental_check_external_repository_files'
-  ab --name "Flutter counter: body edit, then the widget test; A README settings, B + --noexperimental_check_external_repository_files" --pairs 10 --warmup 1 \
-    --prep-a "bash $W/fedit.sh $W/fa" --prep-b "bash $W/fedit.sh $W/fx" --a "cd $W/fa && bazel test //:widget_test" --b "cd $W/fx && bazel test //:widget_test"
-  ab --name "Flutter counter: the widget test again, nothing changed; A README, B + --noexperimental_check_external_repository_files" --pairs 12 --warmup 1 \
-    --a "cd $W/fa && bazel test //:widget_test" --b "cd $W/fx && bazel test //:widget_test"
-  ab --name "Flutter counter: server restart, then the widget test (cached); A README, B + --noexperimental_check_external_repository_files" --pairs 6 --warmup 1 \
-    --prep-a "cd $W/fa && bazel shutdown" --prep-b "cd $W/fx && bazel shutdown" --a "cd $W/fa && bazel test //:widget_test" --b "cd $W/fx && bazel test //:widget_test"
-  down "$W/fa" "$W/fx"
-  ab --name "Dart quick start: body edit, then the test; A README, B + --noexperimental_check_external_repository_files" --pairs 10 --warmup 1 \
-    --prep-a "bash $W/dedit.sh $W/da" --prep-b "bash $W/dedit.sh $W/dx" --a "cd $W/da && bazel test //:greeter_test" --b "cd $W/dx && bazel test //:greeter_test"
-  down "$W/da" "$W/dx"
+editcost() { # what a disk cache costs on edits it cannot serve (every edit new)
+  variant "$W/f" "$W/fa"; variant "$W/f" "$W/fd" "common --disk_cache=$W/dc" "$GC"
+  ab --name "Flutter counter: a new body edit, then the widget test; A README, B + --disk_cache (writes every result, never a hit on the edit)" --pairs 10 --warmup 1 \
+    --prep-a "bash $W/fnew.sh $W/fa" --prep-b "bash $W/fnew.sh $W/fd" --a "cd $W/fa && bazel test //:widget_test" --b "cd $W/fd && bazel test //:widget_test"
+  down "$W/fa" "$W/fd"
+  variant "$W/d" "$W/da"; variant "$W/d" "$W/dd" "common --disk_cache=$W/dcd" "$GC"
+  ab --name "Dart quick start: a new body edit, then the test; A README, B + --disk_cache" --pairs 10 --warmup 1 \
+    --prep-a "bash $W/dnew.sh $W/da" --prep-b "bash $W/dnew.sh $W/dd" --a "cd $W/da && bazel test //:greeter_test" --b "cd $W/dd && bazel test //:greeter_test"
+  ab --name "Dart quick start: an edit undone (the state before the last edit), then the test; A README, B + --disk_cache" --pairs 10 --warmup 1 \
+    --prep-a "bash $W/dedit.sh $W/da" --prep-b "bash $W/dedit.sh $W/dd" --a "cd $W/da && bazel test //:greeter_test" --b "cd $W/dd && bazel test //:greeter_test"
+  down "$W/da" "$W/dd"
+  say "disk caches: flutter $(du -sm "$W/dc" | cut -f1) MB, dart $(du -sm "$W/dcd" | cut -f1) MB"
 }
-
-diskcache() { # --disk_cache after `bazel clean` (a second checkout or worktree behaves the same), its cost on an edit, and compression
-  variant "$W/f" "$W/fa"; variant "$W/f" "$W/fd" "common --disk_cache=$W/dc"
-  local z; z=$(grep -oE '\[no\](experimental_)?remote_cache_compression\b' "$OUT/help-build.txt" | head -1 | sed 's/\[no\]//') || true; [ -n "$z" ] || z=remote_cache_compression
-  variant "$W/f" "$W/fz" "common --disk_cache=$W/dcz" "common --$z"
-  ab --name "Flutter counter: bazel clean, then the widget test; A README, B + --disk_cache (filled by the warm-up)" --pairs 5 --warmup 0 \
-    --prep-a "cd $W/fa && bazel clean" --prep-b "cd $W/fd && bazel clean" --a "cd $W/fa && bazel test //:widget_test" --b "cd $W/fd && bazel test //:widget_test"
-  say "disk cache: $(du -sm "$W/dc" | cut -f1) MB in $(find "$W/dc" -type f | wc -l) files"
-  ab --name "Flutter counter: body edit, then the widget test; A README, B + --disk_cache (each edit writes to it)" --pairs 10 --warmup 1 \
-    --prep-a "bash $W/fedit.sh $W/fa" --prep-b "bash $W/fedit.sh $W/fd" --a "cd $W/fa && bazel test //:widget_test" --b "cd $W/fd && bazel test //:widget_test"
-  down "$W/fa"
-  ab --name "Flutter counter: bazel clean, then the widget test; A --disk_cache, B --disk_cache + --$z" --pairs 5 --warmup 0 \
-    --prep-a "cd $W/fd && bazel clean" --prep-b "cd $W/fz && bazel clean" --a "cd $W/fd && bazel test //:widget_test" --b "cd $W/fz && bazel test //:widget_test"
-  say "disk cache: plain $(du -sm "$W/dc" | cut -f1) MB, with --$z $(du -sm "$W/dcz" | cut -f1) MB"
-  down "$W/fd" "$W/fz"
+firstcost() { # a new checkout's first test: A no disk cache, B an empty one (writing costs), C a filled one (a second checkout or worktree)
+  variant "$W/f" "$W/fn"; variant "$W/f" "$W/fe" "common --disk_cache=$W/dce" "$GC"
+  ab --name "Flutter counter: a new output base, first widget test (repository cache warm); A README, B + an empty --disk_cache" --pairs 5 --warmup 0 \
+    --prep-a "gone $W/fn.ob" --prep-b "gone $W/fe.ob; rm -rf $W/dce" --a "cd $W/fn && bazel test //:widget_test" --b "cd $W/fe && bazel test //:widget_test"
+  variant "$W/f" "$W/ff" "common --disk_cache=$W/dcf" "$GC"; (cd "$W/ff" && bazel test //:widget_test >/dev/null 2>&1) || bad "fill dcf"
+  ab --name "Flutter counter: a new output base, first widget test; A README, B + a --disk_cache another checkout filled" --pairs 5 --warmup 0 \
+    --prep-a "gone $W/fn.ob" --prep-b "gone $W/ff.ob" --a "cd $W/fn && bazel test //:widget_test" --b "cd $W/ff && bazel test //:widget_test"
+  (cd "$W/ff" && bazel test //:widget_test 2>&1 | grep -E 'processes|cache hit') || true
+  gone "$W/fn.ob" "$W/fe.ob" "$W/ff.ob"
 }
-
-blake() { # startup --digest_function=blake3: Bazel hashes every input and output with BLAKE3 instead of SHA-256
-  variant "$W/f" "$W/fa"; variant "$W/f" "$W/fk" 'startup --digest_function=blake3'
-  ab --name "Flutter counter: body edit, then the widget test; A README (SHA-256), B startup --digest_function=blake3" --pairs 10 --warmup 1 \
-    --prep-a "bash $W/fedit.sh $W/fa" --prep-b "bash $W/fedit.sh $W/fk" --a "cd $W/fa && bazel test //:widget_test" --b "cd $W/fk && bazel test //:widget_test"
-  ab --name "Flutter counter: bazel clean + server restart, then the widget test; A SHA-256, B blake3" --pairs 5 --warmup 0 \
-    --prep-a "cd $W/fa && bazel clean && bazel shutdown" --prep-b "cd $W/fk && bazel clean && bazel shutdown" --a "cd $W/fa && bazel test //:widget_test" --b "cd $W/fk && bazel test //:widget_test"
-  down "$W/fa" "$W/fk"
-}
-
-hardlinks() { # --experimental_repository_cache_hardlinks: a fetch with a warm download cache and no contents cache (after a rules upgrade)
-  variant "$W/f" "$W/fh0" 'common --repo_contents_cache='; variant "$W/f" "$W/fh1" 'common --repo_contents_cache=' 'common --experimental_repository_cache_hardlinks'
-  ab --name "Flutter counter: new output base, fetch for the widget test (download cache warm, no contents cache); A plain, B --experimental_repository_cache_hardlinks" --pairs 4 --warmup 0 \
-    --prep-a "cd $W/fh0 && bazel shutdown; rm -rf $W/fh0.ob" --prep-b "cd $W/fh1 && bazel shutdown; rm -rf $W/fh1.ob" \
-    --a "cd $W/fh0 && bazel build --nobuild //:widget_test" --b "cd $W/fh1 && bazel build --nobuild //:widget_test"
-  say "external/: plain $(du -sm "$W/fh0.ob/external" | cut -f1) MB, hardlinks $(du -sm "$W/fh1.ob/external" | cut -f1) MB (du counts a hardlinked file once per tree)"
-  down "$W/fh0" "$W/fh1"
-}
-
-SMOKE_LIMIT=240 smoke smoke_; export SECTION_LIMIT=900
+export -f gone
+SMOKE_LIMIT=240 smoke smoke_; export SECTION_LIMIT=1100
 case "$MODE" in
-  settings) section fill fill; section extfiles extfiles fill; section diskcache diskcache fill; section blake blake fill; section hardlinks hardlinks fill ;;
+  settings2) section fill fill; section editcost editcost fill; section firstcost firstcost fill ;;
 esac
 finish
