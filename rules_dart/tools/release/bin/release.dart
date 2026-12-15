@@ -589,7 +589,7 @@ void _toolsTable(ToolSet set, Map<String, String> options) {
   final out = Directory(_option(options, 'out'))..createSync(recursive: true);
   final String download =
       options['download'] ??
-      'https://github.com/${Platform.environment['GITHUB_REPOSITORY'] ?? 'Mivr/ai_rules_dart'}/releases/download';
+      'https://github.com/${Platform.environment['GITHUB_REPOSITORY'] ?? 'SimpleSoftwareOrg/ai_rules_dart'}/releases/download';
   final archives = <Sidecar, List<int>?>{};
   final scanners = <Sidecar, List<int>?>{};
   final Map<Sidecar, File> files = {};

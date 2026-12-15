@@ -46,7 +46,7 @@ concurrency:
 jobs:
   bench:
     # A fork has no macOS minutes to spend on a nightly.
-    if: ${{ github.event_name != 'schedule' || github.repository == 'Mivr/ai_rules_dart' }}
+    if: ${{ github.event_name != 'schedule' || github.repository == 'SimpleSoftwareOrg/ai_rules_dart' }}
     runs-on: macos-latest
     concurrency:
       # A slot of its own: a benchmark never holds the macOS jobs of a release's proof runs (runner_slots.py, outside_problems).

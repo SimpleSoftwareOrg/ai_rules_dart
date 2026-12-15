@@ -1,11 +1,15 @@
-"""Guard: no tracked text file links to the repositories this one left behind (issue #443).
+"""Guard: no tracked text file names the repositories this one left behind (issue #443).
 
-`Mivr/ai_rules_flutter` is archived: its private security report form refuses every report, and its other pages show a
-read-only past. `Mivr/ai_rules_dart` is this repository's old name; its links work only through GitHub's redirect,
-which ends the day somebody takes the name. Every link goes to https://github.com/SimpleSoftwareOrg/ai_rules_dart.
+The owner's old `ai_rules_flutter` repository is archived: its private security report form refuses every report.
+`ai_rules_dart` under the owner's account is this repository's old name; links work only through GitHub's redirect,
+which ends the day somebody takes the name, and a guard such as `github.repository == '<old name>'` is simply false
+(the scheduled macOS perf run never ran after the move). Every link, guard and default names
+SimpleSoftwareOrg/ai_rules_dart.
 
-The scan covers every tracked file git does not take for binary (`git grep -I`), whatever its type, ignoring case.
-A line that has to keep an old link (history, recorded test data) goes into ALLOWED with the reason.
+The scan looks for the old owner/name pair in any form (a link, `--repo`, `-R`, `repos/...`, `${VAR:-...}`, a
+`github.repository` comparison) in every tracked file git does not take for binary (`git grep -I`), whatever its
+type, ignoring case. A line that has to keep it (history, the old-name handling of the release check, recorded test
+data) goes into ALLOWED with the reason. This file is the one exception: it defines the pattern.
 
 Also: the three SECURITY.md files (root, and the copy each release archive carries) are the same text.
 
@@ -20,14 +24,27 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Split so that this file does not hold the text it looks for.
-OLD = "github.com/" "Mivr/ai_rules_"
+OLD = "Mivr/ai_rules_"
+SELF = ".github/old_links_test.py"
 NEW = "https://github.com/SimpleSoftwareOrg/ai_rules_dart"
 # (path, text the line must contain, reason). Each entry must still match a line, so a stale one is reported.
+HISTORY = "says where the repository came from"
 ALLOWED = (
-    ("rules_dart/.github/workflows/release_gate_test.sh", '"blob_href":"https://' + OLD + "dart/blob/",
+    (".github/workflows/dart-full.yaml", "# " + OLD + "dart workflow (moved from the frozen", HISTORY),
+    (".github/workflows/flutter-full.yaml", "# " + OLD + "flutter workflow (moved from the frozen", HISTORY),
+    ("RELEASING.md", "(a release of the old `" + OLD + "flutter`)", HISTORY),
+    ("SECURITY.md", "old `" + OLD + "flutter` repository", HISTORY),
+    ("rules_dart/SECURITY.md", "old `" + OLD + "flutter` repository", HISTORY),
+    ("rules_flutter/SECURITY.md", "old `" + OLD + "flutter` repository", HISTORY),
+    (".github/workflows/release_check.sh", "# was " + OLD + "dart; ", "accepts releases made under the old name"),
+    (".github/workflows/release_check.sh", "OLD_REPO=" + OLD + "dart", "accepts releases made under the old name"),
+    (".github/workflows/release_check_fake_gh.sh", "other-repo) repo=" + OLD + "dart id=78", "tests that handling"),
+    (".github/workflows/release_check_fake_gh.sh", "old-name) repo=" + OLD + "dart ;;", "tests that handling"),
+    ("ops/mac-runner/heartbeat.sh", 'repo="${AI_RULES_REPO:-' + OLD + 'dart}"',
+     "the CI session that owns the Mac runner changes this default"),
+    ("rules_dart/.github/workflows/release_gate_test.sh", '"blob_href":"https://github.com/' + OLD + "dart/blob/",
      "check-run annotations recorded from GitHub's API before the move"),
-    ("rules_flutter/.github/workflows/release_gate_test.sh", '"blob_href":"https://' + OLD + "dart/blob/",
+    ("rules_flutter/.github/workflows/release_gate_test.sh", '"blob_href":"https://github.com/' + OLD + "dart/blob/",
      "check-run annotations recorded from GitHub's API before the move"),
 )
 SECURITY = ("SECURITY.md", "rules_dart/SECURITY.md", "rules_flutter/SECURITY.md")
@@ -36,8 +53,8 @@ SECURITY = ("SECURITY.md", "rules_dart/SECURITY.md", "rules_flutter/SECURITY.md"
 def old_links(root: Path, allowed=ALLOWED, env=None):
     """(hits, unused): `path:line:text` of each line with an old link that no entry allows, and the entries that
     allow no line."""
-    out = subprocess.run(["git", "grep", "-I", "-n", "-i", "-F", "-e", OLD], cwd=root, env=env, capture_output=True,
-                         text=True)
+    out = subprocess.run(["git", "grep", "-I", "-n", "-i", "-F", "-e", OLD, "--", ".", ":!" + SELF], cwd=root,
+                         env=env, capture_output=True, text=True)
     if out.returncode not in (0, 1):
         raise RuntimeError("git grep failed: " + out.stderr)
     hits, used = [], set()
@@ -54,7 +71,7 @@ def old_links(root: Path, allowed=ALLOWED, env=None):
 class OldLinksTest(unittest.TestCase):
     def test_no_old_links(self):
         hits, unused = old_links(ROOT)
-        self.assertEqual(hits, [], "links to an archived or renamed repository; use %s instead" % NEW)
+        self.assertEqual(hits, [], "names an archived or renamed repository; use %s instead" % NEW)
         self.assertEqual(unused, [], "ALLOWED entries that match no line any more: remove them")
 
     def test_security_policies_agree(self):
@@ -69,16 +86,23 @@ class OldLinksTest(unittest.TestCase):
             # A commit hook runs with GIT_DIR and GIT_INDEX_FILE set: they would point these calls at the real index.
             env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
             subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
-            (repo / "a.sh").write_text("ok\nclone https://" + OLD + "dart.git\n")
-            (repo / "b.dart").write_text("// HTTPS://" + OLD.upper() + "FLUTTER/issues/1\n")
+            (repo / "a.sh").write_text("ok\nclone https://github.com/" + OLD + "dart.git\n")
+            (repo / "b.dart").write_text("// HTTPS://GITHUB.COM/" + OLD.upper() + "FLUTTER/issues/1\n")
+            (repo / "w.yaml").write_text("if: ${{ github.repository == '" + OLD + "dart' }}\n")
+            (repo / "g.sh").write_text('gh variable get X --repo ' + OLD + 'dart\ngh pr view -R ' + OLD + 'dart 1\n'
+                                       'repo="${AI_RULES_REPO:-' + OLD + 'dart}"\ngh api repos/' + OLD + 'dart/x\n')
+            (repo / "p.py").write_text('REPO = "' + OLD + 'dart"\n')
             (repo / "c.md").write_text("see " + NEW + "\n")
             (repo / "d.bin").write_bytes(b"\0" + OLD.encode())
-            (repo / "e.json").write_text('{"blob_href":"https://' + OLD + 'dart/blob/x"}\n')
+            (repo / "e.json").write_text('{"blob_href":"https://github.com/' + OLD + 'dart/blob/x"}\n')
             (repo / "untracked.txt").write_text(OLD + "\n")
-            subprocess.run(["git", "add", "a.sh", "b.dart", "c.md", "d.bin", "e.json"], cwd=repo, env=env, check=True)
-            allowed = (("e.json", '"blob_href":"https://' + OLD, "recorded"), ("gone.txt", OLD, "stale"))
+            tracked = ["a.sh", "b.dart", "c.md", "d.bin", "e.json", "w.yaml", "g.sh", "p.py"]
+            subprocess.run(["git", "add"] + tracked, cwd=repo, env=env, check=True)
+            allowed = (("e.json", '"blob_href":"https://github.com/' + OLD, "recorded"), ("gone.txt", OLD, "stale"))
             hits, unused = old_links(repo, allowed, env)
-            self.assertEqual([h.split(":", 2)[:2] for h in hits], [["a.sh", "2"], ["b.dart", "1"]])
+            self.assertEqual([h.split(":", 2)[:2] for h in hits],
+                             [["a.sh", "2"], ["b.dart", "1"], ["g.sh", "1"], ["g.sh", "2"], ["g.sh", "3"],
+                              ["g.sh", "4"], ["p.py", "1"], ["w.yaml", "1"]])
             self.assertEqual(unused, [allowed[1]])
 
 

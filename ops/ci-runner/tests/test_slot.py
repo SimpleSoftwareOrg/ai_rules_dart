@@ -173,7 +173,7 @@ class SlotTest(unittest.TestCase):
         api = FakeApi()
         self.assertEqual(slot.jit_config("n", ("self-hosted", "aird-xeon"), "T", api), (77, "JITCONFIG"))
         method, path, body = api.calls[0]
-        self.assertEqual(path, "/repos/Mivr/ai_rules_dart/actions/runners/generate-jitconfig")
+        self.assertEqual(path, "/repos/SimpleSoftwareOrg/ai_rules_dart/actions/runners/generate-jitconfig")
         self.assertEqual(body["labels"], ["self-hosted", "aird-xeon"])
         with self.assertRaisesRegex(slot.SlotError, "returned no runner id"):
             slot.jit_config("n", ("a",), "T", lambda *a: {})

@@ -5,7 +5,7 @@ Run by systemd (`aird-runner@N.service`). Python standard library only; no third
 
 Security shape (ops/ci-runner/SECURITY.md):
   * The only long-lived credential is a fine-grained token file on the host (mode 600, never mounted into a
-    container, never printed). It creates runner configurations for Mivr/ai_rules_dart and, in the perf night window
+    container, never printed). It creates runner configurations for SimpleSoftwareOrg/ai_rules_dart and, in the perf night window
     (perf_window.py), switches the repo variable CI_PR_RUNNER to hosted and back. A fine-grained token needs
     "Administration: read and write" for the first and "Variables: read and write" for the second; without the
     second the night switch logs `ERROR route` every night and stays inert. This widens what the host token is used for.
@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-REPO = "Mivr/ai_rules_dart"
+REPO = "SimpleSoftwareOrg/ai_rules_dart"
 API = "https://api.github.com"
 DEFAULT_LABELS = ("self-hosted", "linux", "x64", "aird-xeon")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")

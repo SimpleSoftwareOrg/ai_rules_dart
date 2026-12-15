@@ -80,4 +80,4 @@ hb="$HOME/Library/LaunchAgents/local.ai-rules.heartbeat.plist"
 sed "s|HEARTBEAT_SCRIPT|$bin/heartbeat.sh|" "$here/local.ai-rules.heartbeat.plist" > "$hb"
 launchctl bootout "gui/$(id -u)/local.ai-rules.heartbeat" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$hb"
-echo "installed $label; check: gh variable get MAC_RUNNER_HEARTBEAT --repo Mivr/ai_rules_dart"
+echo "installed $label; check: gh variable get MAC_RUNNER_HEARTBEAT --repo SimpleSoftwareOrg/ai_rules_dart"

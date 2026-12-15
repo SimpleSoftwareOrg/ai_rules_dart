@@ -32,7 +32,7 @@ minutes sends jobs to hosted macOS. Jobs from untrusted issues never take the Ma
    leg), and the heartbeat kept `MAC_RUNNER_HEARTBEAT` fresh.
 3. Grant Full Disk Access to `~/gh-runner-launcher/runner-launcher` (System Settings > Privacy &
    Security > Full Disk Access), then run `install.sh` again to restart the service.
-4. Check: `gh variable get MAC_RUNNER_HEARTBEAT --repo Mivr/ai_rules_dart` changes every 2
+4. Check: `gh variable get MAC_RUNNER_HEARTBEAT --repo SimpleSoftwareOrg/ai_rules_dart` changes every 2
    minutes, and the runner shows Idle on the repository's Runners page.
 
 ### Why a launcher
@@ -121,7 +121,7 @@ Bazel servers and, only while the SSD has under 100 GB free, deletes caches olde
 - `ai-rules-agent`: both instances. The light agent roles (triage, design, design-review) of
   trusted issues, which `agent-run.yaml` accepts only for those roles with `trusted=true`.
 
-Add a label with `gh api -X POST repos/Mivr/ai_rules_dart/actions/runners/<id>/labels -f 'labels[]=<label>'`
+Add a label with `gh api -X POST repos/SimpleSoftwareOrg/ai_rules_dart/actions/runners/<id>/labels -f 'labels[]=<label>'`
 or at registration (`config.sh --labels`).
 
 ## Capacity
