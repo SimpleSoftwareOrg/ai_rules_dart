@@ -29,7 +29,7 @@ setup() {
 t = open("integration_test/app_test.dart").read()
 a = "    const expectedBundleId = 'com.example.app.app-test.h1715444662';\n"
 assert t.count(a) == 1
-t = t.replace(a, "    final expectedBundleId =\n        (await const IosGreetingPlugin().getAppBundleId())!;\n")
+t = t.replace(a, "    final id = await const IosGreetingPlugin().getAppBundleId();\n    final expectedBundleId = id!;\n")
 for i in range(1, 6): open("integration_test/lab_%d_test.dart" % i, "w").write(t)
 P2
   {
