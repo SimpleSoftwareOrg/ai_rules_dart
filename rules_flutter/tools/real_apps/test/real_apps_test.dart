@@ -321,6 +321,48 @@ known_failures:
     });
   });
 
+  group('stockFlutterSteps', () {
+    RealApp app() {
+      final String dir = p.join(tmp.path, 'apps', 'demo');
+      write(
+        p.join(dir, 'app.yaml'),
+        '''
+schema: real-app/1
+repository: https://github.com/example/app
+commit: 0123456789abcdef0123456789abcdef01234567
+licence: MIT
+version: 1.2.3+4
+flutter: 3.47.7
+hosts: [linux, macos]
+pub_get: ["."]
+known_failures: []
+''',
+      );
+      write(p.join(dir, 'overlay', 'MODULE.bazel'));
+      write(
+        p.join(dir, 'e2e.yaml'),
+        'schema: mivr-e2e-spec/1\ncommands:\n  - name: build\n    run: bazel build //...\n',
+      );
+      return loadRealApp(p.join(tmp.path, 'apps'), 'demo');
+    }
+
+    test('precaches the iOS artifacts before the pin on macOS', () {
+      final List<List<String>> steps = [
+        for (final s in stockFlutterSteps(app(), 'macos')) s.arguments,
+      ];
+      expect(steps.first, containsAll(['precache', '--ios']));
+      expect(steps.last, containsAll(['pub', 'get']));
+    });
+
+    test('does not precache on Linux', () {
+      final List<List<String>> steps = [
+        for (final s in stockFlutterSteps(app(), 'linux')) s.arguments,
+      ];
+      expect(steps.expand((a) => a), isNot(contains('precache')));
+      expect(steps, hasLength(1));
+    });
+  });
+
   group('quoteOutput', () {
     test('no fence, mention or link of the output gets out', () {
       const evil =

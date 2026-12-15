@@ -182,15 +182,17 @@ Future<BuildResult> buildRealApp(BuildOptions options) async {
     );
     stderr.writeln('real_apps: the overlay adds ${added.join(', ')}');
     writeArchiveOverrides(p.join(appDir, 'MODULE.bazel'), archives);
-    if (app.pubGet.isNotEmpty) {
+    final List<StockFlutterStep> steps = stockFlutterSteps(app, options.host);
+    if (steps.isNotEmpty) {
       final String flutter = await _stockFlutter(options);
-      for (final String dir in app.pubGet) {
-        await runChecked(flutter, [
-          '--suppress-analytics',
-          'pub',
-          'get',
-          '--enforce-lockfile',
-        ], workingDirectory: p.join(appDir, dir));
+      for (final StockFlutterStep step in steps) {
+        await runChecked(
+          flutter,
+          step.arguments,
+          workingDirectory: step.directory == null
+              ? null
+              : p.join(appDir, step.directory),
+        );
       }
     }
     // Every command runs, also after one failed: a pin that fails as known
@@ -249,6 +251,49 @@ Future<BuildResult> buildRealApp(BuildOptions options) async {
     ],
   );
 }
+
+/// A command of stock Flutter that runs before the build.
+class StockFlutterStep {
+  /// A step with the [arguments] of `flutter`, in [directory] of the app (the
+  /// stock Flutter's own directory when null).
+  const StockFlutterStep(this.arguments, {this.directory});
+
+  /// The arguments of `flutter`.
+  final List<String> arguments;
+
+  /// Where it runs, relative to the app's root.
+  final String? directory;
+}
+
+/// The stock Flutter commands that run before the build of [app] on [host], in
+/// order.
+///
+/// The iOS pin (CocoaPods, on macOS) reads the Flutter iOS artifacts of the
+/// stock Flutter, which a fresh checkout does not have: `flutter precache
+/// --ios` fetches them into that checkout (inside the work directory, nowhere
+/// shared) and fails the build when it cannot. Then `flutter pub get` runs
+/// where the app says, which the pin steps read.
+List<StockFlutterStep> stockFlutterSteps(RealApp app, String host) => [
+  if (host == 'macos' && app.hosts.contains('macos'))
+    const StockFlutterStep([
+      '--suppress-analytics',
+      'precache',
+      '--ios',
+      '--no-android',
+      '--no-web',
+      '--no-linux',
+      '--no-macos',
+      '--no-windows',
+      '--no-fuchsia',
+    ]),
+  for (final String dir in app.pubGet)
+    StockFlutterStep(const [
+      '--suppress-analytics',
+      'pub',
+      'get',
+      '--enforce-lockfile',
+    ], directory: dir),
+];
 
 /// Whether [command] of [app]'s `e2e.yaml` ran in a build with [options].
 bool _ranOn(RealApp app, String command, BuildOptions options) {
