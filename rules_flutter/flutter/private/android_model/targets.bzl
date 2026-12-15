@@ -249,6 +249,12 @@ def _pin_files(model, optional):
         include += [f for f in model.get("optional_inputs", {}) if not _hub_input(model, f)]
     return native.glob(include, exclude = [d + e for d in dirs for e in _PIN_DIR_EXCLUDES], allow_empty = True)
 
+def _workspace_pin_files(model):
+    """The pin's files above the app (`workspace_inputs`, the files of `workspace_input_dirs`) as the hub links them."""
+    dirs = model.get("workspace_input_dirs", {})
+    include = ["ws/" + f for f in model.get("workspace_inputs", {})] + ["ws/" + d + "/**" for d in dirs]
+    return native.glob(include, exclude = ["ws/" + d + e for d in dirs for e in _PIN_DIR_EXCLUDES], allow_empty = True)
+
 def _crunch(p, build_type):
     for b in p["build_types"]:
         if b["name"] == build_type:
@@ -850,6 +856,12 @@ def android_model_hub_targets(name, model, info):
         srcs = native.glob([_path("app:" + f, False, info) for f in model.get("optional_inputs", {}) if _hub_input(model, f)], allow_empty = True),
     )
 
+    # The pin's files above the app's folder, where the hub links them (`ws/<path in the workspace>`).
+    native.filegroup(
+        name = "pin_workspace_inputs",
+        srcs = _workspace_pin_files(model),
+    )
+
     # The R classes of the AARs that project code compiles against (ids not final), in one jar.
     rdf_r_jar(
         name = "ext_r",
@@ -1062,6 +1074,10 @@ def android_model_app(
         input_dirs = model.get("input_dirs", {}),
         # Each with its hash or `absent`: a file that appears makes the pin stale too. A glob sees it.
         optional_inputs = model.get("optional_inputs", {}),
+        # Files and folders above the app, by their path in the workspace, read where the hub links them.
+        workspace_inputs = model.get("workspace_inputs", {}),
+        workspace_input_dirs = model.get("workspace_input_dirs", {}),
+        workspace_srcs = [hub + "pin_workspace_inputs"],
         # The Gradle files of the workspace's library projects are read where the hub links them.
         srcs = _pin_files(model, True) + [hub + "pin_inputs", hub + "pin_optional_inputs"],
         hub_prefix = _path("app:", False, info),
@@ -1104,7 +1120,7 @@ def android_model_app(
                 hub,
                 (native.package_name() + "/android").lstrip("/"),
                 [v],
-                _pin_files(model, False) + [hub + "pin_inputs", info["model_label"]],
+                _pin_files(model, False) + [hub + "pin_inputs", hub + "pin_workspace_inputs", info["model_label"]],
                 gradle_abis,
             )
             asset_trees[":" + target + "_assets_files"] = "assets"

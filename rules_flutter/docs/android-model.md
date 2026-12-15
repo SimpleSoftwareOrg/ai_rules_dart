@@ -47,6 +47,13 @@ The files the pin records (`inputs`, each with its sha256; paths relative to the
   `bin` or `out` at any depth, which Gradle and IDEs write and a checkout does not have;
 - each script that a settings or build file applies (`apply from:`), as Gradle reports it.
 
+The same files of the build that lie in the Bazel workspace but above the app's folder (a shared
+`buildSrc` or included build, a script or version catalog of the repository) are recorded by their path
+in the workspace (`workspace_inputs`, and `workspace_input_dirs` for the list of a folder's files). The
+app's package cannot glob them, so the hub of the pin links them, and the check reads them there; a stale
+pin names them as `//shared/versions.gradle`. A folder of build logic linked this way must hold no
+`BUILD` file, and no project of the app may lie inside it; the hub fails with the reason otherwise.
+
 Apart from those (`optional_inputs`), each `google-services.json` that the google-services plugin looks
 for in a variant of the pin (`android/app/google-services.json`, `android/app/src/<flavor>/`,
 `src/<buildType>/`, `src/<flavor><BuildType>/`, ...), with its sha256 or `absent`. A file there that
@@ -56,9 +63,8 @@ app would otherwise keep the values of the file Gradle saw. A project that Gradl
 
 Plugin projects of the pub cache, the Flutter SDK (Flutter's own Gradle plugin is an included build) and
 the init scripts of the pin are not recorded. The pin prints a warning, and records nothing, for what
-it cannot check: a file of the build outside the app's folder (a shared `buildSrc`, a script or included
-build above the app), a script applied from a URL, and the Gradle home's `gradle.properties` (keep what
-the app needs in `android/gradle.properties`). Pin again by hand after one of those changes. The list of
+it cannot check: a file of the build outside the Bazel workspace, a script applied from a URL, and the
+Gradle home's `gradle.properties` (keep what the app needs in `android/gradle.properties`). Pin again by hand after one of those changes. The list of
 applied scripts and of imported catalogs comes from Gradle's internal API; where a Gradle version does
 not have it, the pin says so and goes on without them.
 

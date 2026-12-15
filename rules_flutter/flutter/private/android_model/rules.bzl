@@ -1000,6 +1000,15 @@ def _rdf_pin_check_impl(ctx):
         args.add("--input-dir", "%s=%s" % (d, sha))
         args.add_all(sorted([p for p in by_path if p.startswith(d + "/")]), before_each = "--input-dir-file")
 
+    # Files and folders above the app, where the hub links them (`ws/<path>`), named `//<path>`.
+    by_ws = {_package_relative(f).removeprefix("ws/"): f for f in ctx.files.workspace_srcs}
+    for path, sha in ctx.attr.workspace_inputs.items():
+        f = by_ws.get(path)
+        args.add("--input", "//%s=%s=%s" % (path, sha, f.path if f else ""))
+    for d, sha in ctx.attr.workspace_input_dirs.items():
+        args.add("--input-dir", "//%s=%s" % (d, sha))
+        args.add_all(["//" + p for p in sorted(by_ws) if p.startswith(d + "/")], before_each = "--input-dir-file")
+
     # The plugins of the lock that have an Android side: the pin's against the build's.
     if ctx.attr.check_plugins and ctx.files.plugin_list:
         args.add("--plugin-list", ctx.files.plugin_list[0])
@@ -1007,7 +1016,7 @@ def _rdf_pin_check_impl(ctx):
         if ctx.attr.records_packages:
             args.add("--pin-records-packages")
             args.add_all(ctx.attr.packages, before_each = "--pin-package")
-    _tool(ctx, args, ctx.files.srcs + ctx.files.plugin_list, [out], "RdfPinCheck", "Checking that %s is current" % ctx.attr.model)
+    _tool(ctx, args, ctx.files.srcs + ctx.files.workspace_srcs + ctx.files.plugin_list, [out], "RdfPinCheck", "Checking that %s is current" % ctx.attr.model)
     return [DefaultInfo(files = depset([out]))]
 
 rdf_pin_check = rule(
@@ -1018,6 +1027,9 @@ rdf_pin_check = rule(
         "input_dirs": attr.string_dict(doc = "Package-relative directory to the sha256 of the sorted list of its files the pin recorded (`srcs` holds the files there now)."),
         "inputs": attr.string_dict(doc = "Package-relative path to the sha256 the pin recorded."),
         "optional_inputs": attr.string_dict(doc = "Package-relative path of a file Gradle reads only when it exists, to the sha256 the pin recorded or `absent`."),
+        "workspace_input_dirs": attr.string_dict(doc = "A folder of build logic above the app (path in the workspace) to the sha256 of the sorted list of its files the pin recorded."),
+        "workspace_inputs": attr.string_dict(doc = "Path in the workspace of a file above the app to the sha256 the pin recorded."),
+        "workspace_srcs": attr.label_list(allow_files = True, doc = "The files above the app where the hub links them (`ws/<path in the workspace>`)."),
         "model": attr.string(mandatory = True),
         "pin_command": attr.string(mandatory = True),
         "plugin_list": attr.label(allow_files = True, doc = "The build's own list, one `<name> <version>` a line (the application's `android_plugins` output group); nothing when the app names no lock."),
