@@ -52,11 +52,11 @@ unit() {
 
 tests() {
   cd "$HEAD/rules_flutter"; local t=$SECONDS
+  [ -x "$F/bin/dart" ] || git clone -q --depth 1 -b 3.47.7 https://github.com/flutter/flutter.git "$F"
+  "$F/bin/dart" format tools/flutter_dev/lib/flutter_dev.dart; git -C "$HEAD" diff --stat -- rules_flutter/tools/flutter_dev
   last 12 bazel test //tools/flutter_dev:all --test_output=errors; echo "flutter_dev tests: $((SECONDS - t)) s"
 }
 smoke check
-section setup setup
-section fdev fdev setup
-section loop loop setup fdev
+# round 4: the checks passed in round 3 (run 49466653905); only the tests, with the prototype formatted
 section tests tests
 finish
