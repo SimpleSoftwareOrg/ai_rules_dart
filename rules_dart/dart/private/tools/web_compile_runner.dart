@@ -60,19 +60,33 @@ int runWebCompileRequest(
     compileArgs: compileArgs,
     workingDirectory: workingDirectory,
   );
+  final lab = _LabTiming();
   if (outputPath != null) {
     _deleteOutputs(outputPath);
   }
+  lab.mark('delete_outputs');
 
   final Set<String>? allowedSrc = pruneOrphanedStagedFiles(normProject);
+  lab.mark('prune(${allowedSrc?.length} listed)');
   if (!_checkStagedSources(normProject, allowedSrc, errSink)) return 1;
+  lab.mark('check_staged_sources');
   if (!_checkExternalSources(normProject, errSink)) return 1;
+  lab.mark('check_external_sources');
   if (!_checkEntrypoint(normProject, allowedSrc, entrypointPath, errSink)) {
     return 1;
   }
-  if (!_checkStagedDirectives(normProject, errSink)) return 1;
+  lab.mark('check_entrypoint');
+  if (Platform.environment['RULES_DART_LAB_SKIP_DIRECTIVES'] == null &&
+      !_checkStagedDirectives(normProject, errSink)) {
+    return 1;
+  }
+  lab.mark('check_staged_directives');
+  if (Platform.environment['RULES_DART_LAB_SKIP_COMPILE'] != null) {
+    lab.done();
+    return 0;
+  }
 
-  return _runCompiler(
+  final int code = _runCompiler(
     dart: dart,
     compileArgs: compileArgs,
     workingDirectory: workingDirectory,
@@ -80,6 +94,28 @@ int runWebCompileRequest(
     outSink: outSink,
     errSink: errSink,
   );
+  lab.mark('compile');
+  lab.done();
+  return code;
+}
+
+/// Lab only: phase times of one request, appended to RULES_DART_LAB_TIMING.
+class _LabTiming {
+  final String? _file = Platform.environment['RULES_DART_LAB_TIMING'];
+  final Stopwatch _sw = Stopwatch()..start();
+  final StringBuffer _line = StringBuffer();
+  int _last = 0;
+  void mark(String phase) {
+    final int now = _sw.elapsedMicroseconds;
+    _line.write(' $phase=${((now - _last) / 1000).toStringAsFixed(1)}');
+    _last = now;
+  }
+
+  void done() {
+    final String? f = _file;
+    if (f == null) return;
+    File(f).writeAsStringSync('web_compile_runner timing$_line\n', mode: FileMode.append);
+  }
 }
 
 /// The runner flags split from the compiler arguments.
@@ -234,10 +270,25 @@ bool _checkStagedDirectives(String normProject, StringSink errSink) {
   final stagedRoots = <String>[normProject];
   final Directory? siblingExtpkgs = _siblingExtpkgsDir(normProject);
   if (siblingExtpkgs != null) stagedRoots.add(siblingExtpkgs.path);
-  final List<String> violations = findStagedDirectiveViolations(
+  final sw = Stopwatch()..start();
+  final Map<String, String> sources = readStagedDartSources(stagedRoots);
+  final int read = sw.elapsedMicroseconds;
+  final List<String> violations = stagedDirectiveViolationsIn(
+    sources,
     stagedRoots,
     tool: 'web_compile_runner',
   );
+  final String? lab = Platform.environment['RULES_DART_LAB_TIMING'];
+  if (lab != null) {
+    File(lab).writeAsStringSync(
+      'web_compile_runner directives: ${sources.length} files, '
+      '${sources.values.fold<int>(0, (a, b) => a + b.length)} chars, '
+      'read=${(read / 1000).toStringAsFixed(1)} '
+      'scan=${((sw.elapsedMicroseconds - read) / 1000).toStringAsFixed(1)} '
+      'roots=$stagedRoots\n',
+      mode: FileMode.append,
+    );
+  }
   if (violations.isNotEmpty) {
     for (final violation in violations) {
       errSink.writeln(violation);
