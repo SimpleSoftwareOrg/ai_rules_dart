@@ -23,31 +23,68 @@ package(default_visibility = ["//visibility:public"])
 pod_targets(name = "pods", model = MODEL)
 """
 
-def _drop_build_files(ctx, top):
-    """Removes the build files of the pod's own repository, which would cut its tree into packages."""
+def appledouble_names(names):
+    """The AppleDouble files among the names of one directory: each `._X` beside an `X`.
+
+    An archive tarred on a Mac holds the extended attributes of each entry `X` in an entry `._X`
+    beside it. The system `tar` CocoaPods extracts with turns them back into attributes; Bazel
+    extracts them as files, which a pod's globs would take and which would stop a flatten.
+
+    Args:
+        names: The basenames of one directory's entries.
+
+    Returns:
+        The names among them that are AppleDouble files, as a dict for lookups.
+    """
+    present = {name: True for name in names}
+    return {name: True for name in names if name.startswith("._") and name[2:] in present}
+
+def system_tar(fetch):
+    """Whether CocoaPods extracts this source with the system `tar`, which reads AppleDouble files as attributes.
+
+    cocoapods-downloader extracts a tar archive of a pod's `http` source with `tar`. It clones a
+    git source (fetched here as the forge's archive of the commit), pub extracts a plugin's archive
+    itself and `unzip` keeps what it finds: there an entry `._X` is a file of the pod.
+
+    Args:
+        fetch: How the source is fetched, as `pod_source` gets it.
+
+    Returns:
+        True for a tar archive of a pod's `http` source.
+    """
+    return fetch["kind"] == "http" and "flatten" in fetch and fetch.get("type", "").startswith("tar")
+
+def _clean_tree(ctx, top, appledouble):
+    """Removes the build files of the pod's own repository and, with `appledouble`, its AppleDouble files.
+
+    A build file would cut the tree into packages. The AppleDouble files of a tar archive made on a
+    Mac are attributes to the system `tar` CocoaPods extracts with: no pod sees them.
+    """
     todo = [ctx.path(top)]
     for _ in range(1000000):
         if not todo:
             return
         directory = todo.pop()
         here = str(directory.realpath)
-        for child in directory.readdir():
+        children = directory.readdir()
+        metadata = appledouble_names([child.basename for child in children]) if appledouble else {}
+        for child in children:
             if str(child.realpath) != here + "/" + child.basename:
                 # A symbolic link: what it names is walked where it lies, or is not of this source.
                 continue
             if child.is_dir:
                 todo.append(child)
-            elif child.basename in _BUILD_FILES:
+            elif child.basename in _BUILD_FILES or child.basename in metadata:
                 ctx.delete(child)
     fail("apple_model: %s holds more directories than these rules walk" % ctx.name)
 
 def _fetch(ctx, fetch):
-    """Fetches the source into `src`; returns the directory CocoaPods calls the pod's root."""
+    """Fetches the source into `src`."""
     if fetch["kind"] == "git":
         # Only a source with git submodules comes here: CocoaPods clones it the same way.
         git_repo(ctx, ctx.path("src"))
         ctx.delete("src/.git")
-        return "src"
+        return
     pinned_download_and_extract(
         ctx,
         url = fetch["url"],
@@ -56,17 +93,40 @@ def _fetch(ctx, fetch):
         type = fetch.get("type", ""),
         strip_prefix = fetch.get("strip_prefix", ""),
     )
-    if fetch.get("flatten"):
-        # cocoapods-downloader: an archive that holds one directory is that directory.
-        children = ctx.path("src").readdir()
-        if len(children) == 1 and children[0].is_dir:
-            return "src/" + children[0].basename
+
+def flattened_root(children, appledouble):
+    """The directory an archive's root is, as cocoapods-downloader flattens it.
+
+    An archive that holds one directory is that directory. With `appledouble`, AppleDouble files
+    beside it do not count: the system `tar` CocoaPods extracts with never writes them.
+
+    Args:
+        children: The entries of the extracted archive (`basename`, `is_dir`).
+        appledouble: Whether CocoaPods extracts the archive with the system `tar`.
+
+    Returns:
+        The basename of that one directory, or None when the archive is its own root.
+    """
+    metadata = appledouble_names([child.basename for child in children]) if appledouble else {}
+    entries = [child for child in children if child.basename not in metadata]
+    if len(entries) == 1 and entries[0].is_dir:
+        return entries[0].basename
+    return None
+
+def _pod_root(ctx, fetch):
+    """Returns the directory CocoaPods calls the pod's root."""
+    if fetch["kind"] != "git" and fetch.get("flatten"):
+        root = flattened_root(ctx.path("src").readdir(), system_tar(fetch))
+        if root:
+            return "src/" + root
     return "src"
 
 def _pod_source_impl(ctx):
     spec = json.decode(ctx.attr.spec)
-    top = _fetch(ctx, json.decode(ctx.attr.fetch))
-    _drop_build_files(ctx, top)
+    fetch = json.decode(ctx.attr.fetch)
+    _fetch(ctx, fetch)
+    top = _pod_root(ctx, fetch)
+    _clean_tree(ctx, "src", system_tar(fetch))
 
     # `r` is the directory CocoaPods calls the pod's root, whatever the archive called it.
     ctx.symlink(top, "r")
