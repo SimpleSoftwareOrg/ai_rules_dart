@@ -23,6 +23,13 @@ RdfApkInfo = provider(
     },
 )
 
+_L8SplitInfo = provider(doc = "Lab flag: L8 of a build that shrinks in separate actions.", fields = ["value"])
+
+def _l8_split_flag_impl(ctx):
+    return [_L8SplitInfo(value = ctx.build_setting_value)]
+
+l8_split_flag = rule(implementation = _l8_split_flag_impl, build_setting = config.bool(flag = True))
+
 _WORKER = {
     "requires-worker-protocol": "json",
     "supports-workers": "1",
@@ -149,7 +156,86 @@ rdf_dex_archive = rule(
 # ---------------------------------------------------------------------------------------------------
 # L8: the desugared core library itself as dex (what AGP's l8DexDesugarLib task makes).
 
+def _rdf_l8_split(ctx):
+    # Lab (optlab/L7/l8split): L8 of a build that shrinks in four actions. Only the second reads the
+    # app's dex; the third (L8 itself, the costly one) reads its keep rules and R8's map id, which most
+    # code edits leave byte-identical, so Bazel skips it. Own file names, so that a switch of the lab
+    # flag does not overwrite the other variant's outputs.
+    n = ctx.label.name
+    boot = [ctx.file.android_jar] + [f for f in ctx.files.libraries if f != ctx.file.android_jar]
+    desugared = ctx.actions.declare_file(n + "_split/desugared.jar")
+    args = _tool_args(ctx, "l8desugar")
+    if not ctx.attr.debuggable:
+        args.add("--release")
+    args.add("--min-api", ctx.attr.min_sdk)
+    args.add_all(boot, before_each = "--lib")
+    args.add("--desugared-lib-config", ctx.file.desugared_lib_config)
+    args.add("--output", desugared)
+    args.add_all(ctx.files.jars)
+    _tool(ctx, args, ctx.files.jars + boot + [ctx.file.desugared_lib_config], [desugared], "RdfL8Desugar", "L8 desugar %{label}")
+
+    keep = ctx.actions.declare_file(n + "_split/keep_rules.txt")
+    map_id = ctx.actions.declare_file(n + "_split/map_id.txt")
+    args = _tool_args(ctx, "l8trace")
+    args.add_all(boot, before_each = "--lib")
+    args.add("--desugared", desugared)
+    args.add_all(ctx.files.app_dex, before_each = "--app-dex")
+    inputs = boot + [desugared] + ctx.files.app_dex
+    if ctx.file.mapping:
+        args.add("--mapping", ctx.file.mapping)
+        inputs.append(ctx.file.mapping)
+    args.add("--out-keep", keep)
+    args.add("--out-map-id", map_id)
+    _tool(ctx, args, inputs, [keep, map_id], "RdfL8Trace", "L8 trace references %{label}", worker = True)
+
+    out = ctx.actions.declare_file(n + "_split.zip")
+    args = _tool_args(ctx, "l8")
+    if not ctx.attr.debuggable:
+        args.add("--release")
+    if ctx.attr.store:
+        args.add("--store")
+    args.add("--min-api", ctx.attr.min_sdk)
+    args.add_all(boot, before_each = "--lib")
+    args.add("--desugared-lib-config", ctx.file.desugared_lib_config)
+    args.add("--desugared", desugared)
+    args.add("--keep-rules", keep)
+    args.add("--map-id", map_id)
+    inputs = ctx.files.jars + boot + [ctx.file.desugared_lib_config, desugared, keep, map_id]
+    outputs = [out]
+    groups = {}
+    own = None
+    if ctx.file.mapping:
+        own = ctx.actions.declare_file(n + "_split/l8_own_mapping.txt")
+        args.add("--out-own-mapping", own)
+        outputs.append(own)
+    if ctx.file.profile:
+        profile = ctx.actions.declare_file(n + "_split_baseline-prof.txt")
+        args.add("--profile", ctx.file.profile)
+        args.add("--out-profile", profile)
+        inputs.append(ctx.file.profile)
+        outputs.append(profile)
+        groups["profile"] = depset([profile])
+    args.add("--output", out)
+    args.add_all(ctx.files.jars)
+    _tool(ctx, args, inputs, outputs, "RdfL8", "L8 %{label}", worker = True)
+
+    if own:
+        # R8's mapping with L8's part after it: what retraces the app.
+        mapping = ctx.actions.declare_file(n + "_split/mapping.txt")
+        ctx.actions.run_shell(
+            inputs = [ctx.file.mapping, own],
+            outputs = [mapping],
+            command = 'cat "$1" "$2" > "$3"',
+            arguments = [ctx.file.mapping.path, own.path, mapping.path],
+            mnemonic = "RdfL8Mapping",
+            progress_message = "L8 mapping %{label}",
+        )
+        groups["mapping"] = depset([mapping])
+    return [DefaultInfo(files = depset([out])), OutputGroupInfo(**groups)]
+
 def _rdf_l8_impl(ctx):
+    if ctx.files.app_dex and ctx.attr._l8_split[_L8SplitInfo].value:
+        return _rdf_l8_split(ctx)
     out = ctx.actions.declare_file(ctx.label.name + ".zip")
     args = _tool_args(ctx, "l8")
     if not ctx.attr.debuggable:
@@ -199,6 +285,7 @@ rdf_l8 = rule(
         "min_sdk": attr.int(mandatory = True),
         "store": attr.bool(),
         "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "_l8_split": attr.label(default = Label("//flutter/private/android_model:l8_split")),
     },
 )
 

@@ -1,4 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load(":rules.bzl", "l8_split_flag")
 
 # Android targets from a pinned Gradle model: see extension.bzl.
 exports_files(["debug.keystore"])
@@ -41,4 +42,11 @@ bzl_library(
     srcs = ["pin.bzl"],
     visibility = ["//flutter:__subpackages__"],
     deps = ["@rules_java//java:core_rules"],
+)
+
+# Lab (optlab/L7/l8split): L8 of a build that shrinks in separate actions; false = main's one action.
+l8_split_flag(
+    name = "l8_split",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
 )

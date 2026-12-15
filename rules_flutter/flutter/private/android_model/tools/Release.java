@@ -621,6 +621,82 @@ final class Release {
     if (profileOut != null && !Files.exists(profileOut)) Files.write(profileOut, new byte[0]);
   }
 
+  // L8 in three steps (lab: optlab/L7/l8split), so that Bazel can skip the costly last one: its
+  // inputs are only the library, the keep rules traced from the app's dex and R8's map id, which
+  // most code edits leave as they were. The mapping that retraces the app is joined in a fourth
+  // step (R8's mapping, then L8's own part), as `runL8` writes it.
+
+  /** First step: the desugared library as class files; nothing of the app goes in. */
+  static void l8Desugar(List<Path> jars, String config, List<Path> boot, int minApi, boolean debuggable, Path out) throws Exception {
+    runL8(jars, config, boot, minApi, debuggable, new ClassFileConsumer.ArchiveConsumer(out), null, null, null, null, null);
+  }
+
+  /** Second step: the keep rules of what the app's final dex uses of the library, and R8's map id. */
+  static void l8Trace(Path desugared, List<Path> boot, List<Path> appDex, Path mapping, Path keepOut, Path idOut, Path work) throws Exception {
+    Path dexDir = Files.createDirectories(work.resolve("appdex"));
+    List<Path> dexFiles = new ArrayList<>();
+    for (Path zip : appDex) {
+      try (ZipFile z = new ZipFile(zip.toFile())) {
+        for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
+          ZipEntry entry = e.nextElement();
+          if (!entry.getName().endsWith(".dex")) continue;
+          Path to = dexDir.resolve(dexFiles.size() + "-" + entry.getName());
+          try (InputStream in = z.getInputStream(entry)) {
+            Files.write(to, in.readAllBytes());
+          }
+          dexFiles.add(to);
+        }
+      }
+    }
+    TraceReferences.run(TraceReferencesCommand.builder()
+        .setConsumer(TraceReferencesKeepRules.builder().setAllowObfuscation(false).setOutputConsumer(new StringConsumer.FileConsumer(keepOut)).build())
+        .addLibraryFiles(boot)
+        .addTargetFiles(List.of(desugared))
+        .addSourceFiles(dexFiles)
+        .build());
+    String id = mapping != null && Files.exists(mapping) ? mapId(mapping) : null;
+    Files.writeString(idOut, id == null ? "" : id, StandardCharsets.UTF_8);
+  }
+
+  /** Third step: L8 with the traced rules; writes only L8's own part of the mapping. */
+  static void l8Shrunk(List<Path> jars, String config, List<Path> boot, int minApi, boolean debuggable, Path desugared, Path keep, Path idFile,
+      Path profileIn, Path profileOut, Path ownMappingOut, Path outDir, Path work, PrintStream err) throws Exception {
+    Path expanded = null;
+    if (profileIn != null && Files.size(profileIn) > 0) {
+      expanded = work.resolve("l8-baseline-prof.txt");
+      expandProfile(profileIn, expanded, List.of(desugared.toString()), err);
+    }
+    Path rewritten = expanded != null ? profileOut : null;
+    String id = idFile != null ? Files.readString(idFile, StandardCharsets.UTF_8).trim() : "";
+    L8Command.Builder b = L8Command.builder();
+    b.addProgramFiles(jars);
+    b.addSpecialLibraryConfiguration(config);
+    b.addLibraryFiles(boot);
+    if (expanded != null && Files.exists(expanded) && rewritten != null) rewriteProfile(b, expanded, rewritten);
+    if (!id.isEmpty()) b.addProguardConfiguration(List.of("-keepattributes SourceFile", "-renamesourcefileattribute \"r8-map-id-" + id + "\""), Origin.unknown());
+    Path ownMapping = ownMappingOut != null ? Files.createTempFile(work, "l8_map", ".txt") : null;
+    if (ownMapping != null) b.setProguardMapOutputPath(ownMapping);
+    b.setMinApiLevel(minApi);
+    b.setMode(debuggable ? CompilationMode.DEBUG : CompilationMode.RELEASE);
+    b.setProgramConsumer(new DexIndexedConsumer.DirectoryConsumer(outDir));
+    b.addProguardConfigurationFiles(List.of(keep));
+    L8.run(b.build());
+    if (ownMappingOut != null) {
+      StringBuilder text = new StringBuilder();
+      if (Files.exists(ownMapping)) {
+        text.append("\n# L8 Desugaring Mapping\n");
+        boolean header = true;
+        for (String line : Files.readAllLines(ownMapping, StandardCharsets.UTF_8)) {
+          if (header && line.startsWith("#")) continue;
+          header = false;
+          text.append(line).append("\n");
+        }
+      }
+      Files.writeString(ownMappingOut, text, StandardCharsets.UTF_8);
+    }
+    if (profileOut != null && !Files.exists(profileOut)) Files.write(profileOut, new byte[0]);
+  }
+
   /** The id R8 gave its mapping file (`# pg_map_id: <id>` in the header), or null. */
   private static String mapId(Path mapping) throws IOException {
     try (java.io.BufferedReader reader = Files.newBufferedReader(mapping, StandardCharsets.UTF_8)) {
