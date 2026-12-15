@@ -10,7 +10,7 @@ build:
 
 - the iOS simulator, iOS device and macOS builds of one flavour compile the
   same modules;
-- the three ABIs of an Android app compile the same modules (a debug kernel names no ABI), while native code
+- the three ABIs of an Android app compile the same modules (a debug kernel names no ABI) as the host desktop build, while native code
   keeps each ABI's platform;
 - every flavour configures `deps` once (one plugin and one native target),
   while native code keeps each app's own platform;
@@ -256,14 +256,20 @@ def _exec_tool_config_test_impl(ctx):
 
 _exec_tool_config_test = analysistest.make(_exec_tool_config_test_impl)
 
-# What `flutter_android_bundle`'s transition sets for one ABI: the platform (the rest is the caller's).
+# What `flutter_android_bundle`'s transition sets for one ABI: the platform and `dynamic_mode = "off"` (the rest is the caller's).
 def _android_platform_impl(_settings, attr):
-    return {"//command_line_option:platforms": [attr.platform]}
+    return {
+        "//command_line_option:platforms": [attr.platform],
+        "//command_line_option:dynamic_mode": "off",
+    }
 
 _android_platform = transition(
     implementation = _android_platform_impl,
     inputs = [],
-    outputs = ["//command_line_option:platforms"],
+    outputs = [
+        "//command_line_option:platforms",
+        "//command_line_option:dynamic_mode",
+    ],
 )
 
 _on_android = rule(
@@ -284,8 +290,10 @@ def _android_debug_test_impl(ctx):
     env = analysistest.begin(ctx)
     b = analysistest.target_under_test(env)[_CompareInfo].builds
     native = str(Label(_NATIVE))
+    host = b["_app_module_config_dev"]
     arm64 = b["_app_module_config_dev_android_arm64"]
     asserts.true(env, len(arm64.kmods) > 0, "the probe's closure must compile modules")
+    asserts.equals(env, host.kmods, arm64.kmods, "the arm64 build must compile the modules of the host build")
     for abi in ["arm", "x64"]:
         other = b["_app_module_config_dev_android_" + abi]
         asserts.equals(env, arm64.kmods, other.kmods, "the %s build must compile the modules of the arm64 build" % abi)
@@ -307,6 +315,27 @@ def _android_opt_test_impl(ctx):
 _android_opt_test = analysistest.make(
     _android_opt_test_impl,
     config_settings = {"//command_line_option:compilation_mode": "opt"},
+)
+
+def _dynamic_mode_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    b = analysistest.target_under_test(env)[_CompareInfo].builds
+    host = b["_app_module_config_dev"]
+    arm64 = b["_app_module_config_dev_android_arm64"]
+    asserts.true(env, len(host.kmods) > 0, "the probe's closure must compile modules")
+    asserts.false(
+        env,
+        host.kmods == arm64.kmods,
+        "a non-Android build must keep CLI --dynamic_mode while Android resets it to default",
+    )
+    return analysistest.end(env)
+
+_dynamic_mode_test = analysistest.make(
+    _dynamic_mode_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:dynamic_mode": "fully",
+    },
 )
 
 _APPLE_PLATFORMS = {
@@ -349,7 +378,7 @@ def app_module_config_test_suite(name):
                 tags = ["manual"],
             )
             builds.append(":" + build)
-    android = []
+    android = [":_app_module_config_dev"]
     for abi, platform in _ANDROID_PLATFORMS.items():
         build = "_app_module_config_dev_android_" + abi
         _on_android(name = build, probe = ":_app_module_config_dev", platform = platform, tags = ["manual"])
@@ -357,6 +386,7 @@ def app_module_config_test_suite(name):
     _compare(name = "_app_module_config_android_compare", builds = android, tags = ["manual"])
     _android_debug_test(name = name + "_android_debug_shares_modules", target_under_test = ":_app_module_config_android_compare")
     _android_opt_test(name = name + "_android_opt_one_closure", target_under_test = ":_app_module_config_android_compare")
+    _dynamic_mode_test(name = name + "_dynamic_mode_kept", target_under_test = ":_app_module_config_android_compare")
     _compare(name = "_app_module_config_compare", builds = builds, tags = ["manual"])
     _debug_test(name = name + "_debug_shares_modules", target_under_test = ":_app_module_config_compare")
     _unshared_debug_test(name = name + "_debug_unshared", target_under_test = ":_app_module_config_compare")
@@ -370,4 +400,5 @@ def app_module_config_test_suite(name):
         ":" + name + "_android_debug_shares_modules",
         ":" + name + "_android_opt_one_closure",
         ":" + name + "_share_exec_tool",
+        ":" + name + "_dynamic_mode_kept",
     ])
