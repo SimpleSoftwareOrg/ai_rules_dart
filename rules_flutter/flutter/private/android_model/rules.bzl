@@ -38,6 +38,8 @@ def _origins(ctx):
     origin_of = {}
     for i, t in enumerate(ctx.attr.srcs):
         origin = ctx.attr.origins[i] if i < len(ctx.attr.origins) else str(t.label).replace("@@//", "//", 1)
+
+        # lint-allow: depset-flatten the own files of a direct src (no closure), each needing its origin by path
         for f in t.files.to_list():
             origin_of.setdefault(f.path, origin)
     return origin_of
@@ -932,10 +934,15 @@ def _rdf_page_size_check_impl(ctx):
     for t in ctx.attr.natives:
         for lib in t[RdfNativeOriginsInfo].libs:
             args.add("--lib", lib.entry)
-            args.add("--lib-file", lib.file)
+
+            # A directory of rdf_native_dir (a tree artifact) goes as one path, which the checker
+            # walks: `args.add` refuses a directory, and expanding it would break the pairing of
+            # each --lib with one --lib-file.
+            args.add_all("--lib-file", [lib.file], expand_directories = False)
             args.add("--lib-origin", lib.origin)
             inputs.append(lib.file)
     for t, origin in ctx.attr.zips.items():
+        # lint-allow: depset-flatten the own files of a direct zip part (no closure), each paired with its origin
         for f in t.files.to_list():
             args.add("--zip", f)
             args.add("--zip-origin", origin)

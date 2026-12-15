@@ -1138,6 +1138,7 @@ def _rules(internal):
         rdf_native_dir = rdf_native_dir,
         rdf_native_libs = rdf_native_libs,
         rdf_output_group = rdf_output_group,
+        rdf_page_size_check = rdf_page_size_check,
         rdf_pin_check = rdf_pin_check,
         rdf_r8 = rdf_r8,
         rdf_r_jar = rdf_r_jar,
@@ -1148,7 +1149,7 @@ def _rules(internal):
         rdf_zip_part = rdf_zip_part,
         write_file = write_file,
     )
-    native_rules = dict(filegroup = native.filegroup, glob = native.glob, package_name = native.package_name)
+    native_rules = dict(filegroup = native.filegroup, glob = native.glob, package_name = native.package_name, package_relative_label = native.package_relative_label)
     if internal:
         rules = {k: _internal(r) for k, r in rules.items()}
         native_rules["filegroup"] = _internal(native.filegroup)
@@ -1346,6 +1347,7 @@ def android_model_app(
     rdf_native_dir = r.rdf_native_dir
     rdf_native_libs = r.rdf_native_libs
     rdf_output_group = r.rdf_output_group
+    rdf_page_size_check = r.rdf_page_size_check
     rdf_pin_check = r.rdf_pin_check
     rdf_r8 = r.rdf_r8
     rdf_r_jar = r.rdf_r_jar
@@ -1984,6 +1986,7 @@ def android_model_app(
             jni_excludes = packaging["jni_excludes"],
             level = page_size_check,
             tool = hub + "tool_once",
+            **t
         )
         validations.append(":" + name + "_page_size_check")
 
