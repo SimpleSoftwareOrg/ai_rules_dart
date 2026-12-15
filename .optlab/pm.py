@@ -11,6 +11,20 @@ ws, bzl = sys.argv[1:3]; extra = sys.argv[3:]; os.chdir(ws)
 out = os.environ["OUT"]; tmp = os.environ["RUNNER_TEMP"]; tag0 = os.environ.get("PM_TAG", ""); dc = os.path.join(tmp, f"pm-cache{tag0}"); summ = open(os.environ["GITHUB_STEP_SUMMARY"], "a")
 def say(s): print(s, flush=True); summ.write(s + "\n"); summ.flush()
 def regex(left_out): return "^(?!(" + "|".join(sorted(left_out)) + ")$)Dart.*$" if left_out else "^Dart.*$"
+# Failures that leave no failed spawn in the log (a spawn that no strategy can run, a worker that dies): the
+# progress message of the ERROR line names the action.
+MSG = [("Publishing Dart outline", "DartOutlineStable"), ("Compiling Dart kernel module", "DartKernel"), ("Analyzing Dart sources", "DartAnalyze"),
+       ("Summarizing Dart library", "DartAnalyzerSummary"), ("Checking Dart imports", "DartImportCheck"), ("for dart:mirrors", "DartLinkCheck"),
+       ("module compiler snapshot", "DartModuleCompilerSnapshot"), ("module compiler [for tool]", "DartModuleCompilerKernel"),
+       ("Compiling the Dart", "DartModuleCompilerKernel"), ("Linking", "DartKernelLink"), ("SDK summary", "DartAnalyzerSdkSummary")]
+def from_errors(r):
+    bad = collections.Counter()
+    for l in r.stderr.splitlines():
+        if not l.startswith("ERROR:") or " failed" not in l: continue
+        for k, m in MSG:
+            if k in l: bad[m] += 1; break
+        else: bad["?" + l[l.find(": ", 7) + 2:][:60]] += 1
+    return bad
 def build(tag, flags):
     tag = tag0 + tag; log = os.path.join(out, f"pm-{tag}.json"); t = time.time()
     r = subprocess.run([bzl, "build", "--keep_going", "--noshow_progress", f"--execution_log_json_file={log}", f"--disk_cache={dc}", *extra, *flags, "//..."], capture_output=True, text=True)
@@ -36,12 +50,13 @@ def errors(r, n=40):
 _, control = build("control", [])
 ctl = {p: h for x in control for p, h in x["outs"].items()}
 left_out = set(); final = None
-for rnd in range(1, 5):
+for rnd in range(1, 7):
     rx = regex(left_out); flags = ["--experimental_output_paths=strip", f"--modify_execution_info={rx}=+supports-path-mapping"]
     r, s = build(f"round{rnd}", flags); last = s; c = table(s); show(f"round {rnd}, path mapping for `{rx}`", c)
     bad = {m for m in c if c[m]["failed"]}
     if r.returncode != 0:
-        say("```\n" + errors(r) + "\n```")
+        fe = from_errors(r); say(f"failing actions by their ERROR lines: {dict(fe)}"); bad |= {m for m in fe if not m.startswith("?")}
+        say("```\n" + errors(r, 12) + "\n```")
     if r.returncode == 0: final = flags; break
     if not bad - left_out:
         say(f"round {rnd} failed without a failing Dart spawn (analysis or another mnemonic): stop"); break
