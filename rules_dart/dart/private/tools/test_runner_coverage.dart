@@ -119,6 +119,7 @@ class CoverageConfig {
   List<String> get vmFlags => [
     '--pause-isolates-on-exit',
     '--enable-vm-service=0',
+    '--disable-experimental-vm-service',
     '--no-dds',
     '--branch-coverage',
     '--write-service-info=$serviceInfoPath',
