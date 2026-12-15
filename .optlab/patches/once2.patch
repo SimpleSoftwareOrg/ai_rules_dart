@@ -1,0 +1,29 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 4639b33f4..d8d3c5cd1 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -2108,12 +2108,22 @@ final class _FileAwareInSummaryUriResolver extends UriResolver {
+ /// opened without them: its summary resolver and the first library context
+ /// of its driver take these (see [preReadSummariesOf]), where the analyzer
+ /// would read every file for its own store and the offsets again.
++///
++/// A listed summary is read past the bounds: they would let it through at
++/// the path the request names (see `_findInPrimaryRoot`), at the cost of a
++/// path normalization and two `isWithin` per file.
+ Map<String, PackageBundleReader> _readSummaryBundles(
+-  fs.ResourceProvider provider,
++  BoundedResourceProvider provider,
+   List<String> paths,
+ ) => {
+   for (final String path in paths)
+-    path: PackageBundleReader(provider.getFile(path).readAsBytesSync()),
++    path: PackageBundleReader(
++      (provider.allowedFiles.contains(path) &&
++                  !provider._isUnderRestrictedRoot(path)
++              ? provider._delegate.getFile(path)
++              : provider.getFile(path))
++          .readAsBytesSync(),
++    ),
+ };
+ 
+ /// [bundles] and the SDK summary [driver]'s SDK read, at [sdkSummaryPath].

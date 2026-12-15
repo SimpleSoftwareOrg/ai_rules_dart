@@ -133,7 +133,7 @@ index 8624fca11..42a2d2fc3 100644
  import 'package:path/path.dart' as p;
  import 'package:pub_semver/pub_semver.dart' show Version;
  
-@@ -1060,19 +1060,86 @@ Future<int> _summarizeFromSession(
+@@ -1060,19 +1060,78 @@ Future<int> _summarizeFromSession(
    };
    if (!sources.every(digests.containsKey)) return null;
    final List<String> others = [
@@ -209,14 +209,6 @@ index 8624fca11..42a2d2fc3 100644
 +/// The identity line of each input a worker has seen, by path: the line
 +/// stands while Bazel gives the path the same digest.
 +final Map<String, _IdentityLine> _identityLines = {};
-+
-+bool _sameDigest(Uint8List a, Uint8List b) {
-+  if (a.length != b.length) return false;
-+  for (var i = 0; i < a.length; i++) {
-+    if (a[i] != b[i]) return false;
-+  }
-+  return true;
-+}
 +
 +final class _IdentityDigest implements Sink<Digest> {
 +  late Digest value;
