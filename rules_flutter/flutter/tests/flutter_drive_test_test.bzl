@@ -1,13 +1,15 @@
 """Analysis tests for `flutter_drive_test`: its shape, its required inputs, its tags and the iOS leg."""
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter:android.bzl", "flutter_drive_test")
 load(
     "//flutter:ios.bzl",
     "ios_sim_debug_app",
     ios_flutter_drive_test = "flutter_drive_test",
 )
+load("//flutter/private:flutter_drive_test.bzl", "flutter_drive_test_error")
 load("//flutter/private/android_model:rules.bzl", "RdfApkInfo")
+load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
 
@@ -377,6 +379,15 @@ def _declare_ios_drive_tests(name):
         size = "small",
     )
 
+def _rejects_ios_attr_test_impl(ctx):
+    env = unittest.begin(ctx)
+    err = flutter_drive_test_error({"ios": True})
+    asserts.true(env, err != None and "`ios`" in err, err)
+    asserts.equals(env, None, flutter_drive_test_error({"bundle_id": "com.example.app"}))
+    return unittest.end(env)
+
+_rejects_ios_attr_test = unittest.make(_rejects_ios_attr_test_impl)
+
 def flutter_drive_test_test_suite(name):
     """Declares the fixtures and analysis tests for `flutter_drive_test`.
 
@@ -418,9 +429,11 @@ def flutter_drive_test_test_suite(name):
         size = "small",
     )
     _declare_ios_drive_tests(name)
+    small_unittest_suite(name + "_unit", _rejects_ios_attr_test)
     native.test_suite(
         name = name,
         tests = [
+            ":" + name + "_unit",
             ":" + name + "_shape",
             ":" + name + "_script_shape",
             ":" + name + "_missing_driver",

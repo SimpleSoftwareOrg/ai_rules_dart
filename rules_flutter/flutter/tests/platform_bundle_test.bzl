@@ -4,9 +4,10 @@ Tests the pure helper functions used by linux, android, and windows bundle rules
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//flutter:android.bzl", public_flutter_android_bundle = "flutter_android_bundle")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:common.bzl", "ANDROID_ABIS", "android_elf_machine_for_abi", "android_platform_for_abi", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs")
-load("//flutter/private:flutter_android_application.bzl", "flutter_android_bundle")
+load("//flutter/private:flutter_android_application.bzl", flutter_android_bundle = "flutter_android_bundle_internal")
 load("//flutter/private:flutter_linux_application.bzl", "flutter_linux_bundle_rule")
 load("//flutter/private/android_model:rules.bzl", "rdf_apk")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
@@ -333,6 +334,32 @@ def _android_bundle_release_actions_test_impl(ctx):
 
 _android_bundle_release_actions_test = analysistest.make(_android_bundle_release_actions_test_impl)
 
+_BundleAttrCheckInfo = provider(doc = "Captures hidden-attr checks from an aspect.", fields = ["hidden_attrs_present"])
+
+def _bundle_attr_check_aspect_impl(_target, ctx):
+    hidden = [
+        name
+        for name in ("engine_revision", "native_debug_symbols", "flutter_mode", "android_abi")
+        if hasattr(ctx.rule.attr, name)
+    ]
+    return [_BundleAttrCheckInfo(hidden_attrs_present = hidden)]
+
+_bundle_attr_check_aspect = aspect(implementation = _bundle_attr_check_aspect_impl)
+
+def _android_bundle_public_rule_test_impl(ctx):
+    """Public flutter_android_bundle builds release artifacts and omits internal attributes."""
+    env = analysistest.begin(ctx)
+    asserts.equals(env, [], ctx.attr.target_under_test[_BundleAttrCheckInfo].hidden_attrs_present)
+    actions = analysistest.target_actions(env)
+    by_mnemonic = {a.mnemonic: a for a in actions}
+    asserts.false(env, "FlutterAndroidDebugAssets" in by_mnemonic)
+    return analysistest.end(env)
+
+_android_bundle_public_rule_test = analysistest.make(
+    _android_bundle_public_rule_test_impl,
+    extra_target_under_test_aspects = [_bundle_attr_check_aspect],
+)
+
 _t0_test = unittest.make(_linux_debug_copies_test_impl)
 _t1_test = unittest.make(_linux_release_copies_test_impl)
 _t2_test = unittest.make(_windows_release_copies_test_impl)
@@ -405,6 +432,17 @@ def platform_bundle_test_suite(name):
         target_under_test = ":_bundle_release_under_test",
     )
 
+    public_flutter_android_bundle(
+        name = "_public_bundle_release_under_test",
+        application = ":_fake_bundle_release_app",
+        tags = ["manual"],
+    )
+
+    _android_bundle_public_rule_test(
+        name = name + "_android_bundle_public_rule",
+        target_under_test = ":_public_bundle_release_under_test",
+    )
+
     _split_dart_payload_test(
         name = name + "_split_dart_payload",
         target_under_test = ":_split_dart_under_test",
@@ -447,6 +485,7 @@ def platform_bundle_test_suite(name):
             ":" + name + "_unit",
             ":" + name + "_android_bundle_debug_actions",
             ":" + name + "_android_bundle_release_actions",
+            ":" + name + "_android_bundle_public_rule",
             ":" + name + "_split_dart_payload",
             ":" + name + "_linux_bundle_no_host_bin",
         ],

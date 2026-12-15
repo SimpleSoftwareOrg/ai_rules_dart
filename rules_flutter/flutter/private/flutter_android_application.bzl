@@ -142,7 +142,7 @@ def _flutter_android_bundle_impl(ctx):
     """Bundles Flutter compilation outputs for Android packaging."""
     app_info = ctx.attr.application[FlutterApplicationInfo]
     flutter_sdk_info = ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info
-    pinned = ctx.attr.engine_revision
+    pinned = getattr(ctx.attr, "engine_revision", "")
     if pinned and flutter_sdk_info.engine_revision and pinned != flutter_sdk_info.engine_revision:
         fail(("\n{label}: the app's Android pin was written with Flutter engine {pinned} (its Java embedding and " +
               "libflutter.so are that engine's), and this build's Flutter SDK {version} has engine {have}. An app with " +
@@ -186,7 +186,7 @@ def _flutter_android_bundle_impl(ctx):
                 "packaged as lib/{abi}/{basename}: {first} and {second}. " +
                 "Rename one of them: Android can only load one."
             ).format(
-                abi = ctx.attr.android_abi,
+                abi = getattr(ctx.attr, "android_abi", "arm64-v8a"),
                 basename = lib.basename,
                 first = (seen.get(lib.basename) or aot_output).path,
                 second = lib.path,
@@ -226,63 +226,65 @@ def _flutter_android_bundle_impl(ctx):
         OutputGroupInfo(**output_groups),
     ]
 
-flutter_android_bundle = rule(
-    implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
-    attrs = {
-        "analyze_size": attr.bool(
-            doc = "Whether to transition application with analyze_size feature and forward analyze_size output group.",
-            default = False,
-        ),
-        "application": attr.label(
-            doc = "A flutter_application target providing the compiled artifacts.",
-            mandatory = True,
-            providers = [FlutterApplicationInfo],
-        ),
-        "engine_revision": attr.string(
-            doc = """The Flutter engine revision of the Java embedding the app is packaged with (an app built
+_ANDROID_BUNDLE_COMMON_ATTRS = {
+    "analyze_size": attr.bool(
+        doc = "Whether to transition application with analyze_size feature and forward analyze_size output group.",
+        default = False,
+    ),
+    "application": attr.label(
+        doc = "A flutter_application target providing the compiled artifacts.",
+        mandatory = True,
+        providers = [FlutterApplicationInfo],
+    ),
+    "_android_bundle_tool": attr.label(
+        doc = "Tool that builds the Android application bundle from the compiled outputs.",
+        default = Label("@rules_flutter_tools//:android_bundle"),
+        executable = True,
+        cfg = "exec",
+    ),
+    "_allowlist_function_transition": attr.label(
+        doc = "Function-transition allowlist the rule's platform transition requires.",
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
+}
+
+_ANDROID_BUNDLE_INTERNAL_ATTRS = {
+    "engine_revision": attr.string(
+        doc = """The Flutter engine revision of the Java embedding the app is packaged with (an app built
 from the Gradle model reads it from the pin). When it is not the engine of the build's
 Flutter SDK the build fails: the Dart program and the embedding would not match.""",
-        ),
-        "native_debug_symbols": attr.bool(
-            doc = """The AOT library keeps its symbol table, as in a stock build, where gen_snapshot does not
+    ),
+    "native_debug_symbols": attr.bool(
+        doc = """The AOT library keeps its symbol table, as in a stock build, where gen_snapshot does not
 strip and the Android build does. Set by an app built from the Gradle model when its bundle
 carries native debug symbols (`ndk.debugSymbolLevel`, by default in a release build); the
 packer of the app strips the library. With `obfuscate` the compiler strips all the same.""",
-        ),
-        "flutter_mode": attr.string(
-            doc = """Flutter's build mode of the payload: `debug` (the kernel), `profile` or `release`
+    ),
+    "flutter_mode": attr.string(
+        doc = """Flutter's build mode of the payload: `debug` (the kernel), `profile` or `release`
 (AOT). Empty: what the command line says (`-c dbg`, `-c opt`, `--//flutter:profile`).
 An app built from the Gradle model sets it from the variant, as `flutter build`
 picks the mode from its flag.""",
-            values = ["", "debug", "profile", "release"],
-        ),
-        "android_abi": attr.string(
-            doc = """Android ABI to build for ("armeabi-v7a", "arm64-v8a" or "x86_64").
+        values = ["", "debug", "profile", "release"],
+    ),
+    "android_abi": attr.string(
+        doc = """Android ABI to build for ("armeabi-v7a", "arm64-v8a" or "x86_64").
 
 Single source of truth for the target platform: the rule transitions itself
 and the application to the matching //flutter/platforms target, so native
 library placement (lib/<abi>/) and the code built into those libraries always
 agree.""",
-            default = "arm64-v8a",
-            values = ANDROID_ABIS.keys(),
-        ),
-        "_android_bundle_tool": attr.label(
-            doc = "Tool that builds the Android application bundle from the compiled outputs.",
-            default = Label("@rules_flutter_tools//:android_bundle"),
-            executable = True,
-            cfg = "exec",
-        ),
-        "_allowlist_function_transition": attr.label(
-            doc = "Function-transition allowlist the rule's platform transition requires.",
-            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
-        ),
-    },
-    toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
-        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
-    ],
-    doc = """The Dart payload of a Flutter app for one Android ABI.
+        default = "arm64-v8a",
+        values = ANDROID_ABIS.keys(),
+    ),
+}
+
+_ANDROID_BUNDLE_TOOLCHAINS = [
+    "@rules_flutter//flutter:toolchain_type",
+    config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
+]
+
+_ANDROID_BUNDLE_DOC = """The Dart payload of a Flutter app for one Android ABI.
 
 Its files are the `flutter_assets` tree (with `kernel_blob.bin` and the VM snapshots in a debug
 build) and the native libraries: the AOT library (a profile or release build) and the libraries of
@@ -290,9 +292,24 @@ the Dart graph, some of them in a directory (the libraries build hooks made). Ou
 `flutter_assets`, `aot`, `plugin_native_libs`, `native_libs`, `native_lib_dirs`, and
 `debug_info`, `obfuscation_map` and `analyze_size` when the application has them.
 
-The rule transitions itself and `application` to the Android platform derived from `android_abi`,
-so the AOT compile and all native deps target Android without any --platforms flag.
-`flutter_android_app` of a pinned Gradle model packages it; see docs/android-model.md.""",
+The rule transitions itself and `application` to the Android platform, so the AOT compile and
+all native deps target Android without any --platforms flag. `flutter_android_app` of a pinned
+Gradle model packages it; see docs/android-model.md."""
+
+flutter_android_bundle = rule(
+    implementation = _flutter_android_bundle_impl,
+    cfg = _android_platform_transition,
+    attrs = _ANDROID_BUNDLE_COMMON_ATTRS,
+    toolchains = _ANDROID_BUNDLE_TOOLCHAINS,
+    doc = _ANDROID_BUNDLE_DOC,
+)
+
+flutter_android_bundle_internal = rule(
+    implementation = _flutter_android_bundle_impl,
+    cfg = _android_platform_transition,
+    attrs = _ANDROID_BUNDLE_COMMON_ATTRS | _ANDROID_BUNDLE_INTERNAL_ATTRS,
+    toolchains = _ANDROID_BUNDLE_TOOLCHAINS,
+    doc = _ANDROID_BUNDLE_DOC,
 )
 
 def _aar_manifest(ctx):
@@ -306,7 +323,7 @@ def _aar_manifest(ctx):
     return manifest
 
 # The ABIs with a pinned engine jar for `engine_maven` (see `_ANDROID_ENGINE_JAR_ARCHS` in
-# //flutter:repositories.bzl).
+# //flutter/internal:repositories.bzl).
 _AAR_ABIS = ["arm64-v8a", "x86_64"]
 
 def _aar_engine_jar(android_abi):

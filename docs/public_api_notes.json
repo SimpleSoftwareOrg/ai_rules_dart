@@ -115,12 +115,6 @@
       "note": "completes FlutterApplicationInfo and adds the build name and number flags (#402)"
     },
     {
-      "id": "@rules_flutter//flutter:toolchain.bzl%flutter_assets_tool.macho",
-      "kind": "remove",
-      "by": "#930",
-      "note": "completes FlutterApplicationInfo and adds the build name and number flags (#402)"
-    },
-    {
       "id": "@rules_flutter//flutter:ios.bzl%flutter_apple_plugin_library.private_includes",
       "kind": "add",
       "by": "#946",
@@ -410,54 +404,6 @@
     },
     {
       "id": "@rules_flutter//flutter:providers.bzl%FlutterDarwinFrameworkInfo",
-      "kind": "remove",
-      "by": "#961",
-      "note": "removes the xtool backend (#884)"
-    },
-    {
-      "id": "@rules_flutter//flutter:repositories.bzl%flutter_register_toolchains.darwin_sdk_llvm_tool_repos",
-      "kind": "remove",
-      "by": "#961",
-      "note": "removes the xtool backend (#884)"
-    },
-    {
-      "id": "@rules_flutter//flutter:repositories.bzl%flutter_register_toolchains.darwin_sdk_path",
-      "kind": "remove",
-      "by": "#961",
-      "note": "removes the xtool backend (#884)"
-    },
-    {
-      "id": "@rules_flutter//flutter:repositories.bzl%flutter_register_toolchains.darwin_sdk_sha256",
-      "kind": "remove",
-      "by": "#961",
-      "note": "removes the xtool backend (#884)"
-    },
-    {
-      "id": "@rules_flutter//flutter:repositories.bzl%flutter_register_toolchains.darwin_sdk_swift_toolchain_path",
-      "kind": "remove",
-      "by": "#961",
-      "note": "removes the xtool backend (#884)"
-    },
-    {
-      "id": "@rules_flutter//flutter:repositories.bzl%flutter_register_toolchains.darwin_sdk_url",
-      "kind": "remove",
-      "by": "#961",
-      "note": "removes the xtool backend (#884)"
-    },
-    {
-      "id": "@rules_flutter//flutter:toolchain.bzl%xtool_darwin_cc_toolchain_config",
-      "kind": "remove",
-      "by": "#961",
-      "note": "removes the xtool backend (#884)"
-    },
-    {
-      "id": "@rules_flutter//flutter:toolchain.bzl%xtool_darwin_sdk_status",
-      "kind": "remove",
-      "by": "#961",
-      "note": "removes the xtool backend (#884)"
-    },
-    {
-      "id": "@rules_flutter//flutter:toolchain.bzl%xtool_darwin_sdk_target",
       "kind": "remove",
       "by": "#961",
       "note": "removes the xtool backend (#884)"

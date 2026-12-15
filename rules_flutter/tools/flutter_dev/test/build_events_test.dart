@@ -72,7 +72,7 @@ List<String> _events() => <Map<String, Object?>>[
     'id': <String, Object?>{
       'targetCompleted': <String, Object?>{
         'label': '//:app',
-        'aspect': '@@rules+//flutter:dev_files.bzl%flutter_dev_files',
+        'aspect': '@@rules+//flutter/internal:dev_files.bzl%flutter_dev_files',
       },
     },
     'completed': <String, Object?>{

@@ -772,6 +772,24 @@ def _ios_bundle_context(name, app_name, backend, signing, provisioning_profile, 
         unsigned_error = unsigned_error,
     )
 
+def flutter_ios_app_hidden_attr_error(name, kwargs):
+    """Returns an error message if `kwargs` sets hidden `apple_model` or `pod_linkage`.
+
+    Args:
+        name: The `flutter_ios_app` target name.
+        kwargs: Keyword arguments passed to `flutter_ios_app`.
+
+    Returns:
+        An error string, or `None` when no hidden attribute was passed.
+    """
+    for hidden in ("apple_model", "pod_linkage"):
+        if hidden in kwargs:
+            return (
+                "flutter_ios_app: %s: `%s` is internal; load `flutter_ios_app` from `@apple_model//:defs.bzl` to use a pinned CocoaPods model" %
+                (name, hidden)
+            )
+    return None
+
 def flutter_ios_app(
         name,
         application,
@@ -798,8 +816,6 @@ def flutter_ios_app(
         additional_deps = [],
         allow_non_macho = [],
         backend = "rules_apple",
-        apple_model = None,
-        pod_linkage = None,
         **kwargs):
     """Builds a Flutter iOS .app bundle from a flutter_application target.
 
@@ -974,24 +990,6 @@ def flutter_ios_app(
             user-supplied `darwin.artifactbundle` configured via
             `flutter.darwin_sdk` in compliance with Apple's SDK licensing
             terms; no Apple SDK is downloaded by default.
-        apple_model: The app's pinned CocoaPods model. Do not write the value by
-            hand: after `apple_model.pin(model = "//:apple_model.json")` in
-            MODULE.bazel, load `flutter_ios_app` from the pin's own repository
-            (`load("@apple_model//:defs.bzl", "flutter_ios_app")`), which passes
-            it. With a model the app's CocoaPods plugins are the pods of the
-            model, one library per pod, linked as CocoaPods links them: a pod
-            it links dynamically is a framework in the bundle, a pod that
-            declares `static_framework` is in the app binary. No podspec is
-            read and nothing of CocoaPods runs in the build. The model has to
-            know every iOS plugin of `application`; one it lacks is an analysis
-            error that names the plugin and the pin command. `rules_apple`
-            backend only. Unset (the default), the plugins' Apple code is built
-            from their `flutter.pub` packages. Debug builds link the pods as CocoaPods
-            links them; profile and release builds link every pod into the app binary.
-        pod_linkage: With `apple_model`: `"static"` links every pod into the app binary in debug
-            too, the shape profile and release builds have. For tests: Flutter has no release
-            mode on a simulator, so this is how that shape runs there. Unset (the default), the
-            linkage follows the mode.
         **kwargs: Passed through to `ios_application` (or `_flutter_xtool_ios_bundle`
             when `backend = "xtool"`). For `backend = "xtool"` signing with
             `certificate` (`.p12`), pass the password via
@@ -1005,6 +1003,99 @@ def flutter_ios_app(
             `app_icons`, `deps` and `tags` itself, so passing any of those
             here is a duplicate-keyword error — use the named parameter
             instead.
+    """
+    err = flutter_ios_app_hidden_attr_error(name, kwargs)
+    if err:
+        fail(err)
+    flutter_ios_app_for_model(
+        name = name,
+        application = application,
+        bundle_id = bundle_id,
+        families = families,
+        app_name = app_name,
+        minimum_os_version = minimum_os_version,
+        info_plist = info_plist,
+        version = version,
+        launch_storyboard = launch_storyboard,
+        entitlements = entitlements,
+        additional_entitlements = additional_entitlements,
+        provisioning_profile = provisioning_profile,
+        signing = signing,
+        app_icons = app_icons,
+        resources = resources,
+        runner_deps = runner_deps,
+        srcs = srcs,
+        engine = engine,
+        exclude_plugins = exclude_plugins,
+        runner_provided_plugins = runner_provided_plugins,
+        generated_registrant = generated_registrant,
+        swift_copts = swift_copts,
+        additional_deps = additional_deps,
+        allow_non_macho = allow_non_macho,
+        backend = backend,
+        **kwargs
+    )
+
+def flutter_ios_app_for_model(
+        name,
+        application,
+        bundle_id,
+        families = ["iphone"],
+        app_name = None,
+        minimum_os_version = IOS_MINIMUM_OS_VERSION,
+        info_plist = None,
+        version = None,
+        launch_storyboard = None,
+        entitlements = None,
+        additional_entitlements = [],
+        provisioning_profile = None,
+        signing = True,
+        app_icons = None,
+        resources = [],
+        runner_deps = [],
+        srcs = None,
+        engine = None,
+        exclude_plugins = [],
+        runner_provided_plugins = [],
+        generated_registrant = True,
+        swift_copts = [],
+        additional_deps = [],
+        allow_non_macho = [],
+        backend = "rules_apple",
+        apple_model = None,
+        pod_linkage = None,
+        **kwargs):
+    """Internal entry point for `flutter_ios_app` with pinned `apple_model` and `pod_linkage`.
+
+    Args:
+        name: Name of the iOS application target.
+        application: Label of a `flutter_application` target.
+        bundle_id: Reverse-DNS bundle identifier.
+        families: Supported device families.
+        app_name: Display name override.
+        minimum_os_version: Minimum iOS deployment target.
+        info_plist: Custom Info.plist label.
+        version: Version target or `.json` file label.
+        launch_storyboard: LaunchScreen.storyboard label override.
+        entitlements: Entitlements plist label.
+        additional_entitlements: Extra entitlement plist labels.
+        provisioning_profile: Provisioning profile label.
+        signing: Whether code signing is enabled.
+        app_icons: AppIcon `.xcassets` files.
+        resources: Extra bundle resources.
+        runner_deps: Extra Swift libraries linked into the runner.
+        srcs: Swift runner sources override.
+        engine: Engine target override.
+        exclude_plugins: Plugin names omitted from the generated registrant.
+        runner_provided_plugins: Plugin names whose native side comes from the runner.
+        generated_registrant: Whether to generate the Swift plugin registrant.
+        swift_copts: Extra Swift compiler flags for the runner library.
+        additional_deps: Extra deps appended to the final bundle.
+        allow_non_macho: Binary/framework names allowed unpatched.
+        backend: Apple bundling backend (`"rules_apple"` or `"xtool"`).
+        apple_model: Pinned CocoaPods model struct from `@apple_model`.
+        pod_linkage: Pod linkage override (`None` or `"static"`).
+        **kwargs: Passed through to the underlying bundle rule.
     """
     if backend not in ("rules_apple", "xtool"):
         fail("flutter_ios_app: backend must be 'rules_apple' or 'xtool', got %r" % backend)

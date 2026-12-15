@@ -289,102 +289,91 @@ def _flutter_drive_test_impl(ctx):
         OutputGroupInfo(_validation = resolved.validation),
     ] + resolved.providers
 
-def _default_android_emulator(ios):
-    """Returns the pinned Android `emulator` label, or `None` when `ios` is `True`.
+_DRIVE_TEST_COMMON_ATTRS = {
+    "app": attr.label(
+        allow_files = True,
+        doc = "Required app target under test: an Android app (the `<name>_apk` of a debug `flutter_android_app` of the pin) or " +
+              "an iOS simulator app (`.ipa` from `ios_sim_debug_app`); fails analysis when invalid.",
+    ),
+    "bundle_id": attr.string(
+        doc = "Bundle identifier of an iOS simulator `app`; defaults to the app's bundle id or `package_name`.",
+    ),
+    "data": attr.label_list(
+        allow_files = True,
+        doc = "Additional runtime files staged into the host driver's runfiles; defaults to `[]`.",
+    ),
+    "deps": attr.label_list(
+        providers = [DartInfo],
+        aspects = [LAYERING_CHECK_ASPECT],
+        doc = "Dart library dependencies (from the pinned pub lock) when `driver` is a `.dart` script.",
+    ),
+    "driver": attr.label(
+        allow_files = True,
+        cfg = "exec",
+        doc = "Required host driver: a `.dart` script or an executable target (`dart_binary`) reading " +
+              "`VM_SERVICE_URL`; fails analysis when omitted.",
+    ),
+    "env": attr.string_dict(
+        doc = "Extra environment variables passed to the test (`$(rlocationpath ...)` expanded over `data`).",
+    ),
+    "package_name": attr.string(
+        doc = "Android application ID of `app` (for example `com.example.myapp`); required on Android.",
+    ),
+    "srcs": attr.label_list(
+        allow_files = [".dart"],
+        doc = "Extra `.dart` helper sources imported by a `.dart` script `driver`; defaults to `[]`.",
+    ),
+    "_tool": attr.label(
+        default = Label("//flutter/private/tools:flutter_drive_runner"),
+        executable = True,
+        cfg = "exec",
+        doc = "Launcher binary (`//flutter/private/tools:flutter_drive_runner`) for emulator or simulator.",
+    ),
+} | LAYERING_CHECK_ATTRS
 
-    Args:
-        ios: Whether `app` was classified as an iOS simulator target.
-
-    Returns:
-        `Label` of the pinned `emulator` binary, or `None`.
-    """
-    return None if ios else Label("@flutter_android_headless_runtime//:sdk/emulator/emulator")
-
-def _default_android_adb(ios):
-    """Returns the pinned `adb` label, or `None` when `ios` is `True`.
-
-    Args:
-        ios: Whether `app` was classified as an iOS simulator target.
-
-    Returns:
-        `Label` of the pinned `adb` binary, or `None`.
-    """
-    return None if ios else Label("@flutter_android_headless_runtime//:sdk/platform-tools/adb")
-
-def _default_android_runtime(ios):
-    """Returns the pinned Android runtime files label, or `None` when `ios` is `True`.
-
-    Args:
-        ios: Whether `app` was classified as an iOS simulator target.
-
-    Returns:
-        `Label` of `@flutter_android_headless_runtime//:all_files`, or `None`.
-    """
-    return None if ios else Label("@flutter_android_headless_runtime//:all_files")
+_DRIVE_TEST_DOC = "Runs a host Dart driver against a debug app on the Android emulator or the iOS simulator."
 
 _flutter_drive_test = rule(
     implementation = _flutter_drive_test_impl,
-    attrs = {
-        "app": attr.label(
-            allow_files = True,
-            doc = "Required app target under test: an Android app (the `<name>_apk` of a debug `flutter_android_app` of the pin) or " +
-                  "an iOS simulator app (`.ipa` from `ios_sim_debug_app`); fails analysis when invalid.",
-        ),
-        "bundle_id": attr.string(
-            doc = "Bundle identifier of an iOS simulator `app`; defaults to the app's bundle id or `package_name`.",
-        ),
-        "data": attr.label_list(
-            allow_files = True,
-            doc = "Additional runtime files staged into the host driver's runfiles; defaults to `[]`.",
-        ),
-        "deps": attr.label_list(
-            providers = [DartInfo],
-            aspects = [LAYERING_CHECK_ASPECT],
-            doc = "Dart library dependencies (from the pinned pub lock) when `driver` is a `.dart` script.",
-        ),
-        "driver": attr.label(
-            allow_files = True,
-            cfg = "exec",
-            doc = "Required host driver: a `.dart` script or an executable target (`dart_binary`) reading " +
-                  "`VM_SERVICE_URL`; fails analysis when omitted.",
-        ),
-        "env": attr.string_dict(
-            doc = "Extra environment variables passed to the test (`$(rlocationpath ...)` expanded over `data`).",
-        ),
-        "ios": attr.bool(
-            doc = "Internal flag set by the macro when `app` is an iOS simulator target; defaults to `False`.",
-        ),
-        "package_name": attr.string(
-            doc = "Android application ID of `app` (for example `com.example.myapp`); required on Android.",
-        ),
-        "srcs": attr.label_list(
-            allow_files = [".dart"],
-            doc = "Extra `.dart` helper sources imported by a `.dart` script `driver`; defaults to `[]`.",
-        ),
-        "_tool": attr.label(
-            default = Label("//flutter/private/tools:flutter_drive_runner"),
-            executable = True,
-            cfg = "exec",
-            doc = "Launcher binary (`//flutter/private/tools:flutter_drive_runner`) for emulator or simulator.",
-        ),
+    attrs = _DRIVE_TEST_COMMON_ATTRS | {
         "_android_emulator": attr.label(
-            default = _default_android_emulator,
+            default = Label("@flutter_android_headless_runtime//:sdk/emulator/emulator"),
             allow_single_file = True,
-            doc = "Pinned Android `emulator` binary (`None` on iOS); defaults to the headless Android runtime.",
+            doc = "Pinned Android `emulator` binary.",
         ),
         "_android_adb": attr.label(
-            default = _default_android_adb,
+            default = Label("@flutter_android_headless_runtime//:sdk/platform-tools/adb"),
             allow_single_file = True,
-            doc = "Pinned `adb` binary (`None` on iOS); defaults to the headless Android runtime `adb` label.",
+            doc = "Pinned Android `adb` binary.",
         ),
         "_android_runtime_all_files": attr.label(
-            default = _default_android_runtime,
-            doc = "All files of the pinned headless Android runtime (`None` on iOS); defaults to `:all_files`.",
+            default = Label("@flutter_android_headless_runtime//:all_files"),
+            doc = "All files of the pinned headless Android runtime.",
         ),
-    } | LAYERING_CHECK_ATTRS,
+    },
     toolchains = [_EXEC_TOOLS_TOOLCHAIN],
     test = True,
-    doc = "Runs a host Dart driver against a debug app on the Android emulator or the iOS simulator.",
+    doc = _DRIVE_TEST_DOC,
+)
+
+_flutter_ios_drive_test = rule(
+    implementation = _flutter_drive_test_impl,
+    attrs = _DRIVE_TEST_COMMON_ATTRS | {
+        "_android_emulator": attr.label(
+            allow_single_file = True,
+            doc = "Unused on iOS (`None`).",
+        ),
+        "_android_adb": attr.label(
+            allow_single_file = True,
+            doc = "Unused on iOS (`None`).",
+        ),
+        "_android_runtime_all_files": attr.label(
+            doc = "Unused on iOS (`None`).",
+        ),
+    },
+    toolchains = [_EXEC_TOOLS_TOOLCHAIN],
+    test = True,
+    doc = _DRIVE_TEST_DOC,
 )
 
 _NON_IOS_WORDS = (
@@ -561,6 +550,12 @@ def _with_macos_compat(existing):
         return existing
     return existing + [macos]
 
+def flutter_drive_test_error(kwargs):
+    """Returns the error message if `kwargs` passes an internal attribute, else `None`."""
+    if "ios" in kwargs:
+        return "flutter_drive_test: `ios` is internal and determined automatically from `app`; remove it."
+    return None
+
 def flutter_drive_test(
         name,
         app = None,
@@ -584,7 +579,9 @@ def flutter_drive_test(
         tags: Extra Bazel tags; `manual` is always added (`exclusive` too on iOS).
         **kwargs: Additional test attributes (`srcs`, `data`, `env`, `bundle_id`, `timeout`, `visibility`, ...).
     """
-    kwargs.pop("ios", None)
+    err = flutter_drive_test_error(kwargs)
+    if err:
+        fail(err)
     ios, resolved_bundle_id = _inspect_ios_app(app, kwargs.get("bundle_id", ""))
     user_tags = list(tags or [])
     required_tags = ["manual", "exclusive"] if ios else ["manual"]
@@ -595,14 +592,25 @@ def flutter_drive_test(
             kwargs.setdefault("timeout", "eternal")
         if resolved_bundle_id and not kwargs.get("bundle_id"):
             kwargs["bundle_id"] = resolved_bundle_id
-    _flutter_drive_test(
-        name = name,
-        app = app,
-        driver = driver,
-        package_name = package_name,
-        deps = deps,
-        ios = ios,
-        size = size or ("enormous" if ios else "large"),
-        tags = all_tags,
-        **kwargs
-    )
+    if not ios:
+        _flutter_drive_test(
+            name = name,
+            app = app,
+            driver = driver,
+            package_name = package_name,
+            deps = deps,
+            size = size or "large",
+            tags = all_tags,
+            **kwargs
+        )
+    else:
+        _flutter_ios_drive_test(
+            name = name,
+            app = app,
+            driver = driver,
+            package_name = package_name,
+            deps = deps,
+            size = size or "enormous",
+            tags = all_tags,
+            **kwargs
+        )

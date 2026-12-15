@@ -6,6 +6,7 @@ load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_option
 load("@rules_flutter//flutter:android.bzl", "flutter_android_bundle", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_bundle")
+load(":release_build.bzl", "release_build")
 
 exports_files(["pubspec.lock"])
 
@@ -70,10 +71,14 @@ flutter_android_app(
 
 # The app's Dart payload for Android with the size analysis of gen_snapshot.
 flutter_android_bundle(
-    name = "app_analyze_size",
+    name = "app_analyze_size_bundle",
     analyze_size = True,
     application = ":app_flutter",
-    flutter_mode = "release",
+)
+
+release_build(
+    name = "app_analyze_size",
+    targets = [":app_analyze_size_bundle"],
 )
 
 # =============================================================================

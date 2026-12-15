@@ -3,7 +3,7 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("//flutter:repositories.bzl", "resolve_aot_gen_snapshot")
+load("//flutter/internal:repositories.bzl", "resolve_aot_gen_snapshot")
 load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_macho_action", "macho_snapshot_options")
 load("//flutter/private:flutter_aot_target.bzl", "flutter_aot_target")
 load("//flutter/private:flutter_application.bzl", "flutter_application")
@@ -27,7 +27,7 @@ load(
     "resolve_darwin_sdk_from_modules",
     "validate_darwin_sdk_config",
 )
-load("//flutter/settings:apple_backend.bzl", "APPLE_BACKEND_VALUES")
+load("//flutter/private/settings:apple_backend.bzl", "APPLE_BACKEND_VALUES")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])

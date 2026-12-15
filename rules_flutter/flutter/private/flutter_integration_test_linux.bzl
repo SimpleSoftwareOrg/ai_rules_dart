@@ -223,7 +223,7 @@ def _linux_integration_test_bundle(ctx, setup, kernel_dill, aot_output, assets, 
     all_bundle_inputs = [bundle_config_file, assets, setup.sdk.icu_data, runner.binary]
     all_bundle_inputs += [kernel_dill] if setup.is_debug else [aot_output]
     all_bundle_inputs += native_libs + code_asset_dirs + runner.engine_files
-    exec_dart, dart_vm_files = resolve_exec_dart_vm(ctx, setup.sdk)
+    exec_dart, dart_vm_files = resolve_exec_dart_vm(ctx)
     ctx.actions.run(
         executable = exec_dart,
         arguments = [

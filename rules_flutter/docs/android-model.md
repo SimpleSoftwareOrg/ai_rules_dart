@@ -552,7 +552,7 @@ layer are removed. An app's Android side is built one way.
 | `proguard_specs` | `proguardFiles` of the release build type |
 | `deps = [":my_plugin_android"]`, `flutter_plugin(android_libs = ...)`, `flutter_android_plugin_library` | the plugin's own `android/build.gradle`; the app names the package as a path dependency in `pubspec.yaml` |
 | `@<hub>//android:all_android_plugin_libs` | gone: an app has the plugins of its pubspec |
-| `analyze_size = True` | `flutter_android_bundle(analyze_size = True, flutter_mode = "release")` |
+| `analyze_size = True` | `flutter_android_bundle(analyze_size = True)` built with `-c opt` |
 | `//flutter:android_pure_go` | gone: no Go tool is built |
 | `flutter_integration_test(android_package, android_deps, pub_hub_name)` | `android_app = flutter_android_app` |
 | `flutter_drive_test(app = ":app", package_name = ...)` | `app = ":app_apk"` |

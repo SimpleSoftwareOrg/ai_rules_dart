@@ -18,7 +18,7 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "dart_defines", "flutter_application")
-load("//flutter:dev_files.bzl", "FlutterStockDevInfo", "flutter_dev_files")
+load("//flutter/internal:dev_files.bzl", "FlutterStockDevInfo", "flutter_dev_files")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_application", "flutter_ios_model_application")
 

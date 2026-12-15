@@ -10,27 +10,14 @@ load(
 load(
     "//flutter/private:flutter_assets_tool.bzl",
     "FlutterAssetsToolInfo",
-    _flutter_assets_tool = "flutter_assets_tool",
-    _flutter_assets_tool_sources = "flutter_assets_tool_sources",
 )
 load("//flutter/private:flutter_sdk_binary.bzl", _flutter_sdk_binary = "flutter_sdk_binary")
 load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
-load(
-    "//flutter/private:xtool_darwin_sdk_repo.bzl",
-    _xtool_darwin_cc_toolchain_config = "xtool_darwin_cc_toolchain_config",
-    _xtool_darwin_sdk_status = "xtool_darwin_sdk_status",
-    _xtool_darwin_sdk_target = "xtool_darwin_sdk_target",
-)
 
 visibility("public")
 
-# Re-exported so generated repositories and `//dart` load them from a public file.
-flutter_assets_tool = _flutter_assets_tool
-flutter_assets_tool_sources = _flutter_assets_tool_sources
+# Re-exported so `//dart` loads `flutter_sdk_binary` from a public file.
 flutter_sdk_binary = _flutter_sdk_binary
-xtool_darwin_cc_toolchain_config = _xtool_darwin_cc_toolchain_config
-xtool_darwin_sdk_status = _xtool_darwin_sdk_status
-xtool_darwin_sdk_target = _xtool_darwin_sdk_target
 
 FLUTTER_OPTIONAL_TOOLCHAINS = _FLUTTER_OPTIONAL_TOOLCHAINS
 resolve_exec_dart = _resolve_exec_dart
