@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Windows: what the outline copies (DartOutlineStable, one bash `cp -R` per library) cost in the Dart quick start, and
 # whether E21 (an external module writes its published outline itself) and E22 (one multiplex worker publishes them) remove it.
-# Arms: main; base = the tree E21 and E22 sit on (#787's first form and E20); e21; e22 (contains e21).
+# Arms: main; base = the tree E21 and E22 sit on (#787's first form and E20); e21 = step 1 of #834; e22 = step 1 and step 2
+# (b82447b55: the worker copies only workspace modules; external modules keep step 1, no copy). The first run's e22 arm
+# (7761bec4b) had step 1 undone.
 # Each round deletes the modules and outlines of the target configuration only, so the compiles and copies run again,
 # and the tools (built from source here, in the exec configuration) stay.
 set -euo pipefail
@@ -12,7 +14,7 @@ python3() { python "$@"; }; export -f python3
 . "$LAB/sections.sh"; export AB_BASH="$(cygpath -w "$(command -v bash)")"
 W=C:/q; mkdir -p "$W"; ARMS="main base e21 e22"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
-rev() { case $1 in main) echo ead7f08ee;; base) echo 586facfdd;; e21) echo 1a8d5a88c;; e22) echo 7761bec4b;; esac; }
+rev() { case $1 in main) echo ead7f08ee;; base) echo 586facfdd;; e21) echo 1a8d5a88c;; e22) echo b82447b55;; esac; }
 qd() { # ARM: the Dart quick start of rules_dart's README (a library, a binary, a package:test test) on the arm's rules_dart
   local a=$1 d="$W/$1"; mkdir -p "$d/lib" "$d/bin" "$d/test"
   cat > "$d/MODULE.bazel" <<EOM
