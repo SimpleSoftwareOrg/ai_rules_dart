@@ -3120,7 +3120,10 @@ jobs:
   # main, and a dispatch with `flake_sweep` on a branch: in 2 weeks of pull request runs
   # (267, 8 with a red sweep) it never failed while the test shards were green, and it was
   # the longest job of a pull request (14.5 min), so a pull request no longer runs it; a
-  # new flake shows within hours of the merge. The nightly ten-run sweep, with the cases in random order
+  # new flake shows within hours of the merge. It reports and never blocks (owner decision
+  # 2026-12-15): `continue-on-error`, not in `conclusion.needs`, so a red sweep fails neither
+  # the push run, which auto_release.sh reads, nor anything else; flake-sweep-report.yaml opens
+  # an issue per test. A flake in the `test` shards still fails them. The nightly ten-run sweep, with the cases in random order
   # and each test's p95 checked against its `size` and `shard_count`, is
   # `flake-sweep-nightly` in full.yaml. The cache inputs follow the `test`
   # shards': the build is restored from this job's own disk cache, and
@@ -3158,10 +3161,11 @@ jobs:
           - part: 6
             targets: *root-fixtures
     # Two runs of every test (CI-04: five runs took 19 of this job's 20-25 min). A pull request
-    # runs no sweep any more (see above); the nightly and tag runs of dart-full.yaml sweep ten
+    # runs no sweep any more (see above); the nightly runs of dart-full.yaml sweep ten
     # times. A hung test still fails the job instead of holding the runner for
     # GitHub's 6 h cap.
     timeout-minutes: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && fromJSON(needs.changes.outputs.slots || '{}')['flake-sweep'][format('{0}', matrix.part)] >= 99 && 20 || 120 }}
+    continue-on-error: true
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces
@@ -3224,37 +3228,18 @@ jobs:
         if: always() && runner.environment != 'github-hosted'
         shell: bash
         run: ../.github/scripts/ci_cache_report.sh "flake-sweep" "${{ runner.temp }}/flake-logs"
-      - name: Fail on any FLAKY test
+      - name: Fail on any FLAKY or failed test
+        if: ${{ !cancelled() }}
         shell: bash
-        run: |
-          python3 - "$RUNNER_TEMP/flake_sweep.json" <<'PY'
-          import json
-          import sys
-
-          flaky = set()
-          summaries = 0
-          with open(sys.argv[1], encoding="utf-8") as handle:
-              for line in handle:
-                  if not line.strip():
-                      continue
-                  event = json.loads(line)
-                  ident = event.get("id", {})
-                  if "testSummary" in ident:
-                      summaries += 1
-                      if event.get("testSummary", {}).get("overallStatus") == "FLAKY":
-                          flaky.add(ident["testSummary"]["label"])
-                  elif "testResult" in ident:
-                      if event.get("testResult", {}).get("status") == "FLAKY":
-                          flaky.add(ident["testResult"]["label"])
-          if not summaries:
-              print("ERROR: no test summaries in the build events")
-              sys.exit(1)
-          for label in sorted(flaky):
-              print("ERROR: FLAKY: " + label)
-          if flaky:
-              sys.exit(1)
-          print("OK: %d tests, none FLAKY over two runs" % summaries)
-          PY
+        run: python3 -I ../.github/workflows/flake_sweep_check.py --report "$RUNNER_TEMP/flake-report" "$RUNNER_TEMP/flake_sweep.json"
+      - name: Keep what the sweep found for the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: flake-sweep-push-report-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/flake-report
+          if-no-files-found: ignore
+          retention-days: 7
   pre-commit:
     needs: changes
     runs-on: ubuntu-latest
@@ -3503,7 +3488,6 @@ jobs:
       - quick-f
       - pre-commit
       - mod-tidy
-      - flake-sweep
       - ban-list-lint
       - ops-tests
     runs-on: ubuntu-slim

@@ -42,7 +42,8 @@ NEXT_BAZEL = "a forecast for the next Bazel: nightly and dispatch, never gates"
 WORKFLOWS = {
     "dart-ci.yaml": {
         "module": "rules_dart",
-        "not_needed": {"prebuilt-tools": DISPATCH, "apple-hooks": DISPATCH, "strict": NEXT_BAZEL, "last_rc": NEXT_BAZEL},
+        "not_needed": {"prebuilt-tools": DISPATCH, "apple-hooks": DISPATCH, "strict": NEXT_BAZEL, "last_rc": NEXT_BAZEL,
+                       "flake-sweep": "it only reports, and never blocks a release (RELEASING.md, \"Where CI runs\")"},
         # job -> the job that holds the rest of its parts (test-windows-main: the Windows shards that run on main only)
         "together": {"test-windows": "test-windows-main"},
         # job -> the matrix key that numbers its parts

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Guards where the Dart flake sweep runs: not on pull requests, on pushes to main and on demand, with the
-# nightly and tag 10x sweep of dart-full.yaml (the one the release gate reads) untouched, and `conclusion`
-# tolerant of the job being skipped. Reads the workflow text; offline, seconds.
+# Guards where the Dart flake sweeps run and that they only report: the two-run sweep of dart-ci.yaml not on pull
+# requests, on pushes to main and on demand; the nightly ten-run sweep of dart-full.yaml on the schedule and on
+# dispatches, not on tags. Both are `continue-on-error` and in no `conclusion`, so a red sweep fails neither its run nor
+# a release (owner decision 2026-12-15), and flake-sweep-report.yaml files what they found. No test job may be
+# `continue-on-error`. Reads the workflow text; offline, seconds.
 set -o errexit -o nounset -o pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ci="$here/dart-ci.yaml"
@@ -21,17 +23,45 @@ grep -q "needs.changes.outputs.sweep == 'true'" <<<"$cond" || bad "flake-sweep i
 grep -q '^      flake_sweep:$' "$ci" || bad "dart-ci.yaml has no flake_sweep dispatch input"
 # `push` is limited to main, so the sweep runs there and nowhere else.
 sed -n '/^  push:$/,/^  pull_request:$/p' "$ci" | grep -q 'branches: \[main\]' || bad "dart-ci.yaml push trigger is not limited to main"
-# conclusion: needs the job, and fails only on failure or cancelled (a skipped sweep is not a failure).
+# conclusion: does not need the sweep, and fails only on failure or cancelled.
 concl="$(job "$ci" conclusion)"
-grep -q '^      - flake-sweep$' <<<"$concl" || bad "conclusion does not need flake-sweep"
+grep -q '^      - flake-sweep$' <<<"$concl" && bad "conclusion needs flake-sweep: a red sweep would fail the run"
 grep -q "contains(needs.\*.result, 'failure') || contains(needs.\*.result, 'cancelled')" <<<"$concl" || bad "conclusion no longer fails on failure/cancelled only"
 grep -q "skipped" <<<"$concl" && bad "conclusion mentions skipped: a skipped sweep must pass it by not failing"
-# The nightly and tag sweep of the Full workflow, which the release gate requires, is unchanged.
+# The nightly sweep of the Full workflow: on the schedule, not on tags, where the release gate would wait for it.
 nightly="$(job "$full" flake-sweep-nightly)"
 [ -n "$nightly" ] || bad "no flake-sweep-nightly job in dart-full.yaml"
 grep -m1 '^    if:' <<<"$nightly" | grep -q "github.event_name == 'schedule'" || bad "flake-sweep-nightly lost its schedule trigger"
-grep -m1 '^    if:' <<<"$nightly" | grep -q "github.ref_type == 'tag'" || bad "flake-sweep-nightly lost its tag trigger"
+grep -m1 '^    if:' <<<"$nightly" | grep -q "github.ref_type != 'tag'" || bad "flake-sweep-nightly runs on tags"
+grep -q '^  conclusion:$' "$full" && bad "dart-full.yaml has a conclusion job: it must not need flake-sweep-nightly"
+# Only these jobs may be red without failing their run: the sweeps, and the experiments that never gated.
+for f in "$ci" "$full"; do
+  got="$(awk '/^  [A-Za-z0-9_-]+:$/ {k = $1} /^    continue-on-error: true *$/ {sub(/:$/, "", k); print k}' "$f" | sort | tr '\n' ' ')"
+  case "$f" in
+    "$ci") want="apple-hooks flake-sweep last_rc strict " ;;
+    *) want="flake-sweep-nightly " ;;
+  esac
+  [ "$got" = "$want" ] || bad "${f##*/}: the jobs that cannot fail the run are '$got', want '$want'"
+done
+# Each sweep's findings reach the report: the check runs after a red sweep and keeps its findings as an artifact
+# whose name flake_sweep_issue.sh downloads.
+for pair in "$ci:flake-sweep:flake-sweep-push-report-part-" "$full:flake-sweep-nightly:flake-sweep-nightly-report"; do
+  IFS=: read -r f j art <<<"$pair"
+  block="$(job "$f" "$j")"
+  grep -q 'flake_sweep_check.py .*--report "$RUNNER_TEMP/flake-report"' <<<"$block" || bad "$j: no flake_sweep_check.py --report"
+  grep -B3 'flake_sweep_check.py' <<<"$block" | grep -q 'if: ${{ !cancelled() }}' || bad "$j: the check does not run after a red sweep"
+  grep -q "name: $art" <<<"$block" || bad "$j: no artifact $art"
+  grep -q "test(\"^flake-sweep-\[a-z\]+-report(-part-\[0-9\]+)?\$\")" "$here/flake_sweep_issue.sh" || bad "flake_sweep_issue.sh downloads other artifacts"
+done
+grep -q -- '--timing' <<<"$(job "$full" flake-sweep-nightly)" || bad "flake-sweep-nightly lost its timing rules"
+# The report: runs of main that ended, with the token that writes issues, and nothing that runs tests.
+report="$here/flake-sweep-report.yaml"
+grep -q 'workflows: \["Dart CI", "Dart Full matrix"\]' "$report" || bad "flake-sweep-report.yaml does not follow the two workflows"
+grep -q "^name: Dart CI$" "$ci" && grep -q "^name: Dart Full matrix$" "$full" || bad "a workflow was renamed: flake-sweep-report.yaml no longer follows it"
+grep -q "github.event.workflow_run.head_branch == 'main'" "$report" || bad "flake-sweep-report.yaml reports branches"
+grep -q 'bazel\|uses: actions/download-artifact\|ref: \${{' "$report" && bad "flake-sweep-report.yaml runs or fetches what it should not"
 grep -q 'dart-ci.yaml dart-full.yaml' "$here/../../rules_dart/.github/workflows/release_gate.sh" || bad "release gate no longer judges the Dart CI and Full workflows"
-# RELEASING.md says where the sweep runs and how to run it on a pull request.
+# RELEASING.md says where the sweep runs, how to run it on a pull request, and that it never blocks a release.
 grep -q 'flake_sweep' "$here/../../RELEASING.md" || bad "RELEASING.md does not describe the on-demand sweep"
+grep -q 'never block a release' "$here/../../RELEASING.md" || bad "RELEASING.md does not say that the sweeps never block a release"
 if [ "$fails" -eq 0 ]; then echo "flake_sweep_scope_test: ok"; else echo "flake_sweep_scope_test: $fails failed"; exit 1; fi

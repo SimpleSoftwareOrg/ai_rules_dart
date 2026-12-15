@@ -109,7 +109,9 @@ describe_run() {
 # The fan-in job of a workflow (`conclusion`, named `Conclusion` in the Flutter workflows: "Fail if any job failed") fails
 # whenever any other job does and says only "Process completed with exit code 1."; it is found by name in the
 # workflow file and set aside, so it neither makes the failure real nor counts as the cause. A run whose only failed job
-# is the fan-in is a real failure (nothing explains it).
+# is the fan-in is a real failure (nothing explains it). So is a job that the workflow file marks
+# `continue-on-error: true`, such as the Dart flake sweeps: it cannot fail the run and only reports, so beside a lost
+# runner it is neither the cause nor rerun.
 max_retries="${RELEASE_GATE_MAX_RETRIES:-1}"
 retry_min_minutes="${RELEASE_GATE_RETRY_MIN_MINUTES:-30}"
 workflow_dir="${RELEASE_GATE_WORKFLOW_DIR:-}"
@@ -138,14 +140,59 @@ fan_in_names() {
   done < <(awk '/^  [A-Za-z0-9_-]+:/ {key = $1; sub(/:$/, "", key); disp = key} /^    name:/ && key != "" {n = $0; sub(/^    name: */, "", n); gsub(/"/, "", n); disp = n} /^    uses: \.\/\.github\/workflows\// {u = $2; sub(/^\.\/\.github\/workflows\//, "", u); print disp "\t" u}' "$file")
 }
 
+# report_only_names <workflow file name> [prefix] [depth]: the display names of the jobs that the workflow file marks
+# `continue-on-error: true` (not an expression), one per line, followed the same way into the local workflows it calls.
+# A name with an expression (`flake-sweep (part ${{ matrix.part }})`) is a pattern: the expression matches anything, but
+# a name that is nothing else matches no job.
+report_only_names() {
+  local dir="$workflow_dir" file caller called prefix="${2:-}" depth="${3:-0}"
+  [ -n "$dir" ] || dir="$(git rev-parse --show-toplevel 2>/dev/null)/.github/workflows"
+  file="$dir/$1"
+  [ -f "$file" ] || return 0
+  awk -v prefix="$prefix" '
+    function done_job() { if (key != "" && coe) print prefix disp; key = ""; coe = 0 }
+    /^jobs:/ {in_jobs = 1; next}
+    /^[^ #]/ {done_job(); in_jobs = 0}
+    !in_jobs {next}
+    /^  [A-Za-z0-9_-]+:/ {done_job(); key = $1; sub(/:$/, "", key); disp = key; next}
+    /^    name:/ {n = $0; sub(/^    name: */, "", n); gsub(/"/, "", n); disp = n}
+    /^    continue-on-error: *true *$/ {coe = 1}
+    END {done_job()}' "$file"
+  [ "$depth" -lt 2 ] || return 0
+  while IFS=$'\t' read -r caller called; do
+    [ -n "$called" ] || continue
+    report_only_names "$called" "${prefix}${caller} / " "$((depth + 1))"
+  done < <(awk '/^  [A-Za-z0-9_-]+:/ {key = $1; sub(/:$/, "", key); disp = key} /^    name:/ && key != "" {n = $0; sub(/^    name: */, "", n); gsub(/"/, "", n); disp = n} /^    uses: \.\/\.github\/workflows\// {u = $2; sub(/^\.\/\.github\/workflows\//, "", u); print disp "\t" u}' "$file")
+}
+
+# named <job name> <names, one per line>: whether the job is one of them; `${{ ... }}` in a name matches anything.
+named() {
+  local name pattern
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    [ "$1" != "$name" ] || return 0
+    case "$name" in
+      *'${{'*'}}'*)
+        pattern="$(sed 's/[][\\*?]/\\&/g; s/\$[{][{][^}]*[}][}]/*/g' <<<"$name")"
+        [ -n "${pattern//\*/}" ] || continue
+        # shellcheck disable=SC2053 # a pattern on purpose
+        [[ "$1" != $pattern ]] || return 0
+        ;;
+    esac
+  done <<<"$2"
+  return 1
+}
+
 # classify_failed_jobs <run id> <run conclusion> <workflow>: 0 when the run's failed jobs (the fan-in set aside) are all
 # infrastructure or timeouts; sets CLASS_KIND to `timeout` when one of them is a timeout, else `infra`. Says each decision
 # on stdout, with the job ids it would rerun.
 CLASS_KIND=infra
 classify_failed_jobs() {
   local id="$1" run_conclusion="$2" wf="$3" jobs_json row job_id job_name job_conclusion annotations total=0 ok=0 fan_in
+  local report_only
   CLASS_KIND=infra
   fan_in="$(fan_in_names "$wf")"
+  report_only="$(report_only_names "$wf")"
   if ! jobs_json="$(gh run view "$id" --repo "$REPO" --json jobs)"; then
     echo "release_gate:   run $id: cannot read its jobs (gh run view failed); treating the failure as real"
     return 1
@@ -157,6 +204,10 @@ classify_failed_jobs() {
     job_conclusion="$(jq -r .conclusion <<<"$row")"
     if grep -qxF -- "$job_name" <<<"$fan_in"; then
       echo "release_gate:   job '$job_name' ($job_id): the fan-in job; set aside"
+      continue
+    fi
+    if named "$job_name" "$report_only"; then
+      echo "release_gate:   job '$job_name' ($job_id): continue-on-error, it cannot fail the run; set aside"
       continue
     fi
     total=$((total + 1))

@@ -412,8 +412,8 @@ time_limit='[{"path":".github","blob_href":"https://github.com/Mivr/ai_rules_dar
 step_canceled='[{"path":".github","start_line":3,"end_line":3,"annotation_level":"failure","title":"","message":"The operation was canceled.","raw_details":""}]'
 wfdir="$work/workflows"
 mkdir -p "$wfdir"
-printf 'jobs:\n  e2e:\n    name: E2E\n  full:\n    name: full\n    uses: ./.github/workflows/callee.yaml\n  conclusion:\n    name: Conclusion\n    needs: [e2e]\n  tail:\n    name: Tail\n' >"$wfdir/ci.yaml"
-printf 'jobs:\n  conclusion:\n    name: Conclusion\n' >"$wfdir/callee.yaml"
+printf 'on:\n  push:\n    continue-on-error: true\njobs:\n  e2e:\n    name: E2E\n  full:\n    name: full\n    uses: ./.github/workflows/callee.yaml\n  sweep:\n    name: Sweep (part ${{ matrix.part }})\n    continue-on-error: true\n  conclusion:\n    name: Conclusion\n    needs: [e2e]\n  maybe:\n    continue-on-error: ${{ inputs.rehearse }}\n  wild:\n    name: ${{ inputs.name }}\n    continue-on-error: true\n  tail:\n    name: Tail\n' >"$wfdir/ci.yaml"
+printf 'jobs:\n  conclusion:\n    name: Conclusion\n  nightly-sweep:\n    continue-on-error: true\n    steps:\n      - run: x\n        continue-on-error: true\n  unit:\n    steps:\n      - run: x\n        continue-on-error: true\n' >"$wfdir/callee.yaml"
 printf 'jobs:\n  conclusion:\n    needs: [e2e]\n' >"$wfdir/full.yaml"
 export RELEASE_GATE_WORKFLOW_DIR="$wfdir"
 
@@ -460,6 +460,39 @@ want_output "reran the failed jobs of https://github.com/example/repo/actions/ru
 finish_case
 
 infra_case lost_runner_is_rerun_and_the_gate_passes "$real_lost"
+run_gate
+want_exit 0
+want_reruns 1
+want_dispatches 0
+finish_case
+
+# A job that the workflow marks `continue-on-error: true` cannot fail the run: a red flake sweep only reports. Beside an
+# infrastructure failure it is set aside like the fan-in, so it neither makes the failure real nor is rerun.
+for sweep in "Sweep (part 2)" "full / nightly-sweep"; do
+  infra_case "a_red_sweep_is_set_aside: $sweep" "$real_lost"
+  jobs_json "gradle models 1:5001:failure" "$sweep:5002:failure" "Conclusion:5099:failure" >"$D/jobs.json"
+  echo "$real_exit1" >"$D/annotations.5002.json"
+  run_gate
+  want_exit 0
+  want_reruns 1
+  want_output "job '$sweep' (5002): continue-on-error, it cannot fail the run; set aside"
+  if grep -q "5002" "$D/reruns" 2>/dev/null; then fail "reran the sweep"; fi
+  finish_case
+done
+# A red test job still blocks, with or without a red sweep beside it; so does a job that is only sometimes allowed to
+# fail, or whose steps are.
+for job in "Tail" "maybe" "full / unit" "Sweep"; do
+  infra_case "a_red_test_job_still_blocks: $job" "$real_exit1"
+  jobs_json "$job:5001:failure" "Sweep (part 2):5002:failure" "Conclusion:5099:failure" >"$D/jobs.json"
+  run_gate
+  want_exit 1
+  want_reruns 0
+  want_output "job '$job' (5001): concluded 'failure' with no runner-loss or time-limit annotation: a real failure"
+  finish_case
+done
+
+infra_case lost_runner_with_a_red_sweep_is_rerun "$real_lost"
+jobs_json "gradle models 1:5001:failure" "Sweep (part 1):5002:failure" >"$D/jobs.json"
 run_gate
 want_exit 0
 want_reruns 1
@@ -610,6 +643,40 @@ want_dispatches 0
 want_output "dry-run: ci.yaml: no cold run of 111111111111 to judge; would dispatch one on $tag"
 want_output "dry-run: full.yaml: no cold run"
 if grep -q "passed for" "$D/out"; then fail "says passed"; fi
+finish_case
+
+# The same with the real workflow files: the flake sweeps of Dart CI and Dart Full are set aside, a test job is not.
+start_case real_workflows_set_the_sweeps_aside
+fixture "$D/dart-ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed failure)"
+fixture "$D/dart-ci.yaml.afterrerun.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/dart-full.yaml.json" "$(mkrun 13 schedule main "$sha" completed failure)"
+fixture "$D/dart-full.yaml.afterrerun.json" "$(mkrun 13 schedule main "$sha" completed success)"
+# One jobs list serves both runs: each workflow sets aside its own sweeps, and the other's jobs are failed ones of it.
+jobs_json "test-macos (shard 1):5001:failure" "flake-sweep-nightly:5002:failure" >"$D/jobs.json"
+echo "$real_lost" >"$D/annotations.5001.json"
+run_gate RELEASE_GATE_WORKFLOW_DIR="$here/../../../.github/workflows" RELEASE_GATE_WORKFLOWS="dart-full.yaml"
+want_exit 0
+want_reruns 1
+want_output "job 'flake-sweep-nightly' (5002): continue-on-error, it cannot fail the run; set aside"
+finish_case
+start_case real_workflows_set_the_sweeps_aside_in_ci
+fixture "$D/dart-ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed failure)"
+fixture "$D/dart-ci.yaml.afterrerun.json" "$(mkrun 11 schedule main "$sha" completed success)"
+jobs_json "test (shard 1):5001:failure" "full / flake-sweep-nightly:5003:failure" "flake-sweep (part 3):5004:failure" >"$D/jobs.json"
+echo "$real_lost" >"$D/annotations.5001.json"
+run_gate RELEASE_GATE_WORKFLOW_DIR="$here/../../../.github/workflows" RELEASE_GATE_WORKFLOWS="dart-ci.yaml"
+want_exit 0
+want_reruns 1
+for j in "full / flake-sweep-nightly' (5003)" "flake-sweep (part 3)' (5004)"; do
+  want_output "job '$j: continue-on-error, it cannot fail the run; set aside"
+done
+finish_case
+start_case real_workflows_a_red_test_job_blocks
+fixture "$D/dart-full.yaml.json" "$(mkrun 13 schedule main "$sha" completed failure)"
+jobs_json "coverage:5001:failure" "flake-sweep-nightly:5002:failure" >"$D/jobs.json"
+run_gate RELEASE_GATE_WORKFLOW_DIR="$here/../../../.github/workflows" RELEASE_GATE_WORKFLOWS="dart-full.yaml"
+want_exit 1
+want_reruns 0
 finish_case
 
 echo "release_gate_test: $PASS passed, $FAILS failed"

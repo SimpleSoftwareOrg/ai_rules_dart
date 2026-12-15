@@ -119,7 +119,7 @@ repos:
         name: auto release tests
         entry: bash .github/workflows/auto_release_test.sh
         language: system
-        files: ^\.github/workflows/(auto_release(_test)?|release_issue|release_check(_fake_gh)?)\.sh$
+        files: ^\.github/workflows/((auto_release(_test)?|release_issue|release_check(_fake_gh)?)\.sh|dart-(ci|full)\.yaml)$
         pass_filenames: false
       - id: release-check-test
         name: release check tests
@@ -266,11 +266,23 @@ repos:
   # flutter-ci.yaml run: no git, no network, under a second.
   - repo: local
     hooks:
+      - id: flake-sweep-check-test
+        name: dart flake sweep check tests
+        entry: python3 -I .github/workflows/flake_sweep_check_test.py
+        language: system
+        files: ^\.github/workflows/flake_sweep_check(_test)?\.py$
+        pass_filenames: false
+      - id: flake-sweep-issue-test
+        name: dart flake sweep issue tests
+        entry: bash .github/workflows/flake_sweep_issue_test.sh
+        language: system
+        files: ^\.github/workflows/flake_sweep_issue(_test)?\.sh$
+        pass_filenames: false
       - id: flake-sweep-scope-test
         name: dart flake sweep scope (not on pull requests) tests
         entry: bash .github/workflows/flake_sweep_scope_test.sh
         language: system
-        files: ^(\.github/workflows/(flake_sweep_scope_test\.sh|dart-ci\.yaml|dart-full\.yaml)|RELEASING\.md)$
+        files: ^(\.github/workflows/(flake_sweep_(scope_test|issue)\.sh|flake-sweep-report\.yaml|dart-ci\.yaml|dart-full\.yaml)|RELEASING\.md)$
       - id: disk-cache-save-test
         name: flutter-ci disk cache saves tests
         entry: bash .github/workflows/disk_cache_save_test.sh
