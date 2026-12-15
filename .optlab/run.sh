@@ -5,7 +5,8 @@
 # --profile`, e2e/android_template, Flutter 3.50.1, from run 49552309325). Then A2 = the rules' profile APK (main),
 # B = A2 + the generated dex as an extra classesN.dex (same zip writer, zipalign and key for both); emulators: API 24
 # (class status, NoClassDefFoundError of FlutterActivity$1 per start, cold starts), then API 30 and API 27 (cold starts in
-# alternating blocks: how far #935's effect reaches between 24 and 33). Rounds 1-6 are in the branch history.
+# alternating blocks: how far #935's effect reaches between 24 and 33). Round 8: API 28 and 29 (24 and 27 slower without
+# the dex, 30 not), and the D8 settings that give stock's bytes. Rounds 1-7 are in the branch history.
 set -uo pipefail
 . "$HEAD/.optlab/sections.sh"
 L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O"
@@ -32,26 +33,20 @@ gen() {
   last 5 java -cp "$R8" com.android.tools.r8.GlobalSyntheticsGenerator --min-api 24 --lib "$JAR" --output "$d/gen.zip"
   echo "GlobalSyntheticsGenerator: $((SECONDS - t)) s, $(stat -c %s "$d/gen.zip") B; kind=$(unzip -p "$d/gen.zip" kind)"
   cp "$d/gen.zip" "$d/gen.globals" # not .zip: D8 then reads the file as ONE globals resource
-  # 1. command line with the renamed file (no class checksums there: the marker will differ)
-  t=$SECONDS
-  last 5 java -cp "$R8" com.android.tools.r8.D8 --debug --min-api 24 --lib "$JAR" --globals "$d/gen.globals" --output "$d/cli" ||
-    mkdir -p "$d/cli"
-  echo "cli: $((SECONDS - t)) s"
-  # 2./3. the API, as Dexing.merge would call it (file) and with a provider; 4. release mode
-  local w m; for w in file provider; do
-    t=$SECONDS; last 3 java -cp "$R8" "$L/GlobalsDex.java" "$d/api-$w-debug" "$w" debug 24 "$JAR" "$d/gen.globals" || true
-    echo "api $w debug: $((SECONDS - t)) s"
+  # round 7 (run 49561790167): API release = stock byte for byte; debug with class checksums (Dexing.merge's debug setting)
+  # FAILS ("has no checksum information while checksum encoding is requested"); the app's merged dex + these globals FAILS
+  # (LambdaMethod defined twice). Round 8: the command line (renamed file, no checksums there) and debug without checksums.
+  local m; for m in debug release; do
+    mkdir -p "$d/cli-$m"
+    last 3 java -cp "$R8" com.android.tools.r8.D8 "--$m" --min-api 24 --lib "$JAR" --globals "$d/gen.globals" --output "$d/cli-$m" || true
   done
+  last 3 java -cp "$R8" "$L/GlobalsDex.java" "$d/api-file-debug-nock" file debug-nock 24 "$JAR" "$d/gen.globals" || true
+  last 3 java -cp "$R8" "$L/GlobalsDex.java" "$d/api-provider-release" provider release 24 "$JAR" "$d/gen.globals" || true
   last 3 java -cp "$R8" "$L/GlobalsDex.java" "$d/api-file-release" file release 24 "$JAR" "$d/gen.globals" || true
-  # 5. into the app's own merge: A's dex files as program input beside the globals (RdfDexMerge with the file added)
-  mkdir -p "$d/adex"; (cd "$d/adex" && unzip -q -o "$O/A.apk" 'classes*.dex')
-  t=$SECONDS
-  last 3 java -cp "$R8" "$L/GlobalsDex.java" "$d/api-merge-app" file debug 24 "$JAR" "$d/gen.globals" "$d"/adex/classes*.dex || true
-  echo "merge with the app's dex: $((SECONDS - t)) s"
-  python3 "$L/dexdiff.py" "$REF" "cli=$d/cli" "api-file-debug=$d/api-file-debug" "api-provider-debug=$d/api-provider-debug" \
-    "api-file-release=$d/api-file-release" "api-merge-app=$d/api-merge-app" | tee "$O/dexdiff.txt"
-  if [ -f "$d/api-file-debug/classes.dex" ]; then
-    cp "$d/api-file-debug/classes.dex" "$O/extra.dex"; echo "B gets the GENERATED dex (api-file-debug)"
+  python3 "$L/dexdiff.py" "$REF" "cli-debug=$d/cli-debug" "cli-release=$d/cli-release" "api-file-debug-nock=$d/api-file-debug-nock" \
+    "api-provider-release=$d/api-provider-release" "api-file-release=$d/api-file-release" | tee "$O/dexdiff.txt"
+  if [ -f "$d/api-file-release/classes.dex" ]; then
+    cp "$d/api-file-release/classes.dex" "$O/extra.dex"; echo "B gets the GENERATED dex (api-file-release)"
   else
     cp "$REF" "$O/extra.dex"; echo "FALLBACK: B gets stock's dex"
   fi
@@ -146,15 +141,13 @@ blocks() { # API N_BLOCKS
   done
   python3 "$L/starts.py" "$O/starts-$1.txt" A2 B | tee -a "$O/summary.txt"
 }
-emu24() { boot 24; local v; for v in A2 B; do install "$v" && oat "$v"; done; blocks 24 2; kill_emu; }
-emu30() { boot 30; blocks 30 4; kill_emu; }
-emu27() { boot 27; blocks 27 4; kill_emu; }
+emu28() { boot 28; blocks 28 4; kill_emu; }
+emu29() { boot 29; blocks 29 4; kill_emu; }
 
 smoke check
 section a_build a_build
 section gen gen a_build
 section mkb mkb gen
-section emu24 emu24 mkb
-section emu30 emu30 mkb
-section emu27 emu27 mkb
+section emu28 emu28 mkb
+section emu29 emu29 mkb
 finish

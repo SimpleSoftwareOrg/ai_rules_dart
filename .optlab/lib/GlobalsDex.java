@@ -4,7 +4,7 @@
 // WAY: file     = D8Command.Builder.addGlobalSyntheticsFiles(path), the path not ending in .zip (as Dexing.merge does with
 //                 its .globals files: the whole file is one resource);
 //      provider = addGlobalSyntheticsResourceProviders with a provider of the whole file's bytes.
-// MODE: debug | release. Settings otherwise those of Dexing.merge (RdfDexMerge): desugaring off, class checksums in
+// MODE: debug | release | debug-nock (debug mode, no class checksums; debug sets them, as Dexing.merge does). Settings otherwise those of Dexing.merge (RdfDexMerge): desugaring off, class checksums in
 // debug, min API max(21, MIN_API), android.jar as library, not intermediate, indexed dex output.
 import com.android.tools.r8.CompilationMode;
 import com.android.tools.r8.D8;
@@ -24,7 +24,8 @@ public class GlobalsDex {
   public static void main(String[] args) throws Exception {
     Path out = Paths.get(args[0]);
     String way = args[1];
-    boolean debug = args[2].equals("debug");
+    boolean debug = args[2].startsWith("debug");
+    boolean checksums = args[2].equals("debug");
     int minApi = Integer.parseInt(args[3]);
     Path lib = Paths.get(args[4]);
     Path globals = Paths.get(args[5]);
@@ -51,7 +52,7 @@ public class GlobalsDex {
     }
     for (int i = 6; i < args.length; i++) b.addProgramFiles(Paths.get(args[i]));
     b.setDisableDesugaring(true);
-    b.setIncludeClassesChecksum(debug);
+    b.setIncludeClassesChecksum(checksums);
     b.addLibraryFiles(lib);
     b.setMinApiLevel(Math.max(21, minApi));
     b.setMode(debug ? CompilationMode.DEBUG : CompilationMode.RELEASE);
