@@ -302,7 +302,7 @@ makes a rebuilt copy of it stop a hot reload rather than merely be reported.
 """,
     fields = {
         "libraries": "depset[File]: The shared libraries (.so/.dylib/.dll) this entry contributes.",
-        "binding_contract": "depset[File]: Files whose bytes decide what the generated bindings may call and how they encode a call. The dev tool compares these bytes and never parses them.",
+        "binding_contract": "depset[File]: Deprecated, removed in 2.0.0. The files of `flutter_native_library`'s deprecated `binding_contract`, empty when it is unset. Nothing reads them.",
     },
 )
 

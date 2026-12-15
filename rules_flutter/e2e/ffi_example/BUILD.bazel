@@ -60,7 +60,6 @@ cc_shared_library(
 
 flutter_native_library(
     name = "mul_native",
-    binding_contract = ["native/mul.h"],
     library = ":mul",
     visibility = ["//mul_plugin:__pkg__"],
 )

@@ -50,7 +50,6 @@ flutter_plugin(
 
 flutter_native_library(
     name = "native_library",
-    binding_contract = ["data/contract.txt"],
     library = ":native_shared",
 )
 
