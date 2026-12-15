@@ -228,11 +228,24 @@ Future<int> _session(
     projectDir,
     buildStart,
   );
-  final bool restart =
+  var restart =
       options.autoRestart &&
       options.mode == Mode.debug &&
       !options.noHot &&
       !options.web;
+  // LAB prototype: a Linux app starts from the seed itself (its file URIs), so no restart is needed.
+  String? launchBinary;
+  if (restart &&
+      seed != null &&
+      options.command == 'run' &&
+      environment['FLUTTER_DEV_LAB_SEED_LAUNCH'] == '1') {
+    launchBinary = _seedLaunch(
+      _appBinary(out, target),
+      seed,
+      '$projectDir/$toolDir/launch',
+    );
+    if (launchBinary != null) restart = false;
+  }
   final args = <String>[...options.globalArgs, options.command!];
   if (options.command == 'run') {
     if (!options.hasOption('--pub') && !options.hasOption('--no-pub')) {
@@ -241,7 +254,7 @@ Future<int> _session(
     if (!options.web) {
       args.addAll(<String>[
         '--use-application-binary',
-        _appBinary(out, target),
+        launchBinary ?? _appBinary(out, target),
       ]);
     }
   }
@@ -503,6 +516,41 @@ String _appBinary(BuildOutputs out, String target) {
     '$target built no app the stock tool can run (an .apk, .ipa, .app, .zip or an executable named $name); '
     'it built: ${files.take(5).join(', ')}${files.length > 5 ? ', ...' : ''}',
   );
+}
+
+/// LAB: a copy of the Linux bundle of [binary] whose `kernel_blob.bin` is [seed]: the executable
+/// copied (the runner finds `data/` beside its real path), everything else linked. Null when
+/// [binary] is not a Linux bundle's executable.
+String? _seedLaunch(String binary, String seed, String dir) {
+  if (!Platform.isLinux) return null;
+  final Directory bundle = File(binary).parent;
+  final String assets = '${bundle.path}/data/flutter_assets';
+  if (!File(binary).existsSync() ||
+      !File('$assets/kernel_blob.bin').existsSync()) {
+    return null;
+  }
+  final clock = Stopwatch()..start();
+  final d = Directory(dir);
+  if (d.existsSync()) d.deleteSync(recursive: true);
+  Directory('$dir/data/flutter_assets').createSync(recursive: true);
+  final String name = binary.substring(binary.lastIndexOf('/') + 1);
+  final ProcessResult copy = Process.runSync('cp', <String>['-p', binary, '$dir/$name']);
+  if (copy.exitCode != 0) return null;
+  void linkAll(String from, String to, Set<String> except) {
+    for (final FileSystemEntity e in Directory(from).listSync(followLinks: false)) {
+      final String base = e.path.substring(e.path.lastIndexOf('/') + 1);
+      if (!except.contains(base)) Link('$to/$base').createSync(e.path);
+    }
+  }
+
+  linkAll(bundle.path, dir, <String>{name, 'data'});
+  linkAll('${bundle.path}/data', '$dir/data', <String>{'flutter_assets'});
+  linkAll(assets, '$dir/data/flutter_assets', <String>{'kernel_blob.bin'});
+  Link('$dir/data/flutter_assets/kernel_blob.bin').createSync(File(seed).absolute.path);
+  stderr.writeln(
+    'flutter_dev: LAB the app starts from the seed ($dir, ${clock.elapsedMilliseconds} ms), no restart',
+  );
+  return '$dir/$name';
 }
 
 String? _option(List<String> args, String name) {
