@@ -505,6 +505,8 @@ def dart_binary_test_suite(name):
     dart_binary(
         name = "kernel_wrapper_source_fixture",
         compile_mode = "jit-snapshot",
+        # The wrapper's own front end runs only on the source path.
+        link_modules = False,
         main = "//dart/private/tools:noop.dart",
         tags = ["manual"],
         use_compile_wrapper = False,
