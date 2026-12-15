@@ -16,10 +16,12 @@ effectively overriding the default named toolchain due to toolchain resolution p
 The root module can also register custom Flutter releases missing from
 `flutter/private/versions.bzl` with `flutter.version(...)`, and can source a
 toolchain out of a pre-extracted local SDK with
-`flutter.toolchain(local_path = ...)` instead of downloading. See
-docs/flutter-sdk-versions.md.
+`flutter.toolchain(local_path = ...)` instead of downloading. Either can name
+a tools pin (`tools_pin`), the file that pins what such a release's asset tool
+and module compiler are built from. See docs/flutter-sdk-versions.md.
 """
 
+load("@rules_dart//dart:repositories.bzl", "dart_module_compiler_sources")
 load("@rules_dart//dart/pub:extensions.bzl", "touch_scanner_runtime_label")
 load("@rules_dart//dart/pub:pub_lock_hub.bzl", "pub_lock_hub")
 load("@rules_dart//dart/pub:pub_lock_package.bzl", "hook_repo_attrs", "lock_hook_settings")
@@ -59,6 +61,7 @@ load("//flutter/private:swiftpm_binary_repo.bzl", "swiftpm_binary_target")
 load("//flutter/private:swiftpm_package.bzl", "swiftpm_package")
 load("//flutter/private:swiftpm_resolved.bzl", "check_swiftpm_config_present", "check_swiftpm_dicts", "classify_swiftpm_pin", "pub_spoke_swiftpm_attrs", "read_swiftpm_pins", "swiftpm_spoke_attrs")
 load("//flutter/private:toolchain_selection.bzl", "select_toolchain_source")
+load("//flutter/private:tools_pin.bzl", "asset_tool_pin_json", "parse_tools_pin", "tools_pin_label_problem", "tools_pin_version_problem")
 load("//flutter/private:versions.bzl", "custom_engine_base_url", "custom_source_url", "flutter_source_sha256", "merge_custom_versions", "unknown_version_message")
 load("//flutter/private:xtool_darwin_sdk_repo.bzl", "resolve_darwin_sdk_from_modules")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model", "locked_plugin_versions", "plugin_version_problems")
@@ -103,6 +106,13 @@ Overriding the default is only permitted in the root module.
                   "and mutually exclusive with `flutter_version`. A relative " +
                   "path resolves against the main workspace root.",
             default = "",
+        ),
+        "tools_pin": attr.label(
+            doc = "With `local_path` only: the tools pin of the local SDK's " +
+                  "release, when rules_flutter does not list it (a JSON file; " +
+                  "docs/flutter-sdk-versions.md, \"Tools pin\"). A downloaded " +
+                  "release takes it on its `flutter.version`.",
+            default = None,
         ),
     },
     doc = "Requests a Flutter SDK toolchain: either a downloadable release " +
@@ -150,6 +160,15 @@ flutter_version = tag_class(
                   "default GitHub tag tarball of `version`. Plain mirrors stay " +
                   "Bazel's job (`--downloader_config`).",
             default = "",
+        ),
+        "tools_pin": attr.label(
+            doc = "The release's tools pin: a JSON file with the source pin " +
+                  "of its asset tool (`asset_tool`) and, when its Dart version " +
+                  "is one rules_dart does not list, of its module compiler " +
+                  "(`module_compiler`). Without one the release builds no " +
+                  "asset bundle. docs/flutter-sdk-versions.md, \"Tools pin\", " +
+                  "shows how to write it.",
+            default = None,
         ),
     },
     doc = "Registers a custom Flutter release missing from the built-in " +
@@ -279,11 +298,77 @@ def _collect_custom_tags(modules):
             artifact_sha256 = tag.artifact_sha256,
             engine_base_url = tag.engine_base_url,
             source_url = tag.source_url,
+            tools_pin = tag.tools_pin,
             is_root = mod.is_root,
         )
         for mod in modules
         for tag in mod.tags.version
     ]
+
+def _read_tools_pin(module_ctx, label, where):
+    """Reads and checks one tools pin file."""
+    return parse_tools_pin(module_ctx.read(label), where)
+
+def _version_tools_pins(module_ctx, custom_tags):
+    """The tools pin of each `flutter.version` that names one, by version.
+
+    Only the root module registers versions (`merge_custom_versions`), and
+    only it can name a pin, a file of its own repository; its pins are checked
+    here against their version, which is known.
+    """
+    pins = {}
+    for tag in custom_tags:
+        if tag.tools_pin == None:
+            continue
+        where = "flutter.version(version = \"{}\") tools_pin {}".format(tag.version, tag.tools_pin)
+        problem = tools_pin_label_problem(tag.tools_pin.repo_name, tag.is_root)
+        if problem:
+            fail("{}: {}".format(where, problem))
+        pin = _read_tools_pin(module_ctx, tag.tools_pin, where)
+        problem = tools_pin_version_problem(tag.version, pin.asset_tool.api)
+        if problem:
+            fail("{}: {}".format(where, problem))
+        pins[tag.version] = struct(pin = pin, where = where)
+    return pins
+
+def _local_tools_pin(module_ctx, name, requests):
+    """The tools pin of a local-SDK toolchain, or None.
+
+    The local SDK's version is known only once it is read, so the pin meets
+    its version in the repositories (`flutter_assets_tool_repo`,
+    `flutter_engine_artifacts`).
+    """
+    labels = {str(r.tools_pin): r.tools_pin for r in requests if r.is_root and r.local_path and r.tools_pin != None}
+    if not labels:
+        return None
+    if len(labels) > 1:
+        fail("Flutter toolchain {} names more than one tools_pin {}; keep one.".format(name, sorted(labels.keys())))
+    label = labels.values()[0]
+    where = "flutter.toolchain(name = \"{}\") tools_pin {}".format(name, label)
+    return struct(pin = _read_tools_pin(module_ctx, label, where), where = where)
+
+def _module_compiler_pin(name, tools_pin):
+    """Declares the module compiler sources of a tools pin; returns what the host repos take."""
+    if tools_pin == None or tools_pin.pin.module_compiler == None:
+        return None
+    part = tools_pin.pin.module_compiler
+    repo = name + "_module_compiler"
+    dart_module_compiler_sources(
+        name = repo,
+        dart_version = part.dart_version,
+        sha256 = part.sha256,
+        revision = part.revision,
+        language_versions = part.language_versions,
+        url = part.url,
+        strip_prefix = part.strip_prefix,
+    )
+    return struct(repo = repo, dart_version = part.dart_version, revision = part.revision, where = tools_pin.where)
+
+def _asset_tool_pin_attrs(tools_pin):
+    """The `flutter_assets_tool_repo` attributes of a tools pin."""
+    if tools_pin == None:
+        return {}
+    return {"pin": asset_tool_pin_json(tools_pin.pin.asset_tool), "tools_pin": tools_pin.where}
 
 def _read_pub_yaml(module_ctx):
     """Reads every `flutter.pub` tag's `pubspec.lock` in one `yaml2json` run.
@@ -339,17 +424,27 @@ def _collect_registrations(modules):
                 fail("flutter.toolchain(local_path = ...) is mutually exclusive with downloading: set exactly one of local_path and flutter_version.")
             if not toolchain.local_path and not toolchain.flutter_version:
                 fail("flutter.toolchain() needs exactly one of flutter_version and local_path.")
+            if toolchain.tools_pin != None:
+                problem = tools_pin_label_problem(toolchain.tools_pin.repo_name, mod.is_root)
+                if problem:
+                    fail("flutter.toolchain(name = \"{}\") tools_pin {}: {}".format(toolchain.name, toolchain.tools_pin, problem))
+            if toolchain.tools_pin != None and not toolchain.local_path:
+                fail((
+                    "flutter.toolchain(name = \"{}\") sets tools_pin without local_path: a downloaded " +
+                    "release takes its tools pin on its flutter.version(version = \"{}\", tools_pin = ...)."
+                ).format(toolchain.name, toolchain.flutter_version))
             if toolchain.name not in registrations.keys():
                 registrations[toolchain.name] = []
             registrations[toolchain.name].append(struct(
                 version = toolchain.flutter_version,
                 local_path = toolchain.local_path,
+                tools_pin = toolchain.tools_pin,
                 is_root = mod.is_root,
                 module = mod.name,
             ))
     return registrations
 
-def _register_local_toolchain(name, local_path, lock_flutter_constraints, darwin_sdk, llvm_tool_repos):
+def _register_local_toolchain(name, local_path, lock_flutter_constraints, darwin_sdk, llvm_tool_repos, tools_pin = None):
     """Registers one local-SDK toolchain and its asset tool repo."""
     flutter_register_toolchains(
         name = name,
@@ -360,10 +455,12 @@ def _register_local_toolchain(name, local_path, lock_flutter_constraints, darwin
         darwin_sdk_sha256 = darwin_sdk.sha256,
         darwin_sdk_swift_toolchain_path = darwin_sdk.swift_toolchain_path,
         darwin_sdk_llvm_tool_repos = llvm_tool_repos,
+        module_compiler_pin = _module_compiler_pin(name, tools_pin),
     )
     flutter_assets_tool_repo(
         name = name + "_assets_tool",
         local_path = local_path,
+        **_asset_tool_pin_attrs(tools_pin)
     )
 
     # The SDK's packages under the name a downloaded SDK's source has: the Android model links a
@@ -374,7 +471,7 @@ def _register_local_toolchain(name, local_path, lock_flutter_constraints, darwin
     )
     return struct(version = "", local_path = local_path, source_label = "")
 
-def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_repos, prebuilt_tools):
+def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_repos, prebuilt_tools, tools_pin = None):
     """Registers one downloaded toolchain and its asset tool repo."""
     if selected not in merged.versions:
         fail(unknown_version_message(selected))
@@ -396,6 +493,7 @@ def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_r
         darwin_sdk_swift_toolchain_path = darwin_sdk.swift_toolchain_path,
         darwin_sdk_llvm_tool_repos = llvm_tool_repos,
         prebuilt_tools = prebuilt_tools,
+        module_compiler_pin = _module_compiler_pin(name, tools_pin),
     )
 
     # One extraction of the release's source tarball, shared by every SDK
@@ -412,10 +510,11 @@ def _register_download_toolchain(name, selected, merged, darwin_sdk, llvm_tool_r
         name = name + "_assets_tool",
         flutter_version = selected,
         sdk_source = source_label,
+        **_asset_tool_pin_attrs(tools_pin)
     )
     return struct(version = selected, local_path = "", source_label = source_label)
 
-def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, darwin_sdk):
+def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, darwin_sdk, version_pins = {}):
     """Registers every requested toolchain; returns name → selected info."""
     sources = {}
     for name, requests in registrations.items():
@@ -446,9 +545,18 @@ def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_con
                 lock_flutter_constraints,
                 darwin_sdk,
                 llvm_tool_repos,
+                _local_tools_pin(module_ctx, name, registrations[name]),
             )
             continue
-        selected_info[name] = _register_download_toolchain(name, source.version, merged, darwin_sdk, llvm_tool_repos, prebuilt.get(source.version, {}))
+        selected_info[name] = _register_download_toolchain(
+            name,
+            source.version,
+            merged,
+            darwin_sdk,
+            llvm_tool_repos,
+            prebuilt.get(source.version, {}),
+            version_pins.get(source.version),
+        )
     return selected_info
 
 def _check_pub_flutter_floor(lock_data, toolchain_info, pub_tag):
@@ -1096,7 +1204,9 @@ def _toolchain_extension(module_ctx):
 
     # Custom versions first: every later lookup resolves against the merged
     # tables, so a custom release behaves exactly like a stock one.
-    merged = merge_custom_versions(_collect_custom_tags(module_ctx.modules))
+    custom_tags = _collect_custom_tags(module_ctx.modules)
+    merged = merge_custom_versions(custom_tags)
+    version_pins = _version_tools_pins(module_ctx, custom_tags)
 
     # Pub lock floors, collected before any toolchain registers: download mode
     # checks them at evaluation below, while local mode hands them to the
@@ -1105,7 +1215,7 @@ def _toolchain_extension(module_ctx):
     lock_flutter_constraints = _collect_lock_floors(module_ctx, pub_yaml)
 
     registrations = _collect_registrations(module_ctx.modules)
-    selected_info = _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, darwin_sdk)
+    selected_info = _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, darwin_sdk, version_pins)
 
     # Collect user-supplied overlay roots from `flutter.plugin_overlays(...)`
     # tags. Each hub consults the root module's roots first, then its own

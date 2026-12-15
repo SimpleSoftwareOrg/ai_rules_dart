@@ -11,6 +11,8 @@
 #           Python and Starlark file of the repository for its long-file report), so a diff that
 #           is inert for dart can still be relevant for it. dart-ci.yaml's `ban-list-lint` job
 #           runs when dart is inert and lint is not; test shard 1 runs it otherwise.
+#   custom-release  can the diff change e2e/custom_release, the 300 MB step of the smoke leg of
+#           flutter-ci.yaml? A pull request runs that step unless the answer is 0 (inert).
 # Output: `inert` or `relevant <first relevant path>` on stdout.
 # Exit:   0  inert (every path is on the module's inert list)
 #         1  relevant
@@ -145,6 +147,23 @@ inert_flutter_others() {
   return 1
 }
 
+# e2e/custom_release (an unlisted release from its root module and tools pin): DEFAULT-DENY like the
+# rest, so a new or renamed file of the SDK, toolchain, asset tool or module compiler runs it. Listed
+# only what it cannot read: what is inert for the Android, example, web and Windows legs (above: no
+# Apple code is loaded on its Linux run), the other e2e workspaces (it names none: its MODULE.bazel
+# overrides rules_flutter and rules_dart alone, and its local SDK is its own listed_sdk/; the shared
+# `_` folders stay relevant) and the tests of the CI scripts, which no leg runs.
+inert_custom_release() {
+  ! inert_flutter_others "$1" || return 0
+  case "$1" in
+    rules_flutter/e2e/custom_release/* | rules_flutter/e2e/_*) return 1 ;;
+    rules_flutter/e2e/*/*) return 0 ;;
+    .github/*_test.sh | .github/*_test.py | .github/workflows/*_test.sh | .github/workflows/*_test.py) return 0 ;;
+    .github/ci_scope_fixtures/*) return 0 ;;
+  esac
+  return 1
+}
+
 # The ban-list lint (rules_dart/tools/inventory/lib/lint.dart) reads rules_flutter's flutter/
 # sources, flutter/tests/dependency_floors.json and its Maven locks, and counts every file
 # with a source extension (subsystems.json: dart bzl bazel py sh kt java swift m mm h c cc cpp)
@@ -159,11 +178,11 @@ inert_lint() {
   return 1
 }
 
-[ "$#" -eq 1 ] || die "usage: ci_scope.sh dart|flutter|flutter-others|lint < changed-paths"
+[ "$#" -eq 1 ] || die "usage: ci_scope.sh dart|flutter|flutter-others|custom-release|lint < changed-paths"
 module="$1"
 case "$module" in
-  dart | flutter | flutter-others | lint) ;;
-  *) die "module '$module' is not dart, flutter, flutter-others or lint" ;;
+  dart | flutter | flutter-others | custom-release | lint) ;;
+  *) die "module '$module' is not dart, flutter, flutter-others, custom-release or lint" ;;
 esac
 
 seen=0

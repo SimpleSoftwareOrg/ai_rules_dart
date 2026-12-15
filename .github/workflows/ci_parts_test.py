@@ -108,6 +108,7 @@ WORKFLOWS = {
             "e2e/build_runner": "e2e-linux-small",
             "e2e/codegen": "e2e-linux-app",
             "e2e/cross_compile_example": "e2e-linux-examples",
+            "e2e/custom_release": "e2e-linux-small",
             "e2e/digest_mismatch": "unit-tests",
             "e2e/drive_ios": "flutter-full.yaml",
             "e2e/dual_hub": "e2e-linux-small",

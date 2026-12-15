@@ -466,7 +466,18 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":sdk_lines",
+        ":tools_pin",
         "@rules_dart//dart:utils",
+    ],
+)
+
+bzl_library(
+    name = "tools_pin",
+    srcs = ["tools_pin.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":flutter_assets_tool_versions",
+        ":sdk_lines",
     ],
 )
 
@@ -493,6 +504,7 @@ bzl_library(
         ":local_sdk",
         ":repo_metadata",
         ":sdk_lines",
+        ":tools_pin",
     ],
 )
 
@@ -758,6 +770,7 @@ bzl_library(
     srcs = ["flutter_kernel_tools.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":tools_pin",
         "@rules_dart//dart:utils",
     ],
 )

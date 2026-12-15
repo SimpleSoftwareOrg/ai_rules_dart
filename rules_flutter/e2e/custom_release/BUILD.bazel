@@ -1,0 +1,49 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test", "flutter_test_assets")
+
+exports_files([
+    "flutter_3_47_5.json",
+    "pubspec.lock",
+])
+
+# The files pubspec.yaml names: the image and the font.
+_PUBSPEC_SRCS = [
+    "assets/dot.png",
+    "fonts/CustomSans-Regular.ttf",
+]
+
+flutter_library(
+    name = "lib",
+    package_name = "custom_release",
+    srcs = glob(["lib/**/*.dart"]),
+    deps = ["@deps//:flutter"],
+)
+
+# The kernel and the asset bundle: the image, the font and its manifest.
+flutter_application(
+    name = "app",
+    package_name = "custom_release",
+    main = "lib/main.dart",
+    pubspec_srcs = _PUBSPEC_SRCS,
+    deps = [":lib"],
+)
+
+# The bundle a test runs with holds the image and the font, and the app shows both.
+flutter_test(
+    name = "widget_test",
+    package_name = "custom_release",
+    main = "test/widget_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = _PUBSPEC_SRCS,
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+# An asset bundle: under the `nopin_assets` toolchain it fails on the asset
+# tool alone (e2e.yaml).
+flutter_test_assets(
+    name = "bare_assets",
+    tags = ["manual"],
+)

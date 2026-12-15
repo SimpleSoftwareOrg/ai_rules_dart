@@ -39,6 +39,7 @@ load("//flutter/private:pub_lock_sdks.bzl", "version_below_lower_bound")
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
 load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
 load("//flutter/private:toolchains_repo.bzl", "CROSS_COMPILATION_PAIRS", "DESKTOP_CROSS_PAIRS", "HOST_PLATFORMS", "flutter_toolchains_repo")
+load("//flutter/private:tools_pin.bzl", "tools_pin_dart_problem", "tools_pin_revision_problem")
 load("//flutter/private:versions.bzl", "FLUTTER_VERSIONS", "LINUX_SYSROOT_CHECKSUMS", "flutter_artifact_sha256", "flutter_source_sha256", "unknown_version_message")
 load("//flutter/private:xtool_darwin_sdk_repo.bzl", "validate_darwin_sdk_config", "xtool_darwin_sdk_repo")
 
@@ -155,6 +156,10 @@ def _flutter_engine_artifacts_local_impl(repository_ctx):
     sdk_version = read_local_sdk_version(repository_ctx, sdk_root)
     flutter_version = sdk_version.flutter_version
     engine_revision = sdk_version.engine_revision
+    if repository_ctx.attr.module_compiler_repo:
+        local_dart_version = sdk_root.get_child("bin/cache/dart-sdk/version")
+        if local_dart_version.exists:
+            _check_module_compiler_pin(repository_ctx, repository_ctx.read(local_dart_version).strip(), sdk_root.get_child("bin/cache/dart-sdk"))
 
     # A lock resolved by a newer Flutter than the local SDK cannot compile
     # what it pins. Download mode checks the floor at extension evaluation;
@@ -228,6 +233,36 @@ def _flutter_engine_artifacts_local_impl(repository_ctx):
     )
     return download_mode_metadata(repository_ctx)
 
+def _check_module_compiler_pin(repository_ctx, dart_version, dart_sdk):
+    """Fails when the tools pin's module compiler is for another Dart than the SDK's.
+
+    Checked as soon as the SDK's Dart version is known, before anything else
+    of the SDK is fetched or linked: first the version, then the commit
+    (`dart_sdk`'s `revision` file), so a mismatch fails at fetch, not when a
+    module compiled by the wrong compiler is loaded.
+    """
+    if not repository_ctx.attr.module_compiler_repo:
+        return
+    problem = tools_pin_dart_problem(repository_ctx.attr.module_compiler_dart_version, dart_version)
+    if not problem:
+        revision_file = dart_sdk.get_child("revision")
+        revision = repository_ctx.read(revision_file).strip() if revision_file.exists else None
+        problem = tools_pin_revision_problem(repository_ctx.attr.module_compiler_revision, revision)
+    if problem:
+        fail("{}: {} Correct the pin's module_compiler part.".format(repository_ctx.attr.tools_pin, problem))
+
+def _module_compiler_sources_attr(repository_ctx):
+    """The `module_compiler_sources` line of the BUILD file, from the tools pin.
+
+    Empty without a pin's `module_compiler` part. rules_dart's own row for
+    the SDK's Dart version, when it has one, wins over the pin's
+    (`declare_dart_sdk_toolchains`).
+    """
+    repo = repository_ctx.attr.module_compiler_repo
+    if not repo:
+        return ""
+    return '    module_compiler_sources = "@{}//:sources",\n'.format(repo)
+
 def _flutter_engine_artifacts_impl(repository_ctx):
     """Downloads the core Flutter engine host artifacts and debug patched SDK for a given platform."""
     if getattr(repository_ctx.attr, "local_path", ""):
@@ -269,6 +304,7 @@ def _flutter_engine_artifacts_impl(repository_ctx):
     if not dart_version_path.exists:
         fail("dart-sdk/version is missing from the Dart SDK archive for {}; cannot declare its Dart toolchain".format(platform))
     dart_version = repository_ctx.read(dart_version_path).strip()
+    _check_module_compiler_pin(repository_ctx, dart_version, repository_ctx.path("dart-sdk"))
 
     # 2. Download host tools (frontend_server, flutter_tester, icudtl.dat, impellerc, debug gen_snapshot).
     host_tools_path = host_artifacts_path(platform)
@@ -630,6 +666,7 @@ def _write_engine_artifacts_build(
         assets_tool_macho = repr(os_name == "macos"),
         prebuilt_assets_tool = repr("@%s//:assets_tool" % prebuilt_repo if prebuilt_repo else None),
         const_finder_attr = '    const_finder = ":%s",\n' % CONST_FINDER_FILE if const_finder else "",
+        module_compiler_sources_attr = _module_compiler_sources_attr(repository_ctx),
     )
     repository_ctx.file("BUILD.bazel", build_content)
 
@@ -657,7 +694,7 @@ declare_dart_sdk_toolchains(
     prefix = "dart-sdk/",
     sdk_root_name = "dart_sdk_files",
     prebuilt_tools = {prebuilt_tools},
-)
+{module_compiler_sources_attr})
 
 filegroup(
     name = "dart_vm_files",
@@ -915,6 +952,28 @@ flutter_engine_artifacts = repository_rule(
                   "`local_path`.",
             default = {},
         ),
+        "module_compiler_repo": attr.string(
+            doc = "Apparent name of the `dart_module_compiler_sources` repository " +
+                  "made from the tools pin's `module_compiler` part, by the same " +
+                  "extension; empty without one. The bundled Dart SDK's " +
+                  "toolchain builds its module compiler from it when rules_dart " +
+                  "lists no row for that Dart version.",
+            default = "",
+        ),
+        "module_compiler_dart_version": attr.string(
+            doc = "The Dart version of the tools pin's `module_compiler` part; " +
+                  "it must be the bundled Dart SDK's.",
+            default = "",
+        ),
+        "module_compiler_revision": attr.string(
+            doc = "The Dart commit of the tools pin's `module_compiler` part; " +
+                  "it must be the bundled Dart SDK's (its `revision` file).",
+            default = "",
+        ),
+        "tools_pin": attr.string(
+            doc = "What names the tools pin in a message (its tag and label).",
+            default = "",
+        ),
         "_dartdev_patch": attr.label(
             doc = "The dartdev snapshot patcher source, read by label at " +
                   "fetch time. A private dependency of the fetch, not a " +
@@ -1096,7 +1155,18 @@ def _register_download_shared_repos(name, config):
         sha256 = flutter_artifact_sha256(config.flutter_version, "material_fonts.zip", config.checksums),
     )
 
-def _register_download_host_repos(name, flutter_version, engine_revision, engine_base_url, checksums, prebuilt_tools = {}):
+def _module_compiler_pin_attrs(module_compiler_pin):
+    """The `flutter_engine_artifacts` attributes of a tools pin's module compiler."""
+    if module_compiler_pin == None:
+        return {}
+    return {
+        "module_compiler_repo": module_compiler_pin.repo,
+        "module_compiler_dart_version": module_compiler_pin.dart_version,
+        "module_compiler_revision": module_compiler_pin.revision,
+        "tools_pin": module_compiler_pin.where,
+    }
+
+def _register_download_host_repos(name, flutter_version, engine_revision, engine_base_url, checksums, prebuilt_tools = {}, module_compiler_pin = None):
     """Host platform repos and lazy per-host repos."""
     for platform, host_meta in HOST_PLATFORMS.items():
         sysroot_repo_name = ""
@@ -1116,6 +1186,7 @@ def _register_download_host_repos(name, flutter_version, engine_revision, engine
             profile_repo_name = name + "_" + platform + "_profile",
             patch_vm_files = _dartdev_patch_vm_files(name),
             prebuilt_tools_repo = prebuilt_tools.get(platform, ""),
+            **_module_compiler_pin_attrs(module_compiler_pin)
         )
         _host_profile_repo(
             name = name + "_" + platform + "_profile",
@@ -1267,7 +1338,8 @@ def flutter_register_toolchains(
         darwin_sdk_sha256 = "",
         darwin_sdk_swift_toolchain_path = "",
         darwin_sdk_llvm_tool_repos = None,
-        prebuilt_tools = {}):
+        prebuilt_tools = {},
+        module_compiler_pin = None):
     """Convenience macro for setting up Flutter SDK repositories.
 
     Creates a repository for each host platform, lazy artifact repos,
@@ -1321,6 +1393,11 @@ def flutter_register_toolchains(
             prebuilt tools for `flutter_version` (see
             `//flutter/private:prebuilt_tools.bzl`); a host without one
             builds its tools from source
+        module_compiler_pin: `struct(repo, dart_version, where)` of the
+            tools pin's `module_compiler` part: the apparent name of its
+            `dart_module_compiler_sources` repository, made by the same
+            extension, its Dart version, and what names the pin in a
+            message. None without one.
     """
     validate_darwin_sdk_config(
         path = darwin_sdk_path,
@@ -1345,7 +1422,7 @@ def flutter_register_toolchains(
             source_url,
             artifact_sha256s,
         )
-        _register_local_toolchains(name, local_path, flutter_constraints = flutter_constraints or {})
+        _register_local_toolchains(name, local_path, flutter_constraints = flutter_constraints or {}, module_compiler_pin = module_compiler_pin)
         _register_shared_toolchains(name, darwin)
         return
     if not flutter_version:
@@ -1372,7 +1449,7 @@ def flutter_register_toolchains(
         engine_base_url = engine_base_url,
         checksums = checksums,
     ))
-    _register_download_host_repos(name, flutter_version, engine_revision, engine_base_url, checksums, prebuilt_tools)
+    _register_download_host_repos(name, flutter_version, engine_revision, engine_base_url, checksums, prebuilt_tools, module_compiler_pin)
     _register_download_cross_repos(name, flutter_version, engine_revision, engine_base_url, checksums)
 
     # Linux sysroot repos (one per architecture, shared across hosts).
@@ -1655,7 +1732,7 @@ def _register_local_shared_repos(name, local_path):
         local_path = local_path,
     )
 
-def _register_local_host_repos(name, local_path, flutter_constraints):
+def _register_local_host_repos(name, local_path, flutter_constraints, module_compiler_pin = None):
     """Host platform repos and lazy per-host repos sourced from the local SDK."""
     for platform, host_meta in HOST_PLATFORMS.items():
         sysroot_repo_name = ""
@@ -1670,6 +1747,7 @@ def _register_local_host_repos(name, local_path, flutter_constraints):
             local_path = local_path,
             flutter_constraints = flutter_constraints,
             patch_vm_files = _dartdev_patch_vm_files(name),
+            **_module_compiler_pin_attrs(module_compiler_pin)
         )
 
         host_profile_downloads, host_profile_framework_dirs, host_os_name = local_host_profile_downloads(platform)
@@ -1844,7 +1922,7 @@ exports_files(["gen_snapshot_arm64"], visibility = ["//visibility:public"])
         user_repository_name = name,
     )
 
-def _register_local_toolchains(name, local_path, flutter_constraints = {}):
+def _register_local_toolchains(name, local_path, flutter_constraints = {}, module_compiler_pin = None):
     """Sets up Flutter SDK repositories out of a pre-extracted local SDK.
 
     Declares the same repository names as the download mode, so consumers
@@ -1861,10 +1939,11 @@ def _register_local_toolchains(name, local_path, flutter_constraints = {}):
         flutter_constraints: pubspec.lock label → `flutter:` floor constraint,
             checked against the local SDK's own version at fetch time by each
             host platform repo.
+        module_compiler_pin: see `flutter_register_toolchains`.
     """
 
     _register_local_shared_repos(name, local_path)
-    _register_local_host_repos(name, local_path, flutter_constraints)
+    _register_local_host_repos(name, local_path, flutter_constraints, module_compiler_pin)
     _register_local_cross_repos(name, local_path)
 
     # Desktop engine repos (release and debug per target platform).

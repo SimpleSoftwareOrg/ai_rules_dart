@@ -17,9 +17,13 @@ those sources, so each supported SDK version pins them here:
 - `language_versions`: the language version each SDK package's pubspec
   states, for the package config the tool is built with.
 
-An SDK version without a row cannot compile kernel modules. Adding one is:
-fetch the tag archive, record its checksum and the three fields above, and
-run `//dart/tests:module_compiler_*` against it.
+An SDK version without a row cannot compile kernel modules, unless whoever
+declares its toolchain gives the same fields: a `dart_module_compiler_sources`
+repository (`//dart:repositories.bzl`) and
+`declare_dart_sdk_toolchains(module_compiler_sources = ...)`, as rules_flutter
+does for the Dart of a Flutter release its root module pins (`tools_pin`).
+Adding a row is: fetch the tag archive, record its checksum and the three
+fields above, and run `//dart/tests:module_compiler_*` against it.
 """
 
 visibility(["//dart/..."])
@@ -169,19 +173,23 @@ def module_compiler_repo_name(version):
     """
     return "dart_module_compiler_" + version.replace(".", "_").replace("-", "_")
 
-def module_compiler_sources_label(version):
+def module_compiler_sources_label(version, given = None):
     """The sources target of an SDK version, or None when it is not pinned.
 
     The label goes through the `dart_module_compiler` hub, the one repository
     this module imports, so the closure of a version is fetched only when a
-    toolchain of that version is used.
+    toolchain of that version is used. A version without a row takes the
+    caller's sources, if any: `declare_dart_sdk_toolchains(
+    module_compiler_sources = ...)`, a `dart_module_compiler_sources`
+    repository's. A row wins over them.
 
     Args:
       version: A Dart SDK version string.
+      given: The caller's sources for a version without a row, or None.
 
     Returns:
-      A `Label`, or None.
+      A `Label` (or `given`), or None.
     """
     if version not in MODULE_COMPILER_SOURCES:
-        return None
+        return given
     return Label("@dart_module_compiler//:" + version)

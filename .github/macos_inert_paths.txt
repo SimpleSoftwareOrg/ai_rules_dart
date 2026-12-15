@@ -199,6 +199,7 @@ inert flutter rules_flutter/e2e/android_template/*
 inert flutter rules_flutter/e2e/build_hooks/*
 inert flutter rules_flutter/e2e/build_runner/*
 inert flutter rules_flutter/e2e/codegen/*
+inert flutter rules_flutter/e2e/custom_release/*
 inert flutter rules_flutter/e2e/cross_compile_example/*
 inert flutter rules_flutter/e2e/digest_mismatch/*
 inert flutter rules_flutter/e2e/drive_ios/*

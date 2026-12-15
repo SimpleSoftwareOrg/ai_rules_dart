@@ -272,6 +272,7 @@ bzl_library(
     deps = [
         ":toolchain",
         "//dart/private:download",
+        "//dart/private:module_compiler_repo",
         "//dart/private:toolchains_repo",
         "//dart/private:versions",
     ],
