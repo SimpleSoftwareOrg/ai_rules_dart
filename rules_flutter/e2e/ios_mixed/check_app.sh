@@ -119,11 +119,17 @@ start() {
   device="$(xcrun simctl list devices available -j | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')"
   bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
   simctl_boot "$device"
-  xcrun simctl install "$device" "$app"
+  simctl_install "$device" "$bundle_id" "$app"
   simctl_launch "$device" "$bundle_id" "$work/launch.txt"
-  simctl_check_running "$device" "$bundle_id"
+  # The registration of FirebaseCore's plugin makes it write this line, as the app has no GoogleService-Info.plist
+  # (see `start` of ../ios_spm_model/check_app.sh). The app is up from then on, however slow the host is.
+  local found=1
+  simctl_wait_for_log "$device" '[FirebaseCore][I-COR000012]' "$work/log.txt" || found=0
+  [ "$found" = 0 ] || simctl_check_running "$bundle_id"
   xcrun simctl terminate "$device" "$bundle_id" || true
-  echo "started and running 10 seconds after its launch, with both plugins registered"
+  # shellcheck disable=SC2154 # simctl_wait_for_log sets it
+  [ "$found" = 1 ] || fail "FirebaseCore did not answer: $simctl_log_why"
+  echo "started and running 10 seconds after FirebaseCore answered"
 }
 
 "${1:?usage: bazel run //:check_app -- symbols|closure|actions|start}"

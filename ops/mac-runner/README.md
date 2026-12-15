@@ -44,21 +44,67 @@ access per responsible process, and for a launchd job that is the program launch
 script on the machine full disk access. `install.sh` rebuilds the launcher only when its source
 changed, since a rebuild changes its signature and macOS then drops the grant.
 
-### Only main's workflows
+### Who may run here
 
 The runner takes jobs by label, and a label is all a workflow needs to name. A pull request
-from a branch of this repository (an agent's branch included) runs its own copy of each
-workflow at `pull_request` time, before any review, so without a check a branch could run
-anything here. `hooks/job_started.sh` therefore fails every job whose `GITHUB_WORKFLOW_REF`
-is not a workflow of this repository read from `refs/heads/main` (main takes only reviewed,
-green pull requests). Tags are not trusted, since no ruleset protects them: release-gate
-runs on a tag stay on hosted macOS. A refused job fails; it does not fall back to hosted,
-so a route must send only main's runs here (`runner-route.yaml`'s `self_hosted` input).
+from a branch of this repository runs its own copy of each workflow at `pull_request` time,
+before any review, so `hooks/job_started.sh` decides from GitHub's data about the job, never
+from anything in the commit, and fails every other job:
+
+- main's workflows (`GITHUB_WORKFLOW_REF` of this repository at `refs/heads/main`), as before;
+- a push or a dispatch on a branch, or a `pull_request` run of a same-repository pull request,
+  when the actor (login and id), the triggering actor and the event's sender are in
+  `allow-actors` beside the hook. That list (`login id` per line, `#` comments) is kept on this
+  Mac by hand, never in the repository, so no pull request can widen it. Ids:
+  `gh api users/<login> --jq .id`. A second instance reads the first one's list through a link
+  (`install.sh`). For now the list holds one line, `Mivr 19507580` (see below);
+- a ref in `allow-refs` (one per line, `#` comments), alone or pinned to a full commit sha as a
+  second field, to try one branch by push or dispatch without the list.
+
+Never: fork pull requests (their head repository is another), tags (no ruleset protects them,
+so release-gate runs on a tag stay on hosted macOS), other events on a branch, and the optlab
+study (`refs/heads/optlab/*`, pull requests from it, `optlab.yaml`), which runs on hosted
+runners only. A refused job fails; it does not fall back to hosted, so routes ask the same
+questions first: `runner-route.yaml` sends a run here only when `ours` holds, with the list from
+the repository variable `MAC_RUNNER_ACTORS` that `heartbeat.sh` publishes from `allow-actors`
+when it changes. No list, or `none`: only main's runs.
+
+A re-run of failed jobs keeps the route of the first attempt. When somebody who is not on the
+list re-runs a listed person's failed Mac job, the hook refuses it (the triggering actor is new)
+and says so in the job's log: re-run all jobs instead, so the route asks again and picks hosted,
+or let a listed person re-run it.
 
 The ref is compared whole, after the workflow ref's first `@` (a branch may be named
-`x@refs/heads/main`). To try a branch on the Mac mini, add its exact ref to `allow-refs` in the
-state folder's `hooks/` (one per line, `#` comments), for example `refs/heads/ci/my-branch`,
-and remove it when done.
+`x@refs/heads/main`). The event is read by `/usr/bin/python3`, by its full path.
+
+Not covered by the hook: a main workflow whose job checks out other code (`pull_request_target`,
+`workflow_run`) runs it as main's. None of ours does that on this runner.
+
+### Only Mivr until the runners have a user of their own
+
+The runners run as the owner's macOS account. That account holds `gh` logged in as `Mivr`
+(scopes repo and workflow, an admin of the repository), git's keys, the runners' `.env`,
+`.credentials` and LaunchAgent plists, these hooks and lists, and the agents' worktrees and
+verdict files. A job that runs here can use or change all of it. So a person on the list gets
+the owner's admin rights from their unreviewed branch: they could edit rulesets, the release
+environment and main, repoint the hook in a runner's `.env` (`ACTIONS_RUNNER_HOOK_JOB_STARTED`)
+and widen the list. Owning `hooks/` by root does not close that while `.env` and the plists stay
+writable. `Mivr` alone adds nothing new: the agents already work as this account and push as
+`Mivr`. Note that this also means every branch pushed with a `Mivr` token runs here, a cloud
+session's included.
+
+Before anybody else goes on the list, the runners need a user without credentials:
+1. Create a standard macOS user (for example `ci-runner`) with no `gh` login, no SSH keys, no
+   keychain items and no access to `/Volumes/SSD/work` (`chmod` the folder to the owner).
+2. Stop both runner services, move the runner folders, their state folders (home, tmp, hooks)
+   to a place that user owns, and register the LaunchAgents in that user's GUI session
+   (`install.sh` run as that user; simulators need a logged-in session, so automatic login moves
+   to that user or the runners use `launchctl asuser`).
+3. Make the runner folders, `.env`, `.credentials`, the hooks with `allow-actors` and
+   `allow-refs`, and the plists owned by root and not writable by that user; give the user write
+   access only to its home, tmp and the jobs' work folders.
+4. Publish the heartbeat from the owner's account (it needs `gh`), not from the runner user.
+5. Then add the other people to `allow-actors`.
 
 ### Job hooks
 

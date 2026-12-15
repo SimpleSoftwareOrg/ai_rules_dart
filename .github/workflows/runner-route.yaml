@@ -9,6 +9,13 @@
 # machine now than the Mac mini later sets `when_busy: hosted`: an agent run holds its runner for
 # as long as the agent works, up to hours, so a second one behind it would wait that long.
 #
+# Who may take the Mac mini: main's runs (as before), and pushes, dispatches and same-repository
+# pull requests of the people in the repository variable MAC_RUNNER_ACTORS (`login:id` pairs,
+# spaces between). The Mac mini publishes that variable from its own list (heartbeat.sh), and its
+# job hook (ops/mac-runner/hooks/job_started.sh) checks the same rules again, so a route that sends
+# more there gets a refused job, not code that runs. Fork pull requests, other events, tags and the
+# optlab study (refs/heads/optlab/*, pull requests from or into it, optlab.yaml) never take it, whatever the caller asks.
+#
 # Use: a `route` job `uses: ./.github/workflows/runner-route.yaml`, then
 # `runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}` in the job that needs it.
 name: Runner route
@@ -63,6 +70,17 @@ jobs:
           WHEN_BUSY: ${{ inputs.when_busy }}
           HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          SENDER_ID: ${{ github.event.sender.id }}
+          ACTORS: ${{ vars.MAC_RUNNER_ACTORS }}
         run: |
           # `vars` holds the values of when the run was created, and this job may start many
           # minutes later when the hosted runners are full (6 min on 2026-12-11, which read a
@@ -72,6 +90,31 @@ jobs:
           now=$(date +%s)
           case "$created" in 20*Z) now=$(date -u -d "$created" +%s) ;; esac
           age=$(( now - ${HEARTBEAT:-0} ))
+          # Is this run one the Mac mini's hook accepts? Main's, or a listed person's branch push,
+          # branch dispatch or same-repository pull request; never optlab's (hosted only).
+          ours() {
+            case "$REF" in refs/heads/optlab/*) echo "optlab runs stay hosted"; return 1 ;; esac
+            case "$HEAD_REF" in optlab/*) echo "optlab runs stay hosted"; return 1 ;; esac
+            case "$BASE_REF" in optlab/*) echo "optlab runs stay hosted"; return 1 ;; esac
+            case "${WORKFLOW_REF%%@*}" in */.github/workflows/optlab.yaml | */.github/workflows/optlab.yml) echo "optlab runs stay hosted"; return 1 ;; esac
+            [ "$REF" = refs/heads/main ] && [ "$EVENT_NAME" != pull_request ] && return 0
+            case "$EVENT_NAME:$REF" in
+              push:refs/heads/* | workflow_dispatch:refs/heads/*) ;;
+              pull_request:refs/pull/*/merge) [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ] || { echo "a pull request from $HEAD_REPO"; return 1; } ;;
+              *) echo "$EVENT_NAME of $REF stays hosted"; return 1 ;;
+            esac
+            local pair login listed_sender=false actor_ok=false trig_ok=false pairs=()
+            read -r -a pairs <<<"$ACTORS"
+            for pair in ${pairs[@]+"${pairs[@]}"}; do
+              login="${pair%%:*}"
+              [ "$pair" = "$ACTOR:$ACTOR_ID" ] && [ -n "$ACTOR_ID" ] && actor_ok=true
+              [ "$login" = "$TRIGGERING_ACTOR" ] && trig_ok=true
+              [ "${pair#*:}" = "$SENDER_ID" ] && [ -n "$SENDER_ID" ] && listed_sender=true
+            done
+            [ "$actor_ok" = true ] && [ "$trig_ok" = true ] && [ "$listed_sender" = true ] && return 0
+            echo "$ACTOR / $TRIGGERING_ACTOR not in MAC_RUNNER_ACTORS"
+            return 1
+          }
           # Does a job of another run hold the Mac mini, or wait for it? Only the workflows that
           # call this one can. An API error counts as free: the job then waits, as it always did.
           mac_busy() {
@@ -94,7 +137,7 @@ jobs:
           }
           if [ "$MACOS" != true ]; then
             runs_on='"ubuntu-latest"'
-          elif [ "$SELF_HOSTED" = true ] && [ "$age" -lt "$MAX_AGE" ] \
+          elif [ "$SELF_HOSTED" = true ] && [ "$age" -lt "$MAX_AGE" ] && ours \
             && ! { [ "$WHEN_BUSY" = hosted ] && mac_busy; }; then
             runs_on='["self-hosted","macOS","ARM64","ai-rules-mac"]'
           else
