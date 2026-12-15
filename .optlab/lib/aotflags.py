@@ -1,5 +1,5 @@
-"""R8 of one app in a fresh JVM (what the first R8 request of a worker is): today's flags, C1 only (#800), and with a JDK AOT cache
-(JEP 514/515) trained on ANOTHER app's R8 run, with and without C1. aotflags.py JAVA JAR ROUNDS; reads /tmp/train.tpl and
+"""R8 of one app in a fresh JVM (what the first R8 request of a worker is): today's flags against a JDK AOT cache
+(JEP 514/515) trained on ANOTHER app's R8 run. aotflags.py JAVA JAR ROUNDS; reads /tmp/train.tpl and
 /tmp/target.tpl (R8 parameter files with @SIDE@ in the output paths)."""
 import hashlib, os, resource, shutil, statistics as st, subprocess as sp, sys, time
 java, jar, rounds = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -20,18 +20,12 @@ def run(tpl, side, flags):
     return s, c1.ru_utime + c1.ru_stime - c0.ru_utime - c0.ru_stime, int(open("/tmp/rss").read().split()[-1]) / 1024, h, (r.stdout + r.stderr)
 
 
-sides = {"A today (C2, ParallelGC)": tool, "C1 only (#800)": tool + ["-XX:TieredStopAtLevel=1"]}
+sides = {"A today (C2, ParallelGC)": tool}
 try:
     t = time.perf_counter(); r = run("/tmp/train.tpl", "train", tool + ["-XX:AOTCacheOutput=" + aot])
     print(f"AOT cache trained on the OTHER app's R8: {os.path.getsize(aot)/1e6:.0f} MB, training run {r[0]:.1f} s (whole step {time.perf_counter()-t:.1f} s)", flush=True)
     sides["AOT cache (other app)"] = tool + ["-XX:AOTMode=on", "-XX:AOTCache=" + aot]
-    sides["AOT cache (other app) + C1"] = tool + ["-XX:AOTMode=on", "-XX:AOTCache=" + aot, "-XX:TieredStopAtLevel=1"]
 except Exception as e: print("AOT cache training failed:", str(e)[-1500:], flush=True)
-try:
-    r = run("/tmp/target.tpl", "selftrain", tool + ["-XX:AOTCacheOutput=" + self_aot])
-    print(f"AOT cache trained on THIS app's R8 (bound, not realistic): {os.path.getsize(self_aot)/1e6:.0f} MB, training run {r[0]:.1f} s", flush=True)
-    r = run("/tmp/target.tpl", "self", tool + ["-XX:AOTMode=on", "-XX:AOTCache=" + self_aot]); print(f"one run with it: {r[0]:.1f} s, CPU {r[1]:.0f} s", flush=True)
-except Exception as e: print("self-trained cache failed:", str(e)[-800:], flush=True)
 ids = list(sides); res = {k: [] for k in ids}; ref = None; diff = {k: set() for k in ids}; bad = 0
 for i in range(rounds):
     order = ids[i % len(ids):] + ids[:i % len(ids)]

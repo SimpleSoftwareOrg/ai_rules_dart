@@ -580,12 +580,14 @@ final class Release {
    * rewritten by L8 as R8 rewrites the app's.
    */
   static void shrunkL8(List<Path> jars, String config, List<Path> boot, int minApi, boolean debuggable, List<Path> appDex, Path mapping, Path mappingOut, Path profileIn, Path profileOut, Path outDir, Path work, PrintStream err) throws Exception {
+    long labT0 = System.nanoTime();
     Path classes = Files.createDirectories(work.resolve("desugared"));
     runL8(jars, config, boot, minApi, debuggable, new ClassFileConsumer.ArchiveConsumer(classes.resolve("desugared-desugar-lib.jar")), null, null, null, null, null);
     List<Path> desugared = new ArrayList<>();
     try (Stream<Path> s = Files.list(classes)) {
       s.filter(p -> p.getFileName().toString().endsWith(".jar")).sorted().forEach(desugared::add);
     }
+    long labT1 = System.nanoTime();
     Path dexDir = Files.createDirectories(work.resolve("appdex"));
     List<Path> dexFiles = new ArrayList<>();
     for (Path zip : appDex) {
@@ -608,6 +610,7 @@ final class Release {
         .addTargetFiles(desugared)
         .addSourceFiles(dexFiles)
         .build());
+    long labT2 = System.nanoTime();
     Path expanded = null;
     if (profileIn != null && Files.size(profileIn) > 0) {
       expanded = work.resolve("l8-baseline-prof.txt");
@@ -617,6 +620,8 @@ final class Release {
     }
     runL8(jars, config, boot, minApi, debuggable, new DexIndexedConsumer.DirectoryConsumer(outDir), keep,
         expanded, expanded != null ? profileOut : null, mapping, mappingOut);
+    long labT3 = System.nanoTime();
+    err.println("lab-l8 ms: desugar-to-classes=" + (labT1 - labT0) / 1000000 + " trace=" + (labT2 - labT1) / 1000000 + " l8=" + (labT3 - labT2) / 1000000);
     if (mappingOut != null && !Files.exists(mappingOut)) Files.copy(mapping, mappingOut);
     if (profileOut != null && !Files.exists(profileOut)) Files.write(profileOut, new byte[0]);
   }
