@@ -1,0 +1,30 @@
+diff --git a/rules_dart/dart/private/tools/analyzer_summary.dart b/rules_dart/dart/private/tools/analyzer_summary.dart
+index 7225b38af..34a912f4e 100644
+--- a/rules_dart/dart/private/tools/analyzer_summary.dart
++++ b/rules_dart/dart/private/tools/analyzer_summary.dart
+@@ -226,6 +226,7 @@ Future<void> _runPersistentWorker(List<String> startupArgs) async {
+         skipEmptyLines: true,
+         keepMissingArg: true,
+       );
++      requestTiming?.subject = timingSubject(expandedArgs);
+       final fs.ResourceProvider provider;
+       if (disableCache) {
+         provider = PhysicalResourceProvider.INSTANCE;
+@@ -278,6 +279,17 @@ Future<void> _runPersistentWorker(List<String> startupArgs) async {
+   await analysisCache?.clear();
+ }
+ 
++/// What the timing line of the request with [args] names: the summary it
++/// writes (`--out`), or the stamp of an analysis (`--stamp`); `?` for
++/// neither.
++String timingSubject(List<String> args) {
++  for (final flag in const ['--out', '--stamp']) {
++    final int at = args.indexOf(flag);
++    if (at >= 0 && at + 1 < args.length) return args[at + 1];
++  }
++  return '?';
++}
++
+ /// The flags naming files a request writes, compared by
+ /// [verifyAnalysisCacheFlag].
+ const _outputFlags = ['stamp', 'out', 'digest-out', 'unused-inputs-out'];
