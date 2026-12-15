@@ -45,8 +45,8 @@ dill() { # the backend alone: dart2js started from the front end's kernel, again
     for i in 1 2 3; do
       REPLAY_ARGV=$([ $i = 1 ] && echo 1 || true) python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/w${i}_$t" "$t round $i: whole compile (as the action)" | say
       python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/c${i}_$t" "$t round $i: front end only (--cfe-only)" --cfe-only | say
-      REPLAY_ARGV=$([ $i = 1 ] && echo 1 || true) python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/d${i}_$t" "$t round $i: dart2js from that kernel" --direct --main "$T/c${i}_$t/app.dill" | say
-      python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/e${i}_$t" "$t round $i: whole compile, plain dart compile js (no wrapper)" --direct | say
+      REPLAY_ARGV=$([ $i = 1 ] && echo 1 || true) python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/d${i}_$t" "$t round $i: dart2js from that kernel" --direct --main "$T/c${i}_$t/app.dill" | say || true
+      python3 "$L/replay.py" "$T/x_$t.json" "$root" ":$t" "$T/e${i}_$t" "$t round $i: whole compile, plain dart compile js (no wrapper)" --direct | say || true
       cmp "$T/e${i}_$t/main.dart.js" "$T/d${i}_$t/main.dart.js" && echo "$t round $i: from the kernel = plain whole compile, byte-identical" | say || echo "$t round $i: from the kernel DIFFERS from the plain whole compile" | say
       cmp "$T/w${i}_$t/main.dart.js" "$T/d${i}_$t/main.dart.js" && echo "$t round $i: from the kernel = the action's whole compile, byte-identical" | say || echo "$t round $i: from the kernel DIFFERS from the action's compile" | say
     done

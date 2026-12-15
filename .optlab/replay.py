@@ -25,7 +25,7 @@ for k, a in enumerate(argv):
     out.append(a)
 main = out.pop(); out += extra + [newmain[0] if newmain else main]
 if direct:  # without the web_template wrapper: the dart binary, then `compile js ...` with nothing of the wrapper's
-    out = [out[0]] + [a for a in out[out.index("compile"):] if not a.startswith(("--multi-root=", "--declared-inputs="))]
+    out = [out[0]] + [a for a in out[out.index("compile"):] if not a.startswith("--declared-inputs=")]
 env = {e["name"]: e["value"] for e in spawn.get("environmentVariables", [])}; env["PATH"] = os.environ["PATH"]
 home = os.path.join(outdir, "home"); os.makedirs(home, exist_ok=True); env["HOME"] = home
 t = time.perf_counter(); r = subprocess.run(out, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT); w = time.perf_counter() - t
