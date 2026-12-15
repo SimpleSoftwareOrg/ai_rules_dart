@@ -72,14 +72,15 @@ add_plugin() {
   python3 - "$WS/BUILD.bazel" <<'P'
 import sys
 p = sys.argv[1]; t = open(p).read()
-a = '''    deps = [
+a = '''    pubspec_srcs = _PUBSPEC_SRCS,
+    deps = [
         "@deps//:cupertino_icons",
         "@deps//:flutter",
         "@deps//:flutter_localized_locales",
         "@deps//:platform_assets",
     ],'''
-assert t.count(a) == 1
-open(p, "w").write(t.replace(a, a.replace('"@deps//:platform_assets",', '"@deps//:platform_assets",\n        "@deps//:url_launcher",')))
+assert t.count(a) == 2, t.count(a)  # hello_world_app first, then hello_world_web: only the first changes
+open(p, "w").write(t.replace(a, a.replace('"@deps//:platform_assets",', '"@deps//:platform_assets",\n        "@deps//:url_launcher",'), 1))
 P
 }
 rules_after() { add_plugin; build ios-plugin "${IOS[@]}"; build mac-plugin "${MAC[@]}"; build ios-plugin-none "${IOS[@]}"; }
