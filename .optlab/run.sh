@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# R2 (cost for #939): remote executor with the DEFAULT strategies and --remote_download_minimal: main runs each outline copy
+# locally (downloads the raw outline, uploads the copy), nr runs it remotely. Every round adds a function to every x.dart, so all
+# 100 modules and copies run again (no remote cache hits: a random name per arm and round). Then the same with 10 ms netem delay
+# host -> Buildbarn.
 # R1: which of the rules' actions can never run remotely? Remote execution with NO local fallback (--spawn_strategy=remote)
 # against Buildbarn on this runner (bb-deployments' docker-compose: frontend, 2 storage shards, scheduler, the hardlinking
 # worker and its Ubuntu 22.04 runner container, network none). Arms: main (84f5bd130 as is), rl (#906's fix: cp -RL,
@@ -8,9 +12,9 @@ export LAB="$HEAD/.optlab" SMOKE_LIMIT=700 SECTION_LIMIT=1200
 . "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ; V="$RUNNER_TEMP/v"; mkdir -p "$V"
 BB="$RUNNER_TEMP/bbd"; W=worker-hardlinking-ubuntu22-04
 IMG='docker://ghcr.io/catthehacker/ubuntu:act-22.04@sha256:dd7654ffb01d5b7b54b23b9ce928a1f7f2d08c7b3d7e320b6574b55d7ccde78b'
-RX="--remote_executor=grpc://localhost:8980 --remote_instance_name=hardlinking --remote_default_exec_properties=OSFamily=linux --remote_default_exec_properties=container-image=$IMG --remote_timeout=600 --remote_download_outputs=all --jobs=16"
-trees() { [ -d "$V/nr" ] && return 0; local a; for a in main rl nr; do git -C "$HEAD" worktree add -q --detach "$V/$a" HEAD; done
-  git -C "$V/rl" apply "$LAB/p/rl.patch"; git -C "$V/nr" apply "$LAB/p/nr.patch"; git -C "$V/nr" diff --stat; }
+RX="--remote_executor=grpc://localhost:8980 --remote_instance_name=hardlinking --remote_default_exec_properties=OSFamily=linux --remote_default_exec_properties=container-image=$IMG --remote_timeout=600 --remote_download_minimal --jobs=16"
+trees() { [ -d "$V/nr" ] && return 0; local a; for a in main nr; do git -C "$HEAD" worktree add -q --detach "$V/$a" HEAD; done
+  git -C "$V/nr" apply "$LAB/p/nr.patch"; git -C "$V/nr" diff --stat; }
 bblogs() { (cd "$BB/docker-compose" && docker compose ps -a && docker compose logs --tail 40) || true; }
 bb_up() { git clone -q --depth 1 https://github.com/buildbarn/bb-deployments "$BB"; git -C "$BB" log -1 --format='bb-deployments %H %cd'
   cd "$BB/docker-compose"
@@ -49,27 +53,20 @@ print(f"- compare {sys.argv[1].split('/')[-1]} vs {sys.argv[2].split('/')[-1]}: 
 for k in diff[:15]: print("  differs:", k)
 P
 }
-dart() { local a; for a in main rl nr; do ws d$a "$V/$a" --layers 3 --files 3 --tests 6 --bin; (cd "$WS/d$a"
-    try dart-$a-remote $BZ test --keep_going --spawn_strategy=remote $RX //... //bin:kernel //bin:exe
-    if [ $a = nr ]; then hashes dart-nr-remote; fi
-    if [ $a = main ]; then try dart-main-rexec-fallback $BZ test --keep_going $RX //... //bin:kernel //bin:exe; hashes dart-main-fallback; fi
-    $BZ shutdown); done
-  cmpw dart-main-fallback dart-nr-remote; }
-gen61() { [ -e "$HEAD/rules_dart/tools/.bazelversion" ] || cp "$HEAD/rules_dart/.bazelversion" "$HEAD/rules_dart/tools/"
-  (cd "$HEAD/rules_dart/tools"; last 1 bazel --output_base="$RUNNER_TEMP/tooling" run //perf:bench -- generate --profile="$1" --repo="$V/main" --out="$2"; bazel --output_base="$RUNNER_TEMP/tooling" shutdown); }
-arm() { cp -a "$1" "$WS/$2$3"; (cd "$WS/$2$3"; { grep -rlF "$V/main" . --include='*.bazel' --include='.bazelrc' --include='*.bazelrc' --include='*.lock' || true; } | xargs -r sed -i "s#$V/main#$V/$3#g"); }
-flutter() { local a t; gen61 app61k-tiny "$RUNNER_TEMP/tiny"
-  for a in main nr; do arm "$RUNNER_TEMP/tiny" t $a; (cd "$WS/t$a"
-    t=$($BZ query 'tests(//...)' 2>/dev/null | paste -sd' ' -); say "- tests of the tiny app: $(echo $t | wc -w)"
-    try fl-$a-remote-dbg $BZ build --keep_going --spawn_strategy=remote $RX -c dbg //app:app
-    if [ $a = nr ]; then hashes fl-nr-dbg; fi
-    if [ $a = main ]; then try fl-main-dbg-fallback $BZ build --keep_going $RX -c dbg //app:app; hashes fl-main-dbg-fallback; fi
-    try fl-$a-remote-test $BZ test --keep_going --spawn_strategy=remote $RX $t
-    try fl-$a-remote-rel $BZ build --keep_going --spawn_strategy=remote $RX //app:app
-    $BZ shutdown); done
-  cmpw fl-main-dbg-fallback fl-nr-dbg; }
+
+salt() { echo "cd $WS/d$1 && find l* -name x.dart | xargs sed -i '\$a int salt'\$RANDOM\$RANDOM'() => 1;'"; }
+bld() { echo "cd $WS/d$1 && $BZ build $RX //bin:kernel"; }
+prep() { local a; for a in main nr; do ws d$a "$V/$a" --layers 5 --files 3 --bin; (cd "$WS/d$a"; last 2 $BZ build $RX //bin:kernel
+    bash -c "$(salt $a)"; try r2-$a-counts $BZ build $RX //bin:kernel); done; }
+timing() { python3 "$LAB/rr.py" "salted API edit of all 100 libraries, remote executor, default strategies, minimal download" 6 1 \
+    "main=$(salt main);;;$(bld main)" "nr=$(salt nr);;;$(bld nr)"; }
+delay() { local br; br="br-$(docker network inspect docker-compose_default -f '{{.Id}}' | cut -c1-12)"; sudo modprobe sch_netem || true; sudo tc qdisc add dev "$br" root netem delay 10ms
+  tc qdisc show dev "$br"; ping -c 2 "$(docker inspect docker-compose-frontend-1 -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')" | tail -1 || true
+  python3 "$LAB/rr.py" "the same with 10 ms delay host to Buildbarn" 5 1 "main=$(salt main);;;$(bld main)" "nr=$(salt nr);;;$(bld nr)"
+  for a in main nr; do (cd "$WS/d$a"; bash -c "$(salt $a)"; try r2-$a-counts-delay $BZ build $RX //bin:kernel); done; }
 smoke init
-section dart dart
-section flutter flutter
+section prep prep
+section timing timing prep
+section delay delay prep
 (cd "$BB/docker-compose" && docker compose logs > "$OUT/bb.log" 2>&1) || true
 finish
