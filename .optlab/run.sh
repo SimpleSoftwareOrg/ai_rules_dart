@@ -51,7 +51,7 @@ bazel_builds() {
   echo "bazel test of the two tests with the project's pubspec: rc $rc, $(since "$t") s" | say
   grep -E "^//:|PASSED|FAILED|NO STATUS|ERROR" "$T/test.log" | head -20 || true; [ $rc = 0 ] || tail -60 "$T/test.log"
   for d in project_files_test tester_full_test; do
-    f=$(find -L bazel-out/ -type d -name flutter_assets -path "*${d}*" 2> /dev/null | grep -v runfiles | head -1) || true
+    f=$(find -L bazel-out/ -type d -name "${d}_flutter_assets" 2> /dev/null | head -1) || true
     echo "$d: tree $f"; [ -n "$f" ] && { rm -rf "$T/out/bazel-$d"; cp -rL "$f" "$T/out/bazel-$d"; }
     find -L bazel-out/ -type d -name flutter_assets -path "*${d}*" 2> /dev/null | head -4 || true
   done
