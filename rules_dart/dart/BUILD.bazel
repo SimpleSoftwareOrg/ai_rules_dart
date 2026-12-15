@@ -59,6 +59,7 @@ refused_dart_libraries_flag(
 bool_flag(
     name = "closed_outlines",
     build_setting_default = False,
+    scope = "target",
     visibility = ["//visibility:public"],
 )
 

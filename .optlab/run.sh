@@ -1,25 +1,35 @@
 #!/usr/bin/env bash
-# e2e/hello_world compiles the Flutter module compiler 3 times in one `bazel test //...` (survey f1b). Which exec configurations,
-# and which options make them differ, on main (A) and with #893's scope = "target" (B)? Analysis only (aquery + bazel config).
+# For #893: e2e/hello_world with //dart:closed_outlines (and //flutter:share_flavour_modules) scoped to the target (B) against
+# main (A). Analysis counts, then one `bazel build //...` per side in its own output base (shared repository cache; A first
+# fetches), with a profile: which tools run how often. Then `bazel test //...` on B for the tests.
 set -euo pipefail
 . "$GITHUB_WORKSPACE/head/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
-RX='DartModuleCompiler.*|DartCompile|DartAnalyzerSdkSummary'
-one() { # SIDE ROOT WORKSPACE
-  local s="$1" W="$2/rules_flutter/e2e/$3" OB="$SCR/ob-$1-$3"; cd "$W"
-  last 2 bazel --output_base="$OB" build --repository_cache="$RC" --nobuild --noshow_progress //...
-  bazel --output_base="$OB" aquery --repository_cache="$RC" --noshow_progress --output=jsonproto "mnemonic('$RX', deps(//...))" >"$SCR/$s.aq.json" 2>"$OUT/$s-$3.aq.err" || { tail -30 "$OUT/$s-$3.aq.err"; return 1; }
-  python3 "$HEAD/.optlab/cfgs.py" "$SCR/$s.pairs" <"$SCR/$s.aq.json" >"$OUT/$s-$3.cfgs.txt"
-  echo "== $s $3: actions in more than one configuration"; grep -v '^    ' "$OUT/$s-$3.cfgs.txt" | sort | uniq -c | sort -rn > "$SCR/x"; sed -n 1,30p "$SCR/x"
-  echo "-- module compiler:"; grep -A5 'module_compiler' "$OUT/$s-$3.cfgs.txt" > "$SCR/y" || true; sed -n 1,12p "$SCR/y"
-  echo "-- user-defined options that differ, per pair:"
-  while read -r a b; do echo "## ${a:0:12} vs ${b:0:12}"; bazel --output_base="$OB" config "$a" "$b" 2>/dev/null | grep -E '^\s+(@@|platforms|is exec|compilation_mode)' || true; done <"$SCR/$s.pairs" > "$SCR/z"
-  sed -n 1,80p "$SCR/z"
-  bazel --output_base="$OB" shutdown
+bz() { local s="$1"; shift; local c="$1"; shift; local d="$BASE/rules_flutter/e2e/hello_world"; [ "$s" = a ] || d="$HEAD/rules_flutter/e2e/hello_world"
+  (cd "$d" && bazel --output_base="$SCR/ob-$s" "$c" --repository_cache="$RC" --noshow_progress "$@"); }
+counts() {
+  for s in a b; do
+    last 2 bz $s build --nobuild //...
+    bz $s aquery --output=jsonproto 'deps(//...)' >"$SCR/$s.aq.json" 2>"$OUT/$s.aq.err" || { tail -50 "$OUT/$s.aq.err"; return 1; }
+    python3 "$HEAD/.optlab/count.py" "$s" <"$SCR/$s.aq.json" | tee "$OUT/$s.counts.txt"
+  done
 }
-ha() { one a "$BASE" hello_world; }; hb() { one b "$HEAD" hello_world; }
+builds() {
+  mkdir -p "$OUT/prof"
+  for s in a b; do
+    bz $s build //... --profile="$OUT/prof/$s.gz" >"$OUT/$s.build.log" 2>&1 || { tail -100 "$OUT/$s.build.log"; return 1; }
+    echo "== $s"; grep -E "INFO: Elapsed|processes" "$OUT/$s.build.log" || true
+    python3 "$HEAD/.optlab/profsum.py" "$OUT/prof/$s.gz"
+  done
+}
+btest() {
+  bz b test //... >"$OUT/b.test.log" 2>&1 || { tail -100 "$OUT/b.test.log"; return 1; }
+  grep -E "Executed|INFO: Elapsed|FAILED|NO STATUS" "$OUT/b.test.log" || true
+  grep -c "PASSED" "$OUT/b.test.log" || true
+}
 SMOKE_LIMIT=100 smoke true
 export SECTION_LIMIT=900
-section hello_world_a ha
-section hello_world_b hb
+section counts counts
+section builds builds
+section btest btest builds
 finish
