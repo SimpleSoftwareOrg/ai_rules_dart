@@ -213,6 +213,77 @@ E
   same "$SCR/wr-a" "$SCR/wr-b" "what the aot-snapshot tool and the exe print (bazel run, and app.exe started directly; the exe and the link check run tools that B compiled)"
   for v in a b; do (cd "$W/w$v" && bazel shutdown); done
 }
+wsx() { # DIR CHECKOUT: the Dart quick start on CHECKOUT's rules_dart, tools from source, with two more programs
+  local d="$1" R="$2"; qd "$d"
+  python3 - "$d/MODULE.bazel" "$(nat "$R/rules_dart")" <<'PY'
+import re, sys
+p, path = sys.argv[1], sys.argv[2]; s = open(p).read()
+s = re.sub(r'archive_override\(.*?\n\)\n', 'local_path_override(module_name = "ai_rules_dart", path = "%s")\n' % path, s, flags=re.S)
+open(p, "w").write(s)
+PY
+  printf 'common --repo_env=RULES_DART_TOOLS=source\n' >>"$d/.bazelrc"
+  cat >"$d/bin/big.dart" <<'EOD'
+import 'dart:convert';
+import 'dart:isolate';
+import 'package:greeter/greeter.dart';
+Future<void> main(List<String> args) async {
+  final n = await Isolate.run(() => List.generate(200000, (i) => i * i % 7).fold<int>(0, (a, b) => a + b));
+  final m = RegExp(r'(\w+), (\w+)!').firstMatch(greet('isolates'))!;
+  var asserts = false;
+  assert(asserts = true);
+  try { throw StateError('x'); } catch (e, st) { print('caught $e, ${st.toString().isNotEmpty}'); }
+  print(jsonEncode({'sum': n, 'groups': [m[1], m[2]], 'asserts': asserts, 'args': args}));
+}
+EOD
+  printf 'dart_binary(name = "big", main = "bin/big.dart", deps = [":greeter"])\n' >>"$d/BUILD.bazel"
+}
+winexe() { # Windows: an exe through `dart compile exe` (A, main) or gen_snapshot plus the PE section writer in the wrapper (B)
+  . "$W/ids"; local v R d m
+  wsx "$W/xa" "$BASE"; wsx "$W/xb" "$HEAD"; grep -n override "$W/xa/MODULE.bazel" "$W/xb/MODULE.bazel"
+  for v in b a; do (cd "$W/x$v" && full "winexe-fill-$v" bazel build //... --profile="$(nat "$OUT/winexe-fill-$v.gz")") || bad "winexe fill $v"
+    python3 - "$OUT/winexe-fill-$v.gz" <<'PY'
+import gzip, json, sys, collections
+ev = json.load(gzip.open(sys.argv[1]))["traceEvents"]; c = collections.defaultdict(list)
+for e in ev:
+    if e.get("ph") == "X" and e.get("cat") == "action processing" and e["name"].startswith("Compiling Dart"):
+        c[" ".join(e["name"].split()[:4])].append(e["dur"] / 1e6)
+for k, x in sorted(c.items()): print(f"   {k}: {len(x)} actions, {sum(x):.2f} s, max {max(x):.2f} s")
+PY
+  done
+  apart "$W/xa" "$W/xb"
+  cat >"$W/xedit.sh" <<'E'
+f="$1/lib/greeter.dart"; if grep -q Hello "$f"; then echo "String greet(String name) => 'Hi, \$name!';" >"$f"; else echo "String greet(String name) => 'Hello, \$name!';" >"$f"; fi
+E
+  ab --name "Windows: body edit, then the exe dart_binary (fastbuild); A dart compile exe (main), B gen_snapshot + PE section in the wrapper" --pairs 12 --warmup 1 \
+    --prep-a "bash $W/xedit.sh $W/xa" --prep-b "bash $W/xedit.sh $W/xb" --a "cd $W/xa && bazel build //:app" --b "cd $W/xb && bazel build //:app"
+  ab --name "Windows: body edit, then the exe dart_binary in -c opt; A dart compile exe (main), B gen_snapshot + PE section" --pairs 6 --warmup 1 \
+    --prep-a "bash $W/xedit.sh $W/xa" --prep-b "bash $W/xedit.sh $W/xb" --a "cd $W/xa && bazel build -c opt //:app" --b "cd $W/xb && bazel build -c opt //:app"
+  # the same behaviour: both programs in three compilation modes, started directly; the tests
+  for v in a b; do d="$W/x$v"; mkdir -p "$SCR/xr-$v"
+    for m in fastbuild opt dbg; do
+      (cd "$d" && full "winexe-build-$v-$m" bazel build -c $m //:app //:big) || { bad "winexe build $v $m"; continue; }
+      (cd "$d" && for p in app big; do echo "== $p $m"; ./bazel-bin/$p.exe one two; echo "exit $?"; done) >"$SCR/xr-$v/$m.txt" 2>&1 || bad "winexe run $v $m"
+      (cd "$d" && ls -l bazel-bin/app.exe bazel-bin/big.exe) | tee -a "$OUT/winexe-sizes.txt"
+      cp "$d/bazel-bin/big.exe" "$SCR/big-$v-$m.exe"
+    done
+    cat "$SCR/xr-$v/dbg.txt"
+    (cd "$d" && full "winexe-test-$v" bazel test //... --test_output=errors) && say "winexe tests $v: green" || bad "winexe tests $v"
+  done
+  same "$SCR/xr-a" "$SCR/xr-b" "what app.exe and big.exe print in fastbuild, opt and dbg (started directly)"
+  # the writer itself: B's writer on A's snapshot section and the SDK's runtime must give dart compile exe's file byte for byte
+  local sdk; sdk=$(dirname "$(dirname "$(find "$W/xb.ob/external" -maxdepth 4 -name dart.exe -path '*/bin/*' | head -1)")"); say "SDK: $sdk"
+  mkdir -p "$SCR/pe"
+  printf "import 'dart:io';\nimport '%s' as s;\nvoid main(List<String> a) => s.writeAppAotPeExe(dartaotruntime: File(a[0]), snapshotElf: File(a[1]), output: File(a[2]));\n" \
+    "file:///$(nat "$HEAD")/rules_dart/dart/private/tools/app_jit_snapshot.dart" >"$SCR/pe/pecheck.dart"
+  for m in fastbuild opt dbg; do
+    python3 "$HEAD/.optlab/pe.py" extract "$SCR/big-a-$m.exe" "$SCR/pe/snap-$m.elf" || { bad "no snapshot section in A's $m exe"; continue; }
+    "$sdk/bin/dart.exe" "$(nat "$SCR/pe/pecheck.dart")" "$(nat "$sdk/bin/dartaotruntime.exe")" "$(nat "$SCR/pe/snap-$m.elf")" "$(nat "$SCR/pe/out-$m.exe")" || { bad "the writer failed ($m)"; continue; }
+    if cmp "$SCR/big-a-$m.exe" "$SCR/pe/out-$m.exe"; then say "PE writer, $m: B's writer on dart compile exe's snapshot = dart compile exe's file, byte for byte ($(stat -c %s "$SCR/pe/out-$m.exe") B)"; else bad "PE writer $m: bytes differ"; python3 "$HEAD/.optlab/pe.py" show "$SCR/big-a-$m.exe"; python3 "$HEAD/.optlab/pe.py" show "$SCR/pe/out-$m.exe"; fi
+  done
+  python3 "$HEAD/.optlab/pe.py" show "$SCR/big-a-opt.exe"; python3 "$HEAD/.optlab/pe.py" show "$SCR/big-b-opt.exe"
+  python3 "$HEAD/.optlab/pe.py" rest "$SCR/big-a-opt.exe" "$SCR/big-b-opt.exe" && say "A's and B's exe: same headers and runtime sections; only the snapshot differs" || bad "A's and B's exe differ outside the snapshot"
+  for v in a b; do (cd "$W/x$v" && bazel shutdown); done
+}
 flutter_linux() { flutter_flow linux; }
 flutter_windows() { flutter_flow windows; }
 smoke_() { python3 -m py_compile "$P"; bash -n "$HEAD/.optlab/run.sh"; platform; }
@@ -222,5 +293,6 @@ case "$MODE" in
   windows-dart) section dart dart_flow; section links links ;;
   windows-flutter) section flutter flutter_windows ;;
   windows-aot) section winaot winaot ;;
+  windows-exe) section winexe winexe ;;
 esac
 finish
