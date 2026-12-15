@@ -59,6 +59,18 @@ Future<void> main(List<String> args) async {
     File(src).copySync(dst);
   }
 
+  // Process links: files a debug bundle does not copy, because they do not
+  // change with the app's code. Each becomes an absolute link to the file the
+  // input resolves to, so neither a copy nor a new digest is made per edit.
+  final List<dynamic> links = (config['links'] as List<dynamic>?) ?? [];
+  for (final link in links) {
+    final src = link['src'] as String;
+    final dst = '$outputDir/${link['dst']}';
+    final Directory dstDir = File(dst).parent;
+    if (!dstDir.existsSync()) dstDir.createSync(recursive: true);
+    _linkOrCopy(File(src), dst);
+  }
+
   // Process directory copies.
   final List<dynamic> copyDirs = (config['copy_dirs'] as List<dynamic>?) ?? [];
   for (final copy in copyDirs) {
@@ -67,7 +79,12 @@ Future<void> main(List<String> args) async {
     final List<String> exclude = ((copy['exclude'] as List<dynamic>?) ?? [])
         .cast<String>()
         .toList();
-    _copyDirectory(Directory(src), Directory(dst), exclude);
+    _copyDirectory(
+      Directory(src),
+      Directory(dst),
+      exclude,
+      link: (copy['link'] as bool?) ?? false,
+    );
   }
 
   // Process extracts: lift one file out of a copied tree to a path the build
@@ -115,7 +132,22 @@ Future<void> main(List<String> args) async {
   }
 }
 
-void _copyDirectory(Directory src, Directory dst, List<String> exclude) {
+/// An absolute link at [dst] to the file [src] resolves to; a copy where no
+/// link can be made (Windows without the right to make one).
+void _linkOrCopy(File src, String dst) {
+  try {
+    Link(dst).createSync(src.resolveSymbolicLinksSync());
+  } on FileSystemException {
+    src.copySync(dst);
+  }
+}
+
+void _copyDirectory(
+  Directory src,
+  Directory dst,
+  List<String> exclude, {
+  bool link = false,
+}) {
   dst.createSync(recursive: true);
   final List<FileSystemEntity> entities = src.listSync(recursive: false)
     ..sort((a, b) => a.path.compareTo(b.path));
@@ -124,9 +156,13 @@ void _copyDirectory(Directory src, Directory dst, List<String> exclude) {
     if (_excluded(name, exclude)) continue;
     final dstPath = '${dst.path}/$name';
     if (entity is File) {
-      entity.copySync(dstPath);
+      if (link) {
+        _linkOrCopy(entity, dstPath);
+      } else {
+        entity.copySync(dstPath);
+      }
     } else if (entity is Directory) {
-      _copyDirectory(entity, Directory(dstPath), exclude);
+      _copyDirectory(entity, Directory(dstPath), exclude, link: link);
     } else if (entity is Link) {
       Link(dstPath).createSync(entity.targetSync());
     }

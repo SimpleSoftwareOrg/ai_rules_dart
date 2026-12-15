@@ -22,7 +22,7 @@ output directory:
 
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
-load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_exec_dart_vm", "resolve_flutter_sdk_info")
+load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_exec_dart_vm", "resolve_flutter_sdk_info", "split_debug_bundle_links")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir")
 
 visibility(["//flutter/..."])
@@ -464,13 +464,15 @@ def _flutter_windows_bundle_impl(ctx):
     runner_binary = _find_runner_binary(ctx)
 
     copies.append({"src": runner_binary.path, "dst": app_name + ".exe"})
+    copies, links = split_debug_bundle_links(copies, is_debug, [f.path for f in engine_runtime_files] + [icu_data.path])
 
     config = {
         "output_dir": bundle_dir.path,
         "copies": copies,
+        "links": links,
         # The code assets' DLLs too (untested on Windows here).
         "copy_dirs": [
-            {"src": flutter_assets.path, "dst": "data/flutter_assets"},
+            {"src": flutter_assets.path, "dst": "data/flutter_assets", "link": is_debug},
         ] + [{"src": d.path, "dst": "."} for d in code_asset_dirs],
     }
 

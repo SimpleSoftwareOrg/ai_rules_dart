@@ -28,6 +28,7 @@ load(
     "make_desktop_bundle_artifacts",
     "make_desktop_bundle_libs",
     "resolve_exec_dart_vm",
+    "split_debug_bundle_links",
 )
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
 load(
@@ -209,12 +210,14 @@ def _linux_integration_test_bundle(ctx, setup, kernel_dill, aot_output, assets, 
         ),
     )
     copies.append({"src": runner.binary.path, "dst": binary_name})
+    copies, links = split_debug_bundle_links(copies, setup.is_debug, [f.path for f in runner.engine_files] + [setup.sdk.icu_data.path])
 
     bundle_config = {
         "output_dir": bundle_dir.path,
         "copies": copies,
+        "links": links,
         "copy_dirs": [
-            {"src": assets.path, "dst": "data/flutter_assets"},
+            {"src": assets.path, "dst": "data/flutter_assets", "link": setup.is_debug},
         ] + [{"src": d.path, "dst": "lib"} for d in code_asset_dirs],
     }
     bundle_config_file = ctx.actions.declare_file(ctx.label.name + "_linux_bundle_config.json")

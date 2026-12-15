@@ -628,6 +628,28 @@ def compute_desktop_bundle_copies(artifacts, libs):
 
     return copies
 
+def split_debug_bundle_links(copies, is_debug, link_srcs):
+    """In a debug bundle, the files that do not change with the app's code become links.
+
+    A debug edit reruns the bundle action for the new `kernel_blob.bin`, which
+    used to copy the engine library and `icudtl.dat` again and let Bazel hash
+    the copies again. The bundler links them to the files they come from
+    instead (`links` of its config). Release and profile bundles, which are
+    shipped, keep copies.
+
+    Args:
+        copies: The list from `compute_desktop_bundle_copies`.
+        is_debug: Whether the bundle is a debug one.
+        link_srcs: The source paths to link instead of copy.
+
+    Returns:
+        A tuple `(copies, links)`, both lists of {"src": ..., "dst": ...}.
+    """
+    if not is_debug:
+        return copies, []
+    srcs = {p: True for p in link_srcs}
+    return [c for c in copies if c["src"] not in srcs], [c for c in copies if c["src"] in srcs]
+
 # Android ABIs with AOT cross-compilation support. Single source of truth
 # mapping each ABI to the Bazel platform Android rules transition to and the
 # ELF e_machine value native libraries packaged for that ABI must carry.
