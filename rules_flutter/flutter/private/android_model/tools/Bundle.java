@@ -73,27 +73,27 @@ final class Bundle {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--uncompressed-native-libs", "--unsigned", "--no-store-archive"));
     Path out = Paths.get(a.one("--out")).toAbsolutePath();
     Path work = Files.createTempDirectory(out.getParent(), "bundle");
-    List<Apk.ZipIn> open = new ArrayList<>();
+    List<ZipArchive.ZipIn> open = new ArrayList<>();
     try {
       Path module = work.resolve("base.zip");
       try (Apk.ZipWriter z = new Apk.ZipWriter(module)) {
-        Apk.ZipIn res = new Apk.ZipIn(Paths.get(a.one("--resources")));
+        ZipArchive.ZipIn res = new ZipArchive.ZipIn(Paths.get(a.one("--resources")));
         open.add(res);
-        for (Apk.Entry e : res.entries) {
+        for (ZipArchive.Entry e : res.entries) {
           if (e.name.endsWith("/")) continue;
           z.copy(res, e, e.name.equals("AndroidManifest.xml") ? "manifest/AndroidManifest.xml" : e.name, 1);
         }
         int dex = 0;
         for (String d : a.all("--dex")) {
-          Apk.ZipIn in = new Apk.ZipIn(Paths.get(d));
+          ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(d));
           open.add(in);
-          List<Apk.Entry> es = new ArrayList<>(in.entries);
+          List<ZipArchive.Entry> es = new ArrayList<>(in.entries);
           es.removeIf(e -> !e.name.endsWith(".dex"));
           es.sort((x, y) -> {
             int c = Integer.compare(x.name.length(), y.name.length());
             return c != 0 ? c : x.name.compareTo(y.name);
           });
-          for (Apk.Entry e : es) {
+          for (ZipArchive.Entry e : es) {
             dex++;
             z.copy(in, e, dex == 1 ? "dex/classes.dex" : "dex/classes" + dex + ".dex", 1);
           }
@@ -117,9 +117,9 @@ final class Bundle {
         }
         for (Map.Entry<String, Path> n : natives.entrySet()) z.store(n.getKey(), n.getValue(), 1);
         for (String part : a.all("--zip")) {
-          Apk.ZipIn in = new Apk.ZipIn(Paths.get(part));
+          ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(part));
           open.add(in);
-          for (Apk.Entry e : in.entries) {
+          for (ZipArchive.Entry e : in.entries) {
             if (e.name.endsWith("/") || z.has(e.name)) continue;
             boolean lib = e.name.startsWith("lib/") && e.name.endsWith(".so");
             if (lib && jniExcludes.matches(e.name)) continue;
@@ -153,10 +153,11 @@ final class Bundle {
           .setOptimizations(optimizations)
           .build();
       Path unsigned = work.resolve("unsigned.aab");
+      Path stored = work.resolve("stored.aab");
       BuildBundleCommand.Builder command = BuildBundleCommand.builder()
-          .setUncompressedBundle(false)
+          .setUncompressedBundle(true)
           .setBundleConfig(config)
-          .setOutputPath(unsigned)
+          .setOutputPath(stored)
           .setModulesPaths(ImmutableList.of(module));
       for (String spec : a.all("--metadata")) {
         int eq = spec.indexOf('=');
@@ -168,9 +169,9 @@ final class Bundle {
       // Native debug symbols, as AGP's bundle task adds them: <abi>/<library>.sym (or .dbg).
       java.util.Set<String> symbols = new java.util.TreeSet<>();
       for (String zip : a.all("--symbols")) {
-        Apk.ZipIn in = new Apk.ZipIn(Paths.get(zip));
+        ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(zip));
         open.add(in);
-        for (Apk.Entry e : in.entries) {
+        for (ZipArchive.Entry e : in.entries) {
           if (e.name.endsWith("/") || !symbols.add(e.name)) continue;
           Path file = work.resolve("symbols").resolve(e.name);
           Files.createDirectories(file.getParent());
@@ -179,6 +180,8 @@ final class Bundle {
         }
       }
       command.build().execute();
+      deflate(stored, unsigned);
+      Files.deleteIfExists(stored);
 
       if (a.has("--unsigned")) {
         // Signed outside the build (see Sign.java).
@@ -198,8 +201,18 @@ final class Bundle {
       }
       return 0;
     } finally {
-      for (Apk.ZipIn in : open) in.close();
+      for (ZipArchive.ZipIn in : open) in.close();
       Release.deleteTree(work);
     }
+  }
+
+  /**
+   * bundletool's stored bundle (`--uncompressed`) with every entry deflated as bundletool's own writer
+   * deflates it (java.util.zip.ZipOutputStream at the default level, data descriptors, UTF-8 flag),
+   * the entries compressed in parallel and written in their order: the same bytes as bundletool writes
+   * when it compresses, in a fraction of the time (it deflates ~100 MB of libraries and symbols on one thread).
+   */
+  static void deflate(Path stored, Path out) throws IOException {
+    BundleDeflate.deflate(stored, out);
   }
 }

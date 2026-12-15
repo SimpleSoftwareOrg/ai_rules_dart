@@ -43,7 +43,7 @@ load(
     "rdf_zip_part",
 )
 
-_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "Bundle.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NoCompress.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java"]
+_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "Bundle.java", "BundleDeflate.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NoCompress.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java", "ZipArchive.java"]
 
 # ABIs the Dart side can build native code for (the AOT library of a profile or release build, FFI
 # libraries, code assets).
