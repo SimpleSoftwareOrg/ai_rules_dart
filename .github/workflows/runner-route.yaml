@@ -118,22 +118,37 @@ jobs:
           }
           # Does a job of another run hold the Mac mini, or wait for it? Only the workflows that
           # call this one can. An API error counts as free: the job then waits, as it always did.
+          # For a Full run (flutter-full.yaml, dart-full.yaml) another Full run is no reason to go
+          # hosted: its macOS jobs take minutes on the warm Mac and much longer cold on hosted macOS
+          # (2026-12-15, the last 24 h: dart-full's test-macos 2 min there, 34 to 42 min hosted;
+          # flutter-full's 6 core legs about 22 job-minutes there, 140 to 190 hosted), and on each
+          # push to main the two routed at once and one of them went hosted. So a Full run waits
+          # behind other Full runs, up to MAX_QUEUED of their macOS jobs not yet done (about two
+          # runs); an agent run, which holds the Mac for as long as it works, still sends it hosted.
           mac_busy() {
-            local wf status id
+            local wf status id caller="${WORKFLOW_REF%%@*}" full=false waiting=0 n
+            case "$caller" in */.github/workflows/flutter-full.yaml | */.github/workflows/dart-full.yaml) full=true ;; esac
             for wf in agent-run.yaml flutter-full.yaml dart-full.yaml; do
               # `pending`: a run says so as soon as one of its jobs waits for a concurrency group, whatever the others do.
               for status in in_progress queued pending; do
                 for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?status=$status&per_page=30" \
                   --jq '.workflow_runs[].id' 2>/dev/null | grep -E '^[0-9]+$'); do
                   [ "$id" = "$GITHUB_RUN_ID" ] && continue
-                  if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq \
-                    'any(.jobs[]; .status != "completed" and (.labels | index("ai-rules-mac")))' 2>/dev/null)" = true ]; then
-                    echo "the Mac mini is taken by run $id ($wf)"
+                  n="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq \
+                    '[.jobs[] | select(.status != "completed" and (.labels | index("ai-rules-mac")))] | length' 2>/dev/null)"
+                  [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] || continue
+                  if [ "$full" = true ] && [ "$wf" != agent-run.yaml ]; then
+                    waiting=$((waiting + n))
+                    [ "$waiting" -lt "${MAX_QUEUED:-12}" ] && continue
+                    echo "the Mac mini has $waiting macOS jobs of other Full runs to do (up to run $id)"
                     return 0
                   fi
+                  echo "the Mac mini is taken by run $id ($wf)"
+                  return 0
                 done
               done
             done
+            [ "$waiting" -eq 0 ] || echo "the Mac mini has $waiting macOS jobs of other Full runs to do: this run waits behind them"
             return 1
           }
           if [ "$MACOS" != true ]; then
