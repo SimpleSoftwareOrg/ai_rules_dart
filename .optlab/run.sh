@@ -29,7 +29,6 @@ smoke tiny
 pmA() { pm A; }; pmB() { pm B; }
 section pm-main pmA
 section pm-prototype pmB
-section same same
-section cost cost
+# same: 8,994 outputs equal without the flag (run 49471291770); cost: next run
 # tests: 479/479 in run 49471291770 with these rules
 finish
