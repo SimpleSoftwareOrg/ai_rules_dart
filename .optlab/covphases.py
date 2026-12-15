@@ -5,7 +5,7 @@ covphases.py TITLE FILE..."""
 import os, statistics as st, sys, collections
 def say(t): print(t, flush=True); open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(t + "\n")
 title, files = sys.argv[1], sys.argv[2:]
-order = ["vm_started", "uri_seen", "connected", "suite_done", "collected", "lcov_written"]
+order = ["vm_started", "uri_seen", "connected", "source_report", "collected", "suite_done", "lcov_written"]
 say(f"\n### {title}: ms after the runner's main, median over runs\n\n| variant | runs | " + " | ".join(order) + " |\n|---|---|" + "---|" * len(order))
 by = collections.defaultdict(list)
 for f in files:
