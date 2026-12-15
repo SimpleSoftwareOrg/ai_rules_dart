@@ -27,6 +27,11 @@ var partRe = regexp.MustCompile(`^\s*part\s+['"](.+?)['"]`)
 // library, not a file, and does not match.
 var partOfRe = regexp.MustCompile(`^\s*part\s+of\s+['"](.+?)['"]`)
 
+// mainRe matches the start of a top-level `main` function: at the start of a
+// line, after a return type or none (`void main(`, `Future<void> main(`,
+// `main(`).
+var mainRe = regexp.MustCompile(`^(?:[A-Za-z_][\w<>?,\[\] ]*\s)?main\s*\(`)
+
 // condLineRe detects continuation lines: indented "if (" clauses.
 var condLineRe = regexp.MustCompile(`^\s+if\s*\(`)
 
@@ -72,6 +77,7 @@ type dartDirectives struct {
 	Imports []DartImport // imports and exports, with every conditional alternate
 	Parts   []string     // URIs of its `part` directives
 	PartOf  string       // URI of its `part of '<uri>'` directive, "" when it has none
+	HasMain bool         // it declares a top-level main()
 }
 
 // parseDartDirectives reads a Dart file once for its imports, exports, parts
@@ -85,9 +91,14 @@ func parseDartDirectives(path string) (dartDirectives, error) {
 	var imports []DartImport
 	var parts []string
 	partOf := ""
+	hasMain := false
 
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
+		if !hasMain && strings.Contains(line, "main") && mainRe.MatchString(line) {
+			hasMain = true
+			continue
+		}
 		if po := partOfRe.FindStringSubmatch(line); po != nil {
 			partOf = po[1]
 			continue
@@ -116,7 +127,7 @@ func parseDartDirectives(path string) (dartDirectives, error) {
 			}
 		}
 	}
-	return dartDirectives{Imports: imports, Parts: parts, PartOf: partOf}, nil
+	return dartDirectives{Imports: imports, Parts: parts, PartOf: partOf, HasMain: hasMain}, nil
 }
 
 // ParsePubspecName reads pubspec.yaml in dir and returns the package name,

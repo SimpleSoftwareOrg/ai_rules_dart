@@ -30,13 +30,52 @@ func (d *dartLang) GenerateRules(args language.GenerateArgs) language.GenerateRe
 func (d *dartLang) generateDartRules(args language.GenerateArgs) language.GenerateResult {
 	if res, ok := d.generateCodegenPackage(args); ok {
 		warnSplitIgnored(args)
-		return withRules(res, retireSplit(args, true, res.Gen))
+		return withRules(res, retireSplit(args, retireToCodegen, res.Gen))
 	}
 	if res, ok := generateSplitPackage(args); ok {
 		return res
 	}
-	retired := retireSplit(args, false, nil)
+	if res, ok := generateWholePackage(args); ok {
+		return withRules(res, retireSplit(args, retireToPackage, res.Gen))
+	}
+	retired := retireSplit(args, retireToDirectories, nil)
 	return withRules(generateDirectoryRules(args), retired)
+}
+
+// generateWholePackage writes the rules of a Dart package without code
+// generation as generateCodegenPackage does with it: all of them in the BUILD
+// file beside its pubspec.yaml, none in the directories below. A Dart package
+// is the unit of `package:` URIs: a dart_library of a directory below lib/
+// cannot be reached by one, and a file outside lib/ is never a library.
+//
+// It returns false for a directory with no pubspec.yaml at or above it, and
+// where `# gazelle:dart_per_directory` applies: those get the per-directory
+// rules.
+func generateWholePackage(args language.GenerateArgs) (language.GenerateResult, bool) {
+	if perDirectory(args.Config) {
+		return language.GenerateResult{}, false
+	}
+	root, ok := dartPackageRoot(args.Config.RepoRoot, args.Rel)
+	if !ok {
+		return language.GenerateResult{}, false
+	}
+	if args.Rel != root {
+		// The package's BUILD file holds the rules of this directory's
+		// files, or they get none (web/, and directories Dart has no
+		// convention for). A BUILD file here is left as it is; the
+		// package's directory names it (warnSplitDirs).
+		return language.GenerateResult{}, true
+	}
+	return packageRules(args, nil), true
+}
+
+// perDirectory reports whether `# gazelle:dart_per_directory` applies.
+func perDirectory(c *config.Config) bool {
+	if c.Exts == nil {
+		return false
+	}
+	on, _ := c.Exts[perDirectoryDirective].(bool)
+	return on
 }
 
 // withRules adds the rules of b to a.
@@ -55,13 +94,18 @@ func generateDirectoryRules(args language.GenerateArgs) language.GenerateResult 
 
 	warnOnPackageNameOverlap(args)
 
-	// Classify files by conventional directory.
+	// Classify files by conventional directory, relative to the Dart
+	// package's root when there is one.
+	sub := args.Rel
+	if root, ok := dartPackageRoot(args.Config.RepoRoot, args.Rel); ok && root != "" {
+		sub = strings.TrimPrefix(strings.TrimPrefix(args.Rel, root), "/")
+	}
 	var libFiles, binFiles, testFiles []DartFileInfo
 	for _, f := range dartFiles {
 		switch {
-		case isInDir(args.Rel, "test") || strings.HasSuffix(f.Path, "_test.dart"):
+		case isInDir(sub, "test") || strings.HasSuffix(f.Path, "_test.dart"):
 			testFiles = append(testFiles, f)
-		case isInDir(args.Rel, "bin"):
+		case isInDir(sub, "bin"):
 			binFiles = append(binFiles, f)
 		default:
 			libFiles = append(libFiles, f)

@@ -5,6 +5,7 @@ load("//:defs.bzl", "my_binary", "my_library", "my_test")
 # gazelle:map_kind dart_binary my_binary //:defs.bzl
 # gazelle:map_kind dart_test my_test //:defs.bzl
 # gazelle:dart_split_limit off
+# gazelle:dart_per_directory
 
 dart_package_metadata(
     name = "app_package",

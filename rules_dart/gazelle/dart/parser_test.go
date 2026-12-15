@@ -140,3 +140,27 @@ import 'package:native_helpers/helpers.dart'
 		})
 	}
 }
+
+func TestHasMain(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		want bool
+	}{
+		{"void main() {}", true},
+		{"main() => print(1);", true},
+		{"Future<void> main(List<String> args) async {}", true},
+		{"void main(List<String> args) {}\n", true},
+		{"import 'a.dart';\n\nvoid run() {}\n", false},
+		{"class A {\n  void main() {}\n}\n", false},
+		{"void domain() {}", false},
+		{"// main() is in bin/\nint x = 1;", false},
+	} {
+		d, err := parseDartDirectives(writeTempDart(t, tc.src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.HasMain != tc.want {
+			t.Errorf("%q: HasMain = %v, want %v", tc.src, d.HasMain, tc.want)
+		}
+	}
+}

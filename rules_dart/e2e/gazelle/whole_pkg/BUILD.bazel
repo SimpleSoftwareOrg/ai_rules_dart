@@ -1,0 +1,38 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
+# gazelle:dart_build_runner off
+
+dart_library(
+    name = "whole_pkg",
+    package_name = "whole_pkg",
+    srcs = [
+        "lib/a.dart",
+        "lib/src/models/b.dart",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+dart_binary(
+    name = "main",
+    main = "bin/main.dart",
+    deps = [":whole_pkg"],
+)
+
+dart_binary(
+    name = "example/example",
+    main = "example/example.dart",
+    deps = [":whole_pkg"],
+)
+
+dart_test(
+    name = "sub/c_test",
+    srcs = ["test/expect.dart"],
+    main = "test/sub/c_test.dart",
+    deps = [":whole_pkg"],
+)
+
+dart_binary(
+    name = "tool/gen",
+    srcs = ["tool/src/args.dart"],
+    main = "tool/gen.dart",
+)

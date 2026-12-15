@@ -480,16 +480,68 @@ Run Gazelle to generate or update BUILD files:
 bazel run //:gazelle
 ```
 
-Gazelle will scan `lib/`, `bin/`, and `test/` directories, emitting
-`dart_library`, `dart_binary`, and `dart_test` targets respectively. It
-resolves `import` statements to determine `deps`, including support for
-`show` and `deferred` import modifiers.
+In Dart the package is the unit: everything under `lib/` belongs to one
+`package:` name. Gazelle writes all rules of a Dart package (the directory of a
+`pubspec.yaml`) in the BUILD file next to `pubspec.yaml`, and no BUILD file in
+the folders below it:
+
+- one `dart_library` for all of `lib/`, `lib/src/` and its folders included;
+- one `dart_binary` per file directly in `bin/`, and per file of `tool/` or
+  `example/` with a top-level `main()`;
+- one `dart_test` per `test/**/*_test.dart`, with the helpers of `test/` it
+  imports in `srcs`.
+
+`web/` and folders with no Dart convention get no rule, and a package nested in
+another (a folder with its own `pubspec.yaml`) gets its own BUILD file. Gazelle
+resolves `import` statements to determine `deps`, including support for `show`
+and `deferred` import modifiers. For a package in `app/` with `lib/app.dart`,
+`lib/src/models/user.dart`, `bin/tool.dart` and `test/models/user_test.dart`,
+`bazel run //:gazelle` writes `app/BUILD.bazel`:
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
+dart_library(
+    name = "app",
+    package_name = "app",
+    srcs = [
+        "lib/app.dart",
+        "lib/src/models/user.dart",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+dart_binary(
+    name = "tool",
+    main = "bin/tool.dart",
+    deps = [":app"],
+)
+
+dart_test(
+    name = "models/user_test",
+    main = "test/models/user_test.dart",
+    deps = [":app"],
+)
+```
+
+> **Upgrading from rules_dart before 1.0:** Gazelle wrote a BUILD file per
+> folder (`lib/BUILD.bazel`, `lib/src/models/BUILD.bazel`, `bin/BUILD.bazel`,
+> ...). Such a file makes its folder a Bazel package of its own, so the
+> package's rules cannot list its files. Gazelle does not delete these files and
+> writes nothing into them; it prints their list and the `rm` command that
+> deletes them, and the build fails until you run it and Gazelle again. To keep
+> the old layout, put `# gazelle:dart_per_directory` in the BUILD file next to
+> `pubspec.yaml`.
+
+A folder with no `pubspec.yaml` at or above it gets the rules of its own files,
+one BUILD file per folder: a `dart_library` (named after the folder, or the
+`dart_package_name` directive), a `dart_binary` per file of a `bin/` folder and
+a `dart_test` per `_test.dart` file.
 
 When the lock has `build_runner` builders, Gazelle also writes one
 `dart_build_runner` per Dart package, with the generated files its sources
 name (`part 'user.g.dart';`, `import 'foo_test.mocks.dart';`) as outputs and in
-the `srcs` of the rules that use them. It then writes all of the package's
-rules in the BUILD file next to `pubspec.yaml`. It reads the builders from the
+the `srcs` of the rules that use them, in the same BUILD file. It reads the builders from the
 pub hub, so give the hub's facts to the `gazelle` target:
 
 ```starlark
@@ -531,8 +583,14 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
 
 - **`# gazelle:dart_split_limit 2000`** — opt-in: writes the Dart package
   (the directory of a `pubspec.yaml`) as several `dart_library` modules of at
-  most that many files, instead of one library per directory. `off` or `0` is
-  the default and changes nothing. See [Splitting a big package](#splitting-a-big-package).
+  most that many files, instead of one library for all of `lib/`. `off` or `0`
+  is the default and changes nothing. See [Splitting a big package](#splitting-a-big-package).
+
+- **`# gazelle:dart_per_directory`** — writes a BUILD file per folder of a Dart
+  package, the layout before rules_dart 1.0, for the directory and below,
+  instead of all the package's rules next to `pubspec.yaml`. A library of a
+  folder below `lib/` fails at analysis: its files cannot be reached by a
+  `package:` URI. `false` switches it off again.
 
 - **`# gazelle:resolve dart foo //third_party:foo`** — overrides
   automatic dependency resolution for a Dart package (the `foo` of
@@ -543,8 +601,8 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
 > **Before you switch it on:**
 >
 > - A directory below the package that already has a BUILD file of its own (the
->   per-directory rules Gazelle writes without the split) is left out of the
->   split, and its files stay owned by that BUILD file. Delete those BUILD files
+>   per-directory rules of rules_dart before 1.0, or `dart_per_directory`) is
+>   left out of the split, and its files stay owned by that BUILD file. Delete those BUILD files
 >   (`lib/**/BUILD.bazel`, `bin/`, `test/`) first, then run Gazelle. Gazelle logs
 >   each directory it skips.
 > - If the package's own BUILD file has a `dart_library` with the package's name
@@ -632,10 +690,9 @@ rules you have to correct or move yourself.
 
 #### pubspec.yaml auto-detection
 
-If a `pubspec.yaml` file is present in the same directory as a `lib/`
-folder, Gazelle reads the `name` field and uses it as both the target name
-and `package_name` for the generated `dart_library`. This means most
-projects need no directives at all.
+Gazelle reads the `name` field of a package's `pubspec.yaml` and uses it as
+both the target name and `package_name` of the package's `dart_library`. This
+means most projects need no directives at all.
 
 #### Analysis options
 

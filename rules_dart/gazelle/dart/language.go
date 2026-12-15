@@ -7,6 +7,7 @@ package dart
 
 import (
 	"flag"
+	"log"
 	"strings"
 
 	"github.com/bazelbuild/bazel-gazelle/config"
@@ -50,7 +51,28 @@ func (*dartLang) KnownDirectives() []string {
 		pubDepsRepoDirective,
 		buildRunnerDirective,
 		splitLimitDirective,
+		perDirectoryDirective,
 	}
+}
+
+// `# gazelle:dart_per_directory` writes a BUILD file per directory of a Dart
+// package, the layout before rules_dart 1.0, instead of the package's rules in
+// the BUILD file beside its pubspec.yaml (generateWholePackage). `false` or
+// `off` switches it off again below.
+const perDirectoryDirective = "dart_per_directory"
+
+// parsePerDirectory reads the directive's value: none, true or on switch the
+// mode on, false or off switch it off.
+func parsePerDirectory(value, rel string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "true", "on":
+		return true
+	case "false", "off":
+		return false
+	}
+	log.Printf("dart: %s: # gazelle:%s %q: expected no value, true or false; taken as true",
+		rootLabel(rel), perDirectoryDirective, value)
+	return true
 }
 
 func (*dartLang) Configure(c *config.Config, rel string, f *rule.File) {
@@ -72,6 +94,11 @@ func (*dartLang) Configure(c *config.Config, rel string, f *rule.File) {
 				c.Exts = make(map[string]interface{})
 			}
 			c.Exts[pubDepsRepoDirective] = strings.TrimSpace(d.Value)
+		case perDirectoryDirective:
+			if c.Exts == nil {
+				c.Exts = make(map[string]interface{})
+			}
+			c.Exts[perDirectoryDirective] = parsePerDirectory(d.Value, rel)
 		case splitLimitDirective:
 			if c.Exts == nil {
 				c.Exts = make(map[string]interface{})
