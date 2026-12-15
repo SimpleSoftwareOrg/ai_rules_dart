@@ -39,14 +39,14 @@ def bz(ws, *a):
 def session(ws, rounds, phasefile, name):
     flags = os.environ.get("FLAGS", "").split()
     layers = len(glob.glob(f"{ws}/l*")); mid = layers // 2; walls = collections.defaultdict(list); rows = []
-    kinds = ["leaf-body", "mid-body", "mid-comment", "low-api"]
+    kinds = os.environ.get("KINDS", "leaf-body mid-body mid-comment low-api").split()
     for i in range(rounds):
         k = kinds[i % len(kinds)]
         f = {"leaf-body": f"{ws}/l{layers - 1}/p{layers - 1}_0/lib/x.dart", "mid-body": f"{ws}/l{mid}/p{mid}_3/lib/x.dart",
-             "mid-comment": f"{ws}/l{mid}/p{mid}_5/lib/x.dart", "low-api": f"{ws}/l0/p0_1/lib/x.dart"}[k]
+             "mid-comment": f"{ws}/l{mid}/p{mid}_5/lib/x.dart", "low-api": f"{ws}/l0/p0_1/lib/x.dart", "mid-api": f"{ws}/l{mid}/p{mid}_7/lib/x.dart"}[k]
         t0 = open(f).read().split("\n// optlab\n")[0]
         add = {"leaf-body": f"int optlab() {{ return {i}; }}\n", "mid-body": f"int optlab() {{ return {i}; }}\n",
-               "mid-comment": f"// comment {i}\n", "low-api": f"int optlab{i}() => 1;\n"}[k]
+               "mid-comment": f"// comment {i}\n", "low-api": f"int optlab{i}() => 1;\n", "mid-api": f"int optlab{i}() => 1;\n"}[k]
         open(f, "w").write(t0 + "\n// optlab\n" + add); open(phasefile, "w").write(f"session-{i:03d}-{k}")
         t = time.perf_counter(); r = bz(ws, "build", "--noshow_progress", *flags, "//..."); w = time.perf_counter() - t
         pr = [l for l in r.stderr.splitlines() if "processes" in l]
