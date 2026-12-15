@@ -226,7 +226,7 @@ def _binary_output_groups(ctx, result):
       `OutputGroupInfo` exposing the raw compiled file and, when it exists,
       the split symbols file.
     """
-    checks = [executable_import_check(ctx, result.own.record), link_modules_check(ctx, result.compile_mode)]
+    checks = [executable_import_check(ctx, result.own.record, linked = result.linked), link_modules_check(ctx, result.compile_mode)]
     validation = depset(transitive = checks)
     if result.debug_info == None:
         return OutputGroupInfo(snapshot = depset([result.output]), _validation = validation)
@@ -473,20 +473,22 @@ def _dart_binary_impl(ctx):
     # place, so the compile action can write both.
     optional_outputs = _binary_optional_outputs(ctx, compile_mode)
 
+    code_asset_libs, linked = binary_compile(ctx, struct(
+        dart_sdk_info = dart_sdk_info,
+        toolchain_type = _binary_sdk_toolchain_type(ctx),
+        own = own,
+        own_files = own_files,
+        output = output,
+        compile_mode = compile_mode,
+        optional_outputs = optional_outputs,
+        native_assets = native_assets,
+    ))
     result = struct(
         output = output,
         compile_mode = compile_mode,
         dart_sdk_info = dart_sdk_info,
-        code_asset_libs = binary_compile(ctx, struct(
-            dart_sdk_info = dart_sdk_info,
-            toolchain_type = _binary_sdk_toolchain_type(ctx),
-            own = own,
-            own_files = own_files,
-            output = output,
-            compile_mode = compile_mode,
-            optional_outputs = optional_outputs,
-            native_assets = native_assets,
-        )),
+        code_asset_libs = code_asset_libs,
+        linked = linked,
         recorded_uses_info = optional_outputs.recorded_uses_info,
         debug_info = optional_outputs.debug_info,
         own = own,
