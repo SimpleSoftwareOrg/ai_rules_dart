@@ -355,6 +355,18 @@ def rdfDefaultDebugKeystore(File f) {
   return dir.name == '.android' || [System.getenv('ANDROID_USER_HOME'), System.getenv('ANDROID_PREFS_ROOT')].findAll { it }.any { new File(it).absolutePath == dir.absolutePath }
 }
 
+// Whether git ignores a file: true, false, or null when git cannot tell (no git, not in a repository).
+// A file that git tracks is not ignored, whatever the ignore rules say.
+def rdfGitIgnored(File f) {
+  try {
+    def proc = ['git', '-C', f.parentFile.absolutePath, 'check-ignore', '-q', f.absolutePath].execute()
+    proc.waitForProcessOutput(new StringBuilder(), new StringBuilder())
+    return proc.exitValue() == 0 ? true : (proc.exitValue() == 1 ? false : null)
+  } catch (Throwable e) {
+    return null
+  }
+}
+
 def rdfTry(Closure c, Object dflt = null) {
   try { def r = c(); return r == null ? dflt : r } catch (Throwable e) { return dflt }
 }
@@ -819,10 +831,10 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       pj.external_native_build = new TreeMap([cmake: rdfRel(cmake, roots), cmake_version: rdfTry({ a.externalNativeBuild.cmake.version }), ndk_build: rdfRel(ndkBuild, roots)].findAll { it.value != null })
     }
 
-    // The key store of the `debug` signing configuration, when a debuggable variant signs with it and
-    // it is in the workspace: the build signs debug builds with it, as Gradle does. Its alias and
-    // passwords too: Gradle's debug key has them in the clear. Never those of another configuration,
-    // which may be a release key's.
+    // The key store of the `debug` signing configuration, when a debuggable variant signs with it, it
+    // is in the workspace, git does not ignore it (other checkouts must have it) and no other signing
+    // configuration uses it (a release or upload key never enters the pin): the build signs debug builds
+    // with it, as Gradle does. Its alias and passwords too: Gradle's debug key has them in the clear.
     def debugStore = null
     if (pj.type == 'application' && (rdfVariants[p.path] ?: []).any { v ->
           rdfTry({ a.buildTypes.findByName(v.buildType)?.debuggable }, false) && rdfTry({ rdfSigningConfig(a, v)?.name }) == 'debug' }) {
@@ -831,12 +843,21 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       if (f != null) {
         f = f.toPath().toAbsolutePath().normalize().toFile()
         def rel = rdfRel(f, roots)
-        if (rel.startsWith('app:') || rel.startsWith('ws:')) {
-          debugStore = new TreeMap([store: rel, alias: rdfTry({ sc.keyAlias }), store_password: rdfTry({ sc.storePassword }), key_password: rdfTry({ sc.keyPassword })].findAll { it.value != null })
-        } else if (!rdfDefaultDebugKeystore(f)) {
-          // Printed: the pin runs Gradle with -q, which drops logger.warn.
-          println("rdf: warning: the debug key store ${f} of project ${p.path} is outside the Bazel workspace; Bazel signs debug builds with " +
-              "@rules_flutter//flutter:android_debug_keystore instead. Move it into the workspace, or set `debug_keystore` of flutter_android_app.")
+        def skip = null
+        if (!rel.startsWith('app:') && !rel.startsWith('ws:')) {
+          if (!rdfDefaultDebugKeystore(f)) skip = 'it is outside the Bazel workspace'
+        } else {
+          def shared = rdfTry({ a.signingConfigs.findAll { o -> o.name != 'debug' && o.storeFile != null && o.storeFile.toPath().toAbsolutePath().normalize() == f.toPath() }.collect { it.name }.sort() }, [])
+          def ignored = shared ? false : rdfGitIgnored(f)
+          if (shared) skip = "the signing configuration ${shared.join(', ')} uses it too, and a release or upload key never enters the pin"
+          else if (ignored == null) skip = 'git cannot tell whether it ignores it'
+          else if (ignored) skip = "git ignores it (Flutter's android/.gitignore ignores *.keystore and *.jks), so other checkouts do not have it; commit it, or set `debug_key` of flutter_android_app"
+          else debugStore = new TreeMap([store: rel, alias: rdfTry({ sc.keyAlias }), store_password: rdfTry({ sc.storePassword }), key_password: rdfTry({ sc.keyPassword })].findAll { it.value != null })
+        }
+        // Printed: the pin runs Gradle with -q, which drops logger.warn.
+        if (skip != null) {
+          println("rdf: warning: the debug key store ${f} of project ${p.path} is not recorded: ${skip}. Bazel signs debug builds with " +
+              "@rules_flutter//flutter:android_debug_keystore instead (see \"Debug key\" in docs/android-model.md).")
         }
       }
     }

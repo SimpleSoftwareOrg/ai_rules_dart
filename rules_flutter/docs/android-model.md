@@ -494,29 +494,38 @@ log.
 The key that signs a debug build (and a release whose signing configuration is the debug one) is,
 first that wins:
 
-1. `debug_keystore` of `flutter_android_app`, a JKS or PKCS12 key store, with `debug_key_alias`,
-   `debug_keystore_password` and `debug_key_password` (defaults `androiddebugkey`, `android`,
+1. `debug_key` of `flutter_android_app`: a `flutter_android_debug_key` with a JKS or PKCS12 key store,
+   `alias`, `keystore_password` and `key_password` (defaults `androiddebugkey`, `android`,
    `android`):
 
    ```starlark
+   load("@rules_flutter//flutter:android.bzl", "flutter_android_debug_key")
+
+   flutter_android_debug_key(
+       name = "debug_key",
+       keystore = "android/app/debug.keystore",
+   )
+
    flutter_android_app(
        name = "app",
        application = ":my_app",
-       debug_keystore = "android/app/debug.keystore",
+       debug_key = ":debug_key",
    )
    ```
 
-2. The key store of the Gradle file's `signingConfigs.debug { storeFile ... }`, when it is inside the
-   Bazel workspace and a debuggable variant signs with that configuration. The pin records its path,
-   alias and passwords (the debug configuration's only, never another one's), as Gradle reads them. A
-   key store outside the workspace is not recorded, and the pin warns (not for Gradle's default,
-   `~/.android/debug.keystore`).
-3. The key store `--@rules_flutter//flutter:android_debug_keystore` names (alias `androiddebugkey`,
-   passwords `android`), which one developer can set in `.bazelrc.user`:
-   `build --@rules_flutter//flutter:android_debug_keystore=//:my_debug.keystore`. It stands for
-   Gradle's `~/.android/debug.keystore`, which the build never reads, so that every machine builds the
-   same APK.
-4. Otherwise the key store of these rules, checked in to the repository:
+2. The key store of the Gradle file's `signingConfigs.debug { storeFile ... }`, when a debuggable
+   variant signs with that configuration. The pin records its path, alias and passwords (as Gradle
+   reads them) only when the store is inside the Bazel workspace, git does not ignore it, and no
+   other signing configuration (`release`, an upload key) names the same file. Otherwise the pin
+   prints a warning that names the reason and records nothing (no warning for Gradle's default,
+   `~/.android/debug.keystore`). A recorded store becomes the app's target `<name>_debug_key`.
+3. The `flutter_android_debug_key` that `--@rules_flutter//flutter:android_debug_keystore` names,
+   which one developer can set in `.bazelrc.user`:
+   `build --@rules_flutter//flutter:android_debug_keystore=//:my_debug_key`. It stands for Gradle's
+   `~/.android/debug.keystore`, which the build never reads, so that every machine builds the same
+   APK.
+4. Otherwise the key of these rules, checked in to the repository
+   (`@rules_flutter//flutter/private/android_model:debug_key`, the flag's default):
 
    | | |
    |---|---|
@@ -525,6 +534,14 @@ first that wins:
 
    Its private key is public: anybody can sign an app with it. Register it with a service only for an
    app nobody else installs.
+
+The key store must be committed: the build reads it on every machine. Flutter's template ignores key
+stores (`**/*.keystore` and `**/*.jks` in `android/.gitignore`), so add an exception for the debug
+store (`!app/debug.keystore`) or keep it elsewhere; the pin does not record a store that git ignores.
+
+A debug key's passwords are no secret: the pin writes those of `signingConfigs.debug` into
+`android_model.json`, and every debug key's are in the action graph (`bazel aquery`), the build event
+protocol and the remote cache. Never use an upload or release key as the debug key.
 
 A service that checks the app's key, such as Google Sign-In (which fails with `DEVELOPER_ERROR`, code
 10, for a key it does not know), needs the SHA-1 of the key that signs the build. Give the app a key of

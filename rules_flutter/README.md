@@ -1368,9 +1368,9 @@ code on the Dart side).
 `flutter_android_app` takes `application`, `variant` (a variant of the Gradle project: `debug`,
 `profile`, `release`, `devRelease`, ...), `abis`, `split_per_abi`, `native_built_elsewhere`, `aars`,
 `manifest_values` (manifest placeholders set in Bazel, over the pin's, for values that must not be
-pinned) and `debug_keystore` with `debug_key_alias`, `debug_keystore_password` and
-`debug_key_password` (the key that signs debug builds; by default the Gradle file's
-`signingConfigs.debug` store, see "Debug key" in [docs/android-model.md](docs/android-model.md)).
+pinned) and `debug_key` (a `flutter_android_debug_key` of `@rules_flutter//flutter:android.bzl`: the
+key that signs debug builds; by default the Gradle file's `signingConfigs.debug` store, see "Debug
+key" in [docs/android-model.md](docs/android-model.md)).
 The application id, manifests, resources, SDK levels, signing configuration, flavors and plugins are
 the Gradle project's. The version is the application's, as with `flutter build apk --build-name
 --build-number`: a CI sets it with `--@rules_flutter//flutter:build_name` and `build_number`, no new

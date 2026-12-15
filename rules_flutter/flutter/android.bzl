@@ -33,6 +33,11 @@ load(
 load("//flutter/private:flutter_drive_test.bzl", _flutter_drive_test = "flutter_drive_test")
 load("//flutter/private/android_model:extension.bzl", _android_model = "android_model")
 load("//flutter/private/android_model:pin.bzl", _flutter_android_pin = "flutter_android_pin")
+load(
+    "//flutter/private/android_model:rules.bzl",
+    _FlutterAndroidDebugKeyInfo = "FlutterAndroidDebugKeyInfo",
+    _flutter_android_debug_key = "flutter_android_debug_key",
+)
 
 visibility("public")
 
@@ -40,6 +45,11 @@ visibility("public")
 # `defs.bzl` has `flutter_android_app`; `flutter_android_pin` is the target that writes the pin file.
 android_model = _android_model
 flutter_android_pin = _flutter_android_pin
+
+# The key that signs debug builds: `flutter_android_app(debug_key = ...)` or
+# `--@rules_flutter//flutter:android_debug_keystore` (see "Debug key" in docs/android-model.md).
+flutter_android_debug_key = _flutter_android_debug_key
+FlutterAndroidDebugKeyInfo = _FlutterAndroidDebugKeyInfo
 
 # The Dart payload of an app for one Android ABI (the AOT library, the native libraries of the Dart
 # graph, `flutter_assets`). `flutter_android_app` packages it; name it directly to build or inspect

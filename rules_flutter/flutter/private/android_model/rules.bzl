@@ -48,26 +48,59 @@ def _tool(ctx, args, inputs, outputs, mnemonic, progress, worker = False):
         execution_requirements = _WORKER if worker else {},
     )
 
+FlutterAndroidDebugKeyInfo = provider(
+    doc = "The key that signs an Android debug build: a key store with the alias and passwords of its key.",
+    fields = {
+        "alias": "string: the alias of the key in the key store.",
+        "key_password": "string: the password of the key.",
+        "keystore": "File: the key store, JKS or PKCS12.",
+        "keystore_password": "string: the password of the key store.",
+    },
+)
+
+def _flutter_android_debug_key_impl(ctx):
+    return [
+        DefaultInfo(files = depset([ctx.file.keystore])),
+        FlutterAndroidDebugKeyInfo(
+            alias = ctx.attr.alias,
+            key_password = ctx.attr.key_password,
+            keystore = ctx.file.keystore,
+            keystore_password = ctx.attr.keystore_password,
+        ),
+    ]
+
+flutter_android_debug_key = rule(
+    doc = """A debug key: what `flutter_android_app(debug_key = ...)` and the flag
+    `--@rules_flutter//flutter:android_debug_keystore` name, as Gradle's `signingConfigs.debug`.
+
+    Its passwords are no secret: they are in the action graph and the build's logs, as Gradle's
+    debug key has them in the clear. Never use an upload or release key as a debug key.""",
+    implementation = _flutter_android_debug_key_impl,
+    attrs = {
+        "alias": attr.string(default = "androiddebugkey", doc = "The alias of the key in `keystore`."),
+        "key_password": attr.string(default = "android", doc = "The password of the key."),
+        "keystore": attr.label(allow_single_file = True, mandatory = True, doc = "The key store, JKS or PKCS12."),
+        "keystore_password": attr.string(default = "android", doc = "The password of the key store."),
+    },
+)
+
 # The debug key: what signs a debug build, and a release whose signing configuration is the debug one.
-# A key store of the user's (`debug_keystore`, from the app or the pin), else the one
+# `debug_key` (the app's, or the one of the pin's store), else the one
 # `--@rules_flutter//flutter:android_debug_keystore` names, which is the checked-in key of these rules
-# unless a developer sets it. Its passwords are no secret: Gradle's debug key has them in the clear.
+# unless a developer sets it.
 _DEBUG_KEY_ATTRS = {
-    "debug_key_alias": attr.string(default = "androiddebugkey", doc = "The alias of the debug key in its key store."),
-    "debug_key_password": attr.string(default = "android", doc = "The password of the debug key."),
-    "debug_keystore": attr.label(allow_single_file = True, doc = "The key store of the debug key; `_debug_keystore_flag` when unset."),
-    "debug_keystore_password": attr.string(default = "android", doc = "The password of the debug key store."),
-    "_debug_keystore_flag": attr.label(allow_single_file = True, default = "//flutter:android_debug_keystore"),
+    "debug_key": attr.label(providers = [FlutterAndroidDebugKeyInfo], doc = "A `flutter_android_debug_key`; `_debug_key_flag` when unset."),
+    "_debug_key_flag": attr.label(providers = [FlutterAndroidDebugKeyInfo], default = "//flutter:android_debug_keystore"),
 }
 
 def _add_debug_key(ctx, args):
     """Adds the debug key's arguments to `args`; returns its key store file."""
-    keystore = ctx.file.debug_keystore or ctx.file._debug_keystore_flag
-    args.add("--keystore", keystore)
-    args.add("--ks-pass", ctx.attr.debug_keystore_password)
-    args.add("--key-alias", ctx.attr.debug_key_alias)
-    args.add("--key-pass", ctx.attr.debug_key_password)
-    return keystore
+    key = (ctx.attr.debug_key or ctx.attr._debug_key_flag)[FlutterAndroidDebugKeyInfo]
+    args.add("--keystore", key.keystore)
+    args.add("--ks-pass", key.keystore_password)
+    args.add("--key-alias", key.alias)
+    args.add("--key-pass", key.key_password)
+    return key.keystore
 
 # ---------------------------------------------------------------------------------------------------
 # D8, first step: one jar (or one project's jars) to one dex archive, in a persistent worker.
@@ -1026,7 +1059,7 @@ rdf_apk = rule(
         "signing": attr.string(
             default = "debug",
             values = ["debug", "none"],
-            doc = "`debug`: signed here with the debug key (`debug_keystore`). `none`: left unsigned; a release key signs outside the build.",
+            doc = "`debug`: signed here with the debug key (`debug_key`). `none`: left unsigned; a release key signs outside the build.",
         ),
         "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
         "v1_signing": attr.string(values = ["", "true", "false"], doc = "The signing configuration's enableV1Signing; empty for AGP's default."),

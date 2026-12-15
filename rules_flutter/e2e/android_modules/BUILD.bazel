@@ -1,5 +1,5 @@
 load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app", "flutter_android_bundle_test", "flutter_android_sign_test")
-load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
+load("@rules_flutter//flutter:android.bzl", "flutter_android_debug_key", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 
 flutter_application(
@@ -40,15 +40,20 @@ flutter_android_bundle_test(
     certificate_sha256 = _PINNED_DEBUG_KEY,
 )
 
-# A key store named in Bazel wins over the pin's: a JKS store whose key has a password of its own.
+# A debug key named in Bazel wins over the pin's: a JKS store whose key has a password of its own.
+flutter_android_debug_key(
+    name = "attr_key",
+    alias = "attrkey",
+    key_password = "rdf-attr-key",
+    keystore = "keys/attr.jks",
+    keystore_password = "rdf-attr-store",
+)
+
 flutter_android_app(
     name = "app_attr_key",
     abis = ["x86_64"],
     application = ":counter",
-    debug_key_alias = "attrkey",
-    debug_key_password = "rdf-attr-key",
-    debug_keystore = "keys/attr.jks",
-    debug_keystore_password = "rdf-attr-store",
+    debug_key = ":attr_key",
 )
 
 flutter_android_apk_test(

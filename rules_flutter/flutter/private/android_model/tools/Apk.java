@@ -617,16 +617,16 @@ final class Apk {
       try {
         ks = KeyStore.getInstance(new File(keystore), storePass.toCharArray());
       } catch (java.security.KeyStoreException | IOException e) {
-        throw new IOException("cannot open the debug key store " + keystore + " with its password (debug_keystore_password): " + e.getMessage(), e);
+        throw new IOException("cannot open the debug key store " + keystore + " with its password (keystore_password of the flutter_android_debug_key): " + e.getMessage(), e);
       }
       if (!ks.containsAlias(alias)) {
-        throw new IOException("no key " + alias + " in " + keystore + " (debug_key_alias); it has " + java.util.Collections.list(ks.aliases()));
+        throw new IOException("no key " + alias + " in " + keystore + " (alias of the flutter_android_debug_key); it has " + java.util.Collections.list(ks.aliases()));
       }
       PrivateKey pk;
       try {
         pk = (PrivateKey) ks.getKey(alias, keyPass.toCharArray());
       } catch (java.security.UnrecoverableKeyException e) {
-        throw new IOException("cannot read the key " + alias + " of " + keystore + " with its password (debug_key_password)", e);
+        throw new IOException("cannot read the key " + alias + " of " + keystore + " with its password (key_password of the flutter_android_debug_key)", e);
       }
       if (pk == null) throw new IOException("no key " + alias + " in " + keystore);
       List<X509Certificate> certs = new ArrayList<>();

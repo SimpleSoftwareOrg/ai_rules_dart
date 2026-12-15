@@ -121,15 +121,14 @@ label_flag(
     visibility = ["//visibility:public"],
 )
 
-# The key store that signs Android debug builds (alias `androiddebugkey`, passwords `android`)
-# when neither `flutter_android_app(debug_keystore = ...)` nor the pin names one: by default the
-# key of these rules, whose private key is public. One developer can set their own in
-# `.bazelrc.user`:
+# The debug key (a `flutter_android_debug_key`) that signs Android debug builds when neither
+# `flutter_android_app(debug_key = ...)` nor the pin names one: by default the key of these rules,
+# whose private key is public. One developer can set their own in `.bazelrc.user`:
 #
-#   build --@rules_flutter//flutter:android_debug_keystore=//:my_debug.keystore
+#   build --@rules_flutter//flutter:android_debug_keystore=//:my_debug_key
 label_flag(
     name = "android_debug_keystore",
-    build_setting_default = "//flutter/private/android_model:debug.keystore",
+    build_setting_default = "//flutter/private/android_model:debug_key",
     visibility = ["//visibility:public"],
 )
 
@@ -182,6 +181,7 @@ bzl_library(
         "//flutter/private:flutter_drive_test",
         "//flutter/private/android_model:extension",
         "//flutter/private/android_model:pin",
+        "//flutter/private/android_model:rules",
     ],
 )
 
