@@ -21,7 +21,10 @@ so we skip the frontend_server kernel compilation step used by desktop/mobile.
 """
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "MODULAR_KERNEL_TOOLCHAINS", "collect_packages", "collect_transitive_srcs", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity", "derive_lib_root", "generate_package_config")
+load("@rules_dart//dart:utils.bzl", "collect_packages", "collect_transitive_srcs", "derive_lib_root", "generate_package_config")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "MODULAR_KERNEL_TOOLCHAINS", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity")
 load("//flutter:providers.bzl", "FlutterNativeLibraryInfo")
 load(
     "//flutter/private:app_entrypoint.bzl",

@@ -2,6 +2,14 @@ load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 
 # Apple targets from a pinned CocoaPods model: see extension.bzl.
 
+exports_files(
+    [
+        "BUILD.bazel",
+        "extension.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
 # The setting an app with a model is built under is `//flutter/settings:plugins_from_model`: it is
 # a key of every plugin package's selects, and lives in the package their other keys live in.
 
@@ -75,6 +83,6 @@ bzl_library(
         ":pod_source",
         "//flutter/private/swiftpm_model:mixed",
         "//flutter/private/swiftpm_model:validate",
-        "@rules_dart//dart/pub:yaml",
+        "@rules_dart//dart/pub/internal:yaml",
     ],
 )

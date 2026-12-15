@@ -24,7 +24,9 @@ configured as `deps` is, so the app's closure is configured once.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
-load("@rules_dart//dart:utils.bzl", "DartDefinesInfo")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo")
 load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "app_modules_transition")
 load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "flutter_kernel_module_aspect")
 

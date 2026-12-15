@@ -33,8 +33,11 @@ read it and loads no BUILD file again. The test tree is not read here: the test
 macro globs it in its own package (rules_dart's `project_test_tree`).
 """
 
-load("@rules_dart//dart/pub:project.bzl", "DART_PROJECTS_JSON", "SCAN_BUILD", "SCAN_FILE", "index_bzl", "project_dirs", "project_index", "project_struct", "projects_facts", "yaml_to_json_batches")
-load("@rules_dart//dart/pub:yaml.bzl", "lock_packages_or_error", "yaml_to_json_or_error")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:project.bzl", "DART_PROJECTS_JSON", "SCAN_BUILD", "SCAN_FILE", "index_bzl", "project_dirs", "project_index", "project_struct", "projects_facts", "yaml_to_json_batches")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "lock_packages_or_error", "yaml_to_json_or_error")
 load("//flutter/private:flutter_pub_path.bzl", "is_absolute_lock_path")
 
 visibility(["//flutter/..."])

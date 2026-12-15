@@ -24,7 +24,8 @@ It checks what the tool wrote against the declared names and fails, naming the
 difference, when they disagree.
 """
 
-load("@rules_dart//dart:project.bzl", "add_project_files", "project_test_files", "project_test_tree")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:project.bzl", "add_project_files", "project_test_files", "project_test_tree")
 load("//flutter/private:flutter_assets_tool.bzl", "flutter_assets_tool_of")
 load("//flutter/private:flutter_library.bzl", "flutter_library")
 

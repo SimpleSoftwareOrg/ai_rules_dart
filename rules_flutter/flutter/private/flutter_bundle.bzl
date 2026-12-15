@@ -23,7 +23,10 @@ rerun it.
 
 load("@flutter_pub_hubs//:hubs.bzl", "PUB_HUBS", "PUB_HUBS_BY_PACKAGE")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "dart_info_no_package", "owned_package_records")
+load("@rules_dart//dart:utils.bzl", "dart_info_no_package")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "owned_package_records")
 load("//flutter:providers.bzl", "FlutterInfo")
 load("//flutter/private:flutter_assets_tool.bzl", "flutter_assets_tool_of")
 load("//flutter/private:flutter_info.bzl", "plugin_metadata")

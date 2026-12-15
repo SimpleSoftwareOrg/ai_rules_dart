@@ -21,16 +21,24 @@ docs/flutter-sdk-versions.md.
 """
 
 load("@rules_dart//dart/pub:extensions.bzl", "touch_scanner_runtime_label")
-load("@rules_dart//dart/pub:pub_lock_hub.bzl", "pub_lock_hub")
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "hook_repo_attrs", "lock_hook_settings")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_hub.bzl", "pub_lock_hub")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "hook_repo_attrs", "lock_hook_settings")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pub_plan.bzl",
+    "@rules_dart//dart/pub/internal:pub_plan.bzl",
     "own_dep_labels",
     "plan_pub_graph",
     "plan_scope_sccs",
     "read_pub_plans",
 )
-load("@rules_dart//dart/pub:yaml.bzl", "lock_packages", "yaml_to_json", "yaml_to_json_or_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "lock_packages", "yaml_to_json", "yaml_to_json_or_error")
 load("//flutter/private:artifact_urls.bzl", "source_strip_prefix")
 load("//flutter/private:flutter_assets_tool_repo.bzl", "flutter_assets_tool_repo")
 load("//flutter/private:flutter_l10n_repo.bzl", "register_l10n_repos")

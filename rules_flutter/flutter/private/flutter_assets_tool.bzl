@@ -11,7 +11,8 @@ compiled against `packages/flutter_tools` of the release's tag
 (`FlutterSdkInfo.assets_tool`), as rules_dart builds its module compiler.
 """
 
-load("@rules_dart//dart:utils.bzl", "native_defines_reset")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:utils.bzl", "native_defines_reset")
 load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
 
 visibility(["//flutter/..."])

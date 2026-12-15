@@ -11,8 +11,12 @@ language version instead — silently more permissive than pub.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("@rules_dart//dart/pub:pub_lock_package.bzl", "derive_language_version")
-load("@rules_dart//dart/pub:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "derive_language_version")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint")
 load("//flutter/private:flutter_sdk_package.bzl", "make_flutter_sdk_build_content")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 

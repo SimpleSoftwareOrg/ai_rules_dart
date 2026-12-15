@@ -11,7 +11,8 @@ with `json.decode`. No Gradle file is read by the rules. One repository is made 
 holds the plugin sources (the pub archives, by the hash pub recorded) and the generated targets.
 """
 
-load("@rules_dart//dart/pub:yaml.bzl", "yaml_to_json")
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "yaml_to_json")
 load("//flutter/private:download.bzl", "pinned_download", "pinned_download_and_extract")
 load(":maven.bzl", "maven_urls", "unavailable", "workspace_urls")
 load(":names.bzl", "AGP_TESTED", "SCHEMA", "agp_tested", "artifact_repo")

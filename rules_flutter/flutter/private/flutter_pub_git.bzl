@@ -7,13 +7,16 @@ host `git` through rules_dart's two-phase helpers (the network fetch, then a
 entry escapes the package.
 """
 
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart/pub:pinned_sources.bzl",
+    "@rules_dart//dart/pub/internal:pinned_sources.bzl",
     "git_materialize",
     "git_transport_fetch",
     "pinned_source_error",
 )
-load("@rules_dart//dart/pub:pub_scan.bzl", "check_package_symlinks", "run_pub_archive_scan")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:pub_scan.bzl", "check_package_symlinks", "run_pub_archive_scan")
 
 visibility(["//flutter/..."])
 

@@ -19,8 +19,10 @@ environment, so every flavour shares that graph.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+
+# buildifier: disable=bzl-visibility
 load(
-    "@rules_dart//dart:utils.bzl",
+    "@rules_dart//dart/internal:utils.bzl",
     "DartDefinesInfo",
     "EXECUTABLE_DEFINES_FILE_SETTING",
     "EXECUTABLE_DEFINES_SETTING",

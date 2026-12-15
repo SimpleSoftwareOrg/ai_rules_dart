@@ -1,7 +1,9 @@
 """Unit tests for the BUILD content `flutter_pub_package.bzl` generates and for plugin overlays."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("@rules_dart//dart/pub:yaml.bzl", "pubspec_environment_error")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_environment_error")
 load(
     "//flutter/private:flutter_pub_package.bzl",
     "apply_overlay_substitutions",
