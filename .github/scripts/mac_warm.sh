@@ -18,7 +18,8 @@
 # Kept trees: one folder per runner instance, and in it one for main's pushes and one for everything else (branches,
 # pull requests), so a branch's job never leaves state that a push to main then uses. They go when they may no
 # longer hold: when macOS, the simulator runtimes or a .bazelversion change (the key below), when they grow past
-# MAC_WARM_MAX_GB (40) together, or when the disk has under MAC_WARM_MIN_FREE_GB (30) free. An Xcode change is
+# MAC_WARM_MAX_GB (40) together (main/bazel alone past MAC_WARM_BAZEL_MAX_GB, 30: then only it goes; a warning
+# from 80% of either cap), or when the disk has under MAC_WARM_MIN_FREE_GB (30) free. An Xcode change is
 # xcode_config_refresh.sh's: it is run on every kept output base. They live in ~/.cache/ai-rules-warm, which the
 # runner's job_completed.sh hook never deletes (it drops ~/.bazel, the nested output bases under
 # ~/Library/Caches/bazel and the disk and repository caches, and stops every server under $HOME, the kept ones too).
@@ -55,6 +56,19 @@ parent() { # what GitHub says of the run that dispatched this one: "<event> <hea
   limit 60 gh api "repos/$repo/actions/runs/$id" --jq \
     "select(.repository.full_name == \"$repo\" and .head_repository.full_name == \"$repo\" and .head_sha == \"${GITHUB_SHA:?}\")
      | [.event, .head_branch] + [.pull_requests[]?.base.ref] | join(\" \")"
+}
+
+within() { # <size in KB> <cap in GB> <what>: says whether it is within the cap; warns from 80% of it on
+  local size="$1" cap="$2" what="$3" max
+  max=$((cap * ${MAC_WARM_GB_KB:-1048576})) # KB in a GB; tests set less
+  if [ "$size" -gt "$max" ]; then
+    echo "$what ($((size / 1024)) MB) over $cap GB: starting from nothing"
+    return 1
+  fi
+  if [ "$((size * 5))" -gt "$((max * 4))" ]; then
+    echo "::warning title=Warm tree::$what at $((size / 1024)) MB, over 80% of its $cap GB cap: at the cap it starts from nothing"
+  fi
+  return 0
 }
 
 free_gb() { # free space of the disk that holds the kept trees
@@ -111,13 +125,18 @@ setup() {
     return 0
   fi
   if [ -f "$runner_root/key" ] && [ "$(cat "$runner_root/key")" = "$now" ]; then
-    max=$((${MAC_WARM_MAX_GB:-40} * 1024 * 1024))
+    # main/bazel first, under a cap of its own: over it, only main/bazel starts again (the e2e trees stay).
+    if [ -d "$runner_root/main/bazel" ]; then
+      size="$(du -sk "$runner_root/main/bazel" | cut -f1)"
+      if ! within "$size" "${MAC_WARM_BAZEL_MAX_GB:-30}" "main's output base (main/bazel)"; then
+        wipe "$runner_root/main/bazel"
+      fi
+    fi
     size="$(du -sk "$runner_root" | cut -f1)"
-    if [ "$size" -gt "$max" ]; then
-      echo "the kept trees ($((size / 1024 / 1024)) GB) are over ${MAC_WARM_MAX_GB:-40} GB: starting from nothing"
-      wipe "$runner_root"
-    else
+    if within "$size" "${MAC_WARM_MAX_GB:-40}" "the kept trees"; then
       echo "kept trees: $((size / 1024)) MB in $runner_root, this job uses $lane"
+    else
+      wipe "$runner_root"
     fi
   else
     echo "the kept trees were made for something else (or there are none): starting from nothing"

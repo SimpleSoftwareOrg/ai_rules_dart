@@ -253,6 +253,30 @@ check "  and main/bazel goes" test ! -e "$kept/main/bazel"
 rm -f "$rc"
 v=(RUNTIME_BUILD=24A3 MACOS_BUILD=26A2)
 
+# The caps, in KB here (MAC_WARM_GB_KB=1): main/bazel has its own, and a warning comes from 80% of either.
+kb=(MAC_WARM_GB_KB=1)
+fill() { mkdir -p "$1"; dd if=/dev/zero of="$1/fill" bs=1024 count="$2" 2>/dev/null; } # <dir> <KB>
+check "main's push" rc_setup "${v[@]}"
+fill "$kept/main/bazel" 200
+fill "$kept/main/e2e/ws1/ob" 100
+check "main/bazel within its cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=1000 MAC_WARM_MAX_GB=100000
+check "  no warning" not has "$tmp/out" "::warning"
+check "  kept" test -f "$kept/main/bazel/fill"
+check "main/bazel over 80% of its cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=240 MAC_WARM_MAX_GB=100000
+check "  warns" has "$tmp/out" "::warning title=Warm tree::main's output base (main/bazel) at .* over 80% of its 240 GB cap"
+check "  and keeps it" test -f "$kept/main/bazel/fill"
+check "main/bazel over its cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=150 MAC_WARM_MAX_GB=100000
+check "  says so" has "$tmp/out" "main's output base (main/bazel) (.* MB) over 150 GB: starting from nothing"
+check "  only main/bazel goes" test ! -e "$kept/main/bazel/fill"
+check "  the e2e trees stay" test -f "$kept/main/e2e/ws1/ob/fill"
+check "  and main's legs still build in main/bazel" last_base "$kept/main/bazel"
+fill "$kept/main/bazel" 200
+check "all kept trees over 80% of the cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=100000 MAC_WARM_MAX_GB=360
+check "  warn" has "$tmp/out" "::warning title=Warm tree::the kept trees at .* over 80% of its 360 GB cap"
+check "  and stay" test -f "$kept/main/e2e/ws1/ob/fill"
+check "all kept trees over the cap" rc_setup "${v[@]}" "${kb[@]}" MAC_WARM_BAZEL_MAX_GB=100000 MAC_WARM_MAX_GB=250
+check "  all go" test ! -e "$kept/main/e2e/ws1/ob/fill" -a ! -e "$kept/main/bazel/fill"
+
 # The switch: MAC_WARM=off is cold for every run, and the kept trees go.
 mkdir -p "$kept/main/e2e/ws1/ob" "$kept/branches/e2e/ws1/ob"
 check "MAC_WARM=off, a push to main" setup "${v[@]}" MAC_WARM=off
