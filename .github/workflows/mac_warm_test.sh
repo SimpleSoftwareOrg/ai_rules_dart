@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Tests of .github/scripts/mac_warm.sh, mac_warm_bin/bazel and the install of mac_bin/xcrun, with fake tools: optlab
+# and every run but a push or a pull request stay cold, the kept trees go when what they were made with changes or
+# they grow too big, every server a job started is stopped at its end, and an app is installed from nothing and is
+# the one built. Offline, about 15 seconds.
+set -o errexit -o nounset -o pipefail
+export LC_ALL=C
+# Run from a git hook, GIT_DIR and GIT_INDEX_FILE name the repository being committed: the fake workspace below must
+# not write into it.
+for var in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do unset "$var"; done
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+warm="$root/.github/scripts/mac_warm.sh"
+wrapper="$root/.github/scripts/mac_warm_bin/bazel"
+tmp="$(cd "$(mktemp -d)" && pwd -P)"
+cleanup() {
+  jobs -p | xargs kill 2>/dev/null || true
+  chmod -R u+rwx "$tmp" 2>/dev/null || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+passed=0 failed=0
+check() { # <what> <command...>
+  local what="$1"
+  shift
+  if "$@"; then passed=$((passed + 1)); else echo "FAIL: $what"; failed=$((failed + 1)); fi
+}
+not() { ! "$@"; }
+has() { grep -q -- "$2" "$1" 2>/dev/null; } # <file> <text>
+
+mkdir -p "$tmp/fake" "$tmp/ws/.github/scripts" "$tmp/ws/sub"
+cat >"$tmp/fake/xcrun" <<'FAKE'
+#!/usr/bin/env bash
+[ -z "${XCRUN_FAILS:-}" ] || exit 1
+echo '{"runtimes": [{"identifier": "iOS-27-2", "buildversion": "'"${RUNTIME_BUILD:-24A1}"'", "isAvailable": true}]}'
+FAKE
+printf '#!/bin/sh\necho "${MACOS_BUILD:-26A1}"\n' >"$tmp/fake/sw_vers"
+# The real Bazel: records its arguments; `shutdown` ends the server of its output base when STOPS is set.
+cat >"$tmp/fake/bazel" <<'FAKE'
+#!/usr/bin/env bash
+echo "$PWD $*" >>"$BAZEL_CALLS"
+if [ "${STOPS:-}" = 1 ]; then
+  for a in "$@"; do case "$a" in --output_base=*) kill "$(cat "${a#--output_base=}/server/server.pid.txt")" ;; esac; done
+fi
+FAKE
+chmod +x "$tmp/fake/"*
+(cd "$tmp/ws" && git init -q && echo 9.3.0 >.bazelversion && echo 9.2.0 >sub/.bazelversion && git add -A &&
+  git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q -m t)
+cat >"$tmp/ws/.github/scripts/xcode_config_refresh.sh" <<'FAKE'
+echo "$*" >>"$REFRESHED"
+FAKE
+export PATH="$tmp/fake:$PATH" BAZEL_CALLS="$tmp/bazel-calls" REFRESHED="$tmp/refreshed"
+export HOME="$tmp/home" GITHUB_WORKSPACE="$tmp/ws" RUNNER_TEMP="$tmp/rt" RUNNER_NAME=mini-1
+mkdir -p "$HOME" "$RUNNER_TEMP"
+kept="$HOME/.cache/ai-rules-warm/mini-1"
+
+setup() { # <VAR=value...>: runs `setup` for a push to main with those changes; its exit status, output in $tmp/out
+  : >"$tmp/env"
+  : >"$tmp/path"
+  env GITHUB_ENV="$tmp/env" GITHUB_PATH="$tmp/path" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main \
+    GITHUB_REF_TYPE=branch GITHUB_HEAD_REF='' GITHUB_BASE_REF='' "$@" bash "$warm" setup >"$tmp/out" 2>&1
+}
+warm() { has "$tmp/env" "E2E_KEEP_ROOT=$kept/e2e" && has "$tmp/env" "MAC_WARM_SERVERS=$RUNNER_TEMP/" && has "$tmp/path" mac_warm_bin; }
+cold() { [ ! -s "$tmp/env" ] && [ ! -s "$tmp/path" ]; }
+
+# Only pushes and pull requests are warm; the release proof (dispatch, nightly, tag) stays cold.
+check "a push to main is warm" setup
+check "  it names the kept trees and the wrapper" warm
+check "  it records what they were made with" has "$kept/key" "runtimes .*iOS-27-2 24A1"
+check "a pull request from a branch is warm" setup GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/5/merge GITHUB_HEAD_REF=ci/x GITHUB_BASE_REF=main
+check "  warm" warm
+for event in workflow_dispatch schedule workflow_run release; do
+  check "$event is cold" setup GITHUB_EVENT_NAME="$event"
+  check "  nothing kept" cold
+done
+check "a tag push is cold" setup GITHUB_REF=refs/tags/v1 GITHUB_REF_TYPE=tag
+check "  nothing kept" cold
+
+# optlab never runs here.
+check "a push to optlab/x is refused" not setup GITHUB_REF=refs/heads/optlab/x
+check "  with its reason" has "$tmp/out" "optlab's branches never run"
+check "  nothing kept" cold
+check "a pull request from optlab/x is refused" not setup GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/5/merge GITHUB_HEAD_REF=optlab/x GITHUB_BASE_REF=main
+check "a pull request into optlab/x is refused" not setup GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/5/merge GITHUB_HEAD_REF=ci/x GITHUB_BASE_REF=optlab/x
+check "a dispatch on optlab/x is refused" not setup GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/optlab/x
+check "a branch named not-optlab/x is warm" setup GITHUB_REF=refs/heads/not-optlab/x
+
+# What is kept stays while the key holds; Bazel's read-only folders do not stop a reset.
+mkdir -p "$kept/e2e/ws1/ob/external" "$kept/e2e/ws1/ro"
+echo old >"$kept/e2e/ws1/ro/file"
+chmod 0555 "$kept/e2e/ws1/ro"
+check "the same key keeps the trees" setup
+check "  kept" test -f "$kept/e2e/ws1/ro/file"
+check "  #882's Xcode check runs on every kept output base" has "$REFRESHED" "$kept/e2e/ws1/ob"
+check "another simulator runtime build resets them" setup RUNTIME_BUILD=24A2
+check "  gone" test ! -e "$kept/e2e/ws1"
+check "  warm again" warm
+mkdir -p "$kept/e2e/ws1/ob"
+check "  and from now on kept" setup RUNTIME_BUILD=24A2
+check "another macOS resets them" setup RUNTIME_BUILD=24A2 MACOS_BUILD=26A2
+check "  gone" test ! -e "$kept/e2e/ws1"
+mkdir -p "$kept/e2e/ws1/ob"
+echo 9.4.0 >"$tmp/ws/sub/.bazelversion"
+check "another .bazelversion resets them" setup RUNTIME_BUILD=24A2 MACOS_BUILD=26A2
+check "  gone" test ! -e "$kept/e2e/ws1"
+mkdir -p "$kept/e2e/ws1/ob"
+check "over MAC_WARM_MAX_GB resets them" setup RUNTIME_BUILD=24A2 MACOS_BUILD=26A2 MAC_WARM_MAX_GB=0
+check "  gone" test ! -e "$kept/e2e/ws1"
+check "  warm" warm
+mkdir -p "$kept/e2e/ws1/ob"
+check "a key that cannot be read is cold" setup XCRUN_FAILS=1
+check "  nothing named" cold
+check "  with a warning" has "$tmp/out" "stays cold"
+
+# The wrapper: the real Bazel gets the same arguments; every server is written down.
+export MAC_WARM_SERVERS="$tmp/servers"
+mkdir -p "$tmp/wbin"
+cp "$wrapper" "$tmp/wbin/bazel"
+w() { (cd "$tmp/ws/sub" && PATH="$tmp/wbin:$PATH" bazel "$@"); }
+: >"$BAZEL_CALLS"
+w --output_base="$tmp/ob1" build //a:b
+w --nohome_rc --output_base "$tmp/ob2" info
+w test //...
+w shutdown
+check "the real Bazel gets every command, shutdown too" test "$(cat "$BAZEL_CALLS")" = "$tmp/ws/sub --output_base=$tmp/ob1 build //a:b
+$tmp/ws/sub --nohome_rc --output_base $tmp/ob2 info
+$tmp/ws/sub test //...
+$tmp/ws/sub shutdown"
+check "every output base is written down" test "$(sort -u "$MAC_WARM_SERVERS")" = \
+  "$(printf '%s\t\n%s\t%s\n%s\t%s' "$tmp/ws/sub" "$tmp/ws/sub" "$tmp/ob1" "$tmp/ws/sub" "$tmp/ob2")"
+: >"$MAC_WARM_SERVERS"
+(cd "$tmp/ws/sub" && MAC_WARM_SERVERS='' PATH="$tmp/wbin:$PATH" bazel version)
+check "without MAC_WARM_SERVERS nothing is written" test ! -s "$MAC_WARM_SERVERS"
+check "a wrapper twice on PATH still finds the real Bazel" \
+  bash -c "cd '$tmp/ws/sub' && PATH='$tmp/wbin:$(dirname "$wrapper"):$PATH' bazel version"
+
+# stop: every server the job started ends, a stranger's process stays.
+server() { # <output base>: a process that looks like its Bazel server
+  mkdir -p "$1/server"
+  (exec -a "java -jar A-server.jar --output_base=$1" sleep 60) &
+  echo $! >"$1/server/server.pid.txt"
+}
+alive() { kill -0 "$1" 2>/dev/null; }
+server "$tmp/ob1"
+one=$!
+server "$tmp/ob2"
+two=$!
+sleep 60 &
+stranger=$!
+mkdir -p "$tmp/ob3/server"
+echo "$stranger" >"$tmp/ob3/server/server.pid.txt"
+printf '%s\t%s\n' "$tmp/ws/sub" "$tmp/ob1" "$tmp/gone-dir" "$tmp/ob2" "$tmp/ws/sub" "$tmp/ob3" "$tmp/ws/sub" "" \
+  "$tmp/ws/sub" "$tmp/ob1" >"$MAC_WARM_SERVERS"
+: >"$BAZEL_CALLS"
+check "stop succeeds" env STOPS=1 MAC_WARM_WAIT=5 bash "$warm" stop >"$tmp/out" 2>&1
+sleep 0.2
+check "  a server that shuts down is gone" not alive "$one"
+check "  a server whose workspace is gone is ended" not alive "$two"
+check "  with a warning" has "$tmp/out" "the server of $tmp/ob2 did not shut down"
+check "  a pid that is no Bazel server of its output base is left" alive "$stranger"
+check "  the workspace's own output base: bazel shutdown there" has "$BAZEL_CALLS" "^$tmp/ws/sub shutdown$"
+check "  each output base once" test "$(grep -c "output_base=$tmp/ob1 shutdown" "$BAZEL_CALLS")" = 1
+check "stop without any Bazel command succeeds" env MAC_WARM_SERVERS="$tmp/none" bash "$warm" stop
+check "stop outside the Mac succeeds" env -u MAC_WARM_SERVERS bash "$warm" stop
+kill "$stranger"
+wait "$stranger" 2>/dev/null || true
+
+# xcrun's install: from nothing, then compared with the built app.
+if [ -x /usr/libexec/PlistBuddy ]; then
+  cat >"$tmp/fake-xcrun" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$XCRUN_CALLS"
+container="$DEVICE/com.example.app"
+case "$2" in
+  terminate) ;;
+  uninstall) [ -n "${STAYS:-}" ] || rm -rf "$container" ;;
+  listapps) if [ -d "$container" ]; then echo '{"com.apple.Bridge": {}, "com.example.app": {}}'; else echo '{"com.apple.Bridge": {}}'; fi ;;
+  install)
+    [ -z "${INSTALL_FAILS:-}" ] || exit 7
+    [ -d "$4" ] || exit 0
+    mkdir -p "$container"
+    # The bug: a file of the same size and date that is there stays.
+    for f in "$4"/*; do [ -e "$container/${f##*/}" ] && [ -n "${KEEPS_OLD:-}" ] || cp -p "$f" "$container/"; done ;;
+  get_app_container) [ -d "$container" ] && echo "$container" ;;
+esac
+FAKE
+  chmod +x "$tmp/fake-xcrun"
+  printf '#!/bin/sh\nexec cat\n' >"$tmp/fake/plutil"
+  chmod +x "$tmp/fake/plutil"
+  app="$tmp/Runner.app"
+  mkdir -p "$app" "$tmp/device"
+  /usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string com.example.app' "$app/Info.plist" >/dev/null
+  echo new >"$app/Runner"
+  install() { # <VAR=value...>
+    : >"$tmp/xcrun-calls"
+    env REAL_XCRUN="$tmp/fake-xcrun" XCRUN_CALLS="$tmp/xcrun-calls" DEVICE="$tmp/device" RETRY_DELAY=0 "$@" \
+      "$root/.github/scripts/mac_bin/xcrun" simctl install UDID "$app" >"$tmp/out" 2>&1
+  }
+  check "an install on an empty device passes" install
+  check "  it removed the app first" test "$(grep -n ' uninstall ' "$tmp/xcrun-calls" | cut -d: -f1)" -lt "$(grep -n ' install ' "$tmp/xcrun-calls" | cut -d: -f1)"
+  mkdir -p "$tmp/device/com.example.app"
+  echo old >"$tmp/device/com.example.app/Runner"
+  touch -r "$app/Runner" "$tmp/device/com.example.app/Runner"
+  check "an install over an old app removes it and passes" install KEEPS_OLD=1
+  check "  the new app is there" test "$(cat "$tmp/device/com.example.app/Runner")" = new
+  echo old >"$tmp/device/com.example.app/Runner"
+  check "an app that will not go fails" not install KEEPS_OLD=1 STAYS=1
+  check "  before any install" not has "$tmp/xcrun-calls" "simctl install"
+  rm -rf "$tmp/device/com.example.app"
+  check "a failed install fails with its status" test "$(install INSTALL_FAILS=1; echo $?)" = 7
+  cat >"$tmp/fake-xcrun-other" <<FAKE
+#!/usr/bin/env bash
+"$tmp/fake-xcrun" "\$@"
+[ "\$2" != install ] || echo changed >>"$tmp/device/com.example.app/Runner"
+FAKE
+  chmod +x "$tmp/fake-xcrun-other"
+  check "an installed app that is not the built one fails" not install REAL_XCRUN="$tmp/fake-xcrun-other"
+  check "  naming the first difference" has "$tmp/out" "not the one built (Files .*Runner"
+  rm "$app/Info.plist"
+  check "an app without a bundle id fails" not install
+  check "an .ipa file goes to simctl as it is" env RETRY_DELAY=0 REAL_XCRUN="$tmp/fake-xcrun" XCRUN_CALLS="$tmp/xcrun-calls" \
+    DEVICE="$tmp/device" "$root/.github/scripts/mac_bin/xcrun" simctl install UDID "$tmp/ws/.bazelversion"
+  check "  with no uninstall" not has "$tmp/xcrun-calls" uninstall
+else
+  echo "mac_warm_test: no PlistBuddy (not macOS), the install checks are skipped"
+fi
+
+echo "mac_warm_test: $passed passed, $failed failed"
+[ "$failed" = 0 ]

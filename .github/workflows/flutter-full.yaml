@@ -443,6 +443,14 @@ jobs:
           [ -n "$bases" ] || bases="$(ls -d "$HOME/Library/Caches/bazel/_bazel_$USER"/*/ "/private/var/tmp/_bazel_$USER"/*/ 2>/dev/null || true)"
           # shellcheck disable=SC2086 # one output base per word
           bash ../.github/scripts/xcode_config_refresh.sh $bases
+      # A push or a pull request on the Mac mini keeps each e2e workspace's staged copy and output base between its
+      # jobs (E2E_KEEP_ROOT), so an unchanged workspace builds and tests from its own earlier run. Every other run here
+      # (dispatch, nightly, tag) is cold, and no warm run is release proof. The step after the last stops every Bazel
+      # server of the job. See .github/scripts/mac_warm.sh.
+      - name: Warm tree (Mac mini)
+        if: runner.environment == 'self-hosted'
+        working-directory: .
+        run: .github/scripts/mac_warm.sh setup
       # --test_output=errors so a failure's assertion reaches this log. Without
       # it the output stays in a test.log on the runner and is discarded with
       # the machine.
@@ -2598,6 +2606,11 @@ jobs:
           name: apple-model-${{ strategy.job-index }}-${{ matrix.flutter }}
           path: ${{ runner.temp }}/out
           retention-days: 14
+      # No server outlives its job: the Mac has 16 GB beside the agents. Also after a failure or a cancel.
+      - name: Stop this job's Bazel servers
+        if: always() && runner.environment == 'self-hosted'
+        working-directory: .
+        run: .github/scripts/mac_warm.sh stop
       - name: Delete this job's simulator
         if: always() && runner.environment == 'self-hosted'
         working-directory: .
