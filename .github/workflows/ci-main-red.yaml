@@ -45,7 +45,9 @@ jobs:
             echo
             echo "Pull requests run only two Windows smoke shards and no floor tests, so a change merged since the last green run on main"
             echo "likely broke these. Fix forward; nothing was reverted."; } > "$RUNNER_TEMP/body.md"
-          number="$(gh issue list --repo "$REPO" --state open --search "in:title $title" --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")"
+          # The open issues listed, not searched: the search index lags, and two red runs in a row would open two issues.
+          number="$(TITLE="$title" gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
+            --jq '.[] | select(.pull_request == null and .title == env.TITLE) | .number' | head -n 1)"
           if [ -n "$number" ]; then
             gh issue comment "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/body.md"
           else

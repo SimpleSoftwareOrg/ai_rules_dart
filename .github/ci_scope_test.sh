@@ -85,9 +85,9 @@ expect "others: the workflow itself" flutter-others 1 "relevant .github/workflow
 if [ -f "$here/workflows/flutter-ci.yaml" ]; then
   hits="$(awk '/^  [a-z0-9-]+:$/ { job = $1 } job ~ /^e2e-(linux-(android|examples|integration)|windows):$/ && $0 !~ /^ *#/ && /e2e\/(ios_|macos_example|apple_pin)|ios_bundle|swiftpm/ { print job, $0 }' "$here/workflows/flutter-ci.yaml")"
   if [ -z "$hits" ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL a leg that skips for Apple-only changes uses one of their paths: $hits"; fi
-  # And those legs, no others, wait for the answer.
+  # And those legs, no others, wait for the answer (e2e-windows runs on no pull request, where the answer is given).
   legs="$(awk '/^  [a-z0-9-]+:$/ { job = $1 } /^    if: .*outputs\.others != / { print job }' "$here/workflows/flutter-ci.yaml" | sort | tr '\n' ' ')"
-  if [ "$legs" = "e2e-linux-android: e2e-linux-examples: e2e-linux-integration: e2e-windows: " ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL the legs gated on outputs.others are: $legs"; fi
+  if [ "$legs" = "e2e-linux-android: e2e-linux-examples: e2e-linux-integration: " ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL the legs gated on outputs.others are: $legs"; fi
 fi
 
 expect "flutter: module compiler unit tests only" flutter 0 inert $'rules_dart/dart/private/tools/module_compiler_test.dart\nrules_dart/dart/private/tools/module_closure_test.dart'
