@@ -213,6 +213,18 @@ repos:
         language: system
         files: ^\.github/(workflows/(push_skip(_test)?\.sh|dart-ci\.yaml|flutter-ci\.yaml)|ci_scope\.sh)$
         pass_filenames: false
+      - id: mac-watch-test
+        name: legs on the Mac mini (watcher) tests
+        entry: bash .github/workflows/mac_watch_test.sh
+        language: system
+        files: ^\.github/workflows/mac_watch(_test)?\.sh$
+        pass_filenames: false
+      - id: mac-simulator-test
+        name: a job's own simulator on the Mac mini tests
+        entry: bash .github/workflows/mac_simulator_test.sh
+        language: system
+        files: ^\.github/(workflows/(mac_simulator_test\.sh|flutter-full\.yaml)|scripts/(mac_simulator\.sh|simulator_uninstall\.sh|mac_bin/xcrun))$
+        pass_filenames: false
       - id: macos-skip-test
         name: macos skip (dedupe) tests
         entry: bash .github/workflows/macos_skip_test.sh
