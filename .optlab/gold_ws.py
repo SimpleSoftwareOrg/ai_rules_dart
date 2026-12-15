@@ -116,7 +116,8 @@ GOLDEN_TESTS = ["g_%03d" % i for i in range({n})]
         "@deps//:flutter",
         "@deps//:flutter_test",
     ],
-    **({{"test_data": False, "data": ["test/g/goldens/%s.png" % t]}} if LAB_PER_TEST else {{}})
+    test_data = not LAB_PER_TEST,
+    data = ["test/g/goldens/%s.png" % t] if LAB_PER_TEST else [],
 ) for t in GOLDEN_TESTS]
 
 test_suite(
