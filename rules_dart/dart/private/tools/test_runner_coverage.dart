@@ -450,6 +450,37 @@ Set<String> _collectionScope(_Inputs inputs) =>
     ? <String>{}
     : packagesToCollect(inputs.uriMap, inputs.manifest);
 
+/// The library URI prefixes a source report is limited to when [scope] is
+/// empty: a `package:<name>/` for each package that owns a file to report, and
+/// the scheme of every other URI the map names (`org-dartlang-root:`, or
+/// `file:` for a path). Null when [scope] limits the collection already.
+///
+/// An unfiltered report compiles and lists every library of the isolate,
+/// `package:test` and the rest of the test's closure among them, although the
+/// map leaves all of those out of the LCOV.
+List<String>? _libraryFilters(_Inputs inputs, Set<String> scope) {
+  if (scope.isNotEmpty) return null;
+  final filters = <String>{};
+  for (final MapEntry<String, String> entry in inputs.uriMap.entries) {
+    final Set<String>? manifest = inputs.manifest;
+    if (manifest != null && !manifest.contains(execPath(entry.value))) {
+      continue;
+    }
+    final String key = entry.key;
+    final int colon = key.indexOf(':');
+    if (key.startsWith('package:')) {
+      filters.add('package:${key.substring(8).split('/').first}/');
+    } else if (colon > 1) {
+      filters.add(key.substring(0, colon + 1));
+    } else {
+      filters.add('file:');
+    }
+  }
+  // A staged file can be reported under a `file:` URI the map does not name.
+  if (filters.isNotEmpty) filters.add('file:');
+  return filters.isEmpty ? null : (filters.toList()..sort());
+}
+
 /// The collection of one VM run, started when the VM is.
 class CoverageSession {
   CoverageSession._(this._config, this._collected);
@@ -577,6 +608,7 @@ Future<_Collected> _collectFrom(
     final _CollectorService service = await _connect(
       uri,
       skipRootGroup: runnerIsRoot,
+      libraryFilters: _libraryFilters(inputs, scope),
     );
     final Stdout realStderr = stderr;
     final Map<String, dynamic> json = await IOOverrides.runZoned(
@@ -620,7 +652,11 @@ class _CollectorService extends VmService {
     super.writeMessage, {
     super.disposeHandler,
     this.skipRootGroup = false,
+    this.libraryFilters,
   });
+
+  /// The library filters every source report gets when `collect` names none.
+  final List<String>? libraryFilters;
 
   /// Whether the root isolate's group goes unreported: the `package:test`
   /// runner, whose whole program a report would compile and list for nothing.
@@ -652,7 +688,7 @@ class _CollectorService extends VmService {
       endTokenPos: endTokenPos,
       forceCompile: forceCompile,
       reportLines: reportLines,
-      libraryFilters: libraryFilters,
+      libraryFilters: libraryFilters ?? this.libraryFilters,
       librariesAlreadyCompiled: librariesAlreadyCompiled,
     );
     for (final ScriptRef script in report.scripts ?? const []) {
@@ -736,6 +772,7 @@ class _CollectorService extends VmService {
 Future<_CollectorService> _connect(
   Uri uri, {
   bool skipRootGroup = false,
+  List<String>? libraryFilters,
 }) async {
   final String address = uri
       .replace(
@@ -758,6 +795,7 @@ Future<_CollectorService> _connect(
         socket.add,
         disposeHandler: socket.close,
         skipRootGroup: skipRootGroup,
+        libraryFilters: libraryFilters,
       );
     } on Exception {
       if (waited.elapsed > _connectTimeout) rethrow;
