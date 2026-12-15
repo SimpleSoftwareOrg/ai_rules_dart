@@ -69,9 +69,10 @@ def measure(ws, final=False):
     if flow == "clean" and not final: bz(ws, "clean")  # its idle workers go too; the last round keeps bazel-bin for later sections
     return m, s
 S = {a: [] for a, _ in arms}; last = {}
-if flow == "body-edit":  # prime: the function the rounds edit, built once
+if flow in ("body-edit", "options-edit"):  # prime: a warm server and a built lint (with the function a body edit changes)
     for a, ws in arms:
-        f = f"{ws}/{os.environ['EDIT']}"; t0 = open(f).read().split("\n// optlab\n")[0]; open(f, "w").write(t0 + "\n// optlab\n" + body_fn(0))
+        if flow == "body-edit":
+            f = f"{ws}/{os.environ['EDIT']}"; t0 = open(f).read().split("\n// optlab\n")[0]; open(f, "w").write(t0 + "\n// optlab\n" + body_fn(0))
         bz(ws, "build", *ASPECT, "--noshow_progress", *os.environ.get("FLAGS", "").replace("{ws}", ws).split(), *TARGETS)
 T0 = time.perf_counter(); BUDGET = float(os.environ.get('BUDGET', '1e9'))
 for i in range(rounds):
