@@ -28,10 +28,21 @@ Put this in your own `.bazelrc` (not on CI):
 import %workspace%/third_party/rules_dart/dart/consumer.bazelrc
 import %workspace%/third_party/rules_dart/dart/dev.bazelrc
 
+# One cache for every checkout and worktree on this machine: a second checkout,
+# `bazel clean` and an undone edit reuse earlier results.
+common --disk_cache=~/.cache/bazel-disk-cache
+common --experimental_disk_cache_gc_max_size=10G
+
 # .bazelrc.user (yours, not checked in)
 startup --max_idle_secs=43200
 build --config=dev
 ```
+
+The disk cache took the first widget test of a small Flutter app in a second
+checkout from 32.5 s to 10.5 s, and after `bazel clean` from 18.9 s to 2.5 s,
+for 0.01-0.02 s on each new edit and about 100 MB of disk; the second line
+bounds its size. Set it from the first build on. What it costs and where to keep
+it: [A disk cache](../README.md#a-disk-cache).
 
 For a Flutter Android app, edit, then run one command:
 `bazel run //:app_install`.
@@ -43,7 +54,8 @@ For a Flutter Android app, edit, then run one command:
 stat-ing every source file at the start of each command. It needs enough
 inotify watches on Linux (`cat /proc/sys/fs/inotify/max_user_watches`; raise it
 with `sudo sysctl fs.inotify.max_user_watches=1048576` when a large workspace
-runs out). macOS was not measured. Settings in the file are admitted only with
+runs out). On Windows it was no faster (+0.30 s on an edit of a small app,
+[#838](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/838)). macOS was not measured. Settings in the file are admitted only with
 a paired measurement against the same command without them.
 
 Measured on T1, paired against the same command without `--watchfs` (a ratio
