@@ -109,6 +109,8 @@ ArgParser get _parser => ArgParser()
   // compile recorded, or the app's kernel (`const_finder`).
   ..addOption('recorded-uses')
   ..addOption('app-dill')
+  // What `find-icons` wrote for that kernel: the icons are not searched again.
+  ..addOption('found-icons')
   ..addOption('native-assets-manifest')
   ..addFlag('tree-shake-icons')
   ..addFlag('deferred-components')
@@ -134,9 +136,15 @@ ArgParser get _parser => ArgParser()
 
 Future<void> main(List<String> argv) async {
   if (argv.isEmpty ||
-      !const <String>{'assets', 'web', 'gen-l10n'}.contains(argv.first)) {
+      !const <String>{
+        'assets',
+        'web',
+        'gen-l10n',
+        'find-icons',
+      }.contains(argv.first)) {
     io.stderr.writeln(
-      'usage: flutter_assets_tool <assets|web|gen-l10n> @<params file>',
+      'usage: flutter_assets_tool <assets|web|gen-l10n|find-icons> '
+      '@<params file>',
     );
     io.exit(64);
   }
@@ -149,10 +157,52 @@ Future<void> main(List<String> argv) async {
       else
         arg,
   ]);
-  final int code = await _run(argv.first, args);
+  final int code = argv.first == 'find-icons'
+      ? await _findIcons(args)
+      : await _run(argv.first, args);
   await io.stdout.flush();
   await io.stderr.flush();
   io.exit(code);
+}
+
+/// The arguments the icon tree shaker (`IconTreeShaker._findConstants`) gives
+/// `const_finder` after the kernel. A line that words them differently does not
+/// match what [_findIcons] wrote, and its shaker runs `const_finder` itself.
+const _findIconsArguments = <String>[
+  '--class-library-uri',
+  'package:flutter/src/widgets/icon_data.dart',
+  '--class-name',
+  'IconData',
+  '--annotation-class-name',
+  '_StaticIconProvider',
+  '--annotation-class-library-uri',
+  'package:flutter/src/widgets/icon_data.dart',
+];
+
+/// Runs `const_finder` over the app's kernel and writes its result for a later
+/// `--found-icons`, so a bundle need not wait for it after the compilers.
+Future<int> _findIcons(ArgResults args) async {
+  final io.ProcessResult result =
+      await io.Process.run(args.multiOption('sdk').single, <String>[
+        args.multiOption('engine').single,
+        '--kernel-file',
+        args.option('app-dill')!,
+        ..._findIconsArguments,
+      ]);
+  if (result.exitCode != 0) {
+    io.stderr
+      ..write(result.stdout)
+      ..write(result.stderr);
+    return result.exitCode;
+  }
+  io.File(args.option('out')!).writeAsStringSync(
+    jsonEncode(<String, Object?>{
+      'arguments': _findIconsArguments,
+      'stdout': result.stdout,
+      'stderr': result.stderr,
+    }),
+  );
+  return 0;
 }
 
 /// The action's working directory. The tool reads the current directory as
@@ -214,6 +264,12 @@ Future<int> _run(String command, ArgResults args) async {
     dartBinary: dartBinary,
     transformers: _pairs(args.multiOption('transformer'), _abs),
     fontSubset: artifacts.getArtifactPath(Artifact.fontSubset),
+    foundIcons: switch (args.option('found-icons')) {
+      null => null,
+      final String file =>
+        jsonDecode(io.File(_abs(file)).readAsStringSync())
+            as Map<String, Object?>,
+    },
   );
   final Directory project = _stageProject(
     fs,
@@ -1240,6 +1296,7 @@ class _TransformerShim implements ProcessManager {
     required this.dartBinary,
     required this.transformers,
     required this.fontSubset,
+    this.foundIcons,
   });
 
   final ProcessManager _delegate;
@@ -1248,6 +1305,23 @@ class _TransformerShim implements ProcessManager {
 
   /// The font-subset the icon tree shaker starts.
   final String fontSubset;
+
+  /// What [_findIcons] wrote, or null.
+  final Map<String, Object?>? foundIcons;
+
+  /// The result of the `const_finder` run [foundIcons] holds, or null when
+  /// [command] is another one.
+  io.ProcessResult? _icons(List<Object> command) {
+    final Map<String, Object?>? found = foundIcons;
+    if (found == null ||
+        command.length < 4 ||
+        !'${command[1]}'.endsWith('const_finder.dart.snapshot') ||
+        command.skip(4).join('\n') !=
+            (found['arguments']! as List<Object?>).join('\n')) {
+      return null;
+    }
+    return io.ProcessResult(0, 0, found['stdout'], found['stderr']);
+  }
 
   List<Object> _map(List<Object> command) {
     if (command.length < 3 ||
@@ -1297,15 +1371,17 @@ class _TransformerShim implements ProcessManager {
     bool runInShell = false,
     Encoding? stdoutEncoding = io.systemEncoding,
     Encoding? stderrEncoding = io.systemEncoding,
-  }) => _delegate.run(
-    _map(command),
-    workingDirectory: workingDirectory,
-    environment: environment,
-    includeParentEnvironment: includeParentEnvironment,
-    runInShell: runInShell,
-    stdoutEncoding: stdoutEncoding,
-    stderrEncoding: stderrEncoding,
-  );
+  }) async =>
+      _icons(command) ??
+      await _delegate.run(
+        _map(command),
+        workingDirectory: workingDirectory,
+        environment: environment,
+        includeParentEnvironment: includeParentEnvironment,
+        runInShell: runInShell,
+        stdoutEncoding: stdoutEncoding,
+        stderrEncoding: stderrEncoding,
+      );
 
   @override
   io.ProcessResult runSync(

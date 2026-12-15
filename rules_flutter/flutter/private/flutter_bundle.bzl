@@ -328,6 +328,12 @@ def _icon_tree_shaking(ctx, flutter_sdk_info, mode, shake, uses, args, inputs):
         # The tool starts `Artifact.engineDartBinary`: `dart.exe` on Windows.
         args.add("--sdk", "bin/cache/dart-sdk/bin/" + flutter_sdk_info.dart.basename + "=" + flutter_sdk_info.dart.path)
         inputs.extend([uses, flutter_sdk_info.const_finder, flutter_sdk_info.font_subset, flutter_sdk_info.dart])
+        if uses.is_directory:
+            # A web bundle waits for the compilers, which take longer than this
+            # kernel: its icons are found beside them.
+            found = _find_icons(ctx, flutter_sdk_info, uses)
+            args.add("--found-icons", found)
+            inputs.append(found)
         return [flutter_sdk_info.dart_vm_files]
     if not flutter_sdk_info.font_subset:
         fail("%s: `tree_shake_icons` is set, but the Flutter toolchain has no `font-subset` for the execution platform." % ctx.label)
@@ -338,6 +344,31 @@ def _icon_tree_shaking(ctx, flutter_sdk_info, mode, shake, uses, args, inputs):
     args.add("--engine", "font_subset=" + flutter_sdk_info.font_subset.path)
     inputs.append(flutter_sdk_info.font_subset)
     return []
+
+def _find_icons(ctx, flutter_sdk_info, kernel):
+    """Runs `const_finder` over a web build's kernel, in an action of its own."""
+    tool = flutter_assets_tool_of(flutter_sdk_info, ctx.label)
+    found = ctx.actions.declare_file(ctx.label.name + "_found_icons.json")
+    args = ctx.actions.args()
+    args.add("--out", found)
+    args.add("--app-dill", kernel.path + "/app.dill")
+    args.add("--engine", flutter_sdk_info.const_finder)
+    args.add("--sdk", flutter_sdk_info.dart)
+    args.add("--flutter-version", flutter_sdk_info.version)
+    args.add("--engine-revision", "unused")
+    _run_tool(
+        ctx,
+        tool,
+        "find-icons",
+        args,
+        [kernel, flutter_sdk_info.const_finder, flutter_sdk_info.dart],
+        [flutter_sdk_info.dart_vm_files],
+        [],
+        [found],
+        "FlutterFindIcons",
+        "Finding the icons of %{label}",
+    )
+    return found
 
 def _run_tool(ctx, tool, command, args, inputs, transitive, tools, outputs, mnemonic, progress):
     args.use_param_file("@%s", use_always = True)
