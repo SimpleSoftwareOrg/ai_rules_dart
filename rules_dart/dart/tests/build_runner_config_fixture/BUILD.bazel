@@ -38,6 +38,13 @@ dart_build_runner(
     tags = ["manual"],
 )
 
+dart_build_runner(
+    name = "gen_default_srcs",
+    outs = ["lib/gen_default.g.dart"],
+    runner = ":build_runner",
+    tags = ["manual"],
+)
+
 dart_library(
     name = "gen_lib",
     package_name = "build_runner_config_fixture",

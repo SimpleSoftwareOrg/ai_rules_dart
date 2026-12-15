@@ -526,6 +526,33 @@ _EXCLUDED = [
     "**/.dart_tool/**",
 ]
 
+_ROOT_EXCLUDED = [
+    "bazel-*/**",
+    ".git/**",
+    "node_modules/**",
+    ".fvm/**",
+    "ios/Pods/**",
+    "macos/Pods/**",
+    "android/.gradle/**",
+]
+
+def build_runner_excluded(package_name):
+    """Returns the glob exclude patterns for `dart_build_runner` in a package.
+
+    In the root package (`""`), Bazel convenience symlinks and workspace
+    clutter are excluded so output files and VCS metadata do not enter
+    `srcs` or `package_files`.
+
+    Args:
+      package_name: Bazel package name (`native.package_name()`).
+
+    Returns:
+      A list of glob patterns passed as `exclude` to `native.glob`.
+    """
+    if package_name == "":
+        return _EXCLUDED + _ROOT_EXCLUDED
+    return _EXCLUDED
+
 def dart_build_runner(
         name,
         outs,
@@ -572,7 +599,11 @@ def dart_build_runner(
         `--define=<builder>=<option>=<value>`, `--config=<name>`.
       **kwargs: Common attributes (`visibility`, `tags`, ...).
     """
-    package_files = native.glob(["**"], exclude = _EXCLUDED, allow_empty = True)
+    package_files = native.glob(
+        ["**"],
+        exclude = build_runner_excluded(native.package_name()),
+        allow_empty = True,
+    )
     dart_dir = paths.dirname(pubspec)
     outs = [(dart_dir + "/" + o if dart_dir else o) for o in outs]
     if srcs == None:
