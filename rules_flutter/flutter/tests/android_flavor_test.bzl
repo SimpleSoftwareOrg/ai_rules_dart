@@ -3,8 +3,9 @@
 `flutter build apk --flavor dev` picks the Gradle variant and sets `appFlavor` from one flag. With
 these rules they are two values (`flutter_android_app(variant)` and `flutter_application(flavor)`),
 so `flutter_android_app` of a Gradle model compares them in its per-ABI bundle
-(`flutter_android_variant_bundle`): both set and different fails the build; the case of the first
-letter does not count; a flavor on one side only is a warning, printed by the first ABI's bundle.
+(`flutter_android_variant_bundle`): both set and different fails the build, and so does a flavored
+variant with an unflavored application; the case of the first letter does not count; a flavored
+application with a variant without flavors is a warning, printed by the first ABI's bundle.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
@@ -91,15 +92,19 @@ def _flavor_check_test_impl(ctx):
     # Only the first letter's case is ignored.
     asserts.true(env, _check("devFreeDebug", "devFree", "devfree").error)
 
-    # A flavor on one side only: a warning, which says it will be an error.
+    # A flavored variant with an unflavored application: an error, the Dart side would run without the flavor.
     found = _check("devRelease", "dev", "")
-    asserts.false(env, found.error)
-    for part in ("WARNING: //:app:", "`devRelease`", "`dev`", "no flavor", 'flavor = \"dev\"', "error in a later release"):
+    asserts.true(env, found.error)
+    for part in ("//:app:", "`devRelease`", "`dev`", "has no flavor", "`appFlavor` as null", 'flavor = \"dev\"'):
         asserts.true(env, part in found.message, "%r is missing from %r" % (part, found.message))
+
+    # A flavored application with a variant without flavors (an Android project without flavors
+    # beside iOS schemes with them): a warning that says why it is allowed and how to silence it.
     found = _check("release", "", "dev")
     asserts.false(env, found.error)
-    for part in ("WARNING: //:app:", "`release`", "`dev`", 'variant = \"devRelease\"', "error in a later release"):
+    for part in ("WARNING: //:app:", "`release`", "`dev`", "allowed", "To silence this", 'variant = \"devRelease\"'):
         asserts.true(env, part in found.message, "%r is missing from %r" % (part, found.message))
+    asserts.false(env, "later release" in found.message, found.message)
     asserts.equals(env, 1, len(found.message.splitlines()))
     return unittest.end(env)
 
@@ -146,10 +151,19 @@ def android_flavor_test_suite(name):
         _builds_test(name = "%s_%s_builds" % (name, case), size = "small", target_under_test = bundle(case, "devDebug", "dev", app))
         tests.append("%s_%s_builds" % (name, case))
 
-    # A flavor on one side only builds; the first ABI's bundle prints the warning, the others not.
-    _builds_test(name = name + "_app_unflavored_builds", size = "small", target_under_test = bundle("app_unflavored", "devRelease", "dev", "none"))
-    _builds_test(name = name + "_variant_unflavored_builds", size = "small", target_under_test = bundle("variant_unflavored", "release", "", "dev", flavor_warning = False))
-    tests += [name + "_app_unflavored_builds", name + "_variant_unflavored_builds"]
+    # A flavored variant with an unflavored application fails.
+    _fails_test(
+        name = name + "_app_unflavored_fails",
+        size = "small",
+        target_under_test = bundle("app_unflavored", "devRelease", "dev", "none"),
+        expected = ["the Android variant `devRelease` has the flavor `dev`", "_app_none has no flavor"],
+    )
+
+    # A flavored application with a variant without flavors builds; the first ABI's bundle prints
+    # the warning, the others not.
+    _builds_test(name = name + "_variant_unflavored_builds", size = "small", target_under_test = bundle("variant_unflavored", "release", "", "dev"))
+    _builds_test(name = name + "_variant_unflavored_other_abi_builds", size = "small", target_under_test = bundle("variant_unflavored_other_abi", "release", "", "dev", flavor_warning = False))
+    tests += [name + "_app_unflavored_fails", name + "_variant_unflavored_builds", name + "_variant_unflavored_other_abi_builds"]
 
     small_unittest_suite(name + "_unit", _variant_flavor_test, _flavor_check_test)
     tests.append(name + "_unit")

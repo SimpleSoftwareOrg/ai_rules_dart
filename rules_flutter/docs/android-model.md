@@ -309,8 +309,13 @@ assets of the other. So:
 - With several flavor dimensions the flavor is the joined name, as Gradle names it and as
   `flutter build apk --flavor` takes it: the flavors `dev` and `free` make the flavor `devFree` and
   the variant `devFreeRelease`.
-- A flavor on one side only (a variant of `dev` with an application without `flavor`, or the
-  reverse) prints one warning per app, and will be an error in a later release.
+- A variant of `dev` with an application without `flavor` fails the build too: the Dart code would
+  run without the flavor (`appFlavor` null, no flavor's assets) in the app of `dev`.
+- An application with a flavor and a variant without flavors builds, and prints one warning per app.
+  It is allowed because one application often serves iOS schemes with flavors and an Android project
+  without product flavors; the Android side is then the same for every flavor. To silence it, give
+  the Gradle project that flavor and build its variant, or build Android from an application without
+  `flavor`.
 
 One small loop declares the targets of every flavor, for Android and iOS:
 

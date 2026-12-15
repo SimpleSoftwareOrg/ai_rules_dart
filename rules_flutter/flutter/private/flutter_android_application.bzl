@@ -163,7 +163,7 @@ def variant_flavor_check(app, application, variant, variant_flavor, app_flavor):
 
     Returns:
         None when they agree, else `struct(error, message)`: an error when both are set and
-        differ, a warning when only one of them is set.
+        differ or when only the variant has a flavor, a warning when only the application has one.
     """
     if _same_flavor(variant_flavor, app_flavor):
         return None
@@ -185,29 +185,35 @@ def variant_flavor_check(app, application, variant, variant_flavor, app_flavor):
             suggested = app_flavor[:1].lower() + app_flavor[1:] + build_type[:1].upper() + build_type[1:],
         ))
     if variant_flavor:
-        what = ("the Android variant `{variant}` has the flavor `{vf}`, and the application {application} has no flavor, " +
-                "so its `appFlavor` is null and it bundles no flavor's assets. Set `flavor = \"{vf}\"` on {application}").format(
-            variant = variant,
-            vf = variant_flavor,
-            application = application,
-        )
-    else:
-        what = ("the application {application} is built with the flavor `{af}`, and the Android variant `{variant}` has no " +
-                "flavor. Build a variant of the flavor `{af}` (`variant = \"{suggested}\"`), or take `flavor` off " +
-                "{application}").format(
-            application = application,
-            af = app_flavor,
-            variant = variant,
-            suggested = app_flavor[:1].lower() + app_flavor[1:] + build_type[:1].upper() + build_type[1:],
-        )
-    return struct(error = False, message = "WARNING: %s: %s. This will be an error in a later release." % (app, what))
+        return struct(error = True, message = (
+            "\n{app}: the Android variant `{variant}` has the flavor `{vf}`, and the application {application} has no " +
+            "flavor. The app would have the application id, manifest and resources of `{vf}`, and its Dart code would " +
+            "read `appFlavor` as null and bundle no flavor's assets. Set `flavor = \"{vf}\"` on {application}, as " +
+            "`flutter build apk --flavor {vf}` would."
+        ).format(app = app, variant = variant, vf = variant_flavor, application = application))
+
+    # The reverse is allowed: one application often serves iOS schemes with flavors and an Android
+    # project without product flavors, and the Android app is then the same with the flavor or without.
+    return struct(error = False, message = (
+        "WARNING: {app}: the application {application} is built with the flavor `{af}`, and the Android variant " +
+        "`{variant}` has no flavor, so the Android side is the same for every flavor (allowed: one application may " +
+        "serve iOS schemes with flavors and an Android project without them). To silence this, give the Gradle " +
+        "project the flavor `{af}` and build `variant = \"{suggested}\"`, or build Android from an application " +
+        "without `flavor`."
+    ).format(
+        app = app,
+        application = application,
+        af = app_flavor,
+        variant = variant,
+        suggested = app_flavor[:1].lower() + app_flavor[1:] + build_type[:1].upper() + build_type[1:],
+    ))
 
 def _label_text(label):
     """A label as a user writes it: `//pkg:name` in the main repository."""
     return "//%s:%s" % (label.package, label.name) if not label.repo_name else str(label)
 
 def _check_variant_flavor(ctx, app_info):
-    """Fails, or warns once per app, when the Gradle variant and the application name other flavors."""
+    """Fails when the Gradle variant and the application disagree on the flavor; warns once for a flavor on the application only."""
     if not hasattr(ctx.attr, "variant"):
         # `flutter_android_bundle` named directly: no Gradle variant to compare with.
         return
@@ -401,12 +407,12 @@ flutter_android_variant_bundle = rule(
         ),
         "variant_flavor": attr.string(
             doc = """The variant's flavor name: its flavors joined as Gradle joins them (`dev` and `free` make
-`devFree`), `""` for a variant without flavors. Both set and other than the application's flavor
-fails the build; only one of them set prints a warning.""",
+`devFree`), `""` for a variant without flavors. Other than the application's flavor, or set when the
+application has none, it fails the build; unset when the application has a flavor, it prints a warning.""",
         ),
         "flavor_warning": attr.bool(
-            doc = "Print the warning of a flavor set on one side only. The app makes one bundle per ABI " +
-                  "and sets it on the first, so the warning is printed once.",
+            doc = "Print the warning of a flavored application with a variant without flavors. The app makes " +
+                  "one bundle per ABI and sets it on the first, so the warning is printed once.",
         ),
     },
     toolchains = _BUNDLE_TOOLCHAINS,
@@ -414,8 +420,9 @@ fails the build; only one of them set prints a warning.""",
 
 The variant's flavor and the application's (`FlutterApplicationInfo.flavor`) must agree, as
 `flutter build apk --flavor` sets both from one flag: both set and different fails the build, and
-the case of the first letter does not count (`Dev` is `dev`). A flavor on one side only prints a
-warning, which will be an error in a later release.""",
+the case of the first letter does not count (`Dev` is `dev`). A flavored variant with an application
+without a flavor fails too. A flavored application with a variant without flavors (one application
+serving iOS schemes and an Android project without flavors) prints a warning.""",
 )
 
 def _aar_manifest(ctx):

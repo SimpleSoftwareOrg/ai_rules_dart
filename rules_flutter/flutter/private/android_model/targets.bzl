@@ -1566,8 +1566,8 @@ def android_model_app(
                 name = bundle,
                 application = application,
                 android_abi = abi,
-                # The variant's flavor and the application's must agree; the warning of a flavor on
-                # one side only is printed by the first ABI's bundle alone.
+                # The variant's flavor and the application's must agree; the warning of a flavored
+                # application with a variant without flavors is printed by the first ABI's bundle alone.
                 variant = variant,
                 variant_flavor = variant_flavor(v),
                 flavor_warning = abi == dart_abis[0],
