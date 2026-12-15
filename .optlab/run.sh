@@ -1,3 +1,3 @@
 #!/usr/bin/env bash
-# S7: Windows, worker phases of main and #763 (S6 ran out of its section time after the timed rounds).
-NORR=1 SECTIONS=shards bash "$HEAD/.optlab/runx.sh"
+# S8: macOS, what #906 fix (sandboxed cp -RL outline copy) costs when every module is rebuilt.
+SECTIONS=rebuild bash "$HEAD/.optlab/runx.sh"

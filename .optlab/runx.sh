@@ -38,6 +38,13 @@ while t[i:].strip():
     e,i=d.raw_decode(t,i)
     if e.get('mnemonic')=='DartKernel': c[len(e.get('actualOutputs') or [])]+=1
 print(dict(c))" "$OUT/s$a-2.json")"; $BZ shutdown); done; }
+# #906's cost on this host: every module and outline rebuilt, main (local copy) against fix (sandboxed cp -RL)
+rebuild() { local a c=(); trees
+  for a in main fix; do gws r$a $a --layers 15 --files 3 --bin; (cd "$W/r$a"; last 1 $BZ build //bin:kernel)
+    c+=("$a=bash $LAB/wipe.sh $W/r$a;;;cd $W/r$a && $BZ build //bin:kernel"); done
+  $py "$LAB/rr.py" "$(uname -s): every module and outline rebuilt, 300 libraries x 3 files, //bin:kernel" 8 1 "${c[@]}"
+  for a in main fix; do (cd "$W/r$a"; bash "$LAB/wipe.sh" "$W/r$a"; $BZ build --execution_log_json_file="$OUT/r$a.json" //bin:kernel > "$OUT/r$a.log" 2>&1
+    say "- $a: $(grep processes "$OUT/r$a.log" | tail -1)"; $py "$LAB/wlog.py" "$OUT/r$a.json" "$(uname -s), $a, one more rebuild" | grep -v "metric keys" | tee -a "$GITHUB_STEP_SUMMARY"; $BZ shutdown); done; }
 q() { trees; }
 smoke q
 for x in ${SECTIONS:-cutoff w200}; do section $x $x; done
