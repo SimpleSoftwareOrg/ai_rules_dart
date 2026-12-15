@@ -69,9 +69,15 @@ final class Bundle {
     }
   }
 
+  // LAB: RDF_BUNDLE_SERIAL=1 keeps bundletool's own (one-thread) deflate; RDF_BUNDLE_TIMES=1 prints the phases.
+  static final boolean LAB_SERIAL = "1".equals(System.getenv("RDF_BUNDLE_SERIAL"));
+
   static int run(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--uncompressed-native-libs", "--unsigned", "--no-store-archive"));
     Path out = Paths.get(a.one("--out")).toAbsolutePath();
+    long labT0 = System.nanoTime();
+    StringBuilder labMarks = new StringBuilder();
+    java.util.function.Consumer<String> lab = m -> labMarks.append(' ').append(m).append(' ').append((System.nanoTime() - labT0) / 1000000);
     Path work = Files.createTempDirectory(out.getParent(), "bundle");
     List<Apk.ZipIn> open = new ArrayList<>();
     try {
@@ -152,11 +158,13 @@ final class Bundle {
           .setCompression(Config.Compression.newBuilder().addAllUncompressedGlob(a.all("--uncompressed-glob")))
           .setOptimizations(optimizations)
           .build();
+      lab.accept("module_zip");
       Path unsigned = work.resolve("unsigned.aab");
+      Path stored = work.resolve("stored.aab");
       BuildBundleCommand.Builder command = BuildBundleCommand.builder()
-          .setUncompressedBundle(false)
+          .setUncompressedBundle(!LAB_SERIAL)
           .setBundleConfig(config)
-          .setOutputPath(unsigned)
+          .setOutputPath(LAB_SERIAL ? unsigned : stored)
           .setModulesPaths(ImmutableList.of(module));
       for (String spec : a.all("--metadata")) {
         int eq = spec.indexOf('=');
@@ -178,7 +186,13 @@ final class Bundle {
           command.addMetadataFile("com.android.tools.build.debugsymbols", e.name, file);
         }
       }
+      lab.accept("symbols_written");
       command.build().execute();
+      lab.accept("bundletool");
+      if (!LAB_SERIAL) {
+        deflate(stored, unsigned);
+        lab.accept("deflated");
+      }
 
       if (a.has("--unsigned")) {
         // Signed outside the build (see Sign.java).
@@ -196,10 +210,77 @@ final class Bundle {
             .build()
             .sign();
       }
+      lab.accept("signed");
       return 0;
     } finally {
       for (Apk.ZipIn in : open) in.close();
       Release.deleteTree(work);
+      lab.accept("cleaned");
+      if (System.getenv("RDF_BUNDLE_TIMES") != null) err.println("lab-phases" + labMarks);
+    }
+  }
+
+  /**
+   * bundletool's stored bundle (`--uncompressed`) with every entry deflated as bundletool's own writer
+   * deflates it (java.util.zip.ZipOutputStream at the default level, data descriptors, UTF-8 flag),
+   * the entries compressed in parallel and written in their order: the same bytes as bundletool writes
+   * when it compresses, in a fraction of the time (it deflates ~100 MB of libraries and symbols on one thread).
+   */
+  static void deflate(Path stored, Path out) throws Exception {
+    java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(
+        Math.max(1, Runtime.getRuntime().availableProcessors()));
+    try (Apk.ZipIn in = new Apk.ZipIn(stored);
+        java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(out, java.nio.file.StandardOpenOption.CREATE,
+            java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING)) {
+      List<Apk.Entry> es = in.entries;
+      int n = es.size();
+      @SuppressWarnings("unchecked")
+      java.util.concurrent.Future<byte[]>[] packed = new java.util.concurrent.Future[n];
+      Integer[] order = new Integer[n];
+      for (int i = 0; i < n; i++) order[i] = i;
+      java.util.Arrays.sort(order, (x, y) -> Long.compare(es.get(y).usize, es.get(x).usize)); // the largest first
+      for (int i : order) {
+        Apk.Entry e = es.get(i);
+        packed[i] = pool.submit(() -> {
+          if (e.method == 8) return in.raw(e); // already deflated by bundletool (directories)
+          return Apk.deflate(in.content(e), java.util.zip.Deflater.DEFAULT_COMPRESSION);
+        });
+      }
+      java.io.ByteArrayOutputStream cen = new java.io.ByteArrayOutputStream();
+      long pos = 0;
+      for (int i = 0; i < n; i++) {
+        Apk.Entry e = es.get(i);
+        int dostime = in.dosTime(e);
+        byte[] data = packed[i].get();
+        packed[i] = null;
+        byte[] name = e.name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.ByteBuffer h = java.nio.ByteBuffer.allocate(30 + name.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        h.putInt(0x04034b50).putShort((short) 20).putShort((short) 0x0808).putShort((short) 8).putInt(dostime);
+        h.putInt(0).putInt(0).putInt(0).putShort((short) name.length).putShort((short) 0).put(name);
+        java.nio.ByteBuffer d = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        d.putInt(0x08074b50).putInt((int) e.crc).putInt(data.length).putInt((int) e.usize);
+        java.nio.ByteBuffer c = java.nio.ByteBuffer.allocate(46 + name.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        c.putInt(0x02014b50).putShort((short) 20).putShort((short) 20).putShort((short) 0x0808).putShort((short) 8).putInt(dostime);
+        c.putInt((int) e.crc).putInt(data.length).putInt((int) e.usize).putShort((short) name.length);
+        c.putShort((short) 0).putShort((short) 0).putShort((short) 0).putShort((short) 0).putInt(0).putInt((int) pos).put(name);
+        cen.write(c.array());
+        h.flip();
+        d.flip();
+        java.nio.ByteBuffer[] parts = {h, java.nio.ByteBuffer.wrap(data), d};
+        long len = 30 + name.length + data.length + 16;
+        while (parts[2].hasRemaining()) ch.write(parts);
+        pos += len;
+        if (pos > 0xffffffffL) throw new IOException("app bundle over 4 GB: zip64 is not written here");
+      }
+      byte[] cd = cen.toByteArray();
+      java.nio.ByteBuffer end = java.nio.ByteBuffer.allocate(22).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      end.putInt(0x06054b50).putShort((short) 0).putShort((short) 0).putShort((short) n).putShort((short) n);
+      end.putInt(cd.length).putInt((int) pos).putShort((short) 0);
+      end.flip();
+      java.nio.ByteBuffer[] tail = {java.nio.ByteBuffer.wrap(cd), end};
+      while (tail[1].hasRemaining()) ch.write(tail);
+    } finally {
+      pool.shutdownNow();
     }
   }
 }

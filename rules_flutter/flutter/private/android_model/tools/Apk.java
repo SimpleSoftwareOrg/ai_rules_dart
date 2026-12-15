@@ -118,6 +118,16 @@ final class Apk {
       return e.headerOffset + 30 + (h.getShort(26) & 0xffff) + (h.getShort(28) & 0xffff);
     }
 
+    /** The entry's bytes as stored. */
+    byte[] raw(Entry e) throws IOException {
+      return read(dataOffset(e), (int) e.csize).array();
+    }
+
+    /** The MS-DOS time and date of the entry's local header. */
+    int dosTime(Entry e) throws IOException {
+      return read(e.headerOffset + 10, 4).getInt(0);
+    }
+
     /** The entry's content, uncompressed. */
     byte[] content(Entry e) throws IOException {
       byte[] raw = read(dataOffset(e), (int) e.csize).array();
