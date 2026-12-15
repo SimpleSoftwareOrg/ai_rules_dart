@@ -26,9 +26,10 @@ first() {
   binws mb "$T/r-lean" //bin:aot
 }
 binlife() { cd "$T/ma"; python3 "$HEAD/.optlab/binlife.py" "$T/ma" 15 auto jit aot exe_src; }
-rfdir() { # WS TARGET: the runfiles tree of //bin:TARGET's launcher
-  local b; b="$(cd "$T/$1" && bazel info bazel-bin 2>/dev/null)/bin"; ls -d "$b/$2".runfiles "$b/$2".*.runfiles 2>/dev/null | head -1
-  [ -n "$(ls -d "$b/$2".runfiles "$b/$2".*.runfiles 2>/dev/null | head -1)" ] || { echo "no runfiles tree for $2 in $b: $(ls "$b" | grep "^$2" | tr '\n' ' ')" >&2; return 1; }
+rfdir() { # WS TARGET: the runfiles tree of //bin:TARGET's launcher; `bazel build` leaves none, `bazel run` makes it
+  local b; (cd "$T/$1" && bazel run --script_path="$T/rs-$1-$2" "//bin:$2" > /dev/null 2>&1) || { echo "bazel run --script_path //bin:$2 failed in $1" >&2; return 1; }
+  b="$(cd "$T/$1" && bazel info bazel-bin 2>/dev/null)/bin"
+  ls -d "$b/$2".sh.runfiles "$b/$2".runfiles 2>/dev/null | head -1 | grep . || { echo "no runfiles tree for $2 in $b: $(ls "$b" | grep "^$2" | tr '\n' ' ')" >&2; return 1; }
 }
 launcher() {
   local v t d out; for v in ma mc; do for t in aot jit; do
