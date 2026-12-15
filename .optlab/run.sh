@@ -4,8 +4,8 @@
 # load project_staging.bzl, dart_web_application, dart_format and analyze_targets pass.
 set -euo pipefail
 OUT="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$OUT"
-P="$RUNNER_TEMP/pre"; git -C "$HEAD" worktree add --detach "$P" HEAD^ > /dev/null
-echo "patch: $(git -C "$HEAD" diff --stat HEAD^ HEAD -- rules_dart | tail -1)" | tee -a "$GITHUB_STEP_SUMMARY"
+P="$RUNNER_TEMP/pre"; git -C "$HEAD" worktree add --detach "$P" "$(git -C "$HEAD" rev-parse "HEAD^{/^D1: drop}^")" > /dev/null
+echo "patch: $(git -C "$HEAD" diff --stat "$(git -C "$HEAD" rev-parse "HEAD^{/^D1: drop}^")" HEAD -- rules_dart | tail -1)" | tee -a "$GITHUB_STEP_SUMMARY"
 keys() { (cd "$1/rules_dart" && bazel aquery --output=text '//...' 2>/dev/null) | awk '/^action /{a=$0} /^  Target: /{t=$2} /^  ActionKey: /{print t "\t" a "\t" $2}' | sort > "$2"; }
 keys "$P" "$OUT/keys-pre.tsv"; keys "$HEAD" "$OUT/keys-post.tsv"
 echo "actions before $(wc -l < "$OUT/keys-pre.tsv"), after $(wc -l < "$OUT/keys-post.tsv"), lines that differ $(diff "$OUT/keys-pre.tsv" "$OUT/keys-post.tsv" | grep -c '^[<>]' || true)" | tee -a "$GITHUB_STEP_SUMMARY"
