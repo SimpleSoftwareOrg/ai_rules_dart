@@ -8,7 +8,7 @@ permissions:
 jobs:
   lab:
     if: ${{ !contains(github.event.head_commit.message, '[no lab]') }}
-    runs-on: macos-26 # one macOS job (20 macOS cap), as the lane brief allows
+    runs-on: ubuntu-latest # counts against the Linux-side cap; one job, as always
     # An existing group of .github/runner-budget.json's count, so the 60/20 cap holds. Do not change it.
     concurrency:
       group: rb-misc-perf
