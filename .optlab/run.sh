@@ -7,7 +7,7 @@
 # sd: the session folders (AnalysisSessions.projectDir): 200 one-file packages + 40 tests: cold lint, API edits, -c opt,
 #   shutdown, edit after restart, a second small workspace: folders, lock files, symlinks, du, open fds per worker.
 PART=app  # app now, sd in the next run
-export LAB="$HEAD/.optlab/app" SMOKE_LIMIT=400 SECTION_LIMIT=1100
+export LAB="$HEAD/.optlab/app" SMOKE_LIMIT=400 SECTION_LIMIT=1250
 . "$LAB/lib.sh"; . "$LAB/sections.sh"; export BZ
 T=(--worker_extra_flag=DartAnalyzerSummary=--worker-timing --worker_extra_flag=DartAnalyze=--worker-timing
    --worker_extra_flag=DartAnalyzerSummaryBig=--worker-timing --worker_extra_flag=DartAnalyzeBig=--worker-timing)
@@ -29,7 +29,7 @@ tmpstat() {
 # step WS LABEL [FLAGS...]: one lint build in WS, timed, with the worker timing lines it wrote
 step() {
   local w=$1 l=$2 o t0 t1 f; shift 2; o=$(ob "$w")
-  for f in "$o"/bazel-workers/worker-*.log; do [ -e "$f" ] && echo "$f $(wc -c < "$f" | tr -d " ")"; done > "$RUNNER_TEMP/marks" 2>/dev/null || true
+  for f in "$o"/bazel-workers/worker-*.log; do [ -e "$f" ] && echo "$f $(stat -c %i "$f"):$(wc -c < "$f" | tr -d " ")"; done > "$RUNNER_TEMP/marks" 2>/dev/null || true
   t0=$(date +%s.%N)
   (cd "$w" && $BZ build --noshow_progress --profile="$OUT/$l.prof.gz" "${X[@]}" "${T[@]}" "$@" $TARGETS) > "$OUT/$l.log" 2>&1 || { say "$l: build failed"; tail -100 "$OUT/$l.log"; return 1; }
   t1=$(date +%s.%N)
@@ -38,7 +38,9 @@ step() {
 import glob, re, sys
 marks = dict(l.rsplit(" ", 1) for l in open(sys.argv[1]).read().splitlines() if l.strip())
 for f in sorted(glob.glob(sys.argv[2] + "/bazel-workers/worker-*.log")):
-    h = open(f, errors="replace"); h.seek(int(marks.get(f, 0)))
+    ino, _, size = marks.get(f, "0:0").partition(":"); h = open(f, errors="replace")
+    import os as _os
+    h.seek(int(size) if int(ino) == _os.stat(f).st_ino else 0)  # Bazel reuses a log's name for a new worker
     for line in h.read().splitlines():
         if ": timing " in line:
             mn = re.search(r"worker-(\d+)-(\w+)\.log", f); print(f"    - {mn.group(2)}#{mn.group(1)}: {line.split(': timing ', 1)[1][:420]}")
@@ -60,20 +62,24 @@ setup() {
   python3 "$HEAD/.optlab/gen_l1.py" "$WS/sd2" "$BASE/rules_dart" --layers 1
 }
 app() {
-  # Restart with a filled --analysis-cache-dir (README 908-911) against a restart without one. Arms alternate; each
-  # edit right after `bazel shutdown`; the tier is filled by the arm's earlier runs and given 30 s to finish writing.
-  local w="$WS/app" f="$WS/app/pkgs/api_models/lib/src/d0/f0.dart" D i
+  # A/B: n = consumer_big_module.bazelrc as shipped, t = the same + --analysis-cache-dir for both big pools. Own copies,
+  # own servers. Cold lint once each (tools compiled in both), 4 alternating warm API edits, then 3 alternating rounds of
+  # `bazel shutdown` + API edit. 30 s after each t build for the tier's background writes.
+  local a i
   export TARGETS="//pkgs/core_big //pkgs/api_models"
-  D=(--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=$RUNNER_TEMP/acd-a --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-dir=$RUNNER_TEMP/acd-s)
-  step "$w" cold-lint-tier "${D[@]}"
-  edit "$f" 1; step "$w" api-edit-1-tier "${D[@]}"; sleep 30; (du -sk "$RUNNER_TEMP"/acd-a "$RUNNER_TEMP"/acd-s 2>/dev/null || true) | tee -a "$GITHUB_STEP_SUMMARY"
-  for i in 2 3 4 5 6 7; do
-    (cd "$w"; $BZ shutdown); edit "$f" "$i"
-    if [ $((i % 2)) = 0 ]; then step "$w" "api-edit-$i-after-restart-tier" "${D[@]}"; sleep 30; else step "$w" "api-edit-$i-after-restart-no-tier"; fi
-  done
-  (du -sk "$RUNNER_TEMP"/acd-a "$RUNNER_TEMP"/acd-s 2>/dev/null || true) | tee -a "$GITHUB_STEP_SUMMARY"
-  (cd "$w"; $BZ shutdown)
+  cp -a "$WS/app" "$WS/appn"; mv "$WS/app" "$WS/appt"
+  for a in n t; do step "$WS/app$a" "cold-lint-$a" $(fl $a); done
+  du -sk "$RUNNER_TEMP"/acd-* 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
+  for i in 1 2 3 4; do for a in $( [ $((i % 2)) = 1 ] && echo n t || echo t n ); do
+    edit "$WS/app$a/pkgs/api_models/lib/src/d0/f0.dart" "$i"; step "$WS/app$a" "warm-api-edit-$i-$a" $(fl $a); done; done
+  sleep 30
+  for i in 5 6 7; do for a in $( [ $((i % 2)) = 1 ] && echo n t || echo t n ); do
+    (cd "$WS/app$a"; $BZ shutdown); edit "$WS/app$a/pkgs/api_models/lib/src/d0/f0.dart" "$i"
+    step "$WS/app$a" "restart-api-edit-$i-$a" $(fl $a); [ $a = n ] || sleep 30; done; done
+  du -sk "$RUNNER_TEMP"/acd-* 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
+  for a in n t; do (cd "$WS/app$a"; $BZ shutdown); done
 }
+fl() { [ "$1" = t ] && echo "--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=$RUNNER_TEMP/acd-a --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-dir=$RUNNER_TEMP/acd-s" || true; }
 sd() {
   local w="$WS/sd" C=(--disk_cache="$RUNNER_TEMP/sd.cache") i
   export TARGETS="//..."
