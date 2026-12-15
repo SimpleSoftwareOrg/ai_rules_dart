@@ -13,7 +13,7 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_java//java:defs.bzl", "java_binary", "java_import", "java_library", "java_plugin")
 load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain", "kt_kotlinc_options", "kt_ksp_plugin")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
-load("//flutter/private:flutter_android_application.bzl", "flutter_android_bundle")
+load("//flutter/private:flutter_android_application.bzl", "flutter_android_variant_bundle")
 load(":names.bzl", "agp_at_least", "artifact_repo", "artifact_target", "project_target")
 load(
     ":rules.bzl",
@@ -193,6 +193,21 @@ def _flutter_mode(v):
 def _dashed(v):
     """The variant as the stock tools name an output file: `release`, `dev-release`."""
     return "-".join([f["name"] for f in v["flavors"]] + [v["build_type"]])
+
+def variant_flavor(v):
+    """The flavor name of a variant: its flavors joined as Gradle joins them (`dev` and `free` make `devFree`).
+
+    It is `BuildConfig.FLAVOR`, and the name `flutter build apk --flavor` takes for a project with
+    several flavor dimensions. `""` for a variant without flavors.
+
+    Args:
+      v: the variant of the pin (its `flavors`, in dimension order).
+
+    Returns:
+      The flavor name.
+    """
+    names = [f["name"] for f in v["flavors"]]
+    return "".join([n if i == 0 else n[:1].upper() + n[1:] for i, n in enumerate(names)])
 
 def _camel(v):
     """The variant as Gradle names it: `release`, `devRelease`."""
@@ -406,7 +421,7 @@ def _build_config(name, p, v, tag_kw = {}):
     lines.append('  public static final String BUILD_TYPE = "%s";' % v["build_type"])
     flavors = v["flavors"]
     if flavors:
-        lines.append('  public static final String FLAVOR = "%s";' % "".join([f["name"] if i == 0 else f["name"][:1].upper() + f["name"][1:] for i, f in enumerate(flavors)]))
+        lines.append('  public static final String FLAVOR = "%s";' % variant_flavor(v))
     if len(flavors) > 1:
         for f in flavors:
             lines.append('  public static final String FLAVOR_%s = "%s";' % (f["dimension"], f["name"]))
@@ -1547,10 +1562,15 @@ def android_model_app(
         dart_abis = _dart_abis(abis)
         for abi in dart_abis:
             bundle = "%s_bundle_%s" % (name, abi.replace("-", "_"))
-            flutter_android_bundle(
+            flutter_android_variant_bundle(
                 name = bundle,
                 application = application,
                 android_abi = abi,
+                # The variant's flavor and the application's must agree; the warning of a flavor on
+                # one side only is printed by the first ABI's bundle alone.
+                variant = variant,
+                variant_flavor = variant_flavor(v),
+                flavor_warning = abi == dart_abis[0],
                 flutter_mode = mode,
                 engine_revision = _engine_revision(rt_artifacts),
                 # The AOT library keeps its symbols for the bundle, as in a stock build; it is stripped below.
