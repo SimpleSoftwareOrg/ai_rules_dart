@@ -70,6 +70,20 @@ java_test(
     use_testrunner = False,
 )
 
+# The Gradle plugins the pin accepts without a setting, and the pin's error for any other plugin;
+# checked on every host. (gradle_plugins_doc_test.sh, a pre-commit hook, compares the list with the
+# docs' table: CI's file scope keeps Markdown out of Bazel targets.)
+java_test(
+    name = "gradle_plugins_test",
+    size = "small",
+    srcs = ["GradlePluginsTest.java"],
+    args = ["$(rlocationpath //flutter/private/android_model/tools:model.init.gradle)"],
+    data = ["//flutter/private/android_model/tools:model.init.gradle"],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.GradlePluginsTest",
+    use_testrunner = False,
+)
+
 # The Gradle fallback's tool against a fake `gradlew`: bundled jars merged, native libraries per ABI,
 # no code, one run at a time without a daemon; checked on every host with a Unix shell.
 java_test(

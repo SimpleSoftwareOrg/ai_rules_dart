@@ -420,7 +420,7 @@ Android projects in the host's Gradle build.
 Nothing is left out silently. What a new pin repairs (a variant the pin does not hold, a feature the
 rules do not build) fails when the app is built, not when its package is loaded, so that the pin
 target beside it still runs. The pin fails on a Gradle plugin class the rules cannot stand in for
-(google-services is handled: the values it generates are recorded), on a project outside the app, the
+(see [Gradle plugins](#gradle-plugins) below), on a project outside the app, the
 pub cache and the Bazel workspace, on an app variant with several outputs, and on library projects
 that depend on each other (two plugins whose pubspecs name each other: Gradle reports a circular
 dependency between their tasks when it builds them). Generating the targets
@@ -467,6 +467,47 @@ lock is a file in the Gradle home (`GRADLE_USER_HOME`, else `~/.gradle`). Gradle
 `-Djava.net.preferIPv4Stack=true` in `GRADLE_OPTS` (added to yours), as `localhost` may resolve to IPv6
 first where the daemon does not listen; set `GRADLE_OPTS` with `java.net.preferIPv6Addresses` to choose
 otherwise.
+
+### Gradle plugins
+
+The rules never run a Gradle plugin. The pin reads the class of every plugin each Android project
+applies and sorts it into one of three kinds: *built* (the rules build what the plugin adds to the
+app), *ignored* (the plugin only tests, checks, documents or uploads, so the APK is the same without
+it), or *refused* (the pin fails and names the project and the class). Plugins of Gradle itself
+(classes in `org.gradle.`, Jacoco among them) are not checked. A class ends with `.` here when every
+class of that package and below counts.
+
+| Plugin | Classes | The rules |
+| --- | --- | --- |
+| Android Gradle plugin | `com.android.build.gradle.`, `com.android.build.api.`, `com.android.internal.` | built |
+| Flutter's Gradle plugin | `com.flutter.gradle.`, `io.flutter.`, `dev.flutter.` | built |
+| Kotlin | `org.jetbrains.kotlin.gradle.plugin.KotlinAndroidPluginWrapper`, `org.jetbrains.kotlin.gradle.plugin.KotlinBaseApiPlugin`, `org.jetbrains.kotlin.gradle.scripting.internal.ScriptingGradleSubplugin` | built |
+| kapt | `org.jetbrains.kotlin.gradle.internal.Kapt3GradleSubplugin` | built |
+| KSP | `com.google.devtools.ksp.gradle.KspGradleSubplugin`, `com.google.devtools.ksp.gradle.KspAATransformPlugin` | built |
+| google-services | `com.google.gms.googleservices.GoogleServicesPlugin` | built: the pin runs its task once and records the resource values it generates |
+| Kotlin build metrics | `org.jetbrains.kotlin.gradle.plugin.BuildMetricsPlugin` | ignored: reports build metrics |
+| android-junit5 | `de.mannodermaus.gradle.plugins.junit5.AndroidJUnitPlatformPlugin` | ignored: JUnit 5 for tests; the packaging excludes it adds are in the pin, as the variant has them |
+| ktlint-gradle | `org.jlleitschuh.gradle.ktlint.` | ignored: style checks |
+| Kover | `kotlinx.kover.` | ignored: test coverage |
+| detekt | `io.gitlab.arturbosch.detekt.DetektPlugin`, `dev.detekt.gradle.plugin.` | ignored: static analysis |
+| Spotless | `com.diffplug.gradle.spotless.SpotlessPlugin` | ignored: formatting |
+| Dokka | `org.jetbrains.dokka.gradle.` | ignored: documentation |
+| gradle-versions | `com.github.benmanes.gradle.versions.` | ignored: dependency update reports |
+| Gradle Play Publisher | `com.github.triplet.gradle.play.PlayPublisherPlugin` | ignored: uploads to Google Play; the pin refuses `resolutionStrategy` `AUTO` and `AUTO_OFFSET`, which set versionCode from what Google Play has |
+| Sentry | `io.sentry.android.gradle.SentryPlugin`, `io.sentry.kotlin.gradle.SentryKotlinCompilerGradlePlugin` | refused: it rewrites bytecode, adds the Sentry SDK as a dependency, generates sources and assets and edits the manifest |
+| OSS licenses | `com.google.android.gms.oss.licenses.plugin.OssLicensesPlugin` | refused: it generates the list of licenses as resources of the app |
+| Any other | | refused |
+
+A plugin that is refused but leaves the app as it is can be accepted with
+`flutter_android_pin(ignored_gradle_plugins = ["com.example.FooPlugin"])` (a class name, or a prefix
+that ends with `.`), then pin again. The error names the class to list; a plugin that applies a second
+plugin may need both, or a prefix. The pin records the classes it ignored in each project
+(`ignored_gradle_plugins` of the project in the pin file), and every build of the app prints them.
+Listed this way, a plugin that does change the app is simply missing from it: Sentry's app has no
+bytecode instrumentation, no dependency the plugin adds and none of its generated sources and assets;
+the OSS licenses plugin's app has no license list (its licenses screen is empty). A plugin project
+whose plugin changes it can be built by Gradle with the plugin instead (`gradle_fallback`, above); the
+app project cannot.
 
 ## Testing what was built
 

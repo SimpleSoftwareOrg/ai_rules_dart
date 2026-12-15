@@ -307,6 +307,12 @@ repos:
         language: system
         files: ^\.github/large_blobs(_test)?\.sh$
         pass_filenames: false
+      - id: android-gradle-plugins-doc-test
+        name: android model Gradle plugins (docs table against the pin's list)
+        entry: bash rules_flutter/flutter/private/android_model/testing/gradle_plugins_doc_test.sh
+        language: system
+        files: ^rules_flutter/(docs/android-model\.md|flutter/private/android_model/(tools/model\.init\.gradle|testing/gradle_plugins_doc_test\.sh))$
+        pass_filenames: false
       - id: ci-scope-test
         name: ci scope (pull request job gating) tests
         entry: bash .github/ci_scope_test.sh

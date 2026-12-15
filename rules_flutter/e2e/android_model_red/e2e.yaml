@@ -32,6 +32,7 @@ commands:
         - 'project :app: file dependency app:android/app/libs/local.jar'
         - 'project :app: native code built by CMake'
         - 'project :app: `minifyEnabled` on the debuggable build type `debug`'
+        - 'android_model: project :app: Gradle plugin com.example.FooPlugin not run (ignored_gradle_plugins of bazel run //unsupported:android_pin)'
   - name: a variant the pin does not hold names the ones it has
     run: bazel build --nobuild //variant:app
     expect:
@@ -74,13 +75,15 @@ commands:
         - 'cannot fetch the Maven artifact fixture:ok:1.0'
         - 'file:///'
         - '/localrepo/repo/fixture/ok/1.0/missing-1.0.jar'
-  - name: init_scripts are data of the pin target and reach the tool as --init-extra, in order
+  - name: init_scripts and ignored_gradle_plugins of the pin target reach the tool as --init-extra, in order, and --ignored-plugins
     run: bazel query --output=build //initscripts:android_pin
     expect:
       output_contains:
         - '"--init-extra"'
         - '//initscripts:extra.init.gradle'
         - '//initscripts:second.init.gradle'
+        - '"--ignored-plugins"'
+        - '"com.example.FooPlugin,com.example.lint."'
   - name: the pin tool takes --init-extra (it gets as far as the Gradle project the app lacks)
     run: bazel run //initscripts:android_pin
     expect:

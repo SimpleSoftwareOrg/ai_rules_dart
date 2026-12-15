@@ -55,6 +55,7 @@ public final class Pin {
     String out = "android_model.json";
     String variants = "";
     String fallback = "";
+    String ignoredPlugins = "";
     String init = null;
     boolean check = false;
     List<String> gradleArgs = new ArrayList<>();
@@ -65,11 +66,12 @@ public final class Pin {
         case "--out": out = args[++i]; break;
         case "--variants": variants = args[++i]; break;
         case "--fallback": fallback = args[++i]; break;
+        case "--ignored-plugins": ignoredPlugins = args[++i]; break;
         case "--init": init = args[++i]; break;
         case "--init-extra": extraInits.add(args[++i]); break;
         case "--check": check = true; break;
         case "--": gradleArgs.addAll(Arrays.asList(args).subList(i + 1, args.length)); i = args.length; break;
-        default: die("unknown argument " + args[i] + " (known: --check, --variants a,b, -- <gradle arguments>; the pin target passes --app, --out, --init, --init-extra and --fallback)");
+        default: die("unknown argument " + args[i] + " (known: --check, --variants a,b, -- <gradle arguments>; the pin target passes --app, --out, --init, --init-extra, --fallback and --ignored-plugins)");
       }
     }
     List<String> extraInitArgs = List.of();
@@ -123,6 +125,7 @@ public final class Pin {
     cmd.addAll(extraInitArgs);
     if (!variants.isEmpty()) cmd.add("-Prdf.variants=" + variants);
     if (!fallback.isEmpty()) cmd.add("-Prdf.fallback=" + fallback);
+    if (!ignoredPlugins.isEmpty()) cmd.add("-Prdf.ignored_plugins=" + ignoredPlugins);
     cmd.addAll(gradleArgs);
     ProcessBuilder pb = new ProcessBuilder(cmd).directory(android.toFile()).inheritIO();
     int rc = pb.start().waitFor();

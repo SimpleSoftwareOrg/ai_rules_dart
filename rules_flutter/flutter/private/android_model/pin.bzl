@@ -2,7 +2,7 @@
 
 load("@rules_java//java:defs.bzl", "java_binary")
 
-def flutter_android_pin(name = "android_pin", out = "android_model.json", variants = [], gradle_fallback = [], init_scripts = [], **kwargs):
+def flutter_android_pin(name = "android_pin", out = "android_model.json", variants = [], gradle_fallback = [], ignored_gradle_plugins = [], init_scripts = [], **kwargs):
     """`bazel run //:android_pin`: Gradle writes the app's Android model, once.
 
     Call it in the BUILD file beside the app's `pubspec.yaml`. Running it executes the app's own Gradle
@@ -22,6 +22,13 @@ def flutter_android_pin(name = "android_pin", out = "android_model.json", varian
         of the `debug` build type.
       gradle_fallback: Gradle paths of plugin projects the model cannot express (a Gradle plugin that
         generates code, for example); they are recorded as built by Gradle itself.
+      ignored_gradle_plugins: Gradle plugin classes the pin accepts although the rules do not run them,
+        for a plugin that leaves the app as it is (one that only tests, checks style or uploads): a
+        class name such as `com.example.FooPlugin`, or a prefix that ends with `.`. The pin records
+        which classes it ignored, project by project, and the build prints them. A plugin that
+        generates code or resources, adds a dependency or rewrites bytecode is then missing from the
+        app without an error: see "Gradle plugins" in docs/android-model.md for what each loses.
+        Plugins the rules know to be harmless need no entry.
       init_scripts: labels of extra Gradle init scripts, applied to the pin run (`gradlew -I <script>`)
         after the rules' own, in the order given. They shape what Gradle resolves while pinning, without
         a change to the app's or a plugin's Gradle files: a repository that serves a vendored AAR
@@ -41,6 +48,11 @@ def flutter_android_pin(name = "android_pin", out = "android_model.json", varian
         args += ["--variants", ",".join(variants)]
     if gradle_fallback:
         args += ["--fallback", ",".join(gradle_fallback)]
+    for cls in ignored_gradle_plugins:
+        if not cls or "," in cls or " " in cls:
+            fail("flutter_android_pin: ignored_gradle_plugins: %r is not a class name or a prefix that ends with `.`" % cls)
+    if ignored_gradle_plugins:
+        args += ["--ignored-plugins", ",".join(ignored_gradle_plugins)]
     for script in init_scripts:
         args += ["--init-extra", "$(rootpath %s)" % script]
     java_binary(
