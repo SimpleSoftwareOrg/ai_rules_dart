@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The `changes` job of dart-ci.yaml and flutter-ci.yaml, on a push to main: may this module's jobs
-# be skipped because the commit is already proven?
+# The `changes` job of dart-ci.yaml and flutter-ci.yaml, on a push to main or a merge group of the
+# merge queue: may this module's jobs be skipped because the commit is already proven? A merge group
+# takes rules 1 to 3 as a push does (rule 0 is about a push after the queue).
 #
 # Writes to $GITHUB_OUTPUT: `skip=true|false`; `proof-of=<sha>` (rule 1) or `proof-run=<url>`
 # (rules 2 and 3) when it skips; `inert-since-green=true|false` (rule 1 alone: a same-tree match proves
@@ -11,7 +12,11 @@
 # classifier error, no proof within the bound) says so on stderr and answers `skip=false`.
 # Only a usage error fails the step.
 #
-# Three proofs, each is enough; anything else runs everything:
+# Four proofs, each is enough; anything else runs everything:
+#   0. THE MERGE GROUP OF THIS COMMIT (a push only). A successful `merge_group` run of this workflow
+#      on a gh-readonly-queue/main/ branch whose head is this very commit: the merge queue (method
+#      MERGE) moves main to the commit it tested. Writes `merge-group=true` and `proof-run=<url>`:
+#      the main-only jobs ran there, so they skip here too.
 #   1. INERT SINCE GREEN. Walk main's first-parent history (at most PUSH_SKIP_ANCESTORS, default 50)
 #      from the newest ancestor S0 whose push run of this workflow passed the module's PROOF_JOB for
 #      real (a run that skipped its jobs is not a proof, so a chain of skips never drifts). The WHOLE
@@ -76,7 +81,7 @@ run_all() { # run_all <why> [inert-since-green]
 doubt() { run_all "$1"; }
 
 case "$EVENT" in
-  push) ;;
+  push | merge_group) ;;
   *) run_all "a $EVENT run always runs everything" ;;
 esac
 git rev-parse --git-dir >/dev/null 2>&1 || run_all "no git checkout (the changes job needs fetch-depth: 0)"
@@ -179,6 +184,47 @@ head_tree="$(git rev-parse "$SHA^{tree}")" || doubt "cannot read the tree of $SH
 scope="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/push_skip_ci_scope.$$.sh"
 trap 'rm -f "$scope"' EXIT
 files=""
+
+# ---- Rule 0: the merge group of this very commit passed ----
+# The merge queue (method MERGE) moves main to the commit its merge group tested. A push whose commit a
+# successful merge_group run of this workflow tested needs nothing again: that run ran every job of a push
+# but the Dart flake sweep, or the selection proved them. A run still going is waited for a while
+# (PUSH_SKIP_QUEUE_WAIT seconds, default 300): main moves as soon as the required checks pass.
+if [ "$EVENT" = push ]; then
+  waited=0
+  while :; do
+    queued="$(gh run list --repo "$REPO" --workflow "$WORKFLOW" --event merge_group --commit "$SHA" --limit 5 \
+      --json databaseId,headBranch,status,conclusion \
+      --jq '.[] | select(.headBranch | startswith("gh-readonly-queue/main/")) | "\(.databaseId) \(.status) \(.conclusion)"')" \
+      || doubt "listing the merge group runs of $SHA failed"
+    proof0=""
+    while read -r id status conclusion; do
+      [ -n "$id" ] && [ "$status" = completed ] && [ "$conclusion" = success ] || continue
+      rc=0
+      from_this_repo "$id" || rc=$?
+      [ "$rc" -ne 2 ] || doubt "reading merge group run $id failed"
+      if [ "$rc" -eq 0 ]; then proof0="$id"; break; fi
+    done <<<"$queued"
+    if [ -n "$proof0" ]; then
+      # Main alone saves the caches with these keys: a push that changes one runs (as in rule 2).
+      before="${PUSH_SKIP_BEFORE:-}"
+      git rev-parse -q --verify "${before:-x}^{commit}" >/dev/null 2>&1 || before="$SHA^1"
+      own="$(git diff --no-renames --name-only "$before" "$SHA" 2>/dev/null)" || doubt "git diff of $SHA failed"
+      if key="$(touches_cache_key "$own")"; then
+        run_all "$key changed in this push and is hashed into a cache key (only main saves it)"
+      fi
+      summary "$MODULE jobs skipped, proof-of commit $SHA: merge group run $server/$REPO/actions/runs/$proof0 tested this exact commit and passed (the nightly still runs everything)"
+      emit proof-run "$server/$REPO/actions/runs/$proof0"
+      emit merge-group true
+      finish_skip tree
+    fi
+    grep -q ' in_progress \| queued \| waiting \| pending \| requested ' <<<"$queued " || break
+    [ "$waited" -lt "${PUSH_SKIP_QUEUE_WAIT:-300}" ] || break
+    echo "push_skip: merge group run of $SHA still going; waiting"
+    sleep 30
+    waited=$((waited + 30))
+  done
+fi
 
 # ---- Rule 1: inert since green ----
 proof1=""

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests push_skip.sh (the `changes` jobs of dart-ci.yaml and flutter-ci.yaml, on a push to main)
+# Tests push_skip.sh (the `changes` jobs of dart-ci.yaml and flutter-ci.yaml, on a push to main or a merge group)
 # against a fake `gh` on PATH and a real git repository whose `.github/ci_scope.sh` is the
 # repository's own classifier. Offline, seconds.
 set -o errexit -o nounset -o pipefail
@@ -420,6 +420,75 @@ for wf in dart-ci flutter-ci; do
   esac
 done
 
+# 13. Rule 0, the merge queue: a push whose very commit a merge group run tested and passed skips, and the main-only
+# jobs with it (that run ran them). queued_run <sha> <run id> [conclusion] [status] [branch]: a merge_group run.
+queued_run() {
+  printf '[{"databaseId": %s, "headBranch": "%s", "status": "%s", "conclusion": "%s"}]\n' "$2" "${5:-gh-readonly-queue/main/pr-7-$1}" \
+    "${4:-completed}" "${3:-success}" >"$work/data/list.merge_group.$1"
+}
+reset
+queued_run "$c5" 50
+case_ merge_group_proves true "merge group run https://github.com/o/r/actions/runs/50 tested this exact commit" "$c5" push
+want_out merge_group_flag "merge-group=true"
+want_out merge_group_run "proof-run=https://github.com/o/r/actions/runs/50"
+want_out merge_group_not_inert "inert-since-green=false"
+merge_group_out="$work/merge_group.out"
+cp "$out" "$merge_group_out"
+case_ merge_group_lint true "merge group run" "$c5" push PUSH_SKIP_LINT=1 OPS_RE='^x'
+want_out merge_group_no_lint "lint=false"
+want_out merge_group_no_ops "ops=false"
+reset
+queued_run "$c5" 51 failure
+case_ merge_group_failed false "no pull request run tested tree" "$c5" push
+reset
+queued_run "$c5" 52 "" in_progress
+case_ merge_group_still_going false "no pull request run tested tree" "$c5" push PUSH_SKIP_QUEUE_WAIT=0
+reset
+queued_run "$c5" 53 success completed gh-readonly-queue/release/pr-7-x
+case_ merge_group_of_another_branch false "no pull request run tested tree" "$c5" push
+reset
+queued_run "$c4" 54
+case_ merge_group_of_another_commit false "no pull request run tested tree" "$c5" push
+reset
+queued_run "$c5" 55
+echo fork/r >"$work/data/from"
+case_ merge_group_from_a_fork false "no pull request run tested tree" "$c5" push
+reset
+queued_run "$c6" 56
+case_ merge_group_cache_key false "hashed into a cache key" "$c6" push PUSH_SKIP_CACHE_KEYS="$CK"
+case_ merge_group_cache_key_before false "hashed into a cache key" "$c6" push PUSH_SKIP_CACHE_KEYS="$CK" PUSH_SKIP_BEFORE="$c4"
+reset
+queued_run "$c6" 57
+case_ merge_group_cache_key_unchanged true "merge group run" "$c6" push PUSH_SKIP_CACHE_KEYS="$CK" PUSH_SKIP_BEFORE="$c6"
+# A merge group run is no proof of itself, and a merge group takes the other rules as a push does.
+reset
+queued_run "$c5" 58
+case_ merge_group_not_its_own_proof false "no pull request run tested tree" "$c5" merge_group
+reset
+green "$c1" 59
+case_ merge_group_inert_since_green true "proof-of: $c1" "$c2" merge_group
+for wf in dart-ci.yaml flutter-ci.yaml; do
+  [ "$(out="$merge_group_out" main_only_of "$wf")" = false ] && ok || bad "$wf: a push that its merge group proved runs the main-only jobs again"
+done
+
+# The merge queue: a pull request runs the quick checks only, and every heavy job runs on the merge group, as on a push.
+# The required checks (both conclusions, PR commit messages) report on merge groups.
+for wf in dart-ci.yaml flutter-ci.yaml pr-commit-messages.yaml; do
+  awk '/^on:/ {on=1; next} /^[a-z]/ {on=0} on && /^  merge_group:/ {f=1} END {exit !f}' "$here/$wf" && ok || bad "$wf: no merge_group trigger"
+done
+for spec in dart-ci.yaml:test dart-ci.yaml:test-windows dart-ci.yaml:quick-a dart-ci.yaml:quick-b dart-ci.yaml:quick-c \
+  dart-ci.yaml:quick-d dart-ci.yaml:quick-e dart-ci.yaml:quick-f flutter-ci.yaml:unit-tests flutter-ci.yaml:e2e-linux-app \
+  flutter-ci.yaml:e2e-linux-small flutter-ci.yaml:e2e-linux-integration flutter-ci.yaml:e2e-linux-android flutter-ci.yaml:e2e-linux-examples; do
+  wf="${spec%%:*}" job="${spec#*:}"
+  cond="$(awk -v j="  $job:" '$0 == j { on = 1; next } /^  [A-Za-z0-9_-]+:$/ { on = 0 } on && /^    if:/ { print; exit }' "$here/$wf")"
+  case "$cond" in
+    "    if: (github.event_name != 'pull_request' && "*) ok ;;
+    *) bad "$wf: $job runs on pull requests (the merge queue runs it): $cond" ;;
+  esac
+done
+cond="$(awk '$0 == "  flake-sweep:" { on = 1; next } /^  [A-Za-z0-9_-]+:$/ { on = 0 } on && /^    if:/ { print; exit }' "$here/flutter-ci.yaml")"
+case "$cond" in *"github.event_name == 'merge_group' && needs.changes.outputs.flutter == 'true'"*) ok ;; *) bad "flutter-ci.yaml: flake-sweep is not the merge group's: $cond" ;; esac
+
 # A doubt after the module's own verdict leaves skip=false as the only answer: the classifier calls the
 # diff inert for dart and fails for lint.
 d0="$(commit_at .github/ci_scope.sh 'cat >/dev/null; [ "$1" != lint ] || exit 2; echo inert')"
@@ -468,7 +537,10 @@ for spec in dart-ci.yaml:classify flutter-ci.yaml:diff; do
   [ -n "$body" ] && ok || bad "$wf: no run block of the step ${spec#*:} in changes"
   for c in "nightly schedule false - true" "dispatch workflow_dispatch false - true" "dispatch_on_a_tag workflow_dispatch false - true" \
     "push_that_runs push false skip=false true" "push_proved_by_a_pull_request push false skip=true,inert-since-green=false true" \
-    "push_inert_since_green push false skip=true,inert-since-green=true false" "draft pull_request true - false"; do
+    "push_inert_since_green push false skip=true,inert-since-green=true false" "draft pull_request true - false" \
+    "push_proved_by_its_merge_group push false skip=true,inert-since-green=false,merge-group=true false" \
+    "merge_group_that_runs merge_group false skip=false true" "merge_group_proved_by_a_pull_request merge_group false skip=true,inert-since-green=false true" \
+    "merge_group_inert_since_green merge_group false skip=true,inert-since-green=true false"; do
     read -r name event draft says want <<<"$c"
     got_out="$work/main-only.$wf.$name"
     : >"$got_out"

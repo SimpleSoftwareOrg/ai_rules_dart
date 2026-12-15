@@ -8,7 +8,7 @@
   ci_select.py                 check (pre-commit, Dart CI): ci-inputs.json agrees with the workflows, and the planted changes
 
 The plan and the conclusion run the copy of this script and of ci-inputs.json at the first parent of the tested commit (the
-base of a pull request, the commit before a push): a change cannot choose its own checks. A nightly, a dispatch, a tag and a
+base of a pull request, the commit before a push), or at the base of a merge group (main): a change cannot choose its own checks. A nightly, a dispatch, a tag and a
 cold run never select; nor does anything when the script, GitHub or git does not answer: then every job runs.
 
 A PART is one job of a run (one entry of a matrix), named as GitHub shows it. Its INPUTS are
@@ -22,8 +22,8 @@ A PART is one job of a run (one entry of a matrix), named as GitHub shows it. It
     name, and so on. The jobs `changes` and `conclusion`, this script and ci-inputs.json are inputs of every part.
 The FINGERPRINT is the hash of all that, worked out from the git tree. No run says what it tested.
 
-A JOB is left out when every part of it that this kind of run has, has a PROOF: a push to main or a nightly on main, of a commit
-on main's first-parent history, in which the job of the same name really ran and passed, and whose tree gives the same
+A JOB is left out when every part of it that this kind of run has, has a PROOF: a push to main, a nightly on main or a merge
+group of main (the merge queue), of a commit on main's first-parent history, in which the job of the same name really ran and passed, and whose tree gives the same
 fingerprint. The job must have passed on its first attempt: one that needed a re-run may be flaky. A pull request run proves nothing: it runs the workflow of its base branch, which a writer can point at a branch
 of their own, and it restores caches of its own scope. A dispatch, a push to another branch and a skipped job prove nothing. A proof is good for MAX_DAYS, because the runner
 images and the network change without a commit. Whatever cannot be looked up or worked out runs. `keep` in ci-inputs.json
@@ -239,12 +239,16 @@ class Proofs:
         self.main = [line.split() for line in git("log", "--first-parent", "--max-count=600", "--format=%H %ct", "refs/remotes/origin/main").splitlines()]
 
     def tree(self, run):
-        """The tree of the commit that a push to main or a nightly tested; None for any other run, which proves nothing. A pull
-        request run proves nothing: it runs the workflow of its base branch, which need not be main's."""
-        if run["path"] != f".github/workflows/{self.workflow}" or run["event"] not in ("push", "schedule"):
+        """The tree of the commit that a push to main, a nightly or a merge group of main tested; None for any other run, which
+        proves nothing. A pull request run proves nothing: it runs the workflow of its base branch, which need not be main's. A
+        merge group (the merge queue, method MERGE) tests the very commit that main then gets: it proves once that commit is on
+        main's first-parent history, as a push does; a group that never reached main proves nothing."""
+        if run["path"] != f".github/workflows/{self.workflow}" or run["event"] not in ("push", "schedule", "merge_group"):
             return None
         sha = run["head_sha"]
-        if run["head_branch"] != "main" or sha not in {commit for commit, _ in self.main}:
+        branch = run["head_branch"] or ""
+        on_main = branch == "main" if run["event"] != "merge_group" else branch.startswith("gh-readonly-queue/main/")
+        if not on_main or sha not in {commit for commit, _ in self.main}:
             return None
         return self.git("rev-parse", f"{sha}^{{tree}}").strip()
 
@@ -417,7 +421,8 @@ def verify(workflow, root, manifest, skip, proofs, needs, api=gh_api, repo=None,
 
 
 def holes(run_id, root, manifest, api=gh_api):
-    """(lines, holes) for a nightly run: its failed jobs that the selection left out of a push to main after the nightly before."""
+    """(lines, holes) for a nightly run: its failed jobs that the selection left out of a push to main or a merge group that reached
+    main after the nightly before."""
     git = Git(root)
     inputs = Inputs(git, manifest)
     run = api(f"runs/{run_id}")
@@ -431,6 +436,8 @@ def holes(run_id, root, manifest, api=gh_api):
     if not failed:
         return [f"- {workflow}: the nightly {run['html_url']} has no failed job that the selection can leave out"], []
     runs = api(f"workflows/{workflow}/runs?per_page=100&event=push&branch=main")["workflow_runs"]
+    # The merge groups that reached main left jobs out too (the push after one then skips them all).
+    runs += [r for r in api(f"workflows/{workflow}/runs?per_page=100&event=merge_group")["workflow_runs"] if proofs_of.tree(r)]
     nightlies = [when(r["created_at"]) for r in api(f"workflows/{workflow}/runs?per_page=5&event=schedule")["workflow_runs"] if when(r["created_at"]) < when(run["created_at"])]
     since = max(nightlies, default=when(run["created_at"]) - 86400)
     tree = git("rev-parse", f"{run['head_sha']}^{{tree}}").strip()

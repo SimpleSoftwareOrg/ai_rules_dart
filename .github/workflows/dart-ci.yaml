@@ -12,6 +12,10 @@ on:
   pull_request:
     # `ready_for_review`: an agent's draft gets no jobs (`changes` below), so this event starts them.
     types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue (owner decision 2026-12-15): a pull request's run has only the quick checks; the heavy jobs run on
+  # the merge group, the exact commit that main gets (merge method MERGE), as on a push.
+  merge_group:
+    types: [checks_requested]
   # Nightly run to catch upstream breakage (new Dart SDK, Bazel, deps).
   # A `schedule` run never restores or saves any Bazel cache (see the
   # `schedule` branches on every cache input below), so this is the cold,
@@ -240,7 +244,7 @@ jobs:
   # no job skips work on a tag run that the nightly run does.
   test:
     needs: changes
-    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test')
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test')
     defaults:
       run:
         working-directory: rules_dart
@@ -1037,6 +1041,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          # What main was before the push: rule 0 of push_skip.sh runs a push that changes a cache key.
+          PUSH_SKIP_BEFORE: ${{ github.event.before }}
         shell: bash
         run: |
           dart=true
@@ -1053,7 +1059,7 @@ jobs:
           fi
           # The ops pattern, shared by a pull request and a push that skips on an inert diff.
           OPS_RE='^(ops/ci-runner/|\.github/(scripts/|workflows/)|rules_flutter/\.github/actions/)'
-          if [ "$EVENT" = push ]; then
+          if [ "$EVENT" = push ] || [ "$EVENT" = merge_group ]; then
             # Skips only on a proof (see the header of push_skip.sh); every doubt runs everything.
             # push_skip.sh is this commit's own: it decides nothing about the classifier, which it
             # reads at the proof commit.
@@ -1066,7 +1072,8 @@ jobs:
               lint="$(sed -n 's/^lint=//p' "$out" | tail -n 1)"
               ops="$(sed -n 's/^ops=//p' "$out" | tail -n 1)"
               sweep="$(if grep -qx 'inert-since-green=true' "$out"; then echo false; else echo true; fi)"
-              main_only="$(if grep -qx 'inert-since-green=true' "$out"; then echo false; else echo true; fi)"
+              # A push that a passed merge group run of the same commit proves: that run ran the main-only jobs.
+              main_only="$(if grep -qx 'inert-since-green=true' "$out" || grep -qx 'merge-group=true' "$out"; then echo false; else echo true; fi)"
             fi
           fi
           if [ "$EVENT" = pull_request ]; then
@@ -1117,15 +1124,18 @@ jobs:
       # dispatch, a tag and a cold run select nothing, and when the selection has no answer every job runs.
       - name: Jobs that passed before with the same inputs
         id: select
-        if: env.DRAFT != 'true' && (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: env.DRAFT != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push' && github.ref == 'refs/heads/main')
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          # The copies that decide: main's, at the base of the merge group (its first parent holds the pull requests queued
+          # ahead), else the first parent (the base of a pull request, the commit before a push).
+          TRUSTED: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
         shell: bash
         run: |
           sel="$RUNNER_TEMP/selection"
           mkdir -p "$sel"
-          if git show HEAD^1:.github/ci_select.py > "$sel/ci_select.py" && git show HEAD^1:.github/ci-inputs.json > "$sel/ci-inputs.json" \
+          if git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py" && git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json" \
             && timeout 300 python3 -I "$sel/ci_select.py" --plan dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json" > "$sel/out"; then
             cat "$sel/out" >> "$GITHUB_OUTPUT"
           else
@@ -1145,9 +1155,9 @@ jobs:
         working-directory: rules_dart
     name: test (${{ matrix.os }}, shard ${{ matrix.shard }})
     needs: changes
-    # A pull request runs only these two Windows shards: the root workspace and the smoke folders (with the PowerShell
-    # fetch). Every other one is `test-windows-main`, which runs on main and on dispatches only.
-    if: (needs.changes.outputs.windows == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test-windows')
+    # The merge queue runs these two Windows shards on every merge group that changes Dart (a pull request runs none):
+    # the root workspace and the smoke folders (with the PowerShell fetch). Every other one is `test-windows-main`.
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.windows == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test-windows')
     runs-on: ${{ matrix.os }}
     concurrency:
       group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99","ci-100","ci-101","ci-102","ci-103","ci-104","ci-105","ci-106","ci-107"]')[fromJSON(needs.changes.outputs.slots || '{}')['test-windows'][format('{0}', matrix.shard)]] || 'ci-01' }}
@@ -1905,7 +1915,7 @@ jobs:
   #   its own `bazel run` step. A failing run, check or missing report fails the job.
   quick-a:
     needs: changes
-    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-a')
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-a')
     name: quick-a (expected-failure, resolution and fetch)
     defaults:
       run:
@@ -2330,7 +2340,7 @@ jobs:
   # Quick checks, C: the `expected-failure` steps of the analyzer, the formatter and `dart_test`.
   quick-c:
     needs: changes
-    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-c')
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-c')
     name: quick-c (expected-failure, analysis and tests)
     defaults:
       run:
@@ -2686,7 +2696,7 @@ jobs:
   # Quick checks, D: the hermetic canary of `expected-failure`, and `run-home`.
   quick-d:
     needs: changes
-    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-d')
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-d')
     name: quick-d (hermetic canary, run-home)
     defaults:
       run:
@@ -2733,7 +2743,7 @@ jobs:
   # Quick checks, F: the former `coverage` job (see `quick-a`).
   quick-f:
     needs: changes
-    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-f')
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-f')
     name: quick-f (coverage)
     defaults:
       run:
@@ -2773,7 +2783,7 @@ jobs:
   # Quick checks, B: the former `hermetic-strict` job (see `quick-a`).
   quick-b:
     needs: changes
-    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-b')
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-b')
     name: quick-b (hermetic-strict)
     defaults:
       run:
@@ -3048,7 +3058,7 @@ jobs:
   #   dart_test exercises the kernel test path end-to-end.
   quick-e:
     needs: changes
-    if: (needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-e')
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.dart == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'quick-e')
     name: quick-e (dbg-mode, reproducibility)
     defaults:
       run:
@@ -3523,12 +3533,15 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          # The copies that decide: main's, at the base of the merge group (its first parent holds the pull requests queued
+          # ahead), else the first parent (the base of a pull request, the commit before a push).
+          TRUSTED: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
         shell: bash
         run: |
           sel="$RUNNER_TEMP/selection"
           mkdir -p "$sel"
-          git show HEAD^1:.github/ci_select.py > "$sel/ci_select.py"
-          git show HEAD^1:.github/ci-inputs.json > "$sel/ci-inputs.json"
+          git show "$TRUSTED:.github/ci_select.py" > "$sel/ci_select.py"
+          git show "$TRUSTED:.github/ci-inputs.json" > "$sel/ci-inputs.json"
           python3 -I "$sel/ci_select.py" --verify dart-ci.yaml --root "$GITHUB_WORKSPACE" --manifest "$sel/ci-inputs.json"
       # flake-sweep only reports (continue-on-error; flake-sweep-report.yaml opens its issues), so its failure,
       # timeout or cancel never fails this check; it stays in `needs` for the step above, which verifies it when the
