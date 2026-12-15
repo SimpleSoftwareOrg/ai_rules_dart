@@ -211,7 +211,9 @@ The sweeps report and never block a release (owner decision 2026-12-15). Each is
 `auto_release.sh` and the merge checks see the test jobs only, and a flake or a timeout in one of those still fails
 it. The sweep's own job stays red, and `flake-sweep-report.yaml` opens an issue per test label (label `flake-sweep`,
 title "Flake sweep: <label>") with the rule it tripped and the end of the log of the run that failed, or of the
-slowest; a later red sweep of the same label comments there. Close the issue when the test is fixed. Release runs
+slowest; a later red sweep of the same label comments there. A sweep job that fails without naming a test (a
+timeout, a build failure) gets an issue "Flake sweep: the job <job> left no report". Close the issue when the test is
+fixed. Release runs
 on a tag do not run the nightly sweep, since nothing there waits for it.
 
 ## Before the first tag

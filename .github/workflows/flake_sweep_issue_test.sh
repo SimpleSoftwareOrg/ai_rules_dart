@@ -11,13 +11,27 @@ cat >"$work/bin/gh" <<'FAKE'
 w="$FAKE_DIR"
 echo "$*" >>"$w/calls"
 prev=""
+program=""
 for arg in "$@"; do
   [ "$prev" != --body-file ] || { cat "$arg" >>"$w/bodies"; echo "----" >>"$w/bodies"; }
+  [ "$prev" != --jq ] || program="$arg"
   prev="$arg"
 done
 case "$1 $2" in
-  "issue list") jq -r "$(sed -n 's/.*--jq //p' <<<"$*")" "$w/open" ;;
-  "api --paginate") jq -r "$(sed -n 's/.*--jq //p' <<<"$*")" "$w/artifacts" ;;
+  "issue list") jq -r "$program" "$w/open" ;;
+  "api "*)
+    # The fixture by the path: <run>/artifacts, <run>/jobs, <run>, branches/main, compare/<base>...<head>.
+    path="$(tr ' ' '\n' <<<"$*" | grep -m1 '^repos/')"
+    path="${path%%\?*}"
+    case "$path" in
+      */artifacts) f=artifacts ;;
+      */jobs) f=jobs ;;
+      */branches/main) f=branch ;;
+      */compare/*) f=compare ;;
+      *) f=run ;;
+    esac
+    jq -r "$program" "$w/$f"
+    ;;
   "run download")
     name="$(sed -n 's/.* --name \([^ ]*\) .*/\1/p' <<<"$*")"
     to="$(sed -n 's/.* --dir \([^ ]*\)$/\1/p' <<<"$*")"
@@ -85,6 +99,10 @@ report '[]' '[{"label": "@@rules_x+//p/q:t_test", "rules": ["failed: TIMEOUT"], 
 check "an external label is one" test "$(calls "issue create")" -eq 1
 
 # --run: the run's sweep artifacts, and nothing else of it.
+echo '{"head_sha": "1111111111111111111111111111111111111111", "conclusion": "success"}' >"$work/run"
+echo '{"commit": {"sha": "2222222222222222222222222222222222222222"}}' >"$work/branch"
+echo '{"status": "ahead"}' >"$work/compare"
+echo '{"jobs": []}' >"$work/jobs"
 echo '{"artifacts": [{"name": "flake-sweep-push-report-part-2", "expired": false}, {"name": "flake-sweep-nightly-report", "expired": false},
   {"name": "flake-sweep-push-report-part-3", "expired": true}, {"name": "shard-logs-macos-shard-1", "expired": false},
   {"name": "flake-sweep-x-report;rm", "expired": false}]}' >"$work/artifacts"
@@ -95,7 +113,40 @@ check "--run: two artifacts downloaded" test "$(calls "run download 42 ")" -eq 2
 check "--run: an issue for each" test "$(calls "issue create")" -eq 2
 echo '{"artifacts": []}' >"$work/artifacts"
 RUN=42 report '[]'
-check "--run, a green sweep: only the list" test "$(calls .)" -eq 1
+check "--run, a green sweep: no issue" test "$(calls "issue\|label")" -eq 0
+check "--run: the run's commit against the branch main" grep -Fq "compare/1111111111111111111111111111111111111111...2222222222222222222222222222222222222222" "$work/calls"
+# A run of a commit that is not on main's history (a tag named `main`) or a cancelled run reports nothing.
+echo "[$t]" >"$work/artifact.flake-sweep-nightly-report"
+echo '{"artifacts": [{"name": "flake-sweep-nightly-report", "expired": false}]}' >"$work/artifacts"
+for status in diverged behind; do
+  echo "{\"status\": \"$status\"}" >"$work/compare"
+  RUN=42 report '[]'
+  check "--run, $status of main: nothing" test "$(calls "download\|issue\|label\|artifacts")" -eq 0
+  check "--run, $status of main: said" grep -Fq "not on main's history" "$work/out"
+done
+echo '{"status": "identical"}' >"$work/compare"
+echo '{"head_sha": "1111111111111111111111111111111111111111", "conclusion": "cancelled"}' >"$work/run"
+RUN=42 report '[]'
+check "--run, a cancelled run: nothing" test "$(calls "download\|issue\|label")" -eq 0
+echo '{"head_sha": "1111111111111111111111111111111111111111", "conclusion": "success"}' >"$work/run"
+RUN=42 report '[]'
+check "--run, main's own commit: reported" test "$(calls "issue create")" -eq 1
+# A red sweep job that left no report gets an issue of its own; one that left its report, or no sweep, does not.
+echo '{"artifacts": [{"name": "flake-sweep-push-report-part-2", "expired": false}]}' >"$work/artifacts"
+echo '{"jobs": [
+  {"name": "flake-sweep (part 2)", "conclusion": "failure", "html_url": "https://x/job/2"},
+  {"name": "flake-sweep (part 5)", "conclusion": "cancelled", "html_url": "https://x/job/5"},
+  {"name": "full / flake-sweep-nightly", "conclusion": "failure", "html_url": "https://x/job/9"},
+  {"name": "flake-sweep (part 6)", "conclusion": "success", "html_url": "https://x/job/6"},
+  {"name": "strict (part 1)", "conclusion": "failure", "html_url": "https://x/job/7"}]}' >"$work/jobs"
+nightly='{"number": 8, "title": "Flake sweep: the job full / flake-sweep-nightly left no report", "author": {"login": "app/github-actions"}}'
+RUN=42 report "[$nightly]"
+check "no report: the test of the report that came" grep -Fq -- "--title Flake sweep: //a:t " "$work/calls"
+check "no report: part 5" grep -Fq -- "--title Flake sweep: the job flake-sweep (part 5) left no report" "$work/calls"
+check "no report: the nightly comments on its issue" test "$(calls "issue comment 8 ")" -eq 1
+check "no report: nothing else" test "$(calls "issue create")" -eq 2
+check "no report: why and where" grep -Fq -- '- `the job ended cancelled and left no report: a timeout, a build failure, or no build events`' "$work/bodies"
+check "no report: the job's log" grep -Fq -- "Its log: https://x/job/5" "$work/bodies"
 RUN='1;x' report '[]'
 check "--run: not a run id" test "$(calls .)" -eq 0
 

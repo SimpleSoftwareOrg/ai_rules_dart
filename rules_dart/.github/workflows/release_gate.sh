@@ -121,7 +121,9 @@ timeout_re='exceeded the maximum execution time'
 
 # fan_in_names <workflow file name> [prefix] [depth]: the display names of the workflow's fan-in job (key `conclusion`), one
 # per line, and those of the local reusable workflows it calls, prefixed the way GitHub names their jobs
-# ("full / Conclusion": the caller job's name, then the called workflow's job).
+# ("full / Conclusion": the caller job's name, then the called workflow's job). A name that is an expression gives the
+# quoted literals it can yield, those after `&&` or `||` (Dart CI: 'Dart CI conclusion'); the key `conclusion` is always
+# one.
 fan_in_names() {
   local dir="$workflow_dir" file name caller called prefix="${2:-}" depth="${3:-0}"
   [ -n "$dir" ] || dir="$(git rev-parse --show-toplevel 2>/dev/null)/.github/workflows"
@@ -131,7 +133,12 @@ fan_in_names() {
     return 0
   fi
   name="$(awk '/^  conclusion:/ {in_job = 1; next} in_job && /^  [A-Za-z0-9_-]+:/ {in_job = 0} in_job && /^    name:/ {sub(/^    name: */, ""); gsub(/"/, ""); print; exit}' "$file")"
-  echo "${prefix}${name:-conclusion}"
+  case "$name" in
+    *'${{'*) { grep -oE "(&&|[|][|]) *'[^']*'" <<<"$name" || true; } | sed "s/^[&|]* *'//; s/'$//" |
+      while IFS= read -r literal; do echo "${prefix}${literal}"; done ;;
+    ?*) echo "${prefix}${name}" ;;
+  esac
+  echo "${prefix}conclusion"
   [ "$depth" -lt 2 ] || return 0
   # callers: "<job display name>\t<called workflow file>" for every job that `uses:` a local workflow
   while IFS=$'\t' read -r caller called; do

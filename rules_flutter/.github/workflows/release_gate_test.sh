@@ -415,6 +415,7 @@ mkdir -p "$wfdir"
 printf 'on:\n  push:\n    continue-on-error: true\njobs:\n  e2e:\n    name: E2E\n  full:\n    name: full\n    uses: ./.github/workflows/callee.yaml\n  sweep:\n    name: Sweep (part ${{ matrix.part }})\n    continue-on-error: true\n  conclusion:\n    name: Conclusion\n    needs: [e2e]\n  maybe:\n    continue-on-error: ${{ inputs.rehearse }}\n  wild:\n    name: ${{ inputs.name }}\n    continue-on-error: true\n  tail:\n    name: Tail\n' >"$wfdir/ci.yaml"
 printf 'jobs:\n  conclusion:\n    name: Conclusion\n  nightly-sweep:\n    continue-on-error: true\n    steps:\n      - run: x\n        continue-on-error: true\n  unit:\n    steps:\n      - run: x\n        continue-on-error: true\n' >"$wfdir/callee.yaml"
 printf 'jobs:\n  conclusion:\n    needs: [e2e]\n' >"$wfdir/full.yaml"
+printf 'jobs:\n  conclusion:\n    name: ${{ github.event.pull_request.draft && '"'"'CI (draft)'"'"' || '"'"'CI conclusion'"'"' }}\n' >"$wfdir/expr.yaml"
 export RELEASE_GATE_WORKFLOW_DIR="$wfdir"
 
 jobs_json() { # jobs_json <name:id:conclusion>...  (names without a colon)
@@ -490,6 +491,18 @@ for job in "Tail" "maybe" "full / unit" "Sweep"; do
   want_output "job '$job' (5001): concluded 'failure' with no runner-loss or time-limit annotation: a real failure"
   finish_case
 done
+
+# A fan-in whose name is an expression is known by its literals.
+infra_case fan_in_named_by_an_expression_is_set_aside "$real_lost"
+fixture "$D/expr.yaml.json" "$dispatch_fail"
+fixture "$D/expr.yaml.afterrerun.json" "$dispatch_pass"
+fixture "$D/ci.yaml.json" "$dispatch_pass"
+jobs_json "gradle models 1:5001:failure" "CI conclusion:5099:failure" >"$D/jobs.json"
+run_gate RELEASE_GATE_WORKFLOWS="expr.yaml full.yaml"
+want_exit 0
+want_reruns 1
+want_output "job 'CI conclusion' (5099): the fan-in job; set aside"
+finish_case
 
 infra_case lost_runner_with_a_red_sweep_is_rerun "$real_lost"
 jobs_json "gradle models 1:5001:failure" "Sweep (part 1):5002:failure" >"$D/jobs.json"

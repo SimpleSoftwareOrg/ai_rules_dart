@@ -4,7 +4,9 @@
 #
 # A workflow of its own, started when a run of either ends: the token that writes issues is never in a job that runs
 # tests, and this runs the files of main only. It reads the run's artifacts `flake-sweep-*-report*`, which the sweep
-# leaves only when it found something, so a green sweep costs one API call.
+# leaves only when it found something, and its red sweep jobs: one that left no report (a timeout, a build failure, no
+# build events) gets an issue too, so a red sweep is never silent. A run whose commit is not on main's history (a tag
+# can be named `main` too) or that was cancelled reports nothing.
 name: Flake sweep report
 on:
   workflow_run:
