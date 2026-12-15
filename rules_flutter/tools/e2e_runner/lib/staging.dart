@@ -557,3 +557,154 @@ String _resolveStagedPath(
   }
   return resolved;
 }
+
+/// Makes the tree at [target] equal to the one at [source], rewriting only
+/// what differs (the kind of entry, its bytes, its mode or its link target).
+///
+/// An unchanged file keeps its times, so a Bazel output base kept beside
+/// [target] sees no change. Bazel's `bazel-*` links at the top of [target]
+/// stay; every other entry that [source] lacks is deleted.
+void syncTree(String source, String target) =>
+    _syncTree(source, target, top: true);
+
+void _syncTree(String source, String target, {required bool top}) {
+  Directory(target).createSync(recursive: true);
+  final wanted = <String>{};
+  for (final FileSystemEntity entry in Directory(
+    source,
+  ).listSync(followLinks: false)) {
+    final String name = p.basename(entry.path);
+    wanted.add(name);
+    final String dest = p.join(target, name);
+    final FileSystemEntityType type = FileSystemEntity.typeSync(
+      entry.path,
+      followLinks: false,
+    );
+    final FileSystemEntityType have = FileSystemEntity.typeSync(
+      dest,
+      followLinks: false,
+    );
+    if (have != FileSystemEntityType.notFound && have != type) {
+      _deleteEntry(dest, have);
+    }
+    if (type == FileSystemEntityType.directory) {
+      _syncTree(entry.path, dest, top: false);
+    } else if (type == FileSystemEntityType.link) {
+      final String linkTarget = Link(entry.path).targetSync();
+      if (have == type) {
+        if (Link(dest).targetSync() == linkTarget) continue;
+        Link(dest).deleteSync();
+      }
+      Link(dest).createSync(linkTarget);
+    } else {
+      final from = File(entry.path);
+      final to = File(dest);
+      if (have == type &&
+          from.statSync().mode == to.statSync().mode &&
+          _sameBytes(from, to)) {
+        continue;
+      }
+      if (have == type) to.deleteSync();
+      from.copySync(dest);
+    }
+  }
+  for (final FileSystemEntity entry in Directory(
+    target,
+  ).listSync(followLinks: false)) {
+    final String name = p.basename(entry.path);
+    if (wanted.contains(name) || (top && name.startsWith('bazel-'))) continue;
+    _deleteEntry(
+      entry.path,
+      FileSystemEntity.typeSync(entry.path, followLinks: false),
+    );
+  }
+}
+
+void _deleteEntry(String path, FileSystemEntityType type) {
+  if (type == FileSystemEntityType.directory) {
+    makeTreeWritable(Directory(path));
+    Directory(path).deleteSync(recursive: true);
+  } else if (type == FileSystemEntityType.link) {
+    Link(path).deleteSync();
+  } else {
+    File(path).deleteSync();
+  }
+}
+
+bool _sameBytes(File a, File b) {
+  if (a.lengthSync() != b.lengthSync()) return false;
+  final List<int> x = a.readAsBytesSync();
+  final List<int> y = b.readAsBytesSync();
+  for (var i = 0; i < x.length; i++) {
+    if (x[i] != y[i]) return false;
+  }
+  return true;
+}
+
+/// The folder under [keepRoot] that keeps the staged copy (`ws`) and the
+/// output base (`ob`) of the workspace at [workspace] between runs: one per
+/// workspace, named after its absolute path, so it never moves.
+String keptDirFor(String keepRoot, String workspace) {
+  final String name = p
+      .normalize(p.absolute(workspace))
+      .replaceAll(RegExp('[^A-Za-z0-9._-]'), '_');
+  return p.join(keepRoot, name);
+}
+
+/// Deletes the test logs (`execroot/*/bazel-out/*/testlogs`) of the output
+/// base at [outputBase].
+///
+/// A kept output base holds the `test.xml` and `test.log` files of earlier
+/// runs. When a command's event log names none (its test target stopped
+/// building, say), the runner falls back to scanning for them, and must then
+/// find only what this command wrote.
+void clearTestLogs(String outputBase) {
+  final execroot = Directory(p.join(outputBase, 'execroot'));
+  if (!execroot.existsSync()) return;
+  for (final FileSystemEntity workspace in execroot.listSync(
+    followLinks: false,
+  )) {
+    final out = Directory(p.join(workspace.path, 'bazel-out'));
+    if (!out.existsSync()) continue;
+    for (final FileSystemEntity config in out.listSync(followLinks: false)) {
+      if (config is! Directory) continue;
+      final logs = Directory(p.join(config.path, 'testlogs'));
+      if (!logs.existsSync()) continue;
+      // Bazel leaves read-only folders here (`test.outputs` is 0555).
+      makeTreeWritable(logs);
+      logs.deleteSync(recursive: true);
+    }
+  }
+}
+
+/// Adds owner read, write and search permission to every entry under [root]
+/// (and [root] itself) so it can be deleted. `chmod -R` and `attrib /S /D` do
+/// not follow symlinks.
+void makeTreeWritable(Directory root) {
+  final ProcessResult result = Platform.isWindows
+      ? Process.runSync(
+          'cmd',
+          <String>[
+            '/c',
+            'attrib',
+            '-r',
+            p.join(root.path, '*'),
+            '/s',
+            '/d',
+          ],
+          environment: Platform.environment,
+          includeParentEnvironment: false,
+        )
+      : Process.runSync(
+          'chmod',
+          <String>['-R', 'u+rwx', root.path],
+          environment: Platform.environment,
+          includeParentEnvironment: false,
+        );
+  if (result.exitCode != 0) {
+    stderr.writeln(
+      'warning: e2e_runner could not make ${root.path} writable '
+      '(exit ${result.exitCode}): ${result.stderr}',
+    );
+  }
+}
