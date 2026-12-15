@@ -184,6 +184,14 @@ bootAppDir(
   return (launcher: underTest, launch: launch);
 }
 
+/// Sets [mode] on [dir] and everything below it.
+void chmodTree(String mode, Directory dir) => Process.runSync(
+  '/bin/chmod',
+  ['-R', mode, dir.path],
+  environment: const <String, String>{},
+  includeParentEnvironment: false,
+);
+
 /// The canned boot triple (listing, boot, bootstatus) for [udid].
 Map<String, CannedSimctl> bootStubs(String udid, {bool skipBoot = false}) => {
   'xcrun simctl list -j': CannedSimctl(
@@ -642,7 +650,7 @@ void main() {
     test('installs a writable clone of a read-only app directory', () async {
       final appDir = Directory('${tmp.path}/TestApp.app')..createSync();
       final plist = File('${appDir.path}/Info.plist')..writeAsStringSync('x');
-      Process.runSync('chmod', ['-R', 'a-w', appDir.path]);
+      chmodTree('a-w', appDir);
       final spawner = FakeSimctlSpawner(
         {
           ...bootStubs('udid-clone'),
@@ -665,7 +673,7 @@ void main() {
         File('$installed/Info.plist').writeAsStringSync('y');
         expect(plist.readAsStringSync(), 'x');
       } finally {
-        Process.runSync('chmod', ['-R', 'u+w', appDir.path]);
+        chmodTree('u+w', appDir);
       }
     });
 
