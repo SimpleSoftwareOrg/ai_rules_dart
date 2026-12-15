@@ -1,83 +1,48 @@
 #!/usr/bin/env bash
-# D1 (third agent of L3): the life of a dart_binary by mode (item 5, Linux); the suite isolate of a package:test test from a
-# snapshot, a ceiling (item 1); what a shard costs (item 2); the web runner's phases before `dart compile` (item 3).
+# D4 (item 3): the web runner's phases before `dart compile` when the program uses pub packages (their files are staged
+# in <name>.extpkgs and the directive scan reads all of them), and at 600 libraries.
 # HEAD = base + the web runner as AOT (#805) + lab-only phase timing in web_compile_runner.dart (off unless its variable is set).
 set -euo pipefail
 export SECTION_LIMIT=600 SMOKE_LIMIT=1200
 . "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
-cd "$GITHUB_WORKSPACE"; DC="--disk_cache=$T/dc"; N="$HEAD/.optlab/abn.py"
-binws() { # NAME LIBRARIES TARGETS...: a --binary graph with an aot-snapshot target and the two web binaries
-  local n=$1 l=$2; shift 2
-  gen "$T/$n" "$HEAD" --libraries="$l" --lines=$((l * 250)) --binary > "$OUT/logs/gen-$n.log" 2>&1 || { tail -50 "$OUT/logs/gen-$n.log"; return 1; }
-  python3 - "$T/$n/bin/BUILD.bazel" <<'PY'
+cd "$GITHUB_WORKSPACE"; DC="--disk_cache=$T/dc"
+PKGS="args async boolean_selector collection convert crypto logging meta path pool pub_semver source_maps source_span stack_trace string_scanner term_glyph typed_data yaml"
+webpub() { # a 60-library --binary graph with the pub hub, and a js/wasm binary over it and 18 pub packages
+  gen "$T/w" "$HEAD" --libraries=60 --lines=15000 --binary --package-test > "$OUT/logs/gen-w.log" 2>&1 || { tail -50 "$OUT/logs/gen-w.log"; return 1; }
+  python3 - "$T/w/bin" "$PKGS" <<'PY'
+import re, sys
+d, pkgs = sys.argv[1], sys.argv[2].split()
+p = d + "/BUILD.bazel"; s = open(p).read(); deps = re.search(r"    deps = \[(.*?)\],\n", s, re.S)[1]
+s = s.replace('"dart_binary")', '"dart_binary", "dart_js_binary", "dart_wasm_binary")', 1)
+extra = "".join(f'        "@pub_deps//:{k}",\n' for k in pkgs)
+for rule in ("js", "wasm"):
+    s += f'\ndart_{rule}_binary(\n    name = "{rule}",\n    main = "main.dart",\n    deps = [{deps}],\n)\n'
+    s += f'\ndart_{rule}_binary(\n    name = "{rule}pub",\n    main = "webpub.dart",\n    deps = [{deps}{extra}    ],\n)\n'
+open(p, "w").write(s)
+lib = {"args": "args", "async": "async", "boolean_selector": "boolean_selector", "collection": "collection", "convert": "convert", "crypto": "crypto", "logging": "logging", "matcher": "matcher", "meta": "meta", "path": "path", "pool": "pool", "pub_semver": "pub_semver", "source_maps": "source_maps", "source_span": "source_span", "stack_trace": "stack_trace", "stream_channel": "stream_channel", "string_scanner": "string_scanner", "term_glyph": "term_glyph", "typed_data": "typed_data", "yaml": "yaml"}
+m = open(d + "/main.dart").read()
+imports = "".join(f"import 'package:{k}/{lib[k]}.dart' as p_{k};\n" for k in pkgs)
+use = "  print([" + ", ".join(f"p_{k}.{x}" for k, x in (("path", "separator"), ("collection", "ListEquality()"), ("yaml", "loadYaml('a: 1')"), ("crypto", "sha256"), ("pub_semver", "Version.none"), ("string_scanner", "StringScanner('x')"), ("source_span", "SourceFile.fromString('x')"))) + "]);\n"
+m = imports + m.replace("void main() {\n", "void main() {\n" + use, 1)
+open(d + "/webpub.dart", "w").write(m)
+PY
+  cd "$T/w"; bz build "$DC" //bin:js //bin:jspub //bin:wasmpub
+}
+first() { webpub; }
+pub() { local t; for t in js jspub wasmpub; do python3 "$HEAD/.optlab/webphases.py" "$T/w" "//bin:$t" 8; done; (cd "$T/w"; bazel shutdown); }
+web600() {
+  gen "$T/b600" "$HEAD" --libraries=600 --lines=150000 --binary > "$OUT/logs/gen-b600.log" 2>&1 || { tail -50 "$OUT/logs/gen-b600.log"; return 1; }
+  python3 - "$T/b600/bin/BUILD.bazel" <<'PY'
 import re, sys
 p = sys.argv[1]; s = open(p).read(); deps = re.search(r"    deps = \[.*?\],\n", s, re.S)[0]
-s = s.replace('"dart_binary")', '"dart_binary", "dart_js_binary", "dart_wasm_binary")', 1)
-for rule in ("js", "wasm"): s += f'\ndart_{rule}_binary(\n    name = "{rule}",\n    main = "main.dart",\n{deps})\n'
-s += f'\ndart_binary(\n    name = "aot",\n    main = "main.dart",\n    compile_mode = "aot-snapshot",\n{deps})\n'
+s = s.replace('"dart_binary")', '"dart_binary", "dart_js_binary")', 1)
+s += f'\ndart_js_binary(\n    name = "js",\n    main = "main.dart",\n{deps})\n'
 open(p, "w").write(s)
 PY
-  (cd "$T/$n"; bz build "$DC" "$@")
-}
-testws() { # the 20-library package:test graph with shard targets
-  gen "$T/p20" "$HEAD" --libraries=20 --lines=5000 --package-test > "$OUT/logs/gen-p20.log" 2>&1 || { tail -50 "$OUT/logs/gen-p20.log"; return 1; }
-  cat >> "$T/p20/tests/BUILD.bazel" <<'B'
-
-[dart_test(
-    name = "%s_%d" % (kind, n),
-    main = "test/%s_test.dart" % kind,
-    shard_count = n if n > 1 else None,
-    tags = ["manual"],
-    deps = ["@pub_deps//:test"],
-) for n in [1, 2, 4, 8] for kind in ["small", "large"]]
-B
-  { echo "import 'package:test/test.dart';"; echo "void main() {"; for i in $(seq 0 9); do echo "  test('c$i', () { expect($i + 1, $((i + 1))); });"; done; echo "}"; } > "$T/p20/tests/test/small_test.dart"
-  cat > "$T/p20/tests/test/large_test.dart" <<'D'
-import 'package:test/test.dart';
-
-int spin(int ms) {
-  final sw = Stopwatch()..start();
-  var x = 0;
-  while (sw.elapsedMilliseconds < ms) {
-    x++;
-  }
-  return x;
-}
-
-void main() {
-  // A fixture that every shard pays again: 200 ms.
-  setUpAll(() => spin(200));
-  for (var i = 0; i < 40; i++) {
-    test('c$i', () => expect(spin(50), greaterThan(0)));
-  }
-}
-D
-  cd "$T/p20"; bz build "$DC" //tests:all //tests:small_1 //tests:small_2 //tests:small_4 //tests:small_8 //tests:large_1 //tests:large_2 //tests:large_4 //tests:large_8
-  bz run "$DC" --script_path="$T/p20.sh" //tests:t0_test
-  bz test "$DC" //tests:small_8 //tests:large_2
-}
-first() {
-  sudo apt-get install -y -qq strace > "$OUT/logs/apt.log" 2>&1 || true
-  binws b60 60 //bin:auto //bin:jit //bin:aot //bin:exe_src //bin:kernel //bin:js //bin:wasm
-  testws
-}
-binlife() { cd "$T/b60"; python3 "$HEAD/.optlab/binlife.py" "$T/b60" 15 auto jit aot exe_src; }
-suitesnap() { python3 "$HEAD/.optlab/suitesnap.py" 15 "p20=$T/p20:$T/p20.sh"; }
-web() { python3 "$HEAD/.optlab/webphases.py" "$T/b60" //bin:js 10; python3 "$HEAD/.optlab/webphases.py" "$T/b60" //bin:wasm 6; (cd "$T/b60"; bazel shutdown); }
-web600() { binws b600 600 //bin:js; python3 "$HEAD/.optlab/webphases.py" "$T/b600" //bin:js 6; (cd "$T/b600"; bazel shutdown); }
-t() { echo "cd $T/p20 && bazel test $DC --nocache_test_results --jobs=4 //tests:$1"; }
-c() { echo "cd $T/p20 && bazel coverage $DC --nocache_test_results --jobs=4 //tests:$1"; }
-shards() {
-  python3 "$N" shards_small 8 1 "s1=$(t small_1)" "s2=$(t small_2)" "s4=$(t small_4)" "s8=$(t small_8)"
-  python3 "$N" shards_large 6 1 "s1=$(t large_1)" "s2=$(t large_2)" "s4=$(t large_4)" "s8=$(t large_8)"
-  local k n; for k in small large; do for n in 1 2 4 8; do (cd "$T/p20"; bazel test $DC --nocache_test_results --jobs=4 --profile="$OUT/$k$n.gz" "//tests:${k}_$n" > /dev/null 2>&1; echo "### ${k}_$n"; prof "$OUT/$k$n.gz" | grep -E '^\| (mnemonic|TestRunner)|^categories'); done; done
-  python3 "$N" shards_small_coverage 5 1 "s1=$(c small_1)" "s2=$(c small_2)" "s8=$(c small_8)"
+  (cd "$T/b600"; bz build "$DC" //bin:js); python3 "$HEAD/.optlab/webphases.py" "$T/b600" //bin:js 6; (cd "$T/b600"; bazel shutdown)
 }
 smoke first
-section binlife binlife
-section suitesnap suitesnap
-section web web
-section shards shards
-
+section pub pub
+section web600 web600
 finish
