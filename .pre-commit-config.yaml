@@ -333,6 +333,12 @@ repos:
         language: system
         files: ^\.github/(ci_retry_on_fetch_failure_test\.sh|scripts/ci_(retry_on_fetch_failure|fetch_resilience)\.sh)$
         pass_filenames: false
+      - id: prek-run-test
+        name: the pre-commit job's hooks cannot hold it (prek_run.sh) tests
+        entry: bash .github/workflows/prek_run_test.sh
+        language: system
+        files: ^\.github/(scripts/prek_run\.sh|workflows/(prek_run_test\.sh|dart-ci\.yaml))$
+        pass_filenames: false
       - id: android-stall-watchdog-test
         name: android stall watchdog and e2e fetch retry tests
         entry: bash -c 'bash rules_flutter/.github/scripts/android_stall_watchdog_test.sh && bash rules_flutter/.github/scripts/e2e_with_fetch_retry_test.sh'

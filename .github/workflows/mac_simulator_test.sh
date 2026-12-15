@@ -116,12 +116,14 @@ if [ "$(uname)" = Darwin ]; then
 fi
 
 # In the workflows and what they run: nothing for all devices, and a device is looked for only without the job's own.
+# `git --no-pager`: prek runs a hook on a terminal, where `git grep` starts a pager that waits for a key (every
+# pre-commit job hung on it until its timeout, 2026-12-15).
 cd "$root"
-check "no simctl call is for all devices" not git grep -nE 'simctl.*(shutdown|erase|delete) +all' -- .github rules_flutter rules_dart ':!*.md' ':!.github/workflows/mac_simulator_test.sh' ':!.github/scripts/mac_simulator.sh'
+check "no simctl call is for all devices" not git --no-pager grep -nE 'simctl.*(shutdown|erase|delete) +all' -- .github rules_flutter rules_dart ':!*.md' ':!.github/workflows/mac_simulator_test.sh' ':!.github/scripts/mac_simulator.sh'
 check "a step that looks for a device takes the job's own first" not eval \
   "git grep -n 'simctl list devices available -j' -- .github/workflows ':!.github/workflows/mac_simulator_test.sh' | grep -v 'IOS_SIMULATOR_UDID:-'"
 # simulator_uninstall.sh is the only way to remove an app, and stands before each install.
-check "no step removes an app without the proof" not git grep -nE 'simctl uninstall' -- .github/workflows ':!.github/workflows/mac_simulator_test.sh'
+check "no step removes an app without the proof" not git --no-pager grep -nE 'simctl uninstall' -- .github/workflows ':!.github/workflows/mac_simulator_test.sh'
 check "each install comes after it" eval \
   '[ "$(grep -cE "xcrun simctl install " .github/workflows/flutter-full.yaml)" = "$(grep -cE "simulator_uninstall\.sh.* \|\| exit 1$" .github/workflows/flutter-full.yaml)" ]'
 
