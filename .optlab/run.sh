@@ -1,96 +1,127 @@
 #!/usr/bin/env bash
-# iOS plugins at scale, part A: an app with 20 real plugins and two local ones (Swift, Objective-C), made from
-# e2e/ios_spm_model in the default swiftpm_model mode on Flutter 3.47.7: pub get, Xcode's package resolution, the pin;
-# then the rules' clean debug simulator build by phase and per plugin, no-op, Dart edits, Swift and Objective-C edits
-# in the local plugins, one plugin added (pin + build). The generated files go to the artifact (gen/) for part B
-# (release, stock `flutter build ios`).
+# The two Apple dependency modes on the same eight plugins (data for the owner's decision, #756): e2e/ios_pods
+# (apple_model: CocoaPods pinned once, `apple_model.json` as committed) against a twin of it in swiftpm_model mode
+# (the ios_spm_model project, the same pubspec.lock and lib/main.dart; pub get, Xcode's package resolution, the pin).
+# Per mode, each in its own output base and its own empty repository cache: fetch + analysis, clean build, no-op,
+# Dart edits; the bundles compared. MODE_CFG=dbg: simulator debug; MODE_CFG=opt: device release (app_device).
 set -uo pipefail
-export SMOKE_LIMIT=400 SECTION_LIMIT=1500
+export SMOKE_LIMIT=400 SECTION_LIMIT=1100
 . "$HEAD/.optlab/sections.sh"
-export OUT="$GITHUB_WORKSPACE/optlab-out" W="$RUNNER_TEMP/w" L="$HEAD/.optlab" WS="$RUNNER_TEMP/w/ws"
-export FV=3.47.7 FL="$RUNNER_TEMP/flutter"
+export OUT="$GITHUB_WORKSPACE/optlab-out" W="$RUNNER_TEMP/w" L="$HEAD/.optlab" FL="$RUNNER_TEMP/flutter"
 export PATH="$RUNNER_TEMP/flutter/bin:$PATH" CI=true FLUTTER_SUPPRESS_ANALYTICS=true
-mkdir -p "$W" "$OUT/gen"
+export MODE_CFG="${MODE_CFG:-dbg}"
+mkdir -p "$W"
 say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
 now() { python3 -c 'import time; print(time.time())'; }
 since() { python3 -c "import time; print('%.2f' % (time.time() - $1))"; }
-say "$(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(xcodebuild -version | tr '\n' ' ')"
-FLAGS=(--repository_cache="$RUNNER_TEMP/rc" --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0 --verbose_failures --color=no --curses=no)
-OB="$RUNNER_TEMP/ob2"
-B() { (cd "$WS"; bazel --output_base="$OB" "$@"); }
-DBG=(-c dbg --ios_multi_cpus=sim_arm64 //:app)
-build() { # LABEL ARGS...: timed bazel build, profile, execution log
-  local label="$1" t0; shift; t0=$(now)
-  B build "${FLAGS[@]}" "$@" --profile="$OUT/$label.json.gz" --execution_log_json_file="$W/x-$label.json" > "$OUT/$label.log" 2>&1 || { grep -nE 'ERROR|error:' "$OUT/$label.log" | sed -n 1,30p; tail -100 "$OUT/$label.log"; return 1; }
+say "$(sw_vers -productVersion), $(sysctl -n hw.ncpu) CPUs, $(xcodebuild -version | tr '\n' ' '); config $MODE_CFG"
+FLAGS=(--repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0 --verbose_failures --color=no --curses=no)
+if [ "$MODE_CFG" = dbg ]; then CFG=(-c dbg --ios_multi_cpus=sim_arm64 //:app); APP=app; else CFG=(-c opt --ios_multi_cpus=arm64 //:app_device); APP=app_device; fi
+WS_pods="$W/pods"; WS_spm="$W/spm"
+B() { local m=$1; shift; local ws="WS_$m"; (cd "${!ws}"; bazel --output_base="$RUNNER_TEMP/ob-$m" "$@"); }
+build() { # MODE LABEL ARGS...
+  local m=$1 label="$2" t0; shift 2; t0=$(now)
+  B "$m" build "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-$m" "$@" --profile="$OUT/$label.json.gz" --execution_log_json_file="$W/x-$label.json" > "$OUT/$label.log" 2>&1 || { grep -nE 'ERROR|error:' "$OUT/$label.log" | sed -n 1,30p; tail -100 "$OUT/$label.log"; return 1; }
   say "$label: $(since $t0) s; $(grep -E 'processes?:|Critical Path' "$OUT/$label.log" | tr '\n' ' ')"
-  python3 "$L/prof.py" "$OUT/$label.json.gz" "$label" 25
+  python3 "$L/prof.py" "$OUT/$label.json.gz" "$label" 15
+}
+edit() { python3 - "$1/lib/main.dart" "$2" <<'P'
+import re, sys
+p, n = sys.argv[1:]; t = open(p).read()
+a = "debugPrint('rdf-pods $plugin OK $result');"
+if "OPTLAB" not in t:
+    assert a in t; t = t.replace(a, "debugPrint('rdf-pods $plugin OK $result OPTLAB0');", 1)
+t2 = re.sub(r"OPTLAB[0-9]+", "OPTLAB" + n, t); assert t2 != t; open(p, "w").write(t2)
+P
 }
 
 smoke_fn() {
   python3 -m py_compile "$L"/*.py
-  git clone --quiet --depth 1 --branch "$FV" https://github.com/flutter/flutter.git "$FL"
+  git clone --quiet --depth 1 --branch 3.47.7 https://github.com/flutter/flutter.git "$FL"
   flutter config --no-analytics > /dev/null 2>&1 || true
   last 3 flutter --version
 }
 
-gen() {
-  local t0
-  cp -R "$HEAD/rules_flutter/e2e/ios_spm_model" "$WS"; rm -rf "$WS"/bazel-*
-  python3 "$L/p20.py" setup "$WS" "$HEAD"
-  rm -f "$WS"/ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$WS"/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-  cd "$WS"
-  t0=$(now); last 15 flutter pub get; say "pub get: $(since $t0) s"
-  python3 -c "import json; d = json.load(open('.flutter-plugins-dependencies')); print('ios plugins:', len(d['plugins']['ios']), ' '.join(p['name'] for p in d['plugins']['ios']))"
-  ls ios/Flutter/ephemeral/Packages/ || true
-  t0=$(now); last 5 flutter build ios --config-only --debug --simulator; say "config-only: $(since $t0) s"
-  t0=$(now); last 40 xcodebuild -resolvePackageDependencies -workspace ios/Runner.xcworkspace -scheme Runner; say "xcodebuild -resolvePackageDependencies: $(since $t0) s"
-  ls -la ios/Runner.xcworkspace/xcshareddata/swiftpm/
+setup() {
+  local P="$HEAD/rules_flutter/e2e/ios_pods" t0
+  cp -R "$P" "$WS_pods"; rm -rf "$WS_pods"/bazel-*
+  python3 - "$WS_pods/MODULE.bazel" "$HEAD" <<'P'
+import sys
+p, root = sys.argv[1:]; t = open(p).read()
+a, b = 'path = "../.."', 'path = "../../../rules_dart"'
+assert t.count(a) == 1 and t.count(b) == 1
+open(p, "w").write(t.replace(b, 'path = "%s/rules_dart"' % root).replace(a, 'path = "%s/rules_flutter"' % root))
+P
+  # the swiftpm_model twin: the SwiftPM project of ios_spm_model, ios_pods' plugins, lock and main.dart
+  cp -R "$HEAD/rules_flutter/e2e/ios_spm_model" "$WS_spm"; rm -rf "$WS_spm"/bazel-*
+  cp "$P/.bazelversion" "$WS_spm/.bazelversion"  # the version the e2e workspaces pin (ios_spm_model has none)
+  P20_NOLOCAL=1 P20_ONLY=image_picker,url_launcher,webview_flutter,permission_handler,firebase_core,firebase_messaging,google_sign_in,google_maps_flutter python3 "$L/p20.py" setup "$WS_spm" "$HEAD"
+  python3 "$L/p20.py" device "$WS_spm"
+  cp "$P/pubspec.lock" "$WS_spm/pubspec.lock"; cp "$P/lib/main.dart" "$WS_spm/lib/main.dart"
+  rm -f "$WS_spm"/ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$WS_spm"/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+  cd "$WS_spm"; last 3 flutter pub get
+  diff <(grep -E '^  [a-z_0-9]+:$|^    version:' "$P/pubspec.lock") <(grep -E '^  [a-z_0-9]+:$|^    version:' pubspec.lock) && echo "pubspec.lock: same packages and versions as ios_pods" || echo "pubspec.lock differs (above)"
+  last 3 flutter build ios --config-only --debug --simulator
+  t0=$(now); last 10 xcodebuild -resolvePackageDependencies -workspace ios/Runner.xcworkspace -scheme Runner; say "spm: xcodebuild -resolvePackageDependencies $(since $t0) s"
   python3 -c "import json; d = json.load(open('ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved')); print('resolved packages:', len(d['pins']), ' '.join(p['identity'] + '@' + str(p['state'].get('version')) for p in d['pins']))"
-  t0=$(now); (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" run "${FLAGS[@]}" //:swiftpm_pin) > "$OUT/pin.log" 2>&1 || { tail -100 "$OUT/pin.log"; return 1; }
-  say "pin (first, tool built): $(since $t0) s; $(grep -E 'swiftpm_pin:' "$OUT/pin.log" | tail -2 | tr '\n' ' ')"
-  python3 "$L/p20.py" model "$WS"
-  python3 -c "import json; d = json.load(open('swiftpm_model.json')); print('model:', list(d)[:12]); print({k: len(v) for k, v in d.items() if isinstance(v, (dict, list))})"
-  ls -la swiftpm_model.json
-  cp -R pubspec.yaml pubspec.lock swiftpm_model.json MODULE.bazel BUILD.bazel lib packages "$OUT/gen/"
-  cp ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved "$OUT/gen/"
-  t0=$(now); (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" build "${FLAGS[@]}" --nobuild "${DBG[@]}") > "$OUT/analysis.log" 2>&1 || { grep -nE 'ERROR|error:' "$OUT/analysis.log" | sed -n 1,30p; tail -60 "$OUT/analysis.log"; return 1; }
-  say "analysis (ob1, after pin): $(since $t0) s; $(grep -E 'targets? configured|packages loaded' "$OUT/analysis.log" | tail -1)"
-  (cd "$WS"; bazel --output_base="$RUNNER_TEMP/ob1" shutdown)
+  t0=$(now); (cd "$WS_spm"; bazel --output_base="$RUNNER_TEMP/ob-pin" run "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-pin" //:swiftpm_pin) > "$OUT/pin.log" 2>&1 || { tail -100 "$OUT/pin.log"; return 1; }
+  say "spm: pin (tool built) $(since $t0) s; $(grep -E 'swiftpm_pin:' "$OUT/pin.log" | tail -2 | tr '\n' ' ')"
+  (cd "$WS_spm"; bazel --output_base="$RUNNER_TEMP/ob-pin" shutdown)
+  python3 "$L/p20.py" model "$WS_spm"
+  ls -la "$WS_spm/swiftpm_model.json" "$WS_pods/apple_model.json"
+  python3 - "$WS_pods/apple_model.json" "$WS_spm/swiftpm_model.json" <<'P'
+import json, sys
+a = json.load(open(sys.argv[1])); s = json.load(open(sys.argv[2]))
+pods = a.get("pods", {})
+print("apple_model pods:", len(pods), " ".join(sorted(f"{k}@{v.get('version')}" if isinstance(v, dict) else str(k) for k, v in (pods.items() if isinstance(pods, dict) else enumerate(pods)))))
+print("swiftpm_model top level:", {k: (len(v) if isinstance(v, (list, dict)) else v) for k, v in s.items()})
+P
+  cp "$WS_spm/swiftpm_model.json" "$WS_spm/MODULE.bazel" "$WS_spm/BUILD.bazel" "$OUT/"; cp "$WS_spm/ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved" "$OUT/"
 }
 
-dbg_clean() {
-  build dbg-clean "${DBG[@]}"
-  python3 "$L/perplugin_ios.py" "$W/x-dbg-clean.json" | tee "$OUT/perplugin-dbg-clean.md"
-  python3 "$L/execlog.py" "$W/x-dbg-clean.json" | head -45
-  python3 "$L/fetched.py" "$OUT/dbg-clean.json.gz" dbg-clean | head -12
-  cd "$WS"; ls -la bazel-bin/app.ipa; unzip -l bazel-bin/app.ipa | tail -1
-  unzip -l bazel-bin/app.ipa | awk '{print $4}' | grep -E '\.bundle/$|Frameworks/[^/]+/$' | sort | head -60 || true
+fetch_m() { # MODE: fetch + analysis in a new output base with an empty repository cache
+  local m=$1 t0; t0=$(now)
+  B "$m" build "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-$m" --nobuild "${CFG[@]}" --profile="$OUT/$m-fetch.json.gz" > "$OUT/$m-fetch.log" 2>&1 || { grep -nE 'ERROR|error:' "$OUT/$m-fetch.log" | sed -n 1,30p; tail -80 "$OUT/$m-fetch.log"; return 1; }
+  say "$m: fetch + analysis, empty repository cache: $(since $t0) s; $(grep -E 'targets? configured|packages loaded' "$OUT/$m-fetch.log" | tail -1)"
+  python3 "$L/fetched.py" "$OUT/$m-fetch.json.gz" "$m-fetch" | head -14
+  du -sk "$RUNNER_TEMP/rc-$m" | awk '{printf "repository cache %.1f MB\n", $1 / 1024}'
+  local ob="$RUNNER_TEMP/ob-$m/external"; echo "external repositories: $(ls "$ob" | grep -vc '\.marker$')"
+  du -sk "$ob"/* 2> /dev/null | sort -rn | head -12 | awk '{printf "  %8.1f MB %s\n", $1 / 1024, $2}' | sed "s|$ob/||"
+  t0=$(now); B "$m" build "${FLAGS[@]}" --repository_cache="$RUNNER_TEMP/rc-$m" --nobuild "${CFG[@]}" > /dev/null 2>&1; echo "$m: analysis again (no change): $(since $t0) s"
 }
+fetch_pods() { fetch_m pods; }
+fetch_spm() { fetch_m spm; }
 
-dbg_edits() {
-  local i
-  build dbg-none "${DBG[@]}"
-  for i in 1 2; do python3 "$L/p20.py" edit "$WS" dart "$i"; build dbg-dart-$i "${DBG[@]}"; done
-  for i in 1 2; do python3 "$L/p20.py" edit "$WS" swift "$i"; build dbg-swift-$i "${DBG[@]}"; done
-  python3 "$L/p20.py" edit "$WS" swift_sig 1; build dbg-swiftsig-1 "${DBG[@]}"
-  for i in 1 2; do python3 "$L/p20.py" edit "$WS" objc "$i"; build dbg-objc-$i "${DBG[@]}"; done
-  python3 "$L/editlog.py" clean="$W/x-dbg-clean.json" none="$W/x-dbg-none.json" dart1="$W/x-dbg-dart-1.json" dart2="$W/x-dbg-dart-2.json" swift1="$W/x-dbg-swift-1.json" swift2="$W/x-dbg-swift-2.json" swiftsig="$W/x-dbg-swiftsig-1.json" objc1="$W/x-dbg-objc-1.json" objc2="$W/x-dbg-objc-2.json" | tail -n +45 | head -150
+flow_m() { # MODE: clean build (downloads present), no-op, three Dart edits; the bundle kept
+  local m=$1 ws="WS_$m" i
+  build "$m" "$m-clean" "${CFG[@]}"
+  python3 "$L/perplugin_ios.py" "$W/x-$m-clean.json" | head -45
+  python3 "$L/execlog.py" "$W/x-$m-clean.json" | head -30
+  build "$m" "$m-none" "${CFG[@]}"
+  for i in 1 2 3; do edit "${!ws}" "$i"; build "$m" "$m-dart-$i" "${CFG[@]}"; done
+  local ipa; ipa="$(cd "${!ws}"; readlink -f bazel-bin/$APP.ipa)"; ls -la "$ipa"
+  rm -rf "$W/app-$m"; mkdir -p "$W/app-$m"; unzip -q "$ipa" -d "$W/app-$m"
+  du -sk "$W/app-$m"/Payload/*.app | awk '{printf "app %.2f MB\n", $1 / 1024}'
+  find "$W/app-$m"/Payload/*.app -type f | wc -l
 }
+flow_pods() { flow_m pods; }
+flow_spm() { flow_m spm; }
 
-dbg_add() {
-  local t0
-  python3 "$L/p20.py" add "$WS" battery_plus any
-  cd "$WS"; t0=$(now); last 3 flutter pub get; say "add battery_plus: pub get $(since $t0) s (not counted)"
-  t0=$(now); B run "${FLAGS[@]}" //:swiftpm_pin > "$OUT/pin-add.log" 2>&1 || { tail -100 "$OUT/pin-add.log"; return 1; }
-  say "add: pin $(since $t0) s; $(grep -E 'swiftpm_pin:' "$OUT/pin-add.log" | tail -2 | tr '\n' ' ')"
-  build dbg-add "${DBG[@]}"
-  python3 "$L/editlog.py" clean="$W/x-dbg-clean.json" add="$W/x-dbg-add.json" | tail -n +45 | head -60
-  python3 "$L/perplugin_ios.py" "$W/x-dbg-add.json" | head -30
+compare() {
+  python3 "$L/parts.py" "pods=$(ls -d "$W"/app-pods/Payload/*.app)" "spm=$(ls -d "$W"/app-spm/Payload/*.app)" | tee "$OUT/parts-$MODE_CFG.md" | head -120
+  (cd "$W/app-pods/Payload"/*.app && find . -type f | sort) > "$W/f-pods"; (cd "$W/app-spm/Payload"/*.app && find . -type f | sort) > "$W/f-spm"
+  echo "files only in pods: $(comm -23 "$W/f-pods" "$W/f-spm" | wc -l), only in spm: $(comm -13 "$W/f-pods" "$W/f-spm" | wc -l)"
+  comm -23 "$W/f-pods" "$W/f-spm" | sed 's|^|  pods only: |' | head -60
+  comm -13 "$W/f-pods" "$W/f-spm" | sed 's|^|  spm only: |' | head -60
+  local m b
+  for m in pods spm; do echo "== $m: main binary"; b=$(ls -d "$W/app-$m"/Payload/*.app); b="$b/$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$b/Info.plist")"; ls -la "$b"; otool -L "$b" | head -40; done
 }
 
 smoke smoke_fn
-section gen gen
-section dbg_clean dbg_clean gen
-section dbg_edits dbg_edits dbg_clean
-section dbg_add dbg_add dbg_clean
+section setup setup
+section fetch_pods fetch_pods setup
+section flow_pods flow_pods fetch_pods
+section fetch_spm fetch_spm setup
+section flow_spm flow_spm fetch_spm
+section compare compare flow_pods flow_spm
 finish
