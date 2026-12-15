@@ -18,7 +18,7 @@ build() {
   find -L bazel-bin/external -name '*flutter_base.dill' -printf '%s %p\n' | head -2 | tee "$T/base"
 }
 snapshot() {
-  local R gs pl base; R="$(sed -n "s/^cd '\(.*\)'$/\1/p" "$D/replay.sh")"
+  local gs pl base; R="$(sed -n "s/^cd '\(.*\)'$/\1/p" "$D/replay.sh")"
   grep -vE 'product|release' "$T/files" > "$T/f2"; mv "$T/f2" "$T/files"; cat "$T/files"; pl="$(grep -m1 'platform_strong.dill' "$T/files" | cut -d' ' -f2)"; base="$(readlink -f "$W/$(head -1 "$T/base" | cut -d' ' -f2)")"
   cat "$pl" "$base" > "$N/all.dill"; ls -l "$N/all.dill"
   local tester v; tester="$(grep 'flutter_tester$' "$T/files" | head -1 | cut -d' ' -f2)"
@@ -53,16 +53,23 @@ timing() {
   python3 "$AB" --name one_test_from_a_framework_snapshot --pairs 20 --warmup 2 --a "env -i PATH=$PATH bash $D/a.sh" --b "env -i PATH=$PATH bash $D/b.sh"
   for v in a b; do /usr/bin/time -f "$v: %e s, user %U, sys %S, %M kB" env -i PATH="$PATH" bash "$D/$v.sh" 2>&1 | tail -1 | tee -a "$S"; done
 }
-trace() { # does a snapshot with compiled code help more? Only looked into: what the binaries offer.
-  local gs; gs="$(cat "$N/gs")"; strings "$gs" | grep -iE "core.?jit|app.?jit|compilation_trace|type_feedback" | sort -u | head -40 || true
-  strings "$(grep 'flutter_tester$' "$T/files" | head -1 | cut -d' ' -f2)" | grep -iE "compilation_trace|type_feedback|dart-flags|app-jit" | sort -u | head -20 || true
-  "$gs" --snapshot_kind=core-jit --enable_mirrors=false --enable_asserts --snapshot_data="$N/jd.bin" --snapshot_text="$N/jt.bin" "$N/all.dill" 2>&1 | tail -5 || true
-  "$gs" --snapshot_kind=core-jit --enable_mirrors=false --enable_asserts --vm_snapshot_data="$N/jvd.bin" --vm_snapshot_instructions="$N/jvt.bin" --isolate_snapshot_data="$N/jd.bin" --isolate_snapshot_instructions="$N/jt.bin" "$N/all.dill" 2>&1 | tail -5 || true
-  ls -l "$N"
+jit() { # an app-jit snapshot of the framework, compiled without a training run (--compile_all), on top of the core one
+  local gs; gs="$(cat "$N/gs")"; mkdir -p "$N/j"
+  "$gs" --help --verbose 2>&1 | grep -E "^--(compile_all|enable_asserts|load_vm|snapshot_kind|optimization_counter)" | head || true
+  /usr/bin/time -f '%e s %M kB' "$gs" --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all \
+    --load_vm_snapshot_data="$N/data.bin" --load_vm_snapshot_instructions="$N/text.bin" --load_isolate_snapshot_data="$N/data.bin" --load_isolate_snapshot_instructions="$N/text.bin" \
+    --snapshot_data="$N/j/data.bin" --snapshot_text="$N/j/text.bin" "$N/all.dill" 2>&1 | tail -15 || true
+  ls -l "$N/j"; test -s "$N/j/data.bin"
+  printf '#!/bin/sh\nexec %s --snapshot-asset-path=%s --vm-snapshot-data=data.bin --vm-snapshot-instr=text.bin --isolate-snapshot-data=j/data.bin --isolate-snapshot-instr=j/text.bin "$@"\n' "$(grep 'flutter_tester$' "$T/files" | head -1 | cut -d' ' -f2)" "$N" > "$R/lab/jit_tester"; chmod +x "$R/lab/jit_tester"
+  sed -E "s#lab/lab/snap_tester#lab/lab/jit_tester#" "$D/b.sh" > "$D/c.sh"
+  env -i PATH="$PATH" bash "$D/c.sh" > "$T/c.out" 2>&1 || { tail -40 "$T/c.out" | cut -c1-300; return 1; }; tail -5 "$T/c.out"
+  python3 "$AB" --name one_test_from_compiled_framework --pairs 20 --warmup 2 --a "env -i PATH=$PATH bash $D/b.sh" --b "env -i PATH=$PATH bash $D/c.sh"
+  python3 "$AB" --name plain_against_compiled --pairs 12 --warmup 1 --a "env -i PATH=$PATH bash $D/a.sh" --b "env -i PATH=$PATH bash $D/c.sh"
+  for v in a b c; do /usr/bin/time -f "$v: %e s, user %U, sys %S, %M kB" env -i PATH="$PATH" bash "$D/$v.sh" 2>&1 | tail -1 | tee -a "$S"; done
 }
 smoke check
 section build build
 section snapshot snapshot build
 section timing timing snapshot
-section trace trace snapshot
+section jit jit snapshot
 finish
