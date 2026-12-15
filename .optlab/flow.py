@@ -37,10 +37,11 @@ def measure(ws, final=False):
     elif flow == "touch-all":
         for f in glob.glob(f"{ws}/l*/*/lib/x.dart") + glob.glob(f"{ws}/l*/lib/x.dart"): open(f, "a").write(f"// {n[0]}\n")
         args = ["build"]
-    elif flow == "options-edit":  # the root options' lint rules toggle between two sets: analysis must run again, formatting need not
+    elif flow == "options-edit":  # the root options' lint rules toggle between two sets (and a numbered comment): analysis must run again, formatting need not
         f = f"{ws}/analysis_options.yaml"; t0 = open(f).read().split("\n# optlab\n")[0].rstrip("\n") + "\n"
         rules = ["avoid_print"] + (["prefer_single_quotes"] if n[0] % 2 else [])
-        open(f, "w").write(t0 + "\n# optlab\nlinter:\n  rules:\n" + "".join(f"    - {r}\n" for r in rules))
+        # the edit number makes every round's file new, so no cache (disk or action) answers a round
+        open(f, "w").write(t0 + f"\n# optlab\n# edit {n[0]}\nlinter:\n  rules:\n" + "".join(f"    - {r}\n" for r in rules))
         args = ["build"]
     elif flow == "noop": args = ["build"]
     else: sys.exit("unknown flow")

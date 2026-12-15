@@ -198,7 +198,7 @@ index ac9148df1..455bffceb 100644
  )
  
 diff --git a/rules_dart/dart/private/tools/format_runner.dart b/rules_dart/dart/private/tools/format_runner.dart
-index d4264bc88..a6cfdfaff 100644
+index d4264bc88..91067f7ba 100644
 --- a/rules_dart/dart/private/tools/format_runner.dart
 +++ b/rules_dart/dart/private/tools/format_runner.dart
 @@ -30,6 +30,7 @@ import 'package:path/path.dart' as p;
@@ -219,7 +219,7 @@ index d4264bc88..a6cfdfaff 100644
    if (args.contains('--persistent_worker')) {
      await _runPersistentWorker();
      exit(0);
-@@ -77,6 +81,59 @@ Future<void> _runPersistentWorker() async {
+@@ -77,6 +81,68 @@ Future<void> _runPersistentWorker() async {
    }
  }
  
@@ -253,12 +253,13 @@ index d4264bc88..a6cfdfaff 100644
 +            'enable-experiment': _plainYaml(analyzer['enable-experiment']),
 +          };
 +        }
-+        out = '${const JsonEncoder.withIndent('  ').convert(kept)}\n';
++        // A value JSON cannot hold (`.inf`, `.nan`): copied as it is too.
++        if (_jsonSafe(kept)) {
++          out = '${const JsonEncoder.withIndent('  ').convert(kept)}\n';
++        }
 +      }
 +    } on YamlException {
 +      // Copied as it is: the check reports it as it would.
-+    } on JsonUnsupportedObjectError {
-+      // A value JSON cannot hold (`.inf`): copied as it is too.
 +    }
 +    File(pairs[i + 1])
 +      ..parent.createSync(recursive: true)
@@ -266,6 +267,14 @@ index d4264bc88..a6cfdfaff 100644
 +  }
 +  return 0;
 +}
++
++/// Whether [JsonEncoder] can write [value], a result of [_plainYaml].
++bool _jsonSafe(Object? value) => switch (value) {
++  final double d => d.isFinite,
++  final Map<String, Object?> map => map.values.every(_jsonSafe),
++  final List<Object?> list => list.every(_jsonSafe),
++  _ => true,
++};
 +
 +/// [value] as plain maps, lists and scalars, for [JsonEncoder].
 +Object? _plainYaml(Object? value) => switch (value) {

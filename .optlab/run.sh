@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# L2, third agent.
-# mod20: #835's fix (aspmod = #760's asp + dart_vm_module_aspect) registers 20 more DartKernel/DartOutlineStable than asp
-#   in a binary-only graph: aquery jsonproto of //bin:kernel, //bin:exe and //... in both, the extra actions with the
-#   aspect path that registered them (100 packages x 2 files, 20 tests, a kernel and an exe binary).
-# fopt: the format check stages, in place of each options file, the part the formatter reads (include, formatter,
-#   analyzer.enable-experiment), written once per config by format_runner --format-options. On main with #783 (links),
-#   300 packages + 60 tests + a root options file: the root options' lint rules toggle, 8 alternating rounds, links vs
-#   links+fopt (wall, spawns); outputs compared; a formatter page_width must still fail the check in both; o2fopt = with
-#   #847 (o2): per-package options, a package's and the root's lint rule edits; tests of the analyze/format code.
+# L2, third agent, second try of both questions of run 49484841633.
+# mod20b: run 49466718424 counted, with aquery --output=summary, 431 actions under //bin:kernel for #835's fix (aspmod)
+#   against 391 for asp; aquery jsonproto (49484841633) lists 391 in both. Here, in both arms: summary and text output of
+#   deps(//bin:kernel) (text: each DartKernel/DartOutlineStable with its output and aspect path), and a cold build of
+#   //bin:kernel with the process counts: does the binary-only graph run 20 more compiles, or list shared actions twice?
+# fopt: as before, but every options edit is new (a numbered comment), so no cache answers a round: 8 alternating
+#   rounds of a root lint-rule edit, links (main + #783) vs links + fopt; tests of the format runner and the
+#   analyze/format code with the fixed patch (no caught Error); foptclean: the clean lint, 4 alternating rounds.
 set -euo pipefail
 source "$HEAD/.optlab/lib.sh"
 . "$HEAD/.optlab/sections.sh"
@@ -15,27 +14,38 @@ F="$HEAD/.optlab/flow.py"; W="$RUNNER_TEMP/ws"; AQ="$HEAD/.optlab/aq.py"
 X=(--aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format)
 B() { bazel --host_jvm_args=-Xmx2500m "$@"; }
 setup() {
-  arm links links; arm fopt links fopt; arm o2fopt links o2fopt; arm asp asp; arm aspmod aspmod
+  arm links links; arm fopt links fopt; arm asp asp; arm aspmod aspmod
   local a
   for a in links fopt; do python3 "$HEAD/.optlab/gen_l1.py" "$W/$a" "$GITHUB_WORKSPACE/arm-$a/rules_dart" --layers 15 --tests 60 --identity --options; done
-  python3 "$HEAD/.optlab/gen_l1.py" "$W/o2fopt" "$GITHUB_WORKSPACE/arm-o2fopt/rules_dart" --layers 15 --tests 60 --identity --options --pkg-options
   for a in asp aspmod; do python3 "$HEAD/.optlab/gen_l1.py" "$W/$a" "$GITHUB_WORKSPACE/arm-$a/rules_dart" --layers 5 --files 2 --tests 20 --bin; done
   python3 -m py_compile "$F" "$AQ" "$HEAD/.optlab/edits.py"
 }
-mod20() {
-  local a t
+mod20b() {
+  local a
   for a in asp aspmod; do
     cd "$W/$a"
-    for t in //bin:kernel //bin:exe //...; do
-      B aquery --noshow_progress --output=jsonproto --include_commandline=false "deps($t)" > "$OUT/aq-$a-${t//[\/:.]/_}.json" 2> "$OUT/aq-$a.err" || { tail -60 "$OUT/aq-$a.err"; exit 1; }
-    done
+    B aquery --noshow_progress --output=summary "deps(//bin:kernel)" > "$OUT/aqs-$a.txt" 2> "$OUT/aq-$a.err" || { tail -60 "$OUT/aq-$a.err"; exit 1; }
+    B aquery --noshow_progress --output=text --include_commandline=false "mnemonic('DartKernel|DartOutlineStable', deps(//bin:kernel))" > "$OUT/aqt-$a.txt" 2>> "$OUT/aq-$a.err" || { tail -60 "$OUT/aq-$a.err"; exit 1; }
+    say "$a summary: $(pick -m1 -E '^[0-9]+ total actions' "$OUT/aqs-$a.txt"); $(pick -E '^ *(DartKernel|DartOutlineStable): ' "$OUT/aqs-$a.txt" | tr -s ' \n' ' ')"
+    python3 - "$OUT/aqt-$a.txt" "$a" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+import collections, re, sys
+txt = open(sys.argv[1]).read(); blocks = re.split(r"\n(?=action ')", txt)
+outs = collections.Counter(); paths = collections.Counter(); n = 0
+for b in blocks:
+    if not b.startswith("action '"): continue
+    n += 1
+    o = re.search(r"Outputs: \[([^\]]*)\]", b); asp = re.findall(r"AspectDescriptors: \[([^\]]*)\]", b)
+    outs[o.group(1).split(",")[0] if o else "?"] += 1
+    paths[re.sub(r"@@[^/]*//dart/private:", "", asp[0]) if asp else "(rule)"] += 1
+dup = [(k, v) for k, v in outs.items() if v > 1]
+print(f"{sys.argv[2]} text: {n} DartKernel/DartOutlineStable actions, {len(outs)} distinct first outputs, {len(dup)} listed more than once" + (f", e.g. {dup[0]}" if dup else ""))
+for k, v in paths.most_common(6): print(f"  {v} x aspect path {k[:300]}")
+PY
+    B build --noshow_progress //bin:kernel > "$OUT/build-$a.txt" 2>&1 || { tail -60 "$OUT/build-$a.txt"; exit 1; }
+    say "$a cold build of //bin:kernel: $(pick processes "$OUT/build-$a.txt" | tail -1)"
+    sha256sum bazel-bin/bin/kernel* 2> /dev/null | cut -c1-16 | tr '\n' ' '; echo
     B shutdown
   done
-  for t in //bin:kernel //bin:exe //...; do
-    python3 "$AQ" diff "$OUT/aq-asp-${t//[\/:.]/_}.json" "$OUT/aq-aspmod-${t//[\/:.]/_}.json" "asp -> aspmod, deps($t)" DartKernel DartKernelBig DartOutlineStable | tee -a "$GITHUB_STEP_SUMMARY"
-  done
-  python3 "$AQ" rows "$OUT/aq-aspmod-__bin_kernel.json" DartKernel | sort | pick "/l4/" | head -6
-  python3 "$AQ" rows "$OUT/aq-aspmod-__bin_kernel.json" DartKernel | sort | pick "/l0/" | head -4
 }
 fresh() { rm -rf "$W/$1.run"; cp -r "$W/$1.cache" "$W/$1.run"; }
 seed() {  # links' tools into a cache; fopt and o2fopt (one format tool) start from a copy and add theirs
@@ -44,16 +54,18 @@ seed() {  # links' tools into a cache; fopt and o2fopt (one format tool) start f
   cp -r "$W/links.cache" "$W/fopt.cache"
   (cd "$W/fopt"; B build --noshow_progress -k --disk_cache="$W/fopt.cache" "${X[@]}" //l0/p0_0 > "$OUT/seed-fopt.txt" 2>&1 || { tail -100 "$OUT/seed-fopt.txt"; exit 1; }
    pick processes "$OUT/seed-fopt.txt" | tail -1; B clean 2> /dev/null; B shutdown)
-  cp -r "$W/fopt.cache" "$W/o2fopt.cache"
-}
+  }
 fopt() {
   fresh links; fresh fopt
-  FLAGS="--disk_cache={ws}.run" GROUPS_=+dart_analyze,+dart_format BUDGET=400 python3 "$F" options-rule-300 options-edit 8 links="$W/links" fopt="$W/fopt"
+  FLAGS="--disk_cache={ws}.run" GROUPS_=+dart_analyze,+dart_format BUDGET=420 python3 "$F" options-rule-300 options-edit 8 links="$W/links" fopt="$W/fopt"
   local a
   for a in links fopt; do (cd "$W/$a"/bazel-bin && find . -type f ! -name '*.layout' ! -path '*.proj/*' ! -path '*.stage/*' ! -name '*.params' ! -name '*.sh' ! -path '*.format_options/*' | sort | xargs sha256sum) > "$OUT/outputs-$a.txt"; done
   say "outputs after the last options edit: links $(wc -l < "$OUT/outputs-links.txt") files, fopt $(wc -l < "$OUT/outputs-fopt.txt"), $(diff "$OUT/outputs-links.txt" "$OUT/outputs-fopt.txt" | grep -c '^[<>]' || true) lines differ"
   diff "$OUT/outputs-links.txt" "$OUT/outputs-fopt.txt" | head -6 || true
   say "fopt's stand-in of the root options: $(cat "$W/fopt"/bazel-bin/analysis_config.format_options/analysis_options.yaml 2> /dev/null | tr -d '\n ' | cut -c1-200)"
+}
+foptclean() {  # what the stand-ins cost a clean lint: one DartFormatOptions per config, a format layout per target
+  FLAGS="--disk_cache={ws}.run" GROUPS_=+dart_analyze,+dart_format BUDGET=300 python3 "$F" clean-300 clean 4 links="$W/links" fopt="$W/fopt"
 }
 fcheck() {  # the formatter's settings still reach the check: page_width 20 fails it in both arms, as many targets
   local a n
@@ -81,10 +93,9 @@ tests() {
   bazel shutdown
 }
 smoke setup
-section mod20 mod20 smoke
+section mod20b mod20b smoke
 section seed seed smoke
 section fopt fopt seed
-section fcheck fcheck fopt
-section o2fopt o2fopt seed
+section foptclean foptclean seed
 section tests tests smoke
 finish
