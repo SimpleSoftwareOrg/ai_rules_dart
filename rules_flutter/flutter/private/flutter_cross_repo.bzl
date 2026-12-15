@@ -12,7 +12,7 @@ load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
 load(":artifact_urls.bzl", "engine_artifact_url", "gen_snapshot_cross_artifact_path", "require_sha256")
 load(":download.bzl", "pinned_download_and_extract")
 load(":engine_helpers.bzl", "const_finder_attr", "dart_binary_name", "dartaotruntime_binary_name", "gen_snapshot_host_platform", "platform_to_arch", "platform_to_os")
-load(":local_sdk.bzl", "link_local_file", "read_local_sdk_version", "resolve_local_sdk_root")
+load(":local_sdk.bzl", "link_local_file", "read_local_sdk_version", "resolve_local_sdk_root", "version_stamp_attrs")
 
 visibility(["//flutter/..."])
 
@@ -24,7 +24,8 @@ def generate_cross_repo_build(
         host_repo_name,
         gen_snapshot_label = "",
         profile_gen_snapshot_label = "",
-        downloaded_gen_snapshot = False):
+        downloaded_gen_snapshot = False,
+        version_stamp = ""):
     """Generates BUILD.bazel content for a cross-compilation toolchain repo.
 
     Args:
@@ -36,6 +37,9 @@ def generate_cross_repo_build(
       gen_snapshot_label: Optional label string for the release `gen_snapshot` binary.
       profile_gen_snapshot_label: Optional label string for the profile `gen_snapshot` binary.
       downloaded_gen_snapshot: Whether this repository downloads its own `gen_snapshot` binary.
+      version_stamp: The toolchain's attribute lines of what a local SDK's
+        manifest says of its channel, framework commit and repository
+        (`version_stamp_attrs`); "" in download mode.
 
     Returns:
       The rendered `BUILD.bazel` file content string.
@@ -92,6 +96,7 @@ flutter_aot_toolchain(
         toolchain_gen_snapshot_attr = toolchain_gen_snapshot_attr,
         aot_toolchain_block = aot_toolchain_block,
         exe_suffix = exe_suffix,
+        version_stamp_attrs = version_stamp,
     )
 
     if downloaded_gen_snapshot:
@@ -107,6 +112,7 @@ def _flutter_cross_compilation_repo_impl(repository_ctx):
     host_repo_name = repository_ctx.attr.host_repo_name
 
     downloaded_gen_snapshot = False
+    sdk_version = None
     if getattr(repository_ctx.attr, "local_path", ""):
         # Version stamping comes from the SDK's own manifest: a local
         # toolchain has no version pin to stamp.
@@ -155,6 +161,7 @@ def _flutter_cross_compilation_repo_impl(repository_ctx):
         gen_snapshot_label = repository_ctx.attr.gen_snapshot_label,
         profile_gen_snapshot_label = repository_ctx.attr.profile_gen_snapshot_label,
         downloaded_gen_snapshot = downloaded_gen_snapshot,
+        version_stamp = version_stamp_attrs(sdk_version),
     )
     repository_ctx.file("BUILD.bazel", build_content)
     return download_mode_metadata(repository_ctx)
@@ -186,7 +193,7 @@ flutter_toolchain(
     platform_kernel_dill_product = "@{host_repo_name}//:patched-sdk-product/flutter_patched_sdk_product/platform_strong.dill",
     target_arch = "{target_arch}",
     target_os = "{target_os}",
-    version = "{flutter_version}",
+{version_stamp_attrs}    version = "{flutter_version}",
     visibility = ["//visibility:public"],
 )
 {aot_toolchain_block}"""

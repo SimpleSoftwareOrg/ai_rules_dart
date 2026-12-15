@@ -332,6 +332,8 @@ bzl_library(
         "//flutter/private:flutter_assets_tool",
         "//flutter/private:flutter_sdk_binary",
         "//flutter/private:sdk_lines",
+        "//flutter/private:validation",
+        "//flutter/private:versions",
         "//flutter/private:xtool_darwin_sdk_repo",
     ],
 )

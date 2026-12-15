@@ -84,6 +84,7 @@ Future<void> main(List<String> args) async {
   stdout.write(
     renderVersionSnippet(
       version: version,
+      frameworkRev: engine.frameworkRev,
       engineRev: engineRev,
       materialFontsUrl: materialFontsUrl,
       checksums: checksums,

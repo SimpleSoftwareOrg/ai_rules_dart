@@ -31,6 +31,7 @@ load(
     "FLUTTER_DEPS_DOC",
     "merge_dart_defines",
     "resolve_flutter_sdk_info",
+    "sdk_dart_defines",
 )
 load("//flutter/private:flutter_bundle.bzl", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
@@ -122,7 +123,7 @@ def _web_integration_test_setup(ctx):
     validate_web_compiler_renderer(ctx.attr.compiler, renderer)
 
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
-    user_defines = merge_dart_defines(ctx)
+    user_defines = merge_dart_defines(ctx) + sdk_dart_defines(flutter_sdk_info)
     mode = web_build_mode(ctx)
 
     package_name = ctx.attr.package_name or ctx.label.name

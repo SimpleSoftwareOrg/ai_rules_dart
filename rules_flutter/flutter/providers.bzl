@@ -23,6 +23,10 @@ declare `toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIO
         "version": "str: The Flutter SDK version string (e.g. `3.47.7`).",
         "line": "struct: What this SDK's release line does differently, the entry of `FLUTTER_SDK_LINES` in `//flutter/private:sdk_lines.bzl` its version selects (`icon_tree_shaker`, `ddc_dart_sdk_js`, `assets_tool_api`, `test_bundle_native_assets_manifest`, `android_gradle_plugin`).",
         "engine_revision": "str: The engine commit hash.",
+        "version_defines": "list[str]: The `KEY=VALUE` defines `flutter build` adds to every compile from its SDK, which " +
+                           "`FlutterVersion` reads: `FLUTTER_VERSION`, `FLUTTER_CHANNEL`, `FLUTTER_GIT_URL`, " +
+                           "`FLUTTER_FRAMEWORK_REVISION`, `FLUTTER_ENGINE_REVISION` and `FLUTTER_DART_VERSION`; one the " +
+                           "toolchain does not know is left out. Every Flutter compile of the rules carries them.",
         "dart": "File: The `dart` executable from the Flutter-bundled Dart SDK. " +
                 "Use for actions paired with `dart_vm_files`, `dart_pub_files`, " +
                 "`dart2wasm_files`, or `dart2js_files`; use `resolve_exec_dart(ctx)` " +

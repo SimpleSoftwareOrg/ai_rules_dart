@@ -10,7 +10,7 @@ cross-compile between desktop OSes for AOT.
 
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
 load(":engine_helpers.bzl", "const_finder_attr", "dart_binary_name", "dartaotruntime_binary_name", "platform_to_arch", "platform_to_os")
-load(":local_sdk.bzl", "read_local_sdk_version", "resolve_local_sdk_root")
+load(":local_sdk.bzl", "read_local_sdk_version", "resolve_local_sdk_root", "version_stamp_attrs")
 
 visibility(["//flutter/..."])
 
@@ -19,6 +19,7 @@ def _flutter_desktop_cross_repo_impl(repository_ctx):
     target_platform = repository_ctx.attr.target_platform
     flutter_version = repository_ctx.attr.flutter_version
     engine_revision = repository_ctx.attr.engine_revision
+    sdk_version = None
     if getattr(repository_ctx.attr, "local_path", ""):
         # Version stamping comes from the SDK's own manifest: a local
         # toolchain has no version pin to stamp.
@@ -56,6 +57,7 @@ def _flutter_desktop_cross_repo_impl(repository_ctx):
 
     repository_ctx.file("BUILD.bazel", _BUILD_TEMPLATE.format(
         const_finder_attr = const_finder_attr(flutter_version, host_repo_name),
+        version_stamp_attrs = version_stamp_attrs(sdk_version),
         flutter_version = flutter_version,
         engine_revision = engine_revision,
         host_repo_name = host_repo_name,
@@ -104,7 +106,7 @@ flutter_toolchain(
     platform_kernel_dill_product = "@{host_repo_name}//:patched-sdk-product/flutter_patched_sdk_product/platform_strong.dill",
     target_arch = "{target_arch}",
     target_os = "{target_os}",
-    version = "{flutter_version}",
+{version_stamp_attrs}    version = "{flutter_version}",
     visibility = ["//visibility:public"],
 )
 

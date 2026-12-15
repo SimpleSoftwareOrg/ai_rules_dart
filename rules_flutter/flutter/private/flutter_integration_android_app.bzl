@@ -8,6 +8,7 @@ load(
     "//flutter/private:common.bzl",
     "collect_define_flagfiles",
     "merge_dart_defines",
+    "sdk_dart_defines",
 )
 load(
     "//flutter/private:flutter_compile.bzl",
@@ -45,7 +46,7 @@ def android_integration_app_kernel(ctx, setup, sources, native_assets, recorded_
         return integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses)
     user_defines = merge_dart_defines(ctx)
     flagfiles = collect_define_flagfiles(ctx, user_defines)
-    defines = list(user_defines)
+    defines = list(user_defines) + sdk_dart_defines(setup.sdk)
     if setup.mode == "profile":
         defines.append("dart.vm.profile=true")
     elif setup.aot:

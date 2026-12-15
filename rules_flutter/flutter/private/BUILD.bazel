@@ -1354,6 +1354,7 @@ bzl_library(
         ":flutter_test_common",
         ":layering_check",
         ":platform_constraints",
+        ":validation",
         "//flutter:providers",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",

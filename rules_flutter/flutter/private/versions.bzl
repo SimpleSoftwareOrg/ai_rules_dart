@@ -1,6 +1,8 @@
 """Flutter engine release versions and their metadata.
 
 Each version entry maps a Flutter SDK version string to a struct containing:
+- framework_revision: The framework commit the release tag names (what
+  `FlutterVersion.frameworkRevision` reports, see `flutter_version_stamp`)
 - engine_revision: The engine commit hash (used in artifact URLs)
 - material_fonts_url: GCS path of the Material icon font bundle
 - source_sha256: sha256 of the GitHub source tarball for the release tag
@@ -49,6 +51,7 @@ def unknown_version_message(flutter_version):
 
 FLUTTER_VERSIONS = {
     "3.50.1": struct(
+        framework_revision = "ae9b586f34a8443573f82ef57c3bf914a908cbf7",
         engine_revision = "4d35714800b9266b6693a58e1225ecd7e9e45ed7",
         material_fonts_url = "flutter_infra_release/flutter/fonts/3012db47f3130e62f7cc0beabff968a33cbec8d8/fonts.zip",
         # sha256 of the GitHub source tarball. Required: every
@@ -56,6 +59,7 @@ FLUTTER_VERSIONS = {
         source_sha256 = "3178a2bda6f8138c0c0018de15f0fd9f2d65a4ff9f5c444b19353e316892db39",
     ),
     "3.47.7": struct(
+        framework_revision = "abaf9c523780a608bd46686fd5e53740a07077f8",
         engine_revision = "deb287481e3ce9468f3434937ced4240a70539ca",
         material_fonts_url = "flutter_infra_release/flutter/fonts/3012db47f3130e62f7cc0beabff968a33cbec8d8/fonts.zip",
         # sha256 of the GitHub source tarball. Required: every
@@ -63,6 +67,7 @@ FLUTTER_VERSIONS = {
         source_sha256 = "3bf237d76744f452aee98fc21962c6fc1481345e474c04e6ebdac8eb436364a8",
     ),
     "3.44.8": struct(
+        framework_revision = "058e0af2c2b57e369d905a03ac9748b0ebf543c6",
         engine_revision = "0cd610717bde95fd88343c64f81c11ba4e5c0010",
         material_fonts_url = "flutter_infra_release/flutter/fonts/3012db47f3130e62f7cc0beabff968a33cbec8d8/fonts.zip",
         # sha256 of the GitHub source tarball. Required: every
@@ -70,6 +75,30 @@ FLUTTER_VERSIONS = {
         source_sha256 = "3dc664a0f468cffc12bf33389eb001297f3d14a8a7a0dac91d9ccaab69c0ada1",
     ),
 }
+
+# The channel and repository `flutter --version` reports for a listed release:
+# each is a tag of the stable channel of the GitHub repository.
+FLUTTER_RELEASE_CHANNEL = "stable"
+FLUTTER_GIT_URL = "https://github.com/flutter/flutter.git"
+
+def flutter_version_stamp(flutter_version):
+    """What `flutter --version` reports of a listed release besides its version and engine.
+
+    Args:
+        flutter_version: Flutter release tag (e.g. "3.47.7").
+
+    Returns:
+        `struct(framework_revision, channel, git_url)`, or None when the
+        version is not listed in `FLUTTER_VERSIONS` (a custom registration).
+    """
+    entry = FLUTTER_VERSIONS.get(flutter_version)
+    if entry == None:
+        return None
+    return struct(
+        framework_revision = entry.framework_revision,
+        channel = FLUTTER_RELEASE_CHANNEL,
+        git_url = FLUTTER_GIT_URL,
+    )
 
 def flutter_source_sha256(flutter_version, versions = None):
     """Returns the recorded sha256 of a release's GitHub source tarball.

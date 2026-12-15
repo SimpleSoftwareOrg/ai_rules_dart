@@ -396,7 +396,7 @@ flutter_test(
 
 # Verifies Dart environment defines: the `defines` attr, the
 # --@rules_flutter//flutter:extra_dart_defines flag (set in .bazelrc), and
-# flag-beats-attr precedence.
+# flag-beats-attr precedence, and the SDK's version defines (#854).
 flutter_test(
     name = "dart_defines_test",
     package_name = "hello_world",
@@ -408,6 +408,7 @@ flutter_test(
     main = "test/dart_defines_test.dart",
     target_compatible_with = _HOST_COMPATIBLE,
     deps = [
+        "@deps//:flutter",
         "@deps//:flutter_test",
     ],
 )

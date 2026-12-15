@@ -103,6 +103,7 @@ load(
     "LAYERING_CHECK_TOOLCHAINS",
     "layering_check",
 )
+load("//flutter/private:validation.bzl", "validate_dart_defines")
 
 visibility(["//flutter/..."])
 
@@ -416,6 +417,7 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
     ]
 
 def _flutter_test_impl(ctx):
+    validate_dart_defines(ctx.attr.defines, "the `defines` attribute of %s" % ctx.label)
     flutter_sdk_info = _flutter_test_sdk_info(ctx)
     closure = flutter_closure_packages(ctx.attr.deps)
     _check_flutter_test_deps(ctx, closure)

@@ -38,6 +38,7 @@ load(
     "flutter_build_mode",
     "merge_dart_defines",
     "resolve_flutter_sdk_info",
+    "sdk_dart_defines",
 )
 load(
     "//flutter/private:flutter_aot_compile.bzl",
@@ -327,18 +328,19 @@ def _integration_test_platform_dill(flutter_sdk_info, aot, mode):
         )
     return platform_dill
 
-def _integration_test_kernel_flags(ctx, mode, aot):
+def _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot):
     """The defines and frontend flags the kernel compile passes.
 
     Args:
         ctx: Rule context carrying `track_widget_creation`.
+        flutter_sdk_info: The resolved Flutter SDK info, whose version defines every compile carries.
         mode: The build mode.
         aot: Whether the build is AOT (non-debug).
 
     Returns:
         A struct with `defines` and `frontend_flags`.
     """
-    all_defines = list(merge_dart_defines(ctx))
+    all_defines = list(merge_dart_defines(ctx)) + sdk_dart_defines(flutter_sdk_info)
     if mode == "profile":
         all_defines.append("dart.vm.profile=true")
     elif aot:
@@ -386,7 +388,7 @@ def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, 
         The compiled kernel `.dill` File.
     """
     platform_dill = _integration_test_platform_dill(flutter_sdk_info, aot, mode)
-    flags = _integration_test_kernel_flags(ctx, mode, aot)
+    flags = _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot)
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
     flutter_kernel_compile_action(
         ctx,

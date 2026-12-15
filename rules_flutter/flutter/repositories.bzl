@@ -34,7 +34,7 @@ load("//flutter/private:flutter_profile_repo.bzl", "flutter_profile_repo", "loca
 load("//flutter/private:flutter_sky_engine_repo.bzl", _flutter_sky_engine_repo = "flutter_sky_engine_repo")
 load("//flutter/private:flutter_web_sdk_repo.bzl", "flutter_web_sdk_repo")
 load("//flutter/private:linux_headless_runtime_repo.bzl", "linux_headless_runtime_repo")
-load("//flutter/private:local_sdk.bzl", "host_engine_cache_dir", "link_local_dir", "read_local_sdk_version", "resolve_local_sdk_root", "stage_local_dart_sdk")
+load("//flutter/private:local_sdk.bzl", "host_engine_cache_dir", "link_local_dir", "read_local_sdk_version", "resolve_local_sdk_root", "stage_local_dart_sdk", "version_stamp_attrs")
 load("//flutter/private:pub_lock_sdks.bzl", "version_below_lower_bound")
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
 load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
@@ -230,6 +230,7 @@ def _flutter_engine_artifacts_local_impl(repository_ctx):
         platform = platform,
         user_repo_name = user_repo_name,
         dart_version = dart_version,
+        version_stamp = version_stamp_attrs(sdk_version),
     )
     return download_mode_metadata(repository_ctx)
 
@@ -564,7 +565,8 @@ def _write_engine_artifacts_build(
         engine_revision,
         platform,
         user_repo_name,
-        dart_version):
+        dart_version,
+        version_stamp = ""):
     """Writes the host artifacts repo's BUILD file (shared download/local tail).
 
     Everything both modes need once their files are in place — the dartdev
@@ -581,6 +583,9 @@ def _write_engine_artifacts_build(
         platform: Host platform string (e.g. `"linux-x64"`).
         user_repo_name: Base name for Flutter repositories.
         dart_version: Dart SDK version string, read from the SDK's bits.
+        version_stamp: The toolchain's attribute lines of what the local
+            SDK's manifest says of its channel, framework commit and
+            repository (`version_stamp_attrs`); "" in download mode.
     """
     os_part = platform.split("-")[0]  # "darwin", "linux", "windows"
     arch_part = platform.split("-")[1]  # "x64", "arm64"
@@ -667,6 +672,7 @@ def _write_engine_artifacts_build(
         prebuilt_assets_tool = repr("@%s//:assets_tool" % prebuilt_repo if prebuilt_repo else None),
         const_finder_attr = '    const_finder = ":%s",\n' % CONST_FINDER_FILE if const_finder else "",
         module_compiler_sources_attr = _module_compiler_sources_attr(repository_ctx),
+        version_stamp_attrs = version_stamp,
     )
     repository_ctx.file("BUILD.bazel", build_content)
 
@@ -847,7 +853,7 @@ flutter_toolchain(
     patched_sdk = ":patched_sdk",
     platform_kernel_dill = "patched-sdk/flutter_patched_sdk/platform_strong.dill",
     platform_kernel_dill_product = ":patched-sdk-product/flutter_patched_sdk_product/platform_strong.dill",
-    version = "{flutter_version}",
+{version_stamp_attrs}    version = "{flutter_version}",
     visibility = ["//visibility:public"],
 )
 

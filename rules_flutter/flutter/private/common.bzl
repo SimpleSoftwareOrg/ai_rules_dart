@@ -27,6 +27,7 @@ load(
     _EXTRA_DART_DEFINES_ATTR = "EXTRA_DART_DEFINES_ATTR",
     _collect_define_flagfiles = "collect_define_flagfiles",
     _merge_dart_defines = "merge_dart_defines",
+    _sdk_dart_defines = "sdk_dart_defines",
 )
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
 load(
@@ -52,6 +53,7 @@ DEFINES_FILES_APPLICATION_ATTRS = _DEFINES_FILES_APPLICATION_ATTRS
 EXTRA_DART_DEFINES_ATTR = _EXTRA_DART_DEFINES_ATTR
 collect_define_flagfiles = _collect_define_flagfiles
 merge_dart_defines = _merge_dart_defines
+sdk_dart_defines = _sdk_dart_defines
 
 def check_hook_errors(label, deps, records = None):
     """Returns the error for a closure reaching a package whose build hook cannot run.
@@ -258,7 +260,7 @@ def _kernel_registrant(ctx, target_platform, constant):
     registrant_location = app_scheme_location(registrant) if registrant else None
     return struct(registrant = registrant, location = registrant_location)
 
-def _kernel_compile_flags(ctx, track_widget_creation, mode, aot):
+def _kernel_compile_flags(ctx, flutter_sdk_info, track_widget_creation, mode, aot):
     """Merge frontend flags and defines for a kernel compile."""
 
     # Collect extra frontend_server flags from build flag attrs.
@@ -266,7 +268,7 @@ def _kernel_compile_flags(ctx, track_widget_creation, mode, aot):
 
     # Merge defines with mode-specific Dart VM flags.
     user_defines = merge_dart_defines(ctx)
-    all_defines = list(user_defines)
+    all_defines = list(user_defines) + _sdk_dart_defines(flutter_sdk_info)
 
     # Only `flutter_application` declares `dart_defines`; every other rule that
     # shares this helper compiles exactly as it did before. The file is carried
@@ -509,7 +511,7 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
     # A JIT debug kernel stages its registrant at the constant debug layout.
     constant = (not aot) and mode == "debug"
     reg = _kernel_registrant(ctx, target.target_platform, constant)
-    flags = _kernel_compile_flags(ctx, inputs.track_widget_creation, mode, aot)
+    flags = _kernel_compile_flags(ctx, flutter_sdk_info, inputs.track_widget_creation, mode, aot)
 
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
     config_file = _run_kernel_compile(
