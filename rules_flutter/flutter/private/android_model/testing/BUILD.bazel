@@ -115,3 +115,18 @@ java_test(
     main_class = "rules_flutter.android.InstallTest",
     use_testrunner = False,
 )
+
+# Parallel deflate of the release app bundle's entries: byte-for-byte parity with ZipOutputStream,
+# order and DOS timestamps preserved, and zip64/error guards; checked on every host.
+java_test(
+    name = "bundle_deflate_test",
+    size = "small",
+    srcs = [
+        "BundleDeflateTest.java",
+        "//flutter/private/android_model/tools:BundleDeflate.java",
+        "//flutter/private/android_model/tools:ZipArchive.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.BundleDeflateTest",
+    use_testrunner = False,
+)
