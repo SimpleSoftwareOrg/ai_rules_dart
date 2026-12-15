@@ -6,8 +6,9 @@
 // hold the markers that model.init.gradle also gives the `flutter` extension, so the pin records the
 // markers and the build puts the pubspec's version in their place (`_version` of targets.bzl). The file
 // gets its own bytes back afterwards: at the end of the run, in a shutdown hook when the run stops
-// early (`die`, Ctrl-C), and at the start of the next run from a backup beside it when the run was
-// killed. A lock keeps a second pin run of the app from taking the markers for the user's values.
+// early (`die`, Ctrl-C), and at the start of the next run from a backup in android/.gradle when the run
+// was killed and the file still holds what it wrote. A lock keeps a second pin run of the app from
+// taking the markers for the user's values. A link stays a link: the bytes go to its target.
 package rules_flutter.android;
 
 import java.io.IOException;
@@ -30,34 +31,86 @@ final class PinVersion implements AutoCloseable {
 
   private final Path file;
   private final Path backup;
+  private final Path marked;
   private final byte[] original;
   private final FileChannel lockChannel;
   private final FileLock lock;
   private final Thread hook;
   private boolean restored;
 
-  private PinVersion(Path file, Path backup, byte[] original, FileChannel lockChannel, FileLock lock) {
+  private PinVersion(Path file, byte[] original, FileChannel lockChannel, FileLock lock) {
     this.file = file;
-    this.backup = backup;
+    this.backup = backupOf(file);
+    this.marked = markedOf(file);
     this.original = original;
     this.lockChannel = lockChannel;
     this.lock = lock;
     this.hook = new Thread(this::restore, "android_pin: restore local.properties");
   }
 
-  /** Where the file's own bytes are kept during a run; one that exists at the start is from a killed run. */
-  static Path backupOf(Path file) {
-    return file.resolveSibling(file.getFileName() + ".rdf_pin_backup");
+  /** Gradle's project directory, which a stock .gitignore leaves out: a killed run leaves nothing to commit. */
+  private static Path gradleDir(Path file) {
+    return file.resolveSibling(".gradle");
   }
 
-  /** The lock of the pin runs of one app, in Gradle's project directory (which a stock .gitignore leaves out). */
+  /** Where the file's own bytes are kept during a run; one that exists at the start is from a killed run. */
+  static Path backupOf(Path file) {
+    return gradleDir(file).resolve("rdf_pin_local.properties.backup");
+  }
+
+  /** The SHA-256 of the bytes the run wrote into the file: a killed run's backup is put back only over those. */
+  static Path markedOf(Path file) {
+    return gradleDir(file).resolve("rdf_pin_local.properties.sha256");
+  }
+
+  /** The lock of the pin runs of one app. */
   static Path lockOf(Path file) {
-    return file.resolveSibling(".gradle").resolve("rdf_pin.lock");
+    return gradleDir(file).resolve("rdf_pin.lock");
+  }
+
+  static String sha256(byte[] bytes) {
+    try {
+      return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Whether the file (the target of a link) cannot be written, also for a user to whom access() says yes. */
+  static boolean readOnly(Path file) {
+    if (!Files.isWritable(file)) return true;
+    try {
+      return !Files.getPosixFilePermissions(file).contains(java.nio.file.attribute.PosixFilePermission.OWNER_WRITE);
+    } catch (UnsupportedOperationException | IOException e) {
+      return false;
+    }
   }
 
   /**
-   * Takes the lock (waiting for another pin run of the app), puts back what a killed run left, keeps a
-   * backup of the file and writes the markers into it. {@link #close} puts the file back.
+   * What a killed run left: its backup is put back only when the file still holds the bytes that run
+   * wrote; a file changed since (by `flutter build`, say) is the user's and stays, and the backup goes.
+   */
+  private static void recover(Path file) throws IOException {
+    Path backup = backupOf(file);
+    Path marked = markedOf(file);
+    if (Files.isRegularFile(backup)) {
+      String want = Files.isRegularFile(marked) ? Files.readString(marked, StandardCharsets.US_ASCII).trim() : "";
+      if (want.equals(sha256(Files.readAllBytes(file)))) {
+        // Write through: a link stays a link, its target gets the bytes.
+        Files.write(file, Files.readAllBytes(backup));
+        System.err.println("android_pin: put back " + file + " from " + backup + ", which a stopped pin run left");
+      } else {
+        System.err.println("android_pin: " + file + " changed after a stopped pin run; kept it and removed that run's backup " + backup);
+      }
+    }
+    Files.deleteIfExists(backup);
+    Files.deleteIfExists(marked);
+  }
+
+  /**
+   * Takes the lock (waiting for another pin run of the app), deals with what a killed run left, keeps
+   * a backup of the file and writes the markers into it. {@link #close} puts the file back. A file that
+   * cannot be written fails before anything changes.
    */
   static PinVersion open(Path file) throws IOException {
     Path lockPath = lockOf(file);
@@ -74,26 +127,33 @@ final class PinVersion implements AutoCloseable {
       channel.close();
       throw e;
     }
-    PinVersion v;
+    PinVersion v = null;
+    byte[] markers;
     try {
-      Path backup = backupOf(file);
-      if (Files.isRegularFile(backup)) {
-        Files.copy(backup, file, StandardCopyOption.REPLACE_EXISTING);
-        System.err.println("android_pin: put back " + file + " from " + backup + ", which a stopped pin run left");
+      recover(file);
+      if (readOnly(file)) {
+        throw new IOException(file + " is read-only. The pin writes the version markers into it for the time of its "
+            + "Gradle run and then puts its bytes back; make it writable and run the pin again");
       }
       byte[] original = Files.readAllBytes(file);
-      Path partial = backup.resolveSibling(backup.getFileName() + ".tmp");
+      markers = withMarkers(new String(original, StandardCharsets.ISO_8859_1)).getBytes(StandardCharsets.ISO_8859_1);
+      v = new PinVersion(file, original, channel, lock);
+      Path partial = v.backup.resolveSibling(v.backup.getFileName() + ".tmp");
       Files.write(partial, original);
-      Files.move(partial, backup, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-      v = new PinVersion(file, backup, original, channel, lock);
+      Files.move(partial, v.backup, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      Files.writeString(v.marked, sha256(markers) + "\n", StandardCharsets.US_ASCII);
     } catch (IOException | RuntimeException e) {
+      if (v != null) {
+        Files.deleteIfExists(v.backup);
+        Files.deleteIfExists(v.marked);
+      }
       lock.release();
       channel.close();
       throw e;
     }
     Runtime.getRuntime().addShutdownHook(v.hook);
     try {
-      Files.write(file, withMarkers(new String(v.original, StandardCharsets.ISO_8859_1)).getBytes(StandardCharsets.ISO_8859_1));
+      Files.write(file, markers);
     } catch (IOException | RuntimeException e) {
       v.close();
       throw e;
@@ -108,6 +168,7 @@ final class PinVersion implements AutoCloseable {
     try {
       Files.write(file, original);
       Files.deleteIfExists(backup);
+      Files.deleteIfExists(marked);
     } catch (IOException e) {
       System.err.println("android_pin: could not put back " + file + " (" + e.getMessage() + "); its bytes are in " + backup);
     }

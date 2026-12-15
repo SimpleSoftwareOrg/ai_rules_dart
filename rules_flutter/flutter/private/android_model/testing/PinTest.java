@@ -134,6 +134,10 @@ public final class PinTest {
     await(ready);
     killed.destroyForcibly().waitFor();
     expect("a killed run leaves the backup", Files.exists(backup));
+    expect("a killed run's backup is in android/.gradle", backup.getParent().getFileName().toString().equals(".gradle"));
+    try (java.util.stream.Stream<Path> files = Files.list(dir)) {
+      expect("a killed run leaves nothing beside the file", files.map(f -> f.getFileName().toString()).filter(n -> !n.startsWith("ready")).sorted().toList().equals(List.of(".gradle", "local.properties")));
+    }
     expect("a killed run leaves the markers", "1073741823".equals(load(file).getProperty("flutter.versionCode")));
     try (PinVersion v = PinVersion.open(file)) {
       expect("after a killed run: the backup is the user's file", java.util.Arrays.equals(Files.readAllBytes(backup), original));
@@ -162,6 +166,76 @@ public final class PinTest {
     expect("the second run's backup is the user's file", seen[0] != null && java.util.Arrays.equals(seen[0], original));
     expect("after two runs: the same bytes", java.util.Arrays.equals(Files.readAllBytes(file), original));
     expect("after two runs: no backup", !Files.exists(backup));
+  }
+
+  /** A killed run's backup is put back only over the bytes that run wrote: a file changed since stays. */
+  private static void changedAfterKill() throws Exception {
+    Path dir = Files.createTempDirectory("pin_version_changed");
+    Path file = dir.resolve("local.properties");
+    byte[] original = (SDK + "flutter.versionCode=56\n").getBytes(StandardCharsets.ISO_8859_1);
+    Files.write(file, original);
+    Path ready = dir.resolve("ready");
+    Process killed = child("--hold", file, ready);
+    await(ready);
+    killed.destroyForcibly().waitFor();
+    expect("a killed run leaves the hash of what it wrote", Files.exists(PinVersion.markedOf(file)));
+    byte[] newer = (SDK + "flutter.versionName=2.4.0\nflutter.versionCode=57\n").getBytes(StandardCharsets.ISO_8859_1);
+    Files.write(file, newer);
+    try (PinVersion v = PinVersion.open(file)) {
+      expect("a file changed after a killed run is the user's: it is backed up", java.util.Arrays.equals(Files.readAllBytes(PinVersion.backupOf(file)), newer));
+    }
+    expect("a file changed after a killed run keeps its bytes", java.util.Arrays.equals(Files.readAllBytes(file), newer));
+    expect("no backup after that run", !Files.exists(PinVersion.backupOf(file)) && !Files.exists(PinVersion.markedOf(file)));
+
+    // A backup without the hash (a run killed before it wrote the markers): the file was not changed.
+    Files.write(PinVersion.backupOf(file), original);
+    try (PinVersion v = PinVersion.open(file)) {
+      expect("a backup without its hash is not put back", java.util.Arrays.equals(Files.readAllBytes(PinVersion.backupOf(file)), newer));
+    }
+    expect("a backup without its hash leaves the file", java.util.Arrays.equals(Files.readAllBytes(file), newer));
+  }
+
+  /** A read-only file fails before anything changes; a link stays a link and its target gets the bytes. */
+  private static void readOnlyAndLinks() throws Exception {
+    Path dir = Files.createTempDirectory("pin_version_ro");
+    Path file = dir.resolve("local.properties");
+    byte[] original = SDK.getBytes(StandardCharsets.ISO_8859_1);
+    Files.write(file, original);
+    expect("the file can be made read-only", file.toFile().setWritable(false));
+    try {
+      PinVersion.open(file).close();
+      expect("a read-only file fails", false);
+    } catch (IOException e) {
+      expect("a read-only file is named as such", e.getMessage().contains("local.properties is read-only") && e.getMessage().contains("make it writable"));
+    }
+    file.toFile().setWritable(true);
+    expect("a read-only file keeps its bytes", java.util.Arrays.equals(Files.readAllBytes(file), original));
+    expect("a read-only file leaves no backup", !Files.exists(PinVersion.backupOf(file)) && !Files.exists(PinVersion.markedOf(file)));
+    try (PinVersion v = PinVersion.open(file)) {
+      expect("the lock is free after a read-only file", true);
+    }
+
+    Path target = Files.createDirectories(dir.resolve("elsewhere")).resolve("local.properties");
+    Files.write(target, original);
+    Path link = Files.createDirectories(dir.resolve("android")).resolve("local.properties");
+    try {
+      Files.createSymbolicLink(link, target);
+    } catch (IOException | UnsupportedOperationException e) {
+      System.out.println("skipped: no symbolic links here (" + e + ")");
+      return;
+    }
+    try (PinVersion v = PinVersion.open(link)) {
+      expect("through a link: the target has the markers", "1073741823".equals(load(target).getProperty("flutter.versionCode")));
+      expect("through a link: the link stays a link", Files.isSymbolicLink(link));
+    }
+    expect("through a link: the target has its bytes back", java.util.Arrays.equals(Files.readAllBytes(target), original));
+    Path ready = dir.resolve("ready");
+    Process killed = child("--hold", link, ready);
+    await(ready);
+    killed.destroyForcibly().waitFor();
+    PinVersion.open(link).close();
+    expect("a link after a killed run stays a link", Files.isSymbolicLink(link));
+    expect("its target after a killed run has its bytes back", java.util.Arrays.equals(Files.readAllBytes(target), original));
   }
 
   /** The warning when the pin has a version code of its own and the app's Gradle file reads the key itself. */
@@ -206,6 +280,8 @@ public final class PinTest {
     extraInits();
     markers();
     localProperties();
+    changedAfterKill();
+    readOnlyAndLinks();
     warning();
     if (failures > 0) System.exit(1);
     System.out.println("ok");

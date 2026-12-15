@@ -8,6 +8,7 @@
 package rules_flutter.android;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -48,6 +49,16 @@ public final class Pin {
       out.add(path.toString());
     }
     return out;
+  }
+
+  /** {@link PinVersion#open}, or the pin fails with its message (a read-only file, say). */
+  private static PinVersion openVersion(Path local) {
+    try {
+      return PinVersion.open(local);
+    } catch (IOException e) {
+      die(e.getMessage());
+      throw new AssertionError();
+    }
   }
 
   public static void main(String[] args) throws Exception {
@@ -128,7 +139,7 @@ public final class Pin {
     int rc;
     // An app made with an older template reads its version from local.properties: the run sees the
     // markers there (see PinVersion.java), and the file gets its own bytes back.
-    try (PinVersion version = PinVersion.open(local)) {
+    try (PinVersion version = openVersion(local)) {
       rc = pb.start().waitFor();
     }
     if (rc != 0 || !Files.isRegularFile(tmp) || Files.size(tmp) == 0) {
