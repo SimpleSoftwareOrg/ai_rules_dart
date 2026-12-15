@@ -252,6 +252,14 @@ dart_binary(
 )
 
 dart_binary(
+    name = "ipad_app_icon",
+    compile_mode = "exe",
+    main = "ipad_app_icon.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+)
+
+dart_binary(
     name = "merge_plists",
     compile_mode = "exe",
     main = "merge_plists.dart",
@@ -343,6 +351,7 @@ _UNIT_TESTS = {
     "macho_section_type_test": ("macho_edit.dart", []),
     "sha256_test": ("sha256.dart", []),
     "merge_plists_test": ("merge_plists.dart", []),
+    "ipad_app_icon_test": ("ipad_app_icon.dart", []),
     "chmod_test": ("chmod.dart", []),
     "web_guard_test": (
         "web_guard.dart",

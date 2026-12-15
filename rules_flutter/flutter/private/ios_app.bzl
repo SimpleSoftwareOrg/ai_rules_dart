@@ -29,6 +29,7 @@ load("//flutter/private:flutter_ios_registrant.bzl", _flutter_ios_registrant_rul
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge", _flutter_plist_merge = "flutter_plist_merge")
 load("//flutter/private:flutter_xtool_bundle.bzl", _flutter_darwin_xcframework_import = "flutter_darwin_xcframework_import", _flutter_xtool_ios_bundle = "flutter_xtool_ios_bundle")
 load("//flutter/private:ios_entitlements.bzl", "resolve_ios_entitlements")
+load("//flutter/private:ipad_app_icon.bzl", "flutter_ipad_app_icons")
 load("//flutter/private:runner_module.bzl", "runner_module_name")
 load("//flutter/private:validation.bzl", "validate_minimum_os_version")
 load("//flutter/private:xtool_version.bzl", _resolve_xtool_version = "resolve_xtool_version")
@@ -776,7 +777,7 @@ def flutter_ios_app(
         name,
         application,
         bundle_id,
-        families = ["iphone"],
+        families = ["iphone", "ipad"],
         app_name = None,
         minimum_os_version = IOS_MINIMUM_OS_VERSION,
         info_plist = None,
@@ -845,7 +846,14 @@ def flutter_ios_app(
             the iOS app's flavor; declare one `flutter_application` and one
             `flutter_ios_app` per flavor, as there is no second way to set it.
         bundle_id: CFBundleIdentifier (required — rules_apple constraint).
-        families: Device families (default ["iphone"]; `flutter create` targets iPhone and iPad. An iPhone-only app runs in a small window on iPadOS. Adding "ipad" makes actool reject the 76x76@1x icon in `flutter create`'s icon set, so drop that entry first).
+        families: Device families. Defaults to `["iphone", "ipad"]`, as
+            `flutter create`'s project (`TARGETED_DEVICE_FAMILY = "1,2"`).
+            `["iphone"]` builds an iPhone-only app, which runs in a small
+            window on iPadOS. The App Store does not let an app that
+            supported iPad drop it later. With `"ipad"` (or a `select()`),
+            the template's 76x76@1x iPad icon is left out of a copy of the
+            icon set, as actool rejects it through rules_apple; see
+            `ipad_app_icon.bzl`.
         app_name: User-facing display name. Defaults to name.
         minimum_os_version: Minimum iOS version.
         info_plist: Override conventional ios/Runner/Info.plist. The macro
@@ -1067,6 +1075,31 @@ def flutter_ios_app(
     if accent_color and backend != "rules_apple":
         fail("flutter_ios_app(name = %r): accent_color needs the rules_apple backend (actool)" % name)
     accent_plists = accent_color_plist(name, accent_color, catalog.resources, resources, meta.internal_tags)
+    if backend == "rules_apple" and app_icons != None and (type(app_icons) != "list" or app_icons) and (
+        type(families) != "list" or "ipad" in families
+    ):
+        # A select() of families cannot be read here: copy the set either way.
+        # Every file of an asset catalog moves with it: actool reads whole
+        # catalog folders and would see the source set too.
+        catalog_resources = catalog.resources
+        caller_resources = catalog.caller_resources
+        if type(caller_resources) == "list":
+            catalog_resources = catalog_resources + [r for r in caller_resources if type(r) == "string" and ".xcassets/" in r]
+            caller_resources = [r for r in caller_resources if type(r) != "string" or ".xcassets/" not in r]
+        flutter_ipad_app_icons(
+            name = "__%s_ipad_app_icons" % name,
+            srcs = app_icons,
+            resources = catalog_resources,
+            tags = meta.internal_tags,
+        )
+        native.filegroup(
+            name = "__%s_ipad_catalog" % name,
+            srcs = [":__%s_ipad_app_icons" % name],
+            output_group = "resources",
+            tags = meta.internal_tags,
+        )
+        app_icons = [":__%s_ipad_app_icons" % name]
+        catalog = struct(caller_resources = caller_resources, resources = [":__%s_ipad_catalog" % name])
 
     # -- Internal targets (all __{name}_ prefixed) --
 
