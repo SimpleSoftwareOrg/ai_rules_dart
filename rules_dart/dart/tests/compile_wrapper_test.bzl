@@ -1,10 +1,10 @@
-"""Tests that `exe` and `aot-snapshot` compiles run the AOT compile wrapper.
+"""Tests that the compiles of a `dart_binary` run the AOT compile wrapper.
 
 The `DartKernel` (`gen_kernel`) and `DartCompile` actions of an `exe` or
-`aot-snapshot` `dart_binary` start the prebuilt AOT snapshot of the wrapper
-under `dartaotruntime`, instead of the VM parsing and JIT-compiling
-`app_jit_snapshot.dart` on every action. A `jit-snapshot` binary keeps running
-the tool from source, so its training action's argv is as it always was.
+`aot-snapshot` `dart_binary`, and the `DartKernel` and `DartJitSnapshot`
+actions of a `jit-snapshot` one, start the prebuilt AOT snapshot of the
+wrapper under `dartaotruntime`, instead of the VM parsing and JIT-compiling
+`app_jit_snapshot.dart` on every action.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -66,7 +66,7 @@ def compile_wrapper_test_suite(name):
     for mode, aot, mnemonics in [
         ("exe", True, ["DartKernel", "DartCompile"]),
         ("aot-snapshot", True, ["DartKernel", "DartCompile"]),
-        ("jit-snapshot", False, ["DartKernel", "DartJitSnapshot"]),
+        ("jit-snapshot", True, ["DartKernel", "DartJitSnapshot"]),
     ]:
         fixture = "compile_wrapper_%s_fixture" % mode.replace("-", "_")
         dart_binary(
