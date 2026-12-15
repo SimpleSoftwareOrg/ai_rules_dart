@@ -5,13 +5,14 @@
 # (lib/wincmp.py: subsystem, DllCharacteristics (ASLR, DEP, CFG), imports (CRT), debug directory (PDB), resources (icon,
 # version, manifest), build paths inside), and whether each app starts (window, DPI awareness, icon, working set).
 # Apps: ptmpl (the template) and pplug (url_launcher, path_provider, shared_preferences, package_info_plus; its main writes
-# what the plugins return). Later sections: the default fastbuild bundle, and a second -c opt build of ptmpl in another
+# what the plugins return). Round 2: PYTHONIOENCODING (a manifest BOM broke round 1's print), shlwapi.lib added to the runner's
+# link (round 1: url_launcher_windows fails with LNK2019 __imp_UrlUnescapeA, #455), so the plugin app links. Later sections: the default fastbuild bundle, and a second -c opt build of ptmpl in another
 # output base (same bytes?).
 set -uo pipefail
 export MSYS2_ARG_CONV_EXCL="*"
 for v in BASE HEAD GITHUB_WORKSPACE RUNNER_TEMP GITHUB_STEP_SUMMARY; do eval "export $v=\"\${$v//\\\\//}\""; done
 PY=python3; { command -v python3 > /dev/null && python3 -c 1 2> /dev/null; } || PY=python
-export PY
+export PY PYTHONIOENCODING=utf-8
 . "$HEAD/.optlab/sections.sh"
 export SECTION_LIMIT=900 SMOKE_LIMIT=120
 L="$HEAD/.optlab/lib"; O="$GITHUB_WORKSPACE/optlab-out"; mkdir -p "$O"

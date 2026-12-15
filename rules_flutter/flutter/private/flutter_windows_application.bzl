@@ -312,7 +312,7 @@ def _compile_windows_runner(
         ),
         flags = make_runner_flags(
             compile_flags = extra_compile_flags,
-            link_flags = ["/SUBSYSTEM:WINDOWS", "user32.lib", "ole32.lib", "dwmapi.lib", "shell32.lib", "advapi32.lib"],
+            link_flags = ["/SUBSYSTEM:WINDOWS", "user32.lib", "ole32.lib", "dwmapi.lib", "shell32.lib", "advapi32.lib", "shlwapi.lib"],  # optlab: url_launcher_windows (#455)
             defines = defines,
         ),
         extras = make_runner_extras(
