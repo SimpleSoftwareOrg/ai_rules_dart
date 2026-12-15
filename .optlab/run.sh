@@ -75,6 +75,6 @@ run_b() {
 }
 unit() { cd "$HEAD/rules_flutter"; last 25 bazel --output_base="$RUNNER_TEMP/ob2" test --color=no --curses=no //flutter/tests:flutter_drive_test_test //flutter/tests:ios_integration_test_test //flutter/private/tools:flutter_drive_runner_test //flutter/private/tools:flutter_integration_test_ios_test; }
 # second run: the unit and analysis tests only (the first, 49455992678, measured; its unit section failed only on the format of the new test)
-unit_all() { cd "$HEAD/rules_flutter"; last 40 bazel --output_base="$RUNNER_TEMP/ob2" test --color=no --curses=no --test_output=errors //flutter/tests:flutter_drive_test_test //flutter/tests:ios_integration_test_test //flutter/private/tools:all; }
+unit_all() { cd "$HEAD/rules_flutter"; last 40 bazel --output_base="$RUNNER_TEMP/ob2" test --keep_going --color=no --curses=no --test_output=errors //flutter/tests:flutter_drive_test_test //flutter/tests:ios_integration_test_test //flutter/private/tools:all; }
 section unit unit_all
 finish
