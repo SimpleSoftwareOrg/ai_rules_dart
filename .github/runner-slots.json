@@ -1,5 +1,5 @@
 {
-  "own": 107,
+  "own": 99,
   "release": 8,
   "lend": {"minutes": 8, "timeout": 20},
   "jobs": {
