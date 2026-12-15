@@ -246,11 +246,11 @@ def project_pubspec_identity(name, kwargs, l10n, flavor = None):
       kwargs: The target's arguments, `package_name` among them; changed in place.
       l10n: The `PROJECTS` table of `@flutter_projects//:index.bzl`.
       flavor: How the rule takes the pubspec's `default-flavor`: `"default_flavor"`
-        (an application: that attribute, refused when it differs), `"flavor"` (an
+        (an application or a web bundle: that attribute, refused when it differs), `"flavor"` (an
         integration test, which has only `flavor`: set to the default when it is
         not given, also when `pubspec` is unset, as `flutter test` builds the
-        project's default flavor), or None (a rule without a flavor, such as a
-        web bundle: nothing is passed).
+        project's default flavor), or None (a rule without a flavor: nothing is
+        passed).
     """
     if native.repo_name():
         return
