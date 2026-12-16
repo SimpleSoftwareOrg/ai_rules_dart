@@ -7,6 +7,7 @@ load(":own_spoke_test.bzl", "swiftpm_own_spoke_test_suite")
 load(":pin_reader_test.bzl", "swiftpm_pin_reader_test_suite")
 load(":reader_test.bzl", "swiftpm_reader_test_suite")
 load(":resources_test.bzl", "swiftpm_resources_test_suite")
+load(":swift_version_test.bzl", "swiftpm_swift_version_test_suite")
 
 exports_files(
     ["frozen_1_0_swiftpm_model.json"],
@@ -31,6 +32,8 @@ swiftpm_header_reach_test_suite(name = "swiftpm_header_reach_test")
 swiftpm_own_spoke_test_suite(name = "swiftpm_own_spoke_test")
 
 swiftpm_pin_reader_test_suite(name = "swiftpm_pin_reader_test")
+
+swiftpm_swift_version_test_suite(name = "swiftpm_swift_version_test")
 
 # The golden model of the pin tool (tests/swiftpm_pin), as a .bzl the reader tests load. The pin's own
 # test compares its output with the golden; this one compares the copy, so the reader is tested on

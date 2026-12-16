@@ -141,6 +141,31 @@ dart_defines_flag(
     visibility = ["//visibility:public"],
 )
 
+# How `swiftpm_model` builds compare the Swift version recorded in
+# `toolchain.swift` with the macOS host's `xcrun swift --version`:
+#
+#   - "warn" (default): prints a WARNING when they differ.
+#   - "error": fails analysis when they differ.
+#   - "off": skips the comparison.
+#
+#   bazel build //app --@rules_flutter//flutter:swiftpm_swift_version_check=error
+string_flag(
+    name = "swiftpm_swift_version_check",
+    build_setting_default = "warn",
+    values = [
+        "warn",
+        "error",
+        "off",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "swiftpm_swift_version_check_off",
+    flag_values = {":swiftpm_swift_version_check": "off"},
+    visibility = ["//visibility:public"],
+)
+
 # `dart pub`, run from the pinned toolchain against the current workspace, so
 # that the SDK which resolves pubspec.lock is the SDK which compiles it:
 #
@@ -249,6 +274,7 @@ bzl_library(
         "//flutter/private:swiftpm_binary_repo",
         "//flutter/private:swiftpm_package",
         "//flutter/private:swiftpm_resolved",
+        "//flutter/private:swiftpm_swift_version",
         "//flutter/private:toolchain_selection",
         "//flutter/private:tools_pin",
         "//flutter/private:versions",

@@ -86,13 +86,13 @@ def _impl(ctx):
     identity = ctx.attr.identity
     if ctx.attr.source_unused:
         # Every reached target is binary: the source archive is never fetched.
-        built = swiftpm_model_package_build(identity, package, ctx.attr.dep_repos, {}, {}, ctx.attr.binary_repos, ctx.attr.reached_targets, True)
+        built = swiftpm_model_package_build(identity, package, ctx.attr.dep_repos, {}, {}, ctx.attr.binary_repos, ctx.attr.reached_targets, True, version_checks = ctx.attr.version_checks)
     else:
         pinned_download_and_extract(ctx, url = package["source"]["archive"], sha256 = package["source"]["sha256"], output = _EXTRACT_DIR)
         error = swiftpm_hoist_package_root(ctx, identity)
         if error:
             fail(error)
-        built = swiftpm_model_package_build(identity, package, ctx.attr.dep_repos, _private_headers(ctx, package), _resource_files(ctx, package), ctx.attr.binary_repos)
+        built = swiftpm_model_package_build(identity, package, ctx.attr.dep_repos, _private_headers(ctx, package), _resource_files(ctx, package), ctx.attr.binary_repos, version_checks = ctx.attr.version_checks)
     if not built.ok:
         fail(built.error)
     for path, content in built.files.items():
@@ -110,5 +110,6 @@ swiftpm_model_package = repository_rule(
         "package_json": attr.string(mandatory = True, doc = "The package's entry of the model, as JSON."),
         "reached_targets": attr.string_list(doc = "The reached targets of the package; read when `source_unused`."),
         "source_unused": attr.bool(doc = "True when every reached target is binary, so the source archive is not fetched."),
+        "version_checks": attr.string_list(doc = "Analysis-time Swift version check labels for the models that reach this package."),
     },
 )

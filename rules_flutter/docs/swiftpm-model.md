@@ -56,7 +56,11 @@ for `sentry-cocoa` (`describe` reports `tools_version` 6.2) and `Package.swift` 
 `GoogleSignIn-iOS` (tools 6.0, although `Package@swift-5.5.swift` exists). The Starlark parser
 refuses a `Package@swift-*.swift` beside the manifest (`swiftpm_package.bzl:122`). **Which manifest is
 used is SwiftPM's choice for the evaluating toolchain** (observed here, with 6.4.2; the rule is not
-derived), so the pin records the toolchain version and the file chosen.
+derived), so the pin records the toolchain version (`toolchain.swift`) and the file chosen
+(`toolchain.manifest_choice`). A pin is therefore valid for the Xcode / Swift version recorded in
+`toolchain.swift` (for example Xcode 27.2 for 6.4.2, Xcode 27.3 for 6.4.4, Xcode 26.6 for 6.3.x);
+across Swift versions, manifests with `#if compiler(...)` or `Package@swift-*.swift` may evaluate to a
+different target graph.
 
 ### Target kinds, settings, resources, binary targets
 
@@ -365,24 +369,34 @@ table above says; targets, products and packages the plugins do not reach are le
   The pin writes every resource `describe` lists; which of them build is the reader's to say ("Resources" above). The cache key does not hold the Swift
   toolchain's other state (SDK, Xcode build); a pin on another Xcode with the same Swift version reuses the record.
 
-### Staleness check on Linux
+### Staleness and Swift version checks
 
-`swiftpm_pin -- --check` evaluates nothing and needs no Swift toolchain, as `apple_pin -- --check` needs
-no CocoaPods: it hashes each `Package.swift` (and `Package@swift-*.swift`) named in `inputs.manifests`
-and the app's `Package.resolved`, and fails naming the first file whose hash differs, or the model if
-the `schema` is unknown. It runs wherever `bazel test` runs. **Not covered**: a change to the Swift
-toolchain that would pick a different `Package@swift-*.swift`: the check reports the toolchain it
-cannot evaluate; the writer does.
+`swiftpm_pin -- --check` evaluates nothing and needs no Swift toolchain to check inputs, as
+`apple_pin -- --check` needs no CocoaPods: it hashes each `Package.swift` (and
+`Package@swift-*.swift`) named in `inputs.manifests` and the app's `Package.resolved`, and fails
+naming the first file whose hash differs, or the model if the `schema` is unknown. When `swift` is
+present on the host (on macOS, or via `--swift` / `SWIFTPM_PIN_SWIFT`), `--check` also runs
+`swift --version` (evaluating no manifests) and compares it with `toolchain.swift`: warning on mismatch
+by default, failing with `--swift-version-check=error`, or skipping with `--swift-version-check=off`.
+On Linux without `swift`, it skips the comparison and exits 0.
 
-The build makes one of these checks itself, without Swift or a process: while the `flutter` extension
-loads, a plugin whose `plugins.<name>.version` is not its version in the `pubspec.lock` fails the build,
-naming the plugin, both versions and the fix (`<model> was pinned with firebase_core 5.1.0, pubspec.lock
-has 5.2.0. Run: bazel run //:swiftpm_pin`). Every stale plugin is in one message. The lock is the `lock` of
-the `flutter.swiftpm_model` tag, else the lock of each `flutter.pub` tag of the same module; `--check`
-reports the same difference. A plugin with no `version` in the model (a `path:` plugin, or a model
-pinned before the field) or not in the lock is not compared. **A `path:` plugin is left to `--check`**: it
-has no version in the lock, and the digest of its manifest is in `inputs.manifests`, which the build does
-not hash (that would be an action or a load-time read per plugin).
+The build makes two checks of its own:
+
+1. **Plugin versions (all hosts):** while the `flutter` extension loads, a plugin whose
+   `plugins.<name>.version` is not its version in the `pubspec.lock` fails the build, naming the plugin,
+   both versions and the fix (`<model> was pinned with firebase_core 5.1.0, pubspec.lock has 5.2.0.
+   Run: bazel run //:swiftpm_pin`). Every stale plugin is in one message. The lock is the `lock` of
+   the `flutter.swiftpm_model` tag, else the lock of each `flutter.pub` tag of the same module;
+   `--check` reports the same difference. A plugin with no `version` in the model (a `path:` plugin,
+   or a model pinned before the field) or not in the lock is not compared. **A `path:` plugin is left
+   to `--check`**: it has no version in the lock, and the digest of its manifest is in `inputs.manifests`,
+   which the build does not hash (that would be an action or a load-time read per plugin).
+2. **Host Swift version (macOS builds reaching the model):** `swiftpm_swift_version_check` compares
+   `toolchain.swift` against `xcrun swift --version` (from the lazy `configure = True` repository
+   `@flutter_swiftpm_host`) during analysis, adding zero actions and running no `swift` for non-Apple
+   targets or on non-macOS hosts. Controlled by `--@rules_flutter//flutter:swiftpm_swift_version_check`:
+   `warn` (default, prints one `WARNING:` per mismatched model), `error` (fails analysis), or `off`
+   (skips the check and avoids evaluating `@flutter_swiftpm_host`).
 
 ### Linux against macOS for writing the model
 

@@ -34,6 +34,13 @@ void main() {
         isEmpty,
         reason: 'no swift, no curl',
       );
+
+      final RunResult strict = await f.run([
+        '--check',
+        '--swift-version-check=error',
+      ], swift: false);
+      expect(strict.code, 0, reason: strict.err);
+      expect(strict.out, contains('is current'));
     },
   );
 
@@ -171,4 +178,102 @@ void main() {
     final Object? decoded = jsonDecode(File(path).readAsStringSync());
     expect(schemaProblem(decoded), isNull);
   });
+
+  test(
+    '--check passes without warning when host Swift matches toolchain.swift',
+    () async {
+      final RunResult r = await f.run(['--check']);
+      expect(r.code, 0, reason: r.err);
+      expect(r.err, isEmpty);
+      expect(r.out, contains('is current'));
+      expect(r.out, contains('6.4.2'));
+      expect(
+        File(f.log).readAsLinesSync(),
+        ['--version'],
+        reason: 'only --version runs; no manifest evaluation',
+      );
+    },
+  );
+
+  test(
+    '--check warns when host Swift differs from toolchain.swift, and --swift-version-check=error fails',
+    () async {
+      final otherSwift = File(p.join(f.root.path, 'bin/swift_633'))
+        ..writeAsStringSync(
+          '#!/bin/bash\n'
+          r'echo "$*" >> "$STUB_LOG"'
+          '\n'
+          'echo "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.1 clang-1900.0.0.1)"\n',
+        );
+      Process.runSync('chmod', ['+x', otherSwift.path]);
+
+      final RunResult warn = await f.run([
+        '--check',
+        '--swift',
+        otherSwift.path,
+      ]);
+      expect(warn.code, 0, reason: warn.err);
+      expect(warn.err, contains('WARNING:'));
+      expect(warn.err, contains('Swift 6.4.2'));
+      expect(warn.err, contains('Swift 6.3.3'));
+      expect(warn.err, contains('bazel run //:swiftpm_pin'));
+      expect(warn.out, contains('is current'));
+
+      final RunResult strict = await f.run([
+        '--check',
+        '--swift',
+        otherSwift.path,
+        '--swift-version-check=error',
+      ]);
+      expect(strict.code, 1);
+      expect(strict.err, contains('Swift 6.4.2'));
+      expect(strict.err, contains('Swift 6.3.3'));
+      expect(strict.err, contains('bazel run //:swiftpm_pin'));
+
+      File(f.log).writeAsStringSync('');
+      final RunResult off = await f.run([
+        '--check',
+        '--swift',
+        otherSwift.path,
+        '--swift-version-check=off',
+      ]);
+      expect(off.code, 0, reason: off.err);
+      expect(off.err, isEmpty);
+      expect(File(f.log).readAsStringSync(), isEmpty);
+    },
+  );
+
+  test(
+    '--check warns without failing when swift --version exits non-zero',
+    () async {
+      final brokenSwift = File(p.join(f.root.path, 'bin/swift_broken'))
+        ..writeAsStringSync(
+          '#!/bin/bash\n'
+          'echo "xcode-select: error: tool \'swift\' requires Xcode" >&2\n'
+          'exit 1\n',
+        );
+      Process.runSync('chmod', ['+x', brokenSwift.path]);
+
+      final RunResult r = await f.run([
+        '--check',
+        '--swift',
+        brokenSwift.path,
+      ]);
+      expect(r.code, 0, reason: r.err);
+      expect(r.err, contains('WARNING:'));
+      expect(r.err, contains('could not read host Swift'));
+      expect(r.out, contains('is current'));
+
+      final RunResult strict = await f.run([
+        '--check',
+        '--swift',
+        brokenSwift.path,
+        '--swift-version-check=error',
+      ]);
+      expect(strict.code, 0, reason: strict.err);
+      expect(strict.err, contains('WARNING:'));
+      expect(strict.err, contains('could not read host Swift'));
+      expect(strict.out, contains('is current'));
+    },
+  );
 }

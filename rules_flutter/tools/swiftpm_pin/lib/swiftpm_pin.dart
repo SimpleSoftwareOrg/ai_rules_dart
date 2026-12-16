@@ -3,7 +3,7 @@
 /// The target is a `flutter_swiftpm_pin` (`@rules_flutter//flutter:ios.bzl`) in the BUILD file beside
 /// the app's `pubspec.yaml`. Running it lets SwiftPM resolve and evaluate the packages of the plugins
 /// that have a `Package.swift` and writes `swiftpm_model.json` (docs/swiftpm-model.md). `--check`
-/// says, without Swift, whether the committed model is stale.
+/// checks inputs without evaluating manifests and, when Swift is present, compares `toolchain.swift`.
 library;
 
 import 'dart:convert';
@@ -54,7 +54,17 @@ final ArgParser _parser = ArgParser()
   ..addFlag(
     'check',
     negatable: false,
-    help: 'Fail when the committed model is stale; runs no Swift.',
+    help:
+        'Fail when the committed model is stale; compares `toolchain.swift` '
+        'with `swift --version` when Swift is available.',
+  )
+  ..addOption(
+    'swift-version-check',
+    help:
+        'How --check compares `toolchain.swift` with host `swift --version`: '
+        'warn (default), error (fail on mismatch), or off (do not run swift).',
+    allowed: ['warn', 'error', 'off'],
+    defaultsTo: 'warn',
   )
   ..addOption(
     'swift',
@@ -102,7 +112,9 @@ Future<int> swiftpmPin(
     );
     final String out = p.join(app.dir, options.option('out'));
     final String target = options.option('target')!;
-    if (options.flag('check')) return _check(app, out, target);
+    if (options.flag('check')) {
+      return await _check(app, out, target, options, env);
+    }
     return await _pin(app, out, target, options, env);
   } on PinException catch (e) {
     _err.writeln('swiftpm_pin: ${e.message}');
@@ -110,7 +122,13 @@ Future<int> swiftpmPin(
   }
 }
 
-int _check(App app, String out, String target) {
+Future<int> _check(
+  App app,
+  String out,
+  String target,
+  ArgResults options,
+  Map<String, String> env,
+) async {
   final String name = p.basename(out);
   final file = File(out);
   Object? model;
@@ -141,10 +159,53 @@ int _check(App app, String out, String target) {
     return 1;
   }
   final Object? toolchain = model['toolchain'];
-  final Object? swift = toolchain is Map ? toolchain['swift'] : null;
+  final String? pinnedSwift = toolchain is Map && toolchain['swift'] is String
+      ? toolchain['swift']! as String
+      : null;
+  final String mode = options.option('swift-version-check')!;
+  if (mode == 'off') {
+    _out.writeln(
+      'swiftpm_pin: $name is current. It was pinned with Swift $pinnedSwift; '
+      '--swift-version-check=off skipped comparing with the host',
+    );
+    return 0;
+  }
+  final String swiftExe =
+      options.option('swift') ?? env['SWIFTPM_PIN_SWIFT'] ?? 'swift';
+  final ({String? version, String? unavailable}) probed = await Swift(
+    swiftExe,
+    env,
+  ).probeVersion();
+  if (probed.version == null) {
+    if (probed.unavailable != null) {
+      _err.writeln(
+        'swiftpm_pin: WARNING: $name was pinned with Swift $pinnedSwift, and could not read '
+        'host Swift (${probed.unavailable})',
+      );
+    }
+    _out.writeln(
+      'swiftpm_pin: $name is current. It was pinned with Swift $pinnedSwift; no host Swift '
+      'toolchain was compared (`bazel run $target` checks on macOS)',
+    );
+    return 0;
+  }
+  final String hostSwift = probed.version!;
+  if (pinnedSwift != null && pinnedSwift != hostSwift) {
+    if (mode == 'error') {
+      _err.writeln(
+        'swiftpm_pin: $name was pinned with Swift $pinnedSwift, host has Swift $hostSwift.',
+      );
+      _err.writeln('Pin again and commit the result:\n  bazel run $target');
+      return 1;
+    }
+    _err.writeln(
+      'swiftpm_pin: WARNING: $name was pinned with Swift $pinnedSwift, host has Swift $hostSwift. '
+      'Manifests with `#if compiler(...)` or `Package@swift-*.swift` may evaluate differently; '
+      'run `bazel run $target` on this Xcode, or silence with --swift-version-check=off.',
+    );
+  }
   _out.writeln(
-    'swiftpm_pin: $name is current. It was pinned with Swift $swift; --check does not run Swift, so it '
-    'cannot tell whether another toolchain would choose other manifests (`bazel run $target` does)',
+    'swiftpm_pin: $name is current (pinned with Swift $pinnedSwift; host has Swift $hostSwift).',
   );
   return 0;
 }

@@ -31,8 +31,9 @@ def flutter_swiftpm_pin(name = "swiftpm_pin", out = "swiftpm_model.json", host_i
     again evaluates nothing, and after one package changed, only that one.
 
     `bazel run //:swiftpm_pin -- --check` fails, naming the first stale file, when a plugin's
-    `Package.swift`, `Package.resolved` or a `host_inputs` file changed; it hashes files and needs no
-    Swift, so it runs on Linux. See docs/swiftpm-model.md.
+    `Package.swift`, `Package.resolved` or a `host_inputs` file changed; when `swift` is on the
+    host, it also compares `toolchain.swift` with `swift --version` (warning by default, failing with
+    `--swift-version-check=error`, skipping with `--swift-version-check=off`). See docs/swiftpm-model.md.
 
     A manifest that reads the host (environment, files outside its package) gives a result that
     depends on it. The pin cannot discover that: declare the files in `host_inputs` and the variable

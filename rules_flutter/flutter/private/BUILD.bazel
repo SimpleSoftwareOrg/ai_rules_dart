@@ -2072,6 +2072,16 @@ bzl_library(
 )
 
 bzl_library(
+    name = "swiftpm_swift_version",
+    srcs = ["swiftpm_swift_version.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@bazel_skylib//rules:common_settings",
+        "@rules_cc//cc/common",
+    ],
+)
+
+bzl_library(
     name = "swiftpm_resource_bundle",
     srcs = ["swiftpm_resource_bundle.bzl"],
     visibility = ["//visibility:public"],
