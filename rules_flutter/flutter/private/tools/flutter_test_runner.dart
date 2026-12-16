@@ -20,8 +20,10 @@
 ///
 /// Coverage: when `bazel coverage` sets `COVERAGE_OUTPUT_FILE`, the spawn
 /// switches to `--vm-service-port=0`. The runner pulls the VM service URI from
-/// flutter_tester's stdout and, once the suite has run and before it is told to
-/// close, collects source reports over the VM service JSON-RPC and writes LCOV.
+/// flutter_tester's stdout, opens the VM service WebSocket and sends a single
+/// warm-up `getVM` while the suite loads, and then — once the suite has run
+/// and before it is told to close — re-lists isolates, collects source reports
+/// over the VM service JSON-RPC, and writes LCOV.
 ///
 /// Goldens: `--update-goldens` (upstream's spelling) sets
 /// `FLUTTER_TEST_UPDATE_GOLDENS` in the tester's environment, which the
@@ -383,6 +385,7 @@ class _Harness {
   /// policy), removed in [dispose] once the tester has exited.
   Directory? _testerHome;
   WebSocket? _ws;
+  coverage.CoverageConnection? _coverageConnection;
   bool _socketClosed = false;
 
   /// Started when [run] begins; the coverage bound is measured against it.
@@ -466,6 +469,11 @@ class _Harness {
   /// the process is already dead." The `try` around it was guarding a failure
   /// that cannot happen, while the value that does report it went unread.
   Future<void> dispose() async {
+    final coverage.CoverageConnection? coverageConnection = _coverageConnection;
+    _coverageConnection = null;
+    if (coverageConnection != null) {
+      await teardownQuietly(coverageConnection.close);
+    }
     final WebSocket? ws = _ws;
     if (ws != null) await teardownQuietly(ws.close);
     _process?.kill(ProcessSignal.sigkill);
@@ -506,6 +514,11 @@ class _Harness {
         await _readCoverageServiceUri(enableVmService, vmServiceUriCompleter);
     if (coverageService.failed) return 1;
     final Uri? coverageVmServiceUri = coverageService.uri;
+    if (coverageVmServiceUri != null) {
+      _coverageConnection = coverage.CoverageConnection.open(
+        coverageVmServiceUri,
+      );
+    }
 
     // Wait for the bootstrap to dial back.
     final int? dialBackExit = await _settleDialBack();
@@ -541,6 +554,7 @@ class _Harness {
       coverageVmServiceUri: coverageVmServiceUri,
       coverageOutput: run.coverageOutput,
       coverageLibraries: run.coverageLibraries,
+      coverageConnection: _coverageConnection,
     );
     if (coverageError != null) {
       stderr.writeln('flutter_test (coverage): $coverageError');
@@ -847,6 +861,7 @@ class _Harness {
     required Uri? coverageVmServiceUri,
     required String? coverageOutput,
     required List<String> coverageLibraries,
+    coverage.CoverageConnection? coverageConnection,
   }) async {
     final coverageFile = coverageOutput;
     if (!enableVmService ||
@@ -856,7 +871,11 @@ class _Harness {
     }
     try {
       final String lcov = await coverage
-          .collectCoverage(coverageVmServiceUri, coverageLibraries)
+          .collectCoverage(
+            coverageVmServiceUri,
+            coverageLibraries,
+            connection: coverageConnection,
+          )
           .timeout(
             coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),
           );
@@ -881,6 +900,8 @@ class _Harness {
     } on TypeError catch (e) {
       // A malformed report is a broken run, not empty coverage; reported.
       return _coverageFailure(e);
+    } finally {
+      await coverageConnection?.close();
     }
   }
 

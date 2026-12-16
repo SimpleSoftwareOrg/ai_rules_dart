@@ -30,11 +30,12 @@ class _FakeVmService {
   _FakeVmService._(this._server) {
     _server.listen((request) async {
       final WebSocket socket = await WebSocketTransformer.upgrade(request);
+      _sockets.add(socket);
       // `collectCoverage` closes the socket from its `finally`, including
       // while unwinding a failure, so a mid-conversation close is expected
       // rather than an error.
       socket.listen(
-        (raw) {
+        (raw) async {
           final message = json.decode(raw as String) as Map<String, dynamic>;
           final method = message['method'] as String;
           final dynamic id = message['id'];
@@ -42,39 +43,92 @@ class _FakeVmService {
             method,
             (message['params'] as Map?)?.cast<String, dynamic>() ?? {},
           );
-          final Map<String, dynamic> Function()? handler = handlers[method];
-          if (handler == null) {
-            socket.add(
-              json.encode({
-                'jsonrpc': '2.0',
-                'id': id,
-                'error': {'code': -32601, 'message': 'unexpected RPC: $method'},
-              }),
-            );
+          if (closeOnRequest?.call(method) == true) {
+            await socket.close();
             return;
           }
-          socket.add(json.encode({'jsonrpc': '2.0', 'id': id, ...handler()}));
+          final Future<Map<String, dynamic>> Function()? asyncHandler =
+              asyncHandlers[method];
+          final Map<String, dynamic> Function()? handler = handlers[method];
+          if (asyncHandler == null && handler == null) {
+            if (socket.readyState == WebSocket.open) {
+              socket.add(
+                json.encode({
+                  'jsonrpc': '2.0',
+                  'id': id,
+                  'error': {
+                    'code': -32601,
+                    'message': 'unexpected RPC: $method',
+                  },
+                }),
+              );
+            }
+            return;
+          }
+          final Map<String, dynamic> reply = asyncHandler != null
+              ? await asyncHandler()
+              : handler!();
+          if (socket.readyState == WebSocket.open) {
+            socket.add(json.encode({'jsonrpc': '2.0', 'id': id, ...reply}));
+          }
         },
-        onDone: () {},
+        onDone: () {
+          _sockets.remove(socket);
+          if (_sockets.isEmpty) {
+            final Completer<void>? c = _allSocketsClosed;
+            if (c != null && !c.isCompleted) c.complete();
+          }
+        },
         cancelOnError: true,
       );
     });
   }
 
   final HttpServer _server;
+  final _sockets = <WebSocket>{};
+  Completer<void>? _allSocketsClosed;
+
+  /// Number of currently open client WebSockets on this fake VM service.
+  int get openSockets => _sockets.length;
+
+  /// Completes once all currently open client WebSockets have closed (or
+  /// immediately if none are open).
+  Future<void> waitForAllSocketsClosed() {
+    if (_sockets.isEmpty) return Future<void>.value();
+    if (_allSocketsClosed == null || _allSocketsClosed!.isCompleted) {
+      _allSocketsClosed = Completer<void>();
+    }
+    return _allSocketsClosed!.future;
+  }
+
+  /// Closes all currently open client WebSockets on the server side.
+  Future<void> closeAllSockets() async {
+    for (final WebSocket socket in _sockets.toList()) {
+      await socket.close();
+    }
+  }
 
   /// Called with each request's method and params before it is answered.
   void Function(String method, Map<String, dynamic> params)? onRequest;
 
+  /// Optional predicate to abruptly close the server socket on a request.
+  bool Function(String method)? closeOnRequest;
+
   /// Keyed by RPC method; each returns the `result`/`error` half of a reply.
   final handlers = <String, Map<String, dynamic> Function()>{};
+
+  /// Async alternative to [handlers] for tests that stall or sequence an RPC.
+  final asyncHandlers = <String, Future<Map<String, dynamic>> Function()>{};
 
   Uri get httpUri => Uri.parse('http://127.0.0.1:${_server.port}/');
 
   static Future<_FakeVmService> start() async =>
       _FakeVmService._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
 
-  Future<void> stop() => _server.close(force: true);
+  Future<void> stop() async {
+    await closeAllSockets();
+    await _server.close(force: true);
+  }
 }
 
 /// One isolate, one script, one hit on line 5 and one miss on line 7.
@@ -317,6 +371,302 @@ void main() {
       expect(sourceReportParams, hasLength(1));
       expect(sourceReportParams.single.containsKey('libraryFilters'), isFalse);
     });
+  });
+
+  group('CoverageConnection', () {
+    test(
+      'connects and warms up with one getVM early, then re-issues getVM on collectCoverage',
+      () async {
+        final warmUpSeen = Completer<void>();
+        vm.onRequest = (method, params) {
+          calledMethods.add(method);
+          if (method == 'getSourceReport') sourceReportParams.add(params);
+          if (method == 'getVM' && !warmUpSeen.isCompleted) {
+            warmUpSeen.complete();
+          }
+        };
+
+        final conn = coverage.CoverageConnection.open(vm.httpUri);
+        try {
+          await warmUpSeen.future;
+          // Early connect issues only one getVM and subscribes to no streams.
+          expect(calledMethods, ['getVM']);
+          expect(vm.openSockets, 1);
+
+          // Change the isolate list after warm-up so collectCoverage proves it
+          // never relies on the stale early getVM response.
+          vm.handlers['getVM'] = () => {
+            'result': {
+              'isolates': [
+                {'id': 'iso-fresh'},
+              ],
+            },
+          };
+
+          final String lcov = await coverage.collectCoverage(
+            vm.httpUri,
+            const [],
+            connection: conn,
+          );
+          expect(
+            lcov,
+            'SF:/pkg/a.dart\n'
+            'DA:5,1\n'
+            'DA:7,0\n'
+            'end_of_record',
+          );
+          expect(calledMethods, ['getVM', 'getVM', 'getSourceReport']);
+          expect(sourceReportParams.single['isolateId'], 'iso-fresh');
+          await vm.waitForAllSocketsClosed();
+          expect(vm.openSockets, 0);
+        } finally {
+          await conn.close();
+        }
+      },
+    );
+
+    test(
+      'collectCoverage awaits an in-flight warm-up getVM before issuing fresh getVM',
+      () async {
+        final warmUpStarted = Completer<void>();
+        final releaseWarmUp = Completer<void>();
+        var vmCalls = 0;
+        vm.asyncHandlers['getVM'] = () async {
+          vmCalls++;
+          if (vmCalls == 1) {
+            warmUpStarted.complete();
+            await releaseWarmUp.future;
+            return {
+              'result': {
+                'isolates': [
+                  {'id': 'iso-stale'},
+                ],
+              },
+            };
+          }
+          return {
+            'result': {
+              'isolates': [
+                {'id': 'iso-current'},
+              ],
+            },
+          };
+        };
+
+        final conn = coverage.CoverageConnection.open(vm.httpUri);
+        try {
+          await warmUpStarted.future;
+          final Future<String> collection = coverage.collectCoverage(
+            vm.httpUri,
+            const [],
+            connection: conn,
+          );
+          // Yield a few turns: the second getVM must not run until warm-up finishes.
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          expect(calledMethods, ['getVM']);
+
+          releaseWarmUp.complete();
+          final String lcov = await collection;
+          expect(lcov, contains('SF:/pkg/a.dart'));
+          expect(calledMethods, ['getVM', 'getVM', 'getSourceReport']);
+          expect(sourceReportParams.single['isolateId'], 'iso-current');
+        } finally {
+          await conn.close();
+        }
+      },
+    );
+
+    test(
+      'early connect failure propagates on collectCoverage and causes no unhandled error if unreached',
+      () async {
+        // Bind and close an ephemeral port so WebSocket.connect fails fast.
+        final HttpServer dead = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        final Uri deadUri = Uri.parse('http://127.0.0.1:${dead.port}/');
+        await dead.close(force: true);
+
+        final uncaught = <Object>[];
+        await runZonedGuarded(
+          () async {
+            final conn1 = coverage.CoverageConnection.open(deadUri);
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            expect(uncaught, isEmpty);
+
+            await expectLater(
+              coverage.collectCoverage(deadUri, const [], connection: conn1),
+              throwsA(isA<IOException>()),
+            );
+
+            // Second connection whose collectCoverage is never reached.
+            final conn2 = coverage.CoverageConnection.open(deadUri);
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            await conn2.close();
+          },
+          (error, _) => uncaught.add(error),
+        );
+        expect(uncaught, isEmpty);
+      },
+    );
+
+    test(
+      'warm-up getVM error propagates on collectCoverage, closes socket, and never crashes if unreached',
+      () async {
+        final warmUpSeen = Completer<void>();
+        vm.handlers['getVM'] = () => {
+          'error': {'code': 100, 'message': 'warm-up failed'},
+        };
+        vm.onRequest = (method, params) {
+          calledMethods.add(method);
+          if (method == 'getVM' && !warmUpSeen.isCompleted) {
+            warmUpSeen.complete();
+          }
+        };
+
+        final uncaught = <Object>[];
+        await runZonedGuarded(
+          () async {
+            final conn1 = coverage.CoverageConnection.open(vm.httpUri);
+            await warmUpSeen.future;
+            await vm.waitForAllSocketsClosed();
+            expect(vm.openSockets, 0);
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            expect(uncaught, isEmpty);
+
+            await expectLater(
+              coverage.collectCoverage(vm.httpUri, const [], connection: conn1),
+              throwsA(
+                isA<StateError>().having(
+                  (e) => e.message,
+                  'message',
+                  allOf(contains('getVM'), contains('warm-up failed')),
+                ),
+              ),
+            );
+            expect(calledMethods, ['getVM']);
+
+            // Second warm-up failure where collectCoverage is never reached.
+            final secondSeen = Completer<void>();
+            vm.onRequest = (method, params) {
+              if (method == 'getVM' && !secondSeen.isCompleted) {
+                secondSeen.complete();
+              }
+            };
+            final conn2 = coverage.CoverageConnection.open(vm.httpUri);
+            await secondSeen.future;
+            await vm.waitForAllSocketsClosed();
+            expect(vm.openSockets, 0);
+            await conn2.close();
+          },
+          (error, _) => uncaught.add(error),
+        );
+        expect(uncaught, isEmpty);
+      },
+    );
+
+    test(
+      'close cleans up socket cleanly on early exit after warm-up and mid-warm-up',
+      () async {
+        // Case 1: warm-up completed, then close() called without collectCoverage.
+        final warmUpDone = Completer<void>();
+        vm.onRequest = (method, params) {
+          calledMethods.add(method);
+          if (method == 'getVM' && !warmUpDone.isCompleted) {
+            warmUpDone.complete();
+          }
+        };
+        final conn1 = coverage.CoverageConnection.open(vm.httpUri);
+        await warmUpDone.future;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(vm.openSockets, 1);
+        await conn1.close();
+        // Idempotent second close.
+        await conn1.close();
+        await vm.waitForAllSocketsClosed();
+        expect(vm.openSockets, 0);
+
+        // Case 2: warm-up getVM is still in flight when close() is called.
+        final inFlightStarted = Completer<void>();
+        final neverAnswered = Completer<Map<String, dynamic>>();
+        vm.asyncHandlers['getVM'] = () {
+          if (!inFlightStarted.isCompleted) inFlightStarted.complete();
+          return neverAnswered.future;
+        };
+        final uncaught = <Object>[];
+        await runZonedGuarded(
+          () async {
+            final conn2 = coverage.CoverageConnection.open(vm.httpUri);
+            await inFlightStarted.future;
+            expect(vm.openSockets, 1);
+            await conn2.close();
+            await vm.waitForAllSocketsClosed();
+            expect(vm.openSockets, 0);
+          },
+          (error, _) => uncaught.add(error),
+        );
+        expect(uncaught, isEmpty);
+      },
+    );
+
+    test(
+      'collectCoverage fails promptly if VM service closes after warm-up',
+      () async {
+        final warmUpDone = Completer<void>();
+        vm.onRequest = (method, params) {
+          calledMethods.add(method);
+          if (method == 'getVM' && !warmUpDone.isCompleted) {
+            warmUpDone.complete();
+          }
+        };
+        final conn = coverage.CoverageConnection.open(vm.httpUri);
+        try {
+          await warmUpDone.future;
+          // Give the warm-up response a moment to arrive before the peer dies.
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await vm.closeAllSockets();
+          await vm.waitForAllSocketsClosed();
+
+          await expectLater(
+            coverage
+                .collectCoverage(vm.httpUri, const [], connection: conn)
+                .timeout(const Duration(seconds: 2)),
+            throwsA(isA<IOException>()),
+          );
+        } finally {
+          await conn.close();
+        }
+      },
+    );
+
+    test(
+      'collectCoverage fails promptly if VM service closes mid-warm-up',
+      () async {
+        final warmUpSeen = Completer<void>();
+        vm.onRequest = (method, params) {
+          if (method == 'getVM' && !warmUpSeen.isCompleted) {
+            warmUpSeen.complete();
+          }
+        };
+        vm.closeOnRequest = (method) => method == 'getVM';
+        final uncaught = <Object>[];
+        await runZonedGuarded(
+          () async {
+            final conn = coverage.CoverageConnection.open(vm.httpUri);
+            await warmUpSeen.future;
+            await vm.waitForAllSocketsClosed();
+            await expectLater(
+              coverage
+                  .collectCoverage(vm.httpUri, const [], connection: conn)
+                  .timeout(const Duration(seconds: 2)),
+              throwsA(isA<IOException>()),
+            );
+          },
+          (error, _) => uncaught.add(error),
+        );
+        expect(uncaught, isEmpty);
+      },
+    );
   });
 
   group('--test-randomize-ordering-seed', () {
