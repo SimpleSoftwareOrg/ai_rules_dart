@@ -6,6 +6,7 @@ file without growing it.
 
 load(
     "//flutter/private:common.bzl",
+    "aot_kernel_frontend_flags",
     "collect_define_flagfiles",
     "merge_dart_defines",
     "sdk_dart_defines",
@@ -39,11 +40,11 @@ def android_integration_app_kernel(ctx, setup, sources, native_assets, recorded_
       The compiled kernel `.dill` File.
     """
     if not ctx.files.defines_files:
-        return integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses)
+        return integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses, target_platform = "android")
     is_release_aot = setup.aot and setup.mode == "release"
     platform_dill = setup.sdk.platform_kernel_dill_product if is_release_aot else setup.sdk.platform_kernel_dill
     if platform_dill == None:
-        return integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses)
+        return integration_test_kernel(ctx, setup.sdk, sources, native_assets, setup.aot, setup.mode, recorded_uses, target_platform = "android")
     user_defines = merge_dart_defines(ctx)
     flagfiles = collect_define_flagfiles(ctx, user_defines)
     defines = list(user_defines) + sdk_dart_defines(setup.sdk)
@@ -52,6 +53,7 @@ def android_integration_app_kernel(ctx, setup, sources, native_assets, recorded_
     elif setup.aot:
         defines.append("dart.vm.product=true")
     extra_flags = ["--track-widget-creation"] if ctx.attr.track_widget_creation and setup.mode != "release" else []
+    extra_flags.extend(aot_kernel_frontend_flags(setup.mode, setup.aot, "android"))
     registrant_uri = sources.registrant_location.uri if sources.registrant_location else None
     tools = struct(
         dartaotruntime = setup.sdk.dartaotruntime,
