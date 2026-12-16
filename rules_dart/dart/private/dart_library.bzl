@@ -351,7 +351,7 @@ def _multi_package_library_impl(ctx):
         forward_origins(
             ctx.attr.members + ctx.attr.deps,
             [],
-            ctx.files.srcs if ctx.coverage_instrumented() else [],
+            own_srcs if ctx.coverage_instrumented() else [],
         ),
     ] + kernel_providers
 

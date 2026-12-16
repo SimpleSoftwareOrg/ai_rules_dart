@@ -31,16 +31,17 @@ Private to rules_dart: `dart_source_set` returns it, `dart_library` forwards it 
     fields = {
         "maps": "depset of JSON files, each an object of a staged file's path to the exec path of its input.",
         "generated": "depset of the generated Dart files that rules the instrumentation filter selects own.",
+        "sources": "depset of the Dart files (source and generated) that rules the instrumentation filter selects own.",
     },
 )
 
 def forward_origins(targets, direct = [], generated = []):
-    """The `CoverageOriginInfo` a rule returns: its own maps and generated files plus those of `targets`.
+    """The `CoverageOriginInfo` a rule returns: its own maps, generated files, and instrumented sources plus those of `targets`.
 
     Args:
-      targets: Targets whose origin maps and generated files are forwarded; those without any are skipped.
+      targets: Targets whose origin maps and instrumented files are forwarded; those without any are skipped.
       direct: Origin map Files this rule writes itself.
-      generated: The rule's own source Files; see `instrumented_generated`.
+      generated: The rule's own source Files; see `instrumented_generated` and `instrumented_sources`.
 
     Returns:
       A `CoverageOriginInfo`.
@@ -54,7 +55,26 @@ def forward_origins(targets, direct = [], generated = []):
             direct = instrumented_generated(generated),
             transitive = [t[CoverageOriginInfo].generated for t in targets if CoverageOriginInfo in t],
         ),
+        sources = depset(
+            direct = instrumented_sources(generated),
+            transitive = [t[CoverageOriginInfo].sources for t in targets if CoverageOriginInfo in t],
+        ),
     )
+
+def instrumented_sources(files):
+    """The Dart files among `files` (both source and generated).
+
+    A rule calls this for its own sources when the instrumentation filter selects
+    it (`ctx.coverage_instrumented()`), and passes nothing otherwise, so `dart_test`
+    can stage them in runfiles under `bazel coverage` for `// coverage:ignore-*` lookup.
+
+    Args:
+      files: Files a rule owns.
+
+    Returns:
+      The non-directory `.dart` Files among them.
+    """
+    return [f for f in files if f.extension == "dart" and not f.is_directory]
 
 def instrumented_generated(files):
     """The generated Dart files among `files`.

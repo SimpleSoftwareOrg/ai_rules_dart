@@ -4,10 +4,20 @@ load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
 # holds a known exercised line, a known unexercised line, a branch with one
 # untaken arm and an uncalled function; the line numbers in `lcov_check`'s
 # `args` below name them.
+genrule(
+    name = "generate_ignored",
+    outs = ["lib/ignored_generated.dart"],
+    cmd = "printf '// coverage:ignore-file\\nint ignoredGeneratedFixture() => 99;\\n' > $@",
+)
+
 dart_library(
     name = "coverage_fixture",
     package_name = "coverage_fixture",
-    srcs = ["lib/coverage_fixture.dart"],
+    srcs = [
+        "lib/coverage_fixture.dart",
+        "lib/ignored_file.dart",
+        ":generate_ignored",
+    ],
 )
 
 # Exercises only the positive path, so the untaken arm and the uncalled
@@ -37,8 +47,18 @@ dart_binary(
     args = [
         "--file=lib/coverage_fixture.dart",
         "--executed=14",
+        "--executed=31",
         "--unexecuted=12",
         "--uncalled=neverCalledFixtureFunction",
+        "--absent-line=24",
+        "--absent-line=27",
+        "--absent-line=28",
+        "--absent-line=35",
+        "--absent-line=38",
+        "--absent-function=ignoredLineFunction",
+        "--absent-function=ignoredRangeFunction",
+        "--ignored-file=lib/ignored_file.dart",
+        "--absent-file=lib/ignored_generated.dart",
     ],
     main = "bin/lcov_check.dart",
     tags = ["manual"],
