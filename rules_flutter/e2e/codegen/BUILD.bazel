@@ -523,6 +523,12 @@ dev_files_probe(
     tags = ["manual"],
 )
 
+dev_files_probe(
+    name = "web_app_dev_files",
+    dep = ":web_app",
+    tags = ["manual"],
+)
+
 dart_test(
     name = "web_dev_package_config_test",
     size = "small",
@@ -531,11 +537,13 @@ dart_test(
         ":app_default_pub_dev_files",
         ":app_dev_files",
         ":web_app",
+        ":web_app_dev_files",
     ],
     env = {
         "APP_DEFAULT_PUB_DEV_FILES": "$(rlocationpaths :app_default_pub_dev_files)",
         "APP_DEV_FILES": "$(rlocationpaths :app_dev_files)",
         "WEB_APP": "$(rlocationpath :web_app)",
+        "WEB_DEV_FILES": "$(rlocationpaths :web_app_dev_files)",
     },
     main = "test/web_dev_package_config_test.dart",
     deps = [

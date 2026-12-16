@@ -566,7 +566,7 @@ def _package_config_entry(pkg):
         (', "languageVersion": "%s"' % lv) if lv else "",
     )
 
-def records_package_config(ctx, packages):
+def records_package_config(ctx, packages, filename = None):
     """Declares the program's `package_config.json`, written from its records when it is built.
 
     Every package's `rootUri` is `org-dartlang-app:///<stable_path>`, which a
@@ -581,6 +581,7 @@ def records_package_config(ctx, packages):
       ctx: The rule context.
       packages: The program's `DartPackageInfo` records, one per name
         (`collect_packages`, then `synthesize_app_package`).
+      filename: Optional output filename; defaults to `<label.name>.package_config.json`.
 
     Returns:
       The `<name>.package_config.json` File.
@@ -591,7 +592,7 @@ def records_package_config(ctx, packages):
             "%s: multiple packages declare an empty `lib_root`: %s. Each Bazel " +
             "build graph can only attribute `lib/...` sources to one root package."
         ) % (ctx.label, ", ".join(roots)))
-    config_file = ctx.actions.declare_file(ctx.label.name + ".package_config.json")
+    config_file = ctx.actions.declare_file(filename or (ctx.label.name + ".package_config.json"))
     if not packages:
         ctx.actions.write(config_file, '{"configVersion": 2, "packages": []}\n')
         return config_file

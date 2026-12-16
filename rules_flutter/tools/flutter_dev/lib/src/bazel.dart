@@ -143,6 +143,35 @@ class Bazel {
       if (events.existsSync()) events.deleteSync();
     }
   }
+
+  /// Returns `flutter_web_bundle` targets under [scope] via `bazel query`, or an empty list if
+  /// the query fails or finds none.
+  Future<List<String>> webBundleTargets(String scope) async {
+    final args = <String>[
+      'query',
+      '--keep_going',
+      'kind("^flutter_web_bundle ", $scope)',
+      '--output=label',
+    ];
+    try {
+      final ProcessResult result = await Process.run(
+        executable,
+        args,
+        workingDirectory: workspace,
+        environment: environment,
+        includeParentEnvironment: false,
+      );
+      return <String>[
+        for (final String line in const LineSplitter().convert(
+          result.stdout as String,
+        ))
+          if (line.trim().startsWith('//') || line.trim().startsWith('@'))
+            normalizeLabel(line.trim()),
+      ];
+    } on ProcessException {
+      return const <String>[];
+    }
+  }
 }
 
 /// A failed `bazel build`.
@@ -163,7 +192,7 @@ class BuildFailure implements Exception {
 
 /// What the aspect says about the application below a target.
 class AppInfo {
-  /// An application description.
+  /// An application or web bundle description.
   AppInfo({
     required this.label,
     required this.package,
@@ -173,9 +202,12 @@ class AppInfo {
     this.kernel,
     this.defines,
     this.main,
+    this.isWeb = false,
+    this.webDefines = const <String, String>{},
+    this.baseHref,
   });
 
-  /// Reads the one application description among [outputs] of [target].
+  /// Reads the one application or web bundle description among [outputs] of [target].
   factory AppInfo.from(BuildOutputs outputs, String target) {
     final infos = <AppInfo>[
       for (final f in outputs.files(target, stockDevGroup))
@@ -184,12 +216,12 @@ class AppInfo {
     final labels = <String>{for (final i in infos) i.label};
     if (labels.isEmpty) {
       throw UsageException(
-        '$target has no flutter_application below it, so there is no app to run.',
+        '$target has no flutter_application or flutter_web_bundle below it, so there is no app to run.',
       );
     }
     if (labels.length > 1) {
       throw UsageException(
-        '$target has more than one flutter_application below it (${labels.join(', ')}); '
+        '$target has more than one application or web bundle below it (${labels.join(', ')}); '
         'name a target with one.',
       );
     }
@@ -204,6 +236,7 @@ class AppInfo {
     final defines = json['defines'] as List<Object?>?;
     final definesFile = json['definesFile'] as String?;
     final pubPackagesFile = json['pubPackagesFile'] as String?;
+    final webDefines = json['webDefines'] as Map<String, Object?>?;
     return AppInfo(
       label: normalizeLabel(json['label']! as String),
       package: json['package'] as String?,
@@ -213,6 +246,14 @@ class AppInfo {
           ? null
           : outputs.absolute(pubPackagesFile),
       main: json['main'] as String?,
+      isWeb: json['web'] == true,
+      webDefines: webDefines == null
+          ? const <String, String>{}
+          : <String, String>{
+              for (final MapEntry<String, Object?> e in webDefines.entries)
+                e.key: e.value! as String,
+            },
+      baseHref: json['baseHref'] as String?,
       kernel: kernel == null
           ? null
           : SeedKernel(
@@ -233,7 +274,7 @@ class AppInfo {
     );
   }
 
-  /// The `flutter_application` label.
+  /// The `flutter_application` or `flutter_web_bundle` label.
   final String label;
 
   /// Its Dart package name.
@@ -248,7 +289,7 @@ class AppInfo {
   /// The absolute path of the JSON-lines file of `pub_packages` entries, or null when unset.
   final String? pubPackagesFile;
 
-  /// Its debug kernel; null outside a debug build.
+  /// Its debug kernel; null outside a debug build or on a web bundle.
   final SeedKernel? kernel;
 
   /// The defines it compiled with; null from rules that do not name them.
@@ -257,6 +298,15 @@ class AppInfo {
   /// Its entry file, relative to the workspace (`../<repo>/...` in another repository); null from
   /// rules that do not name it.
   final String? main;
+
+  /// True when this record comes from a `flutter_web_bundle` (`flutter_web_app`).
+  final bool isWeb;
+
+  /// Template variables (`--web-define`) of a web bundle.
+  final Map<String, String> webDefines;
+
+  /// Base URL path (`--base-href`) of a web bundle when set away from `/`; null otherwise.
+  final String? baseHref;
 }
 
 /// A generated Dart source the app compiles.
