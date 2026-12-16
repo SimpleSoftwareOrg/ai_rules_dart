@@ -203,9 +203,9 @@ if [ "$module" = rules_flutter ]; then
   floor="$(sed -n 's/.*name = "ai_rules_dart", version = "\([^"]*\)".*/\1/p' rules_flutter/MODULE.bazel)"
   t="$(mktemp -d)"
   [ "$(curl --silent --output "$t/a" --write-out '%{http_code}' \
-    "https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v$floor/rules_dart-v$floor.tar.gz")" = 200 ]
+    "https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v$floor/rules_dart-v$floor.tar.gz")" = 200 ]
   [ "$(curl --silent --dump-header "$t/h" --output "$t/r.json" --write-out '%{http_code}' \
-    "https://api.github.com/repos/Mivr/ai_rules_dart/releases/tags/rules_dart-v$floor")" = 200 ]
+    "https://api.github.com/repos/SimpleSoftwareOrg/ai_rules_dart/releases/tags/rules_dart-v$floor")" = 200 ]
   [ "$(jq -r '.assets[0].digest' "$t/r.json")" = "sha256:$(openssl dgst -sha256 "$t/a" | awk '{print $NF}')" ]
   echo "rules_dart $floor sha256 $(openssl dgst -sha256 "$t/a" | awk '{print $NF}')"
 fi
