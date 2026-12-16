@@ -1,0 +1,213 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary")
+load("//flutter:defs.bzl", "flutter_pub_packages", "flutter_test_assets")
+load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load(":macro.bzl", "project_flutter_test", "shared_bundle_inputs_test")
+
+package(default_visibility = ["//flutter/tests:__pkg__"])
+
+_FAKE_DEPS = ["//flutter/tests/flutter_test_analyze_fixture/fake_test_api"]
+
+flutter_pub_packages(
+    name = "_project_pub_packages",
+    tags = ["manual"],
+)
+
+flutter_pub_packages(
+    name = "_other_pub_packages",
+    tags = ["manual"],
+)
+
+flutter_test_assets(
+    name = "_explicit_assets",
+    package_name = "explicit_assets",
+    testonly = True,
+    pub_packages = ":_project_pub_packages",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = [
+        "assets/a.txt",
+        "LICENSE",
+    ],
+    tags = ["manual"],
+)
+
+dart_binary(
+    name = "_fake_transformer",
+    srcs = ["test/a_test.dart"],
+    main = "test/a_test.dart",
+    tags = ["manual"],
+)
+
+# First qualifying test: creates `:_flutter_test_assets` and points at it.
+project_flutter_test(
+    name = "shared_first",
+    package_name = "sharing_fixture",
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/a.txt"],
+    tags = ["manual"],
+    deps = _FAKE_DEPS,
+)
+
+# Second qualifying test with equivalent label spellings (different order and
+# explicit LICENSE) and a different Dart entrypoint: shares the same `:_flutter_test_assets` target.
+project_flutter_test(
+    name = "shared_second",
+    package_name = "sharing_fixture",
+    main = "test/b_test.dart",
+    pubspec = ":pubspec.yaml",
+    pubspec_srcs = [
+        ":LICENSE",
+        "//flutter/tests/test_assets_sharing_fixture:assets/a.txt",
+    ],
+    tags = ["manual"],
+    deps = _FAKE_DEPS,
+)
+
+# Opt-out via `test_assets = False`: keeps its own per-test bundle.
+project_flutter_test(
+    name = "opt_out_false",
+    package_name = "sharing_fixture",
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/a.txt"],
+    tags = ["manual"],
+    test_assets = False,
+    deps = _FAKE_DEPS,
+)
+
+# Explicit `test_assets` override: uses the caller's target.
+project_flutter_test(
+    name = "explicit_override",
+    package_name = "sharing_fixture",
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/a.txt"],
+    tags = ["manual"],
+    test_assets = ":_explicit_assets",
+    deps = _FAKE_DEPS,
+)
+
+# Extra `pubspec_srcs` entry: must NOT share and drop `assets/extra.txt`.
+project_flutter_test(
+    name = "extra_pubspec_srcs",
+    package_name = "sharing_fixture",
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = [
+        "assets/a.txt",
+        "assets/extra.txt",
+    ],
+    tags = ["manual"],
+    deps = _FAKE_DEPS,
+)
+
+# Missing/empty `pubspec_srcs`: must NOT share `:_flutter_test_assets` (which has `assets/a.txt`).
+project_flutter_test(
+    name = "empty_pubspec_srcs",
+    package_name = "sharing_fixture",
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = [],
+    tags = ["manual"],
+    deps = _FAKE_DEPS,
+)
+
+# Asset transformers set: keeps its own per-test bundle.
+project_flutter_test(
+    name = "with_asset_transformers",
+    package_name = "sharing_fixture",
+    asset_transformers = {":_fake_transformer": "tx"},
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/a.txt"],
+    tags = ["manual"],
+    deps = _FAKE_DEPS,
+)
+
+# `build_name` set: keeps its own per-test bundle.
+project_flutter_test(
+    name = "with_build_name",
+    package_name = "sharing_fixture",
+    build_name = "1.2.3",
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/a.txt"],
+    tags = ["manual"],
+    deps = _FAKE_DEPS,
+)
+
+# `build_number` set: keeps its own per-test bundle.
+project_flutter_test(
+    name = "with_build_number",
+    package_name = "sharing_fixture",
+    build_number = "42",
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/a.txt"],
+    tags = ["manual"],
+    deps = _FAKE_DEPS,
+)
+
+# Different `pubspec`: keeps its own per-test bundle.
+project_flutter_test(
+    name = "different_pubspec",
+    package_name = "sharing_fixture",
+    main = "test/a_test.dart",
+    pubspec = "other/pubspec.yaml",
+    pubspec_srcs = ["other/a.txt"],
+    tags = ["manual"],
+    deps = _FAKE_DEPS,
+)
+
+# Different `pub_packages`: keeps its own per-test bundle.
+project_flutter_test(
+    name = "different_pub_packages",
+    package_name = "sharing_fixture",
+    main = "test/a_test.dart",
+    pub_packages = ":_other_pub_packages",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/a.txt"],
+    tags = ["manual"],
+    deps = _FAKE_DEPS,
+)
+
+# Code assets (`native_assets.any`) in `deps`: keeps its own per-test bundle
+# even when the macro points `test_assets` at `:_flutter_test_assets`.
+project_flutter_test(
+    name = "with_native_assets",
+    package_name = "sharing_fixture",
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/a.txt"],
+    tags = ["manual"],
+    deps = _FAKE_DEPS + ["//flutter/tests/dart_asset_fixture:asset_fixture"],
+)
+
+# `select()` on `pubspec_srcs`: unreadable at macro time, so keeps its own bundle.
+project_flutter_test(
+    name = "select_pubspec_srcs",
+    package_name = "sharing_fixture",
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = select({"//conditions:default": ["assets/a.txt"]}),
+    tags = ["manual"],
+    deps = _FAKE_DEPS,
+)
+
+# `select()` on `test_assets`: forwarded to rule untouched.
+project_flutter_test(
+    name = "select_test_assets",
+    package_name = "sharing_fixture",
+    main = "test/a_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/a.txt"],
+    tags = ["manual"],
+    test_assets = select({"//conditions:default": ":_explicit_assets"}),
+    deps = _FAKE_DEPS,
+)
+
+shared_bundle_inputs_test(
+    name = "shared_target_test",
+    target_compatible_with = HOST_COMPATIBLE,
+    target_under_test = ":_flutter_test_assets",
+)

@@ -17,8 +17,9 @@ rules that compile Dart code, bundle assets, and run tests.
     flagfiles and values, for `flutter_application.dart_defines`. Applications
     naming the same target share their debug modules.
 - `flutter_test`: Runs Flutter widget tests using the flutter_tester runtime.
-- `flutter_test_assets`: One `flutter_assets/` tree shared by the `flutter_test`s with nothing of
-    their own to bundle (`--@rules_flutter//flutter:test_assets`).
+- `flutter_test_assets`: One `flutter_assets/` tree shared by `flutter_test`s,
+    either per project automatically or via `flutter_test.test_assets` /
+    `--@rules_flutter//flutter:test_assets`.
 - `flutter_prebuilt_test`: Runs an already built test kernel under the same
     flutter_tester runtime, for custom compile pipelines that feed it a
     `flutter_test`'s output groups or their own kernel.
@@ -62,7 +63,7 @@ load("//flutter/private:flutter_native_library.bzl", _flutter_native_library = "
 load("//flutter/private:flutter_plugin.bzl", _flutter_plugin = "flutter_plugin")
 load("//flutter/private:flutter_prebuilt_test.bzl", _flutter_prebuilt_test = "flutter_prebuilt_test")
 load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test")
-load("//flutter/private:flutter_test_assets.bzl", _flutter_test_assets = "flutter_test_assets")
+load("//flutter/private:flutter_test_assets.bzl", "project_test_assets", _flutter_test_assets = "flutter_test_assets")
 
 visibility("public")
 
@@ -181,6 +182,14 @@ def flutter_test(name, **kwargs):
     `main` joins `srcs` when `srcs` names none, and the test runs in the
     project's directory, as under `flutter test`.
 
+    In a project's own package, tests whose `pubspec` is `pubspec.yaml` with
+    matching `pubspec_srcs` and no `asset_transformers`, `build_name`,
+    `build_number`, or code assets share one hidden `flutter_test_assets` target
+    automatically (whose `NOTICES` holds the project's `pub_packages`, as stock
+    `flutter test` does, rather than each test's `deps` closure). Set
+    `test_assets` to name a `flutter_test_assets` target, or `test_assets = False`
+    to keep the test's own per-test bundle.
+
     A legacy macro over the `flutter_test` rule (the kind `bazel query`
     reports): its arguments are the rule's attributes, listed in the README
     under `flutter_test`.
@@ -195,4 +204,5 @@ def flutter_test(name, **kwargs):
     project_license(kwargs, PROJECTS)
     project_test_data(kwargs, PROJECTS)
     project_pub_packages(kwargs)
+    project_test_assets(name, kwargs, PROJECTS)
     _flutter_test(name = name, **kwargs)

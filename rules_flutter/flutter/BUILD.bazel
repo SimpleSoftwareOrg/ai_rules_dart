@@ -99,8 +99,10 @@ bool_flag(
 
 # The `flutter_assets/` tree every `flutter_test` with nothing of its own to bundle (no
 # `pubspec`, `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number` or code
-# assets) runs with, from one `flutter_test_assets` target instead of one bundle per test.
-# Unset, each test bundles its own:
+# assets, and no `test_assets` attribute or `test_assets = False`) runs with, from one
+# `flutter_test_assets` target instead of one bundle per test. Unset, each such test
+# bundles its own; tests in a project's package with its `pubspec.yaml` share one
+# per-package target automatically unless `test_assets = False` or `test_assets` is set:
 #
 #   bazel test //... --@rules_flutter//flutter:test_assets=//app:test_assets
 label_flag(

@@ -39,4 +39,11 @@ void main() {
       contains('counter\n\nThe licence of the stock_dev_loop example project.'),
     );
   });
+
+  test('pubspec assets are loaded from the shared test bundle', () async {
+    expect(
+      await rootBundle.loadString('assets/shared_greeting.txt'),
+      'hello from shared asset\n',
+    );
+  });
 }

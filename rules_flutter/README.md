@@ -1723,7 +1723,7 @@ flutter_test(
 )
 ```
 
-It takes the compile attributes of `flutter_application` (`main`, `srcs`, `deps`, `defines`, `package_name`, `language_version`) and its bundle attributes (`pubspec`, `pubspec_srcs`, `pub_packages`, `asset_transformers`) plus the usual `data` and `env`. Unlike `flutter_application`, it takes `pubspec` only when you set it; without one, the test's bundle holds only what the packages of its `deps` contribute. Values in `env` are literal; there is no `$(location)` expansion.
+It takes the compile attributes of `flutter_application` (`main`, `srcs`, `deps`, `defines`, `package_name`, `language_version`), its bundle attributes (`pubspec`, `pubspec_srcs`, `pub_packages`, `asset_transformers`, `build_name`, `build_number`), and `test_assets`, plus the usual `data` and `env`. Unlike `flutter_application`, it takes `pubspec` only when you set it; without one, the test's bundle holds only what the packages of its `deps` contribute. Values in `env` are literal; there is no `$(location)` expansion.
 
 `enable_impeller = True` renders with Impeller in `flutter_tester`, as `flutter test --enable-impeller` does, instead of software Skia. A test that draws a shader SkSL cannot compile needs it, and so does a golden meant to match an Impeller device. Shaders are compiled for `flutter_tester` either way, as `flutter test` compiles them.
 
@@ -1811,7 +1811,11 @@ A test action re-runs only when its cache key changes. The key is the test kerne
 
 #### flutter_test_assets
 
-Every `flutter_test` with no `pubspec` writes the same debug `flutter_assets/` tree (the compiled framework shaders, empty manifests, and a `NOTICES` that differs only by the licensed packages in its closure), once per test. `flutter_test_assets` bundles that tree once, from its own `deps` and `pub_packages`, and the label flag `//flutter:test_assets` hands it to the tests:
+In a project's own package (the directory of `pubspec.yaml`), `flutter_test` targets whose `pubspec` is `pubspec.yaml`, whose `pubspec_srcs` and `pub_packages` match the project's, and that set no `asset_transformers`, `build_name`, `build_number`, or code assets automatically share one hidden `flutter_test_assets` target for the package instead of running one bundle action per test. That shared tree's `NOTICES` holds the project's `pub_packages` (plus its own `NOTICES`/`LICENSE`), matching stock `flutter test`'s `unit_test_assets`, rather than each test's own `deps` closure.
+
+Set `test_assets` on a `flutter_test` to point at a `flutter_test_assets` target explicitly, or `test_assets = False` to opt out and keep the test's own per-test bundle (for closure-scoped `NOTICES`, say). Tests with differing `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number`, or code assets (`native_assets`) also keep their own per-test bundle.
+
+For tests with no `pubspec` at all, every such test writes the same debug `flutter_assets/` tree (the compiled framework shaders, empty manifests, and a `NOTICES` that differs only by the licensed packages in its closure). `flutter_test_assets` bundles that tree once, from its own `deps` and `pub_packages`, and the label flag `//flutter:test_assets` hands it to those tests:
 
 ```
 flutter_test_assets(name = "test_assets", deps = ["@deps//:flutter"])
@@ -1822,7 +1826,7 @@ flutter_test_assets(name = "test_assets", deps = ["@deps//:flutter"])
 test --@rules_flutter//flutter:test_assets=//app:test_assets
 ```
 
-The flag is opt-in; unset, every test bundles its own tree, but none compiles the framework's two shaders: they are compiled once for `flutter_tester` and copied into each tree. With it set, a test shares the tree unless it has something of its own to bundle: a `pubspec`, `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number`, or code assets. Such a test bundles its own, as before. A test on the shared tree sees the shared target's `NOTICES`, not one built from its own closure; give the test a `pubspec`, or leave the flag unset, if it needs its own.
+The flag is opt-in; unset, each pubspec-less test bundles its own tree, but none compiles the framework's two shaders: they are compiled once for `flutter_tester` and copied into each tree. With the flag set, a test without its own `test_assets` (and not `test_assets = False`) shares the flag's tree unless it has something of its own to bundle: a `pubspec`, `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number`, or code assets. Such a test bundles its own, as before. A test on a shared tree sees the shared `flutter_test_assets` target's `NOTICES`, not one built from its own closure; set `test_assets = False` (or leave the flag unset for pubspec-less tests) if it needs its own.
 
 #### flutter_prebuilt_test
 

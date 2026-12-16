@@ -80,6 +80,17 @@ def hub_packages_of_package(by_package, package):
             return by_package[candidate]
     return None
 
+def project_hub_packages():  # buildifier: disable=unnamed-macro (a helper that looks up the project's hub; it declares nothing)
+    """The `packages:main` target of the project's lock, or None.
+
+    Returns:
+      A `Label`, or None outside the main repository or when no enclosing
+      package holds a single lock.
+    """
+    if native.repo_name():
+        return None
+    return hub_packages_of_package(PUB_HUBS_BY_PACKAGE, native.package_name())
+
 def project_pub_packages(kwargs):  # buildifier: disable=unnamed-macro (a helper that sets an argument of its caller's target; it declares nothing)
     """Sets `pub_packages` to the hub of the project's lock, unless it is set.
 
@@ -90,9 +101,9 @@ def project_pub_packages(kwargs):  # buildifier: disable=unnamed-macro (a helper
     Args:
       kwargs: The target's arguments; changed in place.
     """
-    if "pub_packages" in kwargs or native.repo_name():
+    if "pub_packages" in kwargs:
         return
-    packages = hub_packages_of_package(PUB_HUBS_BY_PACKAGE, native.package_name())
+    packages = project_hub_packages()
     if packages:
         kwargs["pub_packages"] = packages
 

@@ -5,6 +5,44 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### Project `flutter_test`s share one asset tree (rules_flutter)
+
+**Who is affected:** qualifying `flutter_test` targets in a project's own package (`PROJECTS`)
+whose tests read `LicenseRegistry` or `NOTICES.Z` expecting licences from each test's own `deps`
+closure (#868).
+
+**Before / after:** a project's `flutter_test`s with `pubspec = "pubspec.yaml"`, matching
+`pubspec_srcs` and `pub_packages`, and no `asset_transformers`, `build_name`, `build_number`, or
+code assets now share one hidden `flutter_test_assets` target (`_flutter_test_assets`) per
+package. Previously, each test built its own bundle whose `NOTICES` reflected that test's own
+`deps` closure; now `NOTICES` comes from the shared target's `pub_packages` (the project's regular
+dependencies, `@<hub>//packages:main`) and project licence (`NOTICES` / `LICENSE`), matching stock
+`flutter test`.
+
+**What to do:** if a test needs closure-scoped `NOTICES`, opt out on that target with
+`test_assets = False`; if it expects dev dependencies from the lock in `NOTICES`, pass
+`pub_packages = "@<hub>//packages"` (or point `test_assets` at a custom `flutter_test_assets`
+target).
+
+```starlark
+# before (each test bundled its own closure's NOTICES)
+flutter_test(
+    name = "license_test",
+    main = "test/license_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = ["@deps//:flutter", "@deps//:flutter_test", ":extra_pkg"],
+)
+
+# after (opt out to keep per-test closure-scoped NOTICES)
+flutter_test(
+    name = "license_test",
+    main = "test/license_test.dart",
+    pubspec = "pubspec.yaml",
+    test_assets = False,
+    deps = ["@deps//:flutter", "@deps//:flutter_test", ":extra_pkg"],
+)
+```
+
 ### 1.0.0: `ios_podfile_lock`, `ios_pod_deps` and `ios_pod_ignore` are removed (rules_flutter)
 
 **Who is affected:** a `flutter.pub` tag that sets any of the three. They never built a pod
