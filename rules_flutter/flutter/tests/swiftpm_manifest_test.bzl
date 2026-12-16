@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//flutter/private:flutter_pub_apple_byname.bzl", "apple_swiftpm_declares_package")
-load("//flutter/private:swiftpm_manifest.bzl", "parse_swiftpm_package", "parse_swiftpm_plugin_package")
+load("//flutter/private:swiftpm_manifest.bzl", "parse_swiftpm_package", "parse_swiftpm_plugin_package", "swiftpm_env_set_error")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -165,7 +165,7 @@ def _statement_refusals_test_impl(ctx):
     cases = [
         ("// swift-tools-version:5.9\n#if os(macOS)\nlet package = Package(name: \"x\")\n#endif\n", "conditional compilation"),
         ("// swift-tools-version:5.9\nlet package = Package(name: \"\\(x)\")\n", "interpolation"),
-        ("// swift-tools-version:5.9\nimport Foundation\n", "only `import PackageDescription`"),
+        ("// swift-tools-version:5.9\nimport UIKit\n", "only `import PackageDescription` and `import Foundation`"),
         ("// swift-tools-version:5.9\nlet other = 1\n", "not supported"),
         ("// swift-tools-version:5.9\nvar package = Package(name: \"x\")\npackage.targets = []\n", "must not be mutated"),
         ("// swift-tools-version:5.9\nlet package = Package(name: \"x\")\nlet package = Package(name: \"y\")\n", "duplicate `let package`"),
@@ -406,6 +406,10 @@ def swiftpm_manifest_test_suite(name):
         _constant_before_declaration_test,
         _other_interpolations_still_refused_test,
         _declares_package_fallback_test,
+        _folds_environment_product_test,
+        _environment_ternary_forms_test,
+        _environment_ternary_refusals_test,
+        _env_set_error_test,
     )
     native.test_suite(
         name = name,
@@ -572,7 +576,9 @@ def _manifest_constant_refusals_test_impl(ctx):
         ("var version = \"1\"\n", "variables are not supported"),
         ("func helper() {}\n", "unsupported top-level statement"),
         ("let versions = [\"1\"]\n", "variables are not supported"),
-        ("let version = enabled ? \"1\" : \"2\"\n", "variables are not supported"),
+        ("let version = enabled ? \"1\" : \"2\"\n", "`enabled` is not a Boolean declared before use"),
+        ("let version = useX ? \"1\" : helper()\n", "variables are not supported"),
+        ("let useX = ProcessInfo.processInfo.environment[\"X\"] != \"1\"\n", "variables are not supported"),
         ("let version = ProcessInfo.processInfo.environment[\"V\"]\n", "variables are not supported"),
         ("let version: Int = 1\n", "variables are not supported"),
     ]
@@ -663,3 +669,128 @@ def _declares_package_fallback_test_impl(ctx):
     return unittest.end(env)
 
 _declares_package_fallback_test = unittest.make(_declares_package_fallback_test_impl)
+
+# firebase_analytics 13.2.0's `ios/firebase_analytics/Package.swift` (#867): the
+# product comes from the environment. `swift package dump-package` gives
+# `FirebaseAnalytics` without the variable and `FirebaseAnalyticsCore` with it.
+_FIREBASE_ANALYTICS_MANIFEST = """// swift-tools-version: 5.9
+// The swift-tools-version declares the minimum version of Swift required to build this package.
+
+import Foundation
+import PackageDescription
+
+// Set FIREBASE_ANALYTICS_WITHOUT_ADID=true to use FirebaseAnalyticsCore.
+let useWithoutAdId = ProcessInfo.processInfo.environment["FIREBASE_ANALYTICS_WITHOUT_ADID"] != nil
+let analyticsProduct = useWithoutAdId ? "FirebaseAnalyticsCore" : "FirebaseAnalytics"
+
+let package = Package(
+  name: "firebase_analytics",
+  platforms: [
+    .iOS("15.0")
+  ],
+  products: [
+    .library(name: "firebase-analytics", targets: ["firebase_analytics"])
+  ],
+  dependencies: [
+    .package(url: "https://github.com/firebase/firebase-ios-sdk", from: "13.3.0"),
+    .package(name: "firebase_core", path: "../firebase_core"),
+    .package(name: "FlutterFramework", path: "../FlutterFramework"),
+  ],
+  targets: [
+    .target(
+      name: "firebase_analytics",
+      dependencies: [
+        .product(name: analyticsProduct, package: "firebase-ios-sdk"),
+        .product(name: "firebase-core", package: "firebase_core"),
+        .product(name: "FlutterFramework", package: "FlutterFramework"),
+      ],
+      resources: [
+        .process("Resources")
+      ]
+    )
+  ]
+)
+"""
+
+def _folds_environment_product_test_impl(ctx):
+    env = unittest.begin(ctx)
+    parsed = parse_swiftpm_plugin_package("firebase_analytics", _FIREBASE_ANALYTICS_MANIFEST)
+    asserts.equals(env, "", parsed.error)
+    asserts.true(env, parsed.ok)
+    deps = parsed.model.targets[0].deps
+    asserts.equals(env, 3, len(deps))
+    asserts.equals(env, ("product", "FirebaseAnalytics", "firebase-ios-sdk"), (deps[0].kind, deps[0].name, deps[0].package))
+    asserts.equals(env, [("FIREBASE_ANALYTICS_WITHOUT_ADID", 8)], [(r.name, r.line) for r in parsed.model.env_reads])
+    return unittest.end(env)
+
+def _env_set_error_test_impl(ctx):
+    env = unittest.begin(ctx)
+    model = parse_swiftpm_plugin_package("firebase_analytics", _FIREBASE_ANALYTICS_MANIFEST).model
+    set_ctx = struct(getenv = lambda name: "true" if name == "FIREBASE_ANALYTICS_WITHOUT_ADID" else None)
+    unset_ctx = struct(getenv = lambda name: None)
+    plugin = swiftpm_env_set_error("firebase_analytics", model.env_reads, set_ctx, True)
+    asserts.true(env, "FIREBASE_ANALYTICS_WITHOUT_ADID, which is set" in plugin, plugin)
+    asserts.true(env, "SwiftPM package \"firebase_analytics\" (Package.swift line 8)" in plugin, plugin)
+    asserts.true(env, "flutter.pub(ios_plugin_deps = {\"firebase_analytics\": \"<label>\"})" in plugin, plugin)
+    package = swiftpm_env_set_error("firebase_analytics", model.env_reads, set_ctx, False)
+    asserts.true(env, "flutter.pub(swift_package_build_files = {\"firebase_analytics\": \"<label>\"})" in package, package)
+    asserts.equals(env, "", swiftpm_env_set_error("firebase_analytics", model.env_reads, unset_ctx, True))
+
+    # A manifest that reads no variable never asks the context.
+    plain = parse_swiftpm_package("mapbox", _MAPBOX_CONSTANT_MANIFEST).model
+    asserts.equals(env, [], plain.env_reads)
+    asserts.equals(env, "", swiftpm_env_set_error("mapbox", plain.env_reads, struct(), False))
+    return unittest.end(env)
+
+def _ternary_product(test):
+    """Parse a manifest whose one product dependency is named by `pick`.
+
+    Args:
+        test: The declarations before the package.
+
+    Returns:
+        The parse result.
+    """
+    return parse_swiftpm_package("pkg", _REFUSAL_PREFIX + test + """let package = Package(name: "P", dependencies: [.package(url: "https://example.com/dep", from: "1.0.0")], targets: [.target(name: "P", dependencies: [.product(name: pick, package: "dep")])])
+""")
+
+def _environment_ternary_forms_test_impl(ctx):
+    env = unittest.begin(ctx)
+    cases = [
+        ("let off = ProcessInfo.processInfo.environment[\"X\"] != nil\nlet pick = off ? \"A\" : \"B\"\n", "B"),
+        ("let off = ProcessInfo.processInfo.environment[\"X\"] == nil\nlet pick = off ? \"A\" : \"B\"\n", "A"),
+        ("let off = ProcessInfo.processInfo.environment[\"X\"] != nil\nlet pick = !off ? \"A\" : \"B\"\n", "A"),
+        ("import Foundation\nlet off = ProcessInfo.processInfo.environment[\"X\"] != nil\nlet pick = off ? \"A\" : \"B\"\n", "B"),
+    ]
+    for case in cases:
+        parsed = _ternary_product(case[0])
+        asserts.equals(env, "", parsed.error)
+        asserts.equals(env, case[1], parsed.model.targets[0].deps[0].name)
+    return unittest.end(env)
+
+def _environment_ternary_refusals_test_impl(ctx):
+    env = unittest.begin(ctx)
+    cases = [
+        # The test is declared after the ternary that reads it.
+        ("let pick = off ? \"A\" : \"B\"\nlet off = ProcessInfo.processInfo.environment[\"X\"] != nil\n", "`off` is used before its declaration"),
+        # A string constant is no test.
+        ("let off = \"yes\"\nlet pick = off ? \"A\" : \"B\"\n", "`off` is not a Boolean declared before use"),
+        # A Boolean is no product name.
+        ("let pick = ProcessInfo.processInfo.environment[\"X\"] != nil\n", "`pick` is a Boolean, not a string"),
+        # Branches must be string literals: the ternary is no constant.
+        ("let off = ProcessInfo.processInfo.environment[\"X\"] != nil\nlet pick = off ? other : \"B\"\n", "`pick` is not a constant declared before use"),
+        ("let off = ProcessInfo.processInfo.environment[\"X\"] != nil\nlet pick = off ? \"\\(x)\" : \"B\"\n", "`pick` is not a constant declared before use"),
+        # Only a comparison with nil is a test.
+        ("let off = ProcessInfo.processInfo.environment[\"X\"] ?? \"A\"\nlet pick = off ? \"A\" : \"B\"\n", "`off` is not a Boolean declared before use"),
+        ("let off = ProcessInfo.processInfo.environment[\"X\"] != nil && true\nlet pick = off ? \"A\" : \"B\"\n", "`off` is not a Boolean declared before use"),
+    ]
+    for case in cases:
+        parsed = _ternary_product(case[0])
+        asserts.true(env, not parsed.ok)
+        asserts.true(env, case[1] in parsed.error, "{} not in {}".format(case[1], parsed.error))
+    return unittest.end(env)
+
+_folds_environment_product_test = unittest.make(_folds_environment_product_test_impl)
+_environment_ternary_forms_test = unittest.make(_environment_ternary_forms_test_impl)
+_environment_ternary_refusals_test = unittest.make(_environment_ternary_refusals_test_impl)
+_env_set_error_test = unittest.make(_env_set_error_test_impl)

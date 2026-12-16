@@ -38,7 +38,7 @@ load(":flutter_pub_walk.bzl", "PUB_WALK_BOUND", "has_files_bound_error")
 load(":podspec_read.bzl", "splice_apple_podspec_link_settings", "with_apple_podspecs")
 load(":podspec_read_xcconfig.bzl", "active_podspec_defines")
 load(":starlark_literal.bzl", "starlark_string_literal")
-load(":swiftpm_manifest.bzl", "parse_swiftpm_package")
+load(":swiftpm_manifest.bzl", "parse_swiftpm_package", "swiftpm_env_set_error")
 load(":swiftpm_manifest_lex.bzl", "lex_swiftpm_manifest", "swiftpm_first_content_line")
 load(":swiftpm_package.bzl", "swiftpm_is_code_file", "swiftpm_select_target_files")
 load(":swiftpm_translate.bzl", "swiftpm_c99name")
@@ -599,6 +599,10 @@ def _detect_platform_local_targets(ctx, plugin, platform, srcs_dirs, podspec_def
         parsed = res.parsed
         if not parsed.ok:
             continue
+        env_error = swiftpm_env_set_error(plugin, parsed.model.env_reads, ctx, True)
+        if env_error:
+            apple_refused(errors, platform, env_error)
+            return empty
         locals = plugin_local_targets(plugin, parsed.model, manifest_dir, primary_dir, platform)
         if not locals.ok:
             apple_refused(errors, platform, locals.error)
