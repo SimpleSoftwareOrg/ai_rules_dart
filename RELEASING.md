@@ -393,8 +393,8 @@ for Flutter's):
 
 | Module | Set (`prebuilt_set`) | Keyed by |
 |---|---|---|
-| `rules_dart` | the module compiler of the default Dart SDK, `compile_wrapper`, `import_check`, `kernel_link` (AOT snapshots), `test_runner`, `kernel_launcher` (`exe`); the pub archive scanner (its snapshot and that SDK's `dartaotruntime`, an archive of its own) | Dart version (the scanner: platform) |
-| `rules_flutter` | the module compiler of the bundled Dart SDK, `compile_wrapper`, `import_check`, `kernel_link` built by it, the asset tool (AOT snapshots), `android_bundle` (`exe`) | Flutter version |
+| `rules_dart` | the module compiler of the default Dart SDK, `analyzer_summary`, `compile_wrapper`, `import_check`, `kernel_link` (AOT snapshots), `test_runner`, `kernel_launcher` (`exe`); the pub archive scanner (its snapshot and that SDK's `dartaotruntime`, an archive of its own) | Dart version (the scanner: platform) |
+| `rules_flutter` | the module compiler of the bundled Dart SDK, `analyzer_summary`, `compile_wrapper`, `import_check`, `kernel_link` built by it, the asset tool (AOT snapshots), `android_bundle` (`exe`) | Flutter version |
 
 - The `tools` job of `dart-release.yaml` (and `flutter-release.yaml`) runs on each host platform the SDK tables list
   (`linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`, `windows-x64`), on that platform's runner:

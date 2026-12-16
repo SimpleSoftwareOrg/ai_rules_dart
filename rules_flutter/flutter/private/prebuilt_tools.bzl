@@ -3,8 +3,9 @@
 The rules_flutter side of `@rules_dart//dart/private:prebuilt_tools.bzl`,
 which says how a release builds, checks and ships them. A Flutter release's
 set, per host platform, is the module compiler of the Dart SDK the release
-bundles, rules_dart's AOT snapshot tools (`SNAPSHOT_TOOLS`: the compile
-wrapper, the layering check and the kernel linker) built by that SDK, the
+bundles, rules_dart's AOT snapshot tools (`SNAPSHOT_TOOLS`: the analyzer
+summary tool, the compile wrapper, the layering check and the kernel linker)
+built by that SDK, the
 asset tool (`flutter_assets_tool.bzl`) and the Android bundle tool. The
 released module's `//flutter/private:prebuilt_tools.json` is keyed by the
 Flutter version:
