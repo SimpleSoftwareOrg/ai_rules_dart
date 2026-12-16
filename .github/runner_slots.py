@@ -43,7 +43,7 @@ SUFFIX to the group of every job on a slot and of every other job in a throttle 
 commit message, misc, full, perf, tools and Mac misc groups), so each job takes a group of its own. A plan then asks
 GitHub nothing and names no slot, and a job keeps the timeout its author wrote. Unchanged: the release groups, and the
 groups of jobs that may run on the self-hosted Mac or come from its routing (KEEP), so releases and that routing work as
-before. To go back: "unlimited": false, then --write (or revert the change that set it).
+before, and the reports that open issues (KEEP_JOBS), so two at once cannot open the same issue twice. To go back: "unlimited": false, then --write (or revert the change that set it).
 
 After a split, a new job or a new part: name it with its minutes in runner-slots.json (a guess will do), then --write.
 --plan and --report need only Python and gh, the others PyYAML.
@@ -81,6 +81,8 @@ SUFFIX = "${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-in
 # The groups that stay as they are in unlimited mode: the releases and their gates, and the jobs that may run on the
 # self-hosted Mac or route to it (the agents, the macOS legs of Full and their fallback, the watcher of the Mac).
 KEEP = re.compile(r"rb-(misc-release|release-gate|agent|mac-dart-full|mac-flutter-full|misc-mac-watch)")
+# Jobs that keep their shared group in unlimited mode: they open or update issues, and two at once would open duplicates.
+KEEP_JOBS = {("ci-main-red.yaml", "report"), ("flake-sweep-report.yaml", "report")}
 
 
 def entries(job):
@@ -161,7 +163,7 @@ def throttled(workflows):
         for job_id, job in ((content or {}).get("jobs") or {}).items():
             concurrency = job.get("concurrency")
             name = str(concurrency.get("group", "")) if isinstance(concurrency, dict) else ""
-            if "rb-" not in name or KEEP.search(name) or name.startswith(PREFIX) or "outputs.slots" in name:
+            if "rb-" not in name or KEEP.search(name) or (workflow, job_id) in KEEP_JOBS or name.startswith(PREFIX) or "outputs.slots" in name:
                 continue
             out.setdefault(workflow, []).append(job_id)
     return out
@@ -828,6 +830,8 @@ def selftest():
             "agent": {"concurrency": {"group": "rb-agent"}}, "self": {"concurrency": {"group": "rb-mac-flutter-full-${{ matrix.n }}"}},
             "slot": {"concurrency": {"group": "rb-ci-01"}}, "other": {"concurrency": {"group": "something-else"}}}}})
          == {"x.yaml": ["commits", "tiny", "full", "mac"]}),
+        ("the reports that open issues keep their shared group", throttled({"ci-main-red.yaml": {"jobs": {"report": {"concurrency": {"group": "rb-tiny-conclusion"}}}},
+                                                                            "flake-sweep-report.yaml": {"jobs": {"report": {"concurrency": {"group": "rb-full"}}}}}) == {}),
         ("a group of a job's own shares nothing with a proof run", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full" + SUFFIX}}}}, "pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full" + SUFFIX}}}}}) == []),
         ("without the suffix it does", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full"}}}}, "pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full"}}}}}) != []),
         ("unlimited mode keeps the timeout its author wrote", original_text(timeout("t", "shard", lend, "30")) == "30" and original_text(timeout("t", "shard", lend, "matrix.timeout")) == "${{ matrix.timeout }}" and original_text("45") == "45"),
