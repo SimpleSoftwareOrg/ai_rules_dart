@@ -4,6 +4,9 @@
 /// (the count depends on the Xcode: 26.6 has fewer `FileWrite` and `SwiftCompileModuleInterface`). Raise a
 /// number in the commit that makes the build do more.
 /// `e2e/ios_spm_model/actions_budget.txt` is a different, looser bound (an upper one for seven mnemonics).
+/// `DartKernel` and `DartOutlineStable` include one fix-up per shared debug module: the app's version defines
+/// (`FLUTTER_BUILD_NAME`/`NUMBER`) are part of its environment, so each module is checked against them. Most
+/// are copies; `package:flutter`, whose `appBuildName` reads them, compiles again.
 library;
 
 /// `Mnemonic count` lines.
@@ -17,9 +20,9 @@ CppCompile 9
 CppModuleMap 36
 CreateCombinedDossierZip 1
 DartImportCheck 1
-DartKernel 9
+DartKernel 26
 DartKernelLink 1
-DartOutlineStable 8
+DartOutlineStable 25
 DartPatchSnapshot 2
 FileWrite 69
 FlutterAppVersion 1
