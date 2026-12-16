@@ -15,7 +15,7 @@ BundleApp 1
 CompileRootInfoPlist 1
 CppArchive 21
 CppCompile 9
-CppModuleMap 34
+CppModuleMap 36
 CreateCombinedDossierZip 1
 DartImportCheck 1
 DartKernel 9
@@ -23,9 +23,11 @@ DartKernelLink 1
 DartOutlineStable 8
 DartPatchSnapshot 2
 FileWrite 69
+FlutterAppVersion 1
 FlutterAssets 1
 FlutterIOSDebugAssets 1
 FlutterIOSStubDylib 1
+FlutterIpadAppIcon 1
 FlutterPlistMerge 1
 GenerateCodesigningDossier 1
 Genrule 2
@@ -47,7 +49,7 @@ SwiftCompileModuleInterface 22
 SwiftDumpAST 4
 SwiftPrecompileCModule 295
 SwiftStdlibCopy 1
-Symlink 20
+Symlink 24
 SymlinkTree 1
 TemplateExpand 2
 TranslateBuildInfo 4

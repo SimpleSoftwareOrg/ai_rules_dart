@@ -12,9 +12,11 @@ types. This replaces the asset bundle step flutter_tools runs
 
 How the manifest names a bundled library is flutter_tools': the bare file
 name on Android, Linux, Windows and macOS (the loader finds it beside the app's
-other libraries), `<name>.framework/<name>` on iOS, and the path in runfiles
-relative to the project directory for a `flutter_test`, which runs there out
-of Bazel's runfiles.
+other libraries; on macOS in `Contents/Frameworks`, which the runner's
+`@executable_path/../Frameworks` rpath names, where flutter_tools wraps each
+in a framework instead), `<name>.framework/<name>` on iOS, and the path in
+runfiles relative to the project directory for a `flutter_test`, which runs
+there out of Bazel's runfiles.
 """
 
 load("@rules_dart//dart:utils.bzl", "HOOK_TARGET_ATTRS", "NATIVE_ASSETS_APP_ATTRS", "collect_native_assets", "hook_target", "native_assets_manifest")
@@ -26,12 +28,13 @@ visibility(["//flutter/..."])
 FLUTTER_CODE_ASSETS_ATTRS = NATIVE_ASSETS_APP_ATTRS | HOOK_TARGET_ATTRS
 
 # The OSes whose app embeds each library of the closure as a File (an iOS
-# framework, macOS `Contents/Frameworks`) rather than one bundle directory.
-# Only a `dart_code_asset`'s library is a File known at analysis; a library a
-# build hook built is inside the hook's output directory, and the manifest
-# action refuses it there, naming the package (`hook_runner manifest` without
-# `--bundle`).
-_LIBRARIES_AS_FILES_OSES = ("macos", "ios")
+# framework) rather than one bundle directory. Only a `dart_code_asset`'s
+# library is a File known at analysis; a library a build hook built is inside
+# the hook's output directory, and the manifest action refuses it there,
+# naming the package (`hook_runner manifest` without `--bundle`). A macOS app
+# takes the bundle directory, as Linux does, and `flutter_macos_native_libs`
+# copies its files into `Contents/Frameworks`.
+_LIBRARIES_AS_FILES_OSES = ("ios",)
 
 # As the Flutter tool writes a manifest with no assets.
 _EMPTY_MANIFEST = json.encode({"format-version": [1, 0, 0], "native-assets": {}})
@@ -86,7 +89,7 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
     Returns:
       `struct(manifest, bundled, bundled_code_assets, any, data_assets)`: the
       manifest File; a list holding the bundle directory (empty when nothing
-      is bundled), or on macOS and iOS the code-asset libraries themselves;
+      is bundled), or on iOS the code-asset libraries themselves;
       the same as `FlutterApplicationInfo.bundled_code_assets`,
       `struct(directory, libraries)`; whether the closure has any code assets
       (a debug entry module embeds the manifest only then); and the
@@ -124,10 +127,8 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
         )
     elif target.os in _LIBRARIES_AS_FILES_OSES:
         # Every library here is a `dart_code_asset`'s, a File known now: the
-        # iOS and macOS rules embed each as they embed `native_libs`. Build
-        # hooks do not run for iOS yet (their actions fail, naming the
-        # package), and on macOS the manifest action refuses a library a hook
-        # built, which this list would not hold.
+        # iOS rules embed each as they embed `native_libs`. Build hooks do not
+        # run for iOS yet (their actions fail, naming the package).
         result = native_assets_manifest(
             ctx,
             assets,
@@ -165,11 +166,12 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
     )
 
 def apple_code_asset_libraries(label, app_info):
-    """The code-asset libraries an Apple app embeds: `bundled_code_assets.libraries`.
+    """The code-asset libraries an iOS app embeds: `bundled_code_assets.libraries`.
 
-    Build hooks do not run for Apple targets yet, so every code-asset library
-    of an Apple app is known by name. A directory, whose files only a hook
-    names, fails rather than ship without its libraries.
+    Build hooks do not run for iOS yet, so every code-asset library of an iOS
+    app is known by name. A directory, whose files only a hook names, fails
+    rather than ship without its libraries. (A macOS app takes the bundle
+    directory, as Linux does.)
 
     Args:
       label: The target that embeds them, for the message.

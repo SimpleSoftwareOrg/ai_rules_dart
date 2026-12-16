@@ -4321,6 +4321,131 @@ void main() {
       expect(File('$patchedStaged/libadd.dylib').readAsStringSync(), 'add');
     });
 
+    test('copy-files stages a --code-assets-dir as @rpath/<name>, its minos as built', () {
+      Uint8List stub(String installName, String minOs) =>
+          macho.generateStubMachO(
+            arch: 'arm64',
+            platform: macho.platformMacos,
+            minOs: macho.parsePackedVersion(minOs),
+            sdkVersion: macho.parsePackedVersion(minOs),
+            installName: installName,
+          );
+      int minOsOf(String path) => ByteData.sublistView(
+        macho
+            .parseLoadCommands(File(path).readAsBytesSync())
+            .singleWhere((c) => c.cmd == macho.lcBuildVersion)
+            .bytes,
+      ).getUint32(12, Endian.little);
+      String installNameOf(String path) => _readCString(
+        macho
+            .parseLoadCommands(File(path).readAsBytesSync())
+            .singleWhere((c) => c.cmd == macho.lcIdDylib)
+            .bytes,
+        24,
+      );
+
+      // A hook's library, linked with a sandbox path as its install name and
+      // for a newer OS than the app's, beside a `native_deps` library.
+      final assetsDir = Directory('${tempDir.path}/app.native_assets')
+        ..createSync(recursive: true);
+      File(
+        '${assetsDir.path}/libhook.dylib',
+      ).writeAsBytesSync(stub('/private/sandbox/out/libhook.dylib', '14.0'));
+      final nativeDep = File('${tempDir.path}/dep/libdep.dylib')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(stub('@rpath/libdep.dylib', '10.15'));
+      final outDir = '${tempDir.path}/staged_assets';
+
+      macho.main([
+        'copy-files',
+        '--platform',
+        'macos',
+        '--min-os',
+        '12.0',
+        '--code-assets-dir',
+        assetsDir.path,
+        '--output-dir',
+        outDir,
+        nativeDep.path,
+        'libdep.dylib',
+      ]);
+
+      expect(installNameOf('$outDir/libhook.dylib'), '@rpath/libhook.dylib');
+      expect(minOsOf('$outDir/libhook.dylib'), 0x000e0000);
+      // The `native_deps` library is still retagged for the app.
+      expect(minOsOf('$outDir/libdep.dylib'), 0x000c0000);
+
+      // The same library by both routes is staged once.
+      File(
+        '${assetsDir.path}/libdep.dylib',
+      ).writeAsBytesSync(nativeDep.readAsBytesSync());
+      macho.main([
+        'copy-files',
+        '--code-assets-dir',
+        assetsDir.path,
+        '--output-dir',
+        '${tempDir.path}/staged_same',
+        nativeDep.path,
+        'libdep.dylib',
+      ]);
+
+      // A different library under a `native_deps` name fails, naming both.
+      File(
+        '${assetsDir.path}/libdep.dylib',
+      ).writeAsBytesSync(stub('@rpath/libdep.dylib', '13.0'));
+      expect(
+        () => macho.main([
+          'copy-files',
+          '--code-assets-dir',
+          assetsDir.path,
+          '--output-dir',
+          '${tempDir.path}/staged_clash',
+          nativeDep.path,
+          'libdep.dylib',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('Contents/Frameworks/libdep.dylib'),
+              contains(nativeDep.path),
+              contains('${assetsDir.path}/libdep.dylib'),
+            ),
+          ),
+        ),
+      );
+
+      // A file that is not Mach-O fails unless allow_non_macho names it.
+      final textDir = Directory('${tempDir.path}/text.native_assets')
+        ..createSync(recursive: true);
+      File('${textDir.path}/notes.txt').writeAsStringSync('text');
+      expect(
+        () => macho.main([
+          'copy-files',
+          '--code-assets-dir',
+          textDir.path,
+          '--output-dir',
+          '${tempDir.path}/staged_text',
+        ]),
+        throwsA(isA<FormatException>()),
+      );
+      macho.main([
+        'copy-files',
+        '--allow-non-macho',
+        'notes.txt',
+        '--code-assets-dir',
+        textDir.path,
+        '--output-dir',
+        '${tempDir.path}/staged_text_allowed',
+      ]);
+      expect(
+        File('${tempDir.path}/staged_text_allowed/notes.txt')
+            .readAsStringSync(),
+        'text',
+      );
+    });
+
     test('fat combines thin slices into a universal binary', () {
       final armPath = '${tempDir.path}/arm.dylib';
       final x86Path = '${tempDir.path}/x86.dylib';

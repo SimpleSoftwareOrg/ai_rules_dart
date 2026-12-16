@@ -208,6 +208,68 @@ _native_libs_staged_test = analysistest.make(
     },
 )
 
+def _native_libs_code_assets_test_impl(ctx):
+    """The code-asset directory goes to the action whole, and only native_libs are retagged.
+
+    Its file names are known only when the action runs, so the rule hands
+    `macho_edit` the directory (`Args.add` refuses a directory File) and the
+    tool lists it. The `--min-os` of the action applies to the `native_libs`
+    positionals alone: a code asset keeps the lowest OS it was built with.
+    """
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterMacOSNativeLibs"]
+    asserts.equals(env, 1, len(actions), "expected one staging action")
+    if len(actions) != 1:
+        return analysistest.end(env)
+    argv = actions[0].argv
+    dirs = [f for f in actions[0].inputs.to_list() if f.is_directory]
+    asserts.equals(env, 1, len(dirs), "the code-asset directory is an input: %s" % dirs)
+    if len(dirs) != 1:
+        return analysistest.end(env)
+    asserts.true(env, "--code-assets-dir" in argv, "--code-assets-dir in %s" % argv)
+    asserts.equals(env, dirs[0].path, argv[argv.index("--code-assets-dir") + 1])
+    staged = analysistest.target_under_test(env)[DefaultInfo].files.to_list()
+    pairs = argv[argv.index(staged[0].path) + 1:]
+    asserts.equals(env, ctx.attr.expected_basenames, pairs[1::2], "the native_libs positionals")
+    return analysistest.end(env)
+
+_native_libs_code_assets_test = analysistest.make(
+    _native_libs_code_assets_test_impl,
+    attrs = {
+        "expected_basenames": attr.string_list(),
+    },
+)
+
+def _code_asset_tests(name):
+    """A macOS app's code assets: the manifest's bundle directory, with or without `native_deps` libraries beside it.
+
+    Args:
+      name: Prefix for every target declared here.
+
+    Returns:
+      The test target names.
+    """
+    tests = []
+    for suffix, native_libs in [("_code_assets", ["libadd.dylib"]), ("_code_assets_only", [])]:
+        fake_application(
+            name = name + "_fake_app" + suffix,
+            code_asset_dir = True,
+            native_libs = native_libs,
+            tags = ["manual"],
+        )
+        flutter_macos_native_libs(
+            name = name + "_native_libs" + suffix,
+            application = name + "_fake_app" + suffix,
+            tags = ["manual"],
+        )
+        _native_libs_code_assets_test(
+            name = name + "_native_libs" + suffix + "_test",
+            target_under_test = name + "_native_libs" + suffix,
+            expected_basenames = native_libs,
+        )
+        tests.append(name + "_native_libs" + suffix + "_test")
+    return tests
+
 def _native_libs_empty_test_impl(ctx):
     """An app with no native libraries gets nothing to bundle, and no action."""
     env = analysistest.begin(ctx)
@@ -1624,6 +1686,7 @@ def macos_test_suite(name):
             ":" + t
             for t in [name + "_bundle_id", name + "_minimum_os_version"] +
                      _bundling_tests(name) +
+                     _code_asset_tests(name) +
                      _split_kernel_tests(name)
         ],
     )

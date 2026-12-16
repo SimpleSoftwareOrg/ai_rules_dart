@@ -19,6 +19,7 @@ dart_binary(
     srcs = [
         "hook_apple_app.dart",
         "hook_apple_min_os.dart",
+        "hook_bundle.dart",
         "hook_c_compiler.dart",
         "hook_file_system.dart",
     ],
@@ -75,7 +76,10 @@ dart_test(
 dart_test(
     name = "hook_apple_app_test",
     size = "small",
-    srcs = ["hook_apple_app.dart"],
+    srcs = [
+        "hook_apple_app.dart",
+        "hook_bundle.dart",
+    ],
     main = "hook_apple_app_test.dart",
     deps = [
         "@ext_pub_deps//:code_assets",
@@ -90,5 +94,15 @@ dart_test(
     size = "small",
     srcs = ["hook_apple_min_os.dart"],
     main = "hook_apple_min_os_test.dart",
+    deps = ["@ext_pub_deps//:test"],
+)
+
+# Two different libraries under one name in an app's bundle directory fail,
+# naming both packages.
+dart_test(
+    name = "hook_bundle_test",
+    size = "small",
+    srcs = ["hook_bundle.dart"],
+    main = "hook_bundle_test.dart",
     deps = ["@ext_pub_deps//:test"],
 )

@@ -41,6 +41,7 @@ import 'package:package_config/package_config.dart';
 
 import 'hook_apple_app.dart';
 import 'hook_apple_min_os.dart';
+import 'hook_bundle.dart';
 import 'hook_c_compiler.dart';
 import 'hook_file_system.dart';
 
@@ -707,9 +708,10 @@ String hookFailureMessage(
 }
 
 /// Writes the native-assets manifest the compiler embeds, and copies each
-/// bundled library to where the app loads it from. Fails, naming the package,
-/// for a macOS or iOS app (no `--bundle`) that a hook built a library for
-/// ([appleAppHookRefusal]).
+/// bundled library to where the app loads it from. Fails, naming both
+/// packages, for two different libraries with one name in the bundle
+/// ([BundledNames]), and, naming the package, for an iOS app (no `--bundle`)
+/// that a hook built a library for ([appleAppHookRefusal]).
 int writeManifest(ArgResults args) {
   final target = Target.fromString(args['target'] as String);
   final style = args['style'] as String;
@@ -720,6 +722,7 @@ int writeManifest(ArgResults args) {
   final assets = <KernelAsset>[];
   final owners = <String, String>{};
   final hookAssets = <CodeAsset>[];
+  final bundled = BundledNames();
   for (final dir in args['assets'] as List<String>) {
     final Map<String, Object?> json = readAssetDirectory(dir);
     for (final Object? raw
@@ -738,6 +741,19 @@ int writeManifest(ArgResults args) {
         return 1;
       }
       owners[asset.id] = dir;
+      if (bundle != null && asset.linkMode is DynamicLoadingBundled) {
+        final source = File.fromUri(asset.file!);
+        final String name = source.uri.pathSegments.last;
+        final String? clash = bundled.add(
+          libDir.isEmpty ? name : '$libDir/$name',
+          source.absolute.path,
+          asset.id,
+        );
+        if (clash != null) {
+          stderr.write(clash);
+          return 1;
+        }
+      }
       assets.add(
         KernelAsset(
           id: asset.id,

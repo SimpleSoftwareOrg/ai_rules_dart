@@ -82,6 +82,19 @@ def _write_fake_macho(ctx, out_file, install_name):
             toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
         )
 
+def _fake_code_asset_dir(ctx):
+    """The code-asset bundle directory when asked for, else None."""
+    if not ctx.attr.code_asset_dir:
+        return None
+    bundle = ctx.actions.declare_directory(ctx.label.name + "/app.native_assets")
+    ctx.actions.run_shell(
+        outputs = [bundle],
+        command = "mkdir -p \"$1\"",
+        arguments = [bundle.path],
+        toolchain = None,
+    )
+    return bundle
+
 def _fake_application_impl(ctx):
     """Placeholder outputs, every one declared under this target's name.
 
@@ -187,6 +200,7 @@ def _fake_application_impl(ctx):
         is_debug = ctx.attr.debug,
         flutter_assets = flutter_assets,
         native_libs = [libs[path] for path in ctx.attr.native_libs],
+        bundled_code_assets = struct(directory = _fake_code_asset_dir(ctx), libraries = []),
         apple_privacy_manifests = depset(ctx.files.apple_privacy_manifests),
         plugins = plugins,
         apple_plugin_libraries = depset(apple_plugin_libs),
@@ -203,6 +217,10 @@ fake_application = rule(
         "apple_privacy_manifests": attr.label_list(
             allow_files = True,
             doc = "Privacy manifest files exposed on `FlutterApplicationInfo.apple_privacy_manifests`.",
+        ),
+        "code_asset_dir": attr.bool(
+            default = False,
+            doc = "Give `bundled_code_assets` an (empty) bundle directory, as a macOS app's native-assets manifest does.",
         ),
         "debug": attr.bool(default = False),
         "fat_macho": attr.bool(default = False),
@@ -968,12 +986,17 @@ def _apple_plugin_own_archives_test_impl(ctx):
     tut = analysistest.target_under_test(env)
     files = tut[DefaultInfo].files.to_list()
     names = [f.basename for f in files]
+
+    # An `objc_library` that always links names its archive `.lo`, which
+    # `--incompatible_objc_alwayslink_by_default` (`--config=strict`) makes
+    # every one; the same archive either way.
+    archives = [n[:-len(".lo")] + ".a" if n.endswith(".lo") else n for n in names]
     for archive in ctx.attr.expected_archives:
-        asserts.true(env, archive in names, "Expected %s in the default outputs of %s, got: %s" % (archive, tut.label, names))
+        asserts.true(env, archive in archives, "Expected %s (or its `.lo`) in the default outputs of %s, got: %s" % (archive, tut.label, names))
     foreign = [
         f.path
         for f in files
-        if f.extension == "a" and (f.owner.repo_name != tut.label.repo_name or f.owner.package != tut.label.package)
+        if f.extension in ("a", "lo") and (f.owner.repo_name != tut.label.repo_name or f.owner.package != tut.label.package)
     ]
     asserts.equals(env, [], foreign, "archives of another package in the default outputs of %s" % tut.label)
     return analysistest.end(env)

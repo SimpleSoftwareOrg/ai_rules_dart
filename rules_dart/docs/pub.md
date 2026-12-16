@@ -431,16 +431,19 @@ build --features=-dart_hook_minimum_os_check
 `dart_library` with a hook). Against the default minimum, when no app set
 one, the action only warns.
 
-Two limits remain:
+A Flutter macOS app (`flutter_macos_app`, or a `macos_application` with
+`flutter_macos_native_libs_gen`) carries the hooks' libraries: each lands in
+`Contents/Frameworks` under its file name, signed with the app, and the
+native-assets manifest names it there. Two different libraries with one file
+name fail the build, naming both packages, since the app could ship only one.
+A `flutter_test` on a Mac runs the hooks and loads their libraries too.
+
+One limit remains:
 
 - **iOS.** Build hooks do not run for iOS yet. There a package's hook action
   fails, naming the package and saying that build hooks are not yet supported
-  on iOS targets.
-- **Flutter macOS apps.** A `flutter_macos_app` (or an iOS app) embeds only
-  the libraries of `dart_code_asset` targets so far. When a package's hook
-  built a library for it, the build fails, naming the package, instead of
-  making an app without the library. A `flutter_test` on a Mac runs the hooks
-  and loads their libraries.
+  on iOS targets. An iOS app embeds only the libraries of `dart_code_asset`
+  targets.
 
 Three packages keep the Bazel replacement that served them before, on macOS
 and iOS, so an app that uses them builds as it did: `sqlite3` (≥ 2.0.0,
