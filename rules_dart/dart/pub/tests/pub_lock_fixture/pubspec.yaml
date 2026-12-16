@@ -1,0 +1,9 @@
+name: lock_fixture_root
+publish_to: none
+environment:
+  sdk: ^3.12.0
+workspace:
+  - member
+dependencies:
+  foo: ^2.0.0
+  member: any

@@ -94,7 +94,10 @@ def _yaml2json_repository_impl(rctx):
         sha256 = sha256,
         executable = True,
     )
-    rctx.file("BUILD.bazel", 'exports_files(["%s"])\n' % exe)
+    rctx.file(
+        "BUILD.bazel",
+        'exports_files(["%s"])\nalias(name = "bin", actual = ":%s", visibility = ["//visibility:public"])\n' % (exe, exe),
+    )
 
 yaml2json_repository = repository_rule(
     implementation = _yaml2json_repository_impl,
