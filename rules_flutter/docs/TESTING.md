@@ -325,6 +325,12 @@ cd e2e/macos_example
 bazel test :verify_macos_app_test --test_tag_filters= --strategy=TestRunner=standalone
 ```
 
+`:verify_macos_hooks_app_test` does the same for `:app_hooks`, an app on two packages whose libraries come through build hooks: `objective_c.dylib`, which objective_c's own hook builds on the Mac, and `libsqlite3.dylib`, rules_dart's replacement of sqlite3's hook. It checks that both are in `Contents/Frameworks`, that objective_c's has the install name `@rpath/objective_c.dylib`, and that `codesign --verify --deep --strict` passes. It then reads `macos_example_hooks sqlite=HELLO objc=hello` off the app's stdout. In `e2e/ffi_example`, `:verify_macos_runtime_test` expects `sub(9,4)=5` from `libnative_sub.dylib`, which the path package `native_sub`'s own hook builds, and `:verify_macos_bundle_test` checks that library's install name and the signature. The macOS leg of flutter-full (nightly tier: `ffi_example`, `macos_example`) runs these tests by name.
+
+```sh
+bazel test :verify_macos_hooks_app_test --test_tag_filters= --strategy=TestRunner=standalone
+```
+
 **When to run:** After any change to macOS runner code (`flutter/private/runners/macos/`) or to what the macOS bundle carries (`flutter_macos_application.bzl`).
 
 **`System Events reports no windows for any process` can be the Bazel server, not your grant.** The test reads windows through System Events, which answers only a client macOS trusts with Accessibility. Measured 2026-09-18: in a workspace whose Bazel server had first been started by another program (the old dev tool), the test failed this way while `osascript -e 'tell application "System Events" to count processes'` answered from the same terminal. After `bazel shutdown` and a rerun from the terminal it passed. So check the `osascript` line first: if it answers, restart the server; if it does not, grant the terminal Accessibility.

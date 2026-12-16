@@ -210,7 +210,7 @@ jobs:
           {"tier":"nightly","name":"drive_ios, ios_example","named":" drive_ios ","generic":"drive_ios:all ios_example:all","timeout":150},
           {"tier":"nightly","name":"ffi_example","named":" ffi_example ","generic":"ffi_example:all","timeout":150},
           {"tier":"nightly","name":"ffi_plugin_example","named":"","generic":"ffi_plugin_example:all","timeout":150},
-          {"tier":"nightly","name":"macos_example, multi_window_example","named":"","generic":"macos_example:all multi_window_example:all","timeout":150},
+          {"tier":"nightly","name":"macos_example, multi_window_example","named":" macos_example ","generic":"macos_example:all multi_window_example:all","timeout":150},
           {"tier":"nightly","name":"ios_lock_refusals (both lines)","named":" ios_lock_refusals ","generic":"","timeout":150},
           {"tier":"nightly","name":"integration_ios (simulator test lane)","named":" integration_ios ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_framework, codegen, hello_world on Android","named":" hello_world_android ","generic":"ios_framework:all codegen:apple","timeout":150},
@@ -569,6 +569,18 @@ jobs:
         if: ${{ !cancelled() && contains(matrix.named, ' ffi_example ') }}
         working-directory: rules_flutter/e2e/ffi_example
         run: bazel test //:verify_ios_simulator_test --test_output=errors
+      # The macOS apps launched, behind `manual` too (they need the GUI session the
+      # Mac logs in to, outside the test sandbox): ffi_example's calls into the
+      # library native_sub's own build hook built, and macos_example's
+      # :app_hooks into objective_c's (its own hook) and sqlite3's (#427).
+      - name: macOS runtime (e2e/ffi_example)
+        if: ${{ !cancelled() && contains(matrix.named, ' ffi_example ') }}
+        working-directory: rules_flutter/e2e/ffi_example
+        run: bazel test //:verify_macos_runtime_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+      - name: macOS app with build hooks (e2e/macos_example)
+        if: ${{ !cancelled() && contains(matrix.named, ' macos_example ') }}
+        working-directory: rules_flutter/e2e/macos_example
+        run: bazel test //:verify_macos_hooks_app_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
       # The integration_ios spec runs on the macOS runner through
       # //tools/e2e_runner: `bazel test //...`, the green `:app_test` JUnit
       # proof (suite named after the entrypoint, zero failures), the red twin

@@ -27,3 +27,9 @@ commands:
   - name: the build number flag changes the app and its extensions together
     run: bazel test //:verify_macos_extensions_test --test_output=errors --@rules_flutter//flutter:build_number=128 --test_env=EXPECTED_BUILD_NUMBER=128
     min_tests_executed: 1
+  # :app_hooks carries objective_c's library (its own build hook) and
+  # sqlite3's, signed, and launched it calls both.
+  - name: a macOS app with build hooks runs
+    os: [macos]
+    run: bazel test //:verify_macos_hooks_app_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+    min_tests_executed: 1

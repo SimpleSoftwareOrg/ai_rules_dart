@@ -79,6 +79,8 @@ flutter_application(
         # `flutter.pub(hook_data = ...)`).
         "@deps//:drift",
         "@deps//:flutter",
+        # A path package whose own build hook compiles C, on every OS.
+        "@deps//:native_sub",
     ],
 )
 
@@ -158,9 +160,10 @@ flutter_ios_engine(
     name = "ffi_ios_engine",
 )
 
-# The libraries build hooks built (sqlite3's, when its hook runs instead of
-# the Bazel replacement) are the `hook_frameworks` output group, one tree of
-# frameworks this hand-written app copies to its root, as flutter_ios_app does.
+# The libraries build hooks built (native_sub's, and sqlite3's when its hook
+# runs instead of the Bazel replacement) are the `hook_frameworks` output
+# group, one tree of frameworks this hand-written app copies to its root, as
+# flutter_ios_app does.
 flutter_ios_native_frameworks_gen(
     name = "ffi_ios_native_frameworks",
     application = ":ffi_app",
@@ -434,5 +437,6 @@ flutter_library(
         "//mul_plugin",
         "@deps//:drift",
         "@deps//:flutter",
+        "@deps//:native_sub",
     ],
 )
