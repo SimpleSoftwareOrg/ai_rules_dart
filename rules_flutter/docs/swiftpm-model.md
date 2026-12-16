@@ -268,6 +268,15 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
 Checks beyond shape: a `deps` target, a product's target, a plugin's product and an `sdk_aliases` key
 must exist in the model. A problem names the file, the key and the fix.
 
+### Schema compatibility in 1.x
+
+`schema` stays at `2` across every `1.x` release so a `swiftpm_model.json` written by 1.0 loads
+cleanly in every `1.x` release; `schema` only rises in a major release. New `1.x` fields are added
+as optional keys under schema `2`, and `validate.bzl` ignores unknown optional keys across the model
+and its nested entries (`toolchain`, `inputs`, `packages`, `targets`, `plugins`, `own`, `when`,
+`module_map`) with one concise `WARNING:` per pin instead of failing. `tests/swiftpm_model/frozen_1_0_swiftpm_model.json`
+pins the 1.0 shape as a regression fixture.
+
 ### What the reader (slice 3) takes from the model, and what it adds
 
 `flutter_pub_apple_swiftpm.bzl` builds the translator's structures from the entry's fields. Three things

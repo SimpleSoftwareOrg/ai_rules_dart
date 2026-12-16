@@ -920,7 +920,9 @@ def _hub_swiftpm_own(module_ctx, pub_tag):
     if not pub_tag.swiftpm_model:
         return {}
     model = json.decode(module_ctx.read(pub_tag.swiftpm_model))
-    check_model(model, str(pub_tag.swiftpm_model))
+
+    # `_declare_swiftpm_model_repos` validates and emits unknown-key warnings once per pin.
+    check_model(model, str(pub_tag.swiftpm_model), warn = False)
     found = {}
     for name, plugin in model["plugins"].items():
         if "own" in plugin:
@@ -1114,7 +1116,9 @@ def _hub_product_deps(module_ctx, pub_tag):
     if not pub_tag.swiftpm_model:
         return deps
     model = json.decode(module_ctx.read(pub_tag.swiftpm_model))
-    check_model(model, str(pub_tag.swiftpm_model))
+
+    # `_declare_swiftpm_model_repos` validates and emits unknown-key warnings once per pin.
+    check_model(model, str(pub_tag.swiftpm_model), warn = False)
     for key, label in swiftpm_model_product_deps(model).items():
         if key in deps:
             fail('flutter.pub(name = "{}"): swift_package_product_deps key {} is also given by its swiftpm_model {}; remove it from the attribute.'.format(pub_tag.name, repr(key), pub_tag.swiftpm_model))

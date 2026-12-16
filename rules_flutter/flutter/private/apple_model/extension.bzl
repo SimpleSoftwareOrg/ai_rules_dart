@@ -560,7 +560,9 @@ def _apple_model_impl(mctx):
                 mctx.watch(swiftpm_path)
                 swiftpm_shown = _shown(pin.swiftpm_model)
                 swiftpm = json.decode(mctx.read(swiftpm_path)) if swiftpm_path.exists else {}
-                check_model(swiftpm, swiftpm_shown)
+
+                # The `flutter` extension validates and emits unknown-key warnings once per pin.
+                check_model(swiftpm, swiftpm_shown, warn = False)
                 mixed = mixed_model_errors(swiftpm, model, swiftpm_shown, shown)
                 if mixed:
                     apple_model_hub(name = pin.name, model = shown, unusable = "\n".join(mixed))

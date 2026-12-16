@@ -69,6 +69,13 @@ def _plan_test_impl(ctx):
     asserts.equals(env, ["_swiftpm_own/fake/fake_resource_bundle_accessor.h", "_swiftpm_own/fake/fake_resource_bundle_accessor.m"], sorted(written.keys()))
     asserts.equals(env, [struct(label = ":fake_resource_accessor", header = "fake_resource_bundle_accessor.h")], plan.accessors)
     asserts.true(env, 'name = "fake_resource_accessor"' in plan.text, plan.text)
+
+    # An `own` package with unknown optional keys and a binary target without `path` (#565) still plans its resources.
+    with_binary = json.decode(_SPEC)
+    with_binary["own"]["binary_targets"] = {"OwnBin": {"url": "https://example.com/b.zip", "checksum": "0"}}
+    with_binary["own"]["targets"]["OwnBin"] = {"kind": "binary", "url": "https://example.com/b.zip", "checksum": "0"}
+    bin_plan = swiftpm_own_plan(_ctx(json.encode(with_binary)), "fake")
+    asserts.equals(env, [_MANIFEST], bin_plan.owned)
     return unittest.end(env)
 
 _plan_test = unittest.make(_plan_test_impl)
