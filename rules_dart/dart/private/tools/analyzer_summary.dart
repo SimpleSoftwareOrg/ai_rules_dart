@@ -68,7 +68,8 @@ import 'package:analyzer/src/generated/source.dart'
 import 'package:analyzer/src/summary/api_signature.dart' show ApiSignature;
 // ignore: implementation_imports
 import 'package:analyzer/src/summary/package_bundle_reader.dart'
-    show InSummarySource, InSummaryUriResolver;
+    show InSummarySource, InSummaryUriResolver, SummaryDataStore;
+import 'package:analyzer/src/summary/summary_sdk.dart' show SummaryBasedDartSdk;
 import 'package:analyzer/src/summary2/bundle_writer.dart' show BundleWriter;
 import 'package:analyzer/src/summary2/linked_element_factory.dart'
     show LinkedElementFactory;
@@ -1581,22 +1582,31 @@ typedef _SummaryOpened = ({
           requirementEntries: fineDependencies ? {} : null,
         );
   final bool fine = fineDependencies && store != null;
+  final Map<String, PackageBundleReader> bundles = _readSummaryBundles(
+    boundedProvider,
+    summaryPaths,
+  );
   final collection = AnalysisContextCollectionImpl(
     resourceProvider: boundedProvider,
     includedPaths: [normSources.first],
     sdkPath: sdkPath,
     sdkSummaryPath: sdkSummaryPath,
     packageConfigFile: packagesPath,
-    librarySummaryPaths: summaryPaths,
+    librarySummaryPaths: const <String>[],
     byteStore: store,
     withFineDependencies: fine,
   );
-  _installFileAwareSummaryResolver(collection, boundedProvider.pathContext);
+  _installFileAwareSummaryResolver(
+    collection,
+    boundedProvider.pathContext,
+    bundles: bundles,
+  );
   final AnalysisDriver driver = collection.contexts.single.driver;
   summariesOf[driver] = (
     provider: boundedProvider,
     paths: [...summaryPaths, sdkSummaryPath],
   );
+  preReadSummariesOf[driver] = _withSdkBundle(driver, bundles, sdkSummaryPath);
   if (fine) {
     // Building them loads every library, and the unused-inputs list tells
     // what a link used by what it loaded: so it is done apart.
@@ -2071,10 +2081,21 @@ final Expando<String> _digestOf = Expando<String>('library digest');
 /// `import '../lib/foo.dart';` from `test/` or `bin/`) resolve to the
 /// summary's `package:` library instead of looking for an unstaged file on
 /// disk.
+///
+/// With [bundles], the collection was opened without summary paths, and the
+/// resolver serves the libraries of [bundles] instead.
 void _installFileAwareSummaryResolver(
   AnalysisContextCollectionImpl collection,
-  p.Context pathContext,
-) {
+  p.Context pathContext, {
+  Map<String, PackageBundleReader>? bundles,
+}) {
+  SummaryDataStore? store;
+  if (bundles != null) {
+    store = SummaryDataStore();
+    for (final MapEntry(:key, :value) in bundles.entries) {
+      store.addBundle(key, value);
+    }
+  }
   for (final DriverBasedAnalysisContext context in collection.contexts) {
     final SourceFactory sourceFactory = context.driver.sourceFactory;
     if (sourceFactory is SourceFactoryImpl) {
@@ -2085,7 +2106,7 @@ void _installFileAwareSummaryResolver(
         final UriResolver resolver = resolvers[i];
         if (resolver is InSummaryUriResolver) {
           resolvers[i] = _FileAwareInSummaryUriResolver(
-            resolver,
+            store == null ? resolver : InSummaryUriResolver(store),
             packageUriResolver,
             pathContext,
           );
@@ -2128,6 +2149,42 @@ final class _FileAwareInSummaryUriResolver extends UriResolver {
     }
     return null;
   }
+}
+
+/// The summary at each of [paths], read and parsed once for a collection
+/// opened without them: its summary resolver and the first library context
+/// of its driver take these (see [preReadSummariesOf]), where the analyzer
+/// would read every file for its own store and the offsets again.
+///
+/// A listed summary is read past the bounds when not under any restricted
+/// root: the bounds would let it through at the path the request names, at
+/// the cost of path normalization and `isWithin` checks per file.
+Map<String, PackageBundleReader> _readSummaryBundles(
+  BoundedResourceProvider provider,
+  List<String> paths,
+) => {
+  for (final String path in paths)
+    path: PackageBundleReader(
+      (provider.allowedFiles.contains(path) &&
+                  !provider._isUnderRestrictedRoot(path)
+              ? provider._delegate.getFile(path)
+              : provider.getFile(path))
+          .readAsBytesSync(),
+    ),
+};
+
+/// [bundles] and the SDK summary [driver]'s SDK read, at [sdkSummaryPath].
+Map<String, PackageBundleReader> _withSdkBundle(
+  AnalysisDriver driver,
+  Map<String, PackageBundleReader> bundles,
+  String? sdkSummaryPath,
+) {
+  final Object? sdk = driver.sourceFactory.dartSdk;
+  return {
+    ...bundles,
+    if (sdkSummaryPath != null && sdk is SummaryBasedDartSdk)
+      sdkSummaryPath: sdk.bundle,
+  };
 }
 
 /// Whether the Dart file at [path] is a `part` of a library, rather than one.
@@ -3297,6 +3354,10 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
   FileContentCache? fileContentCache,
   bool fineDependencies = false,
 }) {
+  final Map<String, PackageBundleReader> bundles = _readSummaryBundles(
+    boundedProvider,
+    summaryPaths,
+  );
   final collection = AnalysisContextCollectionImpl(
     byteStore: byteStore,
     fileContentCache: fileContentCache,
@@ -3305,14 +3366,23 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
     sdkPath: sdkPath,
     sdkSummaryPath: sdkSummaryPath,
     packageConfigFile: packagesPath,
-    librarySummaryPaths: summaryPaths,
+    librarySummaryPaths: const <String>[],
     withFineDependencies: fineDependencies,
   );
-  _installFileAwareSummaryResolver(collection, boundedProvider.pathContext);
+  _installFileAwareSummaryResolver(
+    collection,
+    boundedProvider.pathContext,
+    bundles: bundles,
+  );
   for (final DriverBasedAnalysisContext context in collection.contexts) {
     summariesOf[context.driver] = (
       provider: boundedProvider,
       paths: [...summaryPaths, sdkSummaryPath],
+    );
+    preReadSummariesOf[context.driver] = _withSdkBundle(
+      context.driver,
+      bundles,
+      sdkSummaryPath,
     );
     _prepareLibraryContext(context.driver);
   }
@@ -4229,11 +4299,22 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
   /// Whether [normPath] sits under a restricted root without an allowance.
   bool _isUnderRestrictedRoot(String normPath) {
     final p.Context ctx = pathContext;
+    final posix = ctx.style == p.Style.posix;
     return restrictedRoots.isNotEmpty &&
         allowedUnderRestrictedRoot != null &&
-        restrictedRoots.any((r) => ctx.isWithin(r, normPath)) &&
+        restrictedRoots.any(
+          (r) => posix ? _posixWithin(r, normPath) : ctx.isWithin(r, normPath),
+        ) &&
         !allowedUnderRestrictedRoot!.contains(normPath);
   }
+
+  /// `p.isWithin(root, path)` for normalized absolute POSIX paths, which both
+  /// are here: a prefix test instead of the general comparison.
+  static bool _posixWithin(String root, String path) => root == '/'
+      ? path.length > 1 && path.startsWith('/')
+      : path.length > root.length + 1 &&
+            path.codeUnitAt(root.length) == 0x2F &&
+            path.startsWith(root);
 
   /// Whether [base] names an options file the analysis must not read.
   bool _isBlockedOptionsBasename(String base) =>

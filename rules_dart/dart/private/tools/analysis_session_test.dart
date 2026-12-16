@@ -11,6 +11,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:analyzer/file_system/file_system.dart' as fs;
 import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/src/binary/binary_reader.dart' show BinaryReader;
 import 'package:analyzer/src/binary/binary_writer.dart' show BinaryWriter;
@@ -23,6 +24,7 @@ import 'package:analyzer/src/fine/manifest_id.dart'
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 import 'package:rules_dart_worker/worker_protocol.dart';
+import 'package:rules_dart_worker/worker_tool_fs.dart';
 import 'package:test/test.dart';
 
 import 'analysis_cache.dart';
@@ -74,7 +76,11 @@ void main() {
       _Target(name, p.join(tmp.path, name), sdkSummary.path);
 
   /// Runs [t]'s request, with [cache] when given.
-  Future<_Run> run(_Target t, {AnalysisCache? cache}) async {
+  Future<_Run> run(
+    _Target t, {
+    AnalysisCache? cache,
+    fs.ResourceProvider? resourceProvider,
+  }) async {
     final ({List<String> args, Map<String, Uint8List> digests}) r = t.write();
     if (File(t.stamp).existsSync()) File(t.stamp).deleteSync();
     final printed = StringBuffer();
@@ -83,7 +89,7 @@ void main() {
       r.args,
       outSink: printed,
       errSink: printed,
-      resourceProvider: PhysicalResourceProvider.INSTANCE,
+      resourceProvider: resourceProvider ?? PhysicalResourceProvider.INSTANCE,
       analysisCache: cache,
       inputDigests: r.digests,
       timing: timing,
@@ -1056,6 +1062,44 @@ void main() {
     expect(next.timing, contains('session=hit'));
   });
 
+  test('kept session cold open reads each summary once and summary swap re-reads updated bytes', () async {
+    final AnalysisCache cache = newCache();
+    addTearDown(cache.clear);
+    final dep = Directory(p.join(tmp.path, 'swap_reads_dep'))
+      ..createSync(recursive: true);
+    final String depSumPath = p.join(dep.path, 'dep.sum');
+    await summarizeDep(dep, 'int answer() => 42;\n');
+
+    final _Target t = target('swap_reads_user')
+      ..files['u.dart'] =
+          "import 'package:dep/d.dart';\nint use() => answer();\n"
+      ..summaries.add(depSumPath);
+
+    final spy1 = _SessionCountingProvider(PhysicalResourceProvider.INSTANCE);
+    final _Run cold = await run(t, cache: cache, resourceProvider: spy1);
+    expect(cold.code, 0, reason: cold.printed);
+    expect(cold.timing, contains('session=new'));
+    // 1 read in `_readSummaryBundles` + 1 read in `_summaryBundleUris` (down
+    // from 3 before pre-reading), and 1 read for the SDK summary.
+    expect(spy1.readCount(depSumPath), 2);
+    expect(spy1.readCount(sdkSummary.path), 1);
+
+    // Update dep.sum on disk: the kept session keeps using its original
+    // `BoundedResourceProvider`, so swap must re-read updated bytes from
+    // disk via `readSummariesWithOffsets` (not stale `preReadSummariesOf`).
+    await summarizeDep(dep, 'String answer() => "ok";\n');
+    final _Run swapped = await run(t, cache: cache);
+    expect(swapped.code, isNot(0));
+    expect(swapped.printed, contains('return_of_invalid_type'));
+    expect(swapped.timing, contains('swap=changed:dep.sum'));
+    expect(swapped.timing, contains('session=swapped'));
+    // `_swapSummaries` read `dep.sum` once to check URIs and once in
+    // `readSummariesWithOffsets` (+2 -> 4 total), plus `sdkSummary` once
+    // (+1 -> 2 total).
+    expect(spy1.readCount(depSumPath), 4);
+    expect(spy1.readCount(sdkSummary.path), 2);
+  });
+
   test('a request without input digests uses no session', () async {
     final AnalysisCache cache = newCache();
     addTearDown(cache.clear);
@@ -1681,3 +1725,128 @@ Leaf useAlias(Leaf l) => fn!(l);
 int useClashed(Clashed c) => c.m();
 void useDefault() => f();
 """;
+
+final class _SessionCountingProvider implements fs.ResourceProvider {
+  _SessionCountingProvider(this._delegate);
+
+  final fs.ResourceProvider _delegate;
+  final Map<String, int> byteReads = <String, int>{};
+
+  String _norm(String rawPath) =>
+      pathContext.normalize(pathContext.absolute(rawPath));
+
+  int readCount(String rawPath) => byteReads[_norm(rawPath)] ?? 0;
+
+  void _recordRead(String rawPath) {
+    final String norm = _norm(rawPath);
+    byteReads[norm] = (byteReads[norm] ?? 0) + 1;
+  }
+
+  @override
+  p.Context get pathContext => _delegate.pathContext;
+
+  @override
+  fs.File getFile(String path) =>
+      _SessionCountingFile(this, _delegate.getFile(path));
+
+  @override
+  fs.Folder getFolder(String path) =>
+      _SessionCountingFolder(this, _delegate.getFolder(path));
+
+  @override
+  fs.Link getLink(String path) => _delegate.getLink(path);
+
+  @override
+  fs.Resource getResource(String path) => switch (_delegate.getResource(path)) {
+    final fs.File f => _SessionCountingFile(this, f),
+    final fs.Folder d => _SessionCountingFolder(this, d),
+    final fs.Resource other => other,
+  };
+
+  @override
+  fs.Folder? getStateLocation(String pluginId) =>
+      _delegate.getStateLocation(pluginId);
+}
+
+final class _SessionCountingFolder
+    with BoundedFolderForwards
+    implements fs.Folder {
+  const _SessionCountingFolder(this._provider, this._delegate);
+
+  final _SessionCountingProvider _provider;
+  final fs.Folder _delegate;
+
+  @override
+  fs.Folder get folderDelegate => _delegate;
+
+  @override
+  fs.ResourceProvider get folderProvider => _provider;
+
+  @override
+  fs.Folder wrapFolder(fs.Folder folder) =>
+      _SessionCountingFolder(_provider, folder);
+
+  @override
+  fs.File wrapFile(fs.File file) => _SessionCountingFile(_provider, file);
+
+  @override
+  bool get exists => _delegate.exists;
+
+  @override
+  bool get isRoot => _delegate.isRoot;
+
+  @override
+  bool contains(String path) => _delegate.contains(path);
+
+  @override
+  List<fs.Resource> getChildren() => [
+    for (final child in _delegate.getChildren())
+      if (child is fs.Folder)
+        _SessionCountingFolder(_provider, child)
+      else if (child is fs.File)
+        _SessionCountingFile(_provider, child)
+      else
+        child,
+  ];
+
+  @override
+  bool isOrContains(String path) => _delegate.isOrContains(path);
+}
+
+final class _SessionCountingFile with BoundedFileForwards implements fs.File {
+  const _SessionCountingFile(this._provider, this._delegate);
+
+  final _SessionCountingProvider _provider;
+  final fs.File _delegate;
+
+  @override
+  fs.File get fileDelegate => _delegate;
+
+  @override
+  fs.Folder wrapFolder(fs.Folder folder) =>
+      _SessionCountingFolder(_provider, folder);
+
+  @override
+  fs.File wrapFile(fs.File file) => _SessionCountingFile(_provider, file);
+
+  @override
+  fs.ResourceProvider get provider => _provider;
+
+  @override
+  bool get exists => _delegate.exists;
+
+  @override
+  int get lengthSync => _delegate.lengthSync;
+
+  @override
+  int get modificationStamp => _delegate.modificationStamp;
+
+  @override
+  Uint8List readAsBytesSync() {
+    _provider._recordRead(_delegate.path);
+    return _delegate.readAsBytesSync();
+  }
+
+  @override
+  String readAsStringSync() => _delegate.readAsStringSync();
+}
