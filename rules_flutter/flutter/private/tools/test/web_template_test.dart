@@ -223,4 +223,70 @@ void main() {
       },
     );
   });
+
+  group('dart2wasm arg parsing', () {
+    test('-O0 emits --optimization-level=0 without --phases=', () {
+      final List<String> forwardArgs = parseDart2WasmArgs([
+        '-O0',
+        'web/main.dart',
+      ]).forwardArgs;
+      expect(forwardArgs, ['--optimization-level=0']);
+      expect(forwardArgs.any((a) => a.startsWith('--phases=')), isFalse);
+    });
+
+    test('-O1, -O2, and -O4 emit --optimization-level=N and opt phase', () {
+      for (final level in [1, 2, 4]) {
+        final List<String> forwardArgs = parseDart2WasmArgs([
+          '-O$level',
+          'web/main.dart',
+        ]).forwardArgs;
+        expect(forwardArgs, [
+          '--optimization-level=$level',
+          '--phases=cfe,tfa,codegen,opt',
+        ], reason: 'for -O$level');
+      }
+    });
+
+    test(
+      'parses packages, multi-root, output, source-maps, extra options, and entrypoint',
+      () {
+        final ({
+          String? packagesPath,
+          String? outputWasm,
+          String? mainDart,
+          List<String> multiRoots,
+          String? declaredInputs,
+          bool noSourceMaps,
+          List<String> extraOptions,
+          List<String> forwardArgs,
+        })
+        parsed = parseDart2WasmArgs([
+          '--packages=bazel-out/pkg/package_config.json',
+          '--multi-root=bazel-out/k8-opt/bin',
+          '--multi-root=.',
+          '-o',
+          'bazel-out/pkg/main.dart.wasm',
+          '--no-source-maps',
+          '--extra-compiler-option=--minify',
+          '--extra-compiler-option=--strip-wasm',
+          '-O2',
+          '-Ddart.vm.product=true',
+          'pkg/lib/main.dart',
+        ]);
+
+        expect(parsed.packagesPath, 'bazel-out/pkg/package_config.json');
+        expect(parsed.multiRoots, ['bazel-out/k8-opt/bin', '.']);
+        expect(parsed.outputWasm, 'bazel-out/pkg/main.dart.wasm');
+        expect(parsed.noSourceMaps, isTrue);
+        expect(parsed.extraOptions, ['--minify', '--strip-wasm']);
+        expect(parsed.mainDart, 'pkg/lib/main.dart');
+        expect(parsed.forwardArgs, [
+          '--no-source-maps',
+          '--optimization-level=2',
+          '--phases=cfe,tfa,codegen,opt',
+          '-Ddart.vm.product=true',
+        ]);
+      },
+    );
+  });
 }
