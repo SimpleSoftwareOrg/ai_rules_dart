@@ -112,6 +112,32 @@ def marked(text):
     return "\n".join(out)
 
 
+def collision_problems(workflows, free):
+    """Job-level groups, as GitHub reads the files (MARK lines are comments), that make jobs wait on each other by mistake.
+
+    `github.job` is empty in a job-level `concurrency:` (2026-12-16: every job of a run with the same job-index then
+    shared one group, and they ran one at a time). In unlimited mode the only job-level groups of ours (rb-) left are
+    the ones meant to be shared: KEEP and KEEP_JOBS."""
+    problems = []
+    for workflow, content in workflows.items():
+        for job_id, job in ((content or {}).get("jobs") or {}).items():
+            concurrency = job.get("concurrency")
+            name = str(concurrency.get("group", "")) if isinstance(concurrency, dict) else str(concurrency or "")
+            if "github.job" in name:
+                problems.append(f"{workflow}: the group of {job_id} uses github.job, which is empty in a job-level concurrency: the jobs of a run would share it")
+            if free and "rb-" in name and not KEEP.search(name) and (workflow, job_id) not in KEEP_JOBS:
+                problems.append(f"{workflow}: {job_id} keeps a job-level group in unlimited mode ({name[:60]}): run --write")
+    return problems
+
+
+def raw_load(names=None):
+    """The workflows as GitHub reads them: the lines unlimited mode commented out stay comments."""
+    import yaml
+
+    names = names if names is not None else sorted(f for f in os.listdir(WORKFLOWS) if f.endswith((".yaml", ".yml")))
+    return {name: yaml.safe_load(open(os.path.join(WORKFLOWS, name), encoding="utf-8")) for name in names}
+
+
 def mark_problems(table, names=None):
     """A workflow whose blocks are not as --write leaves them: commented out in unlimited mode, in place without it."""
     free, problems = bool(table.get("unlimited")), []
@@ -714,6 +740,8 @@ BLOCKS_MARKED = ("jobs:\n  a:\n    runs-on: ubuntu-latest\n" + MARK + "    concu
 
 
 def selftest():
+    import yaml
+
     shards = {"include": [{"shard": 1}, {"shard": 2}]}
     table = {"own": 3, "jobs": {
         "dart-ci.yaml": {"t (1)": {"minutes": 9, "job": "t", "value": "1"}, "t (2)": {"minutes": 4, "job": "t", "value": "2"}, "q": {"minutes": 3, "job": "q", "value": ""}, "night": {"minutes": 20, "only": "nightly", "job": "night", "value": ""}},
@@ -893,6 +921,11 @@ def selftest():
         ("a group of a job's own shares nothing with a proof run", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full" + SUFFIX}}}}, "pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full" + SUFFIX}}}}}) == []),
         ("without the suffix it does", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full"}}}}, "pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full"}}}}}) != []),
         ("unlimited mode comments out a block with the suffix, and only that one", marked(BLOCKS) == BLOCKS_MARKED and unmarked(BLOCKS_MARKED) == BLOCKS),
+        ("as GitHub reads it, unlimited mode leaves no group of a job's own and no github.job", collision_problems({"w.yaml": yaml.safe_load(marked(BLOCKS))}, True) == []),
+        ("a group with github.job is flagged: the jobs of a run would share it", any("github.job" in p for p in collision_problems({"w.yaml": yaml.safe_load(BLOCKS)}, False))),
+        ("in unlimited mode a shared throttle group of ours is flagged, a kept one is not",
+         collision_problems({"w.yaml": {"jobs": {"t": {"concurrency": {"group": "rb-tiny-changes"}}}}}, True) != []
+         and collision_problems({"ci-main-red.yaml": {"jobs": {"report": {"concurrency": {"group": "rb-tiny-conclusion"}}}}, "r.yaml": {"jobs": {"r": {"concurrency": {"group": "rb-misc-release"}}}}}, True) == []),
         ("a block without the suffix (a release, a gate, the Mac, a report) stays", marked(BLOCKS.replace(SUFFIX, "")) == BLOCKS.replace(SUFFIX, "")),
         ("unlimited mode keeps the timeout its author wrote", original_text(timeout("t", "shard", lend, "30")) == "30" and original_text(timeout("t", "shard", lend, "matrix.timeout")) == "${{ matrix.timeout }}" and original_text("45") == "45"),
     ]
@@ -927,6 +960,7 @@ def main():
     problems = write(table) if args.write else []
     every = load(sorted(f for f in os.listdir(WORKFLOWS) if f.endswith((".yaml", ".yml"))))
     problems += [f"selftest: {name}" for name in selftest()] + pool(every)[1] + check(every, table) + gate_problems(every) + outside_problems(every, table) + foreign_problems(every) + mark_problems(table)
+    problems += collision_problems(raw_load(), bool(table.get("unlimited")))
     print("\n".join("FAIL " + p for p in problems) or f"{sum(map(len, table['jobs'].values()))} jobs on {len(slot_names(table))} slots")
     if problems:
         print("To fix a group: python3 .github/runner_slots.py --write")
