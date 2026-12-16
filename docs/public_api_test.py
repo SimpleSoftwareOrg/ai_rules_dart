@@ -1006,7 +1006,7 @@ def kwarg_lines(tree, module):
             params = {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs}
             macro_status = status_of(ast.get_docstring(fn))
             prefix = "%s %s kwarg " % (label_of(tree, path), name)
-            entries, unread = resolver.dict_entries(rule[0], keyword(rule[1], "attrs"))
+            entries, unread = call_attrs(resolver, rule[0], rule[1])
             for attr in sorted(entries):
                 if attr.startswith("_") or attr in params:
                     continue
@@ -1453,9 +1453,19 @@ class ApiTextParserTest(unittest.TestCase):
     def test_kwarg_lines(self):
         lines = kwarg_lines(Tree(ParserTest.FILES), "rules_dart")
         self.assertTrue(lines, "lib passes **kwargs to a rule")
-        self.assertTrue(all(l.startswith("@rules_dart//dart:defs.bzl lib kwarg ") for l in lines), lines)
+        self.assertTrue(
+            all(
+                l.startswith("@rules_dart//dart:defs.bzl lib kwarg ")
+                or l.startswith("@rules_dart//dart:defs.bzl lib2 kwarg ")
+                for l in lines
+            ),
+            lines,
+        )
         self.assertIn("@rules_dart//dart:defs.bzl lib kwarg srcs LABEL_LIST default=(none)", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl lib2 kwarg extra BOOLEAN default=(none)", lines)
+        self.assertIn("@rules_dart//dart:defs.bzl lib2 kwarg mode STRING default=(none) [experimental]", lines)
         self.assertFalse([l for l in lines if " kwarg _" in l or " kwarg deps " in l], "no private attribute, no named parameter")
+        self.assertFalse([l for l in lines if " lib2 kwarg hidden_attr " in l], "attrs=None hides inherited attribute")
 
     def test_render_parses_back(self):
         text = render_api_text("rules_dart", ["@b x function", "@a y rule"], ["flag @x//:f bool_flag default=True"], ["output_group y g"])

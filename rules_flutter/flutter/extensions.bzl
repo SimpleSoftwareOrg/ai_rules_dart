@@ -38,6 +38,7 @@ load(
     "plan_scope_sccs",
     "read_pub_plans",
 )
+
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:yaml.bzl", "lock_packages", "yaml_to_json", "yaml_to_json_or_error")
 load("//flutter/internal:repositories.bzl", "flutter_register_toolchains")

@@ -109,6 +109,7 @@ Deprecated in 1.0.0, removed in 2.0.0:
 | `rules_flutter` | `flutter_application(min_os_version)`, `flutter_aot_target(min_os_version)` | `minimum_os_version` (#438) |
 | `rules_flutter` | `flutter_android_aar(package_name)`, `flutter_drive_test(package_name)` | `android_package` (#438) |
 | `rules_flutter` | `ios_sim_debug_app` | `flutter_ios_simulator_debug_app` (#438) |
+| `rules_flutter` | `flutter.pub(ios_plugin_deps, ios_plugin_defines)` | `apple_plugin_deps`, `apple_plugin_defines` (#437) |
 
 ## Native packages of Apple plugins
 
@@ -120,7 +121,7 @@ As decided in #756 (owner decision of 2026-12-15):
 | `swiftpm_model` (`bazel run //:swiftpm_pin`, `swiftpm_model.json`) | stable on iOS and supported |
 | `swift_package_resolved`, `swift_package_sha256`, `swift_package_build_files` | deprecated in the docs, no message; removed in 2.0.0 (#758) |
 | `ios_podfile_lock`, `ios_pod_deps`, `ios_pod_ignore` | removed in 1.0.0 (#920) |
-| `swift_package_product_deps`, `ios_plugin_deps`, `ios_plugin_defines` | stable |
+| `swift_package_product_deps`, `apple_plugin_deps`, `apple_plugin_defines` | stable (`ios_plugin_deps`, `ios_plugin_defines` deprecated in 1.0.0, removed in 2.0.0; #437) |
 
 Neither model is recommended over the other: an app picks by whether SwiftPM is on in its pubspec, and an app with
 both uses both. `apple_model` is iOS only (macOS hybrid is unsupported; see
@@ -206,7 +207,7 @@ changes.
 - `env` of the test rules (`dart_test`, `flutter_test`) means what it means in 1.0.0; a later attribute turns on more
   (#612).
 - The Dart Gazelle plugin stays at `@rules_dart//gazelle/dart`.
-- The labels of the module extensions above and of their tags, but for the changes #437 makes before 1.0.0.
+- The labels of the module extensions above and of their tags.
 
 ## Changes pending in open pull requests
 

@@ -393,9 +393,9 @@ def _ios_failure_test_impl(ctx):
     asserts.expect_failure(env, "apple_model")
     return analysistest.end(env)
 
-# Uses `xtool` only because `rules_apple` `flutter_apple_plugin_library` requires
-# an Apple Swift/C++ toolchain on Linux; `_hybrid_model_passes_analysis_test`
-# verifies `@platforms//os:ios` + `plugins_from_model_on` coexistence under `rules_apple`.
+# Runs on `rules_apple` with a fake Xcode config on Linux;
+# `_hybrid_model_passes_analysis_test` verifies `@platforms//os:ios` +
+# `plugins_from_model_on` coexistence under `rules_apple`.
 _ios_pods_only_fails_analysis_test = analysistest.make(
     _ios_failure_test_impl,
     expect_failure = True,

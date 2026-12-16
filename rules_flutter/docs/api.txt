@@ -29,15 +29,12 @@
 @rules_flutter//flutter:android.bzl android_model tag pin attr pin_target STRING default="android_pin"
 @rules_flutter//flutter:android.bzl android_model tag pin attr pubspec LABEL default=None
 @rules_flutter//flutter:android.bzl flutter_android_aar attr android_abi STRING default="arm64-v8a" [experimental]
+@rules_flutter//flutter:android.bzl flutter_android_aar attr android_package STRING default="" [experimental]
 @rules_flutter//flutter:android.bzl flutter_android_aar attr application LABEL mandatory [experimental]
-@rules_flutter//flutter:android.bzl flutter_android_aar attr package_name STRING mandatory [experimental]
+@rules_flutter//flutter:android.bzl flutter_android_aar attr package_name STRING default="" [experimental]
 @rules_flutter//flutter:android.bzl flutter_android_aar rule [experimental]
 @rules_flutter//flutter:android.bzl flutter_android_bundle attr analyze_size BOOLEAN default=False
-@rules_flutter//flutter:android.bzl flutter_android_bundle attr android_abi STRING default="arm64-v8a"
 @rules_flutter//flutter:android.bzl flutter_android_bundle attr application LABEL mandatory
-@rules_flutter//flutter:android.bzl flutter_android_bundle attr engine_revision STRING default=""
-@rules_flutter//flutter:android.bzl flutter_android_bundle attr flutter_mode STRING default=""
-@rules_flutter//flutter:android.bzl flutter_android_bundle attr native_debug_symbols BOOLEAN default=False
 @rules_flutter//flutter:android.bzl flutter_android_bundle rule
 @rules_flutter//flutter:android.bzl flutter_android_debug_key attr alias STRING default="androiddebugkey"
 @rules_flutter//flutter:android.bzl flutter_android_debug_key attr key_password STRING default="android"
@@ -57,14 +54,14 @@
 @rules_flutter//flutter:android.bzl flutter_drive_test kwarg bundle_id STRING default=(none)
 @rules_flutter//flutter:android.bzl flutter_drive_test kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:android.bzl flutter_drive_test kwarg env STRING_DICT default=(none)
-@rules_flutter//flutter:android.bzl flutter_drive_test kwarg ios BOOLEAN default=(none)
 @rules_flutter//flutter:android.bzl flutter_drive_test kwarg srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:android.bzl flutter_drive_test param **kwargs
+@rules_flutter//flutter:android.bzl flutter_drive_test param android_package default=""
 @rules_flutter//flutter:android.bzl flutter_drive_test param app default=None
 @rules_flutter//flutter:android.bzl flutter_drive_test param deps default=[]
 @rules_flutter//flutter:android.bzl flutter_drive_test param driver default=None
 @rules_flutter//flutter:android.bzl flutter_drive_test param name mandatory
-@rules_flutter//flutter:android.bzl flutter_drive_test param package_name default=""
+@rules_flutter//flutter:android.bzl flutter_drive_test param package_name default="" [deprecated]
 @rules_flutter//flutter:android.bzl flutter_drive_test param size default=None
 @rules_flutter//flutter:android.bzl flutter_drive_test param tags default=[]
 @rules_flutter//flutter:defs.bzl dart_defines attr flagfiles LABEL_LIST default=[]
@@ -77,7 +74,8 @@
 @rules_flutter//flutter:defs.bzl flutter_aot_target attr extra_gen_snapshot_options STRING_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_aot_target attr language_version STRING default=""
 @rules_flutter//flutter:defs.bzl flutter_aot_target attr main LABEL mandatory
-@rules_flutter//flutter:defs.bzl flutter_aot_target attr min_os_version STRING default=""
+@rules_flutter//flutter:defs.bzl flutter_aot_target attr min_os_version STRING default="" [deprecated]
+@rules_flutter//flutter:defs.bzl flutter_aot_target attr minimum_os_version STRING default=""
 @rules_flutter//flutter:defs.bzl flutter_aot_target attr obfuscate BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_aot_target attr package_name STRING mandatory
 @rules_flutter//flutter:defs.bzl flutter_aot_target attr split_debug_info BOOLEAN default=False
@@ -97,8 +95,8 @@
 @rules_flutter//flutter:defs.bzl flutter_application kwarg language_version STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_application kwarg link_hook_assets STRING_LIST default=(none) [experimental]
 @rules_flutter//flutter:defs.bzl flutter_application kwarg main LABEL mandatory
-@rules_flutter//flutter:defs.bzl flutter_application kwarg min_os_version STRING default=(none)
-@rules_flutter//flutter:defs.bzl flutter_application kwarg module_deps LABEL_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_application kwarg min_os_version STRING default=(none) [deprecated]
+@rules_flutter//flutter:defs.bzl flutter_application kwarg minimum_os_version STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_application kwarg native_deps LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_application kwarg obfuscate BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_application kwarg pub_packages LABEL default=(none)
@@ -235,24 +233,30 @@
 @rules_flutter//flutter:defs.bzl flutter_test_assets attr pubspec LABEL default=None
 @rules_flutter//flutter:defs.bzl flutter_test_assets attr pubspec_srcs LABEL_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_test_assets rule
-@rules_flutter//flutter:dev_files.bzl FlutterStockDevInfo field record
-@rules_flutter//flutter:dev_files.bzl FlutterStockDevInfo provider
-@rules_flutter//flutter:dev_files.bzl flutter_dev_files aspect
-@rules_flutter//flutter:dev_files.bzl flutter_dev_packages aspect
+@rules_flutter//flutter:extensions.bzl android_model module_extension
+@rules_flutter//flutter:extensions.bzl android_model tag pin
+@rules_flutter//flutter:extensions.bzl android_model tag pin attr model LABEL mandatory
+@rules_flutter//flutter:extensions.bzl android_model tag pin attr name NAME default="android_model"
+@rules_flutter//flutter:extensions.bzl android_model tag pin attr pin_target STRING default="android_pin"
+@rules_flutter//flutter:extensions.bzl android_model tag pin attr pubspec LABEL default=None
+@rules_flutter//flutter:extensions.bzl apple_model module_extension
+@rules_flutter//flutter:extensions.bzl apple_model tag pin
+@rules_flutter//flutter:extensions.bzl apple_model tag pin attr lock LABEL default=None
+@rules_flutter//flutter:extensions.bzl apple_model tag pin attr model LABEL mandatory
+@rules_flutter//flutter:extensions.bzl apple_model tag pin attr name NAME default="apple_model"
+@rules_flutter//flutter:extensions.bzl apple_model tag pin attr pin_target STRING default="apple_pin"
+@rules_flutter//flutter:extensions.bzl apple_model tag pin attr swiftpm_model LABEL default=None
 @rules_flutter//flutter:extensions.bzl flutter module_extension
-@rules_flutter//flutter:extensions.bzl flutter tag darwin_sdk
-@rules_flutter//flutter:extensions.bzl flutter tag darwin_sdk attr path STRING default=""
-@rules_flutter//flutter:extensions.bzl flutter tag darwin_sdk attr sha256 STRING default=""
-@rules_flutter//flutter:extensions.bzl flutter tag darwin_sdk attr swift_toolchain_path STRING default=""
-@rules_flutter//flutter:extensions.bzl flutter tag darwin_sdk attr url STRING default=""
 @rules_flutter//flutter:extensions.bzl flutter tag plugin_overlays
 @rules_flutter//flutter:extensions.bzl flutter tag plugin_overlays attr roots LABEL_LIST default=[]
 @rules_flutter//flutter:extensions.bzl flutter tag pub
+@rules_flutter//flutter:extensions.bzl flutter tag pub attr apple_plugin_defines STRING_LIST_DICT default={}
+@rules_flutter//flutter:extensions.bzl flutter tag pub attr apple_plugin_deps LABEL_DICT_UNARY default={}
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr cycle_breaks STRING_LIST_DICT default={}
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr hook_data LABEL_STRING_DICT default={}
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr hook_network STRING_LIST default=[]
-@rules_flutter//flutter:extensions.bzl flutter tag pub attr ios_plugin_defines STRING_LIST_DICT default={}
-@rules_flutter//flutter:extensions.bzl flutter tag pub attr ios_plugin_deps LABEL_DICT_UNARY default={}
+@rules_flutter//flutter:extensions.bzl flutter tag pub attr ios_plugin_defines STRING_LIST_DICT default={} [deprecated]
+@rules_flutter//flutter:extensions.bzl flutter tag pub attr ios_plugin_deps LABEL_DICT_UNARY default={} [deprecated]
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr lock LABEL mandatory
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr name NAME mandatory
 @rules_flutter//flutter:extensions.bzl flutter tag pub attr plan LABEL default=None
@@ -310,6 +314,7 @@
 @rules_flutter//flutter:ios.bzl flutter_apple_plugin_library param visibility default=None
 @rules_flutter//flutter:ios.bzl flutter_apple_plugin_library param weak_sdk_frameworks default=[]
 @rules_flutter//flutter:ios.bzl flutter_apple_plugins_aggregator attr application LABEL mandatory
+@rules_flutter//flutter:ios.bzl flutter_apple_plugins_aggregator attr exclude_plugins STRING_LIST default=[]
 @rules_flutter//flutter:ios.bzl flutter_apple_plugins_aggregator attr platform STRING mandatory
 @rules_flutter//flutter:ios.bzl flutter_apple_plugins_aggregator attr runner_provided_plugins STRING_LIST default=[]
 @rules_flutter//flutter:ios.bzl flutter_apple_plugins_aggregator rule
@@ -321,22 +326,18 @@
 @rules_flutter//flutter:ios.bzl flutter_apple_xcframework_import param sdk_dylibs default=[]
 @rules_flutter//flutter:ios.bzl flutter_apple_xcframework_import param sdk_frameworks default=[]
 @rules_flutter//flutter:ios.bzl flutter_apple_xcframework_import param weak_sdk_frameworks default=[]
-@rules_flutter//flutter:ios.bzl flutter_darwin_xcframework_import attr framework_name STRING default=""
-@rules_flutter//flutter:ios.bzl flutter_darwin_xcframework_import attr is_dynamic BOOLEAN default=True
-@rules_flutter//flutter:ios.bzl flutter_darwin_xcframework_import attr xcframework_imports LABEL_LIST mandatory
-@rules_flutter//flutter:ios.bzl flutter_darwin_xcframework_import rule
 @rules_flutter//flutter:ios.bzl flutter_drive_test function
 @rules_flutter//flutter:ios.bzl flutter_drive_test kwarg bundle_id STRING default=(none)
 @rules_flutter//flutter:ios.bzl flutter_drive_test kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:ios.bzl flutter_drive_test kwarg env STRING_DICT default=(none)
-@rules_flutter//flutter:ios.bzl flutter_drive_test kwarg ios BOOLEAN default=(none)
 @rules_flutter//flutter:ios.bzl flutter_drive_test kwarg srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:ios.bzl flutter_drive_test param **kwargs
+@rules_flutter//flutter:ios.bzl flutter_drive_test param android_package default=""
 @rules_flutter//flutter:ios.bzl flutter_drive_test param app default=None
 @rules_flutter//flutter:ios.bzl flutter_drive_test param deps default=[]
 @rules_flutter//flutter:ios.bzl flutter_drive_test param driver default=None
 @rules_flutter//flutter:ios.bzl flutter_drive_test param name mandatory
-@rules_flutter//flutter:ios.bzl flutter_drive_test param package_name default=""
+@rules_flutter//flutter:ios.bzl flutter_drive_test param package_name default="" [deprecated]
 @rules_flutter//flutter:ios.bzl flutter_drive_test param size default=None
 @rules_flutter//flutter:ios.bzl flutter_drive_test param tags default=[]
 @rules_flutter//flutter:ios.bzl flutter_entitlements_merge function
@@ -355,7 +356,6 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_app param allow_non_macho default=[]
 @rules_flutter//flutter:ios.bzl flutter_ios_app param app_icons default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_app param app_name default=None
-@rules_flutter//flutter:ios.bzl flutter_ios_app param apple_model default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_app param application mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_app param backend default="rules_apple"
 @rules_flutter//flutter:ios.bzl flutter_ios_app param bundle_id mandatory
@@ -366,9 +366,8 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_app param generated_registrant default=True
 @rules_flutter//flutter:ios.bzl flutter_ios_app param info_plist default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_app param launch_storyboard default=None
-@rules_flutter//flutter:ios.bzl flutter_ios_app param minimum_os_version default="15.0"
+@rules_flutter//flutter:ios.bzl flutter_ios_app param minimum_os_version default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_app param name mandatory
-@rules_flutter//flutter:ios.bzl flutter_ios_app param pod_linkage default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_app param provisioning_profile default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_app param resources default=[]
 @rules_flutter//flutter:ios.bzl flutter_ios_app param runner_deps default=[]
@@ -379,23 +378,19 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_app param swift_copts default=[]
 @rules_flutter//flutter:ios.bzl flutter_ios_app param version default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_engine function
-@rules_flutter//flutter:ios.bzl flutter_ios_engine kwarg * UNREAD `apple_support.platform_constraint_attrs()`
-@rules_flutter//flutter:ios.bzl flutter_ios_engine kwarg framework_name STRING default=""
-@rules_flutter//flutter:ios.bzl flutter_ios_engine kwarg is_dynamic BOOLEAN default=True
-@rules_flutter//flutter:ios.bzl flutter_ios_engine kwarg xcframework_imports LABEL_LIST mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_engine param **kwargs
 @rules_flutter//flutter:ios.bzl flutter_ios_engine param backend default="rules_apple"
 @rules_flutter//flutter:ios.bzl flutter_ios_engine param name mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_framework attr allow_non_macho STRING_LIST default=[]
 @rules_flutter//flutter:ios.bzl flutter_ios_framework attr allow_simulator_aot BOOLEAN default=False
 @rules_flutter//flutter:ios.bzl flutter_ios_framework attr application LABEL mandatory
-@rules_flutter//flutter:ios.bzl flutter_ios_framework attr minimum_os_version STRING default="15.0"
+@rules_flutter//flutter:ios.bzl flutter_ios_framework attr minimum_os_version STRING default=""
 @rules_flutter//flutter:ios.bzl flutter_ios_framework attr split_debug_assets BOOLEAN default=False
 @rules_flutter//flutter:ios.bzl flutter_ios_framework rule
 @rules_flutter//flutter:ios.bzl flutter_ios_framework_gen function
 @rules_flutter//flutter:ios.bzl flutter_ios_framework_gen param **kwargs
 @rules_flutter//flutter:ios.bzl flutter_ios_framework_gen param application mandatory
-@rules_flutter//flutter:ios.bzl flutter_ios_framework_gen param minimum_os_version default="15.0"
+@rules_flutter//flutter:ios.bzl flutter_ios_framework_gen param minimum_os_version default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_framework_gen param name mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_info_plist_gen function
 @rules_flutter//flutter:ios.bzl flutter_ios_info_plist_gen kwarg extra_plists LABEL_LIST default=[]
@@ -422,18 +417,11 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_registrant_gen param language default="swift"
 @rules_flutter//flutter:ios.bzl flutter_ios_registrant_gen param name mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen function
-@rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen kwarg deps LABEL_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen kwarg includes STRING_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen kwarg platform STRING default="macos"
-@rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen kwarg plugin_defines STRING_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen kwarg sdk_dylibs STRING_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen kwarg sdk_frameworks STRING_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen kwarg srcs LABEL_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen kwarg weak_sdk_frameworks STRING_LIST default=[]
 @rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen param **kwargs
 @rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen param application default=None
 @rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen param backend default="rules_apple"
 @rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen param engine mandatory
+@rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen param exclude_plugins default=[]
 @rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen param module_name default="Runner"
 @rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen param name mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_runner_lib_gen param registrant mandatory
@@ -446,6 +434,8 @@
 @rules_flutter//flutter:ios.bzl flutter_ios_simulator_build_test param **kwargs
 @rules_flutter//flutter:ios.bzl flutter_ios_simulator_build_test param name mandatory
 @rules_flutter//flutter:ios.bzl flutter_ios_simulator_build_test param targets mandatory
+@rules_flutter//flutter:ios.bzl flutter_ios_simulator_debug_app attr app LABEL mandatory
+@rules_flutter//flutter:ios.bzl flutter_ios_simulator_debug_app rule
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks function [experimental]
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks kwarg device_app_framework LABEL mandatory [experimental]
 @rules_flutter//flutter:ios.bzl flutter_ios_xcframeworks kwarg device_registrant LABEL mandatory [experimental]
@@ -467,45 +457,8 @@
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param name default="swiftpm_pin"
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param out default="swiftpm_model.json"
 @rules_flutter//flutter:ios.bzl flutter_swiftpm_pin param resolved default=None
-@rules_flutter//flutter:ios.bzl flutter_xtool_bundle_version attr build_label_pattern STRING default=""
-@rules_flutter//flutter:ios.bzl flutter_xtool_bundle_version attr build_version STRING mandatory
-@rules_flutter//flutter:ios.bzl flutter_xtool_bundle_version attr capture_groups STRING_DICT default={}
-@rules_flutter//flutter:ios.bzl flutter_xtool_bundle_version attr fallback_build_label STRING default=""
-@rules_flutter//flutter:ios.bzl flutter_xtool_bundle_version attr short_version_string STRING default=""
-@rules_flutter//flutter:ios.bzl flutter_xtool_bundle_version rule
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr additional_contents LABEL_STRING_DICT default={}
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr app_icons LABEL_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr app_name STRING default=""
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr build_version STRING default=""
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr bundle_id STRING mandatory
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr certificate LABEL default=None
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr certificate_password STRING default="" [deprecated]
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr certificate_password_env STRING default=""
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr certificate_password_file LABEL default=None
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr defines STRING_DICT default={}
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr deps LABEL_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr entitlements LABEL default=None
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr env STRING_DICT default={}
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr executable LABEL default=None
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr families STRING_LIST default=["iphone", "ipad"]
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr frameworks LABEL_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr infoplists LABEL_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr invalid_version_error STRING default=""
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr launch_storyboard LABEL default=None
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr minimum_os_version STRING default="15.0"
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr plugins LABEL_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr provisioning_profile LABEL default=None
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr registrant LABEL default=None
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr require_sdk BOOLEAN default=False
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr resources LABEL_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr short_version STRING default=""
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr srcs LABEL_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr unsupported_kwargs STRING_LIST default=[]
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr version LABEL default=None
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle attr zsign LABEL default=None
-@rules_flutter//flutter:ios.bzl flutter_xtool_ios_bundle rule
-@rules_flutter//flutter:ios.bzl ios_sim_debug_app attr app LABEL mandatory
-@rules_flutter//flutter:ios.bzl ios_sim_debug_app rule
+@rules_flutter//flutter:ios.bzl ios_sim_debug_app attr app LABEL mandatory [deprecated]
+@rules_flutter//flutter:ios.bzl ios_sim_debug_app rule [deprecated]
 @rules_flutter//flutter:linux.bzl flutter_integration_test function
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg asset_transformers LABEL_STRING_DICT default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg build_name STRING default=(none)
@@ -602,6 +555,7 @@
 @rules_flutter//flutter:macos.bzl flutter_apple_plugin_objc_settings param sdk_frameworks default=[]
 @rules_flutter//flutter:macos.bzl flutter_apple_plugin_objc_settings param weak_sdk_frameworks default=[]
 @rules_flutter//flutter:macos.bzl flutter_apple_plugins_aggregator attr application LABEL mandatory
+@rules_flutter//flutter:macos.bzl flutter_apple_plugins_aggregator attr exclude_plugins STRING_LIST default=[]
 @rules_flutter//flutter:macos.bzl flutter_apple_plugins_aggregator attr platform STRING mandatory
 @rules_flutter//flutter:macos.bzl flutter_apple_plugins_aggregator attr runner_provided_plugins STRING_LIST default=[]
 @rules_flutter//flutter:macos.bzl flutter_apple_plugins_aggregator rule
@@ -613,10 +567,6 @@
 @rules_flutter//flutter:macos.bzl flutter_apple_xcframework_import param sdk_dylibs default=[]
 @rules_flutter//flutter:macos.bzl flutter_apple_xcframework_import param sdk_frameworks default=[]
 @rules_flutter//flutter:macos.bzl flutter_apple_xcframework_import param weak_sdk_frameworks default=[]
-@rules_flutter//flutter:macos.bzl flutter_darwin_xcframework_import attr framework_name STRING default=""
-@rules_flutter//flutter:macos.bzl flutter_darwin_xcframework_import attr is_dynamic BOOLEAN default=True
-@rules_flutter//flutter:macos.bzl flutter_darwin_xcframework_import attr xcframework_imports LABEL_LIST mandatory
-@rules_flutter//flutter:macos.bzl flutter_darwin_xcframework_import rule
 @rules_flutter//flutter:macos.bzl flutter_entitlements_merge function
 @rules_flutter//flutter:macos.bzl flutter_entitlements_merge kwarg drop_empty_keys STRING_LIST default=(none)
 @rules_flutter//flutter:macos.bzl flutter_entitlements_merge kwarg mode STRING mandatory
@@ -640,7 +590,7 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_app param entitlements default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_app param info_plist default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_app param menu_xib default=None
-@rules_flutter//flutter:macos.bzl flutter_macos_app param minimum_os_version default="12.0"
+@rules_flutter//flutter:macos.bzl flutter_macos_app param minimum_os_version default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_app param name mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_app param resources default=[]
 @rules_flutter//flutter:macos.bzl flutter_macos_app param runner_deps default=[]
@@ -649,10 +599,6 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_app param srcs default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_app param version default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_engine function
-@rules_flutter//flutter:macos.bzl flutter_macos_engine kwarg * UNREAD `apple_support.platform_constraint_attrs()`
-@rules_flutter//flutter:macos.bzl flutter_macos_engine kwarg framework_name STRING default=""
-@rules_flutter//flutter:macos.bzl flutter_macos_engine kwarg is_dynamic BOOLEAN default=True
-@rules_flutter//flutter:macos.bzl flutter_macos_engine kwarg xcframework_imports LABEL_LIST mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_engine param **kwargs
 @rules_flutter//flutter:macos.bzl flutter_macos_engine param backend default="rules_apple"
 @rules_flutter//flutter:macos.bzl flutter_macos_engine param name mandatory
@@ -662,7 +608,7 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_framework_gen kwarg application LABEL mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_framework_gen kwarg split_debug_kernel BOOLEAN default=False
 @rules_flutter//flutter:macos.bzl flutter_macos_framework_gen param **kwargs
-@rules_flutter//flutter:macos.bzl flutter_macos_framework_gen param minimum_os_version default="12.0"
+@rules_flutter//flutter:macos.bzl flutter_macos_framework_gen param minimum_os_version default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_framework_gen param name mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_info_plist_gen function
 @rules_flutter//flutter:macos.bzl flutter_macos_info_plist_gen param **kwargs
@@ -691,14 +637,6 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_registrant_gen param **kwargs
 @rules_flutter//flutter:macos.bzl flutter_macos_registrant_gen param name mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen function
-@rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen kwarg deps LABEL_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen kwarg includes STRING_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen kwarg platform STRING default="macos"
-@rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen kwarg plugin_defines STRING_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen kwarg sdk_dylibs STRING_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen kwarg sdk_frameworks STRING_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen kwarg srcs LABEL_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen kwarg weak_sdk_frameworks STRING_LIST default=[]
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param **kwargs
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param application default=None
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param backend default="rules_apple"
@@ -707,47 +645,9 @@
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param name mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param registrant mandatory
 @rules_flutter//flutter:macos.bzl flutter_macos_runner_lib_gen param runner_provided_plugins default=[]
-@rules_flutter//flutter:macos.bzl flutter_xtool_bundle_version attr build_label_pattern STRING default=""
-@rules_flutter//flutter:macos.bzl flutter_xtool_bundle_version attr build_version STRING mandatory
-@rules_flutter//flutter:macos.bzl flutter_xtool_bundle_version attr capture_groups STRING_DICT default={}
-@rules_flutter//flutter:macos.bzl flutter_xtool_bundle_version attr fallback_build_label STRING default=""
-@rules_flutter//flutter:macos.bzl flutter_xtool_bundle_version attr short_version_string STRING default=""
-@rules_flutter//flutter:macos.bzl flutter_xtool_bundle_version rule
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr additional_contents LABEL_STRING_DICT default={}
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr app_icons LABEL_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr app_name STRING default=""
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr build_version STRING default=""
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr bundle_id STRING mandatory
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr certificate LABEL default=None
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr certificate_password STRING default="" [deprecated]
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr certificate_password_env STRING default=""
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr certificate_password_file LABEL default=None
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr defines STRING_DICT default={}
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr deps LABEL_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr entitlements LABEL default=None
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr env STRING_DICT default={}
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr executable LABEL default=None
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr frameworks LABEL_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr infoplists LABEL_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr invalid_version_error STRING default=""
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr menu_xib LABEL default=None
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr minimum_os_version STRING default="12.0"
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr native_libs LABEL_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr plugins LABEL_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr provisioning_profile LABEL default=None
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr registrant LABEL default=None
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr require_sdk BOOLEAN default=False
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr resources LABEL_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr short_version STRING default=""
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr srcs LABEL_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr unsupported_kwargs STRING_LIST default=[]
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr version LABEL default=None
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle attr zsign LABEL default=None
-@rules_flutter//flutter:macos.bzl flutter_xtool_macos_bundle rule
 @rules_flutter//flutter:native_assets.bzl flutter_data_asset attr asset_id STRING mandatory
 @rules_flutter//flutter:native_assets.bzl flutter_data_asset attr file LABEL mandatory
 @rules_flutter//flutter:native_assets.bzl flutter_data_asset rule
-@rules_flutter//flutter:providers.bzl FlutterApplePluginInfo field framework_infos
 @rules_flutter//flutter:providers.bzl FlutterApplePluginInfo field headers
 @rules_flutter//flutter:providers.bzl FlutterApplePluginInfo field module_name
 @rules_flutter//flutter:providers.bzl FlutterApplePluginInfo field modulemap
@@ -773,6 +673,7 @@
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field is_debug [deprecated]
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field kernel_dill
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field linux_plugin_libraries
+@rules_flutter//flutter:providers.bzl FlutterApplicationInfo field minimum_os_version
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field mode
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field native_assets_manifest
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field native_libs
@@ -785,12 +686,6 @@
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field version_file
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo field windows_plugin_libraries
 @rules_flutter//flutter:providers.bzl FlutterApplicationInfo provider
-@rules_flutter//flutter:providers.bzl FlutterDarwinFrameworkInfo field framework_dir
-@rules_flutter//flutter:providers.bzl FlutterDarwinFrameworkInfo field framework_files
-@rules_flutter//flutter:providers.bzl FlutterDarwinFrameworkInfo field framework_name
-@rules_flutter//flutter:providers.bzl FlutterDarwinFrameworkInfo field headers
-@rules_flutter//flutter:providers.bzl FlutterDarwinFrameworkInfo field is_dynamic
-@rules_flutter//flutter:providers.bzl FlutterDarwinFrameworkInfo provider
 @rules_flutter//flutter:providers.bzl FlutterDataAssetInfo field asset_id
 @rules_flutter//flutter:providers.bzl FlutterDataAssetInfo field file
 @rules_flutter//flutter:providers.bzl FlutterDataAssetInfo field name
@@ -854,97 +749,13 @@
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field srcs
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo provider
 @rules_flutter//flutter:providers.bzl resolve_exec_dart function
-@rules_flutter//flutter:providers.bzl resolve_exec_dart param _flutter_sdk_info default=None
 @rules_flutter//flutter:providers.bzl resolve_exec_dart param ctx mandatory
 @rules_flutter//flutter:providers.bzl resolve_exec_dart_vm function
-@rules_flutter//flutter:providers.bzl resolve_exec_dart_vm param _flutter_sdk_info default=None
 @rules_flutter//flutter:providers.bzl resolve_exec_dart_vm param ctx mandatory
 @rules_flutter//flutter:providers.bzl resolve_flutter_sdk_info function
 @rules_flutter//flutter:providers.bzl resolve_flutter_sdk_info param ctx mandatory
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr dart_sdk_sha256 STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr engine_base_url STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr engine_revision STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr flutter_constraints STRING_DICT default={}
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr flutter_version STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr host_tools_sha256 STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr local_path STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr module_compiler_dart_version STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr module_compiler_repo STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr module_compiler_revision STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr patch_vm_files LABEL_STRING_DICT default={}
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr patched_sdk_sha256 STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr platform STRING mandatory
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr prebuilt_snapshot_tools STRING_LIST default=[]
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr prebuilt_tools_repo STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr profile_repo_name STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr sysroot_repo_name STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr tools_pin STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts attr user_repository_name STRING default="flutter"
-@rules_flutter//flutter:repositories.bzl flutter_engine_artifacts repository_rule
-@rules_flutter//flutter:repositories.bzl flutter_font_subset_repo attr engine_base_url STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_font_subset_repo attr engine_revision STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_font_subset_repo attr local_path STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_font_subset_repo attr platform STRING mandatory
-@rules_flutter//flutter:repositories.bzl flutter_font_subset_repo attr sha256 STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_font_subset_repo repository_rule
-@rules_flutter//flutter:repositories.bzl flutter_host_tools_release_repo attr engine_base_url STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_host_tools_release_repo attr engine_revision STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_host_tools_release_repo attr local_path STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_host_tools_release_repo attr platform STRING mandatory
-@rules_flutter//flutter:repositories.bzl flutter_host_tools_release_repo attr sha256 STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_host_tools_release_repo repository_rule
-@rules_flutter//flutter:repositories.bzl flutter_material_fonts_repo attr local_path STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_material_fonts_repo attr material_fonts_url STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_material_fonts_repo attr sha256 STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_material_fonts_repo repository_rule
-@rules_flutter//flutter:repositories.bzl flutter_patched_sdk_product_repo attr engine_base_url STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_patched_sdk_product_repo attr engine_revision STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_patched_sdk_product_repo attr local_path STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_patched_sdk_product_repo attr sha256 STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_patched_sdk_product_repo repository_rule
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains function
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param artifact_sha256s default=None
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param darwin_sdk_llvm_tool_repos default=None
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param darwin_sdk_path default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param darwin_sdk_sha256 default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param darwin_sdk_swift_toolchain_path default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param darwin_sdk_url default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param engine_base_url default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param engine_revision default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param flutter_constraints default=None
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param flutter_version default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param local_path default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param material_fonts_url default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param module_compiler_pin default=None
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param name mandatory
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param prebuilt_tools default={}
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param source_sha256 default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param source_strip_prefix default=""
-@rules_flutter//flutter:repositories.bzl flutter_register_toolchains param source_url default=""
-@rules_flutter//flutter:repositories.bzl flutter_sky_engine_repo attr engine_base_url STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_sky_engine_repo attr engine_revision STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_sky_engine_repo attr local_path STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_sky_engine_repo attr sha256 STRING default=""
-@rules_flutter//flutter:repositories.bzl flutter_sky_engine_repo repository_rule
-@rules_flutter//flutter:repositories.bzl resolve_aot_gen_snapshot function
-@rules_flutter//flutter:repositories.bzl resolve_aot_gen_snapshot param host_platform mandatory
-@rules_flutter//flutter:repositories.bzl resolve_aot_gen_snapshot param name mandatory
-@rules_flutter//flutter:repositories.bzl resolve_aot_gen_snapshot param target_platform mandatory
 @rules_flutter//flutter:toolchain.bzl flutter_aot_toolchain attr gen_snapshot LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_aot_toolchain rule
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool attr compile_files LABEL mandatory
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool attr dart LABEL mandatory
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool attr macho BOOLEAN default=False
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool attr prebuilt LABEL default=None
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool attr sources LABEL mandatory
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool attr version STRING mandatory
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool rule
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool_sources attr framework_shaders LABEL_LIST default=[]
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool_sources attr packages STRING_DICT default={}
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool_sources attr service_worker LABEL default=None
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool_sources attr srcs LABEL_LIST default=[]
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool_sources attr unsupported_version STRING default=""
-@rules_flutter//flutter:toolchain.bzl flutter_assets_tool_sources rule
 @rules_flutter//flutter:toolchain.bzl flutter_desktop_engine_toolchain attr engine_library LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_desktop_engine_toolchain attr linux_sysroot LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_desktop_engine_toolchain rule
@@ -993,24 +804,9 @@
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr vm_isolate_snapshot LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain rule
 @rules_flutter//flutter:toolchain.bzl resolve_exec_dart function
-@rules_flutter//flutter:toolchain.bzl resolve_exec_dart param _flutter_sdk_info default=None
 @rules_flutter//flutter:toolchain.bzl resolve_exec_dart param ctx mandatory
 @rules_flutter//flutter:toolchain.bzl resolve_flutter_sdk_info function
 @rules_flutter//flutter:toolchain.bzl resolve_flutter_sdk_info param ctx mandatory
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_cc_toolchain_config attr sdk_available BOOLEAN default=True
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_cc_toolchain_config attr sdk_path STRING default=""
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_cc_toolchain_config attr target_cpu STRING mandatory
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_cc_toolchain_config attr target_key STRING mandatory
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_cc_toolchain_config attr triple STRING mandatory
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_cc_toolchain_config rule
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_sdk_status attr sdk_available BOOLEAN mandatory
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_sdk_status attr sdk_files LABEL_LIST default=[]
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_sdk_status attr sdk_paths STRING_DICT default={}
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_sdk_status attr swift_bin_dir STRING default=""
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_sdk_status rule
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_sdk_target attr sdk_available BOOLEAN mandatory
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_sdk_target attr srcs LABEL_LIST default=[]
-@rules_flutter//flutter:toolchain.bzl xtool_darwin_sdk_target rule
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field kernel_info
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipe_id
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipes
@@ -1021,9 +817,6 @@
 @rules_flutter//flutter:utils.bzl compile_package_config param ctx mandatory
 @rules_flutter//flutter:utils.bzl compile_package_config param extra_roots default={}
 @rules_flutter//flutter:utils.bzl compile_package_config param packages mandatory
-@rules_flutter//flutter:utils.bzl flutter_aot_gen_snapshot_flags function
-@rules_flutter//flutter:utils.bzl flutter_aot_gen_snapshot_flags param ctx mandatory
-@rules_flutter//flutter:utils.bzl flutter_aot_gen_snapshot_flags param strip mandatory
 @rules_flutter//flutter:utils.bzl flutter_kernel_compile_action function
 @rules_flutter//flutter:utils.bzl flutter_kernel_compile_action param ctx mandatory
 @rules_flutter//flutter:utils.bzl flutter_kernel_compile_action param dills mandatory
@@ -1071,24 +864,10 @@
 @rules_flutter//flutter:utils.bzl flutter_modular_test_kernel param output mandatory
 @rules_flutter//flutter:utils.bzl flutter_modular_test_kernel param test_uri mandatory
 @rules_flutter//flutter:utils.bzl flutter_modular_test_kernel param use_base_dill default=False
-@rules_flutter//flutter:utils.bzl flutter_pub_scc_member_target attr deps LABEL_LIST default=[]
-@rules_flutter//flutter:utils.bzl flutter_pub_scc_member_target attr library LABEL mandatory
-@rules_flutter//flutter:utils.bzl flutter_pub_scc_member_target attr member_info LABEL default=None
-@rules_flutter//flutter:utils.bzl flutter_pub_scc_member_target attr package_name STRING mandatory
-@rules_flutter//flutter:utils.bzl flutter_pub_scc_member_target attr scc_members LABEL_LIST default=[]
-@rules_flutter//flutter:utils.bzl flutter_pub_scc_member_target rule
 @rules_flutter//flutter:utils.bzl flutter_test_bootstrap function
 @rules_flutter//flutter:utils.bzl flutter_test_bootstrap param ctx mandatory
 @rules_flutter//flutter:utils.bzl flutter_test_bootstrap param output mandatory
 @rules_flutter//flutter:utils.bzl flutter_test_bootstrap param test_main_uri mandatory
-@rules_flutter//flutter:utils.bzl pinned_download function
-@rules_flutter//flutter:utils.bzl pinned_download param **kwargs
-@rules_flutter//flutter:utils.bzl pinned_download param ctx mandatory
-@rules_flutter//flutter:utils.bzl pinned_download param sha256 mandatory
-@rules_flutter//flutter:utils.bzl pinned_download_and_extract function
-@rules_flutter//flutter:utils.bzl pinned_download_and_extract param **kwargs
-@rules_flutter//flutter:utils.bzl pinned_download_and_extract param ctx mandatory
-@rules_flutter//flutter:utils.bzl pinned_download_and_extract param sha256 mandatory
 @rules_flutter//flutter:web.bzl flutter_integration_test function
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg asset_transformers LABEL_STRING_DICT default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg build_name STRING default=(none)
@@ -1207,7 +986,6 @@
 
 flag @rules_flutter//flutter/debug_agent:flutter label_flag default=":flutter_unset"
 flag @rules_flutter//flutter/settings:apple_backend string_flag default="rules_apple"
-flag @rules_flutter//flutter/settings:plugins_from_model bool_flag default=False
 flag @rules_flutter//flutter:android_debug_key label_flag default="//flutter/private/android_model:debug_key"
 flag @rules_flutter//flutter:build_name string_flag default=""
 flag @rules_flutter//flutter:build_number string_flag default=""
@@ -1215,6 +993,7 @@ flag @rules_flutter//flutter:desktop_beta_notice bool_flag default=True
 flag @rules_flutter//flutter:extra_dart_defines dart_defines_flag default=[]
 flag @rules_flutter//flutter:profile bool_flag default=False
 flag @rules_flutter//flutter:share_flavour_modules bool_flag default=True
+flag @rules_flutter//flutter:swiftpm_swift_version_check string_flag default="warn"
 flag @rules_flutter//flutter:test_assets label_flag default="//flutter/private:no_test_assets"
 
 # Output groups (by hand): output_group <rule or macro> <group>
