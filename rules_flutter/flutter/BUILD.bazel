@@ -339,6 +339,7 @@ bzl_library(
         "//flutter/private:flutter_web_sdk_repo",
         "//flutter/private:linux_headless_runtime_repo",
         "//flutter/private:local_sdk",
+        "//flutter/private:prebuilt_tools",
         "//flutter/private:pub_lock_sdks",
         "//flutter/private:repo_metadata",
         "//flutter/private:sdk_lines",

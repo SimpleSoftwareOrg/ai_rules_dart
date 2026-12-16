@@ -514,7 +514,8 @@ def declare_dart_sdk_toolchains(
         sdk_root_name = "sdk_root",
         cross_targets = (),
         prebuilt_tools = None,
-        module_compiler_sources = None):
+        module_compiler_sources = None,
+        prebuilt_snapshot_tools = None):
     """Declares SDK filegroups and `dart_toolchain` targets over an extracted Dart SDK.
 
     Args:
@@ -542,6 +543,11 @@ def declare_dart_sdk_toolchains(
             `MODULE_COMPILER_SOURCES` does not list. A row of that table wins:
             this is used only for a version without one. None: an unlisted
             version has no module compiler.
+        prebuilt_snapshot_tools: The AOT snapshot tools the `prebuilt_tools`
+            archive carries (`//dart:prebuilt_tools.bzl`). None means
+            `SNAPSHOT_TOOLS`, which every archive carries; an archive that
+            also carries `OPTIONAL_SNAPSHOT_TOOLS` passes `ALL_SNAPSHOT_TOOLS`.
+            A tool the toolchain does not carry is built from source.
     """
     if prefix and not prefix.endswith("/"):
         prefix = prefix + "/"
@@ -553,7 +559,7 @@ def declare_dart_sdk_toolchains(
     # The module compiler of this SDK, when its version has a pinned source
     # closure: the table's row, else the caller's. Without one the SDK
     # compiles no kernel module, and a rule that needs one says so.
-    prebuilt = prebuilt_tool_labels(prebuilt_tools) if prebuilt_tools else None
+    prebuilt = prebuilt_tool_labels(prebuilt_tools, prebuilt_snapshot_tools) if prebuilt_tools else None
     module_compiler = None
     sources = module_compiler_sources_label(version, module_compiler_sources)
     if sources != None:
