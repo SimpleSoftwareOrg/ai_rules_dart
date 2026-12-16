@@ -185,7 +185,7 @@ Future<BuildResult> buildRealApp(BuildOptions options) async {
     final List<StockFlutterStep> steps = stockFlutterSteps(app, options.host);
     if (steps.isNotEmpty) {
       final String flutter = await _stockFlutter(options);
-      for (final StockFlutterStep step in steps) {
+      for (final step in steps) {
         await runChecked(
           flutter,
           step.arguments,
