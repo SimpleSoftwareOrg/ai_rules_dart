@@ -54,6 +54,10 @@ load(
     "flutter_kernel_sources",
 )
 load(
+    "//flutter/private:flutter_defines_files.bzl",
+    "entry_dart_env",
+)
+load(
     "//flutter/private:flutter_info.bzl",
     "collect_flutter_plugin_deps",
     "flutter_infos_of",
@@ -399,6 +403,7 @@ def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, 
     """
     platform_dill = _integration_test_platform_dill(flutter_sdk_info, aot, mode)
     flags = _integration_test_kernel_flags(ctx, flutter_sdk_info, mode, aot, target_platform)
+    define_flagfiles = [f for f in [entry_dart_env(ctx).flagfile] if f != None] if hasattr(ctx.attr, "dart_defines") else []
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
     flutter_kernel_compile_action(
         ctx,
@@ -420,6 +425,7 @@ def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, 
         flutter_kernel_options(
             aot = aot,
             defines = flags.defines,
+            define_flagfiles = define_flagfiles,
             target = "flutter",
             extra_flags = flags.frontend_flags,
         ),

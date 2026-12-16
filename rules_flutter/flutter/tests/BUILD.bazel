@@ -79,6 +79,7 @@ load(":kernel_manifest_test.bzl", "kernel_manifest_test_suite")
 load(":kernel_target_modular_test.bzl", "kernel_target_modular_test_suite")
 load(":l10n_hub_test.bzl", "l10n_hub_test_suite")
 load(":language_version_test.bzl", "language_version_test_suite")
+load(":linux_integration_modular_test.bzl", "linux_integration_modular_test_suite")
 load(":linux_integration_runner_test.bzl", "linux_integration_runner_test_suite")
 load(":linux_runner_defines_test.bzl", "linux_runner_defines_test_suite")
 load(":linux_sysroot_link_test.bzl", "linux_sysroot_link_test_suite")
@@ -425,6 +426,8 @@ cmake_read_test_suite(name = "cmake_read_test")
 windows_plugin_libs_test_suite(name = "windows_plugin_libs_test")
 
 windows_runner_options_test_suite(name = "windows_runner_options_test")
+
+linux_integration_modular_test_suite(name = "linux_integration_modular_test")
 
 linux_integration_runner_test_suite(name = "linux_integration_runner_test")
 
