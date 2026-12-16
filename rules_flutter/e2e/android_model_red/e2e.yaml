@@ -21,6 +21,34 @@ commands:
         - 'android/app/build.gradle.kts'
         - 'android/app/src/debug/google-services.json (added)'
         - 'bazel run //stale:android_pin'
+  - name: a current pin with files above the app, in another package, passes the check
+    run: bazel build //above:app_pin_check
+  - name: what Gradle and IDEs write into build logic above the app needs no new pin
+    write_files:
+      shared/build-logic/build/classes/java/main/RdfShared.class: "not a source\n"
+      shared/build-logic/.gradle/9.3.1/checksums.lock: "not a source\n"
+    run: bazel build //above:app_pin_check
+  - name: a script above the app that changed after the pin fails the build and names it by its path in the workspace
+    replace_in_files:
+      - path: shared/rdf_shared.gradle
+        from: 'ext.rdfShared = true'
+        to: 'ext.rdfShared = false'
+    run: bazel build //above:app_pin_check
+    expect:
+      non_zero: true
+      output_contains:
+        - '//above:android_model.json is stale'
+        - '  //shared/rdf_shared.gradle'
+        - 'bazel run //above:android_pin'
+  - name: a file added to build logic above the app fails the build and names the folder
+    write_files:
+      shared/build-logic/src/main/java/Added.java: "public final class Added {}\n"
+    run: bazel build //above:app_pin_check
+    expect:
+      non_zero: true
+      output_contains:
+        - '//above:android_model.json is stale'
+        - '//shared/build-logic/ (files added or removed)'
   - name: what the rules do not build is named, project by project
     run: bazel build --nobuild //unsupported:app
     expect:

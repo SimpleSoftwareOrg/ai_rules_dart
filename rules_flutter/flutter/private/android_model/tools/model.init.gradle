@@ -1115,13 +1115,21 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   // itself (gradle_fallback) does not read them, and because a rules version that predates the key
   // ignores it (it would take `absent` in `inputs` for a removed file).
   def optional = new TreeMap()
-  // Files of the build that lie outside the app's folder: not recorded, said at the end.
+  // Files of the build in the Bazel workspace but above the app's folder (a shared buildSrc, a script
+  // or catalog of the repository), by their path in the workspace: the app's package cannot glob them,
+  // so the hub links them and the check reads them there (android_model's extension).
+  def wsInputs = new TreeMap()
+  // Files of the build outside the workspace: not recorded, said at the end.
   def outside = new TreeSet()
   def skipped = { String r -> ['pub:', 'flutter:', 'gradle_home:', 'android_sdk:'].any { r.startsWith(it) } }
+  // A workspace path the pin can record: not the workspace itself, and not in Bazel's convenience
+  // links (`bazel-out/`, `bazel-<name>/`), which point into the output base.
+  def inWorkspace = { String r -> r.startsWith('ws:') && r.length() > 3 && !r.substring(3).startsWith('bazel-') }
   def addInput = { File f ->
     if (f == null || !f.exists() || !f.isFile()) return
     def r = rdfRel(f, roots)
     if (r.startsWith('app:')) inputs[r.substring(4)] = rdfSha256(f)
+    else if (inWorkspace(r)) wsInputs[r.substring(3)] = rdfSha256(f)
     else if (!skipped(r)) outside << f.absolutePath
   }
   // Every file of a directory of build logic (buildSrc, an included build), and the list of them
@@ -1130,6 +1138,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   // `build`, `bin` or `out` (Gradle's and IDEs' output), at any depth. The build's globs leave out the
   // same (targets.bzl).
   def dirs = new TreeMap()
+  def wsDirs = new TreeMap()
   def addTree
   addTree = { File dir, String rel, List found ->
     rdfTry({ dir.listFiles() }, []).sort { it.name }.each { f ->
@@ -1140,14 +1149,19 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   }
   def addBuild = { File dir ->
     def r = rdfRel(dir, roots)
-    if (r.startsWith('app:') && r.length() > 4) {
+    def inApp = r.startsWith('app:') && r.length() > 4
+    // A folder above the app that holds the app is no build logic of its own (and far too large).
+    def above = inWorkspace(r) && !(appRoot.absolutePath + '/').startsWith(dir.absolutePath + '/')
+    if (inApp || above) {
       def found = []
       addTree(dir, '', found)
       // Gradle leaves a `buildSrc/.gradle/` behind where there is no buildSrc: no build logic.
       if (!found) return
       def md = MessageDigest.getInstance('SHA-256')
       found.sort().each { md.update((it + '\n').getBytes('UTF-8')) }
-      dirs[r.substring(4)] = md.digest().encodeHex().toString()
+      (inApp ? dirs : wsDirs)[r.substring(inApp ? 4 : 3)] = md.digest().encodeHex().toString()
+    } else if (r.startsWith('ws:')) {
+      println "rdf: warning: the build ${dir.absolutePath}/ holds the app's folder; the pin does not record it, so pin again after its build logic changes"
     } else if (!skipped(r)) outside << dir.absolutePath + '/'
   }
   addInput(rdfTry({ g.settings.settingsScript.resource.file }) ?: rdfTry({ new File(g.startParameter.settingsFile ?: '') }))
@@ -1200,7 +1214,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       // On a file system that ignores case `src/Debug/` is `src/debug/`: a glob of the build is told
       // apart by case, so only the name as it is written on disk is present.
       if (r.startsWith('app:')) optional[r.substring(4)] = rdfExactFile(f, appRoot) ? rdfSha256(f) : 'absent'
-      else if (f.isFile() && !skipped(r)) outside << f.absolutePath
+      // Above the app (a project of the workspace outside it): recorded where it exists.
+      else if (f.isFile()) addInput(f)
     }
   }
   if (rdfAppliedScriptsUnknown.get()) println "rdf: warning: this Gradle does not say which scripts the build applies (`apply from:`); a change of one does not make the pin stale"
@@ -1208,13 +1223,16 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def outsideDirs = outside.findAll { it.endsWith('/') }
   outside.removeAll { f -> outsideDirs.any { it != f && f.startsWith(it) } }
   if (outside) {
-    println "rdf: warning: the build reads files outside the app's folder; the pin does not record them, so a change of one does not make it stale (pin again after one changes):"
+    println "rdf: warning: the build reads files outside the Bazel workspace; the pin does not record them, so a change of one does not make it stale (pin again after one changes):"
     outside.each { println "  ${it}" }
   }
   model.inputs = inputs
   // Only when the build has such files: the pin of an app without them stays as it was.
   if (dirs) model.input_dirs = dirs
   if (optional) model.optional_inputs = optional
+  // Their files are recorded in workspace_inputs as well.
+  if (wsInputs) model.workspace_inputs = wsInputs
+  if (wsDirs) model.workspace_input_dirs = wsDirs
 
   // Of the pub lock, what the Android side depends on: the plugins that have an Android side (the
   // Flutter tool lists them in .flutter-plugins-dependencies, which Flutter's settings plugin reads)

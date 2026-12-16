@@ -257,6 +257,7 @@ def _hub_impl(ctx):
     # under development): the hub links their directories, so that they build like any plugin and
     # an edit there is seen.
     app_dir = ctx.attr.model.package
+    linked = []
     for p in model["projects"].values():
         root, _, rel = p["dir"].partition(":")
         if p["type"] == "application" or root not in ("app", "ws"):
@@ -265,6 +266,25 @@ def _hub_impl(ctx):
             rel = app_dir + "/" + rel
         if not ctx.path("ws/" + rel).exists:
             ctx.symlink(ctx.path(str(ctx.workspace_root) + "/" + rel), "ws/" + rel)
+        linked.append(rel)
+
+    # Files of the build above the app's folder (a shared buildSrc, a script or catalog of the
+    # repository): the app's package cannot glob them, so the hub links them too, and the stale-pin
+    # check reads them here (`pin_workspace_inputs`). A folder is linked whole, so that a file added
+    # to it is seen; one that is gone is not linked, and the check says it was removed.
+    for rel in sorted(model.get("workspace_input_dirs", {}).keys()) + sorted(model.get("workspace_inputs", {}).keys()):
+        if [d for d in linked if rel == d or rel.startswith(d + "/")]:
+            continue
+        inner = [d for d in linked if d.startswith(rel + "/")]
+        if inner:
+            fail("android_model: the pin records %s, build logic above the app, and the project %s inside it; the hub cannot link both. Move the project out of that folder." % (rel, inner[0]))
+        source = ctx.path(str(ctx.workspace_root) + "/" + rel)
+        if not source.exists:
+            continue
+        if source.is_dir and _has_build_files(ctx, str(source)):
+            fail("android_model: %s, build logic above the app that the pin records, holds BUILD files; the hub cannot read it as one folder. Keep Bazel packages out of Gradle's build logic." % rel)
+        ctx.symlink(source, "ws/" + rel)
+        linked.append(rel)
 
     # Plugin projects of the Flutter SDK itself (integration_test): linked from the SDK's packages,
     # which the Flutter toolchain of the build already has. Only an app with such a plugin reads them.
