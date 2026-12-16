@@ -7,6 +7,7 @@ See https://docs.bazel.build/versions/main/skylark/deploying.html#dependencies
 load("//dart:toolchain.bzl", _declare_dart_sdk_toolchains = "declare_dart_sdk_toolchains")
 load("//dart/private:download.bzl", "pinned_download", "pinned_download_and_extract")
 load("//dart/private:module_compiler_repo.bzl", _dart_module_compiler_sources = "dart_module_compiler_sources")
+load("//dart/private:prebuilt_tools.bzl", "ALL_SNAPSHOT_TOOLS")
 load(
     "//dart/private:toolchains_repo.bzl",
     "CROSS_TARGETS",
@@ -105,12 +106,16 @@ declare_dart_sdk_toolchains(
     dart = {dart_bin},
     cross_targets = {cross_targets},
     prebuilt_tools = {prebuilt},
+    prebuilt_snapshot_tools = {prebuilt_snapshot_tools},
 )
 """.format(
         version = repr(version),
         dart_bin = repr(dart_bin),
         cross_targets = repr(cross_targets),
         prebuilt = repr("@" + repository_ctx.attr.prebuilt_tools_repo if repository_ctx.attr.prebuilt_tools_repo else None),
+        # rules_dart's archives come from the release of its table: they
+        # carry every tool of the set.
+        prebuilt_snapshot_tools = repr(ALL_SNAPSHOT_TOOLS),
     )
 
     repository_ctx.file("BUILD.bazel", build_content)

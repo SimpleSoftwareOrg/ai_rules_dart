@@ -35,6 +35,7 @@ load("//flutter/private:flutter_sky_engine_repo.bzl", _flutter_sky_engine_repo =
 load("//flutter/private:flutter_web_sdk_repo.bzl", "flutter_web_sdk_repo")
 load("//flutter/private:linux_headless_runtime_repo.bzl", "linux_headless_runtime_repo")
 load("//flutter/private:local_sdk.bzl", "host_engine_cache_dir", "link_local_dir", "read_local_sdk_version", "resolve_local_sdk_root", "stage_local_dart_sdk", "version_stamp_attrs")
+load("//flutter/private:prebuilt_tools.bzl", "DART_SNAPSHOT_TOOLS", "OPTIONAL_DART_SNAPSHOT_TOOLS")
 load("//flutter/private:pub_lock_sdks.bzl", "version_below_lower_bound")
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
 load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
@@ -263,6 +264,18 @@ def _module_compiler_sources_attr(repository_ctx):
     if not repo:
         return ""
     return '    module_compiler_sources = "@{}//:sources",\n'.format(repo)
+
+def _prebuilt_snapshot_tools_attr(prebuilt_repo):
+    """The `prebuilt_snapshot_tools` line of the BUILD file.
+
+    An archive of this rules_flutter also carries rules_dart's optional AOT
+    snapshot tools (`OPTIONAL_DART_SNAPSHOT_TOOLS`). Empty without an archive,
+    and with a rules_dart that has none: such a rules_dart has no
+    `prebuilt_snapshot_tools` argument either.
+    """
+    if not prebuilt_repo or not OPTIONAL_DART_SNAPSHOT_TOOLS:
+        return ""
+    return "    prebuilt_snapshot_tools = {},\n".format(repr(DART_SNAPSHOT_TOOLS))
 
 def _flutter_engine_artifacts_impl(repository_ctx):
     """Downloads the core Flutter engine host artifacts and debug patched SDK for a given platform."""
@@ -672,6 +685,7 @@ def _write_engine_artifacts_build(
         prebuilt_assets_tool = repr("@%s//:assets_tool" % prebuilt_repo if prebuilt_repo else None),
         const_finder_attr = '    const_finder = ":%s",\n' % CONST_FINDER_FILE if const_finder else "",
         module_compiler_sources_attr = _module_compiler_sources_attr(repository_ctx),
+        prebuilt_snapshot_tools_attr = _prebuilt_snapshot_tools_attr(prebuilt_repo),
         version_stamp_attrs = version_stamp,
     )
     repository_ctx.file("BUILD.bazel", build_content)
@@ -700,7 +714,7 @@ declare_dart_sdk_toolchains(
     prefix = "dart-sdk/",
     sdk_root_name = "dart_sdk_files",
     prebuilt_tools = {prebuilt_tools},
-{module_compiler_sources_attr})
+{module_compiler_sources_attr}{prebuilt_snapshot_tools_attr})
 
 filegroup(
     name = "dart_vm_files",

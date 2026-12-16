@@ -1,7 +1,11 @@
 """Tests for `PREBUILT_TOOLS`, `dart_prebuilt_or_source`, and `analyzer_summary` hub wiring.
 
 Pins that:
-- `PREBUILT_TOOLS` and `SNAPSHOT_TOOLS` include `"analyzer_summary": "aot-snapshot"`;
+- `PREBUILT_TOOLS` includes `"analyzer_summary": "aot-snapshot"`, as an
+  optional snapshot tool (`OPTIONAL_SNAPSHOT_TOOLS`), not one of
+  `SNAPSHOT_TOOLS`: a released rules_flutter requires every `SNAPSHOT_TOOLS`
+  entry in its archives, which have no `analyzer_summary`;
+- `prebuilt_tool_labels` takes it only when the caller says the archive has it;
 - `@rules_dart_tools//:analyzer_summary` resolves via `dart_prebuilt_or_source` to
   the source target when no prebuilt archive is carried, and to the prebuilt
   tool when `DartSdkInfo.prebuilt_tools` provides one;
@@ -20,6 +24,8 @@ load("//dart/private:dart_analyze_aspect.bzl", "dart_analyze")
 load("//dart/private:dart_analyzer_summary.bzl", "dart_analyzer_summary")
 load(
     "//dart/private:prebuilt_tools.bzl",
+    "ALL_SNAPSHOT_TOOLS",
+    "OPTIONAL_SNAPSHOT_TOOLS",
     "PREBUILT_TOOLS",
     "SNAPSHOT_TOOLS",
     "prebuilt_dart_tool",
@@ -35,7 +41,7 @@ _TESTING_ASPECT = util.make_testing_aspect([dart_analyze, dart_analyzer_summary]
 _TOOL_FLAG = str(Label("//dart:analyzer_summary_tool"))
 
 def _prebuilt_tools_table_test_impl(ctx):
-    """Checks `PREBUILT_TOOLS` and `SNAPSHOT_TOOLS` include `analyzer_summary`."""
+    """Checks `analyzer_summary` is a prebuilt tool that an archive may lack."""
     env = unittest.begin(ctx)
     asserts.equals(
         env,
@@ -49,23 +55,42 @@ def _prebuilt_tools_table_test_impl(ctx):
         PREBUILT_TOOLS.get("kernel_link"),
         "PREBUILT_TOOLS must include kernel_link as aot-snapshot",
     )
+    asserts.equals(
+        env,
+        ["compile_wrapper", "import_check", "kernel_link"],
+        SNAPSHOT_TOOLS,
+        "SNAPSHOT_TOOLS is what rules_flutter 0.51.0 requires in its archives: it must not grow",
+    )
     asserts.true(
         env,
-        "analyzer_summary" in SNAPSHOT_TOOLS,
-        "SNAPSHOT_TOOLS must include analyzer_summary",
+        "analyzer_summary" in OPTIONAL_SNAPSHOT_TOOLS,
+        "OPTIONAL_SNAPSHOT_TOOLS must include analyzer_summary",
     )
     asserts.equals(
         env,
         sorted([name for name, mode in PREBUILT_TOOLS.items() if mode == "aot-snapshot"]),
-        SNAPSHOT_TOOLS,
-        "SNAPSHOT_TOOLS must equal sorted aot-snapshot entries in PREBUILT_TOOLS",
+        ALL_SNAPSHOT_TOOLS,
+        "ALL_SNAPSHOT_TOOLS must equal sorted aot-snapshot entries in PREBUILT_TOOLS",
     )
     labels = prebuilt_tool_labels("@fake_archive")
     asserts.equals(
         env,
+        sorted(SNAPSHOT_TOOLS),
+        sorted(labels.tools.keys()),
+        "prebuilt_tool_labels must take only SNAPSHOT_TOOLS from an archive not known to carry more",
+    )
+    labels = prebuilt_tool_labels("@fake_archive", ALL_SNAPSHOT_TOOLS)
+    asserts.equals(
+        env,
         "@fake_archive//:analyzer_summary",
         labels.tools.get("analyzer_summary"),
-        "prebuilt_tool_labels must expose analyzer_summary",
+        "prebuilt_tool_labels must expose analyzer_summary for an archive that carries it",
+    )
+    asserts.equals(
+        env,
+        ALL_SNAPSHOT_TOOLS,
+        sorted(labels.tools.keys()),
+        "prebuilt_tool_labels must take every snapshot tool of an archive that carries them all",
     )
     return unittest.end(env)
 
