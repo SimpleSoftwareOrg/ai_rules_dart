@@ -278,12 +278,12 @@ def _filtered_pod_dependencies(raw_deps, pod_name):
             out.append(dep)
     return out
 
-def _dispatch_statement_attr(assign, content, plugin, podspec_path, collected):
+def _dispatch_statement_attr(assign, content, plugin, podspec_path, collected, top_level = True):
     """Dispatch a recognized podspec attribute assignment to its POD-12 handler; the refusal, or None."""
     attr = assign.attr
     raw_rhs = format_rhs_raw(content, assign.rhs)
     meta = struct(plugin = plugin, path = podspec_path, line = assign.line, attr = attr)
-    if attr == "name" and not assign.scope:
+    if attr == "name" and not assign.scope and top_level:
         parsed_name = parse_string_list_tokens(assign.rhs)
         if parsed_name and len(parsed_name) == 1:
             collected.pod_name["value"] = parsed_name[0]
@@ -399,7 +399,14 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
             else:
                 collected.defines.extend(xcconfig_merge_defines(item.tokens, platform))
         elif _is_scope_active(assign.scope, platform):
-            error = _dispatch_statement_attr(assign, text, plugin, podspec_path, collected)
+            error = _dispatch_statement_attr(
+                assign,
+                text,
+                plugin,
+                podspec_path,
+                collected,
+                top_level = len(block_stack) <= 1,
+            )
             if error:
                 return _refused_podspec(error)
     if block_stack:

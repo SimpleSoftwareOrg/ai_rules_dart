@@ -441,6 +441,30 @@ def _pod_dependencies_test_impl(ctx):
     )
     asserts.equals(env, None, flutter_only.error)
     asserts.equals(env, [], flutter_only.dependencies)
+
+    # `ss.name` inside `s.subspec` must not overwrite root `pod_name` (self-subspec filtering).
+    subspec_named = read_plugin_podspec(
+        """\
+Pod::Spec.new do |s|
+  s.name = 'ActualPod'
+  s.dependency 'Flutter'
+  s.dependency 'ActualPod/Core'
+  s.subspec 'Core' do |ss|
+    ss.name = 'Core'
+    ss.dependency 'ActualPod/Other'
+  end
+  s.subspec 'Other' do |so|
+    so.name = 'Other'
+    so.dependency 'ExternalPod', '~> 1.0'
+  end
+end
+""",
+        "ios/wrapper_plugin.podspec",
+        "wrapper_plugin",
+        "ios",
+    )
+    asserts.equals(env, None, subspec_named.error)
+    asserts.equals(env, ["ExternalPod"], subspec_named.dependencies)
     return unittest.end(env)
 
 _pod_dependencies_test = unittest.make(_pod_dependencies_test_impl)

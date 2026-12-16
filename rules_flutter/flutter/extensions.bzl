@@ -791,7 +791,22 @@ def _create_swiftpm_spokes(hub_name, pub_tag, module_ctx):
         )
     return
 
-def _collect_pub_hub(pub_tag, selected_info, user_overlay_roots, pub_yaml, first_locks):
+def _has_standalone_swiftpm_model(mod, pub_tag):
+    """Whether `mod` declares a root `flutter.swiftpm_model` tag covering `pub_tag.lock`."""
+    if not mod.is_root:
+        return False
+    for tag in mod.tags.swiftpm_model:
+        if tag.lock == None or tag.lock == pub_tag.lock:
+            return True
+    return False
+
+def _collect_pub_hub(
+        pub_tag,
+        selected_info,
+        user_overlay_roots,
+        pub_yaml,
+        first_locks,
+        has_standalone_swiftpm_model = False):
     """Checks one `flutter.pub` tag and classifies its lock for planning.
 
     Returns:
@@ -849,6 +864,7 @@ def _collect_pub_hub(pub_tag, selected_info, user_overlay_roots, pub_yaml, first
         toolchain_info = toolchain_info,
         scope = struct(hosted = hosted, git = git),
         first_lock = _first_lock_message(hub_name, pub_tag.lock, first_locks[str(pub_tag.lock)]) if str(pub_tag.lock) in first_locks else "",
+        has_standalone_swiftpm_model = has_standalone_swiftpm_model,
     )
 
 # How deep pub workspaces nest under a lock's directory, at most, for
@@ -932,7 +948,12 @@ def _hub_swiftpm_own(module_ctx, pub_tag):
 def _flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
     """The attributes every Flutter package repository of the hub shares, plus its own native, cycle and hook ones."""
     pub_tag = hub.pub_tag
-    swiftpm_attrs = pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = True, plugin_name = name)
+    swiftpm_attrs = pub_spoke_swiftpm_attrs(
+        pub_tag,
+        include_ios_native_deps = True,
+        plugin_name = name,
+        has_standalone_swiftpm_model = hub.has_standalone_swiftpm_model,
+    )
     return dict(
         hub_name = hub.hub_name,
         cycle_deps = {dep: graph.sccs.members[dep] for dep in graph.raw[name] if dep in graph.sccs.members},
@@ -984,7 +1005,11 @@ def _scc_member_spec(hub, member, plans, graph):
 def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
     """Creates one `flutter_pub_scc_package` per dependency cycle of the hub."""
     pub_tag = hub.pub_tag
-    swiftpm_attrs = pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = True)
+    swiftpm_attrs = pub_spoke_swiftpm_attrs(
+        pub_tag,
+        include_ios_native_deps = True,
+        has_standalone_swiftpm_model = hub.has_standalone_swiftpm_model,
+    )
     for repo in sorted(graph.sccs.merged.keys()):
         members = graph.sccs.merged[repo]
         for m in members:
@@ -1152,6 +1177,7 @@ def _register_pub_hubs(module_ctx, selected_info, root_overlay_roots, pub_yaml, 
                 hub_overlay_roots(root_overlay_roots, _overlay_roots_of_module(mod), mod.is_root),
                 pub_yaml,
                 first_locks,
+                has_standalone_swiftpm_model = _has_standalone_swiftpm_model(mod, pub_tag),
             ))
     hook_settings = lock_hook_settings(module_ctx, [
         struct(

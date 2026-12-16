@@ -58,8 +58,8 @@ def swiftpm_own_plan(ctx, plugin):
     owned = {}
     for name, target in own["targets"].items():
         target = dict(target)
-        if "path" in target:
-            target["path"] = swiftpm_join_path(root, target["path"])
+        if "path" in target or target.get("resources"):
+            target["path"] = swiftpm_join_path(root, target.get("path", ""))
         targets[name] = target
         if target.get("resources"):
             listed[name] = swiftpm_list_resource_files(ctx, target["path"], target)

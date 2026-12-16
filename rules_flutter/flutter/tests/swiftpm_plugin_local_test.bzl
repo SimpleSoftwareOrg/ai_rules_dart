@@ -794,6 +794,40 @@ def _primary_clang_settings_with_own_resources_test_impl(ctx):
         )
     return unittest.end(env)
 
+def _own_target_without_path_test_impl(ctx):
+    """`swiftpm_own_plan` handles an own target with `resources` and no `path` key."""
+    env = unittest.begin(ctx)
+    manifest = "ios/own_no_path/Resources/PrivacyInfo.xcprivacy"
+    spec = json.encode({
+        "own": {
+            "name": "own_no_path",
+            "products": {},
+            "traits": [],
+            "targets": {
+                "own_no_path": {
+                    "c99name": "own_no_path",
+                    "deps": [],
+                    "kind": "swift",
+                    "resources": [{"path": "Resources/PrivacyInfo.xcprivacy", "rule": "process"}],
+                    "settings": [],
+                    "sources": ["Plugin.swift"],
+                },
+            },
+        },
+        "root": "ios/own_no_path",
+    })
+    own_ctx = struct(
+        attr = struct(swiftpm_own = spec),
+        path = lambda p: struct(exists = str(p) == manifest, is_dir = False, basename = str(p).rsplit("/", 1)[-1], readdir = lambda: []),
+        file = lambda _p, _content: None,
+    )
+    plan = swiftpm_own_plan(own_ctx, "own_no_path")
+    asserts.true(env, plan != None)
+    asserts.equals(env, [manifest], plan.owned)
+    return unittest.end(env)
+
+_own_target_without_path_test = unittest.make(_own_target_without_path_test_impl)
+
 _binary_dependency_refusal_test = unittest.make(_binary_dependency_refusal_test_impl)
 _primary_clang_settings_test = unittest.make(_primary_clang_settings_test_impl)
 _primary_clang_settings_with_own_resources_test = unittest.make(_primary_clang_settings_with_own_resources_test_impl)
@@ -1176,6 +1210,7 @@ def swiftpm_plugin_local_test_suite(name):
         _byname_dependencies_test,
         _primary_clang_settings_test,
         _primary_clang_settings_with_own_resources_test,
+        _own_target_without_path_test,
         _primary_swift_settings_test,
         _local_swift_c_settings_test,
     )
