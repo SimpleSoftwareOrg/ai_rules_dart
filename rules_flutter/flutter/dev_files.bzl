@@ -15,12 +15,14 @@ existing dep edges in the configuration they already have.
 `flutter_dev_files` fills three groups, with only what the stock tool and the
 IDE read:
 
-- `flutter_stock_dev`: per application, its package config, its `pub_packages`
-  entries (when set), its `dart_defines` file, and a JSON file naming them, the
-  package, the Flutter version of the toolchain, the defines the application
-  compiled with (which `flutter_dev` passes to the stock tool as `--dart-define`s),
-  and for a debug application its kernel. Nothing else of the application, so a
-  web session builds no kernel.
+- `flutter_stock_dev`: per application or web bundle (`flutter_web_bundle`,
+  hence `flutter_web_app`), its package config, its `pub_packages` entries
+  (when set), its `dart_defines` file, and a JSON file naming them, the
+  package, the Flutter version of the toolchain, the defines the target
+  compiled with (which `flutter_dev` passes to the stock tool as
+  `--dart-define`s), web template defines and `base_href` for a web bundle,
+  and for a debug application its kernel. Nothing else of the target, so a web
+  session builds no kernel and no web bundle.
 - `flutter_stock_dev_seed`: a debug application's kernel. `flutter_dev` rewrites the kernel's file URIs to the stock tool's and
   starts the stock compiler from it (`--initialize-from-dill`), so the stock
   tool's first compile is incremental instead of the whole program again. The
@@ -47,7 +49,7 @@ as `pub get`'s does (`flutter_lints`, `flutter_test` and their closure).
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "owned_package_records")
-load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterWebInfo")
 load("//flutter/private:flutter_defines_files.bzl", "entry_dart_env")
 
 visibility("public")
@@ -79,7 +81,7 @@ def _generated_dart_srcs(ctx, application):
     ]
 
 FlutterStockDevInfo = provider(
-    doc = "What `flutter_dev` reads about one application: the content of its `.flutter_stock_dev.json`.",
+    doc = "What `flutter_dev` reads about one application or web bundle: the content of its `.flutter_stock_dev.json`.",
     fields = {
         "record": "dict: the JSON's fields (see `_stock_dev_record`).",
     },
@@ -118,53 +120,57 @@ def _write_pub_packages_file(ctx):
     ctx.actions.write(output = out, content = args)
     return out
 
-def _stock_dev_record(ctx, app, env, pub_packages_file):
-    """The fields of the JSON `flutter_dev` reads for one application.
+def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packages_file, is_web = False):
+    """The fields of the JSON `flutter_dev` reads for one application or web bundle.
 
-    `defines` and `definesFile` are the environment the application compiled with (the `-D`s,
+    `defines` and `definesFile` are the environment the target compiled with (the `-D`s,
     after the `dart_defines` file's lines), which `flutter_dev` passes to the stock tool.
     `kernel` and `trackWidgetCreation` describe the debug kernel, for the stock compiler to start
-    from: the file, and whether it tracks widget creation. None outside debug.
-    `main` is the application's entry file, relative to the workspace (`../<repo>/...` in another
+    from: the file, and whether it tracks widget creation. None outside debug or on a web bundle.
+    `main` is the target's entry file, relative to the workspace (`../<repo>/...` in another
     repository), which `flutter_dev` gives the stock tool as its `--target`.
-    `pubPackagesFile` is the JSON-lines file of the application's `pub_packages` entries, or None.
+    `pubPackagesFile` is the JSON-lines file of the target's `pub_packages` entries, or None.
+    `web`, `webDefines`, and `baseHref` describe a web bundle (`flutter_web_bundle`).
     """
     toolchain = ctx.toolchains[_FLUTTER_TOOLCHAIN]
     sdk = getattr(toolchain, "flutter_sdk_info", None) if toolchain else None
     main = getattr(ctx.rule.file, "main", None)
+    base_href = getattr(ctx.rule.attr, "base_href", None)
     record = {
-        "debug": app.is_debug,
+        "debug": is_debug,
         "flutterVersion": sdk.version if sdk else None,
         "label": str(ctx.label),
         "main": main.short_path if main else None,
         "package": getattr(ctx.rule.attr, "package_name", None),
-        "packageConfig": app.package_config.path,
+        "packageConfig": package_config.path,
         "pubPackagesFile": pub_packages_file.path if pub_packages_file else None,
         "kernel": None,
         "trackWidgetCreation": None,
         "defines": list(env.defines),
         "definesFile": env.flagfile.path if env.flagfile else None,
+        "web": is_web,
+        "webDefines": dict(getattr(ctx.rule.attr, "web_defines", None) or {}),
+        "baseHref": base_href if base_href and base_href != "/" else None,
     }
-    if _seeded(app):
-        record["kernel"] = app.kernel_dill.path
+    if _seeded(is_debug, kernel_dill):
+        record["kernel"] = kernel_dill.path
         record["trackWidgetCreation"] = bool(getattr(ctx.rule.attr, "track_widget_creation", False))
     return record
 
-def _seeded(app):
-    return app.is_debug and app.kernel_dill != None
+def _seeded(is_debug, kernel_dill):
+    return is_debug and kernel_dill != None
 
-def _stock_dev_info(target, ctx):
-    """Writes the JSON `flutter_dev` reads for one application; returns the groups' files."""
-    app = target[FlutterApplicationInfo]
+def _stock_dev_info(ctx, is_debug, package_config, kernel_dill, is_web = False):
+    """Writes the JSON `flutter_dev` reads for one application or web bundle; returns the groups' files."""
 
-    # The application's environment (its attributes, as its entry module compiles with them).
+    # The target's environment (its attributes, as its entry module compiles with them).
     env = entry_dart_env(struct(attr = ctx.rule.attr))
     pub_packages_file = _write_pub_packages_file(ctx)
-    record = _stock_dev_record(ctx, app, env, pub_packages_file)
+    record = _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packages_file, is_web = is_web)
     info = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev.json")
     ctx.actions.write(info, json.encode(record))
-    stock = [info, app.package_config] + ([env.flagfile] if env.flagfile else []) + ([pub_packages_file] if pub_packages_file else [])
-    seed = [app.kernel_dill] if _seeded(app) else []
+    stock = [info, package_config] + ([env.flagfile] if env.flagfile else []) + ([pub_packages_file] if pub_packages_file else [])
+    seed = [kernel_dill] if _seeded(is_debug, kernel_dill) else []
     return struct(stock = stock, seed = seed, record = record)
 
 def _forwarded_application(ctx):
@@ -189,23 +195,33 @@ def _flutter_dev_files_aspect_impl(target, ctx):
     seed = []
     providers = []
 
-    # The application itself. A wrapper that passes it on gives the record of the application below it,
-    # whose files reach the groups with the rest below (see `_forwarded_application`).
+    # The application or web bundle itself. A wrapper that passes it on gives the record of the
+    # application below it, whose files reach the groups with the rest below (see
+    # `_forwarded_application`).
+    is_own_app = False
     if FlutterApplicationInfo in target:
         forwarded = _forwarded_application(ctx)
         if forwarded == None:
-            app = _stock_dev_info(target, ctx)
+            is_own_app = True
+            app_info = target[FlutterApplicationInfo]
+            app = _stock_dev_info(ctx, app_info.is_debug, app_info.package_config, app_info.kernel_dill, is_web = False)
             stock.append(depset(app.stock))
             seed.append(depset(app.seed))
             providers.append(FlutterStockDevInfo(record = app.record))
         elif FlutterStockDevInfo in forwarded:
             providers.append(forwarded[FlutterStockDevInfo])
+    elif FlutterWebInfo in target:
+        is_own_app = True
+        web_info = target[FlutterWebInfo]
+        app = _stock_dev_info(ctx, web_info.is_debug, web_info.package_config, None, is_web = True)
+        stock.append(depset(app.stock))
+        providers.append(FlutterStockDevInfo(record = app.record))
 
     # Each generated source with the target that generates it, so the tool can rebuild that
     # target alone. A source two targets list is written twice, with the same content.
     own_generated = _generated_dart_srcs(
         ctx,
-        application = FlutterApplicationInfo in target and _forwarded_application(ctx) == None,
+        application = is_own_app,
     )
     if own_generated:
         generators = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev_generated.json")
@@ -245,7 +261,7 @@ flutter_dev_files = aspect(
     implementation = _flutter_dev_files_aspect_impl,
     attr_aspects = ["*"],
     toolchains = [config_common.toolchain_type(_FLUTTER_TOOLCHAIN, mandatory = False)],
-    doc = """Collects the `flutter_application` outputs `flutter_dev` reads.
+    doc = """Collects the `flutter_application` or `flutter_web_bundle` outputs `flutter_dev` reads.
 
 Applied by `flutter_dev`, not by users:
 

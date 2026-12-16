@@ -7,7 +7,7 @@ the rules' own copy of `flutter run`, `flutter_bazel`; see "Moving from `flutter
 ```sh
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app -d emulator-5554
 bazel run @rules_flutter//tools/flutter_dev -- attach --bazel-target=//:app -d emulator-5554
-bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app_flutter -d chrome
+bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:web -d chrome
 bazel run @rules_flutter//tools/flutter_dev -- ide --bazel-target=//:app
 ```
 
@@ -18,7 +18,7 @@ there. Its own options:
 
 | Option | What it does |
 |---|---|
-| `--bazel-target=<label>` | The app to build: an `.apk`, a desktop bundle, an `.app`/`.ipa`/`.zip`. For the web, any target with the `flutter_application` below it. Required. |
+| `--bazel-target=<label>` | The app to build: an `.apk`, a desktop bundle, an `.app`/`.ipa`/`.zip`. For the web, a `flutter_web_app` / `flutter_web_bundle`, or a target with a `flutter_application` below it. Required. |
 | `--bazel=<path>` | The Bazel executable. Default: `$BAZEL`, then `bazel`. |
 | `--bazel-arg=<arg>` | An extra `bazel build` argument (`--bazel-arg=--config=android`). Repeatable. |
 | `--bazel-flutter=<path>` | The stock `flutter` executable or its SDK root. Default: `$FLUTTER_ROOT`, then `flutter` on `PATH`. |
@@ -42,7 +42,11 @@ there. Its own options:
    configuration. Exclude those paths from your BUILD globs and `.gitignore` them.
 4. Hand over: `flutter run --no-pub --use-application-binary <the build> ...` or
    `flutter attach ...`. On the web, `flutter run -d chrome` compiles and serves the sources
-   itself; Bazel's web output is not used.
+   itself; Bazel's web output is not used. With a `flutter_web_app` or `flutter_web_bundle`
+   target, `flutter_dev` passes its `main` (`--target`), `defines` (`--dart-define`),
+   `web_defines` (`--web-define`), and `base_href` (`--base-href`, when away from `/`). When
+   running a non-web `flutter_application` on a web device in a workspace that also declares a
+   `flutter_web_bundle`, `flutter_dev` warns that the web app's settings are not used.
 
    The stock tool gets the app's `main` as `--target`, relative to the project directory, on
    every platform and for `attach`. Without it the stock tool compiles `lib/main.dart`: at every

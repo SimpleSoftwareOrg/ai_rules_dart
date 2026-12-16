@@ -16,27 +16,30 @@ import 'package:flutter_dev/src/project_files.dart';
 import 'package:flutter_dev/src/seed.dart';
 import 'package:flutter_dev/src/session.dart';
 import 'package:flutter_dev/src/stock_tool.dart';
+import 'package:path/path.dart' as p;
 
 export 'src/options.dart' show Options, UsageException, usage;
 
 /// Runs the tool; returns the exit code.
 ///
 /// [self] is this tool's executable, [environment] its environment, [input] and [output] the
-/// `--machine` client's streams; all default to this process's.
+/// `--machine` client's streams, and [error] its diagnostic stream; all default to this process's.
 Future<int> flutterDev(
   List<String> argv, {
   String? self,
   Map<String, String>? environment,
   Stream<List<int>>? input,
   IOSink? output,
+  StringSink? error,
 }) async {
   self ??= Platform.resolvedExecutable;
   environment ??= Platform.environment;
+  final StringSink err = error ?? stderr;
   try {
     final options = Options.parse(<String>[...shimFlags(self), ...argv]);
     final String? command = options.command;
     if (command == 'run' || command == 'attach' || command == 'ide') {
-      return await _session(options, self, environment, input, output);
+      return await _session(options, self, environment, input, output, err);
     }
     // As an IDE's SDK shim, every other command is the stock tool's.
     if (shimRoot(self) != null) {
@@ -61,10 +64,10 @@ Future<int> flutterDev(
       'unknown command `$command`; flutter_dev runs `run`, `attach` and `ide`.\n\n$usage',
     );
   } on UsageException catch (e) {
-    stderr.writeln('flutter_dev: $e');
+    err.writeln('flutter_dev: $e');
     return 64;
   } on BuildFailure catch (e) {
-    stderr.writeln('flutter_dev: $e');
+    err.writeln('flutter_dev: $e');
     return e.exitCode;
   }
 }
@@ -75,6 +78,7 @@ Future<int> _session(
   Map<String, String> environment,
   Stream<List<int>>? input,
   IOSink? output,
+  StringSink err,
 ) async {
   final String projectDir =
       environment['BUILD_WORKING_DIRECTORY'] ?? Directory.current.path;
@@ -124,6 +128,23 @@ Future<int> _session(
           withDefault: true,
         );
   final app = AppInfo.from(out, target);
+  if (app.isWeb && options.command == 'run' && !options.web) {
+    throw UsageException(
+      '${app.label} is a web app; pass a web device such as -d chrome or -d web-server.',
+    );
+  }
+  if (!app.isWeb && options.command == 'run' && options.web) {
+    final List<String> webTargets = await bazel.webBundleTargets(
+      _queryScope(workspace, projectDir),
+    );
+    if (webTargets.isNotEmpty) {
+      err.writeln(
+        'flutter_dev: warning: $target is not a web app, so the settings of '
+        '${webTargets.join(', ')} (web_defines, base_href, defines, main) are not used; '
+        'pass --bazel-target=${webTargets.first} to run the web app.',
+      );
+    }
+  }
   final ({List<GeneratedSource> sources, Set<String> stockGenerators})
   generated = generatedSources(out, target);
   final bool ownL10n = File('$projectDir/l10n.yaml').existsSync();
@@ -231,10 +252,11 @@ Future<int> _session(
 
   // 3. Hand over: with the app's own defines, the stock compiler starting from the kernel Bazel
   // built when it can.
+  final stockArgs = StockArgs.parse(options.commandArgs);
   final Map<String, String>? appEnvironment = _environment(app);
   final List<String> defines = appEnvironment == null
       ? const <String>[]
-      : _defineArgs(appEnvironment, options);
+      : _defineArgs(appEnvironment, stockArgs);
   final String? seed = _seed(
     options,
     app,
@@ -265,6 +287,15 @@ Future<int> _session(
   if (entry != null && targetOption(options.commandArgs) == null) {
     args.addAll(<String>['--target', entry]);
   }
+  if (options.command == 'run' && options.web && app.isWeb) {
+    final String? baseHref = app.baseHref;
+    if (baseHref != null &&
+        baseHref.isNotEmpty &&
+        baseHref != '/' &&
+        !options.hasOption('--base-href')) {
+      args.add('--base-href=$baseHref');
+    }
+  }
   if (seed != null) args.add('--initialize-from-dill=$seed');
   String? pidFile;
   if (!options.machine && restart && !Platform.isWindows) {
@@ -276,9 +307,11 @@ Future<int> _session(
     final f = File(pidFile);
     if (f.existsSync()) f.deleteSync();
   }
-  args
-    ..addAll(defines)
-    ..addAll(options.commandArgs);
+  args.addAll(defines);
+  if (options.command == 'run' && options.web && app.isWeb) {
+    args.addAll(appWebDefineArgs(app.webDefines, stockArgs));
+  }
+  args.addAll(options.commandArgs);
   return await (options.machine
       ? runMachine(
           tool.executable,
@@ -312,8 +345,7 @@ Map<String, String>? _environment(AppInfo app) {
 }
 
 /// The `--dart-define`s that give the stock tool the app's [environment] (`appDefineArgs`).
-List<String> _defineArgs(Map<String, String> environment, Options options) {
-  final given = StockArgs.parse(options.commandArgs);
+List<String> _defineArgs(Map<String, String> environment, StockArgs given) {
   if (given.definesFromFile &&
       environment.keys.any((String k) => !stockToolDefines.contains(k))) {
     stderr.writeln(
@@ -568,4 +600,14 @@ String _findWorkspace(String from) {
     }
     dir = dir.parent;
   }
+}
+
+String _queryScope(String workspace, String projectDir) {
+  final String realWs = Directory(workspace).resolveSymbolicLinksSync();
+  final String realProject = Directory(projectDir).resolveSymbolicLinksSync();
+  if (p.equals(realWs, realProject) || !p.isWithin(realWs, realProject)) {
+    return '//...';
+  }
+  final String rel = p.split(p.relative(realProject, from: realWs)).join('/');
+  return '//$rel/...';
 }

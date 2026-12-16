@@ -62,6 +62,7 @@ class StockArgs {
   /// Reads [args], the stock arguments after the command.
   factory StockArgs.parse(List<String> args) {
     final defines = <String, String>{};
+    final webDefines = <String, String>{};
     String? flavor;
     bool? track;
     var definesFromFile = false;
@@ -88,9 +89,13 @@ class StockArgs {
           : a.startsWith('-D')
           ? a.substring(2)
           : valueOf('--dart-define') ?? valueOf('--dart-defines');
+      final String? webDefine =
+          valueOf('--web-define') ?? valueOf('--web-defines');
       final String? flavorValue = valueOf('--flavor');
       if (define != null) {
         putDefine(defines, define);
+      } else if (webDefine != null) {
+        putDefine(webDefines, webDefine);
       } else if (flavorValue != null) {
         flavor = flavorValue;
       } else {
@@ -99,12 +104,15 @@ class StockArgs {
       if (a == '-D' ||
           a == '--dart-define' ||
           a == '--dart-defines' ||
+          a == '--web-define' ||
+          a == '--web-defines' ||
           a == '--flavor') {
         i++;
       }
     }
     return StockArgs._(
       defines: defines,
+      webDefines: webDefines,
       flavor: flavor,
       trackWidgetCreation: track,
       definesFromFile: definesFromFile,
@@ -114,6 +122,7 @@ class StockArgs {
 
   StockArgs._({
     required this.defines,
+    required this.webDefines,
     required this.flavor,
     required this.trackWidgetCreation,
     required this.definesFromFile,
@@ -122,6 +131,9 @@ class StockArgs {
 
   /// The `--dart-define`s (`-D`), the last one of a key winning.
   final Map<String, String> defines;
+
+  /// The `--web-define`s, the last one of a key winning.
+  final Map<String, String> webDefines;
 
   /// `--flavor`, or null.
   final String? flavor;
@@ -152,4 +164,18 @@ List<String> appDefineArgs(Map<String, String> environment, StockArgs given) {
           .toList()
         ..sort();
   return <String>[for (final k in keys) '--dart-define=$k=${environment[k]}'];
+}
+
+/// The `--web-define`s that give the stock tool, run with [given], the web bundle's [webDefines]:
+/// one per key, sorted, except the keys [given] already defines, which win.
+List<String> appWebDefineArgs(
+  Map<String, String> webDefines,
+  StockArgs given,
+) {
+  final List<String> keys =
+      webDefines.keys
+          .where((String k) => !given.webDefines.containsKey(k))
+          .toList()
+        ..sort();
+  return <String>[for (final k in keys) '--web-define=$k=${webDefines[k]}'];
 }
