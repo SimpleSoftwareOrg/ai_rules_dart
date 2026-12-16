@@ -365,6 +365,13 @@ def _kernel_module_base_args(ctx, package_config, roots, records, platform, opti
     if getattr(options, "embed_sources", False):
         args.add("--embed-sources")
     args.add_all(options.extra_frontend_flags)
+    env_keys = getattr(options, "env_keys", None)
+    if env_keys != None:
+        args.add("--check-env-keys")
+        args.add_all(env_keys, before_each = "--env-key")
+        target_label = getattr(options, "target_label", "")
+        if target_label:
+            args.add("--target-label", target_label)
     return args
 
 def _kernel_module_source_args(args, module, excluded, unused_inputs_list, options):
@@ -921,7 +928,7 @@ def _with_version_defines(env, version_defines):
     """
     return struct(defines = env.defines, flagfile = env.flagfile, more_flagfiles = [version_defines] if version_defines != None else [])
 
-def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None, sdk_defines = [], unused_inputs = True, embed_sources = False):
+def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None, sdk_defines = [], unused_inputs = True, embed_sources = False, env_keys = None, target_label = ""):
     """The `flutter_kernel_module_action` options of a Flutter-target module compile.
 
     Args:
@@ -935,6 +942,8 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
             toolchain, so they split no sharing.
         unused_inputs: Whether the compile writes an `.unused_inputs` list.
         embed_sources: Whether the module compile embeds source text (`--embed-sources`).
+        env_keys: Checked environment keys (`--env-key`), or None to skip checking.
+        target_label: Label string reported on `--check-env-keys` errors.
 
     Returns:
         The `options` struct for `flutter_kernel_module_action`.
@@ -955,6 +964,8 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         native_assets = native_assets,
         embed_sources = embed_sources,
         unused_inputs = unused_inputs,
+        env_keys = env_keys,
+        target_label = target_label,
     )
 
 def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
@@ -1011,6 +1022,8 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             extra_defines,
             sdk_defines = sdk_defines,
             embed_sources = spec.embed_sources,
+            env_keys = getattr(spec, "env_keys", None),
+            target_label = getattr(spec, "target_label", ""),
         ),
     )
     if koutline_raw != None:
@@ -1027,6 +1040,8 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             extra_defines = tuple(extra_defines),
             sdk_defines = tuple(sdk_defines),
             embed_sources = spec.embed_sources,
+            env_keys = getattr(spec, "env_keys", None),
+            target_label = getattr(spec, "target_label", ""),
             shared = struct(
                 kmod = kmod,
                 koutline = koutline,
@@ -1147,6 +1162,8 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         embed_sources = job.embed_sources,
         dep_library_digests = job.dep_library_digests,
         record_env = job.recipes != None,
+        env_keys = getattr(job, "env_keys", None),
+        target_label = getattr(job, "target_label", ""),
     )
     kmod, koutline, excluded, library_digests, part = _compile_main_kmod(
         ctx = ctx,
@@ -1300,6 +1317,8 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             embed_sources = embed_sources,
             dep_library_digests = dep_library_digests(dep.dep_kernels),
             recipes = dep.recipes,
+            env_keys = None if "*" in getattr(ctx.rule.attr, "env_keys", ["*"]) else tuple(getattr(ctx.rule.attr, "env_keys", ["*"])),
+            target_label = str(target.label),
         ),
     )
 
@@ -1701,6 +1720,8 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
             sdk_defines = list(part.sdk_defines),
             unused_inputs = False,
             embed_sources = getattr(part, "embed_sources", False),
+            env_keys = getattr(part, "env_keys", None),
+            target_label = getattr(part, "target_label", ""),
         ),
     )
     if koutline_raw != None:

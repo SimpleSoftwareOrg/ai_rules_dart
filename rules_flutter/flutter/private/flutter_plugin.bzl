@@ -23,7 +23,7 @@ load("@rules_dart//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "dart_info", "derive_lib_root", "derive_package_name")
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "dart_package_identity", "declare_hooks", "forward_origins", "native_defines_reset", "register_hook_actions")
+load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "READ_ENV_ATTRS", "dart_package_identity", "declare_hooks", "forward_origins", "native_defines_reset", "read_env", "register_hook_actions")
 load("@rules_swift//swift:swift.bzl", "SwiftInfo")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterDataAssetInfo")
 load("//flutter/private:common.bzl", "collect_native_libs")
@@ -465,6 +465,7 @@ def _flutter_plugin_impl(ctx):
 # rule_test_coverage: no-actions
 flutter_plugin = rule(
     implementation = _flutter_plugin_impl,
+    cfg = read_env,
     attrs = {
         "_sky_engine": SKY_ENGINE_ATTR,
         "srcs": attr.label_list(
@@ -583,7 +584,7 @@ flutter_plugin = rule(
             doc = "`PrivacyInfo.xcprivacy` files this plugin contributes to the iOS / macOS app bundle. Apple requires every framework to ship a privacy manifest since iOS 17.4 / macOS 14.4; the App Store submission validator walks the bundle and aggregates them. Propagated through `FlutterInfo.apple_privacy_manifests` and threaded into the platform application bundle's `Resources/<pkg>/PrivacyInfo.xcprivacy` slot. Auto-detected by `flutter_pub_package` from both layouts pub plugins use (`Sources/<pkg>/PrivacyInfo.xcprivacy` and `Sources/<pkg>/Resources/PrivacyInfo.xcprivacy`).",
             allow_files = [".xcprivacy"],
         ),
-    } | BUILD_HOOK_ATTRS,
+    } | READ_ENV_ATTRS | BUILD_HOOK_ATTRS,
     # The Dart exec tools are the build hook's.
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     fragments = BUILD_HOOK_FRAGMENTS,
