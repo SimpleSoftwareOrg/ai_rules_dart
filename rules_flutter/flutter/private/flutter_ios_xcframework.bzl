@@ -473,7 +473,7 @@ flutter_ios_xcframework = rule(
     doc = "Assembles App, Flutter, plugin-registrant and plugin xcframeworks for add-to-app.",
 )
 
-def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_MINIMUM_OS_VERSION, **kwargs):
+def flutter_ios_xcframeworks(name, application = None, minimum_os_version = None, **kwargs):
     """Builds the xcframework set an existing Xcode app links (add-to-app).
 
     See `flutter/ios.bzl` for the public documentation of every argument.
@@ -481,15 +481,17 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_
     Args:
         name: Target name; its files are the xcframework set.
         application: A `flutter_application` target (required).
-        minimum_os_version: Minimum iOS deployment target.
+        minimum_os_version: Minimum iOS deployment target. Defaults to
+            `IOS_MINIMUM_OS_VERSION`.
         **kwargs: Common target attributes (e.g. `visibility`, `tags`,
             `target_compatible_with`).
     """
+    effective_minimum_os_version = minimum_os_version or IOS_MINIMUM_OS_VERSION
     validate_xcframework_application(application)
     validate_minimum_os_version(
         "flutter_ios_xcframeworks",
         name,
-        minimum_os_version,
+        effective_minimum_os_version,
         IOS_MINIMUM_OS_VERSION,
         "iOS",
     )
@@ -507,7 +509,7 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_
         _flutter_ios_framework_rule(
             name = "__%s_%s" % (name, suffix),
             application = application,
-            minimum_os_version = minimum_os_version,
+            minimum_os_version = minimum_os_version or "",
             allow_simulator_aot = platform == "simulator",
             tags = internal_tags,
             visibility = ["//visibility:private"],
@@ -568,7 +570,7 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_
             ),
             "//conditions:default": Label("@flutter_ios_engine//:Flutter_xcframework"),
         }),
-        minimum_os_version = minimum_os_version,
+        minimum_os_version = effective_minimum_os_version,
         tags = tags,
         visibility = visibility,
         target_compatible_with = target_compatible_with,

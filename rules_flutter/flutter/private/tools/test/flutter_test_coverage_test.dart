@@ -795,6 +795,24 @@ int f() {
         ),
         isEmpty,
       );
+      expect(hasEmptyCoverageScope(map, {'app/lib/a.dart'}), isFalse);
+      expect(hasEmptyCoverageScope(map, {'other/lib/z.dart'}), isTrue);
+      expect(hasEmptyCoverageScope(map, {'app/assets/data.txt'}), isTrue);
+      expect(hasEmptyCoverageScope(const {}, null), isTrue);
+      expect(
+        hasEmptyCoverageScope(
+          {'staged/lib/s.dart': 'pkg/lib/s.dart'},
+          {'pkg/lib/s.dart'},
+        ),
+        isFalse,
+      );
+      expect(
+        hasEmptyCoverageScope(
+          {'staged/lib/s.dart': 'pkg/lib/s.dart'},
+          {'other/lib/z.dart'},
+        ),
+        isTrue,
+      );
     });
   });
 
@@ -949,5 +967,19 @@ int f() {
       expect(result.hadRecords, isTrue);
       expect(result.lcov, isEmpty);
     });
+
+    test(
+      'short-circuits collectCoverageResult when Dart manifest matches zero uriMap entries',
+      () async {
+        final CoverageResult result = await collectCoverageResult(
+          Uri.parse('http://127.0.0.1:1/ws'),
+          const [],
+          uriMap: const {'package:app/a.dart': 'app/lib/a.dart'},
+          manifest: const {'other/lib/z.dart'},
+        );
+        expect(result.hadRecords, isTrue);
+        expect(result.lcov, isEmpty);
+      },
+    );
   });
 }

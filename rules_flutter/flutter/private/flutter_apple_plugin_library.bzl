@@ -339,6 +339,7 @@ def _plugin_swift_srcs(spec, swift_files, objc_module_name):
         out = placeholder_file,
         content = placeholder_content,
         tags = spec.internal_tags,
+        visibility = ["//visibility:private"],
         target_compatible_with = spec.target_compatible_with,
     )
     return [":" + placeholder_target]

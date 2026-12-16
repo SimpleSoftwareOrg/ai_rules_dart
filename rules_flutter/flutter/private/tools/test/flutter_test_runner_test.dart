@@ -372,6 +372,70 @@ void main() {
       expect(sourceReportParams, hasLength(1));
       expect(sourceReportParams.single.containsKey('libraryFilters'), isFalse);
     });
+
+    test(
+      'short-circuits VM RPCs when Dart manifest matches zero uriMap entries',
+      () async {
+        final methods = <String>[];
+        vm.onRequest = (method, _) => methods.add(method);
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(
+              vm.httpUri,
+              const [],
+              uriMap: const {'package:app/a.dart': 'app/lib/a.dart'},
+              manifest: const {'other/lib/z.dart'},
+            );
+
+        expect(result.hadRecords, isTrue);
+        expect(result.lcov, isEmpty);
+        expect(methods, isEmpty);
+      },
+    );
+
+    test(
+      'keeps unfiltered VM query for schemelessUnpackaged legacy fallback',
+      () async {
+        const uriMap = {'staged/lib/s.dart': 'pkg/lib/s.dart'};
+        const manifest = {'pkg/lib/s.dart'};
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {
+                'id': 'script-1',
+                'uri': 'file:///sandbox/execroot/_main/staged/lib/s.dart',
+              },
+            ],
+            'ranges': [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [1],
+                  'misses': const <int>[],
+                },
+              },
+            ],
+          },
+        };
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(
+              vm.httpUri,
+              coverage.collectionScopeFromMap(uriMap, manifest),
+              checkIgnoredLines: false,
+              uriMap: uriMap,
+              manifest: manifest,
+            );
+
+        expect(sourceReportParams, hasLength(1));
+        expect(
+          sourceReportParams.single.containsKey('libraryFilters'),
+          isFalse,
+        );
+        expect(result.hadRecords, isTrue);
+        expect(result.lcov, 'SF:pkg/lib/s.dart\nDA:1,1\nend_of_record');
+      },
+    );
   });
 
   group('collectCoverageResult ignore comments', () {

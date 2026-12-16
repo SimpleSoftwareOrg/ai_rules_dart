@@ -129,7 +129,7 @@ flutter_swiftpm_pin = _flutter_swiftpm_pin
 # See docs/ios-pods-from-model.md.
 apple_model = _apple_model
 
-def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_MINIMUM_OS_VERSION, **kwargs):
+def flutter_ios_xcframeworks(name, application = None, minimum_os_version = None, **kwargs):
     """Experimental. Builds the xcframework set an existing Xcode app links (add-to-app).
 
     This is Flutter's documented embedding path: an app that already has an
@@ -177,7 +177,7 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_
             application's transitive native plugins become xcframeworks.
         minimum_os_version: Minimum iOS deployment target written into every
             framework plist (`App.framework` keeps its own from the framework
-            rule).
+            rule). Defaults to `IOS_MINIMUM_OS_VERSION`.
         **kwargs: Common target attributes, for example `visibility`, `tags`
             or `target_compatible_with`. `tags` defaults to `["manual"]`;
             the target is macOS-only by default because the AOT slices need a

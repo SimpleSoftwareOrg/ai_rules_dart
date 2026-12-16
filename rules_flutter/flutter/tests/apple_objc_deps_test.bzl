@@ -39,16 +39,24 @@ def _objc_target_surface_test_impl(ctx):
         "-DSAMPLE_OBJC=1" in ctx.attr.swift_copts,
         "objc_copts must never reach the Swift compile",
     )
+    if ctx.attr.check_placeholder_visibility:
+        asserts.true(
+            env,
+            any([v.endswith("//visibility:private") for v in ctx.attr.placeholder_visibility]),
+            "_%s__swift_placeholder must be private, got: %s" % (ctx.label.name, ctx.attr.placeholder_visibility),
+        )
     return unittest.end(env)
 
 _objc_target_surface_test = unittest.make(
     _objc_target_surface_test_impl,
     attrs = {
+        "check_placeholder_visibility": attr.bool(default = False),
         "expected_objc_copts": attr.string_list(mandatory = True),
         "expected_objc_deps": attr.string_list(mandatory = True),
         "expected_swift_copts": attr.string_list(mandatory = True),
         "objc_copts": attr.string_list(mandatory = True),
         "objc_deps": attr.string_list(mandatory = True),
+        "placeholder_visibility": attr.string_list(default = []),
         "swift_copts": attr.string_list(mandatory = True),
     },
 )
@@ -135,6 +143,8 @@ def apple_objc_deps_test_suite(name):
         expected_objc_copts = ["-fautolink", "-DSAMPLE_SWIFT=1", "-DSAMPLE_OBJC=1"],
         swift_copts = [str(c) for c in swift_rule["copts"]],
         expected_swift_copts = ["-DSAMPLE_SWIFT=1"],
+        check_placeholder_visibility = True,
+        placeholder_visibility = [str(v) for v in after["_" + objc_plugin + "__swift_placeholder"].get("visibility") or []],
     )
 
     # The same dep without objc_copts: the Swift copts are exactly base's, and

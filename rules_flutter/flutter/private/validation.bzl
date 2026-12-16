@@ -598,12 +598,17 @@ def resolve_mismatch_target(package, target_name, app_kind, framework_kind):
     Returns:
         A `(rule_kind, label_string)` pair.
     """
-    if target_name.startswith("__") and target_name.endswith("_app_framework"):
-        bundle_name = target_name.removeprefix("__").removesuffix("_app_framework")
-        kind = app_kind
-    else:
-        bundle_name = target_name
-        kind = framework_kind
+    bundle_name = target_name
+    kind = framework_kind
+    if target_name.startswith("__"):
+        for suffix in ("_device_app_framework", "_sim_arm64_app_framework", "_sim_x64_app_framework"):
+            if target_name.endswith(suffix):
+                bundle_name = target_name.removeprefix("__").removesuffix(suffix)
+                kind = "flutter_ios_xcframeworks"
+                break
+        if kind == framework_kind and target_name.endswith("_app_framework"):
+            bundle_name = target_name.removeprefix("__").removesuffix("_app_framework")
+            kind = app_kind
     label = "//%s:%s" % (package, bundle_name) if package else "//:" + bundle_name
     return kind, label
 

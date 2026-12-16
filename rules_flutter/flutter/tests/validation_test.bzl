@@ -210,6 +210,22 @@ def _min_os_mismatch_target_format_test_impl(ctx):
         direct_warn != None and "flutter_macos_framework //:my_framework:" in direct_warn,
         "unexpected direct warning: %s" % direct_warn,
     )
+
+    for suffix in ("_device_app_framework", "_sim_arm64_app_framework", "_sim_x64_app_framework"):
+        xcf_kind, xcf_label = resolve_mismatch_target(
+            "apps/demo",
+            "__my_xcf" + suffix,
+            "flutter_ios_app",
+            "flutter_ios_framework",
+        )
+        asserts.equals(env, "flutter_ios_xcframeworks", xcf_kind)
+        asserts.equals(env, "//apps/demo:my_xcf", xcf_label)
+        xcf_warn = minimum_os_version_mismatch_warning(xcf_kind, xcf_label, "16.0", "15.4", True)
+        asserts.true(
+            env,
+            xcf_warn != None and "flutter_ios_xcframeworks //apps/demo:my_xcf:" in xcf_warn,
+            "unexpected xcframeworks warning: %s" % xcf_warn,
+        )
     return unittest.end(env)
 
 _t0_test = unittest.make(_accepts_simple_define_test_impl)
