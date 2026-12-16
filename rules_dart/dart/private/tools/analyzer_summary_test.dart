@@ -89,6 +89,14 @@ void main() {
       expect(packageRootUri('.', r'bazel-out\x64', context: windows), '../..');
     });
 
+    test('on Windows, a root no relative path reaches is a file URI', () {
+      // Another drive: `relative` can only return the root absolute.
+      expect(
+        packageRootUri(r'D:\a\_temp\pkg', r'C:\Users\x\cfg', context: windows),
+        'file:///D:/a/_temp/pkg',
+      );
+    });
+
     test('on this platform it is the posix relative path', () {
       expect(packageRootUri('/a/b/c', '/a/b'), 'c');
       expect(packageRootUri('/a', '/a/b'), '..');
