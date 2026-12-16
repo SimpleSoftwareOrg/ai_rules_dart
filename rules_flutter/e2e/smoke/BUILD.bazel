@@ -322,7 +322,7 @@ flutter_library(
 )
 
 # Modular debug kernel smoke target: compiles `//modular_dep` via
-# `flutter_kernel_module_aspect` (registering `DartOutlineStable`) when built
+# `flutter_kernel_module_aspect` (publishing its outline with a symlink action) when built
 # with `-c dbg`. Manual so `//...` skips it; `e2e.yaml` builds it under
 # `--spawn_strategy=sandboxed`.
 flutter_kernel_target(
