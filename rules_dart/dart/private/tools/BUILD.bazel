@@ -415,6 +415,7 @@ dart_binary(
     srcs = [
         "private_home.dart",
         "test_runner_coverage.dart",
+        "test_runner_coverage_vm.dart",
         "test_runner_packages.dart",
         "test_runner_workspace.dart",
     ],
@@ -428,6 +429,7 @@ dart_binary(
     deps = [
         "//dart/runfiles",
         "@ext_pub_deps//:coverage",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
@@ -485,6 +487,7 @@ dart_test(
         "private_home.dart",
         "test_runner.dart",
         "test_runner_coverage.dart",
+        "test_runner_coverage_vm.dart",
         "test_runner_packages.dart",
         "test_runner_workspace.dart",
     ],
@@ -510,6 +513,7 @@ dart_test(
         "//dart/runfiles",
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
@@ -520,6 +524,7 @@ dart_test(
         "private_home.dart",
         "test_runner.dart",
         "test_runner_coverage.dart",
+        "test_runner_coverage_vm.dart",
         "test_runner_packages.dart",
         "test_runner_workspace.dart",
     ],
@@ -528,17 +533,22 @@ dart_test(
         "//dart/runfiles",
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
 dart_test(
     name = "test_runner_coverage_test",
     size = "small",
-    srcs = ["test_runner_coverage.dart"],
+    srcs = [
+        "test_runner_coverage.dart",
+        "test_runner_coverage_vm.dart",
+    ],
     main = "test_runner_coverage_test.dart",
     deps = [
         "@ext_pub_deps//:coverage",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:vm_service",
     ],
 )
 
