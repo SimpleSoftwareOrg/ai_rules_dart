@@ -74,7 +74,7 @@ themselves: every pod had to be mapped by hand or ignored (#756).
 - If your app uses SwiftPM and you want the Swift packages built for you, pin them with
   `flutter_swiftpm_pin` (`swiftpm_model.json`, see `rules_flutter/docs/swiftpm-user-guide.md`).
 
-Both models (`apple_model.pin` and `swiftpm_model`) are stable and supported on iOS for all of 1.x, and neither is preferred (on Flutter 3.44, iOS uses `apple_model.pin` only for now; see [the support policy](SUPPORT.md)). An app can use both on one hub, as stock Flutter's mixed mode does.
+Both models (`apple_model.pin` and `swiftpm_model`) are stable and supported on iOS for all of 1.x, and neither is preferred (on Flutter 3.44, iOS uses `apple_model.pin` only for now; see [the support policy](SUPPORT.md)). An app can also use both on one hub, as stock Flutter's mixed mode does (hybrid iOS is **beta**; see [the support policy](SUPPORT.md)).
 
 ```starlark
 # before
