@@ -175,6 +175,7 @@ Future<int> _pin(
     jobs: jobs,
     hostInputs: options.multiOption('host-input'),
     hostEnv: options.multiOption('host-env'),
+    appleModelPath: _adjacentAppleModel(out, app.dir),
     log: (line) => _err.writeln('swiftpm_pin: $line'),
   );
   final PinResult result = await pin.run();
@@ -186,4 +187,12 @@ Future<int> _pin(
     _out.writeln('swiftpm_pin: wrote $out; check it in');
   }
   return 0;
+}
+
+String? _adjacentAppleModel(String out, String appDir) {
+  final String besideOut = p.join(p.dirname(out), 'apple_model.json');
+  if (File(besideOut).existsSync()) return besideOut;
+  final String inApp = p.join(appDir, 'apple_model.json');
+  if (File(inApp).existsSync()) return inApp;
+  return null;
 }

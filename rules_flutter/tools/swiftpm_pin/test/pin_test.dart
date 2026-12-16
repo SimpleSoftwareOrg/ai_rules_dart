@@ -464,4 +464,166 @@ void main() {
       expect(withoutPod.err, isNot(contains('skipped iOS plugins')));
     },
   );
+
+  test(
+    'adjacent apple_model.json records http pods in overlap_unchecked and warns',
+    () async {
+      File(p.join(f.app, 'apple_model.json')).writeAsStringSync(
+        jsonEncode({
+          'schema': 1,
+          'pods': {
+            'Flutter': {
+              'source': {'path': 'app:ios/Flutter'},
+            },
+            'GoogleMaps': {
+              'source': {
+                'http': 'https://dl.google.com/dl/cpdc/GoogleMaps-9.4.0.tar.gz',
+                'sha256': 'a' * 64,
+              },
+            },
+            'Google-Maps-iOS-Utils': {
+              'source': {
+                'git':
+                    'https://github.com/googlemaps/google-maps-ios-utils.git',
+                'commit': '0' * 40,
+              },
+            },
+          },
+        }),
+      );
+      final RunResult r = await f.run([]);
+      expect(r.code, 0, reason: r.err);
+      final model =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      expect(model['overlap_unchecked'], ['GoogleMaps']);
+      expect(r.err, contains('WARNING:'));
+      expect(r.err, contains('GoogleMaps'));
+      expect(r.err, isNot(contains('Google-Maps-iOS-Utils')));
+    },
+  );
+
+  test(
+    'adjacent apple_model.json with matching git source fails early',
+    () async {
+      File(p.join(f.app, 'apple_model.json')).writeAsStringSync(
+        jsonEncode({
+          'schema': 1,
+          'pods': {
+            'LibAPod': {
+              'source': {
+                'git': 'https://GITHUB.COM/example/LibA',
+                'commit': '0' * 40,
+              },
+            },
+          },
+        }),
+      );
+      final RunResult r = await f.run([]);
+      expect(r.code, 1);
+      expect(r.err, contains('one SDK is linked through both models'));
+      expect(r.err, contains('pod `LibAPod`'));
+      expect(r.err, contains('package `liba`'));
+      expect(File(f.model).existsSync(), isFalse);
+    },
+  );
+
+  test(
+    'populates sdk_aliases for known packages and catches sdk_aliases overlap early',
+    () async {
+      final data = Directory(p.join(f.root.path, 'data'))
+        ..createSync(recursive: true);
+      for (final File e in Directory(testdata()).listSync().whereType<File>()) {
+        e.copySync(p.join(data.path, p.basename(e.path)));
+      }
+      // Rename `libb` (`LibB`) to `nanopb` so it matches an entry in `knownSdkAliases`.
+      File(p.join(data.path, 'nanopb.dump.json')).writeAsStringSync(
+        File(p.join(data.path, 'libb.dump.json')).readAsStringSync(),
+      );
+      File(p.join(data.path, 'nanopb.describe.json')).writeAsStringSync(
+        File(p.join(data.path, 'libb.describe.json')).readAsStringSync(),
+      );
+      for (final name in <String>[
+        'deps.json',
+        'liba.dump.json',
+        'nanopb.dump.json',
+        'nanopb.describe.json',
+      ]) {
+        final file = File(p.join(data.path, name));
+        file.writeAsStringSync(
+          file
+              .readAsStringSync()
+              .replaceAll('"libb"', '"nanopb"')
+              .replaceAll('"LibB"', '"nanopb"'),
+        );
+      }
+      File(p.join(f.resolved)).writeAsStringSync(
+        File(
+          p.join(f.resolved),
+        ).readAsStringSync().replaceAll('"libb"', '"nanopb"'),
+      );
+      Directory(
+        p.join(f.checkouts, 'nanopb'),
+      ).createSync(recursive: true);
+      File(
+        p.join(f.checkouts, 'nanopb/Package.swift'),
+      ).writeAsStringSync('// nanopb\n');
+      File(p.join(data.path, 'deps.json')).writeAsStringSync(
+        File(
+          p.join(data.path, 'deps.json'),
+        ).readAsStringSync().replaceAll('checkouts/LibB', 'checkouts/nanopb'),
+      );
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final Map<String, String> env = f.environment()
+        ..['STUB_DATA'] = data.path;
+      expect(await runWith(f, env, out, err), 0, reason: '$err');
+      final model =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      expect(model['sdk_aliases'], <String, Object?>{
+        'nanopb': <String>['nanopb'],
+      });
+      expect(model['overlap_unchecked'], isEmpty);
+
+      // Adjacent `apple_model.json` with a pod `nanopb` from a different git URL fails via sdk_aliases.
+      File(p.join(f.app, 'apple_model.json')).writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'schema': 1,
+          'pods': <String, Object?>{
+            'nanopb': <String, Object?>{
+              'source': <String, Object?>{
+                'git': 'https://github.com/nanopb/nanopb.git',
+                'commit': '0' * 40,
+              },
+            },
+          },
+        }),
+      );
+      final out2 = StringBuffer();
+      final err2 = StringBuffer();
+      expect(await runWith(f, env, out2, err2), 1);
+      expect('$err2', contains('one SDK is linked through both models'));
+      expect('$err2', contains('pod `nanopb`'));
+      expect('$err2', contains('package `nanopb`'));
+      expect('$err2', contains('sdk_aliases'));
+    },
+  );
+
+  test(
+    'adjacent apple_model.json with malformed or non-object JSON fails with PinException',
+    () async {
+      final appleModel = File(p.join(f.app, 'apple_model.json'));
+      appleModel.writeAsStringSync('{not valid json');
+      final RunResult malformed = await f.run([]);
+      expect(malformed.code, 1);
+      expect(malformed.err, contains('apple_model.json is not JSON'));
+      expect(File(f.model).existsSync(), isFalse);
+
+      appleModel.writeAsStringSync('[]');
+      final RunResult nonObject = await f.run([]);
+      expect(nonObject.code, 1);
+      expect(nonObject.err, contains('apple_model.json is not a JSON object'));
+      expect(File(f.model).existsSync(), isFalse);
+    },
+  );
 }

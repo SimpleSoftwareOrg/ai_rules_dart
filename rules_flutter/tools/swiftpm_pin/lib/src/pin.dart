@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:swiftpm_pin/src/app.dart';
 import 'package:swiftpm_pin/src/check.dart';
 import 'package:swiftpm_pin/src/merge.dart';
+import 'package:swiftpm_pin/src/overlap.dart';
 import 'package:swiftpm_pin/src/swift.dart';
 import 'package:swiftpm_pin/src/util.dart';
 
@@ -40,6 +41,7 @@ class Pin {
     required this.hostInputs,
     required this.hostEnv,
     required this.log,
+    this.appleModelPath,
   });
 
   /// The app.
@@ -65,6 +67,9 @@ class Pin {
 
   /// Where progress goes.
   final void Function(String) log;
+
+  /// Adjacent `apple_model.json`, if present, for hybrid overlap detection.
+  final String? appleModelPath;
 
   /// A digest of the declared host inputs, sorted: file hashes, variable names and values.
   Future<String> _hostKey() async {
@@ -318,6 +323,40 @@ class Pin {
       }
       hostFiles[entry] = hash;
     }
+    final Map<String, List<String>> sdkAliases = sdkAliasesFor(
+      assembled.packages.keys,
+    );
+    var overlapUnchecked = <String>[];
+    if (appleModelPath != null && File(appleModelPath!).existsSync()) {
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(File(appleModelPath!).readAsStringSync());
+      } on FormatException catch (e) {
+        throw PinException('$appleModelPath is not JSON (${e.message})');
+      }
+      if (decoded is! Map<String, Object?>) {
+        throw PinException('$appleModelPath is not a JSON object');
+      }
+      final ({List<String> errors, List<String> unchecked}) overlaps =
+          findOverlaps(
+            packages: assembled.packages,
+            sdkAliases: sdkAliases,
+            appleModel: decoded,
+            appleFile: p.basename(appleModelPath!),
+          );
+      if (overlaps.errors.isNotEmpty) {
+        throw PinException(overlaps.errors.join('\n'));
+      }
+      overlapUnchecked = overlaps.unchecked;
+      if (uncheckedOverlapWarning(
+            overlapUnchecked,
+            appleFile: p.basename(appleModelPath!),
+          )
+          case final String warning) {
+        log(warning);
+      }
+    }
+
     final model = <String, Object?>{
       'schema': modelSchema,
       'toolchain': {'swift': toolVersion, 'manifest_choice': choices},
@@ -332,8 +371,8 @@ class Pin {
       'roots': roots,
       'packages': assembled.packages,
       'plugins': assembled.plugins,
-      'sdk_aliases': <String, Object?>{},
-      'overlap_unchecked': <Object?>[],
+      'sdk_aliases': sdkAliases,
+      'overlap_unchecked': overlapUnchecked,
     };
     final String text = canonicalJson(model);
     _requireNoHostPaths(text, [

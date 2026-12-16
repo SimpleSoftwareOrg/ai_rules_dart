@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_errors")
+load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_check", "mixed_model_errors", "mixed_unchecked_warning")
 load("//flutter/private/swiftpm_model:overlap.bzl", "find_overlaps", "source_key")
 load("//flutter/private/swiftpm_model:split.bzl", "CHECKED_LINES", "check_split", "pinned_flutter_versions", "plugin_model", "stock_uses_cocoapods")
 load("//flutter/private/swiftpm_model:validate.bzl", "locked_plugin_versions", "plugin_version_problems", "validate_model")
@@ -297,6 +297,39 @@ def _mixed_impl(ctx):
 
 _mixed_test = unittest.make(_mixed_impl)
 
+def _mixed_check_impl(ctx):
+    env = unittest.begin(ctx)
+    swiftpm = _firebase()
+    swiftpm_file = "//:swiftpm_model.json"
+    apple_file = "//:apple_model.json"
+
+    # Mixed app matching `e2e/ios_mixed`: `GoogleMaps` is an `http` pod without an alias.
+    apple = {
+        "pods": {
+            "Flutter": {"source": {"path": "app:ios/Flutter"}},
+            "Google-Maps-iOS-Utils": _pod_git("https://github.com/googlemaps/google-maps-ios-utils.git"),
+            "GoogleMaps": {"source": {"http": "https://dl.google.com/dl/cpdc/006c69f02623edc7/GoogleMaps-9.4.0.tar.gz", "sha256": "9" * 64}},
+            "google_maps_flutter_ios": {"source": {"path": "pub:google_maps_flutter_ios"}},
+        },
+        "pub_packages": {"google_maps_flutter_ios": {}},
+        "schema": 1,
+    }
+    res = mixed_model_check(swiftpm, apple, swiftpm_file, apple_file)
+    asserts.equals(env, [], res.errors)
+    asserts.equals(env, ["GoogleMaps"], res.unchecked)
+    warning = mixed_unchecked_warning(res.unchecked, swiftpm_file, apple_file)
+    _has(env, warning, "WARNING:", apple_file, swiftpm_file, "GoogleMaps", "best-effort", "sdk_aliases", "An SDK must come from exactly one model")
+    asserts.equals(env, None, mixed_unchecked_warning([], swiftpm_file, apple_file))
+
+    # An `sdk_aliases` match surfaces an error in `.errors` and drops the pod from `.unchecked`.
+    swiftpm["sdk_aliases"] = {"promises": ["GoogleMaps"]}
+    aliased = mixed_model_check(swiftpm, apple, swiftpm_file, apple_file)
+    _has(env, _only(env, aliased.errors), "pod `GoogleMaps`", "package `promises`", "sdk_aliases", apple_file, swiftpm_file)
+    asserts.equals(env, [], aliased.unchecked)
+    return unittest.end(env)
+
+_mixed_check_test = unittest.make(_mixed_check_impl)
+
 # ---------------------------------------------------------------------------------------------
 # Performance
 
@@ -426,6 +459,7 @@ def swiftpm_model_test_suite(name):
             _source_key_test,
             _split_test,
             _mixed_test,
+            _mixed_check_test,
             _performance_test,
             _plugin_versions_test,
             _locked_versions_test,

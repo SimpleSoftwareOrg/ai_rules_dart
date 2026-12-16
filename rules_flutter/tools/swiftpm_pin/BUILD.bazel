@@ -52,5 +52,6 @@ dart_binary(
     ],
 ) for name in [
     "check_test",
+    "overlap_test",
     "pin_test",
 ]]

@@ -9,7 +9,7 @@
       "flutter_pub:firebase_core/ios/firebase_core/Package.swift": "sha256:3be02e6ca48265a861643b59d6f45cf33ec54241f1a60e2a43b10ba882f482ad"
     }
   },
-  "overlap_unchecked": [],
+  "overlap_unchecked": ["GoogleMaps"],
   "packages": {
     "firebase-ios-sdk": {
       "name": "Firebase",

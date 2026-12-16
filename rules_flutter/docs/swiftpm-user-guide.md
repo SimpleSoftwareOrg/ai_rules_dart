@@ -87,6 +87,22 @@ A plugin with a `Package.swift` for iOS goes to `swiftpm_model.json`; one that h
 stock app can have both. Give the same `swiftpm_model` to `flutter.pub(...)` and to `apple_model.pin(...)`:
 a plugin in the wrong file, or one native library reached through both, then fails the build, through the
 pods extension, with the plugin and the fix: [swiftpm-model.md, "Mixed mode"](swiftpm-model.md#mixed-mode-both-models-in-one-app).
+
+**Rule: an SDK comes from exactly one model.** No link-time duplicate-symbol check exists, so hybrid
+overlap detection is **best-effort** over the pinned models:
+
+- **How overlaps are detected:** `apple_model.pin(swiftpm_model = ...)` (and `swiftpm_pin`, when an
+  adjacent `apple_model.json` is present) compares each pod's normalized `source.git` URL in
+  `apple_model.json` against each package's `source.url` in `swiftpm_model.json`, plus `sdk_aliases`
+  (a map populated by `swiftpm_pin` for known SwiftPM/CocoaPods pairs whose repository URLs differ or
+  where CocoaPods uses an `http` tarball, such as `nanopb`, `leveldb`, `abseil-cpp-binary`, `grpc-binary`,
+  or `ios-maps-sdk`).
+- **Unchecked pods (`overlap_unchecked` and warnings):** pods without a `git` source (for example, an `http`
+  archive like `GoogleMaps`) and without an `sdk_aliases` entry cannot be compared automatically. When
+  `apple_model.json` sits beside the model during `swiftpm_pin`, those uncompared pods are recorded in
+  `overlap_unchecked`, and both `swiftpm_pin` and `apple_model.pin` print a `WARNING:` naming them so
+  you can verify they are not also linked from SwiftPM.
+
 `e2e/ios_mixed` builds such an app (`firebase_core` from packages, `google_maps_flutter_ios` from pods), starts it
 on the simulator and refuses a plugin put in the wrong file. A plugin whose pod has another name than the
 plugin is not caught by that comparison.
