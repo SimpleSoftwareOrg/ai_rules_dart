@@ -215,4 +215,52 @@ void main() {
       expect(long.split(r'\').where((p) => p == 'directory'), hasLength(30));
     });
   });
+
+  group('RecordingDefines and envKeysError', () {
+    test('tracks codeRead separately from target record() calls', () {
+      final defines = RecordingDefines({'A': '1', 'dart.vm.product': 'true'});
+      defines.exempt.add('dart.vm.product');
+      defines.armed = true;
+
+      expect(defines['A'], '1');
+      expect(defines.containsKey('B'), isFalse);
+      // Lowering calls record('dart.vm.product') directly without indexing.
+      expect(defines['dart.vm.product'], 'true');
+      defines.record('dart.vm.product');
+
+      expect(defines.codeRead, {'A', 'B'});
+      expect(defines.read, {'A': '1', 'B': null, 'dart.vm.product': 'true'});
+    });
+
+    test(
+      'envKeysError allows codeRead subset and ignores record-only keys',
+      () {
+        final reads = EnvReads()
+          ..read.addAll({'A': '1', 'dart.vm.product': 'true'})
+          ..codeRead.add('A');
+        expect(envKeysError(reads, {'A'}, targetLabel: '//pkg:lib'), isNull);
+      },
+    );
+
+    test('envKeysError reports undeclared keys and whole-map reads', () {
+      final missing = EnvReads()
+        ..read.addAll({'B': null, 'C': null})
+        ..codeRead.addAll({'C', 'B'});
+      final String? err = envKeysError(missing, {
+        'A',
+      }, targetLabel: '//pkg:lib');
+      expect(
+        err,
+        "module_compiler: //pkg:lib: module read undeclared Dart environment key(s) 'B', 'C' "
+        '(declared env_keys: [A]); add them to env_keys or set env_keys = ["*"].',
+      );
+
+      final allReads = EnvReads()..all = true;
+      expect(
+        envKeysError(allReads, {'A'}, targetLabel: '//pkg:lib'),
+        'module_compiler: //pkg:lib: compiled module read the whole Dart environment, '
+        'but env_keys restricts it to [A]; set env_keys = ["*"].',
+      );
+    });
+  });
 }

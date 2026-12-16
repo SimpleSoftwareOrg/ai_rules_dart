@@ -27,6 +27,7 @@ load(
     _MODULAR_KERNEL_ATTRS = "MODULAR_KERNEL_ATTRS",
     _MODULAR_KERNEL_TOOLCHAINS = "MODULAR_KERNEL_TOOLCHAINS",
     _NATIVE_ASSETS_APP_ATTRS = "NATIVE_ASSETS_APP_ATTRS",
+    _READ_ENV_ATTRS = "READ_ENV_ATTRS",
     _STABLE_SCHEME = "STABLE_SCHEME",
     _add_library_digest_args = "add_library_digest_args",
     _add_module_source_args = "add_module_source_args",
@@ -85,6 +86,7 @@ load(
     _library_module_source = "library_module_source",
     _library_source_uri = "library_source_uri",
     _link_hook_runner_attr = "link_hook_runner_attr",
+    _merge_env_keys = "merge_env_keys",
     _modular_executable_kernel = "modular_executable_kernel",
     _modular_executable_tools = "modular_executable_tools",
     _multi_root_uri = "multi_root_uri",
@@ -96,6 +98,7 @@ load(
     _parse_data_asset_ids = "parse_data_asset_ids",
     _pinned_download = "pinned_download",
     _pinned_download_and_extract = "pinned_download_and_extract",
+    _read_env = "read_env",
     _register_hook_actions = "register_hook_actions",
     _shared_source_scan_needed = "shared_source_scan_needed",
     _stable_entry_path = "stable_entry_path",
@@ -237,6 +240,9 @@ executable_dart_defines = _executable_dart_defines
 executable_defines_settings = _executable_defines_settings
 executable_defines_transition = _executable_defines_transition
 native_defines_reset = _native_defines_reset
+read_env = _read_env
+READ_ENV_ATTRS = _READ_ENV_ATTRS
+merge_env_keys = _merge_env_keys
 
 colocate_packages = _colocate_packages
 colocate_entrypoint = _colocate_entrypoint

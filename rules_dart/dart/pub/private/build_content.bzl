@@ -126,7 +126,8 @@ def make_dart_library_build_content(
         language_version,
         version = "",
         package_files = ["pubspec.yaml", "LICENSE*"],
-        hooks = ""):
+        hooks = "",
+        env_keys = False):
     """Generate the BUILD.bazel content for a single `dart_library` spoke.
 
     The shape — `srcs = glob(["lib/**/*.dart"], allow_empty = True)`, the
@@ -169,6 +170,8 @@ def make_dart_library_build_content(
             unchanged.
         hooks: The package's hook attributes as BUILD text
             (`hook_attrs_block`), or empty for a package without hooks.
+        env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
+            `env_keys = ENV_KEYS` to `dart_library`.
 
     Returns:
         BUILD.bazel content as a string.
@@ -182,11 +185,14 @@ def make_dart_library_build_content(
     if version:
         version_block = '    version = "{}",\n'.format(version)
 
+    env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
+    env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
+
     library = """\
 dart_library(
     name = "{target}",
     srcs = glob(["lib/**/*.dart"], allow_empty = True),
-{deps}{hooks}{version}{package_files}    package_name = "{name}",
+{deps}{hooks}{version}{env_keys}{package_files}    package_name = "{name}",
     resources = glob(
         ["lib/**"],
         exclude = ["lib/**/*.dart"],
@@ -203,13 +209,14 @@ dart_library(
         deps = deps_block,
         hooks = hooks,
         version = version_block,
+        env_keys = env_keys_block,
         package_files = _package_files_block(package_files),
         language_version = language_version,
         visibility = "//visibility:private" if name == "test" else "//visibility:public",
     )
     if name != "test":
-        return _LOAD + "\n" + library + _build_yaml_block(name)
-    return _LOAD + _TEST_RUNNER_LOAD + "\n" + library + "\n" + _TEST_RUNNER_BLOCK + _build_yaml_block(name)
+        return _LOAD + env_keys_load + "\n" + library + _build_yaml_block(name)
+    return _LOAD + _TEST_RUNNER_LOAD + env_keys_load + "\n" + library + "\n" + _TEST_RUNNER_BLOCK + _build_yaml_block(name)
 
 _MEMBER_LOAD = 'load("@rules_dart//dart:defs.bzl", "dart_package_member")\n'
 
@@ -352,7 +359,7 @@ dart_package_member(
         _build_yaml_block(name)
     )
 
-def make_scc_merged_build_content(members, dep_labels, repo_name):
+def make_scc_merged_build_content(members, dep_labels, repo_name, env_keys = False):
     """Generate the root BUILD.bazel content of a merged SCC repository.
 
     One `dart_library` names every member package and the edges leaving the
@@ -369,6 +376,8 @@ def make_scc_merged_build_content(members, dep_labels, repo_name):
         edges leaving the cycle. Empty when the cycle is closed.
       repo_name: The merged repository's own name, for its default-target
         alias.
+      env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
+        `env_keys = ENV_KEYS` to the merged `dart_library`.
 
     Returns:
       BUILD.bazel content as a string.
@@ -403,12 +412,16 @@ alias(
     visibility = ["//visibility:public"],
 )""".format(repo = repo_name))
 
+    env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
+    env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
+
     return (
-        _LOAD + "\n" +
+        _LOAD + env_keys_load + "\n" +
         "dart_library(\n" +
         '    name = "merged",\n' +
         members_block +
         deps_block +
+        env_keys_block +
         ")\n\n" +
         "\n\n".join(aliases) + "\n"
     )

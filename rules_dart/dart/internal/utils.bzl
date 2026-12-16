@@ -20,11 +20,14 @@ load(
     _EXECUTABLE_DEFINES_ATTRS = "EXECUTABLE_DEFINES_ATTRS",
     _EXECUTABLE_DEFINES_FILE_SETTING = "EXECUTABLE_DEFINES_FILE_SETTING",
     _EXECUTABLE_DEFINES_SETTING = "EXECUTABLE_DEFINES_SETTING",
+    _READ_ENV_ATTRS = "READ_ENV_ATTRS",
     _canonical_dart_defines = "canonical_dart_defines",
     _executable_dart_defines = "executable_dart_defines",
     _executable_defines_settings = "executable_defines_settings",
     _executable_defines_transition = "executable_defines_transition",
+    _merge_env_keys = "merge_env_keys",
     _native_defines_reset = "native_defines_reset",
+    _read_env = "read_env",
 )
 load(
     "//dart/private:common.bzl",
@@ -224,6 +227,9 @@ executable_dart_defines = _executable_dart_defines
 executable_defines_settings = _executable_defines_settings
 executable_defines_transition = _executable_defines_transition
 native_defines_reset = _native_defines_reset
+read_env = _read_env
+READ_ENV_ATTRS = _READ_ENV_ATTRS
+merge_env_keys = _merge_env_keys
 
 colocate_packages = _colocate_packages
 colocate_entrypoint = _colocate_entrypoint

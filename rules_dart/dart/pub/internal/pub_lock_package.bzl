@@ -5,6 +5,13 @@
 Internal facade: the implementation lives in `//dart/pub/private:pub_lock_package.bzl`."""
 
 load(
+    "//dart/pub/private:env_scan.bzl",
+    _dep_env_bzl_label = "dep_env_bzl_label",
+    _make_spoke_env_keys_bzl = "make_spoke_env_keys_bzl",
+    _scan_dart_env_keys = "scan_dart_env_keys",
+    _scan_lib_env_keys = "scan_lib_env_keys",
+)
+load(
     "//dart/pub/private:pub_hooks.bzl",
     _HOOK_TAG_ATTRS = "HOOK_TAG_ATTRS",
     _PUB_HOOK_REPO_ATTRS = "PUB_HOOK_REPO_ATTRS",
@@ -38,6 +45,10 @@ lock_hook_settings = _lock_hook_settings
 
 derive_language_version = _derive_language_version
 make_dart_library_build_content = _make_dart_library_build_content
+dep_env_bzl_label = _dep_env_bzl_label
+make_spoke_env_keys_bzl = _make_spoke_env_keys_bzl
+scan_dart_env_keys = _scan_dart_env_keys
+scan_lib_env_keys = _scan_lib_env_keys
 run_pub_archive_scan = _run_pub_archive_scan
 pub_lock_package_sha256_error = _pub_lock_package_sha256_error
 trim_gzip_trailing_nulls = _trim_gzip_trailing_nulls

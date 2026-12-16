@@ -300,6 +300,62 @@ native_defines_reset = transition(
     outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
 )
 
+def _read_env_impl(settings, attr):
+    defines = settings[EXECUTABLE_DEFINES_SETTING]
+    if defines and "*" not in attr.env_keys and str(settings[EXECUTABLE_DEFINES_FILE_SETTING]) == _NO_DEFINES_FILE:
+        allowed = {k: True for k in attr.env_keys}
+        defines = canonical_dart_defines([d for d in defines if d.partition("=")[0] in allowed])
+    return {
+        EXECUTABLE_DEFINES_SETTING: defines,
+        EXECUTABLE_DEFINES_FILE_SETTING: settings[EXECUTABLE_DEFINES_FILE_SETTING],
+    }
+
+# The incoming transition of a library: out of the executable's environment it
+# keeps the keys the library's closure reads, so a library that reads none of an
+# executable's defines is the same configured target for every executable.
+# `env_keys` must hold the keys of every library below it so a program reaches
+# each library in one configuration whichever path leads there. A defines file's
+# keys are unknown at analysis, so with one the configuration stays untrimmed.
+read_env = transition(
+    implementation = _read_env_impl,
+    inputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+    outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
+)
+
+READ_ENV_ATTRS = {
+    "env_keys": attr.string_list(
+        doc = "Dart environment keys (`String.fromEnvironment`, `int.fromEnvironment`, `bool.fromEnvironment`, `bool.hasEnvironment`) that this library and its transitive dependencies read; `\"*\"` (the default) means unknown and keeps every executable define. Generated pub spokes populate this automatically from a static scan of `lib/**/*.dart` closed over their dependencies. When `\"*\"` is omitted, `read_env` trims executable `defines` to only keys listed here, and compilation fails if the module reads any other key.",
+        default = ["*"],
+    ),
+    "_allowlist_function_transition": attr.label(
+        doc = "Function-transition allowlist.",
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
+}
+
+def merge_env_keys(own_keys, dep_key_lists = []):
+    """Returns the sorted union of `own_keys` and each list in `dep_key_lists`, or `["*"]` if any holds `"*"`.
+
+    Args:
+      own_keys: List of environment key strings (or `["*"]`) read by this package.
+      dep_key_lists: List of `env_keys` lists from direct dependencies.
+
+    Returns:
+      `["*"]` if `"*"` appears in `own_keys` or any dependency list, otherwise
+      the sorted deduplicated list of key strings.
+    """
+    merged = {}
+    for key in own_keys:
+        if key == "*":
+            return ["*"]
+        merged[key] = True
+    for dep_keys in dep_key_lists:
+        for key in dep_keys:
+            if key == "*":
+                return ["*"]
+            merged[key] = True
+    return sorted(merged.keys())
+
 _VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
 _IS_EXEC = "//command_line_option:is exec configuration"
 _TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, _VM_PRODUCT_SETTING]
