@@ -1334,16 +1334,13 @@ void main() {
 
       // Spawn two real helper worker processes locking slot1 and slot2.
       final Process worker1 = await _startLockHolder(holder, lock1.path);
-      addTearDown(() async {
-        worker1.kill();
-        await worker1.exitCode;
-      });
+      addTearDown(() => _stopLockHolder(worker1));
       final Process worker2 = await _startLockHolder(holder, lock2.path);
-      addTearDown(worker2.kill);
+      addTearDown(() => _stopLockHolder(worker2));
 
-      // Kill worker2 to simulate a crashed worker leaving stale slot2 behind.
-      worker2.kill();
-      await worker2.exitCode;
+      // Stop worker2 to simulate a crashed worker leaving stale slot2 behind:
+      // it exits without unlocking or deleting anything.
+      await _stopLockHolder(worker2);
 
       // A starting worker opens its first directory in the shared temp root.
       final starter = AnalysisSessions(maxFiles: 100, tempDir: sharedTmp.path);
@@ -1373,8 +1370,7 @@ void main() {
 
       await starterZero.close();
       await starter.close();
-      worker1.kill();
-      await worker1.exitCode;
+      await _stopLockHolder(worker1);
     });
   });
 }
@@ -1634,6 +1630,27 @@ Future<Process> _startLockHolder(String holderScript, String lockPath) async {
       .timeout(const Duration(seconds: 60));
   expect(line, 'held');
   return proc;
+}
+
+/// Ends a [_startLockHolder] process so that its lock is released.
+///
+/// Closing stdin ends the holder's `stdin.drain`, so it exits without
+/// unlocking, as a crashed worker would. Killing is not enough on Windows:
+/// the `dart` launcher runs the script in a `dartvm` child, which
+/// `Process.kill` leaves running with the lock still held.
+Future<void> _stopLockHolder(Process proc) async {
+  try {
+    await proc.stdin.close();
+  } on IOException {
+    // Already exited: its pipe is gone and so is its lock.
+  }
+  await proc.exitCode.timeout(
+    const Duration(seconds: 60),
+    onTimeout: () {
+      proc.kill();
+      return proc.exitCode;
+    },
+  );
 }
 
 /// A library of package `dep` with a getter `o` of [type], from the library
