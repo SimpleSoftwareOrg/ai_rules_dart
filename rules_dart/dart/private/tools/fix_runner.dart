@@ -27,6 +27,15 @@ const _droppedReason = 'not write-back eligible';
 const _packageConfigPath = '.dart_tool/package_config.json';
 
 void main(List<String> rawArgs) {
+  runFix(rawArgs);
+}
+
+/// Runs the `fix_runner` CLI for [rawArgs], optionally overriding [runDartFix]
+/// in tests.
+void runFix(
+  List<String> rawArgs, {
+  ProcessResult Function(String dart, String target)? runDartFix,
+}) {
   // The project may be named by a layout manifest: built here, before
   // anything reads it, and removed once the fixes are written.
   final ({List<String> args, String? project}) laidOut;
@@ -37,26 +46,35 @@ void main(List<String> rawArgs) {
     exit(1);
   }
   try {
-    _fix(laidOut.args);
+    _fix(laidOut.args, runDartFix: runDartFix ?? runDartFixProcess);
   } finally {
     if (laidOut.project case final String project) removeLayout(project);
   }
 }
 
-void _fix(List<String> args) {
+void _fix(
+  List<String> args, {
+  required ProcessResult Function(String dart, String target) runDartFix,
+}) {
   final _FixArgs parsed = _parseFixArgs(args);
 
   final _StagedFix staged = _stageFixProject(parsed);
 
-  final ProcessResult result = _runDartFix(parsed.dart, parsed.scratch);
+  if (staged.writeBack.isNotEmpty) {
+    final String target = fixTargetDirectory(
+      parsed.scratch,
+      staged.writeBack.keys,
+    );
+    final ProcessResult result = runDartFix(parsed.dart, target);
 
-  // Bazel echoes any action output, and this action runs whenever fixes are
-  // asked for: its progress chatter is printed only when it fails. What it
-  // changed is in the manifest.
-  stderr.write(result.stderr);
-  if (result.exitCode != 0) {
-    stdout.write(result.stdout);
-    exit(result.exitCode);
+    // Bazel echoes any action output, and this action runs whenever fixes are
+    // asked for: its progress chatter is printed only when it fails. What it
+    // changed is in the manifest.
+    stderr.write(result.stderr);
+    if (result.exitCode != 0) {
+      stdout.write(result.stdout);
+      exit(result.exitCode);
+    }
   }
 
   _emitFixes(parsed, staged.writeBack, staged.stripped);
@@ -169,10 +187,90 @@ _StagedFix _stageFixProject(_FixArgs parsed) {
   return (writeBack: writeBack, stripped: stripped);
 }
 
-/// Runs `dart fix --apply` over [scratch] with a hermetic home directory.
-ProcessResult _runDartFix(String dart, String scratch) => withPrivateHome(
+/// Returns the narrowest directory under [scratch] holding every staged path
+/// in [eligible] and no other `.dart` file, or [scratch] when none qualifies.
+String fixTargetDirectory(String scratch, Iterable<String> eligible) {
+  final eligibleSet = <String>{};
+  List<String>? commonDir;
+  for (final raw in eligible) {
+    final String normalized = raw.replaceAll(r'\', '/');
+    if (normalized.isEmpty) return scratch;
+    final List<String> segments = normalized.split('/');
+    if (segments.any((s) => s.isEmpty || s == '.' || s == '..')) {
+      return scratch;
+    }
+    // Require at least `src/<subdir>/<file>` so the common directory sits
+    // strictly below `src/`.
+    if (segments.length < 3 || segments[0] != 'src') {
+      return scratch;
+    }
+    eligibleSet.add(normalized);
+    final List<String> dir = segments.sublist(0, segments.length - 1);
+    if (commonDir == null) {
+      commonDir = dir;
+    } else {
+      var shared = 0;
+      while (shared < commonDir.length &&
+          shared < dir.length &&
+          commonDir[shared] == dir[shared]) {
+        shared++;
+      }
+      if (shared < 2) {
+        return scratch;
+      }
+      commonDir = commonDir.sublist(0, shared);
+    }
+  }
+  if (commonDir == null || commonDir.length < 2) {
+    return scratch;
+  }
+
+  final String trimmedScratch = _trimTrailingSeparators(scratch);
+  var candidatePath = trimmedScratch;
+  for (final String segment in commonDir) {
+    candidatePath = _joinPath(candidatePath, segment);
+    if (FileSystemEntity.isLinkSync(candidatePath)) {
+      return scratch;
+    }
+  }
+  final candidateDir = Directory(candidatePath);
+  if (!candidateDir.existsSync()) {
+    return scratch;
+  }
+
+  for (final FileSystemEntity entity in candidateDir.listSync(
+    recursive: true,
+    followLinks: false,
+  )) {
+    if (entity is Link) {
+      if (FileSystemEntity.isDirectorySync(entity.path)) {
+        return scratch;
+      }
+      if (entity.path.endsWith('.dart')) {
+        if (!FileSystemEntity.isFileSync(entity.path)) {
+          return scratch;
+        }
+        final String rel = _relative(trimmedScratch, entity.path);
+        if (!eligibleSet.contains(rel)) {
+          return scratch;
+        }
+      }
+      continue;
+    }
+    if (entity is! File) continue;
+    if (!entity.path.endsWith('.dart')) continue;
+    final String rel = _relative(trimmedScratch, entity.path);
+    if (!eligibleSet.contains(rel)) {
+      return scratch;
+    }
+  }
+  return candidatePath;
+}
+
+/// Runs `dart fix --apply` over [target] with a hermetic home directory.
+ProcessResult runDartFixProcess(String dart, String target) => withPrivateHome(
   'rules_dart_fix_home.',
-  (env) => Process.runSync(dart, ['fix', '--apply', scratch], environment: env),
+  (env) => Process.runSync(dart, ['fix', '--apply', target], environment: env),
 );
 
 /// Copies each changed write-back-eligible file into the fixes directory and
@@ -287,6 +385,29 @@ List<Map<String, String>> _scanDropped(
     }
   }
   return dropped;
+}
+
+/// Removes trailing `/` and `\` separators while preserving root paths.
+String _trimTrailingSeparators(String path) {
+  var trimmed = path;
+  while (trimmed.length > 1 &&
+      !(trimmed.length == 3 && trimmed.codeUnitAt(1) == 0x3a) &&
+      (trimmed.endsWith('/') || trimmed.endsWith(r'\'))) {
+    trimmed = trimmed.substring(0, trimmed.length - 1);
+  }
+  return trimmed;
+}
+
+/// Joins [child] onto [root], matching [root]'s separator style.
+String _joinPath(String root, String child) {
+  final String trimmed = _trimTrailingSeparators(root);
+  if (trimmed.endsWith('/') || trimmed.endsWith(r'\')) {
+    return '$trimmed$child';
+  }
+  final String sep = trimmed.contains(r'\') && !trimmed.contains('/')
+      ? r'\'
+      : (trimmed.contains('/') ? '/' : Platform.pathSeparator);
+  return '$trimmed$sep$child';
 }
 
 /// The part of [path] below [root], in the `/`-separated form the eligible
