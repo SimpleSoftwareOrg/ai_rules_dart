@@ -1507,6 +1507,9 @@ key that signs debug builds; by default the Gradle file's `signingConfigs.debug`
 key" in [docs/android-model.md](docs/android-model.md)), and `page_size_check` (`"warn"`, `"error"` or `"off"`: 64-bit native libraries not ready for
 16 KB memory pages; unset, an error for a release build with targetSdk 35 or higher, see
 [docs/android-model.md](docs/android-model.md#16-kb-memory-pages)).
+For debug builds, `--@rules_flutter//flutter:android_abis=x86_64` narrows the target's ABIs (and
+prunes unselected ABI actions); profile and release builds ignore it. `flutter_dev run` passes the
+connected Android device's ABI automatically.
 The application id, manifests, resources, SDK levels, signing configuration, flavors and plugins are
 the Gradle project's. The version is the application's, as with `flutter build apk --build-name
 --build-number`: a CI sets it with `--@rules_flutter//flutter:build_name` and `build_number`, no new

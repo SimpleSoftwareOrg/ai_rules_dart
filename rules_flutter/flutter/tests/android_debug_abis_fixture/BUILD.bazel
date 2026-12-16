@@ -1,0 +1,116 @@
+load("//flutter:defs.bzl", "flutter_application")
+load("//flutter/tests:android_debug_abis_test.bzl", "android_debug_abis_test_suite")
+load(":fixture.bzl", "declare_android_debug_abis_fixture")
+
+package(default_visibility = ["//flutter/tests:__subpackages__"])
+
+exports_files(["AndroidManifest.xml"])
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "fixture.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+# Stub hub targets in this package (`hub = ":"`) so `android_model_app` can be
+# exercised in analysis tests without an Android SDK.
+genrule(
+    name = "stub_jar",
+    outs = ["stub.jar"],
+    cmd = "touch $@",
+    tags = ["manual"],
+)
+
+genrule(
+    name = "stub_exe",
+    outs = ["stub_exe.sh"],
+    cmd = "echo '#!/bin/sh' > $@ && chmod +x $@",
+    executable = True,
+    tags = ["manual"],
+)
+
+alias(
+    name = "tool",
+    actual = ":stub_exe",
+    tags = ["manual"],
+)
+
+alias(
+    name = "tool_once",
+    actual = ":stub_exe",
+    tags = ["manual"],
+)
+
+alias(
+    name = "aapt2",
+    actual = ":stub_exe",
+    tags = ["manual"],
+)
+
+alias(
+    name = "llvm_strip",
+    actual = ":stub_exe",
+    tags = ["manual"],
+)
+
+alias(
+    name = "llvm_objcopy",
+    actual = ":stub_exe",
+    tags = ["manual"],
+)
+
+alias(
+    name = "android_jar_35",
+    actual = ":stub_jar",
+    tags = ["manual"],
+)
+
+alias(
+    name = "sdk/platforms/35/android.jar",
+    actual = ":stub_jar",
+    tags = ["manual"],
+)
+
+alias(
+    name = "ext_r",
+    actual = ":stub_jar",
+    tags = ["manual"],
+)
+
+alias(
+    name = "boot_35",
+    actual = ":stub_jar",
+    tags = ["manual"],
+)
+
+filegroup(
+    name = "pin_inputs",
+    srcs = [],
+    tags = ["manual"],
+)
+
+filegroup(
+    name = "pin_optional_inputs",
+    srcs = [],
+    tags = ["manual"],
+)
+
+filegroup(
+    name = "pin_workspace_inputs",
+    srcs = [],
+    tags = ["manual"],
+)
+
+flutter_application(
+    name = "flutter_app",
+    package_name = "abis_fixture",
+    main = "lib/main.dart",
+    tags = ["manual"],
+    deps = ["//flutter/tests/registrant_twin_fixture/app"],
+)
+
+declare_android_debug_abis_fixture()
+
+android_debug_abis_test_suite(name = "android_debug_abis_test")
