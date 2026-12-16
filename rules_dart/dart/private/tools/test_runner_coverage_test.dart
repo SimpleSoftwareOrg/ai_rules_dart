@@ -497,6 +497,30 @@ void main() {
     );
   });
 
+  group('CoverageConfig.vmFlags', () {
+    test('includes headless VM service flags that need no SDK snapshots', () {
+      final config = CoverageConfig(
+        output: '/out.dat',
+        uriMapPath: '/map.json',
+        manifestPath: null,
+        generatedPath: null,
+        serviceInfoPath: '/tmp/service_info.json',
+      );
+      expect(
+        config.vmFlags,
+        containsAllInOrder([
+          '--ignore-unrecognized-flags',
+          '--pause-isolates-on-exit',
+          '--enable-vm-service=0',
+          '--branch-coverage',
+          '--disable-experimental-vm-service',
+          '--no-dds',
+          '--write-service-info=/tmp/service_info.json',
+        ]),
+      );
+    });
+  });
+
   group('ignore comments', () {
     test('excludes ignore-line, ignore-start/end, and ignore-file via resolveSource', () {
       final Directory tmp = Directory.systemTemp.createTempSync('cov_unit_');
