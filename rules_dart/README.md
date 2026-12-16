@@ -1477,6 +1477,79 @@ bazel build //:fix --output_groups=+dart_fix_manifest  # what was fixed, and wha
 bazel build //:fix --output_groups=+dart_fix_fixes     # the fixed files themselves
 ```
 
+#### Analysis baseline
+
+`dart_analysis_config` accepts an optional `baseline` file (a **stable**
+attribute) to adopt `dart_analyze` on a repository with existing diagnostics
+and keep counts from growing:
+
+```starlark
+dart_analysis_config(
+    name = "analysis_config",
+    baseline = "analysis_baseline.json",
+    options = [":analysis_options"],
+)
+```
+
+When `baseline` is absent or `{}` (an empty JSON object), every diagnostic fails
+analysis as before. The baseline applies only to `dart_analyze`, not to
+`dart_format`.
+
+The file is JSON mapping workspace-relative file paths to maps from diagnostic
+codes to non-negative integer ceilings:
+
+```json
+{
+  "lib/legacy.dart": {
+    "avoid_print": 2,
+    "prefer_const_declarations": 1
+  },
+  "pkg/analysis_options.yaml": {
+    "parse_error": 1
+  }
+}
+```
+
+Building `dart_analysis_config` validates the baseline (`DartBaselineValidate`)
+and fails immediately—naming the config label, the baseline file, and the
+offending entry—unless every rule holds:
+
+- **Path keys** must be non-empty, normalized workspace-relative POSIX paths (`/`
+  separators, no `\`, no leading `/`, no Windows drive prefix, no empty `//`
+  segments, no `.` or `..` components, and no leading or trailing whitespace).
+- **Diagnostic code keys** must be non-empty without leading or trailing
+  whitespace. Codes compare case-insensitively and are normalized to lowercase,
+  so listing two casings of the same code in one file (such as `AVOID_PRINT`
+  and `avoid_print`) is rejected as a duplicate.
+- **Ceilings** must be non-negative JSON integers (`0`, `1`, ...). Negative
+  numbers, decimals/exponents, strings, booleans, trailing tokens, and duplicate
+  object keys at any nesting level are rejected.
+
+The aspect slices the baseline per target (`DartBaselineSlice`) to only that
+target's own checked files and governing `analysis_options.yaml` paths, so
+editing one target's entry leaves unrelated targets' `DartAnalyze` action keys
+unchanged. During analysis (both summary mode and `analyze_runner` fallback),
+diagnostics across all severities (`error`, `warning`, and `info`) are grouped
+by `(path, code)`:
+
+- When `observed <= ceiling`, each diagnostic in the group is printed with
+  ` - baselined (<observed>/<ceiling>)` and the target passes.
+- When `observed > ceiling`, analysis fails and prints
+  `baseline: <path> <code>: observed <observed>, ceiling <ceiling>`.
+- Any `(path, code)` group omitted from the baseline has ceiling `0` and fails
+  on the first diagnostic. Keyed `error`-severity diagnostics (including
+  `parse_error` in a governing `analysis_options.yaml`) are held to their
+  ceiling, whereas unkeyed diagnostics outside the staged `src/` tree always
+  fail, and a non-zero analyzer exit with no diagnostics fails closed.
+
+`rules_dart` has no automatic baseline generator; keep `analysis_baseline.json`
+checked in so ceiling changes are reviewed. To seed or refresh entries, run
+`bazel test //... --output_groups=+dart_analyze --keep_going` without a baseline
+(or with `{}`), then record the printed workspace-relative paths, lowercase
+diagnostic codes (the trailing token on each diagnostic line, or the
+`observed <N>` counts in `baseline:` lines), and observed counts as integer
+ceilings.
+
 #### Analyzer summaries
 
 `dart_analyze` checks each target against summaries of its dependencies, on by
