@@ -3,5 +3,16 @@ commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 6
+  - name: the version from the flags
+    run: >-
+      bazel test --test_output=errors
+      --@rules_flutter//flutter:build_name=1.4.0
+      --@rules_flutter//flutter:build_number=456
+      //:android_version_flag_test
+      //:android_release_version_flag_test
+      //:android_release_arm64_v8a_version_flag_test
+      //:android_release_x86_64_version_flag_test
+      //:android_release_bundle_version_flag_test
+    min_tests_executed: 5
   - name: the module as an AAR
     run: bazel build -c opt //:module_aar

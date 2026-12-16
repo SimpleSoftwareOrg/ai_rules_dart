@@ -213,9 +213,12 @@ def _fake_android_bundle_app_impl(ctx):
         kernel = ctx.actions.declare_file(ctx.label.name + ".dill")
         ctx.actions.write(kernel, "")
     aot = None
+    version_file = None
     if ctx.attr.with_aot:
         aot = ctx.actions.declare_file(ctx.label.name + "_libapp.so")
         ctx.actions.write(aot, "")
+        version_file = ctx.actions.declare_file(ctx.label.name + ".version.json")
+        ctx.actions.write(version_file, "{}")
     return [
         FlutterApplicationInfo(
             kernel_dill = kernel,
@@ -228,6 +231,7 @@ def _fake_android_bundle_app_impl(ctx):
             is_debug = ctx.attr.with_kernel,
             native_libs = [],
             plugins = [],
+            version_file = version_file,
         ),
     ]
 
@@ -312,6 +316,9 @@ def _android_bundle_debug_actions_test_impl(ctx):
     asserts.true(env, groups.app_flutter_assets.to_list()[0].path.endswith("_fake_bundle_debug_app_assets"), "the assets before the copy")
     asserts.equals(env, ["_fake_bundle_debug_app.dill"], [f.basename for f in groups.debug_kernel_blob.to_list()])
 
+    # An application without a version file: the group is empty.
+    asserts.equals(env, [], groups.version.to_list())
+
     for action in actions:
         _assert_no_host_bin_paths(env, action)
     return analysistest.end(env)
@@ -326,6 +333,9 @@ def _android_bundle_release_actions_test_impl(ctx):
     asserts.false(env, "FlutterNativeLibsJar" in by_mnemonic)
     asserts.false(env, "FlutterAndroidDebugAssets" in by_mnemonic)
     asserts.equals(env, [], ctx.attr.target_under_test[OutputGroupInfo].debug_kernel_blob.to_list())
+
+    # The application's version file, which an app built from the Gradle model writes into its manifests.
+    asserts.equals(env, ["_fake_bundle_release_app.version.json"], [f.basename for f in ctx.attr.target_under_test[OutputGroupInfo].version.to_list()])
     for action in actions:
         _assert_no_host_bin_paths(env, action)
     return analysistest.end(env)

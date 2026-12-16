@@ -87,7 +87,16 @@ def android_apk_test(
         **kwargs
     )
 
-def android_bundle_test(name, app, entries = [], absent_entries = [], signed = True, **kwargs):
+def android_bundle_test(
+        name,
+        app,
+        hub = "@android_model//:",
+        entries = [],
+        absent_entries = [],
+        version_name = None,
+        version_code = None,
+        signed = True,
+        **kwargs):
     """Builds `app`'s app bundle and checks it.
 
     Always checked: the bundle has a `base` module with a manifest, a resource table and dex files,
@@ -96,13 +105,24 @@ def android_bundle_test(name, app, entries = [], absent_entries = [], signed = T
     Args:
       name: test name.
       app: name of the `flutter_android_app` target in this package.
+      hub: label prefix of the pin's repository, for aapt2.
       entries: entries the bundle must hold, for example `base/lib/arm64-v8a/libapp.so`.
       absent_entries: glob patterns no entry may match.
+      version_name: the versionName of the base module's manifest.
+      version_code: the versionCode of the base module's manifest.
       signed: False for a release whose signing configuration is not the debug one.
       **kwargs: common test attributes.
     """
     bundle = ":%s_bundle" % app
+    data = [bundle]
     args = ["--bundle", "$(rootpath %s)" % bundle]
+    if version_name != None or version_code != None:
+        data.append(hub + "aapt2")
+        args += ["--aapt2", "$(rootpath %saapt2)" % hub]
+    if version_name != None:
+        args += ["--version-name", version_name]
+    if version_code != None:
+        args += ["--version-code", str(version_code)]
     for e in entries:
         args += ["--entry", e]
     for e in absent_entries:
@@ -115,7 +135,7 @@ def android_bundle_test(name, app, entries = [], absent_entries = [], signed = T
         main_class = "rules_flutter.android.testing.ApkCheck",
         use_testrunner = False,
         runtime_deps = [Label("//flutter/private/android_model/testing:apk_check")],
-        data = [bundle],
+        data = data,
         args = args,
         **kwargs
     )

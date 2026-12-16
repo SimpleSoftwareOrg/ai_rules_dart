@@ -230,13 +230,20 @@ native-assets manifest, `kernel_blob.bin` and the VM snapshots where they are bu
 they replace), without the `FlutterAndroidDebugAssets` copy and the `RdfZip` part. `//:app_apk` is
 unchanged: its `dart` part is a zip as before.
 
-`versionCode` and `versionName` are the pubspec's (`version: 1.2.3+4`), as in a stock build: where the
-app's Gradle file takes them from Flutter (`flutter.versionCode`, `flutter.versionName`), the pin holds
-a marker and the build reads `pubspec.yaml`, so a version bump needs no new pin. Where the Gradle file
+`versionCode` and `versionName` are the app's build number and build name, as in a stock build: the
+flags `--@rules_flutter//flutter:build_number` and `build_name` (stock's `--build-number` and
+`--build-name`), else `build_number` and `build_name` of the `flutter_application`, else the pubspec's
+`version: 1.2.3+4` (README, "App version"). Where the app's Gradle file takes them from Flutter
+(`flutter.versionCode`, `flutter.versionName`), the pin holds a marker and an action of the build fills
+it in, so neither a version bump nor a CI build number needs a new pin; it fails on a build number that
+is not a whole number from 1 to 2100000000, or, with `split_per_abi`, whose largest per-ABI code
+would be above that. The merged manifest of each APK and of the bundle, the
+manifests of the split APKs and `BuildConfig` all get the same values, and an APK of one ABI
+(`split_per_abi`) gets `1000 * <ABI number>` more. Where the Gradle file
 sets its own values, those are used. A flavor's `versionNameSuffix` is kept. A Gradle file made from an
 older Flutter template reads `flutter.versionCode` and `flutter.versionName` from
 `android/local.properties` itself: for the time of its Gradle run the pin writes the markers there and
-then puts the file's own bytes back, so such an app also gets the pubspec's version (pin it again once
+then puts the file's own bytes back, so such an app also gets the app's version (pin it again once
 if its pin predates this). Each write renames a complete copy over the file, so a pin run stopped at any
 point leaves the file whole, and the next run puts its bytes back. Where the pinned version code still is not the pubspec's although that file
 reads `flutter.versionCode` itself, the pin warns and names the fix, `versionCode = flutter.versionCode`.
@@ -607,7 +614,8 @@ app prints them. An entry that matches no task is printed by the pin.
 entries that must (or must not) be there, which split holds what, the version, and always that no class
 is defined twice, that native libraries are stored uncompressed at 16 KB boundaries, that the APK is
 signed, and that the splits hold what the whole APK holds. `abi = "x86_64"` checks that ABI's APK of
-an app built with `split_per_abi`. `flutter_android_bundle_test` does the same for the app bundle.
+an app built with `split_per_abi`. `flutter_android_bundle_test` does the same for the app bundle,
+with `version_code` and `version_name` read from its manifest.
 
 `flutter_android_sign_test(name, app)` is for an app whose signing configuration is its own: it makes
 a key store in the test, runs `<app>_sign` and `<app>_bundle_sign` with that key in their

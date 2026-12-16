@@ -5,6 +5,7 @@ aapt2, fetched by hash) or comes from the Android SDK (`android.jar`, the NDK's 
 here loads `rules_android`.
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
 
 RdfDexInfo = provider(
@@ -513,8 +514,13 @@ def _rdf_manifest_merge_impl(ctx):
     for k, v in (ctx.attr.placeholders | ctx.attr.placeholder_overrides).items():
         args.add("--placeholder", "%s=%s" % (k, v))
     args.add_all(ctx.attr.merger_features, before_each = "--feature")
+    inputs = [ctx.file.main] + ctx.files.overlays + ctx.files.libs
+    if ctx.file.version:
+        args.add("--version", ctx.file.version)
+        args.add("--version-offset", str(ctx.attr.version_code_offset))
+        inputs.append(ctx.file.version)
     args.add("--out", out)
-    _tool(ctx, args, [ctx.file.main] + ctx.files.overlays + ctx.files.libs, [out], "RdfManifestMerge", "Merging manifests %{label}")
+    _tool(ctx, args, inputs, [out], "RdfManifestMerge", "Merging manifests %{label}")
     return [DefaultInfo(files = depset([out]))]
 
 rdf_manifest_merge = rule(
@@ -530,6 +536,89 @@ rdf_manifest_merge = rule(
         "placeholders": attr.string_dict(doc = "The manifest placeholders of the pin."),
         "properties": attr.string_dict(),
         "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "version": attr.label(allow_single_file = True, doc = "The app's version (`rdf_app_version`): its versionCode and versionName are set."),
+        "version_code_offset": attr.int(doc = "Added to the versionCode of `version`: `1000 * n` for the APK of one ABI."),
+    },
+)
+
+# ---------------------------------------------------------------------------------------------------
+# The app's version, known when the build runs: what the pin says, with Flutter's markers filled in
+# from the application's version file.
+
+def _flag(ctx, name):
+    return getattr(ctx.attr, name)[BuildSettingInfo].value
+
+def _rdf_app_version_impl(ctx):
+    # A literal of the app's Gradle file wins, as in a stock build; say so when a flag is ignored.
+    ignored = []
+    if _flag(ctx, "_build_number_flag") and not ctx.attr.code_from_version:
+        ignored.append("--@rules_flutter//flutter:build_number (the Gradle file sets versionCode %s)" % (ctx.attr.code or "not at all"))
+    if _flag(ctx, "_build_name_flag") and not (ctx.attr.has_name and ctx.attr.name_marker and ctx.attr.name_marker in ctx.attr.name_template):
+        ignored.append("--@rules_flutter//flutter:build_name (the Gradle file sets versionName %s)" % (repr(ctx.attr.name_template) if ctx.attr.has_name else "not at all"))
+    if ignored:
+        # buildifier: disable=print
+        print("%s: the Android app does not take %s" % (ctx.label, " or ".join(ignored)))
+    out = ctx.actions.declare_file(ctx.label.name + ".txt")
+    version_file = ctx.files.version_file[0] if ctx.files.version_file else None
+    if not version_file:
+        version_file = ctx.actions.declare_file(ctx.label.name + ".fallback.json")
+        ctx.actions.write(version_file, ctx.attr.fallback_version)
+    args = _tool_args(ctx, "appversion")
+    args.add("--version-file", version_file)
+    if ctx.attr.code_from_version:
+        args.add("--code-from-version")
+        args.add("--max-offset", str(ctx.attr.max_code_offset))
+    elif ctx.attr.code:
+        args.add("--code", ctx.attr.code)
+    if ctx.attr.has_name:
+        args.add("--name", ctx.attr.name_template)
+        if ctx.attr.name_marker:
+            args.add("--name-marker", ctx.attr.name_marker)
+    args.add("--out", out)
+    _tool(ctx, args, [version_file], [out], "RdfAppVersion", "Android version of %{label}")
+    return [DefaultInfo(files = depset([out]))]
+
+rdf_app_version = rule(
+    doc = """The versionCode and versionName of an app variant: the pinned values, where Flutter's markers
+    are filled in from `version_file` (the flag, the attribute of `flutter_application`, the pubspec),
+    or from `fallback_version` when there is none (a host app without `application`).
+    The action checks that a code from the build number is a whole number from 1 to 2100000000.""",
+    implementation = _rdf_app_version_impl,
+    attrs = {
+        "code": attr.string(doc = "The versionCode the app's Gradle file sets as a literal; empty when it sets none."),
+        "code_from_version": attr.bool(doc = "The versionCode is the build number of `version_file`."),
+        "fallback_version": attr.string(default = "{}", doc = "The version, as `version_file` has it, when `version_file` gives no file."),
+        "has_name": attr.bool(doc = "The variant has a versionName (`name_template`)."),
+        "max_code_offset": attr.int(doc = "The largest offset an APK of the app adds to the versionCode (`1000 * n` with `split_per_abi`), which must stay within Google Play's limit."),
+        "name_marker": attr.string(doc = "The text of `name_template` that the build name of `version_file` replaces."),
+        "name_template": attr.string(doc = "The versionName, with `name_marker` where Flutter's goes."),
+        "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "version_file": attr.label(allow_files = True, doc = "`FlutterApplicationInfo.version_file`, or nothing."),
+        "_build_name_flag": attr.label(default = Label("//flutter:build_name"), providers = [BuildSettingInfo]),
+        "_build_number_flag": attr.label(default = Label("//flutter:build_number"), providers = [BuildSettingInfo]),
+    },
+)
+
+def _rdf_version_text_impl(ctx):
+    template = ctx.actions.declare_file(ctx.label.name + ".in")
+    ctx.actions.write(template, "\n".join(ctx.attr.content))
+    out = ctx.actions.declare_file(ctx.attr.out)
+    args = _tool_args(ctx, "versiontext")
+    args.add("--version", ctx.file.version)
+    args.add("--template", template)
+    args.add("--out", out)
+    _tool(ctx, args, [ctx.file.version, template], [out], "RdfVersionText", "Writing %{label}")
+    return [DefaultInfo(files = depset([out]))]
+
+rdf_version_text = rule(
+    doc = """A text file (as `write_file` writes `content`, one line each) with `@VERSION_CODE@` and
+    `@VERSION_NAME@` (as the body of a Java string literal) replaced by the app's version.""",
+    implementation = _rdf_version_text_impl,
+    attrs = {
+        "content": attr.string_list(),
+        "out": attr.string(mandatory = True),
+        "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "version": attr.label(allow_single_file = True, mandatory = True, doc = "What `rdf_app_version` resolved."),
     },
 )
 

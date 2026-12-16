@@ -39,9 +39,12 @@ import org.objectweb.asm.Opcodes;
 final class Resources {
   /**
    * `manifest --main f --out f --namespace ns --type APPLICATION|LIBRARY [--overlay f] [--lib f]
-   * [--property NAME=value] [--placeholder name=value] [--feature NAME]`
+   * [--property NAME=value] [--placeholder name=value] [--feature NAME] [--version f
+   * --version-offset n]`
    *
    * The merger's own command line cannot set the namespace or a feature, so this calls its API.
+   * `--version` is what `appversion` resolved: its versionCode (plus `--version-offset`, the per-ABI
+   * `1000 * n`) and versionName are set as the VERSION_CODE and VERSION_NAME properties.
    */
   static int manifest(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
@@ -58,12 +61,13 @@ final class Resources {
     }
     for (String p : a.all("--property")) {
       String[] kv = p.split("=", 2);
-      ManifestSystemProperty key = null;
-      for (ManifestSystemProperty k : ManifestSystemProperty.getValues()) {
-        if (k.getName().equalsIgnoreCase(kv[0]) || k.toString().equalsIgnoreCase(kv[0])) key = k;
-      }
-      if (key == null) throw new IllegalArgumentException("unknown manifest property " + kv[0]);
-      inv.setOverride(key, kv[1]);
+      inv.setOverride(systemProperty(kv[0]), kv[1]);
+    }
+    if (a.has("--version")) {
+      AppVersion.Resolved v = AppVersion.read(Paths.get(a.one("--version")));
+      Long code = v.code(Long.parseLong(a.one("--version-offset")));
+      if (code != null) inv.setOverride(systemProperty("VERSION_CODE"), String.valueOf(code));
+      if (v.name != null) inv.setOverride(systemProperty("VERSION_NAME"), v.name);
     }
     List<ManifestMerger2.Invoker.Feature> features = new ArrayList<>();
     for (String f : a.all("--feature")) features.add(ManifestMerger2.Invoker.Feature.valueOf(f));
@@ -77,6 +81,15 @@ final class Resources {
     Files.write(Paths.get(a.one("--out")),
         report.getMergedDocument(MergingReport.MergedManifestKind.MERGED).getBytes(StandardCharsets.UTF_8));
     return 0;
+  }
+
+  private static ManifestSystemProperty systemProperty(String name) {
+    ManifestSystemProperty key = null;
+    for (ManifestSystemProperty k : ManifestSystemProperty.getValues()) {
+      if (k.getName().equalsIgnoreCase(name) || k.toString().equalsIgnoreCase(name)) key = k;
+    }
+    if (key == null) throw new IllegalArgumentException("unknown manifest property " + name);
+    return key;
   }
 
   /**

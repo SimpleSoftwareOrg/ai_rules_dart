@@ -6,6 +6,7 @@ exports_files([
     "Aar.java",
     "AndroidTool.java",
     "Apk.java",
+    "AppVersion.java",
     "Bundle.java",
     "Dexing.java",
     "GradleAar.java",

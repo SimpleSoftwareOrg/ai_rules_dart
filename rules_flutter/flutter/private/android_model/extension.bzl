@@ -332,7 +332,9 @@ def flutter_android_app(name, **kwargs):
 def flutter_android_apk_test(name, **kwargs):
     android_apk_test(name = name, hub = _HUB, **kwargs)
 
-flutter_android_bundle_test = android_bundle_test
+def flutter_android_bundle_test(name, **kwargs):
+    android_bundle_test(name = name, hub = _HUB, **kwargs)
+
 flutter_android_sign_test = android_sign_test
 """)
 
