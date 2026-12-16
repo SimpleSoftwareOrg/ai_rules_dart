@@ -23,12 +23,12 @@ jobs:
     # Not ubuntu-latest: GitHub serves the labels' queues side by side, and behind the heavy jobs there
     # this required check of 80 seconds waited 11 to 21 minutes (2026-12-12).
     runs-on: ubuntu-22.04
-    concurrency:
-      # The commit message checks, which every pull request starts, take one slot of their own: never one that a job of
-      # a release gate's runs takes (runner_slots.py, outside_problems).
-      # One of three slots, by the pull request's number (else the run's); the first is the push checks' own.
-      group: ${{ format('rb-misc-commits{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '4') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '8')) && '-3' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      # The commit message checks, which every pull request starts, take one slot of their own: never one that a job of
+#u|      # a release gate's runs takes (runner_slots.py, outside_problems).
+#u|      # One of three slots, by the pull request's number (else the run's); the first is the push checks' own.
+#u|      group: ${{ format('rb-misc-commits{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '4') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '8')) && '-3' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

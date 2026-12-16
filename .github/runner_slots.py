@@ -40,7 +40,10 @@ slot for every run.
 UNLIMITED MODE ("unlimited": true in runner-slots.json; the owner's call of 2026-12-16, a burst of compute to drain the
 merge queue): our own throttles are off and only GitHub's concurrency limit of the organization holds. --write appends
 SUFFIX to the group of every job on a slot and of every other job in a throttle group (THROTTLE: the tiny, conclusion,
-commit message, misc, full, perf, tools and Mac misc groups), so each job takes a group of its own. A plan then asks
+commit message, misc, full, perf, tools and Mac misc groups), so each job takes a group of its own, and then turns that
+job's whole `concurrency:` block into comment lines that start with MARK: a group of a job's own holds nothing back, and
+job-level groups appeared to slow down how fast GitHub starts jobs (2026-12-16). load() reads those lines as if they were
+not comments, so the checks see the group --write would restore; --write with "unlimited": false takes MARK off. A plan then asks
 GitHub nothing and names no slot, and a job keeps the timeout its author wrote. Unchanged: the release groups, and the
 groups of jobs that may run on the self-hosted Mac or come from its routing (KEEP), so releases and that routing work as
 before, and the reports that open issues (KEEP_JOBS), so two at once cannot open the same issue twice. To go back: "unlimited": false, then --write (or revert the change that set it).
@@ -83,6 +86,40 @@ SUFFIX = "${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-in
 KEEP = re.compile(r"rb-(misc-release|release-gate|agent|mac-dart-full|mac-flutter-full|misc-mac-watch)")
 # Jobs that keep their shared group in unlimited mode: they open or update issues, and two at once would open duplicates.
 KEEP_JOBS = {("ci-main-red.yaml", "report"), ("flake-sweep-report.yaml", "report")}
+# Unlimited mode comments out each job-level `concurrency:` block whose group has SUFFIX, line by line, with this mark.
+MARK = "#u|"
+
+
+def unmarked(text):
+    """The workflow text with the blocks that unlimited mode commented out back in place."""
+    return re.sub(r"(?m)^" + re.escape(MARK), "", text)
+
+
+def marked(text):
+    """The workflow text with each job-level `concurrency:` block whose group ends with SUFFIX commented out (MARK)."""
+    lines, out, i = text.split("\n"), [], 0
+    while i < len(lines):
+        if lines[i] == "    concurrency:":
+            end = i + 1
+            while end < len(lines) and lines[end].startswith("      "):
+                end += 1
+            if any(line.startswith("      group: ") and line.endswith(SUFFIX) for line in lines[i + 1:end]):
+                out += [MARK + line for line in lines[i:end]]
+                i = end
+                continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out)
+
+
+def mark_problems(table, names=None):
+    """A workflow whose blocks are not as --write leaves them: commented out in unlimited mode, in place without it."""
+    free, problems = bool(table.get("unlimited")), []
+    for name in names if names is not None else sorted(f for f in os.listdir(WORKFLOWS) if f.endswith((".yaml", ".yml"))):
+        text = open(os.path.join(WORKFLOWS, name), encoding="utf-8").read()
+        if text != (marked(unmarked(text)) if free else unmarked(text)):
+            problems.append(f"{name}: a job-level concurrency block is not as --write leaves it (unlimited {str(free).lower()}): run --write")
+    return problems
 
 
 def entries(job):
@@ -224,7 +261,7 @@ def check(workflows, table):
 def load(names=FILES):
     import yaml
 
-    return {name: yaml.safe_load(open(os.path.join(WORKFLOWS, name), encoding="utf-8")) for name in names}
+    return {name: yaml.safe_load(unmarked(open(os.path.join(WORKFLOWS, name), encoding="utf-8").read())) for name in names}
 
 
 def gate_problems(workflows):
@@ -332,6 +369,13 @@ def foreign_problems(workflows):
 
 
 def write(table):
+    every_file = sorted(f for f in os.listdir(WORKFLOWS) if f.endswith((".yaml", ".yml")))
+    for name in every_file:  # the commented-out blocks back in place first; unlimited mode comments them out again below
+        path = os.path.join(WORKFLOWS, name)
+        text = open(path, encoding="utf-8").read()
+        if unmarked(text) != text:
+            with open(path, "w", encoding="utf-8") as out:
+                out.write(unmarked(text))
     workflows = load()
     jobs, problems = pool(workflows)
     for workflow, names in jobs.items():
@@ -376,6 +420,13 @@ def write(table):
                 return [f"{workflow}: no `group:` line found for {job_id}"]
         with open(path, "w", encoding="utf-8") as out:
             out.write(text)
+    if table.get("unlimited"):
+        for name in every_file:
+            path = os.path.join(WORKFLOWS, name)
+            text = open(path, encoding="utf-8").read()
+            if marked(text) != text:
+                with open(path, "w", encoding="utf-8") as out:
+                    out.write(marked(text))
     return []
 
 
@@ -655,6 +706,13 @@ def report(table, times):
     return out
 
 
+BLOCKS = ("jobs:\n  a:\n    runs-on: ubuntu-latest\n    concurrency:\n      # one slot\n      group: rb-ci-01" + SUFFIX + "\n      queue: max\n"
+          "    timeout-minutes: 5\n  b:\n    concurrency:\n      group: rb-misc-release\n      queue: max\n")
+BLOCKS_MARKED = ("jobs:\n  a:\n    runs-on: ubuntu-latest\n" + MARK + "    concurrency:\n" + MARK + "      # one slot\n" + MARK
+                 + "      group: rb-ci-01" + SUFFIX + "\n" + MARK + "      queue: max\n    timeout-minutes: 5\n  b:\n    concurrency:\n"
+                 "      group: rb-misc-release\n      queue: max\n")
+
+
 def selftest():
     shards = {"include": [{"shard": 1}, {"shard": 2}]}
     table = {"own": 3, "jobs": {
@@ -834,6 +892,8 @@ def selftest():
                                                                             "flake-sweep-report.yaml": {"jobs": {"report": {"concurrency": {"group": "rb-full"}}}}}) == {}),
         ("a group of a job's own shares nothing with a proof run", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full" + SUFFIX}}}}, "pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full" + SUFFIX}}}}}) == []),
         ("without the suffix it does", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full"}}}}, "pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full"}}}}}) != []),
+        ("unlimited mode comments out a block with the suffix, and only that one", marked(BLOCKS) == BLOCKS_MARKED and unmarked(BLOCKS_MARKED) == BLOCKS),
+        ("a block without the suffix (a release, a gate, the Mac, a report) stays", marked(BLOCKS.replace(SUFFIX, "")) == BLOCKS.replace(SUFFIX, "")),
         ("unlimited mode keeps the timeout its author wrote", original_text(timeout("t", "shard", lend, "30")) == "30" and original_text(timeout("t", "shard", lend, "matrix.timeout")) == "${{ matrix.timeout }}" and original_text("45") == "45"),
     ]
     return [name for name, passed in cases if not passed]
@@ -866,7 +926,7 @@ def main():
         save(table)
     problems = write(table) if args.write else []
     every = load(sorted(f for f in os.listdir(WORKFLOWS) if f.endswith((".yaml", ".yml"))))
-    problems += [f"selftest: {name}" for name in selftest()] + pool(every)[1] + check(every, table) + gate_problems(every) + outside_problems(every, table) + foreign_problems(every)
+    problems += [f"selftest: {name}" for name in selftest()] + pool(every)[1] + check(every, table) + gate_problems(every) + outside_problems(every, table) + foreign_problems(every) + mark_problems(table)
     print("\n".join("FAIL " + p for p in problems) or f"{sum(map(len, table['jobs'].values()))} jobs on {len(slot_names(table))} slots")
     if problems:
         print("To fix a group: python3 .github/runner_slots.py --write")

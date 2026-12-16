@@ -7,6 +7,7 @@
 # Ubuntu images). Run from anywhere inside the repository.
 # Unlimited mode ("unlimited": true in runner-slots.json, owner's call of 2026-12-16): the throttle groups take a suffix of each job's own
 # (runner_slots.py SUFFIX) and are not counted; only GitHub's concurrency limit of the organization holds for them. The rest is counted as above.
+# Unlimited mode also comments out those blocks (lines that start with #u|, runner_slots.py MARK); this reads them back in place.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -16,7 +17,10 @@ files=("$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml)
 [ "${#files[@]}" -gt 0 ] || { echo "runner-budget: no workflow under $root/.github/workflows" >&2; exit 2; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-for file in "${files[@]}"; do yq -o=json 'explode(.)' "$file" | jq -c --arg name "${file##*/}" '{($name): .}'; done | jq -s 'add' > "$tmp/workflows.json"
+for file in "${files[@]}"; do
+  sed 's/^#u|//' "$file" > "$tmp/workflow.yaml"
+  yq -o=json 'explode(.)' "$tmp/workflow.yaml" | jq -c --arg name "${file##*/}" '{($name): .}'
+done | jq -s 'add' > "$tmp/workflows.json"
 # Unlimited mode (runner-slots.json, runner_slots.py): the throttle groups carry a suffix of each job's own; only GitHub's limit holds.
 unlimited="$(jq '.unlimited // false' "$here/runner-slots.json")"
 report="$(jq -n -r --slurpfile workflows "$tmp/workflows.json" --slurpfile config "$here/runner-budget.json" --argjson unlimited "$unlimited" \
