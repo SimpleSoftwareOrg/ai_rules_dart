@@ -6,6 +6,7 @@ import 'package:runfiles/runfiles.dart';
 
 import 'private_home.dart';
 import 'test_runner_coverage.dart';
+import 'test_runner_coverage_vm.dart';
 import 'test_runner_packages.dart';
 import 'test_runner_workspace.dart' as staging;
 

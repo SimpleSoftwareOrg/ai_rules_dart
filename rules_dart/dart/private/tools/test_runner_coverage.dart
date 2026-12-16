@@ -9,26 +9,21 @@ import 'package:coverage/coverage.dart';
 ///
 /// Bazel asks a test for coverage by setting `COVERAGE_OUTPUT_FILE` (where the
 /// LCOV goes) and, optionally, `COVERAGE_MANIFEST` (the files it instruments).
-/// The launcher then starts the VM with [CoverageConfig.vmFlags] and attaches a
-/// [CoverageSession]: it reads the VM service URI the VM publishes, collects
-/// every isolate as it pauses at exit, lets each one exit, and writes LCOV with
-/// function and branch records. The VM keeps the test's own stdio, so what the
-/// test prints still reaches test.log even if it hangs until Bazel kills it.
+/// The launcher then starts the VM with [CoverageConfig.vmFlags] and attaches
+/// `CoverageSession` (in `test_runner_coverage_vm.dart`): it reads the VM
+/// service URI the VM publishes, collects every isolate as it pauses at exit,
+/// lets each one exit, and writes LCOV with function and branch records. The VM
+/// keeps the test's own stdio, so what the test prints still reaches test.log
+/// even if it hangs until Bazel kills it.
 ///
-/// The pure half, [lcovFromCoverage], takes data and no process: the collected
-/// JSON, the map from the source URIs the VM reports to workspace-relative
-/// paths (written by `dart_test` as `RULES_DART_COVERAGE_MAP`), and the
-/// manifest. A `// coverage:ignore` comment is never honoured, so uncovered
-/// code stays visible in the report.
+/// The pure half, [lcovFromCoverage] and [lcovFromHitMaps], takes data and no
+/// process: the collected JSON or hit maps, the map from the source URIs the VM
+/// reports to workspace-relative paths (written by `dart_test` as
+/// `RULES_DART_COVERAGE_MAP`), and the manifest. A `// coverage:ignore` comment
+/// is never honoured, so uncovered code stays visible in the report.
 
 /// How long the VM may take to publish its service URI.
 const _serviceUriTimeout = Duration(seconds: 60);
-
-/// How long to keep retrying the connection to the VM service.
-const _connectTimeout = Duration(seconds: 30);
-
-/// How long collection may take to finish once the VM has exited.
-const _finishTimeout = Duration(seconds: 60);
 
 /// The failure of a coverage run, with the message that names what failed.
 class CoverageFailure implements Exception {
@@ -112,20 +107,8 @@ typedef LcovResult = ({String lcov, int exitCode, String? error});
 /// Maps collected coverage to LCOV text with exec-path `SF:` records.
 ///
 /// [coverageJson] is `package:coverage`'s `{"coverage": [...]}` collection.
-/// [uriMap] maps each source URI the VM reports to the exec path of its file
-/// (`pkg/lib/a.dart`, `external/repo/lib/x.dart`,
-/// `bazel-out/<cfg>/bin/pkg/lib/a.g.dart`); a source it does not name (the SDK,
-/// `package:test`) is not part of the report. A `file:` URI the VM reports that
-/// the map does not name is resolved by the longest exec path it ends with, so
-/// the execroot it sits in need not be known. A non-null [manifest] keeps only
-/// the files it lists. Every entry of [partial] names an isolate that did not
-/// report before the collection: any entry makes the result a failure with no
-/// LCOV, since a truncated report must never pass for a complete one. A
-/// collection with no entry at all is a failure too, unless it was [scoped] to
-/// the packages [packagesToCollect] names. Last, a report that holds none of
-/// the files it was meant to (every `.dart` file of the manifest, or without a
-/// manifest every mapped file) is a failure naming them: an empty report is
-/// only right when nothing was to be instrumented.
+/// See [lcovFromHitMaps] for how URIs, [manifest], [partial], and [scoped]
+/// control the report.
 LcovResult lcovFromCoverage({
   required Map<String, dynamic> coverageJson,
   required Map<String, String> uriMap,
@@ -156,7 +139,57 @@ LcovResult lcovFromCoverage({
     ignoredLinesInFilesCache: {},
     resolver: _IdentityResolver(),
   );
-  final paths = _ExecPaths(uriMap);
+  return lcovFromHitMaps(
+    hits: hits,
+    uriMap: uriMap,
+    manifest: manifest,
+    partial: partial,
+    scoped: scoped,
+    isolatesCollected: raw.isEmpty ? 0 : 1,
+  );
+}
+
+/// Maps collected [hits] (keyed by script URI) to LCOV text with exec-path
+/// `SF:` records.
+///
+/// [uriMap] maps each source URI the VM reports to the exec path of its file
+/// (`pkg/lib/a.dart`, `external/repo/lib/x.dart`,
+/// `bazel-out/<cfg>/bin/pkg/lib/a.g.dart`); a source it does not name (the SDK,
+/// `package:test`) is not part of the report. A `file:` URI the VM reports that
+/// the map does not name is resolved by the longest exec path it ends with, so
+/// the execroot it sits in need not be known. A non-null [manifest] keeps only
+/// the files it lists. Every entry of [partial] names an isolate that did not
+/// report before the collection: any entry makes the result a failure with no
+/// LCOV, since a truncated report must never pass for a complete one. A
+/// collection with no isolate coverage at all is a failure too, unless it was
+/// [scoped] to the packages [packagesToCollect] names. Last, a report that holds
+/// none of the files it was meant to (every `.dart` file of the manifest, or
+/// without a manifest every mapped file) is a failure naming them: an empty
+/// report is only right when nothing was to be instrumented.
+LcovResult lcovFromHitMaps({
+  required Map<String, HitMap> hits,
+  required Map<String, String> uriMap,
+  Set<String>? manifest,
+  List<String> partial = const [],
+  bool scoped = false,
+  int? isolatesCollected,
+}) {
+  if (partial.isNotEmpty) {
+    return (
+      lcov: '',
+      exitCode: 1,
+      error: 'partial coverage collection: ${partial.join('; ')}',
+    );
+  }
+  if ((isolatesCollected != null ? isolatesCollected == 0 : hits.isEmpty) &&
+      !scoped) {
+    return (
+      lcov: '',
+      exitCode: 1,
+      error: 'the VM reported no coverage for any isolate',
+    );
+  }
+  final paths = ExecPaths(uriMap);
   final byPath = <String, HitMap>{};
   for (final MapEntry<String, HitMap> entry in hits.entries) {
     final String? path = paths.resolve(entry.key);
@@ -236,8 +269,9 @@ LcovResult _emptyReport(Set<String> mapped, Set<String>? manifest) {
 }
 
 /// The exec paths of a coverage map, and how a reported URI finds one.
-class _ExecPaths {
-  _ExecPaths(Map<String, String> uriMap)
+class ExecPaths {
+  /// Builds an exec-path resolver from [uriMap].
+  ExecPaths(Map<String, String> uriMap)
     : _byUri = {
         for (final MapEntry<String, String> e in uriMap.entries)
           e.key: execPath(e.value),
@@ -379,36 +413,11 @@ class _IdentityResolver implements Resolver {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// A `stderr` that remembers what `package:coverage` reports about isolates.
-class _ErrorTap implements Stdout {
-  _ErrorTap(this._inner, this.problems);
-
-  final Stdout _inner;
-  final List<String> problems;
-
-  @override
-  void writeln([Object? object = '']) {
-    final line = '$object';
-    if (line.startsWith('ERROR:')) problems.add(line);
-    _inner.writeln(line);
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// Everything collected from the VM, or what went wrong collecting it.
-typedef _Collected = ({
-  Map<String, dynamic>? json,
-  List<String> problems,
-  _Inputs? inputs,
-});
-
 /// The map and manifest a collection is scoped and formatted by.
-typedef _Inputs = ({Map<String, String> uriMap, Set<String>? manifest});
+typedef CoverageInputs = ({Map<String, String> uriMap, Set<String>? manifest});
 
 /// Reads the coverage map and, when Bazel gave one, the manifest.
-_Inputs _readInputs(CoverageConfig config) {
+CoverageInputs readCoverageInputs(CoverageConfig config) {
   final String? manifestPath = config.manifestPath;
   return (
     uriMap: readUriMap(config.uriMapPath),
@@ -428,78 +437,13 @@ _Inputs _readInputs(CoverageConfig config) {
 /// test's own entry file, say) is only reported when the collection is left
 /// unfiltered, and an empty set does that; the URI map and the manifest still
 /// decide what reaches the report.
-Set<String> _collectionScope(_Inputs inputs) =>
+Set<String> collectionScope(CoverageInputs inputs) =>
     needsEveryLibrary(inputs.uriMap, inputs.manifest)
     ? <String>{}
     : packagesToCollect(inputs.uriMap, inputs.manifest);
 
-/// The collection of one VM run, started when the VM is.
-class CoverageSession {
-  CoverageSession._(this._config, this._collected);
-
-  /// Starts collecting from [vm], which must
-  /// have been started with [CoverageConfig.vmFlags].
-  factory CoverageSession.attach(CoverageConfig config, Process vm) {
-    return CoverageSession._(config, _collect(config, vm));
-  }
-
-  final CoverageConfig _config;
-  final Future<_Collected> _collected;
-
-  /// Writes the LCOV once the VM has exited with [vmCode], and returns the
-  /// process exit code: [vmCode] when coverage worked, otherwise non-zero with
-  /// a message on stderr naming what failed.
-  Future<int> finish(int vmCode) async {
-    try {
-      return await _finish(vmCode);
-    } finally {
-      _removeServiceInfo(_config.serviceInfoPath);
-    }
-  }
-
-  Future<int> _finish(int vmCode) async {
-    try {
-      final _Collected collected = await _collected.timeout(
-        _finishTimeout,
-        onTimeout: () => (
-          json: null,
-          problems: ['collection did not finish after the VM exited'],
-          inputs: null,
-        ),
-      );
-      return _write(vmCode, collected);
-    } on CoverageFailure catch (e) {
-      return _failed(vmCode, e.message);
-    }
-  }
-
-  int _write(int vmCode, _Collected collected) {
-    final Map<String, dynamic>? json = collected.json;
-    final _Inputs? inputs = collected.inputs;
-    if (json == null || inputs == null) {
-      return _failed(vmCode, collected.problems.join('; '));
-    }
-    final LcovResult result = lcovFromCoverage(
-      coverageJson: json,
-      uriMap: inputs.uriMap,
-      manifest: inputs.manifest,
-      partial: collected.problems,
-      scoped: _collectionScope(inputs).isNotEmpty,
-    );
-    final String? error = result.error;
-    if (error != null) return _failed(vmCode, error);
-    File(_config.output).writeAsStringSync(result.lcov);
-    return vmCode;
-  }
-
-  int _failed(int vmCode, String message) {
-    stderr.writeln('dart_test: coverage failed: $message');
-    return vmCode == 0 ? 1 : vmCode;
-  }
-}
-
 /// Deletes the VM's service file: scratch the run no longer needs.
-void _removeServiceInfo(String path) {
+void removeServiceInfo(String path) {
   final file = File(path);
   try {
     if (file.existsSync()) file.deleteSync();
@@ -517,54 +461,8 @@ List<String> _readManifest(String path) {
   }
 }
 
-/// Collects from [vm]; if that fails, kills it, since a VM paused at exit
-/// would otherwise wait for a collector that is gone until Bazel's timeout.
-Future<_Collected> _collect(CoverageConfig config, Process vm) async {
-  final _Collected collected = await _collectFrom(config, vm.exitCode);
-  if (collected.json == null) vm.kill();
-  return collected;
-}
-
-Future<_Collected> _collectFrom(
-  CoverageConfig config,
-  Future<int> exited,
-) async {
-  try {
-    final _Inputs inputs = _readInputs(config);
-    final Set<String> scope = _collectionScope(inputs);
-    final Uri uri = await _awaitServiceUri(
-      File(config.serviceInfoPath),
-      exited,
-    );
-    final problems = <String>[];
-    final Stdout realStderr = stderr;
-    final Map<String, dynamic> json = await IOOverrides.runZoned(
-      () => collect(
-        uri,
-        true,
-        true,
-        false,
-        scope,
-        functionCoverage: true,
-        branchCoverage: true,
-        timeout: _connectTimeout,
-      ),
-      stderr: () => _ErrorTap(realStderr, problems),
-    );
-    return (json: json, problems: problems, inputs: inputs);
-  } on CoverageFailure catch (e) {
-    return (json: null, problems: [e.message], inputs: null);
-  } on Exception catch (e) {
-    return (
-      json: null,
-      problems: ['cannot collect from the VM service: $e'],
-      inputs: null,
-    );
-  }
-}
-
 /// Waits for the VM to publish the service URI it chose.
-Future<Uri> _awaitServiceUri(File info, Future<int> exited) async {
+Future<Uri> awaitServiceUri(File info, Future<int> exited) async {
   var vmExited = false;
   unawaited(exited.then((_) => vmExited = true));
   final DateTime deadline = DateTime.now().add(_serviceUriTimeout);
