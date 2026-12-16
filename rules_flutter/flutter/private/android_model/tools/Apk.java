@@ -680,6 +680,17 @@ final class Apk {
         int dex = 0;
         boolean dexStore = a.has("--dex-store");
         for (String d : a.all("--dex")) {
+          if (d.endsWith(".dex")) {
+            dex++;
+            String name = dex == 1 ? "classes.dex" : "classes" + dex + ".dex";
+            Path p = Paths.get(d);
+            if (dexStore) {
+              z.store(name, p, 4);
+            } else {
+              z.add(name, Files.readAllBytes(p), level, 4);
+            }
+            continue;
+          }
           ZipIn in = new ZipIn(Paths.get(d));
           open.add(in);
           List<Entry> es = new ArrayList<>(in.entries);
