@@ -317,7 +317,7 @@ manifest_contains_test = analysistest.make(
 def _spoke_runs_build_hook_test_impl(ctx):
     # A pub package that ships `hook/build.dart` gets a library that runs it:
     # one hook compile, one hook run, and the run's output directory is the
-    # package's native asset.
+    # package's native asset. Both actions declare `unused_inputs_list`.
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     actions = analysistest.target_actions(env)
@@ -325,13 +325,39 @@ def _spoke_runs_build_hook_test_impl(ctx):
     compiles = [a for a in actions if a.mnemonic == "DartHookCompile"]
     asserts.equals(env, 1, len(runs))
     asserts.equals(env, 1, len(compiles))
+
+    compile_outputs = compiles[0].outputs.to_list()
+    compile_unused = [f for f in compile_outputs if f.basename.endswith(".unused_inputs")]
+    asserts.equals(env, 1, len(compile_unused), "DartHookCompile declares unused_inputs_list")
+    asserts.true(env, "--unused-inputs-list" in compiles[0].argv, "DartHookCompile passes --unused-inputs-list")
+    asserts.true(env, "--input" in compiles[0].argv, "DartHookCompile passes --input")
+
     own = [
         p
         for p in target[DartInfo].transitive_packages.to_list()
         if p.package_name == ctx.attr.package_name
     ]
     asserts.equals(env, 1, len(own))
-    asserts.equals(env, runs[0].outputs.to_list(), list(package_native_assets(own[0])))
+    assets = list(package_native_assets(own[0]))
+    asserts.equals(env, 1, len(assets))
+    run_outputs = runs[0].outputs.to_list()
+    asserts.true(env, assets[0] in run_outputs, "hook output directory is an output of DartBuildHook")
+    run_unused = [f for f in run_outputs if f != assets[0]]
+    asserts.equals(
+        env,
+        [assets[0].basename + ".unused_inputs"],
+        [f.basename for f in run_unused],
+        "DartBuildHook declares unused_inputs_list beside hook output",
+    )
+    asserts.true(env, "--unused-inputs-list" in runs[0].argv, "DartBuildHook passes --unused-inputs-list")
+    build_inputs = [runs[0].argv[i + 1] for i, a in enumerate(runs[0].argv) if a == "--input"]
+    asserts.true(env, len(build_inputs) > 0, "DartBuildHook passes own Dart srcs as --input")
+    for path in build_inputs:
+        asserts.true(
+            env,
+            path.endswith(".dart") and "/lib/" in path and "sqlite3" in path,
+            "DartBuildHook --input only names own Dart sources, got %s" % path,
+        )
     return analysistest.end(env)
 
 spoke_runs_build_hook_test = analysistest.make(

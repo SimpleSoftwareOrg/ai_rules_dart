@@ -594,10 +594,12 @@ def declare_hooks(ctx, own_srcs, own_resources):
         user_defines = ctx.actions.declare_file(ctx.label.name + ".hook_user_defines.json")
         ctx.actions.write(user_defines, ctx.attr.hook_user_defines)
     hook_files = [f for f in (ctx.file.build_hook, link_hook) if f != None]
+    own_dart_srcs = tuple([f for f in own_srcs if f.extension == "dart"])
     inputs = tuple(own_srcs + own_resources + hook_files + ctx.files.hook_srcs + ctx.files.hook_data)
     return struct(
         build_output = ctx.actions.declare_directory(ctx.label.name + ".hook") if ctx.file.build_hook else None,
         build_kernel = ctx.actions.declare_file(ctx.label.name + ".hook_build.dill") if ctx.file.build_hook else None,
+        own_srcs = own_dart_srcs,
         record = struct(
             inputs = inputs,
             user_defines = user_defines,
@@ -615,6 +617,7 @@ def _compile_hook(ctx, launch, sdk, records, dart_closure, script, kernel, packa
     # library by its repository path, not by the sandbox it was built in, so
     # it is the same on every machine, output base and sandbox slot.
     tools = find_sdk_kernel_tools(sdk)
+    unused_inputs = ctx.actions.declare_file(kernel.basename + ".unused_inputs", sibling = kernel)
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
@@ -626,12 +629,15 @@ def _compile_hook(ctx, launch, sdk, records, dart_closure, script, kernel, packa
     args.add_all(records, map_each = _record_arg, before_each = "--record")
     args.add("--script", STABLE_SCHEME + ":///" + stable_entry_path(ctx, script.path))
     args.add("--out", kernel)
+    args.add("--unused-inputs-list", unused_inputs)
+    args.add_all(dart_closure, before_each = "--input")
     ctx.actions.run(
         executable = launch.executable,
         arguments = [launch.tool.path, "compile", args],
         inputs = depset([launch.tool, script], transitive = [dart_closure, sdk.compile_files]),
         tools = [launch.executable],
-        outputs = [kernel],
+        outputs = [kernel, unused_inputs],
+        unused_inputs_list = unused_inputs,
         mnemonic = "DartHookCompile",
         progress_message = "Compiling %s of %s" % (script.short_path.rpartition("/")[2], package_name),
         toolchain = Label("//dart:exec_tools_toolchain_type"),
@@ -788,7 +794,10 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
     if target.os in APPLE_HOOK_OSES:
         # `native_toolchain_c` finds the Apple SDK with `xcrun` itself.
         args.add("--path", "/usr/bin")
+    unused_inputs = ctx.actions.declare_file(out.basename + ".unused_inputs", sibling = out)
     args.add("--out", out.path)
+    args.add("--unused-inputs-list", unused_inputs)
+    args.add_all(getattr(hooks, "own_srcs", ()), before_each = "--input")
 
     ctx.actions.run(
         executable = launch.executable,
@@ -799,7 +808,8 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
             transitive = [sdk.runtime_files] + toolchain_files,
         ),
         tools = [launch.executable],
-        outputs = [out],
+        outputs = [out, unused_inputs],
+        unused_inputs_list = unused_inputs,
         env = action_env,
         mnemonic = "DartBuildHook",
         progress_message = "Running the build hook of %s" % package.package_name,
