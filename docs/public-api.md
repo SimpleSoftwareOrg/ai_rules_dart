@@ -1715,6 +1715,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:desktop_beta_notice` (bool_flag)
 - `@rules_flutter//flutter:release` (config_setting)
 - `@rules_flutter//flutter:share_flavour_modules` (bool_flag)
+- `@rules_flutter//flutter:embed_sources` (bool_flag)
 - `@rules_flutter//flutter:test_assets` (label_flag)
 - `@rules_flutter//flutter:android_debug_key` (label_flag)
 - `@rules_flutter//flutter:extra_dart_defines` (dart_defines_flag)
