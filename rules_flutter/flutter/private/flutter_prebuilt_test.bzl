@@ -9,7 +9,9 @@ compile at all, so a kernel rebuild never invalidates a cached test run.
 
 The runner, protocol, env contract, JUnit XML and golden handling are
 `flutter_test`'s: both rules set up their run through
-`//flutter/private:flutter_test_common.bzl`.
+`//flutter/private:flutter_test_common.bzl`. Because `flutter_prebuilt_test`
+has no `deps` or `srcs` attributes, under `bazel coverage` it collects coverage
+using the VM's script URIs rather than workspace-relative paths.
 
 Usage: feed it a `flutter_test`'s output groups, one filegroup per attr:
 
@@ -163,5 +165,7 @@ flutter_prebuilt_test = rule(
         "@rules_flutter//flutter:toolchain_type",
     ],
     doc = "Runs an already built Flutter test kernel under flutter_tester " +
-          "via the package:test_api RemoteListener protocol.",
+          "via the package:test_api RemoteListener protocol. Because it has " +
+          "no deps or srcs, bazel coverage keeps the VM's script URIs " +
+          "instead of mapping to workspace paths.",
 )

@@ -50,6 +50,14 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: `flutter_test` coverage writes workspace paths and obeys `--instrumentation_filter` (rules_flutter)
+
+**Who is affected:** scripts or CI checks that parse `SF:` paths from `flutter_test` LCOV reports, or coverage runs that expected the test entrypoint itself or external packages to appear without `--instrument_test_targets=true` (`#523`).
+
+**Before / after:** `flutter_test` previously wrote raw VM script URIs (`package:...`, `org-dartlang-app:///...`) for the test's own package. It now matches `dart_test`: `SF:` records use workspace-relative paths (`app/lib/foo.dart`, or `bazel-out/<cfg>/bin/...` for generated `.dart` files), obey Bazel's `--instrumentation_filter` and `--instrument_test_targets`, and drop unmapped framework/SDK scripts so combined `dart_test` + `flutter_test` LCOV reports resolve directly against workspace sources. (`flutter_prebuilt_test` has no `deps` or `srcs` and keeps the VM's script URIs.)
+
+**What to do:** update any report checks that matched `SF:package:...` or `SF:org-dartlang-app:///...` to workspace-relative paths, pass `--instrumentation_filter` when scoping libraries across packages, and pass `--instrument_test_targets=true` if test files themselves should appear in LCOV.
+
 ### Unreleased: `//dart/lints:rules_dart_project_lints` is private and custom lints are unsupported (rules_dart)
 
 **Who is affected:** targets or custom analyzer workers that depend on

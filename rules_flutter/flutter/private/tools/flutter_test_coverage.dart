@@ -166,25 +166,35 @@ final class _OpenFailure extends _OpenOutcome {
 /// When [connection] is provided, waits for its early connect and warm-up
 /// `getVM` (surfacing any captured error), then issues a fresh `getVM` so the
 /// isolate list reflects the finished suite, and closes [connection] on exit.
+///
+/// When [uriMap] is provided, script URIs are resolved to workspace-relative or
+/// `bazel-out/...` exec paths, unmapped scripts (such as the Flutter framework
+/// and bootstrap) are dropped, and [manifest] (when non-null) keeps only the
+/// instrumented exec paths.
 Future<String> collectCoverage(
   Uri httpUri,
   List<String> libraries, {
   CoverageConnection? connection,
   bool checkIgnoredLines = true,
   SourceFileResolver? resolveSource,
+  Map<String, String>? uriMap,
+  Set<String>? manifest,
 }) async => (await collectCoverageResult(
   httpUri,
   libraries,
   connection: connection,
   checkIgnoredLines: checkIgnoredLines,
   resolveSource: resolveSource,
+  uriMap: uriMap,
+  manifest: manifest,
 )).lcov;
 
 /// A 1-based inclusive range of line numbers excluded by `// coverage:ignore-*`.
 typedef IgnoredLineRange = ({int start, int end});
 
-/// Resolves a VM script URI to a readable source file path on disk, or `null`.
-typedef SourceFileResolver = String? Function(String scriptUri);
+/// Resolves a VM script URI or exec path to a readable source file path on disk,
+/// or `null`.
+typedef SourceFileResolver = String? Function(String scriptOrExec);
 
 /// Outcome of coverage collection: rendered LCOV text and whether the VM
 /// reported any coverable lines before `// coverage:ignore-*` filtering.
@@ -199,7 +209,15 @@ Future<CoverageResult> collectCoverageResult(
   CoverageConnection? connection,
   bool checkIgnoredLines = true,
   SourceFileResolver? resolveSource,
+  Map<String, String>? uriMap,
+  Set<String>? manifest,
 }) async {
+  if (uriMap != null &&
+      manifest != null &&
+      !manifest.any((String path) => path.endsWith('.dart'))) {
+    await connection?.close();
+    return (lcov: '', hadRecords: true);
+  }
   if (connection != null) {
     try {
       final _VmServiceRpc rpc = await connection._readyRpc();
@@ -208,6 +226,8 @@ Future<CoverageResult> collectCoverageResult(
         libraries,
         checkIgnoredLines: checkIgnoredLines,
         resolveSource: resolveSource,
+        uriMap: uriMap,
+        manifest: manifest,
       );
     } finally {
       await connection.close();
@@ -221,6 +241,8 @@ Future<CoverageResult> collectCoverageResult(
       libraries,
       checkIgnoredLines: checkIgnoredLines,
       resolveSource: resolveSource,
+      uriMap: uriMap,
+      manifest: manifest,
     );
   } finally {
     rpc.abort();
@@ -234,11 +256,41 @@ Future<CoverageResult> _collectWithRpc(
   List<String> libraries, {
   required bool checkIgnoredLines,
   required SourceFileResolver? resolveSource,
+  Map<String, String>? uriMap,
+  Set<String>? manifest,
 }) async {
+  if (uriMap != null &&
+      manifest != null &&
+      !manifest.any((String path) => path.endsWith('.dart'))) {
+    return (lcov: '', hadRecords: true);
+  }
   final Map<String, dynamic> vm = await rpc.call('getVM');
   final List<dynamic> isolates = (vm['isolates'] as List?) ?? const [];
-  final lines = <String>[];
   final ignoredCache = <String, List<IgnoredLineRange>?>{};
+  if (uriMap != null) {
+    final paths = ExecPaths(uriMap);
+    final byPath = <String, Map<int, int>>{};
+    final urisByPath = <String, Set<String>>{};
+    for (final iso in isolates) {
+      final id = (iso as Map)['id'] as String;
+      final Map<String, dynamic> report = await rpc.call('getSourceReport', {
+        'isolateId': id,
+        'reports': const ['Coverage'],
+        'forceCompile': true,
+        'reportLines': true,
+        if (libraries.isNotEmpty) 'libraryFilters': libraries,
+      });
+      _accumulateMappedReport(report, paths, manifest, byPath, urisByPath);
+    }
+    return _renderMappedReports(
+      byPath,
+      urisByPath,
+      checkIgnoredLines: checkIgnoredLines,
+      resolveSource: resolveSource,
+      ignoredLinesCache: ignoredCache,
+    );
+  }
+  final lines = <String>[];
   var hadRecords = false;
   for (final iso in isolates) {
     final id = (iso as Map)['id'] as String;
@@ -369,6 +421,10 @@ class _VmServiceRpc {
 /// Formats a single VM `getSourceReport` result into LCOV text, honouring
 /// `// coverage:ignore-*` directives when [checkIgnoredLines] is true.
 ///
+/// When [uriMap] is provided, maps script URIs to exec paths, drops unmapped
+/// scripts, filters by [manifest] when non-null, and merges duplicate URIs
+/// resolving to the same exec path.
+///
 /// Public so unit tests can exercise ignore-comment filtering directly against
 /// synthetic source reports without spawning a WebSocket server.
 CoverageResult formatSourceReportLcov(
@@ -376,7 +432,31 @@ CoverageResult formatSourceReportLcov(
   bool checkIgnoredLines = true,
   SourceFileResolver? resolveSource,
   Map<String, List<IgnoredLineRange>?>? ignoredLinesCache,
+  Map<String, String>? uriMap,
+  Set<String>? manifest,
 }) {
+  if (uriMap != null) {
+    if (manifest != null &&
+        !manifest.any((String path) => path.endsWith('.dart'))) {
+      return (lcov: '', hadRecords: true);
+    }
+    final byPath = <String, Map<int, int>>{};
+    final urisByPath = <String, Set<String>>{};
+    _accumulateMappedReport(
+      report,
+      ExecPaths(uriMap),
+      manifest,
+      byPath,
+      urisByPath,
+    );
+    return _renderMappedReports(
+      byPath,
+      urisByPath,
+      checkIgnoredLines: checkIgnoredLines,
+      resolveSource: resolveSource,
+      ignoredLinesCache: ignoredLinesCache,
+    );
+  }
   final lines = <String>[];
   final bool hadRecords = _formatLcov(
     report,
@@ -586,8 +666,15 @@ String? resolveSourcePath(
 List<IgnoredLineRange>? _ignoredLinesForUri(
   String scriptUri,
   SourceFileResolver? resolveSource,
-) {
-  final String? path = _resolveReadablePath(scriptUri, resolveSource);
+) => _readIgnoredLines(_resolveReadablePath(scriptUri, resolveSource));
+
+List<IgnoredLineRange>? _ignoredLinesForPath(
+  String exec,
+  Set<String> uris,
+  SourceFileResolver? resolveSource,
+) => _readIgnoredLines(_resolveReadableExecPath(exec, uris, resolveSource));
+
+List<IgnoredLineRange>? _readIgnoredLines(String? path) {
   if (path == null) return const <IgnoredLineRange>[];
   final List<String> lines;
   try {
@@ -609,6 +696,23 @@ String? _resolveReadablePath(
   return _existingFileUriPath(uri);
 }
 
+String? _resolveReadableExecPath(
+  String exec,
+  Set<String> uris,
+  SourceFileResolver? resolveSource,
+) {
+  final String? resolved = resolveSource?.call(exec);
+  if (resolved != null && File(resolved).existsSync()) return resolved;
+  if (File(exec).existsSync()) return exec;
+  for (final rawUri in uris) {
+    final Uri? uri = Uri.tryParse(rawUri);
+    if (uri == null || uri.scheme != 'file') continue;
+    final String? existing = _existingFileUriPath(uri);
+    if (existing != null) return existing;
+  }
+  return null;
+}
+
 String? _existingFileUriPath(Uri uri) {
   if (uri.host.isNotEmpty) return null;
   try {
@@ -618,6 +722,233 @@ String? _existingFileUriPath(Uri uri) {
     return null;
   }
   return null;
+}
+
+/// Normalizes a path to a Bazel exec path: forward slashes, no leading `./`,
+/// and `../repo` rewritten to `external/repo`.
+String execPath(String path) {
+  String out = path.trim().replaceAll(r'\', '/');
+  while (out.startsWith('./')) {
+    out = out.substring(2);
+  }
+  return out.startsWith('../') ? 'external/${out.substring(3)}' : out;
+}
+
+/// Parses `COVERAGE_MANIFEST` or `RULES_DART_COVERAGE_GENERATED` lines into
+/// normalized exec paths.
+Set<String> parseManifest(Iterable<String> lines) => <String>{
+  for (final String line in lines)
+    if (line.trim().isNotEmpty) execPath(line),
+};
+
+/// Reads the JSON coverage map written by `write_coverage_map`.
+///
+/// Throws [FormatException] when the file cannot be read or is not a JSON
+/// string-to-string object.
+Map<String, String> readUriMap(String path) {
+  final Object? decoded;
+  try {
+    decoded = json.decode(File(path).readAsStringSync());
+  } on FileSystemException catch (e) {
+    throw FormatException(
+      'cannot read RULES_DART_COVERAGE_MAP $path: ${e.message}',
+    );
+  } on FormatException catch (e) {
+    throw FormatException(
+      'RULES_DART_COVERAGE_MAP $path is not JSON: ${e.message}',
+    );
+  }
+  if (decoded is! Map<String, dynamic>) {
+    throw FormatException('RULES_DART_COVERAGE_MAP $path is not a JSON object');
+  }
+  final result = <String, String>{};
+  for (final MapEntry<String, dynamic> entry in decoded.entries) {
+    final Object? value = entry.value;
+    if (value is! String) {
+      throw FormatException(
+        'RULES_DART_COVERAGE_MAP $path has non-string value for ${entry.key}',
+      );
+    }
+    result[entry.key] = value;
+  }
+  return result;
+}
+
+final RegExp _generatedExecPrefix = RegExp(
+  '^bazel-out/[^/]+/(?:bin|genfiles)/',
+);
+
+/// Maps an exec path to its Bazel runfiles key (`<workspace>/<short_path>` or
+/// `<external_repo>/<path>`), or `null` when it cannot be formed.
+String? execPathToRunfilesKey(String exec, String? workspace) {
+  final String rel = execPath(exec).replaceFirst(_generatedExecPrefix, '');
+  if (rel.startsWith('external/')) {
+    return rel.substring('external/'.length);
+  }
+  if (workspace == null || workspace.isEmpty) return null;
+  return '$workspace/$rel';
+}
+
+/// The exec paths of a coverage map, and how a reported URI finds one.
+class ExecPaths {
+  /// Builds an exec-path resolver from [uriMap].
+  ExecPaths(Map<String, String> uriMap)
+    : _byUri = <String, String>{
+        for (final MapEntry<String, String> e in uriMap.entries)
+          e.key: execPath(e.value),
+      } {
+    final suffixes = <String, String>{
+      for (final MapEntry<String, String> e in _byUri.entries) e.value: e.value,
+      // A key with no URI scheme is a staged path the VM may report via `file://`.
+      for (final MapEntry<String, String> e in _byUri.entries)
+        if (!e.key.contains(':')) execPath(e.key): e.value,
+    };
+    _suffixes = suffixes.keys.toList()
+      ..sort(
+        (a, b) => a.length != b.length ? b.length - a.length : a.compareTo(b),
+      );
+    _targets = suffixes;
+  }
+
+  final Map<String, String> _byUri;
+  late final List<String> _suffixes;
+  late final Map<String, String> _targets;
+
+  /// The exec paths the map names.
+  Set<String> get mapped => _byUri.values.toSet();
+
+  /// The exec path of [scriptUri]: the map's own entry, else, for a `file:`
+  /// URI, the entry whose exec path is the longest tail of its path.
+  String? resolve(String scriptUri) {
+    final String? direct = _byUri[scriptUri];
+    if (direct != null) return direct;
+    final Uri? uri = Uri.tryParse(scriptUri);
+    if (uri == null || uri.scheme != 'file') return null;
+    final filePath = '/${uri.pathSegments.join('/')}';
+    for (final String suffix in _suffixes) {
+      if (filePath == '/$suffix' || filePath.endsWith('/$suffix')) {
+        return _targets[suffix];
+      }
+    }
+    return null;
+  }
+}
+
+/// Computes `getSourceReport` `libraryFilters` from [uriMap] and optional
+/// [manifest].
+///
+/// Emits `'package:<name>/'` for in-scope packaged libraries and exact
+/// multi-root URIs (such as `org-dartlang-app:///...`) for in-scope files that
+/// have no `package:` entry. Returns an empty list (unfiltered `getSourceReport`)
+/// when an in-scope file has only schemeless path entries in [uriMap].
+List<String> collectionScopeFromMap(
+  Map<String, String> uriMap,
+  Set<String>? manifest,
+) {
+  final packagedPaths = <String>{
+    for (final MapEntry<String, String> e in uriMap.entries)
+      if (e.key.startsWith('package:')) execPath(e.value),
+  };
+  final filters = <String>{};
+  final scopedUnpackaged = <String>{};
+  final schemelessUnpackaged = <String>{};
+  for (final MapEntry<String, String> e in uriMap.entries) {
+    final String exec = execPath(e.value);
+    if (manifest != null && !manifest.contains(exec)) continue;
+    final String uri = e.key;
+    if (uri.startsWith('package:')) {
+      final String pkg = uri.substring(8).split('/').first;
+      if (pkg.isNotEmpty) filters.add('package:$pkg/');
+    } else if (!packagedPaths.contains(exec)) {
+      if (uri.contains(':')) {
+        filters.add(uri);
+        scopedUnpackaged.add(exec);
+      } else {
+        schemelessUnpackaged.add(exec);
+      }
+    }
+  }
+  if (schemelessUnpackaged.any((String p) => !scopedUnpackaged.contains(p))) {
+    return const <String>[];
+  }
+  return filters.toList()..sort();
+}
+
+void _accumulateMappedReport(
+  Map<String, dynamic> report,
+  ExecPaths paths,
+  Set<String>? manifest,
+  Map<String, Map<int, int>> byPath,
+  Map<String, Set<String>> urisByPath,
+) {
+  final List<dynamic> scripts = (report['scripts'] as List?) ?? const [];
+  final List<dynamic> ranges = (report['ranges'] as List?) ?? const [];
+
+  final scriptUris = <int, String>{};
+  for (var i = 0; i < scripts.length; i++) {
+    final Map<String, dynamic> s = (scripts[i] as Map).cast<String, dynamic>();
+    scriptUris[i] = s['uri'] as String;
+  }
+
+  final perScript = <int, Map<int, int>>{};
+  _accumulateLineCoverage(ranges, scriptUris, perScript);
+
+  for (final MapEntry<int, Map<int, int>> entry in perScript.entries) {
+    if (entry.value.isEmpty) continue;
+    final String uri = scriptUris[entry.key]!;
+    final String? path = paths.resolve(uri);
+    if (path == null) continue;
+    if (manifest != null && !manifest.contains(path)) continue;
+    urisByPath.putIfAbsent(path, () => <String>{}).add(uri);
+    final Map<int, int> lineHits = byPath.putIfAbsent(path, () => <int, int>{});
+    for (final MapEntry<int, int> lh in entry.value.entries) {
+      if (lh.value > 0) {
+        lineHits[lh.key] = (lineHits[lh.key] ?? 0) + lh.value;
+      } else {
+        lineHits.putIfAbsent(lh.key, () => 0);
+      }
+    }
+  }
+}
+
+CoverageResult _renderMappedReports(
+  Map<String, Map<int, int>> byPath,
+  Map<String, Set<String>> urisByPath, {
+  required bool checkIgnoredLines,
+  required SourceFileResolver? resolveSource,
+  Map<String, List<IgnoredLineRange>?>? ignoredLinesCache,
+}) {
+  final lines = <String>[];
+  final Map<String, List<IgnoredLineRange>?> cache =
+      ignoredLinesCache ?? <String, List<IgnoredLineRange>?>{};
+  var hadRecords = false;
+  for (final String path in byPath.keys.toList()..sort()) {
+    Map<int, int> lineHits = byPath[path]!;
+    if (lineHits.isEmpty) continue;
+    hadRecords = true;
+    if (checkIgnoredLines) {
+      final List<IgnoredLineRange>? ignored;
+      if (cache.containsKey(path)) {
+        ignored = cache[path];
+      } else {
+        ignored = _ignoredLinesForPath(
+          path,
+          urisByPath[path] ?? const <String>{},
+          resolveSource,
+        );
+        cache[path] = ignored;
+      }
+      if (ignored == null) continue;
+      if (ignored.isNotEmpty) {
+        lineHits = <int, int>{
+          for (final MapEntry<int, int> lh in lineHits.entries)
+            if (!isLineIgnored(ignored, lh.key)) lh.key: lh.value,
+        };
+      }
+    }
+    _renderLcovRecord(path, lineHits, lines);
+  }
+  return (lcov: lines.join('\n'), hadRecords: hadRecords);
 }
 
 /// Folds a source report's line hits and misses per script across ranges,
@@ -666,6 +997,15 @@ void _renderScriptCoverage(
       ? Uri.parse(uri).toFilePath()
       : uri;
 
+  _renderLcovRecord(path, lineHits, lines);
+}
+
+void _renderLcovRecord(
+  String path,
+  Map<int, int> lineHits,
+  List<String> lines,
+) {
+  if (lineHits.isEmpty) return;
   lines.add('SF:$path');
   final List<MapEntry<int, int>> sorted = lineHits.entries.toList()
     ..sort((a, b) => a.key.compareTo(b.key));

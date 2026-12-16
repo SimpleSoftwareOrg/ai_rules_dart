@@ -2,9 +2,18 @@ import 'dart:io';
 
 void main(List<String> args) {
   final String? workspace = Platform.environment['BUILD_WORKSPACE_DIRECTORY'];
-  final String reportPath = args.isNotEmpty
-      ? args.first
-      : '${workspace ?? '.'}/bazel-out/_coverage/_coverage_report.dat';
+  final String root = workspace ?? '.';
+  var mode = 'ignore';
+  String? explicitReport;
+  for (final arg in args) {
+    if (arg.startsWith('--mode=')) {
+      mode = arg.substring('--mode='.length);
+    } else {
+      explicitReport = arg;
+    }
+  }
+  final String reportPath =
+      explicitReport ?? '$root/bazel-out/_coverage/_coverage_report.dat';
   final reportFile = File(reportPath);
   if (!reportFile.existsSync()) {
     stderr.writeln('FAIL: missing coverage report at $reportPath');
@@ -31,48 +40,79 @@ void main(List<String> args) {
   }
 
   final failures = <String>[];
-
-  final bool hasHello = records.keys.any(
-    (sf) => sf.endsWith('hello_test.dart'),
+  final RegExp badSf = RegExp(
+    r'^(package:|org-dartlang-app:|external/|.*/flutter/packages/)',
   );
-  if (!hasHello) {
-    failures.add('expected SF ending in hello_test.dart, got ${records.keys}');
-  }
-
-  final RegExp frameworkSf = RegExp(
-    r'^(package:(flutter|flutter_test|sky_engine|test_api)/|.*/flutter/packages/)',
-  );
-  for (final String sf in records.keys) {
-    if (frameworkSf.hasMatch(sf)) {
-      failures.add('unexpected Flutter framework SF: $sf');
+  final nonEmptyRecords = <String>{};
+  for (final MapEntry<String, List<String>> entry in records.entries) {
+    final String sf = entry.key;
+    final List<String> lines = entry.value;
+    if (badSf.hasMatch(sf)) {
+      failures.add('unexpected non-workspace SF: $sf');
+    } else if (!File('$root/$sf').existsSync()) {
+      failures.add('SF path does not exist in workspace $root: $sf');
     }
     if (sf.contains('ignored_file.dart')) {
-      failures.add('expected ignored_file.dart to be omitted, found SF:$sf');
+      final bool hasData = lines.any(
+        (String l) =>
+            l.startsWith('DA:') ||
+            l.startsWith('FN:') ||
+            l.startsWith('FNDA:') ||
+            l.startsWith('BRDA:'),
+      );
+      if (hasData || !lines.contains('LF:0') || !lines.contains('LH:0')) {
+        failures.add(
+          'expected ignored_file.dart to be ignored (empty baseline only), got $lines',
+        );
+      }
+      continue;
     }
     if (sf.contains('ignored_generated.freezed.dart')) {
       failures.add(
         'expected ignored_generated.freezed.dart to be omitted, found SF:$sf',
       );
     }
+    if (sf.endsWith('.g.dart')) {
+      failures.add('expected .g.dart to be absent by default, found SF:$sf');
+    }
+    nonEmptyRecords.add(sf);
   }
 
-  _checkDa(
-    records,
-    'package:coverage_ignore/cov_logic.dart',
-    executed: const [18],
-    unexecuted: const [8],
-    absent: const [11, 14, 15, 22],
-    failures: failures,
-  );
-
-  _checkDa(
-    records,
-    'org-dartlang-app:///coverage_ignore/test/cov_ignore_test.dart',
-    executed: const [8],
-    unexecuted: const [],
-    absent: const [13],
-    failures: failures,
-  );
+  switch (mode) {
+    case 'ignore':
+      if (!records.containsKey('hello_test.dart')) {
+        failures.add('expected SF:hello_test.dart, got ${records.keys}');
+      }
+      _checkDa(
+        records,
+        'coverage_ignore/lib/cov_logic.dart',
+        executed: const [18],
+        unexecuted: const [8],
+        absent: const [11, 14, 15, 22],
+        failures: failures,
+      );
+      _checkDa(
+        records,
+        'coverage_ignore/test/cov_ignore_test.dart',
+        executed: const [8],
+        unexecuted: const [],
+        absent: const [13],
+        failures: failures,
+      );
+    case 'combined':
+      const expected = <String>{
+        'coverage_ignore/lib/cov_logic.dart',
+        'mixed_dart/lib/mixed_dart.dart',
+        'mixed_flutter/lib/mixed_flutter.dart',
+        'mixed_pure/lib/pure.dart',
+      };
+      _checkExactKeys(nonEmptyRecords, expected, failures);
+    case 'filtered':
+      const expected = <String>{'mixed_flutter/lib/mixed_flutter.dart'};
+      _checkExactKeys(nonEmptyRecords, expected, failures);
+    default:
+      failures.add('unknown --mode=$mode');
+  }
 
   if (failures.isNotEmpty) {
     for (final String failure in failures) {
@@ -80,7 +120,26 @@ void main(List<String> args) {
     }
     exit(1);
   }
-  stdout.writeln('OK: coverage ignore directives honoured in combined LCOV');
+  stdout.writeln('OK: coverage check ($mode) passed');
+}
+
+void _checkExactKeys(
+  Set<String> actual,
+  Set<String> expected,
+  List<String> failures,
+) {
+  for (final want in expected) {
+    if (!actual.contains(want)) {
+      failures.add('missing SF:$want (saw ${actual.toList()..sort()})');
+    }
+  }
+  for (final got in actual) {
+    if (!expected.contains(got)) {
+      failures.add(
+        'unexpected SF:$got (expected ${expected.toList()..sort()})',
+      );
+    }
+  }
 }
 
 void _checkDa(

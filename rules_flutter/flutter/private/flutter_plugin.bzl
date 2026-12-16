@@ -23,7 +23,7 @@ load("@rules_dart//dart:providers.bzl", "DartCodeAssetInfo", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "dart_info", "derive_lib_root", "derive_package_name")
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "dart_package_identity", "declare_hooks", "native_defines_reset", "register_hook_actions")
+load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRAGMENTS", "MODULAR_KERNEL_TOOLCHAINS", "dart_package_identity", "declare_hooks", "forward_origins", "native_defines_reset", "register_hook_actions")
 load("@rules_swift//swift:swift.bzl", "SwiftInfo")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterDataAssetInfo")
 load("//flutter/private:common.bzl", "collect_native_libs")
@@ -370,6 +370,17 @@ def _plugin_dart_infos(ctx, package_name, lib_root):
         DefaultInfo(files = depset(ctx.files.srcs + ctx.files.resources)),
         info,
         flutter_analyzable_info(ctx, package_name, lib_root),
+        coverage_common.instrumented_files_info(
+            ctx,
+            source_attributes = ["srcs"],
+            dependency_attributes = ["deps"],
+            extensions = ["dart"],
+        ),
+        forward_origins(
+            ctx.attr.deps,
+            [],
+            ctx.files.srcs if ctx.coverage_instrumented() else [],
+        ),
     ]
 
 def _plugin_flutter_info(ctx, plugin, extra):
