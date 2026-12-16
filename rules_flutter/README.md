@@ -13,7 +13,7 @@
 
 # rules_flutter
 
-Bazel rules (`ai_rules_flutter`, `@rules_flutter`) for building Flutter apps on Android, iOS, macOS, Linux, Windows, and web (built on `ai_rules_dart`). Core compilation, widget tests, and Linux/macOS/Android/web builds are **stable**; Apple-OS build hooks, iOS SwiftPM/`xtool`, and Windows desktop are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)).
+Bazel rules (`ai_rules_flutter`, `@rules_flutter`) for building Flutter apps on Android, iOS, macOS, Linux, Windows, and web (built on `ai_rules_dart`). Core compilation, widget tests, and Android, iOS (`apple_model.pin` CocoaPods and `swiftpm_model` SwiftPM), macOS (plain plugins), and web builds are **stable**; Linux and Windows desktop, macOS apps with large native packages, `xtool`, and Apple-OS build hooks are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)).
 **Requirements:** Bazel `9.3.0`+ (`.bazelversion`); `flutter.toolchain` fetches Flutter `3.47.7`. Platform builds need Xcode (macOS/iOS), Android SDK (Android), or C++/MSVC (Linux/Windows).
 
 ## Quick start
@@ -95,7 +95,7 @@ bazel test //...
 | Topic | Where to go |
 |---|---|
 | Android | [Android](#android), [`docs/android-model.md`](docs/android-model.md) |
-| iOS | [iOS](#ios), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md) |
+| iOS | [iOS](#ios), [`docs/apple-model.md`](docs/apple-model.md), [`docs/ios-pods-from-model.md`](docs/ios-pods-from-model.md), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md) |
 | Web | [Web](#web) |
 | Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
 | Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
@@ -132,7 +132,7 @@ Moving an existing Flutter project? Follow the [step-by-step migration guide](do
 
 | Platform | What you need |
 |---|---|
-| All | Bazel 9 or newer. The rules download Flutter 3.47.9 themselves, the default (the line the rules' users are on; 3.47.7 stays selectable), or 3.50.3 (or 3.50.1), the current stable line, with `flutter.toolchain(flutter_version = "3.50.3")`, or 3.44.8, the 3.44 line (Dart 3.12.2) for apps not yet on 3.47, with `flutter.toolchain(flutter_version = "3.44.8")` (see [Flutter SDK versions](docs/flutter-sdk-versions.md#release-lines)). |
+| All | Bazel 9 or newer. The rules download Flutter 3.47.9 themselves, the default (the line the rules' users are on; 3.47.7 stays selectable), or 3.50.3 (or 3.50.1), the current stable line, with `flutter.toolchain(flutter_version = "3.50.3")`, or 3.44.8, the 3.44 line (Dart 3.12.2; iOS builds use the CocoaPods model only) for apps not yet on 3.47, with `flutter.toolchain(flutter_version = "3.44.8")` (see [Flutter SDK versions](docs/flutter-sdk-versions.md#release-lines)). |
 | macOS | Xcode, for `rules_apple` and `rules_swift`. |
 | iOS | Xcode. The simulator needs no signing identity. A physical device does; see [Running on an iOS device](#running-on-an-ios-device). |
 | Android | The Android SDK with the packages the pin names, the NDK among them, at `ANDROID_HOME`. `ANDROID_NDK_HOME` only for native code on the Dart side (FFI, `package:jni`), through `rules_android_ndk` 0.1.5 or newer. Without the SDK, the other platforms still build. See [Android](#android). |
@@ -782,7 +782,7 @@ Plugins whose iOS code needs other native packages get them from a pinned model,
 | SwiftPM (Flutter's default since 3.44) | `swiftpm_model`: `bazel run //:swiftpm_pin`, then `flutter.pub(swiftpm_model = "//:swiftpm_model.json")` ([guide](docs/swiftpm-user-guide.md)) |
 | SwiftPM, with plugins that have only a podspec that needs pods | both models on one hub, as stock mixed mode |
 
-Both models are stable and supported for all of 1.x, and neither is recommended over the other. A plugin whose native dependencies a program computes maps them by hand with [`ios_plugin_deps`](#ios-plugin-native-dependencies-ios_plugin_deps). The older reader of `Package.resolved` (`swift_package_resolved`) is [deprecated](#ios-native-swiftpm-dependencies), and the `Podfile.lock` reader was removed in 1.0.0: see [Upgrading](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md).
+Both models are stable and supported on iOS for all of 1.x (including targeted feature additions to `apple_model.pin`), and neither is recommended over the other. `apple_model` is iOS only — macOS hybrid is unsupported; see [CocoaPods model limits](docs/ios-pods-from-model.md#limits). For Flutter 3.44 (`3.44.8`), iOS builds are supported with `apple_model.pin` (CocoaPods) only for now; `swiftpm_model` is tested on Flutter 3.47 and 3.50 ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). A plugin whose native dependencies a program computes maps them by hand with [`ios_plugin_deps`](#ios-plugin-native-dependencies-ios_plugin_deps). The older reader of `Package.resolved` (`swift_package_resolved`) is [deprecated](#ios-native-swiftpm-dependencies), and the `Podfile.lock` reader was removed in 1.0.0: see [Upgrading](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading.md).
 
 ```starlark
 load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app")
