@@ -259,3 +259,28 @@ flutter_test(
         "@rules_dart//dart/runfiles",
     ],
 )
+
+dev_files_probe(
+    name = "app_linux_dev_files",
+    dep = ":app_linux",
+    include_seed = True,
+    tags = ["manual"],
+)
+
+flutter_test(
+    name = "desktop_seed_launch_test",
+    package_name = "counter",
+    size = "small",
+    srcs = TEST_CONFIG,
+    data = [
+        ":app_linux",
+        ":app_linux_dev_files",
+    ],
+    main = "test/desktop_seed_launch_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@rules_dart//dart/runfiles",
+    ],
+)

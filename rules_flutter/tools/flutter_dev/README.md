@@ -88,11 +88,22 @@ there. Its own options:
    has it, and no `--dart-define-from-file`, `--extra-front-end-options` or
    `--enable-experiment`. Otherwise the stock tool compiles everything, as it would without
    `flutter_dev`, and the tool prints why.
-5. Once the app has started, ask the stock tool for one hot restart. The app starts with the
-   kernel Bazel compiled, whose library URIs no file on disk matches, so breakpoints cannot bind
-   to it; after the restart it runs the stock tool's own compile, and breakpoints bind from the
-   start (code in `main()` runs again). In `--machine` mode `app.started` is held back until the
-   restart is done. The restart costs about one second on an Android emulator.
+5. On Linux and Windows desktop in debug mode, when `seed.dill` is used, `flutter_dev run`
+   stages a launch directory under `.dart_tool/flutter_dev/launch/<process id>/` that copies the
+   executable (so `/proc/self/exe` and `$ORIGIN/lib` resolve inside the launch directory instead of
+   `bazel-bin/`), links the bundle's `lib/` and `data/` entries, and points
+   `data/flutter_assets/kernel_blob.bin` at `.dart_tool/flutter_dev/seed.dill`. Passing that
+   executable to `--use-application-binary` lets the app start directly with `file:` URIs from
+   `seed.dill`, so breakpoints bind from the start without a post-launch hot restart and `main()`
+   runs only once.
+
+   Elsewhere (Android, iOS, macOS, `attach`, or when the seed cannot be used), once the app has
+   started `flutter_dev` asks the stock tool for one hot restart (unless `--bazel-no-restart` or
+   `--no-hot` is passed). The app starts with the kernel Bazel compiled, whose library URIs no
+   file on disk matches, so breakpoints cannot bind to it; after the restart it runs the stock
+   tool's own compile, and breakpoints bind from the start (code in `main()` runs again). In
+   `--machine` mode `app.started` is held back until the restart is done. The restart costs about
+   one second on an Android emulator.
 
 ## After an edit
 

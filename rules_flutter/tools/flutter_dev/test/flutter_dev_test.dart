@@ -207,6 +207,7 @@ case "\$*" in
     ;;
   *)
     while [ \$# -gt 0 ]; do [ "\$1" = --pid-file ] && pidfile="\$2"; shift; done
+    [ -z "\$pidfile" ] && exit 0
     trap 'echo "signal USR2" >> $_log; exit 0' USR2
     echo \$\$ > "\$pidfile"
     i=0; while [ \$i -lt 100 ]; do sleep 0.1; i=\$((i+1)); done
@@ -1129,6 +1130,293 @@ esac
         .toList();
     expect(names, contains('cupertino_icons'));
     expect(names.toSet().length, names.length);
+  });
+
+  group('desktop seed launch', () {
+    const top = 'bazel-out/k8-dbg/bin';
+
+    String makeLinuxBundle({String exeName = 'app'}) {
+      final bundleDir = '$execRoot/$top/$exeName/$exeName';
+      _write('$bundleDir/$exeName', 'elf-binary', executable: true);
+      _write('$bundleDir/lib/libflutter_linux_gtk.so', 'engine');
+      _write('$bundleDir/data/icudtl.dat', 'icu');
+      _write('$bundleDir/data/flutter_assets/AssetManifest.bin', 'manifest');
+      _write(
+        '$bundleDir/data/flutter_assets/kernel_blob.bin',
+        'bazel-kernel',
+      );
+      appGroups[('//:app', 'default')] = <String>[
+        '$top/$exeName/$exeName/$exeName',
+        '$top/$exeName/$exeName/lib/libflutter_linux_gtk.so',
+        '$top/$exeName/$exeName/data/icudtl.dat',
+        '$top/$exeName/$exeName/data/flutter_assets/AssetManifest.bin',
+        '$top/$exeName/$exeName/data/flutter_assets/kernel_blob.bin',
+      ];
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+      return bundleDir;
+    }
+
+    test(
+      'run --machine on Linux desktop stages launch dir from seed.dill and skips hot restart',
+      () async {
+        final String bundleDir = makeLinuxBundle();
+        final outFile = File('${tmp.path}/stdout_linux');
+        final IOSink output = outFile.openWrite();
+        final int code = await flutterDev(
+          <String>['run', '--machine', '--bazel-target=//:app', '-d', 'linux'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: output,
+        );
+        await output.close();
+        expect(code, 0);
+
+        final launchRoot = '$ws/.dart_tool/flutter_dev/launch/$pid';
+        final stagedExe = '$launchRoot/app';
+        expect(
+          FileSystemEntity.typeSync(stagedExe, followLinks: false),
+          FileSystemEntityType.file,
+        );
+        expect(File(stagedExe).readAsStringSync(), 'elf-binary');
+        expect(
+          Link('$launchRoot/lib').targetSync(),
+          '$bundleDir/lib',
+        );
+        expect(
+          Link('$launchRoot/data/icudtl.dat').targetSync(),
+          '$bundleDir/data/icudtl.dat',
+        );
+        expect(
+          Link('$launchRoot/data/flutter_assets/AssetManifest.bin')
+              .targetSync(),
+          '$bundleDir/data/flutter_assets/AssetManifest.bin',
+        );
+        expect(
+          Link('$launchRoot/data/flutter_assets/kernel_blob.bin').targetSync(),
+          '$ws/.dart_tool/flutter_dev/seed.dill',
+        );
+
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          allOf(
+            contains('--use-application-binary $stagedExe'),
+            contains(
+              '--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill',
+            ),
+          ),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          isEmpty,
+          reason: 'seed launch skips post-launch hot restart',
+        );
+        expect(outFile.readAsLinesSync(), <String>[
+          'Launching',
+          '[{"event":"app.start","params":{"appId":"a1"}}]',
+          '[{"event":"app.started","params":{"appId":"a1"}}]',
+          '[{"id":"flutter_dev.restart","result":{"code":0,"message":""}}]',
+          '[{"event":"app.stop","params":{"appId":"a1"}}]',
+        ]);
+        expect(
+          lines.where((String l) => l.startsWith('request ')),
+          <String>['request {}'],
+        );
+      },
+    );
+
+    test(
+      'run in a terminal on Linux desktop skips --pid-file and SIGUSR2',
+      () async {
+        makeLinuxBundle();
+        final int code = await flutterDev(
+          <String>['run', '--bazel-target=//:app', '-d', 'linux'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+        );
+        expect(code, 0);
+        final String flutterLine = log().firstWhere(
+          (String l) => l.startsWith('flutter '),
+        );
+        expect(
+          flutterLine,
+          contains(
+            '--use-application-binary $ws/.dart_tool/flutter_dev/launch/$pid/app',
+          ),
+        );
+        expect(flutterLine, isNot(contains('--pid-file')));
+        expect(log(), isNot(contains('signal USR2')));
+      },
+    );
+
+    test(
+      'falls back to original binary and hot restart when seed.dill is unavailable',
+      () async {
+        final String bundleDir = makeLinuxBundle();
+        final input = StreamController<List<int>>();
+        final IOSink output = File('${tmp.path}/stdout_fallback').openWrite();
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'linux',
+            '--dart-define=APP_ENV=prod',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: input.stream,
+          output: output,
+        );
+        await output.close();
+        await input.close();
+        expect(code, 0);
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          allOf(
+            contains('--use-application-binary $bundleDir/app'),
+            isNot(contains('--initialize-from-dill')),
+          ),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          hasLength(1),
+        );
+        expect(
+          Directory('$ws/.dart_tool/flutter_dev/launch').existsSync(),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      '--bazel-no-restart on Linux desktop still launches from seed without restarting',
+      () async {
+        makeLinuxBundle();
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'linux',
+            '--bazel-no-restart',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_norestart').openWrite(),
+        );
+        expect(code, 0);
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          contains(
+            '--use-application-binary $ws/.dart_tool/flutter_dev/launch/$pid/app',
+          ),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'Windows .exe bundle stages launch dir from seed.dill and skips hot restart',
+      () async {
+        final bundleDir = '$execRoot/$top/app/app';
+        _write('$bundleDir/app.exe', 'pe-binary');
+        _write('$bundleDir/flutter_windows.dll', 'dll');
+        _write('$bundleDir/data/icudtl.dat', 'icu');
+        _write(
+          '$bundleDir/data/flutter_assets/kernel_blob.bin',
+          'bazel-kernel',
+        );
+        appGroups[('//:app', 'default')] = <String>[
+          '$top/app/app/app.exe',
+          '$top/app/app/flutter_windows.dll',
+          '$top/app/app/data/icudtl.dat',
+          '$top/app/app/data/flutter_assets/kernel_blob.bin',
+        ];
+        _write('${tmp.path}/bep_app.json', _events(appGroups));
+
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'windows',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_win').openWrite(),
+        );
+        expect(code, 0);
+
+        final launchRoot = '$ws/.dart_tool/flutter_dev/launch/$pid';
+        expect(
+          FileSystemEntity.typeSync(
+            '$launchRoot/app.exe',
+            followLinks: false,
+          ),
+          FileSystemEntityType.file,
+        );
+        expect(
+          Link('$launchRoot/flutter_windows.dll').targetSync(),
+          '$bundleDir/flutter_windows.dll',
+        );
+        expect(
+          Link('$launchRoot/data/flutter_assets/kernel_blob.bin').targetSync(),
+          '$ws/.dart_tool/flutter_dev/seed.dill',
+        );
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          contains('--use-application-binary $launchRoot/app.exe'),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'macOS .zip keeps original binary and post-launch hot restart',
+      () async {
+        _write('$execRoot/$top/app.zip', 'zip');
+        appGroups[('//:app', 'default')] = <String>['$top/app.zip'];
+        _write('${tmp.path}/bep_app.json', _events(appGroups));
+
+        final input = StreamController<List<int>>();
+        final IOSink output = File('${tmp.path}/stdout_macos').openWrite();
+        final int code = await flutterDev(
+          <String>['run', '--machine', '--bazel-target=//:app', '-d', 'macos'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: input.stream,
+          output: output,
+        );
+        await output.close();
+        await input.close();
+        expect(code, 0);
+        final List<String> lines = log();
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          contains('--use-application-binary $execRoot/$top/app.zip'),
+        );
+        expect(
+          lines.where((String l) => l.contains('"app.restart"')),
+          hasLength(1),
+        );
+      },
+    );
   });
 
   group('flutter_web_bundle targets', () {
