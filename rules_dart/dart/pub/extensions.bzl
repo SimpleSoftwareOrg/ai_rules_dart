@@ -615,6 +615,12 @@ def _read_locks(ctx, lock_fields, project_files):
     A root-module `from_lock` lock that does not exist yet, or is empty, reads
     as a lock without packages, and its hub says so when it is used.
 
+    Args:
+        ctx: The module extension context.
+        lock_fields: One dict per `from_lock` tag, in tag order, with at
+            least `name`, `lock` (the lock's label), `is_root` and `module`.
+        project_files: The labels of the root module's `project` locks.
+
     Returns:
         `(lock_data, project_data, first_locks)`: the decoded `from_lock`
         locks and `project` locks, in order, and the message of each hub whose
