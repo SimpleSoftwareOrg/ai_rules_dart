@@ -53,6 +53,8 @@ analyzer:
 
 Note that Bazel's `dart_analyze` aspect does not run analyzer plugins (`riverpod_lint`, `bloc_lint`, `custom_lint`), so keep `dart analyze` or `flutter analyze` in CI if your project uses them.
 
+Keep IDE analysis and Bazel `dart_analyze` in sync: your IDE walks up from each Dart file to the nearest `analysis_options.yaml` on disk, whereas Bazel stages only the `analysis_options.yaml` files declared via `dart_analysis_options` in your root `dart_analysis_config`. List every `analysis_options.yaml` in the repository in `dart_analysis_config.options` (with any `include: package:...` ruleset packages in each `dart_analysis_options`'s `deps`); if you generate `BUILD.bazel` files with Gazelle, running `gazelle -mode=diff` in CI catches any `analysis_options.yaml` missing from `BUILD.bazel` before IDE and Bazel diagnostics drift.
+
 ## Running `flutter run` and `flutter test` beside `bazel build` and `bazel test`
 
 - **Match the Flutter SDK version.** Pin `flutter.toolchain(flutter_version = "...")` in `MODULE.bazel` to the same Flutter release installed on developer machines. After editing `pubspec.yaml`, run `bazel run @rules_flutter//flutter:pub -- get` (or `flutter pub get` with that exact SDK version) and re-run any platform pin (`//:android_pin`, `//:apple_pin`, `//:swiftpm_pin`) if native plugins changed.
