@@ -27,7 +27,9 @@ final class AnalyzerArgs {
         throw AnalyzerUsageException('unexpected argument `$arg`');
       }
       final String name = arg.substring(2);
-      if (name == 'fatal-infos') {
+      if (name == 'fatal-infos' ||
+          name == 'ignore-plugins' ||
+          name == 'fatal-plugins') {
         flags.add(name);
         continue;
       }

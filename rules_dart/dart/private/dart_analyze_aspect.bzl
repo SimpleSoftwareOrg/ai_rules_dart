@@ -136,6 +136,8 @@ DartAnalysisConfigInfo = provider(
             "File | None: the optional whole per-file, per-rule diagnostic " +
             "baseline the aspect slices per target."
         ),
+        "ignore_plugins": "bool: True to suppress warnings when a governing `analysis_options.yaml` configures top-level `plugins:`.",
+        "fatal_plugins": "bool: True to fail analysis when a governing `analysis_options.yaml` configures top-level `plugins:`.",
     },
 )
 
@@ -157,6 +159,8 @@ DartFixOutputsInfo = provider(
 
 def _dart_analysis_config_impl(ctx):
     """Validates and collects a repository's options files and optional baseline."""
+    if ctx.attr.ignore_plugins and ctx.attr.fatal_plugins:
+        fail("%s: `ignore_plugins` and `fatal_plugins` cannot both be True." % ctx.label)
     options_files = []
     packages = []
     files = []
@@ -194,6 +198,8 @@ def _dart_analysis_config_impl(ctx):
         packages = packages,
         files = files,
         baseline = ctx.file.baseline,
+        ignore_plugins = ctx.attr.ignore_plugins,
+        fatal_plugins = ctx.attr.fatal_plugins,
     )
     if validated != None:
         return [DefaultInfo(files = depset([validated])), info]
@@ -223,6 +229,22 @@ dart_analysis_config = rule(
             ),
             allow_single_file = True,
         ),
+        "ignore_plugins": attr.bool(
+            doc = (
+                "Suppress the warning when a governing `analysis_options.yaml` " +
+                "(or an included file) configures top-level `plugins:`. Cannot " +
+                "be set together with `fatal_plugins`. Defaults to `False`."
+            ),
+            default = False,
+        ),
+        "fatal_plugins": attr.bool(
+            doc = (
+                "Fail analysis when a governing `analysis_options.yaml` (or an " +
+                "included file) configures top-level `plugins:`. Cannot be set " +
+                "together with `ignore_plugins`. Defaults to `False`."
+            ),
+            default = False,
+        ),
         "_baseline_tool": attr.label(
             doc = (
                 "Executable validating the analysis baseline file. Defaults " +
@@ -243,7 +265,7 @@ dart_analysis_config = rule(
     ),
 )
 
-def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline):
+def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline, ignore_plugins = False, fatal_plugins = False):
     """Declares the `dart analyze` action; returns the stamp it writes on success."""
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
     mismatch = kernel_sdk_mismatch_error(ctx.label, "_analyze_tool", ctx.attr._analyze_tool, dart_sdk_info.version)
@@ -256,6 +278,10 @@ def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline):
     add_layout_args(args, staged)
     args.add("--stamp", stamp)
     args.add("--fatal-infos")
+    if ignore_plugins:
+        args.add("--ignore-plugins")
+    if fatal_plugins:
+        args.add("--fatal-plugins")
     if baseline != None:
         args.add("--baseline", baseline)
     args.add_all(own_paths, format_each = "src/%s", before_each = "--source")
@@ -627,6 +653,8 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
     )
     baseline = slice_target_baseline(ctx, srcs.name, opts.config, srcs.own_paths)
     sdk_summary = _embedder_sdk_summary(ctx) or ctx.file._sdk_summary
+    ignore_plugins = getattr(opts.config, "ignore_plugins", False)
+    fatal_plugins = getattr(opts.config, "fatal_plugins", False)
     if not summary_mode:
         if fallback_summary_ready(info, opts.sdk_version, _embedder_sdk_summary(ctx)):
             return depset([analyze_summaries(
@@ -639,8 +667,19 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
                 opts.sdk_inputs,
                 srcs.own_paths,
                 baseline,
+                ignore_plugins = ignore_plugins,
+                fatal_plugins = fatal_plugins,
             )]), False, None
-        return depset([_analyze(ctx, srcs.name, srcs.staged, opts.sdk_inputs, srcs.own_paths, baseline)]), False, None
+        return depset([_analyze(
+            ctx,
+            srcs.name,
+            srcs.staged,
+            opts.sdk_inputs,
+            srcs.own_paths,
+            baseline,
+            ignore_plugins = ignore_plugins,
+            fatal_plugins = fatal_plugins,
+        )]), False, None
 
     # Only the target's own files are staged: its dependencies come from
     # their summaries, so no closure is read and no closure edit reaches
@@ -670,6 +709,8 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
         opts.sdk_inputs,
         srcs.own_paths,
         baseline,
+        ignore_plugins = ignore_plugins,
+        fatal_plugins = fatal_plugins,
     )]), True, summary_staged
 
 def _analyze_format_checks(ctx, info, srcs, opts, summary_staged):

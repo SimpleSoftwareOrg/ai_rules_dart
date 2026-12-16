@@ -9,9 +9,10 @@ with the validation action: its flags, and the baseline and tool it reads.
 """
 
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
-load("@rules_testing//lib:truth.bzl", "matching")
+load("@rules_testing//lib:truth.bzl", "matching", "subjects")
 load("//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_library")
 load("//dart/private:dart_analyze_aspect.bzl", "DartAnalysisConfigInfo")
+load(":analyze_test.bzl", "config_refused_test")
 load(":truth_helpers.bzl", "action_of", "expect_inputs", "package_names", "provider_of", "short_path_subject", "short_paths")
 
 visibility(["//dart/..."])
@@ -21,20 +22,32 @@ _ATTRS = {
     "packages": package_names,
     "files": short_paths,
     "baseline": short_path_subject,
+    "ignore_plugins": subjects.bool,
+    "fatal_plugins": subjects.bool,
 }
 
-def _expect_collected(env, target, baseline):
-    """Asserts the options, packages and baseline a config collected."""
+def _expect_collected(env, target, baseline, ignore_plugins = False, fatal_plugins = False):
+    """Asserts the options, packages, baseline and plugin flags a config collected."""
     config = provider_of(env, target, DartAnalysisConfigInfo, "DartAnalysisConfigInfo", _ATTRS)
     config.options_files().contains_exactly(["dart/tests/direct_options/analysis_options.yaml"])
     config.packages().contains_exactly(["direct_ruleset"])
     config.files().contains_exactly(["dart/tests/lib/direct_model.dart"])
     config.baseline().equals(baseline)
+    config.ignore_plugins().equals(ignore_plugins)
+    config.fatal_plugins().equals(fatal_plugins)
 
 def _dart_analysis_config_test(env, target):
     """Asserts a baseline-less `dart_analysis_config` publishes the collected options only."""
     _expect_collected(env, target, "")
     env.expect.that_target(target).default_outputs().contains_exactly([])
+
+def _dart_analysis_config_ignore_plugins_test(env, target):
+    """Asserts `ignore_plugins = True` is published on `DartAnalysisConfigInfo`."""
+    _expect_collected(env, target, "", ignore_plugins = True)
+
+def _dart_analysis_config_fatal_plugins_test(env, target):
+    """Asserts `fatal_plugins = True` is published on `DartAnalysisConfigInfo`."""
+    _expect_collected(env, target, "", fatal_plugins = True)
 
 def _dart_analysis_config_baseline_test(env, target):
     """Asserts the providers and the `DartBaselineValidate` action of a config with a baseline."""
@@ -71,6 +84,25 @@ def dart_analysis_config_direct_test_suite(name):
         tags = ["manual"],
     )
     dart_analysis_config(
+        name = name + "_ignore_plugins_subject",
+        ignore_plugins = True,
+        options = [":" + name + "_options"],
+        tags = ["manual"],
+    )
+    dart_analysis_config(
+        name = name + "_fatal_plugins_subject",
+        fatal_plugins = True,
+        options = [":" + name + "_options"],
+        tags = ["manual"],
+    )
+    dart_analysis_config(
+        name = name + "_both_plugins_subject",
+        fatal_plugins = True,
+        ignore_plugins = True,
+        options = [":" + name + "_options"],
+        tags = ["manual"],
+    )
+    dart_analysis_config(
         name = name + "_baseline_subject",
         baseline = ":direct_options/analysis_baseline.json",
         options = [":" + name + "_options"],
@@ -83,9 +115,36 @@ def dart_analysis_config_direct_test_suite(name):
         target = ":" + name + "_subject",
     )
     analysis_test(
+        name = name + "_ignore_plugins_test",
+        attr_values = {"size": "small"},
+        impl = _dart_analysis_config_ignore_plugins_test,
+        target = ":" + name + "_ignore_plugins_subject",
+    )
+    analysis_test(
+        name = name + "_fatal_plugins_test",
+        attr_values = {"size": "small"},
+        impl = _dart_analysis_config_fatal_plugins_test,
+        target = ":" + name + "_fatal_plugins_subject",
+    )
+    config_refused_test(
+        name = name + "_both_plugins_refused_test",
+        size = "small",
+        message = "cannot both be True",
+        target_under_test = ":" + name + "_both_plugins_subject",
+    )
+    analysis_test(
         name = name + "_baseline_test",
         attr_values = {"size": "small"},
         impl = _dart_analysis_config_baseline_test,
         target = ":" + name + "_baseline_subject",
     )
-    native.test_suite(name = name, tests = [":" + name + "_test", ":" + name + "_baseline_test"])
+    native.test_suite(
+        name = name,
+        tests = [
+            ":" + name + "_test",
+            ":" + name + "_ignore_plugins_test",
+            ":" + name + "_fatal_plugins_test",
+            ":" + name + "_both_plugins_refused_test",
+            ":" + name + "_baseline_test",
+        ],
+    )

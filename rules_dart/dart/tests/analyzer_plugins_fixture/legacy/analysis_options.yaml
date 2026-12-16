@@ -1,0 +1,5 @@
+analyzer:
+  errors:
+    analysis_options_deprecated_plugins: ignore
+  plugins:
+    - custom_lint
