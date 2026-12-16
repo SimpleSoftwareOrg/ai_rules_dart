@@ -64,15 +64,15 @@ What you build for, and how much it may change. The same words are used for the 
 
 ### Flutter
 
-| Line | Release | Its Dart | State | Note |
-|---|---|---|---|---|
-| 3.50 | 3.50.3 | 3.14.3 | tested | the newest stable line; `rules_flutter/e2e/other_line` |
-| 3.50 | 3.50.1 | 3.14.0 | tested | `rules_flutter/e2e/pubspec_assets` and the iOS jobs of Flutter Full |
-| 3.47 | 3.47.9 | 3.13.7 | tested | the default |
-| 3.47 | 3.47.7 | 3.13.5 | tested | `rules_flutter/e2e/android_agp8` |
-| 3.44 | 3.44.8 | 3.12.2 | tested | held at 3.44.8; `rules_flutter/e2e/oldest_line`; iOS builds use the CocoaPods model (`apple_model`) only (`rules_flutter/e2e/ios_path_plugin`) |
-| 3.41 and older | | | not supported | |
-| beta, main | | | not supported | possible as a custom release (`flutter.version`) |
+| Line | Release | Its Dart | Analyzer engine | State | Note |
+|---|---|---|---|---|---|
+| 3.50 | 3.50.3 | 3.14.3 | pinned analyzer worker | tested | the newest stable line; `rules_flutter/e2e/other_line` |
+| 3.50 | 3.50.1 | 3.14.0 | pinned analyzer worker | tested | `rules_flutter/e2e/pubspec_assets` and the iOS jobs of Flutter Full |
+| 3.47 | 3.47.9 | 3.13.7 | pinned analyzer worker | tested | the default |
+| 3.47 | 3.47.7 | 3.13.5 | pinned analyzer worker | tested | `rules_flutter/e2e/android_agp8` |
+| 3.44 | 3.44.8 | 3.12.2 | stock SDK dart analyze fallback | tested | held at 3.44.8; `rules_flutter/e2e/oldest_line`; iOS builds use the CocoaPods model (`apple_model`) only (`rules_flutter/e2e/ios_path_plugin`) |
+| 3.41 and older | | | | not supported | |
+| beta, main | | | | not supported | possible as a custom release (`flutter.version`) |
 
 A workspace that names no version gets the default. Pick another listed release with
 `flutter.toolchain(flutter_version = "...")` in your root `MODULE.bazel`.
@@ -81,18 +81,25 @@ For **Flutter 3.44** (`3.44.8`), iOS builds and tests are supported with the **C
 
 ### Dart
 
-| Version | State | Note |
-|---|---|---|
-| 3.14.4 | tested | the default of `rules_dart`; every `rules_dart` test |
-| 3.14.3 | tested | the Dart of Flutter 3.50.3, through `rules_flutter/e2e/other_line` |
-| 3.14.2 | listed, not tested | |
-| 3.14.1 | listed, not tested | |
-| 3.14.0 | tested | the Dart of Flutter 3.50.1, through `rules_flutter/e2e/pubspec_assets` |
-| 3.13.7 | tested | the Dart of Flutter 3.47.9, through every Flutter e2e app that names no version |
-| 3.13.5 | tested | the Dart of Flutter 3.47.7; `rules_dart/e2e/other_sdk` |
-| 3.12.2 | tested | the Dart of Flutter 3.44.8; `rules_dart/e2e/oldest_sdk` |
-| 3.11 and older | not supported | |
-| beta, dev | not supported | |
+| Version | Analyzer engine | State | Note |
+|---|---|---|---|
+| 3.14.4 | pinned analyzer worker | tested | the default of `rules_dart`; every `rules_dart` test |
+| 3.14.3 | pinned analyzer worker | tested | the Dart of Flutter 3.50.3, through `rules_flutter/e2e/other_line` |
+| 3.14.2 | pinned analyzer worker | listed, not tested | |
+| 3.14.1 | pinned analyzer worker | listed, not tested | |
+| 3.14.0 | pinned analyzer worker | tested | the Dart of Flutter 3.50.1, through `rules_flutter/e2e/pubspec_assets` |
+| 3.13.7 | pinned analyzer worker | tested | the Dart of Flutter 3.47.9, through every Flutter e2e app that names no version |
+| 3.13.5 | pinned analyzer worker | tested | the Dart of Flutter 3.47.7; `rules_dart/e2e/other_sdk` |
+| 3.12.2 | stock SDK dart analyze fallback | tested | the Dart of Flutter 3.44.8; `rules_dart/e2e/oldest_sdk` |
+| 3.11 and older | | not supported | |
+| beta, dev | | not supported | |
+
+#### Analyzer engines and limits
+
+- **Pinned analyzer worker (`3.13`–`3.14`)**: Dart SDKs in the supported range (`ANALYZER_MIN_LANGUAGE_VERSION` to `ANALYZER_MAX_LANGUAGE_VERSION`, currently `3.13`–`3.14`) run `rules_dart`'s pinned `analyzer_summary` worker (`package:analyzer`, vendored `third_party/dart_linter`, and `rules_dart_project_lints`), in both summary mode and `--//dart:analyzer_summaries=false` source mode (except closures holding an unbacked `lib/_embedder.yaml` outside Flutter's `sky_engine`).
+- **Stock SDK `dart analyze` fallback (`<= 3.12` and `> 3.14`)**: SDKs outside `3.13`–`3.14` fall back to stock `dart analyze` via `analyze_runner` and print a notice.
+- **Analyzer plugins (`plugins:` in `analysis_options.yaml`): not supported.** `dart_analyze` skips analyzer plugins, prints a warning naming the skipped plugins on non-cached executions, and writes the warning to the `.analyzed` report. Because Bazel does not replay passing action stderr on incremental/cached builds, set `fatal_plugins = True` on `dart_analysis_config` in CI to fail builds when `plugins:` is present (or `ignore_plugins = True` to silence the warning).
+- **Unknown lint rule names (`linter: rules:`):** unknown lint names emit `undefined_lint` (or `included_file_warning` when introduced via `include:`) at `warning` severity and fail by default under `fatal_warnings = True` (or print and write to `.analyzed` when `fatal_warnings = False`). On `3.13`–`3.14`, lints known to the pinned linter are accepted even if an older SDK in that range lacks them; on stock fallback, only `rules_dart_project_lints` keys are stripped and any other lint the analyzing SDK lacks is reported as `undefined_lint`.
 
 ### Bazel
 
