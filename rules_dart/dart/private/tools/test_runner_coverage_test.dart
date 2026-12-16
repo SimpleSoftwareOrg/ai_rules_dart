@@ -429,6 +429,22 @@ void main() {
   });
 
   group('CoverageConfig.fromEnvironment', () {
+    test('returns null when COVERAGE_OUTPUT_FILE is unset or empty', () {
+      expect(
+        CoverageConfig.fromEnvironment(
+          const {},
+          locate: (key) => '/runfiles/$key',
+        ),
+        isNull,
+      );
+      expect(
+        CoverageConfig.fromEnvironment(const {
+          'COVERAGE_OUTPUT_FILE': '',
+        }, locate: (key) => '/runfiles/$key'),
+        isNull,
+      );
+    });
+
     test('locates the list of generated sources the test names', () {
       final CoverageConfig? config = CoverageConfig.fromEnvironment({
         'COVERAGE_OUTPUT_FILE': '/out.dat',
