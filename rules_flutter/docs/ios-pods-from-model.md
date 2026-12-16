@@ -200,8 +200,8 @@ a tag `rdf-differs=...` marks a flag known to differ from Xcode's without stoppi
 
 ## Limits
 
-`apple_model` is **iOS only** — **macOS hybrid is unsupported** (`macos/Podfile` is not supported), and only
-the `rules_apple` backend is supported (`xtool` is refused). See [the iOS table in the README](../README.md#ios)
+`apple_model` is **iOS only** — **macOS hybrid is unsupported** (`macos/Podfile` is not supported). See
+[the iOS table in the README](../README.md#ios)
 to choose between `apple_model.pin`, `swiftpm_model`, or both in mixed mode (beta).
 
 The CocoaPods Specs Registry takes no new versions since 2026-12-02: existing versions still resolve, and a
