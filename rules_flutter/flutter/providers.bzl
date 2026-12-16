@@ -27,7 +27,7 @@ declare `toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIO
                            "`FlutterVersion` reads: `FLUTTER_VERSION`, `FLUTTER_CHANNEL`, `FLUTTER_GIT_URL`, " +
                            "`FLUTTER_FRAMEWORK_REVISION`, `FLUTTER_ENGINE_REVISION` and `FLUTTER_DART_VERSION`; one the " +
                            "toolchain does not know is left out. Every Flutter compile of the rules carries them.",
-        "dart": "File: The `dart` executable from the Flutter-bundled Dart SDK. " +
+        "dart": "File: Deprecated, removed in 2.0.0. The `dart` executable from the Flutter-bundled Dart SDK. " +
                 "Use for actions paired with `dart_vm_files`, `dart_pub_files`, " +
                 "`dart2wasm_files`, or `dart2js_files`; use `resolve_exec_dart(ctx)` " +
                 "for actions paired with `@rules_dart//dart:exec_tools_toolchain_type`.",
@@ -44,7 +44,7 @@ declare `toolchains = ["@rules_flutter//flutter:toolchain_type"] + FLUTTER_OPTIO
         "platform_kernel_dill_product": "File or None: `platform_strong_product.dill` — the release platform kernel (resolved via `@rules_flutter//flutter:product_tools_toolchain_type` and `resolve_flutter_sdk_info`).",
         "patched_sdk": "Target: The Flutter patched Dart SDK root directory.",
         "icu_data": "File: `icudtl.dat` — ICU data file required by the engine.",
-        "tool_files": "depset[File]: Deprecated. All files in the bundled Dart SDK and patched SDK. " +
+        "tool_files": "depset[File]: Deprecated, removed in 2.0.0. All files in the bundled Dart SDK and patched SDK. " +
                       "Prefer action-specific sets (`dart_vm_files`, `dart_pub_files`, `dart2wasm_files`, `dart2js_files`).",
         "dart_vm_files": "depset[File]: Host Dart SDK files required for `dart` to run a precompiled kernel snapshot (e.g. `frontend_server_aot.dart.snapshot`).",
         "dart_pub_files": "depset[File]: Host Dart SDK files required for `dart pub`.",

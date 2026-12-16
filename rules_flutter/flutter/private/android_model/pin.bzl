@@ -20,7 +20,7 @@ def flutter_android_pin(name = "android_pin", out = "android_model.json", varian
       out: the pin file, relative to this package.
       variants: app variants to record, for example `["debug", "devDebug"]`. By default every variant
         of the `debug` build type.
-      gradle_fallback: Gradle paths of plugin projects the model cannot express (a Gradle plugin that
+      gradle_fallback: Experimental. Gradle paths of plugin projects the model cannot express (a Gradle plugin that
         generates code, for example); they are recorded as built by Gradle itself.
       ignored_gradle_plugins: Gradle plugin classes the pin accepts although the rules do not run them,
         for a plugin that leaves the app as it is (one that only tests, checks style or uploads): a
