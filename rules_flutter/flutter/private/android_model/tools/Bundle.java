@@ -10,21 +10,34 @@
 //                                                                  dependency report, native debug symbols
 package rules_flutter.android;
 
+import com.android.apksig.ApkSigner;
+import com.android.apksig.ApkSignerEngine;
+import com.android.apksig.DefaultApkSignerEngine;
+import com.android.apksig.apk.ApkFormatException;
 import com.android.bundle.Config;
 import com.android.tools.build.libraries.metadata.AppDependencies;
 import com.android.tools.build.libraries.metadata.Library;
 import com.android.tools.build.libraries.metadata.Repository;
 import com.android.tools.build.bundletool.commands.BuildBundleCommand;
 import com.google.common.collect.ImmutableList;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.GeneralSecurityException;
+import java.security.InvalidKeyException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
 
 final class Bundle {
   /**
@@ -157,7 +170,6 @@ final class Bundle {
           .setCompression(Config.Compression.newBuilder().addAllUncompressedGlob(a.all("--uncompressed-glob")))
           .setOptimizations(optimizations)
           .build();
-      Path unsigned = work.resolve("unsigned.aab");
       Path stored = work.resolve("stored.aab");
       BuildBundleCommand.Builder command = BuildBundleCommand.builder()
           .setUncompressedBundle(true)
@@ -185,25 +197,12 @@ final class Bundle {
         }
       }
       command.build().execute();
-      deflate(stored, unsigned);
+      ApkSigner.SignerConfig signer = a.has("--unsigned")
+          ? null
+          : Apk.signer(a.one("--keystore"), a.one("--ks-pass"), a.one("--key-alias"), a.one("--key-pass"));
+      int minSdk = signer == null ? 0 : Integer.parseInt(a.one("--min-sdk"));
+      deflate(stored, out, signer, minSdk);
       Files.deleteIfExists(stored);
-
-      if (a.has("--unsigned")) {
-        // Signed outside the build (see Sign.java).
-        Files.move(unsigned, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-      } else {
-        // The debug key; a bundle is signed as a jar.
-        new com.android.apksig.ApkSigner.Builder(List.of(Apk.signer(a.one("--keystore"), a.one("--ks-pass"), a.one("--key-alias"), a.one("--key-pass"))))
-            .setInputApk(unsigned.toFile())
-            .setOutputApk(out.toFile())
-            .setMinSdkVersion(Integer.parseInt(a.one("--min-sdk")))
-            .setV1SigningEnabled(true)
-            .setV2SigningEnabled(false)
-            .setV3SigningEnabled(false)
-            .setV4SigningEnabled(false)
-            .build()
-            .sign();
-      }
       return 0;
     } finally {
       for (ZipArchive.ZipIn in : open) in.close();
@@ -218,6 +217,132 @@ final class Bundle {
    * when it compresses, in a fraction of the time (it deflates ~100 MB of libraries and symbols on one thread).
    */
   static void deflate(Path stored, Path out) throws IOException {
-    BundleDeflate.deflate(stored, out);
+    deflate(stored, out, null, 0);
+  }
+
+  /**
+   * Deflates `stored` in parallel and, when `signer` is non-null, signs it with v1 JAR signing in
+   * the same pass, writing the exact bytes a second-pass {@link ApkSigner} run would produce.
+   */
+  static void deflate(Path stored, Path out, ApkSigner.SignerConfig signer, int minSdk) throws IOException {
+    deflate(stored, out, signer, minSdk, BundleDeflate.ZIP32_LIMIT);
+  }
+
+  static void deflate(Path stored, Path out, ApkSigner.SignerConfig signer, int minSdk, long maxOffset) throws IOException {
+    if (signer == null) {
+      BundleDeflate.deflate(stored, out, maxOffset);
+      return;
+    }
+    DefaultApkSignerEngine engine = createSignerEngine(signer, minSdk);
+    try {
+      engine.inputApkSigningBlock(null);
+      BundleDeflate.deflate(stored, out, maxOffset, new SigningObserver(engine));
+    } finally {
+      engine.close();
+    }
+  }
+
+  private static DefaultApkSignerEngine createSignerEngine(ApkSigner.SignerConfig signer, int minSdk) throws IOException {
+    try {
+      DefaultApkSignerEngine.SignerConfig.Builder sc = new DefaultApkSignerEngine.SignerConfig.Builder(
+          signer.getName(), signer.getKeyConfig(), signer.getCertificates(), signer.getDeterministicDsaSigning());
+      if (signer.getMinSdkVersion() > 0) {
+        sc.setLineageForMinSdkVersion(signer.getSigningCertificateLineage(), signer.getMinSdkVersion());
+      }
+      return new DefaultApkSignerEngine.Builder(List.of(sc.build()), minSdk)
+          .setV1SigningEnabled(true)
+          .setV2SigningEnabled(false)
+          .setV3SigningEnabled(false)
+          .setVerityEnabled(false)
+          .setDebuggableApkPermitted(true)
+          .setOtherSignersSignaturesPreserved(false)
+          .build();
+    } catch (InvalidKeyException e) {
+      throw new IOException("failed to initialize bundle signer", e);
+    }
+  }
+
+  private static final class SigningObserver implements BundleDeflate.Observer {
+    private final DefaultApkSignerEngine engine;
+    private final Set<String> seenNames = new HashSet<>();
+    private final Map<Integer, ApkSignerEngine.InspectJarEntryRequest> inputRequests = new ConcurrentHashMap<>();
+    private final Map<Integer, ApkSignerEngine.InspectJarEntryRequest> outputRequests = new ConcurrentHashMap<>();
+
+    SigningObserver(DefaultApkSignerEngine engine) {
+      this.engine = engine;
+    }
+
+    @Override
+    public Action prepare(int index, ZipArchive.Entry entry) throws IOException {
+      if (!seenNames.add(entry.name)) {
+        throw new IOException("Multiple ZIP entries with the same name: " + entry.name);
+      }
+      if ("pinlist.meta".equals(entry.name) || "stamp-cert-sha256".equals(entry.name)) {
+        return Action.SKIP;
+      }
+      ApkSignerEngine.InputJarEntryInstructions instructions = engine.inputJarEntry(entry.name);
+      ApkSignerEngine.InspectJarEntryRequest inputReq = instructions.getInspectJarEntryRequest();
+      if (inputReq != null) inputRequests.put(index, inputReq);
+      switch (instructions.getOutputPolicy()) {
+        case OUTPUT: {
+          ApkSignerEngine.InspectJarEntryRequest outputReq = engine.outputJarEntry(entry.name);
+          if (outputReq != null) outputRequests.put(index, outputReq);
+          return Action.INCLUDE;
+        }
+        case OUTPUT_BY_ENGINE:
+        case SKIP:
+          return inputReq != null ? Action.INSPECT_ONLY : Action.SKIP;
+        default:
+          throw new IllegalStateException("Unknown output policy: " + instructions.getOutputPolicy());
+      }
+    }
+
+    @Override
+    public void inspect(int index, ZipArchive.Entry entry, byte[] uncompressed) throws IOException {
+      feedRequest(inputRequests.remove(index), uncompressed);
+      feedRequest(outputRequests.remove(index), uncompressed);
+    }
+
+    private static void feedRequest(ApkSignerEngine.InspectJarEntryRequest req, byte[] data) throws IOException {
+      if (req == null) return;
+      req.getDataSink().consume(data, 0, data.length);
+      req.done();
+    }
+
+    @Override
+    public BundleDeflate.Result finish(
+        FileChannel ch, ByteArrayOutputStream cen, int count, long pos, int newestTime, int newestDate, long maxOffset)
+        throws IOException {
+      try {
+        ApkSignerEngine.OutputJarSignatureRequest sigReq = engine.outputJarEntries();
+        if (sigReq != null) {
+          int dosTime = ((newestDate & 0xffff) << 16) | (newestTime & 0xffff);
+          for (ApkSignerEngine.OutputJarSignatureRequest.JarEntry je : sigReq.getAdditionalJarEntries()) {
+            if (count + 1 >= 0xffff) {
+              throw new IOException("app bundle has " + (count + 1) + " entries: zip64 is not written here");
+            }
+            if (pos >= maxOffset) {
+              throw new IOException("app bundle over 4 GB: zip64 is not written here");
+            }
+            String name = je.getName();
+            byte[] data = je.getData();
+            feedRequest(engine.outputJarEntry(name), data);
+            CRC32 crc = new CRC32();
+            crc.update(data);
+            byte[] packed = ZipArchive.deflate(data, Deflater.BEST_COMPRESSION);
+            pos += BundleDeflate.writeDeflatedEntry(ch, cen, name, dosTime, crc.getValue(), packed, data.length, pos);
+            if (pos >= maxOffset) {
+              throw new IOException("app bundle over 4 GB: zip64 is not written here");
+            }
+            count++;
+          }
+          sigReq.done();
+        }
+        engine.outputDone();
+        return new BundleDeflate.Result(count, pos);
+      } catch (ApkFormatException | GeneralSecurityException e) {
+        throw new IOException("failed to sign app bundle", e);
+      }
+    }
   }
 }

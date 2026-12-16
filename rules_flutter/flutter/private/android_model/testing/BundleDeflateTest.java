@@ -3,6 +3,7 @@
 // guards.
 package rules_flutter.android;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -14,9 +15,13 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.CRC32;
+import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -320,8 +325,137 @@ public final class BundleDeflateTest {
     orderPreservedSizesReversed(dir);
     zip64Guards(dir);
     errorHandling(dir);
+    observerHooks(dir);
 
     if (failures > 0) System.exit(1);
     System.out.println("ok");
+  }
+
+  private static void observerHooks(Path dir) throws Exception {
+    byte[] manifestBytes = "Manifest-Version: 1.0\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+    byte[] appBytes = "hello-bundle".getBytes(StandardCharsets.UTF_8);
+    byte[] predeflatedBytes = "predeflated-payload".repeat(10).getBytes(StandardCharsets.UTF_8);
+    List<Spec> specs = List.of(
+        new Spec("base/", new byte[0], 1750000000000L, true), // newest overall, but SKIPped
+        new Spec("META-INF/MANIFEST.MF", manifestBytes, 1740000000000L, false), // INSPECT_ONLY
+        new Spec("base/a.txt", appBytes, 1700000000000L, false), // INCLUDE
+        new Spec("base/b.txt", predeflatedBytes, 1710000000000L, true)); // INCLUDE + already deflated (newest included)
+    Path stored = dir.resolve("obs_stored.aab");
+    Path actual = dir.resolve("obs_actual.aab");
+    writePair(stored, dir.resolve("obs_unused.aab"), specs);
+
+    Map<String, byte[]> inspected = new ConcurrentHashMap<>();
+    int[] finishArgs = new int[3];
+    BundleDeflate.deflate(stored, actual, BundleDeflate.ZIP32_LIMIT, new BundleDeflate.Observer() {
+      @Override
+      public Action prepare(int index, ZipArchive.Entry entry) {
+        if ("base/".equals(entry.name)) return Action.SKIP;
+        if ("META-INF/MANIFEST.MF".equals(entry.name)) return Action.INSPECT_ONLY;
+        return Action.INCLUDE;
+      }
+
+      @Override
+      public void inspect(int index, ZipArchive.Entry entry, byte[] uncompressed) {
+        inspected.put(entry.name, uncompressed);
+      }
+
+      @Override
+      public BundleDeflate.Result finish(
+          FileChannel ch, ByteArrayOutputStream cen, int count, long pos, int newestTime, int newestDate, long maxOffset)
+          throws IOException {
+        finishArgs[0] = count;
+        finishArgs[1] = newestTime;
+        finishArgs[2] = newestDate;
+        byte[] sig = "sig-bytes".getBytes(StandardCharsets.UTF_8);
+        CRC32 crc = new CRC32();
+        crc.update(sig);
+        byte[] packed = ZipArchive.deflate(sig, Deflater.BEST_COMPRESSION);
+        int dosTime = ((newestDate & 0xffff) << 16) | (newestTime & 0xffff);
+        pos += BundleDeflate.writeDeflatedEntry(ch, cen, "META-INF/TEST.SF", dosTime, crc.getValue(), packed, sig.length, pos);
+        return new BundleDeflate.Result(count + 1, pos);
+      }
+    });
+
+    check(finishArgs[0] == 2, "observer finish sees count of INCLUDE entries only (got " + finishArgs[0] + ")");
+    check(Arrays.equals(inspected.get("META-INF/MANIFEST.MF"), manifestBytes), "INSPECT_ONLY received uncompressed bytes");
+    check(Arrays.equals(inspected.get("base/a.txt"), appBytes), "INCLUDE stored entry inspected");
+    check(Arrays.equals(inspected.get("base/b.txt"), predeflatedBytes), "INCLUDE already-deflated entry inflated and inspected");
+    check(!inspected.containsKey("base/"), "SKIPped entry not inspected");
+
+    Map<String, byte[]> got = new LinkedHashMap<>();
+    try (ZipFile zf = new ZipFile(actual.toFile())) {
+      for (Enumeration<? extends ZipEntry> e = zf.entries(); e.hasMoreElements();) {
+        ZipEntry ze = e.nextElement();
+        got.put(ze.getName(), zf.getInputStream(ze).readAllBytes());
+      }
+    }
+    check(List.copyOf(got.keySet()).equals(List.of("base/a.txt", "base/b.txt", "META-INF/TEST.SF")),
+        "output entries match INCLUDE + finish additions: " + got.keySet());
+    check(Arrays.equals(got.get("META-INF/TEST.SF"), "sig-bytes".getBytes(StandardCharsets.UTF_8)),
+        "writeDeflatedEntry content round-trips");
+    try (ZipArchive.ZipIn inActual = new ZipArchive.ZipIn(actual)) {
+      int bTime = inActual.dosTime(inActual.entries.get(1));
+      int sfTime = inActual.dosTime(inActual.entries.get(2));
+      check(bTime == sfTime, "finish newestTime/newestDate came from newest INCLUDE entry, not SKIP or INSPECT_ONLY");
+    }
+
+    // Empty / all-skipped archive with observer falls back to DOS date 14881, time 0.
+    Path onlyDirStored = dir.resolve("obs_onlydir_stored.aab");
+    Path onlyDirActual = dir.resolve("obs_onlydir_actual.aab");
+    writePair(onlyDirStored, dir.resolve("obs_onlydir_unused.aab"), List.of(new Spec("base/", new byte[0], 1750000000000L, true)));
+    int[] emptyArgs = new int[3];
+    BundleDeflate.deflate(onlyDirStored, onlyDirActual, BundleDeflate.ZIP32_LIMIT, new BundleDeflate.Observer() {
+      @Override
+      public Action prepare(int index, ZipArchive.Entry entry) {
+        return Action.SKIP;
+      }
+
+      @Override
+      public void inspect(int index, ZipArchive.Entry entry, byte[] uncompressed) {}
+
+      @Override
+      public BundleDeflate.Result finish(
+          FileChannel ch, ByteArrayOutputStream cen, int count, long pos, int newestTime, int newestDate, long maxOffset)
+          throws IOException {
+        emptyArgs[0] = count;
+        emptyArgs[1] = newestTime;
+        emptyArgs[2] = newestDate;
+        byte[] sig = "empty-sig".getBytes(StandardCharsets.UTF_8);
+        CRC32 crc = new CRC32();
+        crc.update(sig);
+        byte[] packed = ZipArchive.deflate(sig, Deflater.BEST_COMPRESSION);
+        int dosTime = ((newestDate & 0xffff) << 16) | (newestTime & 0xffff);
+        pos += BundleDeflate.writeDeflatedEntry(ch, cen, "META-INF/EMPTY.SF", dosTime, crc.getValue(), packed, sig.length, pos);
+        return new BundleDeflate.Result(count + 1, pos);
+      }
+    });
+    check(emptyArgs[0] == 0 && emptyArgs[1] == 0 && emptyArgs[2] == 14881,
+        "all-skipped fallback DOS timestamp matches apksig (time=" + emptyArgs[1] + ", date=" + emptyArgs[2] + ")");
+
+    // Observer exception cleans up output file.
+    Path failOut = dir.resolve("obs_fail.aab");
+    try {
+      BundleDeflate.deflate(stored, failOut, BundleDeflate.ZIP32_LIMIT, new BundleDeflate.Observer() {
+        @Override
+        public Action prepare(int index, ZipArchive.Entry entry) {
+          return Action.INCLUDE;
+        }
+
+        @Override
+        public void inspect(int index, ZipArchive.Entry entry, byte[] uncompressed) throws IOException {
+          throw new IOException("boom in inspect");
+        }
+
+        @Override
+        public BundleDeflate.Result finish(
+            FileChannel ch, ByteArrayOutputStream cen, int count, long pos, int newestTime, int newestDate, long maxOffset) {
+          return new BundleDeflate.Result(count, pos);
+        }
+      });
+      check(false, "observer exception should propagate");
+    } catch (IOException expected) {
+      check(expected.getMessage().contains("boom in inspect"), "observer error propagated: " + expected.getMessage());
+      check(!Files.exists(failOut), "output file removed on observer failure");
+    }
   }
 }
