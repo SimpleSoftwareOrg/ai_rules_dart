@@ -19,6 +19,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "dart_defines", "flutter_application", "flutter_pub_packages")
 load("//flutter:dev_files.bzl", "FlutterStockDevInfo", "flutter_dev_files")
+load("//flutter:web.bzl", "flutter_web_app", "flutter_web_bundle")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_application", "flutter_ios_model_application")
 
@@ -147,6 +148,73 @@ def _wrapper_impl(ctx):
 _wrapper_test = analysistest.make(_wrapper_impl, config_settings = _DBG)
 _wrapper_release_test = analysistest.make(_wrapper_impl, config_settings = _OPT)
 
+def _web_bundle_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(
+        env,
+        [
+            "_stock_dev_web.flutter_stock_dev.json",
+            "_stock_dev_web.flutter_stock_dev_pub_packages.jsonl",
+            "_stock_dev_web.package_config.json",
+        ],
+        _basenames(target, "flutter_stock_dev"),
+    )
+    asserts.equals(env, [], target[OutputGroupInfo].flutter_stock_dev_seed.to_list())
+    asserts.equals(
+        env,
+        ["_stock_dev_web.flutter_stock_dev_generated.json", "stock_dev_generated.dart"],
+        _basenames(target, "flutter_stock_dev_generated"),
+    )
+    record = target[FlutterStockDevInfo].record
+    asserts.true(env, record["web"])
+    asserts.true(env, record["debug"])
+    asserts.equals(env, None, record["kernel"])
+    asserts.equals(env, None, record["trackWidgetCreation"])
+    asserts.equals(env, "flutter/tests/lib/web_fixture_main.dart", record["main"])
+    asserts.equals(env, "inputs_fixture", record["package"])
+    asserts.equals(env, ["API_URL=https://web.example.com"], record["defines"])
+    asserts.equals(env, None, record["definesFile"])
+    asserts.equals(env, {"API_URL": "https://api.example.com", "MODE": "dev"}, record["webDefines"])
+    asserts.equals(env, "/myapp/", record["baseHref"])
+    files = {
+        f.basename: f.path
+        for f in target[OutputGroupInfo].flutter_stock_dev.to_list()
+    }
+    asserts.equals(
+        env,
+        files["_stock_dev_web.flutter_stock_dev_pub_packages.jsonl"],
+        record["pubPackagesFile"],
+    )
+    asserts.equals(
+        env,
+        files["_stock_dev_web.package_config.json"],
+        record["packageConfig"],
+    )
+    return analysistest.end(env)
+
+_web_bundle_test = analysistest.make(_web_bundle_impl, config_settings = _DBG)
+
+def _web_release_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, [], target[OutputGroupInfo].flutter_stock_dev_seed.to_list())
+    record = target[FlutterStockDevInfo].record
+    asserts.true(env, record["web"])
+    asserts.false(env, record["debug"])
+    asserts.equals(env, None, record["kernel"])
+    asserts.equals(env, None, record["baseHref"])
+    asserts.equals(env, {}, record["webDefines"])
+    asserts.equals(env, "flutter/tests/lib/stock_dev_generated_main.dart", record["main"])
+    asserts.equals(
+        env,
+        ["_stock_dev_web_app.flutter_stock_dev_generated.json", "stock_dev_generated_main.dart"],
+        _basenames(target, "flutter_stock_dev_generated"),
+    )
+    return analysistest.end(env)
+
+_web_release_test = analysistest.make(_web_release_impl, config_settings = _OPT)
+
 def stock_dev_files_test_suite(name):
     """Declares the fixture application and the tests.
 
@@ -231,7 +299,41 @@ def stock_dev_files_test_suite(name):
         tags = ["manual"],
         target_compatible_with = HOST_COMPATIBLE,
     )
-    tests = [name + "_groups", name + "_release", name + "_generated_main", name + "_pub_packages"]
+    flutter_web_bundle(
+        name = "_stock_dev_web",
+        package_name = "inputs_fixture",
+        srcs = ["lib/web_fixture_main.dart", ":_stock_dev_generated"],
+        base_href = "/myapp/",
+        defines = ["API_URL=https://web.example.com"],
+        main = "lib/web_fixture_main.dart",
+        pub_packages = ":_stock_dev_pub_packages",
+        web_defines = {"API_URL": "https://api.example.com", "MODE": "dev"},
+        deps = ["//flutter/tests/registrant_twin_fixture/app"],
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _probe(name = "_stock_dev_web_probe", dep = ":_stock_dev_web", tags = ["manual"])
+    _web_bundle_test(name = name + "_web_bundle", target_under_test = ":_stock_dev_web_probe")
+
+    flutter_web_app(
+        name = "_stock_dev_web_app",
+        package_name = "inputs_fixture",
+        main = ":_stock_dev_generated_main",
+        deps = ["//flutter/tests/registrant_twin_fixture/app"],
+        tags = ["manual"],
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _probe(name = "_stock_dev_web_app_probe", dep = ":_stock_dev_web_app", tags = ["manual"])
+    _web_release_test(name = name + "_web_release", target_under_test = ":_stock_dev_web_app_probe")
+
+    tests = [
+        name + "_groups",
+        name + "_release",
+        name + "_generated_main",
+        name + "_pub_packages",
+        name + "_web_bundle",
+        name + "_web_release",
+    ]
     for wrapper in ["_stock_dev_ios", "__stock_dev_ios_model_application"]:
         _probe(name = wrapper + "_probe", dep = ":" + wrapper, tags = ["manual"])
         _wrapper_test(name = name + wrapper + "_wrapper", target_under_test = ":" + wrapper + "_probe")

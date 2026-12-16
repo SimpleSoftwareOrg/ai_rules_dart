@@ -1068,6 +1068,211 @@ esac
     expect(names, contains('cupertino_icons'));
     expect(names.toSet().length, names.length);
   });
+
+  group('flutter_web_bundle targets', () {
+    const top = 'bazel-out/k8-dbg/bin';
+
+    void writeWebTarget({
+      String? baseHref = '/myapp/',
+      Map<String, String> webDefines = const <String, String>{
+        'API_URL': 'https://web.api',
+        'TITLE': 'Web App',
+      },
+    }) {
+      _write('$ws/lib/web_main.dart', 'void main() {}\n');
+      _write(
+        '$execRoot/$top/web.flutter_stock_dev.json',
+        jsonEncode(<String, Object?>{
+          'debug': true,
+          'flutterVersion': '3.47.7',
+          'label': '@@//:web',
+          'main': 'lib/web_main.dart',
+          'package': 'counter',
+          'packageConfig': '$top/web.package_config.json',
+          'pubPackagesFile': '$top/web.flutter_stock_dev_pub_packages.jsonl',
+          'kernel': null,
+          'trackWidgetCreation': null,
+          'defines': <String>['WEB_ENV=dev'],
+          'definesFile': null,
+          'web': true,
+          'webDefines': webDefines,
+          'baseHref': baseHref,
+        }),
+      );
+      _write(
+        '$execRoot/$top/web.package_config.json',
+        jsonEncode(<String, Object?>{
+          'configVersion': 2,
+          'packages': <Object?>[
+            <String, Object?>{
+              'name': 'flutter',
+              'rootUri': 'org-dartlang-app:///external/hub__flutter',
+              'packageUri': 'lib/',
+            },
+            <String, Object?>{
+              'name': 'counter',
+              'rootUri': 'org-dartlang-app:///',
+              'packageUri': 'lib/',
+            },
+          ],
+        }),
+      );
+      _write(
+        '$execRoot/$top/web.flutter_stock_dev_pub_packages.jsonl',
+        jsonEncode(<String, Object?>{
+          'name': 'cupertino_icons',
+          'root': 'external/hub__cupertino_icons',
+          'languageVersion': '3.1',
+        }),
+      );
+      _write(
+        '${tmp.path}/bep_web.json',
+        _events(<(String, String), List<String>>{
+          ('//:web', 'flutter_stock_dev'): <String>[
+            '$top/web.flutter_stock_dev.json',
+            '$top/web.package_config.json',
+            '$top/web.flutter_stock_dev_pub_packages.jsonl',
+          ],
+          ('//:web', 'flutter_stock_dev_generated'): <String>[],
+        }),
+      );
+      _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+case "\$*" in
+  *--aspects*) cp ${tmp.path}/bep_web.json "\$out";;
+  *) cp ${tmp.path}/bep_gen.json "\$out";;
+esac
+''', executable: true);
+    }
+
+    test('runs on chrome and web-server with target, dart-define, web-define, and base-href', () async {
+      writeWebTarget();
+      for (final device in <String>['chrome', 'web-server']) {
+        if (File(_log).existsSync()) File(_log).deleteSync();
+        final err = StringBuffer();
+        final int code = await flutterDev(
+          <String>['run', '--machine', '--bazel-target=//:web', '-d', device],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_$device').openWrite(),
+          error: err,
+        );
+        expect(code, 0, reason: device);
+        expect(err.toString(), isNot(contains('warning:')), reason: device);
+        final List<String> lines = log();
+        expect(
+          lines.where((String l) => l.startsWith('bazel query')),
+          isEmpty,
+          reason: 'no sibling query for a web target',
+        );
+        expect(
+          lines.firstWhere((String l) => l.startsWith('flutter ')),
+          'flutter run --no-pub --target lib/web_main.dart '
+          '--base-href=/myapp/ '
+          '--dart-define=WEB_ENV=dev '
+          '--web-define=API_URL=https://web.api '
+          '--web-define=TITLE=Web App '
+          '--machine -d $device',
+          reason: device,
+        );
+        final config = jsonDecode(
+          File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final List<String> names = (config['packages']! as List<Object?>)
+            .cast<Map<String, Object?>>()
+            .map((Map<String, Object?> p) => p['name']! as String)
+            .toList();
+        expect(names, contains('cupertino_icons'));
+      }
+    });
+
+    test('omits --base-href when unset and lets user --web-define and --base-href win', () async {
+      writeWebTarget(baseHref: null);
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:web',
+          '-d',
+          'chrome',
+          '--web-define=TITLE=Custom',
+          '--base-href=/override/',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout').openWrite(),
+      );
+      expect(code, 0);
+      expect(
+        log().firstWhere((String l) => l.startsWith('flutter ')),
+        'flutter run --no-pub --target lib/web_main.dart '
+        '--dart-define=WEB_ENV=dev '
+        '--web-define=API_URL=https://web.api '
+        '--machine -d chrome --web-define=TITLE=Custom --base-href=/override/',
+      );
+    });
+
+    test('rejects a web bundle target on a non-web device', () async {
+      writeWebTarget();
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>['run', '--machine', '--bazel-target=//:web', '-d', 'linux'],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: const Stream<List<int>>.empty(),
+        output: File('${tmp.path}/stdout').openWrite(),
+        error: err,
+      );
+      expect(code, 64);
+      expect(err.toString(), contains('web app'));
+      expect(log().where((String l) => l.startsWith('flutter ')), isEmpty);
+    });
+
+    test('warns when running a non-web application on a web device and workspace has a web bundle', () async {
+      _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+if [ "\$1" = query ]; then
+  echo '@@//:web'
+  exit 0
+fi
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+case "\$*" in
+  *--aspects*) cp ${tmp.path}/bep_app.json "\$out";;
+  *) cp ${tmp.path}/bep_gen.json "\$out";;
+esac
+''', executable: true);
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>['run', '--machine', '--bazel-target=//:app', '-d', 'chrome'],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout').openWrite(),
+        error: err,
+      );
+      expect(code, 0);
+      expect(
+        log().any(
+          (String l) =>
+              l.startsWith('bazel query ') && l.contains('flutter_web_bundle'),
+        ),
+        isTrue,
+      );
+      expect(
+        err.toString(),
+        allOf(
+          contains('warning:'),
+          contains('//:web'),
+          contains('not used'),
+        ),
+      );
+    });
+  });
 }
 
 extension<T> on T {

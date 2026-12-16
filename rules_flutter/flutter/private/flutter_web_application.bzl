@@ -22,7 +22,7 @@ so we skip the frontend_server kernel compilation step used by desktop/mobile.
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "MODULAR_KERNEL_TOOLCHAINS", "collect_packages", "collect_transitive_srcs", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity", "derive_lib_root", "generate_package_config")
-load("//flutter:providers.bzl", "FlutterNativeLibraryInfo")
+load("//flutter:providers.bzl", "FlutterNativeLibraryInfo", "FlutterWebInfo")
 load(
     "//flutter/private:app_entrypoint.bzl",
     "app_scheme_rel_path",
@@ -176,7 +176,7 @@ def _web_inject_registrant(ctx, packages, all_srcs):
         )
         packages = packages + [stub_pkg]
         all_srcs = all_srcs + [web_plugins_stub]
-    return plugins, registrant, packages, all_srcs
+    return plugins, registrant, packages, all_srcs, registrant != None and not has_real_web_plugins
 
 def _web_build_package_config(ctx, packages, all_srcs, is_debug):
     """Writes the BUILD package_config the debugger reads URIs through (debug only).
@@ -550,7 +550,7 @@ def _web_stage_ddc_files(ctx, dev_bootstrap_js):
     ddc_files.append(dev_bootstrap_js)
     return ddc_files
 
-def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info):
+def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, web_info):
     """Assembles the debug-mode providers: the DDC files and the package configs.
 
     Args:
@@ -560,6 +560,7 @@ def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info):
         output_dir: The bundled web directory.
         output_groups: The bundler's output groups.
         analyzable_info: The Dart analysis closure.
+        web_info: The `FlutterWebInfo` provider for `flutter_dev`.
     """
     ddc_files = _web_stage_ddc_files(ctx, debug.dev_bootstrap_js)
     if debug.build_package_config:
@@ -576,7 +577,7 @@ def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info):
     if debug.registrant:
         ddc_files.append(debug.registrant)
 
-    return [DefaultInfo(files = depset([output_dir] + ddc_files)), output_groups, analyzable_info]
+    return [DefaultInfo(files = depset([output_dir] + ddc_files)), output_groups, analyzable_info, web_info]
 
 def _flutter_web_bundle_impl(ctx):
     renderer = _web_validate_attrs(ctx)
@@ -602,12 +603,15 @@ def _flutter_web_bundle_impl(ctx):
     lib_root = sources.lib_root
 
     # Generate web wrapper main with ui_web.bootstrapEngine().
-    _, registrant, packages, all_srcs = _web_inject_registrant(ctx, packages, all_srcs)
+    _, registrant, packages, all_srcs, stubbed_web_plugins = _web_inject_registrant(ctx, packages, all_srcs)
 
     build_package_config, build_package_dirs = _web_build_package_config(ctx, packages, all_srcs, is_debug)
 
     wrapped = _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant)
     config_file = wrapped.config_file
+    dev_package_config = (
+        records_package_config(ctx, sources.packages, filename = ctx.label.name + ".dev_package_config.json") if stubbed_web_plugins else config_file
+    )
     all_srcs = wrapped.all_srcs
 
     # Step 2: Compile to WASM (with JS fallback) or JS only.
@@ -653,6 +657,10 @@ def _flutter_web_bundle_impl(ctx):
     ))
 
     analyzable_info = _web_analyzable_info(ctx, lib_root)
+    web_info = FlutterWebInfo(
+        is_debug = is_debug,
+        package_config = dev_package_config,
+    )
 
     # In debug mode, output DDC dev files alongside the web directory.
     # The dev tool discovers these in the build output list (same pattern as native).
@@ -664,9 +672,9 @@ def _flutter_web_bundle_impl(ctx):
             build_package_dirs = build_package_dirs,
             config_file = config_file,
         )
-        return _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info)
+        return _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, web_info)
 
-    return [DefaultInfo(files = depset([output_dir])), output_groups, analyzable_info]
+    return [DefaultInfo(files = depset([output_dir])), output_groups, analyzable_info, web_info]
 
 # The web-only additions to the shared compile bundle. Web builds don't use
 # native_deps, obfuscate, split_debug_info, extra_gen_snapshot_options, or

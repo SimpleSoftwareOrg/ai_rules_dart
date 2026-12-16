@@ -367,6 +367,14 @@ ran with `--strip`, else False (False when there is no AOT output).""",
     init = _flutter_application_info_init,
 )
 
+FlutterWebInfo = provider(
+    doc = "Outputs of a Flutter web bundle (`flutter_web_bundle`) read by `flutter_dev`.",
+    fields = {
+        "is_debug": "bool: True if built in debug mode.",
+        "package_config": "File: The package_config.json for the web bundle's own and dependency packages.",
+    },
+)
+
 FlutterDarwinFrameworkInfo = provider(
     doc = "Metadata and files for an Apple .framework or .xcframework slice consumed by the xtool backend.",
     fields = {

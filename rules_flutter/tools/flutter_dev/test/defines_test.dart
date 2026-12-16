@@ -101,4 +101,45 @@ void main() {
       expect(argsFor(<String>['--dart-define-from-file=env.json']), isEmpty);
     });
   });
+
+  group('web defines', () {
+    test(
+      'StockArgs.parse parses --web-define and --web-defines, last winning',
+      () {
+        final args = StockArgs.parse(<String>[
+          '-d',
+          'chrome',
+          '--web-define=API_URL=https://a',
+          '--web-define',
+          'MODE=dev',
+          '--web-defines=API_URL=https://b',
+        ]);
+        expect(args.webDefines, <String, String>{
+          'API_URL': 'https://b',
+          'MODE': 'dev',
+        });
+      },
+    );
+
+    test('appWebDefineArgs emits sorted --web-define flags and respects user overrides', () {
+      const webDefines = <String, String>{
+        'TITLE': 'My App',
+        'API_URL': 'https://web.example.com',
+      };
+      expect(
+        appWebDefineArgs(webDefines, StockArgs.parse(<String>[])),
+        <String>[
+          '--web-define=API_URL=https://web.example.com',
+          '--web-define=TITLE=My App',
+        ],
+      );
+      expect(
+        appWebDefineArgs(
+          webDefines,
+          StockArgs.parse(<String>['--web-define=TITLE=Custom']),
+        ),
+        <String>['--web-define=API_URL=https://web.example.com'],
+      );
+    });
+  });
 }
