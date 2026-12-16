@@ -433,7 +433,21 @@ def compile_linux_runner(
         ),
         flags = make_runner_flags(
             compile_flags = extra_compile + ["-fPIE"],
-            link_flags = sysroot_link_flags + ["-pie", "-Wl,--build-id=sha1", "-Wl,-rpath,$ORIGIN/lib"],
+            link_flags = sysroot_link_flags + [
+                "-pie",
+                "-Wl,--build-id=sha1",
+                # Chromium sysroot `.so` files are stripped ELF stubs (no
+                # code/data sections, out-of-range st_shndx) and `libglib-2.0.so`
+                # references `libpcre.so.3` in `lib/<triple>` alongside Debian's
+                # glibc. `lld` defaults to `--allow-shlib-undefined` for
+                # executables, whereas GNU `ld.bfd` defaults to
+                # `--no-allow-shlib-undefined` and rejects versioned `OBJECT`
+                # symbols such as `ffi_type_uint32@LIBFFI_BASE_7.0` in the
+                # stripped `libffi.so.7` stub. Undefined symbols in the runner's
+                # own object files are still rejected.
+                "-Wl,--allow-shlib-undefined",
+                "-Wl,-rpath,$ORIGIN/lib",
+            ],
             defines = defines,
         ),
         extras = make_runner_extras(
