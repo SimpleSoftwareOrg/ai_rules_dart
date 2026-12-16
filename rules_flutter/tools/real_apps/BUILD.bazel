@@ -37,3 +37,17 @@ dart_test(
         "@tool_deps//:test",
     ],
 )
+
+# The launch: app.yaml's `launch`, the pictures of a screen, and that the
+# emulator's AVD is the one of flutter_integration_test.
+dart_test(
+    name = "launch_test",
+    size = "small",
+    data = ["//flutter/private/tools:flutter_integration_test_android.dart"],
+    main = "test/launch_test.dart",
+    deps = [
+        ":lib",
+        "@tool_deps//:path",
+        "@tool_deps//:test",
+    ],
+)
