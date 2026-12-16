@@ -10,7 +10,7 @@ local targets, and the settings of the primary target itself, into the
 primary spoke BUILD file.
 """
 
-load(":starlark_literal.bzl", "starlark_string_literal")
+load(":starlark_literal.bzl", "decode_starlark_escapes", "starlark_string_literal")
 load(":swiftpm_settings.bzl", "swiftpm_render_list_attr", "swiftpm_target_setting_entries")
 load(":swiftpm_translate.bzl", "swiftpm_c99name", "swiftpm_is_model_label")
 
@@ -696,6 +696,86 @@ def _patch_xtool_srcs(content, plugin, platform, files):
 # What `with_apple_swiftpm_deps` gives a library that links model packages.
 _SWIFT_PACKAGE_COPTS = '\n    copts = ["-DSWIFT_PACKAGE"],'
 
+def _find_attr_start(block, attr):
+    """Return the start index of `    <attr> = ` at line start in `block`, or -1."""
+    prefix = "    %s = " % attr
+    if block.startswith(prefix):
+        return 0
+    idx = block.find("\n" + prefix)
+    return idx + 1 if idx >= 0 else -1
+
+def _scan_plain_list(rhs):
+    """Parse a plain string-literal list `[...]` that ends the attribute, or return None."""
+    if not rhs.startswith("["):
+        return None
+    items = []
+    i = 1
+    n = len(rhs)
+    for _ in range(n + 1):
+        for _ in range(n):
+            if i < n and rhs[i] in (" ", "\t", "\n", "\r", ","):
+                i += 1
+            else:
+                break
+        if i >= n:
+            return None
+        if rhs[i] == "]":
+            i += 1
+            if i < n and rhs[i] == ",":
+                i += 1
+            if i == n or rhs[i] == "\n":
+                return struct(items = items, end = i)
+            return None
+        if rhs[i] not in ('"', "'"):
+            return None
+        quote = rhs[i]
+        i += 1
+        body_start = i
+        closed = False
+        for _ in range(n):
+            if i >= n:
+                break
+            if rhs[i] == quote:
+                closed = True
+                break
+            i += 2 if rhs[i] == "\\" else 1
+        if not closed:
+            return None
+        decoded = decode_starlark_escapes(rhs[body_start:i])
+        if decoded.error:
+            return None
+        items.append(decoded.text)
+        i += 1
+    return None
+
+def _remove_attr_slice(block, start, end):
+    """Remove `block[start:end]` and its separating newline without doubling newlines."""
+    if start > 0:
+        return block[:start - 1] + block[end:]
+    if end < len(block) and block[end] == "\n":
+        return block[end + 1:]
+    return block[end:]
+
+def _merge_existing_objc_copts(block, start, entries):
+    """Append `entries` onto an existing `objc_copts` attribute in `block`, or return None."""
+    rhs_start = start + len("    objc_copts = ")
+    rhs = block[rhs_start:]
+    scanned = _scan_plain_list(rhs)
+    if scanned != None:
+        stripped = _remove_attr_slice(block, start, rhs_start + scanned.end)
+        rendered_attr = swiftpm_render_list_attr("objc_copts", scanned.items, entries)
+        return (stripped + "\n" + rendered_attr) if stripped else rendered_attr
+    sel_marker = "\n    }),"
+    sel_end = rhs.find(sel_marker)
+    if sel_end >= 0:
+        after_sel = sel_end + len(sel_marker)
+        if after_sel == len(rhs) or rhs[after_sel] == "\n":
+            rendered_extra = swiftpm_render_list_attr("objc_copts", [], entries)
+            extra_rhs = rendered_extra[len("    objc_copts = "):]
+            comma_pos = rhs_start + after_sel - 1
+            return block[:comma_pos] + " +\n    " + extra_rhs + block[comma_pos + 1:]
+    return None
+
 def _patch_primary_settings(content, plugin, platform, attrs):
     """Add the primary target's translated settings to its rules_apple library.
 
@@ -717,14 +797,26 @@ def _patch_primary_settings(content, plugin, platform, attrs):
     if not parts.found:
         fail("Flutter plugin %r: expected a `%s_apple_%s` library target for its settings." % (plugin, plugin, platform))
     block = parts.block
+    swift_pkg_prefix = '    copts = ["-DSWIFT_PACKAGE"],'
     for attr, entries in attrs:
         base = []
         if attr == "copts" and _SWIFT_PACKAGE_COPTS in block:
             base = ["-DSWIFT_PACKAGE"]
-            block = block.replace(_SWIFT_PACKAGE_COPTS, "")
-        elif ("\n    %s = " % attr) in block:
-            fail("Flutter plugin %r: `%s_apple_%s` already sets `%s`." % (plugin, plugin, platform, attr))
-        block = block + "\n" + swiftpm_render_list_attr(attr, base, entries)
+            block = block.replace(_SWIFT_PACKAGE_COPTS, "", 1)
+        elif attr == "copts" and (block == swift_pkg_prefix or block.startswith(swift_pkg_prefix + "\n")):
+            base = ["-DSWIFT_PACKAGE"]
+            block = block[len(swift_pkg_prefix) + 1:] if block.startswith(swift_pkg_prefix + "\n") else ""
+        else:
+            existing = _find_attr_start(block, attr)
+            if existing >= 0:
+                if attr == "objc_copts":
+                    merged = _merge_existing_objc_copts(block, existing, entries)
+                    if merged != None:
+                        block = merged
+                        continue
+                fail("Flutter plugin %r: `%s_apple_%s` already sets `%s`." % (plugin, plugin, platform, attr))
+        rendered_attr = swiftpm_render_list_attr(attr, base, entries)
+        block = (block + "\n" + rendered_attr) if block else rendered_attr
     return parts.head + block + parts.tail
 
 def with_apple_local_targets(content, plugin, platform, rendered):

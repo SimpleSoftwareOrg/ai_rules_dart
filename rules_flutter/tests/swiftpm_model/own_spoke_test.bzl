@@ -109,6 +109,55 @@ def _content_test_impl(ctx):
 
     # A spoke without the plugin's iOS library is not changed beyond the resources.
     asserts.equals(env, plain, swiftpm_own_content(_CONTENT, "fake", plan))
+
+    # When the plugin's iOS library already has `objc_copts` (from target cSettings/cxxSettings),
+    # the accessor `-include` flags merge into that single `objc_copts` attribute in front of the
+    # existing flags instead of emitting a duplicate keyword argument.
+    multiline_objc = library.replace(
+        "    visibility = ",
+        '    objc_copts = [\n        "-DLIBRARY_VERSION=\\"17.0.1\\"",\n        "-DLIBRARY_NAME=\\"flutter-fire-fcm\\"",\n    ],\n    visibility = ',
+    )
+    built = swiftpm_own_content(_CONTENT + multiline_objc + xtool, "fake", plan)
+    ios = built[built.index('    name = "fake_apple_ios",\n'):built.index('    name = "fake_apple_ios_xtool",\n')]
+    asserts.equals(env, 1, ios.count("objc_copts"), ios)
+    asserts.true(
+        env,
+        '    objc_copts = [\n        "-include",\n        "fake_resource_bundle_accessor.h",\n        "-DLIBRARY_VERSION=\\"17.0.1\\"",\n        "-DLIBRARY_NAME=\\"flutter-fire-fcm\\"",\n    ],\n' in ios,
+        ios,
+    )
+    asserts.true(env, xtool in built, built)
+
+    # A library with both unconditional flags and a trailing `select(...)` merges cleanly too.
+    mixed_objc = library.replace(
+        "    visibility = ",
+        '    objc_copts = [\n        "-DCXX_DEF",\n    ] +\n    select({\n        "@platforms//os:ios": [\n            "-DIOS_ONLY",\n        ],\n        "//conditions:default": [],\n    }),\n    visibility = ',
+    )
+    built = swiftpm_own_content(_CONTENT + mixed_objc, "fake", plan)
+    asserts.equals(env, 1, built.count("objc_copts"), built)
+    asserts.true(
+        env,
+        '    objc_copts = [\n        "-include",\n        "fake_resource_bundle_accessor.h",\n        "-DCXX_DEF",\n    ] +\n    select({\n        "@platforms//os:ios": [\n            "-DIOS_ONLY",\n        ],\n        "//conditions:default": [],\n    }),\n' in built,
+        built,
+    )
+
+    # A library whose `objc_copts` is a bare `select(...)` prepends `-include` before it.
+    select_only_objc = library.replace(
+        "    visibility = ",
+        '    objc_copts = select({\n        "@platforms//os:ios": [\n            "-DIOS_ONLY",\n        ],\n        "//conditions:default": [],\n    }),\n    visibility = ',
+    )
+    built = swiftpm_own_content(_CONTENT + select_only_objc, "fake", plan)
+    asserts.equals(env, 1, built.count("objc_copts"), built)
+    asserts.true(
+        env,
+        '    objc_copts = [\n        "-include",\n        "fake_resource_bundle_accessor.h",\n    ] +\n    select({\n        "@platforms//os:ios": [\n            "-DIOS_ONLY",\n        ],\n        "//conditions:default": [],\n    }),\n' in built,
+        built,
+    )
+
+    # A single-line `objc_copts` list prepends `-include` inside the list.
+    inline_objc = library.replace("    visibility = ", '    objc_copts = ["-DEXISTING"],\n    visibility = ')
+    built = swiftpm_own_content(_CONTENT + inline_objc, "fake", plan)
+    asserts.equals(env, 1, built.count("objc_copts"), built)
+    asserts.true(env, '    objc_copts = ["-include", "fake_resource_bundle_accessor.h", "-DEXISTING"],\n' in built, built)
     return unittest.end(env)
 
 _content_test = unittest.make(_content_test_impl)
