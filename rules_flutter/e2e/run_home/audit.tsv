@@ -33,6 +33,7 @@
 @rules_flutter//flutter/private/tools:flutter_integration_test_runner	exec runner for flutter_integration_test; covered via the app_test registry rows
 @rules_flutter//flutter/private/tools:flutter_drive_runner	exec runner for flutter_drive_test; needs emulator + Android SDK; its launcher env is the flutter_integration_test android one
 @rules_flutter//flutter/private/tools:registrant_check	exec build tool (kernel); validation action that reads the committed desktop plugin registrants and writes an empty stamp, no CLI spawn
+@rules_flutter//flutter/private/tools:seed_kernel	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:strip_native_libs	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:web_template	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:web_guard	exec build tool (AOT); outputs only, no CLI spawn
@@ -79,6 +80,7 @@
 @rules_flutter//flutter/private/tools:plist_values_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:registrant_check_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:run_home_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:seed_kernel_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:sha256_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:strip_native_libs_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:web_guard_test	Dart unit test; no CLI spawn

@@ -12,7 +12,7 @@ those rules apply a split transition to their `deps`, so the
 (`…-ST-<hash>`) nothing can name and no sibling re-derives. An aspect rides the
 existing dep edges in the configuration they already have.
 
-`flutter_dev_files` fills three groups, with only what the stock tool and the
+`flutter_dev_files` fills four groups, with only what the stock tool and the
 IDE read:
 
 - `flutter_stock_dev`: per application or web bundle (`flutter_web_bundle`,
@@ -28,6 +28,11 @@ IDE read:
   tool's first compile is incremental instead of the whole program again. The
   app the stock tool installs holds the same kernel, so the group adds no
   action to a build of the app; a web session does not ask for it.
+- `flutter_stock_dev_seed_apk`: for a debug Android APK (`flutter_android_app`),
+  its `<app>_seed.apk` (with `assets/flutter_assets/kernel_blob.bin` replaced by
+  the `FlutterSeedKernel`-rewritten seed kernel) and that seed kernel `.dill`.
+  `flutter_dev run` asks for this group in place of the plain APK so Android
+  launches directly from the seed without a post-launch hot restart.
 - `flutter_stock_dev_generated`: every generated Dart source that a target lists in
   `srcs` (gen-l10n output, builder output) across the main and external
   repositories, and an application's `main` when it is generated, with a JSON
@@ -70,6 +75,7 @@ visibility("public")
 STOCK_DEV_GROUP = "flutter_stock_dev"
 STOCK_DEV_GENERATED_GROUP = "flutter_stock_dev_generated"
 STOCK_DEV_SEED_GROUP = "flutter_stock_dev_seed"
+STOCK_DEV_SEED_APK_GROUP = "flutter_stock_dev_seed_apk"
 
 # The group of `flutter_dev_packages` (below).
 STOCK_DEV_PACKAGES_GROUP = "flutter_stock_dev_packages"
@@ -211,6 +217,7 @@ def _flutter_dev_files_aspect_impl(target, ctx):
     stock = []
     generated = []
     seed = []
+    seed_apk = []
     providers = []
 
     # The application or web bundle itself. A wrapper that passes it on gives the record of the
@@ -274,16 +281,20 @@ def _flutter_dev_files_aspect_impl(target, ctx):
         for dep in deps:
             if type(dep) == "Target" and OutputGroupInfo in dep:
                 groups = dep[OutputGroupInfo]
-                for name, into in [(STOCK_DEV_GROUP, stock), (STOCK_DEV_GENERATED_GROUP, generated), (STOCK_DEV_SEED_GROUP, seed)]:
+                for name, into in [(STOCK_DEV_GROUP, stock), (STOCK_DEV_GENERATED_GROUP, generated), (STOCK_DEV_SEED_GROUP, seed), (STOCK_DEV_SEED_APK_GROUP, seed_apk)]:
                     group = getattr(groups, name, None)
                     if group != None:
                         into.append(group)
 
-    return [OutputGroupInfo(**{
+    out_groups = {
         STOCK_DEV_GROUP: depset(transitive = stock),
         STOCK_DEV_GENERATED_GROUP: depset(transitive = generated),
         STOCK_DEV_SEED_GROUP: depset(transitive = seed),
-    })] + providers
+    }
+    if not (OutputGroupInfo in target and hasattr(target[OutputGroupInfo], STOCK_DEV_SEED_APK_GROUP)):
+        out_groups[STOCK_DEV_SEED_APK_GROUP] = depset(transitive = seed_apk)
+
+    return [OutputGroupInfo(**out_groups)] + providers
 
 flutter_dev_files = aspect(
     implementation = _flutter_dev_files_aspect_impl,

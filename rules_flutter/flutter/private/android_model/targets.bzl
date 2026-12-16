@@ -2130,9 +2130,9 @@ def android_model_app(
             files = {":" + name + "_native_assets_manifest": "assets/flutter_assets/NativeAssetsManifest.json"}
         rdf_zip_part(name = name + "_dart", trees = trees, files = files, release = not debuggable, tool = hub + "tool")
         dart_zip = [":" + name + "_dart"]
-        if debuggable:
-            for g in ("kernel_blob", "vm_snapshot", "isolate_snapshot"):
-                rdf_output_group(name = "%s_debug_%s" % (name, g), src = ":" + first, group = "debug_" + g)
+        if not aot:
+            for g in ("kernel_blob", "seed_kernel", "vm_snapshot", "isolate_snapshot"):
+                rdf_output_group(name = "%s_debug_%s" % (name, g), src = ":" + first, group = "debug_" + g, optional = g == "seed_kernel")
             dart_files = files
             dart_payload = True
 
@@ -2237,6 +2237,29 @@ def android_model_app(
         native_libs = []
         for abi in o.abis or [""]:
             native_libs += native_of.get(abi, [])
+        apk_extra = {}
+        if dart_payload and sign_here:
+            seed_apk = name + "_apk" + o.suffix + "_seed"
+            rdf_apk(
+                name = seed_apk,
+                entries = metadata,
+                stored_entries = stored,
+                stored_files = dart_files,
+                stored_trees = {":" + name + "_app_flutter_assets": "assets/flutter_assets"},
+                stored_overlays = {
+                    ":" + name + "_debug_seed_kernel": "assets/flutter_assets/kernel_blob.bin",
+                    ":" + name + "_debug_vm_snapshot": "assets/flutter_assets/vm_snapshot_data",
+                    ":" + name + "_debug_isolate_snapshot": "assets/flutter_assets/isolate_snapshot_data",
+                },
+                resources = [res_of[o.suffix]],
+                dex = dex + desugared + global_synthetics,
+                native_libs = native_libs,
+                zips = [":" + name + "_assets"] + aar_parts + native_dir_parts,
+                abis = o.abis,
+                **(common | java_resources)
+            )
+            apk_extra["seed_apk"] = ":" + seed_apk
+            apk_extra["seed_kernel"] = ":" + name + "_debug_seed_kernel"
         rdf_apk(
             name = name + "_apk" + o.suffix,
             application_id = v["application_id"],
@@ -2248,7 +2271,7 @@ def android_model_app(
             zips = dart_zip + [":" + name + "_assets"] + aar_parts + native_dir_parts,
             abis = o.abis,
             visibility = visibility,
-            **(common | java_resources)
+            **(common | java_resources | apk_extra)
         )
     all_native = []
     for abi in abis or [""]:

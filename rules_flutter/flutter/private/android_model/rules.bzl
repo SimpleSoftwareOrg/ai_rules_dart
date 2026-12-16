@@ -1260,9 +1260,13 @@ def _rdf_apk_impl(ctx):
         if ctx.attr.v3_signing == "true":
             args.add("--v3")
     _tool(ctx, args, depset(inputs, transitive = entries + stored), [out], "RdfApk", "Packaging and signing %{label}")
+    groups = {"_validation": depset(ctx.files.validations)}
+    seed_files = [f for f in (ctx.file.seed_apk, ctx.file.seed_kernel) if f != None]
+    if seed_files:
+        groups["flutter_stock_dev_seed_apk"] = depset(seed_files)
     providers = [
         DefaultInfo(files = depset([out])),
-        OutputGroupInfo(_validation = depset(ctx.files.validations)),
+        OutputGroupInfo(**groups),
     ]
     if ctx.attr.application_id and not unsigned:
         providers.append(RdfApkInfo(apk = out, application_id = ctx.attr.application_id))
@@ -1288,6 +1292,8 @@ rdf_apk = rule(
         "pick_firsts": attr.string_list(),
         "release": attr.bool(doc = "Compress as a release build does."),
         "resources": attr.label_list(allow_files = True),
+        "seed_apk": attr.label(allow_single_file = [".apk"], doc = "Debug APK whose `kernel_blob.bin` is the seed kernel (`flutter_stock_dev_seed_apk`)."),
+        "seed_kernel": attr.label(allow_single_file = [".dill"], doc = "Seed kernel packed into `seed_apk`, for `--initialize-from-dill` (`flutter_stock_dev_seed_apk`)."),
         "stored_entries": attr.label_keyed_string_dict(allow_files = True, doc = "File to its name in the APK, never compressed."),
         "stored_files": attr.label_keyed_string_dict(allow_files = True, doc = "File to its name in the APK, never compressed, where a zip part's files go (the first of a name wins)."),
         "stored_overlays": attr.label_keyed_string_dict(allow_files = True, doc = "File to its name in the APK, never compressed, as part of `stored_trees`: it replaces the tree's file of that name."),
