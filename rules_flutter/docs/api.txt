@@ -857,10 +857,11 @@
 @rules_flutter//flutter:toolchain.bzl resolve_exec_dart param ctx mandatory
 @rules_flutter//flutter:toolchain.bzl resolve_flutter_sdk_info function
 @rules_flutter//flutter:toolchain.bzl resolve_flutter_sdk_info param ctx mandatory
+@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field flutter_tracked
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field kernel_info
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipe_id
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipes
-@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field registrant_twins
+@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field registrant_twins [deprecated]
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo provider
 @rules_flutter//flutter:utils.bzl compile_package_config function
 @rules_flutter//flutter:utils.bzl compile_package_config param all_srcs mandatory

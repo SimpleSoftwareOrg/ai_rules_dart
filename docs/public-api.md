@@ -1428,10 +1428,11 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `FLUTTER_MODULAR_KERNEL_TOOLCHAINS` (value)
 - `FLUTTER_TEST_BOOTSTRAP_ATTRS` (value)
 - `FlutterKernelModuleInfo` (provider)
+  - `flutter_tracked` (field)
   - `kernel_info` (field)
   - `recipe_id` (field)
   - `recipes` (field)
-  - `registrant_twins` (field)
+  - `registrant_twins` (field) **deprecated**
 - `compile_package_config` (macro or function)
   - `ctx` (parameter)
   - `packages` (parameter)
