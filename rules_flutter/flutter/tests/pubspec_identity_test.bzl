@@ -131,13 +131,22 @@ def _args_impl(ctx):
 
 _args_test = analysistest.make(_args_impl, attrs = {"expected": attr.string()})
 
+_WEB_COMPILES = ["FlutterDart2Wasm", "FlutterDart2JS", "FlutterDart2JSCFE"]
+
 def _web_impl(ctx):
+    """A web bundle builds the pubspec's default flavor, as `flutter build web` does: every compile defines it."""
     env = analysistest.begin(ctx)
     files = analysistest.target_under_test(env)[DefaultInfo].files.to_list()
     asserts.true(env, len(files) > 0, "the web bundle analyses and has outputs")
+    compiles = [a for a in analysistest.target_actions(env) if a.mnemonic in _WEB_COMPILES]
+    asserts.true(env, len(compiles) > 0, "web compiles")
+    want = ["-DFLUTTER_APP_FLAVOR=" + ctx.attr.flavor] if ctx.attr.flavor else []
+    for action in compiles:
+        got = [arg for arg in action.argv if "FLUTTER_APP_FLAVOR" in arg]
+        asserts.equals(env, want, got, "%s defines" % action.mnemonic)
     return analysistest.end(env)
 
-_web_test = analysistest.make(_web_impl)
+_web_test = analysistest.make(_web_impl, attrs = {"flavor": attr.string()})
 
 def pubspec_identity_fixture_tests(name):
     """Declares the tests, in `//flutter/tests/pubspec_identity_fixture`.
@@ -175,15 +184,17 @@ def pubspec_identity_fixture_tests(name):
 
     # An integration test (`flavor = "flavor"`: the rule has `flavor` only) builds the pubspec's
     # default flavor when `flavor` is not given, also when `pubspec` is unset; a given `flavor`, `""`
-    # too, is kept. A web bundle (`flavor = None`) has no flavor: only the package name is set, so a
-    # pubspec with `default-flavor:` does not pass an attribute the rule lacks.
+    # too, is kept. A web bundle (`flavor = "default_flavor"`, as `flutter build web` builds the
+    # pubspec's default flavor) gets `default_flavor`; a rule without a flavor (`flavor = None`) gets
+    # only the package name, so it is not passed an attribute it lacks.
     probes = [
         ("integration_default", "flavor", {}, {"package_name": "my_app", "flavor": "dev"}),
         ("integration_pubspec", "flavor", {"pubspec": "pubspec.yaml"}, {"package_name": "my_app", "pubspec": "pubspec.yaml", "flavor": "dev"}),
         ("integration_flavor", "flavor", {"flavor": "prod"}, {"package_name": "my_app", "flavor": "prod"}),
         ("integration_none", "flavor", {"flavor": ""}, {"package_name": "my_app", "flavor": ""}),
         ("integration_other", "flavor", {"pubspec": "other/pubspec.yaml", "package_name": "other"}, {"package_name": "other", "pubspec": "other/pubspec.yaml"}),
-        ("web", None, {"pubspec": "pubspec.yaml"}, {"package_name": "my_app", "pubspec": "pubspec.yaml"}),
+        ("web", "default_flavor", {"pubspec": "pubspec.yaml"}, {"package_name": "my_app", "pubspec": "pubspec.yaml", "default_flavor": "dev"}),
+        ("no_flavor_rule", None, {"pubspec": "pubspec.yaml"}, {"package_name": "my_app", "pubspec": "pubspec.yaml"}),
     ]
     for case, mode, kwargs, expected in probes:
         _probe(name = "%s_%s_args" % (name, case), projects = projects, mode = mode, **kwargs)
@@ -195,19 +206,24 @@ def pubspec_identity_fixture_tests(name):
         )
         tests.append("%s_%s_args_test" % (name, case))
 
-    # A web bundle in a project whose pubspec has `default-flavor:` analyses (the rule has no flavor
-    # attribute, so none may be passed to it).
-    web = {"pubspec": "pubspec.yaml", "package_name": ""}
-    project_pubspec_identity(name + "_web", web, projects)
-    flutter_web_bundle(
-        name = name + "_web",
-        main = "lib/main.dart",
-        pubspec_srcs = ["web/index.html"],
-        tags = ["manual"],
-        **web
-    )
-    _web_test(name = name + "_web_test", size = "small", target_under_test = ":" + name + "_web")
-    tests.append(name + "_web_test")
+    # A web bundle as `flutter_web_app` makes it: in a project whose pubspec has `default-flavor:`,
+    # every compile defines it; with `default_flavor = ""` written out, or a pubspec without one, none.
+    for case, table, extra, flavor in [
+        ("web", projects, {}, "dev"),
+        ("web_no_flavor", projects, {"default_flavor": ""}, ""),
+        ("web_no_default", {package: _NO_DEFAULT}, {}, ""),
+    ]:
+        web = {"pubspec": "pubspec.yaml", "package_name": ""} | extra
+        project_pubspec_identity(name + "_" + case, web, table, flavor = "default_flavor")
+        flutter_web_bundle(
+            name = name + "_" + case,
+            main = "lib/main.dart",
+            pubspec_srcs = ["web/index.html"],
+            tags = ["manual"],
+            **web
+        )
+        _web_test(name = "%s_%s_test" % (name, case), size = "small", target_under_test = ":%s_%s" % (name, case), flavor = flavor)
+        tests.append("%s_%s_test" % (name, case))
 
     small_unittest_suite(name + "_unit", _package_name_test, _default_flavor_test)
     tests.append(name + "_unit")

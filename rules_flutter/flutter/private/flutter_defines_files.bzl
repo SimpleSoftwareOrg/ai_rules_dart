@@ -111,15 +111,19 @@ EXTRA_DART_DEFINES_ATTR = {
 def effective_flavor(ctx):
     """The flavor an application builds with: `flavor`, else `default_flavor`.
 
+    A web bundle has `default_flavor` only (`flutter build web` takes no
+    `--flavor`, but builds the pubspec's `default-flavor`).
+
     Args:
         ctx: Rule context; either attribute may be undeclared.
 
     Returns:
         The flavor string (`""` when neither is set), or None when the rule
-        declares no `flavor` attribute.
+        declares no `flavor` attribute and its `default_flavor` (if any) is
+        empty: such a rule's defines are not checked against a flavor.
     """
     if not hasattr(ctx.attr, "flavor"):
-        return None
+        return getattr(ctx.attr, "default_flavor", "") or None
     default_flavor = ctx.attr.default_flavor if hasattr(ctx.attr, "default_flavor") else ""
     return ctx.attr.flavor or default_flavor
 

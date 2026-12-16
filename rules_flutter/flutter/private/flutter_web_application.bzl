@@ -710,6 +710,16 @@ _WEB_APPLICATION_ATTRS["deps"] = attr.label_list(
     aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
 )
 _WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS | LAYERING_CHECK_ATTRS | BUNDLE_ATTRS | APP_VERSION_FLAG_ATTRS)
+_WEB_APPLICATION_ATTRS["default_flavor"] = attr.string(
+    default = "",
+    doc = "The `default-flavor` of the project's `pubspec.yaml`: defines " +
+          "`FLUTTER_APP_FLAVOR` (read via `appFlavor`) in every compile, as " +
+          "`flutter build web` does. A web bundle has no `flavor` of its own, and " +
+          "its assets are not filtered by flavor (nor are stock's). The " +
+          "`flutter_web_app` macro sets it from the pubspec in a project of a " +
+          "`flutter.pub` lock whose `pubspec` is the package's own, and fails on " +
+          "another value; `\"\"` written out there builds without a flavor.",
+)
 
 # Reaches the analysis closure only — see `analyzable_info` in the impl. No
 # BUILD file names it and no compile action's inputs change.
