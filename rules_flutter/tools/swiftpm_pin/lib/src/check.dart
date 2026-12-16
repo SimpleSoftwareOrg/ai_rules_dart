@@ -51,7 +51,13 @@ List<String> staleness(Map<String, Object?> model, App app) {
   final String resolved = app.resolved;
   final String? resolvedNow = fileSha(resolved);
   final Object? resolvedPinned = input['Package.resolved'];
-  if (resolvedNow == null) {
+  if (resolvedPinned == '') {
+    if (resolvedNow != null) {
+      lines.add(
+        '${p.relative(resolved, from: app.dir)} appeared; the model was pinned without one',
+      );
+    }
+  } else if (resolvedNow == null) {
     lines.add(
       '${p.relative(resolved, from: app.dir)} does not exist; the model was pinned with one',
     );

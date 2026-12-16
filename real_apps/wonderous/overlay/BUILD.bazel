@@ -88,6 +88,7 @@ flutter_android_pin(name = "android_pin")
 flutter_android_app(
     name = "android_release",
     application = ":wonders",
+    native_built_elsewhere = [":jni"],
     variant = "release",
 )
 

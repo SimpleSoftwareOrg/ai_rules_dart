@@ -51,6 +51,7 @@ android_ndk_repository_extension = use_extension(
     "@rules_android_ndk//:extension.bzl",
     "android_ndk_repository_extension",
 )
+android_ndk_repository_extension.configure(api_level = 26)
 use_repo(android_ndk_repository_extension, "androidndk")
 
 # Android: the app's Gradle project, as Gradle evaluated it (`bazel run //:android_pin`).
