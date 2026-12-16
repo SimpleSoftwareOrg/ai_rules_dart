@@ -22,12 +22,14 @@ target out of analysis (its fixes stay available to `dart_fix`), and
 `no-dart-format` out of the format check; each leaves the other in place.
 
 Options come from the `dart_analysis_config` the `analysis_config` flag names.
-Every `analysis_options.yaml` it lists is staged at its real workspace path,
-and the SDK's own rule picks the nearest one for each file — exactly what the
-IDE does with the same tree. Nothing on the Bazel side decides which options
-govern which file. A relative `include:` resolves against the staged copy, so
-it can only reach what is staged; the one way to share a yaml that governs no
-directory is a `package:` include of a package in the options target's `deps`.
+Each listed `analysis_options.yaml` at or above the target's own files is
+staged at its real workspace path, and the SDK's own rule picks the nearest
+one for each file — exactly what the IDE does with the same tree. Nothing on
+the Bazel side decides which options govern which file. A relative `include:`
+resolves against the staged copy, so it can only reach listed options files
+above the target (sibling relative includes are not staged); the one way to
+share a yaml that governs no directory, or sits in a sibling package, is a
+`package:` include of a package in the options target's `deps`.
 The formatter finds its `formatter:` section by the same walk, so both checks
 read one file's options from the same place, and
 `dart_format` stages the same options the same way (`stage_config_project`) for

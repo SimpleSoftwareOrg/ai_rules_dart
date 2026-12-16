@@ -41,8 +41,52 @@ def _own_record(f):
 def _options_record(f):
     return "options\t%s\t%s" % (f.path, f.short_path)
 
+def ancestor_dirs(paths):
+    """Returns the set of directory paths at or above any `short_path` in `paths`.
+
+    Args:
+      paths: Iterable of workspace-relative `short_path` strings.
+
+    Returns:
+      A dict mapping each directory `short_path` at or above any entry in
+      `paths` (including `""` for the workspace root when `paths` is non-empty)
+      to `True`.
+    """
+    own_dirs = {p.rpartition("/")[0]: True for p in paths}
+    ancestors = {}
+    for d in own_dirs:
+        if d:
+            parts = d.split("/")
+            for i in range(len(parts), 0, -1):
+                parent = "/".join(parts[:i])
+                if parent in ancestors:
+                    break
+                ancestors[parent] = True
+        ancestors[""] = True
+    return ancestors
+
+def governing_options_files(config, own):
+    """Returns the `File`s in `config.options_files` at or above any `File` in `own`.
+
+    Args:
+      config: The `DartAnalysisConfigInfo` provider.
+      own: List of the target's checked `File`s.
+
+    Returns:
+      List of `File`s in `config.options_files` whose directory is at or above
+      one of `own`, in `config`'s order.
+    """
+    if not own:
+        return []
+    ancestors = ancestor_dirs([f.short_path for f in own])
+    return [
+        f
+        for f in config.options_files
+        if f.short_path.rpartition("/")[0] in ancestors
+    ]
+
 def project_layout(ctx, config, packages, files, own, name, sdk_version, all_packages_named):
-    """Writes the manifest of a project holding every options file `config` lists.
+    """Writes the manifest of a project holding the governing options files `config` lists.
 
     The counterpart of `stage_config_project(..., copy_external = False)`:
     the same tree, laid out by the runner at execution.
@@ -79,11 +123,12 @@ def project_layout(ctx, config, packages, files, own, name, sdk_version, all_pac
         args.add_all(pkgs, map_each = _pkg_record)
     args.add("origin\tthe analysis config %s" % ctx.attr._config.label)
     args.add_all(config.packages, map_each = _pkg_record)
-    staged = files + [config.files, config.options_files]
+    options_files = governing_options_files(config, own)
+    staged = files + [config.files, options_files]
     for group in staged:
         args.add_all(group, map_each = _file_record, expand_directories = False)
     args.add_all(own, map_each = _own_record, expand_directories = False)
-    args.add_all(config.options_files, map_each = _options_record, expand_directories = False)
+    args.add_all(options_files, map_each = _options_record, expand_directories = False)
 
     manifest = ctx.actions.declare_file(name + ".layout")
     ctx.actions.write(output = manifest, content = args)
