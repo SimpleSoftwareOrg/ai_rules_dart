@@ -2025,12 +2025,15 @@ def library_kernel_info(ctx, library, compile, options):
     # An external module (another repository) is declared in full by every
     # dependant and carried by no outline, so it exists once: see
     # `ai-docs/performance/kernel-closure.md`.
-    static = closed and bool(ctx.label.workspace_name)
+    is_external = bool(ctx.label.workspace_name)
+    static = closed and is_external
 
-    # The compile writes the outline to a private directory and a symlink action
-    # publishes it as the directory dependants declare: see `publish_outline`.
-    koutline_raw = ctx.actions.declare_directory(ctx.label.name + ".koutline.raw")
+    # A workspace module writes its outline to a private directory and a symlink
+    # action publishes it (`publish_outline`), so equal-byte body edits stop at
+    # the published outline. An external-repository module writes its published
+    # outline directly.
     koutline = ctx.actions.declare_directory(ctx.label.name + ".koutline")
+    koutline_raw = None if is_external else ctx.actions.declare_directory(ctx.label.name + ".koutline.raw")
     sources = _lib_kernel_sources(library.package_name, library.lib_root, library.own_srcs, own_records, graph.pkgs)
 
     # Only the rule's own module, which writes an unused-inputs list, writes
@@ -2049,7 +2052,7 @@ def library_kernel_info(ctx, library, compile, options):
         ),
         kernel_module_outputs(
             output = kmod,
-            koutline = koutline_raw,
+            koutline = koutline_raw or koutline,
             unused_inputs = options.unused_inputs,
             library_digests = library_digests,
             closed_outline = "static" if static else closed,
@@ -2066,7 +2069,8 @@ def library_kernel_info(ctx, library, compile, options):
         ),
         compile,
     )
-    publish_outline(ctx, koutline_raw, koutline)
+    if koutline_raw != None:
+        publish_outline(ctx, koutline_raw, koutline)
     seeded = _lib_kernel_seed_base(ctx, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
     if seeded != None:
         bases = seeded

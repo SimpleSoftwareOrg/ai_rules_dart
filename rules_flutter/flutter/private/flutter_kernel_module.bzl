@@ -416,6 +416,12 @@ def _publish_outline(ctx, raw, published):
         progress_message = "Publishing Flutter outline %s" % published.short_path,
     )
 
+def _declare_outline(ctx, stem, label):
+    """Declares a module's published outline and, for workspace modules, its raw compile output."""
+    koutline = ctx.actions.declare_directory(stem + ".koutline")
+    raw = None if label.workspace_name else ctx.actions.declare_directory(stem + ".koutline.raw")
+    return koutline, raw
+
 publish_outline = _publish_outline
 
 def _closed_outlines(ctx):
@@ -919,8 +925,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
     """
     stem = spec.target_name + (".flutter_registrant" if twin else ".flutter")
     kmod = ctx.actions.declare_directory(stem + ".kmod")
-    koutline = ctx.actions.declare_directory(stem + ".koutline")
-    koutline_raw = ctx.actions.declare_directory(stem + ".koutline.raw")
+    koutline, koutline_raw = _declare_outline(ctx, stem, ctx.label)
     digest_srcs = [s.file for s in spec.sources]
     library_digests = None if twin else declare_library_digests(ctx, stem, koutline, digest_srcs)
     env = module_dart_env(ctx)
@@ -938,7 +943,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
             packages = spec.records,
             dep_kmods = spec.dep_outline_closure,
             output = kmod,
-            koutline = koutline_raw,
+            koutline = koutline_raw or koutline,
             closed_outline = spec.closed_outline,
             extra_inputs = None,
             closure_excluded = spec.upstream_excluded,
@@ -956,7 +961,8 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
             sdk_defines = sdk_defines,
         ),
     )
-    _publish_outline(ctx, koutline_raw, koutline)
+    if koutline_raw != None:
+        _publish_outline(ctx, koutline_raw, koutline)
     part = None
     if spec.record_env:
         part = struct(
@@ -1598,8 +1604,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
     """
     stem = "%s.flavour/%s/%s/%s" % (ctx.label.name, node.label.repo_name or "_main", node.label.package or "_", part.stem)
     kmod = ctx.actions.declare_directory(stem + ".kmod")
-    koutline = ctx.actions.declare_directory(stem + ".koutline")
-    koutline_raw = ctx.actions.declare_directory(stem + ".koutline.raw")
+    koutline, koutline_raw = _declare_outline(ctx, stem, node.label)
     marker = ctx.actions.declare_file(stem + ".fixup")
     library_digests = declare_library_digests(ctx, stem, koutline, part.digest_srcs) if part.shared.library_digests != None else None
     digest_deps = [d for d in deps if d.library_digests != None]
@@ -1611,7 +1616,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
             packages = (list(part.records[0]), part.records[1]),
             dep_kmods = dep_outlines,
             output = kmod,
-            koutline = koutline_raw,
+            koutline = koutline_raw or koutline,
             extra_inputs = None,
             library_digests = library_digests,
             dep_library_digests = [d.library_digests for d in digest_deps],
@@ -1636,7 +1641,8 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
             sdk_defines = list(part.sdk_defines),
         ),
     )
-    _publish_outline(ctx, koutline_raw, koutline)
+    if koutline_raw != None:
+        _publish_outline(ctx, koutline_raw, koutline)
     return struct(kmod = kmod, koutline = koutline, excluded = excluded, marker = marker, library_digests = library_digests)
 
 def flavour_module_kernels(ctx, infos, version_defines = None):

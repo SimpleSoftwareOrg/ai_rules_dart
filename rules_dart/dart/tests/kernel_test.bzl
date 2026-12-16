@@ -1258,6 +1258,27 @@ def _outline_publish_test_impl(ctx):
 
 _outline_publish_test = analysistest.make(_outline_publish_test_impl)
 
+def _external_outline_direct_test_impl(ctx):
+    """An external-repository library writes its published outline directly without `publish_outline`."""
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+    asserts.equals(env, 1, len(kernel_actions), "external dart_library registers one DartKernel module action")
+    if kernel_actions:
+        argv = kernel_actions[0].argv
+        at = argv.index("--output-outline") if "--output-outline" in argv else -1
+        asserts.true(env, at >= 0 and argv[at + 1].endswith("/args.koutline"), "external compile writes outline directly to <name>.koutline: %s" % argv)
+        asserts.false(env, any([f.basename.endswith(".koutline.raw") for f in kernel_actions[0].outputs.to_list()]), "external compile declares no .koutline.raw")
+    symlinks = [a for a in actions if a.mnemonic == "Symlink"]
+    asserts.equals(env, [], symlinks, "external dart_library registers no Symlink outline action")
+    copies = [a for a in actions if a.mnemonic == "DartOutlineStable"]
+    asserts.equals(env, [], copies, "external dart_library registers no DartOutlineStable copy action")
+    info = analysistest.target_under_test(env)[DartKernelInfo]
+    asserts.true(env, info.koutline != None and info.koutline.basename == "args.koutline", "DartKernelInfo.koutline names the published outline")
+    return analysistest.end(env)
+
+_external_outline_direct_test = analysistest.make(_external_outline_direct_test_impl)
+
 def _closed_outline_test_impl(ctx):
     env = analysistest.begin(ctx)
     kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel"]
@@ -1855,6 +1876,11 @@ def kernel_test_suite(name):
         target_under_test = "//dart/tests/part_sources_fixture/same_pkg:part_lib",
         size = "small",
     )
+    _external_outline_direct_test(
+        name = name + "_external_outline_direct_test",
+        target_under_test = "@ext_pub_deps//:args",
+        size = "small",
+    )
     _closed_outline_test(
         name = name + "_closed_outline_test",
         target_under_test = "//dart/tests/closed_outline_fixture:top",
@@ -1921,6 +1947,7 @@ def kernel_test_suite(name):
             ":" + name + "_library_unused_inputs_test",
             ":" + name + "_library_digests_test",
             ":" + name + "_outline_publish_test",
+            ":" + name + "_external_outline_direct_test",
             ":" + name + "_closed_outline_test",
             ":" + name + "_open_outline_test",
             ":" + name + "_part_sources_inputs_test",
