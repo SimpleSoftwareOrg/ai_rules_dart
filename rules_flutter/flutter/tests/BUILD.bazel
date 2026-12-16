@@ -81,6 +81,7 @@ load(":plugin_hop_test.bzl", "plugin_hop_test_suite")
 load(":plugin_registrant_test.bzl", "plugin_registrant_test_suite")
 load(":podspec_read_test.bzl", "podspec_read_test_suite")
 load(":podspec_xcconfig_defines_test.bzl", "podspec_xcconfig_defines_test_suite")
+load(":prebuilt_tools_test.bzl", "prebuilt_tools_test_suite")
 load(":profile_mode_test.bzl", "profile_mode_test_suite")
 load(":pub_lock_sdks_test.bzl", "pub_lock_sdks_test_suite")
 load(":pub_packages_default_test.bzl", "pub_packages_default_test_suite")
@@ -328,6 +329,8 @@ dart_test(
 repo_metadata_test_suite(name = "repo_metadata_test")
 
 platform_bundle_test_suite(name = "platform_bundle_test")
+
+prebuilt_tools_test_suite(name = "prebuilt_tools_test")
 
 linux_runner_defines_test_suite(name = "linux_runner_defines_test")
 
