@@ -16,6 +16,7 @@ load(
     "KEEP_MODULE_MIN_SOURCES",
     "STABLE_SCHEME",
     "dart_kernel_module_aspect",
+    "declare_library_digests",
     "duplicated_source",
     "duplicated_source_message",
     "duplicated_source_owners",
@@ -1065,13 +1066,13 @@ def _library_digests_test_impl(ctx):
 
     # The module writes one digest per source, keyed by the source's path,
     # the list of them, its exported extensions, and its exported names in
-    # the fewest shards (16) for a module of two sources.
-    for out in [".libraries", ".extensions", ".names/0", ".names/15", pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"]:
+    # 1 shard for a module of fewer than 16 sources (2 here).
+    for out in [".libraries", ".extensions", ".names/0", pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"]:
         asserts.true(env, pkg + "/part_lib.klib/" + out in outputs, "the module action declares part_lib.klib/" + out)
-    asserts.false(env, pkg + "/part_lib.klib/.names/16" in outputs, "16 name shards, no more")
+    asserts.false(env, pkg + "/part_lib.klib/.names/1" in outputs, "1 name shard for <16 sources, no more")
     asserts.true(env, "--output-library-digests" in argv, "the module action writes its library digests")
     at = argv.index("--name-shards") if "--name-shards" in argv else -1
-    asserts.true(env, at >= 0 and argv[at + 1] == "16", "the module action names how many name shards it writes")
+    asserts.true(env, at >= 0 and argv[at + 1] == "1", "the module action names how many name shards it writes")
     keys = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--library-digest"]
     asserts.equals(env, [pkg + "/lib/named_part.dart", pkg + "/lib/uri_part.dart"], keys, "one key per source")
 
@@ -1085,6 +1086,7 @@ def _library_digests_test_impl(ctx):
     inputs = [f.short_path for f in action.inputs.to_list()]
     for dep in [".libraries", ".extensions", ".names/0", pkg + "/lib/parent.dart"]:
         asserts.true(env, pkg + "/parent_lib.klib/" + dep in inputs, "the module action reads parent_lib.klib/" + dep)
+    asserts.false(env, pkg + "/parent_lib.klib/.names/1" in inputs, "parent_lib has 1 source, so only 1 name shard")
     return analysistest.end(env)
 
 # Isolated: the module action's unused-inputs list names the parent's digests
@@ -1388,6 +1390,46 @@ _duplicated_source_test = unittest.make(_duplicated_source_test_impl)
 _duplicated_source_message_test = unittest.make(_duplicated_source_message_test_impl)
 _modular_tools_off_test = unittest.make(_modular_tools_off_test_impl)
 _has_cross_pkg_cycle_test = unittest.make(_has_cross_pkg_cycle_test_impl)
+
+def _name_shards_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def _declare_file(name, sibling = None):  # buildifier: disable=unused-variable
+        return struct(basename = name.split("/")[-1], path = "out/" + name, short_path = name, dirname = "out/" + name.rsplit("/", 1)[0])
+
+    fake_ctx = struct(actions = struct(declare_file = _declare_file))
+    koutline = _declare_file("mod.koutline")
+
+    def _srcs(n):
+        return [
+            struct(is_directory = False, path = "pkg/lib/f%d.dart" % i, root = struct(path = ""))
+            for i in range(n)
+        ]
+
+    asserts.equals(env, None, declare_library_digests(fake_ctx, "mod", koutline, []), "0 sources declare no digests")
+
+    for n, expected in [
+        (1, 1),
+        (15, 1),
+        (16, 16),
+        (17, 32),
+        (4096, 4096),
+        (5000, 4096),
+    ]:
+        digests = declare_library_digests(fake_ctx, "mod", koutline, _srcs(n))
+        asserts.true(env, digests != None, "%d sources declare digests" % n)
+        asserts.equals(env, expected, digests.shards, "%d sources -> %d name shards" % (n, expected))
+
+        # .libraries + .extensions + expected shards + n source digests
+        asserts.equals(env, 2 + expected + n, len(digests.files), "%d sources -> expected file count" % n)
+        short_paths = [f.short_path for f in digests.files]
+        asserts.true(env, "mod.klib/.names/0" in short_paths, "shard 0 declared for %d sources" % n)
+        asserts.true(env, ("mod.klib/.names/%d" % (expected - 1)) in short_paths, "last shard declared for %d sources" % n)
+        asserts.false(env, ("mod.klib/.names/%d" % expected) in short_paths, "no extra shard declared for %d sources" % n)
+
+    return unittest.end(env)
+
+_name_shards_test = unittest.make(_name_shards_test_impl)
 _unused_inputs_wiring_test = unittest.make(_unused_inputs_wiring_test_impl)
 _worker_execution_requirements_test = unittest.make(_worker_execution_requirements_test_impl)
 
@@ -1589,6 +1631,7 @@ def kernel_test_suite(name):
         _split_without_direct_edge_test,
         _modular_tools_off_test,
         _has_cross_pkg_cycle_test,
+        _name_shards_test,
         _unused_inputs_wiring_test,
         _worker_execution_requirements_test,
     )
