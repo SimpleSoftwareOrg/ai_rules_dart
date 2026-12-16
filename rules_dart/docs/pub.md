@@ -388,16 +388,32 @@ to `%LOCALAPPDATA%\zig` (not measured).
 
 ### Apple targets (macOS, iOS)
 
-Build hooks do not run for macOS or iOS yet: nothing has run them on macOS CI.
-There a package's hook action fails, naming the package and saying that build
-hooks are not yet supported on Apple targets. Three packages keep the Bazel
-replacement that served them before, on Apple OSes only, so an app that uses
-them builds as it did: `sqlite3` (≥ 2.0.0, `//dart/ext/sqlite3`, the BCR
-`sqlite3` module), `webcrypto` (0.6.1, `//dart/ext/webcrypto`) and, in
-rules_flutter, `objective_c` 9.x (`ext/objective_c`). Their spokes select the
-package's hook off and the replacement's `dart_code_asset` in on Apple OSes
-(`//dart/private:apple_hook_replacements.bzl`). This goes when build hooks are
-proven on macOS CI.
+On a macOS host, build hooks and link hooks run for macOS targets as they do
+on Linux: a `dart_test` or `dart_binary` that reaches a package with a hook
+builds, and loads the library the hook built. The hook gets Xcode's `clang`
+through Bazel's Apple toolchain, with the developer directory `xcode-select`
+names and that Xcode's macOS SDK (`SDKROOT`). The Xcode version Bazel's Apple
+toolchain names is part of each hook action's key, so another Xcode builds
+the library again rather than reusing a cached one.
+
+Two limits remain:
+
+- **iOS.** Build hooks do not run for iOS yet. There a package's hook action
+  fails, naming the package and saying that build hooks are not yet supported
+  on iOS targets.
+- **Flutter macOS apps.** A `flutter_macos_app` (or an iOS app) embeds only
+  the libraries of `dart_code_asset` targets so far. When a package's hook
+  built a library for it, the build fails, naming the package, instead of
+  making an app without the library. A `flutter_test` on a Mac runs the hooks
+  and loads their libraries.
+
+Three packages keep the Bazel replacement that served them before, on macOS
+and iOS, so an app that uses them builds as it did: `sqlite3` (≥ 2.0.0,
+`//dart/ext/sqlite3`, the BCR `sqlite3` module), `webcrypto` (0.6.1,
+`//dart/ext/webcrypto`) and, in rules_flutter, `objective_c` 9.x
+(`ext/objective_c`). Their spokes select the package's hook off and the
+replacement's `dart_code_asset` in on Apple OSes
+(`//dart/private:apple_hook_replacements.bzl`).
 
 ### Migrating from `ignore_hooks` and the curated code assets
 

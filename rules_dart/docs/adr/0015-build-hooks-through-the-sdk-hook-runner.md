@@ -57,8 +57,14 @@ package with a hook failed the build or was declared away with
 - Cross-hook assets (`assetsForBuild`) are not passed between hooks.
 - A hook that needs a tool the C toolchain does not provide (CMake, cargo)
   fails in its own action, naming what it lacks.
-- On macOS and iOS hooks do not run yet, because nothing has run them on
-  macOS CI: a hook action there fails, naming the package. `sqlite3`,
-  `webcrypto` and `objective_c` keep their Bazel replacements on Apple OSes
-  only (`//dart/private:apple_hook_replacements.bzl`, rules_flutter's
-  `ext/objective_c`). This goes when build hooks are proven on macOS CI.
+- On a macOS host, hooks run for macOS targets (since 1.0.0, #424): the
+  generated compiler, archiver and linker export the Apple toolchain's
+  environment, `DEVELOPER_DIR` and `SDKROOT`, and the Xcode version reaches
+  the action key through them. A Flutter macOS or iOS app embeds only
+  `dart_code_asset` libraries, so its manifest action fails, naming the
+  package, when a hook built a library for it.
+- On iOS hooks do not run yet: a hook action there fails, naming the package
+  (`_REFUSED_HOOK_OSES` in `build_hooks.bzl`). `sqlite3`, `webcrypto` and
+  `objective_c` keep their Bazel replacements on macOS and iOS
+  (`//dart/private:apple_hook_replacements.bzl`, rules_flutter's
+  `ext/objective_c`).

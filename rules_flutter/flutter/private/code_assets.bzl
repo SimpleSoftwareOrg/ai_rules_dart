@@ -17,13 +17,21 @@ relative to the project directory for a `flutter_test`, which runs there out
 of Bazel's runfiles.
 """
 
-load("@rules_dart//dart:utils.bzl", "APPLE_HOOK_OSES", "HOOK_TARGET_ATTRS", "NATIVE_ASSETS_APP_ATTRS", "collect_native_assets", "hook_target", "native_assets_manifest")
+load("@rules_dart//dart:utils.bzl", "HOOK_TARGET_ATTRS", "NATIVE_ASSETS_APP_ATTRS", "collect_native_assets", "hook_target", "native_assets_manifest")
 load("//flutter/private:flutter_info.bzl", "flutter_infos_of")
 
 visibility(["//flutter/..."])
 
 # What a rule that writes the manifest adds to its `attrs`.
 FLUTTER_CODE_ASSETS_ATTRS = NATIVE_ASSETS_APP_ATTRS | HOOK_TARGET_ATTRS
+
+# The OSes whose app embeds each library of the closure as a File (an iOS
+# framework, macOS `Contents/Frameworks`) rather than one bundle directory.
+# Only a `dart_code_asset`'s library is a File known at analysis; a library a
+# build hook built is inside the hook's output directory, and the manifest
+# action refuses it there, naming the package (`hook_runner manifest` without
+# `--bundle`).
+_LIBRARIES_AS_FILES_OSES = ("macos", "ios")
 
 # As the Flutter tool writes a manifest with no assets.
 _EMPTY_MANIFEST = json.encode({"format-version": [1, 0, 0], "native-assets": {}})
@@ -114,12 +122,12 @@ def flutter_code_assets(ctx, runfiles = False, runfiles_cwd = ""):
             runfiles_prefix = prefix,
             format = "flutter",
         )
-    elif target.os in APPLE_HOOK_OSES:
-        # Build hooks do not run on Apple OSes yet (their actions fail, naming
-        # the package), so every library here is a `dart_code_asset`'s, a File
-        # known now: the iOS and macOS rules embed each as they embed
-        # `native_libs` (an iOS framework, `Contents/Frameworks`). Goes with
-        # `APPLE_HOOK_OSES`.
+    elif target.os in _LIBRARIES_AS_FILES_OSES:
+        # Every library here is a `dart_code_asset`'s, a File known now: the
+        # iOS and macOS rules embed each as they embed `native_libs`. Build
+        # hooks do not run for iOS yet (their actions fail, naming the
+        # package), and on macOS the manifest action refuses a library a hook
+        # built, which this list would not hold.
         result = native_assets_manifest(
             ctx,
             assets,

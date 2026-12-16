@@ -308,7 +308,7 @@ def _toolchain_tools(ctx, cc_toolchain, target):
     # SDK and Xcode from the environment the toolchain declares for its actions
     # (`APPLE_SDK_PLATFORM`, `XCODE_VERSION_OVERRIDE`, ...), which a hook's
     # clean environment lacks: the wrappers export it.
-    apple = target.os in ("ios", "macos")
+    apple = target.os in APPLE_HOOK_OSES
     exports = ""
     if apple:
         env = {}
@@ -320,10 +320,30 @@ def _toolchain_tools(ctx, cc_toolchain, target):
             ))
         exports = "".join(["export %s='%s'\n" % (k, v.replace("'", "'\\''")) for k, v in sorted(env.items())])
 
-        # `wrapped_clang` stops with "DEVELOPER_DIR not set": Bazel sets it for
-        # its own Apple actions, and the hook runner hands the tools a clean
-        # environment (`PATH=/usr/bin`). The Xcode the host selects is the one.
+        # `wrapped_clang` stops with "DEVELOPER_DIR not set", then with
+        # "SDKROOT not set": Bazel sets both for its own Apple actions (from
+        # `XCODE_VERSION_OVERRIDE` and `APPLE_SDK_PLATFORM`), and the hook
+        # runner hands the tools a clean environment (`PATH=/usr/bin`). The
+        # Xcode the host selects is the one, and the SDK is that Xcode's for
+        # the toolchain's platform (`MacOSX` -> `macosx`, `iPhoneSimulator` ->
+        # `iphonesimulator`, the names `xcrun --sdk` takes).
+        #
+        # Which Xcode built a hook's library is part of the action key, with no
+        # `env` of its own: the environment above names `XCODE_VERSION_OVERRIDE`
+        # and `APPLE_SDK_VERSION_OVERRIDE` (apple_support's toolchain declares
+        # them for every compile and link, from `--xcode_version_config`), and
+        # these wrappers are inputs of the hook action. Checked on 2026-12-15
+        # with a second `xcode_config` (26.0 beside the host's 27.3): the
+        # wrappers' contents differ, so the action's inputs do, and a cache
+        # never serves a library another Xcode built. The developer directory
+        # is still the one `xcode-select` names when the hook runs, which is
+        # the Xcode Bazel's own config found unless a build picks another
+        # (`--xcode_version`). A toolchain that declares no Xcode version
+        # (rules_cc's own on a Mac with only the Command Line Tools) gets the
+        # selected developer directory and its macOS SDK.
+        sdk = env.get("APPLE_SDK_PLATFORM", "MacOSX").lower()
         exports += 'export DEVELOPER_DIR="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"\n'
+        exports += 'export SDKROOT="${SDKROOT:-$(/usr/bin/xcrun --sdk %s --show-sdk-path)}"\n' % sdk
 
     # The toolchain's flags name exec-root-relative paths, and the hook runs in
     # its package root, so each tool runs from the exec root; every path a hook
@@ -528,11 +548,23 @@ def hook_execution_requirements(network):
     """
     return {"requires-network": "1"} if network else {"block-network": "1"}
 
-# The OSes build hooks do not run for yet; goes when they are proven on macOS CI.
+# The Apple `hook_target` OSes. Public (`@rules_dart//dart:utils.bzl`), and
+# not the list of refused OSes: rules_flutter's `code_assets.bzl` before 1.0.0
+# reads it as "an app for this OS embeds each library as a file, not a
+# directory of them", which still holds for both.
 APPLE_HOOK_OSES = ("macos", "ios")
 
+# The `hook_target` OSes whose build and link hooks do not run yet: their
+# actions fail, naming the package. sqlite3, webcrypto and (in rules_flutter)
+# objective_c keep their Bazel replacements on every Apple OS
+# (`apple_hook_replacements.bzl`). Goes when hooks are proven for iOS.
+_REFUSED_HOOK_OSES = ("ios",)
+
+# The names `apple_hook_refusal` gives a refused OS.
+_OS_NAMES = {"ios": "iOS", "macos": "macOS"}
+
 def apple_hook_refusal(label, package_name, hook, target_os):
-    """The message a hook action on an Apple OS fails with.
+    """The message a hook action on a refused Apple OS fails with.
 
     Args:
       label: The target that owns the hook.
@@ -543,10 +575,11 @@ def apple_hook_refusal(label, package_name, hook, target_os):
     Returns:
       The message string.
     """
+    names = ", ".join([_OS_NAMES.get(os, os) for os in _REFUSED_HOOK_OSES])
     return ("%s: the %s hook of package:%s does not run for %s: build hooks are not yet supported on " +
-            "Apple targets (macOS, iOS) in rules_dart and rules_flutter. Only sqlite3, webcrypto and " +
+            "%s targets in rules_dart and rules_flutter. Only sqlite3, webcrypto and " +
             "objective_c have a Bazel replacement there; another package with a hook cannot be built " +
-            "for Apple targets yet.") % (label, hook, package_name, target_os)
+            "for %s yet.") % (label, hook, package_name, target_os, names, names)
 
 def _refuse_hook(ctx, outputs, message):
     """Declares `outputs` as the outputs of an action that fails with `message`."""
@@ -571,11 +604,9 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
     if hooks == None or hooks.build_output == None:
         return
     target = hook_target(ctx)
-    if target.os in APPLE_HOOK_OSES:
-        # Not run on Apple OSes until build hooks are proven on macOS CI: a
-        # consumer that reaches the package fails with this message. sqlite3,
-        # webcrypto and (in rules_flutter) objective_c keep their Bazel
-        # replacements there instead (`apple_hook_replacements.bzl`).
+    if target.os in _REFUSED_HOOK_OSES:
+        # Not run until build hooks are proven for this OS: a consumer that
+        # reaches the package fails with this message.
         _refuse_hook(ctx, [hooks.build_output, hooks.build_kernel], apple_hook_refusal(ctx.label, package.package_name, "build", target.os))
         return
     sdk = exec_sdk(ctx)
@@ -613,7 +644,7 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
             args.add("--developer-prompt", tools.developer_prompt)
         tool_files = tools.files
         toolchain_files = [cc_toolchain.all_files]
-    if target.os in ("ios", "macos"):
+    if target.os in APPLE_HOOK_OSES:
         # `native_toolchain_c` finds the Apple SDK with `xcrun` itself.
         args.add("--path", "/usr/bin")
     args.add("--out", out.path)
@@ -734,8 +765,8 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
     hooks = package.hooks
     out = ctx.actions.declare_directory("%s/%s.link" % (name, package.package_name))
     target_os = hook_target(ctx).os if hasattr(ctx.attr, "_hook_os_macos") else ""
-    if target_os in APPLE_HOOK_OSES:
-        # As for build hooks: not run on Apple OSes until proven on macOS CI.
+    if target_os in _REFUSED_HOOK_OSES:
+        # As for build hooks.
         ctx.actions.run_shell(
             outputs = [out] + [asset.file for asset in declared],
             command = "echo \"$1\" >&2; exit 1",

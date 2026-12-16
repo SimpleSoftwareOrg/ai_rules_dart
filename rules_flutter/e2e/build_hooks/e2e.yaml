@@ -1,6 +1,6 @@
 schema: mivr-e2e-spec/1
 commands:
-  # Build hooks run where hooks run: Linux and Windows.
+  # Every target on Linux and Windows: the Linux bundle and Android APK too.
   - name: test all targets
     os: [linux, windows]
     run: bazel test //... --test_output=errors
@@ -9,18 +9,23 @@ commands:
     os: [linux, windows]
     run: bazel test -c opt //:empty_manifest_bundle_test --test_output=errors
     min_tests_executed: 1
-  # Apple targets refuse a hook that has no Bazel replacement (sqlite3,
-  # webcrypto, objective_c have one), by the package's name: native_add and
-  # native_link have none, and whichever hook action runs first names its
-  # package. That refusal is what a Mac must give until build hooks are proven
-  # on macOS CI; when they are, this command goes and the two above run
-  # everywhere.
-  - name: a build hook is refused on Apple targets, naming the package
+  # On a Mac the hooks run for a `flutter_test`, which loads their libraries
+  # from its runfiles.
+  - name: a flutter_test runs the hooks on macOS
     os: [macos]
     run: bazel test //:hooks_test --test_output=errors
+    min_tests_executed: 1
+  # A macOS app embeds only `dart_code_asset` libraries so far: a library a
+  # hook built fails the build, naming the package, instead of going missing
+  # from the app. The refusal is in the manifest action of the app's
+  # `flutter_application`, which a `flutter_macos_app` builds for macOS: the
+  # application alone, built on a Mac, shows it.
+  - name: a macOS app refuses a library a hook built, naming the package
+    os: [macos]
+    run: bazel build //:app_flutter
     expect:
       non_zero: true
       output_regex:
-        - 'the build hook of package:native_(add|link) does not run for macos'
+        - 'The build hook of package:native_(add|link) built lib\S+\.dylib for macOS'
       output_contains:
-        - Only sqlite3, webcrypto and objective_c have a Bazel replacement there
+        - A Flutter macOS app cannot embed a library a build hook built yet

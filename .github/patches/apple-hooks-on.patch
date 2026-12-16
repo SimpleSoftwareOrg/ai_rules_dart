@@ -12,18 +12,17 @@ index 705478eb6..97c0409ff 100644
          return []
      parsed = parse_semver(version)
 diff --git a/rules_dart/dart/private/build_hooks.bzl b/rules_dart/dart/private/build_hooks.bzl
-index c85c83106..97c3bef84 100644
 --- a/rules_dart/dart/private/build_hooks.bzl
 +++ b/rules_dart/dart/private/build_hooks.bzl
-@@ -479,7 +479,7 @@ def hook_execution_requirements(network):
-     return {"requires-network": "1"} if network else {"block-network": "1"}
+@@ -558,7 +558,7 @@
+ # actions fail, naming the package. sqlite3, webcrypto and (in rules_flutter)
+ # objective_c keep their Bazel replacements on every Apple OS
+ # (`apple_hook_replacements.bzl`). Goes when hooks are proven for iOS.
+-_REFUSED_HOOK_OSES = ("ios",)
++_REFUSED_HOOK_OSES = ()
  
- # The OSes build hooks do not run for yet; goes when they are proven on macOS CI.
--APPLE_HOOK_OSES = ("macos", "ios")
-+APPLE_HOOK_OSES = ()
- 
- def apple_hook_refusal(label, package_name, hook, target_os):
-     """The message a hook action on an Apple OS fails with.
+ # The names `apple_hook_refusal` gives a refused OS.
+ _OS_NAMES = {"ios": "iOS", "macos": "macOS"}
 diff --git a/rules_flutter/ext/objective_c/9/BUILD.bazel.tpl b/rules_flutter/ext/objective_c/9/BUILD.bazel.tpl
 deleted file mode 100644
 index 889bdc3c4..000000000

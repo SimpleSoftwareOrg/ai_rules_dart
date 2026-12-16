@@ -292,7 +292,7 @@ A pub package's `hook/build.dart` runs through the Dart SDK's own hook runner, i
 
 ### Overlay authoring
 
-A package whose generated BUILD file needs replacing — a plugin's Android native code (`ext/jni`, `ext/audio_session`), or `objective_c`'s hook on Apple OSes, where hooks do not run yet (`ext/objective_c`, until hooks are proven on macOS CI) — gets a template under `ext/<pkg>/<major>/BUILD.bazel.tpl`. The template is loaded by `flutter_pub_package` for any spoke whose package name + major version matches. Elsewhere a build hook needs none: it runs.
+A package whose generated BUILD file needs replacing — a plugin's Android native code (`ext/jni`, `ext/audio_session`), or `objective_c`'s hook on Apple OSes, whose apps do not embed a hook's library yet (`ext/objective_c`) — gets a template under `ext/<pkg>/<major>/BUILD.bazel.tpl`. The template is loaded by `flutter_pub_package` for any spoke whose package name + major version matches. Elsewhere a build hook needs none: it runs.
 
 Template substitutions: `{HUB_NAME}` (the user's `flutter.pub(name = ...)`), `{PKG}` (the package name), `{VERSION}` (the resolved version), `{LANGUAGE_VERSION}` (derived from the package's own `environment.sdk`), and `{DEPS}` (the package's dependencies, as spoke labels, intersected with the lock).
 

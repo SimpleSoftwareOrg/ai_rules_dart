@@ -17,6 +17,7 @@ exports_files(
 dart_binary(
     name = "hook_runner",
     srcs = [
+        "hook_apple_app.dart",
         "hook_c_compiler.dart",
         "hook_file_system.dart",
     ],
@@ -64,6 +65,19 @@ dart_test(
     deps = [
         "@ext_pub_deps//:code_assets",
         "@ext_pub_deps//:hooks",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# The manifest of a macOS or iOS app refuses a library a hook built, which the
+# app would not embed; a test's or executable's bundles it.
+dart_test(
+    name = "hook_apple_app_test",
+    size = "small",
+    srcs = ["hook_apple_app.dart"],
+    main = "hook_apple_app_test.dart",
+    deps = [
+        "@ext_pub_deps//:code_assets",
         "@ext_pub_deps//:test",
     ],
 )

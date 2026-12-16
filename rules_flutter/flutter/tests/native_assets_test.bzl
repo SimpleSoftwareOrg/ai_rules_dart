@@ -105,27 +105,34 @@ def _hook_library_impl(ctx):
         asserts.equals(env, ["hook_library.hook"], outputs, "the hook output directory")
     return analysistest.end(env)
 
-# Pinned to Linux: on an Apple target the hook neither compiles nor runs
-# (`_apple_hook_refused_test`), so on a macOS host the host target would test
-# the refusal instead.
+# Pinned to Linux: on iOS the hook neither compiles nor runs
+# (`_ios_hook_refused_test`), and a macOS host target would need the Apple
+# C toolchain (`_macos_hook_library_test`).
 _LINUX_CONFIG = {"//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64"))}
 
 _hook_library_test = analysistest.make(_hook_library_impl, config_settings = _LINUX_CONFIG)
 
-def _apple_hook_refused_impl(ctx):
-    """On macOS a package's build hook neither compiles nor runs: its action fails, naming it."""
+# On a macOS host the hook compiles and runs for macOS, with Xcode's toolchain.
+_macos_hook_library_test = analysistest.make(
+    _hook_library_impl,
+    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64"))},
+)
+
+def _ios_hook_refused_impl(ctx):
+    """On iOS a package's build hook neither compiles nor runs: its action fails, naming it and iOS only."""
     env = analysistest.begin(ctx)
-    asserts.equals(env, [], _actions(env, "DartHookCompile"), "no DartHookCompile on macOS")
+    asserts.equals(env, [], _actions(env, "DartHookCompile"), "no DartHookCompile on iOS")
     runs = _actions(env, "DartBuildHook")
     asserts.equals(env, 1, len(runs), "one DartBuildHook")
     message = runs[0].argv[-1] if runs else ""
     asserts.true(env, "package:hook_library" in message, message)
-    asserts.true(env, "build hooks are not yet supported on Apple targets" in message, message)
+    asserts.true(env, "build hooks are not yet supported on iOS targets" in message, message)
+    asserts.false(env, "macOS" in message, message)
     return analysistest.end(env)
 
-_apple_hook_refused_test = analysistest.make(
-    _apple_hook_refused_impl,
-    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64"))},
+_ios_hook_refused_test = analysistest.make(
+    _ios_hook_refused_impl,
+    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64"))},
 )
 
 def _manifest_impl(ctx):
@@ -317,9 +324,15 @@ def native_assets_test_suite(name):
         target_compatible_with = HOST_COMPATIBLE,
     )
 
-    # Build hooks do not run on Apple OSes until proven on macOS CI.
-    _apple_hook_refused_test(
-        name = name + "_apple_hook_refused",
+    _macos_hook_library_test(
+        name = name + "_macos_hook_library",
+        target_under_test = "//flutter/tests/dart_asset_fixture/hook_library",
+        target_compatible_with = ["@platforms//os:macos"],
+    )
+
+    # Build hooks do not run for iOS yet.
+    _ios_hook_refused_test(
+        name = name + "_ios_hook_refused",
         target_under_test = "//flutter/tests/dart_asset_fixture/hook_library",
         target_compatible_with = HOST_COMPATIBLE,
     )
@@ -400,7 +413,8 @@ def native_assets_test_suite(name):
             ":" + name + "_data_asset_id_format",
             ":" + name + "_misowned_code_asset",
             ":" + name + "_hook_library",
-            ":" + name + "_apple_hook_refused",
+            ":" + name + "_macos_hook_library",
+            ":" + name + "_ios_hook_refused",
             ":" + name + "_app_manifest",
             ":" + name + "_test_manifest",
             ":" + name + "_pure",
