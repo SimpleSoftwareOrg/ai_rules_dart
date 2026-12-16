@@ -29,6 +29,9 @@ load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir", "linux_mu
 visibility(["//flutter/..."])
 
 # GTK3 include subdirectories within the Chromium sysroot.
+# Never add bare `usr/include`: that would put the sysroot's libc headers on
+# the search path alongside the cc toolchain's own libc. X11 headers are staged
+# separately under `x11_include/X11` by `flutter_linux_sysroot_repo.bzl`.
 _GTK3_INCLUDE_SUBDIRS = [
     "usr/include/gtk-3.0",
     "usr/include/glib-2.0",
@@ -48,6 +51,7 @@ _GTK3_INCLUDE_SUBDIRS = [
     "usr/include/libpng16",
     "usr/include/libmount",
     "usr/include/blkid",
+    "x11_include",
 ]
 
 # GTK3 shared libraries the runner links against, by file name within the
@@ -220,10 +224,18 @@ def _find_linux_engine_so(engine_files):
              "engine archive may have changed its layout.")
     return engine_so, header_files
 
-def _linux_sysroot_flags(linux_sysroot, target_arch):
+def linux_sysroot_flags(linux_sysroot, target_arch):
     """Computes GTK3 include dirs, link flags, libraries and sysroot files.
 
     The sysroot is mandatory — there is no fallback to system headers.
+
+    Args:
+        linux_sysroot: The Chromium sysroot target (`DefaultInfo` files).
+        target_arch: Target architecture string (`"x64"`, `"arm64"`, or empty to infer).
+
+    Returns:
+        A struct with `system_include_dirs`, `sysroot_link_flags`, `gtk_libs`,
+        and `sysroot_files`.
     """
     if not linux_sysroot:
         fail("linux_sysroot is required for Linux runner compilation. " +
@@ -233,14 +245,13 @@ def _linux_sysroot_flags(linux_sysroot, target_arch):
     # lint-allow: depset-flatten the sysroot's own files, not a Dart closure
     sysroot_files = linux_sysroot[DefaultInfo].files.to_list()
 
-    # Determine sysroot root path from the first file.
+    # Determine sysroot root path from any file under `/usr/`.
     sysroot_root = ""
-    if sysroot_files:
-        # Files are at paths like <repo>/usr/include/...; find the root.
-        first = sysroot_files[0].path
-        usr_idx = first.find("/usr/")
+    for f in sysroot_files:
+        usr_idx = f.path.find("/usr/")
         if usr_idx >= 0:
-            sysroot_root = first[:usr_idx]
+            sysroot_root = f.path[:usr_idx]
+            break
 
     # Determine multiarch triple from target architecture.
     # For native builds target_arch may be empty; infer from the sysroot paths.
@@ -404,7 +415,7 @@ def compile_linux_runner(
     additional_srcs = list(registrant.srcs)
 
     # Compute GTK3 include/link flags from the hermetic Chromium sysroot.
-    sysroot = _linux_sysroot_flags(linux_sysroot, target_arch)
+    sysroot = linux_sysroot_flags(linux_sysroot, target_arch)
     system_include_dirs = sysroot.system_include_dirs
     sysroot_link_flags = sysroot.sysroot_link_flags
     gtk_libs = sysroot.gtk_libs

@@ -3,6 +3,7 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
+load("@rules_testing//lib:truth.bzl", "matching")
 load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
 load(
     "//flutter:linux.bzl",
@@ -298,6 +299,85 @@ def _linux_apps_share_app_name_test(name):
         config_settings = _LINUX_CONFIG,
     )
 
+def _compile_include_dirs(argv):
+    """Collects `-I` and `-isystem` directory arguments from a compile argv."""
+    dirs = []
+    pending_include = False
+    for arg in argv:
+        if pending_include:
+            dirs.append(arg)
+            pending_include = False
+            continue
+        if arg in ("-I", "-isystem"):
+            pending_include = True
+        elif arg.startswith("-isystem"):
+            dirs.append(arg[len("-isystem"):])
+        elif arg.startswith("-I"):
+            dirs.append(arg[len("-I"):])
+    return dirs
+
+def _linux_runner_x11_include_test_impl(env, target):
+    compile_actions = [
+        a
+        for a in target[TestingAspectInfo].actions
+        if a.mnemonic == "CppCompile"
+    ]
+    env.expect.that_int(len(compile_actions)).is_greater_than(0)
+    if not compile_actions:
+        return
+    action = compile_actions[0]
+    include_dirs = _compile_include_dirs(action.argv)
+    env.expect.that_collection(
+        include_dirs,
+        expr = "CppCompile -I / -isystem dirs",
+    ).contains_predicate(matching.str_endswith("/x11_include"))
+    usr_include_dirs = [
+        d
+        for d in include_dirs
+        if d == "usr/include" or d.endswith("/usr/include")
+    ]
+    env.expect.that_collection(
+        usr_include_dirs,
+        expr = "bare usr/include dirs on CppCompile line",
+    ).contains_exactly([])
+    xlib_inputs = [
+        f.path
+        for f in action.inputs.to_list()
+        if f.path.endswith("/x11_include/X11/Xlib.h")
+    ]
+    env.expect.that_collection(
+        xlib_inputs,
+        expr = "x11_include/X11/Xlib.h inputs to CppCompile",
+    ).has_size(1)
+
+def _linux_runner_x11_include_test(name):
+    fake_application(
+        name = name + "_app",
+        debug = False,
+        tags = ["manual"],
+    )
+    flutter_linux_engine(
+        name = name + "_engine",
+        tags = ["manual"],
+    )
+    flutter_linux_registrant_gen(
+        name = name + "_registrant",
+        application = name + "_app",
+        tags = ["manual"],
+    )
+    flutter_linux_runner_lib_gen(
+        name = name + "_subject",
+        engine = name + "_engine",
+        registrant = name + "_registrant",
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        impl = _linux_runner_x11_include_test_impl,
+        target = name + "_subject",
+        config_settings = _LINUX_CONFIG,
+    )
+
 def linux_rules_test_suite(name):
     """Direct analysis tests for Linux rules.
 
@@ -315,5 +395,6 @@ def linux_rules_test_suite(name):
             _linux_bundle_test,
             _linux_app_test,
             _linux_apps_share_app_name_test,
+            _linux_runner_x11_include_test,
         ],
     )
