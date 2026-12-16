@@ -138,6 +138,14 @@ repos:
         language: system
         files: ^\.github/workflows/release_check(_test|_fake_gh)?\.sh$
         pass_filenames: false
+      # The release candidate's steps 2 and 3 (RELEASING.md): fake bazel, curl and gh, a real git
+      # repository with a fake release_prep.sh, no network, seconds.
+      - id: release-candidate-test
+        name: release candidate tests
+        entry: bash .github/scripts/release_candidate_test.sh
+        language: system
+        files: ^\.github/scripts/release_candidate(_test)?\.sh$
+        pass_filenames: false
       # The jobs that hold PUBLISH_TOKEN run nothing from outside; their scripts against a fake gh. And
       # a release is built from the tagged commit, not from what has the tag's name.
       - id: release-token-test
