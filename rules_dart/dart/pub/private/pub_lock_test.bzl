@@ -2,7 +2,7 @@
 
 load("//dart/private:common.bzl", "WINDOWS_CONSTRAINT_ATTR", "create_test_executable", "runfiles_path")
 
-visibility(["//dart/pub:__subpackages__", "//docs"])
+visibility(["//dart/pub/...", "//docs"])
 
 def _file_dir(f):
     """Returns the repository-relative directory of `f`, `""` for the root."""
