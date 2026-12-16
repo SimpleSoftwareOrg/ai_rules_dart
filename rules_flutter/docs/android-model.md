@@ -302,6 +302,59 @@ as that one's id and the differences (where Gradle orders the two alike; it does
 every variant the pin of an app with nine plugins is about 1.8 times the pin of its debug variant
 alone, where it was 2.2 times.
 
+A variant's flavor and the flavor of its `application` must agree. `flutter build apk --flavor dev`
+sets both from one flag: it builds the Gradle variant of `dev` and compiles the Dart code with
+`appFlavor` `dev` and the assets of `dev`. Here they are two values, `flutter_android_app(variant)`
+and `flutter_application(flavor)`, and an app of one flavor's variant and another flavor's
+application would have the application id, manifest and resources of the one and the Dart code and
+assets of the other. So:
+
+- A variant of another flavor than the application's fails the build and names both
+  (`variant = "devRelease"` with `flavor = "prod"`).
+- The case of the first letter does not count: `flavor = "Dev"` (an iOS scheme often starts with a
+  capital) builds the variant `devRelease`.
+- With several flavor dimensions the flavor is the joined name, as Gradle names it and as
+  `flutter build apk --flavor` takes it: the flavors `dev` and `free` make the flavor `devFree` and
+  the variant `devFreeRelease`.
+- A variant of `dev` with an application without `flavor` fails the build too: the Dart code would
+  run without the flavor (`appFlavor` null, no flavor's assets) in the app of `dev`.
+- An application with a flavor and a variant without flavors builds, and prints one warning per app.
+  It is allowed because one application often serves iOS schemes with flavors and an Android project
+  without product flavors; the Android side is then the same for every flavor. To silence it, give
+  the Gradle project that flavor and build its variant, or build Android from an application without
+  `flavor`.
+
+One small loop declares the targets of every flavor, for Android and iOS:
+
+```starlark
+load("@android_model//:defs.bzl", "flutter_android_app")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app")
+
+_FLAVORS = ["dev", "prod"]
+
+[flutter_application(
+    name = "my_app_" + f,
+    package_name = "my_app",
+    srcs = glob(["lib/**/*.dart"]),
+    flavor = f,
+    main = "lib/main.dart",
+    deps = ["@deps//:flutter"],
+) for f in _FLAVORS]
+
+[flutter_android_app(
+    name = "app_" + f,
+    application = ":my_app_" + f,
+    variant = f + "Release",
+) for f in _FLAVORS]
+
+[flutter_ios_app(
+    name = "ios_" + f,
+    application = ":my_app_" + f,
+    bundle_id = "com.example.myapp." + f,
+) for f in _FLAVORS]
+```
+
 ## Manifest placeholders set in Bazel
 
 The pin records each variant's `manifestPlaceholders` (the `${name}` values of a manifest), and the

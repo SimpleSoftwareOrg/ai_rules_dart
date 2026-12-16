@@ -138,9 +138,104 @@ def _bundle_release_groups(ctx):
             groups[name] = getattr(app_groups, name)
     return groups
 
+def _same_flavor(a, b):
+    """Whether two flavor names are one flavor: equal but for the case of the first letter.
+
+    An iOS scheme often starts with a capital (`Dev`) and one application serves both platforms;
+    `flutter build apk --flavor Dev` builds the Gradle variant `devRelease` as well.
+    """
+    return a[:1].lower() + a[1:] == b[:1].lower() + b[1:]
+
+def variant_flavor_check(app, application, variant, variant_flavor, app_flavor):
+    """Compares the flavor of an app's Gradle variant with the flavor its Dart application is built with.
+
+    `flutter build apk --flavor dev` sets both from one flag. Here they are two values, and an app
+    whose variant and application disagree would have the application id, manifest and resources
+    of one flavor and the Dart code, `appFlavor` and assets of the other.
+
+    Args:
+        app: The `flutter_android_app` target, for the message.
+        application: The `flutter_application` target, for the message.
+        variant: The Gradle variant, for example `devRelease`.
+        variant_flavor: Its flavor name, the flavors joined as Gradle joins them (`devFree`), or
+            `""` for a variant without flavors.
+        app_flavor: `FlutterApplicationInfo.flavor`, `""` for none.
+
+    Returns:
+        None when they agree, else `struct(error, message)`: an error when both are set and
+        differ or when only the variant has a flavor, a warning when only the application has one.
+    """
+    if _same_flavor(variant_flavor, app_flavor):
+        return None
+    build_type = variant[len(variant_flavor):]
+    build_type = build_type[:1].lower() + build_type[1:]
+    if variant_flavor and app_flavor:
+        return struct(error = True, message = (
+            "\n{app}: the Android variant `{variant}` has the flavor `{vf}`, and the application {application} is built " +
+            "with the flavor `{af}`. The app would have the application id, manifest and resources of `{vf}` and the " +
+            "Dart code, `appFlavor` and assets of `{af}`. `flutter build apk --flavor` sets both from one flag; here " +
+            "set them alike: `flavor = \"{vf}\"` on {application}, or the variant of the flavor `{af}` " +
+            "(`variant = \"{suggested}\"`, when the Gradle project has that flavor)."
+        ).format(
+            app = app,
+            application = application,
+            variant = variant,
+            vf = variant_flavor,
+            af = app_flavor,
+            suggested = app_flavor[:1].lower() + app_flavor[1:] + build_type[:1].upper() + build_type[1:],
+        ))
+    if variant_flavor:
+        return struct(error = True, message = (
+            "\n{app}: the Android variant `{variant}` has the flavor `{vf}`, and the application {application} has no " +
+            "flavor. The app would have the application id, manifest and resources of `{vf}`, and its Dart code would " +
+            "read `appFlavor` as null and bundle no flavor's assets. Set `flavor = \"{vf}\"` on {application}, as " +
+            "`flutter build apk --flavor {vf}` would."
+        ).format(app = app, variant = variant, vf = variant_flavor, application = application))
+
+    # The reverse is allowed: one application often serves iOS schemes with flavors and an Android
+    # project without product flavors, and the Android app is then the same with the flavor or without.
+    return struct(error = False, message = (
+        "WARNING: {app}: the application {application} is built with the flavor `{af}`, and the Android variant " +
+        "`{variant}` has no flavor, so the Android side is the same for every flavor (allowed: one application may " +
+        "serve iOS schemes with flavors and an Android project without them). To silence this, give the Gradle " +
+        "project the flavor `{af}` and build `variant = \"{suggested}\"`, or build Android from an application " +
+        "without `flavor`."
+    ).format(
+        app = app,
+        application = application,
+        af = app_flavor,
+        variant = variant,
+        suggested = app_flavor[:1].lower() + app_flavor[1:] + build_type[:1].upper() + build_type[1:],
+    ))
+
+def _label_text(label):
+    """A label as a user writes it: `//pkg:name` in the main repository."""
+    return "//%s:%s" % (label.package, label.name) if not label.repo_name else str(label)
+
+def _check_variant_flavor(ctx, app_info):
+    """Fails when the Gradle variant and the application disagree on the flavor; warns once for a flavor on the application only."""
+    if not hasattr(ctx.attr, "variant"):
+        # `flutter_android_bundle` named directly: no Gradle variant to compare with.
+        return
+    found = variant_flavor_check(
+        app = _label_text(ctx.label).rpartition("_bundle_")[0] or _label_text(ctx.label),
+        application = _label_text(ctx.attr.application.label),
+        variant = ctx.attr.variant,
+        variant_flavor = ctx.attr.variant_flavor,
+        app_flavor = app_info.flavor,
+    )
+    if not found:
+        return
+    if found.error:
+        fail(found.message)
+    if ctx.attr.flavor_warning:
+        # buildifier: disable=print
+        print(found.message)
+
 def _flutter_android_bundle_impl(ctx):
     """Bundles Flutter compilation outputs for Android packaging."""
     app_info = ctx.attr.application[FlutterApplicationInfo]
+    _check_variant_flavor(ctx, app_info)
     flutter_sdk_info = ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info
     pinned = ctx.attr.engine_revision
     if pinned and flutter_sdk_info.engine_revision and pinned != flutter_sdk_info.engine_revision:
@@ -230,62 +325,66 @@ def _flutter_android_bundle_impl(ctx):
         OutputGroupInfo(**output_groups),
     ]
 
-flutter_android_bundle = rule(
-    implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
-    attrs = {
-        "analyze_size": attr.bool(
-            doc = "Whether to transition application with analyze_size feature and forward analyze_size output group.",
-            default = False,
-        ),
-        "application": attr.label(
-            doc = "A flutter_application target providing the compiled artifacts.",
-            mandatory = True,
-            providers = [FlutterApplicationInfo],
-        ),
-        "engine_revision": attr.string(
-            doc = """The Flutter engine revision of the Java embedding the app is packaged with (an app built
+_BUNDLE_ATTRS = {
+    "analyze_size": attr.bool(
+        doc = "Whether to transition application with analyze_size feature and forward analyze_size output group.",
+        default = False,
+    ),
+    "application": attr.label(
+        doc = "A flutter_application target providing the compiled artifacts.",
+        mandatory = True,
+        providers = [FlutterApplicationInfo],
+    ),
+    "engine_revision": attr.string(
+        doc = """The Flutter engine revision of the Java embedding the app is packaged with (an app built
 from the Gradle model reads it from the pin). When it is not the engine of the build's
 Flutter SDK the build fails: the Dart program and the embedding would not match.""",
-        ),
-        "native_debug_symbols": attr.bool(
-            doc = """The AOT library keeps its symbol table, as in a stock build, where gen_snapshot does not
+    ),
+    "native_debug_symbols": attr.bool(
+        doc = """The AOT library keeps its symbol table, as in a stock build, where gen_snapshot does not
 strip and the Android build does. Set by an app built from the Gradle model when its bundle
 carries native debug symbols (`ndk.debugSymbolLevel`, by default in a release build); the
 packer of the app strips the library. With `obfuscate` the compiler strips all the same.""",
-        ),
-        "flutter_mode": attr.string(
-            doc = """Flutter's build mode of the payload: `debug` (the kernel), `profile` or `release`
+    ),
+    "flutter_mode": attr.string(
+        doc = """Flutter's build mode of the payload: `debug` (the kernel), `profile` or `release`
 (AOT). Empty: what the command line says (`-c dbg`, `-c opt`, `--//flutter:profile`).
 An app built from the Gradle model sets it from the variant, as `flutter build`
 picks the mode from its flag.""",
-            values = ["", "debug", "profile", "release"],
-        ),
-        "android_abi": attr.string(
-            doc = """Android ABI to build for ("armeabi-v7a", "arm64-v8a" or "x86_64").
+        values = ["", "debug", "profile", "release"],
+    ),
+    "android_abi": attr.string(
+        doc = """Android ABI to build for ("armeabi-v7a", "arm64-v8a" or "x86_64").
 
 Single source of truth for the target platform: the rule transitions itself
 and the application to the matching //flutter/platforms target, so native
 library placement (lib/<abi>/) and the code built into those libraries always
 agree.""",
-            default = "arm64-v8a",
-            values = ANDROID_ABIS.keys(),
-        ),
-        "_android_bundle_tool": attr.label(
-            doc = "Tool that builds the Android application bundle from the compiled outputs.",
-            default = Label("@rules_flutter_tools//:android_bundle"),
-            executable = True,
-            cfg = "exec",
-        ),
-        "_allowlist_function_transition": attr.label(
-            doc = "Function-transition allowlist the rule's platform transition requires.",
-            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
-        ),
-    },
-    toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
-        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
-    ],
+        default = "arm64-v8a",
+        values = ANDROID_ABIS.keys(),
+    ),
+    "_android_bundle_tool": attr.label(
+        doc = "Tool that builds the Android application bundle from the compiled outputs.",
+        default = Label("@rules_flutter_tools//:android_bundle"),
+        executable = True,
+        cfg = "exec",
+    ),
+    "_allowlist_function_transition": attr.label(
+        doc = "Function-transition allowlist the rule's platform transition requires.",
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
+}
+
+_BUNDLE_TOOLCHAINS = [
+    "@rules_flutter//flutter:toolchain_type",
+    config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
+]
+
+flutter_android_bundle = rule(
+    implementation = _flutter_android_bundle_impl,
+    cfg = _android_platform_transition,
+    attrs = _BUNDLE_ATTRS,
+    toolchains = _BUNDLE_TOOLCHAINS,
     doc = """The Dart payload of a Flutter app for one Android ABI.
 
 Its files are the `flutter_assets` tree (with `kernel_blob.bin` and the VM snapshots in a debug
@@ -298,6 +397,36 @@ application has them.
 The rule transitions itself and `application` to the Android platform derived from `android_abi`,
 so the AOT compile and all native deps target Android without any --platforms flag.
 `flutter_android_app` of a pinned Gradle model packages it; see docs/android-model.md.""",
+)
+
+# `flutter_android_bundle` as `flutter_android_app` of a Gradle model makes it: the same rule, with
+# the Gradle variant to check the application's flavor against. Internal, so not on the public rule.
+flutter_android_variant_bundle = rule(
+    implementation = _flutter_android_bundle_impl,
+    cfg = _android_platform_transition,
+    attrs = _BUNDLE_ATTRS | {
+        "variant": attr.string(
+            doc = "The Gradle variant the app is built from, for example `devRelease`.",
+            mandatory = True,
+        ),
+        "variant_flavor": attr.string(
+            doc = """The variant's flavor name: its flavors joined as Gradle joins them (`dev` and `free` make
+`devFree`), `""` for a variant without flavors. Other than the application's flavor, or set when the
+application has none, it fails the build; unset when the application has a flavor, it prints a warning.""",
+        ),
+        "flavor_warning": attr.bool(
+            doc = "Print the warning of a flavored application with a variant without flavors. The app makes " +
+                  "one bundle per ABI and sets it on the first, so the warning is printed once.",
+        ),
+    },
+    toolchains = _BUNDLE_TOOLCHAINS,
+    doc = """`flutter_android_bundle` for an app of a Gradle model, which checks the flavor.
+
+The variant's flavor and the application's (`FlutterApplicationInfo.flavor`) must agree, as
+`flutter build apk --flavor` sets both from one flag: both set and different fails the build, and
+the case of the first letter does not count (`Dev` is `dev`). A flavored variant with an application
+without a flavor fails too. A flavored application with a variant without flavors (one application
+serving iOS schemes and an Android project without flavors) prints a warning.""",
 )
 
 def _aar_manifest(ctx):
