@@ -12,7 +12,7 @@ only what is added to the app, never the app's own code.
 | [Zulip](https://github.com/zulip/zulip-flutter) | [`e7c10605`](https://github.com/zulip/zulip-flutter/tree/e7c106057a9cd0316581fae9fbd4be4c378277bf) | 30.0.274+274 | Apache-2.0 | release APK and app bundle (Linux); iOS simulator app and unsigned release iOS app (macOS) | Flutter 3.50.1, Firebase (core, messaging) on Android and through the Podfile, the build hooks of sqlite3 and sodium, Android Gradle plugin 8.12.0 with Gradle 9.0.0 and Kotlin 2.2.20, the version from `local.properties`, a path plugin, a notification service extension, generated code in git |
 | [DevTools](https://github.com/flutter/devtools) | [`c9309e5a`](https://github.com/flutter/devtools/tree/c9309e5a12e5d40e3e913078a4ef731712013422) | 2.64.0-dev.0 | BSD-3-Clause | release web app (Linux) | a pub workspace, path packages, a large Dart program |
 
-Wonderous and DevTools build on Flutter 3.47.7, the rules' default, which the limits in their locks accept; Zulip
+Wonderous and DevTools build on Flutter 3.47.7, which they name and the limits in their locks accept; Zulip
 asks for Flutter 3.49 or later and builds on 3.50.1, whose stock `flutter pub get` accepts its lock as it is. Which commit of the rules
 was built, when, and how it went is in the runs of the workflow; a failure that no known failure covers opens one
 issue per app, labelled `real-app-gate`.

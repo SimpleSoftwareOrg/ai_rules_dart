@@ -51,6 +51,7 @@ def unknown_version_message(flutter_version):
 
 FLUTTER_VERSIONS = {
     "3.50.3": struct(
+        framework_revision = "493b58a7f990b9f69491a0116208c713946ece77",
         engine_revision = "95122026668d749d712dbdb069255e7385e5029f",
         material_fonts_url = "flutter_infra_release/flutter/fonts/3012db47f3130e62f7cc0beabff968a33cbec8d8/fonts.zip",
         # sha256 of the GitHub source tarball. Required: every
@@ -66,6 +67,7 @@ FLUTTER_VERSIONS = {
         source_sha256 = "3178a2bda6f8138c0c0018de15f0fd9f2d65a4ff9f5c444b19353e316892db39",
     ),
     "3.47.9": struct(
+        framework_revision = "c197ca5199e9ee5661e865596c9c07294dfab51c",
         engine_revision = "89c39edfdfae2949f6806e4a315c0c08522238b7",
         material_fonts_url = "flutter_infra_release/flutter/fonts/3012db47f3130e62f7cc0beabff968a33cbec8d8/fonts.zip",
         # sha256 of the GitHub source tarball. Required: every
