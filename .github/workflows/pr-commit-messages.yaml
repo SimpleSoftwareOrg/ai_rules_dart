@@ -49,8 +49,8 @@ jobs:
       - name: An upgrade entry for each breaking commit
         working-directory: .
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           # The base commit's copy, when it has one: a pull request does not decide its own rule.
           git show "$BASE:.github/upgrade_entry.sh" > "$RUNNER_TEMP/upgrade_entry.sh" 2>/dev/null \
