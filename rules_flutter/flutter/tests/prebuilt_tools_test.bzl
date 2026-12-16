@@ -6,13 +6,13 @@ Pins that:
   `web_guard`, all with compile mode `"exe"`;
 - `flutter_tools_archive_repo_impl` validates a synthetic `tools.json`
   manifest and emits `prebuilt_dart_tool` targets for every tool in
-  `FLUTTER_PREBUILT_TOOLS` and `SNAPSHOT_TOOLS`, plus `module_compiler` and
+  `FLUTTER_PREBUILT_TOOLS` and `DART_SNAPSHOT_TOOLS`, plus `module_compiler` and
   `assets_tool`;
 - `flutter_tools_hub_repo_impl` and `flutter_prebuilt_tools` fall back to
   source targets when unpinned or when `RULES_DART_TOOLS=source`, and wire
   exec-platform `select()` arms to archive repositories when pinned;
 - `//flutter/private/tools:prebuilt_set` builds and outputs `tools.json` plus
-  all 6 `FLUTTER_PREBUILT_TOOLS` executables (alongside `SNAPSHOT_TOOLS`,
+  all 6 `FLUTTER_PREBUILT_TOOLS` executables (alongside `DART_SNAPSHOT_TOOLS`,
   `assets_tool`, and `module_compiler`);
 - `@rules_flutter_tools//:<tool>` resolves every registered tool (falling back
   to `//flutter/private/tools:<tool>` when no archive is pinned);
@@ -25,12 +25,12 @@ Pins that:
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("@rules_dart//dart:prebuilt_tools.bzl", "SNAPSHOT_TOOLS")
 load("//flutter:defs.bzl", "dart_defines", "flutter_application", "flutter_prebuilt_test", "flutter_test")
 load("//flutter:web.bzl", "flutter_web_bundle")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load(
     "//flutter/private:prebuilt_tools.bzl",
+    "DART_SNAPSHOT_TOOLS",
     "FLUTTER_PREBUILT_TOOLS",
     "flutter_prebuilt_tools",
     "flutter_tools_archive_repo_impl",
@@ -76,7 +76,7 @@ def _synthetic_manifest(flutter_version = "3.47.7", dart_version = "3.13.5"):
         }
         for name, mode in FLUTTER_PREBUILT_TOOLS.items()
     }
-    for name in SNAPSHOT_TOOLS:
+    for name in DART_SNAPSHOT_TOOLS:
         tools[name] = {
             "compile_mode": "aot-snapshot",
             "sdk_version": dart_version,
@@ -132,7 +132,7 @@ def _archive_repo_manifest_test_impl(ctx):
         asserts.true(env, "name = %r" % name in build, "archive BUILD missing %s" % name)
         asserts.true(env, "src = %r" % ("files/" + name) in build, "archive BUILD missing src for %s" % name)
         asserts.true(env, "compile_mode = %r" % mode in build, "archive BUILD missing mode for %s" % name)
-    for name in SNAPSHOT_TOOLS:
+    for name in DART_SNAPSHOT_TOOLS:
         asserts.true(env, "name = %r" % name in build, "archive BUILD missing snapshot %s" % name)
         asserts.true(env, "src = %r" % ("files/%s.aot" % name) in build, "archive BUILD missing snapshot src for %s" % name)
     return unittest.end(env)
@@ -271,7 +271,7 @@ def _module_extension_wiring_test_impl(ctx):
 _module_extension_wiring_test = unittest.make(_module_extension_wiring_test_impl)
 
 def _prebuilt_set_outputs_test_impl(ctx):
-    """`prebuilt_set` stages `tools.json` and every `FLUTTER_PREBUILT_TOOLS` + `SNAPSHOT_TOOLS` file."""
+    """`prebuilt_set` stages `tools.json` and every `FLUTTER_PREBUILT_TOOLS` + `DART_SNAPSHOT_TOOLS` file."""
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     files = target[DefaultInfo].files.to_list()
@@ -279,7 +279,7 @@ def _prebuilt_set_outputs_test_impl(ctx):
     asserts.true(env, "tools.json" in basenames, "prebuilt_set must output tools.json, got %s" % basenames)
     for name in _EXPECTED_TOOLS:
         asserts.true(env, name in basenames, "prebuilt_set lacks %s, got %s" % (name, basenames))
-    for name in SNAPSHOT_TOOLS:
+    for name in DART_SNAPSHOT_TOOLS:
         asserts.true(env, (name + ".aot") in basenames, "prebuilt_set lacks %s.aot, got %s" % (name, basenames))
     return analysistest.end(env)
 
