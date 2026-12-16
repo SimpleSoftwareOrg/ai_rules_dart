@@ -64,6 +64,7 @@ load(":modular_chain_test.bzl", "modular_chain_test_suite")
 load(":module_compiler_pin_test.bzl", "module_compiler_pin_test_suite")
 load(":one_debug_path_test.bzl", "refused_unpinned_sdk_test", "source_dir_module_test")
 load(":options_staging_test.bzl", "options_staging_test_suite")
+load(":path_mapping_test.bzl", "path_mapping_test_suite")
 load(":pinned_sources_test.bzl", "pinned_sources_test_suite")
 load(":prebuilt_tools_test.bzl", "prebuilt_tools_test_suite")
 load(":project_staging_test.bzl", "project_staging_test_suite")
@@ -529,3 +530,5 @@ test_suite(
     name = "import_check_export_test",
     tests = ["//dart/tests/import_check_export:import_check_export_test"],
 )
+
+path_mapping_test_suite(name = "path_mapping_test")

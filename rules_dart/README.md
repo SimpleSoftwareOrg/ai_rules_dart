@@ -972,6 +972,13 @@ Each setting, and what it saves:
   own tools (the module compiler, the kernel linker, the import check, the
   SDK toolchain, and any `dart_binary` built as a tool) reset those settings
   themselves and are built once without it.
+- `--experimental_output_paths=strip` (commented out as opt-in in
+  `consumer.bazelrc`) strips the configuration directory (`k8-fastbuild`,
+  `k8-opt`, etc.) from output paths of `DartKernel`, `DartKernelBig`,
+  `DartKernelLink` and `DartImportCheck` so switching between `-c fastbuild`,
+  `-c dbg` and `-c opt` with a disk or remote cache reuses cached modules and
+  links; left opt-in because mapped workers run sandboxed and add ~5% on a
+  clean single-mode build, and the flag is experimental in Bazel 9.
 
 None of them relaxes a gate, the lockfile mode, sandboxing or a checksum.
 Earlier versions of the file also set `--reuse_sandbox_directories` and
