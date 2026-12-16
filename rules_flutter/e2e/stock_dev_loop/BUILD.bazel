@@ -180,3 +180,73 @@ flutter_test(
         "@rules_dart//dart/runfiles",
     ],
 )
+
+flutter_application(
+    name = "flavored_app",
+    package_name = "counter",
+    srcs = glob(["lib/**/*.dart"]),
+    flavor = "dev",
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    tags = ["manual"],
+    deps = [
+        "//packages/counter_lib",
+        "//packages/counter_plugin",
+        "@deps//:flutter",
+        "@deps//:flutter_localizations",
+        "@deps//:intl",
+        "@deps//:path_provider",
+        "@rules_flutter//flutter/debug_agent",
+    ],
+)
+
+dev_files_probe(
+    name = "flavored_dev_files",
+    dep = ":flavored_app",
+    include_seed = True,
+    tags = ["manual"],
+)
+
+flutter_application(
+    name = "flavored_default_app",
+    package_name = "counter",
+    srcs = glob(["lib/**/*.dart"]),
+    default_flavor = "staging",
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    tags = ["manual"],
+    deps = [
+        "//packages/counter_lib",
+        "//packages/counter_plugin",
+        "@deps//:flutter",
+        "@deps//:flutter_localizations",
+        "@deps//:intl",
+        "@deps//:path_provider",
+        "@rules_flutter//flutter/debug_agent",
+    ],
+)
+
+dev_files_probe(
+    name = "flavored_default_dev_files",
+    dep = ":flavored_default_app",
+    include_seed = True,
+    tags = ["manual"],
+)
+
+flutter_test(
+    name = "flavored_dev_test",
+    package_name = "counter",
+    size = "small",
+    srcs = TEST_CONFIG,
+    data = [
+        ":flavored_default_dev_files",
+        ":flavored_dev_files",
+    ],
+    main = "test/flavored_dev_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@rules_dart//dart/runfiles",
+    ],
+)

@@ -88,6 +88,23 @@ void main() {
         mismatch(<String>[for (final d in same) '-D$d', '--flavor', 'prod']),
         contains('(FLUTTER_APP_FLAVOR)'),
       );
+      // An unflavored app mismatches an explicit --flavor.
+      expect(
+        seedMismatch(
+          <String>[for (final d in same) '-D$d', '--flavor', 'dev'],
+          trackWidgetCreation: true,
+          environment: const <String, String>{
+            'APP_ENV': 'dev',
+            'API_URL': 'https://dev.example.com',
+          },
+        ),
+        contains('(FLUTTER_APP_FLAVOR)'),
+      );
+      // On attach (no --flavor on the stock command line), FLUTTER_APP_FLAVOR does not mismatch.
+      expect(
+        mismatch(<String>[for (final d in same) '-D$d']),
+        isNull,
+      );
     });
 
     test('widget tracking, define files and front-end options', () {

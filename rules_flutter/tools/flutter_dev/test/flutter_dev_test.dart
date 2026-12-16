@@ -272,7 +272,7 @@ esac
     expect(
       lines[2],
       'flutter run --no-pub --use-application-binary $execRoot/bazel-out/k8-dbg/bin/app.apk '
-      '--target lib/main.dart --initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill '
+      '--target lib/main.dart --flavor dev --initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill '
       '$_appDefines --machine -d emulator-5584',
     );
     // The stock compiler starts from Bazel's kernel, with the stock tool's URI and the text.
@@ -388,7 +388,7 @@ esac
     );
     expect(
       lines.firstWhere((String l) => l.startsWith('flutter ')),
-      'flutter run --no-pub --target lib/main.dart $_appDefines --machine -d chrome',
+      'flutter run --no-pub --target lib/main.dart --flavor dev $_appDefines --machine -d chrome',
     );
     expect(
       lines.where((String l) => l.startsWith('request ')),
@@ -416,17 +416,16 @@ esac
 
     const seed = '--initialize-from-dill=';
 
-    test('no flags: the stock tool gets them, but not the flavor, and starts from the seed', () async {
+    test('no flags: the stock tool gets the defines and --flavor, and starts from the seed', () async {
       final String line = await flutterLine(<String>['run', '--machine']);
       expect(
         line,
         contains(
-          '$seed$ws/.dart_tool/flutter_dev/seed.dill $_appDefines --machine',
+          '--flavor dev $seed$ws/.dart_tool/flutter_dev/seed.dill $_appDefines --machine',
         ),
       );
-      // The flavor's define is the stock tool's own (from --flavor); the seed keeps Bazel's.
       expect(line, isNot(contains('FLUTTER_APP_FLAVOR')));
-      expect(line, isNot(contains('--flavor')));
+      expect('--flavor'.allMatches(line), hasLength(1));
     });
 
     test("a user's define overrides the app's and adds to them, and there is no seed", () async {
@@ -439,32 +438,95 @@ esac
         ]),
         allOf(
           endsWith(
-            '--dart-define=API_URL=https://dev.example.com --machine --dart-define=APP_ENV=prod -DEXTRA=1',
+            '--flavor dev --dart-define=API_URL=https://dev.example.com --machine --dart-define=APP_ENV=prod -DEXTRA=1',
           ),
           isNot(contains(seed)),
         ),
       );
     });
 
-    test("a user's --flavor goes to the stock tool; another flavor than Bazel's has no seed", () async {
+    test("a user's matching --flavor is accepted without duplication and keeps the seed", () async {
+      final String twoArg = await flutterLine(<String>[
+        'run',
+        '--machine',
+        '--flavor',
+        'dev',
+      ]);
       expect(
-        await flutterLine(<String>['run', '--machine', '--flavor', 'dev']),
+        twoArg,
         allOf(contains(seed), endsWith('$_appDefines --machine --flavor dev')),
       );
+      expect('--flavor'.allMatches(twoArg), hasLength(1));
+
+      final String eqArg = await flutterLine(<String>[
+        'run',
+        '--machine',
+        '--flavor=dev',
+      ]);
       expect(
-        await flutterLine(<String>['run', '--machine', '--flavor', 'prod']),
-        allOf(
-          isNot(contains(seed)),
-          endsWith('$_appDefines --machine --flavor prod'),
-        ),
+        eqArg,
+        allOf(contains(seed), endsWith('$_appDefines --machine --flavor=dev')),
       );
+      expect('--flavor'.allMatches(eqArg), hasLength(1));
     });
 
-    test('attach gets them too, and starts from the seed', () async {
+    test('attach omits --flavor, notes the limitation, and starts from the seed', () async {
+      if (File(_log).existsSync()) File(_log).deleteSync();
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>[
+          'attach',
+          '--machine',
+          '--bazel-target=//:app',
+          '--bazel-no-restart',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout_attach').openWrite(),
+        error: err,
+      );
+      expect(code, 0);
+      final String line = log().firstWhere(
+        (String l) => l.startsWith('flutter '),
+      );
       expect(
-        await flutterLine(<String>['attach', '--machine']),
+        line,
         'flutter attach --target lib/main.dart $seed$ws/.dart_tool/flutter_dev/seed.dill $_appDefines --machine',
       );
+      expect(
+        err.toString(),
+        allOf(contains('flutter attach'), contains('default-flavor')),
+      );
+
+      // Matching --flavor on attach is accepted, stripped from stock args, and keeps the seed.
+      for (final flavorFlag in <List<String>>[
+        <String>['--flavor', 'dev'],
+        <String>['--flavor=dev'],
+      ]) {
+        File(_log).deleteSync();
+        final err2 = StringBuffer();
+        final int code2 = await flutterDev(
+          <String>[
+            'attach',
+            '--machine',
+            ...flavorFlag,
+            '--bazel-target=//:app',
+            '--bazel-no-restart',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_attach2').openWrite(),
+          error: err2,
+        );
+        expect(code2, 0, reason: '$flavorFlag');
+        final String line2 = log().firstWhere(
+          (String l) => l.startsWith('flutter '),
+        );
+        expect(line2, isNot(contains('--flavor')), reason: '$flavorFlag');
+        expect(line2, contains(seed), reason: '$flavorFlag');
+      }
     });
 
     test("none with a defines file of the user's, and no seed", () async {
@@ -496,7 +558,7 @@ esac
           await flutterLine(<String>['run', '--machine', '--profile']),
           allOf(
             isNot(contains(seed)),
-            endsWith('$_appDefines --machine --profile'),
+            endsWith('--flavor dev $_appDefines --machine --profile'),
           ),
         );
       },
@@ -1952,6 +2014,226 @@ cp ${tmp.path}/bep_web.json "\$out"
         expect(roots['web_local_pkg'], Uri.directory(pathSrc).toString());
       },
     );
+  });
+
+  group('flavor validation and forwarding', () {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+
+    void setDefines(List<String> defines) {
+      final f = File('$execRoot/$st/app_flutter.flutter_stock_dev.json');
+      final json = jsonDecode(f.readAsStringSync()) as Map<String, Object?>;
+      json['defines'] = defines;
+      f.writeAsStringSync(jsonEncode(json));
+    }
+
+    Future<(int, String)> runWithErr(List<String> args) async {
+      if (File(_log).existsSync()) File(_log).deleteSync();
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>[...args, '--bazel-target=//:app', '--bazel-no-restart'],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout_flavor').openWrite(),
+        error: err,
+      );
+      return (code, err.toString());
+    }
+
+    test('conflicting --flavor fails before generator build and stock tool on run, web, and attach', () async {
+      for (final args in <List<String>>[
+        <String>['run', '--machine', '--flavor', 'prod'],
+        <String>['run', '--machine', '--flavor=prod'],
+        <String>['run', '--machine', '-d', 'web-server', '--flavor', 'prod'],
+        <String>['attach', '--machine', '--flavor', 'prod'],
+        <String>['attach', '--machine', '--flavor=prod'],
+      ]) {
+        final (int code, String err) = await runWithErr(args);
+        expect(code, 64, reason: '$args');
+        expect(
+          err,
+          allOf(
+            contains('--flavor prod'),
+            contains('//:app_flutter'),
+            contains('"dev"'),
+          ),
+          reason: '$args',
+        );
+        expect(
+          log().where((String l) => l.startsWith('flutter ')),
+          isEmpty,
+          reason: '$args',
+        );
+        expect(
+          log().where(
+            (String l) => l.startsWith('bazel ') && !l.contains('--aspects'),
+          ),
+          isEmpty,
+          reason: 'must fail before generator build: $args',
+        );
+      }
+    });
+
+    test('unflavored app omits --flavor and rejects user --flavor on run and attach', () async {
+      setDefines(<String>['APP_ENV=dev']);
+      for (final cmd in <List<String>>[
+        <String>['run', '--machine', '-d', 'linux'],
+        <String>['run', '--machine', '-d', 'web-server'],
+        <String>['attach', '--machine'],
+      ]) {
+        final (int code, String err) = await runWithErr(cmd);
+        expect(code, 0, reason: '$cmd');
+        final String line = log().firstWhere(
+          (String l) => l.startsWith('flutter '),
+        );
+        expect(line, isNot(contains('--flavor')), reason: '$cmd');
+        expect(err, isNot(contains('default-flavor')), reason: '$cmd');
+      }
+
+      for (final args in <List<String>>[
+        <String>['run', '--machine', '--flavor', 'dev'],
+        <String>['run', '--machine', '--flavor=dev'],
+        <String>['attach', '--machine', '--flavor', 'dev'],
+      ]) {
+        final (int code, String err) = await runWithErr(args);
+        expect(code, 64, reason: '$args');
+        expect(
+          err,
+          allOf(
+            contains('--flavor dev'),
+            contains('//:app_flutter'),
+            contains('no flavor'),
+          ),
+          reason: '$args',
+        );
+        expect(
+          log().where((String l) => l.startsWith('flutter ')),
+          isEmpty,
+          reason: '$args',
+        );
+      }
+    });
+
+    test(
+      'web devices pass --flavor without FLUTTER_APP_FLAVOR dart-define',
+      () async {
+        for (final device in <String>['chrome', 'web-server']) {
+          final (int code, _) = await runWithErr(<String>[
+            'run',
+            '--machine',
+            '-d',
+            device,
+          ]);
+          expect(code, 0, reason: device);
+          final String line = log().firstWhere(
+            (String l) => l.startsWith('flutter '),
+          );
+          expect(line, contains('--flavor dev'), reason: device);
+          expect(line, isNot(contains('FLUTTER_APP_FLAVOR')), reason: device);
+        }
+      },
+    );
+
+    test('seed is used identically with implicit flavor and explicit matching --flavor', () async {
+      final (int code1, _) = await runWithErr(<String>['run', '--machine']);
+      expect(code1, 0);
+      final String line1 = log().firstWhere(
+        (String l) => l.startsWith('flutter '),
+      );
+      expect(line1, contains('--flavor dev'));
+      expect(
+        line1,
+        contains('--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill'),
+      );
+
+      final (int code2, _) = await runWithErr(<String>[
+        'run',
+        '--machine',
+        '--flavor=dev',
+      ]);
+      expect(code2, 0);
+      final String line2 = log().firstWhere(
+        (String l) => l.startsWith('flutter '),
+      );
+      expect(line2, contains('--flavor=dev'));
+      expect(
+        line2,
+        contains('--initialize-from-dill=$ws/.dart_tool/flutter_dev/seed.dill'),
+      );
+    });
+
+    test('unflavored flutter_web_bundle rejects --flavor', () async {
+      const top = 'bazel-out/k8-dbg/bin';
+      _write('$ws/lib/web_main.dart', 'void main() {}\n');
+      _write(
+        '$execRoot/$top/web.flutter_stock_dev.json',
+        jsonEncode(<String, Object?>{
+          'debug': true,
+          'flutterVersion': '3.47.7',
+          'label': '@@//:web',
+          'main': 'lib/web_main.dart',
+          'package': 'counter',
+          'packageConfig': '$top/web.package_config.json',
+          'pubPackagesFile': null,
+          'kernel': null,
+          'trackWidgetCreation': null,
+          'defines': <String>['WEB_ENV=dev'],
+          'definesFile': null,
+          'web': true,
+          'webDefines': <String, String>{},
+          'baseHref': null,
+        }),
+      );
+      _write(
+        '$execRoot/$top/web.package_config.json',
+        File('$execRoot/$st/app_flutter.package_config.json')
+            .readAsStringSync(),
+      );
+      _write(
+        '${tmp.path}/bep_web.json',
+        _events(<(String, String), List<String>>{
+          ('//:web', 'flutter_stock_dev'): <String>[
+            '$top/web.flutter_stock_dev.json',
+            '$top/web.package_config.json',
+          ],
+          ('//:web', 'flutter_stock_dev_generated'): <String>[],
+        }),
+      );
+      _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+cp ${tmp.path}/bep_web.json "\$out"
+''', executable: true);
+
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:web',
+          '-d',
+          'chrome',
+          '--flavor',
+          'dev',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout_web_flavor').openWrite(),
+        error: err,
+      );
+      expect(code, 64);
+      expect(
+        err.toString(),
+        allOf(
+          contains('--flavor dev'),
+          contains('//:web'),
+          contains('no flavor'),
+        ),
+      );
+      expect(log().where((String l) => l.startsWith('flutter ')), isEmpty);
+    });
   });
 }
 

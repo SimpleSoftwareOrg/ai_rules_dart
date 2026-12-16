@@ -17,3 +17,6 @@ commands:
   - name: a hub path package maps to its workspace source tree in flutter_dev
     run: bazel test -c dbg //:hub_path_dev_test --test_output=errors
     min_tests_executed: 1
+  - name: a flavored application passes its flavor to the stock tool in flutter_dev
+    run: bazel test -c dbg //:flavored_dev_test --test_output=errors
+    min_tests_executed: 1

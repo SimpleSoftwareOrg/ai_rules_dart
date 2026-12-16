@@ -133,6 +133,18 @@ Future<int> _session(
       '${app.label} is a web app; pass a web device such as -d chrome or -d web-server.',
     );
   }
+  final stockArgs = StockArgs.parse(options.commandArgs);
+  Map<String, String>? appEnvironment;
+  String? appFlavor;
+  if (options.command != 'ide') {
+    appEnvironment = _environment(app);
+    appFlavor = appFlavorOf(appEnvironment);
+    validateFlavor(
+      appFlavor: appFlavor,
+      givenFlavor: stockArgs.flavor,
+      label: app.label,
+    );
+  }
   if (!app.isWeb && options.command == 'run' && options.web) {
     final List<String> webTargets = await bazel.webBundleTargets(
       _queryScope(workspace, projectDir),
@@ -269,15 +281,27 @@ Future<int> _session(
 
   // 3. Hand over: with the app's own defines, the stock compiler starting from the kernel Bazel
   // built when it can.
-  final stockArgs = StockArgs.parse(options.commandArgs);
-  final Map<String, String>? appEnvironment = _environment(app);
   final List<String> defines = appEnvironment == null
       ? const <String>[]
       : _defineArgs(appEnvironment, stockArgs);
+  final isAttach = options.command == 'attach';
+  final List<String> commandArgs = isAttach && stockArgs.flavor != null
+      ? stripFlavorArgs(options.commandArgs)
+      : options.commandArgs;
+  final flavorArgs = !isAttach && appFlavor != null && stockArgs.flavor == null
+      ? <String>['--flavor', appFlavor]
+      : const <String>[];
+  if (isAttach && appFlavor != null) {
+    err.writeln(
+      'flutter_dev: ${app.label} has flavor "$appFlavor", but stock `flutter attach` '
+      'does not accept `--flavor`; `appFlavor` after hot reload/restart follows '
+      '`default-flavor` in pubspec.yaml if set.',
+    );
+  }
   final String? seed = _seed(
     options,
     app,
-    <String>[...defines, ...options.commandArgs],
+    <String>[...defines, ...flavorArgs, ...commandArgs],
     appEnvironment,
     bazelConfig,
     config,
@@ -301,9 +325,10 @@ Future<int> _session(
       ]);
     }
   }
-  if (entry != null && targetOption(options.commandArgs) == null) {
+  if (entry != null && targetOption(commandArgs) == null) {
     args.addAll(<String>['--target', entry]);
   }
+  args.addAll(flavorArgs);
   if (options.command == 'run' && options.web && app.isWeb) {
     final String? baseHref = app.baseHref;
     if (baseHref != null &&
@@ -316,7 +341,7 @@ Future<int> _session(
   if (seed != null) args.add('--initialize-from-dill=$seed');
   String? pidFile;
   if (!options.machine && restart && !Platform.isWindows) {
-    pidFile = _option(options.commandArgs, '--pid-file');
+    pidFile = _option(commandArgs, '--pid-file');
     if (pidFile == null) {
       pidFile = '$projectDir/$toolDir/flutter.pid';
       args.addAll(<String>['--pid-file', pidFile]);
@@ -328,7 +353,7 @@ Future<int> _session(
   if (options.command == 'run' && options.web && app.isWeb) {
     args.addAll(appWebDefineArgs(app.webDefines, stockArgs));
   }
-  args.addAll(options.commandArgs);
+  args.addAll(commandArgs);
   return await (options.machine
       ? runMachine(
           tool.executable,
