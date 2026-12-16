@@ -196,6 +196,30 @@ jobs:
             echo "common --repo_env=ANDROID_HOME=$ANDROID_HOME"
             echo "common --repo_env=ANDROID_NDK_HOME=$ndk"
           } >> ~/.bazelrc
+      # ubuntu-26.04 defaults to JDK 25 (25.0.5.1), which Gradle 8.14.4 rejects; pin JDK 21 for
+      # Gradle (android_pin) while Bazel's R8/bundletool keep using remotejdk_25 from .bazelrc.
+      - name: Use JDK 21 for Android Gradle pin
+        if: matrix.android
+        run: |
+          jdk21=""
+          if [ -n "${JAVA_HOME_21_X64:-}" ] && [ -d "${JAVA_HOME_21_X64}" ]; then
+            jdk21="$JAVA_HOME_21_X64"
+          else
+            for candidate in /usr/lib/jvm/temurin-21* /usr/lib/jvm/java-21*; do
+              if [ -d "$candidate" ]; then
+                jdk21="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ -z "$jdk21" ]; then
+            echo "No JDK 21 installation found; JAVA_HOME_21_X64=${JAVA_HOME_21_X64:-unset}" >&2
+            ls -la /usr/lib/jvm >&2 || true
+            exit 1
+          fi
+          echo "JAVA_HOME=$jdk21" >> "$GITHUB_ENV"
+          echo "$jdk21/bin" >> "$GITHUB_PATH"
+          "$jdk21/bin/java" -version
       - name: Build ${{ matrix.app }} on ${{ matrix.host }}
         id: build
         working-directory: rules_flutter

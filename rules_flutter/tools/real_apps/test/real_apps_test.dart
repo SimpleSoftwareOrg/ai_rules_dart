@@ -361,6 +361,113 @@ known_failures: []
       expect(steps.expand((a) => a), isNot(contains('precache')));
       expect(steps, hasLength(1));
     });
+
+    test(
+      'runs pub get inside the staged workspace rather than appDir',
+      () async {
+        final String remote = p.join(tmp.path, 'remote');
+        write(p.join(remote, 'pubspec.yaml'), 'name: demo\n');
+        void git(List<String> args) {
+          final ProcessResult res = Process.runSync('git', [
+            '-C',
+            remote,
+            ...args,
+          ]);
+          expect(res.exitCode, 0, reason: '${res.stderr}');
+        }
+
+        git(['init', '--quiet']);
+        git(['config', 'user.name', 'test']);
+        git(['config', 'user.email', 'test@invalid']);
+        git(['add', 'pubspec.yaml']);
+        git(['commit', '--quiet', '-m', 'init']);
+        final String commit =
+            (Process.runSync('git', [
+                      '-C',
+                      remote,
+                      'rev-parse',
+                      'HEAD',
+                    ]).stdout
+                    as String)
+                .trim();
+
+        final String appDir = p.join(tmp.path, 'apps', 'demo');
+        write(
+          p.join(appDir, 'app.yaml'),
+          '''
+schema: real-app/1
+repository: ${Uri.directory(remote)}
+commit: $commit
+licence: MIT
+version: 1.2.3+4
+flutter: 3.47.7
+hosts: [linux]
+pub_get: ["."]
+known_failures: []
+''',
+        );
+        write(
+          p.join(appDir, 'overlay', 'MODULE.bazel'),
+          'module(name = "demo")\n'
+          'bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")\n'
+          'bazel_dep(name = "ai_rules_dart", version = "0.0.0", repo_name = "rules_dart")\n',
+        );
+        write(
+          p.join(appDir, 'e2e.yaml'),
+          'schema: mivr-e2e-spec/1\n'
+          'commands:\n'
+          '  - name: build\n'
+          '    run: bazel build //...\n',
+        );
+        final String archives = p.join(tmp.path, 'archives');
+        write(p.join(archives, 'rules_dart-v1.0.0.tar.gz'), 'd');
+        write(p.join(archives, 'rules_flutter-v1.0.0.tar.gz'), 'f');
+
+        final String flutterRoot = p.join(tmp.path, 'flutter');
+        final String pubGetLog = p.join(tmp.path, 'pub_get_cwd.txt');
+        write(p.join(flutterRoot, 'bin', 'flutter'), '''
+#!/bin/sh
+set -eu
+echo "\$PWD" > "$pubGetLog"
+''');
+        Process.runSync('chmod', [
+          '+x',
+          p.join(flutterRoot, 'bin', 'flutter'),
+        ]);
+
+        final String bazel = p.join(tmp.path, 'fake_bazel');
+        final String bazelLog = p.join(tmp.path, 'bazel_cwd.txt');
+        write(bazel, '''
+#!/bin/sh
+set -eu
+case "\$*" in *" shutdown") exit 0 ;; esac
+echo "\$PWD" > "$bazelLog"
+''');
+        Process.runSync('chmod', ['+x', bazel]);
+
+        final RealApp loaded = loadRealApp(p.join(tmp.path, 'apps'), 'demo');
+        final BuildResult res = await buildRealApp(
+          BuildOptions(
+            app: loaded,
+            source: (archives: archives, commit: null, release: null),
+            repoRoot: tmp.path,
+            workDir: p.join(tmp.path, 'work'),
+            bazel: bazel,
+            host: 'linux',
+            flutterRoot: flutterRoot,
+          ),
+        );
+        expect(res.status, BuildStatus.ok);
+        final String pubGetCwd = File(pubGetLog).readAsStringSync().trim();
+        final String bazelCwd = File(bazelLog).readAsStringSync().trim();
+        expect(pubGetCwd, equals(bazelCwd));
+        expect(
+          p.equals(pubGetCwd, p.join(tmp.path, 'work', 'app')),
+          isFalse,
+        );
+      },
+      skip: Platform.isWindows ? 'POSIX /bin/sh fake script' : false,
+    );
   });
 
   group('quoteOutput', () {

@@ -30,12 +30,13 @@ issue per app, labelled `real-app-gate`.
 The overlay is a worked migration of a real app: compare it with the app's own files.
 
 - **Wonderous**: one `flutter_application` over `lib/`; Android from the pin of the app's own Gradle project
-  (`flutter_android_pin`, `flutter_android_app` with `variant = "release"`); iOS in CocoaPods mode from the pin of its
-  Podfile (`flutter_apple_pin`, `flutter_ios_app` of `@apple_model`), with the widget extension of `ios/` as a
+  (`flutter_android_pin`, `flutter_android_app` with `variant = "release"`); iOS in mixed mode from SwiftPM
+  (`flutter_swiftpm_pin`, `swiftpm_model.json`) and its Podfile (`flutter_apple_pin`, `apple_model.json`,
+  `flutter_ios_app` of `@apple_model`), with the widget extension of `ios/` as a
   rules_apple `ios_extension`. The localizations of `l10n.yaml` are generated in the build. The pins
-  (`android_model.json`, `apple_model.json`) are written by the first command of each host in `e2e.yaml`, from the
-  app's own Gradle and CocoaPods; a user runs the same command once and checks the file in. The iOS version is
-  written down (`apple_bundle_version`), where Xcode takes it from the pubspec.
+  (`android_model.json`, `swiftpm_model.json`, `apple_model.json`) are written by the first commands of each host
+  in `e2e.yaml`, from the app's own Gradle, SwiftPM and CocoaPods; a user runs the same commands once and checks
+  the files in. The iOS version is written down (`apple_bundle_version`), where Xcode takes it from the pubspec.
 - **Zulip**: as Wonderous, on Flutter 3.50.1. Android: the pin takes the two Gradle properties Flutter 3.50's plugin
   needs for plugin 8.12.0 (`e2e.yaml`); `package:jni`'s `libdartjni.so` is built on the Dart side
   (`native_built_elsewhere = [":jni"]`) with the NDK's C toolchains, registered by `--config=android` only; sqlite3's

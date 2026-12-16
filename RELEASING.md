@@ -337,8 +337,9 @@ marked "person"; the steps and the results go into the release's issue (#757 for
    `rules_flutter` on `ai_rules_dart` is first raised to 1.0.0 (`floor set 1.0.0`, as step 7 below). Write down the
    commit and the SHA-256 of both archives.
 3. **Real apps.** Run the real-app gate (`real-apps.yaml`) on the commit, which makes its archives with `--commit`, for
-   Wonderous, Zulip and DevTools, with no known failure in their `real_apps/<app>/app.yaml` but those of the limits the
-   release accepts (below). On iOS these apps use `apple_model.pin`. Compare the gate's archives with those of step 2.
+   Wonderous, Zulip and DevTools, with no known failure in their `real_apps/<app>/app.yaml` but those of the limits
+   the release accepts (below). On iOS these apps use mixed mode (`swiftpm_model` + `apple_model.pin` for Wonderous)
+   and CocoaPods (`apple_model.pin` for Zulip). Compare the gate's archives with those of step 2.
 4. **Start the apps.** The gate's build jobs start Wonderous and Zulip after their build and check the first screen
    ([real_apps/README.md](real_apps/README.md), "Starting the apps"): the release APK in an Android emulator, and a debug
    build in the iOS simulator. Look at the pictures in the `real-apps-launch-*` artifacts. The apps are other people's

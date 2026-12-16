@@ -107,6 +107,7 @@ case "\$*" in
 esac
 grep -q 'path = "$expectedRepoRoot"' MODULE.bazel
 test -f extra.txt
+test -f before_commands.txt
 grep -q 'MUTATED_' data.txt
 bep=""
 for arg in "\$@"; do
@@ -168,6 +169,12 @@ void _registerGreenExecutionTests() {
           E2eRunnerOptions(
             workspacePath: ws.path,
             bazelBinary: fakeBazel,
+            beforeCommands: (stagedWorkspace) async {
+              expect(stagedWorkspace, isNot(equals(ws.path)));
+              File(
+                p.join(stagedWorkspace, 'before_commands.txt'),
+              ).writeAsStringSync('STAGED_BEFORE_COMMANDS');
+            },
             runtime: (
               environment: {
                 ...Platform.environment,
@@ -180,6 +187,10 @@ void _registerGreenExecutionTests() {
               stderrSink: null,
             ),
           ),
+        );
+        expect(
+          File(p.join(ws.path, 'before_commands.txt')).existsSync(),
+          isFalse,
         );
         expect(
           File(p.join(ws.path, 'data.txt')).readAsStringSync(),
@@ -198,6 +209,48 @@ void _registerGreenExecutionTests() {
           ),
         );
         expect(calls.last, matches(RegExp(r'^--output_base=.* shutdown$')));
+      },
+      skip: Platform.isWindows ? 'POSIX /bin/sh fake bazel fixture' : false,
+    );
+
+    test(
+      'shuts down Bazel and cleans scratch when beforeCommands throws',
+      () async {
+        final Directory root = Directory.systemTemp.createTempSync(
+          'runner_before_err_',
+        );
+        addTearDown(() => root.deleteSync(recursive: true));
+        final callsLog = File(p.join(root.path, 'calls.log'));
+        final Directory ws = _createSampleWorkspace(root, _greenSpecYaml);
+        final String fakeBazel = _writeFakeBazel(
+          root,
+          'echo "\$*" >> "${callsLog.path}"\nexit 0',
+        );
+        await expectLater(
+          () => runE2e(
+            E2eRunnerOptions(
+              workspacePath: ws.path,
+              bazelBinary: fakeBazel,
+              beforeCommands: (_) async => throw StateError('before_boom'),
+              runtime: (
+                environment: Platform.environment,
+                tempParent: root,
+                isWindows: false,
+                stdoutSink: null,
+                stderrSink: null,
+              ),
+            ),
+          ),
+          throwsA(isA<StateError>()),
+        );
+        final List<String> calls = callsLog.readAsLinesSync();
+        expect(calls, hasLength(1));
+        expect(calls.single, endsWith(' shutdown'));
+        final List<FileSystemEntity> leftovers = root
+            .listSync()
+            .where((e) => p.basename(e.path).startsWith('e2e_'))
+            .toList();
+        expect(leftovers, isEmpty);
       },
       skip: Platform.isWindows ? 'POSIX /bin/sh fake bazel fixture' : false,
     );

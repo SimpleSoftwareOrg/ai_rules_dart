@@ -183,16 +183,12 @@ Future<BuildResult> buildRealApp(BuildOptions options) async {
     stderr.writeln('real_apps: the overlay adds ${added.join(', ')}');
     writeArchiveOverrides(p.join(appDir, 'MODULE.bazel'), archives);
     final List<StockFlutterStep> steps = stockFlutterSteps(app, options.host);
+    String? flutter;
     if (steps.isNotEmpty) {
-      final String flutter = await _stockFlutter(options);
+      flutter = await _stockFlutter(options);
       for (final step in steps) {
-        await runChecked(
-          flutter,
-          step.arguments,
-          workingDirectory: step.directory == null
-              ? null
-              : p.join(appDir, step.directory),
-        );
+        if (step.directory != null) continue;
+        await runChecked(flutter, step.arguments);
       }
     }
     // Every command runs, also after one failed: a pin that fails as known
@@ -205,6 +201,18 @@ Future<BuildResult> buildRealApp(BuildOptions options) async {
         specPath: app.spec,
         commandFilter: options.commands,
         hostOs: options.host,
+        beforeCommands: flutter == null
+            ? null
+            : (stagedWorkspace) async {
+                for (final step in steps) {
+                  if (step.directory == null) continue;
+                  await runChecked(
+                    flutter!,
+                    step.arguments,
+                    workingDirectory: p.join(stagedWorkspace, step.directory),
+                  );
+                }
+              },
         runtime: (
           environment: null,
           tempParent: Directory(p.join(options.workDir, 'e2e')),
