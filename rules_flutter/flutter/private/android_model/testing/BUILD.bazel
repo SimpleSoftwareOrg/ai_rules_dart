@@ -231,3 +231,17 @@ java_test(
     main_class = "rules_flutter.android.BundleDeflateTest",
     use_testrunner = False,
 )
+
+# Multiplex worker loop: requestId round-trip, concurrent execution, per-request System.out/err
+# isolation, error isolation, singleplex fallback, cancellation, and thread interrupt cleanup.
+java_test(
+    name = "worker_loop_test",
+    size = "small",
+    srcs = [
+        "WorkerLoopTest.java",
+        "//flutter/private/android_model/tools:WorkerLoop.java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.WorkerLoopTest",
+    use_testrunner = False,
+)

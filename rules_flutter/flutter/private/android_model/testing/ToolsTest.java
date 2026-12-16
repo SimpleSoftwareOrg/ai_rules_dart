@@ -13,12 +13,16 @@ package rules_flutter.android;
 import com.android.ide.common.symbols.SymbolTable;
 import com.android.tools.r8.D8Command;
 import com.android.utils.StdLogger;
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.io.PrintStream;
+import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -26,14 +30,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 public final class ToolsTest {
-  private static final List<String> failures = new ArrayList<>();
+  private static final List<String> failures = Collections.synchronizedList(new ArrayList<>());
 
   private static void check(boolean ok, String message) {
     if (!ok) failures.add(message);
@@ -450,6 +462,142 @@ public final class ToolsTest {
         "Bundle.deflate matches ZipOutputStream byte-for-byte");
   }
 
+  /** Creates a minimal `android.jar` carrying `android.R$attr` for concurrent `symbols` stress tests. */
+  private static Path stubAndroidJar(Path out) throws Exception {
+    org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(0);
+    w.visit(org.objectweb.asm.Opcodes.V11, org.objectweb.asm.Opcodes.ACC_PUBLIC, "android/R$attr", null, "java/lang/Object", null);
+    w.visitField(org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_STATIC | org.objectweb.asm.Opcodes.ACC_FINAL,
+        "text", "I", null, 0x0101014f).visitEnd();
+    w.visitEnd();
+    try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(out))) {
+      z.putNextEntry(new ZipEntry("android/R$attr.class"));
+      z.write(w.toByteArray());
+      z.closeEntry();
+    }
+    return out;
+  }
+
+  /** Stress-tests concurrent access to static caches (`SIGNERS`, `PLATFORM`) and `serveWorker` JSON protocol. */
+  private static void multiplexWorkerAndCaches(Path tmp) throws Exception {
+    Path mw = Files.createDirectories(tmp.resolve("mw"));
+    // 1. Concurrent `AndroidTool.serveWorker` round-trip with real subcommands + error isolation.
+    Path f1 = Files.writeString(mw.resolve("a.txt"), "alpha");
+    Path f2 = Files.writeString(mw.resolve("b.txt"), "beta");
+    Path zip1 = mw.resolve("one.zip");
+    Path zip2 = mw.resolve("two.zip");
+    Path apk1 = mw.resolve("one.apk");
+    Path apk2 = mw.resolve("two.apk");
+    Gson gson = new Gson();
+    List<List<String>> reqArgs = List.of(
+        List.of("zip", "--out", zip1.toString(), "assets/a.txt=" + f1),
+        List.of("zip", "--out", zip2.toString(), "assets/b.txt=" + f2),
+        List.of("no-such-subcommand"),
+        List.of("pack", "--unsigned", "--out", apk1.toString(), "--stored-entry", "assets/a.txt=" + f1),
+        List.of("pack", "--unsigned", "--out", apk2.toString(), "--stored-entry", "assets/b.txt=" + f2));
+    StringBuilder lines = new StringBuilder();
+    for (int i = 0; i < reqArgs.size(); i++) {
+      JsonObject req = new JsonObject();
+      JsonArray arr = new JsonArray();
+      for (String arg : reqArgs.get(i)) arr.add(arg);
+      req.add("arguments", arr);
+      if (i < reqArgs.size() - 1) req.addProperty("requestId", i + 1); // last omits requestId (singleplex fallback)
+      lines.append(gson.toJson(req)).append('\n');
+    }
+    ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+    ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+    AndroidTool.serveWorker(
+        new BufferedReader(new StringReader(lines.toString())),
+        new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+        new PrintStream(errBuf, true, StandardCharsets.UTF_8));
+    Map<Integer, JsonObject> responses = new ConcurrentHashMap<>();
+    int singleplexCount = 0;
+    for (String line : outBuf.toString(StandardCharsets.UTF_8).split("\n")) {
+      if (line.isBlank()) continue;
+      JsonObject resp = JsonParser.parseString(line).getAsJsonObject();
+      if (resp.has("requestId")) {
+        responses.put(resp.get("requestId").getAsInt(), resp);
+      } else {
+        singleplexCount++;
+        responses.put(999, resp);
+      }
+    }
+    check(responses.size() == 5 && singleplexCount == 1, "expected 4 multiplexed + 1 singleplex responses: " + responses);
+    check(responses.get(1).get("exitCode").getAsInt() == 0 && names(zip1).equals(List.of("assets/a.txt")), "zip1 worker ok");
+    check(responses.get(2).get("exitCode").getAsInt() == 0 && names(zip2).equals(List.of("assets/b.txt")), "zip2 worker ok");
+    check(responses.get(3).get("exitCode").getAsInt() == 2
+        && responses.get(3).get("output").getAsString().contains("unknown command no-such-subcommand"),
+        "unknown command propagates exitCode=2 and output: " + responses.get(3));
+    check(responses.get(4).get("exitCode").getAsInt() == 0 && names(apk1).equals(List.of("assets/a.txt")), "pack1 worker ok");
+    check(responses.get(999).get("exitCode").getAsInt() == 0 && names(apk2).equals(List.of("assets/b.txt")), "singleplex pack2 ok");
+
+    // 2. Concurrent `Resources.symbols` / `PLATFORM` cache stress test.
+    Path androidJar = stubAndroidJar(mw.resolve("android.jar"));
+    Path resDir = Files.createDirectories(mw.resolve("res/values"));
+    Path resXml = Files.writeString(resDir.resolve("s.xml"), "<resources><string name=\"k\">v</string></resources>");
+    int threads = 8;
+    ExecutorService pool = Executors.newFixedThreadPool(threads);
+    try {
+      CountDownLatch start = new CountDownLatch(1);
+      List<Future<Void>> futures = new ArrayList<>();
+      for (int i = 0; i < threads; i++) {
+        final int idx = i;
+        futures.add(pool.submit(() -> {
+          start.await(5, TimeUnit.SECONDS);
+          Path rdef = mw.resolve("R-def-" + idx + ".txt");
+          ByteArrayOutputStream rErr = new ByteArrayOutputStream();
+          Resources.symbols(List.of("--package", "dev.rdf.t" + idx, "--android-jar", androidJar.toString(),
+              "--out", rdef.toString(), resXml.toString()), new PrintStream(rErr, true, StandardCharsets.UTF_8));
+          check(Files.readString(rdef).contains("string k"), "concurrent symbols failed for " + idx);
+          return null;
+        }));
+      }
+      start.countDown();
+      for (Future<Void> f : futures) f.get(30, TimeUnit.SECONDS);
+
+      // 3. Concurrent `Apk.signer` / `SIGNERS` cache stress test.
+      String keytool = Path.of(System.getProperty("java.home"), "bin",
+          System.getProperty("os.name").toLowerCase().contains("win") ? "keytool.exe" : "keytool").toString();
+      if (Files.isExecutable(Path.of(keytool))) {
+        Path ks = mw.resolve("test.keystore");
+        Process kp = new ProcessBuilder(keytool, "-genkeypair", "-v", "-keystore", ks.toString(),
+            "-storetype", "PKCS12", "-storepass", "android", "-alias", "androiddebugkey",
+            "-keypass", "android", "-keyalg", "RSA", "-keysize", "2048", "-validity", "365",
+            "-dname", "CN=Android Debug,O=Android,C=US").redirectErrorStream(true).start();
+        String kpOut = new String(kp.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        check(kp.waitFor() == 0, "keytool failed: " + kpOut);
+        CountDownLatch startSign = new CountDownLatch(1);
+        List<Future<com.android.apksig.ApkSigner.SignerConfig>> signers = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+          signers.add(pool.submit(() -> {
+            startSign.await(5, TimeUnit.SECONDS);
+            return Apk.signer(ks.toString(), "android", "androiddebugkey", "android");
+          }));
+        }
+        startSign.countDown();
+        com.android.apksig.ApkSigner.SignerConfig first = signers.get(0).get(30, TimeUnit.SECONDS);
+        for (Future<com.android.apksig.ApkSigner.SignerConfig> f : signers) {
+          check(f.get(30, TimeUnit.SECONDS) == first, "SIGNERS cache returned distinct instances under contention");
+        }
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+
+    // 4. `Apk.nativeSymbols` captures failing `objcopy` stdout/stderr instead of inheriting stdio.
+    if (!System.getProperty("os.name").toLowerCase().contains("win")) {
+      Path raw = Files.writeString(mw.resolve("libfoo.so"), "unstripped-bytes");
+      Path stripped = Files.writeString(mw.resolve("stripped.so"), "small");
+      Path badObjcopy = script(mw, "objcopy_bad", "echo 'objcopy stdout leak'; echo 'objcopy stderr detail' >&2; exit 1");
+      ByteArrayOutputStream symErr = new ByteArrayOutputStream();
+      int rc = Apk.nativeSymbols(List.of("--objcopy", badObjcopy.toString(), "--level", "symbol_table",
+          "--out", mw.resolve("sym.zip").toString(), "arm64-v8a=" + raw + "=" + stripped),
+          new PrintStream(symErr, true, StandardCharsets.UTF_8));
+      String errText = symErr.toString(StandardCharsets.UTF_8);
+      check(rc == 1 && errText.contains("objcopy stdout leak") && errText.contains("objcopy stderr detail"),
+          "nativeSymbols must capture objcopy output into err: " + errText);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     String verbose = null;
     String androidJar = null;
@@ -468,6 +616,7 @@ public final class ToolsTest {
     nativeAssets(tmp);
     storedPayload(tmp);
     bundleDeflate(tmp);
+    multiplexWorkerAndCaches(tmp);
     if (!failures.isEmpty()) {
       for (String f : failures) System.err.println("FAIL: " + f);
       System.exit(1);
