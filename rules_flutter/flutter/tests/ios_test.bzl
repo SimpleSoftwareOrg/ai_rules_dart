@@ -873,7 +873,6 @@ def _bundling_tests(name):
         info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
         engine = ":" + name + "_fake_ios_xcframework",
         exclude_plugins = ["sample_plugin"],
-        backend = "xtool",
         tags = ["manual"],
     )
     _runner_provided_plugins_test(

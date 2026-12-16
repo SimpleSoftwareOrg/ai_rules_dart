@@ -50,9 +50,9 @@ The files per module, today (public-api.md has every name in them):
 | Module | Files to load | Module extensions |
 |---|---|---|
 | `rules_dart` | `@rules_dart//dart:analyze.bzl`, `@rules_dart//dart:defs.bzl`, `@rules_dart//dart:extensions.bzl`, `@rules_dart//dart:providers.bzl`, `@rules_dart//dart:repositories.bzl`, `@rules_dart//dart:toolchain.bzl`, `@rules_dart//dart:utils.bzl`, `@rules_dart//dart/pub:defs.bzl`, `@rules_dart//dart/pub:extensions.bzl`, `@rules_dart//dart/pub/plan:defs.bzl` | `dart`, `pub` |
-| `rules_flutter` | `@rules_flutter//flutter:android.bzl`, `@rules_flutter//flutter:defs.bzl`, `@rules_flutter//flutter:dev_files.bzl`, `@rules_flutter//flutter:extensions.bzl`, `@rules_flutter//flutter:ios.bzl`, `@rules_flutter//flutter:linux.bzl`, `@rules_flutter//flutter:macos.bzl`, `@rules_flutter//flutter:native_assets.bzl`, `@rules_flutter//flutter:providers.bzl`, `@rules_flutter//flutter:repositories.bzl`, `@rules_flutter//flutter:toolchain.bzl`, `@rules_flutter//flutter:utils.bzl`, `@rules_flutter//flutter:web.bzl`, `@rules_flutter//flutter:windows.bzl` | `flutter`, `android_model`, `apple_model` |
+| `rules_flutter` | `@rules_flutter//flutter:android.bzl`, `@rules_flutter//flutter:defs.bzl`, `@rules_flutter//flutter:extensions.bzl`, `@rules_flutter//flutter:ios.bzl`, `@rules_flutter//flutter:linux.bzl`, `@rules_flutter//flutter:macos.bzl`, `@rules_flutter//flutter:native_assets.bzl`, `@rules_flutter//flutter:providers.bzl`, `@rules_flutter//flutter:toolchain.bzl`, `@rules_flutter//flutter:utils.bzl`, `@rules_flutter//flutter:web.bzl`, `@rules_flutter//flutter:windows.bzl` | `flutter`, `android_model`, `apple_model` |
 
-The test checks that this table names exactly the public files and module extensions. Before 1.0.0, issue #435 hides the internal attributes and flags of `rules_flutter`; the list shrinks with it.
+The test checks that this table names exactly the public files and module extensions.
 
 ### Not promised
 
@@ -189,8 +189,7 @@ changes.
 
 ## Changes pending in open pull requests
 
-[public_api_notes.json](public_api_notes.json) marks the entries of public-api.md that an open pull request removes
-(#961, removing the xtool backend).
+[public_api_notes.json](public_api_notes.json) marks any entries of public-api.md that a pull request is removing (none currently pending).
 
 Targets that a macro makes beside the one you name (`<name>_symbols`, `<name>_mapping`, `<name>_crashlytics_id` of
 `flutter_android_app`) are listed in [What is public](#what-is-public) by hand for now. A follow-up gives each public

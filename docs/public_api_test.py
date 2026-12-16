@@ -407,18 +407,48 @@ class Resolver:
 class Entry:
     """One line of the list: an id, its text and its children."""
 
-    def __init__(self, ident, text, status="", children=None):
+    def __init__(self, ident, text, status="", children=None, doc=""):
         self.ident = ident
         self.text = text
         self.status = status
         self.children = children or []
+        self.doc = doc
 
 
-def attr_entries(resolver, ident, path, attrs_node, what="attribute"):
-    """The public (no leading `_`) attributes of an `attrs` expression, with their status."""
-    if attrs_node is None:
+def call_attrs(resolver, path, call, depth=0):
+    """({attr: (path, node)}, [unread]) of a `rule`, `repository_rule`, `aspect`, `tag_class` or `macro` call."""
+    entries, unread = {}, []
+    if depth > 10:
+        return entries, ["(too deep)"]
+    inherit = keyword(call, "inherit_attrs")
+    if call_name(call) == "macro" and inherit is not None:
+        base_path, base = resolver.resolve_expr(path, inherit)
+        if isinstance(base, ast.Call) and call_name(base) in ("rule", "macro"):
+            entries, base_unread = call_attrs(resolver, base_path, base, depth + 1)
+            unread.extend(base_unread)
+        elif not (isinstance(base, ast.Constant) and base.value == "common"):
+            unread.append("`%s`" % ast.unparse(inherit))
+    attrs_node = keyword(call, "attrs")
+    if attrs_node is not None:
+        own, own_unread = resolver.dict_entries(path, attrs_node)
+        for k, (vp, v) in own.items():
+            _, resolved = resolver.resolve_expr(vp, v)
+            if isinstance(resolved, ast.Constant) and resolved.value is None:
+                entries.pop(k, None)
+            else:
+                entries[k] = (vp, v)
+        unread.extend(own_unread)
+    return entries, unread
+
+
+def attr_entries(resolver, ident, path, call_or_attrs, what="attribute"):
+    """The public (no leading `_`) attributes of an `attrs` expression or rule/macro call, with their status."""
+    if call_or_attrs is None:
         return []
-    entries, unread = resolver.dict_entries(path, attrs_node)
+    if isinstance(call_or_attrs, ast.Call) and call_name(call_or_attrs) in KINDS:
+        entries, unread = call_attrs(resolver, path, call_or_attrs)
+    else:
+        entries, unread = resolver.dict_entries(path, call_or_attrs)
     out = []
     for name in sorted(entries):
         if name.startswith("_"):
@@ -426,7 +456,8 @@ def attr_entries(resolver, ident, path, attrs_node, what="attribute"):
         value_path, value = entries[name]
         value_path, value = resolver.resolve_expr(value_path, value)
         doc = keyword(value, "doc") if isinstance(value, ast.Call) else None
-        out.append(Entry("%s.%s" % (ident, name), "`%s` (%s)" % (name, what), status_of(first_string(doc))))
+        doc_text = first_string(doc)
+        out.append(Entry("%s.%s" % (ident, name), "`%s` (%s)" % (name, what), status_of(doc_text), doc=doc_text))
     if unread:
         out.append(Entry(ident + ".*", "and the %ss of %s (not read here)" % (what, ", ".join(sorted(set(unread))))))
     return out
@@ -503,7 +534,7 @@ def symbol_entry(resolver, file_ident, path, name):
                 rule_path, call, rule_name = rule
                 attrs = [
                     a
-                    for a in attr_entries(resolver, ident, rule_path, keyword(call, "attrs"))
+                    for a in attr_entries(resolver, ident, rule_path, call)
                     if a.ident[len(ident) + 1:] not in params
                 ]
                 text = "`**%s`: the other attributes of rule `%s`" % (fn.args.kwarg.arg, rule_name)
@@ -521,7 +552,7 @@ def symbol_entry(resolver, file_ident, path, name):
         if binding[0] == "init":
             kind = "provider constructor"
         elif call in ("rule", "repository_rule", "macro"):
-            children = attr_entries(resolver, ident, def_path, keyword(value, "attrs"))
+            children = attr_entries(resolver, ident, def_path, value)
         elif call == "aspect":
             children = attr_entries(resolver, ident, def_path, keyword(value, "attrs"), "aspect attribute")
         elif call == "tag_class":
@@ -875,11 +906,13 @@ class ParserTest(unittest.TestCase):
             'exports_files(["defs.bzl"], visibility = ["//visibility:public"])\n'
         ),
         "rules_dart/dart/defs.bzl": (
-            'load("//dart/private:impl.bzl", _lib = "lib_rule", _Info = "Info")\n'
+            'load("//dart/private:impl.bzl", _lib = "lib_rule", _lib_m = "lib_macro", _Info = "Info")\n'
             'visibility("public")\n'
             "def lib(name, *, deps = [], _hidden = None, **kwargs):\n"
             '    """A library.\n\n    Args:\n      name: The name.\n      deps: Deprecated. Use `srcs`.\n      **kwargs: The rule.\n    """\n'
             "    _lib(name = name, deps = deps, **kwargs)\n"
+            "def lib2(name, **kwargs):\n"
+            "    _lib_m(name = name, **kwargs)\n"
             "Info = _Info\n"
             "_private = 1\n"
         ),
@@ -888,6 +921,11 @@ class ParserTest(unittest.TestCase):
             '_COMMON = {"srcs": attr.label_list(), "_tool": attr.label()}\n'
             "lib_rule = rule(implementation = None, attrs = _COMMON | {\n"
             '    "mode": attr.string(doc = "Experimental. " + "The mode."),\n'
+            '    "hidden_attr": attr.string(),\n'
+            "})\n"
+            "lib_macro = macro(implementation = None, inherit_attrs = lib_rule, attrs = {\n"
+            '    "hidden_attr": None,\n'
+            '    "extra": attr.bool(),\n'
             "})\n"
             'Info = provider(doc = "Info.", fields = {"a": "Deprecated. Old.", "b": "New."})\n'
         ),
@@ -929,6 +967,14 @@ class ParserTest(unittest.TestCase):
         self.assertIn("    - `mode` (attribute) **experimental**", text)
         self.assertIn("    - `srcs` (attribute)", text)
         self.assertNotIn("_tool", text)
+        self.assertIn("- `lib2` (macro or function)", text)
+        self.assertIn("    - `extra` (attribute)", text)
+        self.assertNotIn("    - `hidden_attr` (attribute)\n  - `lib`", text)
+        self.assertIn("### `@rules_dart//dart:defs.bzl`\n", text)
+        lib2_section = text.split("- `lib2` (macro or function)")[1].split("- `Info`")[0]
+        self.assertIn("    - `extra` (attribute)", lib2_section)
+        self.assertIn("    - `mode` (attribute)", lib2_section)
+        self.assertNotIn("hidden_attr", lib2_section)
         self.assertIn("- `Info` (provider)", text)
         self.assertIn("  - `a` (field) **deprecated**", text)
         self.assertNotIn("shim.bzl", text)
@@ -1019,6 +1065,49 @@ class PublicApiListTest(unittest.TestCase):
             self.assertIn(module, table, "%s has no row for %s in its table of files" % (PAGE, module))
             self.assertEqual(sorted(files), sorted(table[module][0]), "public files of %s in %s" % (module, PAGE))
             self.assertEqual(sorted(extensions), sorted(table[module][1]), "module extensions of %s in %s" % (module, PAGE))
+
+    def test_flutter_settings_only_apple_backend(self):
+        api, _, _ = generate()
+        settings = []
+        for heading, entries in api["rules_flutter"]:
+            if heading.startswith("Public targets"):
+                settings = [
+                    e.ident
+                    for e in entries
+                    if e.ident.startswith("@rules_flutter//flutter/settings:")
+                ]
+        self.assertEqual(
+            [
+                "@rules_flutter//flutter/settings:apple_backend",
+            ],
+            sorted(settings),
+        )
+
+    def test_no_internal_public_rule_attributes(self):
+        api, notes, _ = generate()
+        removed = {n["id"] for n in notes if n["kind"] == "remove"}
+        allowed_rule_attrs = {
+            "@rules_dart//dart:defs.bzl%dart_binary.modular_kernel",
+            "@rules_dart//dart:defs.bzl%dart_package_member.hook_error",
+            "@rules_dart//dart:defs.bzl%dart_test.modular_kernel",
+            "@rules_dart//dart/pub:pub_lock_package.bzl%dart_package_member.hook_error",
+        }
+        offenders = []
+
+        def visit(entry, parent_removed):
+            is_removed = parent_removed or (entry.ident in removed)
+            if "(attribute)" in entry.text and not is_removed and entry.ident not in allowed_rule_attrs:
+                low = entry.doc.lower()
+                if "internal" in low or "leave it unset" in low:
+                    offenders.append((entry.ident, entry.doc))
+            for child in entry.children:
+                visit(child, is_removed)
+
+        for sections in api.values():
+            for _, entries in sections:
+                for entry in entries:
+                    visit(entry, False)
+        self.assertEqual([], offenders)
 
     def test_list_is_current(self):
         api, notes, text = generate()
