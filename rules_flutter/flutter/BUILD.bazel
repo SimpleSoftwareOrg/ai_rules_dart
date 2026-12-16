@@ -253,6 +253,8 @@ bzl_library(
         "//flutter/private:tools_pin",
         "//flutter/private:versions",
         "//flutter/private:xtool_darwin_sdk_repo",
+        "//flutter/private/android_model:extension",
+        "//flutter/private/apple_model:extension",
         "//flutter/private/swiftpm_model:validate",
         "@rules_dart//dart:repositories",
         "@rules_dart//dart/pub:extensions",

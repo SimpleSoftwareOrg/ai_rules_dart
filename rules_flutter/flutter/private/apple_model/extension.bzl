@@ -1,10 +1,10 @@
 """Repositories from a pinned CocoaPods model (`apple_model.json`).
 
-    apple_model = use_extension("@rules_flutter//flutter:ios.bzl", "apple_model")
+    apple_model = use_extension("@rules_flutter//flutter:extensions.bzl", "apple_model")
     apple_model.pin(model = "//:apple_model.json")
     use_repo(apple_model, "apple_model")
 
-(`apple_model` is exported by `@rules_flutter//flutter:ios.bzl`.) The pin file is written by CocoaPods itself (the pin tool runs its installer and writes down what it
+(`apple_model` is exported by `@rules_flutter//flutter:extensions.bzl` and legacy `@rules_flutter//flutter:ios.bzl`.) The pin file is written by CocoaPods itself (the pin tool runs its installer and writes down what it
 computed) and read here with `json.decode`. No podspec, Podfile or `Podfile.lock` is read by the
 rules, and nothing of CocoaPods runs in a build. One repository is made per distinct source (an
 archive by its sha256, a git commit, a pub archive by the hash pub recorded), holding every pod that

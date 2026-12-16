@@ -424,7 +424,7 @@ def flutter_ios_info_plist_gen(name, app_name, module_name = "Runner", **kwargs)
         **kwargs
     )
 
-def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, module_name = "Runner", backend = "rules_apple", runner_provided_plugins = [], **kwargs):
+def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, module_name = "Runner", backend = "rules_apple", runner_provided_plugins = [], exclude_plugins = [], **kwargs):
     """Generates a swift_library for the default iOS runner.
 
     Uses template AppDelegate.swift and SceneDelegate.swift from rules_flutter.
@@ -449,6 +449,9 @@ def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, mod
         runner_provided_plugins: Pub package names of plugins whose native
             code the runner provides itself: the aggregator leaves their
             Apple plugin libraries out, so nothing builds or links them.
+        exclude_plugins: Pub package names of plugins excluded from the app:
+            the aggregator leaves their Apple plugin libraries out, so
+            nothing builds or links them.
         **kwargs: Additional arguments passed to swift_library.
     """
     if backend not in ("rules_apple", "xtool"):
@@ -463,6 +466,7 @@ def flutter_ios_runner_lib_gen(name, registrant, engine, application = None, mod
             name = aggregator_name,
             application = application,
             platform = "ios",
+            exclude_plugins = exclude_plugins,
             runner_provided_plugins = runner_provided_plugins,
             tags = internal_tags,
             visibility = ["//visibility:private"],

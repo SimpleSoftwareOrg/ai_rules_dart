@@ -3,6 +3,8 @@
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter/private/apple_model:extension.bzl", "plan_pin", "stale_plugins")
+load("//flutter/private/apple_model:hub.bzl", "apple_model_app_settings")
+load(":v1_0_apple_model.bzl", "V1_0_APPLE_MODEL_JSON")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -242,6 +244,41 @@ def _per_configuration_test_impl(ctx):
 
 _per_configuration_test = unittest.make(_per_configuration_test_impl)
 
+def _v1_0_fixture_and_extra_keys_test_impl(ctx):
+    env = unittest.begin(ctx)
+    model = json.decode(V1_0_APPLE_MODEL_JSON)
+    asserts.equals(env, 1, model["schema"])
+    plan = plan_pin("pin", "//:apple_model.json", model)
+    asserts.equals(env, None, plan.unusable)
+    asserts.true(env, len(plan.sources) > 0)
+    asserts.true(env, len(plan.hub["plugins"]) > 0)
+    settings = apple_model_app_settings(plan.hub | {"pin_command": "bazel run //:apple_pin"}, "@pin//", "Pods-Runner")
+    asserts.true(env, settings.minimum_os_version != "")
+
+    # Unknown extra keys at every level of a 1.x model must load cleanly.
+    extra = json.decode(V1_0_APPLE_MODEL_JSON)
+    extra["future_root_flag"] = {"enabled": True}
+    extra["pods_project"]["build_settings"]["*"]["FUTURE_XCODE_SETTING"] = "1"
+    first_pod = sorted(extra["pods"].keys())[0]
+    extra["pods"][first_pod]["future_pod_key"] = "ignored"
+    extra["pods"][first_pod]["build"]["future_build_key"] = "ignored"
+    extra["pods"][first_pod]["features"]["future_feature_key"] = []
+    extra["pods"][first_pod]["headers"]["future_headers_key"] = []
+    for bundle in extra["pods"][first_pod]["resource_bundles"].values():
+        bundle["future_bundle_key"] = "ignored"
+    first_pub = sorted(extra["pub_packages"].keys())[0]
+    extra["pub_packages"][first_pub]["future_pub_key"] = "ignored"
+    first_agg = sorted(extra["aggregate_targets"].keys())[0]
+    extra["aggregate_targets"][first_agg]["future_agg_key"] = "ignored"
+
+    extra_plan = plan_pin("pin", "//:apple_model.json", extra)
+    asserts.equals(env, None, extra_plan.unusable)
+    asserts.equals(env, sorted(plan.sources.keys()), sorted(extra_plan.sources.keys()))
+    asserts.equals(env, plan.hub, extra_plan.hub)
+    return unittest.end(env)
+
+_v1_0_fixture_and_extra_keys_test = unittest.make(_v1_0_fixture_and_extra_keys_test_impl)
+
 def plan_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -257,6 +294,7 @@ def plan_test_suite(name):
             _one_source_two_spellings_test,
             _per_configuration_test,
             _stale_plugins_test,
+            _v1_0_fixture_and_extra_keys_test,
         ]]
     )
     _two_archives_one_name(name = name + "_two_archives_fixture", tags = ["manual"])

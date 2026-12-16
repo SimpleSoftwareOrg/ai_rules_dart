@@ -436,12 +436,15 @@ def _ios_build_runner(name, runner):
             `swift_copts`, left unset when empty), `module_name`, `deps`
             (extra runner deps), `runner_provided_plugins` (pub packages
             whose Apple plugin libraries the aggregator leaves out),
-            `internal_tags`, and `discovered_main_storyboard`.
+            `exclude_plugins` (pub packages left out of both the
+            registrant and the aggregator), `internal_tags`, and
+            `discovered_main_storyboard`.
     """
     _flutter_apple_plugins_aggregator(
         name = "__%s_apple_plugins" % name,
         application = runner.application,
         platform = "ios",
+        exclude_plugins = runner.exclude_plugins,
         runner_provided_plugins = runner.runner_provided_plugins,
         tags = runner.internal_tags,
     )
@@ -1003,8 +1006,9 @@ def flutter_ios_app(
             `app_intents` only extracts the metadata, it does not link.
         srcs: Override conventional `ios/Runner/*.swift` runner sources.
         engine: Override default `@flutter_ios_engine//:engine` target.
-        exclude_plugins: Plugin module names to leave out of the
-            registrant. A name that is not a native iOS plugin of the
+        exclude_plugins: Plugin module names to leave out of the app:
+            their native libraries are not compiled, not linked and not
+            registered. A name that is not a native iOS plugin of the
             application is an error, listing the valid names. iOS-only:
             the Android, Linux, macOS and Windows registrants always
             register every collected native plugin. It only edits a
@@ -1206,6 +1210,7 @@ def flutter_ios_app(
         copts = swift_copts,
         module_name = module_name,
         deps = runner_deps,
+        exclude_plugins = exclude_plugins,
         runner_provided_plugins = runner_provided_plugins,
         internal_tags = meta.internal_tags,
         discovered_main_storyboard = native.glob(["ios/Runner/Base.lproj/Main.storyboard"], allow_empty = True),

@@ -162,7 +162,7 @@ def plugin_defines_xtool_refusal(name):
     return (
         "flutter_apple_plugin_library: %s: plugin_defines is not supported on the xtool backend; " % name +
         "it compiles every source in one swiftc invocation with no define flags. " +
-        "Remove flutter.pub(ios_plugin_defines = ...), or build with backend = \"rules_apple\"."
+        "Remove flutter.pub(apple_plugin_defines = ...), or build with backend = \"rules_apple\"."
     )
 
 def weak_sdk_frameworks_xtool_refusal(name):

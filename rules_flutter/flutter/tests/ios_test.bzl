@@ -946,6 +946,67 @@ def _bundling_tests(name):
         target_under_test = name + "_plugins_runner_provided_unknown",
     )
 
+    # An excluded plugin (`exclude_plugins`): neither compiled/linked by the
+    # aggregator nor registered, and an excluded plugin with registration
+    # metadata but no Apple library in the aggregator is no error.
+    flutter_apple_plugins_aggregator(
+        name = name + "_plugins_excluded",
+        application = ":" + name + "_fake_e2e_ios_app",
+        platform = "ios",
+        exclude_plugins = [name + "_sample_ios_plugin_lib"],
+        tags = ["manual"],
+    )
+    flutter_apple_plugins_aggregator(
+        name = name + "_plugins_excluded_no_lib",
+        application = ":" + name + "_fake_e2e_ios_app",
+        platform = "ios",
+        exclude_plugins = ["registration_only_plugin"],
+        tags = ["manual"],
+    )
+    _runner_provided_plugins_test(
+        name = name + "_exclude_plugins_left_out",
+        target_under_test = name + "_plugins_excluded",
+        expect_library = False,
+    )
+    _runner_provided_plugins_test(
+        name = name + "_exclude_plugins_no_lib_ok",
+        target_under_test = name + "_plugins_excluded_no_lib",
+        expect_library = True,
+    )
+
+    # End-to-end on flutter_ios_app: a plugin with both registration metadata
+    # and an Apple plugin library, excluded via exclude_plugins, leaves the
+    # aggregator empty (neither compiled nor linked) and omits registration.
+    fake_application(
+        name = name + "_fake_excl_with_lib_app",
+        debug = False,
+        macho_aot = True,
+        plugin_name = "sample_plugin",
+        plugin_class = "SamplePlugin",
+        apple_plugin_libraries = [":" + name + "_sample_ios_plugin_lib"],
+        tags = ["manual"],
+    )
+    excl_with_lib_app = name + "_excl_with_lib_ios_app"
+    flutter_ios_app(
+        name = excl_with_lib_app,
+        application = ":" + name + "_fake_excl_with_lib_app",
+        bundle_id = "com.example.excllib.ios",
+        srcs = [
+            "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/ios:SceneDelegate.swift",
+        ],
+        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        engine = ":" + name + "_fake_ios_xcframework",
+        exclude_plugins = ["sample_plugin"],
+        backend = "xtool",
+        tags = ["manual"],
+    )
+    _runner_provided_plugins_test(
+        name = name + "_exclude_plugins_app_aggregator_left_out",
+        target_under_test = ":__%s_apple_plugins" % excl_with_lib_app,
+        expect_library = False,
+    )
+
     return [
         name + "_ios_xcframeworks_surface",
         name + "_xcframework_missing_application",
@@ -961,6 +1022,9 @@ def _bundling_tests(name):
         name + "_runner_provided_plugins_kept",
         name + "_runner_provided_plugins_left_out",
         name + "_runner_provided_plugins_unknown",
+        name + "_exclude_plugins_left_out",
+        name + "_exclude_plugins_no_lib_ok",
+        name + "_exclude_plugins_app_aggregator_left_out",
     ] + _xtool_ios_validation_tests(name)
 
 def _ios_expect_failure_test_impl(ctx):

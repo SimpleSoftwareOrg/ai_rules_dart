@@ -211,6 +211,7 @@ def _pods_only_swiftpm_spoke_test_impl(ctx):
         "apple_model.pin(swiftpm_model = ...)",
         "bazel run //:apple_pin",
         "@apple_model//:defs.bzl",
+        "apple_plugin_deps",
         '"@rules_flutter//flutter/settings:plugins_from_model_on": [],',
     ):
         asserts.true(env, part in refused, "%r missing from:\n%s" % (part, refused))
@@ -248,7 +249,7 @@ def _pods_only_swiftpm_spoke_test_impl(ctx):
     asserts.equals(env, {}, both_written)
     asserts.false(env, "unbuildable" in both, both)
 
-    # 4. Pods-only plugin with ios_plugin_deps override -> not refused.
+    # 4. Pods-only plugin with apple_plugin_deps override -> not refused.
     mapped_written = {}
     mapped = apply_apple_native_deps(
         _fake_spoke(

@@ -32,7 +32,7 @@ commands:
         - 'Flutter plugin "spm_bigint_plugin"'
         - ios/spm_bigint_plugin/Package.swift
         - 'has no `swift_package_sha256["bigint"]` entry'
-  - name: CocoaPods plugin wrong-library probe (ios_plugin_deps)
+  - name: CocoaPods plugin wrong-library probe (apple_plugin_deps)
     run: bazel test //:plugin_pod_wrong_test --test_output=errors
     expect:
       non_zero: true

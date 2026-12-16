@@ -536,7 +536,7 @@ def render_local_target_blocks(plugin, platform, targets, files_by_target, plugi
         platform: `"ios"` or `"macos"`.
         targets: The `plugin_local_targets(...).targets` list.
         files_by_target: Dict of target name to the selector's result.
-        plugin_defines: The plugin's `ios_plugin_defines` entries.
+        plugin_defines: The plugin's `apple_plugin_defines` entries.
         product_labels: The SwiftPM product labels the primary target links, which every
             reached sibling gets too.
 
@@ -780,7 +780,7 @@ def _pods_only_swiftpm_error(plugin, pod_deps):
         "it has no `Package.swift` and its podspec depends on {what} {pods}: " +
         "pin its pods with `apple_model.pin(swiftpm_model = ...)` and `bazel run //:apple_pin`, " +
         "and load `flutter_ios_app` from `@apple_model//:defs.bzl` (or map it with " +
-        "`flutter.pub(ios_plugin_deps = {{{plugin}: \"<label>\"}})`)."
+        "`flutter.pub(apple_plugin_deps = {{{plugin}: \"<label>\"}})`)."
     ).format(
         what = "pod" if len(pod_deps) == 1 else "pods",
         pods = ", ".join(pod_deps),

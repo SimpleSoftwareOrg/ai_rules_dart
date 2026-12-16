@@ -3,7 +3,7 @@
 Reads the `pod_target_xcconfig` and `xcconfig` declarations of a podspec token
 stream (no Ruby evaluation) and splices the resulting defines into a rendered
 spoke `BUILD` file as `plugin_defines`. A value holding Ruby interpolation is
-skipped whole: dynamic defines come from `flutter.pub(ios_plugin_defines = ...)`.
+skipped whole: dynamic defines come from `flutter.pub(apple_plugin_defines = ...)`.
 """
 
 load(":flutter_apple_plugin_defines.bzl", "dedupe_plugin_defines")
@@ -202,7 +202,7 @@ def _parse_defines_list(line):
 def splice_podspec_defines(block, defines):
     """Merge podspec `defines` into one target block's single `plugin_defines` attribute.
 
-    Existing entries (rendered from `ios_plugin_defines`) override podspec
+    Existing entries (rendered from `apple_plugin_defines`) override podspec
     entries of the same macro name and stay in the one attribute.
 
     Args:

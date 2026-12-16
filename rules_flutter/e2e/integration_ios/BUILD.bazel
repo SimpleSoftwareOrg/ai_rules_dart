@@ -25,7 +25,7 @@ exports_files([
 
 # The wrong-library stub: provides a minimal BigInt module whose APIs return
 # deliberately wrong values, so `:plugin_pod_wrong_test` fails its runtime
-# assertion and proves `ios_plugin_deps` controls what `pod_bigint_plugin` links.
+# assertion and proves `apple_plugin_deps` controls what `pod_bigint_plugin` links.
 swift_library(
     name = "wrong_bigint_stub",
     srcs = ["wrong_bigint_stub.swift"],
@@ -284,7 +284,7 @@ flutter_integration_test(
 
 # The CocoaPods plugin suite: proves a pub path plugin's CocoaPods pod
 # dependency (BigInt, mapped to @deps__swiftpm-bigint//:BigInt via
-# `ios_plugin_deps`) links into the plugin's Apple library. The native
+# `apple_plugin_deps`) links into the plugin's Apple library. The native
 # method computes 2^100 with BigInt at run time, so the assertion below
 # only passes when the mapped pod made it into the link.
 flutter_integration_test(

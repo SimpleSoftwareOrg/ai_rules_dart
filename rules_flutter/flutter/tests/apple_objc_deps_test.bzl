@@ -99,11 +99,11 @@ _plugin_defines_surface_test = unittest.make(
 )
 
 def _plugin_defines_xtool_refusal_test_impl(ctx):
-    """The xtool refusal names the target, `ios_plugin_defines` and the backend."""
+    """The xtool refusal names the target, `apple_plugin_defines` and the backend."""
     env = unittest.begin(ctx)
     message = plugin_defines_xtool_refusal(ctx.attr.plugin_name)
     asserts.true(env, ctx.attr.plugin_name in message, "the refusal must name the plugin: %s" % message)
-    asserts.true(env, "ios_plugin_defines" in message, "the refusal must name ios_plugin_defines: %s" % message)
+    asserts.true(env, "apple_plugin_defines" in message, "the refusal must name apple_plugin_defines: %s" % message)
     asserts.true(env, "xtool" in message, "the refusal must name the xtool backend: %s" % message)
     return unittest.end(env)
 

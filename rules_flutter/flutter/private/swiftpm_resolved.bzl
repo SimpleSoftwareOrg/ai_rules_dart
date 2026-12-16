@@ -806,7 +806,7 @@ pub_spoke_ios_native_deps_attr = attr.label(
 
 pub_spoke_plugin_native_deps_attr = attr.label(
     doc = "Target providing native Apple dependencies for this plugin spoke, " +
-          "from `flutter.pub(ios_plugin_deps = ...)`. When set, replaces " +
+          "from `flutter.pub(apple_plugin_deps = ...)`. When set, replaces " +
           "reading the plugin's lock entry, podspec or Package.swift.",
     default = None,
 )
@@ -850,7 +850,7 @@ def pub_spoke_swiftpm_rule_attrs(attrs):
     attrs["has_swiftpm_model"] = pub_spoke_has_swiftpm_model_attr
     return attrs
 
-def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_name = ""):
+def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_name = "", apple_plugin_deps = None):
     """The SwiftPM repository arguments every pub spoke receives.
 
     A pub spoke gets constant labels: the hub's resolved file and checksum
@@ -868,7 +868,9 @@ def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_nam
             `ios_native_deps.json` label. The extension passes True for
             every pub spoke; a tag that itself declares
             `swift_package_product_deps` also gets it.
-        plugin_name: The pub package name to look up in `ios_plugin_deps`.
+        plugin_name: The pub package name to look up in `apple_plugin_deps`.
+        apple_plugin_deps: Optional pre-resolved plugin-deps dict (for example
+            after resolving `apple_plugin_deps` / deprecated `ios_plugin_deps`).
 
     Returns:
         `struct(package_resolved, package_sha256[, ios_native_deps][, plugin_deps])`:
@@ -880,7 +882,10 @@ def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_nam
     resolved = pub_tag.swift_package_resolved
     hub_name = pub_tag.name if hasattr(pub_tag, "name") else ""
     include_native_deps = include_ios_native_deps or hasattr(pub_tag, "swift_package_product_deps")
-    include_plugin = plugin_name != "" or hasattr(pub_tag, "ios_plugin_deps")
+    plugin_deps_map = (
+        apple_plugin_deps if apple_plugin_deps != None else getattr(pub_tag, "apple_plugin_deps", None) or getattr(pub_tag, "ios_plugin_deps", {})
+    )
+    include_plugin = plugin_name != "" or apple_plugin_deps != None or hasattr(pub_tag, "apple_plugin_deps") or hasattr(pub_tag, "ios_plugin_deps")
     sha256 = ("@%s//:swift_package_sha256.json" % hub_name) if (hub_name and resolved != None) else None
     out = {
         "package_resolved": resolved,
@@ -892,7 +897,7 @@ def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_nam
         out["has_swiftpm_model"] = bool(getattr(pub_tag, "swiftpm_model", None))
     if include_plugin:
         out["plugin_deps"] = (
-            pub_tag.ios_plugin_deps.get(plugin_name) if hasattr(pub_tag, "ios_plugin_deps") and plugin_name else None
+            plugin_deps_map.get(plugin_name) if plugin_deps_map and plugin_name else None
         )
     return struct(**out)
 
