@@ -133,6 +133,19 @@ not reached only through a helper library: the runner comes with that target.
 A test whose `main` does not use `package:test` runs directly, and fails if
 given a filter, shards or tag selectors, because it has no cases to select.
 
+#### Coverage
+
+`bazel coverage` collects line, function, and branch coverage for `dart_test`
+targets as LCOV with workspace-relative `SF:` paths (`bazel-out/<cfg>/bin/...`
+for generated files and `external/...` for external repositories). Matching
+`dart test --coverage-path` and `package:coverage`, `// coverage:ignore-line`,
+`// coverage:ignore-start` / `// coverage:ignore-end`, and
+`// coverage:ignore-file` directives are honoured by default.
+
+```sh
+bazel coverage --combined_report=lcov --instrumentation_filter=^// --instrument_test_targets=false //...
+```
+
 #### What a test of a project gets by default
 
 A project is a directory with a `pubspec.yaml` that a `pub.from_lock` or
@@ -1271,6 +1284,7 @@ The [`e2e/`](e2e/) directory contains complete working examples:
 | [`hello_world`](e2e/hello_world/)                     | Minimal binary + all compile modes (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`)      |
 | [`library_deps`](e2e/library_deps/)                   | Transitive `dart_library` dependencies, `srcs` attribute                                  |
 | [`dart_test`](e2e/dart_test/)                         | Tests with and without deps, `srcs` for test helpers                                      |
+| [`coverage`](e2e/coverage/)                           | `bazel coverage` LCOV report with function, branch, and `// coverage:ignore-*` filtering  |
 | [`analysis`](e2e/analysis/)                           | The `dart_analyze` aspect's checks with `package:`-included options                       |
 | [`fix`](e2e/fix/)                                     | `dart_fix` write-back, and that generated files are never rewritten                       |
 | [`analyze_composition`](e2e/analyze_composition/)     | A lint ruleset shared from another Bazel module                                           |
