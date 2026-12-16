@@ -18,6 +18,7 @@ dart_binary(
     name = "hook_runner",
     srcs = [
         "hook_apple_app.dart",
+        "hook_apple_min_os.dart",
         "hook_c_compiler.dart",
         "hook_file_system.dart",
     ],
@@ -80,4 +81,14 @@ dart_test(
         "@ext_pub_deps//:code_assets",
         "@ext_pub_deps//:test",
     ],
+)
+
+# The lowest OS version a hook's Apple library names, read from its Mach-O
+# headers, and the warning when it is above the app's.
+dart_test(
+    name = "hook_apple_min_os_test",
+    size = "small",
+    srcs = ["hook_apple_min_os.dart"],
+    main = "hook_apple_min_os_test.dart",
+    deps = ["@ext_pub_deps//:test"],
 )

@@ -52,6 +52,12 @@ def _hook_cc_toolchain_default(hook_srcs):
         return Label("//dart/private:hook_cc_toolchain")
     return None
 
+def _hook_apple_minimum_os_default(hook_srcs):
+    """Only a library whose build hook runs reads the app's lowest OS."""
+    if hook_srcs:
+        return Label("//dart/private:hook_apple_minimum_os")
+    return None
+
 def _hook_cc_toolchain_impl(ctx):
     cc_toolchain = find_cc_toolchain(ctx, mandatory = False)
     return [cc_toolchain] if cc_toolchain != None else []
@@ -66,6 +72,29 @@ hook_cc_toolchain = rule(
 )
 
 BUILD_HOOK_FRAGMENTS = ["cpp"]
+
+_APPLE_MINIMUM_OS_SETTING = str(Label("//dart/private:hook_apple_minimum_os"))
+_MACOS_MINIMUM_OS_OPTION = "//command_line_option:macos_minimum_os"
+_IOS_MINIMUM_OS_OPTION = "//command_line_option:ios_minimum_os"
+
+def _apple_minimum_os_transition_impl(settings, _attr):
+    values = [settings[_MACOS_MINIMUM_OS_OPTION], settings[_IOS_MINIMUM_OS_OPTION]]
+    value = ",".join(["" if v == None else str(v) for v in values])
+    return {_APPLE_MINIMUM_OS_SETTING: "" if value == "," else value}
+
+# The lowest OS versions of the Apple app a library is built for. A build hook
+# runs in the configuration of the package, which no attribute of the app
+# reaches; rules_apple sets `--macos_minimum_os` / `--ios_minimum_os` for
+# everything below an app (its `minimum_os_version`), and a Starlark rule can
+# read native options only in a transition. This one copies them, as
+# `<macos>,<ios>`, into the private setting the edge's target returns, so the
+# hook action names them. Both unset (a plain Dart target, or a build without
+# an Apple app) is the setting's default, which adds no configuration.
+_apple_minimum_os_transition = transition(
+    implementation = _apple_minimum_os_transition_impl,
+    inputs = [_MACOS_MINIMUM_OS_OPTION, _IOS_MINIMUM_OS_OPTION],
+    outputs = [_APPLE_MINIMUM_OS_SETTING],
+)
 
 _BUILD_HOOK_OWN_ATTRS = {
     "build_hook": attr.label(
@@ -100,6 +129,11 @@ _BUILD_HOOK_OWN_ATTRS = {
     ),
     "_hook_cc_toolchain": attr.label(
         default = _hook_cc_toolchain_default,
+    ),
+    "_hook_apple_minimum_os": attr.label(
+        doc = "The lowest macOS and iOS versions of the Apple app above this library (`--macos_minimum_os`, `--ios_minimum_os`), read through `_apple_minimum_os_transition`.",
+        default = _hook_apple_minimum_os_default,
+        cfg = _apple_minimum_os_transition,
     ),
 }
 
@@ -150,10 +184,52 @@ NATIVE_ASSETS_APP_ATTRS = {
     ),
 }
 
-# flutter_tools' values (`targetIOSVersion`, `targetMacOSVersion`); the
-# Android API level is the app's minSdk, a build setting.
+# flutter_tools' values (`targetIOSVersion`, `targetMacOSVersion`), for a
+# build with no Apple app above the library (`--macos_minimum_os` and
+# `--ios_minimum_os` unset); the Android API level is the app's minSdk, a
+# build setting.
 _IOS_TARGET_VERSION = "15"
 _MACOS_TARGET_VERSION = "13"
+
+# The feature that turns a hook library built for a newer OS than the app's
+# explicit minimum from an error into a warning (`--features=-...`, or
+# `features = ["-..."]` on a hand-written `dart_library`).
+_HOOK_MINIMUM_OS_FEATURE = "dart_hook_minimum_os_check"
+
+def _apple_minimum_os(ctx, target_os):
+    """The lowest OS version a hook builds an Apple library for.
+
+    Args:
+      ctx: A rule context with `BUILD_HOOK_ATTRS`.
+      target_os: `macos` or `ios`.
+
+    Returns:
+      `struct(version, explicit)`: the app's `minimum_os_version`
+      (`--macos_minimum_os`, `--ios_minimum_os`) as a dotted version, or
+      flutter_tools' default when none is set; and whether one was set.
+    """
+    setting = getattr(ctx.attr, "_hook_apple_minimum_os", None)
+    value = ""
+    if setting:
+        # An edge with a transition gives a list.
+        target = setting[0] if type(setting) == "list" else setting
+        value = target[BuildSettingInfo].value
+    macos, _, ios = value.partition(",")
+    version = ios if target_os == "ios" else macos
+    if version:
+        return struct(version = version, explicit = True)
+    return struct(version = _IOS_TARGET_VERSION if target_os == "ios" else _MACOS_TARGET_VERSION, explicit = False)
+
+def _add_minimum_os_args(ctx, args, target_os):
+    minimum = _apple_minimum_os(ctx, target_os)
+    args.add("--ios-version" if target_os == "ios" else "--macos-version", minimum.version)
+
+    # A library a hook gives that needs a newer OS than the app's explicit
+    # minimum would fail to load there, after the app shipped: the build
+    # fails, naming the package, unless the feature is off. Against the
+    # default minimum (no app said one) it only warns.
+    fail = minimum.explicit and _HOOK_MINIMUM_OS_FEATURE not in ctx.disabled_features
+    args.add("--minimum-os-check", "fail" if fail else "warn")
 
 def _has(ctx, attr_name):
     return ctx.target_platform_has_constraint(getattr(ctx.attr, attr_name)[platform_common.ConstraintValueInfo])
@@ -236,6 +312,50 @@ def msvc_developer_prompt(env):
         lines.append('set "%s=%s"' % (name, env[name].replace("%", "%%")))
     return "\r\n".join(lines) + "\r\n"
 
+# What Bazel needs in an action's environment to give it the developer
+# directory and SDK of the configured Xcode (see `_toolchain_tools`).
+_XCODE_ENV = ("XCODE_VERSION_OVERRIDE", "APPLE_SDK_VERSION_OVERRIDE", "APPLE_SDK_PLATFORM")
+
+# The values of `_XCODE_ENV` the runner hands on to the hook.
+_XCODE_PASSED_ENV = ("DEVELOPER_DIR", "SDKROOT")
+
+# Apple: a linked library names itself (`LC_ID_DYLIB`, `otool -D`) by the path
+# it was linked at unless told otherwise, and `native_toolchain_c` names none:
+# the absolute path in the hook's sandbox then ships in the app, and two runs
+# give two files (another UUID too). So a missing or absolute install name
+# (`-install_name x`, `-Wl,-install_name,x`) becomes `@rpath/<file name>`,
+# the file name of `-o`, as an app loads it from its `Frameworks`. Any other
+# name the hook chose (`@loader_path/...`, `@rpath/x.framework/x`, another `@`
+# or relative path) stays as it is: libraries of one hook may load each other
+# by it, and it holds no path of the machine. Sets `name` for
+# `_APPLE_INSTALL_NAME_FLAG`.
+_APPLE_INSTALL_NAME = """\
+lib=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then lib="${a##*/}"; fi
+  prev="$a"
+done
+given=""
+skip=""
+for a do
+  shift
+  if [ -n "$skip" ]; then skip=""; given="$a"; continue; fi
+  case "$a" in
+    -install_name | -dylib_install_name) skip=1; continue ;;
+    -Wl,-install_name,*) given="${a#-Wl,-install_name,}"; continue ;;
+    -Wl,-dylib_install_name,*) given="${a#-Wl,-dylib_install_name,}"; continue ;;
+  esac
+  set -- "$@" "$a"
+done
+case "$given" in
+  "" | /*) lib="${lib:-${given##*/}}"; name="${lib:+@rpath/$lib}" ;;
+  *) name="$given" ;;
+esac
+"""
+
+_APPLE_INSTALL_NAME_FLAG = ' ${name:+"-Wl,-install_name,$name"}'
+
 def _toolchain_tools(ctx, cc_toolchain, target):
     """The compiler, archiver and linker a hook gets in its input.
 
@@ -254,9 +374,10 @@ def _toolchain_tools(ctx, cc_toolchain, target):
       target: The `hook_target` struct.
 
     Returns:
-      `struct(cc, ar, ld, files, developer_prompt)`: exec-root-relative (or,
-      for MSVC, absolute) paths, the Files the action needs besides the
-      toolchain's own, and the Developer Command Prompt script or None.
+      `struct(cc, ar, ld, files, developer_prompt, env)`: exec-root-relative
+      (or, for MSVC, absolute) paths, the Files the action needs besides the
+      toolchain's own, the Developer Command Prompt script or None, and the
+      environment the hook action needs (an Apple toolchain's Xcode).
     """
     features = cc_common.configure_features(
         ctx = ctx,
@@ -269,7 +390,7 @@ def _toolchain_tools(ctx, cc_toolchain, target):
     ld = cc_common.get_tool_for_action(feature_configuration = features, action_name = "c++-link-dynamic-library")
     if target.os == "android" and cc.endswith("/clang"):
         base = cc.rpartition("/")[0]
-        return struct(cc = cc, ar = base + "/llvm-ar", ld = base + "/ld.lld", files = [], developer_prompt = None)
+        return struct(cc = cc, ar = base + "/llvm-ar", ld = base + "/ld.lld", files = [], developer_prompt = None, env = {})
     compile_variables = cc_common.create_compile_variables(
         feature_configuration = features,
         cc_toolchain = cc_toolchain,
@@ -289,10 +410,10 @@ def _toolchain_tools(ctx, cc_toolchain, target):
             ))
         text = msvc_developer_prompt(env)
         if text == None:
-            return struct(cc = cc, ar = ar, ld = ld, files = [], developer_prompt = None)
+            return struct(cc = cc, ar = ar, ld = ld, files = [], developer_prompt = None, env = {})
         prompt = ctx.actions.declare_file("%s.hook_tools/msvc_env.bat" % ctx.label.name)
         ctx.actions.write(prompt, text)
-        return struct(cc = cc, ar = ar, ld = ld, files = [prompt], developer_prompt = prompt)
+        return struct(cc = cc, ar = ar, ld = ld, files = [prompt], developer_prompt = prompt, env = {})
     compile_flags = cc_common.get_memory_inefficient_command_line(
         feature_configuration = features,
         action_name = "c-compile",
@@ -310,6 +431,7 @@ def _toolchain_tools(ctx, cc_toolchain, target):
     # clean environment lacks: the wrappers export it.
     apple = target.os in APPLE_HOOK_OSES
     exports = ""
+    action_env = {}
     if apple:
         env = {}
         for action, variables in (("c-compile", compile_variables), ("c++-link-dynamic-library", link_variables)):
@@ -321,29 +443,36 @@ def _toolchain_tools(ctx, cc_toolchain, target):
         exports = "".join(["export %s='%s'\n" % (k, v.replace("'", "'\\''")) for k, v in sorted(env.items())])
 
         # `wrapped_clang` stops with "DEVELOPER_DIR not set", then with
-        # "SDKROOT not set": Bazel sets both for its own Apple actions (from
-        # `XCODE_VERSION_OVERRIDE` and `APPLE_SDK_PLATFORM`), and the hook
-        # runner hands the tools a clean environment (`PATH=/usr/bin`). The
-        # Xcode the host selects is the one, and the SDK is that Xcode's for
-        # the toolchain's platform (`MacOSX` -> `macosx`, `iPhoneSimulator` ->
-        # `iphonesimulator`, the names `xcrun --sdk` takes).
+        # "SDKROOT not set". Bazel sets both for its own Apple actions: on a
+        # Mac, an action whose environment names `XCODE_VERSION_OVERRIDE` gets
+        # the developer directory of that Xcode (through `xcode-locator`), and
+        # with `APPLE_SDK_PLATFORM` and `APPLE_SDK_VERSION_OVERRIDE` its SDK.
+        # The hook action gets the same environment (`env` below), and the
+        # runner hands those two values on to the hook (`--pass-env`), whose
+        # environment is otherwise clean (`PATH=/usr/bin`). So a hook builds
+        # with the Xcode Bazel is configured for (`--xcode_version`, the
+        # `xcode_config`), not the one `xcode-select` names, and the version is
+        # part of the action key, as the environment of every action is: a
+        # cache never serves a library another Xcode built.
         #
-        # Which Xcode built a hook's library is part of the action key, with no
-        # `env` of its own: the environment above names `XCODE_VERSION_OVERRIDE`
-        # and `APPLE_SDK_VERSION_OVERRIDE` (apple_support's toolchain declares
-        # them for every compile and link, from `--xcode_version_config`), and
-        # these wrappers are inputs of the hook action. Checked on 2026-12-15
-        # with a second `xcode_config` (26.0 beside the host's 27.3): the
-        # wrappers' contents differ, so the action's inputs do, and a cache
-        # never serves a library another Xcode built. The developer directory
-        # is still the one `xcode-select` names when the hook runs, which is
-        # the Xcode Bazel's own config found unless a build picks another
-        # (`--xcode_version`). A toolchain that declares no Xcode version
-        # (rules_cc's own on a Mac with only the Command Line Tools) gets the
-        # selected developer directory and its macOS SDK.
+        # A toolchain that declares no Xcode version (rules_cc's own on a Mac
+        # with only the Command Line Tools) gets the selected developer
+        # directory and its SDK for the platform (`MacOSX` -> `macosx`,
+        # `iPhoneSimulator` -> `iphonesimulator`, the names `xcrun --sdk`
+        # takes).
+        action_env = {k: env[k] for k in _XCODE_ENV if k in env}
         sdk = env.get("APPLE_SDK_PLATFORM", "MacOSX").lower()
-        exports += 'export DEVELOPER_DIR="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"\n'
-        exports += 'export SDKROOT="${SDKROOT:-$(/usr/bin/xcrun --sdk %s --show-sdk-path)}"\n' % sdk
+        if "XCODE_VERSION_OVERRIDE" in env:
+            exports += """\
+if [ -z "$DEVELOPER_DIR" ] || [ -z "$SDKROOT" ]; then
+  echo "rules_dart: Bazel set no DEVELOPER_DIR or SDKROOT for Xcode $XCODE_VERSION_OVERRIDE ($APPLE_SDK_PLATFORM $APPLE_SDK_VERSION_OVERRIDE); a build hook builds only with the Xcode Bazel is configured for." >&2
+  exit 1
+fi
+export DEVELOPER_DIR SDKROOT
+"""
+        else:
+            exports += 'export DEVELOPER_DIR="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"\n'
+            exports += 'export SDKROOT="${SDKROOT:-$(/usr/bin/xcrun --sdk %s --show-sdk-path)}"\n' % sdk
 
     # The toolchain's flags name exec-root-relative paths, and the hook runs in
     # its package root, so each tool runs from the exec root; every path a hook
@@ -373,9 +502,11 @@ done
 # native_toolchain_c compiles and links a one-source library in one call.
 # GNU ld ignores version-script names a library does not define; lld, which
 # Bazel's toolchains link with, refuses them unless told otherwise.
-exec '{cc}' {cflags} {lflags} "$@"{undefined_version}{strip}
+{install_name}exec '{cc}' {cflags} {lflags} "$@"{undefined_version}{strip}{install_name_flag}
 """.format(
         cc = cc,
+        install_name = _APPLE_INSTALL_NAME if apple else "",
+        install_name_flag = _APPLE_INSTALL_NAME_FLAG if apple else "",
         cflags = _quote(compile_flags),
         lflags = _quote(link_flags),
         # `-g0` keeps debug info out of the hook's own objects, but a
@@ -388,8 +519,14 @@ exec '{cc}' {cflags} {lflags} "$@"{undefined_version}{strip}
         undefined_version = "" if apple else " -Wl,--undefined-version",
     ))
     ar_tool = _wrapper(ctx, "ar", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\nexec '%s' \"$@\"\n" % ar)
-    ld_tool = _wrapper(ctx, "ld", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\nexec '%s' \"$@\"\n" % ld)
-    return struct(cc = clang.path, ar = ar_tool.path, ld = ld_tool.path, files = [clang, ar_tool, ld_tool], developer_prompt = None)
+    if apple:
+        ld_tool = _wrapper(ctx, "ld", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\n" + _APPLE_INSTALL_NAME + """\
+case " $* " in *" -shared "* | *" -dynamiclib "* | *" -dylib "*) ;; *) name="" ;; esac
+exec '%s' "$@"%s
+""" % (ld, _APPLE_INSTALL_NAME_FLAG))
+    else:
+        ld_tool = _wrapper(ctx, "ld", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\nexec '%s' \"$@\"\n" % ld)
+    return struct(cc = clang.path, ar = ar_tool.path, ld = ld_tool.path, files = [clang, ar_tool, ld_tool], developer_prompt = None, env = action_env)
 
 def _record_arg(pkg):
     return "%s|%s|%s" % (pkg.package_name, pkg.lib_root, getattr(pkg, "language_version", ""))
@@ -514,9 +651,9 @@ def add_target_args(ctx, args, target):
         args.add("--android-api", str(ctx.attr._hook_android_api[BuildSettingInfo].value))
     elif target.os == "ios":
         args.add("--ios-sdk", "iphonesimulator" if target.arch == "x64" else "iphoneos")
-        args.add("--ios-version", _IOS_TARGET_VERSION)
+        _add_minimum_os_args(ctx, args, "ios")
     elif target.os == "macos":
-        args.add("--macos-version", _MACOS_TARGET_VERSION)
+        _add_minimum_os_args(ctx, args, "macos")
 
 def add_hook_common_args(args, sdk, package, record_hooks, records):
     """Adds what every hook run of a package names: the SDK, the package, its user defines.
@@ -635,6 +772,7 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
     add_target_args(ctx, args, target)
     tool_files = []
     toolchain_files = []
+    action_env = {}
     if cc_toolchain != None:
         tools = _toolchain_tools(ctx, cc_toolchain, target)
         args.add("--cc", tools.cc)
@@ -644,6 +782,9 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
             args.add("--developer-prompt", tools.developer_prompt)
         tool_files = tools.files
         toolchain_files = [cc_toolchain.all_files]
+        action_env = tools.env
+        if action_env:
+            args.add_all(_XCODE_PASSED_ENV, before_each = "--pass-env")
     if target.os in APPLE_HOOK_OSES:
         # `native_toolchain_c` finds the Apple SDK with `xcrun` itself.
         args.add("--path", "/usr/bin")
@@ -659,6 +800,7 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
         ),
         tools = [launch.executable],
         outputs = [out],
+        env = action_env,
         mnemonic = "DartBuildHook",
         progress_message = "Running the build hook of %s" % package.package_name,
         execution_requirements = hook_execution_requirements(hooks.record.network),

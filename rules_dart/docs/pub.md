@@ -391,10 +391,45 @@ to `%LOCALAPPDATA%\zig` (not measured).
 On a macOS host, build hooks and link hooks run for macOS targets as they do
 on Linux: a `dart_test` or `dart_binary` that reaches a package with a hook
 builds, and loads the library the hook built. The hook gets Xcode's `clang`
-through Bazel's Apple toolchain, with the developer directory `xcode-select`
-names and that Xcode's macOS SDK (`SDKROOT`). The Xcode version Bazel's Apple
-toolchain names is part of each hook action's key, so another Xcode builds
-the library again rather than reusing a cached one.
+through Bazel's Apple toolchain, with the developer directory and SDK of the
+Xcode Bazel is configured for (`--xcode_version`, the `xcode_config`), as
+Bazel's own compile actions get them, not the one `xcode-select` names. The
+Xcode version is part of each hook action's key, so another Xcode builds the
+library again rather than reusing a cached one. (A C toolchain that names no
+Xcode, rules_cc's own on a Mac with only the Command Line Tools, gets the
+selected developer directory.)
+
+A library a hook links is the same file in every build, and no path of the
+sandbox or the machine is in it: a missing or absolute install name becomes
+`@rpath/<file name>`. An install name the hook chose that is not absolute,
+such as `@loader_path/libother.dylib` for one of its libraries that another
+loads, stays as it is. The hook gets the lowest macOS (or
+iOS) version of the app above it: rules_apple sets `--macos_minimum_os` /
+`--ios_minimum_os` from the app's `minimum_os_version` for everything the
+app contains, and the hook input carries its major version (`12.0` -> 12),
+which `native_toolchain_c` compiles for. A build without such an app (a plain
+`dart_test` or `dart_binary`, and no `--macos_minimum_os` on the command line)
+gives flutter_tools' default, macOS 13 (iOS 15).
+
+The rules never write another lowest version into a hook's library: a hook
+that brings a finished library ships it as it is. When a library needs a
+newer OS than the app's own minimum (`minimum_os_version`, or
+`--macos_minimum_os` / `--ios_minimum_os`), the app would crash at load on
+the older OS, so the hook action fails and names the package, the library's
+minimum and the app's. Each architecture is held against the app's minimum
+or the lowest version Apple's linker writes for it, whichever is higher: the
+linker makes 11.0 of any lower macOS for arm64 (no arm64 Mac runs anything
+older) and 14.0 of any lower iOS for the arm64 simulator, so an app for
+macOS 10.15 still takes an arm64 library built for 11.0. Raise the app's `minimum_os_version`, or turn the
+check off, which makes it a warning:
+
+```
+build --features=-dart_hook_minimum_os_check
+```
+
+(or `features = ["-dart_hook_minimum_os_check"]` on a hand-written
+`dart_library` with a hook). Against the default minimum, when no app set
+one, the action only warns.
 
 Two limits remain:
 

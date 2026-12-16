@@ -1,0 +1,21 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+# A hook whose library on macOS needs macOS 14, newer than an app with a lower
+# explicit minimum: that build fails, naming the package, unless
+# `dart_hook_minimum_os_check` is off; against the default minimum it warns.
+dart_library(
+    name = "native_new",
+    srcs = ["lib/native_new.dart"],
+    build_hook = "hook/build.dart",
+    hook_srcs = glob([
+        "hook/**",
+        "src/**",
+    ]) + ["pubspec.yaml"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@pub_deps//:code_assets",
+        "@pub_deps//:hooks",
+        "@pub_deps//:logging",
+        "@pub_deps//:native_toolchain_c",
+    ],
+)
