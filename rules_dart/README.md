@@ -473,13 +473,20 @@ gazelle_binary(
     languages = [
         "@rules_dart//gazelle/dart",
     ],
+    tags = ["manual"],
 )
 
 gazelle(
     name = "gazelle",
     gazelle = "gazelle_bin",
+    tags = ["manual"],
 )
 ```
+
+Both targets are tagged `manual` because they are tools you run on demand
+(`bazel run //:gazelle` builds them); without `tags = ["manual"]`, every
+`bazel build //...` and `bazel test //...` compiles Go / `rules_go` and
+Gazelle.
 
 Run Gazelle to generate or update BUILD files:
 
@@ -562,6 +569,7 @@ gazelle(
     name = "gazelle",
     data = ["@pub_deps//build_runner:builders.json"],
     gazelle = "gazelle_bin",
+    tags = ["manual"],
 )
 ```
 
