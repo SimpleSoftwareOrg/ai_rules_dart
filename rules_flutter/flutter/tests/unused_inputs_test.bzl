@@ -555,7 +555,7 @@ def _module_execution_requirements_test_impl(ctx):
             run_shell = lambda **kw: shells.append(kw),
         )
         fake_ctx = struct(
-            label = struct(name = "mod_target", package = "flutter/tests/foo"),
+            label = struct(name = "mod_target", package = "app/foo"),
             attr = struct(tags = tags, _kernel_module = None),
             executable = struct(_kernel_module = _fake_file("kernel_module.dill")),
             actions = fake_actions,
@@ -609,6 +609,16 @@ def _module_execution_requirements_test_impl(ctx):
         asserts.equals(env, 1, len(symlinks), "registers one publish_outline symlink action")
         for r in runs:
             _assert_remote_executable_reqs(env, r, r.get("mnemonic"))
+            expected_reqs = {} if "manual" in tags else {
+                "supports-workers": "1",
+                "requires-worker-protocol": "proto",
+            }
+            asserts.equals(
+                env,
+                expected_reqs,
+                r.get("execution_requirements"),
+                "unexpected execution_requirements for tags=%s" % tags,
+            )
         for s in symlinks:
             _assert_remote_executable_reqs(env, s, "Symlink")
             asserts.equals(env, ["output", "progress_message", "target_file"], sorted(s.keys()), "publish_outline symlink carries no execution_requirements")

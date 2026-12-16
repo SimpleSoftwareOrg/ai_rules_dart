@@ -1461,8 +1461,21 @@ _ios_framework_analyzes_test = analysistest.make(
     },
 )
 
+def _xcframework_min_os_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, ctx.attr.expected, ctx.attr.actual)
+    return unittest.end(env)
+
+_xcframework_min_os_wiring_test = unittest.make(
+    _xcframework_min_os_wiring_test_impl,
+    attrs = {
+        "actual": attr.string_dict(mandatory = True),
+        "expected": attr.string_dict(mandatory = True),
+    },
+)
+
 def _ios_min_os_comparison_tests(name):
-    """Fixtures and analysis tests for `flutter_ios_app` minimum OS comparison."""
+    """Fixtures and analysis tests for `flutter_ios_app` and `flutter_ios_xcframeworks` minimum OS comparison."""
     fake_application(
         name = name + "_min_os_app_set",
         debug = False,
@@ -1511,6 +1524,48 @@ def _ios_min_os_comparison_tests(name):
             target_under_test = ":__%s_app_framework" % app_name,
         )
         tests.append(test_name)
+
+    xcf_cases = {
+        "_xcf_min_os_unset": (name + "_min_os_app_set", None, "", "15.0"),
+        "_xcf_min_os_equal": (name + "_min_os_app_set", "16.0", "16.0", "16.0"),
+        "_xcf_min_os_differs": (name + "_min_os_app_set", "15.4", "15.4", "15.4"),
+    }
+    for suffix, (app_target, xcf_min_os, expected_fw_min_os, expected_xcf_min_os) in xcf_cases.items():
+        xcf_name = name + suffix
+        xcf_kwargs = {"tags": ["manual"]}
+        if xcf_min_os != None:
+            xcf_kwargs["minimum_os_version"] = xcf_min_os
+        flutter_ios_xcframeworks(
+            name = xcf_name,
+            application = ":" + app_target,
+            **xcf_kwargs
+        )
+        rules = native.existing_rules()
+        actual_wiring = {
+            "xcframework": str(rules[xcf_name]["minimum_os_version"]),
+            "device": str(rules["__%s_device_app_framework" % xcf_name]["minimum_os_version"]),
+            "sim_arm64": str(rules["__%s_sim_arm64_app_framework" % xcf_name]["minimum_os_version"]),
+            "sim_x64": str(rules["__%s_sim_x64_app_framework" % xcf_name]["minimum_os_version"]),
+        }
+        expected_wiring = {
+            "xcframework": expected_xcf_min_os,
+            "device": expected_fw_min_os,
+            "sim_arm64": expected_fw_min_os,
+            "sim_x64": expected_fw_min_os,
+        }
+        wiring_test = name + suffix + "_wiring_test"
+        _xcframework_min_os_wiring_test(
+            name = wiring_test,
+            actual = actual_wiring,
+            expected = expected_wiring,
+        )
+        tests.append(wiring_test)
+        fw_test = name + suffix + "_device_test"
+        _ios_framework_analyzes_test(
+            name = fw_test,
+            target_under_test = ":__%s_device_app_framework" % xcf_name,
+        )
+        tests.append(fw_test)
     return tests
 
 def ios_test_suite(name):

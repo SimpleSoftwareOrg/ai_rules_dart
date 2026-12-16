@@ -23,20 +23,6 @@ known_failures:
   - command: ios simulator app with its notification extension, checked
     output_contains: "Running the build hook of sodium failed"
     issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/667
-  # The pod of integration_test, a dev dependency from the Flutter SDK, which the pin refuses.
-  - command: ios simulator app with its notification extension, checked
-    output_contains: "the plugin integration_test is a sdk dependency of the app"
-    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1021
-  - command: unsigned ios release app with its notification extension, checked
-    output_contains: "the plugin integration_test is a sdk dependency of the app"
-    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1021
-  # file_picker's modulemap names the umbrella header CocoaPods generates.
-  - command: ios simulator app with its notification extension, checked
-    output_contains: "umbrella header 'file_picker-umbrella.h' not found"
-    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1022
-  - command: unsigned ios release app with its notification extension, checked
-    output_contains: "umbrella header 'file_picker-umbrella.h' not found"
-    issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1022
   # Build hooks do not run for an iOS device yet (sqlite3 has a Bazel replacement, sodium none).
   - command: unsigned ios release app with its notification extension, checked
     output_contains: "of package:sodium does not run for"

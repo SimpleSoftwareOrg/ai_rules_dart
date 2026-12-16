@@ -681,12 +681,13 @@ class _Harness {
   /// prepared (the base `.dill` pre-appended when the rule shares one).
   Future<int> run(FlutterTestRun run, String effectiveDill) async {
     _clock.start();
-    final bool hasEmptyManifest =
+    final bool hasEmptyScope =
         run.coverageUriMap != null &&
-        run.coverageManifest != null &&
-        !run.coverageManifest!.any((String path) => path.endsWith('.dart'));
-    final bool enableVmService =
-        run.coverageOutput != null && !hasEmptyManifest;
+        coverage.hasEmptyCoverageScope(
+          run.coverageUriMap!,
+          run.coverageManifest,
+        );
+    final bool enableVmService = run.coverageOutput != null && !hasEmptyScope;
     _process = await _spawnTester(
       _testerCommand(
         tester: run.tester,
@@ -1069,8 +1070,7 @@ class _Harness {
     final coverageFile = coverageOutput;
     if (coverageFile != null &&
         coverageUriMap != null &&
-        coverageManifest != null &&
-        !coverageManifest.any((String path) => path.endsWith('.dart'))) {
+        coverage.hasEmptyCoverageScope(coverageUriMap, coverageManifest)) {
       try {
         await File(coverageFile).writeAsString('');
       } on IOException catch (e) {

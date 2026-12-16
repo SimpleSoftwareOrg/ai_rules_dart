@@ -212,9 +212,7 @@ Future<CoverageResult> collectCoverageResult(
   Map<String, String>? uriMap,
   Set<String>? manifest,
 }) async {
-  if (uriMap != null &&
-      manifest != null &&
-      !manifest.any((String path) => path.endsWith('.dart'))) {
+  if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
     await connection?.close();
     return (lcov: '', hadRecords: true);
   }
@@ -259,9 +257,7 @@ Future<CoverageResult> _collectWithRpc(
   Map<String, String>? uriMap,
   Set<String>? manifest,
 }) async {
-  if (uriMap != null &&
-      manifest != null &&
-      !manifest.any((String path) => path.endsWith('.dart'))) {
+  if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
     return (lcov: '', hadRecords: true);
   }
   final Map<String, dynamic> vm = await rpc.call('getVM');
@@ -436,8 +432,7 @@ CoverageResult formatSourceReportLcov(
   Set<String>? manifest,
 }) {
   if (uriMap != null) {
-    if (manifest != null &&
-        !manifest.any((String path) => path.endsWith('.dart'))) {
+    if (hasEmptyCoverageScope(uriMap, manifest)) {
       return (lcov: '', hadRecords: true);
     }
     final byPath = <String, Map<int, int>>{};
@@ -834,17 +829,16 @@ class ExecPaths {
   }
 }
 
-/// Computes `getSourceReport` `libraryFilters` from [uriMap] and optional
-/// [manifest].
-///
-/// Emits `'package:<name>/'` for in-scope packaged libraries and exact
-/// multi-root URIs (such as `org-dartlang-app:///...`) for in-scope files that
-/// have no `package:` entry. Returns an empty list (unfiltered `getSourceReport`)
-/// when an in-scope file has only schemeless path entries in [uriMap].
-List<String> collectionScopeFromMap(
+typedef _CollectionScope = ({List<String> filters, bool needsUnfiltered});
+
+_CollectionScope _computeCollectionScope(
   Map<String, String> uriMap,
   Set<String>? manifest,
 ) {
+  if (manifest != null &&
+      !manifest.any((String path) => path.endsWith('.dart'))) {
+    return (filters: const <String>[], needsUnfiltered: false);
+  }
   final packagedPaths = <String>{
     for (final MapEntry<String, String> e in uriMap.entries)
       if (e.key.startsWith('package:')) execPath(e.value),
@@ -868,10 +862,36 @@ List<String> collectionScopeFromMap(
       }
     }
   }
-  if (schemelessUnpackaged.any((String p) => !scopedUnpackaged.contains(p))) {
-    return const <String>[];
+  final bool needsUnfiltered = schemelessUnpackaged.any(
+    (String p) => !scopedUnpackaged.contains(p),
+  );
+  if (needsUnfiltered) {
+    return (filters: const <String>[], needsUnfiltered: true);
   }
-  return filters.toList()..sort();
+  return (filters: filters.toList()..sort(), needsUnfiltered: false);
+}
+
+/// Computes `getSourceReport` `libraryFilters` from [uriMap] and optional
+/// [manifest].
+///
+/// Emits `'package:<name>/'` for in-scope packaged libraries and exact
+/// multi-root URIs (such as `org-dartlang-app:///...`) for in-scope files that
+/// have no `package:` entry. Returns an empty list (unfiltered `getSourceReport`)
+/// when an in-scope file has only schemeless path entries in [uriMap], or when
+/// no entries are in scope (check [hasEmptyCoverageScope] to distinguish).
+List<String> collectionScopeFromMap(
+  Map<String, String> uriMap,
+  Set<String>? manifest,
+) => _computeCollectionScope(uriMap, manifest).filters;
+
+/// Whether [uriMap] and [manifest] leave zero in-scope Dart files to collect,
+/// excluding the legacy `schemelessUnpackaged` unfiltered fallback.
+bool hasEmptyCoverageScope(
+  Map<String, String> uriMap,
+  Set<String>? manifest,
+) {
+  final _CollectionScope scope = _computeCollectionScope(uriMap, manifest);
+  return scope.filters.isEmpty && !scope.needsUnfiltered;
 }
 
 void _accumulateMappedReport(
