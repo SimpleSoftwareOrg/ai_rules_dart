@@ -4,6 +4,7 @@ load(":build_hooks.bzl", "hook_cc_toolchain")
 load(":build_settings.bzl", "no_dart_defines")
 load(":dart_analyze_aspect.bzl", "dart_analysis_config")
 load(":dart_analyzer_summary.bzl", "analyzer_sdk_summary")
+load(":sdk_analyze_files.bzl", "dart_sdk_analyze_files")
 
 # The SDK's own library summary, read by every analyzer-summary action. Built
 # once per SDK, and only when an action needs it: `manual`, so a wildcard build
@@ -723,4 +724,17 @@ bzl_library(
 dart_analysis_config(
     name = "empty_analysis_config",
     visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "sdk_analyze_files",
+    srcs = ["sdk_analyze_files.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+dart_sdk_analyze_files(
+    name = "dart_sdk_analyze_files",
+    testonly = True,
+    tags = ["manual"],
+    visibility = ["//dart:__subpackages__"],
 )

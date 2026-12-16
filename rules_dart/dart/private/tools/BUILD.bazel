@@ -544,6 +544,7 @@ dart_test(
         "test_runner_coverage.dart",
         "test_runner_coverage_vm.dart",
     ],
+    data = ["//dart"],
     main = "test_runner_coverage_test.dart",
     deps = [
         "@ext_pub_deps//:coverage",
@@ -966,6 +967,7 @@ dart_test(
         "project_layout.dart",
         "summary_offsets.dart",
     ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analysis_cache_test.dart",
     deps = [
         ":worker_protocol",
@@ -1003,6 +1005,7 @@ dart_test(
         "project_layout.dart",
         "summary_offsets.dart",
     ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analysis_session_test.dart",
     # One process took 94 to 203 s of its 300 s limit in CI, and timed out once.
     shard_count = 4,
@@ -1041,6 +1044,7 @@ dart_test(
         "project_layout.dart",
         "summary_offsets.dart",
     ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
     main = "summary_offsets_test.dart",
     deps = [
         ":worker_protocol",
@@ -1079,6 +1083,7 @@ dart_test(
         "summary_offsets.dart",
         "worker_test_encode.dart",
     ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analyzer_summary_test.dart",
     deps = [
         ":worker_protocol",
@@ -1121,6 +1126,7 @@ dart_test(
     ],
     data = [
         ":analyze_runner",
+        "//dart/private:dart_sdk_analyze_files",
         "@dart_toolchains//sdk/default:analyze_files",
         "@dart_toolchains//sdk/default:dart",
         "@dart_toolchains//sdk/default:runtime_files",
@@ -1166,6 +1172,7 @@ dart_test(
     ],
     args = ["$(rlocationpath @dart_toolchains//sdk/default:dart)"],
     data = [
+        "//dart/private:dart_sdk_analyze_files",
         "@dart_toolchains//sdk/default:analyze_files",
         "@dart_toolchains//sdk/default:dart",
         "@dart_toolchains//sdk/default:runtime_files",

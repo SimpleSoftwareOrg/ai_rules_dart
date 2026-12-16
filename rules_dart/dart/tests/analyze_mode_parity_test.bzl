@@ -139,8 +139,8 @@ def analyze_mode_parity_test_suite(name):
         ],
         data = [
             "//dart/private:analyzer_sdk_summary",
+            "//dart/private:dart_sdk_analyze_files",
             "//dart/private/tools:analyzer_summary",
-            "@dart_toolchains//sdk/default:compile_files",
         ],
         main = "analyze_mode_parity_negative_test.dart",
         deps = [
