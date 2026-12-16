@@ -264,6 +264,7 @@ debug_defines_transition = transition(
 # compiles to the same kernel bytes (the kernel names no OS or CPU, the `flutter` target has the same `dart:`
 # libraries on each, and every platform's plugin implementations are in the graph on each).
 _PLATFORMS = "//command_line_option:platforms"
+_DYNAMIC_MODE = "//command_line_option:dynamic_mode"
 _APPLE_PLATFORM_OPTIONS = {
     "//command_line_option:cpu": None,
     "//command_line_option:apple_platform_type": "macos",
@@ -292,15 +293,16 @@ def _is_android_platform(settings):
     return platforms[0] in _ANDROID_PLATFORMS
 
 def _platform_unchanged(settings):
-    return {_PLATFORMS: settings[_PLATFORMS]} | {k: settings[k] for k in _APPLE_PLATFORM_OPTIONS}
+    return {_PLATFORMS: settings[_PLATFORMS], _DYNAMIC_MODE: settings[_DYNAMIC_MODE]} | {k: settings[k] for k in _APPLE_PLATFORM_OPTIONS}
 
 def _module_platform(settings):
     """The platform options of the module graph: the host platform for every Apple and Android platform, else unchanged."""
     if _is_android_platform(settings):
-        return _platform_unchanged(settings) | {_PLATFORMS: [settings[_HOST_PLATFORM]]}
+        # `flutter_android_bundle` pins `dynamic_mode = "off"` for native libs; reset it so modules share with host desktop builds.
+        return _platform_unchanged(settings) | {_PLATFORMS: [settings[_HOST_PLATFORM]], _DYNAMIC_MODE: "default"}
     if not _is_apple_platform(settings):
         return _platform_unchanged(settings)
-    neutral = {_PLATFORMS: [settings[_HOST_PLATFORM]]} | _APPLE_PLATFORM_OPTIONS
+    neutral = {_PLATFORMS: [settings[_HOST_PLATFORM]], _DYNAMIC_MODE: settings[_DYNAMIC_MODE]} | _APPLE_PLATFORM_OPTIONS
     neutral["//command_line_option:cpu"] = settings[_HOST_CPU]
     return neutral
 
@@ -317,13 +319,14 @@ def _app_modules_impl(settings, attr):
 # without the app's defines, flavor and `dart_defines`, so every flavour shares them, and the app fixes each up
 # for its own (`flavour_module_kernels`); with `//flutter:share_flavour_modules` false they are the configuration
 # of the closure, and every module compiles with them. An Apple app's platform is replaced by the host platform,
-# so the iOS, iOS simulator and macOS apps share every module; an Android app's platform likewise, so the
-# split APKs' three ABIs share them. In profile and release no module compiles, and the
+# so the iOS, iOS simulator and macOS apps share every module; an Android app's platform likewise, and its
+# `dynamic_mode = "off"` is reset to `"default"`, so the split APKs' three ABIs share modules with each other and
+# with host desktop builds. In profile and release no module compiles, and the
 # edge keeps the configuration of `deps`.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
-    inputs = [_MODE, _PLATFORMS, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _APPLE_PLATFORM_OPTIONS.keys(),
-    outputs = _SETTINGS + [_PLATFORMS] + _APPLE_PLATFORM_OPTIONS.keys(),
+    inputs = [_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_PLATFORMS, _DYNAMIC_MODE] + _APPLE_PLATFORM_OPTIONS.keys(),
 )
 
 SHARE_FLAVOUR_MODULES_ATTRS = {
