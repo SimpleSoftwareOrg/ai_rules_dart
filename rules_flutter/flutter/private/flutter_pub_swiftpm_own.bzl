@@ -120,6 +120,39 @@ def swiftpm_own_content(content, plugin, plan):
     content = loads + head + sep + tail + "\n" + plan.text
     return _with_accessors(content, plugin, plan.accessors)
 
+def _prepend_objc_copts(block, flags):
+    """Prepend `flags` onto `objc_copts` in `block`, or add the attribute when absent.
+
+    Args:
+        block: The `<plugin>_apple_ios` attribute text (between `name = ...,\\n` and `\\n)`).
+        flags: The `-include` compiler flags to prepend.
+
+    Returns:
+        The attribute text with a single `objc_copts` attribute.
+    """
+    attr_prefix = "    objc_copts = "
+    if block.startswith(attr_prefix):
+        start = 0
+    else:
+        idx = block.find("\n" + attr_prefix)
+        start = idx + 1 if idx >= 0 else -1
+    if start < 0:
+        return "    objc_copts = {flags},\n".format(flags = starlark_string_literal(flags)) + block
+    rhs_start = start + len(attr_prefix)
+    rhs = block[rhs_start:]
+    if rhs.startswith("[\n"):
+        items = "".join(["        {flag},\n".format(flag = starlark_string_literal(f)) for f in flags])
+        return block[:rhs_start + 2] + items + rhs[2:]
+    if rhs.startswith("[]"):
+        return block[:rhs_start] + starlark_string_literal(flags) + rhs[2:]
+    if rhs.startswith("["):
+        prefix = ", ".join([starlark_string_literal(f) for f in flags]) + ", "
+        return block[:rhs_start + 1] + prefix + rhs[1:]
+    if rhs.startswith("select("):
+        items = "".join(["        {flag},\n".format(flag = starlark_string_literal(f)) for f in flags])
+        return block[:rhs_start] + "[\n" + items + "    ] +\n    " + rhs
+    return block[:rhs_start] + starlark_string_literal(flags) + " + " + rhs
+
 def _with_accessors(content, plugin, accessors):
     """Gives the plugin's iOS library the accessors of its own Clang targets, as stock compiles them.
 
@@ -151,5 +184,5 @@ def _with_accessors(content, plugin, accessors):
     flags = []
     for a in accessors:
         flags += ["-include", a.header]
-    block = "    objc_copts = {flags},\n".format(flags = starlark_string_literal(flags)) + block
+    block = _prepend_objc_copts(block, flags)
     return head + sep + block + end + rest
