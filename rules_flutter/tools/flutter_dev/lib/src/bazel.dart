@@ -316,9 +316,12 @@ class GeneratedSource {
     required this.path,
     required this.generator,
     required this.output,
+    this.packageName,
+    this.packageRoot,
   });
 
-  /// Its path in the workspace, where the stock tool and the IDE look for it.
+  /// Its path in the workspace or external root (`external/<repo>/...`), where the stock tool and
+  /// the IDE look for it.
   final String path;
 
   /// The label of the target that generates it.
@@ -326,6 +329,15 @@ class GeneratedSource {
 
   /// The output path (relative to the execution root) the aspect reached it at.
   final String output;
+
+  /// The owning Dart package's name when recorded by the aspect (for external packages).
+  final String? packageName;
+
+  /// The owning Dart package's root (`external/<repo>/...`) when recorded by the aspect.
+  final String? packageRoot;
+
+  /// Whether this generated source belongs to an external repository.
+  bool get isExternal => path.startsWith('external/');
 }
 
 /// The generated sources below [target], and the generator labels the stock tool regenerates itself.
@@ -335,6 +347,7 @@ class GeneratedSource {
 ) {
   final List<String> files = outputs.files(target, generatedGroup);
   final owners = <String, String>{};
+  final packages = <String, ({String name, String root})>{};
   final stock = <String>{};
   for (final String f in files.where(
     (String f) => f.endsWith('.flutter_stock_dev_generated.json'),
@@ -346,8 +359,27 @@ class GeneratedSource {
     if (sources != null) {
       sources.forEach(
         (String path, Object? owner) =>
-            owners[path] = normalizeLabel(owner! as String),
+            owners[_normalizeGeneratedPath(path)] = normalizeLabel(
+              owner! as String,
+            ),
       );
+    }
+    final pkgMap = json['packages'] as Map<String, Object?>?;
+    if (pkgMap != null) {
+      pkgMap.forEach((String path, Object? value) {
+        if (value is! Map<String, Object?>) return;
+        final name = value['name'] as String?;
+        final root = value['root'] as String?;
+        if (name != null &&
+            name.isNotEmpty &&
+            root != null &&
+            root.isNotEmpty) {
+          packages[_normalizeGeneratedPath(path)] = (
+            name: name,
+            root: _stripTrailingSlash(_normalizeGeneratedPath(root)),
+          );
+        }
+      });
     }
     if (json['stockGenerator'] != null) {
       stock.add(normalizeLabel(json['label']! as String));
@@ -360,10 +392,25 @@ class GeneratedSource {
     if (owner == null || result.any((GeneratedSource s) => s.path == path)) {
       continue;
     }
-    result.add(GeneratedSource(path: path, generator: owner, output: f));
+    final ({String name, String root})? pkg = packages[path];
+    result.add(
+      GeneratedSource(
+        path: path,
+        generator: owner,
+        output: f,
+        packageName: pkg?.name,
+        packageRoot: pkg?.root,
+      ),
+    );
   }
   return (sources: result, stockGenerators: stock);
 }
+
+String _normalizeGeneratedPath(String path) =>
+    path.startsWith('../') ? 'external/${path.substring(3)}' : path;
+
+String _stripTrailingSlash(String path) =>
+    path.endsWith('/') ? path.substring(0, path.length - 1) : path;
 
 /// The workspace path of an output path: `bazel-out/<configuration>/bin/<path>`.
 String workspacePath(String output) {

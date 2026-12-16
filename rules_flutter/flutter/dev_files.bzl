@@ -28,13 +28,16 @@ IDE read:
   tool's first compile is incremental instead of the whole program again. The
   app the stock tool installs holds the same kernel, so the group adds no
   action to a build of the app; a web session does not ask for it.
-- `flutter_stock_dev_generated`: every generated Dart source of the main
-  repository that a target lists in `srcs` (gen-l10n output, builder output),
-  and an application's `main` when it is generated, with a JSON file per such target mapping each source to the target that
-  generates it, and a JSON file per `flutter_gen_l10n` target. The tool links
-  each source into the source tree, where the stock generator would write it,
-  and builds the generating targets in the top-level configuration, so that
-  rebuilding one of them after an input edit updates what the link names.
+- `flutter_stock_dev_generated`: every generated Dart source that a target lists in
+  `srcs` (gen-l10n output, builder output) across the main and external
+  repositories, and an application's `main` when it is generated, with a JSON
+  file per such target mapping each source to the target that generates it (and,
+  for external sources, its owning Dart package), and a JSON file per
+  main-repository `flutter_gen_l10n` target. The tool links main-repository
+  sources into the source tree, synthesizes a merged package directory under
+  `.dart_tool/flutter_dev/packages/` for external packages with generated
+  sources, and builds the generating targets in the top-level configuration, so
+  that rebuilding one of them after an input edit updates what the link names.
 
 A rule that returns the `FlutterApplicationInfo` of an application it wraps (as the
 iOS app wrappers of `flutter_ios_app` do) must take that application in an attribute
@@ -50,6 +53,12 @@ as `pub get`'s does (`flutter_lints`, `flutter_test` and their closure).
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "owned_package_records")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterWebInfo")
+load(
+    "//flutter/private:dev_files.bzl",
+    _app_scheme_root = "app_scheme_root",
+    _generated_dart_srcs = "generated_dart_srcs",
+    _generated_manifest = "generated_manifest",
+)
 load("//flutter/private:flutter_defines_files.bzl", "entry_dart_env")
 
 visibility("public")
@@ -64,21 +73,12 @@ STOCK_DEV_PACKAGES_GROUP = "flutter_stock_dev_packages"
 
 _FLUTTER_TOOLCHAIN = "@rules_flutter//flutter:toolchain_type"
 
-def _generated_dart_srcs(ctx, application):
-    """The generated Dart files of the main repository this target lists in `srcs`.
-
-    An application's `main` too when it is generated: the stock tool gets it as `--target`, so it
-    must be at its source path as well.
-    """
-    srcs = list(getattr(ctx.rule.files, "srcs", None) or [])
-    main = getattr(ctx.rule.file, "main", None) if application else None
-    if main and main not in srcs:
-        srcs.append(main)
-    return [
-        f
-        for f in srcs
-        if not f.is_source and f.extension == "dart" and not f.short_path.startswith("../")
-    ]
+def _target_generated_dart_srcs(ctx, application):
+    """The generated Dart files this target lists in `srcs` (or `main` when generated)."""
+    return _generated_dart_srcs(
+        getattr(ctx.rule.files, "srcs", None),
+        main = getattr(ctx.rule.file, "main", None) if application else None,
+    )
 
 FlutterStockDevInfo = provider(
     doc = "What `flutter_dev` reads about one application or web bundle: the content of its `.flutter_stock_dev.json`.",
@@ -219,18 +219,28 @@ def _flutter_dev_files_aspect_impl(target, ctx):
 
     # Each generated source with the target that generates it, so the tool can rebuild that
     # target alone. A source two targets list is written twice, with the same content.
-    own_generated = _generated_dart_srcs(
+    own_generated = _target_generated_dart_srcs(
         ctx,
         application = is_own_app,
     )
     if own_generated:
+        records = [r for r in owned_package_records(target[DartInfo]) if r.package_name] if DartInfo in target else []
         generators = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev_generated.json")
-        ctx.actions.write(generators, json.encode({"sources": {f.short_path: str(f.owner) for f in own_generated}}))
+        ctx.actions.write(
+            generators,
+            json.encode(_generated_manifest(
+                own_generated,
+                records = records,
+                app_package = getattr(ctx.rule.attr, "package_name", None) if is_own_app else None,
+                workspace_root = ctx.label.workspace_root,
+                label_package = ctx.label.package,
+            )),
+        )
         generated.append(depset(own_generated + [generators]))
 
     # The stock tool runs its own gen-l10n when the project has an `l10n.yaml`, into the same
     # paths: the tool must not link this target's outputs there then.
-    if ctx.rule.kind == "flutter_gen_l10n":
+    if ctx.rule.kind == "flutter_gen_l10n" and not ctx.label.workspace_root:
         stock_generator = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev_generated.json")
         ctx.actions.write(stock_generator, json.encode({"stockGenerator": "gen-l10n", "label": str(ctx.label)}))
         generated.append(depset([stock_generator]))
@@ -273,10 +283,6 @@ Requesting the group is what makes those files top-level, so bazel writes them
 to this machine even when a cache served the actions that produced them.
 """,
 )
-
-def _app_scheme_root(lib_root):
-    """A package root as the package config's `org-dartlang-app:///` path: `external/<repo>/...`."""
-    return "external/" + lib_root[len("../"):] if lib_root.startswith("../") else lib_root
 
 def _flutter_dev_packages_aspect_impl(target, ctx):
     files = []

@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
-    min_tests_executed: 24
+    min_tests_executed: 26
   # A constant of `//unused_inputs/g` holds the value `//unused_inputs/e`'s
   # const constructor gives it, through `//unused_inputs/f`'s subclass. After
   # the build above, an edit to that field initializer must rebuild `g`'s

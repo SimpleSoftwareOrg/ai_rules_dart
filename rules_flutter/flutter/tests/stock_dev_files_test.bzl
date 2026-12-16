@@ -15,13 +15,20 @@
   and a second record would make `flutter_dev` refuse the app.
 """
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "dart_defines", "flutter_application", "flutter_pub_packages")
 load("//flutter:dev_files.bzl", "FlutterStockDevInfo", "flutter_dev_files")
 load("//flutter:web.bzl", "flutter_web_app", "flutter_web_bundle")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load(
+    "//flutter/private:dev_files.bzl",
+    "app_scheme_root",
+    "generated_dart_srcs",
+    "generated_manifest",
+)
 load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_application", "flutter_ios_model_application")
+load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
 
@@ -215,6 +222,89 @@ def _web_release_impl(ctx):
 
 _web_release_test = analysistest.make(_web_release_impl, config_settings = _OPT)
 
+def _external_generated_srcs_impl(ctx):
+    env = unittest.begin(ctx)
+    main_gen = struct(is_source = False, extension = "dart", short_path = "lib/gen.dart", owner = "@@//:gen")
+    ext_root_gen = struct(is_source = False, extension = "dart", short_path = "../ext_mod+/lib/gen.dart", owner = "@@ext_mod+//:gen")
+    ext_sub_gen = struct(is_source = False, extension = "dart", short_path = "../ext_mod+/sub/pkg/lib/gen.dart", owner = "@@ext_mod+//sub/pkg:gen")
+    ext_checked_in = struct(is_source = True, extension = "dart", short_path = "../ext_mod+/lib/checked.dart", owner = "@@ext_mod+//:lib/checked.dart")
+    ext_json = struct(is_source = False, extension = "json", short_path = "../ext_mod+/lib/gen.json", owner = "@@ext_mod+//:gen")
+    ext_main_gen = struct(is_source = False, extension = "dart", short_path = "../ext_mod+/lib/main_gen.dart", owner = "@@ext_mod+//:main_gen")
+
+    got = generated_dart_srcs(
+        [main_gen, ext_root_gen, ext_sub_gen, ext_checked_in, ext_json],
+        main = ext_main_gen,
+    )
+    asserts.equals(
+        env,
+        [main_gen, ext_root_gen, ext_sub_gen, ext_main_gen],
+        got,
+    )
+    asserts.equals(env, "external/ext_mod+/lib/gen.dart", app_scheme_root(ext_root_gen.short_path))
+    asserts.equals(env, "lib/gen.dart", app_scheme_root(main_gen.short_path))
+    return unittest.end(env)
+
+_external_generated_srcs_test = unittest.make(_external_generated_srcs_impl)
+
+def _external_manifest_repo_root_and_subdir_impl(ctx):
+    env = unittest.begin(ctx)
+    main_gen = struct(is_source = False, extension = "dart", short_path = "lib/gen.dart", owner = Label("//:gen"))
+    ext_root_gen = struct(is_source = False, extension = "dart", short_path = "../ext_mod+/lib/gen.dart", owner = "@@ext_mod+//:gen")
+    ext_sub_gen = struct(is_source = False, extension = "dart", short_path = "../ext_mod+/sub/pkg/lib/gen.dart", owner = "@@ext_mod+//sub/pkg:gen")
+
+    records = [
+        struct(package_name = "ext_root", lib_root = "../ext_mod+"),
+        struct(package_name = "ext_sub", lib_root = "../ext_mod+/sub/pkg"),
+    ]
+    manifest = generated_manifest([main_gen, ext_root_gen, ext_sub_gen], records = records)
+    asserts.equals(
+        env,
+        {
+            "lib/gen.dart": str(main_gen.owner),
+            "external/ext_mod+/lib/gen.dart": "@@ext_mod+//:gen",
+            "external/ext_mod+/sub/pkg/lib/gen.dart": "@@ext_mod+//sub/pkg:gen",
+        },
+        manifest["sources"],
+    )
+    asserts.equals(
+        env,
+        {
+            "external/ext_mod+/lib/gen.dart": {"name": "ext_root", "root": "external/ext_mod+"},
+            "external/ext_mod+/sub/pkg/lib/gen.dart": {"name": "ext_sub", "root": "external/ext_mod+/sub/pkg"},
+        },
+        manifest["packages"],
+    )
+
+    # Main-repo only manifests omit the "packages" key for backwards compatibility.
+    main_only = generated_manifest([main_gen])
+    asserts.equals(env, {"sources": {"lib/gen.dart": str(main_gen.owner)}}, main_only)
+    return unittest.end(env)
+
+_external_manifest_repo_root_and_subdir_test = unittest.make(_external_manifest_repo_root_and_subdir_impl)
+
+def _external_app_manifest_impl(ctx):
+    env = unittest.begin(ctx)
+    ext_main = struct(is_source = False, extension = "dart", short_path = "../ext_mod+/apps/demo/lib/main_gen.dart", owner = "@@ext_mod+//apps/demo:main_gen")
+    manifest = generated_manifest(
+        [ext_main],
+        app_package = "ext_demo",
+        workspace_root = "external/ext_mod+",
+        label_package = "apps/demo/lib",
+    )
+    asserts.equals(
+        env,
+        {
+            "external/ext_mod+/apps/demo/lib/main_gen.dart": {
+                "name": "ext_demo",
+                "root": "external/ext_mod+/apps/demo",
+            },
+        },
+        manifest["packages"],
+    )
+    return unittest.end(env)
+
+_external_app_manifest_test = unittest.make(_external_app_manifest_impl)
+
 def stock_dev_files_test_suite(name):
     """Declares the fixture application and the tests.
 
@@ -326,7 +416,15 @@ def stock_dev_files_test_suite(name):
     _probe(name = "_stock_dev_web_app_probe", dep = ":_stock_dev_web_app", tags = ["manual"])
     _web_release_test(name = name + "_web_release", target_under_test = ":_stock_dev_web_app_probe")
 
+    small_unittest_suite(
+        name + "_unit",
+        _external_generated_srcs_test,
+        _external_manifest_repo_root_and_subdir_test,
+        _external_app_manifest_test,
+    )
+
     tests = [
+        name + "_unit",
         name + "_groups",
         name + "_release",
         name + "_generated_main",

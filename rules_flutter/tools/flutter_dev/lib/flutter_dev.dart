@@ -153,7 +153,7 @@ Future<int> _session(
       : const <String>{};
   final List<String> generators = <String>{
     for (final s in generated.sources)
-      if (!skip.contains(s.generator)) s.generator,
+      if (s.isExternal || !skip.contains(s.generator)) s.generator,
   }.toList()..sort();
   var top = out;
   if (generators.isNotEmpty &&
@@ -187,11 +187,28 @@ Future<int> _session(
     bazelConfig,
     await _devPackages(bazel, state, target, bazelConfig, devDependencies, out),
   );
+  String targetOf(GeneratedSource s) => top.absolute(
+    top
+        .files(s.generator, 'default')
+        .firstWhere(
+          (String f) => workspacePath(f) == s.path,
+          orElse: () => s.output,
+        ),
+  );
+  final Map<String, String> packageRoots = linkExternalPackages(
+    projectDir: projectDir,
+    outputBase: out.outputBase,
+    bazelConfig: bazelConfig,
+    sources: generated.sources,
+    targetOf: targetOf,
+    state: state,
+  );
   final Map<String, Object?> config = idePackageConfig(
     bazelConfig,
     workspace: workspace,
     outputBase: out.outputBase,
     flutterRoot: tool.root,
+    packageRoots: packageRoots,
   );
   final String? package = app.package;
   if (package == null) {
@@ -210,14 +227,7 @@ Future<int> _session(
   linkGeneratedSources(
     workspace: workspace,
     sources: generated.sources,
-    targetOf: (GeneratedSource s) => top.absolute(
-      top
-          .files(s.generator, 'default')
-          .firstWhere(
-            (String f) => workspacePath(f) == s.path,
-            orElse: () => s.output,
-          ),
-    ),
+    targetOf: targetOf,
     skip: skip,
     state: state,
   );
