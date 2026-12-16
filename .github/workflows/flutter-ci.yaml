@@ -958,7 +958,7 @@ jobs:
       # graph analyses on both Flutter lines (the debug apps, one with every pod in its binary, and
       # the device app in release and profile), and its refusals fire by name: Info.plist entries,
       # a prepare_command, a file added without a pin, a listed file gone, a plugin from git or
-      # outside the workspace, with the pin target still building. Its builds, launches and edit
+      # outside the workspace, a module map naming a non-public header, with the pin target still building. Its builds, launches and edit
       # rounds are Flutter Full's macOS legs.
       - name: Run e2e/ios_path_plugin (its Linux commands)
         timeout-minutes: 27
@@ -977,6 +977,7 @@ jobs:
           "--command=a model that lists a file the path plugin does not have is refused"
           "--command=a plugin from git is refused"
           "--command=a plugin outside the workspace is refused"
+          "--command=a pod whose own module map names a header it does not have is refused"
           "--command=the pin tool still builds while the model is refused"
       # Swift packages built from `swiftpm_model.json` (docs/swiftpm-model.md): the plugin's graph
       # analyses, a target that reaches no Apple target names and fetches no Swift package, a fetch

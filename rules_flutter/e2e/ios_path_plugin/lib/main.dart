@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:path_greeter/path_greeter.dart';
+import 'package:umbrella_picker/umbrella_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 Future<void> _probe(String plugin, Future<Object?> Function() call) async {
@@ -19,6 +20,7 @@ Future<void> probePlugins() async {
   await _probe('url_launcher', () => canLaunchUrl(Uri.parse('https://example.com')));
   await _probe('path_greeter.swift', PathGreeter.swiftLine);
   await _probe('path_greeter.objc', PathGreeter.objcLine);
+  await _probe('umbrella_picker', UmbrellaPicker.line);
   debugPrint('rdf-path done');
 }
 

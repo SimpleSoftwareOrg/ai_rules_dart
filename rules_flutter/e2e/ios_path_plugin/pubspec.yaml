@@ -1,5 +1,5 @@
 name: ios_path_plugin
-description: "An iOS app with a plugin of its own workspace, taken by path:, and a hosted plugin."
+description: "An iOS app with plugins of its own workspace, taken by path:, and a hosted plugin."
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   path_greeter:
     path: plugins/path_greeter
+  umbrella_picker:
+    path: plugins/umbrella_picker
   url_launcher: ^6.3.3
 
 dev_dependencies:

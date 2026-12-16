@@ -86,6 +86,7 @@
         "*": [
           "${BUILT_PRODUCTS_DIR}/integration_test/integration_test.framework",
           "${BUILT_PRODUCTS_DIR}/path_greeter/path_greeter.framework",
+          "${BUILT_PRODUCTS_DIR}/umbrella_picker/umbrella_picker.framework",
           "${BUILT_PRODUCTS_DIR}/url_launcher_ios/url_launcher_ios.framework"
         ]
       },
@@ -100,6 +101,7 @@
           "Flutter",
           "integration_test",
           "path_greeter",
+          "umbrella_picker",
           "url_launcher_ios"
         ]
       },
@@ -110,13 +112,13 @@
         "*": {
           "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES": "YES",
           "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
-          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/integration_test\" \"${PODS_CONFIGURATION_BUILD_DIR}/path_greeter\" \"${PODS_CONFIGURATION_BUILD_DIR}/url_launcher_ios\"",
+          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/integration_test\" \"${PODS_CONFIGURATION_BUILD_DIR}/path_greeter\" \"${PODS_CONFIGURATION_BUILD_DIR}/umbrella_picker\" \"${PODS_CONFIGURATION_BUILD_DIR}/url_launcher_ios\"",
           "GCC_PREPROCESSOR_DEFINITIONS": "$(inherited) COCOAPODS=1",
-          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/integration_test/integration_test.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/path_greeter/path_greeter.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/url_launcher_ios/url_launcher_ios.framework/Headers\"",
+          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/integration_test/integration_test.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/path_greeter/path_greeter.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/umbrella_picker/umbrella_picker.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/url_launcher_ios/url_launcher_ios.framework/Headers\"",
           "LD_RUNPATH_SEARCH_PATHS": "$(inherited) /usr/lib/swift '@executable_path/Frameworks' '@loader_path/Frameworks'",
           "LIBRARY_SEARCH_PATHS": "$(inherited) \"${TOOLCHAIN_DIR}/usr/lib/swift/${PLATFORM_NAME}\" /usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)/ $(SDKROOT)/usr/lib/swift",
-          "OTHER_LDFLAGS": "$(inherited) -framework \"UIKit\" -framework \"integration_test\" -framework \"path_greeter\" -framework \"url_launcher_ios\"",
-          "OTHER_MODULE_VERIFIER_FLAGS": "$(inherited) \"-F${PODS_CONFIGURATION_BUILD_DIR}/Flutter\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/integration_test\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/path_greeter\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/url_launcher_ios\"",
+          "OTHER_LDFLAGS": "$(inherited) -framework \"UIKit\" -framework \"integration_test\" -framework \"path_greeter\" -framework \"umbrella_picker\" -framework \"url_launcher_ios\"",
+          "OTHER_MODULE_VERIFIER_FLAGS": "$(inherited) \"-F${PODS_CONFIGURATION_BUILD_DIR}/Flutter\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/integration_test\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/path_greeter\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/umbrella_picker\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/url_launcher_ios\"",
           "OTHER_SWIFT_FLAGS": "$(inherited) -D COCOAPODS",
           "PODS_BUILD_DIR": "${BUILD_DIR}",
           "PODS_CONFIGURATION_BUILD_DIR": "${PODS_BUILD_DIR}/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)",
@@ -227,12 +229,12 @@
       "xcconfig": {
         "*": {
           "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
-          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/integration_test\" \"${PODS_CONFIGURATION_BUILD_DIR}/path_greeter\" \"${PODS_CONFIGURATION_BUILD_DIR}/url_launcher_ios\"",
+          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/integration_test\" \"${PODS_CONFIGURATION_BUILD_DIR}/path_greeter\" \"${PODS_CONFIGURATION_BUILD_DIR}/umbrella_picker\" \"${PODS_CONFIGURATION_BUILD_DIR}/url_launcher_ios\"",
           "GCC_PREPROCESSOR_DEFINITIONS": "$(inherited) COCOAPODS=1",
-          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/integration_test/integration_test.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/path_greeter/path_greeter.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/url_launcher_ios/url_launcher_ios.framework/Headers\"",
+          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/integration_test/integration_test.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/path_greeter/path_greeter.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/umbrella_picker/umbrella_picker.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/url_launcher_ios/url_launcher_ios.framework/Headers\"",
           "LD_RUNPATH_SEARCH_PATHS": "$(inherited) /usr/lib/swift",
           "LIBRARY_SEARCH_PATHS": "$(inherited) $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)/ $(SDKROOT)/usr/lib/swift",
-          "OTHER_LDFLAGS": "$(inherited) -framework \"UIKit\" -framework \"integration_test\" -framework \"path_greeter\" -framework \"url_launcher_ios\"",
+          "OTHER_LDFLAGS": "$(inherited) -framework \"UIKit\" -framework \"integration_test\" -framework \"path_greeter\" -framework \"umbrella_picker\" -framework \"url_launcher_ios\"",
           "PODS_BUILD_DIR": "${BUILD_DIR}",
           "PODS_CONFIGURATION_BUILD_DIR": "${PODS_BUILD_DIR}/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)",
           "PODS_PODFILE_DIR_PATH": "${SRCROOT}/.",
@@ -262,7 +264,7 @@
       "warn_for_multiple_pod_sources": true,
       "warn_for_unused_master_specs_repo": true
     },
-    "lock_sha256": "b113d7c6573e608bcb9d775a2f646e5c3aec03602944d16c62d58eb8276a6928",
+    "lock_sha256": "ca828357de9bf8a71de506e60bac71f36786dde9d545637be9fb61d99632dbc1",
     "spec_repos": {}
   },
   "pods": {
@@ -818,6 +820,192 @@
         }
       }
     },
+    "umbrella_picker": {
+      "build": {
+        "defines_module": true,
+        "linkage": "dynamic",
+        "module_name": "umbrella_picker",
+        "packaging": "framework",
+        "product_name": "umbrella_picker.framework",
+        "should_build": true,
+        "static_framework": false,
+        "swift_versions": [],
+        "uses_swift": false
+      },
+      "build_settings": {
+        "*": {
+          "CLANG_ENABLE_OBJC_WEAK": "NO",
+          "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
+          "CODE_SIGN_IDENTITY[sdk=appletvos*]": "",
+          "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "",
+          "CODE_SIGN_IDENTITY[sdk=watchos*]": "",
+          "CURRENT_PROJECT_VERSION": "1",
+          "DEFINES_MODULE": "YES",
+          "DYLIB_COMPATIBILITY_VERSION": "1",
+          "DYLIB_CURRENT_VERSION": "1",
+          "DYLIB_INSTALL_NAME_BASE": "@rpath",
+          "ENABLE_BITCODE": "NO",
+          "ENABLE_MODULE_VERIFIER": "NO",
+          "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+          "EXCLUDED_ARCHS[sdk=iphoneos*]": "$(inherited) armv7",
+          "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "$(inherited) i386",
+          "GCC_PREFIX_HEADER": "Target Support Files/umbrella_picker/umbrella_picker-prefix.pch",
+          "GENERATE_INFOPLIST_FILE": "NO",
+          "INFOPLIST_FILE": "Target Support Files/umbrella_picker/umbrella_picker-Info.plist",
+          "INSTALL_PATH": "$(LOCAL_LIBRARY_DIR)/Frameworks",
+          "IPHONEOS_DEPLOYMENT_TARGET": "15.0",
+          "LD_RUNPATH_SEARCH_PATHS": [
+            "$(inherited)",
+            "@executable_path/Frameworks",
+            "@loader_path/Frameworks"
+          ],
+          "MODULEMAP_FILE": "Target Support Files/umbrella_picker/umbrella_picker.modulemap",
+          "OTHER_LDFLAGS": [
+            "$(inherited)",
+            "-framework",
+            "Flutter"
+          ],
+          "PRODUCT_MODULE_NAME": "umbrella_picker",
+          "PRODUCT_NAME": "umbrella_picker",
+          "SDKROOT": "iphoneos",
+          "SKIP_INSTALL": "YES",
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) ",
+          "SWIFT_INSTALL_OBJC_HEADER": "YES",
+          "SWIFT_VERSION": "5.0",
+          "TARGETED_DEVICE_FAMILY": "1,2",
+          "VALID_ARCHS[sdk=iphonesimulator*]": "$(ARCHS_STANDARD)",
+          "VERSIONING_SYSTEM": "apple-generic",
+          "VERSION_INFO_PREFIX": ""
+        },
+        "Debug": {
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-arm64\"",
+            "$(inherited)"
+          ],
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-arm64_x86_64-simulator\"",
+            "$(inherited)"
+          ],
+          "ONLY_ACTIVE_ARCH": "NO"
+        },
+        "Profile": {
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64\"",
+            "$(inherited)"
+          ],
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64_x86_64-simulator\"",
+            "$(inherited)"
+          ],
+          "VALIDATE_PRODUCT": "YES"
+        },
+        "Release": {
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64\"",
+            "$(inherited)"
+          ],
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64_x86_64-simulator\"",
+            "$(inherited)"
+          ],
+          "VALIDATE_PRODUCT": "YES"
+        }
+      },
+      "checksum": "295047e3a76685d284939de8f0706e4b6cc71194",
+      "compiler_flags": [],
+      "compiler_flags_by_file": {},
+      "dependencies": [
+        "Flutter"
+      ],
+      "features": {
+        "app_specs": [],
+        "deprecated": false,
+        "info_plist": false,
+        "on_demand_resources": false,
+        "prepare_command": null,
+        "script_phases": [],
+        "subspec_count": 0,
+        "test_specs": []
+      },
+      "flags": {
+        "pod": {},
+        "target": {},
+        "user": {}
+      },
+      "frameworks": [],
+      "generated_info_plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleDevelopmentRegion</key>\n  <string>${PODS_DEVELOPMENT_LANGUAGE}</string>\n  <key>CFBundleExecutable</key>\n  <string>${EXECUTABLE_NAME}</string>\n  <key>CFBundleIdentifier</key>\n  <string>${PRODUCT_BUNDLE_IDENTIFIER}</string>\n  <key>CFBundleInfoDictionaryVersion</key>\n  <string>6.0</string>\n  <key>CFBundleName</key>\n  <string>${PRODUCT_NAME}</string>\n  <key>CFBundlePackageType</key>\n  <string>FMWK</string>\n  <key>CFBundleShortVersionString</key>\n  <string>0.0.1</string>\n  <key>CFBundleSignature</key>\n  <string>????</string>\n  <key>CFBundleVersion</key>\n  <string>${CURRENT_PROJECT_VERSION}</string>\n  <key>NSPrincipalClass</key>\n  <string></string>\n</dict>\n</plist>\n",
+      "generated_module_map": "framework module umbrella_picker {\n  umbrella header \"umbrella_picker-umbrella.h\"\n\n  export *\n  module * { export * }\n}\n",
+      "generated_prefix_header": "#ifdef __OBJC__\n#import <UIKit/UIKit.h>\n#else\n#ifndef FOUNDATION_EXPORT\n#if defined(__cplusplus)\n#define FOUNDATION_EXPORT extern \"C\"\n#else\n#define FOUNDATION_EXPORT extern\n#endif\n#endif\n#endif\n\n",
+      "headers": {
+        "all": [
+          "umbrella_picker/Sources/umbrella_picker/include/umbrella_picker-umbrella.h",
+          "umbrella_picker/Sources/umbrella_picker/include/umbrella_picker/UmbrellaPickerPlugin.h"
+        ],
+        "mapped": {
+          "umbrella_picker/UmbrellaPickerPlugin.h": "umbrella_picker/Sources/umbrella_picker/include/umbrella_picker/UmbrellaPickerPlugin.h",
+          "umbrella_picker/umbrella_picker-umbrella.h": "umbrella_picker/Sources/umbrella_picker/include/umbrella_picker-umbrella.h"
+        },
+        "private": [],
+        "project": [],
+        "public": {
+          "umbrella_picker/UmbrellaPickerPlugin.h": "umbrella_picker/Sources/umbrella_picker/include/umbrella_picker/UmbrellaPickerPlugin.h",
+          "umbrella_picker/umbrella_picker-umbrella.h": "umbrella_picker/Sources/umbrella_picker/include/umbrella_picker-umbrella.h"
+        }
+      },
+      "libraries": [],
+      "module_map": "umbrella_picker/Sources/umbrella_picker/include/umbrella_picker.modulemap",
+      "non_arc_sources": [],
+      "platform": {
+        "deployment_target": "15.0",
+        "name": "ios"
+      },
+      "pod_target_xcconfig": {},
+      "privacy_manifests": [],
+      "requires_arc": [
+        true
+      ],
+      "resource_bundles": {},
+      "resources": [],
+      "source": {
+        "path": "app:plugins/umbrella_picker/ios"
+      },
+      "sources": [
+        "umbrella_picker/Sources/umbrella_picker/UmbrellaPickerPlugin.m"
+      ],
+      "specs": [
+        "umbrella_picker"
+      ],
+      "subspecs": {
+        "all": [],
+        "default": []
+      },
+      "user_target_xcconfig": {},
+      "vendored": {
+        "dynamic_frameworks": [],
+        "dynamic_libraries": [],
+        "static_frameworks": [],
+        "static_libraries": [],
+        "xcframeworks": []
+      },
+      "version": "0.0.1",
+      "weak_frameworks": [],
+      "xcconfig": {
+        "*": {
+          "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
+          "CONFIGURATION_BUILD_DIR": "${PODS_CONFIGURATION_BUILD_DIR}/umbrella_picker",
+          "GCC_PREPROCESSOR_DEFINITIONS": "$(inherited) COCOAPODS=1",
+          "PODS_BUILD_DIR": "${BUILD_DIR}",
+          "PODS_CONFIGURATION_BUILD_DIR": "${PODS_BUILD_DIR}/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)",
+          "PODS_DEVELOPMENT_LANGUAGE": "${DEVELOPMENT_LANGUAGE}",
+          "PODS_ROOT": "${SRCROOT}",
+          "PODS_TARGET_SRCROOT": "${PODS_ROOT}/../.symlinks/plugins/umbrella_picker/ios",
+          "PODS_XCFRAMEWORKS_BUILD_DIR": "$(PODS_CONFIGURATION_BUILD_DIR)/XCFrameworkIntermediates",
+          "PRODUCT_BUNDLE_IDENTIFIER": "org.cocoapods.${PRODUCT_NAME:rfc1034identifier}",
+          "SKIP_INSTALL": "YES",
+          "USE_RECURSIVE_SCRIPT_INPUTS_IN_SCRIPT_PHASES": "YES"
+        }
+      }
+    },
     "url_launcher_ios": {
       "build": {
         "defines_module": true,
@@ -1157,6 +1345,11 @@
     },
     "path_greeter": {
       "dir": "app:plugins/path_greeter",
+      "source": "path",
+      "version": "0.0.1"
+    },
+    "umbrella_picker": {
+      "dir": "app:plugins/umbrella_picker",
       "source": "path",
       "version": "0.0.1"
     },

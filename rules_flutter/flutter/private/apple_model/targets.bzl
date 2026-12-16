@@ -209,12 +209,13 @@ def pod_library(name, pod, model, store, visibility = None):
         private.append("gen/%s-prefix.h" % name)
         clang_copts.extend(["-include", "%s/gen/%s-prefix.h" % (here, name)])
 
-    # The module of a pod without Swift is defined once: by the pod's own module map, or by the one
-    # CocoaPods generated, which the repository rule put beside the public headers. Swift dependents
-    # get that file by name, Objective-C dependents find it on the include path.
-    module_map = root + "/" + pod["module_map"] if pod.get("module_map") else None
-    if not module_map:
-        module_map = store.module_map[0] if store.module_map else None
+    # The module of a pod without Swift is defined once: by the module map the store put beside the
+    # public headers (CocoaPods' generated one, or the pod's own `framework module` without the
+    # word), or else by the pod's own as it is. Swift dependents get that file by name, Objective-C
+    # dependents find it on the include path.
+    module_map = store.module_map[0] if store.module_map else None
+    if not module_map and pod.get("module_map"):
+        module_map = root + "/" + pod["module_map"]
 
     mixed = bool(swift_srcs) and bool(clang_srcs or non_arc_srcs or public)
     if mixed and flags.has_cxx and (flags.cxx or flags.c_std):

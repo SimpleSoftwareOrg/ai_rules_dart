@@ -62,6 +62,12 @@ default, and one is there only with a model:
 - **One library per pod**, named as the pod, in the hub: `@apple_model//:FirebaseCore`. Swift,
   Objective-C and both in one module; resource bundles with their privacy manifests; binary
   frameworks by the linkage CocoaPods read from them. The engine is the pod `Flutter`.
+- **A pod's module as its framework has it.** Other pods and the runner import a pod without Swift
+  through the module map CocoaPods generated, or through the pod's own (`module_map` of the podspec).
+  A pod's own `framework module` (file_picker, image_picker_ios) names headers that Xcode finds in
+  the framework's `Headers`: the build puts the map beside the pod's public headers without the word
+  `framework`, as CocoaPods writes it for a library, so those headers are found the same way. A map
+  that names a header the pod does not make public fails the build and names the pod.
 - **CocoaPods' own linkage in debug.** A pod CocoaPods links dynamically is a framework in the
   app's `Frameworks/` (`@apple_model//:AppAuth.framework`); a pod that declares `static_framework`
   (most plugins) is in the app binary. Profile and release link every pod into the app binary (see
