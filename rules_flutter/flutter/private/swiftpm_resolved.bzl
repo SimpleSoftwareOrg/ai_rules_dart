@@ -820,6 +820,14 @@ pub_spoke_swiftpm_own_attr = attr.string(
     default = "",
 )
 
+pub_spoke_has_swiftpm_model_attr = attr.bool(
+    doc = "Whether the `flutter.pub` hub sets `swiftpm_model`. Used to emit a missing-model " +
+          "notice when an iOS `Package.swift` plugin has no `swiftpm_model`, and to fail " +
+          "analysis when a pods-only plugin with pod dependencies is built under `swiftpm_model` " +
+          "without `apple_model`.",
+    default = False,
+)
+
 def pub_spoke_swiftpm_rule_attrs(attrs):
     """Add the SwiftPM file labels every pub-spoke repository rule declares.
 
@@ -831,13 +839,15 @@ def pub_spoke_swiftpm_rule_attrs(attrs):
 
     Returns:
         The same dict with `package_resolved`, `package_sha256`,
-        `ios_native_deps`, `plugin_native_deps` and `swiftpm_own` added.
+        `ios_native_deps`, `plugin_native_deps`, `swiftpm_own` and
+        `has_swiftpm_model` added.
     """
     attrs["package_resolved"] = pub_spoke_package_resolved_attr
     attrs["package_sha256"] = pub_spoke_package_sha256_attr
     attrs["ios_native_deps"] = pub_spoke_ios_native_deps_attr
     attrs["plugin_native_deps"] = pub_spoke_plugin_native_deps_attr
     attrs["swiftpm_own"] = pub_spoke_swiftpm_own_attr
+    attrs["has_swiftpm_model"] = pub_spoke_has_swiftpm_model_attr
     return attrs
 
 def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_name = ""):
@@ -878,6 +888,8 @@ def pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = False, plugin_nam
     }
     if include_native_deps:
         out["ios_native_deps"] = ("@%s//:ios_native_deps.json" % hub_name) if hub_name else None
+    if include_ios_native_deps:
+        out["has_swiftpm_model"] = bool(getattr(pub_tag, "swiftpm_model", None))
     if include_plugin:
         out["plugin_deps"] = (
             pub_tag.ios_plugin_deps.get(plugin_name) if hasattr(pub_tag, "ios_plugin_deps") and plugin_name else None

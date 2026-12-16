@@ -26,6 +26,7 @@ load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterDataAssetInfo"
 load("//flutter/private:common.bzl", "collect_native_libs")
 load("//flutter/private:flutter_desktop_plugin_info.bzl", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
 load("//flutter/private:flutter_info.bzl", "LINK_HOOK_ATTR", "flutter_asset_channels", "flutter_info", "flutter_info_forward_aspect", "flutter_native_channels", "flutter_plugin_libraries")
+load("//flutter/private:flutter_ios_swiftpm_notice.bzl", "FlutterIosSwiftpmNoticeInfo")
 load("//flutter/private:flutter_library.bzl", "SKY_ENGINE_ATTR", "flutter_analyzable_info")
 load("//flutter/private:flutter_pubspec.bzl", "FLUTTER_PLUGIN_PLATFORMS")
 
@@ -221,6 +222,7 @@ def _collect_extra_apple_libraries(libs, platform, package_name, attr_name):
     entries = []
     for lib in libs:
         info = lib[FlutterApplePluginInfo] if FlutterApplePluginInfo in lib else None
+        notice = lib[FlutterIosSwiftpmNoticeInfo] if FlutterIosSwiftpmNoticeInfo in lib else None
         if attr_name == "apple_libs":
             if info == None:
                 fail(
@@ -259,6 +261,7 @@ def _collect_extra_apple_libraries(libs, platform, package_name, attr_name):
             # which the spoke's `flutter_apple_plugin_resources` target carries in `macos_libs`/`ios_libs`:
             # the aggregator hands them to the app, which bundles them.
             resource_info = lib[AppleResourceInfo] if AppleResourceInfo in lib else None,
+            swiftpm_notice = notice,
             package = package_name,
         ))
     return entries

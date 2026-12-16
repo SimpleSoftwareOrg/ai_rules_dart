@@ -97,6 +97,17 @@ class Pin {
         '(its plugins are pods: `bazel run //:apple_pin`)',
       );
     }
+    final List<String> skipped = [
+      for (final String name in pluginDirs.keys)
+        if (!plugins.containsKey(name)) name,
+    ]..sort();
+    if (skipped.isNotEmpty) {
+      log(
+        'skipped iOS plugins without Package.swift (CocoaPods-only): '
+        '${skipped.join(', ')}. If they have pod dependencies, pin them with '
+        'apple_model.pin(swiftpm_model = ...) and `bazel run //:apple_pin`',
+      );
+    }
     final String generated = app.generatedPackage;
     if (!File(p.join(generated, 'Package.swift')).existsSync()) {
       throw PinException(

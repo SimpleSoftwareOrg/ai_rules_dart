@@ -442,4 +442,26 @@ void main() {
       expect(plugin['version'], '2.3.4');
     },
   );
+
+  test(
+    'skips pods-only iOS plugins with a message naming apple_model and apple_pin',
+    () async {
+      final RunResult withPod = await f.run([]);
+      expect(withPod.code, 0, reason: withPod.err);
+      expect(withPod.err, contains('pod_plugin'));
+      expect(withPod.err, contains('apple_model.pin(swiftpm_model = ...)'));
+      expect(withPod.err, contains('bazel run //:apple_pin'));
+
+      final pluginsFile = File(p.join(f.app, '.flutter-plugins-dependencies'));
+      final decoded =
+          jsonDecode(pluginsFile.readAsStringSync()) as Map<String, Object?>;
+      ((decoded['plugins']! as Map)['ios']! as List).removeWhere(
+        (Object? e) => e is Map && e['name'] == 'pod_plugin',
+      );
+      pluginsFile.writeAsStringSync(jsonEncode(decoded));
+      final RunResult withoutPod = await f.run([]);
+      expect(withoutPod.code, 0, reason: withoutPod.err);
+      expect(withoutPod.err, isNot(contains('skipped iOS plugins')));
+    },
+  );
 }

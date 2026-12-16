@@ -210,12 +210,84 @@ def _handle_resource_bundles(rhs_tokens, raw_rhs, meta, privacy_manifests):
             return None
     return podspec_unsupported_field_error(meta.plugin, meta.path, meta.line, meta.attr, raw_rhs)
 
+def _parse_dependency_call(stmt_tokens):
+    """Parse `<recv>[.<scope>].dependency[(] <str> [, ...] [)]` from `stmt_tokens`, or `None`."""
+    m = len(stmt_tokens)
+    if m < 4 or stmt_tokens[0].kind != "word" or stmt_tokens[0].text in _STMT_SKIP_RECVS:
+        return None
+    if stmt_tokens[1].kind != "op" or stmt_tokens[1].text != "." or stmt_tokens[2].kind != "word":
+        return None
+    if stmt_tokens[2].text == "dependency":
+        scope = ""
+        args = stmt_tokens[3:]
+    elif (
+        m >= 6 and
+        stmt_tokens[3].kind == "op" and stmt_tokens[3].text == "." and
+        stmt_tokens[4].kind == "word" and stmt_tokens[4].text == "dependency"
+    ):
+        scope = stmt_tokens[2].text
+        args = stmt_tokens[5:]
+    else:
+        return None
+    if not args:
+        return None
+    if args[0].kind == "op" and args[0].text == "(":
+        depth = 0
+        close_idx = -1
+        for i in range(len(args)):
+            t = args[i]
+            if t.kind == "op" and t.text == "(":
+                depth += 1
+            elif t.kind == "op" and t.text == ")":
+                depth -= 1
+                if depth == 0:
+                    close_idx = i
+                    break
+        if close_idx < 2:
+            return None
+        trailing = args[close_idx + 1:]
+        if trailing and not (trailing[0].kind == "word" and trailing[0].text in ("if", "unless")):
+            return None
+        args = args[1:close_idx]
+    if not args:
+        return None
+    first = args[0]
+    if first.kind != "str" or first.interp or not first.text:
+        return None
+    if len(args) > 1 and not (
+        (args[1].kind == "op" and args[1].text == ",") or
+        (args[1].kind == "word" and args[1].text in ("if", "unless"))
+    ):
+        return None
+    return struct(scope = scope, name = first.text)
+
+def _podspec_stem(podspec_path):
+    """Basename of `podspec_path` without `.podspec`, for self-subspec filtering."""
+    base = podspec_path.rpartition("/")[2] if "/" in podspec_path else podspec_path
+    return base[:-len(".podspec")] if base.endswith(".podspec") else base
+
+def _filtered_pod_dependencies(raw_deps, pod_name):
+    """Drop Flutter engine pods and self-subspecs from `raw_deps`, preserving order."""
+    out = []
+    for dep in raw_deps:
+        if dep in ("Flutter", "FlutterMacOS"):
+            continue
+        if pod_name and (dep == pod_name or dep.startswith(pod_name + "/")):
+            continue
+        if dep not in out:
+            out.append(dep)
+    return out
+
 def _dispatch_statement_attr(assign, content, plugin, podspec_path, collected):
     """Dispatch a recognized podspec attribute assignment to its POD-12 handler; the refusal, or None."""
     attr = assign.attr
     raw_rhs = format_rhs_raw(content, assign.rhs)
     meta = struct(plugin = plugin, path = podspec_path, line = assign.line, attr = attr)
-    if attr in ("vendored_frameworks", "vendored_framework", "vendored_libraries", "vendored_library"):
+    if attr == "name" and not assign.scope:
+        parsed_name = parse_string_list_tokens(assign.rhs)
+        if parsed_name and len(parsed_name) == 1:
+            collected.pod_name["value"] = parsed_name[0]
+    elif attr in ("vendored_frameworks", "vendored_framework", "vendored_libraries", "vendored_library"):
         return podspec_unsupported_field_error(plugin, podspec_path, assign.line, attr, raw_rhs)
     elif attr in ("frameworks", "framework"):
         return _handle_link_field(assign.rhs, raw_rhs, meta, collected.frameworks, False)
@@ -270,22 +342,28 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
 
     Returns:
         `struct(frameworks, weak_frameworks, libraries, privacy_manifests,
-        defines, sdk_frameworks, weak_sdk_frameworks, sdk_dylibs, error)`;
+        defines, dependencies, sdk_frameworks, weak_sdk_frameworks,
+        sdk_dylibs, error)`;
         `defines` holds the static `GCC_PREPROCESSOR_DEFINITIONS` entries,
-        last wins. `error` is None, or the refusal of a podspec the reader
-        cannot translate, and then every list is empty.
+        last wins. `dependencies` holds external pod dependency names (not
+        `Flutter` / `FlutterMacOS` or self-subspecs). `error` is None, or the
+        refusal of a podspec the reader cannot translate, and then every list
+        is empty.
     """
     frameworks = []
     weak_frameworks = []
     libraries = []
     privacy_manifests = []
     defines = []
+    raw_dependencies = []
+    pod_name = {"value": _podspec_stem(podspec_path)}
     collected = struct(
         frameworks = frameworks,
         weak_frameworks = weak_frameworks,
         libraries = libraries,
         privacy_manifests = privacy_manifests,
         defines = defines,
+        pod_name = pod_name,
     )
     checked = checked_podspec_tokens(lex_podspec_checked(text), plugin, podspec_path)
     if checked.error:
@@ -314,7 +392,12 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
             continue
         assign = _parse_attr_assignment(item.tokens)
         if assign == None:
-            collected.defines.extend(xcconfig_merge_defines(item.tokens, platform))
+            dep_call = _parse_dependency_call(item.tokens)
+            if dep_call != None:
+                if _is_scope_active(dep_call.scope, platform):
+                    raw_dependencies.append(dep_call.name)
+            else:
+                collected.defines.extend(xcconfig_merge_defines(item.tokens, platform))
         elif _is_scope_active(assign.scope, platform):
             error = _dispatch_statement_attr(assign, text, plugin, podspec_path, collected)
             if error:
@@ -329,6 +412,7 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
         libraries = libraries,
         privacy_manifests = privacy_manifests,
         defines = dedupe_plugin_defines(defines),
+        dependencies = _filtered_pod_dependencies(raw_dependencies, pod_name["value"]),
         sdk_frameworks = frameworks,
         weak_sdk_frameworks = weak_frameworks,
         sdk_dylibs = libraries,
@@ -343,6 +427,7 @@ def _refused_podspec(error):
         libraries = [],
         privacy_manifests = [],
         defines = [],
+        dependencies = [],
         sdk_frameworks = [],
         weak_sdk_frameworks = [],
         sdk_dylibs = [],
@@ -566,6 +651,7 @@ def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin):
     libraries = []
     raw_manifests = []
     defines = []
+    dependencies = []
     for spec_path in spec_paths:
         spec_dir = spec_path[:spec_path.rfind("/")]
         parsed = read_plugin_podspec(ctx.read(spec_path), spec_path, plugin, platform)
@@ -575,6 +661,7 @@ def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin):
         _accumulate_unique(weak_frameworks, parsed.weak_frameworks)
         _accumulate_unique(libraries, parsed.libraries)
         _accumulate_unique(raw_manifests, parsed.privacy_manifests)
+        _accumulate_unique(dependencies, parsed.dependencies)
         defines.extend(parsed.defines)
         for rel_m in parsed.privacy_manifests:
             full_p = resolve_podspec_privacy_path(spec_dir, rel_m, plugin, spec_path)
@@ -586,6 +673,7 @@ def _read_platform_podspecs(ctx, plugin, platform, srcs, shared_darwin):
         libraries = libraries,
         privacy_manifests = raw_manifests,
         defines = dedupe_plugin_defines(defines),
+        dependencies = dependencies,
         sdk_frameworks = frameworks,
         weak_sdk_frameworks = weak_frameworks,
         sdk_dylibs = libraries,

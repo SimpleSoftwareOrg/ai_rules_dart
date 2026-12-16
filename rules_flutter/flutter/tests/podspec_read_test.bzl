@@ -147,6 +147,34 @@ Pod::Spec.new do |s|
 end
 """
 
+_DEPENDENCY_PODSPEC = """\
+Pod::Spec.new do |s|
+  s.name = 'google_maps_flutter_ios'
+  s.dependency 'Flutter'
+  s.dependency 'FlutterMacOS'
+  s.dependency 'google_maps_flutter_ios/Core'
+  s.dependency 'GoogleMaps', '>= 8.4', '< 11.0'
+  s.dependency("Google-Maps-iOS-Utils", "~> 5.0")
+  s.ios.dependency 'IosOnlyPod',
+                   '~> 1.0'
+  s.osx.dependency 'MacOnlyPod'
+  s.dependency 'ConditionalPod' if ENV['COND']
+  s.dependency('ParenCondPod') if cond('x')
+  s.dependency('ParenUnlessPod', '~> 2.0') unless ENV['SKIP']
+  s.dependency "#{s.name}/DynamicSubspec"
+  s.subspec 'Maps' do |ss|
+    ss.dependency 'SubspecPod'
+    ss.dependency 'GoogleMaps'
+  end
+  s.test_spec 'Tests' do |ts|
+    ts.dependency 'OCMock'
+  end
+  s.ios.app_spec 'App' do |aspect|
+    aspect.dependency 'AppSpecPod'
+  end
+end
+"""
+
 def _make_mock_repo_ctx(files, dirs = None):
     """Build a mock repository `ctx` supporting both `readdir` and file-map lookups."""
     dirs_map = dirs if dirs != None else {}
@@ -385,6 +413,37 @@ def _error_message_wording_test_impl(ctx):
     return unittest.end(env)
 
 _error_message_wording_test = unittest.make(_error_message_wording_test_impl)
+
+def _pod_dependencies_test_impl(ctx):
+    """Verify `s.dependency` extraction: platform scoping, subspecs, parens, Flutter/self filtering."""
+    env = unittest.begin(ctx)
+    ios_res = read_plugin_podspec(_DEPENDENCY_PODSPEC, "ios/google_maps_flutter_ios.podspec", "google_maps_flutter_ios", "ios")
+    asserts.equals(env, None, ios_res.error)
+    asserts.equals(
+        env,
+        ["GoogleMaps", "Google-Maps-iOS-Utils", "IosOnlyPod", "ConditionalPod", "ParenCondPod", "ParenUnlessPod", "SubspecPod"],
+        ios_res.dependencies,
+    )
+
+    macos_res = read_plugin_podspec(_DEPENDENCY_PODSPEC, "macos/google_maps_flutter_ios.podspec", "google_maps_flutter_ios", "macos")
+    asserts.equals(env, None, macos_res.error)
+    asserts.equals(
+        env,
+        ["GoogleMaps", "Google-Maps-iOS-Utils", "MacOnlyPod", "ConditionalPod", "ParenCondPod", "ParenUnlessPod", "SubspecPod"],
+        macos_res.dependencies,
+    )
+
+    flutter_only = read_plugin_podspec(
+        "Pod::Spec.new do |s|\n  s.name = 'plain_plugin'\n  s.dependency 'Flutter'\nend\n",
+        "ios/plain_plugin.podspec",
+        "plain_plugin",
+        "ios",
+    )
+    asserts.equals(env, None, flutter_only.error)
+    asserts.equals(env, [], flutter_only.dependencies)
+    return unittest.end(env)
+
+_pod_dependencies_test = unittest.make(_pod_dependencies_test_impl)
 
 def _plugin_macro_surface_test_impl(ctx):
     """Verify pure-Swift and ObjC SDK `linkopts` on `flutter_apple_plugin_library`."""
@@ -726,6 +785,7 @@ def podspec_read_test_suite(name):
         _legacy_privacy_and_darwin_discovery_test,
         _refusal_is_per_platform_test,
         _error_message_wording_test,
+        _pod_dependencies_test,
     )
     native.test_suite(
         name = name,
