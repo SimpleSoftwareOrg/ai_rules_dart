@@ -31,6 +31,7 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:rules_dart_worker/worker_protocol.dart';
 import 'package:rules_dart_worker/worker_tool_fs.dart';
 
+import 'format_options.dart';
 import 'private_home.dart';
 import 'project_layout.dart';
 
@@ -228,6 +229,9 @@ Future<int> runFormatRequest(
   required StringSink outSink,
   required StringSink errSink,
 }) async {
+  if (args.isNotEmpty && args.first == '--format-options') {
+    return runFormatOptions(args.sublist(1), errSink: errSink);
+  }
   // The project may be named by a layout manifest: built here, before
   // anything reads it, and removed afterwards.
   final ({List<String> args, String? project}) laidOut;

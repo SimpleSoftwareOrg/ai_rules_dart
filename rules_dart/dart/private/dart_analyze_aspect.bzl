@@ -132,6 +132,11 @@ DartAnalysisConfigInfo = provider(
     doc = "Every `analysis_options.yaml` in a repository, for the `dart_analyze` aspect and `dart_format`.",
     fields = {
         "options_files": "list[File]: every listed `analysis_options.yaml`, staged at its workspace path.",
+        "format_options_files": (
+            "list[File] | None: stand-in files holding only the formatter keys " +
+            "of each entry in `options_files`, in the same order, or `None` " +
+            "when no exec toolchain is registered."
+        ),
         "packages": "list[DartPackageInfo]: packages the listed files `include:` by `package:` URI.",
         "files": "list[File]: those packages' sources and resources, staged for resolution only.",
         "baseline": (
@@ -158,6 +163,49 @@ DartFixOutputsInfo = provider(
         "manifest": "File: JSON naming the fixed files and any discarded changes.",
     },
 )
+
+def _extract_format_options(ctx, options_files):
+    """Declares `DartFormatOptions` writing formatter stand-ins for `options_files`."""
+    toolchain = ctx.toolchains[_TOOLCHAIN]
+    if toolchain == None:
+        return None
+    if not options_files:
+        return []
+    dart_sdk_info = toolchain.dart_sdk_info
+    mismatch = kernel_sdk_mismatch_error(
+        ctx.label,
+        "_format_tool",
+        ctx.attr._format_tool,
+        dart_sdk_info.version,
+    )
+    if mismatch != None:
+        fail(mismatch)
+    stand_ins = [
+        ctx.actions.declare_file(ctx.label.name + ".format_options/" + f.short_path)
+        for f in options_files
+    ]
+    args = ctx.actions.args()
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    args.add("--format-options")
+    for i, orig in enumerate(options_files):
+        args.add(orig)
+        args.add(stand_ins[i])
+    ctx.actions.run(
+        executable = dart_sdk_info.dart,
+        arguments = [ctx.executable._format_tool.path, args],
+        inputs = depset(direct = [ctx.executable._format_tool] + options_files),
+        tools = depset(
+            direct = [ctx.executable._format_tool, dart_sdk_info.dart],
+            transitive = [dart_sdk_info.runtime_files],
+        ),
+        outputs = stand_ins,
+        mnemonic = "DartFormatOptions",
+        progress_message = "Extracting Dart format options for %s" % ctx.label,
+        env = writable_home_env(dart_sdk_info.dart, stand_ins[0]),
+        toolchain = _TOOLCHAIN,
+    )
+    return stand_ins
 
 def _dart_analysis_config_impl(ctx):
     """Validates and collects a repository's options files and optional baseline."""
@@ -194,9 +242,11 @@ def _dart_analysis_config_impl(ctx):
         packages.extend(opts.packages)
         files.extend(opts.transitive_srcs.to_list() + opts.transitive_resources.to_list())
 
+    format_options_files = _extract_format_options(ctx, options_files)
     validated = validate_config_baseline(ctx)
     info = DartAnalysisConfigInfo(
         options_files = options_files,
+        format_options_files = format_options_files,
         packages = packages,
         files = files,
         baseline = ctx.file.baseline,
@@ -207,7 +257,6 @@ def _dart_analysis_config_impl(ctx):
         return [DefaultInfo(files = depset([validated])), info]
     return [info]
 
-# rule_test_coverage: no-actions
 dart_analysis_config = rule(
     implementation = _dart_analysis_config_impl,
     attrs = {
@@ -253,6 +302,16 @@ dart_analysis_config = rule(
                 "to `//dart/private/tools:baseline_slice`."
             ),
             default = "//dart/private/tools:baseline_slice",
+            executable = True,
+            cfg = "exec",
+        ),
+        "_format_tool": attr.label(
+            doc = (
+                "Executable extracting formatter options from " +
+                "`analysis_options.yaml` files. Defaults to " +
+                "`//dart/private/tools:format_runner`."
+            ),
+            default = "//dart/private/tools:format_runner",
             executable = True,
             cfg = "exec",
         ),
@@ -640,8 +699,8 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
         toolchain version and analysis config.
 
     Returns:
-      The tuple `(output, summary_mode, summary_staged)`: a depset holding the analysis output,
-      whether summary mode ran, and the summary-mode project layout, or `None` in source mode.
+      The tuple `(output, summary_mode)`: a depset holding the analysis output,
+      and whether summary mode ran.
     """
 
     # The SDK check is the analyzing toolchain's own: the same one the
@@ -670,7 +729,7 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
                 baseline,
                 ignore_plugins = ignore_plugins,
                 fatal_plugins = fatal_plugins,
-            )]), False, None
+            )]), False
         return depset([_analyze(
             ctx,
             srcs.name,
@@ -680,7 +739,7 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
             baseline,
             ignore_plugins = ignore_plugins,
             fatal_plugins = fatal_plugins,
-        )]), False, None
+        )]), False
 
     # Only the target's own files are staged: its dependencies come from
     # their summaries, so no closure is read and no closure edit reaches
@@ -711,9 +770,9 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
         baseline,
         ignore_plugins = ignore_plugins,
         fatal_plugins = fatal_plugins,
-    )]), True, summary_staged
+    )]), True
 
-def _analyze_format_checks(ctx, info, srcs, opts, summary_staged):
+def _analyze_format_checks(ctx, info, srcs, opts):
     """Runs one format check per language version.
 
     Args:
@@ -724,25 +783,22 @@ def _analyze_format_checks(ctx, info, srcs, opts, summary_staged):
         ignored).
       opts: `struct(sdk_version, config, ...)`: the toolchain version and
         analysis config (extra fields ignored).
-      summary_staged: The summary-mode project layout, or None.
 
     Returns:
       The list of format-check outputs, one per language version, sorted by version.
     """
     by_version = _format_language_versions(info, srcs.own_paths)
-    if summary_staged != None and not srcs.generated:
-        format_staged = summary_staged
-    else:
-        format_staged = project_layout(
-            ctx,
-            opts.config,
-            [],
-            [srcs.own.values()],
-            srcs.own.values(),
-            srcs.name + ".format",
-            opts.sdk_version,
-            all_packages_named = False,
-        )
+    format_staged = project_layout(
+        ctx,
+        opts.config,
+        [],
+        [srcs.own.values()],
+        srcs.own.values(),
+        srcs.name + ".format",
+        opts.sdk_version,
+        all_packages_named = False,
+        format_options = True,
+    )
     return [
         _format(
             ctx,
@@ -902,7 +958,6 @@ def _dart_analyze_aspect_impl(target, ctx):
     tags = getattr(ctx.rule.attr, "tags", [])
     groups = {}
     summary_mode = False
-    summary_staged = None
 
     # The values the analyze and format branches read travel together, so they
     # are structs built once here and passed down, rather than a parameter
@@ -927,7 +982,7 @@ def _dart_analyze_aspect_impl(target, ctx):
         config = config,
     )
     if NO_ANALYZE_TAG not in tags:
-        groups["dart_analyze"], summary_mode, summary_staged = _analyze_summary_or_source(
+        groups["dart_analyze"], summary_mode = _analyze_summary_or_source(
             ctx,
             info,
             analyze_srcs,
@@ -940,7 +995,6 @@ def _dart_analyze_aspect_impl(target, ctx):
             info,
             analyze_srcs,
             analyze_opts,
-            summary_staged,
         )
         groups["dart_format"] = depset([c.stamp for c in format_checks])
 

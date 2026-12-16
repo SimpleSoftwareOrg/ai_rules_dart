@@ -127,18 +127,53 @@ def _layout_options_records(writer):
         if line.startswith("options\t")
     ])
 
+def _expected_format_inputs(config_name, expected):
+    prefix = "%s/%s.format_options/" % (_FIXTURE_ROOT, config_name)
+    return sorted([prefix + p for p in expected])
+
+def _normalize_format_input(path, config_name):
+    prefix = "%s/%s.format_options/" % (_FIXTURE_ROOT, config_name)
+    return path.removeprefix(prefix)
+
 def _staged_options_test_impl(env, target):
-    """Asserts only governing options files enter action inputs and `.layout` manifests."""
+    """Asserts only governing options enter inputs and manifests (`DartFormat` uses stand-ins)."""
     expected = sorted(env.ctx.attr.expected_options)
+    expected_format = _expected_format_inputs(env.ctx.attr.config_name, expected)
     actions = target.actions
     for mnemonic in ["DartAnalyze", "DartFormat", "DartFix"]:
         action = _action_by_mnemonic(env, actions, mnemonic)
         if action == None:
             continue
-        env.expect.that_collection(_options_inputs(action)).contains_exactly(expected)
+        expected_inputs = expected_format if mnemonic == "DartFormat" else expected
+        env.expect.that_collection(_options_inputs(action)).contains_exactly(expected_inputs)
         writer = _layout_writer(env, actions, action)
         if writer != None:
             env.expect.that_collection(_layout_options_records(writer)).contains_exactly(expected)
+
+def _format_layout_isolated_test_impl(env, target):
+    """Asserts `DartFormat` stages stand-ins in its own `.format.layout`, separate from `DartAnalyze`."""
+    analyze = _action_by_mnemonic(env, target.actions, "DartAnalyze")
+    format_action = _action_by_mnemonic(env, target.actions, "DartFormat")
+    if analyze == None or format_action == None:
+        return
+    analyze_layouts = [f.basename for f in analyze.inputs.to_list() if f.basename.endswith(".layout")]
+    format_layouts = [f.basename for f in format_action.inputs.to_list() if f.basename.endswith(".layout")]
+    env.expect.that_collection(format_layouts).contains_exactly(["pkg_a.dart_analyze.format.layout"])
+    for layout in format_layouts:
+        env.expect.that_collection(analyze_layouts).not_contains(layout)
+    for opt in _options_inputs(format_action):
+        env.expect.that_str(opt).contains(".format_options/")
+    for opt in _options_inputs(analyze):
+        env.expect.that_bool(".format_options/" in opt, expr = opt).equals(False)
+
+def _normalize_format_layout_line(line, config_name):
+    marker = "/%s/%s.format_options/" % (_FIXTURE_ROOT, config_name)
+    if marker not in line:
+        return line
+    parts = line.split("\t")
+    if len(parts) > 1 and marker in parts[1]:
+        parts[1] = "<STANDIN>/" + parts[1].partition(marker)[2]
+    return "\t".join(parts)
 
 def _sibling_invariance_test_impl(env, target):
     """Asserts `DartAnalyze`, `DartFormat`, and `DartFix` inputs are invariant to sibling options."""
@@ -148,19 +183,23 @@ def _sibling_invariance_test_impl(env, target):
         right = _action_by_mnemonic(env, pair.right_actions, mnemonic)
         if left == None or right == None:
             continue
-        left_paths = sorted([f.short_path for f in left.inputs.to_list()])
-        right_paths = sorted([f.short_path for f in right.inputs.to_list()])
+        if mnemonic == "DartFormat":
+            left_paths = sorted([_normalize_format_input(f.short_path, "config_with_sibling") for f in left.inputs.to_list()])
+            right_paths = sorted([_normalize_format_input(f.short_path, "config_without_sibling") for f in right.inputs.to_list()])
+        else:
+            left_paths = sorted([f.short_path for f in left.inputs.to_list()])
+            right_paths = sorted([f.short_path for f in right.inputs.to_list()])
         env.expect.that_collection(left_paths).contains_exactly(right_paths).in_order()
         left_writer = _layout_writer(env, pair.left_actions, left)
         right_writer = _layout_writer(env, pair.right_actions, right)
         if left_writer != None and right_writer != None:
             left_lines = [
-                line
+                _normalize_format_layout_line(line, "config_with_sibling") if mnemonic == "DartFormat" else line
                 for line in _layout_lines(left_writer)
                 if not line.startswith("origin\tthe analysis config ")
             ]
             right_lines = [
-                line
+                _normalize_format_layout_line(line, "config_without_sibling") if mnemonic == "DartFormat" else line
                 for line in _layout_lines(right_writer)
                 if not line.startswith("origin\tthe analysis config ")
             ]
@@ -183,14 +222,30 @@ def options_staging_test_suite(name):
             name = "%s_pkg_a_%s_test" % (name, mode_suffix),
             attr_values = {
                 "size": "small",
+                "config_name": "config_with_sibling",
                 "expected_options": expected_pkg_a,
             },
-            attrs = {"expected_options": attr.string_list(mandatory = True)},
+            attrs = {
+                "config_name": attr.string(mandatory = True),
+                "expected_options": attr.string_list(mandatory = True),
+            },
             config_settings = {
                 _CONFIG_FLAG: Label("//" + _FIXTURE_ROOT + ":config_with_sibling"),
                 SUMMARIES_FLAG: summaries,
             },
             impl = _staged_options_test_impl,
+            target = "//" + _FIXTURE_ROOT + "/pkg_a",
+            testing_aspect = _TESTING_ASPECT,
+        )
+
+        analysis_test(
+            name = "%s_format_standins_%s_test" % (name, mode_suffix),
+            attr_values = {"size": "small"},
+            config_settings = {
+                _CONFIG_FLAG: Label("//" + _FIXTURE_ROOT + ":config_with_sibling"),
+                SUMMARIES_FLAG: summaries,
+            },
+            impl = _format_layout_isolated_test_impl,
             target = "//" + _FIXTURE_ROOT + "/pkg_a",
             testing_aspect = _TESTING_ASPECT,
         )
@@ -217,11 +272,15 @@ def options_staging_test_suite(name):
         name = name + "_pkg_a_sub_test",
         attr_values = {
             "size": "small",
+            "config_name": "config_with_sibling",
             "expected_options": expected_pkg_a + [
                 _FIXTURE_ROOT + "/pkg_a/lib/sub/analysis_options.yaml",
             ],
         },
-        attrs = {"expected_options": attr.string_list(mandatory = True)},
+        attrs = {
+            "config_name": attr.string(mandatory = True),
+            "expected_options": attr.string_list(mandatory = True),
+        },
         config_settings = {
             _CONFIG_FLAG: Label("//" + _FIXTURE_ROOT + ":config_with_sibling"),
             SUMMARIES_FLAG: True,
@@ -236,12 +295,16 @@ def options_staging_test_suite(name):
         name = name + "_sibling_include_excluded_test",
         attr_values = {
             "size": "small",
+            "config_name": "config_sibling_include",
             "expected_options": [
                 _FIXTURE_ROOT + "/analysis_options.yaml",
                 _FIXTURE_ROOT + "/pkg_sibling_inc/analysis_options.yaml",
             ],
         },
-        attrs = {"expected_options": attr.string_list(mandatory = True)},
+        attrs = {
+            "config_name": attr.string(mandatory = True),
+            "expected_options": attr.string_list(mandatory = True),
+        },
         config_settings = {
             _CONFIG_FLAG: Label("//" + _FIXTURE_ROOT + ":config_sibling_include"),
             SUMMARIES_FLAG: True,

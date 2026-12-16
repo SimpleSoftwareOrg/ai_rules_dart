@@ -635,6 +635,7 @@ dart_test(
 dart_binary(
     name = "format_runner",
     srcs = [
+        "format_options.dart",
         "private_home.dart",
         "project_layout.dart",
     ],
@@ -650,6 +651,7 @@ dart_binary(
         "@ext_pub_deps//:package_config",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:yaml",
     ],
 )
 
@@ -1355,6 +1357,7 @@ dart_test(
     name = "format_runner_test",
     size = "small",
     srcs = [
+        "format_options.dart",
         "format_runner.dart",
         "private_home.dart",
         "project_layout.dart",
@@ -1388,6 +1391,7 @@ dart_test(
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:pub_semver",
         "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
     ],
 )
 

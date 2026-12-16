@@ -19,6 +19,7 @@ visibility(["//dart/..."])
 
 _ATTRS = {
     "options_files": short_paths,
+    "format_options_files": short_paths,
     "packages": package_names,
     "files": short_paths,
     "baseline": short_path_subject,
@@ -26,32 +27,46 @@ _ATTRS = {
     "fatal_plugins": subjects.bool,
 }
 
-def _expect_collected(env, target, baseline, ignore_plugins = False, fatal_plugins = False):
-    """Asserts the options, packages, baseline and plugin flags a config collected."""
+def _expect_collected(env, target, config_name, baseline, ignore_plugins = False, fatal_plugins = False):
+    """Asserts the options, packages, format stand-ins, baseline and plugin flags a config collected."""
     config = provider_of(env, target, DartAnalysisConfigInfo, "DartAnalysisConfigInfo", _ATTRS)
     config.options_files().contains_exactly(["dart/tests/direct_options/analysis_options.yaml"])
+    config.format_options_files().contains_exactly([
+        "dart/tests/%s.format_options/dart/tests/direct_options/analysis_options.yaml" % config_name,
+    ])
     config.packages().contains_exactly(["direct_ruleset"])
     config.files().contains_exactly(["dart/tests/lib/direct_model.dart"])
     config.baseline().equals(baseline)
     config.ignore_plugins().equals(ignore_plugins)
     config.fatal_plugins().equals(fatal_plugins)
+    action = action_of(env, target, "DartFormatOptions")
+    action.argv().contains_at_least(["--format-options"])
+    expect_inputs(action, ["dart/tests/direct_options/analysis_options.yaml", "*format_runner*"])
+    env.expect.that_depset_of_files(action.actual.outputs).contains_exactly([
+        "dart/tests/%s.format_options/dart/tests/direct_options/analysis_options.yaml" % config_name,
+    ])
 
 def _dart_analysis_config_test(env, target):
-    """Asserts a baseline-less `dart_analysis_config` publishes the collected options only."""
-    _expect_collected(env, target, "")
+    """Asserts a baseline-less `dart_analysis_config` publishes collected options and stand-ins."""
+    _expect_collected(env, target, "dart_analysis_config_direct_subject", "")
     env.expect.that_target(target).default_outputs().contains_exactly([])
 
 def _dart_analysis_config_ignore_plugins_test(env, target):
     """Asserts `ignore_plugins = True` is published on `DartAnalysisConfigInfo`."""
-    _expect_collected(env, target, "", ignore_plugins = True)
+    _expect_collected(env, target, "dart_analysis_config_direct_ignore_plugins_subject", "", ignore_plugins = True)
 
 def _dart_analysis_config_fatal_plugins_test(env, target):
     """Asserts `fatal_plugins = True` is published on `DartAnalysisConfigInfo`."""
-    _expect_collected(env, target, "", fatal_plugins = True)
+    _expect_collected(env, target, "dart_analysis_config_direct_fatal_plugins_subject", "", fatal_plugins = True)
 
 def _dart_analysis_config_baseline_test(env, target):
-    """Asserts the providers and the `DartBaselineValidate` action of a config with a baseline."""
-    _expect_collected(env, target, "dart/tests/direct_options/analysis_baseline.json")
+    """Asserts the providers and actions of a config with a baseline."""
+    _expect_collected(
+        env,
+        target,
+        "dart_analysis_config_direct_baseline_subject",
+        "dart/tests/direct_options/analysis_baseline.json",
+    )
     env.expect.that_target(target).default_outputs().contains_predicate(
         matching.file_basename_contains(".baseline.json"),
     )
@@ -59,6 +74,16 @@ def _dart_analysis_config_baseline_test(env, target):
     action.argv().contains_at_least(["--validate-only", "--config", "--baseline", "--out"])
     action.argv().contains_predicate(matching.str_endswith("direct_options/analysis_baseline.json"))
     expect_inputs(action, ["dart/tests/direct_options/analysis_baseline.json", "*baseline_slice*"])
+
+def _dart_analysis_config_empty_test(env, target):
+    """Asserts an empty `dart_analysis_config` emits no `DartFormatOptions` action."""
+    config = provider_of(env, target, DartAnalysisConfigInfo, "DartAnalysisConfigInfo", _ATTRS)
+    config.options_files().contains_exactly([])
+    config.format_options_files().contains_exactly([])
+    config.packages().contains_exactly([])
+    config.files().contains_exactly([])
+    config.baseline().equals("")
+    env.expect.that_collection([a.mnemonic for a in target.actions]).contains_exactly([])
 
 def dart_analysis_config_direct_test_suite(name):
     """Declares the direct tests of `dart_analysis_config`.
@@ -108,6 +133,10 @@ def dart_analysis_config_direct_test_suite(name):
         options = [":" + name + "_options"],
         tags = ["manual"],
     )
+    dart_analysis_config(
+        name = name + "_empty_subject",
+        tags = ["manual"],
+    )
     analysis_test(
         name = name + "_test",
         attr_values = {"size": "small"},
@@ -138,6 +167,12 @@ def dart_analysis_config_direct_test_suite(name):
         impl = _dart_analysis_config_baseline_test,
         target = ":" + name + "_baseline_subject",
     )
+    analysis_test(
+        name = name + "_empty_test",
+        attr_values = {"size": "small"},
+        impl = _dart_analysis_config_empty_test,
+        target = ":" + name + "_empty_subject",
+    )
     native.test_suite(
         name = name,
         tests = [
@@ -146,5 +181,6 @@ def dart_analysis_config_direct_test_suite(name):
             ":" + name + "_fatal_plugins_test",
             ":" + name + "_both_plugins_refused_test",
             ":" + name + "_baseline_test",
+            ":" + name + "_empty_test",
         ],
     )
