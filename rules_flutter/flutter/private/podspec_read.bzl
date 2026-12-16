@@ -120,12 +120,103 @@ def _is_scope_active(scope, platform):
         return platform == "macos"
     return False
 
+_KNOWN_PODSPEC_PLATFORMS = ("ios", "osx", "macos", "tvos", "watchos", "visionos")
+
 def _is_skipping(block_stack):
     """True when any active enclosing block on `block_stack` skips statements."""
     for entry in block_stack:
-        if entry.skip:
+        if entry["skip"]:
             return True
     return False
+
+def _is_subspec_header(header):
+    """True when `header` opens a `subspec` block (`<recv>[.<scope>].subspec ...`)."""
+    if (
+        len(header) >= 3 and
+        header[0].kind == "word" and
+        header[1].kind == "op" and header[1].text == "." and
+        header[2].kind == "word" and header[2].text == "subspec"
+    ):
+        return True
+    return (
+        len(header) >= 5 and
+        header[0].kind == "word" and
+        header[1].kind == "op" and header[1].text == "." and
+        header[2].kind == "word" and
+        header[3].kind == "op" and header[3].text == "." and
+        header[4].kind == "word" and header[4].text == "subspec"
+    )
+
+def _extract_platform_name(tok):
+    """Extract a CocoaPods platform name from `:sym` or `'str'` token, or `None`."""
+    if tok.kind == "other" and tok.text.startswith(":"):
+        name = tok.text[1:]
+        return name if name in _KNOWN_PODSPEC_PLATFORMS else None
+    if tok.kind == "str" and not tok.interp:
+        return tok.text if tok.text in _KNOWN_PODSPEC_PLATFORMS else None
+    return None
+
+def _subspec_platform_active(assign, platform):
+    """Return False for an inactive subspec `platform`/`platforms`, True for active, or None."""
+    if assign.scope or assign.attr not in ("platform", "platforms") or not assign.rhs:
+        return None
+    rhs = assign.rhs
+    if assign.attr == "platform":
+        name = _extract_platform_name(rhs[0])
+        if name == None:
+            return None
+        if len(rhs) > 1 and not (rhs[1].kind == "op" and rhs[1].text == ","):
+            return None
+        return _is_scope_active(name, platform)
+    if len(rhs) == 1:
+        name = _extract_platform_name(rhs[0])
+        return _is_scope_active(name, platform) if name != None else None
+    if len(rhs) >= 3 and rhs[0].kind == "op" and rhs[0].text == "[" and rhs[-1].kind == "op" and rhs[-1].text == "]":
+        names = []
+        expect_item = True
+        for tok in rhs[1:-1]:
+            if expect_item:
+                name = _extract_platform_name(tok)
+                if name == None:
+                    return None
+                names.append(name)
+                expect_item = False
+            elif tok.kind == "op" and tok.text == ",":
+                expect_item = True
+            else:
+                return None
+        if not names:
+            return None
+        for name in names:
+            if _is_scope_active(name, platform):
+                return True
+        return False
+    if len(rhs) >= 5 and rhs[0].kind == "op" and rhs[0].text == "{" and rhs[-1].kind == "op" and rhs[-1].text == "}":
+        names = []
+        i = 1
+        end = len(rhs) - 1
+        for _ in range(end):
+            if i >= end:
+                break
+            name = _extract_platform_name(rhs[i])
+            if name == None or i + 2 >= end or rhs[i + 1].kind != "op" or rhs[i + 1].text != "=>":
+                return None
+            names.append(name)
+            i += 2
+            for _ in range(end - i + 1):
+                if i >= end:
+                    break
+                if rhs[i].kind == "op" and rhs[i].text == ",":
+                    i += 1
+                    break
+                i += 1
+        if not names:
+            return None
+        for name in names:
+            if _is_scope_active(name, platform):
+                return True
+        return False
+    return None
 
 def _should_skip_opened_block(header, platform):
     """True when `header` opens a `test_spec`, `app_spec`, or inactive platform `subspec`."""
@@ -246,8 +337,12 @@ def _parse_dependency_call(stmt_tokens):
         if close_idx < 2:
             return None
         trailing = args[close_idx + 1:]
-        if trailing and not (trailing[0].kind == "word" and trailing[0].text in ("if", "unless")):
-            return None
+        if trailing:
+            if trailing[0].kind == "op" and trailing[0].text == ",":
+                if close_idx != 2 or len(trailing) < 2:
+                    return None
+            elif not (trailing[0].kind == "word" and trailing[0].text in ("if", "unless")):
+                return None
         args = args[1:close_idx]
     if not args:
         return None
@@ -309,14 +404,14 @@ def _step_keyword_at_stmt_start(tokens, n, idx, block_stack):
     if tok.kind == "nl" or (tok.kind == "op" and tok.text == ";"):
         return idx + 1
     if tok.kind == "op" and tok.text == "}":
-        if block_stack and block_stack[-1].closer == "}":
+        if block_stack and block_stack[-1]["closer"] == "}":
             block_stack.pop()
         return idx + 1
     if tok.kind != "word":
         return -1
     kw = tok.text
     if kw == "end":
-        if block_stack and block_stack[-1].closer == "end":
+        if block_stack and block_stack[-1]["closer"] == "end":
             block_stack.pop()
         return idx + 1
     if kw in ("else", "ensure"):
@@ -324,10 +419,10 @@ def _step_keyword_at_stmt_start(tokens, n, idx, block_stack):
     if kw in ("elsif", "when", "rescue"):
         return skip_condition_header(tokens, n, idx, False)
     if kw == "begin":
-        block_stack.append(struct(closer = "end", skip = _is_skipping(block_stack), line = tok.line))
+        block_stack.append({"closer": "end", "skip": _is_skipping(block_stack), "line": tok.line, "is_subspec": False})
         return idx + 1
     if kw in END_OPENERS:
-        block_stack.append(struct(closer = "end", skip = _is_skipping(block_stack), line = tok.line))
+        block_stack.append({"closer": "end", "skip": _is_skipping(block_stack), "line": tok.line, "is_subspec": False})
         return skip_condition_header(tokens, n, idx, kw in ("while", "until", "for"))
     return -1
 
@@ -384,7 +479,12 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
         idx = item.next_idx
         if item.is_block:
             skip = _is_skipping(block_stack) or _should_skip_opened_block(item.header, platform)
-            block_stack.append(struct(closer = item.closer, skip = skip, line = start_line))
+            block_stack.append({
+                "closer": item.closer,
+                "skip": skip,
+                "line": start_line,
+                "is_subspec": _is_subspec_header(item.header),
+            })
             continue
         if item.open_line:
             return _refused_podspec(podspec_syntax_error(plugin, podspec_path, item.open_line, "an unclosed block"))
@@ -398,6 +498,8 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
                     raw_dependencies.append(dep_call.name)
             else:
                 collected.defines.extend(xcconfig_merge_defines(item.tokens, platform))
+        elif block_stack and block_stack[-1]["is_subspec"] and _subspec_platform_active(assign, platform) == False:
+            block_stack[-1]["skip"] = True
         elif _is_scope_active(assign.scope, platform):
             error = _dispatch_statement_attr(
                 assign,
@@ -410,7 +512,7 @@ def read_plugin_podspec(text, podspec_path, plugin, platform):
             if error:
                 return _refused_podspec(error)
     if block_stack:
-        open_line = block_stack[0].line
+        open_line = block_stack[0]["line"]
         return _refused_podspec(podspec_syntax_error(plugin, podspec_path, open_line, "an unclosed block (missing `end` or `}`)"))
 
     return struct(
