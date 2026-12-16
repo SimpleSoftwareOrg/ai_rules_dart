@@ -27,6 +27,7 @@ load("//flutter/private:flutter_macos_registrant.bzl", _flutter_macos_registrant
 load("//flutter/private:flutter_plist_merge.bzl", _flutter_entitlements_merge = "flutter_entitlements_merge", _flutter_plist_merge = "flutter_plist_merge")
 load("//flutter/private:flutter_xtool_bundle.bzl", _flutter_darwin_xcframework_import = "flutter_darwin_xcframework_import", _flutter_xtool_macos_bundle = "flutter_xtool_macos_bundle")
 load("//flutter/private:runner_module.bzl", "runner_module_name")
+load("//flutter/private:runner_resources.bzl", "discover_runner_resources")
 load("//flutter/private:validation.bzl", "validate_minimum_os_version")
 load("//flutter/private:xtool_version.bzl", _resolve_xtool_version = "resolve_xtool_version")
 
@@ -429,6 +430,7 @@ def flutter_macos_app(
         additional_entitlements = [],
         app_icons = None,
         accent_color = None,
+        runner_resources = None,
         resources = [],
         runner_deps = [],
         runner_provided_plugins = [],
@@ -522,6 +524,25 @@ def flutter_macos_app(
             `flutter create`'s project does not set). Adds
             `NSAccentColorName` to the Info.plist, as actool's
             `--accent-color` does. `rules_apple` backend only.
+        runner_resources: The Runner files Xcode copies into the app besides
+            code, plists and the asset catalog. `None` (the default) takes
+            what `macos/Runner` has of `*.lproj/*.strings`,
+            `*.lproj/*.stringsdict`, `*.xcstrings`, `PrivacyInfo.xcprivacy`
+            and `GoogleService-Info.plist`, and warns at load time about
+            other files in a `*.lproj` folder or another sub folder (not
+            the asset catalog, `AppIcon.icon` or `.xcconfig` files). A list takes exactly those
+            files (`[]`: none), such as one `GoogleService-Info.plist` per
+            flavor. `.lproj` folders stay folders; the other files go to
+            the app's `Contents/Resources`. A discovered file is left out when a string in
+            `resources` names a file for the same place in the bundle (the
+            same name, in the same `.lproj` folder), with a warning, so an older BUILD file
+            that lists `ios/config/prod/GoogleService-Info.plist` keeps
+            working. The macro cannot see the files behind a label or a
+            `select()` in `resources`: the same file twice is bundled once,
+            two different files for one place fail the build in rules_apple
+            ("Multiple files would be placed at ..."); set
+            `runner_resources = []` then. The xtool backend leaves
+            out `.xcstrings` (no xcstringstool) with a warning.
         resources: Extra resources. MainMenu.xib is wired separately, through
             the runner library, so that ibtool resolves its Swift classes
             against the runner's module. Resources passed here are compiled
@@ -575,6 +596,22 @@ def flutter_macos_app(
     if backend not in ("rules_apple", "xtool"):
         fail("flutter_macos_app: backend must be 'rules_apple' or 'xtool', got %r" % backend)
 
+    # The file attributes as given, before the macro resolves them: Runner
+    # files they name need no "not bundled" warning.
+    used_files = [
+        info_plist,
+        version,
+        additional_contents,
+        entitlements,
+        additional_entitlements,
+        app_icons,
+        resources,
+        runner_deps,
+        srcs,
+        engine,
+        menu_xib,
+        dict(kwargs),
+    ]
     display_name = app_name or name
     tags = kwargs.pop("tags", ["manual"])
     internal_tags = tags if "manual" in tags else tags + ["manual"]
@@ -629,6 +666,14 @@ def flutter_macos_app(
     if accent_color and backend != "rules_apple":
         fail("flutter_macos_app(name = %r): accent_color needs the rules_apple backend (actool)" % name)
     accent_plists = accent_color_plist(name, accent_color, catalog.resources, resources, internal_tags)
+    runner_files = discover_runner_resources(
+        "macos/Runner",
+        handled = ["macos/Runner/Base.lproj/MainMenu.xib"],
+        runner_resources = runner_resources,
+        resources = resources,
+        xtool = backend == "xtool",
+        used = used_files,
+    )
 
     # 7. Info.plist — preprocess to resolve Xcode variables that rules_apple
     #    doesn't handle (PRODUCT_COPYRIGHT, DEVELOPMENT_LANGUAGE).
@@ -660,7 +705,7 @@ def flutter_macos_app(
         version = version,
         app_icons = app_icons,
         accent_plists = accent_plists,
-        resources = catalog.caller_resources + catalog.resources,
+        resources = catalog.caller_resources + catalog.resources + runner_files,
         flutter_contents = flutter_contents,
         entitlements = entitlements,
         tags = tags,
