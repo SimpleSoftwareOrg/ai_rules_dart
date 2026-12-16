@@ -1,6 +1,6 @@
 """Analysis tests: a debug `flutter_application` compiles kernel modules and links them; there is no other path.
 
-- a debug app that is plain, tracks widget creation or sits over the registrant twin closure: `DartKernel`
+- a debug app that is plain, tracks widget creation or sits over the registrant closure: `DartKernel`
   modules, one `DartKernelLink`, no `FlutterKernelCompile`;
 - a define, a define file and a flavor (alone or beside tracking) stay modular: the app's `module_deps` compile
   without them, shared by every flavour, and the app fixes each module up for its environment (one `DartKernel`
@@ -12,8 +12,8 @@
   the native-assets mapping (`--native-assets`);
 - `track_widget_creation` is on by default, as in stock `flutter`: a debug app that does not set it tracks, and its
   release build compiles without the flag; the fixtures below set it to False unless they name tracking;
-- `track_widget_creation` stays modular: every module of its closure (the SDK `flutter` module and its registrant
-  twin, the entry) compiles with `--track-widget-creation`, and a plain app's modules carry none;
+- `track_widget_creation` stays modular: every module of its closure (including the SDK `flutter` module
+  and the entry) compiles with `--track-widget-creation`, and a plain app's modules carry none;
 - a release build (plain or tracking): one `FlutterKernelCompile`, no link;
 - a tracking app, a plain app and a `flutter_test` over one library in one debug configuration analyse without
   conflicting actions, and so do two `flutter_test` targets whose names differ only in their directory;
@@ -83,7 +83,7 @@ def _link_modules(env):
     return [f.short_path for f in links[0].inputs.to_list() if f.short_path.endswith(".kmod")] if links else []
 
 def _tracking_modular_impl(ctx):
-    """A tracking debug app is modular, and every module (SDK, registrant twin and entry too) tracks.
+    """A tracking debug app is modular, and every module (SDK `flutter` and entry too) tracks.
 
     The aspect's module actions are not the target's own, so the closure is read off the link's inputs: the
     tracking set carries the `.tracked` stem, the entry action's argv carries the flag itself.
@@ -97,7 +97,8 @@ def _tracking_modular_impl(ctx):
         asserts.true(env, "--track-widget-creation" in action.argv, "the entry tracks: %s" % action.argv)
     modules = [m for m in _link_modules(env) if ".flutter_entry.kmod" not in m]
     asserts.true(env, len(modules) > 1, "dependency modules: %s" % modules)
-    asserts.true(env, any([".flutter_registrant.kmod" in m for m in modules]), "the SDK twin is linked: %s" % modules)
+    asserts.true(env, any(["flutter.app_debug.tracked.flutter.kmod" in m for m in modules]), "the SDK flutter module is linked: %s" % modules)
+    asserts.false(env, any([".flutter_registrant." in m for m in modules]), "no registrant twin is linked: %s" % modules)
     for module in modules:
         asserts.true(env, ".tracked." in module, "module of the tracking set: " + module)
     return analysistest.end(env)
@@ -136,6 +137,19 @@ def _modular_env_impl(ctx):
         for action in fixups:
             asserts.false(env, "--output-env-record" in action.argv, "a fix-up records no environment")
             asserts.true(env, "--fixup-marker" in action.argv, "a fix-up says what it did")
+            asserts.false(
+                env,
+                any([".flutter_registrant." in f.path for f in action.outputs.to_list()]),
+                "no registrant twin fix-up: %s" % action.outputs.to_list(),
+            )
+        flutter_fixups = [a for a in fixups if any(["/flutter.app_debug" in f.path for f in a.outputs.to_list()])]
+        asserts.equals(env, 1, len(flutter_fixups), "one fix-up for the SDK flutter module: %s" % flutter_fixups)
+        if flutter_fixups:
+            asserts.true(
+                env,
+                "-Dflutter.dart_plugin_registrant=org-dartlang-app:///_flutter_debug_agent/plugin_registrant.dart" in flutter_fixups[0].argv,
+                "the SDK flutter fix-up carries the registrant define: %s" % flutter_fixups[0].argv,
+            )
     else:
         asserts.equals(env, [], fixups, "no fix-up")
         asserts.equals(env, 1, len(_mnemonics(env, "DartKernel")), "the entry is the target's own module action")
@@ -516,7 +530,7 @@ def debug_modular_app_test_suite(name):
             "deps": _DEPS + ["//flutter/tests/modular_app_native_fixture:plugin"],
         },
         "widget_tracking": {"track_widget_creation": True},
-        # The closure holds the registrant twin of the SDK `flutter` module (`_DEPS`), so the generated registrant is in play.
+        # The closure holds the SDK `flutter` module (`_DEPS`), so the generated registrant is in play.
         "registrant": {},
         "native_asset": {"deps": _DEPS + ["//flutter/tests/modular_app_native_fixture:plugin"]},
     }

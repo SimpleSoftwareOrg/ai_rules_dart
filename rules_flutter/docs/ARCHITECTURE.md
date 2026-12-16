@@ -263,10 +263,10 @@ kernel is always the entry module linked with the closure's modules
 and `dart_defines` are the configuration of the `deps`, the native-assets
 manifest rides the entry module, `--track-widget-creation` is a module
 configuration, and the staged agent, native agent and registrant compile into
-the entry under constant URIs with the closure's registrant twin of the SDK
-`flutter` module. A debug program whose shape cannot be modular fails at
-analysis, naming the target and the reason (another front-end flag, a
-registrant with no twin, a dependency without a module). AOT, profile and
+the entry under constant URIs; the SDK `flutter` module always carries the
+constant registrant URI define directly. A debug program whose shape cannot be
+modular fails at analysis, naming the target and the reason (another front-end
+flag, a registrant with no `flutter`, a dependency without a module). AOT, profile and
 release take the whole-program `flutter_kernel_compile_action`
 (`flutter/private/flutter_compile.bzl`), behind the `kernel_filter` read
 guard; so do the integration-test apps and a custom rule that calls it.

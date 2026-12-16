@@ -76,7 +76,7 @@ FlutterKernelModuleInfo = provider(
     doc = "Modular Flutter kernel info for a DartInfo target.",
     fields = {
         "kernel_info": "DartKernelInfo compiled for the Flutter target and patched SDK.",
-        "registrant_twins": "Depset of `struct(plain, kmod, koutline)` registrant twins in the closure, or None.",
+        "flutter_tracked": "Whether the closure's SDK `flutter` module compiled with `--track-widget-creation`, or None when the closure has no `flutter`.",
         "recipes": "An application's debug modules only: a postorder depset of the closure's module recipes, " +
                    "from which the application fixes each module up for its flavour (`flavour_module_kernels`).",
         "recipe_id": "The id of this target's recipe in `recipes`, or None.",
@@ -97,8 +97,9 @@ def module_deps_of(ctx):
     """
     return getattr(ctx.attr, "module_deps", None) or ctx.attr.deps
 
-# The one define the twin adds: the debug build's constant registrant URI.
-_TWIN_DEFINE = "flutter.dart_plugin_registrant=%s:///%s/plugin_registrant.dart" % (APP_SCHEME, AGENT_DIR)
+# The debug build's constant registrant URI: `package:flutter/src/dart_plugin_registrant.dart` reads it,
+# and only a program with a registrant imports that library, so the SDK `flutter` module always carries it.
+_REGISTRANT_DEFINE = "flutter.dart_plugin_registrant=%s:///%s/plugin_registrant.dart" % (APP_SCHEME, AGENT_DIR)
 
 MODULAR_KERNEL_ATTRS = _DART_MODULAR_KERNEL_ATTRS | {
     "_extra_dart_defines": attr.label(
@@ -787,7 +788,7 @@ def _recipes(ctx, dep_recipes, compiled):
     Args:
         ctx: The aspect context.
         dep_recipes: `struct(ids, closure)` of the direct dependencies (`_modular_dep_state`), or None.
-        compiled: `struct(tools, plain, twin, twin_tracked)` of the target's module, or None for a target with no
+        compiled: `struct(tools, part)` of the target's module, or None for a target with no
             sources of its own.
     """
     if dep_recipes == None:
@@ -797,9 +798,7 @@ def _recipes(ctx, dep_recipes, compiled):
         label = ctx.label,
         dep_ids = tuple(dep_recipes.ids),
         tools = compiled.tools if compiled else None,
-        plain = compiled.plain if compiled else None,
-        twin = compiled.twin if compiled else None,
-        twin_tracked = compiled.twin_tracked if compiled else False,
+        part = compiled.part if compiled else None,
     )
     return depset(order = "postorder", direct = [node], transitive = dep_recipes.closure)
 
@@ -809,7 +808,7 @@ def _header_only_module_info(closures, base):
     Args:
         closures: struct with the dep closures: `dep_closure`,
             `dep_outline_closure`, `upstream_excluded`, `cross_pkg_srcs`,
-            `owned`, `edges` and `twins`.
+            `owned`, `edges` and `flutter_tracked`.
         base: struct with the base dill triple seeded by deps: `base_dill`,
             `base_keys` and `base_kmods`.
     """
@@ -831,7 +830,7 @@ def _header_only_module_info(closures, base):
                 unseeded_base_kmods = depset(),
                 **_closed_outline_fields(closures.dep_outline_inputs, closures.dep_static_outlines)
             ),
-            registrant_twins = closures.twins,
+            flutter_tracked = closures.flutter_tracked,
             recipes = _recipes(closures.ctx, closures.recipes, None),
             recipe_id = _recipe_id(closures.ctx) if closures.recipes != None else None,
         ),
@@ -852,7 +851,7 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         platform_dill: The platform `.dill` the module compiles against.
         droppable: Whether the module is a dependency module the link may drop.
         frontend_flags: Extra frontend flags (`--track-widget-creation` for a tracking application).
-        extra_defines: Defines after the environment's (the registrant twin's).
+        extra_defines: Defines after the environment's (the SDK `flutter` module's registrant URI).
         native_assets: The native-assets mapping an entry embeds, or None.
         sdk_defines: The SDK's version defines (`sdk_dart_defines`), last: the same for every module of a
             toolchain, so they split no sharing.
@@ -876,7 +875,7 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         unused_inputs = True,
     )
 
-def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
+def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
     """Compile the target's own sources into the debug `.flutter.kmod` directory.
 
     Args:
@@ -884,25 +883,23 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
         tools: The kernel tools struct matching `flutter_sdk_info`.
         flutter_sdk_info: `FlutterSdkInfo` from the active Flutter toolchain.
         spec: struct with the target's module inputs: `target_name`,
-            `sources` (the target's own `struct(uri, file)` sources),
-            `records` (the package records), `dep_outline_closure`
+            `package_name`, `sources` (the target's own `struct(uri, file)`
+            sources), `records` (the package records), `dep_outline_closure`,
             `upstream_excluded`, `frontend_flags` and `dep_library_digests`.
-        twin: Whether to compile the registrant twin: same inputs, distinct outputs, one more define.
 
     Returns:
-        `(kmod, koutline, excluded, library_digests, part)`. The twin, which no
-        dependant compiles against, writes no library digests. `part` is the
+        `(kmod, koutline, excluded, library_digests, part)`. `part` is the
         compile's recipe for the application's per-flavour fix-up when
         `spec.record_env`, else None.
     """
-    stem = spec.target_name + (".flutter_registrant" if twin else ".flutter")
+    stem = spec.target_name + ".flutter"
     kmod = ctx.actions.declare_directory(stem + ".kmod")
     koutline = ctx.actions.declare_directory(stem + ".koutline")
     koutline_raw = ctx.actions.declare_directory(stem + ".koutline.raw")
     digest_srcs = [s.file for s in spec.sources]
-    library_digests = None if twin else declare_library_digests(ctx, stem, koutline, digest_srcs)
+    library_digests = declare_library_digests(ctx, stem, koutline, digest_srcs)
     env = module_dart_env(ctx)
-    extra_defines = [_TWIN_DEFINE] if twin else []
+    extra_defines = [_REGISTRANT_DEFINE] if spec.package_name == "flutter" else []
     sdk_defines = sdk_dart_defines(flutter_sdk_info)
 
     # An application's module records what it reads of the environment: each flavour copies it, or compiles it again.
@@ -998,7 +995,7 @@ def _modular_dep_state(label, rule_deps, own_records, record_env = False):
         record_env: Whether the module is an application's, which collects its closure's recipes.
 
     Returns:
-        struct(dep_kernels, records, twins, recipes), or
+        struct(dep_kernels, records, flutter_tracked, recipes), or
         a reason string when a dep compiles no module or the closure disagrees.
     """
     dep_mod_infos = _collect_dep_mod_infos(rule_deps)
@@ -1012,10 +1009,11 @@ def _modular_dep_state(label, rule_deps, own_records, record_env = False):
     records, reason = _modular_consistency(label, own_records, rule_deps)
     if reason != None:
         return "%s compiles no module: %s" % (label, reason)
+    dep_tracked = [getattr(m, "flutter_tracked", None) for m in dep_mod_infos if getattr(m, "flutter_tracked", None) != None]
     return struct(
         dep_kernels = dep_kernels,
         records = records,
-        twins = depset(transitive = [m.registrant_twins for m in dep_mod_infos if m.registrant_twins != None]),
+        flutter_tracked = dep_tracked[0] if dep_tracked else None,
         recipes = _dep_recipes(dep_mod_infos) if record_env else None,
     )
 
@@ -1030,7 +1028,7 @@ def _dep_recipes(dep_mod_infos):
     )
 
 def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_name, job):
-    """Compiles a target's own module (and the SDK `flutter` package's registrant twin) and returns the provider list.
+    """Compiles a target's own module and returns the provider list.
 
     Args:
         ctx: The aspect context.
@@ -1041,8 +1039,9 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         job: struct with the target's module inputs: `lib_root`, `own_srcs`, `own_records`, `records`,
             `dep_closure`, `dep_outline_closure`, `upstream_excluded`,
             `cross_pkg_srcs`, `owned`, `edges`, `base_dill`, `base_keys`,
-            `base_kmods`, `twins`, `frontend_flags`, `dep_library_digests` and
-            `recipes` (the dependencies' recipes of an application's module, else None).
+            `base_kmods`, `flutter_tracked`, `frontend_flags`,
+            `dep_library_digests` and `recipes` (the dependencies' recipes of
+            an application's module, else None).
     """
     if not package_name:
         # A merged cycle names no one package: each source is named by the member package whose `lib/` holds it.
@@ -1055,6 +1054,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         sources = [library_module_source(package_name, job.lib_root, f) for f in job.own_srcs]
     spec = struct(
         target_name = target_name,
+        package_name = package_name,
         sources = sources,
         records = job.records,
         dep_outline_closure = job.dep_outline_inputs if job.dep_outline_inputs != None else job.dep_outline_closure,
@@ -1070,17 +1070,6 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         flutter_sdk_info = flutter_sdk_info,
         spec = spec,
     )
-    twin = None
-    twin_part = None
-    if package_name == "flutter":
-        twin_kmod, twin_koutline, twin_excluded, _, twin_part = _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, True)
-        twin = struct(
-            plain = kmod,
-            kmod = twin_kmod,
-            koutline = twin_koutline,
-            excluded = twin_excluded,
-            tracked = bool(job.frontend_flags),
-        )
     base_dill, base_keys, base_kmods = _link_flutter_test_base(
         ctx,
         target_name,
@@ -1114,37 +1103,14 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
                     depset(order = "postorder", direct = [koutline], transitive = [job.dep_outline_closure]) if job.static_outline else job.dep_static_outlines,
                 )
             ),
-            registrant_twins = depset(direct = [twin] if twin else [], transitive = [job.twins]),
+            flutter_tracked = bool(job.frontend_flags) if package_name == "flutter" else job.flutter_tracked,
             recipes = _recipes(ctx, job.recipes, struct(
                 tools = tools,
-                plain = part,
-                twin = twin_part,
-                twin_tracked = bool(job.frontend_flags),
+                part = part,
             )),
             recipe_id = _recipe_id(ctx) if job.recipes != None else None,
         ),
-    ] + ([OutputGroupInfo(flutter_registrant_twin = depset([twin.kmod, twin.koutline, twin.excluded]))] if twin else [])
-
-def swap_flutter_registrant_twin(closure, twins):
-    """Returns `closure` with the plain SDK `flutter` module replaced by its registrant twin.
-
-    Args:
-        closure: A depset of module `.kmod` Files (a `DartKernelInfo.transitive_kmods`).
-        twins: The `FlutterKernelModuleInfo.registrant_twins` depset of the closure's root, or None.
-
-    Returns:
-        `closure` itself when there is no twin; otherwise a postorder depset in the same order.
-    """
-
-    # A depset is true when it is not empty; asking does not flatten it.
-    if twins == None or not twins:
-        return closure
-
-    # lint-allow: depset-flatten the twins: one per SDK `flutter` module of the closure
-    swap = {t.plain: t.kmod for t in twins.to_list()}
-
-    # lint-allow: depset-flatten terminal: a debug application links its closure with the twin swapped in, once
-    return depset([swap.get(f, f) for f in closure.to_list()], order = "postorder")
+    ]
 
 def _flutter_kernel_module_aspect_impl(target, ctx):
     # The application's aspect (it takes `track_widget_creation`) compiles modules only in a debug build: a profile
@@ -1197,7 +1163,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             closures = struct(
                 ctx = ctx,
                 recipes = dep.recipes,
-                twins = dep.twins,
+                flutter_tracked = dep.flutter_tracked,
                 dep_closure = dep_closure,
                 dep_outline_closure = dep_outline_closure,
                 dep_outline_inputs = dep_outline_inputs,
@@ -1237,7 +1203,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             base_dill = base_dill,
             base_keys = base_keys,
             base_kmods = base_kmods,
-            twins = dep.twins,
+            flutter_tracked = dep.flutter_tracked,
             frontend_flags = [TRACK_WIDGET_CREATION_FLAG] if tracked else [],
             dep_library_digests = dep_library_digests(dep.dep_kernels),
             recipes = dep.recipes,
@@ -1547,12 +1513,22 @@ def compile_flutter_modular_test_kernel(
     )
     return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output)
 
-def flutter_closure_twins(ctx):
-    """The registrant twins of the closure of `module_deps_of(ctx)`, as a list (empty when it holds no twin)."""
-    infos = [d[FlutterKernelModuleInfo] for d in module_deps_of(ctx) if FlutterKernelModuleInfo in d]
+def flutter_closure_tracked(ctx):
+    """Whether the closure of `module_deps_of(ctx)` holds `flutter`, and if so whether it tracks widget creation.
 
-    # lint-allow: depset-flatten terminal, and bounded: one twin per SDK `flutter` module of the closure
-    return depset(transitive = [getattr(i, "registrant_twins", None) or depset() for i in infos]).to_list()
+    Args:
+      ctx: The rule context.
+
+    Returns:
+      `None` when the closure has no `flutter` module, or a `bool` (`True` when
+      the closure's `flutter` module compiled with `--track-widget-creation`).
+    """
+    for d in module_deps_of(ctx):
+        if FlutterKernelModuleInfo in d:
+            tracked = getattr(d[FlutterKernelModuleInfo], "flutter_tracked", None)
+            if tracked != None:
+                return tracked
+    return None
 
 def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
     """Registers the per-flavour fix-up of one shared module (`flavour_module_kernels`).
@@ -1560,7 +1536,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
     Args:
         ctx: The application's rule context.
         node: The module's recipe.
-        part: `node.plain` or `node.twin`.
+        part: The module's recipe part (`node.part`).
         env: The flavour's environment (`entry_dart_env`).
         dep_outlines: The flavour's outline closure of the module's dependencies.
         deps: The flavour's struct of each direct dependency.
@@ -1626,7 +1602,7 @@ def flavour_module_kernels(ctx, infos):
         infos: The `FlutterKernelModuleInfo` of each module dependency.
 
     Returns:
-        A struct per entry of `infos`: `transitive_koutlines`, `transitive_kmods` and `twins` of the flavour.
+        A struct per entry of `infos`: `transitive_koutlines` and `transitive_kmods` of the flavour.
     """
     env = entry_dart_env(ctx)
 
@@ -1639,35 +1615,28 @@ def flavour_module_kernels(ctx, infos):
         dep_kmods = depset(order = "postorder", transitive = [d.transitive_kmods for d in deps])
         fixup_deps = depset(order = "postorder", transitive = [d.fixup_deps for d in deps])
         markers = depset(transitive = [d.markers for d in deps])
-        twins = depset(transitive = [d.twins for d in deps])
-        if node.plain == None:
+        if node.part == None:
             done[node.id] = struct(
                 transitive_koutlines = dep_outlines,
                 transitive_kmods = dep_kmods,
                 fixup_deps = fixup_deps,
                 markers = markers,
-                twins = twins,
                 library_digests = None,
                 shared_digests = None,
             )
             continue
-        plain = _flavour_fixup(ctx, node, node.plain, env, dep_outlines, deps)
-        twin = None
-        if node.twin != None:
-            fixed = _flavour_fixup(ctx, node, node.twin, env, dep_outlines, deps)
-            twin = struct(plain = plain.kmod, kmod = fixed.kmod, koutline = fixed.koutline, excluded = fixed.excluded, tracked = node.twin_tracked)
+        fixed = _flavour_fixup(ctx, node, node.part, env, dep_outlines, deps)
         done[node.id] = struct(
-            transitive_koutlines = depset(order = "postorder", direct = [plain.koutline], transitive = [dep_outlines]),
-            transitive_kmods = depset(order = "postorder", direct = [plain.kmod], transitive = [dep_kmods]),
+            transitive_koutlines = depset(order = "postorder", direct = [fixed.koutline], transitive = [dep_outlines]),
+            transitive_kmods = depset(order = "postorder", direct = [fixed.kmod], transitive = [dep_kmods]),
             fixup_deps = depset(
                 order = "postorder",
-                direct = [struct(outline = plain.koutline, marker = plain.marker, shared_outline = node.plain.shared.koutline)],
+                direct = [struct(outline = fixed.koutline, marker = fixed.marker, shared_outline = node.part.shared.koutline)],
                 transitive = [fixup_deps],
             ),
-            markers = depset([plain.marker], transitive = [markers]),
-            twins = depset([twin] if twin else [], transitive = [twins]),
-            library_digests = plain.library_digests,
-            shared_digests = node.plain.shared.library_digests,
+            markers = depset([fixed.marker], transitive = [markers]),
+            library_digests = fixed.library_digests,
+            shared_digests = node.part.shared.library_digests,
         )
     return [done[i.recipe_id] for i in infos]
 
@@ -1690,9 +1659,8 @@ def compile_flutter_modular_app_kernel(
       packages: The synthesized `DartPackageInfo` list for the app.
       output: The linked `.dill` File to produce (with `platform_dill` prepended).
       platform_dill: The platform `.dill` File to compile and link against.
-      debug: None, or `struct(files, twins, flags)`: the staged agent, native agent and registrant
-        Files compiled into the entry module under their constant URIs, the closure's
-        registrant twins, which the link uses in place of the plain SDK `flutter` module, and the
+      debug: None, or `struct(files, flags)`: the staged agent, native agent and registrant
+        Files compiled into the entry module under their constant URIs, and the
         entry's extra frontend flags (`--track-widget-creation`, as the closure's modules carry).
       native_assets: The program's native-assets mapping (`native_assets.json`), embedded in the entry, or None.
       fixes_up_flavour: Whether the modules are an application's shared ones, which its flavour fixes up
@@ -1705,7 +1673,6 @@ def compile_flutter_modular_app_kernel(
     # `package:` URI and the module compiler links it from that library's module.
     sources = entry_sources_from_library(sources, entry_point_library(ctx.file.main, module_deps_of(ctx)))
     sources += [struct(uri = app_scheme_location(f).uri, file = f) for f in (debug.files if debug else [])]
-    twins = depset(debug.twins) if debug else None
 
     infos = [dep[FlutterKernelModuleInfo] for dep in module_deps_of(ctx) if FlutterKernelModuleInfo in dep]
     dep_kernels = [info.kernel_info for info in infos]
@@ -1720,8 +1687,6 @@ def compile_flutter_modular_app_kernel(
             )
             for f, k in zip(flavour, dep_kernels)
         ]
-        if debug:
-            twins = depset(transitive = [f.twins for f in flavour])
     entry = _compile_flutter_entry_module(
         ctx,
         tools,
@@ -1733,10 +1698,7 @@ def compile_flutter_modular_app_kernel(
         debug.flags if debug else [],
         native_assets = native_assets,
     )
-    dep_closure = swap_flutter_registrant_twin(
-        depset(order = "postorder", transitive = [k.transitive_kmods for k in dep_kernels]),
-        twins,
-    )
+    dep_closure = depset(order = "postorder", transitive = [k.transitive_kmods for k in dep_kernels])
     kernel_link_action(
         ctx,
         dep_closure,
