@@ -224,7 +224,24 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
         base_dill = base_dill,
     )
 
+_NO_TEST_ASSETS = Label("//flutter/private:no_test_assets")
+
 def _shared_test_assets(ctx, native_assets):
+    # The shared `flutter_assets/` tree to run with instead of bundling one,
+    # or None to bundle the test's own. Tests with code assets always bundle
+    # their own so `NativeAssetsManifest.json` lands in `flutter_assets/`.
+    if native_assets.any:
+        return None
+    if ctx.attr.test_assets != None:
+        if ctx.attr.test_assets.label == _NO_TEST_ASSETS:
+            return None
+
+        # lint-allow: depset-flatten test_assets names one flutter_test_assets target whose DefaultInfo is a single tree artifact
+        files = ctx.attr.test_assets[DefaultInfo].files.to_list()
+        if len(files) != 1:
+            fail("%s: `test_assets` must name one `flutter_test_assets` target." % ctx.label)
+        return files[0]
+
     # The tree `//flutter:test_assets` names, for a test with nothing of its
     # own to bundle; None when the flag is unset or the test has something.
     # lint-allow: depset-flatten the flag names one flutter_test_assets target whose DefaultInfo is a single tree artifact
@@ -232,7 +249,7 @@ def _shared_test_assets(ctx, native_assets):
     if not files:
         return None
     if (ctx.file.pubspec or ctx.files.pubspec_srcs or ctx.attr.asset_transformers or
-        ctx.attr.build_name or ctx.attr.build_number or native_assets.any):
+        ctx.attr.build_name or ctx.attr.build_number):
         return None
     if len(files) != 1:
         fail("%s: //flutter:test_assets must name one `flutter_test_assets` target." % ctx.label)
@@ -320,8 +337,8 @@ def _flutter_test_run(ctx, artifacts, native_assets):
         # The code assets' bundle directory ships here, at the
         # runfiles-relative path the manifest names; the `pubspec` makes the
         # project directory the tester runs in exist in runfiles.
-        extra_files = native_assets.bundled + ([ctx.file.pubspec] if ctx.file.pubspec else []) +
-                      ([artifacts.flutter_assets] if _shared_test_assets(ctx, native_assets) else []),
+        # (`artifacts.flutter_assets` is already in runfiles via `flutter_test_runner`.)
+        extra_files = native_assets.bundled + ([ctx.file.pubspec] if ctx.file.pubspec else []),
     )
     return struct(
         executable = runner.executable,
@@ -495,6 +512,15 @@ _TEST_ATTRS["data"] = attr.label_list(
 # silently honoured or silently dropped. Tag selection is the exception with
 # its own channel: a `--test_env=FLUTTER_TEST_TAGS=...` (or
 # `FLUTTER_TEST_EXCLUDE_TAGS`) value at run time overrides the attribute.
+_TEST_ATTRS["test_assets"] = attr.label(
+    doc = "A `flutter_test_assets` target whose `flutter_assets/` tree the test runs " +
+          "with instead of bundling its own. In a project's package (`PROJECTS`), " +
+          "tests with the project's `pubspec.yaml`, matching `pubspec_srcs` and no " +
+          "`asset_transformers`, `build_name`, `build_number` or code assets share " +
+          "one per-package target automatically; set `test_assets = False` in the " +
+          "macro to keep a test's own per-test bundle.",
+)
+
 _TEST_ATTRS["_test_assets"] = attr.label(
     doc = "The shared `flutter_assets/` tree (`//flutter:test_assets`), used by a test " +
           "with nothing of its own to bundle.",

@@ -21,6 +21,7 @@ flutter_application(
     srcs = glob(["lib/**/*.dart"]),
     main = "lib/main.dart",
     pub_packages = "@deps//packages",
+    pubspec_srcs = ["assets/shared_greeting.txt"],
     deps = [
         # The debug agent (`ext.rules_flutter.*`): scripts drive the running app with it through
         # the stock tool's `app.callServiceExtension`. It registers in debug builds only; its
@@ -56,7 +57,8 @@ flutter_test(
 
 # What a test reads of the project, as under `flutter test`: the files under
 # `test/` (its `data` by default), `flutter_test_config.dart`, and, through the
-# bundle of the pubspec, a `NOTICES` holding the project's own `LICENSE`.
+# shared per-project bundle of the pubspec, `pubspec_srcs` and `NOTICES` holding
+# the project's own `LICENSE`.
 flutter_test(
     name = "project_files_test",
     package_name = "counter",
@@ -64,7 +66,42 @@ flutter_test(
     srcs = TEST_CONFIG,
     main = "test/project_files_test.dart",
     pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/shared_greeting.txt"],
     target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+# A second asset-bearing test of the same project: shares the package's hidden
+# `flutter_test_assets` target with `:project_files_test`.
+flutter_test(
+    name = "shared_assets_test",
+    package_name = "counter",
+    size = "small",
+    srcs = TEST_CONFIG,
+    main = "test/shared_assets_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/shared_greeting.txt"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+# `test_assets = False` keeps a per-test bundle instead of sharing the project's.
+flutter_test(
+    name = "own_assets_test",
+    package_name = "counter",
+    size = "small",
+    srcs = TEST_CONFIG,
+    main = "test/shared_assets_test.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/shared_greeting.txt"],
+    target_compatible_with = ["@platforms//os:linux"],
+    test_assets = False,
     deps = [
         "@deps//:flutter",
         "@deps//:flutter_test",

@@ -1,0 +1,4 @@
+name: sharing_fixture
+flutter:
+  assets:
+    - assets/a.txt
