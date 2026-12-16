@@ -496,8 +496,8 @@ analyzer_sdk_summary = rule(
     implementation = _analyzer_sdk_summary_impl,
     attrs = {
         "_tool": attr.label(
-            doc = "Executable summarizing the SDK's own libraries into the summary every summary-mode action reads. Defaults to `//dart/private/tools:analyzer_summary`.",
-            default = "//dart/private/tools:analyzer_summary",
+            doc = "Executable summarizing the SDK's own libraries into the summary every summary-mode action reads. Defaults to `@rules_dart_tools//:analyzer_summary`.",
+            default = Label("@rules_dart_tools//:analyzer_summary"),
             executable = True,
             cfg = "exec",
         ),
