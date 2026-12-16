@@ -13,14 +13,6 @@ load("//dart/private:common.bzl", "STABLE_SCHEME")
 
 visibility(["//dart/..."])
 
-VM_PRODUCT_ATTR = {
-    "_vm_product": attr.label(
-        doc = "The `//dart/private:vm_product` build setting: the `dart.vm.product` value library modules compile with. `dart_test` transitions it to `False`.",
-        default = Label("//dart/private:vm_product"),
-        providers = [BuildSettingInfo],
-    ),
-}
-
 CLOSED_OUTLINES_ATTR = {
     "_closed_outlines": attr.label(
         doc = "The `//dart:closed_outlines` build setting: whether a library module's outline carries the outlines it names, so a dependent declares only its direct dependencies' outlines.",
@@ -39,17 +31,6 @@ def library_closed_outlines(ctx):
       The `//dart:closed_outlines` value, False when the context has none.
     """
     return hasattr(ctx.attr, "_closed_outlines") and ctx.attr._closed_outlines[BuildSettingInfo].value
-
-def library_vm_product(ctx):
-    """The `dart.vm.product` value a library module compiles with.
-
-    Args:
-      ctx: A rule or aspect context carrying `VM_PRODUCT_ATTR`.
-
-    Returns:
-      `True` unless a `dart_test` configuration set the flag to `False`.
-    """
-    return ctx.attr._vm_product[BuildSettingInfo].value
 
 def kernel_compile_settings(
         target = "vm",

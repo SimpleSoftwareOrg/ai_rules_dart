@@ -52,6 +52,10 @@ load(
     _stable_path = "stable_path",
 )
 load(
+    "//dart/private:dart_binary.bzl",
+    _dart_test_runner_binary = "dart_test_runner_binary",
+)
+load(
     "//dart/private:dart_info.bzl",
     _dart_analyzable_info = "dart_analyzable_info",
     _dart_analyzable_info_with_package = "dart_analyzable_info_with_package",
@@ -337,6 +341,7 @@ parse_data_asset_ids = _parse_data_asset_ids
 # repositories and other module's repository rules load from here.
 dart_test_kernel = _dart_test_kernel
 dart_test_package = _dart_test_package
+dart_test_runner_binary = _dart_test_runner_binary
 dart_test_runner_main = _dart_test_runner_main
 dart_test_runner_snapshot = _dart_test_runner_snapshot
 pinned_download = _pinned_download

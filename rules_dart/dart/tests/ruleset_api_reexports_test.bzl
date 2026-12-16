@@ -20,6 +20,7 @@ load(
     "//dart:utils.bzl",
     "dart_test_kernel",
     "dart_test_package",
+    "dart_test_runner_binary",
     "dart_test_runner_main",
     "dart_test_runner_snapshot",
     "pinned_download",
@@ -40,6 +41,7 @@ def _utils_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.true(env, dart_test_kernel != None, "dart_test_kernel is exported by //dart:utils.bzl")
     asserts.true(env, dart_test_package != None, "dart_test_package is exported by //dart:utils.bzl")
+    asserts.true(env, dart_test_runner_binary != None, "dart_test_runner_binary is exported by //dart:utils.bzl")
     asserts.true(env, dart_test_runner_main != None, "dart_test_runner_main is exported by //dart:utils.bzl")
     asserts.true(env, dart_test_runner_snapshot != None, "dart_test_runner_snapshot is exported by //dart:utils.bzl")
     asserts.true(env, pinned_download != None, "pinned_download is exported by //dart:utils.bzl")

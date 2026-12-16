@@ -16,6 +16,9 @@ load(
     "KEEP_MODULE_MIN_SOURCES",
     "STABLE_SCHEME",
     "dart_kernel_module_aspect",
+    "dart_test_kernel",
+    "dart_test_runner_binary",
+    "dart_test_runner_main",
     "declare_library_digests",
     "duplicated_source",
     "duplicated_source_message",
@@ -49,18 +52,20 @@ load(
     "root_key",
 )
 load("//dart/private:dart_analyzer_summary.bzl", "BIG_ANALYSIS_MIN_SOURCES", "analysis_mnemonic")
+load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect")
 load(
     "//dart/private:dart_kernel.bzl",
+    "DartTestModuleInfo",
     "EXEC_TOOLS_TOOLCHAIN",
     "add_module_source_args",
     "clean_entry_needs_scan",
+    "dart_test_module_aspect",
     "find_kernel_module_tools",
     "lib_kernel_sources",
     "library_module_source",
     "package_of_indexed_source",
     "package_prefix_index",
 )
-load("//dart/private:dart_test_runner.bzl", "dart_test_runner_main")
 load(
     "//dart/private:kernel_library_state.bzl",
     "lib_kernel_closures",
@@ -1225,10 +1230,153 @@ def _test_modular_product_test_impl(ctx):
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
     asserts.equals(env, 1, len(kernel_actions), "modular dart_test registers one DartKernel entry action")
     _assert_vm_product(env, kernel_actions[0], False, "dart_test modular entry action")
+    modules = [f.path for f in kernel_actions[0].inputs.to_list() if f.path.endswith(".koutline")]
+    asserts.true(env, modules != [] and all(["/_test_vm/" in path for path in modules]), "dart_test reads the test modules of its closure, not %s" % modules)
+    link_actions = [a for a in actions if a.mnemonic == "DartKernelLink"]
+    asserts.equals(env, 1, len(link_actions), "modular dart_test registers one DartKernelLink action")
+    if link_actions:
+        kmods = [f.path for f in link_actions[0].inputs.to_list() if f.path.endswith(".kmod") and not f.path.endswith(".entry.kmod")]
+        asserts.true(env, kmods != [] and all(["/_test_vm/" in path for path in kmods]), "dart_test links _test_vm/ modules, not %s" % kmods)
     return analysistest.end(env)
 
 _test_modular_product_test = analysistest.make(
     _test_modular_product_test_impl,
+    config_settings = pruned_inputs_settings(),
+)
+
+def _links_test_modules_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+    asserts.equals(env, 1, len(kernel_actions), "registers one DartKernel entry action")
+    outlines = [f.path for f in kernel_actions[0].inputs.to_list() if f.path.endswith(".koutline")]
+    asserts.true(env, outlines != [], "entry action reads dependency outlines")
+    if ctx.attr.expect_test_vm:
+        asserts.true(env, all(["/_test_vm/" in p for p in outlines]), "reads _test_vm/ outlines, got %s" % outlines)
+    else:
+        asserts.false(env, any(["/_test_vm/" in p for p in outlines]), "reads no _test_vm/ outlines, got %s" % outlines)
+    link_actions = [a for a in actions if a.mnemonic == "DartKernelLink"]
+    asserts.equals(env, 1, len(link_actions), "registers one DartKernelLink action")
+    if link_actions:
+        kmods = [f.path for f in link_actions[0].inputs.to_list() if f.path.endswith(".kmod") and not f.path.endswith(".entry.kmod")]
+        asserts.true(env, kmods != [], "link action reads dependency kmods")
+        if ctx.attr.expect_test_vm:
+            asserts.true(env, all(["/_test_vm/" in p for p in kmods]), "links _test_vm/ kmods, got %s" % kmods)
+        else:
+            asserts.false(env, any(["/_test_vm/" in p for p in kmods]), "links no _test_vm/ kmods, got %s" % kmods)
+    return analysistest.end(env)
+
+_links_test_modules_test = analysistest.make(
+    _links_test_modules_impl,
+    attrs = {"expect_test_vm": attr.bool(mandatory = True)},
+    config_settings = pruned_inputs_settings(),
+)
+
+_ClosureActionsInfo = provider(
+    doc = "Kernel and import-check actions collected across a target's dependency closure.",
+    fields = {
+        "import_checks": "depset of DartImportCheck stamp paths.",
+        "kernels": "depset of structs describing library DartKernel actions.",
+    },
+)
+
+def _collect_closure_actions(target, ctx):
+    deps = list(getattr(ctx.rule.attr, "deps", []))
+    lib = getattr(ctx.rule.attr, "library", None)
+    if lib != None:
+        deps.append(lib)
+    import_checks = []
+    kernels = []
+    if DartKernelInfo in target and target[DartKernelInfo].kmod != None:
+        for a in target.actions:
+            if a.mnemonic == "DartImportCheck":
+                import_checks.extend([f.path for f in a.outputs.to_list()])
+            elif a.mnemonic == "DartKernel":
+                outs = [f.path for f in a.outputs.to_list()]
+                kmods = [p for p in outs if p.endswith(".kmod")]
+                kouts = [p for p in outs if p.endswith(".koutline.raw")]
+                kernels.append(struct(
+                    label = str(target.label),
+                    kmod = kmods[0] if kmods else "",
+                    is_test_vm = any(["/_test_vm/" in p for p in kmods]),
+                    has_test_module_info = DartTestModuleInfo in target,
+                    product_true = "-Ddart.vm.product=true" in a.argv,
+                    product_false = "-Ddart.vm.product=false" in a.argv,
+                    has_own_source_file = "--own-source-file" in a.argv,
+                    has_klib = any([p.endswith(".klib/.libraries") for p in outs]),
+                    has_output_flag = len(kmods) == 1 and kmods[0] in a.argv and "--output" in a.argv,
+                    has_outline_flag = len(kouts) == 1 and kouts[0] in a.argv and "--output-outline" in a.argv,
+                ))
+    return [_ClosureActionsInfo(
+        import_checks = depset(import_checks, transitive = [d[_ClosureActionsInfo].import_checks for d in deps if _ClosureActionsInfo in d]),
+        kernels = depset(kernels, transitive = [d[_ClosureActionsInfo].kernels for d in deps if _ClosureActionsInfo in d]),
+    )]
+
+_binary_closure_aspect = aspect(
+    implementation = _collect_closure_actions,
+    attr_aspects = ["deps", "library"],
+    requires = [dart_import_check_aspect],
+)
+
+_test_closure_aspect = aspect(
+    implementation = _collect_closure_actions,
+    attr_aspects = ["deps", "library"],
+    requires = [dart_test_module_aspect, dart_import_check_aspect],
+)
+
+_PairActionsInfo = provider(
+    doc = "Collected closure actions for a test and binary sharing a library.",
+    fields = {"test": "struct", "binary": "struct"},
+)
+
+def _pair_actions_impl(ctx):
+    return [_PairActionsInfo(
+        test = struct(
+            import_checks = sorted(ctx.attr.test[_ClosureActionsInfo].import_checks.to_list()),
+            kernels = ctx.attr.test[_ClosureActionsInfo].kernels.to_list(),
+        ),
+        binary = struct(
+            import_checks = sorted(ctx.attr.binary[_ClosureActionsInfo].import_checks.to_list()),
+            kernels = ctx.attr.binary[_ClosureActionsInfo].kernels.to_list(),
+        ),
+    )]
+
+_pair_actions = rule(
+    implementation = _pair_actions_impl,
+    attrs = {
+        "test": attr.label(aspects = [_test_closure_aspect], mandatory = True),
+        "binary": attr.label(aspects = [_binary_closure_aspect], mandatory = True),
+    },
+)
+
+def _shared_config_and_aspect_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    pair = analysistest.target_under_test(env)[_PairActionsInfo]
+    asserts.true(env, pair.test.import_checks != [], "closure has DartImportCheck outputs")
+    asserts.equals(
+        env,
+        pair.binary.import_checks,
+        pair.test.import_checks,
+        "dart_test and dart_binary share the exact same library configuration and DartImportCheck outputs",
+    )
+    bin_test_vm = [k for k in pair.binary.kernels if k.is_test_vm]
+    asserts.equals(env, [], bin_test_vm, "deps-only dart_binary registers no _test_vm/ modules: %s" % bin_test_vm)
+    asserts.false(env, any([k.has_test_module_info for k in pair.binary.kernels]), "binary closure carries no DartTestModuleInfo")
+    bin_own = [k for k in pair.binary.kernels if not k.is_test_vm]
+    asserts.true(env, len(bin_own) == 3 and all([k.product_true for k in bin_own]), "binary closure libraries compile with product=true")
+    test_vm = [k for k in pair.test.kernels if k.is_test_vm]
+    asserts.equals(env, 3, len(test_vm), "dart_test closure registers one _test_vm/ module per library: %s" % test_vm)
+    for k in test_vm:
+        asserts.true(env, k.has_test_module_info, "%s provides DartTestModuleInfo" % k.label)
+        asserts.true(env, k.product_false and not k.product_true, "%s _test_vm module compiles with dart.vm.product=false" % k.label)
+        asserts.true(env, k.has_own_source_file, "%s _test_vm module inherits --own-source-file (#888)" % k.label)
+        asserts.true(env, k.has_klib, "%s _test_vm module declares library digests (#888)" % k.label)
+        asserts.true(env, k.has_output_flag, "%s _test_vm module passes --output File arg (#853)" % k.label)
+        asserts.true(env, k.has_outline_flag, "%s _test_vm module passes --output-outline File arg (#853)" % k.label)
+    return analysistest.end(env)
+
+_shared_config_and_aspect_test = analysistest.make(
+    _shared_config_and_aspect_test_impl,
     config_settings = pruned_inputs_settings(),
 )
 
@@ -1254,14 +1402,8 @@ def _library_product_test_impl(ctx):
 
 _library_product_attrs = {"expect_product": attr.bool()}
 
-# The module of a library in a `dart_test` closure: `dart_test` sets the flag.
-_library_in_test_product_test = analysistest.make(
-    _library_product_test_impl,
-    attrs = _library_product_attrs,
-    config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
-)
-
-# The module of a library in a kernel binary closure: the flag's default.
+# The module a library registers for itself. A test's is registered by
+# `dart_test_module_aspect`, below the test alone.
 _library_in_binary_product_test = analysistest.make(
     _library_product_test_impl,
     attrs = _library_product_attrs,
@@ -1970,15 +2112,58 @@ def kernel_test_suite(name):
         target_under_test = ":" + name + "_dart_test_fixture",
         size = "small",
     )
+    dart_test_runner_binary(
+        name = name + "_runner_binary_fixture",
+        compile_mode = "kernel",
+        main = ":" + name + "_binary_main",
+        deps = ["//dart/tests/shape_fixture:shape_fixture_lib"],
+        tags = ["manual"],
+    )
+    _links_test_modules_test(
+        name = name + "_runner_binary_links_test_modules_test",
+        target_under_test = ":" + name + "_runner_binary_fixture",
+        expect_test_vm = True,
+        size = "small",
+    )
+    _links_test_modules_test(
+        name = name + "_binary_links_product_modules_test",
+        target_under_test = ":" + name + "_modular_binary_fixture",
+        expect_test_vm = False,
+        size = "small",
+    )
+    dart_test_kernel(
+        name = name + "_test_kernel_fixture",
+        main = ":" + name + "_binary_main",
+        deps = ["//dart/tests/shape_fixture:shape_fixture_lib"],
+        tags = ["manual"],
+    )
+    _links_test_modules_test(
+        name = name + "_test_kernel_links_test_modules_test",
+        target_under_test = ":" + name + "_test_kernel_fixture",
+        expect_test_vm = True,
+        size = "small",
+    )
+    dart_test(
+        name = name + "_chain_test_fixture",
+        main = ":" + name + "_binary_main",
+        deps = ["//dart/tests/modular_chain_fixture/chain_top:chain_top"],
+        tags = ["manual"],
+    )
+    _pair_actions(
+        name = name + "_pair_actions_fixture",
+        test = ":" + name + "_chain_test_fixture",
+        binary = ":" + name + "_two_src_clean_binary",
+        testonly = True,
+        tags = ["manual"],
+    )
+    _shared_config_and_aspect_test(
+        name = name + "_shared_config_and_aspect_test",
+        target_under_test = ":" + name + "_pair_actions_fixture",
+        size = "small",
+    )
     _binary_whole_program_product_test(
         name = name + "_binary_whole_program_product_test",
         target_under_test = ":" + name + "_non_modular_binary_fixture",
-        size = "small",
-    )
-    _library_in_test_product_test(
-        name = name + "_library_in_test_product_test",
-        target_under_test = "//dart/tests/shape_fixture:shape_fixture_lib",
-        expect_product = False,
         size = "small",
     )
     _library_in_binary_product_test(
@@ -2108,9 +2293,12 @@ def kernel_test_suite(name):
             ":" + name + "_modular_binary_test",
             ":" + name + "_non_modular_binary_test",
             ":" + name + "_library_in_binary_product_test",
-            ":" + name + "_library_in_test_product_test",
             ":" + name + "_binary_whole_program_product_test",
             ":" + name + "_test_modular_product_test",
+            ":" + name + "_runner_binary_links_test_modules_test",
+            ":" + name + "_binary_links_product_modules_test",
+            ":" + name + "_test_kernel_links_test_modules_test",
+            ":" + name + "_shared_config_and_aspect_test",
             ":" + name + "_user_test_runner_embeds_sources_test",
             ":" + name + "_generated_test_runner_omits_sources_test",
             ":" + name + "_user_kernel_module_modular_test",

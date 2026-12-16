@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_setting", "string_list_setting", "string_setting")
+load("@bazel_skylib//rules:common_settings.bzl", "string_list_setting", "string_setting")
 load(":build_hooks.bzl", "hook_cc_toolchain")
 load(":build_settings.bzl", "no_dart_defines")
 load(":dart_analyze_aspect.bzl", "dart_analysis_config")
@@ -33,18 +33,6 @@ alias(
 alias(
     name = "analyzer_sdk_summary_input",
     actual = ":analyzer_sdk_summary",
-    tags = ["manual"],
-    visibility = ["//visibility:public"],
-)
-
-# The `dart.vm.product` value library modules compile with. `dart_test` transitions
-# it to `False`, as `dart test` runs on the non-product VM; kernel binaries keep
-# `True`. A library shared by both compiles once per value. Not in the exec
-# configuration (`scope`): a tool below a test is the tool below the app.
-bool_setting(
-    name = "vm_product",
-    build_setting_default = True,
-    scope = "target",
     tags = ["manual"],
     visibility = ["//visibility:public"],
 )

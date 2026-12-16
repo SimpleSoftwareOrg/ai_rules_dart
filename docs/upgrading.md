@@ -5,6 +5,20 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### Unreleased: `//dart/private:vm_product` is removed; `dart_test` compiles test modules via an aspect (rules_dart)
+
+**Who is affected:**
+
+- Rules or commands referencing `@rules_dart//dart/private:vm_product` (removed).
+- Custom `package:test` runner binaries built with `dart_binary` instead of `dart_test_runner_binary`: they now link product (`dart.vm.product = true`) modules.
+- Custom wrapper rules below `dart_test` / `dart_test_kernel` that forward a `dart_library` through an attribute other than `deps` or `library`: `dart_test_module_aspect` traverses `deps` and `library` only, so libraries behind other attribute names link with `dart.vm.product = true` (#760).
+
+**What to do:**
+
+- Remove any flag, transition, or label reference to `@rules_dart//dart/private:vm_product`.
+- Replace `dart_binary` with `dart_test_runner_binary` (loaded from `@rules_dart//dart:utils.bzl`) for custom `package:test` runner targets.
+- Rename library-forwarding attributes on wrapper rules used below `dart_test` to `deps` or `library`.
+
 ### Unreleased: `flutter_engine_artifacts` requires `engine_revision` and `*_sha256` when called directly (rules_flutter)
 
 **Who is affected:** direct callers of `flutter_engine_artifacts` (from

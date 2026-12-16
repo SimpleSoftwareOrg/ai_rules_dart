@@ -105,10 +105,6 @@ _dbg_test = analysistest.make(
     _source_checked_impl,
     config_settings = pruned_inputs_settings({"//command_line_option:compilation_mode": "dbg"}),
 )
-_test_config_test = analysistest.make(
-    _source_checked_impl,
-    config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
-)
 
 def _dummy_asset_impl(ctx):
     """A code asset over a placeholder library file."""
@@ -160,14 +156,11 @@ def link_modules_test_suite(name):
             (_linked_test, "assets", {"link_modules": True, "code_assets": [":" + name + "_asset"]}),
             (_source_test, "not_modular", {"link_modules": True, "modular_kernel": False}),
             (_checked_test, "dbg", {"link_modules": True}),
-            (_checked_test, "product_off", {"link_modules": True}),
             (_validation_test, "validation", {"link_modules": True, "deps": _MIRRORS + _CHAIN}),
         ]
         for rule_fn, case, attrs in cases:
             if case == "dbg":
                 rule_fn = _dbg_test
-            elif case == "product_off":
-                rule_fn = _test_config_test
             fixture = _fixture(base + case + "_fixture", mode, **attrs)
             rule_fn(name = base + case + "_test", target_under_test = fixture, size = "small")
             tests.append(":" + base + case + "_test")

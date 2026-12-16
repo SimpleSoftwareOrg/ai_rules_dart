@@ -300,24 +300,19 @@ native_defines_reset = transition(
     outputs = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING],
 )
 
-_VM_PRODUCT_SETTING = str(Label("//dart/private:vm_product"))
 _IS_EXEC = "//command_line_option:is exec configuration"
-_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING, _VM_PRODUCT_SETTING]
-
-def _tool_defaults():
-    return executable_defines_settings() | {_VM_PRODUCT_SETTING: True}
+_TOOL_RESET_SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING]
 
 def _tool_reset_impl(_settings, _attr):
-    return _tool_defaults()
+    return executable_defines_settings()
 
 # The incoming transition of a rule that builds a Dart tool and nothing else
 # (`dart_module_compiler`, `dart_toolchain`): back to the defaults of every
-# Dart setting a closure above it sets (an executable's defines, and the
-# `dart.vm.product` value a test's modules compile with), so one SDK builds
-# one tool, which Bazel runs as one worker pool, for every executable. The
-# exec configuration keeps such settings, unless
+# Dart setting a closure above it sets (an executable's defines), so one SDK
+# builds one tool, which Bazel runs as one worker pool, for every executable.
+# The exec configuration keeps such settings, unless
 # `--incompatible_exclude_starlark_flags_from_exec_config`: without the reset,
-# each flavour and each test configuration built every tool once more.
+# each flavour built every tool once more.
 tool_reset = transition(
     implementation = _tool_reset_impl,
     inputs = [],
@@ -326,7 +321,7 @@ tool_reset = transition(
 
 def _exec_tool_reset_impl(settings, _attr):
     if settings[_IS_EXEC]:
-        return _tool_defaults()
+        return executable_defines_settings()
     return {s: settings[s] for s in _TOOL_RESET_SETTINGS}
 
 # The incoming transition of `dart_binary`: `tool_reset` in the exec
