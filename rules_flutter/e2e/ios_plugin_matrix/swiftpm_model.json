@@ -14,6 +14,7 @@
       "flutter_pub:package_info_plus/ios/package_info_plus/Package.swift": "sha256:c86dfeeb8b2fdf724c52f352d9a1fd149f77684d811b841ce26c4b434f08b3ea",
       "flutter_pub:permission_handler_apple/ios/permission_handler_apple/Package.swift": "sha256:73415d4ddc462510cb3f1ff68c40e57ebe70cf94c7cd7b78664c8abc1320c48d",
       "flutter_pub:sentry_flutter/darwin/sentry_flutter/Package.swift": "sha256:6685ce58f3b09b9c682f8642ee0b3965cfbfe917b116f07f57ba2e88b0c46f39",
+      "flutter_pub:sqflite_darwin/darwin/sqflite_darwin/Package.swift": "sha256:4fb85181c3b455145523c5edd8470090615ee1ec29c434cc9552a2d39578e5df",
       "flutter_pub:stripe_ios/ios/stripe_ios/Package.swift": "sha256:8c8aa591f571f52c144cf51c412ae2447a1196184a7fef3db144fa7049dcfb81",
       "flutter_pub:url_launcher_ios/ios/url_launcher_ios/Package.swift": "sha256:a084c5f43a622fa55111da7a765002d43c312f601fcd232a0b03a673927f4660",
       "flutter_pub:webview_flutter_wkwebview/darwin/webview_flutter_wkwebview/Package.swift": "sha256:29adf395eac8dca944f08b407ee2dfd610abf3e3f1f85f21c674def1e3585a1d"
@@ -5390,6 +5391,45 @@
       ],
       "version": "10.2.0"
     },
+    "sqflite_darwin": {
+      "own": {
+        "name": "sqflite_darwin",
+        "products": {},
+        "targets": {
+          "sqflite_darwin": {
+            "c99name": "sqflite_darwin",
+            "deps": [],
+            "kind": "clang",
+            "path": "Sources/sqflite_darwin",
+            "public_header_files": [
+              "sqflite_darwin/SqfliteImportPublic.h",
+              "sqflite_darwin/SqflitePluginPublic.h"
+            ],
+            "public_headers": "include",
+            "resources": [
+              {
+                "path": "Resources/PrivacyInfo.xcprivacy",
+                "rule": "process"
+              }
+            ],
+            "settings": [],
+            "sources": [
+              "SqfliteCursor.m",
+              "SqfliteDarwinDatabase.m",
+              "SqfliteDarwinDatabaseAdditions.m",
+              "SqfliteDarwinDatabaseQueue.m",
+              "SqfliteDarwinResultSet.m",
+              "SqfliteDatabase.m",
+              "SqfliteOperation.m",
+              "SqflitePlugin.m"
+            ]
+          }
+        },
+        "traits": []
+      },
+      "products": [],
+      "version": "2.4.6"
+    },
     "stripe_ios": {
       "products": [
         {
@@ -5529,6 +5569,7 @@
     "flutter_pub:package_info_plus": "ios/package_info_plus",
     "flutter_pub:permission_handler_apple": "ios/permission_handler_apple",
     "flutter_pub:sentry_flutter": "darwin/sentry_flutter",
+    "flutter_pub:sqflite_darwin": "darwin/sqflite_darwin",
     "flutter_pub:stripe_ios": "ios/stripe_ios",
     "flutter_pub:url_launcher_ios": "ios/url_launcher_ios",
     "flutter_pub:webview_flutter_wkwebview": "darwin/webview_flutter_wkwebview"

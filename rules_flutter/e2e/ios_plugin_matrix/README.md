@@ -1,6 +1,6 @@
 # iOS real-plugin matrix (POD-2)
 
-This workspace pins thirteen real Flutter plugins (and `google_sign_in_app/` a fourteenth, see "Two apps")
+This workspace pins fourteen real Flutter plugins (and `google_sign_in_app/` a fifteenth, see "Two apps")
 and records what the pinned
 rules_flutter checkout does with each one today in SwiftPM mode (POD-2). The
 CocoaPods mode it also measured (POD-11) was removed in 1.0.0 (#756):
@@ -77,6 +77,9 @@ Nine entries map to `ok` and require exit 0: `image_picker_ios` (POD-1 builds it
 `firebase_messaging` and `cloud_firestore` are expected failures of #929: their Objective-C uses
 `LIBRARY_NAME` and `LIBRARY_VERSION`, which their `Package.swift` defines in `cSettings`, and the
 model does not carry those settings yet.
+`sqflite_darwin` maps to `ok` too (#892): its private `SqfliteCursor.h` names `NSObject` without importing
+Foundation, and it compiles, as in stock, because the plugin's sources are compiled with `-include` of its
+target's resource accessor header, which imports Foundation.
 A failing build prints its command and the last 30 lines of its output.
 The other expected-ok plugins, `google_maps_flutter_ios` and `google_mlkit_commons`, have no
 `Package.swift` and are printed as `RECORD` without gating.
@@ -107,13 +110,13 @@ archive.
 
 ## Two apps, one report (slice 7)
 
-SwiftPM cannot resolve the matrix's twelve SwiftPM plugins as one app: `google_sign_in_ios` 6.3.8 needs
+SwiftPM cannot resolve the matrix's thirteen SwiftPM plugins as one app: `google_sign_in_ios` 6.3.8 needs
 `googlesignin-ios` 9.x, which needs `gtm-session-fetcher` 3.x, and `firebase_messaging` 17.0.1 needs
 `firebase-ios-sdk` 13.1.1, which needs `gtm-session-fetcher` 4.x to 5.x. Stock Flutter fails the same way.
 So the matrix is two apps, each with its own `pubspec.yaml`, `pubspec.lock`, `ios/` project,
 `swiftpm_model.json` and hub (`deps`):
 
-- this directory: every plugin but `google_sign_in_ios` (11 SwiftPM plugins; the model reaches 12 packages);
+- this directory: every plugin but `google_sign_in_ios` (12 SwiftPM plugins; the model reaches 12 packages);
 - `google_sign_in_app/`: `google_sign_in_ios` alone (6 packages).
 
 **Where the second app lives.** In a directory of this workspace, `google_sign_in_app/`, a Bazel module of its
