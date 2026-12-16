@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
+import 'module_uri_cache.dart';
 import 'worker_test_encode.dart';
 
 late String _tool;
@@ -4787,6 +4788,243 @@ Future<void> main() async {
           ]),
         ),
         'product=false 4 1 3\n',
+      );
+    });
+  });
+
+  group('file URI cache', () {
+    test('reuses the exact same Uri instance while base is unchanged', () {
+      expect(FileUriCache.defaultMaxEntries, 65536);
+      final cache = FileUriCache();
+      expect(cache.length, 0);
+      expect(cache.base, isNull);
+
+      final Uri first = cache.resolve('a/b.dart');
+      final Uri? initialBase = cache.base;
+      expect(initialBase, Uri.base);
+      expect(cache.length, 1);
+
+      final Uri second = cache.resolve('a/b.dart');
+      expect(identical(first, second), isTrue);
+      expect(identical(cache.base, initialBase), isTrue);
+
+      final Uri third = cache.resolve('c/d.dart');
+      expect(cache.length, 2);
+      expect(identical(cache.resolve('a/b.dart'), first), isTrue);
+      expect(identical(cache.resolve('c/d.dart'), third), isTrue);
+      expect(identical(cache.base, initialBase), isTrue);
+    });
+
+    test('clears when Uri.base changes', () {
+      final dirA = Directory('${_ws.path}/base_a')..createSync();
+      final dirB = Directory('${_ws.path}/base_b')..createSync();
+      final cache = FileUriCache();
+
+      late Uri uriA;
+      late Uri? baseA;
+      IOOverrides.runZoned(() {
+        uriA = cache.resolve('lib/x.dart');
+        cache.resolve('lib/other.dart');
+        baseA = cache.base;
+        expect(baseA, dirA.uri);
+        expect(uriA, dirA.uri.resolveUri(Uri.file('lib/x.dart')));
+        expect(cache.length, 2);
+        expect(identical(cache.resolve('lib/x.dart'), uriA), isTrue);
+        expect(identical(cache.base, baseA), isTrue);
+      }, getCurrentDirectory: () => dirA);
+
+      IOOverrides.runZoned(() {
+        final Uri uriB = cache.resolve('lib/x.dart');
+        expect(cache.length, 1);
+        expect(identical(uriA, uriB), isFalse);
+        expect(uriB, dirB.uri.resolveUri(Uri.file('lib/x.dart')));
+        expect(cache.base, dirB.uri);
+      }, getCurrentDirectory: () => dirB);
+    });
+
+    test('clears when reaching capacity', () {
+      final cache = FileUriCache(maxEntries: 3);
+      final Uri p1 = cache.resolve('p1.dart');
+      cache.resolve('p2.dart');
+      cache.resolve('p3.dart');
+      expect(cache.length, 3);
+      expect(identical(cache.resolve('p1.dart'), p1), isTrue);
+
+      final Uri p4 = cache.resolve('p4.dart');
+      expect(cache.length, 1);
+      expect(identical(cache.resolve('p4.dart'), p4), isTrue);
+
+      final Uri p1After = cache.resolve('p1.dart');
+      expect(identical(p1, p1After), isFalse);
+      expect(cache.length, 2);
+    });
+  });
+
+  group('dependency outline paths with spaces and percent-encoding', () {
+    const depInputs = {
+      'dep_space': 'deps/dir a/dep_space.koutline',
+      'dep_bang': 'deps/dir!b/dep_bang.koutline',
+      'dep_pct': 'deps/dir%20c/dep_pct.koutline',
+    };
+
+    setUp(() {
+      _write('dep_space/lib/dep_space.dart', "String spaceTag() => 'space';");
+      _write('dep_bang/lib/dep_bang.dart', "String bangTag() => 'bang';");
+      _write('dep_pct/lib/dep_pct.dart', "String pctTag() => 'pct';");
+      _write('user/lib/user.dart', r'''
+import 'package:dep_bang/dep_bang.dart';
+import 'package:dep_pct/dep_pct.dart';
+import 'package:dep_space/dep_space.dart';
+
+String allTags() => '${spaceTag()}-${bangTag()}-${pctTag()}';
+''');
+      _write('user/lib/extra.dart', r'''
+import 'user.dart';
+
+String wrappedTags() => '[${allTags()}]';
+''');
+      _write('app/main.dart', '''
+import 'package:user/extra.dart';
+
+void main() => print(wrappedTags());
+''');
+      _compile(_moduleArgs('dep_space', out: 'deps/dir a'));
+      _compile(_moduleArgs('dep_bang', out: 'deps/dir!b'));
+      _compile(_moduleArgs('dep_pct', out: 'deps/dir%20c'));
+    });
+
+    test('sort deterministically and stay byte-identical across warm worker '
+        'requests', () async {
+      _compile(
+        _moduleArgs(
+          'user',
+          deps: ['dep_space', 'dep_bang', 'dep_pct'],
+          out: 'ref',
+          inputs: depInputs,
+        ),
+      );
+      final _Worker worker = await _Worker.start();
+      const orders = [
+        ['dep_space', 'dep_bang', 'dep_pct'],
+        ['dep_pct', 'dep_space', 'dep_bang'],
+        ['dep_bang', 'dep_pct', 'dep_space'],
+      ];
+      for (final (int i, List<String> order) in orders.indexed) {
+        final ({int exitCode, String output}) result = await worker.request(
+          _moduleArgs('user', deps: order, out: 'w$i', inputs: depInputs),
+        );
+        expect(result.exitCode, 0, reason: 'request $i: ${result.output}');
+        expect(_sameTree('ref/user.kmod', 'w$i/user.kmod'), isTrue);
+        expect(_sameTree('ref/user.koutline', 'w$i/user.koutline'), isTrue);
+        expect(_text('w$i/user.excluded'), _text('ref/user.excluded'));
+        expect(_text('w$i/user.unused'), _text('ref/user.unused'));
+      }
+
+      List<String> entryWithDeps(String out, List<String> depDirs) => [
+        ..._common('$out/entry.package_config.json', [
+          'dep_space',
+          'dep_bang',
+          'dep_pct',
+          'user',
+        ]),
+        for (final String dir in depDirs) ...['--input-kmod', dir],
+        '--source',
+        'org-dartlang-root:///app/main.dart',
+        '--input-source',
+        'app/main.dart',
+        '--own-source-file',
+        'app/main.dart',
+        '--no-drop',
+        '--output',
+        '$out/entry.kmod',
+        '--excluded-output',
+        '$out/entry.excluded',
+        '--unused-inputs-list',
+        '$out/entry.unused',
+      ];
+
+      final ({int exitCode, String output}) e0 = await worker.request(
+        entryWithDeps('e0', [
+          'deps/dir a/dep_space.koutline',
+          'deps/dir!b/dep_bang.koutline',
+          'deps/dir%20c/dep_pct.koutline',
+          'w0/user.koutline',
+        ]),
+      );
+      expect(e0.exitCode, 0, reason: e0.output);
+      final ({int exitCode, String output}) e1 = await worker.request(
+        entryWithDeps('e1', [
+          'w1/user.koutline',
+          'deps/dir%20c/dep_pct.koutline',
+          'deps/dir!b/dep_bang.koutline',
+          'deps/dir a/dep_space.koutline',
+        ]),
+      );
+      expect(e1.exitCode, 0, reason: e1.output);
+      expect(await worker.close(), 0);
+      expect(_sameTree('e0/entry.kmod', 'e1/entry.kmod'), isTrue);
+      expect(_text('e0/entry.excluded'), _text('e1/entry.excluded'));
+      expect(
+        _lines(
+          _runLinked('e0/entry.kmod', [
+            'deps/dir a/dep_space.kmod',
+            'deps/dir!b/dep_bang.kmod',
+            'deps/dir%20c/dep_pct.kmod',
+            'w0/user.kmod',
+          ]),
+        ),
+        '[space-bang-pct]\n',
+      );
+    });
+
+    test('kept modules with spaced and percent-encoded dep paths stay '
+        'byte-identical across warm requests and edits', () async {
+      final _Worker worker = await _Worker.start(
+        flags: ['--keep-module-min-sources=1'],
+      );
+      final List<String> args = _moduleArgs(
+        'user',
+        deps: ['dep_space', 'dep_bang', 'dep_pct'],
+        out: 'kept',
+        inputs: depInputs,
+      );
+      final ({int exitCode, String output}) first = await worker.request(args);
+      expect(first.exitCode, 0, reason: first.output);
+
+      _edit(
+        'user/lib/extra.dart',
+        r"String wrappedTags() => '[${allTags()}]';",
+        r"String wrappedTags() => '<${allTags()}>';",
+      );
+      final ({int exitCode, String output}) second = await worker.request(args);
+      expect(second.exitCode, 0, reason: second.output);
+
+      _compile(
+        _moduleArgs(
+          'user',
+          deps: ['dep_space', 'dep_bang', 'dep_pct'],
+          out: 'fresh',
+          inputs: depInputs,
+        ),
+      );
+      expect(_sameTree('kept/user.kmod', 'fresh/user.kmod'), isTrue);
+      expect(_sameTree('kept/user.koutline', 'fresh/user.koutline'), isTrue);
+
+      final ({int exitCode, String output}) third = await worker.request(
+        _moduleArgs(
+          'user',
+          deps: ['dep_pct', 'dep_space', 'dep_bang'],
+          out: 'kept_reordered',
+          inputs: depInputs,
+        ),
+      );
+      expect(third.exitCode, 0, reason: third.output);
+      expect(await worker.close(), 0);
+
+      expect(_sameTree('kept_reordered/user.kmod', 'fresh/user.kmod'), isTrue);
+      expect(
+        _sameTree('kept_reordered/user.koutline', 'fresh/user.koutline'),
+        isTrue,
       );
     });
   });

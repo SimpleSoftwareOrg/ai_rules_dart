@@ -129,6 +129,7 @@ import 'module_closure.dart';
 import 'module_env.dart';
 import 'module_lru.dart';
 import 'module_outline.dart';
+import 'module_uri_cache.dart';
 import 'package_config.dart' show materializePackageConfig;
 
 const _tool = 'module_compiler';
@@ -526,8 +527,6 @@ class _AwaitForFinder extends RecursiveVisitor {
   }
 }
 
-Uri _fileUri(String path) => Uri.base.resolveUri(Uri.file(path));
-
 /// Serves only the files a request declares, and records which it read.
 class _DeclaredFileSystem implements FileSystem {
   _DeclaredFileSystem(this.declared);
@@ -732,6 +731,13 @@ class Compiler {
   /// The file a `package:` URI names under the request's package config. A
   /// `part` directive may spell its file that way.
   Uri Function(Uri) _fileOf = (Uri uri) => uri;
+
+  /// Resolves input paths to canonical file URIs across requests while
+  /// `Uri.base` stays unchanged.
+  final FileUriCache _fileUris = FileUriCache();
+
+  Uri _fileUri(String path, Uri base) =>
+      _fileUris.resolve(path, baseOverride: base);
 
   /// Compiles the module [rawArgs] describe. Returns the exit code, with the
   /// diagnostics in [log] when it is not 0.
@@ -1072,11 +1078,13 @@ class Compiler {
     StringBuffer log, {
     _Mode mode = _Mode.auto,
   }) async {
-    final Uri platform = _fileUri(r.platform!);
+    final Uri base = Uri.base;
+    final Uri platform = _fileUri(r.platform!, base);
+    final Uri packages = _fileUri(r.packages!, base);
     final declared = <Uri>{
       platform,
-      _fileUri(r.packages!),
-      for (final String path in r.inputSources) _fileUri(path),
+      packages,
+      for (final String path in r.inputSources) _fileUri(path, base),
     };
     final inputDigests = <Uri, List<int>>{
       platform: _digest(r.platform!, digests),
@@ -1084,6 +1092,7 @@ class Compiler {
     // Each dependency module: its outline, and the sources it left out, which
     // an entry compiles from source when it reaches them.
     final outlineOf = <String, Uri>{};
+    final outlinePaths = <String>[];
     final stagedOf = <String, List<Uri>>{};
     final stagedRoots = <Uri>[];
     // Each source a dependency module left out, by its key: the module's
@@ -1100,13 +1109,13 @@ class Compiler {
       final index = parsedIndexes[dir] =
           jsonDecode(text) as Map<String, dynamic>;
       if (index['outline'] case final String name) {
-        final Uri uri = outlineOf[dir] = _fileUri('$dir/$name');
+        final String path = '$dir/$name';
+        if (!outlineOf.containsKey(dir)) outlinePaths.add(path);
+        final Uri uri = outlineOf[dir] = _fileUri(path, base);
         declared.add(uri);
         // A carried module is named by its digest: no file to hash.
         final String? id = depModules.ids[dir];
-        inputDigests[uri] = id != null
-            ? _unhex(id)
-            : _digest('$dir/$name', digests);
+        inputDigests[uri] = id != null ? _unhex(id) : _digest(path, digests);
       }
       final List<String> staged = (index['excluded'] as List).cast<String>();
       final reasons = (index['reasons'] as Map<String, dynamic>?) ?? const {};
@@ -1117,16 +1126,18 @@ class Compiler {
         );
       }
       if (r.entry && staged.isNotEmpty) {
-        stagedRoots.add(Uri.base.resolveUri(Uri.directory('$dir/sources')));
+        stagedRoots.add(base.resolveUri(Uri.directory('$dir/sources')));
         stagedOf[dir] = [
-          for (final String key in staged) _fileUri('$dir/sources/$key'),
+          for (final String key in staged) _fileUri('$dir/sources/$key', base),
         ];
         declared.addAll(stagedOf[dir]!);
       }
     }
     // The output must not depend on the order the build names the inputs in.
-    final List<Uri> outlines = outlineOf.values.toList()
-      ..sort((a, b) => '$a'.compareTo('$b'));
+    outlinePaths.sort();
+    final List<Uri> outlines = [
+      for (final String path in outlinePaths) _fileUri(path, base),
+    ];
     final files = _DeclaredFileSystem(declared);
     // A staged source comes first, as the copy its own module compiled from.
     final fileSystem = MultiRootFileSystem(r.scheme, [
@@ -1191,7 +1202,7 @@ class Compiler {
           for (final MapEntry(key: String path, value: String digest)
               in sourceDigests.entries) {
             if (previous.sources[path] == digest) continue;
-            final Uri file = _fileUri(path);
+            final Uri file = _fileUri(path, base);
             seedChanged.add(file);
             for (final Uri root in r.roots) {
               if ('$file'.startsWith('$root')) {
@@ -1210,7 +1221,7 @@ class Compiler {
             in sourceDigests.entries) {
           if (previous.sources[path] == digest) continue;
           changedSources++;
-          final Uri file = _fileUri(path);
+          final Uri file = _fileUri(path, base);
           changed.add(file);
           for (final Uri root in r.roots) {
             final String prefix = '$root';
@@ -1268,6 +1279,7 @@ class Compiler {
         r,
         seedFrom,
         platform,
+        packages,
         outlines,
         inputDigests,
         files,
@@ -1305,7 +1317,7 @@ class Compiler {
       if (module != null) {
         state = _reuseModule(
           module.state,
-          _fileUri(r.packages!),
+          packages,
           fileSystem,
           newTarget(),
           outlines,
@@ -1318,7 +1330,7 @@ class Compiler {
           moduleId != null ? null : kept,
           {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
           platform,
-          _fileUri(r.packages!),
+          packages,
           null,
           outlines,
           inputDigests,
@@ -1762,7 +1774,7 @@ class Compiler {
         if (r.entry)
           for (final String path in r.inputSources.toSet())
             if (!r.ownSourceFiles.contains(path) &&
-                !files.read.contains(_fileUri(path)))
+                !files.read.contains(_fileUri(path, base)))
               path,
       ]);
       if (moduleId != null) {
@@ -1828,6 +1840,7 @@ class Compiler {
     Request r,
     _ModuleState from,
     Uri platform,
+    Uri packages,
     List<Uri> outlines,
     Map<Uri, List<int>> inputDigests,
     _DeclaredFileSystem files,
@@ -1881,7 +1894,7 @@ class Compiler {
             null,
             {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
             platform,
-            _fileUri(r.packages!),
+            packages,
             null,
             outlines,
             inputDigests,
@@ -1972,7 +1985,7 @@ class Compiler {
             null,
             {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
             platform,
-            _fileUri(r.packages!),
+            packages,
             null,
             [...outlines, ...seeds],
             digests,
