@@ -6,7 +6,8 @@ selects each reached target's files; this half turns one selected target into a
 keeps the manifest's C-family settings target-local: a `cSettings` `.define`
 lands in `copts`, a `cxxSettings` `.define` in `cxxopts`, and a `.headerSearchPath`
 on a helper reached through `implementation_deps`. It also splices the rendered
-local targets into the primary spoke BUILD file.
+local targets, and the settings of the primary target itself, into the
+primary spoke BUILD file.
 """
 
 load(":starlark_literal.bzl", "starlark_string_literal")
@@ -173,8 +174,69 @@ def apple_local_clang_settings(target, target_dir):
         private_includes = c_fold.private_includes + cxx_fold.private_includes,
     )
 
+_SWIFT_ESCAPES = {"\\": "\\", "\"": "\"", "'": "'"}
+
+def _swift_string_value(text):
+    """The value a Swift string literal's body spells: `\\"` is `"`, `\\\\` is `\\`.
+
+    The manifest reader keeps a `.define(..., to:)` value as written between the quotes. An
+    `objc_library` tokenizes its `copts` like a Bourne shell, which undoes these escapes too, so
+    C-family flags keep the text; a `swift_library` passes its `copts` as they are, so a flag for
+    the Clang importer needs the value itself.
+    """
+    out = []
+    escaped = False
+    for c in text.elems():
+        if escaped:
+            out.append(_SWIFT_ESCAPES.get(c, "\\" + c))
+            escaped = False
+        elif c == "\\":
+            escaped = True
+        else:
+            out.append(c)
+    if escaped:
+        out.append("\\")
+    return "".join(out)
+
+def _with_fields(original, **changes):
+    """A copy of a struct with some fields replaced or added."""
+    fields = {name: getattr(original, name) for name in dir(original) if name not in ("to_json", "to_proto")}
+    fields.update(changes)
+    return struct(**fields)
+
+def _swift_view_setting(setting):
+    """One C-family setting of a Swift target, adapted as `_swift_view` says."""
+    if getattr(setting, "kind", "") == "headerSearchPath":
+        return _with_fields(setting, within_package = True)
+    if getattr(setting, "kind", "") == "define" and getattr(setting, "value", ""):
+        return _with_fields(setting, value = _swift_string_value(setting.value))
+    return setting
+
+def _swift_view(target):
+    """A Swift target as the shared translator should see its C-family settings.
+
+    A `.define` value becomes the value the Swift literal spells (see `_swift_string_value`), and a
+    `.headerSearchPath` may leave the target directory as long as it stays in the plugin's
+    repository, as for a plugin's C-family targets.
+
+    Args:
+        target: The parsed target struct.
+
+    Returns:
+        The target struct with its `c_settings` and `cxx_settings` adapted.
+    """
+    return _with_fields(
+        target,
+        c_settings = [_swift_view_setting(s) for s in getattr(target, "c_settings", [])],
+        cxx_settings = [_swift_view_setting(s) for s in getattr(target, "cxx_settings", [])],
+    )
+
 def apple_local_target_settings(target, target_dir, kind):
     """Translate one local target's settings, reusing the shared translator.
+
+    A Swift target's `cSettings`/`cxxSettings` reach its Clang importer as SwiftPM passes them:
+    a `.define` as `-Xcc -D...` in `copts`, a `.headerSearchPath` as a `private_includes` entry
+    (`flutter_apple_plugin_library(private_includes = ...)`, a search path of that compile only).
 
     Args:
         target: The parsed target struct.
@@ -184,20 +246,10 @@ def apple_local_target_settings(target, target_dir, kind):
     Returns:
         The shared translator's settings struct.
     """
-    if kind == "swift" and (getattr(target, "c_settings", []) or getattr(target, "cxx_settings", [])):
-        # A plugin-local Swift library renders no search-path helper, so its C-family settings stay
-        # refused here (the SwiftPM packages' translator carries them to the Clang importer).
-        return struct(
-            ok = False,
-            detail = "target {name} uses C-family settings on a Swift target, which has no Bazel translation".format(name = repr(target.name)),
-            c_only = [],
-            cxx = [],
-            copts = [],
-            linkopts = [],
-            private_includes = [],
-        )
+    if kind == "swift":
+        return swiftpm_target_setting_entries(_swift_view(target), target_dir, kind)
     translated = swiftpm_target_setting_entries(target, target_dir, kind)
-    if translated.ok or kind == "swift" or "escapes the target directory" not in translated.detail:
+    if translated.ok or "escapes the target directory" not in translated.detail:
         return translated
     return apple_local_clang_settings(target, target_dir)
 
@@ -218,6 +270,35 @@ def local_settings_bundle(target, target_dir):
     if (not clang.ok and swift.ok) or (swift.ok and getattr(target, "swift_settings", []) and not c_settings):
         selected = swift
     return struct(settings = selected, clang_settings = clang, swift_settings = swift)
+
+def primary_settings_attrs(plugin, target, target_dir, swift):
+    """Translate the primary target's own settings into attributes of the plugin's library.
+
+    SwiftPM gives a C-family target's `cSettings` and `cxxSettings` to every C-family compile of
+    the target (`.c`, `.m` and `.mm` alike, checked with `swift build -v` on both build systems):
+    a `.define` becomes `-D...` and a `.headerSearchPath` `-I<target dir>/<path>`. They become the
+    library's `objc_copts` and `private_includes`. A Swift target's become `-Xcc -D...` in `copts`
+    and `private_includes`, with its `swiftSettings`, as for a sibling Swift target.
+    Its `linkerSettings` are not translated here; the podspec's link settings still are.
+
+    Args:
+        plugin: The pub plugin name, for messages.
+        target: The parsed primary target struct.
+        target_dir: Its package-relative directory.
+        swift: Whether the target's sources are Swift.
+
+    Returns:
+        `struct(ok, error, attrs)`: `attrs` holds `(attribute, entries)` pairs, entries
+        `struct(text, platforms)`, only the non-empty ones.
+    """
+    settings = apple_local_target_settings(target, target_dir, "swift" if swift else "clang")
+    if not settings.ok:
+        return struct(ok = False, error = "Flutter plugin %r: %s." % (plugin, settings.detail), attrs = [])
+    if swift:
+        attrs = [("copts", settings.copts), ("private_includes", settings.private_includes)]
+    else:
+        attrs = [("objc_copts", settings.c_only + settings.cxx), ("private_includes", settings.private_includes)]
+    return struct(ok = True, error = "", attrs = [(attr, entries) for attr, entries in attrs if entries])
 
 def _render_src_list(name, paths):
     """Render one `name = [...]` source attribute.
@@ -293,6 +374,7 @@ def _render_swift_local(plugin, platform, target, selected, settings, plugin_def
         ("deps", _local_deps(target, product_labels)),
         ("copts", getattr(settings, "copts", [])),
         ("linkopts", getattr(settings, "linkopts", [])),
+        ("private_includes", getattr(settings, "private_includes", [])),
     )
     for attr, entries in spec:
         rendered = swiftpm_render_list_attr(attr, [], entries)
@@ -611,18 +693,54 @@ def _patch_xtool_srcs(content, plugin, platform, files):
         fail("Flutter plugin %r: unsupported `srcs` on `%s_apple_%s_xtool`." % (plugin, plugin, platform))
     return parts.head + parts.block[:value_start] + patched_rest + parts.tail
 
-def with_apple_local_targets(content, plugin, platform, rendered):
-    """Splice one platform's local libraries into the rendered spoke BUILD.
+# What `with_apple_swiftpm_deps` gives a library that links model packages.
+_SWIFT_PACKAGE_COPTS = '\n    copts = ["-DSWIFT_PACKAGE"],'
+
+def _patch_primary_settings(content, plugin, platform, attrs):
+    """Add the primary target's translated settings to its rules_apple library.
+
+    The `xtool` library is left as it is: it refuses `objc_copts` and `private_includes`, and its
+    one compile takes no target-local settings (as for the plugin's other targets).
 
     Args:
         content: The rendered spoke BUILD content.
         plugin: The pub plugin name.
         platform: `"ios"` or `"macos"`.
-        rendered: The platform's `render_local_target_blocks` result.
+        attrs: The `primary_settings_attrs(...).attrs` pairs.
 
     Returns:
         The patched BUILD content.
     """
+    if not attrs:
+        return content
+    parts = _local_target_block(content, plugin, platform, "")
+    if not parts.found:
+        fail("Flutter plugin %r: expected a `%s_apple_%s` library target for its settings." % (plugin, plugin, platform))
+    block = parts.block
+    for attr, entries in attrs:
+        base = []
+        if attr == "copts" and _SWIFT_PACKAGE_COPTS in block:
+            base = ["-DSWIFT_PACKAGE"]
+            block = block.replace(_SWIFT_PACKAGE_COPTS, "")
+        elif ("\n    %s = " % attr) in block:
+            fail("Flutter plugin %r: `%s_apple_%s` already sets `%s`." % (plugin, plugin, platform, attr))
+        block = block + "\n" + swiftpm_render_list_attr(attr, base, entries)
+    return parts.head + block + parts.tail
+
+def with_apple_local_targets(content, plugin, platform, rendered):
+    """Splice one platform's local libraries and primary settings into the rendered spoke BUILD.
+
+    Args:
+        content: The rendered spoke BUILD content.
+        plugin: The pub plugin name.
+        platform: `"ios"` or `"macos"`.
+        rendered: The platform's `render_local_target_blocks` result; its optional `primary`
+            holds the `primary_settings_attrs(...).attrs` of the primary target.
+
+    Returns:
+        The patched BUILD content.
+    """
+    content = _patch_primary_settings(content, plugin, platform, getattr(rendered, "primary", []))
     if not rendered.text:
         return content
     content = content + "\n" + rendered.text
