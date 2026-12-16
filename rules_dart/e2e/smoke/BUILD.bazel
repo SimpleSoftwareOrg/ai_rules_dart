@@ -39,6 +39,13 @@ build_test(
     ],
 )
 
+# `pub.package()` fetches an archive that pub.dev pads with NUL bytes past
+# its gzip stream. Building the library's sources needs no Flutter.
+build_test(
+    name = "padded_archive_test",
+    targets = ["@nested"],
+)
+
 # Verify the dart SDK binary is runnable
 sh_test(
     name = "dart_version_test",

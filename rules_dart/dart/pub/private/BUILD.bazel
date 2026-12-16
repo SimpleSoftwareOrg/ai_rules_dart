@@ -137,11 +137,9 @@ bzl_library(
         ":language_version",
         ":pinned_sources",
         ":pub_hooks",
-        ":pub_scan",
-        ":pub_symlink",
+        ":pub_lock_package",
         ":pubspec_data",
         ":yaml2json",
-        "//dart/private:download",
     ],
 )
 

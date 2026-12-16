@@ -17,12 +17,12 @@ real dependencies (the lockfile's cycle-planning facts are hints, and a
 wrong one must not plan a bogus merge).
 """
 
-load("//dart/private:download.bzl", "pinned_download")
 load("//dart/pub:pinned_sources.bzl", "git_materialize", "git_transport_fetch", "pinned_source_error")
-load("//dart/pub:pub_lock_package.bzl", "archive_fetch_error", "trim_gzip_trailing_nulls")
+load("//dart/pub:pub_lock_package.bzl", "archive_fetch_error")
 load("//dart/pub:pub_scan.bzl", _run_pub_archive_scan = "run_pub_archive_scan")
 load("//dart/pub/private:build_content.bzl", _make_dart_package_member_build_content = "make_dart_package_member_build_content", _make_scc_merged_build_content = "make_scc_merged_build_content", _scc_member_hook_error = "scc_member_hook_error")
 load("//dart/pub/private:language_version.bzl", _derive_language_version = "derive_language_version")
+load("//dart/pub/private:pub_lock_package.bzl", "fetch_hosted_pub_archive")
 load("//dart/pub/private:pub_scc_verify.bzl", "scc_member_deps_error", "scc_members_connectivity_error", "scc_planned_deps_error")
 load("//dart/pub/private:pub_symlink.bzl", _check_package_symlinks = "check_package_symlinks")
 load("//dart/pub/private:pubspec_data.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint")
@@ -49,29 +49,14 @@ def _fetch_hosted_member(ctx, member, name):
     )
     if err:
         fail(err)
-    url = member["url"]
-    archive = "_" + name + ".tar.gz"
-
-    # Same padded-tarball workaround as `pub_lock_package`: pub.dev serves
-    # some archives padded with trailing NUL bytes past the gzip trailer.
-    result = pinned_download(
+    fetch_hosted_pub_archive(
         ctx,
-        url = url,
-        output = archive,
-        sha256 = member["sha256"].strip(),
-        allow_fail = True,
+        name = name,
+        url = member["url"],
+        sha256 = member["sha256"],
+        fetch_error = archive_fetch_error(name, member.get("version", ""), member["url"]),
+        output = name,
     )
-    if not result.success:
-        fail(archive_fetch_error(name, member.get("version", ""), url))
-    raw_archive = ctx.read(archive, watch = "no")
-    trimmed_archive = trim_gzip_trailing_nulls(raw_archive)
-    if trimmed_archive != raw_archive:
-        ctx.delete(archive)
-        ctx.file(archive, trimmed_archive, executable = False)
-    _run_pub_archive_scan(ctx, archive, name)
-    ctx.extract(archive, output = name)
-    ctx.delete(archive)
-    _check_package_symlinks(ctx, name, name)
 
 def _fetch_git_member(ctx, member, name):
     """Clones one git member at its resolved ref and extracts it into `name/`."""

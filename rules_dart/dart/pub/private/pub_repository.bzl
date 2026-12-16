@@ -1,12 +1,10 @@
 """Repository rule for downloading a single pub.dev package."""
 
-load("//dart/private:download.bzl", "pinned_download")
 load("//dart/pub/private:build_content.bzl", "PACKAGE_FILES_ATTR_DOC", "make_dart_library_build_content")
 load("//dart/pub/private:language_version.bzl", "derive_language_version")
 load("//dart/pub/private:pinned_sources.bzl", "pinned_source_error")
 load("//dart/pub/private:pub_hooks.bzl", "hook_attrs_block")
-load("//dart/pub/private:pub_scan.bzl", "run_pub_archive_scan")
-load("//dart/pub/private:pub_symlink.bzl", "check_package_symlinks")
+load("//dart/pub/private:pub_lock_package.bzl", "fetch_hosted_pub_archive")
 load("//dart/pub/private:pubspec_data.bzl", "pubspec_environment_error", "pubspec_sdk_constraint")
 load("//dart/pub/private:yaml2json.bzl", "yaml_to_json")
 
@@ -46,19 +44,21 @@ def _pub_package_impl(ctx):
         version = ctx.attr.version,
     )
 
-    # Download first so the archive headers can be refused before the
-    # extractor trusts them; a hard-link entry or an absolute or
-    # package-escaping symlink entry fails the fetch here.
-    pinned_download(
+    # The same checked fetch as a locked package's: the download against the
+    # sha256, the gzip padding trimmed (pub.dev pads some archives, such as
+    # `nested` 1.0.0, with NUL bytes past the gzip trailer), the archive
+    # headers refused before the extractor trusts them, and the extracted
+    # symlinks checked.
+    fetch_hosted_pub_archive(
         ctx,
+        name = ctx.attr.package_name,
         url = url,
-        output = "_archive.tar.gz",
-        sha256 = ctx.attr.sha256.strip(),
+        sha256 = ctx.attr.sha256,
+        fetch_error = (
+            "pub.package(name = \"%s\", version = \"%s\"): could not download %s " +
+            "(Bazel's WARNING above says why). Check the version and its sha256."
+        ) % (ctx.attr.package_name, ctx.attr.version, url),
     )
-    run_pub_archive_scan(ctx, "_archive.tar.gz", ctx.attr.package_name)
-    ctx.extract("_archive.tar.gz")
-    ctx.delete("_archive.tar.gz")
-    check_package_symlinks(ctx, ctx.attr.package_name)
 
     # Read the package's pubspec.yaml so we can mirror pub's per-package
     # languageVersion behaviour. This lets the analyzer apply the right
