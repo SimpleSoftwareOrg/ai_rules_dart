@@ -33,7 +33,13 @@ common --worker_extra_flag=DartKernelBig=--module-kb-per-source=40
 # not change. So an edit that adds a declaration to a file 18,000 others import
 # is checked in about 0.9 s instead of 5 s, and an API edit in a dependency
 # package of 9,000 files in about 1.1 s instead of 6 s. They open a package
-# about 20% slower.
+# about 20% slower. `DartAnalyzeBig` also keeps its byte store on disk under
+# `$(bazel info output_base)/rules_dart_analysis_cache` (~25 KB per analyzed
+# file, bounded by `--analysis-cache-dir-mb` 4,096 MB by default), so the first
+# lint after `bazel shutdown`, a server restart, or worker eviction starts from
+# those entries (`bazel clean --expunge` removes them with the output base);
+# `DartAnalyzerSummaryBig` leaves the disk tier off because with fine-grained
+# dependencies its linked cycles stay in memory only.
 common --worker_max_instances=DartAnalyzeBig=1
 common --worker_max_instances=DartAnalyzerSummaryBig=1
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=3072
@@ -42,3 +48,4 @@ common --worker_extra_flag=DartAnalyzeBig=--analysis-session-files=60000
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-session-files=60000
 common --worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-fine-dependencies
+common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=rules_dart_analysis_cache

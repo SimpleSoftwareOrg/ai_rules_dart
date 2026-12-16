@@ -1245,8 +1245,10 @@ Both run as persistent workers that keep state between requests:
   (`lib/gen`, `**/gen`), as an edit can change which of them are reported:
   write `lib/gen/**`, which also leaves out a part there whose library is
   elsewhere. With
-  `--analysis-cache-dir=/absolute/dir` (and `--analysis-cache-dir-mb=N`, 4096
-  by default) it also keeps its entries on disk, so a new worker, after
+  `--analysis-cache-dir=<dir>` — an absolute path, or a path relative to Bazel's
+  output base such as `rules_dart_analysis_cache` (removed by
+  `bazel clean --expunge`) — and `--analysis-cache-dir-mb=N` (4096 by default,
+  trimmed to 80%) it also keeps its entries on disk, so a new worker, after
   `bazel shutdown` or a changed flag, starts from them.
   `--verify-analysis-cache` checks every request against one run without any
   of it and fails the request when the two differ.
@@ -1263,7 +1265,17 @@ Both run as persistent workers that keep state between requests:
   so it pays where workers live long; `consumer_big_module.bazelrc` turns on
   both.
   `consumer_big_module.bazelrc` gives the big pools one worker each with a
-  larger budget.
+  larger budget, and enables `--analysis-cache-dir=rules_dart_analysis_cache`
+  by default for `DartAnalyzeBig` (about 25 KB per analyzed file on disk,
+  bounded by the 4096 MB default of `--analysis-cache-dir-mb`;
+  `DartAnalyzerSummaryBig` leaves the disk tier off because its fine-grained
+  summary links stay in memory only). Override the directory or disk budget
+  with later `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>` or
+  `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir-mb=N` flags; to
+  disable the disk tier, copy the remaining `consumer_big_module.bazelrc` lines
+  into your `.bazelrc` without `--analysis-cache-dir` (or pass
+  `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=0` to turn off the
+  store altogether).
 
 A build is slow when that state is dropped, so the workers can say when and
 why:
