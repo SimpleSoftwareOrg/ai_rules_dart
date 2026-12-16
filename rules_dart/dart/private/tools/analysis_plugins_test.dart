@@ -169,25 +169,20 @@ void main(List<String> args) {
       ),
     );
     if (stamp.existsSync()) stamp.deleteSync();
-    final ProcessResult res = Process.runSync(
-      Platform.resolvedExecutable,
-      [
-        runner,
-        '--dart',
-        dartBin,
-        '--project',
-        project.path,
-        '--stamp',
-        stamp.path,
-        '--fatal-infos',
-        if (ignorePlugins) '--ignore-plugins',
-        if (fatalPlugins) '--fatal-plugins',
-        '--source',
-        source,
-      ],
-      environment: const {},
-      includeParentEnvironment: false,
-    );
+    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+      runner,
+      '--dart',
+      dartBin,
+      '--project',
+      project.path,
+      '--stamp',
+      stamp.path,
+      '--fatal-infos',
+      if (ignorePlugins) '--ignore-plugins',
+      if (fatalPlugins) '--fatal-plugins',
+      '--source',
+      source,
+    ]);
     return (
       code: res.exitCode,
       out: res.stdout as String,
