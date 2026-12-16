@@ -20,6 +20,7 @@ exports_files([
     "Resources.java",
     "Sign.java",
     "ToolArgs.java",
+    "WorkerLoop.java",
     "ZipArchive.java",
     "model.init.gradle",
 ])

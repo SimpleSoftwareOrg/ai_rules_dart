@@ -15,6 +15,7 @@ import com.android.ide.common.symbols.SymbolTable;
 import com.android.manifmerger.ManifestMerger2;
 import com.android.manifmerger.ManifestSystemProperty;
 import com.android.manifmerger.MergingReport;
+import com.android.utils.ILogger;
 import com.android.utils.StdLogger;
 import java.io.File;
 import java.io.InputStream;
@@ -24,11 +25,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import org.objectweb.asm.ClassReader;
@@ -37,6 +39,37 @@ import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.Opcodes;
 
 final class Resources {
+  private static ILogger streamLogger(PrintStream err, StdLogger.Level minLevel) {
+    return new ILogger() {
+      private void log(StdLogger.Level level, String prefix, Throwable t, String msgFormat, Object... args) {
+        if (level.ordinal() < minLevel.ordinal()) return;
+        String msg = msgFormat == null ? "" : (args == null || args.length == 0 ? msgFormat : String.format(msgFormat, args));
+        if (!msg.isEmpty()) err.println(prefix + msg);
+        if (t != null) t.printStackTrace(err);
+      }
+
+      @Override
+      public void error(Throwable t, String msgFormat, Object... args) {
+        log(StdLogger.Level.ERROR, "ERROR: ", t, msgFormat, args);
+      }
+
+      @Override
+      public void warning(String msgFormat, Object... args) {
+        log(StdLogger.Level.WARNING, "WARNING: ", null, msgFormat, args);
+      }
+
+      @Override
+      public void info(String msgFormat, Object... args) {
+        log(StdLogger.Level.INFO, "", null, msgFormat, args);
+      }
+
+      @Override
+      public void verbose(String msgFormat, Object... args) {
+        log(StdLogger.Level.VERBOSE, "", null, msgFormat, args);
+      }
+    };
+  }
+
   /**
    * `manifest --main f --out f --namespace ns --type APPLICATION|LIBRARY [--overlay f] [--lib f]
    * [--property NAME=value] [--placeholder name=value] [--feature NAME]`
@@ -45,7 +78,7 @@ final class Resources {
    */
   static int manifest(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
-    StdLogger logger = new StdLogger(StdLogger.Level.WARNING);
+    ILogger logger = streamLogger(err, StdLogger.Level.WARNING);
     ManifestMerger2.Invoker inv = ManifestMerger2.newMerger(
         new File(a.one("--main")), logger, ManifestMerger2.MergeType.valueOf(a.one("--type")));
     List<File> overlays = new ArrayList<>();
@@ -130,7 +163,7 @@ final class Resources {
   /** The files of one resource directory, compiled into `dir`: 0, or 1 with aapt2's output in `err`. */
   private static int compileDirectory(List<String> files, Path dir, boolean crunch, String aapt2, PrintStream err) throws Exception {
     ResourceCompilerOptions d = new ResourceCompilerOptions();
-    BlameLogger logger = new BlameLogger(new StdLogger(StdLogger.Level.ERROR), (BlameLogger.Source src) -> src);
+    BlameLogger logger = new BlameLogger(streamLogger(err, StdLogger.Level.ERROR), (BlameLogger.Source src) -> src);
     List<String> native_ = new ArrayList<>();
     for (String f : files) {
       File file = new File(f);
@@ -161,12 +194,18 @@ final class Resources {
     return 0;
   }
 
-  private static final Map<String, SymbolTable> PLATFORM = new HashMap<>();
+  private static final ConcurrentMap<String, SymbolTable> PLATFORM = new ConcurrentHashMap<>();
 
   /** The platform's `attr` symbols, read from `android.R$attr` in android.jar as AGP does. */
-  private static synchronized SymbolTable platformAttrs(String androidJar) throws Exception {
-    SymbolTable t = PLATFORM.get(androidJar);
-    if (t != null) return t;
+  private static SymbolTable platformAttrs(String androidJar) throws Exception {
+    SymbolTable cached = PLATFORM.get(androidJar);
+    if (cached != null) return cached;
+    SymbolTable loaded = loadPlatformAttrs(androidJar);
+    SymbolTable existing = PLATFORM.putIfAbsent(androidJar, loaded);
+    return existing != null ? existing : loaded;
+  }
+
+  private static SymbolTable loadPlatformAttrs(String androidJar) throws Exception {
     StringBuilder rtxt = new StringBuilder();
     try (ZipFile z = new ZipFile(androidJar)) {
       ZipEntry e = z.getEntry("android/R$attr.class");
@@ -184,19 +223,17 @@ final class Resources {
     Path tmp = Files.createTempFile("android-attrs", ".txt");
     try {
       Files.writeString(tmp, rtxt);
-      t = SymbolIo.readFromAapt(tmp.toFile(), "android");
+      return SymbolIo.readFromAapt(tmp.toFile(), "android");
     } finally {
       Files.delete(tmp);
     }
-    PLATFORM.put(androidJar, t);
-    return t;
   }
 
   /**
    * One resource directory's symbols. The logger parameter of `parseResourceSourceSetDirectory` is the
    * Android Gradle plugin 9's; the plugin 8 method has none, so the overload is picked by its parameters.
    */
-  static SymbolTable parseSourceSet(File root, SymbolTable platform, String pkg, StdLogger logger) throws Exception {
+  static SymbolTable parseSourceSet(File root, SymbolTable platform, String pkg, ILogger logger) throws Exception {
     Object[] withLogger = {root, IdProvider.Companion.constant(), platform, pkg, true, logger};
     for (java.lang.reflect.Method m : ResourceDirectoryParser.class.getMethods()) {
       if (!m.getName().equals("parseResourceSourceSetDirectory") || !java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
@@ -218,11 +255,15 @@ final class Resources {
    * directory (`<res>/<type>/<file>`).
    */
   static void symbols(List<String> args) throws Exception {
+    symbols(args, System.err);
+  }
+
+  static void symbols(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of());
     Set<File> roots = new LinkedHashSet<>();
     for (String f : a.rest) roots.add(new File(f).getAbsoluteFile().getParentFile().getParentFile());
     SymbolTable platform = platformAttrs(a.one("--android-jar"));
-    StdLogger logger = new StdLogger(StdLogger.Level.ERROR);
+    ILogger logger = streamLogger(err, StdLogger.Level.ERROR);
     List<SymbolTable> tables = new ArrayList<>();
     for (File root : roots) {
       tables.add(parseSourceSet(root, platform, a.one("--package"), logger));

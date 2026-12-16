@@ -33,6 +33,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
 
@@ -278,9 +280,13 @@ final class Apk {
     if (Files.size(library) == Files.size(stripped) || z.has(entry)) return true;
     Path out = Files.createTempFile(stripped.toAbsolutePath().getParent(), "symbols", full ? ".dbg" : ".sym");
     try {
-      Process p = new ProcessBuilder(objcopy, full ? "--only-keep-debug" : "--strip-debug", library.toString(), out.toString()).inheritIO().start();
+      Process p = new ProcessBuilder(objcopy, full ? "--only-keep-debug" : "--strip-debug", library.toString(), out.toString())
+          .redirectErrorStream(true)
+          .start();
+      String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
       if (p.waitFor() != 0) {
         err.println("llvm-objcopy failed on " + library);
+        if (!output.isBlank()) err.println(output.stripTrailing());
         return false;
       }
       z.add(entry, Files.readAllBytes(out), DEFLATE_DEFAULT, 1);
@@ -482,21 +488,20 @@ final class Apk {
     }
   }
 
-  private static final Map<String, ApkSigner.SignerConfig> SIGNERS = new HashMap<>();
+  private static final ConcurrentMap<String, ApkSigner.SignerConfig> SIGNERS = new ConcurrentHashMap<>();
 
-  static synchronized ApkSigner.SignerConfig signer(String keystore, String storePass, String alias, String keyPass) throws Exception {
-    String key = keystore + "\n" + alias;
-    ApkSigner.SignerConfig c = SIGNERS.get(key);
-    if (c == null) {
-      KeyStore ks = KeyStore.getInstance(new File(keystore), storePass.toCharArray());
-      PrivateKey pk = (PrivateKey) ks.getKey(alias, keyPass.toCharArray());
-      if (pk == null) throw new IOException("no key " + alias + " in " + keystore);
-      List<X509Certificate> certs = new ArrayList<>();
-      for (Certificate cert : ks.getCertificateChain(alias)) certs.add((X509Certificate) cert);
-      c = new ApkSigner.SignerConfig.Builder(alias.toUpperCase(java.util.Locale.ROOT), pk, certs).build();
-      SIGNERS.put(key, c);
-    }
-    return c;
+  static ApkSigner.SignerConfig signer(String keystore, String storePass, String alias, String keyPass) throws Exception {
+    String key = keystore + "\n" + storePass + "\n" + alias + "\n" + keyPass;
+    ApkSigner.SignerConfig cached = SIGNERS.get(key);
+    if (cached != null) return cached;
+    KeyStore ks = KeyStore.getInstance(new File(keystore), storePass.toCharArray());
+    PrivateKey pk = (PrivateKey) ks.getKey(alias, keyPass.toCharArray());
+    if (pk == null) throw new IOException("no key " + alias + " in " + keystore);
+    List<X509Certificate> certs = new ArrayList<>();
+    for (Certificate cert : ks.getCertificateChain(alias)) certs.add((X509Certificate) cert);
+    ApkSigner.SignerConfig created = new ApkSigner.SignerConfig.Builder(alias.toUpperCase(java.util.Locale.ROOT), pk, certs).build();
+    ApkSigner.SignerConfig existing = SIGNERS.putIfAbsent(key, created);
+    return existing != null ? existing : created;
   }
 
   /**
@@ -631,14 +636,17 @@ final class Apk {
     } finally {
       for (ZipArchive.ZipIn in : open) in.close();
     }
-    if (a.has("--unsigned")) {
-      // Signed outside the build (see Sign.java): the aligned, unsigned APK is the build's output.
-      Files.move(unsigned, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-      return;
+    try {
+      if (a.has("--unsigned")) {
+        // Signed outside the build (see Sign.java): the aligned, unsigned APK is the build's output.
+        Files.move(unsigned, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        return;
+      }
+      ApkSigner.SignerConfig config = signer(a.one("--keystore"), a.one("--ks-pass"), a.one("--key-alias"), a.one("--key-pass"));
+      sign(config, unsigned, out, Integer.parseInt(a.one("--min-sdk")), a.has("--v1"), !a.has("--no-v2"), a.has("--v3"));
+    } finally {
+      Files.deleteIfExists(unsigned);
     }
-    ApkSigner.SignerConfig config = signer(a.one("--keystore"), a.one("--ks-pass"), a.one("--key-alias"), a.one("--key-pass"));
-    sign(config, unsigned, out, Integer.parseInt(a.one("--min-sdk")), a.has("--v1"), !a.has("--no-v2"), a.has("--v3"));
-    Files.delete(unsigned);
   }
 
   /**

@@ -23,17 +23,21 @@ RdfApkInfo = provider(
     },
 )
 
-_WORKER = {
+ANDROID_WORKER_EXECUTION_REQUIREMENTS = {
     "requires-worker-protocol": "json",
+    "supports-multiplex-workers": "1",
     "supports-workers": "1",
+    "worker-key-mnemonic": "AndroidTool",
 }
+
+_WORKER = ANDROID_WORKER_EXECUTION_REQUIREMENTS
 
 def _tool_args(ctx, command):
     args = ctx.actions.args()
     args.add(command)
     return args
 
-def _tool(ctx, args, inputs, outputs, mnemonic, progress, worker = False):
+def _tool(ctx, args, inputs, outputs, mnemonic, progress):
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
     ctx.actions.run(
@@ -44,7 +48,7 @@ def _tool(ctx, args, inputs, outputs, mnemonic, progress, worker = False):
         outputs = outputs,
         mnemonic = mnemonic,
         progress_message = progress,
-        execution_requirements = _WORKER if worker else {},
+        execution_requirements = _WORKER,
     )
 
 # ---------------------------------------------------------------------------------------------------
@@ -78,7 +82,7 @@ def _rdf_dex_impl(ctx):
     args.add("--output", out)
     args.add("--globals", globals)
     args.add_all(jars)
-    _tool(ctx, args, depset(inputs, transitive = [classpath]), [out, globals], "RdfDex", "D8 %{label}", worker = True)
+    _tool(ctx, args, depset(inputs, transitive = [classpath]), [out, globals], "RdfDex", "D8 %{label}")
     return [
         DefaultInfo(files = depset([out])),
         RdfDexInfo(archive = out, globals = globals),
@@ -121,7 +125,7 @@ def _rdf_dex_merge_impl(ctx):
     args.add_all(globals, before_each = "--globals")
     args.add("--output", out)
     args.add_all(archives)
-    _tool(ctx, args, archives + globals + [ctx.file.android_jar], [out], "RdfDexMerge", "Merging dex %{label}", worker = True)
+    _tool(ctx, args, archives + globals + [ctx.file.android_jar], [out], "RdfDexMerge", "Merging dex %{label}")
     return [DefaultInfo(files = depset([out]))]
 
 rdf_dex_merge = rule(
@@ -182,7 +186,7 @@ def _rdf_l8_impl(ctx):
         groups["profile"] = depset([profile])
     args.add("--output", out)
     args.add_all(ctx.files.jars)
-    _tool(ctx, args, ctx.files.jars + extra + [ctx.file.android_jar, ctx.file.desugared_lib_config], outputs, "RdfL8", "L8 %{label}", worker = bool(ctx.files.app_dex))
+    _tool(ctx, args, ctx.files.jars + extra + [ctx.file.android_jar, ctx.file.desugared_lib_config], outputs, "RdfL8", "L8 %{label}")
     return [DefaultInfo(files = depset([out])), OutputGroupInfo(**groups)]
 
 rdf_l8 = rule(
@@ -362,7 +366,7 @@ def _rdf_r8_impl(ctx):
 
     # A worker: R8 is minutes of work for a cold JVM and far less for a warm one, and it runs again on
     # every code edit of a release build (inside Gradle it runs in the daemon for the same reason).
-    _tool(ctx, args, depset(transitive = inputs), outputs, "RdfR8", "R8 %{label}", worker = True)
+    _tool(ctx, args, depset(transitive = inputs), outputs, "RdfR8", "R8 %{label}")
     return [
         DefaultInfo(files = depset([dex])),
         OutputGroupInfo(
@@ -746,7 +750,7 @@ def _rdf_zip_part_impl(ctx):
             fail("%s: %s is under none of the roots %s" % (ctx.label, rel, ctx.attr.roots))
         args.add("%s=%s" % (name, f.path))
         inputs.append(f)
-    _tool(ctx, args, depset(inputs, transitive = trees), [out], "RdfZip", "Zipping %{label}", worker = True)
+    _tool(ctx, args, depset(inputs, transitive = trees), [out], "RdfZip", "Zipping %{label}")
     return [DefaultInfo(files = depset([out]))]
 
 rdf_zip_part = rule(
@@ -823,7 +827,7 @@ def _rdf_apk_impl(ctx):
         if ctx.attr.v3_signing == "true":
             args.add("--v3")
         inputs.append(ctx.file._debug_keystore)
-    _tool(ctx, args, depset(inputs, transitive = entries + stored), [out], "RdfApk", "Packaging and signing %{label}", worker = True)
+    _tool(ctx, args, depset(inputs, transitive = entries + stored), [out], "RdfApk", "Packaging and signing %{label}")
     providers = [
         DefaultInfo(files = depset([out])),
         OutputGroupInfo(_validation = depset(ctx.files.validations)),

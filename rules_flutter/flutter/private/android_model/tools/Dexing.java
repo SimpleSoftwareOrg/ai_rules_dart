@@ -38,8 +38,19 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 final class Dexing {
-  /** Errors are thrown by D8 itself; its notes and warnings about library code are not the user's to fix. */
+  /** Errors are sent to `err`; notes and warnings about library code are not the user's to fix. */
   private static final class Quiet implements DiagnosticsHandler {
+    private final PrintStream err;
+
+    Quiet(PrintStream err) {
+      this.err = err;
+    }
+
+    @Override
+    public void error(com.android.tools.r8.Diagnostic d) {
+      err.println(d.getDiagnosticMessage());
+    }
+
     @Override
     public void info(com.android.tools.r8.Diagnostic d) {}
 
@@ -90,7 +101,7 @@ final class Dexing {
   static void dex(List<String> args, PrintStream err) throws Exception {
     AndroidTool.Args a = new AndroidTool.Args(args, List.of("--release", "--store"));
     boolean debug = !a.has("--release");
-    D8Command.Builder b = D8Command.builder(new Quiet());
+    D8Command.Builder b = D8Command.builder(new Quiet(err));
     for (String in : a.rest) b.addProgramFiles(Paths.get(in));
     DexOut out = new DexOut();
     ByteArrayOutputStream globals = new ByteArrayOutputStream();
@@ -127,7 +138,7 @@ final class Dexing {
     boolean debug = !a.has("--release");
     DexOut out = new DexOut();
     int inputs = 0;
-    D8Command.Builder b = D8Command.builder(new Quiet());
+    D8Command.Builder b = D8Command.builder(new Quiet(err));
     b.setDisableDesugaring(true);
     AndroidTool.optionalSetter(b, "setEnableVerboseSyntheticNames", true);
     b.setIncludeClassesChecksum(debug);
@@ -199,7 +210,7 @@ final class Dexing {
       out.write(a.one("--output"), a.has("--store"), a.has("--release") ? Apk.DEFLATE_DEFAULT : Apk.DEFLATE_FAST);
       return;
     }
-    L8Command.Builder b = L8Command.builder(new Quiet());
+    L8Command.Builder b = L8Command.builder(new Quiet(err));
     for (String in : a.rest) b.addProgramFiles(Paths.get(in));
     b.addSpecialLibraryConfiguration(Files.readString(Paths.get(a.one("--desugared-lib-config")), StandardCharsets.UTF_8));
     for (String lib : a.all("--lib")) b.addLibraryFiles(Paths.get(lib));
