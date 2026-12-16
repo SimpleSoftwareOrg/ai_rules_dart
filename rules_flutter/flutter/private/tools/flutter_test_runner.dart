@@ -341,6 +341,48 @@ class FlutterTestRun {
 bool _runfileExists(String path) =>
     File(path).existsSync() || Directory(path).existsSync();
 
+/// Read buffer size for streaming kernel files into a combined `.dill`.
+const int _dillCopyChunkBytes = 64 * 1024;
+
+/// Concatenates [deltaDillPath] followed by [baseDillPath] into [outFile].
+///
+/// Streams both kernels through a fixed-size buffer without `fsync` (no
+/// `flush: true`), since [outFile] is a per-run temporary file removed once
+/// `flutter_tester` exits. Cleans up any partial [outFile] if reading or
+/// writing fails. Public because `flutter_test_runner_test` tests it directly.
+void combineDillFiles(
+  String deltaDillPath,
+  String baseDillPath,
+  File outFile,
+) {
+  final buffer = Uint8List(_dillCopyChunkBytes);
+  final RandomAccessFile out = outFile.openSync(mode: FileMode.write);
+  var outClosed = false;
+  var complete = false;
+  try {
+    for (final path in [deltaDillPath, baseDillPath]) {
+      final RandomAccessFile input = File(path).openSync();
+      try {
+        while (true) {
+          final int read = input.readIntoSync(buffer);
+          if (read <= 0) break;
+          out.writeFromSync(buffer, 0, read);
+        }
+      } finally {
+        input.closeSync();
+      }
+    }
+    outClosed = true;
+    out.closeSync();
+    complete = true;
+  } finally {
+    if (!outClosed) cleanupQuietly(out.closeSync);
+    if (!complete && outFile.existsSync()) {
+      cleanupQuietly(outFile.deleteSync);
+    }
+  }
+}
+
 Future<int> _runOnce(FlutterTestRun run) async {
   final String? baseDill = run.baseDill;
   File? combinedDill;
@@ -355,10 +397,7 @@ Future<int> _runOnce(FlutterTestRun run) async {
     combinedDill = File(
       '${tmpDir.absolute.path}/flutter_test_${pid}_${DateTime.now().microsecondsSinceEpoch}.dill',
     );
-    final builder = BytesBuilder(copy: false)
-      ..add(File(run.dill).readAsBytesSync())
-      ..add(File(baseDill).readAsBytesSync());
-    combinedDill.writeAsBytesSync(builder.takeBytes(), flush: true);
+    combineDillFiles(run.dill, baseDill, combinedDill);
     effectiveDill = combinedDill.path;
   }
   final _Harness harness = await _Harness.bind();
