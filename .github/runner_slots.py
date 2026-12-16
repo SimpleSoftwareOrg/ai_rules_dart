@@ -37,6 +37,14 @@ in every run that is not done (one API call each, one or two more for a young ru
 group that the repository's list of groups misses; without an answer it spreads the jobs evenly, starting at another
 slot for every run.
 
+UNLIMITED MODE ("unlimited": true in runner-slots.json; the owner's call of 2026-12-16, a burst of compute to drain the
+merge queue): our own throttles are off and only GitHub's concurrency limit of the organization holds. --write appends
+SUFFIX to the group of every job on a slot and of every other job in a throttle group (THROTTLE: the tiny, conclusion,
+commit message, misc, full, perf, tools and Mac misc groups), so each job takes a group of its own. A plan then asks
+GitHub nothing and names no slot, and a job keeps the timeout its author wrote. Unchanged: the release groups, and the
+groups of jobs that may run on the self-hosted Mac or come from its routing (KEEP), so releases and that routing work as
+before. To go back: "unlimited": false, then --write (or revert the change that set it).
+
 After a split, a new job or a new part: name it with its minutes in runner-slots.json (a guess will do), then --write.
 --plan and --report need only Python and gh, the others PyYAML.
 """
@@ -68,6 +76,11 @@ STATUSES = ("in_progress", "queued", "pending", "waiting")  # a run that is not 
 CALLS = 200  # API calls that a plan leaves to the other jobs: the token of all runs together has 1,000 or 15,000 an hour
 KEYS = ("leg", "part", "shard", "name")  # the matrix value that tells the jobs of a matrix apart
 FILES = ("dart-ci.yaml", "flutter-ci.yaml")
+# Unlimited mode: what --write appends to a throttle group, a group of each job's own (run, job id, matrix leg).
+SUFFIX = "${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}"
+# The groups that stay as they are in unlimited mode: the releases and their gates, and the jobs that may run on the
+# self-hosted Mac or route to it (the agents, the macOS legs of Full and their fallback, the watcher of the Mac).
+KEEP = re.compile(r"rb-(misc-release|release-gate|agent|mac-dart-full|mac-flutter-full|misc-mac-watch)")
 
 
 def entries(job):
@@ -119,6 +132,12 @@ def timeout(job_id, key, table, limit):
 LENT = re.compile(r"\$\{\{ github\.event_name != 'schedule' && github\.event_name != 'workflow_dispatch' && fromJSON\(needs\.changes\.outputs\.slots \|\| '\{\}'\)\['[^']+'\]\[[^\]]*\] >= \d+ && (\d+) \|\| (.+) \}\}")
 
 
+def original_text(limit):
+    """The timeout as its author wrote it, in the form of the workflow file: a number, or a whole expression."""
+    found = original(limit)
+    return found if found.isdigit() or found == limit else f"${{{{ {found} }}}}"
+
+
 def original(limit):
     """The timeout of a job as its author wrote it, from what is in the workflow now."""
     found = LENT.fullmatch(limit)
@@ -133,6 +152,19 @@ def group(job_id, key, table):
     names = json.dumps([name.removeprefix("rb-") for name in slot_names(table)], separators=(",", ":"))
     value = matrix_value(key)
     return f"rb-${{{{ fromJSON('{names}')[fromJSON(needs.changes.outputs.slots || '{{}}')['{job_id}'][{value}]] || 'ci-01' }}}}"
+
+
+def throttled(workflows):
+    """{workflow: [job id]}: the jobs outside the slots of CI whose group is a throttle of ours, as unlimited mode sees it."""
+    out = {}
+    for workflow, content in workflows.items():
+        for job_id, job in ((content or {}).get("jobs") or {}).items():
+            concurrency = job.get("concurrency")
+            name = str(concurrency.get("group", "")) if isinstance(concurrency, dict) else ""
+            if "rb-" not in name or KEEP.search(name) or name.startswith(PREFIX) or "outputs.slots" in name:
+                continue
+            out.setdefault(workflow, []).append(job_id)
+    return out
 
 
 def pool(workflows):
@@ -160,18 +192,29 @@ def pool(workflows):
 
 def check(workflows, table):
     jobs, problems = pool(workflows)
-    if not set(table) <= {"jobs", "own", "release", "lend"}:
-        problems.append(f"runner-slots.json has {sorted(set(table) - {'jobs', 'own', 'release', 'lend'})}: CI takes only its own slots")
+    if not set(table) <= {"jobs", "own", "release", "lend", "unlimited"}:
+        problems.append(f"runner-slots.json has {sorted(set(table) - {'jobs', 'own', 'release', 'lend', 'unlimited'})}: CI takes only its own slots")
+    free = bool(table.get("unlimited"))
+    lifted = throttled(workflows)
+    for workflow, content in workflows.items():
+        for job_id, job in ((content or {}).get("jobs") or {}).items():
+            name = str(job["concurrency"].get("group", "")) if isinstance(job.get("concurrency"), dict) else ""
+            if name.endswith(SUFFIX) and job_id not in lifted.get(workflow, []) and "outputs.slots" not in name:
+                problems.append(f"{workflow}: {job_id} keeps its group in unlimited mode (KEEP), but it has the suffix: run --write")
+    for workflow, ids in lifted.items():
+        for job_id in ids:
+            if str(workflows[workflow]["jobs"][job_id]["concurrency"]["group"]).endswith(SUFFIX) != free:
+                problems.append(f"{workflow}: the group of {job_id} is not the one that --write writes (unlimited {str(free).lower()})")
     for workflow, names in jobs.items():
         known = table["jobs"].get(workflow, {})
         problems += [f"{workflow}: no minutes for '{n}' in runner-slots.json" for n in names if n not in known]
         problems += [f"{workflow}: runner-slots.json has '{n}', which is no job on a slot" for n in known if n not in names]
         problems += [f"{workflow}: runner-slots.json has another job id or matrix value for '{n}'" for n in names if n in known and [known[n]["job"], known[n]["value"]] != [names[n][0], names[n][2]]]
         for job_id, key in {(job_id, key) for job_id, key, _ in names.values()}:
-            if workflows[workflow]["jobs"][job_id]["concurrency"] != {"group": group(job_id, key, table), "queue": "max"}:
+            if workflows[workflow]["jobs"][job_id]["concurrency"] != {"group": group(job_id, key, table) + (SUFFIX if free else ""), "queue": "max"}:
                 problems.append(f"{workflow}: the group of {job_id} is not the one that --write writes")
             limit = str(workflows[workflow]["jobs"][job_id].get("timeout-minutes", ""))
-            if table.get("release") and limit != timeout(job_id, key, table, original(limit)):
+            if table.get("release") and limit != (original_text(limit) if free else timeout(job_id, key, table, original(limit))):
                 problems.append(f"{workflow}: the timeout of {job_id} is not the one that --write writes (the cap on a release slot)")
     return problems
 
@@ -253,7 +296,7 @@ def outside_problems(workflows, table=None):
             for job_id, job in (content.get("jobs") or {}).items():
                 concurrency = job.get("concurrency")
                 group = concurrency.get("group") if isinstance(concurrency, dict) else concurrency
-                if group is None:
+                if group is None or str(group).endswith(SUFFIX):  # a group of the job's own shares with nothing
                     continue
                 if caller in GATED:
                     for value in values(group, name, True):
@@ -301,14 +344,34 @@ def write(table):
         text = open(path, encoding="utf-8").read()
         for job_id, key in {(job_id, key): 0 for job_id, key, _ in names.values()}:
             pattern = re.compile(rf"(\n  {re.escape(job_id)}:\n(?:(?!  \S).*\n)*?    concurrency:\n      group: ).*\n")
-            text, found = pattern.subn(lambda m: m[1] + group(job_id, key, table) + "\n", text, count=1)
+            text, found = pattern.subn(lambda m: m[1] + group(job_id, key, table) + (SUFFIX if table.get("unlimited") else "") + "\n", text, count=1)
             if found != 1:
                 return [f"{workflow}: no `group:` line found for {job_id}"]
             if table.get("release"):
                 pattern = re.compile(rf"(\n  {re.escape(job_id)}:\n(?:(?!  \S).*\n)*?    timeout-minutes: )(.*)\n")
-                text, found = pattern.subn(lambda m: m[1] + timeout(job_id, key, table, original(m[2])) + "\n", text, count=1)
+                write_limit = (lambda m: m[1] + original_text(m[2]) + "\n") if table.get("unlimited") else (lambda m: m[1] + timeout(job_id, key, table, original(m[2])) + "\n")
+                text, found = pattern.subn(write_limit, text, count=1)
                 if found != 1:
                     return [f"{workflow}: no `timeout-minutes:` line found for {job_id}"]
+        with open(path, "w", encoding="utf-8") as out:
+            out.write(text)
+    every = load(sorted(f for f in os.listdir(WORKFLOWS) if f.endswith((".yaml", ".yml"))))
+    lifted = throttled(every)
+    # The throttle groups, and any other group that still carries the suffix (it loses it).
+    stale = {w: [j for j, job in ((c or {}).get("jobs") or {}).items() if isinstance(job.get("concurrency"), dict)
+                 and str(job["concurrency"].get("group", "")).endswith(SUFFIX) and j not in lifted.get(w, [])
+                 and not (w in FILES and "outputs.slots" in str(job["concurrency"].get("group", "")))] for w, c in every.items()}
+    for workflow in sorted(set(lifted) | {w for w, ids in stale.items() if ids}):
+        path = os.path.join(WORKFLOWS, workflow)
+        text = open(path, encoding="utf-8").read()
+        for job_id in lifted.get(workflow, []) + stale.get(workflow, []):
+            on = table.get("unlimited") and job_id in lifted.get(workflow, [])
+            pattern = re.compile(rf"(\n  {re.escape(job_id)}:\n(?:(?!  \S).*\n)*?    concurrency:\n(?:      (?!group:).*\n)*?      group: )(.*)\n")
+            def suffixed(m, on=on):
+                return m[1] + m[2].removesuffix(SUFFIX) + (SUFFIX if on else "") + "\n"
+            text, found = pattern.subn(suffixed, text, count=1)
+            if found != 1:
+                return [f"{workflow}: no `group:` line found for {job_id}"]
         with open(path, "w", encoding="utf-8") as out:
             out.write(text)
     return []
@@ -319,7 +382,7 @@ def save(table):
         f'    "{w}": {{\n' + ",\n".join(f"      {json.dumps(n)}: {json.dumps(j)}" for n, j in names.items()) + "\n    }" for w, names in table["jobs"].items()
     )
     with open(TABLE, "w", encoding="utf-8") as out:
-        more = "".join(f'  "{key}": {json.dumps(table[key])},\n' for key in ("release", "lend") if key in table)
+        more = "".join(f'  "{key}": {json.dumps(table[key])},\n' for key in ("unlimited", "release", "lend") if key in table)
         out.write(f'{{\n  "own": {table["own"]},\n{more}  "jobs": {{\n{body}\n  }}\n}}\n')
 
 
@@ -521,6 +584,12 @@ def gh_api(path):
 
 
 def plan_run(workflow, table):
+    if table.get("unlimited"):
+        # Each job has a group of its own (SUFFIX): no slot to choose, no API call.
+        print("::notice title=CI slots::unlimited mode (runner-slots.json): each job takes a group of its own; only GitHub's limit for the organization holds.", file=sys.stderr)
+        print("planned: {}", file=sys.stderr)
+        print("slots={}")
+        return
     run = int(os.environ["GITHUB_RUN_ID"])
     try:
         left = json.loads(subprocess.run(["gh", "api", "rate_limit"], check=True, capture_output=True, text=True, timeout=20).stdout)
@@ -751,6 +820,17 @@ def selftest():
         ("in one branch of an expression", foreign("dart-full.yaml", "${{ matrix.x && 'rb-ci-01' || 'x' }}") != []),
         ("the same in CI", foreign("dart-ci.yaml", "${{ matrix.x && 'rb-ci-01' || 'x' }}") != []),
         ("a whole workflow on a slot", foreign("dart-full.yaml", "rb-ci-01", "workflow") != []),
+        # Unlimited mode: which groups lose their throttle, which stay, and the timeouts a job's author wrote.
+        ("unlimited mode lifts the throttle groups", throttled({"x.yaml": {"jobs": {
+            "commits": {"concurrency": {"group": "rb-misc-commits"}}, "tiny": {"concurrency": {"group": "${{ format('rb-tiny-changes{0}', '-2') }}"}},
+            "full": {"concurrency": {"group": proof_group}}, "mac": {"concurrency": {"group": "rb-mac-misc-1"}},
+            "release": {"concurrency": {"group": "rb-misc-release"}}, "gate": {"concurrency": {"group": "rb-release-gate-dart"}},
+            "agent": {"concurrency": {"group": "rb-agent"}}, "self": {"concurrency": {"group": "rb-mac-flutter-full-${{ matrix.n }}"}},
+            "slot": {"concurrency": {"group": "rb-ci-01"}}, "other": {"concurrency": {"group": "something-else"}}}}})
+         == {"x.yaml": ["commits", "tiny", "full", "mac"]}),
+        ("a group of a job's own shares nothing with a proof run", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full" + SUFFIX}}}}, "pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full" + SUFFIX}}}}}) == []),
+        ("without the suffix it does", outside_problems({"dart-full.yaml": {"jobs": {"cov": {"concurrency": {"group": "rb-full"}}}}, "pr.yaml": {"on": {"pull_request": {}}, "jobs": {"c": {"concurrency": {"group": "rb-full"}}}}}) != []),
+        ("unlimited mode keeps the timeout its author wrote", original_text(timeout("t", "shard", lend, "30")) == "30" and original_text(timeout("t", "shard", lend, "matrix.timeout")) == "${{ matrix.timeout }}" and original_text("45") == "45"),
     ]
     return [name for name, passed in cases if not passed]
 

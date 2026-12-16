@@ -87,7 +87,7 @@ jobs:
     concurrency:
       # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
       # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
-      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}
+      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     # A cold e2e/coverage coverage run, then a cold root-workspace coverage run
     # of //dart/runfiles; healthy runs finish well inside this. The last_green
@@ -254,7 +254,7 @@ jobs:
     runs-on: ubuntu-slim
     concurrency:
       # The short jobs that decide or report share one slot with the conclusions (runner-slots.json gives CI the rest).
-      group: rb-tiny-conclusion
+      group: rb-tiny-conclusion${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     timeout-minutes: 10
     permissions:
@@ -582,7 +582,7 @@ jobs:
     concurrency:
       # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
       # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
-      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}
+      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
       queue: max
     # A cold build of the root workspace plus ten runs of every test, with
     # headroom for a slow night. GitHub caps jobs at 6 h.
