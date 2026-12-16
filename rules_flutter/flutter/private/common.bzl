@@ -57,6 +57,13 @@ collect_define_flagfiles = _collect_define_flagfiles
 merge_dart_defines = _merge_dart_defines
 sdk_dart_defines = _sdk_dart_defines
 
+IntegrationBootstrapInfo = provider(
+    doc = "Sources already owned by an integration test's deps (such as `app_srcs` owned by a `flutter_library` or attached `_l10n` outputs) excluded from modular entry compilation.",
+    fields = {
+        "excluded_srcs": "Dict mapping workspace-relative `short_path` to `True` for files in `srcs` or `app_srcs` already owned by `deps`.",
+    },
+)
+
 def check_hook_errors(label, deps, records = None):
     """Returns the error for a closure reaching a package whose build hook cannot run.
 
@@ -476,7 +483,9 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
         return _compile_full_kernel(ctx, flutter_sdk_info, st, reg, flags, plan)
     flutter_tracked = flutter_closure_tracked(ctx)
     debug_module_shape(ctx, constant, reg, flags, flutter_tracked)
-    own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
+    excluded = ctx.attr.main[IntegrationBootstrapInfo].excluded_srcs if ctx.attr.main != None and IntegrationBootstrapInfo in ctx.attr.main else {}
+    extra_own = [f for f in ctx.files.srcs if f != ctx.file.main and f.short_path not in excluded]
+    own_files = [ctx.file.main] + extra_own
     modular_tools = flutter_module_tools(ctx, flutter_sdk_info, own_files, st.packages, closure = st.closure)
     files = [reg.registrant, registrant_lookup_anchor(ctx)] if reg.registrant else []
     compile_flutter_modular_app_kernel(
@@ -492,6 +501,7 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
         # the app fixes its modules up for them (whether or not it shares them across flavours).
         fixes_up_flavour = fixes_up_flavour(ctx) or plan.version_defines != None,
         version_defines = plan.version_defines,
+        extra_srcs = extra_own,
     )
 
     # An application still publishes its package config; a kernel target has none to give.

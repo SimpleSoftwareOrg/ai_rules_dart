@@ -668,7 +668,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `ios_bundle_id` (parameter)
   - `ios_runner_srcs` (parameter)
   - `ios_info_plist` (parameter)
-  - `**kwargs`: the other attributes of rules `_flutter_android_integration_app`, `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `flutter_application`, `flutter_ios_integration_test`
+  - `**kwargs`: the other attributes of rules `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `dart_defines`, `flutter_application`, `flutter_ios_integration_test`
     - `app_srcs` (attribute)
     - `asset_transformers` (attribute)
     - `build_name` (attribute)
@@ -676,6 +676,8 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `compiler` (attribute)
     - `dart_defines` (attribute)
     - `data` (attribute)
+    - `default_flavor` (attribute)
+    - `define_flagfiles` (attribute)
     - `defines` (attribute)
     - `defines_files` (attribute)
     - `enable_experiments` (attribute)
@@ -1064,7 +1066,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `ios_bundle_id` (parameter)
   - `ios_runner_srcs` (parameter)
   - `ios_info_plist` (parameter)
-  - `**kwargs`: the other attributes of rules `_flutter_android_integration_app`, `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `flutter_application`, `flutter_ios_integration_test`
+  - `**kwargs`: the other attributes of rules `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `dart_defines`, `flutter_application`, `flutter_ios_integration_test`
     - `app_srcs` (attribute)
     - `asset_transformers` (attribute)
     - `build_name` (attribute)
@@ -1072,6 +1074,8 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `compiler` (attribute)
     - `dart_defines` (attribute)
     - `data` (attribute)
+    - `default_flavor` (attribute)
+    - `define_flagfiles` (attribute)
     - `defines` (attribute)
     - `defines_files` (attribute)
     - `enable_experiments` (attribute)
@@ -1531,7 +1535,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `ios_bundle_id` (parameter)
   - `ios_runner_srcs` (parameter)
   - `ios_info_plist` (parameter)
-  - `**kwargs`: the other attributes of rules `_flutter_android_integration_app`, `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `flutter_application`, `flutter_ios_integration_test`
+  - `**kwargs`: the other attributes of rules `_flutter_android_integration_test`, `_flutter_integration_test`, `_flutter_linux_integration_test`, `dart_defines`, `flutter_application`, `flutter_ios_integration_test`
     - `app_srcs` (attribute)
     - `asset_transformers` (attribute)
     - `build_name` (attribute)
@@ -1539,6 +1543,8 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `compiler` (attribute)
     - `dart_defines` (attribute)
     - `data` (attribute)
+    - `default_flavor` (attribute)
+    - `define_flagfiles` (attribute)
     - `defines` (attribute)
     - `defines_files` (attribute)
     - `enable_experiments` (attribute)
