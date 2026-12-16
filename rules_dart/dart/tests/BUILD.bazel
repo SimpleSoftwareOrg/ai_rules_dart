@@ -43,6 +43,7 @@ load(":dart_test_tags_test.bzl", "dart_test_tags_test_suite")
 load(":dart_wasm_binary_direct_test.bzl", "dart_wasm_binary_direct_test_suite")
 load(":defines_test.bzl", "defines_test_suite")
 load(":executable_defines_test.bzl", "executable_defines_test_suite")
+load(":executable_package_test.bzl", "executable_package_test_suite")
 load(":foreign_tool_config_test.bzl", "foreign_tool_config_test_suite")
 load(":git_host_config_test.bzl", "git_host_config_test_suite")
 load(":instrumented_files_test.bzl", "instrumented_files_test")
@@ -104,6 +105,8 @@ jit_lock_timeout_test_suite(name = "jit_lock_timeout_test")
 defines_test_suite(name = "defines_test")
 
 executable_defines_test_suite(name = "executable_defines_test")
+
+executable_package_test_suite(name = "executable_package_test")
 
 build_runner_config_test_suite(name = "build_runner_config_test")
 
