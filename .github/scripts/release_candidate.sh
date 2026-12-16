@@ -307,13 +307,19 @@ step_apps() {
       status="$(jq -r '.status // "unreadable"' "$report" 2>/dev/null || echo unreadable)"
       if [ "$status" = known ]; then
         # Known failures of accepted issues only: a limit of the release, not a fault.
+        # A report that says known but names no failure proves nothing: refused.
         local known
-        known="$(jq -r '.failures[] | .known_issue // "none"' "$report" | sed 's|.*/issues/||' | sort -u | tr '\n' ' ')"
-        status="known, accepted:"
-        for n in $known; do
-          case "$accepted" in *" $n "*) status="$status #$n" ;; *) status=known ;; esac
-          [ "$status" != known ] || break
-        done
+        known="$(jq -r '(.failures // [])[] | .known_issue // "none"' "$report" 2>/dev/null |
+          sed 's|.*/issues/||' | sort -u | tr '\n' ' ')"
+        if [ -z "${known// /}" ]; then
+          status="known, but the report names no known failure"
+        else
+          status="known, accepted:"
+          for n in $known; do
+            case "$accepted" in *" $n "*) status="$status #$n" ;; *) status=known ;; esac
+            [ "$status" != known ] || break
+          done
+        fi
       fi
       lines="$lines$app on $host: $status"$'\n'
       case "$status" in ok | "known, accepted:"*) ;; *)
