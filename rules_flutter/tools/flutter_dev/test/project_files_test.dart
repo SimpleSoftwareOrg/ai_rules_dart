@@ -180,6 +180,76 @@ dev_dependencies:
     });
   });
 
+  group('pub_packages', () {
+    test('reads JSON lines, skips blanks, deduplicates, and preserves deps entries', () {
+      expect(pubPackageEntries(null), isEmpty);
+      final file = File('${tmp.path}/pub.jsonl')
+        ..writeAsStringSync(
+          '{"name":"cupertino_icons","root":"external/hub__cupertino_icons","languageVersion":"3.1"}\n'
+          '\n'
+          '{"name":"counter","root":"","languageVersion":"3.13"}\n'
+          '{"name":"cupertino_icons","root":"external/dup__cupertino_icons","languageVersion":"3.2"}\n',
+        );
+      final List<Map<String, Object?>> entries = pubPackageEntries(file.path);
+      expect(entries, <Map<String, Object?>>[
+        <String, Object?>{
+          'name': 'cupertino_icons',
+          'rootUri': 'org-dartlang-app:///external/hub__cupertino_icons/',
+          'packageUri': 'lib/',
+          'languageVersion': '3.1',
+        },
+        <String, Object?>{
+          'name': 'counter',
+          'rootUri': 'org-dartlang-app:///',
+          'packageUri': 'lib/',
+          'languageVersion': '3.13',
+        },
+      ]);
+      // Duplicate entries within extra itself are dropped, and existing bazelConfig entries win.
+      final Map<String, Object?> merged = withPackages(
+        bazelConfig,
+        <Map<String, Object?>>[
+          ...entries,
+          <String, Object?>{
+            'name': 'extra_only',
+            'rootUri': 'org-dartlang-app:///external/hub__extra_only/',
+            'packageUri': 'lib/',
+          },
+          <String, Object?>{
+            'name': 'extra_only',
+            'rootUri': 'org-dartlang-app:///external/hub__extra_only_dup/',
+            'packageUri': 'lib/',
+          },
+        ],
+      );
+      final List<Map<String, Object?>> packages =
+          (merged['packages']! as List<Object?>).cast<Map<String, Object?>>();
+      final List<String> names = packages
+          .map((Map<String, Object?> p) => p['name']! as String)
+          .toList();
+      expect(names, <String>[
+        'flutter',
+        'counter_lib',
+        'counter',
+        'other',
+        'cupertino_icons',
+        'extra_only',
+      ]);
+      expect(
+        packages.firstWhere(
+          (Map<String, Object?> p) => p['name'] == 'counter',
+        )['rootUri'],
+        'org-dartlang-app:///',
+      );
+      expect(
+        packages.firstWhere(
+          (Map<String, Object?> p) => p['name'] == 'extra_only',
+        )['rootUri'],
+        'org-dartlang-app:///external/hub__extra_only/',
+      );
+    });
+  });
+
   test('writeIfChanged leaves an equal file alone', () {
     final path = '${tmp.path}/a/b.json';
     expect(writeIfChanged(path, 'x'), isTrue);

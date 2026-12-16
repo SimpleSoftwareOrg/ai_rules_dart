@@ -89,18 +89,39 @@ List<Map<String, Object?>> devPackageEntries(BuildOutputs outputs) {
       File(outputs.absolute(f)).readAsStringSync(),
     ) as Map<String, Object?>;
     for (final p in (json['packages']! as List<Object?>)) {
-      final package = p! as Map<String, Object?>;
-      final name = package['name']! as String;
-      final version = package['languageVersion'] as String?;
-      entries[name] ??= <String, Object?>{
-        'name': name,
-        'rootUri': '$_appScheme${package['root']}/',
-        'packageUri': 'lib/',
-        if (version != null && version.isNotEmpty) 'languageVersion': version,
-      };
+      _addPackageEntry(entries, p! as Map<String, Object?>);
     }
   }
   return entries.values.toList();
+}
+
+/// The `pub_packages` entries written by `flutter_dev_files` at [path], as package config entries
+/// in the Bazel config's form (`org-dartlang-app:///<root>/`).
+List<Map<String, Object?>> pubPackageEntries(String? path) {
+  if (path == null) return const <Map<String, Object?>>[];
+  final entries = <String, Map<String, Object?>>{};
+  for (final String line in const LineSplitter().convert(
+    File(path).readAsStringSync(),
+  )) {
+    if (line.isEmpty) continue;
+    _addPackageEntry(entries, jsonDecode(line) as Map<String, Object?>);
+  }
+  return entries.values.toList();
+}
+
+void _addPackageEntry(
+  Map<String, Map<String, Object?>> entries,
+  Map<String, Object?> package,
+) {
+  final name = package['name']! as String;
+  final version = package['languageVersion'] as String?;
+  final root = package['root']! as String;
+  entries[name] ??= <String, Object?>{
+    'name': name,
+    'rootUri': root.isEmpty ? _appScheme : '$_appScheme$root/',
+    'packageUri': 'lib/',
+    if (version != null && version.isNotEmpty) 'languageVersion': version,
+  };
 }
 
 /// [bazelConfig] with the [extra] entries whose package it does not hold yet.
@@ -117,7 +138,7 @@ Map<String, Object?> withPackages(
     'packages': <Object?>[
       ...packages,
       for (final e in extra)
-        if (!names.contains(e['name'])) e,
+        if (names.add(e['name'])) e,
     ],
   };
 }

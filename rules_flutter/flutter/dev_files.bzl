@@ -15,12 +15,12 @@ existing dep edges in the configuration they already have.
 `flutter_dev_files` fills three groups, with only what the stock tool and the
 IDE read:
 
-- `flutter_stock_dev`: per application, its package config, its
-  `dart_defines` file, and a JSON file naming them, the package, the Flutter
-  version of the toolchain, the defines the application compiled with (which
-  `flutter_dev` passes to the stock tool as `--dart-define`s), and for a debug
-  application its kernel. Nothing else of the application, so a web session
-  builds no kernel.
+- `flutter_stock_dev`: per application, its package config, its `pub_packages`
+  entries (when set), its `dart_defines` file, and a JSON file naming them, the
+  package, the Flutter version of the toolchain, the defines the application
+  compiled with (which `flutter_dev` passes to the stock tool as `--dart-define`s),
+  and for a debug application its kernel. Nothing else of the application, so a
+  web session builds no kernel.
 - `flutter_stock_dev_seed`: a debug application's kernel. `flutter_dev` rewrites the kernel's file URIs to the stock tool's and
   starts the stock compiler from it (`--initialize-from-dill`), so the stock
   tool's first compile is incremental instead of the whole program again. The
@@ -85,7 +85,40 @@ FlutterStockDevInfo = provider(
     },
 )
 
-def _stock_dev_record(ctx, app, env):
+def _pub_packages_target(ctx):
+    """The application's `pub_packages` target (or its hub default), or None."""
+    pub = getattr(ctx.rule.attr, "pub_packages", None) or getattr(ctx.rule.attr, "_hub_packages", None)
+    if type(pub) == "list":
+        pub = pub[0] if len(pub) == 1 else None
+    if type(pub) == "Target" and DartInfo in pub:
+        return pub
+    return None
+
+def _package_entry(record):
+    """Package config entry dict of one `DartPackageInfo` record for `flutter_dev`."""
+    return {
+        "languageVersion": getattr(record, "language_version", ""),
+        "name": record.package_name,
+        "root": _app_scheme_root(record.lib_root),
+    }
+
+def _pub_package_line(record):
+    """JSON line of one `DartPackageInfo` record for `flutter_dev`, or None when unnamed."""
+    return json.encode(_package_entry(record)) if record.package_name else None
+
+def _write_pub_packages_file(ctx):
+    """Writes the application's `pub_packages` entries as JSON lines, or None when unset."""
+    pub = _pub_packages_target(ctx)
+    if pub == None:
+        return None
+    out = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev_pub_packages.jsonl")
+    args = ctx.actions.args()
+    args.set_param_file_format("multiline")
+    args.add_all(pub[DartInfo].transitive_packages, map_each = _pub_package_line, uniquify = True)
+    ctx.actions.write(output = out, content = args)
+    return out
+
+def _stock_dev_record(ctx, app, env, pub_packages_file):
     """The fields of the JSON `flutter_dev` reads for one application.
 
     `defines` and `definesFile` are the environment the application compiled with (the `-D`s,
@@ -94,6 +127,7 @@ def _stock_dev_record(ctx, app, env):
     from: the file, and whether it tracks widget creation. None outside debug.
     `main` is the application's entry file, relative to the workspace (`../<repo>/...` in another
     repository), which `flutter_dev` gives the stock tool as its `--target`.
+    `pubPackagesFile` is the JSON-lines file of the application's `pub_packages` entries, or None.
     """
     toolchain = ctx.toolchains[_FLUTTER_TOOLCHAIN]
     sdk = getattr(toolchain, "flutter_sdk_info", None) if toolchain else None
@@ -105,6 +139,7 @@ def _stock_dev_record(ctx, app, env):
         "main": main.short_path if main else None,
         "package": getattr(ctx.rule.attr, "package_name", None),
         "packageConfig": app.package_config.path,
+        "pubPackagesFile": pub_packages_file.path if pub_packages_file else None,
         "kernel": None,
         "trackWidgetCreation": None,
         "defines": list(env.defines),
@@ -124,10 +159,11 @@ def _stock_dev_info(target, ctx):
 
     # The application's environment (its attributes, as its entry module compiles with them).
     env = entry_dart_env(struct(attr = ctx.rule.attr))
-    record = _stock_dev_record(ctx, app, env)
+    pub_packages_file = _write_pub_packages_file(ctx)
+    record = _stock_dev_record(ctx, app, env, pub_packages_file)
     info = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev.json")
     ctx.actions.write(info, json.encode(record))
-    stock = [info, app.package_config] + ([env.flagfile] if env.flagfile else [])
+    stock = [info, app.package_config] + ([env.flagfile] if env.flagfile else []) + ([pub_packages_file] if pub_packages_file else [])
     seed = [app.kernel_dill] if _seeded(app) else []
     return struct(stock = stock, seed = seed, record = record)
 
@@ -232,14 +268,7 @@ def _flutter_dev_packages_aspect_impl(target, ctx):
         records = [r for r in owned_package_records(target[DartInfo]) if r.package_name]
         if records:
             out = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev_packages.json")
-            ctx.actions.write(out, json.encode({"packages": [
-                {
-                    "languageVersion": r.language_version,
-                    "name": r.package_name,
-                    "root": _app_scheme_root(r.lib_root),
-                }
-                for r in records
-            ]}))
+            ctx.actions.write(out, json.encode({"packages": [_package_entry(r) for r in records]}))
             files.append(depset([out]))
     for attr_name in dir(ctx.rule.attr):
         attr = getattr(ctx.rule.attr, attr_name)

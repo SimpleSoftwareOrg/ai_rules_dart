@@ -2,7 +2,7 @@ load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@rules_apple//apple:macos.bzl", "macos_application")
 load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
-load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_library")
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_library", "dart_test")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_native_library", "flutter_test")
 load(
     "@rules_flutter//flutter:macos.bzl",
@@ -16,6 +16,7 @@ load(
     "flutter_macos_runner_lib_gen",
 )
 load("@rules_flutter//flutter:web.bzl", "flutter_web_bundle")
+load(":dev_files_probe.bzl", "dev_files_probe")
 
 # The generators this package runs through `run_binary`. Each is a `dart_binary`
 # over `tools/<name>.dart` (see the comprehension near the end of this file),
@@ -488,4 +489,57 @@ flutter_test(
     main = "test/test_api_only_test.dart",
     target_compatible_with = _HOST_COMPATIBLE,
     deps = ["@deps//:test_api"],
+)
+
+# Exercises: `flutter_dev`'s web dev loop package_config includes `pub_packages`
+# (both explicit `@deps//packages` and the default `@deps//packages:main`) so
+# fonts/assets of packages named only in `pubspec.yaml` (e.g. `cupertino_icons`)
+# match the built `:web_app` bundle's `FontManifest.json`.
+flutter_application(
+    name = "app_default_pub",
+    package_name = "codegen_e2e",
+    srcs = [
+        "lib/user.dart",
+        ":user_json",
+    ],
+    main = "lib/main.dart",
+    tags = ["manual"],
+    deps = [
+        "//dep_lib",
+        "//dep_part",
+        "@deps//:flutter",
+    ],
+)
+
+dev_files_probe(
+    name = "app_dev_files",
+    dep = ":app",
+    tags = ["manual"],
+)
+
+dev_files_probe(
+    name = "app_default_pub_dev_files",
+    dep = ":app_default_pub",
+    tags = ["manual"],
+)
+
+dart_test(
+    name = "web_dev_package_config_test",
+    size = "small",
+    data = [
+        "pubspec.yaml",
+        ":app_default_pub_dev_files",
+        ":app_dev_files",
+        ":web_app",
+    ],
+    env = {
+        "APP_DEFAULT_PUB_DEV_FILES": "$(rlocationpaths :app_default_pub_dev_files)",
+        "APP_DEV_FILES": "$(rlocationpaths :app_dev_files)",
+        "WEB_APP": "$(rlocationpath :web_app)",
+    },
+    main = "test/web_dev_package_config_test.dart",
+    deps = [
+        "@deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
 )
