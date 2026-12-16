@@ -129,7 +129,7 @@ flutter_swiftpm_pin = _flutter_swiftpm_pin
 apple_model = _apple_model
 
 def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_MINIMUM_OS_VERSION, **kwargs):
-    """Builds the xcframework set an existing Xcode app links (add-to-app).
+    """Experimental. Builds the xcframework set an existing Xcode app links (add-to-app).
 
     This is Flutter's documented embedding path: an app that already has an
     Xcode project links `App.xcframework`, `Flutter.xcframework`,
