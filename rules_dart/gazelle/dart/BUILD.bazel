@@ -9,6 +9,7 @@ go_library(
         "generate.go",
         "kinds.go",
         "language.go",
+        "package.go",
         "parser.go",
         "pub_hub.go",
         "resolve.go",

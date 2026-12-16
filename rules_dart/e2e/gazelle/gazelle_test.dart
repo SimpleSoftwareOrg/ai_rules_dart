@@ -40,8 +40,13 @@ class Workspace {
   }
 
   /// Runs Gazelle on [target] (a path relative to the root; the root when
-  /// omitted), with any [extra] flags before it.
-  void gazelle({String target = '', List<String> extra = const []}) {
+  /// omitted), with any [extra] flags before it. Fails unless it exits with
+  /// [exitCode]. Returns what Gazelle printed on stderr.
+  String gazelle({
+    String target = '',
+    List<String> extra = const [],
+    int exitCode = 0,
+  }) {
     final result = Process.runSync(gazelleBin, [
       '-lang',
       'dart',
@@ -50,12 +55,21 @@ class Workspace {
       ...extra,
       target.isEmpty ? root.path : path(target),
     ]);
-    if (result.exitCode != 0) {
+    if (result.exitCode != exitCode) {
       fail(
         'gazelle exited ${result.exitCode}\n${result.stdout}${result.stderr}',
       );
     }
+    return '${result.stderr}';
   }
+
+  /// The BUILD files below [dir], relative to the root with `/` (Windows
+  /// lists them with `\`), sorted.
+  List<String> buildFiles(String dir) => [
+    for (final e in Directory(path(dir)).listSync(recursive: true))
+      if (e is File && e.uri.pathSegments.last == 'BUILD.bazel')
+        e.path.substring(root.path.length + 1).replaceAll(r'\', '/'),
+  ]..sort();
 
   void check(String file, String pattern, String desc) {
     final content = read(file);
@@ -155,15 +169,113 @@ void main() {}
   // ---- pubspec.yaml auto-detection of the package name ------------------
   w = Workspace();
   w.markRoot();
-  w.write('lib/BUILD.bazel', '');
   w.write('pubspec.yaml', 'name: my_server\n');
   w.write('lib/app.dart', "String greet() => 'hi';\n");
   w.gazelle();
-  w.check('lib/BUILD.bazel', 'name = "my_server"', 'name = my_server');
+  w.check('BUILD.bazel', 'name = "my_server"', 'name = my_server');
   w.check(
-    'lib/BUILD.bazel',
+    'BUILD.bazel',
     'package_name = "my_server"',
     'package_name = my_server',
+  );
+  w.dispose();
+
+  // ---- one BUILD file per Dart package ----------------------------------
+  // All rules of a package go beside its pubspec.yaml: one dart_library for
+  // all of lib/, a binary per file of bin/ and per file of tool/ or example/
+  // with a main(), a test per test/**_test.dart. web/ gets no rule, and a
+  // nested package has its own BUILD file.
+  w = Workspace();
+  w.markRoot();
+  w.write('app/pubspec.yaml', 'name: my_app\n');
+  w.write('app/lib/a.dart', "import 'src/models/b.dart';\nString a() => b();\n");
+  w.write('app/lib/src/models/b.dart', "String b() => 'b';\n");
+  w.write(
+    'app/bin/tool.dart',
+    "import 'package:my_app/a.dart';\nvoid main() => print(a());\n",
+  );
+  w.write(
+    'app/test/sub/c_test.dart',
+    "import 'package:my_app/a.dart';\nvoid main() => a();\n",
+  );
+  w.write('app/web/main.dart', 'void main() {}\n');
+  w.write('app/tool/gen.dart', 'void main(List<String> args) {}\n');
+  w.write('app/tool/util.dart', 'int util() => 1;\n');
+  w.write('app/example/example.dart', 'void main() {}\n');
+  w.write('app/test/fixture/pubspec.yaml', 'name: fixture\n');
+  w.write('app/test/fixture/lib/f.dart', 'int f() => 1;\n');
+  w.gazelle();
+  final appFiles = w.buildFiles('app');
+  if (appFiles.join(' ') == 'app/BUILD.bazel app/test/fixture/BUILD.bazel') {
+    stdout.writeln('PASS: one BUILD file per Dart package');
+  } else {
+    fail('BUILD files of app/: $appFiles');
+  }
+  w.check(
+    'app/BUILD.bazel',
+    '"lib/a.dart",\n        "lib/src/models/b.dart",',
+    'one library for all of lib/',
+  );
+  w.check('app/BUILD.bazel', 'main = "bin/tool.dart"', 'binary of app/bin');
+  w.check('app/BUILD.bazel', 'name = "sub/c_test"', 'test of test/sub/');
+  w.check('app/BUILD.bazel', 'main = "tool/gen.dart"', 'binary of tool/');
+  w.check(
+    'app/BUILD.bazel',
+    'main = "example/example.dart"',
+    'binary of example/',
+  );
+  for (final absent in ['web/', 'tool/util.dart', 'fixture']) {
+    w.checkAbsent('app/BUILD.bazel', absent, 'app/BUILD.bazel names $absent');
+  }
+  w.check(
+    'app/test/fixture/BUILD.bazel',
+    'srcs = ["lib/f.dart"]',
+    "the nested package's own library",
+  );
+  final firstApp = w.read('app/BUILD.bazel');
+  w.gazelle();
+  if (w.read('app/BUILD.bazel') == firstApp) {
+    stdout.writeln('PASS: second run on a package is a no-op');
+  } else {
+    fail('second run changed app/BUILD.bazel');
+  }
+  // A BUILD file with Dart rules left from the per-directory layout stops
+  // the run: Gazelle writes no file, exits 1, and names both fixes.
+  const oldBuild = '''
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "my_app",
+    package_name = "my_app",
+    srcs = ["b.dart"],
+)
+''';
+  w.write('app/lib/src/models/BUILD.bazel', oldBuild);
+  File(w.path('app/BUILD.bazel')).deleteSync();
+  final stderr = w.gazelle(exitCode: 1);
+  for (final part in [
+    'rm app/lib/src/models/BUILD.bazel',
+    '# gazelle:dart_per_directory',
+  ]) {
+    if (stderr.contains(part)) {
+      stdout.writeln('PASS: the message names $part');
+    } else {
+      fail('the message does not name $part:\n$stderr');
+    }
+  }
+  if (w.exists('app/BUILD.bazel') ||
+      w.read('app/lib/src/models/BUILD.bazel') != oldBuild) {
+    fail('Gazelle wrote a file although it stopped');
+  } else {
+    stdout.writeln('PASS: nothing written when old BUILD files stop the run');
+  }
+  // The directive keeps the old layout: the run succeeds.
+  w.write('app/BUILD.bazel', '# gazelle:dart_per_directory\n');
+  w.gazelle();
+  w.check(
+    'app/lib/src/models/BUILD.bazel',
+    'dart_library(',
+    'old layout kept with dart_per_directory',
   );
   w.dispose();
 
@@ -207,14 +319,10 @@ class User {
 }
 ''');
   w.gazelle();
+  w.check('BUILD.bazel', 'dart_library(', 'dart_library for annotated source');
+  w.check('BUILD.bazel', '"lib/user.dart"', 'annotated source in srcs');
   w.check(
-    'lib/BUILD.bazel',
-    'dart_library(',
-    'dart_library for annotated source',
-  );
-  w.check('lib/BUILD.bazel', 'user.dart', 'annotated source in srcs');
-  w.check(
-    'lib/BUILD.bazel',
+    'BUILD.bazel',
     '@pub_deps//:json_annotation',
     'annotation package resolved as a dep',
   );
@@ -225,7 +333,7 @@ class User {
     'dart/ext/',
   ]) {
     w.checkAbsent(
-      'lib/BUILD.bazel',
+      'BUILD.bazel',
       emitted,
       'annotated source emitted $emitted',
     );
@@ -281,10 +389,15 @@ import 'user_test.mocks.dart';
   } else {
     fail('second run changed pkg/BUILD.bazel');
   }
-  // Switched off: the per-directory rules, and no dart_build_runner.
+  // Switched off: the package's rules, and no dart_build_runner.
   w.write('pkg/BUILD.bazel', '# gazelle:dart_build_runner off\n');
   w.gazelle(extra: facts);
-  w.check('pkg/lib/src/BUILD.bazel', 'dart_library(', 'per-directory library');
+  w.check('pkg/BUILD.bazel', '"lib/src/user.dart"', "the package's library");
+  if (w.exists('pkg/lib/src/BUILD.bazel')) {
+    fail('pkg/lib/src/BUILD.bazel written with generation off');
+  } else {
+    stdout.writeln('PASS: no pkg/lib/src/BUILD.bazel with generation off');
+  }
   w.checkAbsent(
     'pkg/BUILD.bazel',
     'dart_build_runner(',

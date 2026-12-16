@@ -316,7 +316,7 @@ directory and below:
 | Directive                         | Meaning                                                                        |
 | --------------------------------- | ------------------------------------------------------------------------------ |
 | `# gazelle:dart_build_runner hub` | Read the builders of the pub hub `hub`.                                        |
-| `# gazelle:dart_build_runner off` | Write no code generation: per-directory rules, as for a lock without builders. |
+| `# gazelle:dart_build_runner off` | Write no code generation: the package's rules, as for a lock without builders. |
 
 The lock must be in a Bazel package (a `BUILD.bazel` next to `pubspec.lock`,
 empty is enough) for `pub.from_lock(lock = ...)` to name it.
@@ -383,8 +383,8 @@ dart_build_runner(
   `embedder` is `@flutter_sky_engine//:sky_engine`, rules_flutter's engine
   repository, which `MODULE.bazel` must `use_repo`.
 
-A package whose lock has no such builder, or with `off`, keeps the
-per-directory rules.
+A package whose lock has no such builder, or with `off`, gets the same rules in
+the same BUILD file, without the `dart_build_runner`.
 
 ### Which files are generated
 
@@ -427,9 +427,11 @@ Where the guess can be wrong:
 - A package is taken for a Flutter one when one of its files imports
   `package:flutter` or `package:flutter_test`; one that reaches Flutter only
   through another package gets no `sdk_summary` (see below).
-- A directory under `lib/`, `bin/` or `test/` with a BUILD file of its own is
-  a separate Bazel package: Gazelle keeps its per-directory rules and says on
-  stderr which generated file it cannot declare there.
+- A directory under `lib/`, `bin/`, `test/`, `tool/` or `example/` with a
+  BUILD file of its own is a separate Bazel package. When that file has Dart
+  rules, Gazelle stops and writes nothing (see the upgrade note in the README);
+  with `# gazelle:dart_per_directory` it keeps the file's rules up to date and
+  says which generated file it cannot declare there.
 
 Another rule of the BUILD file that declares a named file in `out` or `outs`
 (a `run_binary` of your own) writes it: Gazelle adds it to `srcs` and leaves it

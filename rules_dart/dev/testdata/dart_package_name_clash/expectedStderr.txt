@@ -1,0 +1,3 @@
+gazelle: dart: app: bin/tool_gen.dart and tool/gen.dart both get the rule name tool_gen. Rename one of the files.
+gazelle: dart: app: the rule sub of bin/sub.dart and the rule sub/c_test of test/sub/c_test.dart cannot be in one BUILD file: Bazel refuses a target name that is a directory of another. Rename one of the files.
+gazelle: dart: Gazelle wrote no file.

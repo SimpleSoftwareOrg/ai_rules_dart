@@ -1,6 +1,7 @@
 load("@rules_dart//dart:defs.bzl", "dart_package_metadata")
 
 # gazelle:dart_split_limit off
+# gazelle:dart_per_directory
 
 dart_package_metadata(
     name = "app_package",

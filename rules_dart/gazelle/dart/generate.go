@@ -30,12 +30,15 @@ func (d *dartLang) GenerateRules(args language.GenerateArgs) language.GenerateRe
 func (d *dartLang) generateDartRules(args language.GenerateArgs) language.GenerateResult {
 	if res, ok := d.generateCodegenPackage(args); ok {
 		warnSplitIgnored(args)
-		return withRules(res, retireSplit(args, true, res.Gen))
+		return withRules(res, retireSplit(args, retireToCodegen, res.Gen))
 	}
 	if res, ok := generateSplitPackage(args); ok {
 		return res
 	}
-	retired := retireSplit(args, false, nil)
+	if res, ok := d.generateWholePackage(args); ok {
+		return withRules(res, retireSplit(args, retireToPackage, res.Gen))
+	}
+	retired := retireSplit(args, retireToDirectories, nil)
 	return withRules(generateDirectoryRules(args), retired)
 }
 
@@ -55,13 +58,18 @@ func generateDirectoryRules(args language.GenerateArgs) language.GenerateResult 
 
 	warnOnPackageNameOverlap(args)
 
-	// Classify files by conventional directory.
+	// Classify files by conventional directory, relative to the Dart
+	// package's root when there is one.
+	sub := args.Rel
+	if root, ok := dartPackageRoot(args.Config.RepoRoot, args.Rel); ok && root != "" {
+		sub = strings.TrimPrefix(strings.TrimPrefix(args.Rel, root), "/")
+	}
 	var libFiles, binFiles, testFiles []DartFileInfo
 	for _, f := range dartFiles {
 		switch {
-		case isInDir(args.Rel, "test") || strings.HasSuffix(f.Path, "_test.dart"):
+		case isInDir(sub, "test") || strings.HasSuffix(f.Path, "_test.dart"):
 			testFiles = append(testFiles, f)
-		case isInDir(args.Rel, "bin"):
+		case isInDir(sub, "bin"):
 			binFiles = append(binFiles, f)
 		default:
 			libFiles = append(libFiles, f)

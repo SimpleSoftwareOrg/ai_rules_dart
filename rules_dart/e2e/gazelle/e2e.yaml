@@ -9,10 +9,13 @@ commands:
   # nothing, the modules build with the layering check on, and the program
   # that imports through them runs. `split_user/` is another package that
   # imports two libraries of `split_pkg` that one module owns: its `deps` are that module.
+  # whole_pkg/BUILD.bazel is what Gazelle writes by default for a package with
+  # folders below lib/: all its rules in one BUILD file beside pubspec.yaml. A
+  # run changes nothing, its binaries build, and its test runs in `test`.
   - name: gazelle_split_up_to_date
-    run: bazel run //:gazelle -- -mode=diff split_pkg split_user
+    run: bazel run //:gazelle -- -mode=diff split_pkg split_user whole_pkg
   - name: split_modules_build
-    run: bazel build //split_pkg/... //split_user/...
+    run: bazel build //split_pkg/... //split_user/... //whole_pkg/...
   - name: split_program_runs
     run: bazel run //split_pkg:main
     expect:
@@ -30,7 +33,8 @@ commands:
     run: bazel test --test_output=errors //:all
     min_tests_executed: 2
   # Every other package (`//... -//:all`): app/'s tests and its generated files
-  # against stock `dart run build_runner build` (reference/app).
+  # against stock `dart run build_runner build` (reference/app), and
+  # whole_pkg/'s test.
   - name: test
     run: bazel test --test_output=errors --target_pattern_file=test_targets.txt
-    min_tests_executed: 7
+    min_tests_executed: 8
