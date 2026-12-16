@@ -70,14 +70,24 @@ def swiftpm_own_plan(ctx, plugin):
     built = swiftpm_model_own_build(plugin, own, listed)
     if not built.ok:
         fail("flutter.pub plugin {plugin}: {error}.".format(plugin = repr(plugin), error = built.error))
+    version_check = spec.get("version_check", "")
+    checks_line = (
+        ["    checks = [{check}],".format(check = starlark_string_literal(version_check))] if version_check else []
+    )
     carriers = []
     blocks = []
     for name in sorted(built.bundles.keys()):
         carriers.append(swiftpm_own_carrier(plugin, name))
-        blocks.append("flutter_apple_plugin_resources(\n    name = {name},\n    lib = {lib},\n    tags = [\"manual\"],\n    target_compatible_with = [\"@platforms//os:ios\"],\n    visibility = [\"//visibility:private\"],\n)".format(
-            name = starlark_string_literal(carriers[-1][1:]),
-            lib = starlark_string_literal(":" + name + "_bundle"),
-        ))
+        blocks.append("\n".join([
+            "flutter_apple_plugin_resources(",
+            "    name = {name},".format(name = starlark_string_literal(carriers[-1][1:])),
+            "    lib = {lib},".format(lib = starlark_string_literal(":" + name + "_bundle")),
+        ] + checks_line + [
+            "    tags = [\"manual\"],",
+            "    target_compatible_with = [\"@platforms//os:ios\"],",
+            "    visibility = [\"//visibility:private\"],",
+            ")",
+        ]))
     if not carriers:
         return None
     for path in sorted(built.files.keys()):

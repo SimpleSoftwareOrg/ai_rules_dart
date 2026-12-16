@@ -25,6 +25,9 @@ def _flutter_apple_plugin_resources_impl(ctx):
 flutter_apple_plugin_resources = rule(
     implementation = _flutter_apple_plugin_resources_impl,
     attrs = {
+        "checks": attr.label_list(
+            doc = "Analysis-time checks attached to this plugin's resources.",
+        ),
         "lib": attr.label(
             doc = "The Apple plugin library whose resource bundles are handed over.",
             mandatory = True,
