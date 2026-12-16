@@ -124,7 +124,12 @@ void _extractZip(String zipPath, Directory dest, String step) {
 
 /// Builds `//:hello_world_macos` with only the framework action local.
 void _buildMacosApp(String root, String outputBase, String step) {
-  const args = ['build', '//:hello_world_macos', _localFramework];
+  final args = [
+    'build',
+    '//:hello_world_macos',
+    _localFramework,
+    ...macosTempItemsWritableArgs(outputBase, step: step),
+  ];
   _expectOk(_bazel(root, outputBase, args, step), step);
 }
 

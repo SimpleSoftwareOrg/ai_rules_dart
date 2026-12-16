@@ -6,7 +6,110 @@
 /// executable path, or into one failure that names what was tried and why.
 library;
 
+import 'dart:convert';
 import 'dart:io';
+
+/// Signature matching [runHostTool] for injecting command execution in tests.
+typedef HostToolRunner = ProcessResult Function({
+  required String executable,
+  required List<String> args,
+  required String step,
+  String? workingDirectory,
+});
+
+/// Pattern matching line 2 of POSIX `df -P` output: 5 whitespace-separated
+/// fields followed by the mount point (which may contain spaces).
+final _dfMountPointPattern = RegExp(r'^\s*(?:\S+\s+){5}(.+)$');
+
+/// Parses the mount point from POSIX `df -P <path>` output.
+///
+/// Line 2 contains five whitespace-separated fields followed by the mount
+/// point, which may contain spaces. Returns `null` on empty or malformed
+/// output.
+String? parseDfMountPoint(String dfStdout) {
+  final lines = const LineSplitter()
+      .convert(dfStdout)
+      .where((line) => line.trim().isNotEmpty)
+      .toList();
+  if (lines.length < 2) {
+    return null;
+  }
+  final match = _dfMountPointPattern.firstMatch(lines[1]);
+  if (match == null) {
+    return null;
+  }
+  final mountPoint = match.group(1)!.trimRight();
+  return mountPoint.isEmpty ? null : mountPoint;
+}
+
+/// Extra Bazel build flags allowing macOS actions to write `.TemporaryItems`.
+///
+/// On a non-boot macOS volume (such as an external SSD), Cocoa's atomic
+/// writes (`NSItemReplacementDirectory`, used by `xcstringstool compile`)
+/// touch `<volume>/.TemporaryItems`, which `darwin-sandbox` blocks unless
+/// `--sandbox_writable_path` includes it. Returns `[]` on non-macOS hosts,
+/// when [outputBase] resides on `/` or `/System/Volumes/Data`, when
+/// `df -P` yields no mount point, or when `<mount>/.TemporaryItems` does not
+/// exist as a directory (Bazel fails sandboxed actions if a writable path is
+/// missing).
+List<String> macosTempItemsWritableArgs(
+  String outputBase, {
+  Map<String, String>? environment,
+  String step = 'resolve volume for sandbox_writable_path',
+  bool? isMacOS,
+  HostToolRunner runTool = runHostTool,
+  bool Function(String path)? directoryExists,
+}) {
+  if (!(isMacOS ?? Platform.isMacOS)) {
+    return const [];
+  }
+  final target = _existingDirectory(outputBase);
+  final df = resolveHostTool(
+    tool: 'df',
+    environment: environment ?? Platform.environment,
+    step: step,
+  );
+  final result = runTool(
+    executable: df,
+    args: ['-P', target],
+    step: step,
+  );
+  if (result.exitCode != 0) {
+    return const [];
+  }
+  final mount = parseDfMountPoint('${result.stdout}');
+  if (mount == null ||
+      mount.isEmpty ||
+      mount == '/' ||
+      mount == '/System/Volumes/Data') {
+    return const [];
+  }
+  final tempItems = '$mount/.TemporaryItems';
+  final exists = directoryExists ?? _directoryExists;
+  if (!exists(tempItems)) {
+    return const [];
+  }
+  return ['--sandbox_writable_path=$tempItems'];
+}
+
+/// Whether [path] exists on disk as a directory.
+bool _directoryExists(String path) => Directory(path).existsSync();
+
+/// Walks up from [path] until an existing directory is found.
+///
+/// A fresh `output_base` does not exist before the first nested Bazel build,
+/// so `df -P` inspects its nearest existing ancestor instead.
+String _existingDirectory(String path) {
+  var dir = Directory(path.isEmpty ? '.' : path).absolute;
+  while (!dir.existsSync()) {
+    final parent = dir.parent;
+    if (parent.path == dir.path) {
+      return dir.path;
+    }
+    dir = parent;
+  }
+  return dir.path;
+}
 
 /// A host tool the test could not resolve or start.
 class ToolUnavailable implements Exception {
@@ -179,11 +282,7 @@ String? _findOnPath(String tool, String? pathValue) =>
     _lookupOnPath(tool, pathValue).found;
 
 /// The `tried` text for a `PATH` search that found no executable.
-String _pathFailure(
-  String tool,
-  String? pathValue,
-  List<String> skipped,
-) {
+String _pathFailure(String tool, String? pathValue, List<String> skipped) {
   if (pathValue == null || pathValue.isEmpty) {
     return 'PATH is not set and no $tool override was given';
   }
