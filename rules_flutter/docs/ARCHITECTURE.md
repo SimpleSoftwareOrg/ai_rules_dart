@@ -227,22 +227,28 @@ release's own icon tree shaker does.
 A test closure and an application compile differently. Both go through the same
 `frontend_server` but make different choices about what to compile separately.
 
-**Test closures.** `flutter_test` (`flutter/private/flutter_test.bzl:590`) calls
-`_flutter_test_kernel` (`flutter/private/flutter_test.bzl:209`). Each `DartInfo`
-dependency is compiled once into a `<name>.flutter.kmod` directory by
-`flutter_kernel_module_aspect`, and the entry module links them with
-`DartKernelLink` (`flutter/private/flutter_kernel_module.bzl:1-14`). The closure
-is the only way to build a test's kernel: `flutter_module_tools`
-(`flutter/private/flutter_kernel_module.bzl`) fails at analysis, naming each
-reason, when a dependency has no module, the packages are inconsistent, a
-source is duplicated, or the Flutter toolchain's Dart SDK has no module
-compiler. The test's own `defines` are the configuration of its `deps`
-(`flutter/private/flutter_defines_files.bzl`), and its native assets ride the
-entry module's native-assets mapping.
+**Test closures.** `flutter_test` (`flutter/private/flutter_test.bzl`) calls
+`_flutter_test_kernel`. Each `DartInfo` dependency on `module_deps` (under
+`test_modules_transition`, which sets `compilation_mode = "fastbuild"` and the
+host module platform) is compiled once into a `<name>.app_debug.tracked.flutter.kmod`
+directory (or `<name>.app_debug.flutter.kmod` with `track_widget_creation = False`)
+by `flutter_app_kernel_module_aspect`, and the entry module (also tracked by
+default) links them with `DartKernelLink`
+(`flutter/private/flutter_kernel_module.bzl`). A `flutter_test` without
+`defines` shares its compiled dependency modules with debug
+`flutter_application` targets, whose `app_modules_transition` uses the same
+`fastbuild` module configuration. The closure is the only way to build a test's
+kernel: `flutter_module_tools` (`flutter/private/flutter_kernel_module.bzl`)
+fails at analysis, naming each reason, when a dependency has no module, the
+packages are inconsistent, a source is duplicated, or the Flutter toolchain's
+Dart SDK has no module compiler. The test's own `defines` are the configuration
+of its `module_deps`, while `deps` uses `app_deps_transition` for native code
+assets and `LAYERING_CHECK_ASPECT` without the test's `defines`, and its native
+assets ride the entry module's native-assets mapping.
 
 `flutter_test` and `dart_test` do not share kernel modules. A `dart_library`
 reached by both is compiled twice: `<name>.kmod` for the VM (`rules_dart`) and
-`<name>.flutter.kmod` here. The compiles differ in the front end's target
+`<name>.app_debug.tracked.flutter.kmod` here. The compiles differ in the front end's target
 (`vm` against `flutter`), the platform dill (the SDK's `vm_platform_strong.dill`
 against Flutter's patched `platform_strong.dill`), the multi-root scheme
 (`org-dartlang-root` against `org-dartlang-app`), the `-Ddart.vm.product` and

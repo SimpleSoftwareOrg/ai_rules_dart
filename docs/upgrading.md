@@ -5,6 +5,38 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### Unreleased: `flutter_test` enables `track_widget_creation` by default (rules_flutter)
+
+**Who is affected:** `flutter_test` targets whose tests inspect widget diagnostics
+(`debugDumpApp`, widget error messages, or `WidgetInspectorService`) expecting untracked output
+without widget creation locations (#780).
+
+**Before / after:** `flutter_test` now sets `track_widget_creation = True` by default (matching
+stock `flutter test` and `flutter_application`) so `flutter_test` and debug `flutter_application`
+targets share one set of compiled kernel modules. Previously, `flutter_test` compiled without
+`--track-widget-creation` and had no `track_widget_creation` attribute.
+
+**What to do:** update assertions to match tracked widget diagnostics, or opt out on a target with
+`track_widget_creation = False` (which compiles that test's entry and modules without
+`--track-widget-creation`).
+
+```starlark
+# before (untracked by default)
+flutter_test(
+    name = "widget_test",
+    main = "test/widget_test.dart",
+    deps = ["@deps//:flutter", "@deps//:flutter_test"],
+)
+
+# after (opt out to keep untracked widget diagnostics)
+flutter_test(
+    name = "widget_test",
+    main = "test/widget_test.dart",
+    track_widget_creation = False,
+    deps = ["@deps//:flutter", "@deps//:flutter_test"],
+)
+```
+
 ### Unreleased: `flutter_engine_artifacts` requires `engine_revision` and `*_sha256` when called directly (rules_flutter)
 
 **Who is affected:** direct callers of `flutter_engine_artifacts` (from

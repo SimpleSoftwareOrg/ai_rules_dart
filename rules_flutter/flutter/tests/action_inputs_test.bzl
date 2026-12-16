@@ -78,29 +78,31 @@ def _flutter_test_runfiles_test_impl(ctx):
     )
 
     # By default (`modular_kernel = True`), `flutter_test` compiles its entry module
-    # with `DartKernel` against upstream `.flutter.koutline` summaries (without
-    # staging upstream `.flutter.kmod` or transitive `.dart` sources) and links
-    # with `DartKernelLink` against `.flutter.kmod`, emitting no whole-program
-    # `FlutterKernelCompile`.
+    # with `DartKernel` (with `--track-widget-creation`) against upstream
+    # `.app_debug.tracked.flutter.koutline` summaries (without staging upstream
+    # `.app_debug.tracked.flutter.kmod` or transitive `.dart` sources) and links
+    # with `DartKernelLink` against `.app_debug.tracked.flutter.kmod`, emitting no
+    # whole-program `FlutterKernelCompile`.
     kernel_action = _find_action(env, ["DartKernel"])
+    asserts.true(env, "--track-widget-creation" in kernel_action.argv, "flutter_test DartKernel must track widget creation by default")
     kernel_inputs = _input_paths(kernel_action)
     _assert_some_path_contains(
         env,
         kernel_inputs,
-        ["fake_test_api.flutter.koutline"],
+        ["fake_test_api.app_debug.tracked.flutter.koutline"],
         "flutter_test DartKernel inputs",
     )
     _assert_no_path_contains(
         env,
         kernel_inputs,
-        ["fake_test_api.flutter.kmod/", "fake_test_api/lib/backend.dart"],
+        ["fake_test_api.app_debug.tracked.flutter.kmod/", "fake_test_api/lib/backend.dart"],
         "flutter_test DartKernel inputs",
     )
     link_action = _find_action(env, ["DartKernelLink"])
     _assert_some_path_contains(
         env,
         _input_paths(link_action),
-        ["fake_test_api.flutter.kmod"],
+        ["fake_test_api.app_debug.tracked.flutter.kmod"],
         "flutter_test DartKernelLink inputs",
     )
     whole_program = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterKernelCompile"]
@@ -746,7 +748,7 @@ def _reverse_toolchain_flutter_test_impl(ctx):
             "dart-sdk/bin/dartaotruntime",
             "module_compiler.aot",
             "flutter_patched_sdk/platform_strong.dill",
-            "fake_test_api.flutter.koutline",
+            "fake_test_api.app_debug.tracked.flutter.koutline",
         ],
         "reverse-toolchain flutter_test DartKernel inputs",
     )
@@ -772,7 +774,7 @@ def _reverse_toolchain_flutter_test_impl(ctx):
     _assert_some_path_contains(
         env,
         _input_paths(link_action),
-        ["fake_test_api.flutter.kmod"],
+        ["fake_test_api.app_debug.tracked.flutter.kmod"],
         "reverse-toolchain flutter_test DartKernelLink inputs",
     )
     whole_program = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterKernelCompile"]

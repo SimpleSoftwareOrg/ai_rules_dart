@@ -311,25 +311,39 @@ def _module_platform(settings):
 
 _SHARE = str(Label("//flutter:share_flavour_modules"))
 
+# The one compilation mode debug modules compile in, for applications and tests: a module's bytes do not depend on
+# the mode, its output path does. `fastbuild` is what `bazel test` uses, so a test's closure is configured once.
+_MODULE_MODE = {_MODE: "fastbuild"}
+
 def _app_modules_impl(settings, attr):
     if str(settings[_MODE]) != "dbg":
-        return executable_defines_settings() | _platform_unchanged(settings)
+        return executable_defines_settings() | _platform_unchanged(settings) | {_MODE: settings[_MODE]}
     if settings[_SHARE]:
-        return executable_defines_settings() | _module_platform(settings)
-    return _target_settings(attr) | _module_platform(settings)
+        return executable_defines_settings() | _module_platform(settings) | _MODULE_MODE
+    return _target_settings(attr) | _module_platform(settings) | _MODULE_MODE
 
-# `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile
-# without the app's defines, flavor and `dart_defines`, so every flavour shares them, and the app fixes each up
-# for its own (`flavour_module_kernels`); with `//flutter:share_flavour_modules` false they are the configuration
-# of the closure, and every module compiles with them. An Apple app's platform is replaced by the host platform,
-# so the iOS, iOS simulator and macOS apps share every module; an Android app's platform likewise, and its
-# `dynamic_mode = "off"` is reset to `"default"`, so the split APKs' three ABIs share modules with each other and
-# with host desktop builds. In profile and release no module compiles, and the
-# edge keeps the configuration of `deps`.
+# `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile in
+# `fastbuild` (shared with `flutter_test`) without the app's defines, flavor and `dart_defines`, so every flavour
+# shares them, and the app fixes each up for its own (`flavour_module_kernels`); with
+# `//flutter:share_flavour_modules` false they are the configuration of the closure, and every module compiles with
+# them. An Apple app's platform is replaced by the host platform, so the iOS, iOS simulator and macOS apps share
+# every module; an Android app's platform likewise, and its `dynamic_mode = "off"` is reset to `"default"`, so the
+# split APKs' three ABIs share modules with each other and with host desktop builds. In profile and release no module
+# compiles, and the edge keeps the configuration of `deps`.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
     inputs = [_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _APPLE_PLATFORM_OPTIONS.keys(),
-    outputs = _SETTINGS + [_PLATFORMS, _DYNAMIC_MODE] + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE] + _APPLE_PLATFORM_OPTIONS.keys(),
+)
+
+def _test_modules_impl(settings, attr):
+    return _target_settings(attr) | _module_platform(settings) | _MODULE_MODE
+
+# `flutter_test.module_deps`: the configuration of a debug application's modules, with the test's own `defines`.
+test_modules_transition = transition(
+    implementation = _test_modules_impl,
+    inputs = [_PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU] + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE] + _APPLE_PLATFORM_OPTIONS.keys(),
 )
 
 SHARE_FLAVOUR_MODULES_ATTRS = {

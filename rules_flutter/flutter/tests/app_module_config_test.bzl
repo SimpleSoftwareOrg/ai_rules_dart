@@ -26,8 +26,8 @@ configured as `deps` is, so the app's closure is configured once.
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_dart//dart:utils.bzl", "DartDefinesInfo")
-load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "app_modules_transition")
-load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "flutter_kernel_module_aspect")
+load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "app_modules_transition", "test_modules_transition")
+load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
 
 visibility(["//flutter/tests/..."])
 
@@ -60,11 +60,12 @@ def _app_probe_impl(ctx):
         dep[FlutterKernelModuleInfo].kernel_info.transitive_kmods
         for dep in ctx.attr.module_deps
     ]).to_list()
+    tool = getattr(ctx.file, "tool", None)
     return [_ProbeInfo(
         kmods = sorted([f.path for f in kmods]),
         deps_dirs = _dirs(ctx.attr.deps),
         module_dirs = _dirs(ctx.attr.module_deps),
-        tool_path = ctx.file.tool.path if ctx.file.tool else "",
+        tool_path = tool.path if tool else "",
     )]
 
 # An application reduced to what the tests read: its two edges, with the transitions and aspects
@@ -338,6 +339,107 @@ _dynamic_mode_test = analysistest.make(
     },
 )
 
+_app_tracked_probe = rule(
+    implementation = _app_probe_impl,
+    attrs = {
+        "deps": attr.label_list(cfg = app_deps_transition, aspects = [_bin_dir_aspect]),
+        "module_deps": attr.label_list(
+            cfg = app_modules_transition,
+            aspects = [flutter_app_kernel_module_aspect, _bin_dir_aspect],
+        ),
+        "defines": attr.string_list(),
+        "flavor": attr.string(),
+        "dart_defines": attr.label(cfg = app_modules_transition, providers = [DartDefinesInfo]),
+        "track_widget_creation": attr.bool(default = True),
+        "tool": attr.label(cfg = "exec", allow_single_file = True),
+    },
+)
+
+_test_probe = rule(
+    implementation = _app_probe_impl,
+    attrs = {
+        "deps": attr.label_list(cfg = app_deps_transition, aspects = [_bin_dir_aspect]),
+        "module_deps": attr.label_list(
+            cfg = test_modules_transition,
+            aspects = [flutter_app_kernel_module_aspect, _bin_dir_aspect],
+        ),
+        "defines": attr.string_list(),
+        "track_widget_creation": attr.bool(default = True),
+    },
+)
+
+def _dbg_mode_impl(_settings, _attr):
+    return {"//command_line_option:compilation_mode": "dbg"}
+
+_dbg_mode = transition(
+    implementation = _dbg_mode_impl,
+    inputs = [],
+    outputs = ["//command_line_option:compilation_mode"],
+)
+
+_in_dbg = rule(
+    implementation = _on_platform_impl,
+    attrs = {"probe": attr.label(cfg = _dbg_mode, providers = [_ProbeInfo])},
+)
+
+def _android_dbg_platform_impl(_settings, attr):
+    return {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:platforms": [attr.platform],
+        "//command_line_option:dynamic_mode": "off",
+    }
+
+_android_dbg_platform = transition(
+    implementation = _android_dbg_platform_impl,
+    inputs = [],
+    outputs = [
+        "//command_line_option:compilation_mode",
+        "//command_line_option:platforms",
+        "//command_line_option:dynamic_mode",
+    ],
+)
+
+_on_android_dbg = rule(
+    implementation = _on_platform_impl,
+    attrs = {
+        "probe": attr.label(cfg = _android_dbg_platform, providers = [_ProbeInfo]),
+        "platform": attr.label(),
+    },
+)
+
+def _test_shares_modules_impl(ctx):
+    """`flutter_test` (`test_modules_transition`) compiles the exact same modules as a debug `flutter_application` (host and Android)."""
+    env = analysistest.begin(ctx)
+    b = analysistest.target_under_test(env)[_CompareInfo].builds
+    plugin = str(Label(_PLUGIN))
+    native = str(Label(_NATIVE))
+    host_app = b["_app_tracked_host_dbg"]
+    android_app = b["_app_tracked_android_arm64_dbg"]
+    test_fast = b["_test_plain"]
+    test_dbg = b["_test_plain_dbg"]
+    test_defined = b["_test_defined"]
+    test_untracked = b["_test_untracked"]
+    app_untracked = b["_app_untracked_host_dbg"]
+
+    asserts.true(env, len(test_fast.kmods) > 0, "the test probe must compile modules")
+    asserts.equals(env, host_app.kmods, test_fast.kmods, "test (fastbuild) and debug app (host) share every module")
+    asserts.equals(env, android_app.kmods, test_fast.kmods, "test (fastbuild) and debug app (Android) share every module")
+    asserts.equals(env, test_fast.kmods, test_dbg.kmods, "test in -c dbg shares modules with test in fastbuild")
+    asserts.equals(env, app_untracked.kmods, test_untracked.kmods, "untracked test and untracked debug app share modules")
+    asserts.equals(env, [], [k for k in test_untracked.kmods if k in test_fast.kmods], "tracked and untracked modules stay apart")
+    asserts.equals(env, len(test_fast.kmods), len(test_defined.kmods), "test with defines compiles the closure once")
+    asserts.equals(env, [], [k for k in test_defined.kmods if k in test_fast.kmods], "test with defines isolates module_deps")
+    for label in [plugin, native]:
+        asserts.equals(
+            env,
+            test_fast.deps_dirs[label],
+            test_defined.deps_dirs[label],
+            "test with defines keeps %s on `deps` unsplit" % label,
+        )
+    return analysistest.end(env)
+
+_test_shares_modules_test = analysistest.make(_test_shares_modules_impl)
+
 _APPLE_PLATFORMS = {
     "ios": struct(platform = "@apple_support//platforms:ios_arm64", cpu = "ios_arm64", platform_type = "ios", split_cpu = "arm64", min_os = "15.0"),
     "ios_sim": struct(platform = "@apple_support//platforms:ios_sim_arm64", cpu = "ios_sim_arm64", platform_type = "ios", split_cpu = "sim_arm64", min_os = "15.0"),
@@ -393,6 +495,37 @@ def app_module_config_test_suite(name):
     _opt_test(name = name + "_opt_one_closure", target_under_test = ":_app_module_config_compare")
     _compare(name = "_app_module_config_share_compare", builds = share_builds, tags = ["manual"])
     _exec_tool_config_test(name = name + "_share_exec_tool", target_under_test = ":_app_module_config_share_compare", size = "small")
+
+    _app_tracked_probe(name = "_app_tracked_probe_dev", deps = [_PLUGIN], module_deps = [_PLUGIN], defines = ["A=1"], flavor = "dev", tags = ["manual"])
+    _app_tracked_probe(
+        name = "_app_untracked_probe_plain",
+        deps = [_PLUGIN],
+        module_deps = [_PLUGIN],
+        track_widget_creation = False,
+        tags = ["manual"],
+    )
+    _in_dbg(name = "_app_tracked_host_dbg", probe = ":_app_tracked_probe_dev", tags = ["manual"])
+    _in_dbg(name = "_app_untracked_host_dbg", probe = ":_app_untracked_probe_plain", tags = ["manual"])
+    _on_android_dbg(name = "_app_tracked_android_arm64_dbg", probe = ":_app_tracked_probe_dev", platform = _ANDROID_PLATFORMS["arm64"], tags = ["manual"])
+    _test_probe(name = "_test_plain", deps = [_PLUGIN], module_deps = [_PLUGIN], tags = ["manual"])
+    _in_dbg(name = "_test_plain_dbg", probe = ":_test_plain", tags = ["manual"])
+    _test_probe(name = "_test_defined", deps = [_PLUGIN], module_deps = [_PLUGIN], defines = ["A=1"], tags = ["manual"])
+    _test_probe(name = "_test_untracked", deps = [_PLUGIN], module_deps = [_PLUGIN], track_widget_creation = False, tags = ["manual"])
+    _compare(
+        name = "_test_module_config_compare",
+        builds = [
+            ":_app_tracked_host_dbg",
+            ":_app_tracked_android_arm64_dbg",
+            ":_app_untracked_host_dbg",
+            ":_test_plain",
+            ":_test_plain_dbg",
+            ":_test_defined",
+            ":_test_untracked",
+        ],
+        tags = ["manual"],
+    )
+    _test_shares_modules_test(name = name + "_test_shares_modules", target_under_test = ":_test_module_config_compare")
+
     native.test_suite(name = name, tests = [
         ":" + name + "_debug_shares_modules",
         ":" + name + "_debug_unshared",
@@ -401,4 +534,5 @@ def app_module_config_test_suite(name):
         ":" + name + "_android_opt_one_closure",
         ":" + name + "_share_exec_tool",
         ":" + name + "_dynamic_mode_kept",
+        ":" + name + "_test_shares_modules",
     ])
