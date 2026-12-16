@@ -77,6 +77,7 @@ load(
     "DartKernelCycleInfo",
     "LAYERING_FEATURE",
     "add_package_records",
+    "direct_package_records",
     "direct_packages",
     "lib_has_cross",
     "lib_kernel_base",
@@ -2035,12 +2036,20 @@ def library_kernel_info(ctx, library, compile, options):
     # and reads library digests: the aspect's fallback compile is registered
     # by several evaluations, which must declare the same outputs.
     library_digests = declare_library_digests(ctx, ctx.label.name, koutline, library.own_srcs) if options.unused_inputs else None
+    check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name
+
+    # With strict layering on, a main-repo module without dependency sources to
+    # compile can import only its own and direct dependencies' packages, so its
+    # package config needs only those records instead of the whole closure.
+    packages = (
+        (own_records, direct_package_records(deps)) if check_imports and not dep_cross_pkg_srcs else state.module_packages
+    )
     excluded = kernel_module_action(
         ctx,
         tools,
         kernel_module_inputs(
             sources = sources,
-            packages = state.module_packages,
+            packages = packages,
             dep_kmods = depset(transitive = [graph.dep_outline_inputs, graph.dep_static_outlines]) if closed and not static else graph.dep_outline_closure,
             extra_inputs = dep_cross_pkg_srcs,
             dep_library_digests = dep_library_digests(dep_kernels) if options.unused_inputs else (),
@@ -2056,7 +2065,7 @@ def library_kernel_info(ctx, library, compile, options):
             defines = env.defines,
             define_file = env.define_file,
             droppable = True,
-            check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name,
+            check_imports = check_imports,
             target_label = "//%s:%s" % (ctx.label.package, ctx.label.name),
             own_packages = own_packages(own_records, library.package_name),
             direct_packages = direct_packages(deps),

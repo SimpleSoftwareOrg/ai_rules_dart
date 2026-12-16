@@ -569,6 +569,38 @@ def lib_kernel_facade(graph, bases, cross_pkg_srcs):
 # The Bazel feature that turns strict layering off.
 LAYERING_FEATURE = "dart_layering_check"
 
+def _direct_record_sources(deps):
+    """Splits direct dependencies into owned record lists and facade transitive depsets."""
+    direct = []
+    transitive = []
+    for dep in deps:
+        if DartInfo not in dep:
+            continue
+        owned = owned_package_records(dep[DartInfo])
+        has_sources = bool(dep[DefaultInfo].files)
+        if owned and has_sources:
+            direct.extend(owned)
+        else:
+            transitive.append(dep[DartInfo].transitive_packages)
+    return direct, transitive
+
+def direct_package_records(deps):
+    """The package records a target may import through its direct dependencies.
+
+    Reads each direct dependency's `owned_packages` when it owns sources,
+    falling back to its `transitive_packages` depset for a source-less
+    facade or a target without `owned_packages`, without flattening any
+    depset at analysis.
+
+    Args:
+      deps: The direct dependency targets.
+
+    Returns:
+      A `depset` of `DartPackageInfo` records.
+    """
+    direct, transitive = _direct_record_sources(deps)
+    return depset(direct = direct, transitive = transitive)
+
 def direct_packages(deps):
     """The package names a target may import through its direct dependencies.
 
@@ -578,14 +610,11 @@ def direct_packages(deps):
     Returns:
       A sorted list of package names.
     """
-    names = {}
-    for dep in deps:
-        if DartInfo not in dep:
-            continue
-        owned = owned_package_records(dep[DartInfo])
-        has_sources = bool(dep[DefaultInfo].files)
-        records = owned if owned and has_sources else dep[DartInfo].transitive_packages.to_list()
-        for record in records:
+    direct, transitive = _direct_record_sources(deps)
+    names = {record.package_name: True for record in direct}
+    for pkg_depset in transitive:
+        # lint-allow: depset-flatten facade dependency re-exports its transitive packages, read only when a facade is in deps
+        for record in pkg_depset.to_list():
             names[record.package_name] = True
     return sorted(names)
 
