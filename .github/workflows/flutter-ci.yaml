@@ -191,9 +191,9 @@ jobs:
     name: apple hooks on (experiment)
     if: github.event_name == 'workflow_dispatch' && inputs.apple_hooks
     runs-on: macos-latest
-    concurrency:
-      group: rb-mac-misc-1${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-mac-misc-1${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 120
     continue-on-error: true
     defaults:
@@ -271,9 +271,9 @@ jobs:
     # (control ctl/config.py DEFERRED_JOBS).
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    concurrency:
-      group: rb-mac-misc-2${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-mac-misc-2${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 60
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -337,9 +337,9 @@ jobs:
     # (control ctl/config.py DEFERRED_JOBS).
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    concurrency:
-      group: rb-mac-misc-1${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-mac-misc-1${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 60
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -384,9 +384,9 @@ jobs:
           - part: 2
             targets: //flutter/tests/...
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['unit-tests'][format('{0}', matrix.part)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['unit-tests'][format('{0}', matrix.part)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 150
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -605,9 +605,9 @@ jobs:
     if: ((github.event_name == 'push' || github.event_name == 'schedule') && needs.changes.outputs.sweep == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'flake-sweep')
     runs-on: ubuntu-latest
     continue-on-error: true
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['flake-sweep'][format('{0}', matrix.part)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['flake-sweep'][format('{0}', matrix.part)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 90
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -657,9 +657,9 @@ jobs:
           - leg: codegen
             shard: linux-codegen
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-app'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-app'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     # Lost runners, 2026-12-03 to 05 (check-run annotation "lost communication with the
     # server", 50-56 min, no log): 5 of ~1500 Flutter CI job runs, on this job, `E2E Linux
     # Android (integration_android)` (3) and `(gradle models 1)`. The e2e runner steps below
@@ -772,9 +772,9 @@ jobs:
         working-directory: rules_flutter
     name: E2E Linux small (${{ matrix.leg }})
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-small'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-small'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 60
     # Runner-loss guard: see `e2e-linux-app`.
     # One runner per leg, split so that none works longer than about 5 min (four
@@ -1084,9 +1084,9 @@ jobs:
           - leg: min_versions, run_home
             shard: linux-min-versions
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-integration'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-integration'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 90
     env:
       GUARD_MIN_AVAIL_MB: "250"
@@ -1186,9 +1186,9 @@ jobs:
     # same-repository pull requests only. Every other leg, event and fork pull request runs
     # on ubuntu-latest. To move a leg, add or remove its `xeon: true` line.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_RUNNER == 'xeon' && matrix.xeon && fromJSON('["self-hosted","linux","x64","aird-xeon"]')) || 'ubuntu-latest' }}
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-android'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-android'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     # Per leg (`timeout` in the matrix): the longest passing run of each leg in 2026-11-23..12-06
     # was integration_android 18.9 min, gradle models 1/2/3 18.1/21.7/15.2, aar_host 10.6 (p95
     # 8.3 to 17.1). A runner that is lost keeps its job "running" for 51-56 min; the service ends
@@ -1472,9 +1472,9 @@ jobs:
       matrix:
         leg: [linux_example, "cross_compile_example, pub_scc"]
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-examples'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-linux-examples'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 60
     env:
       DISK_CACHE_DIR: ~/.cache/bazel-disk
@@ -1551,11 +1551,11 @@ jobs:
     # minutes at the start and again at the end of a run (2026-12-12). A cancelled run's conclusion
     # waited there too, and kept its successor from starting.
     runs-on: ubuntu-slim
-    concurrency:
-      # One of four slots, by the pull request's number (else the run's): the changes jobs of 80 pull requests took
-      # one slot in turn. The first keeps the old name.
-      group: ${{ format('rb-tiny-changes{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '9')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '6')) && '-3' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '3') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-4' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      # One of four slots, by the pull request's number (else the run's): the changes jobs of 80 pull requests took
+#u|      # one slot in turn. The first keeps the old name.
+#u|      group: ${{ format('rb-tiny-changes{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '9')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '6')) && '-3' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '3') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-4' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 10
     outputs:
       windows: ${{ steps.diff.outputs.windows }}
@@ -1764,9 +1764,9 @@ jobs:
     # a red one on main opens an issue (ci-main-red.yaml).
     if: (github.event_name != 'pull_request' && needs.changes.outputs.main_only == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-windows')
     runs-on: windows-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-windows'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-windows'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 90
     # One runner per leg: one job of 17 min was the longest of a pull request (2026-12-13). In three legs
     # the two Flutter lines still took 9.8 and hello_world 10.6 (2026-12-14), so each line has a leg,
@@ -1927,9 +1927,9 @@ jobs:
         working-directory: rules_flutter
     name: Quick checks (lockfile tidy, repo contents cache, Dart tool tests, reproducibility)
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['quick']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -2047,9 +2047,9 @@ jobs:
     name: Bazel last_rc (early warning)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['last_rc']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 60
     continue-on-error: true
     env:
@@ -2086,9 +2086,9 @@ jobs:
     name: Bazel strict flags (burn-in)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    concurrency:
-      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['strict']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['strict']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 90
     continue-on-error: true
     steps:
@@ -2113,11 +2113,11 @@ jobs:
       actions: read
       contents: read
     runs-on: ubuntu-slim
-    concurrency:
-      # One of four slots, by the pull request's number (else the run's), as for `changes`. The first is the group of the
-      # other small conclusion jobs.
-      group: ${{ format('rb-tiny-conclusion{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '9')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '6')) && '-3' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '3') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-4' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      # One of four slots, by the pull request's number (else the run's), as for `changes`. The first is the group of the
+#u|      # other small conclusion jobs.
+#u|      group: ${{ format('rb-tiny-conclusion{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '9')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '6')) && '-3' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '3') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-4' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 10
     steps:
       # Each job that the plan left out did not run, or passed, and has a proof that holds, checked again with the same copy of

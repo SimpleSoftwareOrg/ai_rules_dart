@@ -13,11 +13,11 @@ jobs:
       run:
         working-directory: rules_dart
     runs-on: ubuntu-latest
-    concurrency:
-      # The commit message checks, which every pull request starts, take one slot of their own: never one that a job of
-      # a release gate's runs takes (runner_slots.py, outside_problems).
-      group: rb-misc-commits${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      # The commit message checks, which every pull request starts, take one slot of their own: never one that a job of
+#u|      # a release gate's runs takes (runner_slots.py, outside_problems).
+#u|      group: rb-misc-commits${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
