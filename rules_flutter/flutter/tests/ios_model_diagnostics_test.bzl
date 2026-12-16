@@ -9,6 +9,7 @@ load("//flutter/private:flutter_apple_plugins_aggregator.bzl", "flutter_apple_pl
 load("//flutter/private:flutter_ios_swiftpm_notice.bzl", "flutter_ios_swiftpm_notice")
 load("//flutter/private:flutter_pub_apple.bzl", "apple_plugin_targets", "plugin_apple_libs_arg")
 load("//flutter/private:flutter_pub_apple_local.bzl", "apply_apple_native_deps")
+load("//flutter/private:swiftpm_resolved.bzl", "pub_spoke_swiftpm_attrs")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -21,6 +22,25 @@ let package = Package(
     platforms: [.iOS("12.0")],
     products: [.library(name: "plain_spm", targets: ["plain_spm"])],
     targets: [.target(name: "plain_spm")]
+)
+"""
+
+_BIGINT_MANIFEST = """// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "spm_bigint_plugin",
+    platforms: [.iOS("12.0")],
+    products: [.library(name: "spm_bigint_plugin", targets: ["spm_bigint_plugin"])],
+    dependencies: [
+        .package(url: "https://github.com/attaswift/BigInt.git", exact: "6.0.1"),
+    ],
+    targets: [
+        .target(
+            name: "spm_bigint_plugin",
+            dependencies: [.product(name: "BigInt", package: "BigInt")]
+        ),
+    ]
 )
 """
 
@@ -52,6 +72,7 @@ def _fake_spoke(
         files,
         dirs = None,
         has_swiftpm_model = False,
+        ios_native_deps = None,
         plugin_native_deps = None,
         hub_name = "deps",
         written = None):
@@ -80,7 +101,7 @@ def _fake_spoke(
         attr = struct(
             has_swiftpm_model = has_swiftpm_model,
             hub_name = hub_name,
-            ios_native_deps = None,
+            ios_native_deps = ios_native_deps,
             lock_packages = [],
             package_resolved = None,
             package_sha256 = None,
@@ -178,9 +199,65 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
     )
     asserts.false(env, "flutter_ios_swiftpm_notice" in refused, refused)
     asserts.true(env, "bad_spm_apple_ios_unbuildable" in refused, refused)
+
+    # Existing ios_libs on flutter_plugin(...) is preserved (no duplicate ios_libs kwarg).
+    base_with_ios_libs = (
+        'flutter_plugin(\n    name = "plain_spm",\n' +
+        '    ios_libs = [":existing_ios_lib"],\n' +
+        plugin_apple_libs_arg("plain_spm", [], srcs) +
+        '    visibility = ["//visibility:public"],\n)\n' +
+        apple_plugin_targets("plain_spm", srcs, [], "ios")
+    )
+    guarded = apply_apple_native_deps(_fake_spoke(files, has_swiftpm_model = False), "plain_spm", apple, base_with_ios_libs)
+    asserts.equals(env, 1, guarded.count("ios_libs ="), guarded)
+    asserts.false(env, "flutter_ios_swiftpm_notice" in guarded, guarded)
+
     return unittest.end(env)
 
 _spoke_emits_notice_without_model_test = unittest.make(_spoke_emits_notice_without_model_test_impl)
+
+def _standalone_swiftpm_model_no_duplicate_ios_libs_test_impl(ctx):
+    """Standalone `flutter.swiftpm_model` / `@swift_*` deps skip notice and never duplicate `ios_libs`."""
+    env = unittest.begin(ctx)
+    srcs = ["ios/spm_bigint_plugin/Sources/spm_bigint_plugin"]
+    model_label = "@swift_bigint_" + "0" * 64 + "//:BigInt"
+    files = {
+        "ios/spm_bigint_plugin/Package.swift": _BIGINT_MANIFEST,
+        "//:ios_native_deps.json": json.encode({
+            "version": 1,
+            "swift_package_product_deps": {"bigint:BigInt": model_label},
+        }),
+    }
+    apple = struct(macos_srcs = [], ios_srcs = srcs, macos_podspec = None, ios_podspec = None)
+    base = _spoke_plugin_content("spm_bigint_plugin", srcs)
+
+    # Even with has_swiftpm_model=False, `@swift_*` model labels in ios deps suppress the notice
+    # so `ios_libs = select(...)` is emitted once for apple_resources and never duplicated.
+    out = apply_apple_native_deps(
+        _fake_spoke(files, has_swiftpm_model = False, ios_native_deps = "//:ios_native_deps.json"),
+        "spm_bigint_plugin",
+        apple,
+        base,
+    )
+    asserts.equals(env, 1, out.count("    ios_libs = select({"), out)
+    asserts.true(env, ":_spm_bigint_plugin_apple_ios__apple_resources" in out, out)
+    asserts.false(env, "flutter_ios_swiftpm_notice" in out, out)
+
+    # `pub_spoke_swiftpm_attrs` propagates standalone `flutter.swiftpm_model` to `has_swiftpm_model`.
+    pub_tag = struct(lock = "//:pubspec.lock", name = "deps", swift_package_resolved = None)
+    without_standalone = pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = True)
+    with_standalone = pub_spoke_swiftpm_attrs(
+        pub_tag,
+        include_ios_native_deps = True,
+        has_standalone_swiftpm_model = True,
+    )
+    asserts.false(env, without_standalone.has_swiftpm_model)
+    asserts.true(env, with_standalone.has_swiftpm_model)
+    return unittest.end(env)
+
+_standalone_swiftpm_model_no_duplicate_ios_libs_test = unittest.make(
+    _standalone_swiftpm_model_no_duplicate_ios_libs_test_impl,
+)
 
 def _pods_only_swiftpm_spoke_test_impl(ctx):
     """#940: `swiftpm_model` refuses a pods-only plugin only when its podspec has external pod deps."""
@@ -315,6 +392,9 @@ def _ios_failure_test_impl(ctx):
     asserts.expect_failure(env, "apple_model")
     return analysistest.end(env)
 
+# Uses `xtool` only because `rules_apple` `flutter_apple_plugin_library` requires
+# an Apple Swift/C++ toolchain on Linux; `_hybrid_model_passes_analysis_test`
+# verifies `@platforms//os:ios` + `plugins_from_model_on` coexistence under `rules_apple`.
 _ios_pods_only_fails_analysis_test = analysistest.make(
     _ios_failure_test_impl,
     expect_failure = True,
@@ -363,7 +443,7 @@ _notice_present_on_ios_test = analysistest.make(
     _notice_present_on_ios_test_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:apple_backend")): "xtool",
+        str(Label("//flutter/settings:apple_backend")): "rules_apple",
         str(Label("//flutter/settings:plugins_from_model")): False,
     },
 )
@@ -400,7 +480,7 @@ _aggregator_on_ios_analyzes_test = analysistest.make(
     _passes_without_error_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:apple_backend")): "xtool",
+        str(Label("//flutter/settings:apple_backend")): "rules_apple",
         str(Label("//flutter/settings:plugins_from_model")): False,
     },
 )
@@ -415,6 +495,7 @@ def ios_model_diagnostics_test_suite(name):
         name + "_unit",
         _notice_formatting_test,
         _spoke_emits_notice_without_model_test,
+        _standalone_swiftpm_model_no_duplicate_ios_libs_test,
         _pods_only_swiftpm_spoke_test,
     )
 
@@ -429,6 +510,14 @@ def ios_model_diagnostics_test_suite(name):
         tags = ["manual"],
     )
     flutter_apple_plugin_library(
+        name = name + "_maps_apple_ios",
+        srcs = [],
+        module_name = "google_maps_flutter_ios",
+        platform = "ios",
+        tags = ["manual"],
+        deps = [":" + name + "_maps_unbuildable"],
+    )
+    flutter_apple_plugin_library(
         name = name + "_maps_apple_ios_xtool",
         srcs = [],
         backend = "xtool",
@@ -441,6 +530,7 @@ def ios_model_diagnostics_test_suite(name):
         name = name + "_maps_plugin",
         apple_libs = select({
             "//flutter/settings:ios_xtool_backend": [":" + name + "_maps_apple_ios_xtool"],
+            "@platforms//os:ios": [":" + name + "_maps_apple_ios"],
             "//flutter/settings:plugins_from_model_on": [],
             "//conditions:default": [],
         }),
@@ -475,6 +565,7 @@ def ios_model_diagnostics_test_suite(name):
         name = name + "_plain_spm_plugin",
         ios_libs = select({
             "//flutter/settings:ios_xtool_backend": [":" + name + "_plain_spm_notice"],
+            "@platforms//os:ios": [":" + name + "_plain_spm_notice"],
             "//flutter/settings:plugins_from_model_on": [],
             "//conditions:default": [],
         }),

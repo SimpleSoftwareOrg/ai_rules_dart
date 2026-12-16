@@ -43,7 +43,7 @@ load(":starlark_literal.bzl", "starlark_string_literal")
 load(":swiftpm_manifest.bzl", "parse_swiftpm_package", "swiftpm_env_set_error")
 load(":swiftpm_manifest_lex.bzl", "lex_swiftpm_manifest", "swiftpm_first_content_line")
 load(":swiftpm_package.bzl", "swiftpm_is_code_file", "swiftpm_select_target_files")
-load(":swiftpm_translate.bzl", "swiftpm_c99name")
+load(":swiftpm_translate.bzl", "swiftpm_c99name", "swiftpm_is_model_label")
 
 visibility(["//flutter/..."])
 
@@ -787,6 +787,15 @@ def _pods_only_swiftpm_error(plugin, pod_deps):
         plugin = repr(plugin),
     )
 
+def _has_flutter_plugin_attr(tail, attr_name):
+    """Whether a `flutter_plugin(...)` call block already sets `attr_name`."""
+    call_attrs = tail.partition("\n)")[0]
+    for line in call_attrs.split("\n"):
+        stripped = line.lstrip()
+        if stripped.startswith(attr_name + " ") or stripped.startswith(attr_name + "="):
+            return True
+    return False
+
 def _with_ios_swiftpm_notice(content, plugin, hub_name):
     """Wire a `flutter_ios_swiftpm_notice` target into the spoke's `flutter_plugin` `ios_libs`."""
     for target_name in (plugin, "_flutter_info"):
@@ -794,6 +803,8 @@ def _with_ios_swiftpm_notice(content, plugin, hub_name):
         head, sep, tail = content.partition(marker)
         if not sep:
             continue
+        if _has_flutter_plugin_attr(tail, "ios_libs"):
+            return content
         attr = """    ios_libs = select({{
         "@rules_flutter//flutter/settings:ios_xtool_backend": [":_{name}__ios_swiftpm_notice"],
         "@platforms//os:ios": [":_{name}__ios_swiftpm_notice"],
@@ -862,11 +873,12 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
     reachable = _apple_without(apple, list(errors))
     swiftpm = detect_apple_swiftpm_deps(ctx, plugin, reachable, errors)
     local = detect_apple_local_targets(ctx, plugin, reachable, errors, swiftpm)
+    ios_swiftpm_labels = [] if "ios" in errors else swiftpm.ios
     content = with_apple_swiftpm_deps(
         content,
         plugin,
         [] if "macos" in errors else swiftpm.macos,
-        [] if "ios" in errors else swiftpm.ios,
+        ios_swiftpm_labels,
     )
     empty = struct(ok = True, error = "", text = "", labels = [], xtool_files = [])
     content = with_apple_local_targets(content, plugin, "macos", empty if "macos" in errors else local.macos)
@@ -874,9 +886,11 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
     if errors:
         ctx.file("apple_unbuildable.bzl", unbuildable_apple_bzl(tool_configuration_public(getattr(native, "bazel_version", ""))))
     content = unbuildable_apple_content(content, plugin, errors)
+    has_model_ios_deps = bool([label for label in ios_swiftpm_labels if swiftpm_is_model_label(label)])
     if (
         "ios" not in errors and
         not has_swiftpm_model and
+        not has_model_ios_deps and
         not has_plugin_native_deps and
         apple.ios_srcs and
         has_ios_manifest
