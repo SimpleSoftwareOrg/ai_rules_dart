@@ -1159,11 +1159,15 @@ def _summary_run_action(ctx, info, own_records, action, closure):
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
                      action.srcs + action.uncovered_inputs,
-            transitive = [dart_sdk_info.analyze_files, dart_sdk_info.runtime_files, summary_inputs],
+            # `analyzer_summary` resolves SDK libraries from `sdk_summary` alone, so
+            # its AOT launch needs no SDK `lib/` sources or VM runtime files; a
+            # custom non-AOT tool launched via `dart` still receives them through
+            # `launch.sdk_inputs` and `launch.runtime_files`.
+            transitive = [launch.sdk_inputs, summary_inputs],
         ),
         tools = depset(
             direct = launch.inputs,
-            transitive = [dart_sdk_info.runtime_files],
+            transitive = [launch.runtime_files],
         ),
         outputs = [summary, digest, unused_inputs, action.stage],
         unused_inputs_list = unused_inputs,

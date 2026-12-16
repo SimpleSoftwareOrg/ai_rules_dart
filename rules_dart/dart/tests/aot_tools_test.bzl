@@ -11,6 +11,8 @@ load("@rules_testing//lib:util.bzl", "util")
 load("//dart:providers.bzl", "DartCompileInfo")
 load("//dart/private:dart_analyze_aspect.bzl", "dart_analyze")
 load("//dart/private:dart_analyzer_summary.bzl", "dart_analyzer_summary")
+load(":pruned_inputs.bzl", "pruned_inputs_settings")
+load(":summaries_flag_test_lib.bzl", "SUMMARIES_FLAG")
 
 visibility(["//dart/..."])
 
@@ -55,6 +57,94 @@ def _link_stages_no_vm_test_impl(env, target):
         for unwanted in ["dartvm", "kernel-service.dart.snapshot", "dartdevc.dart.snapshot", "dartdev_aot.dart.snapshot"]:
             env.expect.that_bool(unwanted in names).equals(False)
 
+_UNWANTED_SDK_TOOL_OR_SOURCE_NAMES = [
+    "dart",
+    "dartvm",
+    "libraries.json",
+    "allowed_experiments.json",
+    "vm_platform_strong.dill",
+    "kernel-service.dart.snapshot",
+    "analysis_server.dart.snapshot",
+    "analysis_server_aot.dart.snapshot",
+    "dartdev.dart.snapshot",
+    "dartdev_aot.dart.snapshot",
+]
+
+_TOOL_FLAG = str(Label("//dart:analyzer_summary_tool"))
+_KERNEL_SUMMARY_TOOL = Label("//dart/private/tools:analyzer_summary_reference")
+
+def _has_sdk_core_dart(inputs):
+    return any([
+        f.basename == "core.dart" and not f.short_path.startswith("dart/tests/")
+        for f in inputs
+    ])
+
+def _assert_aot_omits_sdk_sources_and_vm(env, action):
+    """Asserts an AOT analyzer action stages `dartaotruntime` without SDK `lib/` or VM files."""
+    _check_action(env, action)
+    inputs = action.inputs.to_list()
+    names = [f.basename.removesuffix(".exe") for f in inputs]
+    env.expect.that_bool("dartaotruntime" in names).equals(True)
+    env.expect.that_bool(_has_sdk_core_dart(inputs)).equals(False)
+    for unwanted in _UNWANTED_SDK_TOOL_OR_SOURCE_NAMES:
+        env.expect.that_bool(unwanted in names).equals(False)
+
+def _assert_non_aot_keeps_sdk_inputs(env, action):
+    """Asserts a `dart`-launched analyzer action still stages `analyze_files` and `runtime_files`."""
+    exe = action.argv[0].split("/")[-1].removesuffix(".exe")
+    env.expect.that_str(exe).equals("dart")
+    env.expect.that_bool(any([a.endswith("analyzer_summary_reference.dill") for a in action.argv[:2]])).equals(True)
+    inputs = action.inputs.to_list()
+    names = [f.basename.removesuffix(".exe") for f in inputs]
+    env.expect.that_bool("dart" in names).equals(True)
+    env.expect.that_bool("libraries.json" in names).equals(True)
+    env.expect.that_bool("vm_platform_strong.dill" in names).equals(True)
+    env.expect.that_bool(_has_sdk_core_dart(inputs)).equals(True)
+
+def _summary_and_analyze_omit_sdk_inputs_test_impl(env, target):
+    """Asserts default AOT `DartAnalyzerSummary` and `DartAnalyze` omit SDK `lib/` and runtime files."""
+    summary_actions = [a for a in target.actions if a.mnemonic in ("DartAnalyzerSummary", "DartAnalyzerSummaryBig")]
+    analyze_actions = [a for a in target.actions if a.mnemonic in ("DartAnalyze", "DartAnalyzeBig")]
+    env.expect.that_int(len(summary_actions)).is_greater_than(0)
+    env.expect.that_int(len(analyze_actions)).is_greater_than(0)
+    for action in summary_actions + analyze_actions:
+        _assert_aot_omits_sdk_sources_and_vm(env, action)
+
+def _analyze_fallback_omits_sdk_inputs_test_impl(env, target):
+    """Asserts full-source `DartAnalyze` (summaries off) also omits SDK `lib/` and runtime files."""
+    analyze_actions = [a for a in target.actions if a.mnemonic in ("DartAnalyze", "DartAnalyzeBig")]
+    env.expect.that_int(len(analyze_actions)).is_greater_than(0)
+    for action in analyze_actions:
+        _assert_aot_omits_sdk_sources_and_vm(env, action)
+
+def _non_aot_summary_tool_keeps_sdk_inputs_test_impl(env, target):
+    """Asserts overriding `//dart:analyzer_summary_tool` with a kernel tool keeps SDK inputs."""
+    summary_actions = [a for a in target.actions if a.mnemonic in ("DartAnalyzerSummary", "DartAnalyzerSummaryBig")]
+    analyze_actions = [a for a in target.actions if a.mnemonic in ("DartAnalyze", "DartAnalyzeBig")]
+    env.expect.that_int(len(summary_actions)).is_greater_than(0)
+    env.expect.that_int(len(analyze_actions)).is_greater_than(0)
+    for action in summary_actions + analyze_actions:
+        _assert_non_aot_keeps_sdk_inputs(env, action)
+
+def _non_aot_fallback_analyze_keeps_sdk_inputs_test_impl(env, target):
+    """Asserts full-source `DartAnalyze` with a kernel tool keeps SDK inputs."""
+    analyze_actions = [a for a in target.actions if a.mnemonic in ("DartAnalyze", "DartAnalyzeBig")]
+    env.expect.that_int(len(analyze_actions)).is_greater_than(0)
+    for action in analyze_actions:
+        _assert_non_aot_keeps_sdk_inputs(env, action)
+
+def _sdk_summary_keeps_sdk_inputs_test_impl(env, target):
+    """Asserts `DartAnalyzerSdkSummary` (SDK and embedder) still declares SDK `lib/` sources."""
+    found = [a for a in target.actions if a.mnemonic == "DartAnalyzerSdkSummary"]
+    env.expect.that_int(len(found)).is_greater_than(0)
+    for action in found:
+        _check_action(env, action)
+        inputs = action.inputs.to_list()
+        names = [f.basename.removesuffix(".exe") for f in inputs]
+        env.expect.that_bool("dartaotruntime" in names).equals(True)
+        env.expect.that_bool("libraries.json" in names).equals(True)
+        env.expect.that_bool(_has_sdk_core_dart(inputs)).equals(True)
+
 def aot_tools_test_suite(name):
     """Declares the AOT tool tests.
 
@@ -91,5 +181,58 @@ def aot_tools_test_suite(name):
         attr_values = {"size": "small"},
         impl = _actions_run_aot_test_impl,
         target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_summary_stages_no_sdk_sources",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings({SUMMARIES_FLAG: True}),
+        impl = _summary_and_analyze_omit_sdk_inputs_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_analyze_fallback_stages_no_sdk_sources",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings({SUMMARIES_FLAG: False}),
+        impl = _analyze_fallback_omits_sdk_inputs_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_non_aot_summary_tool_keeps_sdk_inputs",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings({
+            SUMMARIES_FLAG: True,
+            _TOOL_FLAG: _KERNEL_SUMMARY_TOOL,
+        }),
+        impl = _non_aot_summary_tool_keeps_sdk_inputs_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_non_aot_fallback_analyze_keeps_sdk_inputs",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings({
+            SUMMARIES_FLAG: False,
+            _TOOL_FLAG: _KERNEL_SUMMARY_TOOL,
+        }),
+        impl = _non_aot_fallback_analyze_keeps_sdk_inputs_test_impl,
+        target = "//dart/tests/analyze_mode_parity_fixture/consumer:consumer",
+        testing_aspect = _TESTING_ASPECT,
+    )
+    analysis_test(
+        name = name + "_sdk_summary_keeps_sdk_inputs",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings(),
+        impl = _sdk_summary_keeps_sdk_inputs_test_impl,
+        target = "//dart/private:analyzer_sdk_summary",
+    )
+    analysis_test(
+        name = name + "_embedder_sdk_summary_keeps_sdk_inputs",
+        attr_values = {"size": "small"},
+        config_settings = pruned_inputs_settings({SUMMARIES_FLAG: True}),
+        impl = _sdk_summary_keeps_sdk_inputs_test_impl,
+        target = "//dart/tests/analyzer_summary_fixture/flutter:sky_engine",
         testing_aspect = _TESTING_ASPECT,
     )

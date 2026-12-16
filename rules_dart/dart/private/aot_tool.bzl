@@ -23,12 +23,16 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
       attr_name: The tool attribute name, such as `_tool`.
       dart_sdk_info: The `DartSdkInfo` of the SDK that executes the tool; a kernel
         tool built by another SDK version fails here.
-      sdk_files: The depset of SDK files that holds `dartaotruntime`.
+      sdk_files: The depset of SDK files that holds `dartaotruntime`, and that
+        a non-AOT fallback tool reads alongside `dart_sdk_info.runtime_files`.
 
     Returns:
-      `struct(executable, prefix, inputs)`: the action's executable, the
-      leading arguments (the tool path when `dart` runs it) and the Files the
-      action takes as inputs and tools besides the tool itself.
+      `struct(executable, prefix, inputs, sdk_inputs, runtime_files)`: the
+      action's executable, the leading arguments (the tool path when `dart`
+      runs it), the Files the action takes as direct inputs and tools besides
+      the tool itself, and the transitive SDK `depset`s (`sdk_inputs` for
+      `inputs`, `runtime_files` for `tools`) — both empty when running an AOT
+      snapshot under `dartaotruntime`.
     """
     target = getattr(ctx.attr, attr_name, None)
     mismatch = kernel_sdk_mismatch_error(ctx.label, attr_name, target, dart_sdk_info.version)
@@ -36,7 +40,13 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
         fail(mismatch)
     tool = getattr(ctx.executable, attr_name)
     if target == None or DartCompileInfo not in target or target[DartCompileInfo].compile_mode != "aot-snapshot":
-        return struct(executable = dart_sdk_info.dart, prefix = [tool.path], inputs = [tool, dart_sdk_info.dart])
+        return struct(
+            executable = dart_sdk_info.dart,
+            prefix = [tool.path],
+            inputs = [tool, dart_sdk_info.dart],
+            sdk_inputs = depset(transitive = [sdk_files, dart_sdk_info.runtime_files]),
+            runtime_files = dart_sdk_info.runtime_files,
+        )
     built_by = getattr(target[DartCompileInfo], "sdk_version", "")
     if built_by and built_by != dart_sdk_info.version:
         # A snapshot runs only on the runtime of the SDK that built it. A
@@ -60,4 +70,10 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
             dart_sdk_info.dart.path,
             ctx.var.get("TARGET_CPU", "unknown"),
         ))
-    return struct(executable = runtime, prefix = [tool.path], inputs = [tool, runtime])
+    return struct(
+        executable = runtime,
+        prefix = [tool.path],
+        inputs = [tool, runtime],
+        sdk_inputs = depset(),
+        runtime_files = depset(),
+    )

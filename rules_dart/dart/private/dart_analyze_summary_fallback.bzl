@@ -32,7 +32,7 @@ visibility(["//dart/..."])
 # loads this file: one string, two spellings, no import cycle.
 _TOOLCHAIN = "//dart:exec_tools_toolchain_type"
 
-def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_inputs, own_paths, baseline, ignore_plugins = False, fatal_plugins = False):
+def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_paths, baseline, ignore_plugins = False, fatal_plugins = False):
     """Declares the summary-mode `dart analyze`; returns the stamp it writes on success.
 
     `layout` holds the target's own files and the options alone, and
@@ -48,7 +48,6 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
         enough for an open session reads them: they say which libraries of a
         changed summary changed.
       sdk_summary: The SDK summary every summary-mode action reads.
-      sdk_inputs: The analyzing SDK's input files.
       own_paths: The target's own `src/`-relative file paths being checked.
       baseline: The sliced per-target baseline, or None.
       ignore_plugins: Whether to suppress warnings about top-level `plugins:`.
@@ -89,11 +88,15 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, sdk_in
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
                      ([baseline] if baseline != None else []),
-            transitive = [staged.inputs, summaries, sdk_inputs] + session_inputs,
+            # `analyzer_summary` reads `sdk_summary` rather than the SDK's `lib/`
+            # sources, so AOT launches omit `analyze_files` and `runtime_files`; a
+            # custom non-AOT tool launched via `dart` still receives them through
+            # `launch.sdk_inputs` and `launch.runtime_files`.
+            transitive = [staged.inputs, summaries, launch.sdk_inputs] + session_inputs,
         ),
         tools = depset(
             direct = launch.inputs,
-            transitive = [dart_sdk_info.runtime_files],
+            transitive = [launch.runtime_files],
         ),
         outputs = [stamp, staged.dir],
         mnemonic = mnemonic,
