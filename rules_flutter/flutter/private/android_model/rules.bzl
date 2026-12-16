@@ -24,6 +24,29 @@ RdfApkInfo = provider(
     },
 )
 
+RdfNativeOriginsInfo = provider(
+    doc = "Where each native library of an app comes from, for the 16 KB page check (rdf_page_size_check).",
+    fields = {
+        "libs": """list of struct(file, entry, origin): `file` packaged as `entry` (`lib/<abi>/<name>`), or a
+            directory whose files are all packaged under `entry` (`lib/<abi>/`); `origin` names its source
+            for a person (a Maven coordinate, a Gradle project, a label).""",
+    },
+)
+
+def _origins(ctx):
+    """The origin of each file of `srcs`, by path: the `origins` given for its target, or its label."""
+    origin_of = {}
+    for i, t in enumerate(ctx.attr.srcs):
+        origin = ctx.attr.origins[i] if i < len(ctx.attr.origins) else str(t.label).replace("@@//", "//", 1)
+
+        # lint-allow: depset-flatten the own files of a direct src (no closure), each needing its origin by path
+        for f in t.files.to_list():
+            origin_of.setdefault(f.path, origin)
+    return origin_of
+
+_ORIGINS_ATTR = attr.string_list(doc = """Where each of `srcs` comes from, in the same order, as the 16 KB
+    page check names it (a Maven coordinate, a Gradle project); the label of the source when empty.""")
+
 _WORKER = {
     "requires-worker-protocol": "json",
     "supports-workers": "1",
@@ -790,6 +813,8 @@ def _rdf_native_libs_impl(ctx):
     outs = []
     seen = {}
     pairs = []
+    origin_of = _origins(ctx)
+    origins = []
     for f in ctx.files.srcs:
         if not f.basename.endswith(".so") and not ctx.attr.rename:
             continue
@@ -812,8 +837,10 @@ def _rdf_native_libs_impl(ctx):
         _tool(ctx, args, depset([f, ctx.executable.strip]), [out], "RdfStrip", "Stripping %s" % f.short_path)
         outs.append(out)
         pairs.append((abi, f, out))
+        origins.append(struct(file = out, entry = "lib/" + key, origin = origin_of[f.path]))
+    origins_info = RdfNativeOriginsInfo(libs = origins)
     if not ctx.attr.symbols:
-        return [DefaultInfo(files = depset(outs))]
+        return [DefaultInfo(files = depset(outs)), origins_info]
 
     # For an app bundle: what each library loses when it is stripped, as AGP keeps it.
     symbols = ctx.actions.declare_file(ctx.label.name + "_symbols.zip")
@@ -831,7 +858,7 @@ def _rdf_native_libs_impl(ctx):
         "RdfNativeSymbols",
         "Native debug symbols of %{label}",
     )
-    return [DefaultInfo(files = depset(outs)), OutputGroupInfo(symbols = depset([symbols]))]
+    return [DefaultInfo(files = depset(outs)), OutputGroupInfo(symbols = depset([symbols])), origins_info]
 
 _SYMBOL_ATTRS = {
     "objcopy": attr.label(executable = True, cfg = "exec", allow_single_file = True, doc = "The NDK's llvm-objcopy; needed with `symbols`."),
@@ -846,6 +873,7 @@ rdf_native_libs = rule(
     attrs = {
         "abi": attr.string(doc = "The ABI of every file, when the directory does not say."),
         "abis": attr.string_list(doc = "The ABIs to keep; all when empty."),
+        "origins": _ORIGINS_ATTR,
         "rename": attr.string(doc = "The name the (one) library is packaged under: the AOT library is libapp.so."),
         "srcs": attr.label_list(allow_files = True),
         "strip": attr.label(executable = True, cfg = "exec", allow_single_file = True, mandatory = True),
@@ -855,6 +883,11 @@ rdf_native_libs = rule(
 
 def _rdf_native_dir_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".zip")
+    origin_of = _origins(ctx)
+    origins_info = RdfNativeOriginsInfo(libs = [
+        struct(file = d, entry = "lib/%s/" % ctx.attr.abi, origin = origin_of[d.path])
+        for d in ctx.files.srcs
+    ])
     args = _tool_args(ctx, "nativedir")
     args.add("--abi", ctx.attr.abi)
     args.add("--strip", ctx.executable.strip)
@@ -862,7 +895,7 @@ def _rdf_native_dir_impl(ctx):
     args.add_all(ctx.files.srcs, expand_directories = False)
     if not ctx.attr.symbols:
         _tool(ctx, args, depset(ctx.files.srcs + [ctx.executable.strip]), [out], "RdfNativeDir", "Native libraries of %{label}")
-        return [DefaultInfo(files = depset([out]))]
+        return [DefaultInfo(files = depset([out])), origins_info]
     symbols = ctx.actions.declare_file(ctx.label.name + "_symbols.zip")
     args.add("--objcopy", ctx.executable.objcopy)
     args.add("--level", ctx.attr.symbols)
@@ -875,7 +908,7 @@ def _rdf_native_dir_impl(ctx):
         "RdfNativeDir",
         "Native libraries of %{label}",
     )
-    return [DefaultInfo(files = depset([out])), OutputGroupInfo(symbols = depset([symbols]))]
+    return [DefaultInfo(files = depset([out])), OutputGroupInfo(symbols = depset([symbols])), origins_info]
 
 rdf_native_dir = rule(
     doc = """Directories of native libraries whose names are known only when they are built (the
@@ -884,10 +917,54 @@ rdf_native_dir = rule(
     implementation = _rdf_native_dir_impl,
     attrs = {
         "abi": attr.string(mandatory = True),
+        "origins": _ORIGINS_ATTR,
         "srcs": attr.label_list(allow_files = True, doc = "Directories."),
         "strip": attr.label(executable = True, cfg = "exec", allow_single_file = True, mandatory = True),
         "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
     } | _SYMBOL_ATTRS,
+)
+
+def _rdf_page_size_check_impl(ctx):
+    out = ctx.actions.declare_file(ctx.label.name + ".txt")
+    args = _tool_args(ctx, "pagesize")
+    args.add("--level", ctx.attr.level)
+    args.add("--out", out)
+    args.add_all(ctx.attr.jni_excludes, before_each = "--jni-exclude")
+    inputs = []
+    for t in ctx.attr.natives:
+        for lib in t[RdfNativeOriginsInfo].libs:
+            args.add("--lib", lib.entry)
+
+            # A directory of rdf_native_dir (a tree artifact) goes as one path, which the checker
+            # walks: `args.add` refuses a directory, and expanding it would break the pairing of
+            # each --lib with one --lib-file.
+            args.add_all("--lib-file", [lib.file], expand_directories = False)
+            args.add("--lib-origin", lib.origin)
+            inputs.append(lib.file)
+    for t, origin in ctx.attr.zips.items():
+        # lint-allow: depset-flatten the own files of a direct zip part (no closure), each paired with its origin
+        for f in t.files.to_list():
+            args.add("--zip", f)
+            args.add("--zip-origin", origin)
+            inputs.append(f)
+    _tool(ctx, args, depset(inputs), [out], "RdfPageSizeCheck", "Checking the native libraries of %{label} for 16 KB pages")
+    return [DefaultInfo(files = depset([out]))]
+
+rdf_page_size_check = rule(
+    doc = """Checks that the 64-bit native libraries of an app load on devices with 16 KB memory pages:
+    every LOAD segment aligned to 16 KB, and no RELRO segment that ends inside a 16 KB page with
+    writable data after it in its LOAD segment. One message names every wrong library and its origin;
+    `level` says whether it is a warning or fails the build. Its output is the message, empty when
+    all is well: an APK and the bundle name it as a validation.""",
+    implementation = _rdf_page_size_check_impl,
+    attrs = {
+        "jni_excludes": attr.string_list(doc = "The app's `packaging.jniLibs.excludes`: libraries that are not packaged."),
+        "level": attr.string(mandatory = True, values = ["warn", "error"]),
+        "natives": attr.label_list(providers = [RdfNativeOriginsInfo], doc = "rdf_native_libs and rdf_native_dir targets."),
+        "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "zips": attr.label_keyed_string_dict(allow_files = True, doc = """Zip parts with native libraries (the AARs of the build), to
+            their origin. Every ABI of a part is checked: the bundle carries them all."""),
+    },
 )
 
 # ---------------------------------------------------------------------------------------------------
