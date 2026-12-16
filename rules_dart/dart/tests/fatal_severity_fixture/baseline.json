@@ -1,0 +1,6 @@
+{
+  "dart/tests/fatal_severity_fixture/lib/baselined.dart": {
+    "avoid_print": 1,
+    "dead_code": 1
+  }
+}

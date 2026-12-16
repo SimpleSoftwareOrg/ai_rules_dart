@@ -174,3 +174,77 @@ commands:
       non_zero: true
       output_contains:
         - "manual/lib/manual_bad.dart:4:3 - Dead code"
+  - name: invalid fatal_infos/fatal_warnings combination fails analysis
+    run: bazel build //fatal_severity:invalid_fatal_config
+    expect:
+      non_zero: true
+      output_contains:
+        - //fatal_severity:invalid_fatal_config
+        - fatal_infos
+        - fatal_warnings
+  - name: fatal_infos = False allows info-only target in summary mode and prints it
+    run: bazel build --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_infos_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:info_lib
+    expect:
+      output_contains:
+        - "fatal_severity/lib/info.dart:3:3"
+        - avoid_print
+  - name: fatal_infos = False allows info-only target without analyzer summaries and prints it
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_infos_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:info_lib
+    expect:
+      output_contains:
+        - "fatal_severity/lib/info.dart:3:3"
+        - avoid_print
+  - name: fatal_infos = False still fails on warnings in summary mode
+    run: bazel build --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_infos_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:warning_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - "fatal_severity/lib/warning.dart:8:3"
+        - dead_code
+  - name: fatal_infos = False still fails on warnings without analyzer summaries
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_infos_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:warning_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - "fatal_severity/lib/warning.dart:8:3"
+        - dead_code
+  - name: fatal_warnings = False allows warnings and infos in summary mode and prints them
+    run: bazel build --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:warning_lib
+    expect:
+      output_contains:
+        - dead_code
+        - avoid_print
+  - name: fatal_warnings = False allows warnings and infos without analyzer summaries and prints them
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:warning_lib
+    expect:
+      output_contains:
+        - dead_code
+        - avoid_print
+  - name: fatal_warnings = False still fails on errors in summary mode
+    run: bazel build --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:error_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - undefined_identifier
+  - name: fatal_warnings = False still fails on errors without analyzer summaries
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:error_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - undefined_identifier
+  - name: baseline still counts infos even when fatal_infos and fatal_warnings are False (summary mode)
+    run: bazel build --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_baseline_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:over_baseline_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - fatal_severity/lib/over_baseline.dart
+        - avoid_print
+        - observed 2, ceiling 1
+  - name: baseline still counts infos even when fatal_infos and fatal_warnings are False (without summaries)
+    run: bazel build --@rules_dart//dart:analyzer_summaries=false --@rules_dart//dart:analysis_config=//fatal_severity:no_fatal_warnings_baseline_config --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,+dart_format //fatal_severity:over_baseline_lib
+    expect:
+      non_zero: true
+      output_contains:
+        - fatal_severity/lib/over_baseline.dart
+        - avoid_print
+        - observed 2, ceiling 1

@@ -11,18 +11,24 @@ final class ToolFlags {
   final Map<String, List<String>> _lists;
   final Set<String> _booleans;
 
-  /// Parses [args] against [valueFlags], [listFlags], and [boolFlags], exiting
-  /// 64 on an unknown flag or a missing flag value.
+  /// Parses [args] against [valueFlags], [listFlags], [boolFlags], and
+  /// [negatableFlags] (mapping `--<name>` to its default value, accepting both
+  /// `--<name>` and `--no-<name>`), exiting 64 on an unknown flag or a missing
+  /// flag value.
   factory ToolFlags.parse(
     String tool,
     List<String> args, {
     Set<String> valueFlags = const {},
     Set<String> listFlags = const {},
     Set<String> boolFlags = const {},
+    Map<String, bool> negatableFlags = const {},
   }) {
     final values = <String, String>{};
     final lists = <String, List<String>>{};
-    final booleans = <String>{};
+    final booleans = <String>{
+      for (final MapEntry<String, bool> entry in negatableFlags.entries)
+        if (entry.value) entry.key,
+    };
     for (var i = 0; i < args.length; i++) {
       final String flag = args[i];
       if (valueFlags.contains(flag)) {
@@ -31,8 +37,11 @@ final class ToolFlags {
         lists
             .putIfAbsent(flag, () => <String>[])
             .add(_nextValue(tool, args, ++i, flag));
-      } else if (boolFlags.contains(flag)) {
+      } else if (boolFlags.contains(flag) || negatableFlags.containsKey(flag)) {
         booleans.add(flag);
+      } else if (flag.startsWith('--no-') &&
+          negatableFlags.containsKey('--${flag.substring(5)}')) {
+        booleans.remove('--${flag.substring(5)}');
       } else {
         _exitUsage(tool, 'unknown argument $flag');
       }

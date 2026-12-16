@@ -25,10 +25,20 @@ _ATTRS = {
     "baseline": short_path_subject,
     "ignore_plugins": subjects.bool,
     "fatal_plugins": subjects.bool,
+    "fatal_infos": subjects.bool,
+    "fatal_warnings": subjects.bool,
 }
 
-def _expect_collected(env, target, config_name, baseline, ignore_plugins = False, fatal_plugins = False):
-    """Asserts the options, packages, format stand-ins, baseline and plugin flags a config collected."""
+def _expect_collected(
+        env,
+        target,
+        config_name,
+        baseline,
+        ignore_plugins = False,
+        fatal_plugins = False,
+        fatal_infos = True,
+        fatal_warnings = True):
+    """Asserts the options, packages, format stand-ins, baseline and flags a config collected."""
     config = provider_of(env, target, DartAnalysisConfigInfo, "DartAnalysisConfigInfo", _ATTRS)
     config.options_files().contains_exactly(["dart/tests/direct_options/analysis_options.yaml"])
     config.format_options_files().contains_exactly([
@@ -39,6 +49,8 @@ def _expect_collected(env, target, config_name, baseline, ignore_plugins = False
     config.baseline().equals(baseline)
     config.ignore_plugins().equals(ignore_plugins)
     config.fatal_plugins().equals(fatal_plugins)
+    config.fatal_infos().equals(fatal_infos)
+    config.fatal_warnings().equals(fatal_warnings)
     action = action_of(env, target, "DartFormatOptions")
     action.argv().contains_at_least(["--format-options"])
     expect_inputs(action, ["dart/tests/direct_options/analysis_options.yaml", "*format_runner*"])
@@ -58,6 +70,21 @@ def _dart_analysis_config_ignore_plugins_test(env, target):
 def _dart_analysis_config_fatal_plugins_test(env, target):
     """Asserts `fatal_plugins = True` is published on `DartAnalysisConfigInfo`."""
     _expect_collected(env, target, "dart_analysis_config_direct_fatal_plugins_subject", "", fatal_plugins = True)
+
+def _dart_analysis_config_no_fatal_infos_test(env, target):
+    """Asserts `fatal_infos = False` is published on `DartAnalysisConfigInfo`."""
+    _expect_collected(env, target, "dart_analysis_config_direct_no_fatal_infos_subject", "", fatal_infos = False)
+
+def _dart_analysis_config_no_fatal_warnings_test(env, target):
+    """Asserts `fatal_infos = False, fatal_warnings = False` is published on `DartAnalysisConfigInfo`."""
+    _expect_collected(
+        env,
+        target,
+        "dart_analysis_config_direct_no_fatal_warnings_subject",
+        "",
+        fatal_infos = False,
+        fatal_warnings = False,
+    )
 
 def _dart_analysis_config_baseline_test(env, target):
     """Asserts the providers and actions of a config with a baseline."""
@@ -128,6 +155,26 @@ def dart_analysis_config_direct_test_suite(name):
         tags = ["manual"],
     )
     dart_analysis_config(
+        name = name + "_no_fatal_infos_subject",
+        fatal_infos = False,
+        options = [":" + name + "_options"],
+        tags = ["manual"],
+    )
+    dart_analysis_config(
+        name = name + "_no_fatal_warnings_subject",
+        fatal_infos = False,
+        fatal_warnings = False,
+        options = [":" + name + "_options"],
+        tags = ["manual"],
+    )
+    dart_analysis_config(
+        name = name + "_invalid_fatal_combo_subject",
+        fatal_infos = True,
+        fatal_warnings = False,
+        options = [":" + name + "_options"],
+        tags = ["manual"],
+    )
+    dart_analysis_config(
         name = name + "_baseline_subject",
         baseline = ":direct_options/analysis_baseline.json",
         options = [":" + name + "_options"],
@@ -162,6 +209,24 @@ def dart_analysis_config_direct_test_suite(name):
         target_under_test = ":" + name + "_both_plugins_subject",
     )
     analysis_test(
+        name = name + "_no_fatal_infos_test",
+        attr_values = {"size": "small"},
+        impl = _dart_analysis_config_no_fatal_infos_test,
+        target = ":" + name + "_no_fatal_infos_subject",
+    )
+    analysis_test(
+        name = name + "_no_fatal_warnings_test",
+        attr_values = {"size": "small"},
+        impl = _dart_analysis_config_no_fatal_warnings_test,
+        target = ":" + name + "_no_fatal_warnings_subject",
+    )
+    config_refused_test(
+        name = name + "_invalid_fatal_combo_refused_test",
+        size = "small",
+        message = "cannot be True when `fatal_warnings` is False",
+        target_under_test = ":" + name + "_invalid_fatal_combo_subject",
+    )
+    analysis_test(
         name = name + "_baseline_test",
         attr_values = {"size": "small"},
         impl = _dart_analysis_config_baseline_test,
@@ -180,6 +245,9 @@ def dart_analysis_config_direct_test_suite(name):
             ":" + name + "_ignore_plugins_test",
             ":" + name + "_fatal_plugins_test",
             ":" + name + "_both_plugins_refused_test",
+            ":" + name + "_no_fatal_infos_test",
+            ":" + name + "_no_fatal_warnings_test",
+            ":" + name + "_invalid_fatal_combo_refused_test",
             ":" + name + "_baseline_test",
             ":" + name + "_empty_test",
         ],

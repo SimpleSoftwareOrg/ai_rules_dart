@@ -773,6 +773,7 @@ int checkLoud() => loudValue();
   });
 
   _defineSummaryBaselineVerdictTests();
+  _defineFatalSeverityTests(() => tempDir);
   _defineProjectLintTests(() => tempDir);
   _defineSummaryPackageConfigTests(() => tempDir);
   _defineSymlinkCacheTests(() => tempDir);
@@ -1452,12 +1453,14 @@ AnalysisFinding _summaryFinding(
 );
 
 /// What one summary verdict run printed, returned and stamped.
-typedef _Verdict = ({int code, String output, bool stamped});
+typedef _Verdict = ({int code, String output, bool stamped, String stampText});
 
 _Verdict _runSummaryVerdict(
   List<AnalysisFinding> findings,
-  AnalysisBaseline? baseline,
-) {
+  AnalysisBaseline? baseline, {
+  bool fatalInfos = true,
+  bool fatalWarnings = true,
+}) {
   final Directory dir = Directory.systemTemp.createTempSync(
     'summary_baseline_test_',
   );
@@ -1467,7 +1470,8 @@ _Verdict _runSummaryVerdict(
     final int exitCode = reportAnalyzeFindings(
       stamp: stamp.path,
       findings: findings,
-      fatalInfos: true,
+      fatalInfos: fatalInfos,
+      fatalWarnings: fatalWarnings,
       baseline: baseline,
       outSink: out,
     );
@@ -1475,6 +1479,7 @@ _Verdict _runSummaryVerdict(
       code: exitCode,
       output: out.toString(),
       stamped: stamp.existsSync(),
+      stampText: stamp.existsSync() ? stamp.readAsStringSync() : '',
     );
   } finally {
     dir.deleteSync(recursive: true);
@@ -1585,6 +1590,236 @@ final class _DisposeTrackingCollection implements AnalysisContextCollection {
     disposed = true;
     return Future<void>.value();
   }
+}
+
+void _defineFatalSeverityTests(Directory Function() currentTemp) {
+  group('fatal_infos and fatal_warnings', () {
+    test('AnalyzerArgs parses --fatal-infos / --no-fatal-infos and --no-fatal-warnings', () {
+      final def = AnalyzerArgs.parse(['--stamp', 's']);
+      expect(def.flag('fatal-infos'), isFalse);
+      expect(def.flag('no-fatal-warnings'), isFalse);
+
+      final noInfos = AnalyzerArgs.parse([
+        '--no-fatal-infos',
+        '--fatal-warnings',
+      ]);
+      expect(noInfos.flag('fatal-infos'), isFalse);
+      expect(noInfos.flag('no-fatal-warnings'), isFalse);
+
+      final noWarnings = AnalyzerArgs.parse([
+        '--fatal-infos',
+        '--no-fatal-infos',
+        '--no-fatal-warnings',
+      ]);
+      expect(noWarnings.flag('fatal-infos'), isFalse);
+      expect(noWarnings.flag('no-fatal-warnings'), isTrue);
+    });
+
+    test('reportAnalyzeFindings gates pass/fail by severity and writes non-failing findings to stamp', () {
+      final AnalysisFinding info = _summaryFinding('lib/a.dart', 'avoid_print');
+      final AnalysisFinding warning = _summaryFinding(
+        'lib/a.dart',
+        'dead_code',
+        level: Severity.warning,
+      );
+      final AnalysisFinding error = _summaryFinding(
+        'lib/a.dart',
+        'undefined_identifier',
+        level: Severity.error,
+      );
+
+      // Default (fatalInfos: true, fatalWarnings: true): all fail.
+      expect(_runSummaryVerdict([info], null).code, 1);
+      expect(_runSummaryVerdict([warning], null).code, 1);
+      expect(_runSummaryVerdict([error], null).code, 1);
+
+      // fatalInfos: false, fatalWarnings: true: info passes and writes to stamp; warning & error fail.
+      final _Verdict infoOnlyPass = _runSummaryVerdict(
+        [info],
+        null,
+        fatalInfos: false,
+      );
+      expect(infoOnlyPass.code, 0);
+      expect(infoOnlyPass.stamped, isTrue);
+      expect(infoOnlyPass.output, contains('avoid_print'));
+      expect(infoOnlyPass.stampText, startsWith('analyzed\n'));
+      expect(infoOnlyPass.stampText, contains('avoid_print'));
+
+      expect(
+        _runSummaryVerdict([info, warning], null, fatalInfos: false).code,
+        1,
+      );
+      expect(_runSummaryVerdict([error], null, fatalInfos: false).code, 1);
+
+      // fatalInfos: false, fatalWarnings: false: info & warning pass and write to stamp; error fails.
+      final _Verdict warnPass = _runSummaryVerdict(
+        [warning, info],
+        null,
+        fatalInfos: false,
+        fatalWarnings: false,
+      );
+      expect(warnPass.code, 0);
+      expect(warnPass.stamped, isTrue);
+      expect(warnPass.stampText, contains('dead_code'));
+      expect(warnPass.stampText, contains('avoid_print'));
+
+      expect(
+        _runSummaryVerdict(
+          [warning, info, error],
+          null,
+          fatalInfos: false,
+          fatalWarnings: false,
+        ).code,
+        1,
+      );
+
+      // Baseline still counts all diagnostics regardless of fatalInfos/fatalWarnings.
+      final AnalysisBaseline baseline = _parseSummaryBaseline(
+        '{"lib/a.dart":{"avoid_print":1,"dead_code":0}}',
+      );
+      final _Verdict baselineFail = _runSummaryVerdict(
+        [warning, info],
+        baseline,
+        fatalInfos: false,
+        fatalWarnings: false,
+      );
+      expect(baselineFail.code, 1);
+      expect(baselineFail.stamped, isFalse);
+      expect(
+        baselineFail.output,
+        contains('baseline: lib/a.dart dead_code: observed 1, ceiling 0'),
+      );
+    });
+
+    test('end-to-end analyze honors overridden severities and writes non-failing report', () async {
+      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+      final base = Directory(p.join(currentTemp().path, 'fatal_sev'))
+        ..createSync(recursive: true);
+      final sdkSummary = File(p.join(base.path, 'sdk.sum'));
+      final errSink = StringBuffer();
+      expect(
+        await runSingleRequest(
+          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          outSink: StringBuffer(),
+          errSink: errSink,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: errSink.toString(),
+      );
+
+      final proj = Directory(p.join(base.path, 'proj'))
+        ..createSync(recursive: true);
+      File(p.join(proj.path, 'pubspec.yaml'))
+          .writeAsStringSync('name: app\nenvironment:\n  sdk: ^3.13.0\n');
+      Directory(p.join(proj.path, '.dart_tool')).createSync(recursive: true);
+      File(p.join(proj.path, '.dart_tool', 'package_config.json'))
+          .writeAsStringSync(
+            jsonEncode({
+              'configVersion': 2,
+              'packages': [
+                {
+                  'name': 'app',
+                  'rootUri': '../src',
+                  'packageUri': 'lib/',
+                  'languageVersion': '3.13',
+                },
+              ],
+            }),
+          );
+      File(p.join(proj.path, 'src', 'analysis_options.yaml'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          'analyzer:\n'
+          '  errors:\n'
+          '    avoid_print: warning\n'
+          '    dead_code: info\n'
+          'linter:\n'
+          '  rules:\n'
+          '    - avoid_print\n',
+        );
+      final srcFile = File(p.join(proj.path, 'src', 'lib', 'main.dart'))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('int f() {\n  return 1;\n  return 2;\n}\n');
+
+      Future<({int code, String out, File stamp})> runAnalyze(
+        String name,
+        List<String> extraFlags,
+      ) async {
+        final stamp = File(p.join(base.path, '$name.analyzed'));
+        final out = StringBuffer();
+        final err = StringBuffer();
+        final int code = await runSingleRequest(
+          [
+            'analyze',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--project',
+            proj.path,
+            '--stamp',
+            stamp.path,
+            ...extraFlags,
+            '--source',
+            srcFile.path,
+          ],
+          outSink: out,
+          errSink: err,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        );
+        return (code: code, out: '$out$err', stamp: stamp);
+      }
+
+      // dead_code demoted to info: fails with --fatal-infos, passes with --no-fatal-infos.
+      final ({int code, String out, File stamp}) rFatalInfo = await runAnalyze(
+        'demoted_fatal',
+        ['--fatal-infos'],
+      );
+      expect(rFatalInfo.code, 1);
+      expect(rFatalInfo.stamp.existsSync(), isFalse);
+
+      final ({int code, String out, File stamp}) rNoFatalInfo =
+          await runAnalyze('demoted_pass', ['--no-fatal-infos']);
+      expect(rNoFatalInfo.code, 0, reason: rNoFatalInfo.out);
+      expect(rNoFatalInfo.out, contains('info - lib/main.dart'));
+      expect(rNoFatalInfo.stamp.readAsStringSync(), contains('dead_code'));
+
+      // avoid_print promoted to warning: fails under --no-fatal-infos, passes under --no-fatal-warnings.
+      srcFile.writeAsStringSync("void f() {\n  print('hi');\n}\n");
+      final ({int code, String out, File stamp}) rPromotedFail =
+          await runAnalyze('promoted_fail', ['--no-fatal-infos']);
+      expect(rPromotedFail.code, 1);
+      expect(rPromotedFail.out, contains('warning - lib/main.dart'));
+      expect(rPromotedFail.stamp.existsSync(), isFalse);
+
+      final ({int code, String out, File stamp}) rPromotedPass =
+          await runAnalyze('promoted_pass', [
+            '--no-fatal-infos',
+            '--no-fatal-warnings',
+          ]);
+      expect(rPromotedPass.code, 0, reason: rPromotedPass.out);
+      expect(rPromotedPass.out, contains('warning - lib/main.dart'));
+      expect(rPromotedPass.stamp.readAsStringSync(), contains('avoid_print'));
+
+      // avoid_print promoted to error: always fails even with --no-fatal-warnings.
+      File(p.join(proj.path, 'src', 'analysis_options.yaml')).writeAsStringSync(
+        'analyzer:\n'
+        '  errors:\n'
+        '    avoid_print: error\n'
+        'linter:\n'
+        '  rules:\n'
+        '    - avoid_print\n',
+      );
+      final ({int code, String out, File stamp}) rPromotedError =
+          await runAnalyze('promoted_error', [
+            '--no-fatal-infos',
+            '--no-fatal-warnings',
+          ]);
+      expect(rPromotedError.code, 1);
+      expect(rPromotedError.out, contains('error - lib/main.dart'));
+    });
+  });
 }
 
 void _defineSummaryBaselineVerdictTests() {

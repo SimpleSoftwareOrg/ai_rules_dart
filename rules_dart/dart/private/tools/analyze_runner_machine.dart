@@ -30,12 +30,13 @@ final _defaultContextLine = RegExp(
 int maxDiagnosticRank(
   Iterable<BaselineDiagnostic> diagnostics, {
   required bool fatalInfos,
+  bool fatalWarnings = true,
 }) {
   var best = 0;
   for (final diagnostic in diagnostics) {
     final int rank = switch (diagnostic.level) {
       'error' => 3,
-      'warning' => 2,
+      'warning' => fatalWarnings ? 2 : 0,
       'info' => fatalInfos ? 1 : 0,
       _ => 0,
     };
