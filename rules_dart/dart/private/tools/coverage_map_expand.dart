@@ -7,6 +7,9 @@
 // `dart/private/coverage_map.bzl` writes, after the `--coverage-map` tag:
 //
 //   <out>                                  where to write the finished map
+//   --unused-inputs-out <file>             optional; where to write the exec
+//                                          paths of non-directory source inputs
+//                                          for `unused_inputs_list`
 //   --package <name> <prefix> <lib_root>   a package the compile resolves against;
 //                                          <prefix> is its `lib/` short path
 //   --origin-map <file>                    a `dart_source_set` origin map, once per set
@@ -75,6 +78,7 @@ class CoverageMapRequest {
     required this.originMaps,
     required this.dirs,
     required this.files,
+    this.unusedInputsOut,
   });
 
   final String out;
@@ -82,6 +86,9 @@ class CoverageMapRequest {
   final List<String> originMaps;
   final List<SourceDir> dirs;
   final List<MemberFile> files;
+
+  /// Where to write non-directory source exec paths for `unused_inputs_list`.
+  final String? unusedInputsOut;
 }
 
 /// Parses the params file's lines after the tag.
@@ -95,6 +102,7 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
   }
 
   final String out = next();
+  String? unusedInputsOut;
   final packages = <PackageRoot>[];
   final originMaps = <String>[];
   final dirs = <SourceDir>[];
@@ -102,6 +110,8 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
   while (i < lines.length) {
     final String tag = next();
     switch (tag) {
+      case '--unused-inputs-out':
+        unusedInputsOut = next();
       case '--package':
         packages.add(
           PackageRoot(name: next(), libPrefix: next(), libRoot: next()),
@@ -130,6 +140,7 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
     originMaps: originMaps,
     dirs: dirs,
     files: files,
+    unusedInputsOut: unusedInputsOut,
   );
 }
 
@@ -250,29 +261,40 @@ Map<String, String> _readStringMap(String path) {
 }
 
 /// Runs a request: reads the maps it names and writes the finished one.
+///
+/// When `--unused-inputs-out` is set, also writes one exec path per line for
+/// every `--file` outside every `--dir` (non-directory source inputs). Directory
+/// sources (`--dir`), files inside them, `--origin-map` files, params files,
+/// and tools are omitted so Bazel continues to track them as used inputs.
 void writeCoverageMap(List<String> lines) {
   final CoverageMapRequest request = parseCoverageMapRequest(lines);
+  final List<MemberFile> plain;
+  final Map<String, String> entries;
   if (request.dirs.isEmpty) {
-    final Map<String, String> entries = _sortedByKey(
-      plainEntries(packages: request.packages, files: request.files),
+    plain = request.files;
+    entries = _sortedByKey(
+      plainEntries(packages: request.packages, files: plain),
     );
-    File(request.out).writeAsStringSync(jsonEncode(entries));
-    return;
+  } else {
+    final origins = <String, String>{};
+    for (final String path in request.originMaps) {
+      origins.addAll(_readStringMap(path));
+    }
+    final List<MemberFile> inDir = [];
+    plain = [];
+    for (final MemberFile file in request.files) {
+      (_isInside(request.dirs, file) ? inDir : plain).add(file);
+    }
+    entries = <String, String>{
+      ..._sortedByKey(plainEntries(packages: request.packages, files: plain)),
+      ...expandDirectories(dirs: request.dirs, files: inDir, origins: origins),
+    };
   }
-  final origins = <String, String>{};
-  for (final String path in request.originMaps) {
-    origins.addAll(_readStringMap(path));
-  }
-  final List<MemberFile> inDir = [];
-  final List<MemberFile> plain = [];
-  for (final MemberFile file in request.files) {
-    (_isInside(request.dirs, file) ? inDir : plain).add(file);
-  }
-  final entries = <String, String>{
-    ..._sortedByKey(plainEntries(packages: request.packages, files: plain)),
-    ...expandDirectories(dirs: request.dirs, files: inDir, origins: origins),
-  };
   File(request.out).writeAsStringSync(jsonEncode(entries));
+  if (request.unusedInputsOut case final String unusedOut) {
+    final unused = <String>{for (final MemberFile file in plain) file.path};
+    File(unusedOut).writeAsStringSync(unused.map((String p) => '$p\n').join());
+  }
 }
 
 /// [map] in key order, which is how the analysis-time `json.encode` wrote the

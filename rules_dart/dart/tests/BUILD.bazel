@@ -29,7 +29,7 @@ load(":common_test.bzl", "common_test_suite")
 load(":compile_action_direct_test.bzl", "compile_action_direct_test_suite")
 load(":compile_flags_test.bzl", "compile_flags_test_suite")
 load(":compile_wrapper_test.bzl", "compile_wrapper_test_suite")
-load(":coverage_map_analysis_test.bzl", "coverage_off_test", "coverage_on_test")
+load(":coverage_map_analysis_test.bzl", "coverage_map_unused_inputs_wiring_test", "coverage_off_test", "coverage_on_test")
 load(":dart_analysis_config_direct_test.bzl", "dart_analysis_config_direct_test_suite")
 load(":dart_analysis_options_direct_test.bzl", "dart_analysis_options_direct_test_suite")
 load(":dart_analysis_test_direct_test.bzl", "dart_analysis_test_direct_test_suite")
@@ -334,7 +334,13 @@ coverage_on_test(
         "dart/tests/coverage_map_fixture/golden/subject.dart",
     ],
     expected_output = "subject.coverage_map.json",
+    expected_unused_inputs = "subject.coverage_map.unused_inputs",
     target_under_test = "//dart/tests/coverage_map_fixture/golden:subject",
+)
+
+coverage_map_unused_inputs_wiring_test(
+    name = "coverage_map_unused_inputs_wiring_test",
+    size = "small",
 )
 
 # `bazel coverage` support: each rule that owns Dart sources returns

@@ -136,6 +136,11 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages):
     The sources reach the action as lazily expanded records of a params file, so
     analysis never flattens the closure. The action maps each Dart file to its
     `org-dartlang-root:` and `package:` URIs, and a directory source to its files.
+    It also writes `<name>.coverage_map.unused_inputs` listing the non-directory
+    source inputs: the action reads only their paths from the params file and
+    never opens them, so body edits to plain `.dart` files do not rerun it,
+    while added, removed, or renamed plain sources change the params file and
+    directory sources (`srcs_dir`) stay ordinary used inputs.
 
     Args:
       ctx: The `dart_test` rule context, with the copy toolchain.
@@ -147,12 +152,15 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages):
       The `<name>.coverage_map.json` File.
     """
     out = ctx.actions.declare_file(ctx.label.name + ".coverage_map.json")
+    unused_inputs = ctx.actions.declare_file(ctx.label.name + ".coverage_map.unused_inputs")
     maps = forward_origins(ctx.attr.deps).maps
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
     args.add("--coverage-map")
     args.add(out.path)
+    args.add("--unused-inputs-out")
+    args.add(unused_inputs.path)
     args.add_all(packages, map_each = _package_record)
     args.add_all(maps, before_each = "--origin-map")
     for srcs in [dep_srcs, own_files]:
@@ -166,7 +174,8 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages):
             direct = [copy_tc.copy_tree] + own_files,
             transitive = [copy_tc.runtime_files, maps, dep_srcs],
         ),
-        outputs = [out],
+        outputs = [out, unused_inputs],
+        unused_inputs_list = unused_inputs,
         mnemonic = "DartCoverageMap",
         progress_message = "Mapping coverage sources of %{label}",
         toolchain = _COPY_TOOLCHAIN_TYPE,

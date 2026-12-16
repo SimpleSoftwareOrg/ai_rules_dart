@@ -34,6 +34,7 @@ dart_library(
     name = "lcov_check_lib",
     package_name = "coverage_e2e",
     srcs = ["lib/lcov_check.dart"],
+    visibility = ["//incremental:__pkg__"],
 )
 
 # The checker runs as its own step after `bazel coverage`, never inside it:
