@@ -74,6 +74,13 @@ flutter_ios_app(
     ],
     application = ":app",
     bundle_id = "com.example.minversions",
+    # flutter create's iPhone and iPad (the default), as a select(): the macro cannot read it, so it
+    # always copies the icon set without the template's 76x76@1x iPad icon (#408). With rules_apple
+    # 4.5.3, the lowest supported, and the template's own AppIcon.appiconset.
+    families = select({"//conditions:default": [
+        "iphone",
+        "ipad",
+    ]}),
 )
 
 flutter_macos_app(

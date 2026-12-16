@@ -103,6 +103,30 @@ void _checkBundle(
     '$label: NSAccentColorName is BrandColor',
   );
   if (ios) {
+    // iPhone and iPad, as flutter create's TARGETED_DEVICE_FAMILY = "1,2"
+    // (#408), with the template's icon set: its 76x76@1x iPad icon is left
+    // out of a copy, the @2x one stays.
+    final families = jsonEncode(info['UIDeviceFamily']);
+    _check(families == '[1,2]', '$label: UIDeviceFamily is [1,2] ($families)');
+    _check(
+      File('$resources/AppIcon76x76@2x~ipad.png').existsSync(),
+      '$label: the iPad icon AppIcon76x76@2x~ipad.png is in the app',
+    );
+    _check(
+      !File('$resources/AppIcon76x76~ipad.png').existsSync(),
+      '$label: the 76x76@1x iPad icon is left out',
+    );
+    final ipadIcons = info['CFBundleIcons~ipad'] as Map<String, dynamic>?;
+    final ipadPrimary =
+        ipadIcons?['CFBundlePrimaryIcon'] as Map<String, dynamic>?;
+    _check(
+      ipadPrimary?['CFBundleIconName'] == 'AppIcon',
+      '$label: CFBundleIcons~ipad names AppIcon',
+    );
+    _check(
+      info['UISupportedInterfaceOrientations~ipad'] is List,
+      "$label: the template's UISupportedInterfaceOrientations~ipad stays",
+    );
     final icons = info['CFBundleIcons'] as Map<String, dynamic>?;
     final primary = icons?['CFBundlePrimaryIcon'] as Map<String, dynamic>?;
     _check(

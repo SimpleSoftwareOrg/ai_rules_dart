@@ -671,7 +671,7 @@ flutter_ios_app(
 |---|---|
 | `application` | A `flutter_application` target. Required. The app's flavor comes from this target (`flavor = "prod"`): `flutter_ios_app` has no `flavor` attribute, so declare one `flutter_application` and one `flutter_ios_app` per flavor; there is no second way to set the flavor. |
 | `bundle_id` | The iOS bundle identifier. Required. |
-| `families` | Device families. Defaults to `["iphone"]`, unlike `flutter create` (iPhone and iPad). An iPhone-only app runs in a small window on iPadOS. Adding `"ipad"` needs an icon set without the 76x76@1x iPad icon `flutter create` generates, which `actool` rejects. |
+| `families` | Device families. Defaults to `["iphone", "ipad"]`, as `flutter create` (`TARGETED_DEVICE_FAMILY = "1,2"`). `["iphone"]` builds an iPhone-only app, which runs in a small window on iPadOS; the App Store does not let an app that supported iPad drop it in an update. `flutter create`'s icon set works for iPad as it is (see [App icons](#app-icons)). |
 | `app_name` | Display name. Defaults to the target name. |
 | `minimum_os_version` | Defaults to `"15.0"`, which is what the prebuilt engine is built for. A lower value is refused rather than warned about. |
 | `info_plist` | Replaces the discovered `ios/Runner/Info.plist`. |
@@ -1068,6 +1068,8 @@ To ship a different icon, pass `app_icons` the files of an `.appiconset` or of a
 `accent_color = "<name>"` makes a colour set of the catalog the app's accent colour, as Xcode's `ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME` does (`flutter create`'s project sets none). It adds `NSAccentColorName` to the `Info.plist` and fails at load time if no `<name>.colorset` is in the catalog or in `resources`. `rules_apple` backend only.
 
 `resources = glob(["ios/Runner/Assets.xcassets/**"])` in an older BUILD file is no longer needed and can be removed. It still builds: the files of the discovered icon set are dropped from that list, so the icon stays the icon, and the other files are taken from `resources` once.
+
+iPad builds (the default `families`, or any `select()`) take the icon from a copy of the set without its iPad 76x76@1x entry and file. `flutter create` puts `Icon-App-76x76@1x.png` there, for iOS older than 10. `actool` prints a notice about it, and `rules_apple`'s filter (4.5.3 and 5.2.0 at least) fails the build on that notice because of a pattern bug. Your files do not change, and Xcode builds the same app from them. The file to leave out is found by its name: a file named like `*76x76@1x*` that is not the iPad 76x76@1x entry, or that entry under another name, fails the build with a message saying what to rename.
 
 Discovery is per platform, and a missing catalog is not an error. A tree made with `flutter create --platforms=ios .` has `ios/Runner/Assets.xcassets` and no macOS counterpart, so the iOS app gets its icon and the macOS app gets the placeholder. If one platform shows your icon and the other does not, check for the catalog first. The `xtool` backend has no `actool` and takes nothing from the catalog.
 
