@@ -134,7 +134,10 @@ module_compiler_tools(
 dart_test(
     name = "module_compiler_test",
     size = "medium",
-    srcs = ["worker_test_encode.dart"],
+    srcs = [
+        "module_uri_cache.dart",
+        "worker_test_encode.dart",
+    ],
     args = ["$(rlocationpath :module_compiler_tools)"],
     data = [":module_compiler_tools"],
     main = "module_compiler_test.dart",
@@ -772,6 +775,7 @@ filegroup(
         "module_env.dart",
         "module_lru.dart",
         "module_outline.dart",
+        "module_uri_cache.dart",
         "package_config.dart",
     ],
     visibility = ["//visibility:public"],
