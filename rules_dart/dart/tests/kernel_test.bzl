@@ -42,10 +42,16 @@ load(
     "stable_entry_path",
     "stable_path",
 )
+load(
+    "//dart/private:closure_facts.bzl",
+    "name_key",
+    "root_key",
+)
 load("//dart/private:dart_analyzer_summary.bzl", "BIG_ANALYSIS_MIN_SOURCES", "analysis_mnemonic")
 load(
     "//dart/private:dart_kernel.bzl",
     "EXEC_TOOLS_TOOLCHAIN",
+    "clean_entry_needs_scan",
     "find_kernel_module_tools",
     "package_of_indexed_source",
     "package_prefix_index",
@@ -1379,6 +1385,82 @@ def _toolchain_kernel_files_test_impl(ctx):
     asserts.true(env, analysistest.target_under_test(env) != None, "the toolchain's named files match the search")
     return analysistest.end(env)
 
+def _clean_entry_skips_scan_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel"]
+    asserts.equals(env, 1, len(kernel_actions), "registers one DartKernel entry action")
+    input_short_paths = [f.short_path for f in kernel_actions[0].inputs.to_list()]
+    for path in ctx.attr.forbidden_inputs:
+        asserts.false(
+            env,
+            path in input_short_paths,
+            "clean entry with own files outside lib/ must not pull %s into entry inputs" % path,
+        )
+    for path in ctx.attr.expected_inputs:
+        asserts.true(
+            env,
+            path in input_short_paths,
+            "entry with own file inside a closure package's lib/ must include %s in entry inputs" % path,
+        )
+    return analysistest.end(env)
+
+_clean_entry_skips_scan_test = analysistest.make(
+    _clean_entry_skips_scan_test_impl,
+    attrs = {
+        "expected_inputs": attr.string_list(),
+        "forbidden_inputs": attr.string_list(),
+    },
+    config_settings = pruned_inputs_settings(),
+)
+
+def _clean_entry_needs_scan_unit_test_impl(ctx):
+    env = unittest.begin(ctx)
+    keys = [
+        name_key("base"),
+        root_key("pkg/base"),
+        name_key("top"),
+        root_key("pkg/top"),
+    ]
+    entry = lambda p: struct(uri = "org-dartlang-root:///" + p, file = struct(short_path = p))
+    asserts.false(env, clean_entry_needs_scan([], keys), "empty entry needs no scan")
+    asserts.false(env, clean_entry_needs_scan([entry("pkg/top/test/a_test.dart")], keys), "one file outside lib/")
+    asserts.false(
+        env,
+        clean_entry_needs_scan([
+            entry("pkg/top/a.vm_test.dart"),
+            entry("pkg/top/test/a_test.dart"),
+            entry("pkg/top/test/helper.dart"),
+        ], keys),
+        "bootstrap, main, and test helpers outside lib/ need no scan",
+    )
+    asserts.false(
+        env,
+        clean_entry_needs_scan([
+            entry("pkg/other/lib/x.dart"),
+            entry("pkg/top/libx/y.dart"),
+            entry("pkg/toplib/z.dart"),
+        ], keys),
+        "files in an unindexed package's lib/ or lookalike directory need no scan",
+    )
+    asserts.true(
+        env,
+        clean_entry_needs_scan([
+            entry("pkg/top/a.vm_test.dart"),
+            entry("pkg/base/lib/extra.dart"),
+        ], keys),
+        "an own file inside a dependency package's lib/ triggers the scan",
+    )
+    asserts.true(
+        env,
+        clean_entry_needs_scan([
+            entry("pkg/top/lib/helper.dart"),
+            entry("pkg/top/test/a_test.dart"),
+        ], keys),
+        "an own file inside the direct package's lib/ triggers the scan",
+    )
+    return unittest.end(env)
+
+_clean_entry_needs_scan_unit_test = unittest.make(_clean_entry_needs_scan_unit_test_impl)
 _toolchain_kernel_files_test = analysistest.make(_toolchain_kernel_files_test_impl)
 
 _package_prefix_index_test = unittest.make(_package_prefix_index_test_impl)
@@ -1400,6 +1482,65 @@ def kernel_test_suite(name):
     _dummy_dart_source(
         name = name + "_binary_main",
         tags = ["manual"],
+    )
+    _dummy_dart_source(
+        name = name + "_binary_helper",
+        tags = ["manual"],
+    )
+    dart_binary(
+        name = name + "_two_src_clean_binary",
+        compile_mode = "kernel",
+        main = ":" + name + "_binary_main",
+        srcs = [":" + name + "_binary_helper"],
+        deps = ["//dart/tests/modular_chain_fixture/chain_top:chain_top"],
+        tags = ["manual"],
+    )
+    _clean_entry_skips_scan_test(
+        name = name + "_two_src_clean_binary_skips_scan_test",
+        target_under_test = ":" + name + "_two_src_clean_binary",
+        forbidden_inputs = [
+            "dart/tests/modular_chain_fixture/chain_leaf/lib/leaf.dart",
+            "dart/tests/modular_chain_fixture/chain_mid/lib/mid.dart",
+            "dart/tests/modular_chain_fixture/chain_top/lib/top.dart",
+        ],
+        size = "small",
+    )
+    dart_test(
+        name = name + "_runner_clean_test_fixture",
+        main = ":" + name + "_binary_main",
+        deps = [
+            "//dart/tests/modular_chain_fixture/chain_top:chain_top",
+            "@ext_pub_deps//:test",
+        ],
+        tags = ["manual"],
+    )
+    _clean_entry_skips_scan_test(
+        name = name + "_runner_clean_test_skips_scan_test",
+        target_under_test = ":" + name + "_runner_clean_test_fixture",
+        forbidden_inputs = [
+            "dart/tests/modular_chain_fixture/chain_leaf/lib/leaf.dart",
+            "dart/tests/modular_chain_fixture/chain_mid/lib/mid.dart",
+            "dart/tests/modular_chain_fixture/chain_top/lib/top.dart",
+        ],
+        size = "small",
+    )
+    _clean_entry_skips_scan_test(
+        name = name + "_stated_own_in_lib_runs_scan_test",
+        target_under_test = "//dart/tests/exec_package_fixture:member_with_lib_src_test",
+        expected_inputs = [
+            "dart/tests/exec_package_fixture/lib/exec_pkg.dart",
+            "dart/tests/exec_package_fixture/mid/lib/mid.dart",
+        ],
+        size = "small",
+    )
+    _clean_entry_skips_scan_test(
+        name = name + "_stated_runner_clean_skips_scan_test",
+        target_under_test = "//dart/tests/exec_package_fixture:member_runner_mid_test",
+        forbidden_inputs = [
+            "dart/tests/exec_package_fixture/lib/exec_pkg.dart",
+            "dart/tests/exec_package_fixture/mid/lib/mid.dart",
+        ],
+        size = "small",
     )
     dart_binary(
         name = name + "_modular_binary_fixture",
@@ -1591,6 +1732,7 @@ def kernel_test_suite(name):
         _has_cross_pkg_cycle_test,
         _unused_inputs_wiring_test,
         _worker_execution_requirements_test,
+        _clean_entry_needs_scan_unit_test,
     )
     native.test_suite(
         name = name,
@@ -1615,6 +1757,10 @@ def kernel_test_suite(name):
             ":" + name + "_closed_outline_test",
             ":" + name + "_open_outline_test",
             ":" + name + "_part_sources_inputs_test",
+            ":" + name + "_two_src_clean_binary_skips_scan_test",
+            ":" + name + "_runner_clean_test_skips_scan_test",
+            ":" + name + "_stated_own_in_lib_runs_scan_test",
+            ":" + name + "_stated_runner_clean_skips_scan_test",
             "//dart/tests/cross_pkg_cycle_fixture:cross_pkg_cycle_test",
             "//dart/tests/legacy_mixin_fixture:legacy_mixin_test",
             "//dart/tests/defines_fixture:test_defines_test",
