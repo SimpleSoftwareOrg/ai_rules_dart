@@ -294,15 +294,16 @@ bool _rerunsAfter(
   String user,
   void Function() edit, {
   List<String> deps = const ['core'],
+  int shards = 64,
 }) {
   for (final String dep in deps.where((dep) => dep != 'core')) {
     _compile(_moduleArgs(dep));
     _compile(_moduleArgs(dep, out: 'edited'));
   }
-  _compile(_digestArgs('core'));
+  _compile(_digestArgs('core', shards: shards));
   _compile(_digestArgs(user, deps: deps, digestDeps: ['core']));
   edit();
-  _compile(_digestArgs('core', out: 'edited'));
+  _compile(_digestArgs('core', out: 'edited', shards: shards));
   final Set<String> unused = _unused(user);
   final changed = <String>{
     for (final String dep in deps)
@@ -4222,6 +4223,84 @@ int own() => 1;
         }, isNot(contains(_shardOf('addedFunction', 64))));
         expectSkip(
           () => _append('core/lib/b.dart', 'int addedFunction() => 1;\n'),
+        );
+      });
+    });
+
+    group('single name shard', () {
+      test('writes one shard and tracks unused inputs and linking', () {
+        _write('idle/lib/idle.dart', 'int idleValue() => 9;\n');
+        _write('app/main.dart', '''
+import 'package:barrel/barrel.dart';
+
+void main() => print(useA());
+''');
+        _compile(_digestArgs('core', shards: 1));
+        expect(_text('out/core.klib/.libraries'), startsWith('.shards\t1\n'));
+        expect(
+          File('${_ws.path}/out/core.klib/.names/1').existsSync(),
+          isFalse,
+        );
+        final List<String> names = _text('out/core.klib/.names/0').split('\n');
+        expect(
+          names,
+          contains('k\tconst\tpackage:core/a.dart\tcore/lib/a.dart'),
+        );
+        expect(
+          names,
+          contains('makeB\tfunction\tpackage:core/c.dart\tcore/lib/core.dart'),
+        );
+
+        _compile(_digestArgs('direct', deps: ['core'], digestDeps: ['core']));
+        _compile(_digestArgs('idle', deps: ['core'], digestDeps: ['core']));
+        expect(_unusedShards('direct'), isEmpty);
+        expect(_unusedShards('idle'), {0});
+        expect(_unusedKeys('direct'), {
+          'core/lib/a_part.dart',
+          'core/lib/b.dart',
+          'core/lib/c.dart',
+          'core/lib/core.dart',
+        });
+
+        // A body edit or a new member in an unused library still skips `barrel`.
+        expect(
+          _rerunsAfter(
+            'barrel',
+            () => _edit('core/lib/b.dart', '=> 2;', '=> 3;'),
+            shards: 1,
+          ),
+          isFalse,
+        );
+        expect(_recompile('barrel'), _Recompiled.same);
+
+        // Adding an exported name updates `.names/0`: `barrel` reruns, while
+        // `idle` (which does not use `core`) still skips.
+        expect(
+          _rerunsAfter(
+            'barrel',
+            () => _append('core/lib/b.dart', 'int addedFunction() => 1;\n'),
+            shards: 1,
+          ),
+          isTrue,
+        );
+        expect(
+          _rerunsAfter(
+            'idle',
+            () => _append('core/lib/b.dart', 'int anotherFunction() => 2;\n'),
+            shards: 1,
+          ),
+          isFalse,
+        );
+
+        // Linking and running the modular program against the 1-shard module.
+        _compile(_digestArgs('core', shards: 1));
+        _compile(_digestArgs('barrel', deps: ['core'], digestDeps: ['core']));
+        _compile(_entryArgs('app/main.dart', deps: ['core', 'barrel']));
+        expect(
+          _lines(
+            _runLinked('out/entry.kmod', ['out/core.kmod', 'out/barrel.kmod']),
+          ),
+          '1\n',
         );
       });
     });

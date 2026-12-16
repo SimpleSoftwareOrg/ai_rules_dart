@@ -874,11 +874,14 @@ def _kmod_declare_outputs(ctx, output, packages, scheme, unused_inputs):
 def _name_shards(sources):
     """How many shards a module of `sources` source files writes its exported names in.
 
-    The smallest power of two at least `sources`, from 16 to 4096: a name the
-    module adds reruns a dependant only when the name's shard holds a name the
-    dependant looks up, so more shards rerun fewer dependants, and each is a
-    file of the module and an input of each dependant.
+    1 when `sources` is below 16, else the smallest power of two at least
+    `sources`, from 16 to 4096: a name the module adds reruns a dependant only
+    when the name's shard holds a name the dependant looks up, so more shards
+    rerun fewer dependants, and each is a file of the module and an input of
+    each dependant.
     """
+    if sources < 16:
+        return 1
     shards = 16
     for _ in range(8):
         if shards >= sources or shards >= 4096:
