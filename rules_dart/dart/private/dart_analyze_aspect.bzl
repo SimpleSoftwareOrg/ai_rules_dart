@@ -92,6 +92,8 @@ load("//dart/private:common.bzl", "kernel_sdk_mismatch_error", "owned_package_re
 load("//dart/private:dart_analyze_summary_fallback.bzl", "analyze_summaries", "fallback_summary_ready")
 load(
     "//dart/private:dart_analyzer_summary.bzl",
+    "ANALYZER_MAX_LANGUAGE_VERSION",
+    "ANALYZER_MIN_LANGUAGE_VERSION",
     "CONFLICT_PREFIX",
     "DartAnalyzerSummaryInfo",
     "adds_split_libraries",
@@ -248,6 +250,19 @@ def _dart_analysis_config_impl(ctx):
 
     format_options_files = _extract_format_options(ctx, options_files)
     validated = validate_config_baseline(ctx)
+    toolchain = ctx.toolchains[_TOOLCHAIN]
+    if toolchain != None:
+        sdk_version = toolchain.dart_sdk_info.version
+        if not analyzer_summaries_supported(sdk_version):
+            # buildifier: disable=print
+            print(
+                ("NOTE: dart_analyze falls back to stock SDK `dart analyze` on Dart %s " +
+                 "(the pinned analyzer worker supports %s–%s).") % (
+                    sdk_version,
+                    ANALYZER_MIN_LANGUAGE_VERSION,
+                    ANALYZER_MAX_LANGUAGE_VERSION,
+                ),
+            )
     info = DartAnalysisConfigInfo(
         options_files = options_files,
         format_options_files = format_options_files,
@@ -297,8 +312,10 @@ dart_analysis_config = rule(
         "fatal_plugins": attr.bool(
             doc = (
                 "Fail analysis when a governing `analysis_options.yaml` (or an " +
-                "included file) configures top-level `plugins:`. Cannot be set " +
-                "together with `ignore_plugins`. Defaults to `False`."
+                "included file) configures top-level `plugins:`. Recommended for " +
+                "CI because Bazel does not replay passing action stderr on " +
+                "cached builds. Cannot be set together with `ignore_plugins`. " +
+                "Defaults to `False`."
             ),
             default = False,
         ),

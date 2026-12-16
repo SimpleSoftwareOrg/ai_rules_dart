@@ -1,0 +1,10 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "ruleset",
+    package_name = "unknown_lint_ruleset",
+    srcs = ["lib/ruleset.dart"],
+    resources = ["lib/shared.yaml"],
+    tags = ["manual"],
+    visibility = ["//unknown_lint/include_options:__pkg__"],
+)

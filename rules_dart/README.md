@@ -1574,14 +1574,15 @@ staged sources with zero `--summary` flags. Flutter targets resolve `dart:ui` vi
 
 Turning the flag off therefore no longer runs the SDK's own `dart analyze`: it
 runs the pinned `package:analyzer` and the vendored linter, the same as with the
-flag on, so both modes report the same diagnostics. They can differ from stock
-`dart analyze`; a lint rule the SDK lacks
-is accepted rather than reported as `undefined_lint`.
+flag on, so both modes report the same diagnostics. On an older SDK inside the
+supported range (such as `3.13`), a lint rule added in `3.14` that the SDK
+lacks is accepted by the pinned worker rather than reported as `undefined_lint`.
 
 Stock SDK `dart analyze` via `analyze_runner` is used only as fallback in these
 cases:
 
-- The toolchain's Dart SDK is outside the supported range (< 3.13 or > 3.14).
+- The toolchain's Dart SDK is outside the supported range (`< 3.13` or `> 3.14`),
+  in which case `dart_analyze` prints a notice.
 - Its closure holds an unbacked embedder (a `lib/_embedder.yaml` outside Flutter's
   `sky_engine`).
 
@@ -1596,6 +1597,23 @@ The diagnostics come from rules_dart's pinned `package:analyzer` (14.5.0) and
 `rules_dart_project_lints` hosted in the `analyzer_summary` worker, with lint rules
 from `third_party/dart_linter`. `dart fix` still runs on the SDK, and the format check
 is unchanged.
+
+#### Analyzer limits
+
+- **Analyzer plugins (`plugins:` in `analysis_options.yaml`) are not supported.**
+  When a governing `analysis_options.yaml` (or an included file) lists top-level
+  `plugins:`, `dart_analyze` skips them, prints a warning on stderr, and writes
+  it to the `.analyzed` output file (`ignore_plugins = True` hides it). Because
+  Bazel does not replay passing action stderr on cached or incremental builds,
+  set `fatal_plugins = True` on `dart_analysis_config` in CI to fail builds
+  whenever `plugins:` is present.
+- **Unknown lint rule names (`linter: rules:`):** both the pinned worker and the
+  stock SDK fallback report unrecognized lint names as `undefined_lint` (or
+  `included_file_warning` when introduced via `include:`) at `warning` severity,
+  failing by default under `fatal_warnings = True` (or printing and writing to
+  `.analyzed` when `fatal_warnings = False`). On stock SDK fallback (`<= 3.12`
+  or `> 3.14`), only `rules_dart_project_lints` rule keys are stripped; any other
+  lint the analyzing SDK lacks is reported as `undefined_lint`.
 
 #### Checking targets `//...` does not reach
 

@@ -2193,6 +2193,7 @@ Future<int> _analyze(
   final bool fatalWarnings = prepared.fatalWarnings;
   final List<String> explicitSources = prepared.explicitSources;
   final Set<String>? allowedSrcPaths = prepared.allowedSrcPaths;
+  final bool filterAllowedOptions = prepared.filterAllowedOptions;
   final String sdkPath = p.normalize(p.absolute(args.single('sdk')));
   final String sdkSummaryPath = _absNorm(args.single('sdk-summary'));
   final String packagesPath = p.normalize(p.join(project, _packageConfig));
@@ -2264,7 +2265,11 @@ Future<int> _analyze(
     final files = AnalyzedFiles(project, context);
     final List<String> candidates =
         knownAnalyzed ??
-        _stagedPaths(project, allowedSrcPaths: allowedSrcPaths);
+        _stagedPaths(
+          project,
+          allowedSrcPaths: allowedSrcPaths,
+          filterOptions: filterAllowedOptions,
+        );
     files.readOptions(candidates);
     final List<String> analyzed = knownAnalyzed ?? files.among(candidates);
     if (knownAnalyzed == null &&
@@ -2831,6 +2836,7 @@ Future<int> _relinkSession(
         fatalPlugins: parsed.flag('fatal-plugins'),
         explicitSources: was.explicitSources,
         allowedSrcPaths: was.allowedSrcPaths,
+        filterAllowedOptions: was.filterAllowedOptions,
         baseline: baseline.value,
       ),
       knownAnalyzed: session.opened.analyzed,
@@ -3456,6 +3462,7 @@ typedef _Prepared = ({
   bool fatalPlugins,
   List<String> explicitSources,
   Set<String>? allowedSrcPaths,
+  bool filterAllowedOptions,
   AnalysisBaseline? baseline,
 });
 
@@ -3501,8 +3508,9 @@ _Prepared? _prepareProject(AnalyzerArgs args, {required StringSink errSink}) {
   ];
   final _BaselineRead baseline = _readBaseline(args, errSink: errSink);
   if (baseline.failed) return null;
+  final Set<String>? prunedSrcPaths = pruneStagedSrcFiles(project);
   final Set<String>? allowedSrcPaths =
-      pruneStagedSrcFiles(project) ??
+      prunedSrcPaths ??
       explicitAllowedSources(args.all('summary'), explicitSources);
   // No staged source may read the host (see `_summarize`): the default
   // summary-mode analysis never ran the directive guard, so a climbing
@@ -3530,6 +3538,7 @@ _Prepared? _prepareProject(AnalyzerArgs args, {required StringSink errSink}) {
     fatalPlugins: args.flag('fatal-plugins'),
     explicitSources: explicitSources,
     allowedSrcPaths: allowedSrcPaths,
+    filterAllowedOptions: prunedSrcPaths != null,
     baseline: baseline.value,
   );
 }
@@ -3956,7 +3965,11 @@ bool _findingsFail(
 
 /// Every Dart file and options file under the project, but for those below
 /// `src` that [allowedSrcPaths] leaves out.
-List<String> _stagedPaths(String project, {Set<String>? allowedSrcPaths}) {
+List<String> _stagedPaths(
+  String project, {
+  Set<String>? allowedSrcPaths,
+  bool filterOptions = true,
+}) {
   final String srcDir = p.normalize(p.join(project, 'src'));
   final paths = <String>[];
   for (final FileSystemEntity entity in listTreeSync(
@@ -3970,7 +3983,9 @@ List<String> _stagedPaths(String project, {Set<String>? allowedSrcPaths}) {
     final String name = p.basename(path);
     if (!name.endsWith('.dart') && name != _optionsBasename) continue;
     if (p.isWithin(srcDir, path)) {
-      if (allowedSrcPaths != null && !allowedSrcPaths.contains(path)) {
+      if (allowedSrcPaths != null &&
+          (filterOptions || name.endsWith('.dart')) &&
+          !allowedSrcPaths.contains(path)) {
         continue;
       }
     }
