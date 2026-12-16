@@ -307,6 +307,7 @@ def build_runner_targets(name, hub, version, builder_packages):
         package_name = "rules_dart_build_runner",
         srcs = ["lib/analysis.dart", "lib/declared_paths.dart", "lib/runner.dart"],
         language_version = "3.4",
+        visibility = ["//visibility:public"],
         deps = ["//:" + d for d in _RUNNER_DEPS],
     )
     _dart_binary(

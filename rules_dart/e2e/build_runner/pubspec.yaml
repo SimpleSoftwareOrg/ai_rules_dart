@@ -11,6 +11,7 @@ workspace:
   - pkgs/built_value_pkg
   - pkgs/combined
   - pkgs/drift_pkg
+  - pkgs/envied_pkg
   - pkgs/freezed_json
   - pkgs/injectable_micro
   - pkgs/injectable_pkg

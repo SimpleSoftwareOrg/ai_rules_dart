@@ -1,6 +1,34 @@
-load("@rules_dart//dart:defs.bzl", "dart_test")
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 
 exports_files(["own_analysis/pubspec.lock"])
+
+dart_binary(
+    name = "disk_test_runner",
+    compile_mode = "kernel",
+    launcher = True,
+    main = "disk_test_runner.dart",
+    deps = [
+        "@pub_deps//:build",
+        "@pub_deps//:build_runner",
+        "@pub_deps//:package_config",
+        "@pub_deps//:path",
+        "@pub_deps//build_runner:runner_lib",
+    ],
+)
+
+dart_binary(
+    name = "disk_test_runner_own_analysis",
+    compile_mode = "kernel",
+    launcher = True,
+    main = "disk_test_runner.dart",
+    deps = [
+        "@own_analysis//:build",
+        "@own_analysis//:build_runner",
+        "@own_analysis//:package_config",
+        "@own_analysis//:path",
+        "@own_analysis//build_runner:runner_lib",
+    ],
+)
 
 [
     dart_test(
@@ -32,3 +60,33 @@ exports_files(["own_analysis/pubspec.lock"])
         ("undeclared_dep_test", "undeclared_dep_test.dart", "pub_deps", "shared between targets"),
     ]
 ]
+
+dart_test(
+    name = "package_on_disk_test",
+    size = "medium",
+    srcs = ["harness.dart"],
+    data = [
+        ":disk_test_runner",
+        ":disk_test_runner_own_analysis",
+        "@pub_deps//:envied",
+        "@pub_deps//:json_annotation",
+        "@pub_deps//:package_graph.json",
+        "@pub_deps//build_runner:runner",
+        "@pub_deps//build_runner:sdk_summary",
+    ],
+    env = {
+        "DISK_RUNNER": "$(rlocationpath :disk_test_runner)",
+        "DISK_RUNNER_OWN": "$(rlocationpath :disk_test_runner_own_analysis)",
+        "ENVIED": "$(rlocationpaths @pub_deps//:envied)",
+        "JSON_ANNOTATION": "$(rlocationpaths @pub_deps//:json_annotation)",
+        "PACKAGE_GRAPH": "$(rlocationpath @pub_deps//:package_graph.json)",
+        "RUNNER": "$(rlocationpath @pub_deps//build_runner:runner)",
+        "SDK_SUMMARY": "$(rlocationpath @pub_deps//build_runner:sdk_summary)",
+    },
+    main = "package_on_disk_test.dart",
+    deps = [
+        "@pub_deps//:path",
+        "@pub_deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
+)
