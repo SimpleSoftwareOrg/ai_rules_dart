@@ -202,7 +202,7 @@ def hub_main_packages(names, kinds, planned, roots = []):
         i += 1
     return sorted(order)
 
-def hub_lock_packages_build_content(packages, main = None):
+def hub_lock_packages_build_content(packages, main = None, path_packages = {}):
     """Renders the hub's `packages/BUILD.bazel`: the lock's packages, as an app's `pub_packages`.
 
     `:main` holds the packages the project's regular dependencies reach
@@ -216,6 +216,8 @@ def hub_lock_packages_build_content(packages, main = None):
     Args:
         packages: The hub's package names.
         main: The names `:main` holds; None for every package.
+        path_packages: Mapping of `source: path` package name to its
+            workspace-relative source directory.
 
     Returns:
         The BUILD file text.
@@ -223,6 +225,8 @@ def hub_lock_packages_build_content(packages, main = None):
     main = sorted(packages) if main == None else sorted(main)
     in_main = {name: True for name in main}
     left_out = [name for name in sorted(packages) if name not in in_main]
+    sorted_paths = {name: path_packages[name] for name in sorted(path_packages)}
+    path_attr = "    path_packages = %s,\n" % repr(sorted_paths) if sorted_paths else ""
 
     def deps(names):
         return "".join(['        "//:%s",\n' % name for name in names])
@@ -236,7 +240,7 @@ flutter_pub_packages(
     deps = [
 {main}    ],
     left_out = {left_out},
-    visibility = ["//visibility:public"],
+{path_attr}    visibility = ["//visibility:public"],
 )
 
 flutter_pub_packages(
@@ -244,9 +248,9 @@ flutter_pub_packages(
     package_graph = "package_graph.json",
     deps = [
 {deps}    ],
-    visibility = ["//visibility:public"],
+{path_attr}    visibility = ["//visibility:public"],
 )
-""".format(main = deps(main), deps = deps(sorted(packages)), left_out = repr(left_out))
+""".format(main = deps(main), deps = deps(sorted(packages)), left_out = repr(left_out), path_attr = path_attr)
 
 def hub_package_graph(versions, planned):
     """The lock's package graph, for the hub's `packages/package_graph.json`.
@@ -264,7 +268,7 @@ def hub_package_graph(versions, planned):
     """
     return package_graph_json(versions, {name: planned.get(name, []) for name in versions})
 
-def flutter_pub_hub_files(hub_name, packages, merged_members, swift_package_sha256, ios_native_deps, package_graph = None, main_packages = None):
+def flutter_pub_hub_files(hub_name, packages, merged_members, swift_package_sha256, ios_native_deps, package_graph = None, main_packages = None, path_packages = {}):
     """Every file a Flutter hub adds to rules_dart's hub (`pub_lock_hub(files = ...)`).
 
     Args:
@@ -275,12 +279,14 @@ def flutter_pub_hub_files(hub_name, packages, merged_members, swift_package_sha2
         ios_native_deps: The rendered `ios_native_deps.json`.
         package_graph: The rendered `packages/package_graph.json` (`hub_package_graph`).
         main_packages: The packages `:main` holds (`hub_main_packages`); None for every one.
+        path_packages: Mapping of `source: path` package name to its
+            workspace-relative source directory.
 
     Returns:
         Dict of hub-relative path to content.
     """
     return {
-        "packages/BUILD.bazel": hub_lock_packages_build_content(packages, main_packages),
+        "packages/BUILD.bazel": hub_lock_packages_build_content(packages, main_packages, path_packages = path_packages),
         "packages/package_graph.json": package_graph or hub_package_graph({}, {}),
         "ios_native_deps.json": ios_native_deps,
         "packages.bzl": hub_packages_bzl_content(hub_name, packages),

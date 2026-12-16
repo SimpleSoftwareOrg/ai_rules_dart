@@ -352,5 +352,48 @@ void main() {
       );
       expect(seed.stats.toString(), contains('sources=1'));
     });
+
+    test('remaps hub path: package URIs to workspace source files', () {
+      final DateTime before = start.subtract(const Duration(minutes: 1));
+      final pathSrc = File('$ws/packages/counter_lib/lib/counter_lib.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// counter_lib\n')
+        ..setLastModifiedSync(before);
+      final editedSrc = File('$ws/packages/counter_lib/lib/edited.dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// edited\n')
+        ..setLastModifiedSync(DateTime.now());
+      expect(pathSrc.existsSync(), isTrue);
+      expect(editedSrc.existsSync(), isTrue);
+
+      bazel = _config(<String, String>{
+        'app': 'org-dartlang-app:///',
+        'flutter': 'org-dartlang-app:///external/hub__flutter/',
+        'counter_lib': 'org-dartlang-app:///external/hub__counter_lib/',
+      });
+      stock = _config(<String, String>{
+        'app': Uri.directory('$ws/app').toString(),
+        'flutter': Uri.directory(flutter).toString(),
+        'counter_lib': Uri.directory('$ws/packages/counter_lib').toString(),
+      });
+
+      final SeedKernel k = kernel(<Source>[
+        Source(
+          'org-dartlang-app:///external/hub__counter_lib/lib/counter_lib.dart',
+        ),
+        Source('org-dartlang-app:///external/hub__counter_lib/lib/edited.dart'),
+      ]);
+      final ({String path, Object? stats}) seed = write(k);
+      final Component got = readComponent(File(seed.path).readAsBytesSync());
+      expect(
+        <String, String>{for (final s in got.sources) s.uri: s.text},
+        <String, String>{
+          'file://$ws/packages/counter_lib/lib/counter_lib.dart':
+              '// counter_lib\n',
+          'file://$ws/packages/counter_lib/lib/edited.dart': '',
+        },
+      );
+      expect(seed.stats.toString(), contains('sources=1'));
+    });
   });
 }

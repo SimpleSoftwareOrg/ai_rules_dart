@@ -31,10 +31,11 @@ there. Its own options:
    `flutter_dev_files` aspect, which brings the application's package config and every generated
    Dart source onto disk. The outputs come from the build event file.
 2. Write `.dart_tool/package_config.json` and `.dart_tool/package_graph.json`. Every package root
-   is a `file:` URI: workspace packages are the source tree itself, external ones without
-   generated sources are Bazel's repositories, external ones with generated Dart sources point to
-   synthesized package directories under `.dart_tool/flutter_dev/packages/<package>/`, and
-   `sky_engine` comes from the stock SDK. The stock tool, the analyzer and the
+   is a `file:` URI: workspace packages and unpatched in-workspace hub `path:` packages are the
+   source tree itself, external ones without generated sources are Bazel's repositories, external
+   ones with generated Dart sources point to synthesized package directories under
+   `.dart_tool/flutter_dev/packages/<package>/`, and `sky_engine` comes from the stock SDK. The
+   stock tool, the analyzer and the
    debugger read these. Like `pub get`'s, the config also holds the `dev_dependencies` of
    `pubspec.yaml` and what they depend on (`flutter_test`, `flutter_lints`), which no application
    depends on: the first run builds them from the pub hub the app's `flutter` comes from (their

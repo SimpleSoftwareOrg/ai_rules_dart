@@ -138,6 +138,11 @@ def _pub_packages_impl(ctx):
         files["_stock_dev_pub_packages_app.flutter_stock_dev_pub_packages.jsonl"],
         record["pubPackagesFile"],
     )
+    asserts.equals(
+        env,
+        {"other": "packages/other"},
+        record["pathPackages"],
+    )
     return analysistest.end(env)
 
 _pub_packages_test = analysistest.make(_pub_packages_impl, config_settings = _DBG)
@@ -355,6 +360,7 @@ def stock_dev_files_test_suite(name):
     _generated_main_test(name = name + "_generated_main", target_under_test = ":_stock_dev_generated_main_probe")
     flutter_pub_packages(
         name = "_stock_dev_pub_packages",
+        path_packages = {"other": "packages/other"},
         deps = [
             "//flutter/tests/registrant_twin_fixture/app",
             "//flutter/tests/registrant_twin_fixture/other",

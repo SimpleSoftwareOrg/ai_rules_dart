@@ -8,6 +8,7 @@ load(
     "flutter_linux_registrant_gen",
     "flutter_linux_runner_lib_gen",
 )
+load(":dev_files_probe.bzl", "dev_files_probe")
 
 exports_files(["pubspec.lock"])
 
@@ -136,4 +137,46 @@ flutter_linux_bundle(
     application = ":app_flutter",
     runner = ":linux_runner",
     target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_application(
+    name = "hub_path_app",
+    package_name = "counter",
+    srcs = glob(["lib/**/*.dart"]),
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    tags = ["manual"],
+    deps = [
+        "@deps//:counter_lib",
+        "@deps//:counter_plugin",
+        "@deps//:flutter",
+        "@deps//:flutter_localizations",
+        "@deps//:intl",
+        "@deps//:path_provider",
+        "@rules_flutter//flutter/debug_agent",
+    ],
+)
+
+dev_files_probe(
+    name = "hub_path_dev_files",
+    dep = ":hub_path_app",
+    include_seed = True,
+    tags = ["manual"],
+)
+
+flutter_test(
+    name = "hub_path_dev_test",
+    package_name = "counter",
+    size = "medium",
+    srcs = TEST_CONFIG,
+    data = [
+        ":hub_path_dev_files",
+    ],
+    main = "test/hub_path_dev_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@rules_dart//dart/runfiles",
+    ],
 )

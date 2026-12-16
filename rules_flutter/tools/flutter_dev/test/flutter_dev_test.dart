@@ -1625,6 +1625,334 @@ esac
       },
     );
   });
+
+  group('hub path: packages', () {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+
+    test(
+      'run and ide map unpatched in-workspace path packages to source tree and remap seed.dill',
+      () async {
+        final ob = '${tmp.path}/ob';
+        final pathSrc = '$ws/packages/local_pkg';
+        final patchedSrc = '$ws/packages/patched_pkg';
+        final genPathSrc = '$ws/packages/gen_path_pkg';
+        final spokeLocal = '$ob/external/deps__local_pkg';
+        final spokePatched = '$ob/external/deps__patched_pkg';
+        final spokeGenPath = '$ob/external/deps__gen_path_pkg';
+
+        _write('$pathSrc/pubspec.yaml', 'name: local_pkg\n');
+        _write('$pathSrc/lib/local_pkg.dart', 'int value() => 1;\n');
+        File(
+          '$pathSrc/lib/local_pkg.dart',
+        ).setLastModifiedSync(
+          DateTime.now().subtract(const Duration(hours: 1)),
+        );
+        _write('$spokeLocal/BUILD.bazel', '# bazel\n');
+        Link('$spokeLocal/pubspec.yaml').createSync(
+          '$pathSrc/pubspec.yaml',
+          recursive: true,
+        );
+        Link('$spokeLocal/lib/local_pkg.dart').createSync(
+          '$pathSrc/lib/local_pkg.dart',
+          recursive: true,
+        );
+
+        _write('$patchedSrc/pubspec.yaml', 'name: patched_pkg\n');
+        _write('$patchedSrc/lib/patched_pkg.dart', 'int p() => 2;\n');
+        _write('$spokePatched/BUILD.bazel', '# bazel\n');
+        Link('$spokePatched/pubspec.yaml').createSync(
+          '$patchedSrc/pubspec.yaml',
+          recursive: true,
+        );
+        // Spoke holds a non-Bazel regular file not mirrored from source tree.
+        _write('$spokePatched/lib/patched_pkg.dart', 'int p() => 99;\n');
+
+        _write('$genPathSrc/pubspec.yaml', 'name: gen_path_pkg\n');
+        _write('$genPathSrc/lib/gen_path_pkg.dart', "part 'gen.dart';\n");
+        _write('$spokeGenPath/BUILD.bazel', '# bazel\n');
+        Link('$spokeGenPath/pubspec.yaml').createSync(
+          '$genPathSrc/pubspec.yaml',
+          recursive: true,
+        );
+        Link('$spokeGenPath/lib/gen_path_pkg.dart').createSync(
+          '$genPathSrc/lib/gen_path_pkg.dart',
+          recursive: true,
+        );
+        _write(
+          '$execRoot/$st/external/deps__gen_path_pkg/lib/gen.dart',
+          "part of 'gen_path_pkg.dart'; // st\n",
+        );
+        _write(
+          '$execRoot/$top/external/deps__gen_path_pkg/lib/gen.dart',
+          "part of 'gen_path_pkg.dart'; // top\n",
+        );
+
+        _write(
+          '$execRoot/$st/app_flutter.flutter_stock_dev.json',
+          jsonEncode(<String, Object?>{
+            'flutterVersion': '3.47.7',
+            'label': '@@//:app_flutter',
+            'main': 'lib/main.dart',
+            'package': 'counter',
+            'packageConfig': '$st/app_flutter.package_config.json',
+            'kernel': '$st/app_flutter.dill',
+            'trackWidgetCreation': true,
+            'defines': <String>['APP_ENV=dev', 'FLUTTER_APP_FLAVOR=dev'],
+            'definesFile': '$st/app_flutter.dart_defines',
+            'pathPackages': <String, String>{
+              'local_pkg': 'packages/local_pkg',
+              'patched_pkg': 'packages/patched_pkg',
+              'gen_path_pkg': 'packages/gen_path_pkg',
+            },
+          }),
+        );
+        _write(
+          '$execRoot/$st/app_flutter.package_config.json',
+          jsonEncode(<String, Object?>{
+            'configVersion': 2,
+            'packages': <Object?>[
+              <String, Object?>{
+                'name': 'flutter',
+                'rootUri': 'org-dartlang-app:///external/hub__flutter',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'counter',
+                'rootUri': 'org-dartlang-app:///',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'local_pkg',
+                'rootUri': 'org-dartlang-app:///external/deps__local_pkg',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'patched_pkg',
+                'rootUri': 'org-dartlang-app:///external/deps__patched_pkg',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'gen_path_pkg',
+                'rootUri': 'org-dartlang-app:///external/deps__gen_path_pkg',
+                'packageUri': 'lib/',
+              },
+            ],
+          }),
+        );
+        File('$execRoot/$st/app_flutter.dill').writeAsBytesSync(
+          writeComponent(
+            Component(
+              sources: <Source>[
+                Source('org-dartlang-app:///lib/main.dart'),
+                Source(
+                  'org-dartlang-app:///external/deps__local_pkg/lib/local_pkg.dart',
+                ),
+              ],
+            ),
+          ),
+        );
+        _write(
+          '$execRoot/$st/gen_path_pkg.flutter_stock_dev_generated.json',
+          jsonEncode(<String, Object?>{
+            'sources': <String, Object?>{
+              'external/deps__gen_path_pkg/lib/gen.dart':
+                  '@@deps__gen_path_pkg//:gen',
+            },
+            'packages': <String, Object?>{
+              'external/deps__gen_path_pkg/lib/gen.dart': <String, Object?>{
+                'name': 'gen_path_pkg',
+                'root': 'external/deps__gen_path_pkg',
+              },
+            },
+          }),
+        );
+        appGroups[('//:app', 'flutter_stock_dev_generated')] = <String>[
+          '$st/gen_path_pkg.flutter_stock_dev_generated.json',
+          '$st/external/deps__gen_path_pkg/lib/gen.dart',
+        ];
+        _write('${tmp.path}/bep_app.json', _events(appGroups));
+        _write(
+          '${tmp.path}/bep_gen.json',
+          _events(<(String, String), List<String>>{
+            ('@@deps__gen_path_pkg//:gen', 'default'): <String>[
+              '$top/external/deps__gen_path_pkg/lib/gen.dart',
+            ],
+          }),
+        );
+
+        final int code = await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--bazel-target=//:app',
+            '-d',
+            'emulator-5584',
+            '--bazel-no-restart',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_path').openWrite(),
+        );
+        expect(code, 0);
+
+        final config = jsonDecode(
+          File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final roots = <String, Object?>{
+          for (final p
+              in (config['packages']! as List<Object?>)
+                  .cast<Map<String, Object?>>())
+            p['name']! as String: p['rootUri'],
+        };
+        expect(roots['local_pkg'], Uri.directory(pathSrc).toString());
+        expect(roots['patched_pkg'], Uri.directory(spokePatched).toString());
+        expect(
+          roots['gen_path_pkg'],
+          Uri.directory('$ws/.dart_tool/flutter_dev/packages/gen_path_pkg')
+              .toString(),
+        );
+
+        // A file added to local_pkg during the session resolves under local_pkg's rootUri.
+        _write('$pathSrc/lib/added.dart', 'int added() => 42;\n');
+        final Uri addedUri = Uri.parse(
+          roots['local_pkg']! as String,
+        ).resolve('lib/added.dart');
+        expect(File.fromUri(addedUri).readAsStringSync(), contains('42'));
+
+        // Seed dill carries workspace file URIs for local_pkg.
+        final Component seed = readComponent(
+          File('$ws/.dart_tool/flutter_dev/seed.dill').readAsBytesSync(),
+        );
+        expect(
+          seed.sources.map((Source s) => s.uri),
+          contains(Uri.file('$pathSrc/lib/local_pkg.dart').toString()),
+        );
+
+        // `flutter_dev ide` also writes the source root into package_config.json.
+        final self = '${tmp.path}/flutter_dev';
+        _write(self, '#!/bin/sh\n', executable: true);
+        final int ideCode = await flutterDev(
+          <String>['ide', '--bazel-target=//:app'],
+          self: self,
+          environment: env(),
+        );
+        expect(ideCode, 0);
+        final ideConfig = jsonDecode(
+          File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final ideRoots = <String, Object?>{
+          for (final p
+              in (ideConfig['packages']! as List<Object?>)
+                  .cast<Map<String, Object?>>())
+            p['name']! as String: p['rootUri'],
+        };
+        expect(ideRoots['local_pkg'], Uri.directory(pathSrc).toString());
+      },
+    );
+
+    test(
+      'web dev loop maps hub path package to workspace source root',
+      () async {
+        final ob = '${tmp.path}/ob';
+        final pathSrc = '$ws/packages/web_local_pkg';
+        final spoke = '$ob/external/deps__web_local_pkg';
+        _write('$ws/lib/web_main.dart', 'void main() {}\n');
+        _write('$pathSrc/pubspec.yaml', 'name: web_local_pkg\n');
+        _write('$pathSrc/lib/web_local_pkg.dart', 'const int w = 1;\n');
+        _write('$spoke/BUILD.bazel', '# bazel\n');
+        Link('$spoke/pubspec.yaml').createSync(
+          '$pathSrc/pubspec.yaml',
+          recursive: true,
+        );
+        Link('$spoke/lib/web_local_pkg.dart').createSync(
+          '$pathSrc/lib/web_local_pkg.dart',
+          recursive: true,
+        );
+
+        _write(
+          '$execRoot/$top/web.flutter_stock_dev.json',
+          jsonEncode(<String, Object?>{
+            'debug': true,
+            'flutterVersion': '3.47.7',
+            'label': '@@//:web',
+            'main': 'lib/web_main.dart',
+            'package': 'counter',
+            'packageConfig': '$top/web.package_config.json',
+            'pubPackagesFile': null,
+            'kernel': null,
+            'trackWidgetCreation': null,
+            'defines': <String>[],
+            'definesFile': null,
+            'web': true,
+            'webDefines': <String, String>{},
+            'baseHref': null,
+            'pathPackages': <String, String>{
+              'web_local_pkg': 'packages/web_local_pkg',
+            },
+          }),
+        );
+        _write(
+          '$execRoot/$top/web.package_config.json',
+          jsonEncode(<String, Object?>{
+            'configVersion': 2,
+            'packages': <Object?>[
+              <String, Object?>{
+                'name': 'flutter',
+                'rootUri': 'org-dartlang-app:///external/hub__flutter',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'counter',
+                'rootUri': 'org-dartlang-app:///',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'web_local_pkg',
+                'rootUri': 'org-dartlang-app:///external/deps__web_local_pkg',
+                'packageUri': 'lib/',
+              },
+            ],
+          }),
+        );
+        _write(
+          '${tmp.path}/bep_web.json',
+          _events(<(String, String), List<String>>{
+            ('//:web', 'flutter_stock_dev'): <String>[
+              '$top/web.flutter_stock_dev.json',
+              '$top/web.package_config.json',
+            ],
+          }),
+        );
+        _write('${tmp.path}/bazel', '''
+#!/bin/sh
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+cp ${tmp.path}/bep_web.json "\$out"
+''', executable: true);
+
+        final int code = await flutterDev(
+          <String>['run', '--machine', '--bazel-target=//:web', '-d', 'chrome'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_web_path').openWrite(),
+        );
+        expect(code, 0);
+
+        final config = jsonDecode(
+          File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final roots = <String, Object?>{
+          for (final p
+              in (config['packages']! as List<Object?>)
+                  .cast<Map<String, Object?>>())
+            p['name']! as String: p['rootUri'],
+        };
+        expect(roots['web_local_pkg'], Uri.directory(pathSrc).toString());
+      },
+    );
+  });
 }
 
 extension<T> on T {

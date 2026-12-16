@@ -462,6 +462,8 @@ bzl_library(
     visibility = ["//flutter:__subpackages__"],
     deps = [
         ":flutter_assets_tool",
+        ":flutter_info",
+        "//flutter:providers",
         "@flutter_pub_hubs//:hubs",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",

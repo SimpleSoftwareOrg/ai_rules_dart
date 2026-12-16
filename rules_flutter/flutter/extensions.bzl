@@ -1040,6 +1040,7 @@ def _emit_pub_hub(module_ctx, hub, plans, hook_settings):
                 graph.raw,
             ),
             main_packages = _hub_main_packages(module_ctx, hub, graph),
+            path_packages = {name: pkg.path for name, pkg in hub.path_pkgs.items()},
         ),
     )
 
