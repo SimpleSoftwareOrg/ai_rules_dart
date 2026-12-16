@@ -16,6 +16,7 @@ exports_files(
     [
         "BUILD.bazel",
         "extension.bzl",
+        "targets.bzl",
     ],
     visibility = ["//flutter/tests:__pkg__"],
 )

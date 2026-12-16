@@ -33,3 +33,8 @@ dart_defines(
     tags = ["manual"],
     values = ["DEFINES_CONFIG=file"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

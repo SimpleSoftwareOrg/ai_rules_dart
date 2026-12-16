@@ -41,3 +41,8 @@ flutter_pub_packages(
         "//flutter/tests/lock_plugins_fixture/overlaid",
     ],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

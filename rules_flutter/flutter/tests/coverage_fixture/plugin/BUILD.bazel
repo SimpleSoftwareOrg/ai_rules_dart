@@ -10,3 +10,8 @@ flutter_plugin(
     visibility = ["//flutter/tests:__subpackages__"],
     deps = ["//flutter/tests/coverage_fixture:cov_lib"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

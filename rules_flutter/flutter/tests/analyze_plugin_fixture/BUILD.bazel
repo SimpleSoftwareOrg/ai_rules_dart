@@ -10,3 +10,8 @@ flutter_plugin(
     # `analysis_closure_shape_test` reads its providers.
     visibility = ["//flutter/tests:__pkg__"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

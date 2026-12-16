@@ -83,3 +83,39 @@ Shell is acceptable only where an outside interface requires it, such as the
 `.github/workflows/release_prep.sh` (at the repository root) the bazel-contrib
 release workflow calls; keep it to the lines that interface needs, and what can
 be decided in Dart (`//release:release` in `rules_dart/tools`) is decided there.
+
+## Starlark, Public API & Merge-Queue Traps
+
+1. **`e2e/run_home` closure.** Register every visible runnable or test target
+   under `@rules_dart//...` in `rules_dart/e2e/run_home/registry.sh`
+   (enforced by `rules_dart/e2e/run_home/run_home_test.sh`).
+2. **Analyzer parity.** When changing analyzer flags, diagnostics, or summary
+   reporting, keep all four analyzer paths and docs aligned:
+   `dart/private/tools/analyzer_summary.dart`,
+   `dart/private/dart_analyze_summary_fallback.bzl`,
+   `dart/private/tools/analyze_runner.dart`,
+   `dart/private/tools/analyze_runner_machine.dart`, and root
+   `docs/API-STABILITY.md`. Normalize `\` to `/` in diagnostic and fallback
+   paths for Windows.
+3. **Public API AST checks (`docs/public_api_test.py` & `docs/api.txt`).**
+   `docs/public_api_test.py` parses `macro(inherit_attrs = ..., attrs = {x: None})`
+   and declarative `_ATTRS` dicts (`DICT = BASE | {...}` / `dicts.add(...)`), but
+   ignores post-assignment `DICT["k"] = ...` / `DICT.update(...)` mutations and
+   stops at the first `**kwargs` forward in multi-branch dispatch macros. Keep
+   `_ATTRS` dicts declarative, keep `output_group` rows in `rules_dart/docs/api.txt`
+   manually synchronized with root `docs/API-STABILITY.md`, and run
+   `python3 -I docs/public_api_test.py --update` and
+   `python3 -I docs/api_release_check.py` from the repository root after public
+   Starlark, flag, provider, or macro edits.
+4. **Private macro helpers & `select(..., None)`.** Set
+   `visibility = ["//visibility:private"]` on macro-created internal helper
+   targets (`write_file`, intermediate `filegroup`s, etc.), and set
+   `default = None` on any rule or macro attribute whose `select()` can resolve
+   to `None` (otherwise Bazel silently falls back to the non-`None` default).
+5. **Breaking commits & trailers.** `.github/upgrade_entry.sh` checks every
+   commit individually (including inside merge queues and consolidated
+   branches): every commit whose subject contains `!` must edit root
+   `docs/upgrading.md` in that same commit, and `check_commit_messages.dart`
+   (`cd rules_dart/tools && bazel run //changelog:check`) requires `Changelog:`
+   and `Co-Authored-By:` in one single final trailer paragraph with zero blank
+   lines inside.

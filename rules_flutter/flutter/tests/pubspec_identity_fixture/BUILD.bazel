@@ -5,3 +5,8 @@ load("//flutter/tests:pubspec_identity_test.bzl", "pubspec_identity_fixture_test
 package(default_visibility = ["//flutter/tests:__subpackages__"])
 
 pubspec_identity_fixture_tests(name = "pubspec_identity_test")
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

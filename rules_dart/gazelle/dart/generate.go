@@ -73,7 +73,7 @@ func generateDirectoryRules(args language.GenerateArgs) language.GenerateResult 
 	isFlutterPkg := flutterRulesEnabled(args.Config) && hasPkgRoot &&
 		isFlutterPubspec(filepath.Join(args.Config.RepoRoot, filepath.FromSlash(pkgRoot)))
 	if isInDir(sub, "integration_test") {
-		if (isFlutterPkg || flutterRulesEnabled(args.Config)) && !hasIntegrationTestRule(args.Config, args.File) {
+		if isFlutterPkg && !hasIntegrationTestRule(args.Config, args.File) {
 			log.Printf("dart: %s: skipping integration_test/ files; declare flutter_integration_test targets manually", rootLabel(args.Rel))
 		}
 		return language.GenerateResult{}

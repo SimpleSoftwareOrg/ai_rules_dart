@@ -1,3 +1,11 @@
 load(":pub_walk_test.bzl", "pub_walk_test_suite")
 
 pub_walk_test_suite(name = "pub_walk_test")
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "pub_walk_test.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)

@@ -586,4 +586,22 @@ func TestIntegrationTestNotice(t *testing.T) {
 	if len(dirLines) != 1 || !strings.Contains(dirLines[0], "flutter_integration_test") {
 		t.Errorf("generateDirectoryRules log = %q, want 1 line naming flutter_integration_test", buf.String())
 	}
+
+	// Pure-Dart package with integration_test/ under `# gazelle:dart_flutter_rules on`
+	// skips integration_test/ without logging a Flutter notice.
+	writeFile(t, root, "pure/pubspec.yaml", "name: pure\ndependencies:\n  path: ^1.9.0\n")
+	writeFile(t, root, "pure/integration_test/a_test.dart", "void main() {}\n")
+	buf.Reset()
+	pureDirRes := generateDirectoryRules(language.GenerateArgs{
+		Config:       c,
+		Dir:          filepath.Join(root, "pure", "integration_test"),
+		Rel:          "pure/integration_test",
+		RegularFiles: []string{"a_test.dart"},
+	})
+	if len(pureDirRes.Gen) != 0 {
+		t.Errorf("generateDirectoryRules(pure/integration_test) generated %+v, want none", pureDirRes.Gen)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("unexpected log for pure-Dart integration_test: %q", buf.String())
+	}
 }

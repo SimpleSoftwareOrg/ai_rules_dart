@@ -12,3 +12,8 @@ flutter_pub_scc_member_target(
     tags = ["manual"],
     visibility = ["//flutter/tests:__subpackages__"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

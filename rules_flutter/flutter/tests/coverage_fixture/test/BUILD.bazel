@@ -11,3 +11,8 @@ flutter_test(
         "//flutter/tests/flutter_test_analyze_fixture/fake_test_api",
     ],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

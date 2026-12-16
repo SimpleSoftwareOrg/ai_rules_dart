@@ -12,3 +12,8 @@ flutter_library(
     ],
     deps = ["//flutter/tests/icon_tree_shake_fixture:flutter_stub"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

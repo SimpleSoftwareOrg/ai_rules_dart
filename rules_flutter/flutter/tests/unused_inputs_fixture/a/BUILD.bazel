@@ -12,3 +12,8 @@ dart_library(
         "//flutter/tests/unused_inputs_fixture/d",
     ],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

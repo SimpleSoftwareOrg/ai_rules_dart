@@ -91,3 +91,47 @@ A verification dispatch of Flutter Full should pass `legs`, the core leg ids it 
 (ids: `ios_pods`, `hello_world`, `ios_path_plugin`, `plugin_example`, `toolchains`; a comma separated list is fine). The run
 is titled `partial: <legs>` and is never a proof: it does not let a later push, the nightly or the release gate skip
 anything (RELEASING.md, "Verification dispatches pass `legs`").
+
+## Starlark, Public API & Merge-Queue Traps
+
+1. **`e2e/run_home` closure.** `rules_flutter/e2e/run_home/run_home_test.sh`
+   queries runnable and test targets under `@rules_flutter//flutter/...` and
+   `@rules_flutter//dart/...`. Any new target outside wildcard `/...` rows in
+   `rules_flutter/e2e/run_home/audit.tsv` (such as `//flutter/private/tools:*`)
+   must be added to `audit.tsv` (or `registry.tsv`) before merge.
+2. **`select(..., None)` requires `default = None`.** Bazel silently falls back
+   to a non-`None` attribute `default` even when `select()` picks `None`.
+   Declare `default = None` on any attribute whose `select()` can resolve to
+   `None` and cover the `"off"` / `None` branch with an `analysistest`.
+3. **Windows manifest runfiles (`_FLUTTER_STARLARK_DATA`).** Under
+   `RUNFILES_MANIFEST_FILE` (Windows default), runfiles walkers only see
+   targets listed in Bazel `data`. Whenever you add a `.bzl` or `BUILD.bazel`
+   package under `flutter/`, export it (`visibility = ["//flutter/tests:__pkg__"]`)
+   and add it to `_FLUTTER_STARLARK_DATA` in `flutter/tests/BUILD.bazel` so
+   `//flutter/tests:rules_dart_loads_test` inspects it on Windows too.
+4. **Public API AST checks (`docs/public_api_test.py` & `docs/api.txt`).**
+   `docs/public_api_test.py` parses `macro(inherit_attrs = ..., attrs = {x: None})`
+   and declarative `_ATTRS` dicts (`DICT = BASE | {...}` / `dicts.add(...)`), but
+   ignores post-assignment `DICT["k"] = ...` / `DICT.update(...)` mutations and
+   stops at the first `**kwargs` forward in multi-branch dispatch macros. Keep
+   `_ATTRS` dicts declarative, keep `output_group` rows in
+   `rules_flutter/docs/api.txt` manually synchronized with root
+   `docs/API-STABILITY.md`, and run `python3 -I docs/public_api_test.py --update`
+   and `python3 -I docs/api_release_check.py` from the repository root after
+   public Starlark, flag, provider, or macro edits.
+5. **Private macro helper visibility & wrapper/spoke parity.** Every
+   macro-created internal helper target (`write_file`, intermediate
+   `filegroup`s, etc.) must set `visibility = ["//visibility:private"]` and
+   `"manual"` in `tags`. When an underlying rule gates a diagnostic on an empty
+   string default (like `minimum_os_version`), every wrapper macro must default
+   to `None` and forward `""`, not a fallback constant. When adding a spoke
+   attribute in `flutter/extensions.bzl`, update all four spoke emitters
+   (`flutter_pub_package`, `flutter_pub_git_package`, `flutter_pub_path_package`,
+   `flutter_pub_scc_package`) plus standalone `flutter.swiftpm_model`.
+6. **Breaking commits & trailers.** `.github/upgrade_entry.sh` checks every
+   commit individually (including inside merge queues and consolidated
+   branches): every commit whose subject contains `!` must edit root
+   `docs/upgrading.md` in that same commit, and `check_commit_messages.dart`
+   (`bazel run //tools/changelog:check`) requires `Changelog:` and
+   `Co-Authored-By:` in one single final trailer paragraph with zero blank lines
+   inside.
