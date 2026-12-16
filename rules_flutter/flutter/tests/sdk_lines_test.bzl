@@ -23,6 +23,17 @@ def _line_name_test_impl(ctx):
 
 _line_name_test = unittest.make(_line_name_test_impl)
 
+def _app_build_defines_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` came in Flutter 3.47 (`kAppBuildName`, `appBuildName`).
+    asserts.false(env, FLUTTER_SDK_LINES["3.44"].app_build_defines, "3.44 passes no version defines")
+    asserts.true(env, FLUTTER_SDK_LINES["3.47"].app_build_defines, "3.47 passes them")
+    asserts.true(env, FLUTTER_SDK_LINES["3.50"].app_build_defines, "3.50 passes them")
+    return unittest.end(env)
+
+_app_build_defines_test = unittest.make(_app_build_defines_test_impl)
+
 def _every_listed_version_has_its_line_test_impl(ctx):
     env = unittest.begin(ctx)
     for version in FLUTTER_VERSIONS:
@@ -38,4 +49,4 @@ def sdk_lines_test_suite(name):
     Args:
       name: The test_suite target name.
     """
-    small_unittest_suite(name, _line_name_test, _every_listed_version_has_its_line_test)
+    small_unittest_suite(name, _line_name_test, _every_listed_version_has_its_line_test, _app_build_defines_test)

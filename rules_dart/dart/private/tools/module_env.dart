@@ -15,8 +15,6 @@
 // of a dependency the flavour compiled again that changed, is the same bytes
 // in the flavour, and is copied ([copyShared]); any other module compiles
 // again with the flavour's environment, as it would without sharing.
-library;
-
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -201,7 +199,7 @@ String? fixupReason(
     );
   }
   final Set<String> unused = File(of.unused).readAsLinesSync().toSet();
-  for (final FixupDep dep in deps) {
+  for (final dep in deps) {
     final String marker = File(dep.marker).readAsStringSync().trim();
     // The flavour's outputs are the shared ones, byte for byte.
     if (marker == fixupCopied || marker == fixupSame) continue;
@@ -223,8 +221,8 @@ String? fixupReason(
         ));
     for (final String file in digestFiles(shared)) {
       if (unused.contains('$shared/$file')) continue;
-      final source = File('$shared/$file');
-      final target = File('$flavour/$file');
+      final source = File(longPath('$shared/$file'));
+      final target = File(longPath('$flavour/$file'));
       if (!target.existsSync() ||
           !_sameBytes(source.readAsBytesSync(), target.readAsBytesSync())) {
         return 'dep: the module used $shared/$file, which the flavour '
@@ -235,16 +233,77 @@ String? fixupReason(
   return null;
 }
 
+/// The spelling of [path] that Windows accepts past `MAX_PATH` (260
+/// characters): absolute (against [cwd]), with `\` separators, no `.` or `..`
+/// segment and no repeated separator, behind `\\?\` (`\\?\UNC\` for a
+/// network share). A path already in that form is returned as it is.
+///
+/// A module's library digests mirror its packages' directories under the
+/// output tree, so a listing of them passes 260 characters easily and then
+/// fails with "The system cannot find the path specified".
+String windowsLongPath(String path, {required String cwd}) {
+  if (path.startsWith(r'\\?\')) return path;
+  String native = path.replaceAll('/', r'\');
+  final bool drive = RegExp(r'^[A-Za-z]:\\').hasMatch(native);
+  final bool unc = native.startsWith(r'\\');
+  if (!drive && !unc) {
+    final String base = cwd.replaceAll('/', r'\');
+    native = native.startsWith(r'\')
+        ? base.substring(0, 2) + native
+        : '$base\\$native';
+  }
+  final out = <String>[];
+  for (final String part in native.split(r'\')) {
+    if (part.isEmpty || part == '.') continue;
+    if (part == '..') {
+      // Never above the drive (`C:`) or the share (`server`, `share`).
+      if (out.length > (unc ? 2 : 1)) out.removeLast();
+      continue;
+    }
+    out.add(part);
+  }
+  final String joined = out.join(r'\');
+  return unc
+      ? r'\\?\UNC\' + joined
+      : r'\\?\' + joined + (out.length == 1 ? r'\' : '');
+}
+
+/// [path] as a file operation of the fix-up spells it: its [windowsLongPath]
+/// on Windows, [path] itself elsewhere.
+String longPath(String path) => Platform.isWindows
+    ? windowsLongPath(path, cwd: Directory.current.path)
+    : path;
+
+/// The files (or, with [directories], the directories) under [root],
+/// relative to it with `/` separators, sorted. On Windows the tree is listed
+/// under its [windowsLongPath].
+List<String> _tree(String root, {bool directories = false}) {
+  final String listed = longPath(root);
+  final prefix = listed.endsWith(Platform.pathSeparator) || listed.endsWith('/')
+      ? listed
+      : '$listed${Platform.pathSeparator}';
+  return [
+    for (final FileSystemEntity entity in Directory(
+      listed,
+    ).listSync(recursive: true))
+      if (directories ? entity is Directory : entity is File)
+        entity.path.substring(prefix.length).replaceAll(r'\', '/'),
+  ]..sort();
+}
+
 /// The files of a module's library digests, relative to their directory,
 /// sorted: every file the compile wrote there (each library's digest, the
 /// list of them, the name shards, the extensions).
-List<String> digestFiles(String root) {
-  final dir = Directory(root);
-  return [
-    for (final FileSystemEntity entity in dir.listSync(recursive: true))
-      if (entity is File)
-        entity.path.substring(dir.path.length + 1).replaceAll(r'\', '/'),
-  ]..sort();
+List<String> digestFiles(String root) => _tree(root);
+
+/// Copies [from] to [to], replacing a file already there: a fix-up that runs
+/// again after a failed attempt (the worker's retry from a fresh state) finds
+/// what the first attempt wrote, which Windows does not copy over.
+void copyFileReplacing(String from, String to) {
+  final target = File(longPath(to));
+  target.parent.createSync(recursive: true);
+  if (target.existsSync()) target.deleteSync();
+  File(longPath(from)).copySync(target.path);
 }
 
 /// Writes the flavour's outputs as copies of the shared compile's: the
@@ -256,9 +315,9 @@ void copyShared(
   required String? excluded,
   required String? digests,
 }) {
-  _copyTree(of.kmod, kmod);
-  if (outline != null) _copyTree(of.outline, outline);
-  if (excluded != null) File(of.excluded).copySync(excluded);
+  copyTreeReplacing(of.kmod, kmod);
+  if (outline != null) copyTreeReplacing(of.outline, outline);
+  if (excluded != null) copyFileReplacing(of.excluded, excluded);
   if (digests != null) {
     final String? shared = of.digests;
     if (shared == null) {
@@ -267,9 +326,7 @@ void copyShared(
       );
     }
     for (final String file in digestFiles(shared)) {
-      final target = File('$digests/$file');
-      target.parent.createSync(recursive: true);
-      File('$shared/$file').copySync(target.path);
+      copyFileReplacing('$shared/$file', '$digests/$file');
     }
   }
 }
@@ -287,8 +344,8 @@ bool sameAsShared(
   if (outline != null && !_sameTree(of.outline, outline)) return false;
   if (excluded != null &&
       !_sameBytes(
-        File(of.excluded).readAsBytesSync(),
-        File(excluded).readAsBytesSync(),
+        File(longPath(of.excluded)).readAsBytesSync(),
+        File(longPath(excluded)).readAsBytesSync(),
       )) {
     return false;
   }
@@ -297,11 +354,11 @@ bool sameAsShared(
     if (shared == null) return false;
     final List<String> files = digestFiles(shared);
     if (files.length != digestFiles(digests).length) return false;
-    for (final String file in files) {
-      final target = File('$digests/$file');
+    for (final file in files) {
+      final target = File(longPath('$digests/$file'));
       if (!target.existsSync() ||
           !_sameBytes(
-            File('$shared/$file').readAsBytesSync(),
+            File(longPath('$shared/$file')).readAsBytesSync(),
             target.readAsBytesSync(),
           )) {
         return false;
@@ -314,11 +371,11 @@ bool sameAsShared(
 bool _sameTree(String a, String b) {
   final List<String> left = digestFiles(a);
   if (left.length != digestFiles(b).length) return false;
-  for (final String file in left) {
-    final target = File('$b/$file');
+  for (final file in left) {
+    final target = File(longPath('$b/$file'));
     if (!target.existsSync() ||
         !_sameBytes(
-          File('$a/$file').readAsBytesSync(),
+          File(longPath('$a/$file')).readAsBytesSync(),
           target.readAsBytesSync(),
         )) {
       return false;
@@ -327,17 +384,15 @@ bool _sameTree(String a, String b) {
   return true;
 }
 
-void _copyTree(String from, String to) {
-  final source = Directory(from);
-  Directory(to).createSync(recursive: true);
-  for (final FileSystemEntity entity in source.listSync(recursive: true)) {
-    final String rel = entity.path.substring(source.path.length + 1);
-    if (entity is Directory) {
-      Directory('$to/$rel').createSync(recursive: true);
-    } else if (entity is File) {
-      File('$to/$rel').parent.createSync(recursive: true);
-      entity.copySync('$to/$rel');
-    }
+/// Copies the tree [from] to [to]: each directory, and each file, replacing
+/// what is there ([copyFileReplacing]).
+void copyTreeReplacing(String from, String to) {
+  Directory(longPath(to)).createSync(recursive: true);
+  for (final String dir in _tree(from, directories: true)) {
+    Directory(longPath('$to/$dir')).createSync(recursive: true);
+  }
+  for (final String file in _tree(from)) {
+    copyFileReplacing('$from/$file', '$to/$file');
   }
 }
 

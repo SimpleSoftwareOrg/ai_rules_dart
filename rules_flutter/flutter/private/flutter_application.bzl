@@ -21,7 +21,7 @@ load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:code_assets.bzl", "FLUTTER_CODE_ASSETS_ATTRS", "flutter_code_assets")
 load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "PLATFORM_CONSTRAINT_ATTRS", "check_hook_errors", "collect_native_libs", "declare_flutter_assets_dir", "detect_target_platform", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
 load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_elf_action", "flutter_aot_gen_snapshot_flags", "flutter_aot_macho_action", "is_android_arm", "macho_snapshot_options")
-load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_file", "flutter_bundle", "implements_android", "lock_android_plugins")
+load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_outputs", "flutter_bundle", "implements_android", "lock_android_plugins")
 load("//flutter/private:flutter_defines_files.bzl", "DART_DEFINES_DOC", "SHARE_FLAVOUR_MODULES_ATTRS", "app_deps_transition", "app_modules_transition", "effective_flavor")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect", "flutter_infos_of")
 load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect")
@@ -84,7 +84,8 @@ def _compile_application_kernel(
         target_platform,
         assets,
         flutter_assets,
-        recorded_uses):
+        recorded_uses,
+        version_defines):
     """Runs Step 1: mode-aware kernel compilation."""
     return flutter_compile_kernel(
         ctx = ctx,
@@ -97,6 +98,7 @@ def _compile_application_kernel(
             track_widget_creation = ctx.attr.track_widget_creation and flutter_build_mode(ctx) != "release",
             assets_dir = flutter_assets,
             recorded_uses = recorded_uses,
+            version_defines = version_defines,
         ),
     )
 
@@ -378,6 +380,11 @@ def _flutter_application_impl(ctx):
     record_uses = run_link_hooks or (shake_icons and not shake_from_kernel)
     recorded_uses = ctx.actions.declare_file(ctx.label.name + ".recorded_uses.json") if record_uses else None
 
+    # The version: the flags, else the attributes, else (in an action) the pubspec. Every compile of the app
+    # reads it as `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER`, as `flutter build` passes them.
+    version = app_version(ctx)
+    version_outputs = app_version_outputs(ctx, flutter_sdk_info, version, defines = True)
+
     # Step 1: Kernel compilation (mode-aware: debug uses debug dill, no AOT).
     compilation = _compile_application_kernel(
         ctx,
@@ -386,6 +393,7 @@ def _flutter_application_impl(ctx):
         assets,
         flutter_assets,
         recorded_uses,
+        version_outputs.defines,
     )
 
     # Step 2: AOT compile — choose format based on target platform.
@@ -419,8 +427,6 @@ def _flutter_application_impl(ctx):
     if shake_icons:
         icon_uses = compilation.kernel_dill if shake_from_kernel else recorded_uses
 
-    # The version: the flags, else the attributes, else (in an action) the pubspec.
-    version = app_version(ctx)
     flutter_bundle(
         ctx,
         flutter_sdk_info,
@@ -467,7 +473,7 @@ def _flutter_application_impl(ctx):
         code_assets = assets.code_assets,
         transitive_data_assets = transitive_data_assets,
         version = version,
-        version_file = app_version_file(ctx, flutter_sdk_info, version),
+        version_file = version_outputs.json,
         aot_output = aot.aot_output,
         aot_strip = aot.strip,
         debug_info_output = aot.debug_info_output,
