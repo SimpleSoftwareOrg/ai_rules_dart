@@ -106,6 +106,22 @@ def _linux_integration_runner_compiles_test_impl(ctx):
         )
     asserts.true(
         env,
+        "CppLink" in mnemonics,
+        "the Linux integration test must link its GTK runner, got %s" % (mnemonics,),
+    )
+    link = [a for a in analysistest.target_actions(env) if a.mnemonic == "CppLink"][0]
+    asserts.true(
+        env,
+        "-Wl,--allow-shlib-undefined" in link.argv,
+        "CppLink must pass -Wl,--allow-shlib-undefined for Chromium sysroot stubs, got %s" % (link.argv,),
+    )
+    asserts.true(
+        env,
+        any([arg.startswith("-Wl,-rpath-link,") for arg in link.argv]),
+        "CppLink must pass -Wl,-rpath-link for the Chromium sysroot, got %s" % (link.argv,),
+    )
+    asserts.true(
+        env,
         "FlutterLinuxBundle" in mnemonics,
         "the Linux integration test must assemble its desktop bundle, got %s" % (mnemonics,),
     )
