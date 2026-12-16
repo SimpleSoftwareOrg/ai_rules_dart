@@ -5,6 +5,12 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### Unreleased: `flutter_test` honours `// coverage:ignore-*` comments and rejects unbalanced blocks (rules_flutter)
+
+**Who is affected:** `flutter_test` targets run under `bazel coverage` whose covered workspace or generated `.dart` files contain `// coverage:ignore-line`, `// coverage:ignore-start`/`// coverage:ignore-end`, or `// coverage:ignore-file` directives (#914). Targets that previously counted ignored lines will now omit them from LCOV output (matching `flutter test --coverage`), and coverage collection will fail if a covered file contains an unmatched or nested `coverage:ignore-start` / `coverage:ignore-end` directive.
+
+**What to do:** balance or remove stray `// coverage:ignore-start` / `// coverage:ignore-end` comments in covered files, and update any coverage assertions or thresholds that previously included ignored lines.
+
 ### Unreleased: `flutter_engine_artifacts` requires `engine_revision` and `*_sha256` when called directly (rules_flutter)
 
 **Who is affected:** direct callers of `flutter_engine_artifacts` (from

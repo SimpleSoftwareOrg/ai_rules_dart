@@ -2,6 +2,20 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
-    min_tests_executed: 54
+    min_tests_executed: 55
     expect:
       exit_code: 0
+  - name: collect flutter_test coverage with ignore directives
+    run: bazel coverage //:hello_coverage_scope_test //coverage_ignore:coverage_ignore_test --combined_report=lcov --nocache_test_results --test_output=errors
+    expect:
+      exit_code: 0
+  - name: check combined coverage report honours ignore directives
+    run: bazel run //coverage_ignore:check_coverage_ignore
+    expect:
+      exit_code: 0
+      output_contains: OK
+  - name: unbalanced coverage:ignore-start fails coverage collection
+    run: bazel coverage //coverage_ignore:coverage_unbalanced_test --nocache_test_results --test_output=errors
+    expect:
+      non_zero: true
+      output_contains: coverage:ignore-start

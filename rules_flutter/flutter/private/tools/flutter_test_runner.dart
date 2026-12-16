@@ -201,6 +201,28 @@ void main(List<String> args) async {
   final List<String> coverageLibraries = _coverageLibraries(
     Platform.environment,
   );
+  final coverage.SourceFileResolver? resolveCoverageSource;
+  if (coverageOutput != null) {
+    final Map<String, String> coveragePackageRoots;
+    try {
+      coveragePackageRoots = _readCoveragePackageRoots(
+        Platform.environment,
+        r.rlocation,
+      );
+    } on FormatException catch (e) {
+      stderr.writeln('flutter_test runner: ${e.message}');
+      exit(64);
+    }
+    final String? coverageWorkspace = _coverageWorkspace(Platform.environment);
+    resolveCoverageSource = (String scriptUri) => coverage.resolveSourcePath(
+      scriptUri,
+      workspace: coverageWorkspace,
+      packageRoots: coveragePackageRoots,
+      tryLocate: r.tryRlocation,
+    );
+  } else {
+    resolveCoverageSource = null;
+  }
 
   final TestSelection selection;
   try {
@@ -236,6 +258,7 @@ void main(List<String> args) async {
       workingDirectory: workingDirectory,
       coverageOutput: coverageOutput,
       coverageLibraries: coverageLibraries,
+      resolveCoverageSource: resolveCoverageSource,
       updateGoldens: updateGoldens,
       seed: seed,
       selection: selection,
@@ -255,6 +278,45 @@ List<String> _coverageLibraries(Map<String, String> env) =>
         .map((line) => line.trim())
         .where((line) => line.isNotEmpty)
         .toList();
+
+Map<String, String> _readCoveragePackageRoots(
+  Map<String, String> env,
+  String Function(String) locate,
+) {
+  final String? key = env['FLUTTER_TEST_COVERAGE_ROOTS'];
+  if (key == null || key.isEmpty) return const <String, String>{};
+  final String path = locate(key);
+  final Object? decoded;
+  try {
+    decoded = json.decode(File(path).readAsStringSync());
+  } on FileSystemException catch (e) {
+    throw FormatException(
+      'cannot read FLUTTER_TEST_COVERAGE_ROOTS $path: ${e.message}',
+    );
+  } on FormatException catch (e) {
+    throw FormatException(
+      'FLUTTER_TEST_COVERAGE_ROOTS $path is not JSON: ${e.message}',
+    );
+  }
+  if (decoded is! Map<String, dynamic>) {
+    throw FormatException(
+      'FLUTTER_TEST_COVERAGE_ROOTS $path is not a JSON object',
+    );
+  }
+  return <String, String>{
+    for (final MapEntry<String, dynamic> entry in decoded.entries)
+      if (entry.value is String) entry.key: entry.value as String,
+  };
+}
+
+String? _coverageWorkspace(Map<String, String> env) {
+  final String? fromEnv = env['TEST_WORKSPACE'];
+  if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
+  final String? dillKey = env['FLUTTER_TEST_DILL'];
+  if (dillKey == null || dillKey.isEmpty) return null;
+  final int slash = dillKey.indexOf('/');
+  return slash > 0 ? dillKey.substring(0, slash) : null;
+}
 
 /// Everything `main` gathers for one `flutter_test` run.
 ///
@@ -279,6 +341,7 @@ class FlutterTestRun {
     required this.libraryTags,
     required this.xmlOutput,
     required this.impeller,
+    this.resolveCoverageSource,
   });
 
   /// `flutter_tester` binary this run executes.
@@ -314,6 +377,9 @@ class FlutterTestRun {
 
   /// Library URI prefixes coverage is scoped to; empty collects everything.
   final List<String> coverageLibraries;
+
+  /// Resolves VM script URIs to source paths for `// coverage:ignore-*` lookup.
+  final coverage.SourceFileResolver? resolveCoverageSource;
 
   /// Whether to update golden files instead of comparing against them.
   final bool updateGoldens;
@@ -593,6 +659,7 @@ class _Harness {
       coverageVmServiceUri: coverageVmServiceUri,
       coverageOutput: run.coverageOutput,
       coverageLibraries: run.coverageLibraries,
+      resolveCoverageSource: run.resolveCoverageSource,
       coverageConnection: _coverageConnection,
     );
     if (coverageError != null) {
@@ -900,6 +967,7 @@ class _Harness {
     required Uri? coverageVmServiceUri,
     required String? coverageOutput,
     required List<String> coverageLibraries,
+    coverage.SourceFileResolver? resolveCoverageSource,
     coverage.CoverageConnection? coverageConnection,
   }) async {
     final coverageFile = coverageOutput;
@@ -909,22 +977,25 @@ class _Harness {
       return null;
     }
     try {
-      final String lcov = await coverage
-          .collectCoverage(
+      final coverage.CoverageResult result = await coverage
+          .collectCoverageResult(
             coverageVmServiceUri,
             coverageLibraries,
             connection: coverageConnection,
+            resolveSource: resolveCoverageSource,
           )
           .timeout(
             coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),
           );
-      // Every healthy run yields at least the bootstrap's own record, so an
-      // empty report means collection reached no source at all. Writing it
-      // would produce exactly the green-test-with-empty-LCOV outcome the
-      // exit below exists to prevent.
-      if (lcov.isEmpty) return 'collected no coverage records';
-      await File(coverageFile).writeAsString(lcov);
+      // Every healthy run yields at least one coverable script unless every
+      // matched file/line was excluded by `// coverage:ignore-*`. Only an empty
+      // VM report means collection reached no source at all.
+      if (!result.hadRecords) return 'collected no coverage records';
+      await File(coverageFile).writeAsString(result.lcov);
       return null;
+    } on FormatException catch (e) {
+      // Unbalanced `// coverage:ignore-start` / `// coverage:ignore-end`.
+      return _coverageFailure(e.message);
     } on IOException catch (e) {
       // A source read or the LCOV write failed; reported as a coverage
       // failure, never mistaken for a healthy run.

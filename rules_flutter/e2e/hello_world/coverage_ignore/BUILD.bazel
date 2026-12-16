@@ -1,0 +1,67 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary")
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+
+_HOST_COMPATIBLE = select({
+    "@platforms//os:linux": [],
+    "@platforms//os:macos": [],
+    "@platforms//os:windows": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+genrule(
+    name = "generate_freezed",
+    outs = ["lib/ignored_generated.freezed.dart"],
+    cmd = (
+        "printf '// GENERATED CODE - DO NOT MODIFY BY HAND\\n" +
+        "// coverage:ignore-file\\n\\n" +
+        "/// Generated fixture excluded by coverage:ignore-file.\\n" +
+        "int ignoredGeneratedHelper(int n) => n + 10;\\n' > $@"
+    ),
+)
+
+flutter_library(
+    name = "cov_lib",
+    package_name = "coverage_ignore",
+    srcs = [
+        "lib/cov_logic.dart",
+        "lib/ignored_file.dart",
+        ":generate_freezed",
+    ],
+    deps = [
+        "@deps//:flutter",
+    ],
+)
+
+flutter_test(
+    name = "coverage_ignore_test",
+    package_name = "coverage_ignore",
+    size = "small",
+    timeout = "moderate",
+    main = "test/cov_ignore_test.dart",
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        ":cov_lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "coverage_unbalanced_test",
+    package_name = "coverage_ignore",
+    size = "small",
+    timeout = "moderate",
+    main = "test/unbalanced_ignore_test.dart",
+    tags = ["manual"],
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter_test",
+    ],
+)
+
+dart_binary(
+    name = "check_coverage_ignore",
+    main = "bin/check_coverage_ignore.dart",
+    tags = ["manual"],
+    target_compatible_with = _HOST_COMPATIBLE,
+)

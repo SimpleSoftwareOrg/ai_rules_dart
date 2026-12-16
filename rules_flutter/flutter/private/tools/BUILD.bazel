@@ -395,6 +395,7 @@ _UNIT_TESTS = {
     ),
     "web_template_test": ("web_template.dart", []),
     "xtool_pack_test": ("xtool_pack.dart", []),
+    "flutter_test_coverage_test": ("flutter_test_coverage.dart", []),
     "flutter_test_runner_test": (
         "flutter_test_runner.dart",
         [
@@ -477,6 +478,9 @@ _TOOL_SRCS = {
         "xtool_hash.dart",
         "xtool_runner.dart",
         "xtool_stub.dart",
+    ],
+    "flutter_test_coverage.dart": [
+        "test_support.dart",
     ],
     "flutter_test_runner.dart": [
         "bazel_test_protocol.dart",

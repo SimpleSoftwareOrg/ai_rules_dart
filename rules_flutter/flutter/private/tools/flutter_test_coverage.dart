@@ -156,6 +156,13 @@ final class _OpenFailure extends _OpenOutcome {
 /// `libraryFilters`, so only the test's own code is compiled and reported. An
 /// empty list sends no filter and collects every library the VM can see.
 ///
+/// When [checkIgnoredLines] is true (the default), lines and files excluded by
+/// `// coverage:ignore-line`, `// coverage:ignore-start`/`// coverage:ignore-end`,
+/// and `// coverage:ignore-file` are omitted when the source file can be read
+/// via [resolveSource] or a `file:` URI; an unreadable file falls back to
+/// keeping all hits, and an unbalanced ignore directive throws
+/// [FormatException].
+///
 /// When [connection] is provided, waits for its early connect and warm-up
 /// `getVM` (surfacing any captured error), then issues a fresh `getVM` so the
 /// isolate list reflects the finished suite, and closes [connection] on exit.
@@ -163,11 +170,45 @@ Future<String> collectCoverage(
   Uri httpUri,
   List<String> libraries, {
   CoverageConnection? connection,
+  bool checkIgnoredLines = true,
+  SourceFileResolver? resolveSource,
+}) async => (await collectCoverageResult(
+  httpUri,
+  libraries,
+  connection: connection,
+  checkIgnoredLines: checkIgnoredLines,
+  resolveSource: resolveSource,
+)).lcov;
+
+/// A 1-based inclusive range of line numbers excluded by `// coverage:ignore-*`.
+typedef IgnoredLineRange = ({int start, int end});
+
+/// Resolves a VM script URI to a readable source file path on disk, or `null`.
+typedef SourceFileResolver = String? Function(String scriptUri);
+
+/// Outcome of coverage collection: rendered LCOV text and whether the VM
+/// reported any coverable lines before `// coverage:ignore-*` filtering.
+typedef CoverageResult = ({String lcov, bool hadRecords});
+
+/// Like [collectCoverage], also returning whether the VM reported any
+/// coverable lines before ignore filtering so an all-ignored suite is
+/// distinguished from a run that collected no coverage at all.
+Future<CoverageResult> collectCoverageResult(
+  Uri httpUri,
+  List<String> libraries, {
+  CoverageConnection? connection,
+  bool checkIgnoredLines = true,
+  SourceFileResolver? resolveSource,
 }) async {
   if (connection != null) {
     try {
       final _VmServiceRpc rpc = await connection._readyRpc();
-      return await _collectWithRpc(rpc, libraries);
+      return await _collectWithRpc(
+        rpc,
+        libraries,
+        checkIgnoredLines: checkIgnoredLines,
+        resolveSource: resolveSource,
+      );
     } finally {
       await connection.close();
     }
@@ -175,7 +216,12 @@ Future<String> collectCoverage(
   final WebSocket ws = await _connectVmServiceWebSocket(httpUri);
   final rpc = _VmServiceRpc(ws);
   try {
-    return await _collectWithRpc(rpc, libraries);
+    return await _collectWithRpc(
+      rpc,
+      libraries,
+      checkIgnoredLines: checkIgnoredLines,
+      resolveSource: resolveSource,
+    );
   } finally {
     rpc.abort();
     await teardownQuietly(ws.close);
@@ -183,13 +229,17 @@ Future<String> collectCoverage(
   }
 }
 
-Future<String> _collectWithRpc(
+Future<CoverageResult> _collectWithRpc(
   _VmServiceRpc rpc,
-  List<String> libraries,
-) async {
+  List<String> libraries, {
+  required bool checkIgnoredLines,
+  required SourceFileResolver? resolveSource,
+}) async {
   final Map<String, dynamic> vm = await rpc.call('getVM');
   final List<dynamic> isolates = (vm['isolates'] as List?) ?? const [];
   final lines = <String>[];
+  final ignoredCache = <String, List<IgnoredLineRange>?>{};
+  var hadRecords = false;
   for (final iso in isolates) {
     final id = (iso as Map)['id'] as String;
     final Map<String, dynamic> report = await rpc.call('getSourceReport', {
@@ -199,9 +249,17 @@ Future<String> _collectWithRpc(
       'reportLines': true,
       if (libraries.isNotEmpty) 'libraryFilters': libraries,
     });
-    _formatLcov(report, lines);
+    if (_formatLcov(
+      report,
+      lines,
+      checkIgnoredLines: checkIgnoredLines,
+      resolveSource: resolveSource,
+      ignoredLinesCache: ignoredCache,
+    )) {
+      hadRecords = true;
+    }
   }
-  return lines.join('\n');
+  return (lcov: lines.join('\n'), hadRecords: hadRecords);
 }
 
 Future<WebSocket> _connectVmServiceWebSocket(Uri httpUri) {
@@ -308,7 +366,35 @@ class _VmServiceRpc {
   }
 }
 
-void _formatLcov(Map<String, dynamic> report, List<String> lines) {
+/// Formats a single VM `getSourceReport` result into LCOV text, honouring
+/// `// coverage:ignore-*` directives when [checkIgnoredLines] is true.
+///
+/// Public so unit tests can exercise ignore-comment filtering directly against
+/// synthetic source reports without spawning a WebSocket server.
+CoverageResult formatSourceReportLcov(
+  Map<String, dynamic> report, {
+  bool checkIgnoredLines = true,
+  SourceFileResolver? resolveSource,
+  Map<String, List<IgnoredLineRange>?>? ignoredLinesCache,
+}) {
+  final lines = <String>[];
+  final bool hadRecords = _formatLcov(
+    report,
+    lines,
+    checkIgnoredLines: checkIgnoredLines,
+    resolveSource: resolveSource,
+    ignoredLinesCache: ignoredLinesCache,
+  );
+  return (lcov: lines.join('\n'), hadRecords: hadRecords);
+}
+
+bool _formatLcov(
+  Map<String, dynamic> report,
+  List<String> lines, {
+  bool checkIgnoredLines = true,
+  SourceFileResolver? resolveSource,
+  Map<String, List<IgnoredLineRange>?>? ignoredLinesCache,
+}) {
   final List<dynamic> scripts = (report['scripts'] as List?) ?? const [];
   final List<dynamic> ranges = (report['ranges'] as List?) ?? const [];
 
@@ -321,9 +407,217 @@ void _formatLcov(Map<String, dynamic> report, List<String> lines) {
   final perScript = <int, Map<int, int>>{};
   _accumulateLineCoverage(ranges, scriptUris, perScript);
 
+  final Map<String, List<IgnoredLineRange>?> cache =
+      ignoredLinesCache ?? <String, List<IgnoredLineRange>?>{};
+  var hadRecords = false;
   for (final MapEntry<int, Map<int, int>> entry in perScript.entries) {
-    _renderScriptCoverage(scriptUris[entry.key]!, entry.value, lines);
+    if (entry.value.isEmpty) continue;
+    hadRecords = true;
+    final String uri = scriptUris[entry.key]!;
+    Map<int, int> lineHits = entry.value;
+    if (checkIgnoredLines) {
+      final List<IgnoredLineRange>? ignored;
+      if (cache.containsKey(uri)) {
+        ignored = cache[uri];
+      } else {
+        ignored = _ignoredLinesForUri(uri, resolveSource);
+        cache[uri] = ignored;
+      }
+      if (ignored == null) continue;
+      if (ignored.isNotEmpty) {
+        lineHits = <int, int>{
+          for (final MapEntry<int, int> lh in lineHits.entries)
+            if (!isLineIgnored(ignored, lh.key)) lh.key: lh.value,
+        };
+      }
+    }
+    _renderScriptCoverage(uri, lineHits, lines);
   }
+  return hadRecords;
+}
+
+final RegExp _multiLineIgnoreStart = RegExp(
+  r'//\s*coverage:ignore-start[\w\d\s]*$',
+);
+final RegExp _multiLineIgnoreEnd = RegExp(
+  r'//\s*coverage:ignore-end[\w\d\s]*$',
+);
+final RegExp _singleLineIgnore = RegExp(
+  r'//\s*coverage:ignore-line[\w\d\s]*$',
+);
+final RegExp _ignoreFile = RegExp(r'//\s*coverage:ignore-file[\w\d\s]*$');
+
+/// Parses `// coverage:ignore-*` directives in [lines] from [filePath], matching
+/// `package:coverage`'s `getIgnoredLines` semantics.
+///
+/// Returns `null` when `// coverage:ignore-file` appears anywhere in [lines]
+/// (even if `ignore-start`/`ignore-end` is unbalanced). Otherwise returns sorted,
+/// non-overlapping 1-based inclusive line ranges, throwing [FormatException]
+/// if `coverage:ignore-start` / `coverage:ignore-end` directives are unbalanced.
+List<IgnoredLineRange>? parseIgnoredLines(
+  String filePath,
+  List<String> lines,
+) {
+  final ignoredLines = <IgnoredLineRange>[];
+  FormatException? err;
+  var i = 0;
+  while (i < lines.length) {
+    if (lines[i].contains(_ignoreFile)) return null;
+
+    if (lines[i].contains(_multiLineIgnoreEnd)) {
+      err ??= FormatException(
+        'unmatched coverage:ignore-end found at $filePath:${i + 1}',
+      );
+    }
+
+    if (lines[i].contains(_singleLineIgnore)) {
+      ignoredLines.add((start: i + 1, end: i + 1));
+    }
+
+    if (lines[i].contains(_multiLineIgnoreStart)) {
+      final start = i;
+      var isUnmatched = true;
+      ++i;
+      while (i < lines.length) {
+        if (lines[i].contains(_ignoreFile)) return null;
+        if (lines[i].contains(_multiLineIgnoreStart)) {
+          err ??= FormatException(
+            'coverage:ignore-start found at $filePath:${i + 1}'
+            ' before previous coverage:ignore-start ended',
+          );
+          break;
+        }
+        if (lines[i].contains(_multiLineIgnoreEnd)) {
+          ignoredLines.add((start: start + 1, end: i + 1));
+          isUnmatched = false;
+          break;
+        }
+        ++i;
+      }
+      if (isUnmatched) {
+        err ??= FormatException(
+          'coverage:ignore-start found at $filePath:${start + 1}'
+          ' has no matching coverage:ignore-end',
+        );
+      }
+    }
+    ++i;
+  }
+
+  if (err != null) throw err;
+  return ignoredLines;
+}
+
+/// Whether 1-based [line] falls within any sorted range in [ranges].
+bool isLineIgnored(List<IgnoredLineRange> ranges, int line) {
+  if (ranges.isEmpty || ranges[0].start > line) return false;
+  var lo = 0;
+  int hi = ranges.length;
+  while (lo < hi - 1) {
+    final int mid = lo + (hi - lo) ~/ 2;
+    if (ranges[mid].start <= line) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return ranges[lo].end >= line;
+}
+
+/// Resolves [scriptUri] (`package:`, `org-dartlang-app:`, or `file:`) to a
+/// readable source file path via [tryLocate] and [packageRoots], or `null`.
+String? resolveSourcePath(
+  String scriptUri, {
+  required String? workspace,
+  required Map<String, String> packageRoots,
+  required String? Function(String key) tryLocate,
+}) {
+  final Uri? uri = Uri.tryParse(scriptUri);
+  if (uri == null) return null;
+
+  if (uri.scheme == 'file') {
+    return _existingFileUriPath(uri);
+  }
+
+  if (uri.scheme == 'org-dartlang-app') {
+    String rel = uri.path;
+    while (rel.startsWith('/')) {
+      rel = rel.substring(1);
+    }
+    if (rel.isEmpty) return null;
+    final String? key = rel.startsWith('external/')
+        ? rel.substring('external/'.length)
+        : (workspace != null && workspace.isNotEmpty
+              ? '$workspace/$rel'
+              : null);
+    if (key != null) {
+      final String? located = tryLocate(key);
+      if (located != null && File(located).existsSync()) return located;
+    }
+    if (File(rel).existsSync()) return rel;
+    return null;
+  }
+
+  if (uri.scheme == 'package' && uri.pathSegments.length >= 2) {
+    final String pkg = uri.pathSegments.first;
+    final String rest = uri.pathSegments.sublist(1).join('/');
+    final String? libRoot = packageRoots[pkg];
+    if (libRoot == null) return null;
+    final String? key;
+    if (libRoot.startsWith('../')) {
+      key = '${libRoot.substring(3)}/lib/$rest';
+    } else if (workspace != null && workspace.isNotEmpty) {
+      key = libRoot.isEmpty
+          ? '$workspace/lib/$rest'
+          : '$workspace/$libRoot/lib/$rest';
+    } else {
+      key = null;
+    }
+    if (key != null) {
+      final String? located = tryLocate(key);
+      if (located != null && File(located).existsSync()) return located;
+    }
+    final rel = libRoot.isEmpty ? 'lib/$rest' : '$libRoot/lib/$rest';
+    if (File(rel).existsSync()) return rel;
+  }
+  return null;
+}
+
+List<IgnoredLineRange>? _ignoredLinesForUri(
+  String scriptUri,
+  SourceFileResolver? resolveSource,
+) {
+  final String? path = _resolveReadablePath(scriptUri, resolveSource);
+  if (path == null) return const <IgnoredLineRange>[];
+  final List<String> lines;
+  try {
+    lines = File(path).readAsLinesSync();
+  } on FileSystemException {
+    return const <IgnoredLineRange>[];
+  }
+  return parseIgnoredLines(path, lines);
+}
+
+String? _resolveReadablePath(
+  String scriptUri,
+  SourceFileResolver? resolveSource,
+) {
+  final String? resolved = resolveSource?.call(scriptUri);
+  if (resolved != null && File(resolved).existsSync()) return resolved;
+  final Uri? uri = Uri.tryParse(scriptUri);
+  if (uri == null || uri.scheme != 'file') return null;
+  return _existingFileUriPath(uri);
+}
+
+String? _existingFileUriPath(Uri uri) {
+  if (uri.host.isNotEmpty) return null;
+  try {
+    final file = File.fromUri(uri);
+    if (file.existsSync()) return file.path;
+  } on FileSystemException {
+    return null;
+  }
+  return null;
 }
 
 /// Folds a source report's line hits and misses per script across ranges,
