@@ -13,6 +13,22 @@ commands:
       - path: unused_inputs/e/lib/base.dart
         from: 'final int value = 42;'
         to: 'final int value = 43;'
+  # A path of l10n.yaml that leads outside the project is refused, naming the
+  # key: gen-l10n writes there, and the build declares what it writes in the
+  # project's package. `output-localization-file` is relative to `output-dir`
+  # (here `arb-dir`, `lib/l10n`).
+  - name: an l10n.yaml output path outside the project is refused
+    run: bazel build --nobuild //:l10n_test
+    replace_in_files:
+      - path: l10n.yaml
+        from: 'template-arb-file: app_en.arb'
+        to: |-
+          template-arb-file: app_en.arb
+          output-localization-file: ../../../app_localizations.dart
+    expect:
+      non_zero: true
+      output_contains:
+        - 'l10n.yaml: `output-localization-file: ../../../app_localizations.dart` leads outside the project.'
   # Without `pub.project`, the pure-Dart member's test would run outside its
   # package's directory and miss its fixture; the flutter extension fails
   # instead, naming the tag to add. Any build in the workspace says so, the
