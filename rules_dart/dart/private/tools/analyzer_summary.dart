@@ -1414,11 +1414,19 @@ String? layOutSummary(AnalyzerArgs args, String stageDir) {
 /// same context before they are compared; `p.posix.relative` of a `/` path
 /// from a `\` one climbs out of a single segment and names a directory that
 /// does not exist, and every package of the summary then fails to resolve.
+///
+/// When no relative path reaches [root] (on Windows, another drive or root),
+/// `relative` returns it absolute; split and joined, that would read
+/// `D:\/a/...`, which no resolver can follow. The root is then named by its
+/// `file:` URI instead.
 String packageRootUri(String root, String configDir, {p.Context? context}) {
   final p.Context ctx = context ?? p.context;
-  return ctx
-      .split(ctx.relative(ctx.normalize(root), from: ctx.normalize(configDir)))
-      .join('/');
+  final String relative = ctx.relative(
+    ctx.normalize(root),
+    from: ctx.normalize(configDir),
+  );
+  if (ctx.isAbsolute(relative)) return ctx.toUri(relative).toString();
+  return ctx.split(relative).join('/');
 }
 
 /// `mangle_package_dir`: path-hostile characters become `_`.
