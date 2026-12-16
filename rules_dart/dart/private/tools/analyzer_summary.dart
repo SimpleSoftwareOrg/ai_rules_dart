@@ -735,8 +735,10 @@ String? reanchorThroughSymlink(
 /// `--dep-dir` a link to the input directory its `--dep-dir-from` names, and
 /// `--packages` is written from the `--package-record`s (`name`, `lib_root`,
 /// `language_version`, tab-separated, in order): an `--own-root` (`name`, tab,
-/// directory, empty for none) roots an own package, and every other package
-/// is rooted at `_deps/<name>` under the `--summary-root`.
+/// directory, empty for none) roots an own package, and any other package with
+/// staged files or a directory under `_deps/<name>` below `--summary-root`
+/// is rooted there; packages read from `--summary` with nothing staged under
+/// `_deps` are omitted.
 Future<int> _summarize(
   AnalyzerArgs args, {
   required List<String> rawArgs,
@@ -784,7 +786,7 @@ Future<int> _summarize(
     }
   }
   try {
-    final String? error = _layOutSummary(args, stageDir);
+    final String? error = layOutSummary(args, stageDir);
     if (error != null) return _usageError(errSink, error);
     cache.timing?.lap('layout');
     return await _summarizeStaged(
@@ -972,7 +974,7 @@ Future<int?> _summarizeInSessionDir(
   if (links.length != targets.length) return null;
   if (links.length < sessions.minFiles) return null;
   _removeDirectory(dir);
-  final String? error = _layOutSummary(args, dir);
+  final String? error = layOutSummary(args, dir);
   if (error != null) {
     _removeDirectory(dir);
     return null;
@@ -1287,7 +1289,7 @@ void _emptyDirectory(String dir) {
 
 /// Lays out one summarize request's sources and package config (see
 /// [_summarize]). Returns an error message, or null.
-String? _layOutSummary(AnalyzerArgs args, String stageDir) {
+String? layOutSummary(AnalyzerArgs args, String stageDir) {
   _emptyDirectory(stageDir);
   String? linkAll(String linkFlag, String fromFlag) {
     final List<String> links = args.all(linkFlag);
@@ -1316,33 +1318,77 @@ String? _layOutSummary(AnalyzerArgs args, String stageDir) {
       linkAll('dep-dir', 'dep-dir-from');
   if (error != null) return error;
 
+  final ({String? configJson, String? error}) built = buildSummaryPackageConfig(
+    args,
+  );
+  if (built.error != null) return built.error;
+  final String? configJson = built.configJson;
+  if (configJson == null) return null;
+  final file = File(args.single('packages'));
+  file.parent.createSync(recursive: true);
+  file.writeAsStringSync(configJson);
+  return null;
+}
+
+/// Builds the `package_config.json` contents for a `summarize` request from
+/// its `--package-record`, `--own-root`, `--dep-source`, and `--dep-dir`
+/// arguments.
+///
+/// Only packages that are own packages (`--own-root`) or have staged files or
+/// directories under `_deps/<name>` below `--summary-root` are included;
+/// packages read from summaries with nothing staged under `_deps` are omitted.
+({String? configJson, String? error}) buildSummaryPackageConfig(
+  AnalyzerArgs args, {
+  p.Context? context,
+}) {
   final List<String> records = args.all('package-record');
-  if (records.isEmpty) return null;
-  final String config = args.single('packages');
-  final String configDir = p.dirname(p.normalize(config));
+  if (records.isEmpty) return (configJson: null, error: null);
+  final p.Context ctx = context ?? p.context;
+  final String configDir = ctx.dirname(ctx.normalize(args.single('packages')));
   final String summaryRoot = args.single('summary-root');
   final ownRoots = <String, String>{
     for (final String entry in args.all('own-root'))
       entry.split('\t').first: entry.split('\t').last,
   };
+  final String depsDir = ctx.normalize(
+    ctx.absolute(ctx.join(summaryRoot, '_deps')),
+  );
+  final stagedDepDirs = <String>{};
+  for (final String link in [
+    ...args.all('dep-source'),
+    ...args.all('dep-dir'),
+  ]) {
+    final String norm = ctx.normalize(ctx.absolute(link));
+    if (ctx.isWithin(depsDir, norm)) {
+      stagedDepDirs.add(ctx.split(ctx.relative(norm, from: depsDir)).first);
+    }
+  }
   final entries = <String>[];
   for (final record in records) {
     final List<String> f = record.split('\t');
-    if (f.length != 3) return 'bad --package-record `$record`';
+    if (f.length != 3) {
+      return (configJson: null, error: 'bad --package-record `$record`');
+    }
     final String name = f[0];
     final String libRoot = f[1];
     final String languageVersion = f[2];
-    // An own package with no staged files has no root, as before.
-    final String? root = switch (ownRoots[name]) {
-      null => '$summaryRoot/_deps/${_mangle(name)}',
-      '' => null,
-      final String own => own,
-    };
     final String rootUri;
-    if (root != null) {
-      rootUri = packageRootUri(root, configDir);
-    } else if (libRoot.isEmpty) {
-      rootUri = packageRootUri('.', configDir);
+    if (ownRoots.containsKey(name)) {
+      // An own package with no staged files has no root, as before.
+      final String own = ownRoots[name]!;
+      if (own.isNotEmpty) {
+        rootUri = packageRootUri(own, configDir, context: ctx);
+      } else if (libRoot.isEmpty) {
+        rootUri = packageRootUri('.', configDir, context: ctx);
+      } else {
+        continue;
+      }
+    } else if (stagedDepDirs.contains(_mangle(name))) {
+      rootUri = packageRootUri(
+        '$summaryRoot/_deps/${_mangle(name)}',
+        configDir,
+        context: ctx,
+      );
     } else {
       continue;
     }
@@ -1353,13 +1399,12 @@ String? _layOutSummary(AnalyzerArgs args, String stageDir) {
       '    {"name": "$name", "rootUri": "$rootUri", "packageUri": "lib/"$lv}',
     );
   }
-  final file = File(config);
-  file.parent.createSync(recursive: true);
-  file.writeAsStringSync(
-    '{\n  "configVersion": 2,\n  "packages": [\n'
-    '${entries.join(',\n')}\n  ]\n}\n',
+  return (
+    configJson:
+        '{\n  "configVersion": 2,\n  "packages": [\n'
+        '${entries.join(',\n')}\n  ]\n}\n',
+    error: null,
   );
-  return null;
 }
 
 /// The `rootUri` of a `package_config.json` in [configDir] for the package

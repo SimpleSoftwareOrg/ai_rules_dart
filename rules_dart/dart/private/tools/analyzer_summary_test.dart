@@ -17,16 +17,18 @@ import 'package:test/test.dart';
 
 import 'analysis_baseline.dart' show AnalysisBaseline, BaselineException;
 import 'analysis_cache.dart' show AnalysisCache;
-import 'analysis_model.dart' show AnalysisFinding;
+import 'analysis_model.dart' show AnalysisFinding, AnalyzerArgs;
 import 'analyzer_summary.dart'
     show
         BoundedResourceProvider,
         SummaryByteCache,
         SummaryCachingResourceProvider,
         SymlinkResolutionCache,
+        buildSummaryPackageConfig,
         disposeContextCollection,
         disposedContextCollectionsCount,
         inferSummarizeRoot,
+        layOutSummary,
         onContextCollectionDisposed,
         onResolveDirectoryLinks,
         packageRootUri,
@@ -764,6 +766,7 @@ int checkLoud() => loudValue();
 
   _defineSummaryBaselineVerdictTests();
   _defineProjectLintTests(() => tempDir);
+  _defineSummaryPackageConfigTests(() => tempDir);
   _defineSymlinkCacheTests(() => tempDir);
 }
 
@@ -1815,5 +1818,637 @@ void _defineProjectLintTests(Directory Function() currentTemp) {
         expect(out, contains('process_requires_environment'));
       },
     );
+  });
+}
+
+void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
+  Map<String, Object?> parseConfig(String json) =>
+      jsonDecode(json) as Map<String, Object?>;
+
+  List<Map<String, Object?>> packagesOf(Map<String, Object?> config) => [
+    for (final Object? entry in config['packages']! as List<Object?>)
+      entry! as Map<String, Object?>,
+  ];
+
+  group('layOutSummary package_config', () {
+    test(
+      'omits summarized packages and keeps own and staged _deps packages',
+      () {
+        final base = Directory(p.join(currentTemp().path, 'layout_omit'))
+          ..createSync(recursive: true);
+        final appSrc = File(p.join(base.path, 'in', 'app', 'lib', 'app.dart'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('int app() => 1;\n');
+        final rawDepSrc =
+            File(p.join(base.path, 'in', 'raw_dep', 'lib', 'raw.dart'))
+              ..createSync(recursive: true)
+              ..writeAsStringSync('int raw() => 2;\n');
+        final dirDep = Directory(p.join(base.path, 'in', 'dir_dep'))
+          ..createSync(recursive: true);
+        File(p.join(dirDep.path, 'lib', 'd.dart'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('int dirVal() => 3;\n');
+
+        final String stage = p.join(base.path, 'stage');
+        final String summaryRoot = p.join(stage, 'r.summary_root');
+        final String packagesPath = p.join(stage, 'app.package_config.json');
+
+        final args = AnalyzerArgs.parse([
+          '--stage-dir',
+          stage,
+          '--summary-root',
+          summaryRoot,
+          '--packages',
+          packagesPath,
+          '--source',
+          p.join(summaryRoot, 'lib', 'app.dart'),
+          '--stage-from',
+          appSrc.path,
+          '--dep-source',
+          p.join(summaryRoot, '_deps', 'raw_dep', 'lib', 'raw.dart'),
+          '--dep-from',
+          rawDepSrc.path,
+          '--dep-dir',
+          p.join(summaryRoot, '_deps', 'dir_dep'),
+          '--dep-dir-from',
+          dirDep.path,
+          '--own-root',
+          'app\t$summaryRoot',
+          '--package-record',
+          'app\tpkgs/app\t3.13',
+          '--package-record',
+          'raw_dep\tpkgs/raw_dep\t3.12',
+          '--package-record',
+          'dir.dep\tpkgs/dir.dep\t',
+          '--package-record',
+          'sum_ws\tpkgs/sum_ws\t3.13',
+          '--package-record',
+          'sum_pub\t../pub_deps/sum_pub\t3.0',
+          '--package-record',
+          'sum_root\t\t3.0',
+          '--package-record',
+          'empty_dep\tpkgs/empty_dep\t',
+        ]);
+
+        expect(layOutSummary(args, stage), isNull);
+        final List<Map<String, Object?>> packages = packagesOf(
+          parseConfig(File(packagesPath).readAsStringSync()),
+        );
+        expect(packages, [
+          {
+            'name': 'app',
+            'rootUri': 'r.summary_root',
+            'packageUri': 'lib/',
+            'languageVersion': '3.13',
+          },
+          {
+            'name': 'raw_dep',
+            'rootUri': 'r.summary_root/_deps/raw_dep',
+            'packageUri': 'lib/',
+            'languageVersion': '3.12',
+          },
+          {
+            'name': 'dir.dep',
+            'rootUri': 'r.summary_root/_deps/dir_dep',
+            'packageUri': 'lib/',
+          },
+        ]);
+      },
+    );
+
+    test('handles multi-package own roots, empty own roots, empty deps, and own/dep name overlap', () {
+      final base = Directory(p.join(currentTemp().path, 'layout_multi'))
+        ..createSync(recursive: true);
+      final String stage = p.join(base.path, 'stage');
+      final String summaryRoot = p.join(stage, 'r.summary_root');
+      final String packagesPath = p.join(
+        stage,
+        'nested',
+        'multi.package_config.json',
+      );
+
+      final ({String? configJson, String? error}) multi =
+          buildSummaryPackageConfig(
+            AnalyzerArgs.parse([
+              '--summary-root',
+              summaryRoot,
+              '--packages',
+              packagesPath,
+              '--dep-source',
+              p.join(summaryRoot, '_deps', 'own_a', 'lib', 'ignored.dart'),
+              '--own-root',
+              'own_a\t$summaryRoot/_own/own_a',
+              '--own-root',
+              'own_b\t$summaryRoot/_own/own_b',
+              '--own-root',
+              'own_empty_root\t',
+              '--own-root',
+              'own_empty_sub\t',
+              '--package-record',
+              'own_a\tpkgs/a\t3.13',
+              '--package-record',
+              'own_b\t\t',
+              '--package-record',
+              'own_empty_root\t\t3.14',
+              '--package-record',
+              'own_empty_sub\tpkgs/sub\t3.14',
+              '--package-record',
+              'summarized\tpkgs/summarized\t3.13',
+            ]),
+          );
+      expect(multi.error, isNull);
+      expect(packagesOf(parseConfig(multi.configJson!)), [
+        {
+          'name': 'own_a',
+          'rootUri': '../r.summary_root/_own/own_a',
+          'packageUri': 'lib/',
+          'languageVersion': '3.13',
+        },
+        {
+          'name': 'own_b',
+          'rootUri': '../r.summary_root/_own/own_b',
+          'packageUri': 'lib/',
+        },
+        {
+          'name': 'own_empty_root',
+          'rootUri': packageRootUri('.', p.dirname(packagesPath)),
+          'packageUri': 'lib/',
+          'languageVersion': '3.14',
+        },
+      ]);
+
+      final ({String? configJson, String? error}) ownOnly =
+          buildSummaryPackageConfig(
+            AnalyzerArgs.parse([
+              '--summary-root',
+              summaryRoot,
+              '--packages',
+              p.join(stage, 'solo.package_config.json'),
+              '--own-root',
+              'solo\t$summaryRoot',
+              '--package-record',
+              'solo\t\t3.13',
+            ]),
+          );
+      expect(ownOnly.error, isNull);
+      expect(packagesOf(parseConfig(ownOnly.configJson!)), [
+        {
+          'name': 'solo',
+          'rootUri': 'r.summary_root',
+          'packageUri': 'lib/',
+          'languageVersion': '3.13',
+        },
+      ]);
+
+      final ({String? configJson, String? error}) noRecords =
+          buildSummaryPackageConfig(AnalyzerArgs.parse(const []));
+      expect(noRecords.error, isNull);
+      expect(noRecords.configJson, isNull);
+    });
+
+    test(
+      'handles Windows slash and backslash paths for _deps and nested configs',
+      () {
+        final windows = p.Context(
+          style: p.Style.windows,
+          current: r'D:\a\_temp\ob\execroot\_main',
+        );
+        final ({String? configJson, String? error}) built =
+            buildSummaryPackageConfig(
+              AnalyzerArgs.parse([
+                '--summary-root',
+                'bazel-out/x64/bin/lib/t.sstg/r.summary_root',
+                '--packages',
+                windows.normalize(
+                  'bazel-out/x64/bin/lib/t.sstg/nested/t.package_config.json',
+                ),
+                '--dep-source',
+                'bazel-out/x64/bin/lib/t.sstg/r.summary_root/_deps/uncovered/lib/u.dart',
+                '--own-root',
+                'app\tbazel-out/x64/bin/lib/t.sstg/r.summary_root',
+                '--package-record',
+                'app\tlib\t3.13',
+                '--package-record',
+                'uncovered\tpkgs/uncovered\t3.12',
+                '--package-record',
+                'summarized_pub\t../pub_deps/summarized_pub\t3.0',
+              ]),
+              context: windows,
+            );
+        expect(built.error, isNull);
+        expect(packagesOf(parseConfig(built.configJson!)), [
+          {
+            'name': 'app',
+            'rootUri': '../r.summary_root',
+            'packageUri': 'lib/',
+            'languageVersion': '3.13',
+          },
+          {
+            'name': 'uncovered',
+            'rootUri': '../r.summary_root/_deps/uncovered',
+            'packageUri': 'lib/',
+            'languageVersion': '3.12',
+          },
+        ]);
+      },
+    );
+
+    test('summarize produces byte-identical .sum without summarized config entries, '
+        'fallback _deps still resolves, and depend_on_referenced_packages checks pubspec', () async {
+      registerAllLintRules();
+      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+      final base = Directory(p.join(currentTemp().path, 'e2e_summary_cfg'))
+        ..createSync(recursive: true);
+      final sdkSummary = File(p.join(base.path, 'sdk.sum'));
+      final outSink = StringBuffer();
+      final errSink = StringBuffer();
+      expect(
+        await runSingleRequest(
+          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          outSink: outSink,
+          errSink: errSink,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: errSink.toString(),
+      );
+
+      final wsSrc = File(p.join(base.path, 'in', 'ws_dep', 'lib', 'ws.dart'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('int wsValue() => 10;\n');
+      final pubSrc = File(p.join(base.path, 'in', 'pub_dep', 'lib', 'pub.dart'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          'class PubThing {\n  const PubThing(this.v);\n  final int v;\n}\n',
+        );
+      final rawSrc = File(p.join(base.path, 'in', 'raw_dep', 'lib', 'raw.dart'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('int rawValue() => 5;\n');
+      final appSrc = File(p.join(base.path, 'in', 'app', 'lib', 'app.dart'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          "import 'package:ws_dep/ws.dart';\n"
+          "import 'package:pub_dep/pub.dart';\n"
+          "import 'package:raw_dep/raw.dart';\n"
+          "export 'package:pub_dep/pub.dart' show PubThing;\n"
+          'int total() => wsValue() + rawValue() + const PubThing(7).v;\n',
+        );
+
+      Future<Uint8List> summarizeStagedDep(
+        String name,
+        File src,
+        String fileName,
+      ) async {
+        final String stage = p.join(base.path, '${name}_stage');
+        final String sumOut = p.join(base.path, '$name.sum');
+        errSink.clear();
+        final int code = await runSingleRequest(
+          [
+            'summarize',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--stage-dir',
+            stage,
+            '--summary-root',
+            stage,
+            '--packages',
+            p.join(stage, '$name.package_config.json'),
+            '--out',
+            sumOut,
+            '--source',
+            p.join(stage, 'lib', fileName),
+            '--stage-from',
+            src.path,
+            '--uri',
+            'package:$name/$fileName',
+            '--own-root',
+            '$name\t$stage',
+            '--package-record',
+            '$name\tpkgs/$name\t3.13',
+          ],
+          outSink: outSink,
+          errSink: errSink,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        );
+        expect(code, 0, reason: errSink.toString());
+        return File(sumOut).readAsBytesSync();
+      }
+
+      await summarizeStagedDep('ws_dep', wsSrc, 'ws.dart');
+      await summarizeStagedDep('pub_dep', pubSrc, 'pub.dart');
+      final String wsSum = p.join(base.path, 'ws_dep.sum');
+      final String pubSum = p.join(base.path, 'pub_dep.sum');
+
+      // Staged summarize: `ws_dep` and `pub_dep` come from summaries and are
+      // omitted from `app.package_config.json`; `raw_dep` has `--dep-source`
+      // and stays in `_deps/raw_dep`.
+      final String appStage = p.join(base.path, 'app_stage');
+      final String appSumPath = p.join(base.path, 'app.sum');
+      errSink.clear();
+      expect(
+        await runSingleRequest(
+          [
+            'summarize',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--stage-dir',
+            appStage,
+            '--summary-root',
+            appStage,
+            '--packages',
+            p.join(appStage, 'app.package_config.json'),
+            '--out',
+            appSumPath,
+            '--source',
+            p.join(appStage, 'lib', 'app.dart'),
+            '--stage-from',
+            appSrc.path,
+            '--uri',
+            'package:app/app.dart',
+            '--dep-source',
+            p.join(appStage, '_deps', 'raw_dep', 'lib', 'raw.dart'),
+            '--dep-from',
+            rawSrc.path,
+            '--own-root',
+            'app\t$appStage',
+            '--package-record',
+            'app\tpkgs/app\t3.13',
+            '--package-record',
+            'ws_dep\tpkgs/ws_dep\t3.13',
+            '--package-record',
+            'pub_dep\t../pub_deps/pub_dep\t3.0',
+            '--package-record',
+            'raw_dep\tpkgs/raw_dep\t3.13',
+            '--summary',
+            wsSum,
+            '--summary',
+            pubSum,
+          ],
+          outSink: outSink,
+          errSink: errSink,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: errSink.toString(),
+      );
+      final Uint8List prunedSumBytes = File(appSumPath).readAsBytesSync();
+
+      // Compare against a pre-staged summarize request whose package_config
+      // explicitly lists `ws_dep` and `pub_dep` alongside `app` and `raw_dep`.
+      final refDir = Directory(p.join(base.path, 'app_ref'))
+        ..createSync(recursive: true);
+      File(p.join(refDir.path, 'lib', 'app.dart'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(appSrc.readAsStringSync());
+      File(p.join(refDir.path, '_deps', 'raw_dep', 'lib', 'raw.dart'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(rawSrc.readAsStringSync());
+      final refConfig = File(p.join(refDir.path, 'app.package_config.json'))
+        ..writeAsStringSync(
+          jsonEncode({
+            'configVersion': 2,
+            'packages': [
+              {
+                'name': 'app',
+                'rootUri': '.',
+                'packageUri': 'lib/',
+                'languageVersion': '3.13',
+              },
+              {
+                'name': 'ws_dep',
+                'rootUri': '_deps/ws_dep',
+                'packageUri': 'lib/',
+                'languageVersion': '3.13',
+              },
+              {
+                'name': 'pub_dep',
+                'rootUri': '_deps/pub_dep',
+                'packageUri': 'lib/',
+                'languageVersion': '3.0',
+              },
+              {
+                'name': 'raw_dep',
+                'rootUri': '_deps/raw_dep',
+                'packageUri': 'lib/',
+                'languageVersion': '3.13',
+              },
+            ],
+          }),
+        );
+      final String refSumPath = p.join(base.path, 'app_ref.sum');
+      errSink.clear();
+      expect(
+        await runSingleRequest(
+          [
+            'summarize',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--packages',
+            refConfig.path,
+            '--out',
+            refSumPath,
+            '--source',
+            p.join(refDir.path, 'lib', 'app.dart'),
+            '--uri',
+            'package:app/app.dart',
+            '--dep-source',
+            p.join(refDir.path, '_deps', 'raw_dep', 'lib', 'raw.dart'),
+            '--summary',
+            wsSum,
+            '--summary',
+            pubSum,
+          ],
+          outSink: outSink,
+          errSink: errSink,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: errSink.toString(),
+      );
+      expect(prunedSumBytes, File(refSumPath).readAsBytesSync());
+
+      // Fallback mode (no dependency summaries: all dependencies staged via
+      // `--dep-source` under `_deps/`) keeps every staged dependency in the
+      // config and produces an identical `.sum`.
+      final String fallbackStage = p.join(base.path, 'app_fallback');
+      final String fallbackSumPath = p.join(base.path, 'app_fallback.sum');
+      errSink.clear();
+      expect(
+        await runSingleRequest(
+          [
+            'summarize',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--stage-dir',
+            fallbackStage,
+            '--summary-root',
+            fallbackStage,
+            '--packages',
+            p.join(fallbackStage, 'app.package_config.json'),
+            '--out',
+            fallbackSumPath,
+            '--source',
+            p.join(fallbackStage, 'lib', 'app.dart'),
+            '--stage-from',
+            appSrc.path,
+            '--uri',
+            'package:app/app.dart',
+            '--dep-source',
+            p.join(fallbackStage, '_deps', 'ws_dep', 'lib', 'ws.dart'),
+            '--dep-from',
+            wsSrc.path,
+            '--dep-source',
+            p.join(fallbackStage, '_deps', 'pub_dep', 'lib', 'pub.dart'),
+            '--dep-from',
+            pubSrc.path,
+            '--dep-source',
+            p.join(fallbackStage, '_deps', 'raw_dep', 'lib', 'raw.dart'),
+            '--dep-from',
+            rawSrc.path,
+            '--own-root',
+            'app\t$fallbackStage',
+            '--package-record',
+            'app\tpkgs/app\t3.13',
+            '--package-record',
+            'ws_dep\tpkgs/ws_dep\t3.13',
+            '--package-record',
+            'pub_dep\t../pub_deps/pub_dep\t3.0',
+            '--package-record',
+            'raw_dep\tpkgs/raw_dep\t3.13',
+          ],
+          outSink: outSink,
+          errSink: errSink,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: errSink.toString(),
+      );
+      expect(File(fallbackSumPath).readAsBytesSync(), prunedSumBytes);
+
+      // Diagnostic analysis with `depend_on_referenced_packages` enabled:
+      // package_config names ONLY `consumer` (omitting `ws_dep` and
+      // `pub_dep`), while `pubspec.yaml` declares `ws_dep` and `pub_dep`.
+      final proj = Directory(p.join(base.path, 'analyze_proj'))
+        ..createSync(recursive: true);
+      File(p.join(proj.path, 'src', 'analysis_options.yaml'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          'linter:\n'
+          '  rules:\n'
+          '    depend_on_referenced_packages: true\n',
+        );
+      File(p.join(proj.path, 'src', 'pubspec.yaml'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          'name: consumer\n'
+          'environment:\n'
+          '  sdk: "^3.13.0"\n'
+          'dependencies:\n'
+          '  ws_dep: any\n'
+          '  pub_dep: any\n',
+        );
+      File(p.join(proj.path, '.dart_tool', 'package_config.json'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode({
+            'configVersion': 2,
+            'packages': [
+              {
+                'name': 'consumer',
+                'rootUri': '../src',
+                'packageUri': 'lib/',
+                'languageVersion': '3.13',
+              },
+            ],
+          }),
+        );
+      final consumerFile = File(p.join(proj.path, 'src', 'lib', 'main.dart'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          "import 'package:ws_dep/ws.dart';\n"
+          "import 'package:pub_dep/pub.dart';\n"
+          'int run() => wsValue() + const PubThing(2).v;\n',
+        );
+      final stamp = File(p.join(base.path, 'consumer.analyzed'));
+      outSink.clear();
+      errSink.clear();
+      expect(
+        await runSingleRequest(
+          [
+            'analyze',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--project',
+            proj.path,
+            '--stamp',
+            stamp.path,
+            '--fatal-infos',
+            '--summary',
+            wsSum,
+            '--summary',
+            pubSum,
+            '--source',
+            consumerFile.path,
+          ],
+          outSink: outSink,
+          errSink: errSink,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        0,
+        reason: '$outSink\n$errSink',
+      );
+      expect(stamp.existsSync(), isTrue);
+
+      // An import of an undeclared package still triggers both
+      // `depend_on_referenced_packages` and `uri_does_not_exist`.
+      consumerFile.writeAsStringSync(
+        "import 'package:ws_dep/ws.dart';\n"
+        "import 'package:undeclared_pkg/missing.dart';\n"
+        'int run() => wsValue();\n',
+      );
+      stamp.deleteSync();
+      outSink.clear();
+      errSink.clear();
+      expect(
+        await runSingleRequest(
+          [
+            'analyze',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--project',
+            proj.path,
+            '--stamp',
+            stamp.path,
+            '--fatal-infos',
+            '--summary',
+            wsSum,
+            '--summary',
+            pubSum,
+            '--source',
+            consumerFile.path,
+          ],
+          outSink: outSink,
+          errSink: errSink,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+        ),
+        1,
+      );
+      expect(stamp.existsSync(), isFalse);
+      final diagOut = outSink.toString();
+      expect(diagOut, contains('depend_on_referenced_packages'));
+      expect(diagOut, contains('uri_does_not_exist'));
+    });
   });
 }
