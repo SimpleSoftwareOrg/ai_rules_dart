@@ -2,10 +2,14 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("//flutter/private:ios_app.bzl", "flutter_ios_app")
+load("//flutter/tests:apple_bundling.bzl", "fake_application")
 
 visibility(["//flutter/private/apple_model/..."])
 
 _RUNNER = "@rules_flutter//flutter/private/runners/ios:"
+
+# The app's own plist after the version step (`apple_info_plist_version`), before any merge.
+_APP_PLIST = "_app_info_plist_version/Info.plist"
 
 def _on(platform, compilation_mode):
     return {
@@ -34,7 +38,7 @@ def _base_test(device):
         if device:
             asserts.true(env, files[0].path.endswith("_info_plist_device/Info.plist"), "the device base is the merged plist, got " + files[0].path)
         else:
-            asserts.true(env, files[0].path.endswith("flutter/private/runners/ios/Info.plist"), "the simulator base is the app's plist, got " + files[0].path)
+            asserts.true(env, files[0].path.endswith(_APP_PLIST), "the simulator base is the app's versioned plist, got " + files[0].path)
         return analysistest.end(env)
 
     return _impl
@@ -51,7 +55,7 @@ def _device_merge_impl(ctx):
     asserts.equals(env, "add-absent", mode)
     addition = argv[argv.index("--addition") + 1]
     asserts.true(env, addition.endswith("_DeviceCapabilities.plist"), "the addition is the one-key plist, got " + addition)
-    asserts.true(env, argv[argv.index("--base") + 1].endswith("flutter/private/runners/ios/Info.plist"), "the base is the app's plist")
+    asserts.true(env, argv[argv.index("--base") + 1].endswith(_APP_PLIST), "the base is the app's versioned plist, got " + argv[argv.index("--base") + 1])
     return analysistest.end(env)
 
 def _dev_merge_test(device):
@@ -62,7 +66,7 @@ def _dev_merge_test(device):
         if device:
             asserts.true(env, base.endswith("_info_plist_device/Info.plist"), "a debug device build merges the VM service keys into the device base, got " + base)
         else:
-            asserts.true(env, base.endswith("flutter/private/runners/ios/Info.plist"), "a simulator build merges them into the app's plist, got " + base)
+            asserts.true(env, base.endswith(_APP_PLIST), "a simulator build merges them into the app's versioned plist, got " + base)
         asserts.equals(env, "supplement", argv[argv.index("--mode") + 1])
         return analysistest.end(env)
 
@@ -90,9 +94,17 @@ def device_capabilities_test_suite(name):
       name: The suite's name; the fixture and every test derive from it.
     """
     app = name + "_app"
+
+    # The app takes its version from its application, so the fixture needs one. A fake application
+    # has no version file, so the app gets the default version 1.0.
+    fake_application(
+        name = app + "_application",
+        debug = True,
+        tags = ["manual"],
+    )
     flutter_ios_app(
         name = app,
-        application = ":unused",
+        application = ":" + app + "_application",
         bundle_id = "dev.rdf.capabilities",
         srcs = [_RUNNER + "AppDelegate.swift", _RUNNER + "SceneDelegate.swift"],
         info_plist = _RUNNER + "Info.plist",

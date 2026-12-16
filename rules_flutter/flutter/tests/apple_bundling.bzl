@@ -16,7 +16,7 @@ load("@rules_swift//swift:swift.bzl", "SwiftInfo")
 load("//flutter:macos.bzl", "flutter_apple_plugin_library", "flutter_apple_plugin_objc_library")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterApplicationInfo")
 
-visibility(["//flutter/tests/...", "//tests/rules_testing:__pkg__"])
+visibility(["//flutter/private/apple_model/tests/...", "//flutter/tests/...", "//tests/rules_testing:__pkg__"])
 
 def _write_fake_macho(ctx, out_file, install_name):
     if ctx.attr.fat_macho:
