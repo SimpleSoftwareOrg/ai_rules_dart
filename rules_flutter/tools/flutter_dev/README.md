@@ -31,15 +31,19 @@ there. Its own options:
    `flutter_dev_files` aspect, which brings the application's package config and every generated
    Dart source onto disk. The outputs come from the build event file.
 2. Write `.dart_tool/package_config.json` and `.dart_tool/package_graph.json`. Every package root
-   is a `file:` URI: workspace packages are the source tree itself, external ones are Bazel's
-   repositories, and `sky_engine` comes from the stock SDK. The stock tool, the analyzer and the
+   is a `file:` URI: workspace packages are the source tree itself, external ones without
+   generated sources are Bazel's repositories, external ones with generated Dart sources point to
+   synthesized package directories under `.dart_tool/flutter_dev/packages/<package>/`, and
+   `sky_engine` comes from the stock SDK. The stock tool, the analyzer and the
    debugger read these. Like `pub get`'s, the config also holds the `dev_dependencies` of
    `pubspec.yaml` and what they depend on (`flutter_test`, `flutter_lints`), which no application
    depends on: the first run builds them from the pub hub the app's `flutter` comes from (their
    package roots only, nothing compiled) and remembers them until the list changes.
-3. Link each generated Dart source (gen-l10n output, builder output) at its source path, where the
-   stock generator would write it, pointing at the output Bazel writes in the top-level
-   configuration. Exclude those paths from your BUILD globs and `.gitignore` them.
+3. Link each generated Dart source (gen-l10n output, builder output) pointing at the output Bazel
+   writes in the top-level configuration: workspace sources are linked at their source path (where
+   the stock generator would write them; exclude those paths from your BUILD globs and `.gitignore`
+   them), and external-package sources are linked beside the repository's checked-in files inside
+   `.dart_tool/flutter_dev/packages/<package>/` so Bazel's `external/` tree is never written to.
 4. Hand over: `flutter run --no-pub --use-application-binary <the build> ...` or
    `flutter attach ...`. On the web, `flutter run -d chrome` compiles and serves the sources
    itself; Bazel's web output is not used. With a `flutter_web_app` or `flutter_web_bundle`

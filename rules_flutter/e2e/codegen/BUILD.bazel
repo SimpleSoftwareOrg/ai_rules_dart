@@ -578,3 +578,82 @@ dart_test(
         "@rules_dart//dart/runfiles",
     ],
 )
+
+# Exercises: external Bazel module packages (at repo root and nested subdir)
+# with generated Dart sources, through flutter_test, flutter_application,
+# flutter_web_bundle, and flutter_dev_files.
+flutter_application(
+    name = "ext_gen_app",
+    package_name = "codegen_e2e",
+    main = "lib/ext_gen_main.dart",
+    tags = ["manual"],
+    deps = [
+        "@deps//:flutter",
+        "@ext_gen_pkg//:ext_gen_root",
+        "@ext_gen_pkg//sub_pkg:ext_gen_sub",
+    ],
+)
+
+flutter_web_bundle(
+    name = "ext_gen_web_app",
+    package_name = "codegen_e2e",
+    compiler = "dart2js",
+    main = "lib/ext_gen_main.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = [
+        "web/index.html",
+        "web/manifest.json",
+    ],
+    renderer = "canvaskit",
+    deps = [
+        "@deps//:flutter",
+        "@ext_gen_pkg//:ext_gen_root",
+        "@ext_gen_pkg//sub_pkg:ext_gen_sub",
+    ],
+)
+
+dev_files_probe(
+    name = "ext_gen_app_dev_files",
+    dep = ":ext_gen_app",
+    include_seed = True,
+    tags = ["manual"],
+)
+
+dev_files_probe(
+    name = "ext_gen_web_dev_files",
+    dep = ":ext_gen_web_app",
+    tags = ["manual"],
+)
+
+flutter_test(
+    name = "ext_gen_lib_test",
+    package_name = "codegen_e2e",
+    size = "medium",
+    main = "test/ext_gen_lib_test.dart",
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@ext_gen_pkg//:ext_gen_root",
+        "@ext_gen_pkg//sub_pkg:ext_gen_sub",
+    ],
+)
+
+dart_test(
+    name = "ext_gen_dev_test",
+    size = "small",
+    data = [
+        "pubspec.yaml",
+        ":ext_gen_app_dev_files",
+        ":ext_gen_web_dev_files",
+    ],
+    env = {
+        "APP_DEV_FILES": "$(rlocationpaths :ext_gen_app_dev_files)",
+        "WEB_DEV_FILES": "$(rlocationpaths :ext_gen_web_dev_files)",
+    },
+    main = "test/ext_gen_dev_test.dart",
+    deps = [
+        "@deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
+)

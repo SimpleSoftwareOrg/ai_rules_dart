@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/build_events.dart';
 import 'package:test/test.dart';
 
@@ -115,5 +117,76 @@ void main() {
     expect(normalizeLabel('@@//:a'), '//:a');
     expect(normalizeLabel('@//p:a'), '//p:a');
     expect(normalizeLabel('@@ext+//p:a'), '@@ext+//p:a');
+  });
+
+  test('generatedSources reads external sources and package metadata across configurations', () {
+    final Directory tmp = Directory.systemTemp.createTempSync('gen_srcs_test');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+    File('${tmp.path}/$st/ext_lib.flutter_stock_dev_generated.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'sources': <String, Object?>{
+            'external/ext_mod+/sub/pkg/lib/gen.dart': '@@ext_mod+//sub/pkg:gen',
+            '../ext_root+/lib/root_gen.dart': '@@ext_root+//:gen',
+          },
+          'packages': <String, Object?>{
+            'external/ext_mod+/sub/pkg/lib/gen.dart': <String, Object?>{
+              'name': 'ext_sub',
+              'root': 'external/ext_mod+/sub/pkg/',
+            },
+            '../ext_root+/lib/root_gen.dart': <String, Object?>{
+              'name': 'ext_root',
+              'root': '../ext_root+',
+            },
+          },
+        }),
+      );
+    File('${tmp.path}/$st/local.flutter_stock_dev_generated.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'sources': <String, Object?>{'lib/local_gen.dart': '@@//:gen'},
+        }),
+      );
+
+    final outputs = BuildOutputs(
+      tmp.path,
+      <String, Map<String, List<String>>>{
+        '//:app': <String, List<String>>{
+          generatedGroup: <String>[
+            '$st/ext_lib.flutter_stock_dev_generated.json',
+            '$st/local.flutter_stock_dev_generated.json',
+            '$st/external/ext_mod+/sub/pkg/lib/gen.dart',
+            '$st/external/ext_root+/lib/root_gen.dart',
+            '$st/lib/local_gen.dart',
+          ],
+        },
+      },
+    );
+
+    final ({List<GeneratedSource> sources, Set<String> stockGenerators}) got =
+        generatedSources(outputs, '//:app');
+    expect(got.sources, hasLength(3));
+
+    final GeneratedSource sub = got.sources[0];
+    expect(sub.path, 'external/ext_mod+/sub/pkg/lib/gen.dart');
+    expect(sub.generator, '@@ext_mod+//sub/pkg:gen');
+    expect(sub.packageName, 'ext_sub');
+    expect(sub.packageRoot, 'external/ext_mod+/sub/pkg');
+    expect(sub.isExternal, isTrue);
+
+    final GeneratedSource root = got.sources[1];
+    expect(root.path, 'external/ext_root+/lib/root_gen.dart');
+    expect(root.generator, '@@ext_root+//:gen');
+    expect(root.packageName, 'ext_root');
+    expect(root.packageRoot, 'external/ext_root+');
+    expect(root.isExternal, isTrue);
+
+    final GeneratedSource local = got.sources[2];
+    expect(local.path, 'lib/local_gen.dart');
+    expect(local.packageName, isNull);
+    expect(local.isExternal, isFalse);
   });
 }

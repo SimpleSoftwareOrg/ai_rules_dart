@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/build_events.dart';
 import 'package:flutter_dev/src/options.dart';
+import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 const String _appScheme = 'org-dartlang-app:///';
@@ -19,23 +20,32 @@ const String _appScheme = 'org-dartlang-app:///';
 /// Bazel's roots are `org-dartlang-app:///<path>` with `<path>` relative to the execution root:
 /// `external/<repo>/...` for an external repository (under [outputBase]) and a workspace path
 /// otherwise. Workspace packages therefore point at the source tree itself, so an edit is what
-/// the stock tool compiles.
+/// the stock tool compiles. Packages named in [packageRoots] (e.g. external packages with
+/// generated sources synthesized under `.dart_tool/flutter_dev/packages/`) point at those
+/// directory paths instead.
 Map<String, Object?> idePackageConfig(
   Map<String, Object?> bazelConfig, {
   required String workspace,
   required String outputBase,
   required String flutterRoot,
+  Map<String, String> packageRoots = const <String, String>{},
 }) {
   final config = Map<String, Object?>.of(bazelConfig);
   final packages = <Map<String, Object?>>[
-    for (final p in (config['packages']! as List<Object?>))
-      Map<String, Object?>.of(p! as Map<String, Object?>),
+    for (final pkg in (config['packages']! as List<Object?>))
+      Map<String, Object?>.of(pkg! as Map<String, Object?>),
   ];
-  for (final p in packages) {
-    final root = p['rootUri']! as String;
+  for (final pkg in packages) {
+    final name = pkg['name']! as String;
+    final String? override = packageRoots[name];
+    if (override != null) {
+      pkg['rootUri'] = Uri.directory(override).toString();
+      continue;
+    }
+    final root = pkg['rootUri']! as String;
     if (!root.startsWith(_appScheme)) continue;
     final String rel = root.substring(_appScheme.length);
-    p['rootUri'] = Uri.directory(
+    pkg['rootUri'] = Uri.directory(
       rel.startsWith('external/') ? '$outputBase/$rel' : _join(workspace, rel),
     ).toString();
   }
@@ -202,7 +212,9 @@ class State {
     this.generators,
     this.links, [
     Map<String, Object?>? devPackages,
-  ]) : devPackages = devPackages ?? <String, Object?>{};
+    List<String>? packages,
+  ]) : devPackages = devPackages ?? <String, Object?>{},
+       packages = packages ?? <String>[];
 
   /// Reads the state of the project in [projectDir], or an empty one.
   factory State.load(String projectDir) {
@@ -210,6 +222,7 @@ class State {
     var generators = <String, List<String>>{};
     var links = <String>[];
     var devPackages = <String, Object?>{};
+    var packages = <String>[];
     if (file.existsSync()) {
       try {
         final json =
@@ -226,11 +239,13 @@ class State {
         devPackages =
             (json['devPackages'] as Map<String, Object?>?) ??
             <String, Object?>{};
+        packages = ((json['packages'] as List<Object?>?) ?? const <Object?>[])
+            .cast<String>();
       } on FormatException {
         // A damaged state only costs one more build.
       }
     }
-    return State(file, generators, links, devPackages);
+    return State(file, generators, links, devPackages, packages);
   }
 
   /// Where it is kept.
@@ -247,22 +262,28 @@ class State {
   /// entries (`packages`), so the next run need not build them again.
   final Map<String, Object?> devPackages;
 
+  /// The external package directories synthesized under `.dart_tool/flutter_dev/packages/`, so
+  /// stale ones are removed when their generated sources disappear.
+  List<String> packages;
+
   /// Writes it back.
   void save() => writeIfChanged(
     file.path,
     const JsonEncoder.withIndent('  ').convert(<String, Object?>{
       'generators': generators,
       'links': links,
+      if (packages.isNotEmpty) 'packages': packages,
       'devPackages': devPackages,
     }),
   );
 }
 
-/// Links each generated source at its workspace path, pointing at [targetOf] its path. Sources
-/// whose generator the stock tool runs itself ([skip]) are not linked, and a link of ours there is
-/// removed so the stock tool can write the file. Links made last time that are no longer wanted
-/// are removed. A regular file in the way is replaced only when its bytes equal the output;
-/// otherwise the user has to decide.
+/// Links each main-repository generated source at its workspace path, pointing at [targetOf] its
+/// path. Sources whose generator the stock tool runs itself ([skip]) are not linked, and a link of
+/// ours there is removed so the stock tool can write the file. Links made last time that are no
+/// longer wanted are removed. A regular file in the way is replaced only when its bytes equal the
+/// output; otherwise the user has to decide. External generated sources are ignored here (handled
+/// by [linkExternalPackages]).
 void linkGeneratedSources({
   required String workspace,
   required List<GeneratedSource> sources,
@@ -272,6 +293,7 @@ void linkGeneratedSources({
 }) {
   final wanted = <String>[];
   for (final s in sources) {
+    if (s.isExternal) continue;
     final link = Link(_join(workspace, s.path));
     if (skip.contains(s.generator)) {
       if (state.links.contains(s.path) && link.existsSync()) link.deleteSync();
@@ -300,6 +322,289 @@ void linkGeneratedSources({
     if (link.existsSync()) link.deleteSync();
   }
   state.links = wanted;
+}
+
+/// Synthesizes `.dart_tool/flutter_dev/packages/<name>/` for every external package that has
+/// generated Dart sources, combining the external repository's checked-in files (under
+/// [outputBase]) with the generated outputs ([targetOf]).
+///
+/// Nothing inside `<outputBase>/external/` is written or modified. External packages without
+/// generated sources are untouched and continue to point directly at `<outputBase>/external/...`.
+/// Returns a map from package name to its synthesized directory path for [idePackageConfig].
+Map<String, String> linkExternalPackages({
+  required String projectDir,
+  required String outputBase,
+  required Map<String, Object?> bazelConfig,
+  required List<GeneratedSource> sources,
+  required String Function(GeneratedSource) targetOf,
+  required State state,
+}) {
+  final externalConfigPackages = <({String name, String root})>[
+    for (final entry in (bazelConfig['packages']! as List<Object?>))
+      for (final pkg in <Map<String, Object?>>[entry! as Map<String, Object?>])
+        if ((pkg['rootUri']! as String).startsWith('${_appScheme}external/'))
+          (
+            name: pkg['name']! as String,
+            root: _stripTrailingSlash(
+              (pkg['rootUri']! as String).substring(_appScheme.length),
+            ),
+          ),
+  ]..sort((a, b) => b.root.length.compareTo(a.root.length));
+
+  final byPackage =
+      <String, ({String root, Map<String, String> generatedFiles})>{};
+  for (final s in sources) {
+    if (!s.isExternal) continue;
+    final ({String name, String root})? owner = _resolveExternalPackage(
+      s,
+      externalConfigPackages,
+    );
+    if (owner == null || !_isValidPackageName(owner.name)) continue;
+    final String rel = s.path.substring(owner.root.length + 1);
+    final ({String root, Map<String, String> generatedFiles}) group = byPackage
+        .putIfAbsent(
+          owner.name,
+          () => (root: owner.root, generatedFiles: <String, String>{}),
+        );
+    group.generatedFiles[rel] = targetOf(s);
+  }
+
+  final packagesRoot = '$projectDir/.dart_tool/flutter_dev/packages';
+  final overrides = <String, String>{};
+  for (final MapEntry<
+        String,
+        ({String root, Map<String, String> generatedFiles})
+      >
+      entry
+      in byPackage.entries) {
+    final String pkgName = entry.key;
+    final pkgDir = '$packagesRoot/$pkgName';
+    synthesizePackageDir(
+      packageDir: pkgDir,
+      sourceDir: '$outputBase/${entry.value.root}',
+      generatedFiles: entry.value.generatedFiles,
+    );
+    overrides[pkgName] = pkgDir;
+  }
+
+  for (final String old in state.packages) {
+    if (overrides.containsKey(old) || !_isValidPackageName(old)) continue;
+    _deleteEntity('$packagesRoot/$old');
+  }
+  final rootDir = Directory(packagesRoot);
+  if (FileSystemEntity.typeSync(packagesRoot, followLinks: false) ==
+      FileSystemEntityType.directory) {
+    for (final FileSystemEntity existing in rootDir.listSync(
+      followLinks: false,
+    )) {
+      final String name = p.basename(existing.path);
+      if (!overrides.containsKey(name)) {
+        _deleteEntity(existing.path);
+      }
+    }
+    if (overrides.isEmpty) {
+      _deleteEntity(packagesRoot);
+    }
+  }
+  state.packages = overrides.keys.toList()..sort();
+  return overrides;
+}
+
+/// Synthesizes a package directory at [packageDir] combining checked-in entries from [sourceDir]
+/// (when present) with [generatedFiles] (each mapping a package-relative POSIX path such as
+/// `lib/gen.dart` to an absolute generated file path).
+///
+/// Nothing inside [sourceDir] is modified. Existing links in [packageDir] whose target already
+/// matches are preserved so watchers stay quiet; stale entries are removed.
+void synthesizePackageDir({
+  required String packageDir,
+  required String? sourceDir,
+  required Map<String, String> generatedFiles,
+}) {
+  final normalized = <String, String>{};
+  final ancestors = <String>{''};
+  for (final MapEntry<String, String> entry in generatedFiles.entries) {
+    final String rel = _normalizeRelPath(entry.key);
+    if (rel.isEmpty) continue;
+    normalized[rel] = entry.value;
+    final List<String> parts = rel.split('/');
+    for (var i = 1; i < parts.length; i++) {
+      ancestors.add(parts.sublist(0, i).join('/'));
+    }
+  }
+  _reconcilePackageDir(
+    destDir: packageDir,
+    sourceDir: sourceDir,
+    relPrefix: '',
+    generatedFiles: normalized,
+    ancestors: ancestors,
+  );
+}
+
+void _reconcilePackageDir({
+  required String destDir,
+  required String? sourceDir,
+  required String relPrefix,
+  required Map<String, String> generatedFiles,
+  required Set<String> ancestors,
+}) {
+  final FileSystemEntityType destType = FileSystemEntity.typeSync(
+    destDir,
+    followLinks: false,
+  );
+  if (destType != FileSystemEntityType.notFound &&
+      destType != FileSystemEntityType.directory) {
+    _deleteEntity(destDir);
+  }
+  Directory(destDir).createSync(recursive: true);
+
+  final desired = <String, _PackageDirEntry>{};
+  if (sourceDir != null && FileSystemEntity.isDirectorySync(sourceDir)) {
+    for (final FileSystemEntity entity in Directory(
+      sourceDir,
+    ).listSync(followLinks: false)) {
+      final String name = p.basename(entity.path);
+      final relChild = relPrefix.isEmpty ? name : '$relPrefix/$name';
+      if (generatedFiles.containsKey(relChild)) continue;
+      if (ancestors.contains(relChild)) {
+        desired[name] = _SubdirEntry(
+          FileSystemEntity.isDirectorySync(entity.path) ? entity.path : null,
+        );
+      } else {
+        desired[name] = _LinkEntry(entity.path);
+      }
+    }
+  }
+
+  for (final ancestor in ancestors) {
+    if (ancestor.isEmpty || _parentRel(ancestor) != relPrefix) continue;
+    final String name = ancestor.split('/').last;
+    desired.putIfAbsent(name, () => const _SubdirEntry(null));
+  }
+
+  for (final MapEntry<String, String> entry in generatedFiles.entries) {
+    if (_parentRel(entry.key) != relPrefix) continue;
+    final String name = entry.key.split('/').last;
+    desired[name] = _LinkEntry(entry.value);
+  }
+
+  for (final FileSystemEntity existing in Directory(
+    destDir,
+  ).listSync(followLinks: false)) {
+    final String name = p.basename(existing.path);
+    if (!desired.containsKey(name)) {
+      _deleteEntity(existing.path);
+    }
+  }
+
+  for (final MapEntry<String, _PackageDirEntry> entry in desired.entries) {
+    final childPath = '$destDir/${entry.key}';
+    final String relChild = relPrefix.isEmpty
+        ? entry.key
+        : '$relPrefix/${entry.key}';
+    switch (entry.value) {
+      case _SubdirEntry(:final String? sourceDir):
+        _reconcilePackageDir(
+          destDir: childPath,
+          sourceDir: sourceDir,
+          relPrefix: relChild,
+          generatedFiles: generatedFiles,
+          ancestors: ancestors,
+        );
+      case _LinkEntry(:final String target):
+        final FileSystemEntityType type = FileSystemEntity.typeSync(
+          childPath,
+          followLinks: false,
+        );
+        if (type == FileSystemEntityType.link) {
+          if (Link(childPath).targetSync() == target) continue;
+          Link(childPath).deleteSync();
+        } else if (type != FileSystemEntityType.notFound) {
+          _deleteEntity(childPath);
+        }
+        Link(childPath).createSync(target);
+    }
+  }
+}
+
+sealed class _PackageDirEntry {
+  const _PackageDirEntry();
+}
+
+final class _SubdirEntry extends _PackageDirEntry {
+  const _SubdirEntry(this.sourceDir);
+
+  final String? sourceDir;
+}
+
+final class _LinkEntry extends _PackageDirEntry {
+  const _LinkEntry(this.target);
+
+  final String target;
+}
+
+({String name, String root})? _resolveExternalPackage(
+  GeneratedSource s,
+  List<({String name, String root})> externalConfigPackages,
+) {
+  if (s.packageName != null &&
+      s.packageName!.isNotEmpty &&
+      s.packageRoot != null &&
+      s.packageRoot!.isNotEmpty) {
+    final String root = _stripTrailingSlash(s.packageRoot!);
+    if (s.path.startsWith('$root/')) {
+      return (name: s.packageName!, root: root);
+    }
+  }
+  for (final pkg in externalConfigPackages) {
+    if (s.path.startsWith('${pkg.root}/')) {
+      return pkg;
+    }
+  }
+  return null;
+}
+
+bool _isValidPackageName(String name) =>
+    name.isNotEmpty &&
+    name != '.' &&
+    name != '..' &&
+    !name.contains('/') &&
+    !name.contains(r'\');
+
+String _stripTrailingSlash(String path) =>
+    path.endsWith('/') ? path.substring(0, path.length - 1) : path;
+
+String _normalizeRelPath(String path) {
+  final parts = <String>[
+    for (final String part in path.replaceAll(r'\', '/').split('/'))
+      if (part.isNotEmpty && part != '.') part,
+  ];
+  if (parts.any((String part) => part == '..')) return '';
+  return parts.join('/');
+}
+
+String _parentRel(String rel) {
+  final int slash = rel.lastIndexOf('/');
+  return slash < 0 ? '' : rel.substring(0, slash);
+}
+
+void _deleteEntity(String path) {
+  final FileSystemEntityType type = FileSystemEntity.typeSync(
+    path,
+    followLinks: false,
+  );
+  switch (type) {
+    case FileSystemEntityType.notFound:
+      return;
+    case FileSystemEntityType.link:
+      Link(path).deleteSync();
+    case FileSystemEntityType.directory:
+      Directory(path).deleteSync(recursive: true);
+    case FileSystemEntityType.file:
+    case FileSystemEntityType.unixDomainSock:
+    case FileSystemEntityType.pipe:
+      File(path).deleteSync();
+  }
 }
 
 bool _sameBytes(File a, File b) {

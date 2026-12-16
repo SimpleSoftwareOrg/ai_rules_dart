@@ -173,6 +173,15 @@ bzl_library(
 )
 
 bzl_library(
+    name = "dev_files",
+    srcs = ["dev_files.bzl"],
+    visibility = [
+        "//docs:__subpackages__",
+        "//flutter:__subpackages__",
+    ],
+)
+
+bzl_library(
     name = "download",
     srcs = ["download.bzl"],
     visibility = ["//visibility:public"],

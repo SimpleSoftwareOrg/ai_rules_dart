@@ -128,6 +128,8 @@ void main() {
           'app': 'org-dartlang-app:///',
           'flutter': 'org-dartlang-app:///external/hub__flutter',
           'inner': 'org-dartlang-app:///external/hub__flutter/inner/',
+          'ext_root': 'org-dartlang-app:///external/ext_root+',
+          'ext_sub': 'org-dartlang-app:///external/ext_root+/sub/pkg',
           'sky_engine': 'file:///sdk/sky_engine/',
           'gone': 'org-dartlang-app:///external/gone/',
         }),
@@ -135,6 +137,8 @@ void main() {
           'app': 'file:///ws/',
           'flutter': 'file:///ob/external/hub__flutter',
           'inner': 'file:///elsewhere/inner/',
+          'ext_root': 'file:///ws/.dart_tool/flutter_dev/packages/ext_root/',
+          'ext_sub': 'file:///ws/.dart_tool/flutter_dev/packages/ext_sub/',
           'sky_engine': 'file:///sdk/sky_engine/',
         }),
       );
@@ -149,6 +153,14 @@ void main() {
       expect(
         map('org-dartlang-app:///external/hub__flutter/inner/lib/a.dart'),
         'file:///elsewhere/inner/lib/a.dart',
+      );
+      expect(
+        map('org-dartlang-app:///external/ext_root+/lib/gen.dart'),
+        'file:///ws/.dart_tool/flutter_dev/packages/ext_root/lib/gen.dart',
+      );
+      expect(
+        map('org-dartlang-app:///external/ext_root+/sub/pkg/lib/sub_gen.dart'),
+        'file:///ws/.dart_tool/flutter_dev/packages/ext_sub/lib/sub_gen.dart',
       );
       // A package the stock config lacks falls to the root around it: no file, so no text.
       expect(
@@ -288,6 +300,57 @@ void main() {
         ),
       );
       expect(write(k).stats, isNotNull, reason: 'another kernel');
+    });
+
+    test('remaps synthesized external package URIs and reads through symlinks by mtime', () {
+      final DateTime before = start.subtract(const Duration(minutes: 1));
+      final extChecked =
+          File('$ws/ob/external/ext_mod+/sub/pkg/lib/checked.dart')
+            ..createSync(recursive: true)
+            ..writeAsStringSync('// checked\n')
+            ..setLastModifiedSync(before);
+      final extGen =
+          File(
+              '$ws/ob/execroot/_main/bazel-out/k8-dbg/bin/external/ext_mod+/sub/pkg/lib/gen.dart',
+            )
+            ..createSync(recursive: true)
+            ..writeAsStringSync('// gen\n')
+            ..setLastModifiedSync(DateTime.now());
+
+      final pkgDir = '$ws/app/.dart_tool/flutter_dev/packages/ext_pkg';
+      Link('$pkgDir/lib/checked.dart').createSync(
+        extChecked.path,
+        recursive: true,
+      );
+      Link('$pkgDir/lib/gen.dart').createSync(extGen.path, recursive: true);
+
+      bazel = _config(<String, String>{
+        'app': 'org-dartlang-app:///',
+        'flutter': 'org-dartlang-app:///external/hub__flutter/',
+        'ext_pkg': 'org-dartlang-app:///external/ext_mod+/sub/pkg',
+      });
+      stock = _config(<String, String>{
+        'app': Uri.directory('$ws/app').toString(),
+        'flutter': Uri.directory(flutter).toString(),
+        'ext_pkg': Uri.directory(pkgDir).toString(),
+      });
+
+      final SeedKernel k = kernel(<Source>[
+        Source(
+          'org-dartlang-app:///external/ext_mod+/sub/pkg/lib/checked.dart',
+        ),
+        Source('org-dartlang-app:///external/ext_mod+/sub/pkg/lib/gen.dart'),
+      ]);
+      final ({String path, Object? stats}) seed = write(k);
+      final Component got = readComponent(File(seed.path).readAsBytesSync());
+      expect(
+        <String, String>{for (final s in got.sources) s.uri: s.text},
+        <String, String>{
+          'file://$pkgDir/lib/checked.dart': '// checked\n',
+          'file://$pkgDir/lib/gen.dart': '',
+        },
+      );
+      expect(seed.stats.toString(), contains('sources=1'));
     });
   });
 }

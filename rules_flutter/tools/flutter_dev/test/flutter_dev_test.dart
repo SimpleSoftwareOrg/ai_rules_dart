@@ -1273,6 +1273,358 @@ esac
       );
     });
   });
+
+  group('external packages with generated Dart sources', () {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+    const top = 'bazel-out/k8-dbg/bin';
+
+    test('synthesizes external package dir, remaps seed.dill, and cleans up when reverted', () async {
+      final ob = '${tmp.path}/ob';
+      _write(
+        '$ob/external/ext_mod+/sub/pkg/lib/ext_pkg.dart',
+        "part 'gen.dart';\n",
+      );
+      File(
+        '$ob/external/ext_mod+/sub/pkg/lib/ext_pkg.dart',
+      ).setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 1)));
+      _write('$ob/external/plain_mod+/lib/plain.dart', 'const p = 1;\n');
+      _write(
+        '$execRoot/$st/external/ext_mod+/sub/pkg/lib/gen.dart',
+        "part of 'ext_pkg.dart'; // st\n",
+      );
+      _write(
+        '$execRoot/$top/external/ext_mod+/sub/pkg/lib/gen.dart',
+        "part of 'ext_pkg.dart'; // top\n",
+      );
+
+      _write(
+        '$execRoot/$st/app_flutter.package_config.json',
+        jsonEncode(<String, Object?>{
+          'configVersion': 2,
+          'packages': <Object?>[
+            <String, Object?>{
+              'name': 'flutter',
+              'rootUri': 'org-dartlang-app:///external/hub__flutter',
+              'packageUri': 'lib/',
+            },
+            <String, Object?>{
+              'name': 'counter',
+              'rootUri': 'org-dartlang-app:///',
+              'packageUri': 'lib/',
+            },
+            <String, Object?>{
+              'name': 'ext_pkg',
+              'rootUri': 'org-dartlang-app:///external/ext_mod+/sub/pkg',
+              'packageUri': 'lib/',
+            },
+            <String, Object?>{
+              'name': 'plain_pkg',
+              'rootUri': 'org-dartlang-app:///external/plain_mod+',
+              'packageUri': 'lib/',
+            },
+          ],
+        }),
+      );
+      File('$execRoot/$st/app_flutter.dill').writeAsBytesSync(
+        writeComponent(
+          Component(
+            sources: <Source>[
+              Source('org-dartlang-app:///lib/main.dart'),
+              Source(
+                'org-dartlang-app:///external/ext_mod+/sub/pkg/lib/ext_pkg.dart',
+              ),
+              Source(
+                'org-dartlang-app:///external/ext_mod+/sub/pkg/lib/gen.dart',
+              ),
+            ],
+          ),
+        ),
+      );
+      _write(
+        '$execRoot/$st/ext_pkg.flutter_stock_dev_generated.json',
+        jsonEncode(<String, Object?>{
+          'sources': <String, Object?>{
+            'external/ext_mod+/sub/pkg/lib/gen.dart': '@@ext_mod+//sub/pkg:gen',
+          },
+          'packages': <String, Object?>{
+            'external/ext_mod+/sub/pkg/lib/gen.dart': <String, Object?>{
+              'name': 'ext_pkg',
+              'root': 'external/ext_mod+/sub/pkg',
+            },
+          },
+        }),
+      );
+
+      appGroups[('//:app', 'flutter_stock_dev_generated')] = <String>[
+        '$st/ext_pkg.flutter_stock_dev_generated.json',
+        '$st/external/ext_mod+/sub/pkg/lib/gen.dart',
+      ];
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+      _write(
+        '${tmp.path}/bep_gen.json',
+        _events(<(String, String), List<String>>{
+          ('@@ext_mod+//sub/pkg:gen', 'default'): <String>[
+            '$top/external/ext_mod+/sub/pkg/lib/gen.dart',
+          ],
+        }),
+      );
+
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '-d',
+          'emulator-5584',
+          '--bazel-no-restart',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout').openWrite(),
+      );
+      expect(code, 0);
+
+      final List<String> lines = log();
+      expect(
+        lines[1],
+        allOf(
+          startsWith('bazel build -c dbg'),
+          isNot(contains('--aspects')),
+          endsWith('-- @@ext_mod+//sub/pkg:gen'),
+        ),
+      );
+
+      final pkgDir = '$ws/.dart_tool/flutter_dev/packages/ext_pkg';
+      expect(
+        Link('$pkgDir/lib/ext_pkg.dart').targetSync(),
+        '$ob/external/ext_mod+/sub/pkg/lib/ext_pkg.dart',
+      );
+      expect(
+        Link('$pkgDir/lib/gen.dart').targetSync(),
+        '$execRoot/$top/external/ext_mod+/sub/pkg/lib/gen.dart',
+      );
+      expect(
+        FileSystemEntity.typeSync(
+          '$ob/external/ext_mod+/sub/pkg/lib/gen.dart',
+          followLinks: false,
+        ),
+        FileSystemEntityType.notFound,
+        reason: 'must never write inside outputBase/external/',
+      );
+      expect(
+        Directory('$ws/.dart_tool/flutter_dev/packages/plain_pkg').existsSync(),
+        isFalse,
+        reason:
+            'external packages without generated sources are not synthesized',
+      );
+
+      final config = jsonDecode(
+        File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final roots = <String, Object?>{
+        for (final p
+            in (config['packages']! as List<Object?>)
+                .cast<Map<String, Object?>>())
+          p['name']! as String: p['rootUri'],
+      };
+      expect(roots['ext_pkg'], Uri.directory(pkgDir).toString());
+      expect(
+        roots['plain_pkg'],
+        Uri.directory('$ob/external/plain_mod+').toString(),
+      );
+
+      final Component seed = readComponent(
+        File('$ws/.dart_tool/flutter_dev/seed.dill').readAsBytesSync(),
+      );
+      expect(
+        seed.sources.map((Source s) => s.uri),
+        containsAll(<String>[
+          Uri.file('$pkgDir/lib/ext_pkg.dart').toString(),
+          Uri.file('$pkgDir/lib/gen.dart').toString(),
+        ]),
+      );
+
+      // Next run remembers the external generator and builds it alongside //:app.
+      File(_log).deleteSync();
+      await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '--bazel-no-restart',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout2').openWrite(),
+      );
+      expect(log().where((String l) => l.startsWith('bazel ')), <Matcher>[
+        endsWith('-- //:app @@ext_mod+//sub/pkg:gen'),
+      ]);
+
+      // When ext_pkg reverts to non-generated, its synthesized dir is deleted and rootUri reverts.
+      appGroups[('//:app', 'flutter_stock_dev_generated')] = <String>[];
+      _write('${tmp.path}/bep_app.json', _events(appGroups));
+      await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-target=//:app',
+          '--bazel-no-restart',
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout3').openWrite(),
+      );
+      expect(
+        FileSystemEntity.typeSync(pkgDir, followLinks: false),
+        FileSystemEntityType.notFound,
+      );
+      final revertedConfig = jsonDecode(
+        File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final revertedRoots = <String, Object?>{
+        for (final p
+            in (revertedConfig['packages']! as List<Object?>)
+                .cast<Map<String, Object?>>())
+          p['name']! as String: p['rootUri'],
+      };
+      expect(
+        revertedRoots['ext_pkg'],
+        Uri.directory('$ob/external/ext_mod+/sub/pkg').toString(),
+      );
+    });
+
+    test(
+      'web dev loop synthesizes external package dir in package_config.json',
+      () async {
+        final ob = '${tmp.path}/ob';
+        _write('$ws/lib/web_main.dart', 'void main() {}\n');
+        _write('$ob/external/ext_mod+/lib/ext_root.dart', "part 'gen.dart';\n");
+        _write(
+          '$execRoot/$top/external/ext_mod+/lib/gen.dart',
+          "part of 'ext_root.dart';\n",
+        );
+        _write(
+          '$execRoot/$top/web.flutter_stock_dev.json',
+          jsonEncode(<String, Object?>{
+            'debug': true,
+            'flutterVersion': '3.47.7',
+            'label': '@@//:web',
+            'main': 'lib/web_main.dart',
+            'package': 'counter',
+            'packageConfig': '$top/web.package_config.json',
+            'pubPackagesFile': null,
+            'kernel': null,
+            'trackWidgetCreation': null,
+            'defines': <String>[],
+            'definesFile': null,
+            'web': true,
+            'webDefines': <String, String>{},
+            'baseHref': null,
+          }),
+        );
+        _write(
+          '$execRoot/$top/web.package_config.json',
+          jsonEncode(<String, Object?>{
+            'configVersion': 2,
+            'packages': <Object?>[
+              <String, Object?>{
+                'name': 'flutter',
+                'rootUri': 'org-dartlang-app:///external/hub__flutter',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'counter',
+                'rootUri': 'org-dartlang-app:///',
+                'packageUri': 'lib/',
+              },
+              <String, Object?>{
+                'name': 'ext_root',
+                'rootUri': 'org-dartlang-app:///external/ext_mod+',
+                'packageUri': 'lib/',
+              },
+            ],
+          }),
+        );
+        _write(
+          '$execRoot/$top/ext_root.flutter_stock_dev_generated.json',
+          jsonEncode(<String, Object?>{
+            'sources': <String, Object?>{
+              'external/ext_mod+/lib/gen.dart': '@@ext_mod+//:gen',
+            },
+            'packages': <String, Object?>{
+              'external/ext_mod+/lib/gen.dart': <String, Object?>{
+                'name': 'ext_root',
+                'root': 'external/ext_mod+',
+              },
+            },
+          }),
+        );
+        _write(
+          '${tmp.path}/bep_web.json',
+          _events(<(String, String), List<String>>{
+            ('//:web', 'flutter_stock_dev'): <String>[
+              '$top/web.flutter_stock_dev.json',
+              '$top/web.package_config.json',
+            ],
+            ('//:web', 'flutter_stock_dev_generated'): <String>[
+              '$top/ext_root.flutter_stock_dev_generated.json',
+              '$top/external/ext_mod+/lib/gen.dart',
+            ],
+          }),
+        );
+        _write(
+          '${tmp.path}/bep_gen.json',
+          _events(<(String, String), List<String>>{
+            ('@@ext_mod+//:gen', 'default'): <String>[
+              '$top/external/ext_mod+/lib/gen.dart',
+            ],
+          }),
+        );
+        _write('${tmp.path}/bazel', '''
+#!/bin/sh
+echo "bazel \$*" >> $_log
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
+case "\$*" in
+  *--aspects*) cp ${tmp.path}/bep_web.json "\$out";;
+  *) cp ${tmp.path}/bep_gen.json "\$out";;
+esac
+''', executable: true);
+
+        final int code = await flutterDev(
+          <String>['run', '--machine', '--bazel-target=//:web', '-d', 'chrome'],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout_web').openWrite(),
+        );
+        expect(code, 0);
+
+        final pkgDir = '$ws/.dart_tool/flutter_dev/packages/ext_root';
+        expect(
+          Link('$pkgDir/lib/ext_root.dart').targetSync(),
+          '$ob/external/ext_mod+/lib/ext_root.dart',
+        );
+        expect(
+          Link('$pkgDir/lib/gen.dart').targetSync(),
+          '$execRoot/$top/external/ext_mod+/lib/gen.dart',
+        );
+        final config = jsonDecode(
+          File('$ws/.dart_tool/package_config.json').readAsStringSync(),
+        ) as Map<String, Object?>;
+        final roots = <String, Object?>{
+          for (final p
+              in (config['packages']! as List<Object?>)
+                  .cast<Map<String, Object?>>())
+            p['name']! as String: p['rootUri'],
+        };
+        expect(roots['ext_root'], Uri.directory(pkgDir).toString());
+      },
+    );
+  });
 }
 
 extension<T> on T {
