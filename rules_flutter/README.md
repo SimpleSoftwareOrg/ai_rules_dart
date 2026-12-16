@@ -116,7 +116,7 @@ If `flutter build` works for you, here is what Bazel adds:
 - [Quick start](#quick-start)
 - [Next step](#next-step)
 - [Getting started](#getting-started)
-- [BUILD files](#build-files): generating `flutter_library` targets with Gazelle
+- [BUILD files](#build-files): generating `flutter_library` and `flutter_test` targets with Gazelle
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
 - [Upgrading](#upgrading): the steps of an upgrade and one entry per breaking change
 - [Flutter SDK versions](docs/flutter-sdk-versions.md): pins, custom releases, offline SDKs, mirrors
@@ -339,11 +339,12 @@ Run Gazelle to generate or update `BUILD.bazel` files:
 bazel run //:gazelle
 ```
 
-For each package whose `pubspec.yaml` declares `flutter: sdk: flutter` under `dependencies:`, Gazelle emits `load("@rules_flutter//flutter:defs.bzl", "flutter_library")` and a `flutter_library` target beside `pubspec.yaml`. Pure-Dart packages in the same workspace continue to receive `dart_library`.
+For each package whose `pubspec.yaml` declares `flutter: sdk: flutter` under `dependencies:`, Gazelle emits `load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")`, a `flutter_library` target beside `pubspec.yaml`, and a `flutter_test` target for every `test/**_test.dart` (including tests that import only `package:test`). Test targets are named by their relative path below `test/` without `.dart` (such as `a/x_test`), list reachable helper files under `test/` in `srcs`, and rely on `flutter_test`'s default `data` behavior for fixtures under `test/`. Pure-Dart packages in the same workspace continue to receive `dart_library` and `dart_test`.
 
-- **Dependencies.** `package:flutter`, `package:flutter_localizations`, and other Flutter SDK packages resolve to the `flutter.pub` hub (`@deps//:<pkg>`, or the hub named by `# gazelle:dart_pub_deps_repo`), and intra-repo imports of a `flutter_library` resolve to `//<pkg>:<name>`.
-- **Generated files.** Localization outputs declared by `l10n.yaml` (which `flutter_library` generates itself) are excluded from `srcs`; `dart_build_runner` code generation (`build_runner_sdk_summary`) is supported when builder facts are passed to `gazelle`.
-- **Preserved edits.** User-added attributes such as `data` and `resources` are kept on re-runs, and an existing `dart_library` is replaced cleanly when transitioning to `flutter_library`. Application, platform packaging, and `flutter_test` targets are written by hand.
+- **Dependencies.** `package:flutter`, `package:flutter_test`, `package:flutter_localizations`, and other Flutter SDK packages resolve to the `flutter.pub` hub (`@deps//:<pkg>`, or the hub named by `# gazelle:dart_pub_deps_repo`), and intra-repo imports resolve to `:<pkg>` or `//<pkg>:<name>`.
+- **Generated files.** Localization outputs declared by `l10n.yaml` (which `flutter_library` and `flutter_test` generate themselves) are excluded from `srcs`; `dart_build_runner` code generation (`build_runner_sdk_summary`) is supported when builder facts are passed to `gazelle`.
+- **Overrides and integration tests.** Set `# gazelle:dart_test_kind dart_test` in a folder's `BUILD.bazel` to emit `dart_test` instead of `flutter_test` below it (set `flutter_test` or leave empty to restore the default). Files under `integration_test/` are skipped with a notice; declare `flutter_integration_test` targets by hand.
+- **Preserved edits.** User-added attributes such as `size`, `tags`, `data`, and `resources` are kept on re-runs, and existing `dart_library` / `dart_test` targets transition cleanly to `flutter_library` / `flutter_test` (and back) unless `# keep` is set. Application and platform packaging targets are written by hand.
 
 ### Build modes
 
