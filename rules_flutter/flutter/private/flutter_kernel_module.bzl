@@ -72,15 +72,6 @@ load(
 
 visibility(["//flutter/..."])
 
-_COPY_TOOLCHAIN_TYPE = Label("@rules_dart//dart:copy_toolchain_type")
-
-# The toolchain `_publish_outline` copies with. The module aspects declare it, and so does every rule that fixes an
-# application's modules up for its flavour (they list `COPY_TO_DIRECTORY_TOOLCHAINS`). Optional, like rules_dart's
-# `MODULAR_KERNEL_TOOLCHAINS`.
-_OUTLINE_PUBLISH_TOOLCHAINS = [
-    config_common.toolchain_type(_COPY_TOOLCHAIN_TYPE, mandatory = False),
-]
-
 FlutterKernelModuleInfo = provider(
     doc = "Modular Flutter kernel info for a DartInfo target.",
     fields = {
@@ -396,77 +387,29 @@ def _optional_kernel_outputs(module, unused_inputs_list):
     return outputs + ([module.koutline] if module.koutline != None else []) + (library_digests.files if library_digests != None else [])
 
 def _publish_outline(ctx, raw, published):
-    """Registers the action that copies a module's outline to the directory dependants declare.
+    """Registers the action that publishes a module's outline as the directory dependants declare.
 
-    A body edit rewrites the outline with the bytes it had, and Bazel treats a
-    rewritten directory as changed, so every module above would be evaluated
-    again. The copy is an action-cache hit when the raw outline's bytes are
-    equal, so the published directory keeps its value and nothing above it is
-    evaluated. The same copy rules_dart registers for a library
-    (`publish_outline` in `dart/private/dart_kernel.bzl`, which a private
-    visibility keeps from being loaded here).
+    A body edit rewrites the outline with the bytes it had, and the module's `.kmod` with new ones. A dependant reads
+    an output through the action that wrote it, so with the outline written by the compile every module above would be
+    evaluated again. The published directory is written by an action of its own, a symlink to the raw directory: its
+    value is the raw directory's contents, so equal bytes are expected to leave it, and nothing above it, changed. That
+    is not measured for the symlink: the action-cache hit and the Skyframe change pruning were measured for the copy it
+    replaces. The same action rules_dart registers for a library (`publish_outline` in `dart/private/dart_kernel.bzl`,
+    which a private visibility keeps from being loaded here).
 
-    The copy runs sandboxed, with rules_dart's `copy_tree` tool (`_OUTLINE_PUBLISH_TOOLCHAINS`): each file of the raw
-    directory is written at the same relative path, read through the symlinks a sandbox stages inputs as, so the
-    published outline holds regular files with the raw outline's bytes, as `cp -RL raw/. published/` gives. It needs
-    no shell, so the strict hermetic Linux sandbox, which mounts no /bin, runs it too. A context that does not declare
-    the toolchain copies with that `cp -RL` in a shell instead. No remote execution either way; the remote cache
-    still serves the result.
+    Bazel makes the symlink itself, with no spawn: no shell, no tool and no toolchain, so no spawn strategy has to run
+    it, and the sandboxes (`--spawn_strategy=sandboxed`, the strict hermetic Linux one with no /bin) never see it.
 
     Args:
         ctx: The rule or aspect context.
         raw: The directory File the module compile writes its outline to.
-        published: The directory File to copy it to: what dependants name as `--input-kmod`.
+        published: The directory File to publish it as: what dependants name as `--input-kmod`.
     """
-    progress_message = "Publishing Flutter outline %s" % published.short_path
-    copy_tc = ctx.toolchains[_COPY_TOOLCHAIN_TYPE] if _COPY_TOOLCHAIN_TYPE in ctx.toolchains else None
-    if copy_tc == None:
-        ctx.actions.run_shell(
-            inputs = [raw],
-            outputs = [published],
-            command = 'cp -RL "$1"/. "$2"/',
-            arguments = [raw.path, published.path],
-            mnemonic = "DartOutlineStable",
-            toolchain = None,
-            progress_message = progress_message,
-            execution_requirements = {"no-remote-exec": "1"},
-        )
-        return
-
-    # `copy_tree`'s request (`dart/private/tools/copy_tree.dart` in rules_dart, the same since rules_dart 0.45.1):
-    # the output directory, then one `--file` record per file of the raw directory, staged at its path inside it.
-    args = ctx.actions.args()
-    args.use_param_file("@%s", use_always = True)
-    args.set_param_file_format("multiline")
-    args.add(published.path)
-    args.add_all([raw], map_each = outline_copy_record, expand_directories = True)
-    ctx.actions.run(
-        executable = copy_tc.dart,
-        arguments = [copy_tc.copy_tree.path, args],
-        inputs = depset(direct = [copy_tc.copy_tree, raw], transitive = [copy_tc.runtime_files]),
-        outputs = [published],
-        mnemonic = "DartOutlineStable",
-        progress_message = progress_message,
-        toolchain = _COPY_TOOLCHAIN_TYPE,
-        execution_requirements = {"no-remote-exec": "1"},
+    ctx.actions.symlink(
+        output = published,
+        target_file = raw,
+        progress_message = "Publishing Flutter outline %s" % published.short_path,
     )
-
-def outline_copy_record(f):
-    """The `copy_tree` `--file` record that stages one file of a raw outline.
-
-    The record's repository is the main one (`""`), which `copy_tree` always includes, and its repository path is the
-    file's path inside the outline directory, so the file lands at that path in the published one.
-
-    Args:
-        f: A file of the raw outline directory, as `expand_directories` gives it. Analysis-time inspection
-            (`Action.argv`, `aquery`) expands no directory and passes the directory itself, which yields no record.
-
-    Returns:
-        The record's values, which Args flattens into the params file.
-    """
-    if f.is_directory:
-        return []
-    return ["--file", f.path, f.short_path, "", f.tree_relative_path]
 
 publish_outline = _publish_outline
 
@@ -1340,7 +1283,7 @@ def _module_aspect(extra_attrs):
         },
         toolchains = [
             "@rules_flutter//flutter:toolchain_type",
-        ] + MODULAR_KERNEL_TOOLCHAINS + _OUTLINE_PUBLISH_TOOLCHAINS,
+        ] + MODULAR_KERNEL_TOOLCHAINS,
         doc = "Compiles each DartInfo library in a dependency closure into a modular .flutter.kmod directory.",
     )
 
