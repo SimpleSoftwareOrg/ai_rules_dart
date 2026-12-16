@@ -878,6 +878,132 @@ int ignoredFn() => 1; // coverage:ignore-line
       );
       expect(result.hitMaps['package:pkg/a.dart']!.lineHits[10], 1);
     });
+
+    test('skips runner isolate group when runnerIsRoot is true and collects both when false', () async {
+      final _FakeVmWebSocket fakeVmTrue = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: 1,
+        funcsPerClass: 1,
+        multiIsolateGroups: true,
+      );
+      addTearDown(fakeVmTrue.close);
+
+      final WebSocket wsTrue = await WebSocket.connect(
+        fakeVmTrue.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final serviceTrue = VmService(
+        wsTrue,
+        wsTrue.add,
+        disposeHandler: wsTrue.close,
+      );
+      addTearDown(serviceTrue.dispose);
+
+      final ServiceCoverage skipped = await collectCoverageFromService(
+        serviceTrue,
+        runnerIsRoot: true,
+      );
+      expect(skipped.problems, isEmpty);
+      expect(skipped.isolatesCollected, 1);
+      expect(skipped.hitMaps['package:pkg/a.dart']!.lineHits[10], 1);
+      expect(fakeVmTrue.sourceReportIsolateIds, ['isolates/3']);
+      expect(fakeVmTrue.objectIsolateIds.toSet(), {'isolates/3'});
+      expect(fakeVmTrue.resumed.isCompleted, isTrue);
+
+      final _FakeVmWebSocket fakeVmFalse = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: 1,
+        funcsPerClass: 1,
+        multiIsolateGroups: true,
+      );
+      addTearDown(fakeVmFalse.close);
+
+      final WebSocket wsFalse = await WebSocket.connect(
+        fakeVmFalse.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final serviceFalse = VmService(
+        wsFalse,
+        wsFalse.add,
+        disposeHandler: wsFalse.close,
+      );
+      addTearDown(serviceFalse.dispose);
+
+      final ServiceCoverage collectedAll = await collectCoverageFromService(
+        serviceFalse,
+      );
+      expect(collectedAll.problems, isEmpty);
+      expect(collectedAll.isolatesCollected, 2);
+      expect(collectedAll.hitMaps['package:pkg/a.dart']!.lineHits[10], 2);
+      expect(fakeVmFalse.sourceReportIsolateIds, containsAll(['isolates/3']));
+      expect(
+        fakeVmFalse.sourceReportIsolateIds.any(
+          (String id) => id == 'isolates/1' || id == 'isolates/2',
+        ),
+        isTrue,
+      );
+    });
+
+    test('resumes main without hanging when runnerIsRoot is true and no suite group ran', () async {
+      final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: 1,
+        funcsPerClass: 1,
+      );
+      addTearDown(fakeVm.close);
+
+      final WebSocket ws = await WebSocket.connect(
+        fakeVm.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final service = VmService(ws, ws.add, disposeHandler: ws.close);
+      addTearDown(service.dispose);
+
+      final ServiceCoverage result = await collectCoverageFromService(
+        service,
+        runnerIsRoot: true,
+      ).timeout(const Duration(seconds: 5));
+      expect(result.problems, isEmpty);
+      expect(result.isolatesCollected, 0);
+      expect(result.hitMaps, isEmpty);
+      expect(fakeVm.sourceReportIsolateIds, isEmpty);
+      expect(fakeVm.objectIsolateIds, isEmpty);
+      expect(fakeVm.resumed.isCompleted, isTrue);
+    });
+
+    test(
+      'skips runner group when suite starts dynamically via onIsolateEvent',
+      () async {
+        final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+          scriptUri: 'package:pkg/a.dart',
+          classCount: 1,
+          funcsPerClass: 1,
+          emitStreamedSuiteAfterGetVm: true,
+        );
+        addTearDown(fakeVm.close);
+
+        final WebSocket ws = await WebSocket.connect(
+          fakeVm.httpUri
+              .replace(scheme: 'ws', pathSegments: const ['ws'])
+              .toString(),
+        );
+        final service = VmService(ws, ws.add, disposeHandler: ws.close);
+        addTearDown(service.dispose);
+
+        final ServiceCoverage result = await collectCoverageFromService(
+          service,
+          runnerIsRoot: true,
+        ).timeout(const Duration(seconds: 5));
+        expect(result.problems, isEmpty);
+        expect(result.isolatesCollected, 1);
+        expect(fakeVm.sourceReportIsolateIds, ['isolates/suite']);
+        expect(fakeVm.objectIsolateIds.toSet(), {'isolates/suite'});
+        expect(fakeVm.resumed.isCompleted, isTrue);
+      },
+    );
   });
 
   group('Real VM LCOV parity with package:coverage', () {
@@ -1286,6 +1412,7 @@ class _FakeVmWebSocket {
     this.multiIsolateGroups = false,
     this.omitScriptUriOnFuncRef = false,
     this.sentinelIsolateId,
+    this.emitStreamedSuiteAfterGetVm = false,
   }) {
     _server.listen((request) async {
       final WebSocket ws = await WebSocketTransformer.upgrade(request);
@@ -1319,10 +1446,13 @@ class _FakeVmWebSocket {
   final bool multiIsolateGroups;
   final bool omitScriptUriOnFuncRef;
   final String? sentinelIsolateId;
+  final bool emitStreamedSuiteAfterGetVm;
   final List<WebSocket> _sockets = <WebSocket>[];
   final Completer<void> resumed = Completer<void>();
   int getObjectCalls = 0;
   final List<String> objectIds = <String>[];
+  final List<String> sourceReportIsolateIds = <String>[];
+  final List<String> objectIsolateIds = <String>[];
 
   Uri get httpUri => Uri.parse('http://127.0.0.1:${_server.port}/');
 
@@ -1338,6 +1468,7 @@ class _FakeVmWebSocket {
     bool multiIsolateGroups = false,
     bool omitScriptUriOnFuncRef = false,
     String? sentinelIsolateId,
+    bool emitStreamedSuiteAfterGetVm = false,
   }) async => _FakeVmWebSocket._(
     await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
     scriptUri: scriptUri,
@@ -1351,6 +1482,7 @@ class _FakeVmWebSocket {
     multiIsolateGroups: multiIsolateGroups,
     omitScriptUriOnFuncRef: omitScriptUriOnFuncRef,
     sentinelIsolateId: sentinelIsolateId,
+    emitStreamedSuiteAfterGetVm: emitStreamedSuiteAfterGetVm,
   );
 
   Future<void> close() async {
@@ -1440,6 +1572,48 @@ class _FakeVmWebSocket {
             }),
           );
         }
+        if (emitStreamedSuiteAfterGetVm) {
+          scheduleMicrotask(() {
+            final Map<String, Object> helper = {
+              'type': '@Isolate',
+              'fixedId': true,
+              'id': 'isolates/helper',
+              'name': 'helper',
+              'number': '10',
+              'isolateGroupId': 'isolateGroups/1',
+            };
+            final Map<String, Object> suite = {
+              'type': '@Isolate',
+              'fixedId': true,
+              'id': 'isolates/suite',
+              'name': 'test_suite:suite.dart',
+              'number': '11',
+              'isolateGroupId': 'isolateGroups/suite',
+            };
+            void sendEvent(
+              String stream,
+              String kind,
+              Map<String, Object> iso,
+            ) {
+              ws.add(
+                jsonEncode({
+                  'jsonrpc': '2.0',
+                  'method': 'streamNotify',
+                  'params': {
+                    'streamId': stream,
+                    'event': {'type': 'Event', 'kind': kind, 'isolate': iso},
+                  },
+                }),
+              );
+            }
+
+            sendEvent('Isolate', 'IsolateStart', helper);
+            sendEvent('Isolate', 'IsolateStart', suite);
+            sendEvent('Debug', 'PauseExit', helper);
+            sendEvent('Debug', 'PauseExit', suite);
+            sendEvent('Debug', 'PauseExit', isoMain);
+          });
+        }
         return {'type': 'VM', 'name': 'vm', 'isolates': isolates};
       case 'streamListen':
         return {'type': 'Success'};
@@ -1450,6 +1624,8 @@ class _FakeVmWebSocket {
           'isolates/3' => isoGroup2,
           _ => isoMain,
         };
+        final bool paused =
+            !emitStreamedSuiteAfterGetVm || isoId != 'isolates/1';
         return {
           'type': 'Isolate',
           'id': isoId,
@@ -1458,7 +1634,9 @@ class _FakeVmWebSocket {
           'isolateGroupId': ref['isolateGroupId'],
           'pauseEvent': {
             'type': 'Event',
-            'kind': isoId == 'isolates/lost' ? 'Resume' : 'PauseExit',
+            'kind': isoId == 'isolates/lost' || !paused
+                ? 'Resume'
+                : 'PauseExit',
             'isolate': ref,
           },
           'libraries': [libRef],
@@ -1470,6 +1648,7 @@ class _FakeVmWebSocket {
         }
         return {'type': 'Success'};
       case 'getSourceReport':
+        sourceReportIsolateIds.add(params['isolateId'] as String);
         final scripts = <Map<String, Object>>[
           scriptRef,
           if (extraIgnoredScriptUri != null)
@@ -1520,6 +1699,7 @@ class _FakeVmWebSocket {
         final objectId = params['objectId'] as String;
         getObjectCalls++;
         objectIds.add(objectId);
+        objectIsolateIds.add(params['isolateId'] as String);
         if (objectId == 'scripts/0') {
           final table = <List<int>>[];
           for (var c = 0; c < classCount; c++) {

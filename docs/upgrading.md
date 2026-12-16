@@ -50,6 +50,12 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: `dart_test` `bazel coverage` excludes `package:test` runner isolates (rules_dart)
+
+**Who is affected:** targets or scripts running `bazel coverage` on a `package:test` `dart_test` with `--instrumentation_filter=//` (or filters matching `package:test` and its analyzer dependencies such as `_fe_analyzer_shared`, or runner-caused hits in `args` and `async`). Default workspace-scoped coverage (`--instrumentation_filter=^//`) is byte-identical (`#837`).
+
+**What to do:** update any coverage assertions or thresholds under `//`-style filters that previously expected runner-only files or runner-caused hits.
+
 ### Unreleased: `flutter_test` coverage writes workspace paths and obeys `--instrumentation_filter` (rules_flutter)
 
 **Who is affected:** scripts or CI checks that parse `SF:` paths from `flutter_test` LCOV reports, or coverage runs that expected the test entrypoint itself or external packages to appear without `--instrument_test_targets=true` (`#523`).
