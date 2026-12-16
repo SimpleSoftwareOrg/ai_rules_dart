@@ -88,20 +88,10 @@ Map<String, dynamic> _oneScriptReport() => {
       {
         'scriptIndex': 0,
         'coverage': {
-          'hits': [10],
-          'misses': [20],
+          'hits': [5],
+          'misses': [7],
         },
       },
-    ],
-  },
-};
-
-/// `[line, tokenPos, column, …]` — token 10 is line 5, token 20 is line 7.
-Map<String, dynamic> _tokenTable() => {
-  'result': {
-    'tokenPosTable': [
-      [5, 10, 1],
-      [7, 20, 1],
     ],
   },
 };
@@ -109,6 +99,7 @@ Map<String, dynamic> _tokenTable() => {
 void main() {
   late _FakeVmService vm;
   final sourceReportParams = <Map<String, dynamic>>[];
+  final calledMethods = <String>[];
 
   setUp(() async {
     vm = await _FakeVmService.start();
@@ -120,25 +111,122 @@ void main() {
       },
     };
     sourceReportParams.clear();
+    calledMethods.clear();
     vm.handlers['getSourceReport'] = _oneScriptReport;
     vm.onRequest = (method, params) {
+      calledMethods.add(method);
       if (method == 'getSourceReport') sourceReportParams.add(params);
     };
-    vm.handlers['getObject'] = _tokenTable;
   });
 
   tearDown(() => vm.stop());
 
   group('collectCoverage', () {
-    test('renders hits and misses as LCOV line records', () async {
-      expect(
-        await coverage.collectCoverage(vm.httpUri, const []),
-        'SF:/pkg/a.dart\n'
-        'DA:5,1\n'
-        'DA:7,0\n'
-        'end_of_record',
-      );
-    });
+    test(
+      'renders hits and misses as LCOV line records without getObject',
+      () async {
+        expect(
+          await coverage.collectCoverage(vm.httpUri, const []),
+          'SF:/pkg/a.dart\n'
+          'DA:5,1\n'
+          'DA:7,0\n'
+          'end_of_record',
+        );
+        expect(calledMethods, ['getVM', 'getSourceReport']);
+        expect(sourceReportParams.single['reportLines'], isTrue);
+      },
+    );
+
+    test(
+      'merges hits and misses across multiple ranges for the same script',
+      () async {
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {'id': 'script-1', 'uri': 'file:///pkg/a.dart'},
+            ],
+            'ranges': [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [5, 5],
+                  'misses': [7, 9],
+                },
+              },
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [5, 7],
+                  'misses': [5, 11],
+                },
+              },
+            ],
+          },
+        };
+
+        expect(
+          await coverage.collectCoverage(vm.httpUri, const []),
+          'SF:/pkg/a.dart\n'
+          'DA:5,3\n'
+          'DA:7,1\n'
+          'DA:9,0\n'
+          'DA:11,0\n'
+          'end_of_record',
+        );
+      },
+    );
+
+    test(
+      'handles missing hits/misses, dart: scripts, and non-positive lines',
+      () async {
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {'id': 'script-0', 'uri': 'dart:core'},
+              {'id': 'script-1', 'uri': 'package:pkg/a.dart'},
+              {'id': 'script-2', 'uri': 'package:pkg/empty.dart'},
+            ],
+            'ranges': [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [1],
+                  'misses': [2],
+                },
+              },
+              {
+                'scriptIndex': 1,
+                'coverage': {
+                  'hits': [-1, 0, 12],
+                },
+              },
+              {
+                'scriptIndex': 1,
+                'coverage': {
+                  'misses': [14],
+                },
+              },
+              {'scriptIndex': 1},
+              {
+                'scriptIndex': 2,
+                'coverage': {
+                  'hits': [-3],
+                  'misses': [0],
+                },
+              },
+            ],
+          },
+        };
+
+        expect(
+          await coverage.collectCoverage(vm.httpUri, const []),
+          'SF:package:pkg/a.dart\n'
+          'DA:12,1\n'
+          'DA:14,0\n'
+          'end_of_record',
+        );
+      },
+    );
 
     // These must raise rather than report: an LCOV file missing an isolate,
     // or missing a file inside one, is indistinguishable downstream from a
@@ -165,22 +253,33 @@ void main() {
       },
     );
 
-    test('raises when a script token table is refused, rather than dropping '
-        'that file', () async {
-      vm.handlers['getObject'] = () => {
-        'error': {'code': -32602, 'message': 'object id expired'},
-      };
+    test('raises on malformed or non-int line entries', () async {
+      for (final Map<String, dynamic> badCoverage in [
+        {
+          'hits': ['5'],
+        },
+        {
+          'misses': [null],
+        },
+        {'hits': 'not-a-list'},
+      ]) {
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {'id': 'script-1', 'uri': 'file:///pkg/a.dart'},
+            ],
+            'ranges': [
+              {'scriptIndex': 0, 'coverage': badCoverage},
+            ],
+          },
+        };
 
-      await expectLater(
-        coverage.collectCoverage(vm.httpUri, const []),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            allOf(contains('getObject'), contains('object id expired')),
-          ),
-        ),
-      );
+        await expectLater(
+          coverage.collectCoverage(vm.httpUri, const []),
+          throwsA(isA<TypeError>()),
+          reason: '$badCoverage',
+        );
+      }
     });
 
     test(
@@ -190,9 +289,9 @@ void main() {
         vm.handlers['getSourceReport'] = () => {
           'result': {
             'scripts': [
-              {'id': 42, 'uri': 'file:///pkg/a.dart'},
+              {'id': 'script-1', 'uri': 42},
             ],
-            'ranges': const [],
+            'ranges': const <Object>[],
           },
         };
 
