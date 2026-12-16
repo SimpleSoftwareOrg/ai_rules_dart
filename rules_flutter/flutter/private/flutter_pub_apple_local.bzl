@@ -805,7 +805,7 @@ def _with_ios_swiftpm_notice(content, plugin, hub_name):
             return content
         attr = """    ios_libs = select({{
         "@platforms//os:ios": [":_{name}__ios_swiftpm_notice"],
-        "@rules_flutter//flutter/settings:plugins_from_model_on": [],
+        "@rules_flutter//flutter/private/settings:plugins_from_model_on": [],
         "//conditions:default": [],
     }}),
 """.format(name = plugin)

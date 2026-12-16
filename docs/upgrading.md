@@ -50,6 +50,35 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: Internal attributes, settings, and plumbing files moved out of the public API (rules_flutter)
+
+**Who is affected:** targets that passed internal attributes (`module_deps` on
+`flutter_application`, `apple_model` or `pod_linkage` on `flutter_ios_app`, `engine_revision`,
+`native_debug_symbols`, `flutter_mode`, or `android_abi` on `flutter_android_bundle`, `ios` on
+`flutter_drive_test`), code that loaded moved plumbing files or helpers
+(`@rules_flutter//flutter:dev_files.bzl`, `@rules_flutter//flutter:repositories.bzl`,
+`flutter_assets_tool`, `flutter_assets_tool_sources`, `HOST_COMPATIBLE`,
+`flutter_aot_gen_snapshot_flags`, `flutter_pub_scc_member_target`, `pinned_download`,
+`pinned_download_and_extract`), targets referencing `//flutter/settings:plugins_from_model` or
+`:plugins_from_model_on`, or rules calling `resolve_exec_dart(ctx, ...)` /
+`resolve_exec_dart_vm(ctx, ...)` with a second argument (`#435`).
+
+**What to do:**
+
+- Remove internal attributes from `BUILD` files (`flutter_ios_app` with a pinned CocoaPods model is
+  loaded from `@apple_model//:defs.bzl`; `flutter_android_bundle` reads mode from `-c dbg` /
+  `-c opt` / `--@rules_flutter//flutter:profile` and ABI from `--platforms` /
+  `--android_platforms`).
+- Replace internal loads of `//flutter:dev_files.bzl`, `//flutter:repositories.bzl`,
+  `//flutter:toolchain.bzl` (asset tool helpers), and `//flutter:utils.bzl` (download,
+  `HOST_COMPATIBLE`, `flutter_aot_gen_snapshot_flags`, `flutter_pub_scc_member_target`) with
+  `//flutter/internal:dev_files.bzl`, `//flutter/internal:repositories.bzl`,
+  `//flutter/internal:toolchain.bzl`, and `//flutter/internal:utils.bzl` if needed; external users
+  should use only the public `//flutter:*.bzl` APIs.
+- Update any reference to `//flutter/settings:plugins_from_model` or `:plugins_from_model_on` to
+  `//flutter/private/settings:plugins_from_model` / `:plugins_from_model_on`.
+- Call `resolve_exec_dart(ctx)` and `resolve_exec_dart_vm(ctx)` with `ctx` only.
+
 ### Unreleased: Unified `minimum_os_version`, `android_package`, and `flutter_ios_simulator_debug_app` (rules_flutter)
 
 **Who is affected:** targets that pass both the old and new attribute names together (`min_os_version` + `minimum_os_version` on `flutter_application` or `flutter_aot_target`, or `package_name` + `android_package` on `flutter_android_aar` or `flutter_drive_test`), or any caller of the old names (`min_os_version`, `package_name` on AAR/drive tests, or `ios_sim_debug_app`) (#438).
@@ -144,8 +173,8 @@ use_repo(android_ndk, "androidndk")
 
 ### Unreleased: `flutter_engine_artifacts` requires `engine_revision` and `*_sha256` when called directly (rules_flutter)
 
-**Who is affected:** direct callers of `flutter_engine_artifacts` (from
-`@rules_flutter//flutter:repositories.bzl`) that omit `engine_revision`, `dart_sdk_sha256`,
+**Who is affected:** direct callers of `flutter_engine_artifacts` (moved to
+`@rules_flutter//flutter/internal:repositories.bzl`) that omit `engine_revision`, `dart_sdk_sha256`,
 `host_tools_sha256`, or `patched_sdk_sha256` without `local_path` (#799). Callers using
 `flutter.toolchain(...)` or `flutter_register_toolchains(...)` are unaffected.
 

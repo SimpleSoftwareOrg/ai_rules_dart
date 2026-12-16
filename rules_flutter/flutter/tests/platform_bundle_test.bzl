@@ -4,9 +4,10 @@ Tests the pure helper functions used by linux, android, and windows bundle rules
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//flutter:android.bzl", public_flutter_android_bundle = "flutter_android_bundle")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
-load("//flutter/private:common.bzl", "ANDROID_ABIS", "android_elf_machine_for_abi", "android_platform_for_abi", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs")
-load("//flutter/private:flutter_android_application.bzl", "flutter_android_bundle")
+load("//flutter/private:common.bzl", "ANDROID_ABIS", "PLATFORM_CONSTRAINT_ATTRS", "android_elf_machine_for_abi", "android_platform_for_abi", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs")
+load("//flutter/private:flutter_android_application.bzl", flutter_android_bundle = "flutter_android_bundle_internal")
 load("//flutter/private:flutter_linux_application.bzl", "flutter_linux_bundle_rule")
 load("//flutter/private/android_model:rules.bzl", "rdf_apk")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
@@ -219,6 +220,13 @@ def _fake_android_bundle_app_impl(ctx):
         ctx.actions.write(aot, "")
         version_file = ctx.actions.declare_file(ctx.label.name + ".version.json")
         ctx.actions.write(version_file, "{}")
+    native_libs = []
+    if ctx.attr.with_duplicate_native_libs:
+        first_lib = ctx.actions.declare_file(ctx.label.name + "_one/libdup.so")
+        second_lib = ctx.actions.declare_file(ctx.label.name + "_two/libdup.so")
+        ctx.actions.write(first_lib, "")
+        ctx.actions.write(second_lib, "")
+        native_libs = [first_lib, second_lib]
     return [
         FlutterApplicationInfo(
             kernel_dill = kernel,
@@ -229,7 +237,7 @@ def _fake_android_bundle_app_impl(ctx):
             flutter_assets = assets,
             icu_data = icu,
             is_debug = ctx.attr.with_kernel,
-            native_libs = [],
+            native_libs = native_libs,
             plugins = [],
             version_file = version_file,
         ),
@@ -240,6 +248,7 @@ _fake_android_bundle_app = rule(
     attrs = {
         "with_kernel": attr.bool(default = False),
         "with_aot": attr.bool(default = False),
+        "with_duplicate_native_libs": attr.bool(default = False),
         "_bundle_tool": attr.label(
             default = Label("//flutter/private/tools:android_bundle"),
             executable = True,
@@ -342,6 +351,115 @@ def _android_bundle_release_actions_test_impl(ctx):
 
 _android_bundle_release_actions_test = analysistest.make(_android_bundle_release_actions_test_impl)
 
+_BundleAttrCheckInfo = provider(
+    doc = "Captures hidden-attr and target-platform checks from an aspect.",
+    fields = ["hidden_attrs_present", "is_android", "abi"],
+)
+
+def _bundle_attr_check_aspect_impl(_target, ctx):
+    hidden = [
+        name
+        for name in ("engine_revision", "native_debug_symbols", "flutter_mode", "android_abi")
+        if hasattr(ctx.rule.attr, name)
+    ]
+    abi = ""
+    for attr_name, candidate in (
+        ("_armv7_constraint", "armeabi-v7a"),
+        ("_x86_64_constraint", "x86_64"),
+        ("_arm64_constraint", "arm64-v8a"),
+    ):
+        if ctx.target_platform_has_constraint(getattr(ctx.attr, attr_name)[platform_common.ConstraintValueInfo]):
+            abi = candidate
+            break
+    return [_BundleAttrCheckInfo(
+        hidden_attrs_present = hidden,
+        is_android = ctx.target_platform_has_constraint(
+            ctx.attr._android_constraint[platform_common.ConstraintValueInfo],
+        ),
+        abi = abi,
+    )]
+
+_bundle_attr_check_aspect = aspect(
+    implementation = _bundle_attr_check_aspect_impl,
+    attrs = PLATFORM_CONSTRAINT_ATTRS,
+)
+
+def _android_bundle_public_rule_test_impl(ctx):
+    """Public flutter_android_bundle builds release artifacts, omits internal attrs, and targets the expected ABI."""
+    env = analysistest.begin(ctx)
+    info = analysistest.target_under_test(env)[_BundleAttrCheckInfo]
+    asserts.equals(env, [], info.hidden_attrs_present)
+    asserts.true(env, info.is_android, "expected Android target platform")
+    asserts.equals(env, ctx.attr.expected_abi, info.abi)
+    actions = analysistest.target_actions(env)
+    by_mnemonic = {a.mnemonic: a for a in actions}
+    asserts.false(env, "FlutterAndroidDebugAssets" in by_mnemonic)
+    return analysistest.end(env)
+
+def _make_public_bundle_platform_test(config_settings = {}):
+    return analysistest.make(
+        _android_bundle_public_rule_test_impl,
+        attrs = {"expected_abi": attr.string(default = "arm64-v8a")},
+        config_settings = config_settings,
+        extra_target_under_test_aspects = [_bundle_attr_check_aspect],
+    )
+
+_android_bundle_public_rule_test = _make_public_bundle_platform_test()
+_android_bundle_public_host_fallback_test = _make_public_bundle_platform_test({
+    "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+})
+_android_bundle_public_platforms_x64_test = _make_public_bundle_platform_test({
+    "//command_line_option:platforms": str(Label("//flutter/platforms:android_x64")),
+})
+_android_bundle_public_platforms_arm_test = _make_public_bundle_platform_test({
+    "//command_line_option:platforms": str(Label("//flutter/platforms:android_arm")),
+})
+_android_bundle_public_android_platforms_x64_test = _make_public_bundle_platform_test({
+    "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+    "//command_line_option:android_platforms": str(Label("//flutter/platforms:android_x64")),
+})
+_android_bundle_public_android_platforms_multi_test = _make_public_bundle_platform_test({
+    "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+    "//command_line_option:android_platforms": ",".join([
+        str(Label("//flutter/platforms:android_arm")),
+        str(Label("//flutter/platforms:android_arm64")),
+    ]),
+})
+_android_bundle_public_platforms_wins_over_android_platforms_test = _make_public_bundle_platform_test({
+    "//command_line_option:platforms": str(Label("//flutter/platforms:android_x64")),
+    "//command_line_option:android_platforms": str(Label("//flutter/platforms:android_arm")),
+})
+_android_bundle_public_cpu_x86_64_test = _make_public_bundle_platform_test({
+    "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+    "//command_line_option:cpu": "x86_64",
+})
+_android_bundle_public_cpu_armeabi_test = _make_public_bundle_platform_test({
+    "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+    "//command_line_option:cpu": "armeabi-v7a",
+})
+
+def _android_bundle_duplicate_lib_error_test_impl(ctx):
+    """Duplicate native library error names the resolved ABI directory."""
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "lib/%s/libdup.so" % ctx.attr.expected_abi)
+    return analysistest.end(env)
+
+def _make_duplicate_lib_error_test(config_settings = {}):
+    return analysistest.make(
+        _android_bundle_duplicate_lib_error_test_impl,
+        attrs = {"expected_abi": attr.string(default = "arm64-v8a")},
+        config_settings = config_settings,
+        expect_failure = True,
+    )
+
+_android_bundle_duplicate_lib_default_error_test = _make_duplicate_lib_error_test()
+_android_bundle_duplicate_lib_x64_error_test = _make_duplicate_lib_error_test({
+    "//command_line_option:platforms": str(Label("//flutter/platforms:android_x64")),
+})
+_android_bundle_duplicate_lib_arm_error_test = _make_duplicate_lib_error_test({
+    "//command_line_option:platforms": str(Label("//flutter/platforms:android_arm")),
+})
+
 _t0_test = unittest.make(_linux_debug_copies_test_impl)
 _t1_test = unittest.make(_linux_release_copies_test_impl)
 _t2_test = unittest.make(_windows_release_copies_test_impl)
@@ -414,6 +532,96 @@ def platform_bundle_test_suite(name):
         target_under_test = ":_bundle_release_under_test",
     )
 
+    public_flutter_android_bundle(
+        name = "_public_bundle_release_under_test",
+        application = ":_fake_bundle_release_app",
+        tags = ["manual"],
+    )
+
+    _android_bundle_public_rule_test(
+        name = name + "_android_bundle_public_rule",
+        target_under_test = ":_public_bundle_release_under_test",
+    )
+
+    _android_bundle_public_host_fallback_test(
+        name = name + "_android_bundle_public_host_fallback",
+        target_under_test = ":_public_bundle_release_under_test",
+        expected_abi = "arm64-v8a",
+    )
+
+    _android_bundle_public_platforms_x64_test(
+        name = name + "_android_bundle_public_platforms_x64",
+        target_under_test = ":_public_bundle_release_under_test",
+        expected_abi = "x86_64",
+    )
+
+    _android_bundle_public_platforms_arm_test(
+        name = name + "_android_bundle_public_platforms_arm",
+        target_under_test = ":_public_bundle_release_under_test",
+        expected_abi = "armeabi-v7a",
+    )
+
+    _android_bundle_public_android_platforms_x64_test(
+        name = name + "_android_bundle_public_android_platforms_x64",
+        target_under_test = ":_public_bundle_release_under_test",
+        expected_abi = "x86_64",
+    )
+
+    _android_bundle_public_android_platforms_multi_test(
+        name = name + "_android_bundle_public_android_platforms_multi",
+        target_under_test = ":_public_bundle_release_under_test",
+        expected_abi = "armeabi-v7a",
+    )
+
+    _android_bundle_public_platforms_wins_over_android_platforms_test(
+        name = name + "_android_bundle_public_platforms_wins",
+        target_under_test = ":_public_bundle_release_under_test",
+        expected_abi = "x86_64",
+    )
+
+    _android_bundle_public_cpu_x86_64_test(
+        name = name + "_android_bundle_public_cpu_x86_64",
+        target_under_test = ":_public_bundle_release_under_test",
+        expected_abi = "x86_64",
+    )
+
+    _android_bundle_public_cpu_armeabi_test(
+        name = name + "_android_bundle_public_cpu_armeabi",
+        target_under_test = ":_public_bundle_release_under_test",
+        expected_abi = "armeabi-v7a",
+    )
+
+    _fake_android_bundle_app(
+        name = "_fake_bundle_duplicate_lib_app",
+        with_aot = True,
+        with_duplicate_native_libs = True,
+        tags = ["manual"],
+    )
+
+    public_flutter_android_bundle(
+        name = "_public_bundle_duplicate_lib_under_test",
+        application = ":_fake_bundle_duplicate_lib_app",
+        tags = ["manual"],
+    )
+
+    _android_bundle_duplicate_lib_default_error_test(
+        name = name + "_android_bundle_duplicate_lib_default_error",
+        target_under_test = ":_public_bundle_duplicate_lib_under_test",
+        expected_abi = "arm64-v8a",
+    )
+
+    _android_bundle_duplicate_lib_x64_error_test(
+        name = name + "_android_bundle_duplicate_lib_x64_error",
+        target_under_test = ":_public_bundle_duplicate_lib_under_test",
+        expected_abi = "x86_64",
+    )
+
+    _android_bundle_duplicate_lib_arm_error_test(
+        name = name + "_android_bundle_duplicate_lib_arm_error",
+        target_under_test = ":_public_bundle_duplicate_lib_under_test",
+        expected_abi = "armeabi-v7a",
+    )
+
     _split_dart_payload_test(
         name = name + "_split_dart_payload",
         target_under_test = ":_split_dart_under_test",
@@ -456,6 +664,18 @@ def platform_bundle_test_suite(name):
             ":" + name + "_unit",
             ":" + name + "_android_bundle_debug_actions",
             ":" + name + "_android_bundle_release_actions",
+            ":" + name + "_android_bundle_public_rule",
+            ":" + name + "_android_bundle_public_host_fallback",
+            ":" + name + "_android_bundle_public_platforms_x64",
+            ":" + name + "_android_bundle_public_platforms_arm",
+            ":" + name + "_android_bundle_public_android_platforms_x64",
+            ":" + name + "_android_bundle_public_android_platforms_multi",
+            ":" + name + "_android_bundle_public_platforms_wins",
+            ":" + name + "_android_bundle_public_cpu_x86_64",
+            ":" + name + "_android_bundle_public_cpu_armeabi",
+            ":" + name + "_android_bundle_duplicate_lib_default_error",
+            ":" + name + "_android_bundle_duplicate_lib_x64_error",
+            ":" + name + "_android_bundle_duplicate_lib_arm_error",
             ":" + name + "_split_dart_payload",
             ":" + name + "_linux_bundle_no_host_bin",
         ],

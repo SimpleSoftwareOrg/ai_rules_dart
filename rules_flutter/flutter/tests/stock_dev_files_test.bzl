@@ -18,8 +18,8 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "dart_defines", "flutter_application", "flutter_pub_packages")
-load("//flutter:dev_files.bzl", "FlutterStockDevInfo", "flutter_dev_files")
 load("//flutter:web.bzl", "flutter_web_app", "flutter_web_bundle")
+load("//flutter/internal:dev_files.bzl", "FlutterStockDevInfo", "flutter_dev_files")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load(
     "//flutter/private:dev_files.bzl",

@@ -10,7 +10,7 @@ exports_files(
     visibility = ["//flutter/tests:__pkg__"],
 )
 
-# The setting an app with a model is built under is `//flutter/settings:plugins_from_model`: it is
+# The setting an app with a model is built under is `//flutter/private/settings:plugins_from_model`: it is
 # a key of every plugin package's selects, and lives in the package their other keys live in.
 
 bzl_library(

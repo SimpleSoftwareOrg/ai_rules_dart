@@ -278,7 +278,7 @@ flutter_dev_files = aspect(
 Applied by `flutter_dev`, not by users:
 
     bazel build //:app \\
-      --aspects=@rules_flutter//flutter:dev_files.bzl%flutter_dev_files \\
+      --aspects=@rules_flutter//flutter/internal:dev_files.bzl%flutter_dev_files \\
       --output_groups=+flutter_stock_dev,+flutter_stock_dev_generated,+flutter_stock_dev_seed
 
 Requesting the group is what makes those files top-level, so bazel writes them

@@ -153,9 +153,8 @@ def _resolve_exec_dart_test_impl(ctx):
             ),
         },
     )
-    asserts.equals(env, "exec_dart_bin", resolve_exec_dart(with_exec_tc, raw))
     asserts.equals(env, "exec_dart_bin", resolve_exec_dart(with_exec_tc))
-    dart_exe, vm_files = resolve_exec_dart_vm(with_exec_tc, raw)
+    dart_exe, vm_files = resolve_exec_dart_vm(with_exec_tc)
     asserts.equals(env, "exec_dart_bin", dart_exe)
     asserts.equals(env, ["exec_runtime_file"], vm_files.to_list())
     return unittest.end(env)

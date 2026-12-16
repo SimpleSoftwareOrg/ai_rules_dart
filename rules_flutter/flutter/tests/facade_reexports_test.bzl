@@ -13,8 +13,9 @@ load("//flutter:extensions.bzl", _ext_android_model = "android_model", _ext_appl
 load("//flutter:ios.bzl", "apple_model", "flutter_ios_framework")
 load("//flutter:macos.bzl", "flutter_apple_plugin_objc_library", "flutter_apple_plugin_objc_settings")
 load("//flutter:providers.bzl", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
+load("//flutter:toolchain.bzl", "flutter_sdk_binary")
 load(
-    "//flutter:repositories.bzl",
+    "//flutter/internal:repositories.bzl",
     "flutter_engine_artifacts",
     "flutter_font_subset_repo",
     "flutter_host_tools_release_repo",
@@ -22,9 +23,8 @@ load(
     "flutter_patched_sdk_product_repo",
     "flutter_sky_engine_repo",
 )
-load("//flutter:toolchain.bzl", "flutter_sdk_binary")
 load(
-    "//flutter:utils.bzl",
+    "//flutter/internal:utils.bzl",
     "flutter_pub_scc_member_target",
     "pinned_download",
     "pinned_download_and_extract",
@@ -74,7 +74,7 @@ def _toolchain_facade_test_impl(ctx):
     return unittest.end(env)
 
 def _utils_and_repositories_facade_test_impl(ctx):
-    """Asserts repo rules, SCC member target, and download helpers are publicly exported."""
+    """Asserts repo rules, SCC member target, and download helpers are exported on `//flutter/internal:*`."""
     env = unittest.begin(ctx)
     asserts.true(env, flutter_engine_artifacts != None)
     asserts.true(env, flutter_patched_sdk_product_repo != None)
@@ -114,10 +114,10 @@ def _generated_test_package_loads_test_impl(ctx):
     return unittest.end(env)
 
 def _generated_repo_loads_test_impl(ctx):
-    """Asserts generated external-repository BUILD templates emit public facade loads."""
+    """Asserts generated external-repository BUILD templates emit internal/public loads without private."""
     env = unittest.begin(ctx)
     scc_build = make_scc_merged_spoke_build_content("hub__scc__a__b", ["a", "b"], [])
-    asserts.true(env, "@rules_flutter//flutter:utils.bzl" in scc_build, scc_build)
+    asserts.true(env, "@rules_flutter//flutter/internal:utils.bzl" in scc_build, scc_build)
     asserts.true(env, "flutter/private:" not in scc_build, scc_build)
 
     apple_base = apple_plugin_targets("p", ["ios/Classes"], [], "ios")

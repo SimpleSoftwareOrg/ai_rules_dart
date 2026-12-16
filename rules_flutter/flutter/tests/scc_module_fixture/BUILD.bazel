@@ -1,5 +1,5 @@
 load("@rules_dart//dart:defs.bzl", "dart_library")
-load("//flutter:utils.bzl", "flutter_pub_scc_member_target")
+load("//flutter/internal:utils.bzl", "flutter_pub_scc_member_target")
 
 # A merged pub dependency cycle, as a merged spoke writes it: `scc_module_a` and
 # `scc_module_b` import each other, so one `dart_library` owns both, and each

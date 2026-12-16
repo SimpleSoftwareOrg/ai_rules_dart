@@ -756,7 +756,7 @@ def _lock_plugins(deps):
         packages = sorted(["%s %s" % (name, version) for name, version in held.items()]),
     )
 
-_PLUGINS_FROM_MODEL = str(Label("//flutter/settings:plugins_from_model"))
+_PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model"))
 
 def _no_apple_libraries_impl(_settings, _attr):
     return {_PLUGINS_FROM_MODEL: True}

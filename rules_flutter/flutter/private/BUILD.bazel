@@ -93,7 +93,7 @@ bzl_library(
     srcs = ["apple_backend.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        "//flutter/settings:apple_backend_bzl",
+        "//flutter/private/settings:apple_backend_bzl",
         "@bazel_skylib//rules:common_settings",
     ],
 )

@@ -38,9 +38,9 @@ load(
     "plan_scope_sccs",
     "read_pub_plans",
 )
-
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:yaml.bzl", "lock_packages", "yaml_to_json", "yaml_to_json_or_error")
+load("//flutter/internal:repositories.bzl", "flutter_register_toolchains")
 load("//flutter/private:artifact_urls.bzl", "source_strip_prefix")
 load("//flutter/private:flutter_assets_tool_repo.bzl", "flutter_assets_tool_repo")
 load("//flutter/private:flutter_l10n_repo.bzl", "register_l10n_repos")
@@ -75,7 +75,6 @@ load("//flutter/private:versions.bzl", "custom_engine_base_url", "custom_source_
 load("//flutter/private/android_model:extension.bzl", _android_model = "android_model")
 load("//flutter/private/apple_model:extension.bzl", _apple_model = "apple_model")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model", "locked_plugin_versions", "plugin_version_problems")
-load(":repositories.bzl", "flutter_register_toolchains")
 
 visibility("public")
 
@@ -97,7 +96,7 @@ def _unserved_sdk_package_error(hub_name, name, info):
         "run `flutter pub get`, and commit the lock."
     ).format(hub = hub_name, pkg = name, sdk = sdk, served = ", ".join(sorted(_FLUTTER_SDK_PACKAGES.keys())))
 
-flutter_toolchain = tag_class(
+_flutter_toolchain = tag_class(
     attrs = {
         "name": attr.string(doc = """\
 Base name for generated repositories, allowing more than one Flutter toolchain to be registered.
@@ -131,7 +130,7 @@ Overriding the default is only permitted in the root module.
           "shared toolchain; the root module may register more under other names.",
 )
 
-flutter_version = tag_class(
+_flutter_version = tag_class(
     attrs = {
         "version": attr.string(
             doc = "Flutter release tag to register (e.g. `\"3.47.7\"`). Must " +
@@ -1326,8 +1325,8 @@ def _toolchain_extension(module_ctx):
 flutter = module_extension(
     implementation = _toolchain_extension,
     tag_classes = {
-        "toolchain": flutter_toolchain,
-        "version": flutter_version,
+        "toolchain": _flutter_toolchain,
+        "version": _flutter_version,
         "pub": flutter_pub_tag,
         "plugin_overlays": _flutter_plugin_overlays,
         "swiftpm_model": _flutter_swiftpm_model,

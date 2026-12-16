@@ -168,7 +168,7 @@ def _spoke_emits_notice_without_model_test_impl(ctx):
         without_model = apply_apple_native_deps(_fake_spoke(files, has_swiftpm_model = False), "plain_spm", apple, base)
         asserts.true(env, "flutter_ios_swiftpm_notice(" in without_model, without_model)
         asserts.true(env, '":_plain_spm__ios_swiftpm_notice"' in without_model, without_model)
-        asserts.true(env, '"@rules_flutter//flutter/settings:plugins_from_model_on": [],' in without_model, without_model)
+        asserts.true(env, '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],' in without_model, without_model)
 
         with_model = apply_apple_native_deps(_fake_spoke(files, has_swiftpm_model = True), "plain_spm", apple, base)
         asserts.false(env, "flutter_ios_swiftpm_notice" in with_model, with_model)
@@ -289,7 +289,7 @@ def _pods_only_swiftpm_spoke_test_impl(ctx):
         "bazel run //:apple_pin",
         "@apple_model//:defs.bzl",
         "apple_plugin_deps",
-        '"@rules_flutter//flutter/settings:plugins_from_model_on": [],',
+        '"@rules_flutter//flutter/private/settings:plugins_from_model_on": [],',
     ):
         asserts.true(env, part in refused, "%r missing from:\n%s" % (part, refused))
 
@@ -404,7 +404,7 @@ _ios_pods_only_fails_analysis_test = analysistest.make(
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
         "//command_line_option:xcode_version_config": str(Label("//flutter/tests:ios_test_fake_xcode_config")),
         str(Label("//flutter:profile")): False,
-        str(Label("//flutter/settings:plugins_from_model")): False,
+        str(Label("//flutter/private/settings:plugins_from_model")): False,
     },
 )
 
@@ -416,7 +416,7 @@ _hybrid_model_passes_analysis_test = analysistest.make(
     _passes_without_error_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:plugins_from_model")): True,
+        str(Label("//flutter/private/settings:plugins_from_model")): True,
     },
 )
 
@@ -424,7 +424,7 @@ _linux_passes_analysis_test = analysistest.make(
     _passes_without_error_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
-        str(Label("//flutter/settings:plugins_from_model")): False,
+        str(Label("//flutter/private/settings:plugins_from_model")): False,
     },
 )
 
@@ -445,7 +445,7 @@ _notice_present_on_ios_test = analysistest.make(
     _notice_present_on_ios_test_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:plugins_from_model")): False,
+        str(Label("//flutter/private/settings:plugins_from_model")): False,
     },
 )
 
@@ -464,7 +464,7 @@ _notice_absent_on_linux_test = analysistest.make(
     _notice_absent_test_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
-        str(Label("//flutter/settings:plugins_from_model")): False,
+        str(Label("//flutter/private/settings:plugins_from_model")): False,
     },
 )
 
@@ -472,7 +472,7 @@ _notice_absent_on_apple_model_test = analysistest.make(
     _notice_absent_test_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:plugins_from_model")): True,
+        str(Label("//flutter/private/settings:plugins_from_model")): True,
     },
 )
 
@@ -480,7 +480,7 @@ _aggregator_on_ios_analyzes_test = analysistest.make(
     _passes_without_error_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
-        str(Label("//flutter/settings:plugins_from_model")): False,
+        str(Label("//flutter/private/settings:plugins_from_model")): False,
     },
 )
 
@@ -520,7 +520,7 @@ def ios_model_diagnostics_test_suite(name):
         name = name + "_maps_plugin",
         apple_libs = select({
             "@platforms//os:ios": [":" + name + "_maps_apple_ios"],
-            "//flutter/settings:plugins_from_model_on": [],
+            "//flutter/private/settings:plugins_from_model_on": [],
             "//conditions:default": [],
         }),
         package_name = "google_maps_flutter_ios",
@@ -554,7 +554,7 @@ def ios_model_diagnostics_test_suite(name):
         name = name + "_plain_spm_plugin",
         ios_libs = select({
             "@platforms//os:ios": [":" + name + "_plain_spm_notice"],
-            "//flutter/settings:plugins_from_model_on": [],
+            "//flutter/private/settings:plugins_from_model_on": [],
             "//conditions:default": [],
         }),
         package_name = "plain_spm",

@@ -218,7 +218,7 @@ def resolve_flutter_sdk_info(ctx):
 
     return FlutterSdkInfo(**fields)
 
-def resolve_exec_dart(ctx, _flutter_sdk_info = None):
+def resolve_exec_dart(ctx):
     """Resolves the host `dart` executable from `@rules_dart//dart:exec_tools_toolchain_type`.
 
     Fails analysis with a named error when `@rules_dart//dart:exec_tools_toolchain_type`
@@ -227,7 +227,6 @@ def resolve_exec_dart(ctx, _flutter_sdk_info = None):
 
     Args:
       ctx: The rule context of the rule implementation that calls this helper.
-      _flutter_sdk_info: Unused; retained for call-site compatibility.
 
     Returns:
       The `dart` executable `File`.
@@ -245,7 +244,7 @@ def resolve_exec_dart(ctx, _flutter_sdk_info = None):
         )
     return dart_tc.dart_sdk_info.dart
 
-def resolve_exec_dart_vm(ctx, _flutter_sdk_info = None):
+def resolve_exec_dart_vm(ctx):
     """Resolves `(dart_exe, runtime_files_depset)` for running a `.dill` tool on the exec platform.
 
     Reads `dart_sdk_info.dart` and `dart_sdk_info.runtime_files` from
@@ -255,7 +254,6 @@ def resolve_exec_dart_vm(ctx, _flutter_sdk_info = None):
 
     Args:
       ctx: The rule context of the rule implementation that calls this helper.
-      _flutter_sdk_info: Unused; retained for call-site compatibility.
 
     Returns:
       A tuple `(dart_exe, runtime_files_depset)`.

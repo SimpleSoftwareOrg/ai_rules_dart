@@ -10,8 +10,6 @@ load(
 load(
     "//flutter/private:flutter_assets_tool.bzl",
     "FlutterAssetsToolInfo",
-    _flutter_assets_tool = "flutter_assets_tool",
-    _flutter_assets_tool_sources = "flutter_assets_tool_sources",
 )
 load("//flutter/private:flutter_sdk_binary.bzl", _flutter_sdk_binary = "flutter_sdk_binary")
 load("//flutter/private:sdk_lines.bzl", "flutter_sdk_line")
@@ -20,9 +18,7 @@ load("//flutter/private:versions.bzl", "flutter_version_stamp")
 
 visibility("public")
 
-# Re-exported so generated repositories and `//dart` load them from a public file.
-flutter_assets_tool = _flutter_assets_tool
-flutter_assets_tool_sources = _flutter_assets_tool_sources
+# Re-exported so `//dart` loads `flutter_sdk_binary` from a public file.
 flutter_sdk_binary = _flutter_sdk_binary
 
 FLUTTER_OPTIONAL_TOOLCHAINS = _FLUTTER_OPTIONAL_TOOLCHAINS

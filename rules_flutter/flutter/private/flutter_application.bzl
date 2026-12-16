@@ -514,7 +514,14 @@ def _flutter_application_initializer(deps = None, **_kwargs):
     # `module_deps` is `deps` on another edge (see `app_modules_transition`), whoever declares the target.
     return {"module_deps": deps}
 
-flutter_application = rule(
+def _flutter_application_macro_impl(name, visibility, **kwargs):
+    _flutter_application_rule(
+        name = name,
+        visibility = visibility,
+        **kwargs
+    )
+
+_flutter_application_rule = rule(
     implementation = _flutter_application_impl,
     initializer = _flutter_application_initializer,
     attrs = dicts.add(
@@ -568,5 +575,18 @@ flutter_application = rule(
         config_common.toolchain_type("@rules_flutter//flutter/private:font_subset_toolchain_type", mandatory = False),
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ] + COPY_TO_DIRECTORY_TOOLCHAINS + layering_toolchains(MODULAR_KERNEL_TOOLCHAINS) + MODULAR_KERNEL_TOOLCHAINS,
+    doc = "Compiles a Flutter application to AOT native code + asset bundle (release) or kernel .dill + assets (debug).",
+)
+
+def flutter_application_error(name, kwargs):
+    """Returns an error message if `kwargs` sets hidden `module_deps`, else `None`."""
+    if "module_deps" in kwargs:
+        return "%s: `module_deps` is internal and cannot be set" % name
+    return None
+
+flutter_application = macro(
+    implementation = _flutter_application_macro_impl,
+    inherit_attrs = _flutter_application_rule,
+    attrs = {"module_deps": None},
     doc = "Compiles a Flutter application to AOT native code + asset bundle (release) or kernel .dill + assets (debug).",
 )

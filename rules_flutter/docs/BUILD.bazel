@@ -20,14 +20,6 @@ load("@rules_dart//dart:defs.bzl", "dart_test")
 # `flutter/BUILD.bazel`; only the doc extract is omitted here.
 
 starlark_doc_extract(
-    name = "dev_files.doc_extract",
-    src = "//flutter:dev_files.bzl",
-    deps = [
-        "//flutter:dev_files",
-    ],
-)
-
-starlark_doc_extract(
     name = "ios.doc_extract",
     src = "//flutter:ios.bzl",
     deps = [
@@ -60,14 +52,6 @@ starlark_doc_extract(
 )
 
 starlark_doc_extract(
-    name = "repositories.doc_extract",
-    src = "//flutter:repositories.bzl",
-    deps = [
-        "//flutter:repositories",
-    ],
-)
-
-starlark_doc_extract(
     name = "toolchain.doc_extract",
     src = "//flutter:toolchain.bzl",
     deps = [
@@ -94,12 +78,10 @@ starlark_doc_extract(
 filegroup(
     name = "all_doc_extracts",
     srcs = [
-        ":dev_files.doc_extract",
         ":ios.doc_extract",
         ":macos.doc_extract",
         ":native_assets.doc_extract",
         ":providers.doc_extract",
-        ":repositories.doc_extract",
         ":toolchain.doc_extract",
         ":utils.doc_extract",
         ":windows.doc_extract",
@@ -116,13 +98,11 @@ dart_test(
     srcs = ["//tools/doc_check:lib"],
     data = [
         ":all_doc_extracts",
-        "//flutter:dev_files",
         "//flutter:ios",
         "//flutter:macos",
         "//flutter:native_assets",
         "//flutter:providers",
         "//flutter:providers.bzl",
-        "//flutter:repositories",
         "//flutter:toolchain",
         "//flutter:utils",
         "//flutter:windows",

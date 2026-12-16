@@ -457,7 +457,7 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
             "copy_dirs": [{"src": tool_dir.path, "dst": "."}],
             "extracts": extracts,
         }))
-        exec_dart, dart_vm_files = resolve_exec_dart_vm(ctx, flutter_sdk_info)
+        exec_dart, dart_vm_files = resolve_exec_dart_vm(ctx)
         ctx.actions.run(
             executable = exec_dart,
             arguments = [ctx.executable._bundle_tool.path, "--config", config.path],

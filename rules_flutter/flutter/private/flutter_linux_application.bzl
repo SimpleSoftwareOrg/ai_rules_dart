@@ -617,7 +617,7 @@ def _flutter_linux_bundle_impl(ctx):
 
     inputs = [config_file, flutter_assets, icu_data, runner_binary] + extra_inputs + native_libs + code_asset_dirs + engine_files
 
-    dart_exe, dart_vm_files = resolve_exec_dart_vm(ctx, flutter_sdk_info)
+    dart_exe, dart_vm_files = resolve_exec_dart_vm(ctx)
     ctx.actions.run(
         executable = dart_exe,
         arguments = [

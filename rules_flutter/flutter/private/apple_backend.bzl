@@ -8,7 +8,7 @@ with `XTOOL_REMOVED`. A rule reads the `apple_backend` flag with
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("//flutter/settings:apple_backend.bzl", "XTOOL_REMOVED")
+load("//flutter/private/settings:apple_backend.bzl", "XTOOL_REMOVED")
 
 visibility(["//flutter/..."])
 

@@ -140,7 +140,7 @@ def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_al
         alias_lines.append(alias_target)
 
     return """load("@rules_dart//dart:defs.bzl", "dart_library")
-load("@rules_flutter//flutter:utils.bzl", "flutter_pub_scc_member_target")
+load("@rules_flutter//flutter/internal:utils.bzl", "flutter_pub_scc_member_target")
 
 dart_library(
     name = "merged",

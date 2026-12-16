@@ -8,7 +8,8 @@ CI fetches each separately and greps the exact failure message (or the
 fetched bytes, for the correct digests).
 """
 
-load("@rules_flutter//flutter:utils.bzl", "pinned_download", "pinned_download_and_extract")
+# buildifier: disable=bzl-visibility - e2e test exercises the internal pinned-download helpers directly.
+load("@rules_flutter//flutter/internal:utils.bzl", "pinned_download", "pinned_download_and_extract")
 
 visibility("private")
 
