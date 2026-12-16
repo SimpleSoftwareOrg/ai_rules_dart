@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
-import 'test_runner.dart' show suiteCommand;
+import 'test_runner.dart' show concatenateFiles, suiteCommand;
 import 'test_runner_packages.dart';
 
 /// Drives the `dart_test` launcher against `test_runner_fixture.dart`.
@@ -25,6 +26,8 @@ void main(List<String> args) {
   _plainSelectionTests(launcher, args);
   _tagArgvTests();
   _packageConfigTests();
+  _concurrentPackageConfigTests(launcher, args);
+  _concatenateFilesTests();
 
   Future<Process> start(
     List<String> fixtureArgs, {
@@ -725,6 +728,84 @@ void _packageConfigTests() {
       expect(found, {'a': '${tree.path}/real/lib'});
     });
 
+    test('resolves many packages from manifest preserving first-entry-wins and escapes', () {
+      final roots = <PackageRoot>[
+        for (var i = 0; i < 200; i++) (name: 'pkg_$i', root: 'pkgs/p$i'),
+        (name: 'library_pkg', root: 'library'),
+        (name: 'nested', root: 'outer/lib/inner'),
+        (name: 'spaced', root: 'two words'),
+        (name: 'win_style', root: 'win/pkg'),
+        (name: 'dup', root: 'dup/missing'),
+        (name: 'dup', root: 'dup/present'),
+        (name: 'dup', root: 'dup/later'),
+      ];
+      final dirTarget = Directory('${tree.path}/dir_pkg/lib')
+        ..createSync(recursive: true);
+      final manifest = <String>[
+        'unrelated/non_lib_file.txt ${tree.path}/ignored.txt',
+        '_main/pkgs/p0/lib/ ${tree.path}/trailing_slash_ignored',
+        '_main/pkgs/p0/lib/first.dart ${tree.path}/first/p0/lib/first.dart',
+        '_main/pkgs/p0/lib/second.dart ${tree.path}/second/p0/lib/second.dart',
+        '_main/pkgs/p1/lib ${tree.path}/nonexistent_dir_p1/lib',
+        '_main/pkgs/p1/lib/file.dart ${tree.path}/fallback/p1/lib/file.dart',
+        '_main/pkgs/p2/lib ${dirTarget.path}',
+        '_main/pkgs/p2/lib/other.dart ${tree.path}/other/p2/lib/other.dart',
+        for (var i = 3; i < 200; i++)
+          '_main/pkgs/p$i/lib/m.dart ${tree.path}/real/p$i/lib/m.dart',
+        '_main/library/lib/a.dart ${tree.path}/real/library/lib/a.dart',
+        '_main/outer/lib/inner/lib/b.dart ${tree.path}/real/outer/lib/inner/lib/b.dart',
+        '${r' _main/two\swords/lib/c\sd.dart '}${tree.path}/real/two words/lib/c d.dart',
+        r'_main/win/pkg/lib/w.dart C:\real\win\pkg\lib\w.dart',
+        '_main/dup/present/lib/d.dart ${tree.path}/dup_present/lib/d.dart',
+        '_main/dup/later/lib/d.dart ${tree.path}/dup_later/lib/d.dart',
+      ];
+
+      final Map<String, String> found = stagedLibDirs(
+        roots,
+        workspace: '_main',
+        runfiles: (directory: null, manifest: manifest),
+      );
+
+      expect(found, hasLength(205));
+      expect(found['pkg_0'], '${tree.path}/first/p0/lib');
+      expect(found['pkg_1'], '${tree.path}/fallback/p1/lib');
+      expect(found['pkg_2'], dirTarget.path);
+      expect(found['pkg_199'], '${tree.path}/real/p199/lib');
+      expect(found['library_pkg'], '${tree.path}/real/library/lib');
+      expect(found['nested'], '${tree.path}/real/outer/lib/inner/lib');
+      expect(found['spaced'], '${tree.path}/real/two words/lib');
+      expect(found['win_style'], r'C:\real\win\pkg\lib');
+      expect(found['dup'], '${tree.path}/dup_present/lib');
+    });
+
+    test('falls back to manifest for packages missing from runfiles tree', () {
+      stage('_main/in_tree/lib/a.dart');
+      stage('_main/both/lib/c.dart');
+      stage('_main/later_in_tree/lib/x.dart');
+      final Map<String, String> found = dirs(
+        [
+          (name: 'in_tree', root: 'in_tree'),
+          (name: 'only_manifest', root: 'only_manifest'),
+          (name: 'both', root: 'both'),
+          (name: 'order_test', root: 'earlier_in_manifest'),
+          (name: 'order_test', root: 'later_in_tree'),
+          (name: 'absent', root: 'absent'),
+        ],
+        manifest: [
+          '_main/only_manifest/lib/b.dart ${tree.path}/m/only_manifest/lib/b.dart',
+          '_main/both/lib/c.dart ${tree.path}/m/both/lib/c.dart',
+          '_main/earlier_in_manifest/lib/e.dart ${tree.path}/m/earlier/lib/e.dart',
+        ],
+      );
+
+      expect(found, {
+        'in_tree': '${tree.path}/_main/in_tree/lib',
+        'only_manifest': '${tree.path}/m/only_manifest/lib',
+        'both': '${tree.path}/_main/both/lib',
+        'order_test': '${tree.path}/m/earlier/lib',
+      });
+    });
+
     test('writes file URIs in name order and nothing for no package', () {
       final config = jsonDecode(
         packageConfigJson({
@@ -749,6 +830,142 @@ void _packageConfigTests() {
       expect(target.readAsStringSync(), '{"a":2}');
       // Compare as URIs: the listing spells separators the platform's way.
       expect(target.parent.listSync().map((e) => e.uri), [target.uri]);
+    });
+  });
+}
+
+/// Concurrent launcher runs sharing a writable precompiled directory atomically
+/// write `package_config.json` without partial files or torn JSON.
+void _concurrentPackageConfigTests(String launcher, List<String> args) {
+  test('concurrent shards write valid package_config.json via atomic rename', () async {
+    final Directory tmp = Directory.systemTemp.createTempSync(
+      'pkg_cfg_concurrent_',
+    );
+    addTearDown(() => tmp.deleteSync(recursive: true));
+
+    final runfiles = Runfiles.create();
+    final String suiteDill = args[3];
+    const precompiledMarker = '.precompiled/';
+    const suffix = '.vm_test.vm.app.dill';
+    final String testPath = suiteDill.substring(
+      suiteDill.indexOf(precompiledMarker) + precompiledMarker.length,
+      suiteDill.length - suffix.length,
+    );
+
+    final runfilesDir = Directory('${tmp.path}/runfiles')..createSync();
+    final precompiledDir = Directory('${runfilesDir.path}/_main/precompiled');
+    final copiedDill = File(
+      '${precompiledDir.path}/$testPath.vm_test.vm.app.dill',
+    )..parent.createSync(recursive: true);
+    File(runfiles.rlocation(suiteDill)).copySync(copiedDill.path);
+
+    final rootsFile = File('${runfilesDir.path}/_main/roots.package_roots')
+      ..writeAsStringSync('smoke_pkg\tsmoke_pkg\n');
+    final stagedLib = Directory('${runfilesDir.path}/_main/smoke_pkg/lib')
+      ..createSync(recursive: true);
+    File('${stagedLib.path}/marker.txt').writeAsStringSync('ok');
+
+    final manifestFile = File('${runfilesDir.path}/MANIFEST')
+      ..writeAsStringSync(
+        'dart_sdk/bin/dart ${File(runfiles.rlocation(args[2])).absolute.path}\n'
+        '_main/precompiled/$testPath.vm_test.vm.app.dill ${copiedDill.path}\n'
+        '_main/runner.dill ${File(runfiles.rlocation(args[4])).absolute.path}\n'
+        '_main/$testPath ${File(runfiles.rlocation(args[5])).absolute.path}\n'
+        '_main/roots.package_roots ${rootsFile.path}\n'
+        '_main/smoke_pkg/lib/marker.txt ${stagedLib.path}/marker.txt\n',
+      );
+
+    const workers = 6;
+    final List<Future<_Run>> runs = [
+      for (var i = 0; i < workers; i++)
+        _launch(
+          launcher,
+          ['suite'],
+          {
+            'RUNFILES_DIR': runfilesDir.path,
+            'RUNFILES_MANIFEST_FILE': manifestFile.path,
+            'TEST_WORKSPACE': '_main',
+            'TEST_TMPDIR': tmp.path,
+            'TESTBRIDGE_TEST_ONLY': 'sees the launcher arguments',
+            'RULES_DART_DART': 'dart_sdk/bin/dart',
+            'RULES_DART_DILL':
+                '_main/precompiled/$testPath.vm_test.vm.app.dill',
+            'RULES_DART_TEST_RUNNER': '_main/runner.dill',
+            'RULES_DART_TEST_MAIN': '_main/$testPath',
+            'RULES_DART_TEST_PATH': testPath,
+            'RULES_DART_PACKAGE_ROOTS': '_main/roots.package_roots',
+          },
+        ),
+    ];
+    final List<_Run> results = await Future.wait(runs);
+    for (final run in results) {
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+    }
+
+    final dotDartTool = Directory('${precompiledDir.path}/.dart_tool');
+    final pkgConfig = File('${dotDartTool.path}/package_config.json');
+    expect(pkgConfig.existsSync(), isTrue);
+    final decoded =
+        jsonDecode(pkgConfig.readAsStringSync()) as Map<String, dynamic>;
+    expect(decoded['configVersion'], 2);
+    expect(
+      (decoded['packages'] as List<dynamic>).cast<Map<String, dynamic>>().map(
+        (p) => p['name'],
+      ),
+      ['smoke_pkg'],
+    );
+    expect(dotDartTool.listSync().map((e) => e.uri), [pkgConfig.uri]);
+  });
+}
+
+/// Streaming kernel concatenation preserves exact bytes across chunk boundaries
+/// and cleans up partial files on failure.
+void _concatenateFilesTests() {
+  group('concatenateFiles', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('concat_test_'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    Uint8List pattern(int length, int seed) => Uint8List.fromList([
+      for (var i = 0; i < length; i++) (i * 31 + seed) & 0xff,
+    ]);
+
+    test('concatenates multi-chunk sources byte-for-byte', () {
+      final Uint8List aBytes = pattern(150000, 7);
+      final Uint8List bBytes = pattern(90000, 19);
+      final a = File('${tmp.path}/a.dill')..writeAsBytesSync(aBytes);
+      final b = File('${tmp.path}/b.dill')..writeAsBytesSync(bBytes);
+      final target = File('${tmp.path}/nested/combined.dill');
+
+      concatenateFiles(target, [a, b]);
+
+      expect(target.existsSync(), isTrue);
+      expect(target.readAsBytesSync(), [...aBytes, ...bBytes]);
+      expect(target.parent.listSync().map((e) => e.uri), [target.uri]);
+    });
+
+    test('handles single-file copy and empty source', () {
+      final empty = File('${tmp.path}/empty.dill')..writeAsBytesSync(const []);
+      final Uint8List payload = pattern(70000, 3);
+      final nonEmpty = File('${tmp.path}/payload.dill')
+        ..writeAsBytesSync(payload);
+      final target = File('${tmp.path}/single.dill');
+
+      concatenateFiles(target, [empty, nonEmpty]);
+      expect(target.readAsBytesSync(), payload);
+    });
+
+    test('cleans up partial file when reading a source fails', () {
+      final a = File('${tmp.path}/a.dill')..writeAsBytesSync(const [1, 2, 3]);
+      final missing = File('${tmp.path}/missing.dill');
+      final target = File('${tmp.path}/out/combined.dill');
+
+      expect(
+        () => concatenateFiles(target, [a, missing]),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(target.existsSync(), isFalse);
+      expect(target.parent.listSync(), isEmpty);
     });
   });
 }

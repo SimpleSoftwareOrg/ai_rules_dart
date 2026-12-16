@@ -75,6 +75,9 @@ Future<void> main(List<String> args) async {
   final String dart = File(r.rlocation(dartKey)).absolute.path;
   final String dill = File(r.rlocation(dillKey)).absolute.path;
   final String? manifest = _findManifestFile(env);
+  final List<String>? manifestLines = manifest == null
+      ? null
+      : File(manifest).readAsLinesSync();
   final String? workspace = _workspaceName(env, dillKey);
   final CoverageConfig? coverage = _coverageConfig(env, r);
 
@@ -88,6 +91,7 @@ Future<void> main(List<String> args) async {
         dill,
         args,
         manifest: manifest,
+        manifestLines: manifestLines,
         workspace: workspace,
         coverage: coverage,
       ),
@@ -118,7 +122,11 @@ Future<void> main(List<String> args) async {
     await _runUnderRunner(
       vm: suiteVm,
       source: suiteSource,
-      workspace: (manifest: manifest, workspace: workspace),
+      workspace: (
+        manifest: manifest,
+        manifestLines: manifestLines,
+        workspace: workspace,
+      ),
       args: args,
       coverage: coverage,
     ),
@@ -204,6 +212,7 @@ Future<int> _runDirectly(
   String dill,
   List<String> args, {
   required String? manifest,
+  required List<String>? manifestLines,
   required String? workspace,
   required CoverageConfig? coverage,
 }) async {
@@ -215,6 +224,7 @@ Future<int> _runDirectly(
   if (refusal != null) return refusal;
   final bool inPlace = staging.workspaceInPlace(
     manifest: manifest,
+    manifestLines: manifestLines,
     workspace: workspace,
   );
   // The scratch directory holds the runtime package config and, where the
@@ -224,7 +234,7 @@ Future<int> _runDirectly(
   ).absolute.createTempSync('dart_test.');
   if (!inPlace) {
     staging.materializeWorkspace(
-      manifest: File(manifest!).readAsLinesSync(),
+      manifest: manifestLines!,
       workspace: workspace!,
       into: scratch.path,
     );
@@ -240,7 +250,10 @@ Future<int> _runDirectly(
   final packageConfig = File(
     '${scratch.path}/.package_config/package_config.json',
   );
-  writePackageConfig(packageConfig, _packageConfigText(manifest, workspace));
+  writePackageConfig(
+    packageConfig,
+    _packageConfigText(manifest, workspace, manifestLines: manifestLines),
+  );
   final Process vm = await Process.start(
     dart,
     [
@@ -268,12 +281,17 @@ Future<int> _runDirectly(
 
 /// The runtime package config text: the packages of the roots list that have
 /// files staged in runfiles, found through the runfiles this launcher resolved.
-String _packageConfigText(String? manifest, String? workspace) {
+String _packageConfigText(
+  String? manifest,
+  String? workspace, {
+  List<String>? manifestLines,
+}) {
   final Map<String, String> env = Platform.environment;
   return runtimePackageConfig(
     env: {...env, ..._childRunfilesEnv(env, manifest)},
     runfiles: Runfiles.create(),
     manifest: manifest,
+    manifestLines: manifestLines,
     workspace: workspace,
   );
 }
@@ -291,9 +309,13 @@ typedef _SuiteSource = ({
   String testPath,
 });
 
-/// The runfiles context a suite runs in: the manifest file and the workspace
-/// name, each null outside Bazel.
-typedef _SuiteWorkspace = ({String? manifest, String? workspace});
+/// The runfiles context a suite runs in: the manifest file, its pre-read
+/// lines, and the workspace name, each null outside Bazel.
+typedef _SuiteWorkspace = ({
+  String? manifest,
+  List<String>? manifestLines,
+  String? workspace,
+});
 
 Future<int> _runUnderRunner({
   required _SuiteVm vm,
@@ -317,13 +339,18 @@ Future<int> _runUnderRunner({
   final _Precompiled pre = _precompiledWithPackageConfig(
     source: source,
     tmp: tmp,
-    json: _packageConfigText(workspace.manifest, workspace.workspace),
+    json: _packageConfigText(
+      workspace.manifest,
+      workspace.workspace,
+      manifestLines: workspace.manifestLines,
+    ),
   );
   final String project = env['RULES_DART_TEST_PROJECT_DIR'] ?? '';
   final bool inPlace = _stageSuiteWorkspace(
     testSource: source.testSource,
     testPath: project.isEmpty ? source.testPath : '$project/${source.testPath}',
     manifest: workspace.manifest,
+    manifestLines: workspace.manifestLines,
     workspace: workspace.workspace,
     tmp: tmp,
   );
@@ -447,10 +474,10 @@ _Precompiled _preparePrecompiled({
       combinedPath.length - suffix.length,
     );
     combined = File(combinedPath);
-    final builder = BytesBuilder(copy: false)
-      ..add(File(dill).readAsBytesSync());
-    if (baseDill != null) builder.add(File(baseDill).readAsBytesSync());
-    combined.writeAsBytesSync(builder.takeBytes(), flush: true);
+    concatenateFiles(combined, [
+      File(dill),
+      if (baseDill != null) File(baseDill),
+    ]);
     // The suite's code-asset libraries sit in the precompiled directory, and
     // its kernel names them relative to itself: they come along.
     final String original = dill.substring(0, dill.length - suffix.length);
@@ -460,6 +487,47 @@ _Precompiled _preparePrecompiled({
     }
   }
   return (precompiled: precompiled, combined: combined);
+}
+
+const int _copyBufferBytes = 65536;
+
+/// Streams [sources] sequentially into [target] using a fixed-size buffer.
+///
+/// Writes to a process-scoped temporary file first and renames it onto
+/// [target], without `fsync`, so concurrent writers never observe a partial
+/// file and the scratch kernel avoids unnecessary disk syncs.
+void concatenateFiles(File target, List<File> sources) {
+  target.parent.createSync(recursive: true);
+  final partial = File('${target.path}.$pid.partial');
+  var renamed = false;
+  try {
+    final RandomAccessFile out = partial.openSync(mode: FileMode.write);
+    try {
+      final buffer = Uint8List(_copyBufferBytes);
+      for (final source in sources) {
+        _copyFileInto(source, out, buffer);
+      }
+    } finally {
+      out.closeSync();
+    }
+    partial.renameSync(target.path);
+    renamed = true;
+  } finally {
+    if (!renamed) deleteScratchQuietly(partial);
+  }
+}
+
+void _copyFileInto(File source, RandomAccessFile target, Uint8List buffer) {
+  final RandomAccessFile input = source.openSync();
+  try {
+    while (true) {
+      final int read = input.readIntoSync(buffer);
+      if (read == 0) break;
+      target.writeFromSync(buffer, 0, read);
+    }
+  } finally {
+    input.closeSync();
+  }
 }
 
 /// The precompiled suite directory with the runtime package config in it.
@@ -504,20 +572,25 @@ bool _stageSuiteWorkspace({
   required String testSource,
   required String testPath,
   required String? manifest,
+  required List<String>? manifestLines,
   required String? workspace,
   required Directory tmp,
 }) {
   final bool inPlace = staging.workspaceInPlace(
     testPath: testPath,
     manifest: manifest,
+    manifestLines: manifestLines,
     workspace: workspace,
   );
   if (!inPlace) {
     // The workspace's runfiles are laid out in the scratch directory, so `data`
     // is found by workspace-relative path as it is in a runfiles tree.
-    if (manifest != null && workspace != null) {
+    final List<String>? lines =
+        manifestLines ??
+        (manifest == null ? null : File(manifest).readAsLinesSync());
+    if (lines != null && workspace != null) {
       staging.materializeWorkspace(
-        manifest: File(manifest).readAsLinesSync(),
+        manifest: lines,
         workspace: workspace,
         into: tmp.path,
       );

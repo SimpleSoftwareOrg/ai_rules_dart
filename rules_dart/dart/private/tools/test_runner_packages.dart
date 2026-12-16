@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:runfiles/runfiles.dart';
 
-import 'test_runner_workspace.dart' show parseManifestLine;
+import 'test_runner_workspace.dart'
+    show deleteScratchQuietly, parseManifestLine;
 
 /// One package a `dart_test` reaches: its name and `lib_root` (the
 /// `short_path`-based directory above its `lib/`), as `dart_test` lists them.
@@ -48,35 +49,75 @@ Map<String, String> stagedLibDirs(
   required RunfilesView runfiles,
 }) {
   final dirs = <String, String>{};
+  final String? tree = runfiles.directory;
+  Map<String, String>? manifestDirs;
+
   for (final root in roots) {
     if (dirs.containsKey(root.name)) continue;
     final String rpath = libRunfilesPath(root, workspace);
-    final String? dir = _lookupLibDir(rpath, runfiles);
-    if (dir != null) dirs[root.name] = dir;
+    if (tree != null) {
+      final candidate = '$tree/$rpath';
+      if (Directory(candidate).existsSync()) {
+        dirs[root.name] = candidate;
+        continue;
+      }
+    }
+    if (runfiles.manifest.isEmpty) continue;
+    manifestDirs ??= _indexManifestLibDirs(
+      runfiles.manifest,
+      wanted: {
+        for (final candidate in roots)
+          if (!dirs.containsKey(candidate.name))
+            libRunfilesPath(candidate, workspace),
+      },
+    );
+    final String? fromManifest = manifestDirs[rpath];
+    if (fromManifest != null) dirs[root.name] = fromManifest;
   }
   return dirs;
 }
 
-String? _lookupLibDir(String rpath, RunfilesView runfiles) {
-  final String? tree = runfiles.directory;
-  if (tree != null) {
-    final candidate = '$tree/$rpath';
-    if (Directory(candidate).existsSync()) return candidate;
-  }
-  final below = '$rpath/';
-  for (final String line in runfiles.manifest) {
+/// Indexes the first manifest entry for each requested `lib/` runfiles path
+/// in a single pass over [manifest].
+Map<String, String> _indexManifestLibDirs(
+  List<String> manifest, {
+  required Set<String> wanted,
+}) {
+  if (wanted.isEmpty) return const {};
+  final dirs = <String, String>{};
+  for (final line in manifest) {
     final ({String path, String real})? entry = parseManifestLine(line);
     if (entry == null) continue;
     final String key = entry.path;
     final String real = entry.real;
-    if (key == rpath && Directory(real).existsSync()) return real;
-    if (key.startsWith(below) && key.length > below.length) {
-      // The real path ends in the same suffix as the key below `lib/`.
-      final int suffix = key.length - below.length;
-      return real.substring(0, real.length - suffix - 1);
+    var offset = 0;
+    while (true) {
+      final int slashLib = key.indexOf('/lib', offset);
+      if (slashLib < 0) break;
+      final int end = slashLib + 4;
+      if (end == key.length) {
+        if (!dirs.containsKey(key) &&
+            wanted.contains(key) &&
+            Directory(real).existsSync()) {
+          dirs[key] = real;
+          if (dirs.length == wanted.length) return dirs;
+        }
+        break;
+      }
+      if (key.codeUnitAt(end) == 0x2F && end + 1 < key.length) {
+        final String rpath = key.substring(0, end);
+        if (!dirs.containsKey(rpath) && wanted.contains(rpath)) {
+          final int cut = real.length - (key.length - end);
+          if (cut >= 0) {
+            dirs[rpath] = real.substring(0, cut);
+            if (dirs.length == wanted.length) return dirs;
+          }
+        }
+      }
+      offset = end;
     }
   }
-  return null;
+  return dirs;
 }
 
 /// The `package_config.json` text mapping each package in [libDirs] to its
@@ -113,8 +154,14 @@ void writePackageConfig(File target, String json) {
   target.parent.createSync(recursive: true);
   // Named for this process: shards of one test share a runfiles tree.
   final partial = File('${target.path}.$pid.partial');
-  partial.writeAsStringSync(json, flush: true);
-  partial.renameSync(target.path);
+  var renamed = false;
+  try {
+    partial.writeAsStringSync(json);
+    partial.renameSync(target.path);
+    renamed = true;
+  } finally {
+    if (!renamed) deleteScratchQuietly(partial);
+  }
 }
 
 /// The package config JSON for a launcher run: the packages listed in the
@@ -125,6 +172,7 @@ String runtimePackageConfig({
   required Runfiles runfiles,
   required String? manifest,
   required String? workspace,
+  List<String>? manifestLines,
 }) {
   final String? key = env['RULES_DART_PACKAGE_ROOTS'];
   if (key == null || key.isEmpty || workspace == null) {
@@ -142,9 +190,9 @@ String runtimePackageConfig({
         directory: tree != null && Directory(tree).existsSync()
             ? Directory(tree).resolveSymbolicLinksSync()
             : null,
-        manifest: manifest == null
-            ? const []
-            : File(manifest).readAsLinesSync(),
+        manifest:
+            manifestLines ??
+            (manifest == null ? const [] : File(manifest).readAsLinesSync()),
       ),
     ),
   );
