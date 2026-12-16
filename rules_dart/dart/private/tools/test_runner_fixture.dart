@@ -12,6 +12,9 @@ import 'package:test/test.dart';
 /// - `env-probe`: prints its whole environment, one `KEY=VALUE` line per
 ///   variable, so the driver can check which variables the launcher passed
 ///   through to the program it started.
+/// - `vm-flags-probe`: prints `vm-flags:<json>` of
+///   `Platform.executableArguments`, so the driver can check which VM flags
+///   the launcher passed.
 /// - `leak <release>`: starts a copy of itself in `linger` mode that shares
 ///   this process's stdio, then exits without waiting for it.
 /// - `linger <release>`: holds that stdio open until `<release>` exists.
@@ -53,6 +56,8 @@ Future<void> main(List<String> args) async {
           in Platform.environment.entries) {
         stdout.writeln('${entry.key}=${entry.value}');
       }
+    case ['vm-flags-probe']:
+      stdout.writeln('vm-flags:${jsonEncode(Platform.executableArguments)}');
     case ['args-probe', ...final rest]:
       for (final arg in rest) {
         stdout.writeln('arg:$arg');
@@ -66,7 +71,8 @@ Future<void> main(List<String> args) async {
     default:
       stderr.writeln(
         'usage: stream | leak <release> | linger <release> | read-cwd <path> '
-        '| env-probe | args-probe <arg>... | isolate-run | suite <arg>...',
+        '| env-probe | vm-flags-probe | args-probe <arg>... | isolate-run '
+        '| suite <arg>...',
       );
       exit(2);
   }
