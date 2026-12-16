@@ -264,18 +264,20 @@ def add_module_source_args(args, sources, own_files):
       own_files: Whether to name each source file as the module's own (`--own-source-file`), which the
         unused-inputs list never names.
     """
+    plain = []
     for s in sources:
         if getattr(s, "dir", None) != None:
             args.add("--source-dir", s.uri)
             args.add(s.dir)
-            continue
-        args.add("--source", s.uri)
-        if s.file == None:
-            # An entry point a dependency module defines: no file is compiled.
-            continue
-        args.add("--input-source", s.file)
-        if own_files:
-            args.add("--own-source-file", s.file)
+        else:
+            plain.append(s)
+    if plain:
+        args.add_all([s.uri for s in plain], before_each = "--source")
+        files = [s.file for s in plain if s.file != None]
+        if files:
+            args.add_all(files, before_each = "--input-source")
+            if own_files:
+                args.add_all(files, before_each = "--own-source-file")
 
 def kernel_package_config(packages, scheme = STABLE_SCHEME):
     """The package config a module or an entry compiles against.
@@ -1875,7 +1877,12 @@ def _lib_kernel_cyclic_srcs(deps, dep_kernels, own_srcs, single_package_name, ra
 def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
     """Returns the module's `struct(uri, file)` sources, named per owning member."""
     if len(own_records) == 1:
-        return [library_module_source(package_name, lib_root, f) for f in own_srcs]
+        cut = len(package_lib_prefix(lib_root))
+        base = "package:%s/" % package_name
+        return [
+            library_module_source(package_name, lib_root, f) if f.is_directory else struct(uri = base + f.short_path[cut:], file = f)
+            for f in own_srcs
+        ]
 
     # A merged library's sources span its members' roots: each file is
     # named by the member package whose `lib/` holds it.
@@ -1883,6 +1890,9 @@ def _lib_kernel_sources(package_name, lib_root, own_srcs, own_records, pkgs):
         struct(uri = _owned_source_uri(f.short_path, pkgs), file = f)
         for f in own_srcs
     ]
+
+# Exposed for unit tests in //dart/tests.
+lib_kernel_sources = _lib_kernel_sources
 
 def _lib_kernel_seed_base(ctx, dep_closure, kmod, package_name, own_records, target):
     """Links the shared test base dill. Returns a struct with `base_dill`, `base_keys`, `base_kmods`, and `unseeded_base_kmods`, or None."""
