@@ -206,3 +206,13 @@ diff_test(
     file1 = "v1_0_android_model.bzl",
     file2 = ":v1_0_android_model_generated.bzl",
 )
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "apk_test.bzl",
+        "model_test.bzl",
+        "v1_0_android_model.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)

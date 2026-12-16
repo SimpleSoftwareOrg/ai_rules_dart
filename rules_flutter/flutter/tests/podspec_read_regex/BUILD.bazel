@@ -3,3 +3,11 @@
 load(":podspec_read_regex_test.bzl", "podspec_read_regex_test_suite")
 
 podspec_read_regex_test_suite(name = "podspec_read_regex_test")
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "podspec_read_regex_test.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)

@@ -12,3 +12,8 @@ string_flag(
     values = APPLE_BACKEND_VALUES,
     visibility = ["//visibility:public"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

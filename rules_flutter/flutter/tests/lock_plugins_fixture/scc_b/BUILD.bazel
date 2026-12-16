@@ -20,3 +20,8 @@ flutter_plugin(
     tags = ["manual"],
     visibility = ["//flutter/tests/lock_plugins_fixture:__pkg__"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

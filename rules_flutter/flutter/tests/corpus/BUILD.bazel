@@ -463,3 +463,11 @@ flutter_windows_app(
     application = ":app",
     target_compatible_with = ["@platforms//os:windows"],
 )
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "aspects.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)

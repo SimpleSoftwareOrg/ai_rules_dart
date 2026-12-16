@@ -12,3 +12,8 @@ layering_integration_fixtures(
         "//flutter/tests/layering_integ_fixture/flutter_test_dep",
     ],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

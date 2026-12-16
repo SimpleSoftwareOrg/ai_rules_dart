@@ -18,3 +18,8 @@ flutter_library(
     data = ["pubspec.yaml"],
     tags = ["manual"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

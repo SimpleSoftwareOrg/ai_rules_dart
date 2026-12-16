@@ -31,3 +31,8 @@ bzl_library(
     srcs = ["apple_backend.bzl"],
     visibility = ["//flutter:__subpackages__"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

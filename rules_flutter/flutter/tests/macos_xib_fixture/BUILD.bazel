@@ -39,3 +39,8 @@ discovered_menu_xib_test(
     name = "discovered_menu_xib_test",
     target_under_test = ":__discovered_menu_xib_app_menu_xib",
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

@@ -16,3 +16,8 @@ flutter_library(
     srcs = ["lib/red.dart"],
     tags = ["manual"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

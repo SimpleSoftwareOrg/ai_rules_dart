@@ -171,3 +171,8 @@ layering_below_user_test(
     stamp = "below_twin.flutter_import_check",
     target_under_test = "//flutter/tests/layering_mirrors_fixture/below_twin",
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

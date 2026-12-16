@@ -19,3 +19,8 @@ flutter_library(
     }),
     visibility = ["//flutter/tests:__subpackages__"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

@@ -4,7 +4,10 @@ load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
 load(":flutter_test_assets.bzl", "flutter_test_assets")
 
 exports_files(
-    ["BUILD.bazel"],
+    [
+        "BUILD.bazel",
+        "swiftpm_swift_header.bzl",
+    ],
     visibility = ["//flutter/tests:__pkg__"],
 )
 

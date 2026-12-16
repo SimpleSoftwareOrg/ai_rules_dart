@@ -47,3 +47,8 @@ flutter_application(
     visibility = ["//flutter/tests:__pkg__"],
     deps = ["//flutter/tests/dart_asset_fixture/hook_library"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

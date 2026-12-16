@@ -21,3 +21,8 @@ filegroup(
     srcs = glob(["windows/*.h"]),
     visibility = ["//flutter:__subpackages__"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

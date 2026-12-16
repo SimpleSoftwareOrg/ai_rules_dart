@@ -55,3 +55,8 @@ dart_analysis_test(
         ":root_main_fixture_web",
     ],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

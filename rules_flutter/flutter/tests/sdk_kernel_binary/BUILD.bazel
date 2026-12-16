@@ -1,3 +1,11 @@
 load(":sdk_kernel_binary_test.bzl", "sdk_kernel_binary_test_suite")
 
 sdk_kernel_binary_test_suite(name = "sdk_kernel_binary_test")
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "sdk_kernel_binary_test.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)
