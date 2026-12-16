@@ -53,11 +53,19 @@ class InputModules {
   /// its directory is named by.
   final Map<String, String> ids;
 
-  /// The modules read from [declared]: itself, and what it carries.
-  List<String> carriedBy(String declared) => [
-    for (final String dir in dirs)
-      if (carrier[dir] == declared) dir,
-  ];
+  /// The declared directories that carry at least one other module matching
+  /// [predicate].
+  Set<String> carriersOf(bool Function(String moduleDir) predicate) {
+    final result = <String>{};
+    for (final String dir in dirs) {
+      final String? declared = carrier[dir];
+      if (declared == null || declared == dir) continue;
+      if (!result.contains(declared) && predicate(dir)) {
+        result.add(declared);
+      }
+    }
+    return result;
+  }
 }
 
 /// The module directories [declared] and the modules they carry, each module

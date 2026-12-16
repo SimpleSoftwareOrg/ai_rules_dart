@@ -953,6 +953,163 @@ class Loudest extends Speaker {
         expect(index('top')['closure'], hasLength(2));
       },
     );
+
+    test('keeps only the carriers of needed modules across multiple declared '
+        'deps', () {
+      _write('quiet/lib/quiet.dart', '''
+mixin Quiet {
+  String whisper() => 'shh';
+}
+''');
+      _write('unused_mid/lib/unused_mid.dart', '''
+import 'package:quiet/quiet.dart';
+
+class Whisper with Quiet {
+  const Whisper();
+}
+''');
+      _write('direct/lib/direct.dart', '''
+import 'package:quiet/quiet.dart';
+
+class Direct with Quiet {
+  const Direct();
+}
+
+String ping() => 'pong';
+''');
+      _write('top/lib/top.dart', '''
+import 'package:direct/direct.dart';
+import 'package:mid/mid.dart';
+
+class Loudest extends Speaker {
+  const Loudest();
+}
+
+String callDirect() => ping();
+''');
+      _compile(_moduleArgs('leaf', extra: closed));
+      _compile(_moduleArgs('mid', deps: ['leaf'], extra: closed));
+      _compile(_moduleArgs('quiet', extra: closed));
+      _compile(_moduleArgs('unused_mid', deps: ['quiet'], extra: closed));
+      _compile(_moduleArgs('direct', deps: ['quiet'], extra: closed));
+      _compile(
+        _moduleArgs(
+          'top',
+          deps: ['mid', 'unused_mid', 'direct'],
+          extra: closed,
+        ),
+      );
+      expect(_unused('top'), {'out/unused_mid.koutline'});
+    });
+
+    test('keeps a transitive carrier when only a carried leaf is needed', () {
+      _write('high/lib/high.dart', '''
+import 'package:mid/mid.dart';
+
+class Broadcaster extends Speaker {
+  const Broadcaster();
+}
+''');
+      _write('top/lib/top.dart', '''
+import 'package:high/high.dart';
+
+class TopBroadcaster extends Broadcaster {
+  const TopBroadcaster();
+}
+''');
+      _compile(_moduleArgs('leaf', extra: closed));
+      _compile(_moduleArgs('mid', deps: ['leaf'], extra: closed));
+      _compile(_moduleArgs('high', deps: ['mid'], extra: closed));
+      expect(index('high')['closure'], hasLength(2));
+      _compile(_moduleArgs('top', deps: ['high'], extra: closed));
+      expect(_text('out/top.unused'), '');
+
+      _write('top/lib/top.dart', "String headline() => 'alone';\n");
+      _compile(
+        _moduleArgs(
+          'top',
+          deps: ['high'],
+          out: 'alone',
+          inputs: {'high': 'out/high.koutline'},
+          extra: closed,
+        ),
+      );
+      expect(_text('alone/top.unused'), 'out/high.koutline\n');
+    });
+
+    test('library digests with a closed outline keep per-library digests when '
+        'only the declared module is needed, and drop them when a carried '
+        'module is needed', () {
+      _write('mid/lib/direct_only.dart', 'int directOnly() => 1;\n');
+      _write('mid/lib/extra.dart', 'int unusedMid() => 0;\n');
+      _write('direct_user/lib/direct_user.dart', '''
+import 'package:mid/direct_only.dart';
+
+int callDirect() => directOnly();
+''');
+      _write('carried_user/lib/carried_user.dart', '''
+import 'package:mid/mid.dart';
+
+class Loudest extends Speaker {
+  const Loudest();
+}
+''');
+      _compile([..._moduleArgs('leaf'), ...closed]);
+      _compile([
+        ..._digestArgs('mid', deps: ['leaf']),
+        ...closed,
+      ]);
+
+      _compile([
+        ..._digestArgs('direct_user', deps: ['mid'], digestDeps: ['mid']),
+        ...closed,
+      ]);
+      expect(_unused('direct_user'), contains('out/mid.koutline'));
+      expect(_unusedKeys('direct_user'), {
+        'mid/lib/extra.dart',
+        'mid/lib/mid.dart',
+      });
+
+      _compile([
+        ..._digestArgs('carried_user', deps: ['mid'], digestDeps: ['mid']),
+        ...closed,
+      ]);
+      final Set<String> carriedUnused = _unused('carried_user');
+      expect(carriedUnused, isNot(contains('out/mid.koutline')));
+      expect(carriedUnused, contains('out/mid.klib/.libraries'));
+      expect(carriedUnused, contains('out/mid.klib/.extensions'));
+      expect(_unusedKeys('carried_user'), {
+        'mid/lib/direct_only.dart',
+        'mid/lib/extra.dart',
+        'mid/lib/mid.dart',
+      });
+    });
+
+    test('leaves unused-inputs empty and writes excluded output when a '
+        'library is left out with closed-outline deps', () {
+      _write('unused_dep/lib/unused_dep.dart', 'int u() => 0;\n');
+      _write('top/lib/top.dart', '''
+import 'package:mid/mid.dart';
+
+class Loudest extends Speaker {
+  const Loudest();
+}
+''');
+      _write('top/lib/web.dart', '''
+import 'dart:html';
+
+String web() => '';
+''');
+      _compile(_moduleArgs('leaf', extra: closed));
+      _compile(_moduleArgs('mid', deps: ['leaf'], extra: closed));
+      _compile(_moduleArgs('unused_dep', extra: closed));
+      _compile(_moduleArgs('top', deps: ['mid', 'unused_dep'], extra: closed));
+      expect(_text('out/top.unused'), '');
+      expect(
+        _text('out/top.excluded'),
+        contains('package:top/web.dart\tcompile error:'),
+      );
+    });
   });
 
   test('kernels are byte-identical compiled against outlines and against '
