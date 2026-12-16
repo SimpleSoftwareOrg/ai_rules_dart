@@ -61,8 +61,11 @@ load(":modular_chain_test.bzl", "modular_chain_test_suite")
 load(":module_compiler_pin_test.bzl", "module_compiler_pin_test_suite")
 load(":one_debug_path_test.bzl", "refused_unpinned_sdk_test", "source_dir_module_test")
 load(":pinned_sources_test.bzl", "pinned_sources_test_suite")
+load(":platforms_test.bzl", "platforms_test_suite")
+load(":private_semver_test.bzl", "private_semver_test_suite")
 load(":project_staging_test.bzl", "project_staging_test_suite")
 load(":provider_shape_test.bzl", "provider_shape_probe")
+load(":repositories_test.bzl", "repositories_test_suite")
 load(":ruleset_api_reexports_test.bzl", "ruleset_api_reexports_test_suite")
 load(":snapshot_link_test.bzl", "snapshot_link_test_suite")
 load(":snapshot_patch_test.bzl", "snapshot_patch_test_suite")
@@ -508,3 +511,37 @@ test_suite(
     name = "import_check_export_test",
     tests = ["//dart/tests/import_check_export:import_check_export_test"],
 )
+
+dart_test(
+    name = "repo_load_closure_test",
+    size = "small",
+    args = [
+        "$(rlocationpaths //dart/pub/private:pub_lock_package)",
+        "$(rlocationpaths //dart/private:sdk_repo)",
+    ],
+    data = [
+        "//dart:extensions",
+        "//dart:repositories",
+        "//dart/private:prebuilt_tools",
+        "//dart/private:sdk_repo",
+        "//dart/private:toolchains_repo",
+        "//dart/private:versions",
+        "//dart/pub:extensions",
+        "//dart/pub/internal:pub_lock_package",
+        "//dart/pub/internal:pub_lock_scc",
+        "//dart/pub/internal:pub_scanner",
+        "//dart/pub/private:pub_lock_package",
+        "//dart/pub/private:pub_repository",
+    ],
+    main = "repo_load_closure_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+platforms_test_suite(name = "platforms_test")
+
+private_semver_test_suite(name = "private_semver_test")
+
+repositories_test_suite(name = "repositories_test")

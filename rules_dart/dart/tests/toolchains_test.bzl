@@ -8,11 +8,14 @@ silently never matches. These assert the invariants the generator depends on.
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load(
-    "//dart/private:toolchains_repo.bzl",
+    "//dart/private:platforms.bzl",
     "CROSS_TARGETS",
     "PLATFORMS",
     "TARGET_ONLY_PLATFORMS",
     "TARGET_PLATFORMS",
+)
+load(
+    "//dart/private:toolchains_repo.bzl",
     "resolve_cross_sdk_artifacts",
 )
 load(

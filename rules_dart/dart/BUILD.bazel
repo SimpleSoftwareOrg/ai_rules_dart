@@ -269,7 +269,8 @@ bzl_library(
     visibility = ["//dart:__subpackages__"],
     deps = [
         ":toolchain",
-        "//dart/private:download",
+        "//dart/private:platforms",
+        "//dart/private:sdk_repo",
         "//dart/private:toolchains_repo",
         "//dart/private:versions",
     ],

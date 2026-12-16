@@ -989,7 +989,7 @@ def target_dart_abi(ctx):
     `linux_riscv64`, `linux_arm`), matching
     `kTargetOperatingSystemName_kTargetArchitectureName` in the VM
     (`runtime/vm/ffi/native_assets.cc`) and the `TARGET_PLATFORMS` table in
-    `toolchains_repo.bzl`. Reads `DART_ABI_CONSTRAINT_ATTRS` constraints.
+    `platforms.bzl`. Reads `DART_ABI_CONSTRAINT_ATTRS` constraints.
 
     Args:
       ctx: The rule context (must spread `DART_ABI_CONSTRAINT_ATTRS` in attrs).
