@@ -23,6 +23,7 @@ DartKernelLink 1
 DartOutlineStable 8
 DartPatchSnapshot 2
 FileWrite 69
+FlutterAppVersion 1
 FlutterAssets 1
 FlutterIOSDebugAssets 1
 FlutterIOSStubDylib 1
