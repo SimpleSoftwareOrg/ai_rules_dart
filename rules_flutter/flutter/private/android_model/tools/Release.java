@@ -574,6 +574,82 @@ final class Release {
   }
 
   /**
+   * Step 1 of shrunk L8: desugar the core library jars to class files so `l8trace` and profile
+   * expansion can read them without repeating desugaring when only app code changes.
+   */
+  static void l8Desugar(List<Path> jars, String config, List<Path> boot, int minApi, boolean debuggable, Path outJar, PrintStream err) throws Exception {
+    if (outJar.getParent() != null) Files.createDirectories(outJar.getParent());
+    runL8Command(jars, config, boot, minApi, debuggable, new ClassFileConsumer.ArchiveConsumer(outJar), null, null, null, null, null, err);
+  }
+
+  /**
+   * Step 2 of shrunk L8: trace the app dex's references into the desugared library to deterministic
+   * keep rules and extract R8's map id into `mapIdOut`.
+   */
+  static void l8Trace(Path desugaredJar, List<Path> boot, List<Path> appDex, Path mapping, Path keepRulesOut, Path mapIdOut, PrintStream err) throws Exception {
+    if (keepRulesOut.getParent() != null) Files.createDirectories(keepRulesOut.getParent());
+    if (mapIdOut.getParent() != null) Files.createDirectories(mapIdOut.getParent());
+    Path work = Files.createTempDirectory(keepRulesOut.toAbsolutePath().getParent(), "l8trace");
+    try {
+      Path dexDir = Files.createDirectories(work.resolve("appdex"));
+      List<Path> dexFiles = extractAppDex(appDex, dexDir);
+      StringBuilder rawKeep = new StringBuilder();
+      StringConsumer keepConsumer = new StringConsumer() {
+        @Override
+        public synchronized void accept(String string, DiagnosticsHandler handler) {
+          rawKeep.append(string);
+        }
+      };
+      TraceReferences.run(TraceReferencesCommand.builder(new Dexing.Quiet(err))
+          .setConsumer(TraceReferencesKeepRules.builder().setAllowObfuscation(false).setOutputConsumer(keepConsumer).build())
+          .addLibraryFiles(boot)
+          .addTargetFiles(desugaredJar)
+          .addSourceFiles(dexFiles)
+          .build());
+      Files.writeString(keepRulesOut, canonicalizeKeepRules(rawKeep.toString()), StandardCharsets.UTF_8);
+
+      String id = mapping != null && Files.exists(mapping) ? mapId(mapping) : null;
+      Files.writeString(mapIdOut, id != null && !id.isEmpty() ? id + "\n" : "", StandardCharsets.UTF_8);
+    } finally {
+      deleteTree(work);
+    }
+  }
+
+  /**
+   * Step 3 of shrunk L8: shrink and dex the core library from the traced keep rules, map id, and
+   * desugared jar (for profile wildcard expansion), emitting L8's own mapping part to `mappingOut`.
+   */
+  static void l8Shrunk(List<Path> jars, String config, List<Path> boot, int minApi, boolean debuggable,
+      Path desugaredJar, Path keepRules, Path mapIdFile, Path mappingOut, Path profileIn, Path profileOut,
+      Path outDir, Path work, PrintStream err) throws Exception {
+    Path expanded = null;
+    if (profileIn != null && Files.size(profileIn) > 0) {
+      if (desugaredJar == null) throw new IllegalArgumentException("--desugared-jar is required with --profile");
+      expanded = work.resolve("l8-baseline-prof.txt");
+      expandProfile(profileIn, expanded, List.of(desugaredJar.toString()), err);
+    }
+    String id = mapIdFile != null && Files.exists(mapIdFile)
+        ? Files.readString(mapIdFile, StandardCharsets.UTF_8).trim()
+        : null;
+    if (mappingOut != null && mappingOut.getParent() != null) Files.createDirectories(mappingOut.getParent());
+    Path ownMapping = mappingOut != null ? Files.createTempFile(mappingOut.toAbsolutePath().getParent(), "l8_map", ".txt") : null;
+    try {
+      runL8Command(jars, config, boot, minApi, debuggable, new DexIndexedConsumer.DirectoryConsumer(outDir),
+          keepRules, expanded, expanded != null ? profileOut : null, id, ownMapping, err);
+      if (mappingOut != null) {
+        if (Files.exists(ownMapping)) {
+          Files.writeString(mappingOut, formatL8Mapping(ownMapping), StandardCharsets.UTF_8);
+        } else {
+          Files.write(mappingOut, new byte[0]);
+        }
+      }
+    } finally {
+      if (ownMapping != null) Files.deleteIfExists(ownMapping);
+    }
+    if (profileOut != null && !Files.exists(profileOut)) Files.write(profileOut, new byte[0]);
+  }
+
+  /**
    * The desugared core library shrunk to what the app's final dex uses, as AGP's L8DexWorkAction:
    * the library desugared to class files, the references of the app's dex into it traced to keep
    * rules, then L8 with those rules. With a baseline profile, its rules for the library are
@@ -581,28 +657,15 @@ final class Release {
    */
   static void shrunkL8(List<Path> jars, String config, List<Path> boot, int minApi, boolean debuggable, List<Path> appDex, Path mapping, Path mappingOut, Path profileIn, Path profileOut, Path outDir, Path work, PrintStream err) throws Exception {
     Path classes = Files.createDirectories(work.resolve("desugared"));
-    runL8(jars, config, boot, minApi, debuggable, new ClassFileConsumer.ArchiveConsumer(classes.resolve("desugared-desugar-lib.jar")), null, null, null, null, null);
+    runL8(jars, config, boot, minApi, debuggable, new ClassFileConsumer.ArchiveConsumer(classes.resolve("desugared-desugar-lib.jar")), null, null, null, null, null, err);
     List<Path> desugared = new ArrayList<>();
     try (Stream<Path> s = Files.list(classes)) {
       s.filter(p -> p.getFileName().toString().endsWith(".jar")).sorted().forEach(desugared::add);
     }
     Path dexDir = Files.createDirectories(work.resolve("appdex"));
-    List<Path> dexFiles = new ArrayList<>();
-    for (Path zip : appDex) {
-      try (ZipFile z = new ZipFile(zip.toFile())) {
-        for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
-          ZipEntry entry = e.nextElement();
-          if (!entry.getName().endsWith(".dex")) continue;
-          Path to = dexDir.resolve(dexFiles.size() + "-" + entry.getName());
-          try (InputStream in = z.getInputStream(entry)) {
-            Files.write(to, in.readAllBytes());
-          }
-          dexFiles.add(to);
-        }
-      }
-    }
+    List<Path> dexFiles = extractAppDex(appDex, dexDir);
     Path keep = work.resolve("keep_rules.txt");
-    TraceReferences.run(TraceReferencesCommand.builder()
+    TraceReferences.run(TraceReferencesCommand.builder(new Dexing.Quiet(err))
         .setConsumer(TraceReferencesKeepRules.builder().setAllowObfuscation(false).setOutputConsumer(new StringConsumer.FileConsumer(keep)).build())
         .addLibraryFiles(boot)
         .addTargetFiles(desugared)
@@ -616,9 +679,77 @@ final class Release {
       expandProfile(profileIn, expanded, paths, err);
     }
     runL8(jars, config, boot, minApi, debuggable, new DexIndexedConsumer.DirectoryConsumer(outDir), keep,
-        expanded, expanded != null ? profileOut : null, mapping, mappingOut);
+        expanded, expanded != null ? profileOut : null, mapping, mappingOut, err);
     if (mappingOut != null && !Files.exists(mappingOut)) Files.copy(mapping, mappingOut);
     if (profileOut != null && !Files.exists(profileOut)) Files.write(profileOut, new byte[0]);
+  }
+
+  private static List<Path> extractAppDex(List<Path> appDex, Path dexDir) throws IOException {
+    List<Path> dexFiles = new ArrayList<>();
+    for (Path zip : appDex) {
+      try (ZipFile z = new ZipFile(zip.toFile())) {
+        List<String> names = new ArrayList<>();
+        for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) {
+          String n = e.nextElement().getName();
+          if (n.endsWith(".dex")) names.add(n);
+        }
+        names.sort(null);
+        for (String n : names) {
+          Path to = dexDir.resolve(dexFiles.size() + "-" + Paths.get(n).getFileName());
+          try (InputStream in = z.getInputStream(z.getEntry(n))) {
+            Files.write(to, in.readAllBytes());
+          }
+          dexFiles.add(to);
+        }
+      }
+    }
+    return dexFiles;
+  }
+
+  /** Sorts Proguard keep-rule blocks and their member lines so `keep_rules.txt` is independent of hash/thread order. */
+  static String canonicalizeKeepRules(String raw) {
+    TreeSet<String> sorted = new TreeSet<>();
+    String[] lines = raw.split("\\R");
+    for (int i = 0; i < lines.length; i++) {
+      String line = lines[i].trim();
+      if (line.isEmpty()) continue;
+      if (line.endsWith("{")) {
+        TreeSet<String> members = new TreeSet<>();
+        while (++i < lines.length) {
+          String m = lines[i].trim();
+          if (m.equals("}")) break;
+          if (!m.isEmpty()) members.add("  " + m);
+        }
+        StringBuilder block = new StringBuilder(line).append('\n');
+        for (String m : members) block.append(m).append('\n');
+        block.append('}');
+        sorted.add(block.toString());
+      } else {
+        if (line.startsWith("-keeppackagenames ")) {
+          String rest = line.substring("-keeppackagenames ".length()).trim();
+          TreeSet<String> pkgs = new TreeSet<>();
+          for (String p : rest.split(",")) {
+            String t = p.trim();
+            if (!t.isEmpty()) pkgs.add(t);
+          }
+          line = "-keeppackagenames " + String.join(",", pkgs);
+        }
+        sorted.add(line);
+      }
+    }
+    if (sorted.isEmpty()) return "";
+    return String.join("\n", sorted) + "\n";
+  }
+
+  private static String formatL8Mapping(Path ownMapping) throws IOException {
+    StringBuilder text = new StringBuilder("\n# L8 Desugaring Mapping\n");
+    boolean header = true;
+    for (String line : Files.readAllLines(ownMapping, StandardCharsets.UTF_8)) {
+      if (header && line.startsWith("#")) continue;
+      header = false;
+      text.append(line).append("\n");
+    }
+    return text.toString();
   }
 
   /** The id R8 gave its mapping file (`# pg_map_id: <id>` in the header), or null. */
@@ -633,6 +764,25 @@ final class Release {
     return null;
   }
 
+  private static void runL8Command(List<Path> jars, String config, List<Path> boot, int minApi, boolean debuggable,
+      com.android.tools.r8.ProgramConsumer out, Path keepRules, Path profileIn, Path profileOut, String mapId,
+      Path ownMapping, PrintStream err) throws Exception {
+    L8Command.Builder b = L8Command.builder(new Dexing.Quiet(err));
+    b.addProgramFiles(jars);
+    b.addSpecialLibraryConfiguration(config);
+    b.addLibraryFiles(boot);
+    if (profileIn != null && Files.exists(profileIn) && profileOut != null) rewriteProfile(b, profileIn, profileOut);
+    if (mapId != null && !mapId.isEmpty()) {
+      b.addProguardConfiguration(List.of("-keepattributes SourceFile", "-renamesourcefileattribute \"r8-map-id-" + mapId + "\""), Origin.unknown());
+    }
+    if (ownMapping != null) b.setProguardMapOutputPath(ownMapping);
+    b.setMinApiLevel(minApi);
+    b.setMode(debuggable ? CompilationMode.DEBUG : CompilationMode.RELEASE);
+    b.setProgramConsumer(out);
+    if (keepRules != null) b.addProguardConfigurationFiles(List.of(keepRules));
+    L8.run(b.build());
+  }
+
   /**
    * One L8 run as AGP's driver (`L8Tool.runL8`) sets it up: the library's jars with its
    * configuration, the keep rules of what the app uses, the profile to rewrite; with the app's
@@ -640,24 +790,11 @@ final class Release {
    * appended to a copy of the app's.
    */
   private static void runL8(List<Path> jars, String config, List<Path> boot, int minApi, boolean debuggable, com.android.tools.r8.ProgramConsumer out,
-      Path keepRules, Path profileIn, Path profileOut, Path mapping, Path mappingOut) throws Exception {
-    L8Command.Builder b = L8Command.builder();
-    b.addProgramFiles(jars);
-    b.addSpecialLibraryConfiguration(config);
-    b.addLibraryFiles(boot);
-    if (profileIn != null && Files.exists(profileIn) && profileOut != null) rewriteProfile(b, profileIn, profileOut);
-    if (mapping != null && Files.exists(mapping)) {
-      String id = mapId(mapping);
-      if (id != null) b.addProguardConfiguration(List.of("-keepattributes SourceFile", "-renamesourcefileattribute \"r8-map-id-" + id + "\""), Origin.unknown());
-    }
+      Path keepRules, Path profileIn, Path profileOut, Path mapping, Path mappingOut, PrintStream err) throws Exception {
+    String id = mapping != null && Files.exists(mapping) ? mapId(mapping) : null;
     Path ownMapping = mappingOut != null ? Files.createTempFile(mappingOut.toAbsolutePath().getParent(), "l8_map", ".txt") : null;
     try {
-      if (ownMapping != null) b.setProguardMapOutputPath(ownMapping);
-      b.setMinApiLevel(minApi);
-      b.setMode(debuggable ? CompilationMode.DEBUG : CompilationMode.RELEASE);
-      b.setProgramConsumer(out);
-      if (keepRules != null) b.addProguardConfigurationFiles(List.of(keepRules));
-      L8.run(b.build());
+      runL8Command(jars, config, boot, minApi, debuggable, out, keepRules, profileIn, profileOut, id, ownMapping, err);
       if (mappingOut == null) return;
       if (mapping != null && Files.exists(mapping)) {
         // The bytes, not the file: a copy would be read-only as the input is, and the next step appends.
@@ -666,14 +803,7 @@ final class Release {
         Files.write(mappingOut, new byte[0]);
       }
       if (Files.exists(ownMapping)) {
-        StringBuilder text = new StringBuilder("\n# L8 Desugaring Mapping\n");
-        boolean header = true;
-        for (String line : Files.readAllLines(ownMapping, StandardCharsets.UTF_8)) {
-          if (header && line.startsWith("#")) continue;
-          header = false;
-          text.append(line).append("\n");
-        }
-        Files.writeString(mappingOut, text, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.APPEND);
+        Files.writeString(mappingOut, formatL8Mapping(ownMapping), StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.APPEND);
       }
     } finally {
       if (ownMapping != null) Files.deleteIfExists(ownMapping);

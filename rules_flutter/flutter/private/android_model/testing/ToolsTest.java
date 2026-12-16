@@ -460,6 +460,309 @@ public final class ToolsTest {
     }
   }
 
+  private static byte[] minimalClass(String internalName, String methodName, String methodDesc, String callOwner, String callName, String callDesc) {
+    String superName = "java/lang/Object".equals(internalName) ? null : "java/lang/Object";
+    org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(0);
+    w.visit(org.objectweb.asm.Opcodes.V11, org.objectweb.asm.Opcodes.ACC_PUBLIC, internalName, null, superName, null);
+    org.objectweb.asm.MethodVisitor init = w.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+    init.visitCode();
+    if (superName != null) {
+      init.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, 0);
+      init.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESPECIAL, superName, "<init>", "()V", false);
+    }
+    init.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+    init.visitMaxs(superName != null ? 1 : 0, 1);
+    init.visitEnd();
+    if (methodName != null) {
+      org.objectweb.asm.MethodVisitor m = w.visitMethod(org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_STATIC, methodName, methodDesc, null, null);
+      m.visitCode();
+      if (callOwner != null) {
+        m.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESTATIC, callOwner, callName, callDesc, false);
+        m.visitInsn(org.objectweb.asm.Opcodes.POP2);
+      }
+      if (methodDesc.endsWith("J")) {
+        m.visitLdcInsn(42L);
+        m.visitInsn(org.objectweb.asm.Opcodes.LRETURN);
+        m.visitMaxs(2, 0);
+      } else {
+        m.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+        m.visitMaxs(callOwner != null ? 2 : 0, 0);
+      }
+      m.visitEnd();
+    }
+    w.visitEnd();
+    return w.toByteArray();
+  }
+
+  private static void writeZipBytes(Path out, Map<String, byte[]> entries) throws Exception {
+    try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(out))) {
+      for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+        ZipEntry ze = new ZipEntry(e.getKey());
+        ze.setTime(0);
+        z.putNextEntry(ze);
+        z.write(e.getValue());
+        z.closeEntry();
+      }
+    }
+  }
+
+  /** Split L8 (`l8desugar` -> `l8trace` -> `l8` -> concat mapping) matches unsplit `shrunkL8` byte-for-byte. */
+  private static void l8SplitAndParity(Path tmp) throws Exception {
+    Path dir = Files.createDirectories(tmp.resolve("l8split"));
+
+    // 1. Canonicalization unit check (unsorted blocks, unsorted members, unsorted -keeppackagenames).
+    String unsortedKeep = ""
+        + "-keeppackagenames j$.util,j$.time\n"
+        + "-keep class j$.time.Clock {\n"
+        + "  public long zone();\n"
+        + "  public long now();\n"
+        + "}\n"
+        + "-keep class j$.time.Alpha {\n"
+        + "  void zeta();\n"
+        + "  void alpha();\n"
+        + "}\n";
+    String expectedKeep = ""
+        + "-keep class j$.time.Alpha {\n"
+        + "  void alpha();\n"
+        + "  void zeta();\n"
+        + "}\n"
+        + "-keep class j$.time.Clock {\n"
+        + "  public long now();\n"
+        + "  public long zone();\n"
+        + "}\n"
+        + "-keeppackagenames j$.time,j$.util\n";
+    check(Release.canonicalizeKeepRules(unsortedKeep).equals(expectedKeep),
+        "canonicalizeKeepRules must sort blocks, members, and packages: " + Release.canonicalizeKeepRules(unsortedKeep));
+
+    // 2. Minimal bootclasspath, desugar_jdk_libs jar, config, app dex, R8 mapping, and baseline profile.
+    Path bootJar = dir.resolve("android.jar");
+    writeZipBytes(bootJar, Map.of(
+        "java/lang/Object.class", minimalClass("java/lang/Object", null, null, null, null, null)));
+
+    Path libJar = dir.resolve("desugar_jdk_libs.jar");
+    Map<String, byte[]> libClasses = new java.util.LinkedHashMap<>();
+    libClasses.put("j$/time/FakeClock.class", minimalClass("j$/time/FakeClock", "now", "()J", null, null, null));
+    libClasses.put("j$/time/ExtraClock.class", minimalClass("j$/time/ExtraClock", "tick", "()J", null, null, null));
+    libClasses.put("j$/time/UnusedHelper.class", minimalClass("j$/time/UnusedHelper", "unused", "()V", null, null, null));
+    writeZipBytes(libJar, libClasses);
+
+    Path config = Files.writeString(dir.resolve("desugar.json"), "{\n"
+        + "  \"configuration_format_version\": 100,\n"
+        + "  \"group_id\": \"com.android.tools\",\n"
+        + "  \"artifact_id\": \"desugar_jdk_libs\",\n"
+        + "  \"version\": \"2.1.4\",\n"
+        + "  \"required_compilation_api_level\": 34,\n"
+        + "  \"synthesized_library_classes_package_prefix\": \"j$.\",\n"
+        + "  \"identifier\": \"com.android.tools:desugar_jdk_libs:2.1.4\",\n"
+        + "  \"support_all_callbacks_from_library\": false,\n"
+        + "  \"common_flags\": [],\n"
+        + "  \"program_flags\": [],\n"
+        + "  \"library_flags\": [{\n"
+        + "    \"api_level_below_or_equal\": 34,\n"
+        + "    \"maintain_prefix\": [\"j$.time.\"]\n"
+        + "  }],\n"
+        + "  \"shrinker_config\": [\"-dontwarn java.lang.Object\"]\n"
+        + "}\n");
+
+    Path appJar1 = dir.resolve("app1.jar");
+    Path appJar2 = dir.resolve("app2.jar");
+    writeZipBytes(appJar1, Map.of("p/CallerOne.class", minimalClass("p/CallerOne", "go", "()V", "j$/time/FakeClock", "now", "()J")));
+    writeZipBytes(appJar2, Map.of("p/CallerTwo.class", minimalClass("p/CallerTwo", "go", "()V", "j$/time/ExtraClock", "tick", "()J")));
+
+    Path appDexZip1 = dir.resolve("app1-dex.zip");
+    Path appDexZip2 = dir.resolve("app2-dex.zip");
+    Dexing.dex(List.of("--release", "--min-api", "24", "--lib", bootJar.toString(),
+        "--output", appDexZip1.toString(), "--globals", dir.resolve("g1").toString(), appJar1.toString()), System.err);
+    Dexing.dex(List.of("--release", "--min-api", "24", "--lib", bootJar.toString(),
+        "--output", appDexZip2.toString(), "--globals", dir.resolve("g2").toString(), appJar2.toString()), System.err);
+
+    // Build two multi-dex zips with opposite entry order to test order independence.
+    byte[] dex1;
+    byte[] dex2;
+    try (ZipFile z1 = new ZipFile(appDexZip1.toFile()); ZipFile z2 = new ZipFile(appDexZip2.toFile())) {
+      dex1 = z1.getInputStream(z1.getEntry("classes.dex")).readAllBytes();
+      dex2 = z2.getInputStream(z2.getEntry("classes.dex")).readAllBytes();
+    }
+    Path combinedDexA = dir.resolve("combined-a.zip");
+    Path combinedDexB = dir.resolve("combined-b.zip");
+    Map<String, byte[]> mapA = new java.util.LinkedHashMap<>();
+    mapA.put("classes.dex", dex1);
+    mapA.put("classes2.dex", dex2);
+    Map<String, byte[]> mapB = new java.util.LinkedHashMap<>();
+    mapB.put("classes2.dex", dex2);
+    mapB.put("classes.dex", dex1);
+    writeZipBytes(combinedDexA, mapA);
+    writeZipBytes(combinedDexB, mapB);
+
+    Path r8Mapping = Files.writeString(dir.resolve("r8-mapping.txt"),
+        "# compiler: R8\n# pg_map_id: deadbeef1234\np.CallerOne -> a.a:\n    1:1:void <init>() -> <init>\n");
+    Path profileIn = Files.writeString(dir.resolve("merged-profile.txt"),
+        "HSPLj$/time/FakeClock;->now()J\nLj$/time/*;\n");
+
+    // 3. Unsplit `shrunkL8` reference run.
+    Path unsplitZip = dir.resolve("unsplit.zip");
+    Path unsplitMapping = dir.resolve("unsplit-mapping.txt");
+    Path unsplitProfile = dir.resolve("unsplit-profile.txt");
+    ByteArrayOutputStream unsplitErr = new ByteArrayOutputStream();
+    Dexing.l8(List.of(
+        "--release",
+        "--min-api", "24",
+        "--lib", bootJar.toString(),
+        "--desugared-lib-config", config.toString(),
+        "--app-dex", combinedDexA.toString(),
+        "--mapping", r8Mapping.toString(),
+        "--out-mapping", unsplitMapping.toString(),
+        "--profile", profileIn.toString(),
+        "--out-profile", unsplitProfile.toString(),
+        "--output", unsplitZip.toString(),
+        libJar.toString()), new PrintStream(unsplitErr, true, StandardCharsets.UTF_8));
+    check(unsplitErr.size() == 0, "unsplit l8 unexpected stderr: " + unsplitErr);
+
+    // 4. Split run: l8desugar -> l8trace (repeated & order-swapped) -> l8 -> concat mapping.
+    Path desugaredJar = dir.resolve("desugared.jar");
+    ByteArrayOutputStream desugarErr = new ByteArrayOutputStream();
+    Dexing.l8Desugar(List.of(
+        "--release",
+        "--min-api", "24",
+        "--lib", bootJar.toString(),
+        "--desugared-lib-config", config.toString(),
+        "--output", desugaredJar.toString(),
+        libJar.toString()), new PrintStream(desugarErr, true, StandardCharsets.UTF_8));
+    check(Files.exists(desugaredJar) && Files.size(desugaredJar) > 0, "l8desugar produced empty jar");
+    check(desugarErr.size() == 0, "l8desugar unexpected stderr: " + desugarErr);
+
+    Path keepA = dir.resolve("keepA.txt");
+    Path mapIdA = dir.resolve("mapIdA.txt");
+    Path keepB = dir.resolve("keepB.txt");
+    Path mapIdB = dir.resolve("mapIdB.txt");
+    ByteArrayOutputStream traceErr = new ByteArrayOutputStream();
+    Dexing.l8Trace(List.of(
+        "--desugared-jar", desugaredJar.toString(),
+        "--lib", bootJar.toString(),
+        "--app-dex", combinedDexA.toString(),
+        "--mapping", r8Mapping.toString(),
+        "--out-keep-rules", keepA.toString(),
+        "--out-map-id", mapIdA.toString()), new PrintStream(traceErr, true, StandardCharsets.UTF_8));
+    Dexing.l8Trace(List.of(
+        "--desugared-jar", desugaredJar.toString(),
+        "--lib", bootJar.toString(),
+        "--app-dex", combinedDexB.toString(),
+        "--mapping", r8Mapping.toString(),
+        "--out-keep-rules", keepB.toString(),
+        "--out-map-id", mapIdB.toString()), new PrintStream(traceErr, true, StandardCharsets.UTF_8));
+    check(traceErr.size() == 0, "l8trace unexpected stderr: " + traceErr);
+    check(Files.readString(mapIdA).equals("deadbeef1234\n"), "map_id.txt must hold only the map id: " + Files.readString(mapIdA));
+    check(Arrays.equals(Files.readAllBytes(keepA), Files.readAllBytes(keepB)),
+        "l8trace keep_rules.txt must be deterministic across repeated/reordered runs");
+    check(Arrays.equals(Files.readAllBytes(mapIdA), Files.readAllBytes(mapIdB)),
+        "l8trace map_id.txt must be deterministic");
+    String keepText = Files.readString(keepA);
+    check(keepText.contains("j$.time.FakeClock") && keepText.contains("j$.time.ExtraClock"),
+        "keep_rules.txt must keep referenced classes (desugared=" + names(desugaredJar) + "): [" + keepText + "]");
+    check(!keepText.contains("UnusedHelper"), "keep_rules.txt must not keep unreferenced classes: " + keepText);
+
+    // Empty / missing mapping writes empty map_id.txt.
+    Path noMapId = dir.resolve("noMapId.txt");
+    Dexing.l8Trace(List.of(
+        "--desugared-jar", desugaredJar.toString(),
+        "--lib", bootJar.toString(),
+        "--app-dex", combinedDexA.toString(),
+        "--out-keep-rules", dir.resolve("keepNoMap.txt").toString(),
+        "--out-map-id", noMapId.toString()), new PrintStream(traceErr, true, StandardCharsets.UTF_8));
+    check(Files.readString(noMapId).isEmpty(), "l8trace without --mapping must write empty map_id.txt");
+
+    Path splitZip = dir.resolve("split.zip");
+    Path l8OwnMapping = dir.resolve("l8-own-mapping.txt");
+    Path splitProfile = dir.resolve("split-profile.txt");
+    ByteArrayOutputStream l8Err = new ByteArrayOutputStream();
+    Dexing.l8(List.of(
+        "--release",
+        "--min-api", "24",
+        "--lib", bootJar.toString(),
+        "--desugared-lib-config", config.toString(),
+        "--desugared-jar", desugaredJar.toString(),
+        "--keep-rules", keepA.toString(),
+        "--map-id", mapIdA.toString(),
+        "--out-mapping", l8OwnMapping.toString(),
+        "--profile", profileIn.toString(),
+        "--out-profile", splitProfile.toString(),
+        "--output", splitZip.toString(),
+        libJar.toString()), new PrintStream(l8Err, true, StandardCharsets.UTF_8));
+    check(l8Err.size() == 0, "split l8 unexpected stderr: " + l8Err);
+
+    String ownMapText = Files.readString(l8OwnMapping);
+    check(ownMapText.startsWith("\n# L8 Desugaring Mapping\n"),
+        "l8 own mapping must start with L8 header: " + ownMapText);
+    check(!ownMapText.contains("CallerOne"), "l8 own mapping must not duplicate R8 mapping");
+
+    ByteArrayOutputStream joined = new ByteArrayOutputStream();
+    joined.write(Files.readAllBytes(r8Mapping));
+    joined.write(Files.readAllBytes(l8OwnMapping));
+    byte[] splitMappingBytes = joined.toByteArray();
+
+    check(Arrays.equals(Files.readAllBytes(unsplitZip), Files.readAllBytes(splitZip)),
+        "split L8 dex zip must match unsplit shrunkL8 byte-for-byte");
+    check(Arrays.equals(Files.readAllBytes(unsplitMapping), splitMappingBytes),
+        "concatenated R8 + L8 mapping must match unsplit shrunkL8 byte-for-byte");
+    check(Arrays.equals(Files.readAllBytes(unsplitProfile), Files.readAllBytes(splitProfile)),
+        "split L8 rewritten profile must match unsplit shrunkL8 byte-for-byte");
+
+    // 5. Worker-mode round-trip for l8desugar, l8trace, l8 + err isolation on failure.
+    Path workerDesugared = dir.resolve("w-desugared.jar");
+    Path workerKeep = dir.resolve("w-keep.txt");
+    Path workerMapId = dir.resolve("w-mapid.txt");
+    Path workerMapping = dir.resolve("w-mapping.txt");
+    Path workerProfile = dir.resolve("w-profile.txt");
+    Path workerZip = dir.resolve("w-split.zip");
+    Gson gson = new Gson();
+    List<List<String>> workerReqs = List.of(
+        List.of("l8desugar", "--release", "--min-api", "24", "--lib", bootJar.toString(),
+            "--desugared-lib-config", config.toString(), "--output", workerDesugared.toString(), libJar.toString()),
+        List.of("l8trace", "--desugared-jar", desugaredJar.toString(), "--lib", bootJar.toString(),
+            "--app-dex", combinedDexA.toString(), "--mapping", r8Mapping.toString(),
+            "--out-keep-rules", workerKeep.toString(), "--out-map-id", workerMapId.toString()),
+        List.of("l8", "--release", "--min-api", "24", "--lib", bootJar.toString(),
+            "--desugared-lib-config", config.toString(), "--desugared-jar", desugaredJar.toString(),
+            "--keep-rules", keepA.toString(), "--map-id", mapIdA.toString(),
+            "--out-mapping", workerMapping.toString(),
+            "--profile", profileIn.toString(), "--out-profile", workerProfile.toString(),
+            "--output", workerZip.toString(), libJar.toString()),
+        List.of("l8trace", "--desugared-jar", dir.resolve("missing.jar").toString(), "--lib", bootJar.toString(),
+            "--app-dex", combinedDexA.toString(), "--out-keep-rules", dir.resolve("bad-keep.txt").toString(),
+            "--out-map-id", dir.resolve("bad-id.txt").toString()));
+    StringBuilder workerLines = new StringBuilder();
+    for (int i = 0; i < workerReqs.size(); i++) {
+      JsonObject req = new JsonObject();
+      JsonArray arr = new JsonArray();
+      for (String arg : workerReqs.get(i)) arr.add(arg);
+      req.add("arguments", arr);
+      req.addProperty("requestId", i + 1);
+      workerLines.append(gson.toJson(req)).append('\n');
+    }
+    ByteArrayOutputStream wOut = new ByteArrayOutputStream();
+    ByteArrayOutputStream wErr = new ByteArrayOutputStream();
+    AndroidTool.serveWorker(
+        new BufferedReader(new StringReader(workerLines.toString())),
+        new PrintStream(wOut, true, StandardCharsets.UTF_8),
+        new PrintStream(wErr, true, StandardCharsets.UTF_8));
+    Map<Integer, JsonObject> wResp = new ConcurrentHashMap<>();
+    for (String line : wOut.toString(StandardCharsets.UTF_8).split("\n")) {
+      if (line.isBlank()) continue;
+      JsonObject r = JsonParser.parseString(line).getAsJsonObject();
+      wResp.put(r.get("requestId").getAsInt(), r);
+    }
+    check(wResp.size() == 4, "expected 4 worker responses for L8 subcommands: " + wResp);
+    check(wResp.get(1).get("exitCode").getAsInt() == 0 && Files.exists(workerDesugared), "worker l8desugar ok");
+    check(wResp.get(2).get("exitCode").getAsInt() == 0 && Arrays.equals(Files.readAllBytes(keepA), Files.readAllBytes(workerKeep)), "worker l8trace ok");
+    check(wResp.get(3).get("exitCode").getAsInt() == 0
+        && Arrays.equals(Files.readAllBytes(splitZip), Files.readAllBytes(workerZip))
+        && Arrays.equals(Files.readAllBytes(l8OwnMapping), Files.readAllBytes(workerMapping))
+        && Arrays.equals(Files.readAllBytes(splitProfile), Files.readAllBytes(workerProfile)),
+        "worker l8 ok: " + wResp.get(3));
+    check(wResp.get(4).get("exitCode").getAsInt() == 1 && wResp.get(4).get("output").getAsString().contains("l8trace failed"),
+        "worker l8trace failure must isolate error to request output: " + wResp.get(4));
+  }
+
   public static void main(String[] args) throws Exception {
     String verbose = args.length == 2 && args[0].equals("--verbose-synthetic-names") ? args[1] : null;
     Path tmp = Files.createTempDirectory("tools-test");
@@ -474,6 +777,7 @@ public final class ToolsTest {
     storedPayload(tmp);
     bundleDeflate(tmp);
     multiplexWorkerAndCaches(tmp);
+    l8SplitAndParity(tmp);
     if (!failures.isEmpty()) {
       for (String f : failures) System.err.println("FAIL: " + f);
       System.exit(1);
