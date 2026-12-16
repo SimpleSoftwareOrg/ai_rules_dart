@@ -187,8 +187,8 @@ def _member_spoke_ctx(ctx, name):
             package_name = name,
             hub_name = ctx.attr.hub_name,
             hub_packages = ctx.attr.hub_packages,
-            plugin_defines = ctx.attr.ios_plugin_defines.get(name, []),
-            plugin_native_deps = ctx.attr.ios_plugin_deps.get(name, None),
+            plugin_defines = ctx.attr.apple_plugin_defines.get(name, []),
+            plugin_native_deps = ctx.attr.apple_plugin_deps.get(name, None),
             overlay_roots = ctx.attr.overlay_roots,
             package_resolved = ctx.attr.package_resolved,
             package_sha256 = ctx.attr.package_sha256,
@@ -346,7 +346,7 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
 
     plugin = struct(
         platforms_json = platforms_json,
-        defines = ctx.attr.ios_plugin_defines.get(name, []),
+        defines = ctx.attr.apple_plugin_defines.get(name, []),
         hook_error = hooks.hook_error,
         link_hook = hooks.link_hook,
         package_files = p.package_files,
@@ -425,11 +425,11 @@ flutter_pub_scc_package = repository_rule(
             default = None,
             doc = "The hub's `pub_packages.json`, read only by an Apple member that names a sibling plugin.",
         ),
-        "ios_plugin_defines": attr.string_list_dict(
+        "apple_plugin_defines": attr.string_list_dict(
             default = {},
             doc = "Preprocessor defines for Apple plugins.",
         ),
-        "ios_plugin_deps": attr.string_dict(
+        "apple_plugin_deps": attr.string_dict(
             default = {},
             doc = "Canonical labels for per-plugin Apple native dependencies.",
         ),

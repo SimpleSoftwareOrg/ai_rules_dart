@@ -18,7 +18,7 @@ beside the app), checked and what it holds is in [apple-model.md](apple-model.md
 
 ```python
 # MODULE.bazel
-apple_model = use_extension("@rules_flutter//flutter:ios.bzl", "apple_model")
+apple_model = use_extension("@rules_flutter//flutter:extensions.bzl", "apple_model")
 apple_model.pin(model = "//:apple_model.json")
 use_repo(apple_model, "apple_model")
 ```

@@ -108,6 +108,19 @@ def ios_no_swiftpm_model_notice(notices):
         "(`bazel run //:swiftpm_pin`) and set `flutter.pub(swiftpm_model = \"//:swiftpm_model.json\")`."
     ) % (", ".join(plugins), hub_text)
 
+def _excluded_entries(entries, excluded):
+    """The entries left once plugins in `exclude_plugins` are taken out.
+
+    Unlike `runner_provided_plugins`, an excluded plugin with registration
+    metadata but no Apple plugin library in `entries` is no error (the
+    registrant validates `exclude_plugins` against the app's native iOS
+    plugins, and pinned-model apps carry no libraries here).
+    """
+    if not excluded:
+        return entries
+    left_out = {name: True for name in excluded}
+    return [entry for entry in entries if getattr(entry, "package", None) not in left_out]
+
 def _flutter_apple_plugins_aggregator_impl(ctx):
     flutter_info = ctx.attr.application[FlutterApplicationInfo]
     target_platform = ctx.attr.platform
@@ -115,6 +128,7 @@ def _flutter_apple_plugins_aggregator_impl(ctx):
     # lint-allow: depset-flatten terminal: the application's Apple plugin libraries, bounded by its plugins
     entries = flutter_info.apple_plugin_libraries.to_list()
     entries = _runner_provided_entries(entries, target_platform, ctx.attr.runner_provided_plugins, ctx.label)
+    entries = _excluded_entries(entries, ctx.attr.exclude_plugins)
     if target_platform == "ios":
         notices = [entry.swiftpm_notice for entry in entries if getattr(entry, "swiftpm_notice", None) != None]
         notice = ios_no_swiftpm_model_notice(notices)
@@ -152,6 +166,11 @@ flutter_apple_plugins_aggregator = rule(
                   "Apple plugin libraries via FlutterApplicationInfo.apple_plugin_libraries.",
             mandatory = True,
             providers = [FlutterApplicationInfo],
+        ),
+        "exclude_plugins": attr.string_list(
+            doc = "Pub package names of plugins excluded from the app: their Apple plugin " +
+                  "libraries are left out, so nothing builds or links them. A name with no " +
+                  "Apple plugin library in the application is no error.",
         ),
         "platform": attr.string(
             doc = "Target platform: 'macos' or 'ios'.",

@@ -357,7 +357,7 @@ def _render_swift_local(plugin, platform, target, selected, settings, plugin_def
         target: The local target struct from `plugin_local_targets`.
         selected: The selector's `struct(srcs, ...)` for the target.
         settings: The Swift setting entries.
-        plugin_defines: The plugin's `ios_plugin_defines` entries.
+        plugin_defines: The plugin's `apple_plugin_defines` entries.
         product_labels: The SwiftPM product labels the plugin's primary target links.
 
     Returns:
@@ -435,7 +435,7 @@ def _render_objc_local(plugin, platform, target, selected, settings, plugin_defi
         target: The local target struct from `plugin_local_targets`.
         selected: The selector's file struct.
         settings: The clang setting entries.
-        plugin_defines: The plugin's `ios_plugin_defines` entries.
+        plugin_defines: The plugin's `apple_plugin_defines` entries.
         product_labels: The SwiftPM product labels the plugin's primary target links.
 
     Returns:
@@ -489,7 +489,7 @@ def _render_target_library(plugin, platform, target, selected, plugin_defines, p
         platform: `"ios"` or `"macos"`.
         target: The local target struct.
         selected: The selector's file struct.
-        plugin_defines: The plugin's `ios_plugin_defines` entries.
+        plugin_defines: The plugin's `apple_plugin_defines` entries.
         product_labels: The SwiftPM product labels the primary target links.
 
     Returns:
@@ -516,7 +516,7 @@ def render_local_target_blocks(plugin, platform, targets, files_by_target, plugi
         platform: `"ios"` or `"macos"`.
         targets: The `plugin_local_targets(...).targets` list.
         files_by_target: Dict of target name to the selector's result.
-        plugin_defines: The plugin's `ios_plugin_defines` entries, forwarded to
+        plugin_defines: The plugin's `apple_plugin_defines` entries, forwarded to
             every rendered target so a reached sibling compiles like the
             primary target.
         product_labels: The SwiftPM product labels the primary target links, which every

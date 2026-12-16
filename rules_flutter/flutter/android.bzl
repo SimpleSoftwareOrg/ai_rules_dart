@@ -3,8 +3,8 @@
 An app's Android side is its stock Android project (`android/`, as `flutter create
 --platforms=android .` writes it), built from a pin file that Gradle writes once:
 
-    # MODULE.bazel
-    android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
+    # MODULE.bazel (also exported from @rules_flutter//flutter:extensions.bzl)
+    android_model = use_extension("@rules_flutter//flutter:extensions.bzl", "android_model")
     android_model.pin(model = "//:android_model.json")
     use_repo(android_model, "android_model")
     register_toolchains("@android_model//:kotlin_toolchain")

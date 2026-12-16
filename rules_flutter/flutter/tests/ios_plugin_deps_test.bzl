@@ -1,4 +1,4 @@
-"""Unit tests for `flutter.pub(ios_plugin_deps = ...)` mapping and validation."""
+"""Unit tests for `flutter.pub(apple_plugin_deps = ...)` mapping and validation."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(
@@ -10,10 +10,11 @@ load(
 )
 load(
     "//flutter/private:flutter_pub_plugin_deps.bzl",
-    "ios_plugin_deps_lock_error",
+    "apple_plugin_deps_lock_error",
     "mapped_apple_plugin_deps",
     "plugin_native_deps_apple_error",
     "plugin_native_deps_overlay_error",
+    "resolve_apple_plugin_deps",
 )
 load("//flutter/private:swiftpm_resolved.bzl", "pub_spoke_swiftpm_attrs")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
@@ -77,48 +78,73 @@ _with_apple_swiftpm_deps_renders_target_test = unittest.make(
     _with_apple_swiftpm_deps_renders_target_test_impl,
 )
 
-def _lock_error_test_impl(ctx):
-    """ios_plugin_deps_lock_error accepts locked keys and refuses unlocked keys."""
+def _resolve_deps_test_impl(ctx):
+    """apple_plugin_deps works silently, ios_plugin_deps warns, both conflict."""
     env = unittest.begin(ctx)
-    asserts.equals(env, "", ios_plugin_deps_lock_error({}, ["a", "b"]))
-    asserts.equals(env, "", ios_plugin_deps_lock_error({"a": "//:a", "b": "//:b"}, ["a", "b"]))
+
+    empty = resolve_apple_plugin_deps("deps", {}, {})
+    asserts.equals(env, {}, empty.deps)
+    asserts.equals(env, "", empty.warning)
+    asserts.equals(env, "", empty.error)
+
+    new_only = resolve_apple_plugin_deps("deps", {"a": "//:a"}, {})
+    asserts.equals(env, {"a": "//:a"}, new_only.deps)
+    asserts.equals(env, "", new_only.warning)
+    asserts.equals(env, "", new_only.error)
+
+    old_only = resolve_apple_plugin_deps("deps", {}, {"a": "//:old"})
+    asserts.equals(env, {"a": "//:old"}, old_only.deps)
+    asserts.true(env, "ios_plugin_deps" in old_only.warning and "apple_plugin_deps" in old_only.warning, old_only.warning)
+    asserts.equals(env, "", old_only.error)
+
+    both = resolve_apple_plugin_deps("deps", {"a": "//:a"}, {"a": "//:old"})
+    asserts.true(env, "apple_plugin_deps" in both.error and "ios_plugin_deps" in both.error, both.error)
+    return unittest.end(env)
+
+_resolve_deps_test = unittest.make(_resolve_deps_test_impl)
+
+def _lock_error_test_impl(ctx):
+    """apple_plugin_deps_lock_error accepts locked keys and refuses unlocked keys."""
+    env = unittest.begin(ctx)
+    asserts.equals(env, "", apple_plugin_deps_lock_error({}, ["a", "b"]))
+    asserts.equals(env, "", apple_plugin_deps_lock_error({"a": "//:a", "b": "//:b"}, ["a", "b"]))
 
     expected_ghost = (
-        'flutter.pub(ios_plugin_deps = ...): key "ghost" is not a package in ' +
+        'flutter.pub(apple_plugin_deps = ...): key "ghost" is not a package in ' +
         "the lock. Name a locked package, or remove the entry."
     )
-    asserts.equals(env, expected_ghost, ios_plugin_deps_lock_error({"ghost": "//:g"}, ["a"]))
+    asserts.equals(env, expected_ghost, apple_plugin_deps_lock_error({"ghost": "//:g"}, ["a"]))
 
     expected_alpha = (
-        'flutter.pub(ios_plugin_deps = ...): key "alpha" is not a package in ' +
+        'flutter.pub(apple_plugin_deps = ...): key "alpha" is not a package in ' +
         "the lock. Name a locked package, or remove the entry."
     )
     asserts.equals(
         env,
         expected_alpha,
-        ios_plugin_deps_lock_error({"zebra": "//:z", "alpha": "//:a"}, ["a"]),
+        apple_plugin_deps_lock_error({"zebra": "//:z", "alpha": "//:a"}, ["a"]),
     )
 
     expected_sdk = (
-        'flutter.pub(ios_plugin_deps = ...): key "integration_test" is a Flutter SDK package; ' +
-        "Flutter SDK packages are not configurable through ios_plugin_deps. Remove the entry."
+        'flutter.pub(apple_plugin_deps = ...): key "integration_test" is a Flutter SDK package; ' +
+        "Flutter SDK packages are not configurable through apple_plugin_deps. Remove the entry."
     )
     sdk_lock = ["a", "integration_test"]
     asserts.equals(
         env,
         expected_sdk,
-        ios_plugin_deps_lock_error({"integration_test": "//:x"}, sdk_lock, {"integration_test": True}),
+        apple_plugin_deps_lock_error({"integration_test": "//:x"}, sdk_lock, {"integration_test": True}),
     )
-    asserts.equals(env, "", ios_plugin_deps_lock_error({"a": "//:a"}, sdk_lock, ["integration_test"]))
+    asserts.equals(env, "", apple_plugin_deps_lock_error({"a": "//:a"}, sdk_lock, ["integration_test"]))
     asserts.equals(
         env,
         expected_ghost,
-        ios_plugin_deps_lock_error({"ghost": "//:g"}, sdk_lock, ["integration_test"]),
+        apple_plugin_deps_lock_error({"ghost": "//:g"}, sdk_lock, ["integration_test"]),
     )
     asserts.equals(
         env,
         expected_alpha,
-        ios_plugin_deps_lock_error({"integration_test": "//:x", "alpha": "//:a"}, sdk_lock, ["integration_test"]),
+        apple_plugin_deps_lock_error({"integration_test": "//:x", "alpha": "//:a"}, sdk_lock, ["integration_test"]),
     )
     return unittest.end(env)
 
@@ -133,7 +159,7 @@ def _apple_error_test_impl(ctx):
     asserts.equals(env, "", plugin_native_deps_apple_error("my_pkg", "//:dep", ["macos/Classes"], []))
 
     expected = (
-        'flutter.pub(ios_plugin_deps = ...): "my_pkg" has no iOS or macOS Apple ' +
+        'flutter.pub(apple_plugin_deps = ...): "my_pkg" has no iOS or macOS Apple ' +
         "sources, so its dependency reaches nothing. Remove the entry."
     )
     asserts.equals(
@@ -153,7 +179,7 @@ def _overlay_error_test_impl(ctx):
     asserts.equals(env, "", plugin_native_deps_overlay_error("my_pkg", "//:dep", False))
 
     expected = (
-        'flutter.pub(ios_plugin_deps = ...): "my_pkg" uses an overlay BUILD, ' +
+        'flutter.pub(apple_plugin_deps = ...): "my_pkg" uses an overlay BUILD, ' +
         "so the generated Apple targets do not receive its dependency. Remove " +
         "the entry or list it in the overlay."
     )
@@ -173,15 +199,24 @@ def _pub_spoke_swiftpm_attrs_test_impl(ctx):
         lock = "//:pubspec.lock",
         name = "rules_flutter",
         swift_package_resolved = "//:Package.resolved",
+        apple_plugin_deps = {"plugin_a": "//:dep_a"},
+        ios_plugin_deps = {},
+    )
+    legacy_tag = struct(
+        lock = "//:pubspec.lock",
+        name = "rules_flutter",
+        swift_package_resolved = "//:Package.resolved",
         ios_plugin_deps = {"plugin_a": "//:dep_a"},
     )
     unmapped_tag = struct(
         lock = "//:pubspec.lock",
         name = "rules_flutter",
         swift_package_resolved = "//:Package.resolved",
+        apple_plugin_deps = {},
         ios_plugin_deps = {},
     )
     attrs_a = pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = True, plugin_name = "plugin_a")
+    attrs_a_legacy = pub_spoke_swiftpm_attrs(legacy_tag, include_ios_native_deps = True, plugin_name = "plugin_a")
     attrs_b = pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = True, plugin_name = "plugin_b")
     attrs_b_unmapped = pub_spoke_swiftpm_attrs(
         unmapped_tag,
@@ -190,6 +225,7 @@ def _pub_spoke_swiftpm_attrs_test_impl(ctx):
     )
 
     asserts.equals(env, "//:dep_a", attrs_a.plugin_deps)
+    asserts.equals(env, "//:dep_a", attrs_a_legacy.plugin_deps)
     asserts.equals(env, None, attrs_b.plugin_deps)
     asserts.equals(env, attrs_b_unmapped, attrs_b)
     asserts.equals(env, attrs_a.package_resolved, attrs_b.package_resolved)
@@ -219,7 +255,7 @@ def _unmapped_missing_resolved_keeps_refusal_test_impl(ctx):
         lock = "//:pubspec.lock",
         name = "deps",
         swift_package_resolved = None,
-        ios_plugin_deps = {"other_plugin": "//:other_dep"},
+        apple_plugin_deps = {"other_plugin": "//:other_dep"},
     )
     attrs = pub_spoke_swiftpm_attrs(pub_tag, include_ios_native_deps = True, plugin_name = "spm_bigint_plugin")
     asserts.equals(env, None, attrs.plugin_deps)
@@ -350,7 +386,7 @@ def _env_variable_set_refused_test_impl(ctx):
     for part in [
         "SwiftPM package \"env_plugin\" (Package.swift line 5)",
         "environment variable FIREBASE_ANALYTICS_WITHOUT_ADID, which is set",
-        "flutter.pub(ios_plugin_deps = {\"env_plugin\": \"<label>\"})",
+        "flutter.pub(apple_plugin_deps = {\"env_plugin\": \"<label>\"})",
     ]:
         asserts.true(env, part in error, "{} not in {}".format(part, error))
     asserts.equals(env, [], result.detected.ios)
@@ -364,13 +400,14 @@ def _env_variable_set_refused_test_impl(ctx):
 _env_variable_set_refused_test = unittest.make(_env_variable_set_refused_test_impl)
 
 def ios_plugin_deps_test_suite(name):
-    """Defines the `flutter.pub(ios_plugin_deps = ...)` unit tests.
+    """Defines the `flutter.pub(apple_plugin_deps = ...)` unit tests.
 
     Args:
         name: Name of the test suite.
     """
     small_unittest_suite(
         name,
+        _resolve_deps_test,
         _mapped_no_label_test,
         _mapped_with_label_test,
         _with_apple_swiftpm_deps_renders_target_test,

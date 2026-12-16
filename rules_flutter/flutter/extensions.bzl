@@ -49,8 +49,8 @@ load(
 )
 load("//flutter/private:flutter_pub_package.bzl", "flutter_pub_git_package", "flutter_pub_package", "flutter_pub_path_package")
 load("//flutter/private:flutter_pub_path.bzl", "collect_path_deps", "foreign_lock_path_error", "is_absolute_lock_path", "is_relative_path_dependency", "workspace_relative_lock_path")
-load("//flutter/private:flutter_pub_plugin_defines.bzl", "ios_plugin_defines_lock_error")
-load("//flutter/private:flutter_pub_plugin_deps.bzl", "ios_plugin_deps_lock_error")
+load("//flutter/private:flutter_pub_plugin_defines.bzl", "apple_plugin_defines_lock_error", "resolve_apple_plugin_defines")
+load("//flutter/private:flutter_pub_plugin_deps.bzl", "apple_plugin_deps_lock_error", "resolve_apple_plugin_deps")
 load("//flutter/private:flutter_pub_scc_spoke.bzl", "flutter_pub_scc_package")
 load("//flutter/private:flutter_pub_tag.bzl", "flutter_pub_tag", "validate_swift_package_product_deps")
 load("//flutter/private:flutter_sdk_package.bzl", "declare_sdk_source", "declare_sdk_spokes", "flutter_sdk_local_source_repo")
@@ -64,6 +64,8 @@ load("//flutter/private:swiftpm_swift_version.bzl", "flutter_swiftpm_checks", "f
 load("//flutter/private:toolchain_selection.bzl", "select_toolchain_source")
 load("//flutter/private:tools_pin.bzl", "asset_tool_pin_json", "parse_tools_pin", "tools_pin_label_problem", "tools_pin_version_problem")
 load("//flutter/private:versions.bzl", "custom_engine_base_url", "custom_source_url", "flutter_source_sha256", "merge_custom_versions", "unknown_version_message")
+load("//flutter/private/android_model:extension.bzl", _android_model = "android_model")
+load("//flutter/private/apple_model:extension.bzl", _apple_model = "apple_model")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model", "locked_plugin_versions", "plugin_version_problems")
 load(":repositories.bzl", "flutter_register_toolchains")
 
@@ -746,10 +748,22 @@ def _collect_pub_hub(
     cycle_error = cycle_breaks_lock_error(pub_tag.cycle_breaks, all_package_names, sdk_flutter)
     if cycle_error:
         fail(cycle_error)
-    defines_error = ios_plugin_defines_lock_error(pub_tag.ios_plugin_defines, all_package_names, sdk_flutter)
+    resolved_defines = resolve_apple_plugin_defines(hub_name, pub_tag.apple_plugin_defines, pub_tag.ios_plugin_defines)
+    if resolved_defines.error:
+        fail(resolved_defines.error)
+    if resolved_defines.warning:
+        # buildifier: disable=print
+        print("DEPRECATED: " + resolved_defines.warning)
+    resolved_deps = resolve_apple_plugin_deps(hub_name, pub_tag.apple_plugin_deps, pub_tag.ios_plugin_deps)
+    if resolved_deps.error:
+        fail(resolved_deps.error)
+    if resolved_deps.warning:
+        # buildifier: disable=print
+        print("DEPRECATED: " + resolved_deps.warning)
+    defines_error = apple_plugin_defines_lock_error(resolved_defines.defines, all_package_names, sdk_flutter)
     if defines_error:
         fail(defines_error)
-    deps_error = ios_plugin_deps_lock_error(pub_tag.ios_plugin_deps, all_package_names, sdk_flutter)
+    deps_error = apple_plugin_deps_lock_error(resolved_deps.deps, all_package_names, sdk_flutter)
     if deps_error:
         fail(deps_error)
 
@@ -775,6 +789,8 @@ def _collect_pub_hub(
         path_pkgs = path_pkgs,
         sdk_flutter = sdk_flutter,
         all_package_names = all_package_names,
+        apple_plugin_defines = resolved_defines.defines,
+        apple_plugin_deps = resolved_deps.deps,
         kinds = {name: str(info.get("dependency", "")) for name, info in lock_pkgs.items() if type(info) == "dict"},
         toolchain_info = toolchain_info,
         scope = struct(hosted = hosted, git = git),
@@ -872,12 +888,13 @@ def _flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
         include_ios_native_deps = True,
         plugin_name = name,
         has_standalone_swiftpm_model = hub.has_standalone_swiftpm_model,
+        apple_plugin_deps = hub.apple_plugin_deps,
     )
     return dict(
         hub_name = hub.hub_name,
         cycle_deps = {dep: graph.sccs.members[dep] for dep in graph.raw[name] if dep in graph.sccs.members},
         hub_packages = "@%s//:pub_packages.json" % hub.hub_name,
-        plugin_defines = pub_tag.ios_plugin_defines.get(name, []),
+        plugin_defines = hub.apple_plugin_defines.get(name, []),
         overlay_roots = hub.overlay_roots,
         package_resolved = swiftpm_attrs.package_resolved,
         package_sha256 = swiftpm_attrs.package_sha256,
@@ -948,10 +965,10 @@ def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
             hub_packages = "@%s//:pub_packages.json" % hub.hub_name,
             members_json = json.encode([_scc_member_spec(hub, m, plans, graph) for m in members]),
             deps = sorted(outside.keys()),
-            ios_plugin_defines = {m: pub_tag.ios_plugin_defines[m] for m in members if m in pub_tag.ios_plugin_defines},
-            ios_plugin_deps = {
-                m: str(pub_tag.ios_plugin_deps[m])
-                for m in sorted(pub_tag.ios_plugin_deps)
+            apple_plugin_defines = {m: hub.apple_plugin_defines[m] for m in members if m in hub.apple_plugin_defines},
+            apple_plugin_deps = {
+                m: str(hub.apple_plugin_deps[m])
+                for m in sorted(hub.apple_plugin_deps)
                 if m in in_cycle
             },
             overlay_roots = hub.overlay_roots,
@@ -1309,3 +1326,9 @@ flutter = module_extension(
     },
     doc = "Installs a Flutter SDK toolchain and optionally resolves pub dependencies including Flutter SDK packages.",
 )
+
+# Pin extensions also exported here so all Bzlmod extensions live in one file;
+# the legacy loads from `//flutter:android.bzl` and `//flutter:ios.bzl` point
+# to these same extension definitions and share the same canonical repositories.
+android_model = _android_model
+apple_model = _apple_model

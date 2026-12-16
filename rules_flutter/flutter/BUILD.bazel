@@ -278,6 +278,8 @@ bzl_library(
         "//flutter/private:toolchain_selection",
         "//flutter/private:tools_pin",
         "//flutter/private:versions",
+        "//flutter/private/android_model:extension",
+        "//flutter/private/apple_model:extension",
         "//flutter/private/swiftpm_model:validate",
         "@rules_dart//dart:repositories",
         "@rules_dart//dart/pub:extensions",

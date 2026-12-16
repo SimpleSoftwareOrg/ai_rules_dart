@@ -46,7 +46,7 @@ register_toolchains("@flutter_toolchains//:all")
 
 # The pods-only plugin: `google_maps_flutter_ios` has no Package.swift. `swiftpm_model` lets the
 # extension check the two models against each other (an SDK in both, a plugin in the wrong one).
-apple_model = use_extension("@rules_flutter//flutter:ios.bzl", "apple_model")
+apple_model = use_extension("@rules_flutter//flutter:extensions.bzl", "apple_model")
 apple_model.pin(
     lock = "//:pubspec.lock",
     model = "//:apple_model.json",

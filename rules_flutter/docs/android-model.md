@@ -97,7 +97,7 @@ and a pin written before the list existed stays current. Two pins of the same in
 ```starlark
 bazel_dep(name = "rules_kotlin", version = "2.4.20")  # 2.3.0 or newer
 
-android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_model")
+android_model = use_extension("@rules_flutter//flutter:extensions.bzl", "android_model")
 android_model.pin(model = "//:android_model.json")
 use_repo(android_model, "android_model")
 
