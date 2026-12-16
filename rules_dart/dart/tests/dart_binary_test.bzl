@@ -1,9 +1,10 @@
 """Unit tests for dart_binary.bzl helpers and rule kinds."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//dart:defs.bzl", "dart_binary")
 load("//dart:providers.bzl", "DartCompileInfo", "DartTestRunnerSnapshotInfo")
-load("//dart/private:dart_binary.bzl", "binary_output_basename", "is_tool_bin_path")
+load("//dart/private:dart_binary.bzl", "binary_output_basename", "is_tool_bin_path", "snapshot_runner_files")
 load("//dart/private:dart_compile.bzl", "compile_quiet_flags", "get_compilation_mode_flags")
 load("//dart/private:dart_test.bzl", "dart_test_kernel")
 load("//dart/private:dart_test_runner.bzl", "dart_test_runner_snapshot")
@@ -157,6 +158,32 @@ _snapshot_launcher_binary_test = analysistest.make(
     attrs = {
         "expected_snapshot": attr.string(mandatory = True),
         "expected_mode": attr.string(mandatory = True),
+    },
+)
+
+def _snapshot_runfiles_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    names = [f.basename.removesuffix(".exe") for f in target[DefaultInfo].default_runfiles.files.to_list()]
+    for expected in ctx.attr.expected_present:
+        asserts.true(
+            env,
+            expected in names,
+            "expected %s in default_runfiles, got %s" % (expected, sorted(names)),
+        )
+    for unwanted in ctx.attr.expected_absent:
+        asserts.false(
+            env,
+            unwanted in names,
+            "unexpected JIT runtime file %s in default_runfiles: %s" % (unwanted, sorted(names)),
+        )
+    return analysistest.end(env)
+
+_snapshot_runfiles_test = analysistest.make(
+    _snapshot_runfiles_test_impl,
+    attrs = {
+        "expected_present": attr.string_list(mandatory = True),
+        "expected_absent": attr.string_list(mandatory = True),
     },
 )
 
@@ -387,6 +414,86 @@ def _aot_mode_flags_test_impl(ctx):
 
 _aot_mode_flags_test = unittest.make(_aot_mode_flags_test_impl)
 
+def _fake_sdk_file(dirname, basename):
+    ext = basename.rsplit(".", 1)[1] if "." in basename else ""
+    return struct(
+        basename = basename,
+        dirname = dirname,
+        extension = ext,
+        path = dirname + "/" + basename,
+        short_path = dirname + "/" + basename,
+    )
+
+def _snapshot_runner_files_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # Windows native aot-snapshot keeps dartaotruntime.exe and sibling bin/*.dll,
+    # while leaving dart.exe, dartvm.exe, snapshots, and other directories' DLLs out.
+    win_runtime = _fake_sdk_file("sdk/bin", "dartaotruntime.exe")
+    win_dll = _fake_sdk_file("sdk/bin", "loader.dll")
+    other_dll = _fake_sdk_file("sdk/bin/utils", "ignored.dll")
+    win_dart = _fake_sdk_file("sdk/bin", "dart.exe")
+    win_vm = _fake_sdk_file("sdk/bin", "dartvm.exe")
+    win_sdk = struct(
+        version = "3.14.1",
+        dart = win_dart,
+        compile_files = depset([win_dart, win_vm, win_runtime, win_dll, other_dll]),
+        cross_dartaotruntime = None,
+    )
+    runner, extras = snapshot_runner_files(struct(
+        compile_mode = "aot-snapshot",
+        dart_sdk_info = win_sdk,
+        is_windows = True,
+    ))
+    asserts.equals(env, win_runtime, runner)
+    asserts.equals(env, [win_dll], extras)
+
+    # POSIX aot-snapshot keeps only dartaotruntime, even if a .dll were present.
+    posix_runtime = _fake_sdk_file("sdk/bin", "dartaotruntime")
+    posix_dart = _fake_sdk_file("sdk/bin", "dart")
+    posix_sdk = struct(
+        version = "3.14.1",
+        dart = posix_dart,
+        compile_files = depset([posix_dart, posix_runtime, win_dll]),
+        cross_dartaotruntime = None,
+    )
+    runner, extras = snapshot_runner_files(struct(
+        compile_mode = "aot-snapshot",
+        dart_sdk_info = posix_sdk,
+        is_windows = False,
+    ))
+    asserts.equals(env, posix_runtime, runner)
+    asserts.equals(env, [], extras)
+
+    # Cross aot-snapshot returns cross_dartaotruntime with no extra files.
+    cross_runtime = _fake_sdk_file("cross", "dartaotruntime_linux_arm64")
+    cross_sdk = struct(
+        version = "3.14.1",
+        dart = posix_dart,
+        compile_files = depset([posix_dart, posix_runtime, win_dll]),
+        cross_dartaotruntime = cross_runtime,
+    )
+    runner, extras = snapshot_runner_files(struct(
+        compile_mode = "aot-snapshot",
+        dart_sdk_info = cross_sdk,
+        is_windows = False,
+    ))
+    asserts.equals(env, cross_runtime, runner)
+    asserts.equals(env, [], extras)
+
+    # jit-snapshot returns dart with no extra files.
+    runner, extras = snapshot_runner_files(struct(
+        compile_mode = "jit-snapshot",
+        dart_sdk_info = win_sdk,
+        is_windows = True,
+    ))
+    asserts.equals(env, win_dart, runner)
+    asserts.equals(env, [], extras)
+
+    return unittest.end(env)
+
+_snapshot_runner_files_test = unittest.make(_snapshot_runner_files_test_impl)
+
 def dart_binary_test_suite(name):
     """Registers the dart_binary.bzl helper unit tests.
 
@@ -399,6 +506,7 @@ def dart_binary_test_suite(name):
     _snapshot_test(name = "dart_binary_snapshot_test", size = "small")
     _quiet_test(name = "dart_binary_quiet_test", size = "small")
     _aot_mode_flags_test(name = "dart_binary_aot_mode_flags_test", size = "small")
+    _snapshot_runner_files_test(name = "dart_binary_snapshot_runner_files_test", size = "small")
     _exec_bin_path_test(name = "dart_binary_exec_bin_path_test", size = "small")
     _rule_kind_test(
         name = "dart_binary_exe_rule_kind_test",
@@ -482,6 +590,66 @@ def dart_binary_test_suite(name):
         expected_snapshot = "jit_snapshot_fixture.jit",
         target_under_test = ":jit_snapshot_fixture",
     )
+    write_file(
+        name = "snapshot_runfiles_data",
+        out = "snapshot_runfiles_data.txt",
+        content = ["data"],
+        tags = ["manual"],
+    )
+    dart_binary(
+        name = "aot_runfiles_fixture",
+        compile_mode = "aot-snapshot",
+        data = [":snapshot_runfiles_data"],
+        main = "//dart/private/tools:noop.dart",
+        tags = ["manual"],
+        deps = ["//dart/tests/resource_fixture:resource_fixture_lib"],
+    )
+    dart_binary(
+        name = "jit_runfiles_fixture",
+        compile_mode = "jit-snapshot",
+        data = [":snapshot_runfiles_data"],
+        main = "//dart/private/tools:noop.dart",
+        tags = ["manual"],
+        deps = ["//dart/tests/resource_fixture:resource_fixture_lib"],
+    )
+    _snapshot_runfiles_test(
+        name = "dart_binary_aot_runfiles_test",
+        size = "small",
+        expected_absent = [
+            "dart",
+            "dartvm",
+            "dartdev.dart.snapshot",
+            "dartdev_aot.dart.snapshot",
+            "dartdevc.dart.snapshot",
+            "dartdevc_aot.dart.snapshot",
+            "kernel-service.dart.snapshot",
+            "libraries.json",
+            "vm_platform.dill",
+            "vm_platform_strong.dill",
+            "vm_platform_product.dill",
+        ],
+        expected_present = [
+            "dartaotruntime",
+            "aot_runfiles_fixture.aot",
+            "snapshot_runfiles_data.txt",
+            "strict.yaml",
+        ],
+        target_under_test = ":aot_runfiles_fixture",
+    )
+    _snapshot_runfiles_test(
+        name = "dart_binary_jit_runfiles_test",
+        size = "small",
+        expected_absent = [],
+        expected_present = [
+            "dart",
+            "kernel-service.dart.snapshot",
+            "vm_platform_strong.dill",
+            "jit_runfiles_fixture.jit",
+            "snapshot_runfiles_data.txt",
+            "strict.yaml",
+        ],
+        target_under_test = ":jit_runfiles_fixture",
+    )
     _split_debug_info_test(
         name = "dart_binary_split_debug_info_test",
         size = "small",
@@ -548,6 +716,7 @@ def dart_binary_test_suite(name):
             ":dart_binary_snapshot_test",
             ":dart_binary_quiet_test",
             ":dart_binary_aot_mode_flags_test",
+            ":dart_binary_snapshot_runner_files_test",
             ":dart_binary_exec_bin_path_test",
             ":dart_binary_exe_rule_kind_test",
             ":dart_binary_modular_kernel_rule_kind_test",
@@ -555,7 +724,9 @@ def dart_binary_test_suite(name):
             ":dart_test_rule_kind_test",
             ":dart_binary_kernel_launcher_test",
             ":dart_binary_aot_launcher_test",
+            ":dart_binary_aot_runfiles_test",
             ":dart_binary_jit_launcher_test",
+            ":dart_binary_jit_runfiles_test",
             ":dart_binary_split_debug_info_test",
             ":dart_binary_split_debug_kernel_failure_test",
             ":dart_binary_split_debug_jit_failure_test",
