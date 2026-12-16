@@ -666,7 +666,6 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
                 depset(),
                 depset(),
                 sdk_summary,
-                opts.sdk_inputs,
                 srcs.own_paths,
                 baseline,
                 ignore_plugins = ignore_plugins,
@@ -708,7 +707,6 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
         _dependency_summaries(ctx),
         _dependency_digests(ctx),
         sdk_summary,
-        opts.sdk_inputs,
         srcs.own_paths,
         baseline,
         ignore_plugins = ignore_plugins,
@@ -891,10 +889,11 @@ def _dart_analyze_aspect_impl(target, ctx):
 
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
 
-    # The analyzer and `dart fix` read the SDK's launcher, its analysis snapshots
-    # and its `lib/` sources, which is the analyze subset, plus `runtime_files`
-    # so the launcher can run the `.dill` runner tools (`analyze_runner`,
-    # `analyzer_summary`, `fix_runner`).
+    # Stock `dart analyze` (`analyze_runner`) and `dart fix` (`fix_runner`) read
+    # the SDK's launcher, its analysis snapshots and its `lib/` sources, which
+    # is the analyze subset, plus `runtime_files` so the launcher can run those
+    # `.dill` runner tools (`analyze_summaries` gets its SDK inputs from
+    # `aot_tool_launch` only when running a non-AOT tool).
     sdk_inputs = depset(
         direct = [dart_sdk_info.dart],
         transitive = [dart_sdk_info.analyze_files, dart_sdk_info.runtime_files],

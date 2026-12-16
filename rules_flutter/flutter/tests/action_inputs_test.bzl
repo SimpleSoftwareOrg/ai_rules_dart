@@ -522,7 +522,7 @@ _inspect_analyze_actions_aspect = aspect(
 )
 
 def _dart_toolchain_inputs_test_impl(ctx):
-    """Bundled `dart_toolchain` stages `compile_files` for compile and `analyze_files` for analysis."""
+    """Bundled `dart_toolchain` stages `compile_files` for compile, `dartaotruntime` + SDK summary for AOT analysis, and `analyze_files` for `DartFix`."""
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     all_actions = target[_InspectActionsInfo].actions
@@ -563,8 +563,8 @@ def _dart_toolchain_inputs_test_impl(ctx):
         env,
         analyze_paths,
         [
-            "dart-sdk/bin/snapshots/analysis_server",
-            "dart-sdk/lib/core/",
+            "dart-sdk/bin/dartaotruntime",
+            "analyzer_sdk_summary.sum",
         ],
         "DartAnalyze",
     )
@@ -573,10 +573,40 @@ def _dart_toolchain_inputs_test_impl(ctx):
         analyze_paths,
         [
             "/patched-sdk/",
+            "dart-sdk/bin/snapshots/analysis_server",
+            "dart-sdk/bin/snapshots/dart2wasm",
+            "dart-sdk/bin/utils/wasm-opt",
+            "dart-sdk/lib/core/",
+        ],
+        "DartAnalyze",
+    )
+
+    fix_found = [a for a in all_actions if a.mnemonic == "DartFix"]
+    asserts.equals(
+        env,
+        1,
+        len(fix_found),
+        "expected one DartFix action, got %s" % [a.mnemonic for a in all_actions],
+    )
+    fix_paths = _input_paths(fix_found[0] if fix_found else None)
+    _assert_some_path_contains(
+        env,
+        fix_paths,
+        [
+            "dart-sdk/bin/snapshots/analysis_server",
+            "dart-sdk/lib/core/",
+        ],
+        "DartFix",
+    )
+    _assert_no_path_contains(
+        env,
+        fix_paths,
+        [
+            "/patched-sdk/",
             "dart-sdk/bin/snapshots/dart2wasm",
             "dart-sdk/bin/utils/wasm-opt",
         ],
-        "DartAnalyze",
+        "DartFix",
     )
     return analysistest.end(env)
 
