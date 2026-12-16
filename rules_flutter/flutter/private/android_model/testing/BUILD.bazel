@@ -73,7 +73,7 @@ java_test(
     use_testrunner = False,
 )
 
-# The Gradle plugins the pin accepts without a setting, and the pin's error for any other plugin;
+# The Gradle plugins and task classes the pin accepts without a setting, and its errors for others;
 # checked on every host. (gradle_plugins_doc_test.sh, a pre-commit hook, compares the list with the
 # docs' table: CI's file scope keeps Markdown out of Bazel targets.)
 java_test(

@@ -3,7 +3,7 @@
 // Run by `bazel run //:android_pin` (see pin.dart) as
 //   ./gradlew -I model.init.gradle :app:rdfAndroidModel --no-configuration-cache \
 //       -Prdf.out=<file.json> [-Prdf.variants=debug,devDebug] [-Prdf.workspace=<dir>] [-Prdf.fallback=:a,:b]
-//       [-Prdf.ignored_plugins=com.example.FooPlugin,com.example.bar.]
+//       [-Prdf.ignored_plugins=com.example.FooPlugin,com.example.bar.] [-Prdf.ignored_tasks=setupLibs,:app:lint]
 // from <app>/android, after `flutter pub get`.
 //
 // It writes one JSON file (schema 4) that describes every Android project of the build (the app, each
@@ -182,6 +182,93 @@ ext.rdfKnownPlugins = [
 
 def rdfPluginMatches(List list, String cls) {
   return list.any { cls == it || (it.endsWith('.') && cls.startsWith(it)) }
+}
+
+// Gradle tasks: the pin runs none of the tasks that build a variant, and the rules stand in for what
+// AGP, Kotlin (kapt too), KSP, google-services and Flutter's Gradle plugin do (the rules build the
+// Dart side and bundle its assets). Their task classes have these prefixes. A task of any other class
+// that a variant's build waits for makes files that Bazel never sees: an `Exec`, `Copy` or `Download`
+// task, a task class of buildSrc or of another plugin. So does a `doFirst`/`doLast` action of a build
+// file, on any task the walk meets. A lifecycle task (a `DefaultTask` with no action, such as
+// `preBuild`) does nothing.
+ext.rdfReplayedTaskClasses = [
+  'com.android.build.',
+  'com.android.builder.',
+  'org.jetbrains.kotlin.',
+  'com.google.devtools.ksp.',
+  'com.google.gms.googleservices.',
+  'com.flutter.gradle.',
+]
+
+// Flutter's own `copyFlutterAssets<Variant>` is a plain Gradle `Copy` before Flutter 3.50 (the
+// `flutter_assets` that the rules bundle themselves): accepted in a project that applies Flutter's
+// Gradle plugin, whose extension is of a `com.flutter.gradle.` class.
+def rdfFlutterOwnTask(Object t) {
+  if (!(t.name ==~ /copyFlutterAssets[A-Z].*/)) return false
+  def ext = t.project.extensions.findByName('flutter')
+  return ext != null && rdfPluginMatches(rdfReplayedTaskClasses, ext.class.name.replaceAll(/_Decorated$/, ''))
+}
+
+// The `doFirst`/`doLast` actions added to a task, which Gradle names "Execute doFirst {} action"
+// whether a build file passes a closure or an `Action`.
+def rdfAddedActions(Object t) {
+  return t.actions.findAll { a -> (rdfTry({ a.displayName }) ?: '') ==~ /Execute do(First|Last) \{\} action/ }
+}
+
+// The tasks a build of the variants waits for, from the tasks that run before AGP packages anything:
+// pre-build, sources, resources, assets, native libraries. What makes generated sources, resources,
+// assets or native libraries is a direct dependency of these roots. The walk goes on through a
+// root, a lifecycle task and a task the rules do not replay, not through a task they replay (what an
+// AGP, Kotlin or KSP task needs, such as the R classes kapt and KSP compile against, is theirs).
+// Tasks of other Android projects are checked with their project.
+// Returns task -> [variants: [names], why: text] of the tasks the rules do not replay, and of the
+// tasks whose dependencies Gradle cannot say (why: the error), which the pin cannot check.
+def rdfUnreplayedTasks(Object p, List variantNames, Set androidProjects) {
+  def found = new LinkedHashMap()
+  variantNames.each { vn ->
+    def V = vn.capitalize()
+    def roots = [] as Set
+    ['preBuild', "pre${V}Build", "merge${V}JniLibFolders", "merge${V}Assets", "generate${V}Sources", "generate${V}Resources"].each { n ->
+      def t = p.tasks.findByName(n)
+      if (t != null) roots << t
+    }
+    def queue = new ArrayDeque(roots)
+    def seen = [] as Set
+    while (!queue.isEmpty()) {
+      def t = queue.poll()
+      if (!seen.add(t)) continue
+      if (t.project != p && androidProjects.contains(t.project.path)) continue
+      def cls = t.class.name.replaceAll(/_Decorated$/, '')
+      def lifecycle = cls == 'org.gradle.api.DefaultTask' && t.actions.isEmpty()
+      def replayed = lifecycle || rdfPluginMatches(rdfReplayedTaskClasses, cls) || rdfFlutterOwnTask(t)
+      def why = null
+      if (!replayed) {
+        why = "runs when Gradle builds"
+      } else if (rdfAddedActions(t)) {
+        why = "has a doFirst/doLast action of a build file, which runs when Gradle builds"
+      }
+      if (why != null) {
+        def f = found.computeIfAbsent(t, { [variants: [], why: why] })
+        f.variants << vn
+      }
+      if (replayed && !lifecycle && !roots.contains(t)) continue
+      def deps
+      try {
+        deps = t.taskDependencies.getDependencies(t)
+      } catch (Throwable e) {
+        def msg = (e.message ?: e.class.name).readLines().find { it.trim() } ?: e.class.name
+        def cause = e
+        while (cause.cause != null && cause.cause != cause) cause = cause.cause
+        if (cause != e && cause.message) msg += " (${cause.message.readLines().find { it.trim() }})"
+        def f = found.computeIfAbsent(t, { [variants: [], why: null, unreadable: msg] })
+        f.unreadable = msg
+        f.variants << vn
+        continue
+      }
+      (deps ?: []).each { queue.add(it) }
+    }
+  }
+  return found
 }
 
 // Gradle Play Publisher's resolution strategies that take versionCode from Google Play (the `play`
@@ -561,6 +648,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def fallback = prop('rdf.fallback').split(',').findAll { it } as Set
   def ignoredPlugins = prop('rdf.ignored_plugins').split(',').findAll { it }
   def ignoredUsed = [] as Set
+  def ignoredTasks = prop('rdf.ignored_tasks').split(',').findAll { it }
+  def ignoredTasksUsed = [] as Set
   def lp = new Properties()
   def lpf = new File(root.projectDir, 'local.properties')
   if (lpf.exists()) lpf.withInputStream { lp.load(it) }
@@ -598,6 +687,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repoUrls: repoUrls, variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:]]
   def projects = new TreeMap()
   def problems = []
+  def androidPaths = root.allprojects.findAll { it.extensions.findByName('android') != null }.collect { it.path } as Set
   root.allprojects.findAll { it.extensions.findByName('android') != null }.sort { it.path }.each { p ->
     def a = p.extensions.getByName('android')
     def pj = new TreeMap()
@@ -627,6 +717,35 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         }
       }
       if (ignored) pj.ignored_gradle_plugins = ignored
+
+      // Gradle tasks a variant's build waits for that the rules do not replay. A task the pin target
+      // lists in `ignored_gradle_tasks` (by name, or by path for one project) is recorded, and
+      // printed by the build.
+      def names = (rdfVariants[p.path] ?: []).collect { it.name }.findAll { !(pj.type == 'application' && want && !want.contains(it)) }.sort()
+      def ignoredT = [] as SortedSet
+      rdfUnreplayedTasks(p, names, androidPaths).each { t, f ->
+        def cls = t.class.name.replaceAll(/_Decorated$/, '')
+        def vns = f.variants.unique().join(', ')
+        if (f.unreadable != null) {
+          // Not silently passed: what this task waits for is not checked. A missing SDK package
+          // (build tools, platform) is the usual cause, and the build would need it too.
+          problems << "project ${p.path}: Gradle cannot say what the task ${t.path} (${cls}) waits for when it builds ${vns}, so the pin cannot check those tasks: ${f.unreadable}. Fix what Gradle reports (for example, install the missing SDK package) and pin again"
+          if (f.why == null) return
+        }
+        def listed = ignoredTasks.findAll { it == t.name || it == t.path }
+        ignoredTasksUsed.addAll(listed)
+        if (listed) {
+          ignoredT << t.path
+          return
+        }
+        def what = "project ${p.path}: the Gradle task ${t.path} (${cls}) ${f.why} ${vns}, and the pin does not run it: its output is not part of the model"
+        if (pj.type == 'application') {
+          problems << what + "; make what it writes part of the sources (run it once and check in, for example, src/main/jniLibs) or produce it in Bazel, then list `${t.name}` in `ignored_gradle_tasks` of the pin target; list it there too if it changes nothing the app is built from (a lint or report task)"
+        } else {
+          problems << what + "; list ${p.path} in `gradle_fallback` of the pin target, so Gradle builds it and runs the task, or, if the task changes nothing the app is built from (a lint or report task), list `${t.name}` in `ignored_gradle_tasks`"
+        }
+      }
+      if (ignoredT) pj.ignored_gradle_tasks = ignoredT as List
     }
     if (pj.dir.startsWith('abs:'))
       problems << "project ${p.path} is at ${p.projectDir}, outside the app, the pub cache and the Bazel workspace"
@@ -1159,6 +1278,9 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   ignoredPlugins.findAll { !ignoredUsed.contains(it) }.each {
     // println: the pin runs Gradle with -q, which drops warnings.
     println "rdf: ignored_gradle_plugins: ${it} matches no Gradle plugin of a project the rules build"
+  }
+  ignoredTasks.findAll { !ignoredTasksUsed.contains(it) }.each {
+    println "rdf: ignored_gradle_tasks: ${it} matches no task that a project the rules build waits for"
   }
   if (problems) {
     throw new GradleException("rdf: the Android model cannot be pinned:\n  - " + problems.unique().join("\n  - ") +

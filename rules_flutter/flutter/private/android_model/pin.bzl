@@ -2,7 +2,7 @@
 
 load("@rules_java//java:defs.bzl", "java_binary")
 
-def flutter_android_pin(name = "android_pin", out = "android_model.json", variants = [], gradle_fallback = [], ignored_gradle_plugins = [], init_scripts = [], **kwargs):
+def flutter_android_pin(name = "android_pin", out = "android_model.json", variants = [], gradle_fallback = [], ignored_gradle_plugins = [], ignored_gradle_tasks = [], init_scripts = [], **kwargs):
     """`bazel run //:android_pin`: Gradle writes the app's Android model, once.
 
     Call it in the BUILD file beside the app's `pubspec.yaml`. Running it executes the app's own Gradle
@@ -29,6 +29,14 @@ def flutter_android_pin(name = "android_pin", out = "android_model.json", varian
         generates code or resources, adds a dependency or rewrites bytecode is then missing from the
         app without an error: see "Gradle plugins" in docs/android-model.md for what each loses.
         Plugins the rules know to be harmless need no entry.
+      ignored_gradle_tasks: Gradle tasks the pin accepts although no build runs them, by name (`lint`,
+        in every project) or by path (`:app:lint`). The pin fails on a task that a variant's build
+        waits for (from `preBuild`, sources, resources, assets and native libraries) and that is not
+        one of AGP, Kotlin, KSP, google-services or Flutter's Gradle plugin, since what it writes
+        would be missing: an `Exec`, `Copy` or `Download` task, or one with code of a build file or
+        buildSrc. List a task that changes nothing the app is built from (a lint or report task), or
+        one whose files are already in the sources. The pin records which tasks it ignored, and the
+        build prints them. See "Gradle tasks" in docs/android-model.md.
       init_scripts: labels of extra Gradle init scripts, applied to the pin run (`gradlew -I <script>`)
         after the rules' own, in the order given. They shape what Gradle resolves while pinning, without
         a change to the app's or a plugin's Gradle files: a repository that serves a vendored AAR
@@ -53,6 +61,11 @@ def flutter_android_pin(name = "android_pin", out = "android_model.json", varian
             fail("flutter_android_pin: ignored_gradle_plugins: %r is not a class name or a prefix that ends with `.`" % cls)
     if ignored_gradle_plugins:
         args += ["--ignored-plugins", ",".join(ignored_gradle_plugins)]
+    for task in ignored_gradle_tasks:
+        if not task or "," in task or " " in task:
+            fail("flutter_android_pin: ignored_gradle_tasks: %r is not a task name or path" % task)
+    if ignored_gradle_tasks:
+        args += ["--ignored-tasks", ",".join(ignored_gradle_tasks)]
     for script in init_scripts:
         args += ["--init-extra", "$(rootpath %s)" % script]
     java_binary(

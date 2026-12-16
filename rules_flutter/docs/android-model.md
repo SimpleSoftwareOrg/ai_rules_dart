@@ -458,10 +458,14 @@ Android projects in the host's Gradle build.
 
 ## What is not built, and how it fails
 
-Nothing is left out silently. What a new pin repairs (a variant the pin does not hold, a feature the
+Nothing is left out silently, except three settings of the app's Gradle file that a later release
+will warn about: dynamic feature modules (`dynamicFeatures`), asset packs (`assetPacks`) and the
+generated locale config (`androidResources { generateLocaleConfig = true }`). The app is built without
+them, and no message says so. What a new pin repairs (a variant the pin does not hold, a feature the
 rules do not build) fails when the app is built, not when its package is loaded, so that the pin
 target beside it still runs. The pin fails on a Gradle plugin class the rules cannot stand in for
-(see [Gradle plugins](#gradle-plugins) below), on a project outside the app, the
+(see [Gradle plugins](#gradle-plugins) below), on a Gradle task that a variant's build waits for and
+that the rules do not stand in for (see [Gradle tasks](#gradle-tasks)), on a project outside the app, the
 pub cache and the Bazel workspace, on an app variant with several outputs, and on library projects
 that depend on each other (two plugins whose pubspecs name each other: Gradle reports a circular
 dependency between their tasks when it builds them). Generating the targets
@@ -552,6 +556,44 @@ bytecode instrumentation, no dependency the plugin adds and none of its generate
 the OSS licenses plugin's app has no license list (its licenses screen is empty). A plugin project
 whose plugin changes it can be built by Gradle with the plugin instead (`gradle_fallback`, above); the
 app project cannot.
+
+### Gradle tasks
+
+The pin runs no task that builds a variant; the rules stand in for the tasks of AGP, Kotlin (kapt
+too), KSP, google-services and Flutter's Gradle plugin (Flutter's `copyFlutterAssets<Variant>`, a
+plain `Copy` before Flutter 3.50, included). A task of any other kind that a variant's build waits
+for makes files that are then missing from the app: an `Exec`, `Copy` or `Download` task, or a task
+class of `buildSrc` or of another plugin. So the pin follows the task dependencies of `preBuild`,
+`pre<Variant>Build`, `merge<Variant>JniLibFolders`, `merge<Variant>Assets`, `generate<Variant>Sources`
+and `generate<Variant>Resources` in every Android project it records, and fails on each such task,
+naming the project, the task and its class. It also fails on a `doFirst` or `doLast` action that a
+build file adds to a task it meets, AGP's and Flutter's included. Lifecycle tasks (no action of their
+own, such as `preBuild`) and the projects in `gradle_fallback` are not checked. When Gradle cannot say
+what a task waits for (a missing SDK package, such as a build tools version, is the usual cause), the
+pin fails and names the task and Gradle's error, rather than leave the task's dependencies unchecked.
+
+What a task the rules replay waits for is theirs, so the walk does not go on through it: the R
+classes that kapt and KSP compile against, and Flutter's asset copy that AGP's resource step waits for,
+are not checked. Nor is a task hooked onto a task outside these roots (`compile<Variant>Kotlin`,
+`merge<Variant>NativeLibs`, an external native build), a task that runs only through `finalizedBy`, or
+a `doFirst`/`doLast` action on such a task. The tasks that make a variant's generated sources,
+resources, assets or native libraries are direct dependencies of the roots, so they are checked.
+
+`rive_native` is one: its `android/build.gradle` has an `Exec` task that runs
+`dart run rive_native:setup` before the build, to download its native libraries into
+`src/main/jniLibs`. A Bazel build would make an APK without them, and the app would fail when it runs.
+For such a plugin project, build it with Gradle: `flutter_android_pin(gradle_fallback =
+[":rive_native"])`, then pin again; Gradle's build of the project runs the task, as a stock build
+does. For a task of the app project, which cannot fall back, make what the task
+writes part of the app's sources (run it once and check the files in, under `src/main/jniLibs` for
+example), or produce them in Bazel, and then list the task.
+
+`flutter_android_pin(ignored_gradle_tasks = ["setupLibs", ":app:lint"])` accepts tasks by name (in
+every project) or by path (in one), then pin again: a task that changes nothing the app is built from
+(a lint or report task), or one whose files are already in the sources. A task of one variant is
+one entry: list `uploadDebugSymbols`, `uploadProfileSymbols` and `uploadReleaseSymbols` each. The pin records the tasks it
+ignored in each project (`ignored_gradle_tasks` of the project in the pin file), and every build of the
+app prints them. An entry that matches no task is printed by the pin.
 
 ## Testing what was built
 

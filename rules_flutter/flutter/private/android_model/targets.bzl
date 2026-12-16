@@ -1063,12 +1063,16 @@ def android_model_app(
             return ":%s_%s" % (name, project_target(q, qv))
         return hub + project_target(q, qv)
 
-    # The Gradle plugins the pin was told to accept without running them: never silent.
+    # The Gradle plugins and tasks the pin was told to accept without running them: never silent.
     for q in {q: True for q in [app_path] + [q for q, _ in reached]}.keys():
         ignored = model["projects"][q].get("ignored_gradle_plugins")
         if ignored:
             # buildifier: disable=print
             print("android_model: project %s: Gradle plugin %s not run (ignored_gradle_plugins of %s)" % (q, ", ".join(ignored), info["pin_command"]))
+        ignored = model["projects"][q].get("ignored_gradle_tasks")
+        if ignored:
+            # buildifier: disable=print
+            print("android_model: project %s: Gradle task %s not run (ignored_gradle_tasks of %s)" % (q, ", ".join(ignored), info["pin_command"]))
 
     problems = _pin_problems(model, info) + _problems(model, app_path, p, v) + _native_problems(app_path, p, native_built_elsewhere)
     if min_sdk < 21:
