@@ -227,7 +227,7 @@ def _linked_compile(ctx, run, kernel_tools):
     )
 
 def binary_compile(ctx, run):
-    """Compiles a binary. Returns the code-asset libs.
+    """Compiles a binary. Returns `struct(code_asset_libs, linked)`.
 
     A `kernel` binary compiles as modules and links them: that is its one path,
     and a shape it cannot take fails here. `modular_kernel = False` compiles
@@ -245,7 +245,8 @@ def binary_compile(ctx, run):
         `native_assets` (depset of the native assets the binary ships).
 
     Returns:
-      The list of code-asset library Files.
+      A struct with `code_asset_libs` (list of code-asset library Files) and
+      `linked` (True when modules were linked, False when compiled from sources).
     """
     kernel = run.compile_mode == "kernel"
     flag_defines, other_flags = kernel_flag_defines(ctx.attr.dart_compile_flags) if kernel else ([], ctx.attr.dart_compile_flags)
@@ -261,10 +262,10 @@ def binary_compile(ctx, run):
         aot_link = not kernel,
     )
     if kernel_tools == None:
-        return _source_compile(ctx, run)
+        return struct(code_asset_libs = _source_compile(ctx, run), linked = False)
     if not kernel:
         _linked_compile(ctx, run, kernel_tools)
-        return []
+        return struct(code_asset_libs = [], linked = True)
     native_assets_yaml, code_asset_libs = _binary_native_assets(ctx, run)
     modular_executable_kernel(
         ctx,
@@ -278,4 +279,4 @@ def binary_compile(ctx, run):
         own_defines = ctx.attr.defines + flag_defines,
         native_assets = native_assets_yaml,
     )
-    return code_asset_libs
+    return struct(code_asset_libs = code_asset_libs, linked = True)
