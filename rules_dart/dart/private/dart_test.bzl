@@ -27,7 +27,7 @@ load(
     "runfiles_path",
     "target_dart_abi",
 )
-load("//dart/private:coverage_map.bzl", "COVERAGE_MAP_TOOLCHAINS", "write_coverage_map", "write_generated_list")
+load("//dart/private:coverage_map.bzl", "COVERAGE_MAP_TOOLCHAINS", "forward_origins", "write_coverage_map", "write_generated_list")
 load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect", "executable_import_check")
 load(
     "//dart/private:dart_kernel.bzl",
@@ -97,10 +97,18 @@ def _dart_test_impl(ctx):
     package_roots = write_package_roots(ctx, executable_package_set(own))
     env["RULES_DART_PACKAGE_ROOTS"] = runfiles_path(package_roots, workspace_name)
     coverage_files = []
+    coverage_runfiles = []
     if ctx.configuration.coverage_enabled:
         coverage_map = _coverage_map(ctx, executable_packages(own))
         coverage_files.append(coverage_map)
         env["RULES_DART_COVERAGE_MAP"] = runfiles_path(coverage_map, workspace_name)
+        coverage_runfiles.append(
+            forward_origins(
+                ctx.attr.deps,
+                [],
+                ([ctx.file.main] + ctx.files.srcs) if ctx.coverage_instrumented() else [],
+            ).sources,
+        )
     generated_list = write_generated_list(ctx, ctx.files.srcs + [ctx.file.main], ctx.attr.deps)
     env["RULES_DART_COVERAGE_GENERATED"] = runfiles_path(generated_list, workspace_name)
     runner_files = []
@@ -155,7 +163,7 @@ def _dart_test_impl(ctx):
                 dart_sdk_info.runtime_files,
                 collect_transitive_resources(ctx.attr.deps),
                 collect_transitive_package_files(ctx.attr.deps),
-            ],
+            ] + coverage_runfiles,
         ),
     )
     runfiles = runfiles.merge(tool_runfiles)

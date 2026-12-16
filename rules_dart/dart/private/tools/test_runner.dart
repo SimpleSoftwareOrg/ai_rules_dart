@@ -133,6 +133,7 @@ CoverageConfig? _coverageConfig(Map<String, String> env, Runfiles r) {
     return CoverageConfig.fromEnvironment(
       env,
       locate: (key) => File(r.rlocation(key)).absolute.path,
+      tryLocate: r.tryRlocation,
     );
   } on CoverageFailure catch (e) {
     stderr.writeln('dart_test: coverage failed: $e');
