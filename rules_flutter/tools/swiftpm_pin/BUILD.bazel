@@ -35,10 +35,14 @@ dart_binary(
     size = "small",
     srcs = ["test/fixture.dart"],
     data = [
+        "//tests/swiftpm_model:frozen_1_0_swiftpm_model.json",
         "//tests/swiftpm_pin:testdata",
         "//tests/swiftpm_pin:testdata/swiftpm_model.golden",
     ],
-    env = {"SWIFTPM_PIN_GOLDEN": "$(rlocationpath //tests/swiftpm_pin:testdata/swiftpm_model.golden)"},
+    env = {
+        "FROZEN_1_0_MODEL": "$(rlocationpath //tests/swiftpm_model:frozen_1_0_swiftpm_model.json)",
+        "SWIFTPM_PIN_GOLDEN": "$(rlocationpath //tests/swiftpm_pin:testdata/swiftpm_model.golden)",
+    },
     main = "test/%s.dart" % name,
     deps = [
         ":lib",

@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:swiftpm_pin/src/check.dart';
 import 'package:test/test.dart';
 
 import 'fixture.dart';
@@ -135,4 +137,38 @@ void main() {
       expect(r.err, contains('flutter pub get'));
     },
   );
+
+  test(
+    '--check ignores unknown optional keys in a schema 2 model',
+    () async {
+      final decoded =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      decoded['extra_products'] = <String, Object?>{'extra': <Object?>[]};
+      decoded['future_top'] = 'v1';
+      (decoded['inputs']! as Map<String, Object?>)['future_inputs'] = 'x';
+      final plugin =
+          (decoded['plugins']! as Map<String, Object?>)['fake_plugin']!
+              as Map<String, Object?>;
+      plugin['macos_products'] = <Object?>[];
+      (plugin['own']! as Map<String, Object?>)['binary_targets'] =
+          <String, Object?>{};
+      File(f.model).writeAsStringSync(jsonEncode(decoded));
+
+      final RunResult r = await f.run(['--check'], swift: false);
+      expect(r.code, 0, reason: r.err);
+      expect(r.out, contains('is current'));
+    },
+  );
+
+  test('frozen 1.0 swiftpm_model.json passes schemaProblem', () {
+    final String rel = Platform.environment['FROZEN_1_0_MODEL'] ?? '';
+    final String? base =
+        Platform.environment['RUNFILES_DIR'] ??
+        Platform.environment['TEST_SRCDIR'];
+    final String path = base != null && !p.isAbsolute(rel)
+        ? p.join(base, rel)
+        : rel;
+    final Object? decoded = jsonDecode(File(path).readAsStringSync());
+    expect(schemaProblem(decoded), isNull);
+  });
 }
