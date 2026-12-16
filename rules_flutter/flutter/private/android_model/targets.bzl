@@ -17,6 +17,7 @@ load("//flutter/private:flutter_android_application.bzl", "flutter_android_varia
 load(":names.bzl", "agp_at_least", "artifact_repo", "artifact_target", "project_target")
 load(
     ":rules.bzl",
+    "flutter_android_debug_key",
     "rdf_aapt2_link",
     "rdf_aar_parts",
     "rdf_apk",
@@ -826,6 +827,15 @@ def android_model_hub_targets(name, model, info):
     strip = "sdk/ndk/%s/toolchains/llvm/prebuilt/%s/bin/llvm-strip%s" % (app["ndk_version"], info["ndk_host"], info["exe"])
     objcopy = strip.replace("llvm-strip", "llvm-objcopy")
     native.exports_files([strip, objcopy])
+
+    # The debug key store of the pin, when the hub links it (extension.bzl).
+    stores = {}
+    for v in variants:
+        store = (v.get("signing") or {}).get("store") or ""
+        if store.startswith("ws:"):
+            stores[_path(store, False, info)] = True
+    if stores:
+        native.exports_files(stores.keys())
     native.alias(name = "llvm_strip", actual = strip)
     native.alias(name = "llvm_objcopy", actual = objcopy)
 
@@ -1098,6 +1108,7 @@ def _internal(declare):
 def _rules(internal):
     """The rules and macros that declare an app's targets; with `internal`, each through `_internal`."""
     rules = dict(
+        flutter_android_debug_key = flutter_android_debug_key,
         flutter_android_variant_bundle = flutter_android_variant_bundle,
         java_binary = java_binary,
         java_library = java_library,
@@ -1219,6 +1230,26 @@ def _crashlytics_patch(v, src, mapping, hub, t, r):
     )
     return ":" + target
 
+def _pinned_debug_key(name, signing, info, hub, r, visibility, tag_kw = {}):
+    """The debug key of the pin's store, as a target of the app's package; None when it has none.
+
+    The pin records the key store of the `debug` signing configuration (`store`, `app:` or `ws:`) when
+    it is in the workspace, tracked by git and no other signing configuration's, with its alias and
+    passwords. A store of the app is a file of its package; one elsewhere in the workspace is linked
+    by the hub (extension.bzl).
+    """
+    root, _, rel = (signing.get("store") or "").partition(":")
+    if root not in ("app", "ws"):
+        return None
+    key = {attr: signing[n] for attr, n in (("alias", "alias"), ("keystore_password", "store_password"), ("key_password", "key_password")) if signing.get(n) != None}
+    r.flutter_android_debug_key(
+        name = name + "_debug_key",
+        keystore = rel if root == "app" else hub + _path(signing["store"], False, info),
+        visibility = visibility,
+        **(key | tag_kw)
+    )
+    return ":" + name + "_debug_key"
+
 def android_model_app(
         name,
         model,
@@ -1231,6 +1262,7 @@ def android_model_app(
         native_built_elsewhere = [],
         aars = [],
         manifest_values = {},
+        debug_key = None,
         visibility = None,
         tags = None):
     """The Android app of a pinned Gradle model, one variant of it.
@@ -1269,6 +1301,11 @@ def android_model_app(
         must not be pinned: a secret, or one that changes from build to build. Each is merged over the
         variant's `manifestPlaceholders` of the pin, and Bazel's value wins; the same values go to
         every APK and the bundle of `name`. It may be a `select()`.
+      debug_key: a `flutter_android_debug_key` (`@rules_flutter//flutter:android.bzl`), whose key
+        signs a debug build, and a release whose signing configuration is the debug one, as Gradle's
+        `signingConfigs.debug`. When None: the key store the pin recorded for the `debug` signing
+        configuration (as `name_debug_key`), else the key `--@rules_flutter//flutter:android_debug_key`
+        names, by default the checked-in key of these rules (see "Debug key" in docs/android-model.md).
       visibility: visibility of `name`, `name_apk` and the per-ABI APKs.
       tags: optional Bazel tags applied to the app's generated targets.
 
@@ -1927,6 +1964,10 @@ def android_model_app(
     def flag(n):
         return "" if signing.get(n) == None else str(bool(signing[n])).lower()
 
+    if sign_here and debug_key == None:
+        debug_key = _pinned_debug_key(name, signing, info, hub, r, visibility, t)
+    key_kwargs = {"debug_key": debug_key} if sign_here and debug_key != None else {}
+
     common = dict(
         min_sdk = min_sdk,
         dex_store = dex_store,
@@ -1943,7 +1984,7 @@ def android_model_app(
         v2_signing = flag("v2"),
         v3_signing = flag("v3"),
         tool = hub + "tool",
-        **t
+        **(key_kwargs | t)
     )
     metadata = {":" + name + "_app_metadata": "META-INF/com/android/build/gradle/app-metadata.properties"}
     stored = {}
@@ -2043,7 +2084,7 @@ def android_model_app(
         validations = [":" + name + "_pin_check"],
         tool = hub + "tool_once",
         visibility = visibility,
-        **(java_resources | t)
+        **(java_resources | key_kwargs | t)
     )
 
     install = ["--split", "base=$(rootpath :%s_apk)" % name]

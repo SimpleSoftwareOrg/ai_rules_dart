@@ -410,6 +410,8 @@ or `ANDROID_SERIAL` when there are several; `--no-launch` leaves the app stopped
   parallel with the first `adb` call, and is dropped for a split the remembered digest answers.
 - **Fewer round trips.** One `adb shell` reads the package state and both files; one writes what changed
   and starts the app.
+- **Another key.** When the device has the app signed with another key (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`),
+  the run says so and prints the `adb uninstall` to run once (see "Debug key").
 
 ## Release and profile builds
 
@@ -467,11 +469,12 @@ Every variant has a bundle target (`//:app_bundle` is the debug one).
 
 ### Signing
 
-A key store and its passwords are never in a checked-in file, an attribute, an action or a log.
+A release key store and its passwords are never in a checked-in file, an attribute, an action or a
+log.
 
 - A debug build, and a release build whose signing configuration is the debug one (what the Flutter
   template writes: `signingConfig = signingConfigs.getByName("debug")`), are signed in the build with
-  the debug key, which is no secret.
+  the debug key, which is no secret (see "Debug key").
 - A release build with any other signing configuration is built **unsigned**
   (`bazel-bin/app_release_apk-unsigned.apk`), and `bazel run //:app_release_sign` signs it outside
   the build, with AGP's signer and the schemes the signing configuration names. The pin records the
@@ -485,6 +488,73 @@ A key store and its passwords are never in a checked-in file, an attribute, an a
   The signed APKs are written to `build/app/outputs/flutter-apk/` of the app (where the stock tools
   put theirs), or into `-- --out <directory>`. `bazel run //:app_release_bundle_sign` does the same
   for the bundle (`build/app/outputs/bundle/release/app-release.aab`), signed as a jar.
+
+### Debug key
+
+The key that signs a debug build (and a release whose signing configuration is the debug one) is,
+first that wins:
+
+1. `debug_key` of `flutter_android_app`: a `flutter_android_debug_key` with a JKS or PKCS12 key store,
+   `alias`, `keystore_password` and `key_password` (defaults `androiddebugkey`, `android`,
+   `android`):
+
+   ```starlark
+   load("@rules_flutter//flutter:android.bzl", "flutter_android_debug_key")
+
+   flutter_android_debug_key(
+       name = "debug_key",
+       keystore = "android/app/debug.keystore",
+   )
+
+   flutter_android_app(
+       name = "app",
+       application = ":my_app",
+       debug_key = ":debug_key",
+   )
+   ```
+
+2. The key store of the Gradle file's `signingConfigs.debug { storeFile ... }`, when a debuggable
+   variant signs with that configuration. The pin records its path, alias and passwords (as Gradle
+   reads them) only when the store is inside the Bazel workspace, git does not ignore it, and no
+   other signing configuration (`release`, an upload key) names the same file. Otherwise the pin
+   prints a warning that names the reason and records nothing (no warning for Gradle's default,
+   `~/.android/debug.keystore`). A recorded store becomes the app's target `<name>_debug_key`.
+3. The `flutter_android_debug_key` that `--@rules_flutter//flutter:android_debug_key` names,
+   which one developer can set in `.bazelrc.user`:
+   `build --@rules_flutter//flutter:android_debug_key=//:my_debug_key`. It stands for Gradle's
+   `~/.android/debug.keystore`, which the build never reads, so that every machine builds the same
+   APK.
+4. Otherwise the key of these rules, checked in to the repository
+   (`@rules_flutter//flutter/private/android_model:debug_key`, the flag's default):
+
+   | | |
+   |---|---|
+   | SHA-1 | `1F:10:FA:A9:3C:CF:EC:D0:25:F5:2A:2E:34:40:06:05:F5:29:26:74` |
+   | SHA-256 | `52:51:B8:CA:16:B7:7E:2A:67:DF:F6:09:23:9F:EC:13:25:72:A3:9D:B7:90:5A:0B:FE:B2:D9:98:CD:36:B9:B5` |
+
+   Its private key is public: anybody can sign an app with it. Register it with a service only for an
+   app nobody else installs.
+
+The key store must be committed: the build reads it on every machine. Flutter's template ignores key
+stores (`**/*.keystore` and `**/*.jks` in `android/.gitignore`), so add an exception for the debug
+store (`!app/debug.keystore`) or keep it elsewhere; the pin does not record a store that git ignores.
+
+A debug key's passwords are no secret: the pin writes those of `signingConfigs.debug` into
+`android_model.json`, and every debug key's are in the action graph (`bazel aquery`), the build event
+protocol and the remote cache. Never use an upload or release key as the debug key. The pin warns when
+it records a store whose file name or alias contains `upload` or `release`, but this rule is yours to
+keep.
+
+A service that checks the app's key, such as Google Sign-In (which fails with `DEVELOPER_ERROR`, code
+10, for a key it does not know), needs the SHA-1 of the key that signs the build. Give the app a key of
+its own (1 or 2), print its fingerprints with
+`keytool -list -v -keystore android/app/debug.keystore -storepass android`, and add the SHA-1 to the
+app's Android OAuth client in the Google Cloud console (or the app's settings in the Firebase console).
+
+When the key changes (an app or a pin that names a key store for the first time, or a stock
+`flutter run` build on the device), Android refuses to update the installed app:
+`bazel run //:app_install` says so and prints the `adb uninstall <package>` to run once (it deletes the
+app's data).
 
 ### A Flutter module in a native app (add-to-app)
 
@@ -698,8 +768,9 @@ app prints them. An entry that matches no task is printed by the pin.
 entries that must (or must not) be there, which split holds what, the version, and always that no class
 is defined twice, that native libraries are stored uncompressed at 16 KB boundaries, that the APK is
 signed, and that the splits hold what the whole APK holds. `abi = "x86_64"` checks that ABI's APK of
-an app built with `split_per_abi`. `flutter_android_bundle_test` does the same for the app bundle,
-with `version_code` and `version_name` read from its manifest.
+an app built with `split_per_abi`. `certificate_sha256` checks that the APK and its splits are signed
+with that certificate (the SHA-256 that `keytool -list -v` prints). `flutter_android_bundle_test` does
+the same for the app bundle, with `version_code` and `version_name` read from its manifest.
 
 `flutter_android_sign_test(name, app)` is for an app whose signing configuration is its own: it makes
 a key store in the test, runs `<app>_sign` and `<app>_bundle_sign` with that key in their

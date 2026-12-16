@@ -391,3 +391,13 @@ repos:
         language: system
         files: ^(docs/(SUPPORT\.md|support_test\.py)|README\.md|rules_dart/(README\.md|MODULE\.bazel|dart/private/versions\.bzl)|rules_flutter/(README\.md|MODULE\.bazel|flutter/private/(versions|sdk_lines|constants)\.bzl|e2e/.*(MODULE\.bazel|e2e\.yaml|android_model\.json)))$
         pass_filenames: false
+  # The fingerprints of the checked-in Android debug key that rules_flutter/docs/android-model.md gives
+  # are those DebugKeyTest.java pins (that test compares them with the key store): no tools, a moment.
+  - repo: local
+    hooks:
+      - id: android-debug-key-doc
+        name: android debug key fingerprints (docs against the key store test)
+        entry: bash -c 'set -eu; t=rules_flutter/flutter/private/android_model/testing/DebugKeyTest.java; d=rules_flutter/docs/android-model.md; rc=0; for a in SHA-1 SHA-256; do f="$(sed -n "s/.*{\"$a\", \"\([0-9A-F:]*\)\"}.*/\1/p" "$t")"; [ -n "$f" ] || { echo "$t pins no $a"; exit 1; }; grep -qF "| $a | \`$f\` |" "$d" || { echo "$d lacks the row | $a | \`$f\` | (the $a of the checked-in debug key, which $t pins)"; rc=1; }; done; exit $rc'
+        language: system
+        files: ^rules_flutter/(docs/android-model\.md|flutter/private/android_model/testing/DebugKeyTest\.java)$
+        pass_filenames: false
