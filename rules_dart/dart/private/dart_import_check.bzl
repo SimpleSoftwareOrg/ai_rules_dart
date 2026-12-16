@@ -263,12 +263,14 @@ target in another repository, one with no sources, one built with the
 unchanged run no action of their own.""",
 )
 
-def executable_import_check(ctx, own_record):
+def executable_import_check(ctx, own_record, linked = False):
     """Checks an executable's own sources and gathers the stamps below it.
 
     The result is the executable's `_validation` output group contents, so
     building the executable builds every check in its closure in every compile
-    mode.
+    mode. When `linked` is True, every library in `deps` already checks its own
+    imports during its module compile (`--check-imports`), so transitive library
+    stamps are omitted and only the executable's own stamp is returned.
 
     Args:
       ctx: The executable rule's context, carrying `_import_check`,
@@ -276,6 +278,7 @@ def executable_import_check(ctx, own_record):
         tools toolchain.
       own_record: The executable's own `DartPackageInfo` (`executable_package`'s
         `record`), or `None` when it states no package.
+      linked: Whether the executable linked per-library kernel modules.
 
     Returns:
       A depset of the check stamps for the `_validation` output group.
@@ -295,4 +298,4 @@ def executable_import_check(ctx, own_record):
             own_packages = _own_packages([own_record] if own_record else [], ""),
             direct_packages = _direct_packages(ctx.attr.deps),
         )))
-    return depset(direct = stamps, transitive = _reached_stamps(ctx.attr.deps))
+    return depset(direct = stamps, transitive = [] if linked else _reached_stamps(ctx.attr.deps))

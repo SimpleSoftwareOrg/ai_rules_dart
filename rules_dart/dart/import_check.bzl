@@ -81,7 +81,7 @@ def library_import_check(target, ctx, refused = None, suffix = ".import_check"):
     """
     return _library_import_check(target, ctx, refused, suffix)
 
-def executable_import_check(ctx, own_record):
+def executable_import_check(ctx, own_record, linked = False):
     """Checks an executable's own sources and gathers the stamps below it.
 
     Args:
@@ -89,8 +89,11 @@ def executable_import_check(ctx, own_record):
         `main`, `srcs` and `deps`, and `EXECUTABLE_IMPORT_CHECK_TOOLCHAINS`.
       own_record: The executable's own `DartPackageInfo`, or `None` when it
         states no package.
+      linked: Whether the executable linked per-library kernel modules. When
+        True, transitive library stamps are omitted because each library module
+        compile already ran `--check-imports`.
 
     Returns:
       A depset of the check stamps for the `_validation` output group.
     """
-    return _executable_import_check(ctx, own_record)
+    return _executable_import_check(ctx, own_record, linked = linked)
