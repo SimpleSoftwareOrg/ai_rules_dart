@@ -154,6 +154,18 @@ commands:
       non_zero: true
       output_contains:
         - 'Couldn''t read file "undeclared_include/shared.yaml"'
+  - name: a sibling relative include fails the analysis
+    run: bazel test --output_groups=-dart_analyze,-dart_format,+dart_analyze //sibling_include/pkg_a
+    expect:
+      non_zero: true
+      output_contains:
+        - "The URI '../pkg_b/analysis_options.yaml' included in 'sibling_include/pkg_a/analysis_options.yaml' can't be found"
+  - name: a sibling relative include fails the format check
+    run: bazel test --output_groups=-dart_analyze,-dart_format,+dart_format //sibling_include/pkg_a
+    expect:
+      non_zero: true
+      output_contains:
+        - 'Couldn''t read file "sibling_include/pkg_a/../pkg_b/analysis_options.yaml"'
   - name: the format check runs only when requested
     run: bazel build --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=+dart_analyze,-dart_format //fmt
   - name: dart_analysis_test fails on a manual target's violation

@@ -1,0 +1,4 @@
+# Relative include of a listed sibling package's `analysis_options.yaml`:
+# only options files at or above a target's own sources are staged, so this
+# sibling relative include is missing in both `dart_analyze` and `dart_format`.
+include: ../pkg_b/analysis_options.yaml

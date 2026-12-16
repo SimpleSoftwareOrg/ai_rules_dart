@@ -19,6 +19,7 @@ load("//dart/private:analyze_targets.bzl", "governing_options_paths")
 load("//dart/private:common.bzl", "WINDOWS_CONSTRAINT_ATTR", "noop_test_executable")
 load("//dart/private:dart_analyze_aspect.bzl", "DartAnalysisModeInfo", "DartFixOutputsInfo", "dart_analyze")
 load("//dart/private:format_mode.bzl", "resolve_format_mode")
+load("//dart/private:project_layout.bzl", "governing_options_files")
 
 visibility(["//dart/..."])
 
@@ -63,6 +64,13 @@ analyzed_test = rule(
 # `target`'s own files under the options that govern them.
 formatted_test = rule(
     implementation = _checked_test_impl("dart_format"),
+    attrs = _CHECKED_TEST_ATTRS,
+    test = True,
+)
+
+# Passes when `dart fix` ran cleanly and produced its manifest for `target`.
+fix_checked_test = rule(
+    implementation = _checked_test_impl("dart_fix_manifest"),
     attrs = _CHECKED_TEST_ATTRS,
     test = True,
 )
@@ -274,6 +282,43 @@ def _governing_options_paths_test_impl(ctx):
         [],
         governing_options_paths(config, []),
         "no own paths means no governing options files",
+    )
+
+    # `governing_options_files` returns the `File` structs directly: test
+    # workspace-root `own` ("" dirname), nested `own`, sibling exclusion,
+    # and prefix collisions.
+    root_opt = struct(short_path = "analysis_options.yaml")
+    narrow_opt = struct(short_path = "lib/narrow/analysis_options.yaml")
+    wide_opt = struct(short_path = "lib/wide/analysis_options.yaml")
+    deep_opt = struct(short_path = "lib/wide/sub/analysis_options.yaml")
+    file_config = struct(options_files = [root_opt, narrow_opt, wide_opt, deep_opt])
+
+    asserts.equals(
+        env,
+        [root_opt],
+        governing_options_files(file_config, [struct(short_path = "main.dart")]),
+        "a workspace-root own file stages only the root options file",
+    )
+    asserts.equals(
+        env,
+        [root_opt, wide_opt],
+        governing_options_files(file_config, [
+            struct(short_path = "lib/wide/a.dart"),
+            struct(short_path = "lib/wide/b.dart"),
+        ]),
+        "a nested package stages root and its own options, excluding siblings and deeper options",
+    )
+    asserts.equals(
+        env,
+        [root_opt],
+        governing_options_files(file_config, [struct(short_path = "lib/wider/x.dart")]),
+        "prefix collision does not stage lib/wide options",
+    )
+    asserts.equals(
+        env,
+        [],
+        governing_options_files(file_config, []),
+        "empty own list stages no options files",
     )
 
     return unittest.end(env)

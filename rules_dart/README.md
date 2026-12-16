@@ -1135,12 +1135,14 @@ dart_analysis_config(
 
 Each file is judged by the nearest listed `analysis_options.yaml` above it, as
 in the IDE, so every listed file must have that name. An options file may
-`include:` another listed one by relative path (`include:
-../analysis_options.yaml`). Any other yaml it includes comes from a package, by
-`package:` URI, with that package in the `dart_analysis_options`'s `deps`: only
-listed options files and those packages are staged, so a relative include of
-any other file fails both checks rather than reading a file no target
-declares. `bazel test //...` then
+`include:` a listed one above it by relative path (`include:
+../analysis_options.yaml`); relative includes must point upward, matching how
+the IDE finds options files, so sibling relative includes like
+`../other_pkg/analysis_options.yaml` are not staged. Any other yaml it includes
+comes from a package, by `package:` URI, with that package in the
+`dart_analysis_options`'s `deps`: only the governing listed options files and
+those packages are staged, so a relative include of any other file fails both
+checks rather than reading a file no target declares. `bazel test //...` then
 analyzes every Dart target it matches, and any diagnostic, down to an info,
 fails the build. Only each target's own hand-written files are checked: its
 dependencies are resolved but not re-checked (each is checked as a target of

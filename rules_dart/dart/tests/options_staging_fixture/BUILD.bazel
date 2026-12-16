@@ -1,0 +1,40 @@
+load("//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options")
+
+package(default_visibility = ["//dart/tests:__pkg__"])
+
+dart_analysis_options(
+    name = "root_options",
+    src = "analysis_options.yaml",
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "config_with_sibling",
+    options = [
+        ":root_options",
+        "//dart/tests/options_staging_fixture/pkg_a:options",
+        "//dart/tests/options_staging_fixture/pkg_a:sub_options",
+        "//dart/tests/options_staging_fixture/pkg_b:options",
+    ],
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "config_without_sibling",
+    options = [
+        ":root_options",
+        "//dart/tests/options_staging_fixture/pkg_a:options",
+        "//dart/tests/options_staging_fixture/pkg_a:sub_options",
+    ],
+    tags = ["manual"],
+)
+
+dart_analysis_config(
+    name = "config_sibling_include",
+    options = [
+        ":root_options",
+        "//dart/tests/options_staging_fixture/pkg_b:options",
+        "//dart/tests/options_staging_fixture/pkg_sibling_inc:options",
+    ],
+    tags = ["manual"],
+)

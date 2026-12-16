@@ -1,0 +1,15 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_options", "dart_library")
+
+# Expected red in both checks: `pkg_a` includes a sibling package's listed
+# `analysis_options.yaml`, which is not staged because only options at or above
+# the target's sources are staged.
+dart_library(
+    name = "pkg_a",
+    srcs = ["lib/a.dart"],
+)
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    visibility = ["//:__pkg__"],
+)

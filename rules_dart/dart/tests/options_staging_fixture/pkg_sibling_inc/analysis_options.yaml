@@ -1,0 +1,2 @@
+# Sibling relative include; not at or above `pkg_sibling_inc`, so not staged.
+include: ../pkg_b/analysis_options.yaml

@@ -90,6 +90,7 @@ bzl_library(
     deps = [
         ":common",
         ":dart_analyzer_summary",
+        ":project_layout",
         ":project_staging",
     ],
 )

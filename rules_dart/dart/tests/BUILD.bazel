@@ -60,6 +60,7 @@ load(":library_test.bzl", "library_test_suite")
 load(":modular_chain_test.bzl", "modular_chain_test_suite")
 load(":module_compiler_pin_test.bzl", "module_compiler_pin_test_suite")
 load(":one_debug_path_test.bzl", "refused_unpinned_sdk_test", "source_dir_module_test")
+load(":options_staging_test.bzl", "options_staging_test_suite")
 load(":pinned_sources_test.bzl", "pinned_sources_test_suite")
 load(":project_staging_test.bzl", "project_staging_test_suite")
 load(":provider_shape_test.bzl", "provider_shape_probe")
@@ -280,6 +281,8 @@ dart_package_metadata_direct_test_suite(name = "dart_package_metadata_direct")
 dart_source_set_direct_test_suite(name = "dart_source_set_direct")
 
 dart_wasm_binary_direct_test_suite(name = "dart_wasm_binary_direct")
+
+options_staging_test_suite(name = "options_staging_test")
 
 provider_shape_probe(
     name = "provider_shape_probe_target",
