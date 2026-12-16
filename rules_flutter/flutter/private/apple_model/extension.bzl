@@ -15,7 +15,7 @@ the app macro of `@rules_flutter//flutter:ios.bzl` taking its plugins from this 
 """
 
 load("@rules_dart//dart/pub:yaml.bzl", "yaml_to_json")
-load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_errors")
+load("//flutter/private/swiftpm_model:mixed.bzl", "mixed_model_check", "mixed_unchecked_warning")
 load("//flutter/private/swiftpm_model:validate.bzl", "check_model")
 load(":pod_source.bzl", "pod_source")
 
@@ -563,10 +563,14 @@ def _apple_model_impl(mctx):
 
                 # The `flutter` extension validates and emits unknown-key warnings once per pin.
                 check_model(swiftpm, swiftpm_shown, warn = False)
-                mixed = mixed_model_errors(swiftpm, model, swiftpm_shown, shown)
-                if mixed:
-                    apple_model_hub(name = pin.name, model = shown, unusable = "\n".join(mixed))
+                mixed = mixed_model_check(swiftpm, model, swiftpm_shown, shown)
+                if mixed.errors:
+                    apple_model_hub(name = pin.name, model = shown, unusable = "\n".join(mixed.errors))
                     continue
+                warning = mixed_unchecked_warning(mixed.unchecked, swiftpm_shown, shown)
+                if warning:
+                    # buildifier: disable=print
+                    print(warning)
                 swiftpm_plugins = sorted(swiftpm.get("plugins", {}).keys())
             plan = plan_pin(pin.name, shown, model, struct(repo = pin.model.repo_name, package = pin.model.package, workspace = str(workspace.realpath)))
             if plan.unusable:

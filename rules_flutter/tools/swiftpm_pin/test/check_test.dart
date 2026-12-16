@@ -160,6 +160,34 @@ void main() {
     },
   );
 
+  test(
+    '--check passes without false staleness when sdk_aliases, overlap_unchecked, and apple_model.json exist',
+    () async {
+      final decoded =
+          jsonDecode(File(f.model).readAsStringSync()) as Map<String, Object?>;
+      decoded['sdk_aliases'] = <String, Object?>{
+        'libb': <String>['LibBPod'],
+      };
+      decoded['overlap_unchecked'] = <String>['GoogleMaps'];
+      File(f.model).writeAsStringSync(jsonEncode(decoded));
+      File(p.join(f.app, 'apple_model.json')).writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'schema': 1,
+          'pods': <String, Object?>{
+            'GoogleMaps': <String, Object?>{
+              'source': <String, Object?>{
+                'http': 'https://dl.google.com/dl/cpdc/GoogleMaps-9.4.0.tar.gz',
+              },
+            },
+          },
+        }),
+      );
+      final RunResult r = await f.run(['--check'], swift: false);
+      expect(r.code, 0, reason: r.err);
+      expect(r.out, contains('is current'));
+    },
+  );
+
   test('frozen 1.0 swiftpm_model.json passes schemaProblem', () {
     final String rel = Platform.environment['FROZEN_1_0_MODEL'] ?? '';
     final String? base =

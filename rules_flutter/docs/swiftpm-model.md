@@ -266,6 +266,16 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
   identity: `firebase-ios-sdk` is `Firebase` in stock) and, optional, `default_localization` (the
   manifest's `defaultLocalization`).
 - **Package keys** are SwiftPM identities (lower case): `googleutilities`, not `GoogleUtilities`.
+- **`sdk_aliases`:** `{"<package identity>": ["<pod>", ...]}` — maps a SwiftPM package identity present
+  in `packages` to CocoaPods pod names for the same upstream SDK when CocoaPods uses an `http` archive
+  or a repository URL that differs from SwiftPM's `source.url` (for example `abseil-cpp-binary`,
+  `boringssl-swiftpm`, `google-maps-ios-utils`, `googleappmeasurement`, `grpc-binary`, `ios-maps-sdk`,
+  `leveldb`, `nanopb`, `stripe-ios-spm`). `swiftpm_pin` fills this from its curated table for packages
+  in the model; empty (`{}`) when none of those packages is present. Every key must exist in `packages`.
+- **`overlap_unchecked`:** sorted list of pod names from an adjacent `apple_model.json` that have no
+  `git` or `path` source and no matching `sdk_aliases` entry, so overlap detection could not compare
+  them. Empty (`[]`) when no `apple_model.json` sits beside `swiftpm_model.json` during pin or when every
+  pod was checked.
 
 Checks beyond shape: a `deps` target, a product's target, a plugin's product and an `sdk_aliases` key
 must exist in the model. A problem names the file, the key and the fix.
@@ -430,8 +440,14 @@ and so it is here:
   `apple_model.pin(swiftpm_model = ...)` (opt-in) gives the pods extension the same file. That extension
   reads both models and fetches no package and no pod, and it fails the hub before anything is built.
   A plugin the SwiftPM model holds keeps its own library and needs no pod.
-- **One native library through both** (a pod and a package for the same SDK): see the ADR (detection by
-  source identity; `sdk_aliases`; `overlap_unchecked`; an error naming both). The extension raises it.
+- **One native library through both** (a pod and a package for the same SDK; see the ADR): **an SDK
+  comes from exactly one model.** No link-time duplicate-symbol check exists; overlap detection is
+  best-effort over model metadata. Both `apple_model.pin(swiftpm_model = ...)` and `swiftpm_pin` (when
+  an adjacent `apple_model.json` exists) compare normalized git URLs plus `sdk_aliases`, raising an error
+  naming both entries, their model files, and the fix on a match. Pods without a `git` or `path` source
+  (such as `http` tarballs like `GoogleMaps`) and without an `sdk_aliases` entry cannot be compared:
+  `swiftpm_pin` records them in `overlap_unchecked` and logs a warning naming them, and `apple_model.pin`
+  prints a `WARNING:` at load time naming any pods `find_overlaps` left unchecked.
 - **A plugin in the wrong model** (its `Package.swift` exists but `apple_model.json` holds it, or the
   reverse): an error from the extension naming the plugin, the model file that holds it, the model that
   should and the fix (`bazel run //:swiftpm_pin` or `//:apple_pin`). Limit: a plugin counts as "in pods"
