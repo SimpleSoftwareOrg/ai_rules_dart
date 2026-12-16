@@ -74,5 +74,8 @@ hosted `macos-26`). `agent:untrusted` marks an issue whose author is not in
   `AGENT_MAX_PARALLEL` (heavy runs at once, default 2), `AGENT_MAX_FIXES` (default 5),
   `MAC_RUNNER_HEARTBEAT` (written by the Mac mini, see `ops/mac-runner/`).
 - Settings: auto-merge allowed; the `main` ruleset (PRs only, the four required checks, no
-  force push, no deletion) and a tag ruleset for `rules_dart-v*` and `rules_flutter-v*`: updates and
+  force push, no deletion, and the merge queue: method MERGE, grouping ALLGREEN) and a tag ruleset for `rules_dart-v*` and `rules_flutter-v*`: updates and
   deletions restricted, no bypass (`RELEASING.md`, Automatic releases, step 3).
+  The grouping must stay ALLGREEN: rule G of `.github/workflows/push_skip.sh` lets a merge group skip a module
+  that its pull request leaves alone, proven by the group ahead, which under ALLGREEN passes its own checks before
+  it merges. Under HEADGREEN that proof is gone; switch rule G off before changing the grouping.
