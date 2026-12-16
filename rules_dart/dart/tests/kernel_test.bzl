@@ -52,12 +52,20 @@ load("//dart/private:dart_analyzer_summary.bzl", "BIG_ANALYSIS_MIN_SOURCES", "an
 load(
     "//dart/private:dart_kernel.bzl",
     "EXEC_TOOLS_TOOLCHAIN",
+    "add_module_source_args",
     "clean_entry_needs_scan",
     "find_kernel_module_tools",
+    "lib_kernel_sources",
+    "library_module_source",
     "package_of_indexed_source",
     "package_prefix_index",
 )
 load("//dart/private:dart_test_runner.bzl", "dart_test_runner_main")
+load(
+    "//dart/private:kernel_library_state.bzl",
+    "lib_kernel_closures",
+    "library_module_inputs",
+)
 load("//dart/private:kernel_params.bzl", "kernel_link_options")
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
 load(":small_suite.bzl", "small_unittest_suite")
@@ -931,12 +939,18 @@ def _unused_inputs_wiring_test_impl(ctx):
     def _declare_file(name, sibling = None):  # buildifier: disable=unused-variable (the real one places the file beside `sibling`)
         return struct(basename = name, path = "out/" + name, short_path = name)
 
+    def _add_all(*a, **kw):
+        if "before_each" in kw:
+            values = a[0].to_list() if type(a[0]) == "depset" else list(a[0])
+            if values:
+                added.append((kw["before_each"], values))
+
     def _args():
         return struct(
             use_param_file = lambda *_a, **_kw: None,
             set_param_file_format = lambda *_a, **_kw: None,
             add = lambda *_a: added.append(_a),
-            add_all = lambda *_a, **_kw: None,
+            add_all = _add_all,
         )
 
     fake_actions = struct(
@@ -1515,6 +1529,280 @@ _name_shards_test = unittest.make(_name_shards_test_impl)
 _unused_inputs_wiring_test = unittest.make(_unused_inputs_wiring_test_impl)
 _worker_execution_requirements_test = unittest.make(_worker_execution_requirements_test_impl)
 
+def _library_module_inputs_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # Empty prefix tuple in Bazel Starlark: startswith(()) is always False.
+    asserts.false(env, "".startswith(()), "empty string startswith(()) is False")
+    asserts.false(env, "lib/a.dart".startswith(()), "non-empty string startswith(()) is False")
+
+    file_struct = lambda short_path, is_directory = False: struct(
+        short_path = short_path,
+        path = short_path,
+        is_directory = is_directory,
+        extension = "dart" if short_path.endswith(".dart") else "",
+    )
+
+    # 0 own_records: empty srcs is modular, non-empty srcs is opaque.
+    no_pkg = struct(package_name = "", lib_root = "", owned_packages = [])
+    res_empty = library_module_inputs(struct(srcs = []), struct(srcs = []), no_pkg)
+    asserts.false(env, res_empty.opaque, "0 own_records with empty srcs is not opaque")
+    asserts.equals(env, None, res_empty.own_record)
+    res_unowned = library_module_inputs(
+        struct(srcs = [True]),
+        struct(srcs = [file_struct("lib/a.dart")]),
+        no_pkg,
+    )
+    asserts.true(env, res_unowned.opaque, "0 own_records with srcs is opaque")
+    asserts.true(env, "no Dart package" in res_unowned.opaque_reason, "reports missing package")
+
+    # 1 own_record: inside lib/ vs outside lib/.
+    one_rec = _pkg("a", "pkg/a")
+    one_pkg = struct(package_name = "a", lib_root = "pkg/a", owned_packages = [one_rec])
+    res_one_ok = library_module_inputs(
+        struct(srcs = [True]),
+        struct(srcs = [file_struct("pkg/a/lib/a.dart"), file_struct("pkg/a/lib/src/b.dart")]),
+        one_pkg,
+    )
+    asserts.false(env, res_one_ok.opaque, "1 own_record with srcs under lib/ is not opaque")
+    asserts.equals(env, one_rec, res_one_ok.own_record)
+
+    for bad_path in ["pkg/a/test/a_test.dart", "pkg/a/lib_extra/a.dart", "pkg/a", "other/lib/a.dart"]:
+        res_one_bad = library_module_inputs(
+            struct(srcs = [True]),
+            struct(srcs = [file_struct("pkg/a/lib/a.dart"), file_struct(bad_path)]),
+            one_pkg,
+        )
+        asserts.true(env, res_one_bad.opaque, "1 own_record rejects %s outside lib/" % bad_path)
+        asserts.true(env, bad_path in res_one_bad.opaque_reason, "names offending path %s" % bad_path)
+
+    # Root package (empty lib_root).
+    root_rec = _pkg("root", "")
+    root_pkg = struct(package_name = "root", lib_root = "", owned_packages = [root_rec])
+    asserts.false(
+        env,
+        library_module_inputs(struct(srcs = [True]), struct(srcs = [file_struct("lib/main.dart")]), root_pkg).opaque,
+        "root package accepts lib/main.dart",
+    )
+    asserts.true(
+        env,
+        library_module_inputs(struct(srcs = [True]), struct(srcs = [file_struct("bin/main.dart")]), root_pkg).opaque,
+        "root package rejects bin/main.dart",
+    )
+
+    # Multiple own_records (merged library).
+    multi_recs = [_pkg("a", "pkg/a"), _pkg("b", "pkg/b")]
+    multi_pkg = struct(package_name = "", lib_root = "", owned_packages = multi_recs)
+    res_multi_ok = library_module_inputs(
+        struct(srcs = [True]),
+        struct(srcs = [file_struct("pkg/a/lib/a.dart"), file_struct("pkg/b/lib/b.dart")]),
+        multi_pkg,
+    )
+    asserts.false(env, res_multi_ok.opaque, "multi own_records accepts files under any member's lib/")
+    asserts.equals(env, None, res_multi_ok.own_record)
+
+    res_multi_bad = library_module_inputs(
+        struct(srcs = [True]),
+        struct(srcs = [file_struct("pkg/a/lib/a.dart"), file_struct("pkg/c/lib/c.dart")]),
+        multi_pkg,
+    )
+    asserts.true(env, res_multi_bad.opaque, "multi own_records rejects file outside all members' lib/")
+    asserts.true(env, "pkg/c/lib/c.dart" in res_multi_bad.opaque_reason)
+
+    # srcs_dir with one directory File.
+    res_dir = library_module_inputs(
+        struct(srcs_dir = True),
+        struct(srcs_dir = [file_struct("pkg/a", is_directory = True)]),
+        one_pkg,
+    )
+    asserts.false(env, res_dir.opaque, "srcs_dir with one directory is not opaque")
+    return unittest.end(env)
+
+def _lib_kernel_sources_parity_test_impl(ctx):
+    env = unittest.begin(ctx)
+    file_struct = lambda short_path, is_directory = False: struct(
+        short_path = short_path,
+        path = "bazel-out/bin/" + short_path if is_directory else short_path,
+        is_directory = is_directory,
+    )
+    cases = [
+        ("a", "pkg/a", [
+            file_struct("pkg/a/lib/a.dart"),
+            file_struct("pkg/a/lib/src/deep.dart"),
+            file_struct("pkg/a/test/a_test.dart"),
+            file_struct("other/lib/x.dart"),
+            file_struct("x.dart"),
+            file_struct("pkg/a", is_directory = True),
+        ]),
+        ("root", "", [
+            file_struct("lib/root.dart"),
+            file_struct("bin/tool.dart"),
+            file_struct("a"),
+            file_struct("root", is_directory = True),
+        ]),
+        ("ext", "../repo", [
+            file_struct("../repo/lib/ext.dart"),
+            file_struct("../repo/test/t.dart"),
+            file_struct("../repo", is_directory = True),
+        ]),
+    ]
+    for package_name, lib_root, files in cases:
+        rec = _pkg(package_name, lib_root)
+        got = lib_kernel_sources(package_name, lib_root, files, [rec], [rec])
+        expected = [library_module_source(package_name, lib_root, f) for f in files]
+        asserts.equals(env, expected, got, "parity with library_module_source for %s (%s)" % (package_name, lib_root))
+
+    # Multi-package fallback keeps _owned_source_uri.
+    recs = [_pkg("a", "pkg/a"), _pkg("b", "pkg/b")]
+    fa = file_struct("pkg/a/lib/a.dart")
+    fb = file_struct("pkg/b/lib/b.dart")
+    asserts.equals(
+        env,
+        [struct(uri = "package:a/a.dart", file = fa), struct(uri = "package:b/b.dart", file = fb)],
+        lib_kernel_sources("", "", [fa, fb], recs, recs),
+        "multi-package library resolves each file by owning member",
+    )
+    return unittest.end(env)
+
+def _add_module_source_args_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def _run(sources, own_files):
+        argv = []
+
+        def _add(*a, **_kw):
+            argv.extend(a)
+
+        def _add_all(items, **kw):
+            seq = items.to_list() if type(items) == "depset" else list(items)
+            before = kw.get("before_each")
+            for item in seq:
+                if before != None:
+                    argv.append(before)
+                argv.append(item)
+
+        args = struct(add = _add, add_all = _add_all)
+        add_module_source_args(args, sources, own_files)
+        return argv
+
+    fa = struct(path = "pkg/a/lib/a.dart")
+    fb = struct(path = "pkg/a/lib/b.dart")
+    plain_with_none = [
+        struct(uri = "package:a/a.dart", file = fa),
+        struct(uri = "package:a/main.dart", file = None),
+        struct(uri = "package:a/b.dart", file = fb),
+    ]
+    asserts.equals(
+        env,
+        [
+            "--source",
+            "package:a/a.dart",
+            "--source",
+            "package:a/main.dart",
+            "--source",
+            "package:a/b.dart",
+            "--input-source",
+            fa,
+            "--input-source",
+            fb,
+            "--own-source-file",
+            fa,
+            "--own-source-file",
+            fb,
+        ],
+        _run(plain_with_none, own_files = True),
+        "own_files = True batches --source, --input-source, --own-source-file and skips file = None",
+    )
+    asserts.equals(
+        env,
+        [
+            "--source",
+            "package:a/a.dart",
+            "--source",
+            "package:a/main.dart",
+            "--source",
+            "package:a/b.dart",
+            "--input-source",
+            fa,
+            "--input-source",
+            fb,
+        ],
+        _run(plain_with_none, own_files = False),
+        "own_files = False omits --own-source-file",
+    )
+    asserts.equals(
+        env,
+        ["--source", "package:a/main.dart"],
+        _run([struct(uri = "package:a/main.dart", file = None)], own_files = True),
+        "only file = None emits --source alone",
+    )
+    asserts.equals(
+        env,
+        [
+            "--source-dir",
+            "package:ext/",
+            "external/ext/lib",
+            "--source",
+            "package:a/a.dart",
+            "--input-source",
+            fa,
+            "--own-source-file",
+            fa,
+        ],
+        _run(
+            [
+                struct(uri = "package:a/a.dart", file = fa),
+                struct(uri = "package:ext/", file = None, dir = "external/ext/lib"),
+            ],
+            own_files = True,
+        ),
+        "source directories emit --source-dir pairs alongside batched plain sources",
+    )
+    return unittest.end(env)
+
+def _lib_kernel_closures_test_impl(ctx):
+    env = unittest.begin(ctx)
+    label_a = Label("//pkg/a:a")
+    label_b = Label("//pkg/b:b")
+    fake_ctx = struct(label = label_a)
+    dep = struct(label = label_b)
+    dep_kernel = struct(
+        transitive_kmods = depset(["b.kmod"]),
+        transitive_koutlines = depset(["b.koutline"]),
+        outline_inputs = depset(["b.koutline"]),
+        static_outlines = depset(["ext.koutline"]),
+        closure_excluded = depset(["b.excluded"]),
+        owned = depset([(str(label_b), "pkg/b/lib/b.dart")]),
+        edges = depset([(str(label_b), "//pkg/c:c")]),
+    )
+    own_srcs = [struct(short_path = "pkg/a/lib/a.dart"), struct(short_path = "pkg/a/lib/a2.dart")]
+    closures = lib_kernel_closures(fake_ctx, [dep], [dep_kernel], own_srcs)
+    asserts.equals(
+        env,
+        sorted([
+            (str(label_a), "pkg/a/lib/a.dart"),
+            (str(label_a), "pkg/a/lib/a2.dart"),
+            (str(label_b), "pkg/b/lib/b.dart"),
+        ]),
+        sorted(closures.owned.to_list()),
+        "owned records ctx.label per source plus transitive",
+    )
+    asserts.equals(
+        env,
+        sorted([
+            (str(label_a), str(label_b)),
+            (str(label_b), "//pkg/c:c"),
+        ]),
+        sorted(closures.edges.to_list()),
+        "edges records (ctx.label, dep.label) plus transitive",
+    )
+    return unittest.end(env)
+
+_library_module_inputs_test = unittest.make(_library_module_inputs_test_impl)
+_lib_kernel_sources_parity_test = unittest.make(_lib_kernel_sources_parity_test_impl)
+_add_module_source_args_test = unittest.make(_add_module_source_args_test_impl)
+_lib_kernel_closures_test = unittest.make(_lib_kernel_closures_test_impl)
+
 def kernel_test_suite(name):
     """Declares the modular kernel unit tests as one suite.
 
@@ -1776,6 +2064,10 @@ def kernel_test_suite(name):
         _unused_inputs_wiring_test,
         _worker_execution_requirements_test,
         _clean_entry_needs_scan_unit_test,
+        _library_module_inputs_test,
+        _lib_kernel_sources_parity_test,
+        _add_module_source_args_test,
+        _lib_kernel_closures_test,
     )
     native.test_suite(
         name = name,
