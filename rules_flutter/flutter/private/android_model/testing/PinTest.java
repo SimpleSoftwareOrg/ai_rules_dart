@@ -160,7 +160,7 @@ public final class PinTest {
     second.start();
     second.join(1000);
     expect("the second run waits for the first", second.isAlive());
-    first.getOutputStream().close();
+    Files.writeString(releaseOf(ready), "");
     expect("the first run ends", first.waitFor(60, TimeUnit.SECONDS) && first.exitValue() == 0);
     second.join(60000);
     expect("the second run's backup is the user's file", seen[0] != null && java.util.Arrays.equals(seen[0], original));
@@ -238,6 +238,63 @@ public final class PinTest {
     expect("its target after a killed run has its bytes back", java.util.Arrays.equals(Files.readAllBytes(target), original));
   }
 
+  /** The file's inode, or null where there is none (Windows). */
+  private static Object inode(Path file) {
+    try {
+      return Files.getAttribute(file, "unix:ino");
+    } catch (IOException | UnsupportedOperationException | IllegalArgumentException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Every write of the file is a rename of a whole copy over it, so a kill cannot leave a part of it:
+   * a new inode each time, the file's permissions kept, no copy left beside it, and a copy that a
+   * killed write left is removed by the next run.
+   */
+  private static void atomicWrites() throws Exception {
+    Path dir = Files.createTempDirectory("pin_version_atomic");
+    Path file = dir.resolve("local.properties");
+    byte[] original = SDK.getBytes(StandardCharsets.ISO_8859_1);
+    Files.write(file, original);
+    boolean posix = true;
+    try {
+      Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r-----"));
+    } catch (UnsupportedOperationException e) {
+      posix = false;
+    }
+    Object before = inode(file);
+    Object during;
+    try (PinVersion v = PinVersion.open(file)) {
+      during = inode(file);
+      expect("the markers are renamed into place", before == null || !before.equals(during));
+      expect("no copy beside the file during the run", !Files.exists(PinVersion.partialOf(file)));
+    }
+    Object after = inode(file);
+    expect("the file's bytes are renamed back into place", before == null || !during.equals(after));
+    expect("after the run: the same bytes", java.util.Arrays.equals(Files.readAllBytes(file), original));
+    expect("after the run: no copy beside the file", !Files.exists(PinVersion.partialOf(file)));
+    if (posix) {
+      expect("after the run: the file's permissions", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file)).equals("rw-r-----"));
+    }
+
+    // A run killed while it wrote a copy: the copy goes, the file (whole) stays.
+    Files.write(PinVersion.partialOf(file), "flutter.versionCode=10737".getBytes(StandardCharsets.ISO_8859_1));
+    PinVersion.open(file).close();
+    expect("a copy a killed write left is removed", !Files.exists(PinVersion.partialOf(file)));
+    expect("a copy a killed write left does not change the file", java.util.Arrays.equals(Files.readAllBytes(file), original));
+
+    // A killed run's backup is renamed back too.
+    Path ready = dir.resolve("ready");
+    Process killed = child("--hold", file, ready);
+    await(ready);
+    killed.destroyForcibly().waitFor();
+    Object marked = inode(file);
+    PinVersion.open(file).close();
+    expect("after a killed run: the backup is renamed into place", marked == null || !marked.equals(inode(file)));
+    expect("after a killed run: the same bytes", java.util.Arrays.equals(Files.readAllBytes(file), original));
+  }
+
   /** The warning when the pin has a version code of its own and the app's Gradle file reads the key itself. */
   private static void warning() {
     String old = "def flutterVersionCode = localProperties.getProperty('flutter.versionCode')\n";
@@ -250,12 +307,24 @@ public final class PinTest {
     expect("the stock template does not warn", PinVersion.warning(pinned, "versionCode = flutter.versionCode\n", "android/app/build.gradle.kts") == null);
   }
 
-  /** A child pin run: `--hold` keeps the markers until stdin closes, `--hold-exit` exits as `die` does. */
+  /** The file that lets a `--hold` child run end. */
+  private static Path releaseOf(Path ready) {
+    return ready.resolveSibling(ready.getFileName() + ".release");
+  }
+
+  /** A child pin run: `--hold` keeps the markers until its release file exists, `--hold-exit` exits as `die` does. */
   private static void hold(String mode, Path file, Path ready) throws IOException {
     PinVersion v = PinVersion.open(file);
     Files.writeString(ready, "");
     if (mode.equals("--hold-exit")) System.exit(1);
-    while (System.in.read() != -1) {}
+    // Not stdin: `destroyForcibly` closes the child's stdin right after it sends SIGKILL, and a child
+    // woken by that end of input could start to put the file back before the signal lands.
+    Path release = releaseOf(ready);
+    try {
+      while (!Files.exists(release)) Thread.sleep(50);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
     v.close();
   }
 
@@ -282,6 +351,7 @@ public final class PinTest {
     localProperties();
     changedAfterKill();
     readOnlyAndLinks();
+    atomicWrites();
     warning();
     if (failures > 0) System.exit(1);
     System.out.println("ok");
