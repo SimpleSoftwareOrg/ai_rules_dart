@@ -986,12 +986,17 @@ def _apple_plugin_own_archives_test_impl(ctx):
     tut = analysistest.target_under_test(env)
     files = tut[DefaultInfo].files.to_list()
     names = [f.basename for f in files]
+
+    # An `objc_library` that always links names its archive `.lo`, which
+    # `--incompatible_objc_alwayslink_by_default` (`--config=strict`) makes
+    # every one; the same archive either way.
+    archives = [n[:-len(".lo")] + ".a" if n.endswith(".lo") else n for n in names]
     for archive in ctx.attr.expected_archives:
-        asserts.true(env, archive in names, "Expected %s in the default outputs of %s, got: %s" % (archive, tut.label, names))
+        asserts.true(env, archive in archives, "Expected %s (or its `.lo`) in the default outputs of %s, got: %s" % (archive, tut.label, names))
     foreign = [
         f.path
         for f in files
-        if f.extension == "a" and (f.owner.repo_name != tut.label.repo_name or f.owner.package != tut.label.package)
+        if f.extension in ("a", "lo") and (f.owner.repo_name != tut.label.repo_name or f.owner.package != tut.label.package)
     ]
     asserts.equals(env, [], foreign, "archives of another package in the default outputs of %s" % tut.label)
     return analysistest.end(env)
