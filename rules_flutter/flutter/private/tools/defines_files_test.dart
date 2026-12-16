@@ -56,7 +56,7 @@ void main() {
     });
 
     test(
-      'parses .env with trimming, no quote processing, comments and blanks',
+      'parses .env with trimming, outer quote stripping, comments and blanks',
       () {
         final File envFile = createFile(
           'config.env',
@@ -83,10 +83,86 @@ void main() {
         expect(lines, <String>[
           '-DHOST=example.com',
           '-DPORT=8080',
-          '-DQUOTED="hello world"',
+          '-DQUOTED=hello world',
           '-DEXTRA_EQ=foo=bar=baz',
           '-DEMPTY_VAL=',
         ]);
+      },
+    );
+
+    test(
+      'parses .env quotes, trailing comments, inner hashes, and spaces (LF and CRLF)',
+      () {
+        const envLines = <String>[
+          'DOUBLE="hello world"',
+          "SINGLE='hello world'",
+          'BACKTICK=`hello world`',
+          'UNQUOTED_COMMENT=value # trailing comment',
+          'UNQUOTED_TIGHT_COMMENT=val#comment',
+          'ONLY_COMMENT=#comment',
+          'SPACE_COMMENT= # comment',
+          'DOUBLE_COMMENT="v" # comment',
+          "SINGLE_COMMENT='v' # comment",
+          'BACKTICK_COMMENT=`v` # comment',
+          'DOUBLE_HASH="a#b"',
+          "SINGLE_HASH='a#b'",
+          'BACKTICK_HASH=`a#b`',
+          'DOUBLE_HASH_COMMENT="a#b" # comment',
+          'EMPTY_DOUBLE=""',
+          "EMPTY_SINGLE=''",
+          'EMPTY_BACKTICK=``',
+          'UNQUOTED_SPACES=hello world',
+          'UNQUOTED_SPACES_HASH=hello world # c',
+          'QUOTED_TRAILING_TEXT="a" b',
+          r'ESCAPED_QUOTE="a\"b"',
+          'QUOTED_SPACES="  padded  "',
+          'QUOTED_EQ="a=b=c"',
+        ];
+        const expectedDefines = <String>[
+          '-DDOUBLE=hello world',
+          '-DSINGLE=hello world',
+          '-DBACKTICK=hello world',
+          '-DUNQUOTED_COMMENT=value',
+          '-DUNQUOTED_TIGHT_COMMENT=val',
+          '-DONLY_COMMENT=',
+          '-DSPACE_COMMENT=',
+          '-DDOUBLE_COMMENT=v',
+          '-DSINGLE_COMMENT=v',
+          '-DBACKTICK_COMMENT=v',
+          '-DDOUBLE_HASH=a#b',
+          '-DSINGLE_HASH=a#b',
+          '-DBACKTICK_HASH=a#b',
+          '-DDOUBLE_HASH_COMMENT=a#b',
+          '-DEMPTY_DOUBLE=',
+          '-DEMPTY_SINGLE=',
+          '-DEMPTY_BACKTICK=',
+          '-DUNQUOTED_SPACES=hello world',
+          '-DUNQUOTED_SPACES_HASH=hello world # c',
+          '-DQUOTED_TRAILING_TEXT="a" b',
+          r'-DESCAPED_QUOTE=a\"b',
+          '-DQUOTED_SPACES=  padded  ',
+          '-DQUOTED_EQ=a=b=c',
+        ];
+
+        for (final MapEntry<String, String> lineEnding in <String, String>{
+          'lf.env': '\n',
+          'crlf.env': '\r\n',
+        }.entries) {
+          final File envFile = createFile(
+            lineEnding.key,
+            '${envLines.join(lineEnding.value)}${lineEnding.value}',
+          );
+          final outFile = File('${tempDir.path}/${lineEnding.key}.defines');
+          final err = StringBuffer();
+          final int code = run(<String>[
+            '--output',
+            outFile.path,
+            envFile.path,
+          ], errSink: err);
+
+          expect(code, 0, reason: '${lineEnding.key}: $err');
+          expect(outFile.readAsLinesSync(), expectedDefines);
+        }
       },
     );
 
@@ -225,6 +301,27 @@ void main() {
       expect(outFile.existsSync(), isFalse);
     });
 
+    test('refuses .env multiline """ values naming file and line number', () {
+      for (final MapEntry<String, String> entry in <String, String>{
+        'unclosed_multiline.env': 'VALID=1\nBLOCK="""\n',
+        'single_line_triple_quotes.env': 'VALID=1\nBLOCK="""foo"""\n',
+      }.entries) {
+        final File envFile = createFile(entry.key, entry.value);
+        final outFile = File('${tempDir.path}/out.defines');
+        final err = StringBuffer();
+        final int code = run(<String>[
+          '--output',
+          outFile.path,
+          envFile.path,
+        ], errSink: err);
+
+        expect(code, isNot(0));
+        expect(err.toString(), contains('${envFile.path}:2:'));
+        expect(err.toString(), contains('multiline'));
+        expect(outFile.existsSync(), isFalse);
+      }
+    });
+
     test(
       'refuses key appearing twice in the same JSON file naming file and key',
       () {
@@ -318,8 +415,9 @@ void main() {
           '{"INVALID-KEY": "val"}',
         );
         final File badEnv = createFile('bad_key.env', 'BAD KEY=val\n');
+        final File exportEnv = createFile('export_key.env', 'export A=x\n');
 
-        for (final file in <File>[badJson, badEnv]) {
+        for (final file in <File>[badJson, badEnv, exportEnv]) {
           final outFile = File('${tempDir.path}/out.defines');
           final err = StringBuffer();
           final int code = run(<String>[

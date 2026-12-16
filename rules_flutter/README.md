@@ -1678,7 +1678,7 @@ flutter_application(
 }
 ```
 
-A `.env` file defines one `KEY=VALUE` per line (blank lines and lines starting with `#` are ignored, values are trimmed and quotes are not processed):
+A `.env` file defines one `KEY=VALUE` per line (blank lines and lines starting with `#` are ignored, and values are trimmed). Following `flutter --dart-define-from-file`, one pair of outer `"..."`, `'...'`, or `` `...` `` quotes is stripped, a ` # comment` is stripped after a quoted value or a one-word unquoted value (a `#` after an unquoted value containing spaces is kept, e.g. `A=hello world # c` produces `hello world # c`), backslash escapes are not processed (`"a\"b"` produces `a\"b`), and `"""` multiline blocks are rejected:
 
 ```env
 # Environment configuration

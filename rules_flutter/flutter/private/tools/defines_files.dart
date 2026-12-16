@@ -387,6 +387,32 @@ List<MapEntry<String, String>> _parseJsonFile(
   return entries;
 }
 
+final List<RegExp> _envValuePatterns = <RegExp>[
+  RegExp(r'^"(.*)"\s*(?:#\s*.*)?$'),
+  RegExp(r"^'(.*)'\s*(?:#\s*.*)?$"),
+  RegExp(r'^`(.*)`\s*(?:#\s*.*)?$'),
+  RegExp(r'^([^#\n\s]*)\s*(?:\s*#\s*(.*))?$'),
+];
+
+/// Parses the value portion of a `.env` `KEY=VALUE` line, stripping one pair of
+/// outer quotes (`"..."`, `'...'`, or `` `...` ``) and trailing `#` comments,
+/// and rejecting `"""` multiline blocks.
+String _parseEnvValue(String rawValue, String filePath, int lineNo) {
+  final String trimmed = rawValue.trim();
+  if (trimmed.startsWith('"""')) {
+    throw FormatException(
+      '$filePath:$lineNo: multiline values ("""...) are not supported in .env files',
+    );
+  }
+  for (final RegExp pattern in _envValuePatterns) {
+    final RegExpMatch? match = pattern.firstMatch(trimmed);
+    if (match != null) {
+      return match.group(1)!;
+    }
+  }
+  return trimmed;
+}
+
 /// Parses a `.env` file and returns its define entries.
 List<MapEntry<String, String>> _parseEnvFile(
   String filePath,
@@ -410,7 +436,11 @@ List<MapEntry<String, String>> _parseEnvFile(
       );
     }
     final String key = rawLine.substring(0, eqIdx).trim();
-    final String val = rawLine.substring(eqIdx + 1).trim();
+    final String val = _parseEnvValue(
+      rawLine.substring(eqIdx + 1),
+      filePath,
+      lineNo,
+    );
 
     _validateKey(key, filePath);
     if (!fileKeys.add(key)) {
