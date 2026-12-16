@@ -11,6 +11,8 @@ forward.
 
 ## Declared floors
 
+For which pub plugin native code builds on each platform (Gradle, SwiftPM, CocoaPods, CMake, build hooks), see [Plugin support by platform](plugin-support.md).
+
 | Module | Minimum | The symbol, package or attribute that sets it |
 |---|---|---|
 | `bazel_skylib` | 1.8.0 | `@bazel_skylib//:bzl_library.bzl`, `//rules:build_test.bzl`, `//rules:common_settings.bzl`, `//rules:expand_template.bzl`, `//rules:write_file.bzl` and `//lib:unittest.bzl`, loaded by our rules, tests and `ai_rules_dart`'s BUILD files. |

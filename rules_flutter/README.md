@@ -37,7 +37,7 @@ If `flutter build` works for you, here is what Bazel adds:
 - [Getting started](#getting-started)
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
 - [Flutter SDK versions](docs/flutter-sdk-versions.md): pins, custom releases, offline SDKs, mirrors
-- [Dependencies](#dependencies): pub packages, build hooks, native code
+- [Dependencies](#dependencies): pub packages, [plugin support by platform](docs/plugin-support.md), build hooks, native code
 - [Building for each platform](#building-for-each-platform): macOS, iOS, Android, Linux, Windows, web, cross-compiling, release permissions
 - [Rules reference](#rules-reference): libraries, applications, tests, plugins, code generation, providers
 - [The dev loop](#the-dev-loop): running apps, hot reload, driving an app from a script
@@ -265,7 +265,7 @@ flutter_application(
 
 `flutter.pub` plans the lock with rules_dart's pub planner, the one `pub.from_lock` uses: the first evaluation asks each hosted package's server for the locked version's metadata (`<url>/api/packages/<name>/versions/<version>`; the full listing `<url>/api/packages/<name>`, what `dart pub get` reads, when the server does not serve that; the archive only when it has neither), records the dependency names it learns as lockfile facts, and later evaluations make no request. Each package gets its own repository, which fetches only its own archive and checks its pubspec against the planned names, so adding or removing a package refetches no other package. A module that ships a lock to its users can ship its plan with it, `flutter.pub(plan = ...)`, written by `bazel run @rules_dart//dart/pub/plan -- write --lock <pubspec.lock> --out <plan.json>`: its users then plan it with no request at all.
 
-Plugins need no special treatment. A pub package that is a Flutter plugin arrives as a plugin target, and the platform macros register it and build its native code. On Android a plugin's Kotlin and Java are not built from the pub repositories: the app's Android side comes from its pinned Gradle model, which holds each plugin's own Gradle project and the registrant the Flutter tool wrote, so the app has the plugins of its `pubspec.yaml`, as a stock build does.
+A pub package that is a Flutter plugin arrives as a plugin target, and the platform macros register it and build standard layouts automatically. Plugins that rely on Gradle/CMake scripts, CocoaPods resources or vendored frameworks, FFI sources in `src/`, or SwiftPM dependencies need a pinned model, an overlay, or a workaround: see [Plugin support by platform](docs/plugin-support.md). On Android a plugin's Kotlin and Java are not built from the pub repositories: the app's Android side comes from its pinned Gradle model, which holds each plugin's own Gradle project and the registrant the Flutter tool wrote, so the app has the plugins of its `pubspec.yaml`, as a stock build does.
 
 No Gradle file is read by the pub layer or by any rule: an iOS-, macOS-, web- or Dart-only build resolves the hub without touching a plugin's Android directory.
 
@@ -1299,6 +1299,8 @@ my_app_linux/
 
 **GTK3 and your C++ toolchain.** rules_flutter ships its own hermetic sysroot for the GTK3 headers and libraries, and links those libraries as explicit files. It adds no `-L` and no `-lgtk-3` flags. Your toolchain's `--sysroot` stays the only owner of libc, libm, and the rest of the C runtime. This matters because a Debian sysroot's `libm.so` is a linker script with absolute paths that `lld` rewrites only for scripts under `--sysroot`; a second sysroot on the search path would break `-lm` with a "no such file" error naming a file that exists.
 
+**Plugins.** Pub plugins with C/C++ sources directly under `linux/` and a `pluginClass` compile into the runner against GTK3 and the engine headers, and Dart build hooks (`hook/build.dart`) bundle into `lib/`. `linux/CMakeLists.txt` is not read, so extra system libraries, custom compiler flags, CMake downloads, bundled `.so` lists, and FFI `src/` builds need an overlay or a custom runner; see [Plugin support on Linux](docs/plugin-support.md#linux).
+
 **Cross-compiling from macOS** works in debug mode only, because Flutter publishes no cross-compiling `gen_snapshot` for desktop targets. See [Cross-compiling](#cross-compiling).
 
 ```sh
@@ -1363,6 +1365,8 @@ my_app_windows/
     flutter_assets/      fonts, images, shaders, asset manifest
     icudtl.dat           ICU data
 ```
+
+**Plugins.** Pub plugins with C/C++ sources directly under `windows/` and a `pluginClass` are wired into the runner against the default Win32 libraries (`user32.lib`, `ole32.lib`, `dwmapi.lib`, `shell32.lib`, `advapi32.lib`) and the engine headers. `windows/CMakeLists.txt` is not read, so extra system libraries, NuGet packages, custom compiler flags, CMake downloads, bundled `.dll` lists, and FFI `src/` builds need an overlay or a custom `cc_binary` runner (and pub-plugin Windows bundles are not yet run in CI); see [Plugin support on Windows](docs/plugin-support.md#windows).
 
 <details>
 <summary>Composable rules</summary>
