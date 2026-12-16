@@ -5,7 +5,8 @@ How `rules_flutter` picks, pins, extends, and mirrors the Flutter SDK.
 ## Stock releases
 
 `flutter/private/versions.bzl` lists every supported release: `FLUTTER_VERSIONS`
-maps the tag to its engine revision, material-fonts GCS path, and framework
+maps the tag to its framework commit (which `FlutterVersion.frameworkRevision`
+reports), engine revision, material-fonts GCS path, and framework
 source-tarball sha256; `ARTIFACT_CHECKSUMS` maps each engine artifact to its
 sha256. Every repository rule reads its checksums through
 `flutter_source_sha256()` / `flutter_artifact_sha256()`, and a missing entry

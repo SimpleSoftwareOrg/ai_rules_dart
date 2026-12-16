@@ -239,6 +239,50 @@ RESERVED_DART_DEFINE_PREFIXES = ("dart.vm.", "dart.library.", "dart.tool.", "flu
 RESERVED_DART_DEFINE_NAMESPACES = ("dart.vm.*", "dart.library.*", "dart.tool.*", "flutter.*")
 RESERVED_DART_DEFINE_KEYS = ("dart.vm.profile", "dart.vm.product", "flutter.dart_plugin_registrant")
 
+# The defines `flutter build`, `flutter run` and `flutter test` add to every
+# compile from the SDK they run (`FlutterCommand._addFlutterVersionToDartDefines`
+# in flutter_tools), which `package:flutter`'s `FlutterVersion` reads, and the
+# feature flags define the tool sets from `flutter config`. The build sets the
+# first six from the toolchain (`flutter_version_defines`); the stock tool
+# refuses all of them in `--dart-define`, and so do these rules in `defines`.
+FLUTTER_VERSION_DEFINE_KEYS = (
+    "FLUTTER_VERSION",
+    "FLUTTER_CHANNEL",
+    "FLUTTER_GIT_URL",
+    "FLUTTER_FRAMEWORK_REVISION",
+    "FLUTTER_ENGINE_REVISION",
+    "FLUTTER_DART_VERSION",
+)
+FLUTTER_TOOL_DEFINE_KEYS = FLUTTER_VERSION_DEFINE_KEYS + ("FLUTTER_ENABLED_FEATURE_FLAGS",)
+
+def flutter_version_defines(version, engine_revision, dart_version, framework_revision = "", channel = "", git_url = ""):
+    """The version defines every compile of a Flutter SDK carries, as `flutter build` adds them.
+
+    The revisions are shortened to 10 characters, as `flutter --version`
+    prints them. A value the toolchain does not know (an empty string or
+    None) gives no define, so `FlutterVersion` reads null for it.
+
+    Args:
+        version: The Flutter version (`FlutterVersion.version`).
+        engine_revision: The engine commit.
+        dart_version: The bundled Dart SDK's version, or None.
+        framework_revision: The framework commit, or "".
+        channel: The channel, or "".
+        git_url: The framework's repository URL, or "".
+
+    Returns:
+        A list of `KEY=VALUE` strings, in `FLUTTER_VERSION_DEFINE_KEYS` order.
+    """
+    values = {
+        "FLUTTER_VERSION": version,
+        "FLUTTER_CHANNEL": channel,
+        "FLUTTER_GIT_URL": git_url,
+        "FLUTTER_FRAMEWORK_REVISION": (framework_revision or "")[:10],
+        "FLUTTER_ENGINE_REVISION": (engine_revision or "")[:10],
+        "FLUTTER_DART_VERSION": dart_version,
+    }
+    return ["%s=%s" % (key, values[key]) for key in FLUTTER_VERSION_DEFINE_KEYS if values[key]]
+
 def validate_flavor(target_label, flavor):
     """Validate that flavor contains no whitespace, '=' or ','.
 
@@ -354,6 +398,18 @@ def validate_dart_defines(defines, what):
             failure message (e.g. a target label or a flag name).
     """
     for define in defines:
+        key = define.split("=", 1)[0]
+        if key in FLUTTER_TOOL_DEFINE_KEYS:
+            fail(
+                ("Invalid Dart define %r in %s: %s is set by the build from the Flutter SDK, " +
+                 "as `flutter build` sets it, and cannot be set by hand (%s). " +
+                 "Read the SDK's version with `FlutterVersion` from package:flutter.") % (
+                    define,
+                    what,
+                    key,
+                    ", ".join(FLUTTER_TOOL_DEFINE_KEYS),
+                ),
+            )
         if not is_valid_dart_define(define):
             fail(
                 ("Invalid Dart define %r in %s: defines must be non-empty " +
@@ -379,7 +435,7 @@ def is_valid_dart_define(define):
     if len(define) == 0:
         return False
     key = define.split("=", 1)[0]
-    if len(key) == 0 or key in RESERVED_DART_DEFINE_KEYS:
+    if len(key) == 0 or key in RESERVED_DART_DEFINE_KEYS or key in FLUTTER_TOOL_DEFINE_KEYS:
         return False
     for prefix in RESERVED_DART_DEFINE_PREFIXES:
         if key.startswith(prefix) or key == prefix[:-1]:

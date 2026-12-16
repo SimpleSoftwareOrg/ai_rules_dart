@@ -57,6 +57,7 @@ load(
     "defines_transition",
     "entry_dart_env",
     "module_dart_env",
+    "sdk_dart_defines",
 )
 load(
     "//flutter/private:flutter_kernel_tools.bzl",
@@ -836,7 +837,14 @@ def _header_only_module_info(closures, base):
         ),
     ]
 
-def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None):
+_FLUTTER_TOOLCHAIN_TYPE = "@rules_flutter//flutter:toolchain_type"
+
+def _toolchain_sdk_defines(ctx):
+    """The SDK's version defines (`sdk_dart_defines`) of the Flutter toolchain `ctx` resolved, if any."""
+    toolchain = ctx.toolchains[_FLUTTER_TOOLCHAIN_TYPE] if _FLUTTER_TOOLCHAIN_TYPE in ctx.toolchains else None
+    return sdk_dart_defines(toolchain.flutter_sdk_info if toolchain else None)
+
+def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None, sdk_defines = []):
     """The `flutter_kernel_module_action` options of a Flutter-target module compile.
 
     Args:
@@ -846,12 +854,14 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         frontend_flags: Extra frontend flags (`--track-widget-creation` for a tracking application).
         extra_defines: Defines after the environment's (the registrant twin's).
         native_assets: The native-assets mapping an entry embeds, or None.
+        sdk_defines: The SDK's version defines (`sdk_dart_defines`), last: the same for every module of a
+            toolchain, so they split no sharing.
 
     Returns:
         The `options` struct for `flutter_kernel_module_action`.
     """
     return struct(
-        defines = env.defines + extra_defines,
+        defines = env.defines + extra_defines + sdk_defines,
         define_file = env.flagfile,
         exclude_non_sources = True,
         droppable = droppable,
@@ -893,6 +903,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
     library_digests = None if twin else declare_library_digests(ctx, stem, koutline, digest_srcs)
     env = module_dart_env(ctx)
     extra_defines = [_TWIN_DEFINE] if twin else []
+    sdk_defines = sdk_dart_defines(flutter_sdk_info)
 
     # An application's module records what it reads of the environment: each flavour copies it, or compiles it again.
     env_record = ctx.actions.declare_file(stem + ".env", sibling = kmod) if spec.record_env else None
@@ -920,6 +931,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
             True,
             spec.frontend_flags,
             extra_defines,
+            sdk_defines = sdk_defines,
         ),
     )
     _publish_outline(ctx, koutline_raw, koutline)
@@ -934,6 +946,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec, twin = False):
             platform_dill = flutter_sdk_info.platform_kernel_dill,
             frontend_flags = tuple(spec.frontend_flags),
             extra_defines = tuple(extra_defines),
+            sdk_defines = tuple(sdk_defines),
             shared = struct(
                 kmod = kmod,
                 koutline = koutline,
@@ -1307,7 +1320,14 @@ def _compile_flutter_entry_module(
                 transitive = [k.closure_excluded for k in dep_kernels],
             ),
         ),
-        options = _flutter_module_options(env, platform_dill, False, frontend_flags, native_assets = native_assets),
+        options = _flutter_module_options(
+            env,
+            platform_dill,
+            False,
+            frontend_flags,
+            native_assets = native_assets,
+            sdk_defines = _toolchain_sdk_defines(ctx),
+        ),
     )
     return entry
 
@@ -1579,7 +1599,14 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
                 ),
             ),
         ),
-        options = _flutter_module_options(env, part.platform_dill, True, list(part.frontend_flags), list(part.extra_defines)),
+        options = _flutter_module_options(
+            env,
+            part.platform_dill,
+            True,
+            list(part.frontend_flags),
+            list(part.extra_defines),
+            sdk_defines = list(part.sdk_defines),
+        ),
     )
     _publish_outline(ctx, koutline_raw, koutline)
     return struct(kmod = kmod, koutline = koutline, excluded = excluded, marker = marker, library_digests = library_digests)

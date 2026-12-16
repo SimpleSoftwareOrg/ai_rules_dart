@@ -42,6 +42,12 @@ def _engine_revision_format_test_impl(ctx):
             len(meta.engine_revision),
             "engine_revision for {} should be 40-char hex".format(version),
         )
+        asserts.equals(
+            env,
+            40,
+            len(meta.framework_revision),
+            "framework_revision for {} should be the 40-char hex commit of its tag".format(version),
+        )
     return unittest.end(env)
 
 def _checksums_exist_for_all_versions_test_impl(ctx):

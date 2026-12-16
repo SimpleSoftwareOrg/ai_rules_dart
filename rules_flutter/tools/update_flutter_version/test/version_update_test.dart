@@ -30,6 +30,7 @@ void main() {
       final String sha = 'a' * 64;
       final String rendered = renderVersionSnippet(
         version: '3.42.0',
+        frameworkRev: 'frameworkrev',
         engineRev: 'enginerev',
         materialFontsUrl: 'fonts/url',
         checksums: {
@@ -44,6 +45,7 @@ void main() {
           '\n=== Add to FLUTTER_VERSIONS in flutter/private/versions.bzl ===\n'
           '\n'
           '    "3.42.0": struct(\n'
+          '        framework_revision = "frameworkrev",\n'
           '        engine_revision = "enginerev",\n'
           '        material_fonts_url = "fonts/url",\n',
         ),
@@ -81,6 +83,7 @@ void main() {
     test('an unhashed source tarball reads FIXME', () {
       final String rendered = renderVersionSnippet(
         version: '3.42.0',
+        frameworkRev: 'frameworkrev',
         engineRev: 'enginerev',
         materialFontsUrl: 'fonts/url',
         checksums: const {},

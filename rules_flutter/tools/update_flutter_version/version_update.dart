@@ -58,13 +58,17 @@ VersionRequest resolveVersionRequest(List<String> args) {
   );
 }
 
-/// The two revisions read out of the Flutter repo at the release tag.
+/// The revisions read out of the Flutter repo at the release tag.
 class EngineRevisions {
-  /// Creates both revisions.
+  /// Creates the revisions.
   const new({
+    required this.frameworkRev,
     required this.engineRev,
     required this.materialFontsUrl,
   });
+
+  /// The framework commit the tag names, which `FlutterVersion.frameworkRevision` reports.
+  final String frameworkRev;
 
   /// The engine commit `bin/internal/engine.version` points at.
   final String engineRev;
@@ -73,28 +77,41 @@ class EngineRevisions {
   final String materialFontsUrl;
 }
 
-/// Reads the engine and material-fonts revisions for [version].
+/// Reads the framework, engine and material-fonts revisions for [version].
 ///
-/// Prints both, and exits 1 when the tag (or either version file) is missing.
+/// Prints them, and exits 1 when the tag (or either version file) is missing.
 Future<EngineRevisions> readEngineRevisions(
   String version,
   String flutterRepo,
 ) async {
-  // Get engine revision from the Flutter tag.
+  // The framework commit the tag names (an annotated tag's target), then the
+  // engine revision the tag pins. One `git show` prints both.
   final ProcessResult gitResult = Process.runSync(
     'git',
-    ['show', '$version:bin/internal/engine.version'],
+    [
+      'show',
+      '--no-patch',
+      '--format=%H',
+      '$version^{commit}',
+      '$version:bin/internal/engine.version',
+    ],
     workingDirectory: flutterRepo,
   );
-  if (gitResult.exitCode != 0) {
+  final List<String> revisions = (gitResult.stdout as String)
+      .split('\n')
+      .map((String line) => line.trim())
+      .where((String line) => line.isNotEmpty)
+      .toList();
+  if (gitResult.exitCode != 0 || revisions.length != 2) {
     stderr.writeln(
       'ERROR: Could not find engine.version for tag $version in $flutterRepo',
     );
     stderr.writeln('Make sure the tag exists: git fetch --tags');
     exit(1);
   }
-  final String engineRev = (gitResult.stdout as String).trim();
-  print('Engine revision: $engineRev');
+  final String frameworkRev = revisions[0];
+  final String engineRev = revisions[1];
+  print('Framework revision: $frameworkRev\nEngine revision: $engineRev');
 
   // Get material fonts URL from the Flutter repo.
   final ProcessResult materialFontsResult = Process.runSync(
@@ -111,6 +128,7 @@ Future<EngineRevisions> readEngineRevisions(
   final String materialFontsUrl = (materialFontsResult.stdout as String).trim();
   print('Material fonts URL: $materialFontsUrl');
   return EngineRevisions(
+    frameworkRev: frameworkRev,
     engineRev: engineRev,
     materialFontsUrl: materialFontsUrl,
   );
@@ -359,6 +377,7 @@ String renderFailuresReport(List<String> failures) {
 /// Unhashed artifacts read `MISSING`, as the failure report says they do.
 String renderVersionSnippet({
   required String version,
+  required String frameworkRev,
   required String engineRev,
   required String materialFontsUrl,
   required Map<String, String> checksums,
@@ -372,6 +391,7 @@ String renderVersionSnippet({
   );
   out.writeln('');
   out.writeln('    "$version": struct(');
+  out.writeln('        framework_revision = "$frameworkRev",');
   out.writeln('        engine_revision = "$engineRev",');
   out.writeln('        material_fonts_url = "$materialFontsUrl",');
   out.writeln('        # sha256 of the GitHub source tarball. Required: every');

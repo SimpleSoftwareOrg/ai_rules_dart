@@ -410,6 +410,23 @@ def module_dart_env(ctx):
     own = executable_dart_defines(ctx)
     return struct(defines = own.defines + _global_extra_defines(ctx), flagfile = own.flagfile)
 
+def sdk_dart_defines(flutter_sdk_info):
+    """The defines every Flutter compile carries from its SDK, as `flutter build` adds them.
+
+    `FlutterSdkInfo.version_defines`: the SDK's version, channel, repository,
+    framework and engine revisions and Dart version, which `FlutterVersion`
+    reads. They are the same for every target of a toolchain, so they split no
+    module sharing, and `defines` may not set them (`validate_dart_defines`).
+    They come after the target's own environment.
+
+    Args:
+        flutter_sdk_info: The `FlutterSdkInfo`, or None.
+
+    Returns:
+        A list of `KEY=VALUE` strings.
+    """
+    return list(getattr(flutter_sdk_info, "version_defines", None) or []) if flutter_sdk_info != None else []
+
 def _global_extra_defines(ctx):
     if getattr(ctx.attr, "_extra_dart_defines", None) == None:
         return []

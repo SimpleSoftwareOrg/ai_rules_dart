@@ -86,6 +86,7 @@ load(":pub_packages_main_test.bzl", "pub_packages_main_test_suite")
 load(":registrant_twin_test.bzl", "registrant_twin_test_suite")
 load(":repo_metadata_test.bzl", "repo_metadata_test_suite")
 load(":scc_module_test.bzl", "scc_module_test_suite")
+load(":sdk_defines_test.bzl", "sdk_defines_test_suite")
 load(":sdk_lines_test.bzl", "sdk_lines_test_suite")
 load(":sdk_source_and_ios_engine_repos_test.bzl", "sdk_source_and_ios_engine_repos_test_suite")
 load(":starlark_hygiene_test.bzl", "starlark_hygiene_test_suite")
@@ -291,6 +292,9 @@ analysis_closure_shape_test_suite(name = "analysis_closure_shape_test")
 kernel_target_modular_test_suite(name = "kernel_target_modular_test")
 
 debug_modular_app_test_suite(name = "debug_modular_app_test")
+
+# The defines every compile carries from its SDK, which `FlutterVersion` reads (#854).
+sdk_defines_test_suite(name = "sdk_defines_test")
 
 stock_dev_files_test_suite(name = "stock_dev_files_test")
 

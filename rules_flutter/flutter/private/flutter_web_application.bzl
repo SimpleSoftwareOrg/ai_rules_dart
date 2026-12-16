@@ -40,6 +40,7 @@ load(
     "merge_dart_defines",
     "resolve_exec_dart_vm",
     "resolve_flutter_sdk_info",
+    "sdk_dart_defines",
 )
 load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
@@ -587,6 +588,7 @@ def _flutter_web_bundle_impl(ctx):
     # Merged once for all compile actions below (dart2wasm, dart2js).
     user_defines = merge_dart_defines(ctx)
     user_defines = user_defines + web_canvaskit_url_defines(user_defines, flutter_sdk_info.engine_revision, ctx.attr.use_local_canvaskit)
+    user_defines = user_defines + sdk_dart_defines(flutter_sdk_info)
 
     # The build mode drives the mode defines of every compile action below,
     # the same way the native kernel path switches on COMPILATION_MODE.
