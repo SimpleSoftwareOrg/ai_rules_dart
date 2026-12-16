@@ -90,7 +90,9 @@ flutter_pub_tag = tag_class(
             mandatory = True,
         ),
         "lock": attr.label(
-            doc = "The pubspec.lock file to parse.",
+            doc = "The pubspec.lock file to parse. In the root module it may not exist yet, or be empty: " +
+                  "then the hub has no packages, and a build that uses one fails naming the command that " +
+                  "writes the lock, `bazel run @rules_flutter//flutter:pub -- get`.",
             mandatory = True,
             allow_single_file = True,
         ),

@@ -202,6 +202,14 @@ Three attributes deserve a note:
 - `NOTICES` holds the project's own licence as stock's does: for an app, web app or test in a project's package whose `pubspec` is that package's `pubspec.yaml`, the project's `NOTICES` or `LICENSE` file (the tool's `LicenseCollector` looks for them in that order) is staged with the files the pubspec names.
 - The package config the bundle reads holds the packages of the project's lock that its regular dependencies reach (`@<hub>//packages:main`): the `flutter.pub` hub whose lock is in the target's package or the nearest enclosing one, or else the hub the first of `deps` from one comes from. Dev dependencies are left out unless `deps` reach them, so building an app fetches and analyses no dev-only package, and `NOTICES` holds no dev-only package's licence. `pub_packages` overrides it: `@<hub>//packages` is every package of the lock, as `pub get` writes the package config, for a `NOTICES` with the dev dependencies' licences too, as stock's. An app with no package from a hub gets the packages of `deps`; then a regular dependency the pubspec names that `deps` do not reach fails the build, naming the target and the package to add to `deps`.
 
+Bazel reads `pubspec.lock` and never writes it. If the project has none yet, write it with the toolchain the rules pin; no Flutter installation is needed (see [Regenerating pubspec.lock](#regenerating-pubspeclock)):
+
+```sh
+bazel run @rules_flutter//flutter:pub -- get
+```
+
+Until then the `flutter.pub` hub has no packages, and a build that uses one stops with that command.
+
 Build it, or run it with hot reload:
 
 ```sh
@@ -448,7 +456,7 @@ bazel run @rules_flutter//flutter:pub -- upgrade
 bazel run @rules_flutter//flutter:pub -- add qr
 ```
 
-Arguments pass through to `dart pub` unchanged, and the command runs at your workspace root, so the lock lands where `flutter.pub` reads it.
+Arguments pass through to `dart pub` unchanged, and the command runs at your workspace root, so the lock lands where `flutter.pub` reads it. The same command creates the first lock: a `flutter.pub` lock of the root module that does not exist yet, or is empty, reads as a lock without packages, so its hub is empty and a build that uses it fails, naming the lock and this command.
 
 The version of Flutter that resolves the lock matters, and a mismatch is easy to miss. Pub treats the running Dart and Flutter versions as constraints, so an older installation quietly picks older packages, and the lock it writes is still valid. For example, resolving `e2e/plugin_example` with Flutter 3.41.6 pins `meta 1.17.0`, while the pinned 3.44.1 toolchain pins `meta 1.18.0`. Nothing downstream can tell the difference.
 

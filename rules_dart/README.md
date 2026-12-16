@@ -361,6 +361,10 @@ pub.from_lock(
 use_repo(pub, "pub_deps")
 ```
 
+`bazel run @rules_dart//dart -- pub get` writes the lock. Until it exists (or
+while it is empty) the hub has no packages, and a build that uses one fails,
+naming the lock and that command.
+
 Each hosted package is downloaded into its own external repository for better
 caching and parallelism. Packages are available as `@pub_deps//:package_name`:
 

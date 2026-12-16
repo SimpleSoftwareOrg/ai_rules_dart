@@ -197,7 +197,7 @@ jobs:
   # `bazel test //...` in the `test` shards above (and the darwin-relevant
   # ones in `full.yaml` on macOS, each under its own Bazel server): every e2e/
   # folder a shard lists. Red-by-design workspaces run in
-  # `expected-failure` below: e2e/pub_lock_conflict, e2e/pub_lock_unpinned,
+  # `expected-failure` below: e2e/pub_lock_conflict, e2e/pub_lock_unpinned, e2e/pub_first_lock,
   # e2e/pub_package_unpinned, e2e/pub_spoke_blank_sha,
   # e2e/pub_spoke_malformed_sha, e2e/pub_git_unpinned_ref,
   # e2e/pub_scc_unpinned_member, e2e/layering_check,
@@ -1954,6 +1954,11 @@ jobs:
       - name: expected-failure / pub_lock_unpinned — expect a missing sha256 to fail resolution
         if: ${{ !cancelled() }}
         run: cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/pub_lock_unpinned
+      # A hub whose lock does not exist yet fails each build that uses it,
+      # naming the lock and `pub get`.
+      - name: expected-failure / pub_first_lock — expect a missing lock to name pub get
+        if: ${{ !cancelled() }}
+        run: cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/pub_first_lock
       # One runner run per remaining pub fetch path. Each red workspace below
       # instantiates a single fetch rule with unpinned coordinates through a
       # test extension, so the failure carries that fetch site's own message:
