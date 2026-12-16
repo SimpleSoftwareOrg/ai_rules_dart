@@ -107,10 +107,13 @@ def _author_settings_test_impl(ctx):
         flags = {
             "pod": {
                 "DEFINES_MODULE": ["YES"],
+                # SDWebImage's Mac Catalyst switches: nothing to map for an iOS build.
+                "DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER": ["NO"],
                 "GCC_C_LANGUAGE_STANDARD": ["c99"],
                 "GCC_PREPROCESSOR_DEFINITIONS": ["LIBRARY_NAME=\"lib\""],
                 "HEADER_SEARCH_PATHS": ["${PODS_TARGET_SRCROOT}/include", "${PODS_ROOT}/Other/inc", "${OBJECT_FILE_DIR_normal}/${NATIVE_ARCH_ACTUAL}"],
                 "OTHER_CFLAGS": ["-fno-autolink"],
+                "SUPPORTS_MACCATALYST": ["YES"],
                 "USER_HEADER_SEARCH_PATHS": ["$(PODS_TARGET_SRCROOT)"],
             },
             "target": {"GCC_PREPROCESSOR_DEFINITIONS": ["PERMISSION_CAMERA=1"]},

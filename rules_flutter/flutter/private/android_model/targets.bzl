@@ -618,6 +618,15 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
         )
 
     manifests = _paths(src["manifests"], local, info)
+    if not manifests and p["type"] != "application":
+        # A library may have no AndroidManifest.xml: AGP then takes an empty one, the namespace
+        # giving its package (a plugin with only code, such as zulip_plugin).
+        write_file(
+            name = name + "_empty_manifest",
+            out = name + "_empty_manifest/AndroidManifest.xml",
+            content = ['<manifest xmlns:android="http://schemas.android.com/apk/res/android" />', ""],
+        )
+        manifests = [":" + name + "_empty_manifest"]
     if not manifests:
         fail("android_model: project %s has no manifest in the model" % path)
     if p["type"] == "application":

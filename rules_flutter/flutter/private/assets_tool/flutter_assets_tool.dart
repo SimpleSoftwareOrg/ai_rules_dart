@@ -1139,8 +1139,22 @@ Future<void> _genL10n(Environment environment, ArgResults args) async {
       }),
     );
   }
-  await target.build(environment);
   final String project = environment.projectDir.path;
+  // The untranslated messages file is written without its directory being
+  // made; a stock project has `build/` from earlier builds, the staged project
+  // has nothing but its sources.
+  final String? untranslated = parseLocalizationsOptionsFromYAML(
+    file: environment.projectDir.childFile('l10n.yaml'),
+    logger: environment.logger,
+    fileSystem: fs,
+    defaultArbDir: fs.path.join('lib', 'l10n'),
+  ).untranslatedMessagesFile;
+  if (untranslated != null) {
+    fs.file(fs.path.join(project, untranslated)).parent.createSync(
+      recursive: true,
+    );
+  }
+  await target.build(environment);
   final record = jsonDecode(
     environment.buildDir
         .childFile('gen_l10n_inputs_and_outputs.json')
@@ -1154,12 +1168,6 @@ Future<void> _genL10n(Environment environment, ArgResults args) async {
   final List<String> expected = args.multiOption('output');
   // The record lists the untranslated messages file only when there are no
   // untranslated messages; the file is written either way.
-  final String? untranslated = parseLocalizationsOptionsFromYAML(
-    file: environment.projectDir.childFile('l10n.yaml'),
-    logger: environment.logger,
-    fileSystem: fs,
-    defaultArbDir: fs.path.join('lib', 'l10n'),
-  ).untranslatedMessagesFile;
   if (untranslated != null &&
       fs.isFileSync(fs.path.join(project, untranslated))) {
     written.add(fs.path.normalize(untranslated));
