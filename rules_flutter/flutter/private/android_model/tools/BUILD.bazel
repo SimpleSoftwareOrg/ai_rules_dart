@@ -8,6 +8,7 @@ exports_files([
     "Apk.java",
     "AppVersion.java",
     "Bundle.java",
+    "Crashlytics.java",
     "Dexing.java",
     "GradleAar.java",
     "HostPaths.java",

@@ -24,6 +24,7 @@ load(
     "rdf_app_version",
     "rdf_art_profile",
     "rdf_bundle",
+    "rdf_crashlytics_id",
     "rdf_dependency_report",
     "rdf_dex",
     "rdf_dex_archive",
@@ -47,7 +48,7 @@ load(
     "rdf_zip_part",
 )
 
-_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NoCompress.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java"]
+_TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "NoCompress.java", "PinCheck.java", "Release.java", "Resources.java", "Sign.java", "ToolArgs.java"]
 
 # ABIs the Dart side can build native code for (the AOT library of a profile or release build, FFI
 # libraries, code assets).
@@ -494,7 +495,7 @@ def _processors(name, model, v, hub, r):
             plugins.append(":" + plugin)
     return plugins
 
-def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_srcs = [], extra_deps = [], exclude = [], version = None, internal = False, tags = None):
+def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_srcs = [], extra_deps = [], exclude = [], version = None, extra_res = [], internal = False, tags = None):
     """One Android project variant: library, compile-time R class, manifest, compiled resources, dex.
 
     Args:
@@ -513,6 +514,7 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
       internal: whether the targets are an app's internal ones (see `_internal`).
       tags: optional Bazel tags applied to the project's generated targets.
       version: the app's `rdf_app_version` (the app project only).
+      extra_res: generated resource files, highest priority (the Crashlytics mapping file id).
     """
     t = {"tags": tags} if tags else {}
     r = _rules(internal)
@@ -569,6 +571,7 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
         lines += ["</resources>", ""]
         write_file(name = name + "_res_values", out = name + "_gen/res/values/gradleResValues.xml", content = lines, **t)
         res_srcs = res_srcs + [":" + name + "_res_values"]
+    res_srcs = res_srcs + extra_res
     rdf_res_compile(
         name = name + "_res",
         srcs = res_srcs,
@@ -1109,6 +1112,7 @@ def _rules(internal):
         rdf_app_version = rdf_app_version,
         rdf_art_profile = rdf_art_profile,
         rdf_bundle = rdf_bundle,
+        rdf_crashlytics_id = rdf_crashlytics_id,
         rdf_dependency_report = rdf_dependency_report,
         rdf_dex = rdf_dex,
         rdf_dex_archive = rdf_dex_archive,
@@ -1136,6 +1140,84 @@ def _rules(internal):
         rules = {k: _internal(r) for k, r in rules.items()}
         native_rules["filegroup"] = _internal(native.filegroup)
     return struct(native = struct(**native_rules), **rules)
+
+# What the Crashlytics Gradle plugin writes when no mapping file is uploaded (a debug build).
+_CRASHLYTICS_BLANK_ID = "00000000000000000000000000000000"
+
+# What the resources of a release carry until R8 has run (`PLACEHOLDER` of Crashlytics.java): as long as
+# an id, and not hexadecimal.
+_CRASHLYTICS_PLACEHOLDER = "RDF-CRASHLYTICS-MAPPING-FILE-ID!"
+
+def _crashlytics_values(mapping_file_id):
+    """The values file of the Crashlytics mapping file id, as the Crashlytics Gradle plugin writes it."""
+    return [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<resources xmlns:tools="http://schemas.android.com/tools">',
+        '<string name="com.google.firebase.crashlytics.mapping_file_id" tools:ignore="UnusedResources,TypographyDashes" translatable="false">%s</string>' % mapping_file_id,
+        "</resources>",
+        "",
+    ]
+
+def _crashlytics_patched(v):
+    """Whether the variant's Crashlytics mapping file id is the hash of its R8 mapping file."""
+    crashlytics = v.get("crashlytics")
+    return bool(crashlytics) and not v["debuggable"] and bool(crashlytics.get("mapping_file_upload")) and _minified(v)
+
+def _crashlytics_res(name, v, t, r):
+    """The values file of the Crashlytics mapping file id the app's resources compile.
+
+    The Crashlytics SDK reads the string resource `com.google.firebase.crashlytics.mapping_file_id`, and
+    Crashlytics finds a crash's mapping file by it. A variant that uploads no mapping file (by default
+    one that is not minified, a debug build), or has none, gets the plugin's blank id. A release gets a
+    placeholder here: R8 reads the resources, so the id of its mapping file cannot be among them; after
+    R8 the id, a hash of the mapping file, is written over the placeholder (`_crashlytics_patch`). Either
+    way the file is fixed, so a Kotlin edit compiles no resource.
+
+    Returns:
+      The resource files to add to the app project: none when the plugin is not applied.
+    """
+    if not v.get("crashlytics"):
+        return []
+    target = name + "_crashlytics_res"
+    r.write_file(
+        name = target,
+        out = "%s_gen/crashlytics/res/values/com_google_firebase_crashlytics_mappingfileid.xml" % name,
+        content = _crashlytics_values(_CRASHLYTICS_PLACEHOLDER if _crashlytics_patched(v) else _CRASHLYTICS_BLANK_ID),
+        **t
+    )
+    return [":" + target]
+
+def _crashlytics_id(name, v, mapping, hub, visibility, t, r):
+    """`name_crashlytics_id`: the values file with the id the app carries, for an upload of the mapping file."""
+    if not v.get("crashlytics"):
+        return
+    if _crashlytics_patched(v):
+        r.rdf_crashlytics_id(
+            name = name + "_crashlytics_id",
+            application_id = v["application_id"],
+            mapping = mapping,
+            out = "%s_gen/crashlytics_id/values/com_google_firebase_crashlytics_mappingfileid.xml" % name,
+            tool = hub + "tool_once",
+            visibility = visibility,
+            **t
+        )
+    else:
+        native.alias(name = name + "_crashlytics_id", actual = ":" + name + "_crashlytics_res", visibility = visibility, **t)
+
+def _crashlytics_patch(v, src, mapping, hub, t, r):
+    """A resource archive of a release with the id of `mapping` written over the placeholder."""
+    if not _crashlytics_patched(v):
+        return src
+    target = src.lstrip(":") + "_crashlytics"
+    r.rdf_crashlytics_id(
+        name = target,
+        application_id = v["application_id"],
+        mapping = mapping,
+        src = src,
+        tool = hub + "tool_once",
+        **t
+    )
+    return ":" + target
 
 def android_model_app(
         name,
@@ -1501,6 +1583,7 @@ def android_model_app(
         internal = True,
         tags = tags,
         version = version,
+        extra_res = _crashlytics_res(name, v, t, r),
     )
 
     packaging = v["packaging"]
@@ -1633,7 +1716,7 @@ def android_model_app(
                 aapt2 = hub + "aapt2",
                 **t
             )
-            res_of[o.suffix] = ":" + name + o.suffix + "_res"
+            res_of[o.suffix] = _crashlytics_patch(v, ":" + name + o.suffix + "_res", ":" + name + "_mapping", hub, t, r)
     else:
         # Dex, AGP's second step: one merge per scope (Maven libraries, plugin projects, the app).
         rdf_dex(
@@ -1699,6 +1782,8 @@ def android_model_app(
                 # A release build without shrinking: the resources optimized as AGP's optimizeResources does.
                 rdf_res_finish(name = name + o.suffix + "_res", src = ":" + name + o.suffix + "_res_linked", convert = False, aapt2 = hub + "aapt2", **t)
                 res_of[o.suffix] = ":" + name + o.suffix + "_res"
+
+    _crashlytics_id(name, v, ":" + name + "_mapping", hub, visibility, t, r)
 
     # Native libraries, per ABI: of the AARs, the plugin projects and the app, and the Dart side's
     # (the AOT library of a profile or release build as libapp.so, FFI libraries, code assets).
@@ -1909,6 +1994,7 @@ def android_model_app(
             **t
         )
         bundle_res = ":" + name + "_res_proto"
+    bundle_res = _crashlytics_patch(v, bundle_res, ":" + name + "_mapping", hub, t, r)
     bundle_metadata = {":" + name + "_app_metadata": "com.android.tools.build.gradle/app-metadata.properties"}
     if minified:
         bundle_metadata[":" + name + "_mapping"] = "com.android.tools.build.obfuscation/proguard.map"

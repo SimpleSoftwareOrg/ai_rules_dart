@@ -507,10 +507,40 @@ to the dex and its native libraries and assets to the APK; it cannot carry resou
 of `flutter build aar` (the pom, one AAR per plugin); a module with plugins needs the plugins'
 Android projects in the host's Gradle build.
 
+### Firebase Crashlytics
+
+An app whose Gradle file applies the Crashlytics Gradle plugin (`com.google.firebase.crashlytics`, 3.x,
+what `flutterfire configure` adds) pins and builds without running the plugin; pin again after adding
+it. The plugin writes one resource the app needs, the string
+`com.google.firebase.crashlytics.mapping_file_id`: the Crashlytics SDK reads it at start (and fails
+with `The Crashlytics build ID is missing` when it is absent and the resource
+`com.crashlytics.RequireBuildId` is not false), and Crashlytics finds a crash's mapping file by it. The
+build writes it into the app's resources, `values/com_google_firebase_crashlytics_mappingfileid.xml`:
+
+- A variant that uploads no mapping file (`mappingFileUploadEnabled`, by default on when the variant
+  is minified, so off in a debug build) gets the plugin's blank id, `00000000000000000000000000000000`:
+  one fixed file, so that a Kotlin edit compiles no resource.
+- A minified variant that uploads it (a release) gets 32 hex digits from a hash of the application
+  id and the mapping file R8 wrote, so the id changes exactly when the mapping does, whatever changed
+  it (sources, rules, manifests, resources, the R8 version). R8 reads the resources, so the id cannot
+  be among them: they carry a placeholder of the same length, and after R8 the build writes the id over
+  it in the resource table of the APK's and the bundle's resources. A Dart edit runs no R8 and keeps
+  the id (the plugin itself writes a random id on every build). A variant that is not minified has no
+  mapping file and gets the blank id.
+
+`//:app_release_crashlytics_id` is the values file and `//:app_release_mapping` the mapping file it
+names, for an upload outside the build: the plugin's upload tasks are not run. The pin records, per
+variant, whether the plugin would upload the mapping file and the native symbols; the symbol upload
+(`nativeSymbolUploadEnabled`) needs the build ids of the native libraries (`build_ids_*` resources),
+which the rules do not write: the pin fails on it.
+
 ### What a release build has that differs from the stock one
 
 - `META-INF/version-control-info.textproto` (the commit of the checkout) and
-  `kotlin-tooling-metadata.json` (a record of the Kotlin Gradle plugin) are not written.
+  `kotlin-tooling-metadata.json` (a record of the Kotlin Gradle plugin) are not written, nor, in an
+  app with Crashlytics, the string `com.google.firebase.crashlytics.version_control_info` its plugin
+  writes from the first. The Crashlytics mapping file id is a hash of the mapping file, not a random
+  id (see [Firebase Crashlytics](#firebase-crashlytics)).
 - A release APK has no dependency block in its APK Signing Block (id `0x504b4453`: the dependency
   report, compressed and encrypted with a key of Google Play, which AGP adds unless the Gradle file
   says `dependenciesInfo { includeInApk = false }`). The encryption draws a new key every time, so
@@ -599,6 +629,7 @@ class of that package and below counts.
 | kapt | `org.jetbrains.kotlin.gradle.internal.Kapt3GradleSubplugin` | built |
 | KSP | `com.google.devtools.ksp.gradle.KspGradleSubplugin`, `com.google.devtools.ksp.gradle.KspAATransformPlugin` | built |
 | google-services | `com.google.gms.googleservices.GoogleServicesPlugin` | built: the pin runs its task once and records the resource values it generates |
+| Firebase Crashlytics | `com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsPlugin` | built: the build writes the mapping file id resource it generates; the upload tasks are not run (see [Firebase Crashlytics](#firebase-crashlytics)) |
 | Kotlin build metrics | `org.jetbrains.kotlin.gradle.plugin.BuildMetricsPlugin` | ignored: reports build metrics |
 | android-junit5 | `de.mannodermaus.gradle.plugins.junit5.AndroidJUnitPlatformPlugin` | ignored: JUnit 5 for tests; the packaging excludes it adds are in the pin, as the variant has them |
 | ktlint-gradle | `org.jlleitschuh.gradle.ktlint.` | ignored: style checks |

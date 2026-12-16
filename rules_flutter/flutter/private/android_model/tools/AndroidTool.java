@@ -120,6 +120,7 @@ public final class AndroidTool {
         case "versiontext": return AppVersion.text(rest, err);
         case "rescompile": return Resources.rescompile(rest, err);
         case "symbols": Resources.symbols(rest); return 0;
+        case "crashlyticsid": return Crashlytics.id(rest, err);
         case "rjar": Resources.rjar(rest); return 0;
         case "pack": Apk.pack(rest); return 0;
         case "zip": Apk.zip(rest); return 0;
