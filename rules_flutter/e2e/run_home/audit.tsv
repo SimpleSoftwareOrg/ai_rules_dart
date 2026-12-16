@@ -137,6 +137,7 @@ e2e/drive_ios:drive_fail_test	red-twin flutter_drive_test whose driver exits 1; 
 @rules_flutter//flutter/private/android_model/testing:gradle_plugins_test	Java unit test of the Gradle plugin list (pure JDK); only reads the model.init.gradle runfile; starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:host_paths_test	Java unit test of a path function (pure JDK); starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:install_test	Java unit test of the install tool; runs a fake adb shell script it writes, with the device files and every other file under TEST_TMPDIR only; no adb, no device, no network
+@rules_flutter//flutter/private/android_model/testing:native_api_test	Java unit test of the native library API level reader (pure JDK); starts no program and writes small ELF files into a temp directory only; no CLI spawn, no network
 @rules_flutter//flutter/private/android_model/testing:no_compress_test	Java unit test of the zip store list (pure JDK); starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:page_size_test	Java unit test of the 16 KB page check (pure JDK); starts no program and writes made-up ELF files and a zip under a temporary directory only
 @rules_flutter//flutter/private/android_model/testing:pin_check_test	Java unit test of the stale-pin check (pure JDK); starts no program and writes files under TEST_TMPDIR only
