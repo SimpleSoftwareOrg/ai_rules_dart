@@ -2,6 +2,7 @@ load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 
 # buildifier: disable=bzl-visibility - e2e worker test wraps disk_test_runner as a build_runner_tool.
 load("@rules_dart//dart/build_runner/private:build_runner.bzl", "build_runner_tool")
+load(":runner_launcher.bzl", "runner_launcher")
 
 exports_files(["own_analysis/pubspec.lock"])
 
@@ -43,21 +44,29 @@ dart_binary(
 )
 
 [
+    runner_launcher(
+        name = "%s_runner" % hub,
+        target = "@%s//build_runner:runner" % hub,
+    )
+    for hub in ("pub_deps", "own_analysis", "br_2_15_1")
+]
+
+[
     dart_test(
         name = name,
         size = "medium",
         srcs = ["harness.dart"],
         data = [
+            ":%s_runner" % hub,
             "@%s//:json_annotation" % hub,
             "@%s//:package_graph.json" % hub,
-            "@%s//build_runner:runner" % hub,
             "@%s//build_runner:sdk_summary" % hub,
         ],
         env = {
             "ANALYSIS": analysis,
             "JSON_ANNOTATION": "$(rlocationpaths @%s//:json_annotation)" % hub,
             "PACKAGE_GRAPH": "$(rlocationpath @%s//:package_graph.json)" % hub,
-            "RUNNER": "$(rlocationpath @%s//build_runner:runner)" % hub,
+            "RUNNER": "$(rlocationpath :%s_runner)" % hub,
             "SDK_SUMMARY": "$(rlocationpath @%s//build_runner:sdk_summary)" % hub,
         },
         main = main,
@@ -81,10 +90,10 @@ dart_test(
     data = [
         ":disk_test_runner",
         ":disk_test_runner_own_analysis",
+        ":pub_deps_runner",
         "@pub_deps//:envied",
         "@pub_deps//:json_annotation",
         "@pub_deps//:package_graph.json",
-        "@pub_deps//build_runner:runner",
         "@pub_deps//build_runner:sdk_summary",
     ],
     env = {
@@ -93,7 +102,7 @@ dart_test(
         "ENVIED": "$(rlocationpaths @pub_deps//:envied)",
         "JSON_ANNOTATION": "$(rlocationpaths @pub_deps//:json_annotation)",
         "PACKAGE_GRAPH": "$(rlocationpath @pub_deps//:package_graph.json)",
-        "RUNNER": "$(rlocationpath @pub_deps//build_runner:runner)",
+        "RUNNER": "$(rlocationpath :pub_deps_runner)",
         "SDK_SUMMARY": "$(rlocationpath @pub_deps//build_runner:sdk_summary)",
     },
     main = "package_on_disk_test.dart",

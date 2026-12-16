@@ -17,8 +17,8 @@ The last one is about the locks whose targets share what the analyzer computed.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
-load("//dart:providers.bzl", "DartInfo")
-load("//dart/build_runner/private:build_runner.bzl", "PackageDepsInfo", "build_runner_excluded", "build_runner_version_error", "package_deps_aspect")
+load("//dart:providers.bzl", "DartCompileInfo", "DartInfo")
+load("//dart/build_runner/private:build_runner.bzl", "PackageDepsInfo", "build_runner_binary_attrs", "build_runner_excluded", "build_runner_version_error", "package_deps_aspect")
 load("//dart/build_runner/private:versions.bzl", "compat_for_build_runner", "shares_analysis")
 load("//dart/internal:utils.bzl", "dart_package_identity")
 load("//dart/private:dart_info.bzl", "dart_info", "dart_info_no_package")
@@ -242,6 +242,58 @@ def _default_srcs_test_impl(ctx):
 
 _default_srcs_test = analysistest.make(_default_srcs_test_impl)
 
+def _runner_aot_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, "aot-snapshot", target[DartCompileInfo].compile_mode)
+    asserts.equals(env, "runner_aot.aot", target[DartCompileInfo].executable.basename)
+    default_exe = target[DefaultInfo].files_to_run.executable
+    asserts.true(
+        env,
+        default_exe.basename.endswith(".sh") or default_exe.basename.endswith(".bat"),
+        "DefaultInfo.executable must be the snapshot launcher, got %s" % default_exe.basename,
+    )
+    mnemonics = [a.mnemonic for a in analysistest.target_actions(env)]
+    asserts.false(
+        env,
+        "DartLinkCheck" in mnemonics,
+        "AOT build_runner runner must set link_modules = False (no DartLinkCheck): %s" % mnemonics,
+    )
+    return analysistest.end(env)
+
+_runner_aot_test = analysistest.make(_runner_aot_test_impl)
+
+def _runner_jit_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, "kernel", target[DartCompileInfo].compile_mode)
+    asserts.equals(env, "runner.dill", target[DartCompileInfo].executable.basename)
+    default_exe = target[DefaultInfo].files_to_run.executable
+    asserts.false(
+        env,
+        default_exe.basename.endswith(".dill"),
+        "DefaultInfo.executable must be the native launcher, got %s" % default_exe.basename,
+    )
+    return analysistest.end(env)
+
+_runner_jit_test = analysistest.make(_runner_jit_test_impl)
+
+def _runner_binary_attrs_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(
+        env,
+        dict(compile_mode = "kernel", link_modules = True, launcher = True),
+        build_runner_binary_attrs(),
+    )
+    asserts.equals(
+        env,
+        dict(compile_mode = "aot-snapshot", link_modules = False, launcher = False),
+        build_runner_binary_attrs(True),
+    )
+    return unittest.end(env)
+
+_runner_binary_attrs_test = unittest.make(_runner_binary_attrs_test_impl)
+
 def build_runner_config_test_suite(name):
     """What a `dart_build_runner` action is given, and which runner a lock gets.
 
@@ -255,6 +307,9 @@ def build_runner_config_test_suite(name):
         tags = ["manual"],
     )
     _one_summary_test(name = name + "_one_summary", target_under_test = ":" + name + "_collect", size = "small")
+    _runner_aot_test(name = name + "_runner_aot", target_under_test = _FIXTURE + ":runner_aot", size = "small")
+    _runner_jit_test(name = name + "_runner_jit", target_under_test = _FIXTURE + ":runner", size = "small")
+    _runner_binary_attrs_test(name = name + "_runner_binary_attrs", size = "small")
     _package_deps(name + "_package_deps")
     _shares_analysis_test(name = name + "_shares_analysis", size = "small")
     _compat_for_build_runner_test(name = name + "_compat_for_build_runner", size = "small")
@@ -268,6 +323,9 @@ def build_runner_config_test_suite(name):
             ":" + name + s
             for s in (
                 "_one_summary",
+                "_runner_aot",
+                "_runner_jit",
+                "_runner_binary_attrs",
                 "_package_deps",
                 "_shares_analysis",
                 "_compat_for_build_runner",

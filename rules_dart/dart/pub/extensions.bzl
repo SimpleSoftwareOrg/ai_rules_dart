@@ -107,6 +107,13 @@ _from_lock = tag_class(
             allow_single_file = True,
             default = None,
         ),
+        "build_runner_aot": attr.bool(
+            doc = "Whether this hub's `dart_build_runner` runner compiles ahead of time " +
+                  "(`aot-snapshot`, `True`) instead of as a JIT kernel (`False`, default). " +
+                  "Enable for lower worker memory use when no builder in the lock requires " +
+                  "`dart:mirrors`, which an AOT runner cannot load.",
+            default = False,
+        ),
     } | HOOK_TAG_ATTRS,
 )
 
@@ -164,6 +171,7 @@ def _resolve_state():
         # the message of a hub target that fails when used (`sdk` packages).
         "path_packages": {},
         "unavailable": {},
+        "build_runner_aot": {},
     }
 
 def _resolve_hub_scope(state, lock_tag):
@@ -173,6 +181,7 @@ def _resolve_hub_scope(state, lock_tag):
     if hub_name in state["isolated_hubs"] and state["isolated_hubs"][hub_name] != isolated:
         return hub_name, isolated, "Hub \"%s\" is declared both isolated and non-isolated." % hub_name
     state["isolated_hubs"][hub_name] = isolated
+    state["build_runner_aot"][hub_name] = state["build_runner_aot"].get(hub_name, False) or getattr(lock_tag, "build_runner_aot", False)
     state["hub_packages"].setdefault(hub_name, {})
     if isolated:
         state["isolated_hub_packages"].setdefault(hub_name, {})
@@ -584,6 +593,7 @@ def resolve_pub_packages(package_tags, lock_tags):
         warnings = state["warnings"],
         path_packages = state["path_packages"],
         unavailable = state["unavailable"],
+        build_runner_aot = state["build_runner_aot"],
     )
 
 def _path_source_conflict(state, explicit):
@@ -683,6 +693,7 @@ def _pub_collect_tags(ctx):
                 lock = lock_tag.lock,
                 on_version_conflict = lock_tag.on_version_conflict,
                 isolated = lock_tag.isolated,
+                build_runner_aot = lock_tag.build_runner_aot,
                 package_files = lock_tag.package_files,
                 workspace_members = lock_tag.workspace_members,
                 hook_data = lock_tag.hook_data,

@@ -17,6 +17,14 @@ dart_binary(
     tags = ["manual"],
 )
 
+dart_binary(
+    name = "runner_aot",
+    compile_mode = "aot-snapshot",
+    link_modules = False,
+    main = "runner/main.dart",
+    tags = ["manual"],
+)
+
 build_runner_sdk_summary(
     name = "sdk_summary",
     runner = ":runner",

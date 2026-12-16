@@ -175,3 +175,22 @@ commands:
     expect:
       output_contains:
         - "Updated lib/root_model.g.dart"
+  - name: default_runner_is_jit_kernel
+    run: bazel aquery --output=text @pub_deps//build_runner:runner
+    expect:
+      output_contains:
+        - "runner.dill"
+  - name: aot_runner_opt_in_aquery
+    run: bazel aquery --output=text @own_analysis//build_runner:runner
+    replace_in_files:
+      MODULE.bazel:
+        - find: '    name = "own_analysis",'
+          replace: "    name = \"own_analysis\",\n    build_runner_aot = True,"
+    expect:
+      output_contains:
+        - "runner.aot"
+      output_not_contains:
+        - "DartLinkCheck"
+  - name: aot_runner_opt_in_worker_test
+    run: bazel test --test_output=errors //worker:kept_state_own_analysis_test
+    min_tests_executed: 1

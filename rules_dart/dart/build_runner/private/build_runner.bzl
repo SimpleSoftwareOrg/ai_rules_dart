@@ -259,7 +259,32 @@ _RUNNER_DEPS = [
     "yaml",
 ]
 
-def build_runner_targets(name, hub, version, builder_packages, holding_packages = []):
+def build_runner_binary_attrs(aot = False):
+    """Returns the `_dart_binary` compilation attributes for the hub's runner.
+
+    Args:
+      aot: Whether to compile the runner ahead of time (`True`) or as a JIT
+        kernel (`False`, default, supporting builders that use `dart:mirrors`).
+
+    Returns:
+      Dict of `compile_mode`, `link_modules`, and `launcher` attributes.
+    """
+    if aot:
+        return dict(
+            compile_mode = "aot-snapshot",
+            # Linking modules refuses any reachable `dart:mirrors` (such as
+            # `package:matcher`, pulled in by `build_runner`'s own tests in the
+            # lock); a whole-program AOT compile shakes out unreachable mirror code.
+            link_modules = False,
+            launcher = False,
+        )
+    return dict(
+        compile_mode = "kernel",
+        link_modules = True,
+        launcher = True,
+    )
+
+def build_runner_targets(name, hub, version, builder_packages, holding_packages = [], aot = False):
     """The targets of a hub's `build_runner` package, written by the hub.
 
     Args:
@@ -276,6 +301,9 @@ def build_runner_targets(name, hub, version, builder_packages, holding_packages 
       holding_packages: Optional list of `"<name> <version>"` strings for
         packages in the lock that depend on `build_runner`, `build`, or
         `analyzer`.
+      aot: Whether to compile `:runner` ahead of time (`aot-snapshot`, `True`)
+        instead of as a JIT `kernel` (`False`, default). Only enable when no
+        builder in the lock requires `dart:mirrors`.
     """
     err = build_runner_version_error(hub, version, holding_packages = holding_packages)
     if err:
@@ -340,10 +368,9 @@ def build_runner_targets(name, hub, version, builder_packages, holding_packages 
         # A builder's dependency may ship a build hook (drift_dev's sqlite3):
         # code generation never loads native code.
         code_assets_from_deps = False,
-        compile_mode = "kernel",
-        launcher = True,
         visibility = ["//visibility:public"],
         deps = [":runner_lib"] + ["//:" + p for p in sorted(builder_packages.keys())],
+        **build_runner_binary_attrs(aot)
     )
     build_runner_sdk_summary(
         name = "sdk_summary",

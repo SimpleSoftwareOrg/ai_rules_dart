@@ -72,7 +72,7 @@ def _runner_sources(package_graph, build_runner_version):
         "build_runner/lib/compat.dart": _RUNNER_COMPAT[compat],
     }
 
-def pub_lock_hub_build_runner_content(hub_name, build_runner_version, builder_packages, holding_packages = []):
+def pub_lock_hub_build_runner_content(hub_name, build_runner_version, builder_packages, holding_packages = [], build_runner_aot = False):
     """The hub's `build_runner/BUILD.bazel`, as a string.
 
     Args:
@@ -83,6 +83,8 @@ def pub_lock_hub_build_runner_content(hub_name, build_runner_version, builder_pa
       holding_packages: Optional list of `"<name> <version>"` strings for
         packages in the lock that depend on `build_runner`, `build`, or
         `analyzer`.
+      build_runner_aot: Whether the runner compiles ahead of time (`True`) or
+        as a JIT kernel (`False`, default).
 
     Returns:
       BUILD.bazel content as a string.
@@ -92,6 +94,7 @@ def pub_lock_hub_build_runner_content(hub_name, build_runner_version, builder_pa
     if holding_packages:
         holding_lines = ["        {},".format(json.encode(entry)) for entry in holding_packages]
         holding_attr = "    holding_packages = [\n" + "\n".join(holding_lines) + "\n    ],\n"
+    aot_line = "    aot = True,\n" if build_runner_aot else ""
     return """\
 load("@rules_dart//dart/build_runner/private:build_runner.bzl", "build_runner_targets")
 
@@ -102,11 +105,11 @@ build_runner_targets(
     name = "build_runner",
     hub = "{hub}",
     version = "{version}",
-    builder_packages = {{
+{aot_line}    builder_packages = {{
 {lines}
     }},
 {holding})
-""".format(hub = hub_name, version = build_runner_version, lines = "\n".join(lines), holding = holding_attr)
+""".format(hub = hub_name, version = build_runner_version, aot_line = aot_line, lines = "\n".join(lines), holding = holding_attr)
 
 _UNAVAILABLE_BZL = str(Label("//dart/pub/private:pub_unavailable.bzl"))
 
@@ -208,6 +211,7 @@ exports_files(
             ctx.attr.build_runner_version,
             ctx.attr.builder_packages,
             build_runner_holding_packages(ctx.attr.package_graph),
+            ctx.attr.build_runner_aot,
         ))
         for path, label in _runner_sources(ctx.attr.package_graph, ctx.attr.build_runner_version).items():
             # A copy, not a symlink: a repository that links to files outside
@@ -254,6 +258,11 @@ pub_lock_hub = repository_rule(
             doc = "Package name to the label of its `build.yaml` file group, for every package of the lock " +
                   "that may define builders. The hub's runner is compiled with them.",
             default = {},
+        ),
+        "build_runner_aot": attr.bool(
+            doc = "Whether this hub's `build_runner` runner compiles ahead of time (`aot-snapshot`, " +
+                  "`True`) rather than as a JIT kernel (`False`, default).",
+            default = False,
         ),
         "scc_targets": attr.string_dict(
             doc = "Package name to merged repository target, for packages merged over a dependency cycle. " +

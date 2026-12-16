@@ -61,6 +61,7 @@
 @rules_dart//dart/pub:extensions.bzl plan_scope_sccs param spoke_prefix mandatory
 @rules_dart//dart/pub:extensions.bzl pub module_extension
 @rules_dart//dart/pub:extensions.bzl pub tag from_lock
+@rules_dart//dart/pub:extensions.bzl pub tag from_lock attr build_runner_aot BOOLEAN default=False
 @rules_dart//dart/pub:extensions.bzl pub tag from_lock attr hook_data LABEL_STRING_DICT default={}
 @rules_dart//dart/pub:extensions.bzl pub tag from_lock attr hook_network STRING_LIST default=[]
 @rules_dart//dart/pub:extensions.bzl pub tag from_lock attr isolated BOOLEAN default=False

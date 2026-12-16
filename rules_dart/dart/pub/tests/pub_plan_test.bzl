@@ -519,6 +519,70 @@ def _two_hub_build_runner_test_impl(ctx):
     )
     return unittest.end(env)
 
+def _build_runner_aot_test_impl(ctx):
+    env = unittest.begin(ctx)
+    default_content = pub_lock_hub_build_runner_content(
+        "pub_deps",
+        "2.17.1",
+        {"json_serializable": "@r//:build_yaml"},
+    )
+    asserts.false(env, "aot = True" in default_content, "default JIT hub omits aot = True:\n%s" % default_content)
+    aot_content = pub_lock_hub_build_runner_content(
+        "pub_deps",
+        "2.17.1",
+        {"json_serializable": "@r//:build_yaml"},
+        build_runner_aot = True,
+    )
+    asserts.true(env, "    aot = True,\n" in aot_content, "AOT opt-in emits aot = True:\n%s" % aot_content)
+
+    plans = {
+        name: {"deps": v[2], "sdk": "^3.0.0", "archive_url": "https://pub.dev/api/archives/%s.tar.gz" % name}
+        for name, v in _GRAPH.items()
+    }
+    packages = {name: _lock_entry(v[0], v[1]) for name, v in _GRAPH.items()}
+
+    default_res = resolve_pub_packages([], [struct(
+        name = "pub_deps",
+        lock = "//:pubspec.lock",
+        packages = packages,
+        on_version_conflict = "error",
+        isolated = False,
+        build_runner_aot = False,
+    )])
+    default_specs = pub_repo_specs(default_res, [plans], {})
+    asserts.false(
+        env,
+        "build_runner_aot" in default_specs["pub_deps"].attrs,
+        "default JIT hub omits build_runner_aot attr: %s" % default_specs["pub_deps"].attrs,
+    )
+
+    aot_res = resolve_pub_packages([], [
+        struct(
+            name = "pub_deps",
+            lock = "//:a.lock",
+            packages = packages,
+            on_version_conflict = "error",
+            isolated = False,
+            build_runner_aot = False,
+        ),
+        struct(
+            name = "pub_deps",
+            lock = "//:b.lock",
+            packages = packages,
+            on_version_conflict = "error",
+            isolated = False,
+            build_runner_aot = True,
+        ),
+    ])
+    aot_specs = pub_repo_specs(aot_res, [plans], {})
+    asserts.equals(
+        env,
+        True,
+        aot_specs["pub_deps"].attrs.get("build_runner_aot"),
+        "shared hub with any build_runner_aot = True resolves to True",
+    )
+    return unittest.end(env)
+
 _plan_from_listing_test = unittest.make(_plan_from_listing_test_impl)
 _hash_mismatch_test = unittest.make(_hash_mismatch_test_impl)
 _no_hash_test = unittest.make(_no_hash_test_impl)
@@ -534,6 +598,7 @@ _hub_graph_test = unittest.make(_hub_graph_test_impl)
 _builder_packages_test = unittest.make(_builder_packages_test_impl)
 _build_runner_holding_packages_test = unittest.make(_build_runner_holding_packages_test_impl)
 _two_hub_build_runner_test = unittest.make(_two_hub_build_runner_test_impl)
+_build_runner_aot_test = unittest.make(_build_runner_aot_test_impl)
 
 def pub_plan_test_suite(name):
     small_unittest_suite(
@@ -553,4 +618,5 @@ def pub_plan_test_suite(name):
         _builder_packages_test,
         _build_runner_holding_packages_test,
         _two_hub_build_runner_test,
+        _build_runner_aot_test,
     )
