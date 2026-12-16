@@ -263,38 +263,130 @@ rdf_global_synthetics = rule(
 
 def _rdf_l8_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".zip")
-    args = _tool_args(ctx, "l8")
+    boot_libs = [f for f in ctx.files.libraries if f != ctx.file.android_jar]
+    boot = [ctx.file.android_jar] + boot_libs
+
+    if not ctx.files.app_dex:
+        args = _tool_args(ctx, "l8")
+        if not ctx.attr.debuggable:
+            args.add("--release")
+        if ctx.attr.store:
+            args.add("--store")
+        args.add("--min-api", ctx.attr.min_sdk)
+        args.add("--lib", ctx.file.android_jar)
+        args.add("--desugared-lib-config", ctx.file.desugared_lib_config)
+        args.add_all(boot_libs, before_each = "--lib")
+        extra = list(ctx.files.libraries)
+        outputs = [out]
+        groups = {}
+        if ctx.file.mapping:
+            # With the app's mapping file L8 adds its own part: the whole is what retraces the app.
+            mapping = ctx.actions.declare_file(ctx.label.name + "/mapping.txt")
+            args.add("--mapping", ctx.file.mapping)
+            args.add("--out-mapping", mapping)
+            extra.append(ctx.file.mapping)
+            outputs.append(mapping)
+            groups["mapping"] = depset([mapping])
+        if ctx.file.profile:
+            # The baseline profile's rules for the desugared library, rewritten as R8 rewrites the app's.
+            profile = ctx.actions.declare_file(ctx.label.name + "_baseline-prof.txt")
+            args.add("--profile", ctx.file.profile)
+            args.add("--out-profile", profile)
+            extra.append(ctx.file.profile)
+            outputs.append(profile)
+            groups["profile"] = depset([profile])
+        args.add("--output", out)
+        args.add_all(ctx.files.jars)
+        _tool(ctx, args, ctx.files.jars + extra + [ctx.file.android_jar, ctx.file.desugared_lib_config], outputs, "RdfL8", "L8 %{label}")
+        return [DefaultInfo(files = depset([out])), OutputGroupInfo(**groups)]
+
+    # Shrinking: split into desugar (independent of app code), trace (app dex + mapping id), L8
+    # (independent of app_dex and full mapping), and mapping concatenation.
+    desugared_jar = ctx.actions.declare_file(ctx.label.name + "/desugared.jar")
+    desugar_args = _tool_args(ctx, "l8desugar")
     if not ctx.attr.debuggable:
-        args.add("--release")
-    if ctx.attr.store:
-        args.add("--store")
-    args.add("--min-api", ctx.attr.min_sdk)
-    args.add("--lib", ctx.file.android_jar)
-    args.add("--desugared-lib-config", ctx.file.desugared_lib_config)
-    args.add_all([f for f in ctx.files.libraries if f != ctx.file.android_jar], before_each = "--lib")
-    args.add_all(ctx.files.app_dex, before_each = "--app-dex")
-    extra = ctx.files.libraries + ctx.files.app_dex
-    outputs = [out]
-    groups = {}
+        desugar_args.add("--release")
+    desugar_args.add("--min-api", ctx.attr.min_sdk)
+    desugar_args.add("--lib", ctx.file.android_jar)
+    desugar_args.add("--desugared-lib-config", ctx.file.desugared_lib_config)
+    desugar_args.add_all(boot_libs, before_each = "--lib")
+    desugar_args.add("--output", desugared_jar)
+    desugar_args.add_all(ctx.files.jars)
+    _tool(
+        ctx,
+        desugar_args,
+        ctx.files.jars + boot + [ctx.file.desugared_lib_config],
+        [desugared_jar],
+        "RdfL8Desugar",
+        "Desugaring core library %{label}",
+    )
+
+    keep_rules = ctx.actions.declare_file(ctx.label.name + "/keep_rules.txt")
+    map_id = ctx.actions.declare_file(ctx.label.name + "/map_id.txt")
+    trace_args = _tool_args(ctx, "l8trace")
+    trace_args.add("--desugared-jar", desugared_jar)
+    trace_args.add_all(boot, before_each = "--lib")
+    trace_args.add_all(ctx.files.app_dex, before_each = "--app-dex")
+    trace_inputs = [desugared_jar] + boot + ctx.files.app_dex
     if ctx.file.mapping:
-        # With the app's mapping file L8 adds its own part: the whole is what retraces the app.
-        mapping = ctx.actions.declare_file(ctx.label.name + "/mapping.txt")
-        args.add("--mapping", ctx.file.mapping)
-        args.add("--out-mapping", mapping)
-        extra.append(ctx.file.mapping)
-        outputs.append(mapping)
-        groups["mapping"] = depset([mapping])
+        trace_args.add("--mapping", ctx.file.mapping)
+        trace_inputs.append(ctx.file.mapping)
+    trace_args.add("--out-keep-rules", keep_rules)
+    trace_args.add("--out-map-id", map_id)
+    _tool(
+        ctx,
+        trace_args,
+        trace_inputs,
+        [keep_rules, map_id],
+        "RdfL8Trace",
+        "Tracing core library references %{label}",
+    )
+
+    l8_args = _tool_args(ctx, "l8")
+    if not ctx.attr.debuggable:
+        l8_args.add("--release")
+    if ctx.attr.store:
+        l8_args.add("--store")
+    l8_args.add("--min-api", ctx.attr.min_sdk)
+    l8_args.add("--lib", ctx.file.android_jar)
+    l8_args.add("--desugared-lib-config", ctx.file.desugared_lib_config)
+    l8_args.add_all(boot_libs, before_each = "--lib")
+    l8_args.add("--desugared-jar", desugared_jar)
+    l8_args.add("--keep-rules", keep_rules)
+    l8_args.add("--map-id", map_id)
+    l8_inputs = ctx.files.jars + boot + [ctx.file.desugared_lib_config, desugared_jar, keep_rules, map_id]
+    l8_outputs = [out]
+    groups = {}
+    l8_mapping = None
+    if ctx.file.mapping:
+        l8_mapping = ctx.actions.declare_file(ctx.label.name + "/l8_mapping.txt")
+        l8_args.add("--out-mapping", l8_mapping)
+        l8_outputs.append(l8_mapping)
     if ctx.file.profile:
         # The baseline profile's rules for the desugared library, rewritten as R8 rewrites the app's.
         profile = ctx.actions.declare_file(ctx.label.name + "_baseline-prof.txt")
-        args.add("--profile", ctx.file.profile)
-        args.add("--out-profile", profile)
-        extra.append(ctx.file.profile)
-        outputs.append(profile)
+        l8_args.add("--profile", ctx.file.profile)
+        l8_args.add("--out-profile", profile)
+        l8_inputs.append(ctx.file.profile)
+        l8_outputs.append(profile)
         groups["profile"] = depset([profile])
-    args.add("--output", out)
-    args.add_all(ctx.files.jars)
-    _tool(ctx, args, ctx.files.jars + extra + [ctx.file.android_jar, ctx.file.desugared_lib_config], outputs, "RdfL8", "L8 %{label}")
+    l8_args.add("--output", out)
+    l8_args.add_all(ctx.files.jars)
+    _tool(ctx, l8_args, l8_inputs, l8_outputs, "RdfL8", "L8 %{label}")
+
+    if ctx.file.mapping:
+        # With the app's mapping file L8 adds its own part: the whole is what retraces the app.
+        mapping = ctx.actions.declare_file(ctx.label.name + "/mapping.txt")
+        ctx.actions.run_shell(
+            inputs = [ctx.file.mapping, l8_mapping],
+            outputs = [mapping],
+            command = 'cat "$1" "$2" > "$3"',
+            arguments = [ctx.file.mapping.path, l8_mapping.path, mapping.path],
+            mnemonic = "RdfL8Mapping",
+            toolchain = None,
+            progress_message = "Joining mapping %{label}",
+        )
+        groups["mapping"] = depset([mapping])
     return [DefaultInfo(files = depset([out])), OutputGroupInfo(**groups)]
 
 rdf_l8 = rule(

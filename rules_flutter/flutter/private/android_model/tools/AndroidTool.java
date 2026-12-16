@@ -115,6 +115,8 @@ public final class AndroidTool {
         case "dex": Dexing.dex(rest, err); return 0;
         case "dexmerge": Dexing.merge(rest, err); return 0;
         case "globals-dex": Dexing.globalsDex(rest, err); return 0;
+        case "l8desugar": Dexing.l8Desugar(rest, err); return 0;
+        case "l8trace": Dexing.l8Trace(rest, err); return 0;
         case "l8": Dexing.l8(rest, err); return 0;
         case "r8": return Release.r8(rest, err);
         case "artprofile": return Release.artProfile(rest, err);

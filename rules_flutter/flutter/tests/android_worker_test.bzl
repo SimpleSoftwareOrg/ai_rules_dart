@@ -93,6 +93,80 @@ def _gradle_aar_requirements_test_impl(ctx):
 
 _gradle_aar_requirements_test = unittest.make(_gradle_aar_requirements_test_impl)
 
+def _action_by_mnemonic(env, actions, mnemonic):
+    matches = [a for a in actions if a.mnemonic == mnemonic]
+    asserts.equals(env, 1, len(matches), "expected 1 action %s, got %d (%s)" % (mnemonic, len(matches), [a.mnemonic for a in actions]))
+    return matches[0] if matches else None
+
+def _l8_split_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    actions = analysistest.target_actions(env)
+
+    desugar = _action_by_mnemonic(env, actions, "RdfL8Desugar")
+    trace = _action_by_mnemonic(env, actions, "RdfL8Trace")
+    l8 = _action_by_mnemonic(env, actions, "RdfL8")
+    mapping_cat = _action_by_mnemonic(env, actions, "RdfL8Mapping")
+
+    if desugar and trace and l8 and mapping_cat:
+        asserts.true(
+            env,
+            any(["cat " in arg for arg in mapping_cat.argv]),
+            "RdfL8Mapping must run shell concatenation: %s" % mapping_cat.argv,
+        )
+
+        desugar_in = [f.short_path for f in desugar.inputs.to_list()]
+        asserts.true(env, any([p.endswith("_desugar_lib.jar") for p in desugar_in]), "RdfL8Desugar needs jars: %s" % desugar_in)
+        asserts.true(env, any([p.endswith("_opt.jar") for p in desugar_in]), "RdfL8Desugar needs libraries: %s" % desugar_in)
+        asserts.true(env, any([p.endswith(".jar") and not p.endswith("_desugar_lib.jar") and not p.endswith("_opt.jar") for p in desugar_in]), "RdfL8Desugar needs android.jar: %s" % desugar_in)
+        asserts.true(env, any([p.endswith(".xml") for p in desugar_in]), "RdfL8Desugar needs desugared_lib_config: %s" % desugar_in)
+        asserts.false(env, any([p.endswith("_stub_r8.zip") for p in desugar_in]), "RdfL8Desugar must not depend on app_dex: %s" % desugar_in)
+        asserts.false(env, any([p.endswith("/mapping.txt") for p in desugar_in]), "RdfL8Desugar must not depend on mapping: %s" % desugar_in)
+        asserts.false(env, any([p.endswith("merged-baseline-prof.txt") for p in desugar_in]), "RdfL8Desugar must not depend on profile: %s" % desugar_in)
+        asserts.true(env, any([f.short_path.endswith("/desugared.jar") for f in desugar.outputs.to_list()]), "RdfL8Desugar must produce desugared.jar")
+
+        trace_in = [f.short_path for f in trace.inputs.to_list()]
+        asserts.true(env, any([p.endswith("/desugared.jar") for p in trace_in]), "RdfL8Trace needs desugared.jar: %s" % trace_in)
+        asserts.true(env, any([p.endswith("_stub_r8.zip") for p in trace_in]), "RdfL8Trace needs app_dex: %s" % trace_in)
+        asserts.true(env, any([p.endswith("_stub_r8/mapping.txt") for p in trace_in]), "RdfL8Trace needs R8 mapping: %s" % trace_in)
+        asserts.false(env, any([p.endswith("merged-baseline-prof.txt") for p in trace_in]), "RdfL8Trace must not depend on profile: %s" % trace_in)
+        trace_out = [f.short_path for f in trace.outputs.to_list()]
+        asserts.true(env, any([p.endswith("/keep_rules.txt") for p in trace_out]), "RdfL8Trace must produce keep_rules.txt: %s" % trace_out)
+        asserts.true(env, any([p.endswith("/map_id.txt") for p in trace_out]), "RdfL8Trace must produce map_id.txt: %s" % trace_out)
+
+        l8_in = [f.short_path for f in l8.inputs.to_list()]
+        asserts.true(env, any([p.endswith("_desugar_lib.jar") for p in l8_in]), "RdfL8 needs jars: %s" % l8_in)
+        asserts.true(env, any([p.endswith("/desugared.jar") for p in l8_in]), "RdfL8 needs desugared.jar: %s" % l8_in)
+        asserts.true(env, any([p.endswith("/keep_rules.txt") for p in l8_in]), "RdfL8 needs keep_rules.txt: %s" % l8_in)
+        asserts.true(env, any([p.endswith("/map_id.txt") for p in l8_in]), "RdfL8 needs map_id.txt: %s" % l8_in)
+        asserts.true(env, any([p.endswith("merged-baseline-prof.txt") for p in l8_in]), "RdfL8 needs profile: %s" % l8_in)
+        asserts.false(env, any([p.endswith("_stub_r8.zip") for p in l8_in]), "RdfL8 must NOT take app_dex as input: %s" % l8_in)
+        asserts.false(env, any([p.endswith("_stub_r8/mapping.txt") for p in l8_in]), "RdfL8 must NOT take full R8 mapping as input: %s" % l8_in)
+
+        map_in = [f.short_path for f in mapping_cat.inputs.to_list()]
+        asserts.true(env, any([p.endswith("_stub_r8/mapping.txt") for p in map_in]), "RdfL8Mapping needs R8 mapping: %s" % map_in)
+        asserts.true(env, any([p.endswith("/l8_mapping.txt") for p in map_in]), "RdfL8Mapping needs L8 mapping part: %s" % map_in)
+
+        default_out = [f.short_path for f in target[DefaultInfo].files.to_list()]
+        asserts.true(env, any([p.endswith("_l8_shrunk_mapped.zip") for p in default_out]), "DefaultInfo must keep <name>.zip: %s" % default_out)
+        map_out = [f.short_path for f in target[OutputGroupInfo].mapping.to_list()]
+        asserts.true(env, any([p.endswith("_l8_shrunk_mapped/mapping.txt") for p in map_out]), "mapping group must keep <name>/mapping.txt: %s" % map_out)
+        prof_out = [f.short_path for f in target[OutputGroupInfo].profile.to_list()]
+        asserts.true(env, any([p.endswith("_l8_shrunk_mapped_baseline-prof.txt") for p in prof_out]), "profile group must keep <name>_baseline-prof.txt: %s" % prof_out)
+
+    return analysistest.end(env)
+
+_l8_split_test = analysistest.make(_l8_split_test_impl)
+
+def _l8_unshrunk_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    mnemonics = [a.mnemonic for a in actions]
+    asserts.equals(env, ["RdfL8"], mnemonics, "unshrunk rdf_l8 must keep single RdfL8 action, got %s" % mnemonics)
+    return analysistest.end(env)
+
+_l8_unshrunk_test = analysistest.make(_l8_unshrunk_test_impl)
+
 def _all_targets(name):
     tool = ":" + name + "_tool"
     aapt2 = ":" + name + "_aapt2"
@@ -110,12 +184,30 @@ def _all_targets(name):
     _stub_file(name = name + "_xml", filename = name + ".xml", tags = ["manual"])
     _stub_file(name = name + "_so", filename = name + "_arm64-v8a/libx.so", tags = ["manual"])
     _stub_file(name = name + "_aar", filename = name + ".aar", tags = ["manual"])
+    _stub_file(name = name + "_mapping", filename = name + "_stub_r8/mapping.txt", tags = ["manual"])
+    _stub_file(name = name + "_profile", filename = name + "_stub_r8/merged-baseline-prof.txt", tags = ["manual"])
+    _stub_file(name = name + "_app_dex", filename = name + "_stub_r8.zip", tags = ["manual"])
+    _stub_file(name = name + "_lib_jar", filename = name + "_desugar_lib.jar", tags = ["manual"])
+    _stub_file(name = name + "_opt_jar", filename = name + "_opt.jar", tags = ["manual"])
 
     rdf_dex(name = name + "_dex", android_jar = jar, min_sdk = 24, tool = tool, tags = ["manual"])
     rdf_dex_merge(name = name + "_dex_merge", android_jar = jar, min_sdk = 24, tool = tool, tags = ["manual"])
     rdf_global_synthetics(name = name + "_global_synthetics", android_jar = jar, min_sdk = 24, tool = tool, tags = ["manual"])
     rdf_l8(name = name + "_l8_plain", android_jar = jar, desugared_lib_config = xml, min_sdk = 24, tool = tool, tags = ["manual"])
     rdf_l8(name = name + "_l8_shrunk", android_jar = jar, app_dex = [jar], desugared_lib_config = xml, min_sdk = 24, tool = tool, tags = ["manual"])
+    rdf_l8(
+        name = name + "_l8_shrunk_mapped",
+        android_jar = jar,
+        app_dex = [":" + name + "_app_dex"],
+        desugared_lib_config = xml,
+        jars = [":" + name + "_lib_jar"],
+        libraries = [":" + name + "_opt_jar"],
+        mapping = ":" + name + "_mapping",
+        min_sdk = 24,
+        profile = ":" + name + "_profile",
+        tool = tool,
+        tags = ["manual"],
+    )
     rdf_res_compile(name = name + "_res_compile", aapt2 = aapt2, srcs = [xml], tool = tool, tags = ["manual"])
     rdf_r8(name = name + "_r8", min_sdk = 24, tool = tool, tags = ["manual"])
     rdf_art_profile(name = name + "_art_profile", tool = tool, tags = ["manual"])
@@ -158,7 +250,8 @@ def android_worker_test_suite(name):
         ("dex_merge", "_dex_merge", ["RdfDexMerge"]),
         ("global_synthetics", "_global_synthetics", ["RdfGlobalSynthetics"]),
         ("l8_plain", "_l8_plain", ["RdfL8"]),
-        ("l8_shrunk", "_l8_shrunk", ["RdfL8"]),
+        ("l8_shrunk", "_l8_shrunk", ["RdfL8Desugar", "RdfL8Trace", "RdfL8"]),
+        ("l8_shrunk_mapped", "_l8_shrunk_mapped", ["RdfL8Desugar", "RdfL8Trace", "RdfL8", "RdfL8Mapping"]),
         ("res_compile", "_res_compile", ["RdfResCompile"]),
         ("r8", "_r8", ["RdfR8"]),
         ("art_profile", "_art_profile", ["RdfArtProfile"]),
@@ -202,4 +295,18 @@ def android_worker_test_suite(name):
         target_under_test = ":" + name + "_gradle_aar",
     )
     tests.append(":" + gradle_test)
+    l8_split_test = name + "_l8_split_test"
+    _l8_split_test(
+        name = l8_split_test,
+        size = "small",
+        target_under_test = ":" + name + "_l8_shrunk_mapped",
+    )
+    tests.append(":" + l8_split_test)
+    l8_unshrunk_test = name + "_l8_unshrunk_test"
+    _l8_unshrunk_test(
+        name = l8_unshrunk_test,
+        size = "small",
+        target_under_test = ":" + name + "_l8_plain",
+    )
+    tests.append(":" + l8_unshrunk_test)
     native.test_suite(name = name, tests = tests)
