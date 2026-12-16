@@ -374,6 +374,159 @@ void main() {
     });
   });
 
+  group('collectCoverageResult ignore comments', () {
+    test('filters ignored lines and ignore-file via resolveSource across WebSocket', () async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'flutter_runner_cov_',
+      );
+      addTearDown(() {
+        if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+      });
+
+      final logicFile = File('${tmpDir.path}/logic.dart')
+        ..writeAsStringSync('''
+int f(int n) {
+  if (n < 0) {
+    return -1; // coverage:ignore-line
+  }
+  return n;
+}
+''');
+      final ignoredFile = File('${tmpDir.path}/ignored.freezed.dart')
+        ..writeAsStringSync('// coverage:ignore-file\nint g() => 1;\n');
+
+      vm.handlers['getSourceReport'] = () => {
+        'result': {
+          'scripts': [
+            {'id': 'script-0', 'uri': 'package:app/logic.dart'},
+            {'id': 'script-1', 'uri': 'package:app/ignored.freezed.dart'},
+          ],
+          'ranges': [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [1, 2, 5],
+                'misses': [3],
+              },
+            },
+            {
+              'scriptIndex': 1,
+              'coverage': {
+                'hits': [2],
+                'misses': const <int>[],
+              },
+            },
+          ],
+        },
+      };
+
+      final coverage.CoverageResult result = await coverage
+          .collectCoverageResult(
+            vm.httpUri,
+            const [],
+            resolveSource: (uri) => switch (uri) {
+              'package:app/logic.dart' => logicFile.path,
+              'package:app/ignored.freezed.dart' => ignoredFile.path,
+              _ => null,
+            },
+          );
+
+      expect(result.hadRecords, isTrue);
+      expect(
+        result.lcov,
+        'SF:package:app/logic.dart\n'
+        'DA:1,1\n'
+        'DA:2,1\n'
+        'DA:5,1\n'
+        'end_of_record',
+      );
+    });
+
+    test(
+      'returns hadRecords true with empty lcov when all files are ignore-file',
+      () async {
+        final Directory tmpDir = Directory.systemTemp.createTempSync(
+          'flutter_runner_all_ignored_',
+        );
+        addTearDown(() {
+          if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+        });
+        final ignoredFile = File('${tmpDir.path}/only.dart')
+          ..writeAsStringSync('// coverage:ignore-file\nint g() => 1;\n');
+
+        vm.handlers['getSourceReport'] = () => {
+          'result': {
+            'scripts': [
+              {'id': 'script-0', 'uri': 'package:app/only.dart'},
+            ],
+            'ranges': [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [2],
+                  'misses': const <int>[],
+                },
+              },
+            ],
+          },
+        };
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(
+              vm.httpUri,
+              const [],
+              resolveSource: (_) => ignoredFile.path,
+            );
+
+        expect(result.hadRecords, isTrue);
+        expect(result.lcov, isEmpty);
+      },
+    );
+
+    test('throws FormatException on unbalanced ignore-start', () async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'flutter_runner_bad_ignore_',
+      );
+      addTearDown(() {
+        if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+      });
+      final badFile = File('${tmpDir.path}/bad.dart')
+        ..writeAsStringSync('// coverage:ignore-start\nint g() => 1;\n');
+
+      vm.handlers['getSourceReport'] = () => {
+        'result': {
+          'scripts': [
+            {'id': 'script-0', 'uri': 'package:app/bad.dart'},
+          ],
+          'ranges': [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [2],
+                'misses': const <int>[],
+              },
+            },
+          ],
+        },
+      };
+
+      await expectLater(
+        coverage.collectCoverageResult(
+          vm.httpUri,
+          const [],
+          resolveSource: (_) => badFile.path,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('coverage:ignore-start'),
+          ),
+        ),
+      );
+    });
+  });
+
   group('CoverageConnection', () {
     test(
       'connects and warms up with one getVM early, then re-issues getVM on collectCoverage',

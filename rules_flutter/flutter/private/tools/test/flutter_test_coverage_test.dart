@@ -1,0 +1,667 @@
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../flutter_test_coverage.dart';
+
+Map<String, dynamic> _report({
+  required List<String> scripts,
+  required List<Map<String, dynamic>> ranges,
+}) => {
+  'scripts': [
+    for (var i = 0; i < scripts.length; i++)
+      {'id': 'script-$i', 'uri': scripts[i]},
+  ],
+  'ranges': ranges,
+};
+
+void main() {
+  group('parseIgnoredLines', () {
+    test('parses inline and standalone ignore-line directives', () {
+      final List<IgnoredLineRange>? ranges = parseIgnoredLines('a.dart', const [
+        'int f(int n) {',
+        '  if (n < 0) {',
+        '    return -1; // coverage:ignore-line',
+        '  }',
+        '  // coverage:ignore-line',
+        '  return n; //coverage:ignore-line reason',
+        '}',
+      ]);
+      expect(ranges, [
+        (start: 3, end: 3),
+        (start: 5, end: 5),
+        (start: 6, end: 6),
+      ]);
+    });
+
+    test('handles CRLF line endings cleanly', () {
+      final List<IgnoredLineRange>? ranges = parseIgnoredLines('crlf.dart', [
+        'int f(int n) {\r',
+        '  // coverage:ignore-start\r',
+        '  return -1;\r',
+        '  // coverage:ignore-end\r',
+        '  return n; // coverage:ignore-line\r',
+        '}\r',
+      ]);
+      expect(ranges, [(start: 2, end: 4), (start: 5, end: 5)]);
+    });
+
+    test('parses inclusive ignore-start/ignore-end blocks', () {
+      final List<IgnoredLineRange>? ranges = parseIgnoredLines('a.dart', const [
+        'int f(int n) {',
+        '  // coverage:ignore-start',
+        '  if (n < 0) {',
+        '    return -1;',
+        '  }',
+        '  // coverage:ignore-end',
+        '  return n;',
+        '  // coverage:ignore-start',
+        '  return 0;',
+        '  // coverage:ignore-end',
+        '}',
+      ]);
+      expect(ranges, [
+        (start: 2, end: 6),
+        (start: 8, end: 10),
+      ]);
+    });
+
+    test('returns null when coverage:ignore-file appears anywhere', () {
+      expect(
+        parseIgnoredLines('a.freezed.dart', const [
+          '// GENERATED CODE - DO NOT MODIFY BY HAND',
+          '// coverage:ignore-file',
+          'class Model {}',
+        ]),
+        isNull,
+      );
+      // Matches package:coverage: ignore-file wins even with unbalanced blocks.
+      expect(
+        parseIgnoredLines('b.dart', const [
+          '// coverage:ignore-start',
+          '// coverage:ignore-file',
+        ]),
+        isNull,
+      );
+    });
+
+    test('throws FormatException on unbalanced ignore-end', () {
+      expect(
+        () => parseIgnoredLines('bad.dart', const [
+          'int a() => 1;',
+          '// coverage:ignore-end',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('coverage:ignore-end'), contains('bad.dart:2')),
+          ),
+        ),
+      );
+    });
+
+    test('throws FormatException on nested ignore-start', () {
+      expect(
+        () => parseIgnoredLines('nested.dart', const [
+          '// coverage:ignore-start',
+          '// coverage:ignore-start',
+          '// coverage:ignore-end',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('coverage:ignore-start'), contains('nested.dart:2')),
+          ),
+        ),
+      );
+    });
+
+    test('throws FormatException on unclosed ignore-start', () {
+      expect(
+        () => parseIgnoredLines('unclosed.dart', const [
+          '// coverage:ignore-start',
+          'int f() => 1;',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('coverage:ignore-start'),
+              contains('unclosed.dart:1'),
+            ),
+          ),
+        ),
+      );
+    });
+  });
+
+  group('isLineIgnored', () {
+    test('checks sorted inclusive ranges via binary search', () {
+      const List<IgnoredLineRange> ranges = [
+        (start: 3, end: 3),
+        (start: 3, end: 5),
+        (start: 10, end: 12),
+      ];
+      expect(isLineIgnored(const [], 1), isFalse);
+      expect(isLineIgnored(ranges, 2), isFalse);
+      expect(isLineIgnored(ranges, 3), isTrue);
+      expect(isLineIgnored(ranges, 4), isTrue);
+      expect(isLineIgnored(ranges, 5), isTrue);
+      expect(isLineIgnored(ranges, 6), isFalse);
+      expect(isLineIgnored(ranges, 9), isFalse);
+      expect(isLineIgnored(ranges, 10), isTrue);
+      expect(isLineIgnored(ranges, 11), isTrue);
+      expect(isLineIgnored(ranges, 12), isTrue);
+      expect(isLineIgnored(ranges, 13), isFalse);
+    });
+  });
+
+  group('formatSourceReportLcov', () {
+    late Directory tmpDir;
+
+    setUp(() {
+      tmpDir = Directory.systemTemp.createTempSync('flutter_cov_unit_');
+    });
+
+    tearDown(() {
+      if (tmpDir.existsSync()) {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    test('drops ignore-line, ignore-start/end, and ignore-file including generated files', () {
+      final logicFile = File('${tmpDir.path}/logic.dart')
+        ..writeAsStringSync('''
+int compute(int n) {
+  if (n < 0) {
+    return -1; // coverage:ignore-line
+  }
+  // coverage:ignore-start
+  if (n > 100) {
+    return 100;
+  }
+  // coverage:ignore-end
+  return n == 0 ? 0 : 1;
+}
+''');
+      final ignoredFile = File('${tmpDir.path}/ignored_file.dart')
+        ..writeAsStringSync('''
+// coverage:ignore-file
+int alwaysIgnored() => 42;
+''');
+      final generatedFile = File('${tmpDir.path}/model.freezed.dart')
+        ..writeAsStringSync('''
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// coverage:ignore-file
+
+int generatedHelper() => 99;
+''');
+      final testFile = File('${tmpDir.path}/logic_test.dart')
+        ..writeAsStringSync('''
+void main() {
+  // coverage:ignore-line
+  compute(1);
+}
+''');
+
+      const logicUri = 'package:app/logic.dart';
+      const ignoredUri = 'package:app/ignored_file.dart';
+      const generatedUri = 'package:app/model.freezed.dart';
+      const testUri = 'org-dartlang-app:///test/logic_test.dart';
+
+      final Map<String, dynamic> report = _report(
+        scripts: [logicUri, ignoredUri, generatedUri, testUri],
+        ranges: [
+          {
+            'scriptIndex': 0,
+            'coverage': {
+              'hits': [1, 2, 10],
+              'misses': [3, 6, 7],
+            },
+          },
+          {
+            'scriptIndex': 1,
+            'coverage': {
+              'hits': [2],
+              'misses': const <int>[],
+            },
+          },
+          {
+            'scriptIndex': 2,
+            'coverage': {
+              'hits': const <int>[],
+              'misses': [4],
+            },
+          },
+          {
+            'scriptIndex': 3,
+            'coverage': {
+              'hits': [1, 2, 3],
+              'misses': const <int>[],
+            },
+          },
+        ],
+      );
+
+      final CoverageResult result = formatSourceReportLcov(
+        report,
+        resolveSource: (uri) => switch (uri) {
+          logicUri => logicFile.path,
+          ignoredUri => ignoredFile.path,
+          generatedUri => generatedFile.path,
+          testUri => testFile.path,
+          _ => null,
+        },
+      );
+
+      expect(result.hadRecords, isTrue);
+      expect(
+        result.lcov,
+        'SF:$logicUri\n'
+        'DA:1,1\n'
+        'DA:2,1\n'
+        'DA:10,1\n'
+        'end_of_record\n'
+        'SF:$testUri\n'
+        'DA:1,1\n'
+        'DA:3,1\n'
+        'end_of_record',
+      );
+    });
+
+    test('reads CRLF source files cleanly through File.readAsLinesSync', () {
+      final crlfFile = File('${tmpDir.path}/crlf_logic.dart')
+        ..writeAsStringSync(
+          'int f(int n) {\r\n'
+          '  if (n < 0) return -1; // coverage:ignore-line\r\n'
+          '  // coverage:ignore-start\r\n'
+          '  if (n > 10) return 10;\r\n'
+          '  // coverage:ignore-end\r\n'
+          '  return n;\r\n'
+          '}\r\n',
+        );
+      const uri = 'package:app/crlf_logic.dart';
+      final CoverageResult result = formatSourceReportLcov(
+        _report(
+          scripts: [uri],
+          ranges: [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [1, 6],
+                'misses': [2, 4],
+              },
+            },
+          ],
+        ),
+        resolveSource: (_) => crlfFile.path,
+      );
+      expect(result.hadRecords, isTrue);
+      expect(result.lcov, 'SF:$uri\nDA:1,1\nDA:6,1\nend_of_record');
+    });
+
+    test(
+      'marks hadRecords true and emits empty LCOV when all files are ignored',
+      () {
+        final ignoredFile = File('${tmpDir.path}/only.freezed.dart')
+          ..writeAsStringSync('// coverage:ignore-file\nint f() => 1;\n');
+        const uri = 'package:app/only.freezed.dart';
+
+        final CoverageResult result = formatSourceReportLcov(
+          _report(
+            scripts: [uri],
+            ranges: [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [2],
+                  'misses': const <int>[],
+                },
+              },
+            ],
+          ),
+          resolveSource: (_) => ignoredFile.path,
+        );
+
+        expect(result.hadRecords, isTrue);
+        expect(result.lcov, isEmpty);
+      },
+    );
+
+    test('marks hadRecords false when ranges contain no positive lines', () {
+      final CoverageResult result = formatSourceReportLcov(
+        _report(
+          scripts: ['package:app/empty.dart'],
+          ranges: [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [-1, 0],
+                'misses': const <int>[],
+              },
+            },
+          ],
+        ),
+      );
+
+      expect(result.hadRecords, isFalse);
+      expect(result.lcov, isEmpty);
+    });
+
+    test('falls back to keeping all hits when source file cannot be read', () {
+      final CoverageResult result = formatSourceReportLcov(
+        _report(
+          scripts: ['package:app/missing.dart'],
+          ranges: [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [5],
+                'misses': [7],
+              },
+            },
+          ],
+        ),
+        resolveSource: (_) => '${tmpDir.path}/does_not_exist.dart',
+      );
+
+      expect(result.hadRecords, isTrue);
+      expect(
+        result.lcov,
+        'SF:package:app/missing.dart\n'
+        'DA:5,1\n'
+        'DA:7,0\n'
+        'end_of_record',
+      );
+    });
+
+    test('throws FormatException on unbalanced ignore-start', () {
+      final badFile = File('${tmpDir.path}/bad.dart')
+        ..writeAsStringSync('// coverage:ignore-start\nint f() => 1;\n');
+      const uri = 'package:app/bad.dart';
+
+      expect(
+        () => formatSourceReportLcov(
+          _report(
+            scripts: [uri],
+            ranges: [
+              {
+                'scriptIndex': 0,
+                'coverage': {
+                  'hits': [2],
+                  'misses': const <int>[],
+                },
+              },
+            ],
+          ),
+          resolveSource: (_) => badFile.path,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('coverage:ignore-start'),
+          ),
+        ),
+      );
+    });
+
+    test('keeps ignored lines and files when checkIgnoredLines is false', () {
+      final file = File('${tmpDir.path}/a.dart')
+        ..writeAsStringSync('// coverage:ignore-file\nint f() => 1;\n');
+      const uri = 'package:app/a.dart';
+
+      final CoverageResult result = formatSourceReportLcov(
+        _report(
+          scripts: [uri],
+          ranges: [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [2],
+                'misses': const <int>[],
+              },
+            },
+          ],
+        ),
+        checkIgnoredLines: false,
+        resolveSource: (_) => file.path,
+      );
+
+      expect(result.hadRecords, isTrue);
+      expect(
+        result.lcov,
+        'SF:package:app/a.dart\n'
+        'DA:2,1\n'
+        'end_of_record',
+      );
+    });
+
+    test('resolves file: URIs directly when resolveSource is null and formats SF as path', () {
+      final file = File('${tmpDir.path}/direct.dart')
+        ..writeAsStringSync('''
+int f() {
+  // coverage:ignore-line
+  return 1;
+}
+''');
+      final CoverageResult result = formatSourceReportLcov(
+        _report(
+          scripts: [file.uri.toString()],
+          ranges: [
+            {
+              'scriptIndex': 0,
+              'coverage': {
+                'hits': [1, 2, 3],
+                'misses': const <int>[],
+              },
+            },
+          ],
+        ),
+      );
+
+      expect(result.hadRecords, isTrue);
+      expect(
+        result.lcov,
+        'SF:${file.path}\n'
+        'DA:1,1\n'
+        'DA:3,1\n'
+        'end_of_record',
+      );
+    });
+
+    test('reuses ignoredLinesCache across reports including ignore-file null entries', () {
+      final file = File('${tmpDir.path}/cached.dart')
+        ..writeAsStringSync('// coverage:ignore-file\nint f() => 1;\n');
+      const uri = 'package:app/cached.dart';
+      final cache = <String, List<IgnoredLineRange>?>{};
+      var resolverCalls = 0;
+
+      final Map<String, dynamic> report = _report(
+        scripts: [uri],
+        ranges: [
+          {
+            'scriptIndex': 0,
+            'coverage': {
+              'hits': [2],
+              'misses': const <int>[],
+            },
+          },
+        ],
+      );
+
+      final CoverageResult first = formatSourceReportLcov(
+        report,
+        ignoredLinesCache: cache,
+        resolveSource: (_) {
+          resolverCalls++;
+          return file.path;
+        },
+      );
+      final CoverageResult second = formatSourceReportLcov(
+        report,
+        ignoredLinesCache: cache,
+        resolveSource: (_) {
+          resolverCalls++;
+          return file.path;
+        },
+      );
+
+      expect(first.hadRecords, isTrue);
+      expect(first.lcov, isEmpty);
+      expect(second.hadRecords, isTrue);
+      expect(second.lcov, isEmpty);
+      expect(resolverCalls, 1);
+    });
+  });
+
+  group('resolveSourcePath', () {
+    late Directory tmpDir;
+
+    setUp(() {
+      tmpDir = Directory.systemTemp.createTempSync('flutter_cov_resolve_');
+    });
+
+    tearDown(() {
+      if (tmpDir.existsSync()) {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    File createRunfile(String key) {
+      final file = File('${tmpDir.path}/$key')..createSync(recursive: true);
+      return file;
+    }
+
+    test(
+      'resolves org-dartlang-app and package URIs through runfiles keys',
+      () {
+        final File mainTest = createRunfile('_main/test/widget_test.dart');
+        final File extTest = createRunfile('other_repo+/test/ext_test.dart');
+        final File rootPkg = createRunfile('_main/lib/root.dart');
+        final File subPkg = createRunfile('_main/pkgs/sub/lib/sub.dart');
+        final File extPkg = createRunfile('ext_repo+/sub/lib/ext.dart');
+        final File genPkg = createRunfile('_main/lib/model.freezed.dart');
+
+        final runfiles = <String, String>{
+          '_main/test/widget_test.dart': mainTest.path,
+          'other_repo+/test/ext_test.dart': extTest.path,
+          '_main/lib/root.dart': rootPkg.path,
+          '_main/pkgs/sub/lib/sub.dart': subPkg.path,
+          'ext_repo+/sub/lib/ext.dart': extPkg.path,
+          '_main/lib/model.freezed.dart': genPkg.path,
+        };
+        const packageRoots = <String, String>{
+          'app': '',
+          'sub': 'pkgs/sub',
+          'ext': '../ext_repo+/sub',
+        };
+
+        String? locate(String key) => runfiles[key];
+
+        expect(
+          resolveSourcePath(
+            'org-dartlang-app:///test/widget_test.dart',
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: locate,
+          ),
+          mainTest.path,
+        );
+        expect(
+          resolveSourcePath(
+            'org-dartlang-app:///external/other_repo+/test/ext_test.dart',
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: locate,
+          ),
+          extTest.path,
+        );
+        expect(
+          resolveSourcePath(
+            'package:app/root.dart',
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: locate,
+          ),
+          rootPkg.path,
+        );
+        expect(
+          resolveSourcePath(
+            'package:sub/sub.dart',
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: locate,
+          ),
+          subPkg.path,
+        );
+        expect(
+          resolveSourcePath(
+            'package:ext/ext.dart',
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: locate,
+          ),
+          extPkg.path,
+        );
+        expect(
+          resolveSourcePath(
+            'package:app/model.freezed.dart',
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: locate,
+          ),
+          genPkg.path,
+        );
+        expect(
+          resolveSourcePath(
+            'package:unknown/a.dart',
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: locate,
+          ),
+          isNull,
+        );
+        expect(
+          resolveSourcePath(
+            mainTest.uri.toString(),
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: (_) => null,
+          ),
+          mainTest.path,
+        );
+        expect(
+          resolveSourcePath(
+            'package:app/missing_on_disk.dart',
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: (_) => '${tmpDir.path}/does_not_exist.dart',
+          ),
+          isNull,
+        );
+        expect(
+          resolveSourcePath(
+            'org-dartlang-app:///test/missing_test.dart',
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: (_) => '${tmpDir.path}/does_not_exist.dart',
+          ),
+          isNull,
+        );
+        expect(
+          resolveSourcePath(
+            Uri.file('${tmpDir.path}/does_not_exist.dart').toString(),
+            workspace: '_main',
+            packageRoots: packageRoots,
+            tryLocate: (_) => null,
+          ),
+          isNull,
+        );
+      },
+    );
+  });
+}

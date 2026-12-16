@@ -51,6 +51,7 @@ load(
     "@rules_dart//dart:utils.bzl",
     "MODULAR_KERNEL_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
+    "collect_transitive_srcs",
     "dart_analyzable_info_with_package",
     "dart_package_identity",
     "derive_lib_root",
@@ -312,11 +313,26 @@ def test_coverage_libraries(package_name, lib_root, main, srcs):
             libraries.append(uri)
     return libraries
 
-def _flutter_test_run(ctx, artifacts, native_assets):
+def _flutter_test_run(ctx, artifacts, native_assets, sources):
     # The entrypoint's own `@Tags`, extracted at build time (see
     # `extract_library_tags_action`): the runner injects them as the root
     # group's metadata, so they inherit down to every test in the suite.
     library_tags = extract_library_tags_action(ctx, ctx.file.main)
+
+    # Under `bazel coverage`, stage instrumented Dart sources (source and
+    # generated) and the package-root table into runfiles so the runner can
+    # read `// coverage:ignore-*` comments inside sandboxed runs.
+    coverage_roots = None
+    coverage_files = []
+    coverage_transitive_files = []
+    if ctx.configuration.coverage_enabled:
+        coverage_roots = ctx.actions.declare_file(ctx.label.name + ".coverage_roots.json")
+        ctx.actions.write(
+            coverage_roots,
+            json.encode({p.package_name: p.lib_root for p in sources.packages if p.package_name}),
+        )
+        coverage_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
+        coverage_transitive_files = [collect_transitive_srcs(ctx.attr.deps)]
 
     # The test run itself: the executable symlink, the `FLUTTER_TEST_*` env and
     # the runfiles, all from the implementation `flutter_prebuilt_test`
@@ -328,6 +344,7 @@ def _flutter_test_run(ctx, artifacts, native_assets):
             base_dill = artifacts.base_dill,
             assets_dir = artifacts.flutter_assets,
             library_tags = library_tags,
+            coverage_roots = coverage_roots,
         ),
         selection = _make_test_selection(
             test_path = ctx.file.main.short_path,
@@ -348,7 +365,8 @@ def _flutter_test_run(ctx, artifacts, native_assets):
         # runfiles-relative path the manifest names; the `pubspec` makes the
         # project directory the tester runs in exist in runfiles.
         # (`artifacts.flutter_assets` is already in runfiles via `flutter_test_runner`.)
-        extra_files = native_assets.bundled + ([ctx.file.pubspec] if ctx.file.pubspec else []),
+        extra_files = native_assets.bundled + ([ctx.file.pubspec] if ctx.file.pubspec else []) + coverage_files,
+        extra_transitive_files = coverage_transitive_files,
     )
     return struct(
         executable = runner.executable,
@@ -458,7 +476,7 @@ def _flutter_test_impl(ctx):
         base_dill = kernel.base_dill,
         flutter_assets = _flutter_test_assets(ctx, flutter_sdk_info, native_assets),
     )
-    runner = _flutter_test_run(ctx, artifacts, native_assets)
+    runner = _flutter_test_run(ctx, artifacts, native_assets, sources)
     return _flutter_test_providers(ctx, sources, artifacts, runner)
 
 # flutter_test takes the compilation attrs plus the asset-bundle attrs: the

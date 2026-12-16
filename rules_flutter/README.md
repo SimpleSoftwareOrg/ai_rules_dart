@@ -2041,6 +2041,10 @@ Two limits come from Flutter rather than from these rules:
 - **Goldens are host-specific.** Font rendering and antialiasing differ between operating systems, so a PNG generated on macOS may not match on Linux or Windows. Regenerate on the platform that checks them, or keep per-OS golden directories.
 - **Replacing the comparator disables regeneration.** If a test assigns its own `goldenFileComparator`, `--update-goldens` calls that object's `update()`, which for `LocalFileComparator` writes into runfiles. The run passes, prints nothing, and leaves the source PNG unchanged.
 
+#### Coverage
+
+`bazel coverage` collects line coverage for `flutter_test` targets as LCOV. Matching `flutter test --coverage` and `package:coverage`, `// coverage:ignore-line`, `// coverage:ignore-start` / `// coverage:ignore-end`, and `// coverage:ignore-file` directives are honoured by default, and unbalanced `ignore-start` / `ignore-end` directives fail coverage collection.
+
 #### Modular compilation and the test action's cache key
 
 Each library in a `flutter_test` closure is compiled once into its own outline kernel (a separate, action-cached build action), and the test action links the entry module against those outlines and runs the resulting kernel under `flutter_tester`. Editing one library therefore recompiles only that library's outline plus the link — other libraries' outlines are reused.

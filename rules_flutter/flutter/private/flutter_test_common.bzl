@@ -282,7 +282,7 @@ def _declare_test_executable(ctx):
     )
     return executable, tool
 
-def make_test_artifacts(dill, base_dill = None, assets_dir = None, library_tags = None):
+def make_test_artifacts(dill, base_dill = None, assets_dir = None, library_tags = None, coverage_roots = None):
     """The files one `flutter_tester` run executes.
 
     Args:
@@ -292,15 +292,20 @@ def make_test_artifacts(dill, base_dill = None, assets_dir = None, library_tags 
         assets_dir: The `flutter_assets/` tree artifact directory File.
         library_tags: Optional `{"tags": [...]}` JSON File with the suite
             entrypoint's `@Tags`, or None for no library tags.
+        coverage_roots: Optional JSON File mapping Dart package names to
+            `lib_root` paths for resolving `// coverage:ignore-*` comments
+            under `bazel coverage`, or None.
 
     Returns:
-        A struct with `dill`, `base_dill`, `assets_dir` and `library_tags`.
+        A struct with `dill`, `base_dill`, `assets_dir`, `library_tags` and
+        `coverage_roots`.
     """
     return struct(
         dill = dill,
         base_dill = base_dill,
         assets_dir = assets_dir,
         library_tags = library_tags,
+        coverage_roots = coverage_roots,
     )
 
 def make_test_selection(
@@ -383,6 +388,8 @@ def _base_runner_env(ctx, flutter_sdk_info, artifacts, selection):
     # runner reads as no tags.
     if artifacts.library_tags != None:
         env["FLUTTER_TEST_LIBRARY_TAGS"] = runfiles_path(artifacts.library_tags, workspace_name)
+    if getattr(artifacts, "coverage_roots", None) != None:
+        env["FLUTTER_TEST_COVERAGE_ROOTS"] = runfiles_path(artifacts.coverage_roots, workspace_name)
     return env
 
 def _merge_user_env(ctx, env, user_env):
@@ -402,11 +409,12 @@ def _merge_user_env(ctx, env, user_env):
             ).format(label = ctx.label, key = key))
         env[key] = value
 
-def _assemble_test_runfiles(ctx, tool, runtime_files, data, extra_files):
+def _assemble_test_runfiles(ctx, tool, runtime_files, data, extra_files, extra_transitive_files = []):
     """Merges kernel/tool/data runfiles for the test run."""
     tool_runfiles = tool[DefaultInfo].default_runfiles
     runfiles = ctx.runfiles(
         files = runtime_files + ctx.files.data + extra_files,
+        transitive_files = depset(transitive = extra_transitive_files) if extra_transitive_files else None,
     )
     runfiles = runfiles.merge(tool_runfiles)
 
@@ -419,7 +427,7 @@ def _assemble_test_runfiles(ctx, tool, runtime_files, data, extra_files):
         runfiles = runfiles.merge(data_target[DefaultInfo].default_runfiles)
     return runfiles
 
-def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], extra_files = []):
+def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], extra_files = [], extra_transitive_files = []):
     """Set up the shared `flutter_tester` run: executable, env and runfiles.
 
     The one implementation of the runner contract behind `flutter_test` and
@@ -442,6 +450,8 @@ def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], ext
         data: `data` targets whose runfiles join the test's.
         extra_files: Additional Files for the test runfiles (e.g. bundled
             native-asset libraries the manifest names).
+        extra_transitive_files: Additional depsets of Files for the test
+            runfiles (e.g. Dart sources staged under `bazel coverage`).
 
     Returns:
         A struct with `executable` (the test executable File), `runfiles`
@@ -476,9 +486,11 @@ def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], ext
         runtime_files.append(artifacts.assets_dir)
     if artifacts.library_tags != None:
         runtime_files.append(artifacts.library_tags)
+    if getattr(artifacts, "coverage_roots", None) != None:
+        runtime_files.append(artifacts.coverage_roots)
     if artifacts.base_dill != None:
         runtime_files.append(artifacts.base_dill)
-    runfiles = _assemble_test_runfiles(ctx, tool, runtime_files, data, extra_files)
+    runfiles = _assemble_test_runfiles(ctx, tool, runtime_files, data, extra_files, extra_transitive_files)
 
     return struct(
         executable = executable,
