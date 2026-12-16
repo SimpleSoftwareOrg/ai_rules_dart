@@ -4,7 +4,7 @@ Add Bazel alongside your existing Flutter project without changing your Dart sou
 
 ## 1. Workspace files
 
-Create `.bazelversion`, `.bazelrc`, and `MODULE.bazel` beside `pubspec.yaml` (fill `<version>`, `<dart-version>`, and `<sha256-...>` from the [release notes](https://github.com/Mivr/ai_rules_dart/releases)):
+Create `.bazelversion`, `.bazelrc`, and `MODULE.bazel` beside `pubspec.yaml` (fill `<version>`, `<dart-version>`, and `<sha256-...>` from the [release notes](https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases)):
 
 <!-- block: step-1-bazelversion -->
 
@@ -31,14 +31,14 @@ bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
 
 archive_override(
     module_name = "ai_rules_flutter",
-    urls = ["https://github.com/Mivr/ai_rules_dart/releases/download/rules_flutter-v<version>/rules_flutter-v<version>.tar.gz"],
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v<version>/rules_flutter-v<version>.tar.gz"],
     integrity = "<sha256-...>",
     strip_prefix = "rules_flutter-<version>",
 )
 
 archive_override(
     module_name = "ai_rules_dart",
-    urls = ["https://github.com/Mivr/ai_rules_dart/releases/download/rules_dart-v<dart-version>/rules_dart-v<dart-version>.tar.gz"],
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v<dart-version>/rules_dart-v<dart-version>.tar.gz"],
     integrity = "<sha256-...>",
     strip_prefix = "rules_dart-<dart-version>",
 )
