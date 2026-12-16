@@ -2069,6 +2069,8 @@ flutter_integration_test(
 )
 ```
 
+When `main` is omitted and `srcs` lists multiple `*_test.dart` files (for example `srcs = glob(["integration_test/*_test.dart"])`), `flutter_integration_test` compiles them together into one program — importing each file in deterministic sorted path order and wrapping its `main()` in a `group` named after the file — instead of compiling the app, linking native runners, and booting an emulator or simulator once per file. All files in that program share one app process, global variables, plugin state, and window, so any test that depends on a fresh process should stay in its own target. Pass Bazel's `shard_count` attribute to split the suite's test cases across parallel runner shards without recompiling the app (any shard that draws zero cases when `shard_count` exceeds the test count still passes).
+
 For `platform = "web"`, add `flutter_web_sdk` and `flutter_chrome_headless_shell` to `use_repo(flutter, ...)` in `MODULE.bazel`, and add `integration_test: {sdk: flutter}` under `dev_dependencies` in `pubspec.yaml`. The test runner serves the compiled web bundle from `127.0.0.1` on an ephemeral port, launches the hermetic pinned `chrome-headless-shell` binary of the host (the `linux64` build with its pinned shared-library closure on Linux, the `mac-arm64` or `mac-x64` build on macOS; `--no-sandbox`, `--disable-dev-shm-usage`), drives the in-app `WidgetTester` suite over a WebSocket channel, and fails the test on any assertion failure, uncaught error, browser crash, or timeout.
 
 For `platform = "linux"`, the rule compiles the Linux desktop GTK runner, Dart kernel (or AOT `libapp.so`), bundled `flutter_assets/`, and any transitive native Linux plugins (`flutter_linux_plugin_library`) into a Linux application bundle. At test time, the runner starts a hermetic `Xvfb` virtual display (`@flutter_linux_headless_runtime`, choosing a free display via `-displayfd`) and runs the app against sha256-pinned GTK3, GLib, fontconfig, and Mesa `llvmpipe` software-rasterizer shared libraries — requiring no host X server, `Xvfb`, or GTK installation. The test carries `target_compatible_with = ["@platforms//os:linux"]` (merged with yours), so `bazel test //...` skips it on macOS and Windows.
@@ -2101,8 +2103,8 @@ The bundle id defaults to `com.example.<package path>.<name>.<label hash>` — t
 | Attribute | Description |
 |---|---|
 | `platform` | Target platform (`"web"`, `"linux"`, `"android"`, or `"ios"`). Defaults to `"web"`. |
-| `main` | Integration test Dart entrypoint. Required if `srcs` does not contain a single file. |
-| `srcs` | Integration test Dart source files. If `main` is omitted and `srcs` has one file, that file is used as `main`. |
+| `main` | Integration test Dart entrypoint. Optional when `srcs` contains a single `.dart` file or one or more `*_test.dart` files. |
+| `srcs` | Integration test Dart source files. When `main` is omitted, a single file (or single `*_test.dart` file) is used as the entrypoint; multiple `*_test.dart` files are bundled into one program, each wrapped in a `group` named after the file. |
 | `app_srcs` | Application Dart source files compiled alongside the integration test. |
 | `deps` | `dart_library`, `flutter_library`, or `flutter_plugin` targets (`@deps//:flutter`, `@deps//:flutter_test`, `@deps//:integration_test`, or application libraries and plugins). |
 | `pubspec`, `pubspec_srcs`, `pub_packages` | The app's `pubspec.yaml`, the files it names, and the packages of the lock, as on `flutter_application`; `pubspec` is not defaulted here. See [Assets](docs/assets.md). |
@@ -2118,7 +2120,8 @@ The bundle id defaults to `com.example.<package path>.<name>.<label hash>` — t
 | `ios_runner_srcs` | Runner Swift sources (`platform = "ios"`). Defaults to `None`, which discovers the package's `ios/Runner/*.swift`. |
 | `ios_info_plist` | `Info.plist` override (`platform = "ios"`). Defaults to `None`, which preprocesses the package's `ios/Runner/Info.plist`. |
 | `include_tags` | Run only tests matching every one of these `package:test` tag selectors, as `flutter test --tags` intersects them. An attribute selection that matches no test fails the target. |
-| `exclude_tags` | Skip tests matching any of these `package:test` tag selectors, as `flutter test --exclude-tags` unions them. Wins over `include_tags`. A `--test_env=FLUTTER_TEST_TAGS=...` (or `FLUTTER_TEST_EXCLUDE_TAGS`) value at run time overrides the attribute. A `@Tags` on the test entrypoint itself is extracted at build time and always honoured; a `@Tags` on an imported file stays invisible, as under `flutter test`. |
+| `exclude_tags` | Skip tests matching any of these `package:test` tag selectors, as `flutter test --exclude-tags` unions them. Wins over `include_tags`. A `--test_env=FLUTTER_TEST_TAGS=...` (or `FLUTTER_TEST_EXCLUDE_TAGS`) value at run time overrides the attribute. A `@Tags` on the test entrypoint itself (or on each `*_test.dart` file in a multi-file suite, scoped to that file's group) is extracted at build time and always honoured; a `@Tags` on a helper file stays invisible, as under `flutter test`. |
+| `shard_count` | Standard Bazel test attribute: splits the suite's test cases into contiguous shares across parallel shards without recompiling the app. |
 
 ### flutter_drive_test
 

@@ -67,8 +67,10 @@ void main(List<String> args) async {
   // handshake below so the test isolate's root group carries them, as
   // `test_core` sends `parseMetadata`'s result.
   final Set<String> libraryTags;
+  final Map<String, Set<String>> groupTags;
   try {
     libraryTags = readLibraryTags(Platform.environment, r.rlocation);
+    groupTags = readGroupTags(Platform.environment, r.rlocation);
   } on FormatException catch (e) {
     stderr.writeln('flutter_integration_test runner: ${e.message}');
     exit(64);
@@ -91,6 +93,7 @@ void main(List<String> args) async {
       testPath: testPath,
       selection: selection,
       libraryTags: libraryTags,
+      groupTags: groupTags,
       xmlOutput: Platform.environment['XML_OUTPUT_FILE'],
       bazelTestTimeout: Platform.environment['TEST_TIMEOUT'],
       dialBackBound: dialBackBoundForPlatform(platform),
@@ -775,6 +778,7 @@ class IntegrationSuiteRun {
     required this.testPath,
     required this.selection,
     this.libraryTags = const {},
+    this.groupTags = const {},
     required this.xmlOutput,
     required this.bazelTestTimeout,
     this.dialBackBound = const Duration(seconds: 45),
@@ -793,6 +797,9 @@ class IntegrationSuiteRun {
   /// The suite's library-level `@Tags`, sent in the handshake so the test
   /// isolate's root group carries them.
   final Set<String> libraryTags;
+
+  /// Per-file `@Tags` keyed by top-level group name for multi-file suites.
+  final Map<String, Set<String>> groupTags;
 
   /// JUnit XML output file, null when Bazel asked for none.
   final String? xmlOutput;
@@ -828,6 +835,7 @@ Future<int> runIntegrationSuite(
       testPath: run.testPath,
       selection: run.selection,
       libraryTags: run.libraryTags,
+      groupTags: run.groupTags,
       xmlOutput: run.xmlOutput,
       bazelTestTimeout: run.bazelTestTimeout,
     );
@@ -1041,21 +1049,26 @@ class _IntegrationHarness {
   Future<void> _driveSelectedTests(
     Map<String, dynamic> root,
     TestSelection selection,
+    Map<String, Set<String>> groupTags,
     _Results results,
     Duration ceiling,
   ) async {
+    final Map<String, dynamic> taggedRoot = applyGroupTags(root, groupTags);
     Map<String, dynamic>? selected;
+    var selectionFailed = false;
     try {
-      selected = selection.select(root);
+      selected = selection.select(taggedRoot);
     } on FormatException catch (e) {
       // An `include_tags` attribute selection that matches no test: a tag
       // name nobody carries is a typo, and passing an empty suite would
       // hide it.
+      selectionFailed = true;
       results.recordError(e.message);
     }
     if (selected != null) {
       await _runGroup(selected, results, ceiling);
-    } else if (!results.hasFailure && selection.narrows) {
+    } else if (!selectionFailed && selection.narrows) {
+      results.markEmptySelection();
       stdout.writeln(
         'flutter_integration_test: no test case in this suite matches '
         'this run\'s --test_filter, tags or shard.',
@@ -1079,6 +1092,7 @@ class _IntegrationHarness {
     required String testPath,
     required TestSelection selection,
     Set<String> libraryTags = const {},
+    Map<String, Set<String>> groupTags = const {},
     required String? xmlOutput,
     required String? bazelTestTimeout,
   }) async {
@@ -1106,7 +1120,7 @@ class _IntegrationHarness {
     );
 
     if (root != null) {
-      await _driveSelectedTests(root, selection, results, ceiling);
+      await _driveSelectedTests(root, selection, groupTags, results, ceiling);
     } else {
       results.recordError('suite did not load');
       for (final line in processLogs) {
@@ -1336,23 +1350,112 @@ final class _DialBackTimedOut extends _DialBack {
   const _DialBackTimedOut();
 }
 
+/// Reads per-file `@Tags` JSON files named in
+/// `FLUTTER_INTEGRATION_TEST_GROUP_TAGS` for multi-file integration suites.
+Map<String, Set<String>> readGroupTags(
+  Map<String, String> env,
+  String Function(String) rlocation,
+) {
+  final String? raw = env['FLUTTER_INTEGRATION_TEST_GROUP_TAGS'];
+  if (raw == null || raw.isEmpty) return const {};
+  final dynamic decoded;
+  try {
+    decoded = json.decode(raw);
+  } on FormatException catch (e) {
+    throw FormatException(
+      'FLUTTER_INTEGRATION_TEST_GROUP_TAGS is not valid JSON: ${e.message}',
+    );
+  }
+  if (decoded is! Map) {
+    throw const FormatException(
+      'FLUTTER_INTEGRATION_TEST_GROUP_TAGS must hold a JSON object',
+    );
+  }
+  final result = <String, Set<String>>{};
+  for (final MapEntry<Object?, Object?> entry in decoded.entries) {
+    final Object? key = entry.key;
+    final Object? value = entry.value;
+    if (key is! String || value is! String || value.isEmpty) {
+      throw const FormatException(
+        'FLUTTER_INTEGRATION_TEST_GROUP_TAGS must map group names to runfiles '
+        'paths',
+      );
+    }
+    result[key] = readLibraryTags(
+      <String, String>{'FLUTTER_TEST_LIBRARY_TAGS': value},
+      rlocation,
+    );
+  }
+  return result;
+}
+
+/// Attaches per-file library `@Tags` from [groupTags] to matching top-level
+/// groups in [root] so each file's tags apply only to its own tests.
+Map<String, dynamic> applyGroupTags(
+  Map<String, dynamic> root,
+  Map<String, Set<String>> groupTags,
+) {
+  if (groupTags.isEmpty) return root;
+  final entries = root['entries'] as List<Object?>?;
+  if (entries == null) return root;
+  final updatedEntries = <Object?>[
+    for (final Object? rawEntry in entries)
+      _attachGroupTags(rawEntry, groupTags),
+  ];
+  return <String, dynamic>{...root, 'entries': updatedEntries};
+}
+
+Object? _attachGroupTags(
+  Object? rawEntry,
+  Map<String, Set<String>> groupTags,
+) {
+  if (rawEntry is! Map) return rawEntry;
+  final Map<String, dynamic> entry = rawEntry.cast<String, dynamic>();
+  if (entry['type'] != 'group') return rawEntry;
+  final Set<String>? extraTags = groupTags[entry['name']];
+  if (extraTags == null || extraTags.isEmpty) return rawEntry;
+  final Map<String, dynamic> metadata =
+      (entry['metadata'] as Map?)?.cast<String, dynamic>() ??
+      const <String, dynamic>{};
+  final existingTags = <String>[
+    for (final Object? tag in metadata['tags'] as List? ?? const <Object?>[])
+      if (tag is String) tag,
+  ];
+  final List<String> mergedTags = <String>{
+    ...existingTags,
+    ...extraTags,
+  }.toList();
+  return <String, dynamic>{
+    ...entry,
+    'metadata': <String, dynamic>{...metadata, 'tags': mergedTags},
+  };
+}
+
 /// Whether an integration run must be reported as a failure, given its counts.
 ///
 /// A run that executes zero cases (nothing passed and nothing failed) is a
-/// broken harness, not a pass, so it fails even without a suite error.
+/// broken harness, not a pass, unless [emptySelection] records that a narrowing
+/// selection (`--test_filter`, `--test_env` tags, or an empty shard) matched
+/// no test cases.
 bool integrationRunFailed({
   required int passed,
   required int failed,
   required bool suiteError,
-}) => failed > 0 || suiteError || passed + failed == 0;
+  bool emptySelection = false,
+}) => failed > 0 || suiteError || (!emptySelection && passed + failed == 0);
 
 class _Results implements TestResultSink {
   int passed = 0;
   int failed = 0;
   int skipped = 0;
   bool _suiteError = false;
+  bool _emptySelection = false;
 
   final List<TestCaseResult> cases = [];
+
+  void markEmptySelection() {
+    _emptySelection = true;
+  }
 
   void recordSuccess(String name, Duration elapsed, String output) {
     passed++;
@@ -1400,6 +1503,7 @@ class _Results implements TestResultSink {
     passed: passed,
     failed: failed,
     suiteError: _suiteError,
+    emptySelection: _emptySelection,
   );
 
   String summary() => summarizeTestResults(

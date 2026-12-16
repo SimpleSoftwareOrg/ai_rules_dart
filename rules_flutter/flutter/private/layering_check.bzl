@@ -246,15 +246,22 @@ def layering_check_integration(ctx, sources):
     Args:
         ctx: The rule context; it declares the helper's attrs and toolchains,
             `package_name` and `language_version`, and has `deps`.
-        sources: A struct with `main_file`, `extra_srcs`, `package_name` and
-            `lib_root`, as the platform rules resolve them.
+        sources: A struct with `entry_files` (or `main_file`), `extra_srcs`,
+            `package_name` and `lib_root`, as the platform rules resolve them.
 
     Returns:
         A depset of check stamps, for the `_validation` output group.
     """
+    entry_files = getattr(sources, "entry_files", None)
+    if entry_files != None:
+        entry = entry_files[0]
+        srcs = list(entry_files[1:]) + list(sources.extra_srcs)
+    else:
+        entry = sources.main_file
+        srcs = sources.extra_srcs
     return layering_check_entry(ctx, struct(
-        entry = sources.main_file,
-        srcs = sources.extra_srcs,
+        entry = entry,
+        srcs = srcs,
         package = dart_package_identity(
             package_name = sources.package_name,
             lib_root = sources.lib_root,

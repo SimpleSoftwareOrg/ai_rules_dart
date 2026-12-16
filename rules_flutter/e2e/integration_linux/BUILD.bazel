@@ -21,6 +21,28 @@ flutter_integration_test(
     ],
 )
 
+flutter_integration_test(
+    name = "multi_app_test",
+    package_name = "integration_linux",
+    size = "large",
+    srcs = [
+        "integration_test/alpha_test.dart",
+        "integration_test/beta_test.dart",
+    ],
+    app_srcs = ["lib/main.dart"],
+    platform = "linux",
+    pub_packages = "@deps//packages",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/logo.png"],
+    shard_count = 3,
+    deps = [
+        "//linux_greeting_plugin",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+    ],
+)
+
 dart_analysis_options(
     name = "options",
     src = "analysis_options.yaml",

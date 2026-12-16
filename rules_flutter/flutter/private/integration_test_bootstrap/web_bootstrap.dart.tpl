@@ -11,7 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:test_api/backend.dart';
-{binding_import}import '{test_import}' as test_entrypoint;
+{binding_import}{test_imports}
 
 @JS('window')
 external _JSWindow get _window;
@@ -55,7 +55,7 @@ bool _isBindingInTest() {
   return _bindingInitialized && TestWidgetsFlutterBinding.instance.inTest;
 }
 
-Future<void> _runTestMain() async {
+{test_helpers}Future<void> _runTestMain() async {
   debugPrint = debugPrintSynchronously;
   {binding_init}
   debugPrint = debugPrintSynchronously;
@@ -71,7 +71,7 @@ Future<void> _runTestMain() async {
     );
   };
   _bindingInitialized = true;
-  await Future(test_entrypoint.main);
+{test_run}
 }
 
 Future<void> main() async {

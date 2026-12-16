@@ -16,7 +16,6 @@ load(
     "collect_packages",
     "collect_transitive_srcs",
     "derive_lib_root",
-    "runfiles_path",
 )
 load(
     "//flutter/private:app_entrypoint.bzl",
@@ -35,7 +34,6 @@ load(
     "check_hook_errors",
     "collect_native_libs",
     "declare_flutter_assets_dir",
-    "extract_library_tags_action",
     "flutter_build_mode",
     "merge_dart_defines",
     "resolve_flutter_sdk_info",
@@ -65,6 +63,7 @@ load(
     "RESERVED_TAG_ENV_KEYS",
     "build_analyzable_and_coverage_infos",
     "exposes_package",
+    "extract_integration_test_tags",
     "resolve_main_and_srcs",
     "test_tag_env",
 )
@@ -87,7 +86,7 @@ def integration_test_common_setup(ctx):
         ctx: The rule context of the rule implementation that calls this helper.
 
     Returns:
-        A struct with `aot`, `extra_srcs`, `is_debug`, `lib_root`, `main_file`,
+        A struct with `aot`, `entry_files`, `extra_srcs`, `is_debug`, `lib_root`,
         `mode`, `package_name`, `sdk` and `strip`.
     """
     if not exposes_package(ctx.attr.deps, ["flutter_test"]):
@@ -100,16 +99,16 @@ def integration_test_common_setup(ctx):
     if hook_err != None:
         fail(hook_err)
 
-    main_file, extra_srcs = resolve_main_and_srcs(ctx)
+    entry_files, extra_srcs = resolve_main_and_srcs(ctx)
 
     mode = "profile" if ctx.attr.profile else flutter_build_mode(ctx)
     is_debug = mode == "debug"
     return struct(
         aot = not is_debug,
+        entry_files = entry_files,
         extra_srcs = extra_srcs,
         is_debug = is_debug,
         lib_root = derive_lib_root(ctx.label.workspace_root, ctx.label.package),
-        main_file = main_file,
         mode = mode,
         package_name = ctx.attr.package_name or ctx.label.name,
         sdk = resolve_flutter_sdk_info(ctx),
@@ -158,7 +157,8 @@ def integration_test_dart_sources(ctx, setup, platform, content):
         list(setup.extra_srcs) +
         # lint-allow: depset-flatten terminal: a whole-program compile places every source of its closure, once
         collect_transitive_srcs(ctx.attr.deps).to_list() +
-        [setup.main_file, bootstrap] +
+        list(setup.entry_files) +
+        [bootstrap] +
         ([registrant] if registrant else [])
     )
     pc = compile_kernel_package_config(
@@ -221,25 +221,29 @@ def integration_test_runner_executable(ctx):
     )
     return executable
 
-def integration_test_env(ctx, env, main_file):
+def integration_test_env(ctx, env, entry_files):
     """Completes a platform env dict with the caller's overrides and tags.
 
     Args:
         ctx: Rule context carrying `env`, `include_tags` and `exclude_tags`.
         env: The platform env dict to complete.
-        main_file: The entrypoint whose `@Tags` the runner receives.
+        entry_files: Resolved test entrypoint `File` list whose `@Tags` the
+            runner receives.
 
     Returns:
-        The `library_tags` File the runner reads.
+        The list of `library_tags` JSON `File`s the runner reads.
     """
-    workspace_name = ctx.workspace_name
     test_tag_env(ctx, env)
 
-    # The entrypoint's own `@Tags`, extracted at build time (see
+    # The entrypoint(s)' own `@Tags`, extracted at build time (see
     # `extract_library_tags_action`): the runner injects them as the root
-    # group's metadata, so they inherit down to every test in the suite.
-    library_tags = extract_library_tags_action(ctx, main_file)
-    env["FLUTTER_TEST_LIBRARY_TAGS"] = runfiles_path(library_tags, workspace_name)
+    # group's (or each file's group's) metadata, so they inherit down to every
+    # test in that file.
+    tags_info = extract_integration_test_tags(ctx, entry_files)
+    if tags_info.library_tags_path:
+        env["FLUTTER_TEST_LIBRARY_TAGS"] = tags_info.library_tags_path
+    if tags_info.group_tags != None:
+        env["FLUTTER_INTEGRATION_TEST_GROUP_TAGS"] = json.encode(tags_info.group_tags)
     for key, value in ctx.attr.env.items():
         if key in env or key in RESERVED_TAG_ENV_KEYS:
             fail((
@@ -247,7 +251,7 @@ def integration_test_env(ctx, env, main_file):
                 "rule itself and cannot be overridden."
             ).format(name = ctx.label.name, key = key))
         env[key] = value
-    return library_tags
+    return tags_info.tag_files
 
 def _integration_test_runfiles(ctx, runtime_files):
     """The runner's runfiles: its inputs, the caller's data and the tool's own.
@@ -273,7 +277,7 @@ def integration_test_providers(ctx, sources, run):
 
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
-        sources: struct with `package_name`, `lib_root`, `main_file`, `extra_srcs`.
+        sources: struct with `package_name`, `lib_root`, `entry_files`, `extra_srcs`.
         run: struct with `executable`, `env` and `runtime_files`.
 
     Returns:
@@ -284,7 +288,7 @@ def integration_test_providers(ctx, sources, run):
         ctx,
         sources.package_name,
         sources.lib_root,
-        sources.main_file,
+        sources.entry_files,
         sources.extra_srcs,
     )
     return [
@@ -524,7 +528,7 @@ INTEGRATION_TEST_BUILD_ATTRS = KERNEL_COMPILE_ATTRS | BUNDLE_ATTRS | FLUTTER_COD
 COMMON_INTEGRATION_TEST_ATTRS = dict(INTEGRATION_TEST_BUILD_ATTRS)
 COMMON_INTEGRATION_TEST_ATTRS["main"] = attr.label(
     doc = "The integration test .dart entry point. Optional when `srcs` " +
-          "contains a single `.dart` file.",
+          "contains a single `.dart` file or one or more `*_test.dart` files.",
     allow_single_file = [".dart"],
 )
 COMMON_INTEGRATION_TEST_ATTRS["package_name"] = attr.string(

@@ -52,6 +52,7 @@ load(
 load(
     "//flutter/private:flutter_integration_test_ios.bzl",
     "exposes_package",
+    "integration_test_suite_path",
 )
 load(
     "//flutter/private:flutter_kernel_module.bzl",
@@ -119,10 +120,16 @@ def _linux_integration_test_sources(ctx, setup):
     Returns:
         An `integration_test_dart_sources` struct.
     """
-    main_location = app_main_location(setup.package_name, setup.lib_root, setup.main_file)
+    test_entries = [
+        struct(
+            import_uri = app_main_location(setup.package_name, setup.lib_root, f).uri,
+            name = f.short_path,
+        )
+        for f in setup.entry_files
+    ]
     content = make_linux_integration_bootstrap_content(
-        test_import = main_location.uri,
         has_integration_test = exposes_package(ctx.attr.deps, ["integration_test"]),
+        test_entries = test_entries,
     )
     return integration_test_dart_sources(ctx, setup, "linux", content)
 
@@ -262,16 +269,16 @@ def _linux_integration_test_run(ctx, setup, bundle):
         "FLUTTER_INTEGRATION_TEST_XVFB": runfiles_path(ctx.file._linux_xvfb, workspace_name),
         "FLUTTER_INTEGRATION_TEST_XKBCOMP": runfiles_path(ctx.file._linux_xkbcomp, workspace_name),
         "FLUTTER_INTEGRATION_TEST_FONTCONFIG": runfiles_path(ctx.file._linux_fontconfig, workspace_name),
-        "FLUTTER_INTEGRATION_TEST_PATH": setup.main_file.short_path,
+        "FLUTTER_INTEGRATION_TEST_PATH": integration_test_suite_path(ctx, setup.entry_files),
         "FLUTTER_INTEGRATION_TEST_DECLARED_ENV": json.encode(ctx.attr.env),
     }
-    library_tags = integration_test_env(ctx, env, setup.main_file)
+    tag_files = integration_test_env(ctx, env, setup.entry_files)
     return integration_test_providers(
         ctx,
         struct(
+            entry_files = setup.entry_files,
             extra_srcs = setup.extra_srcs,
             lib_root = setup.lib_root,
-            main_file = setup.main_file,
             package_name = setup.package_name,
         ),
         struct(
@@ -282,9 +289,8 @@ def _linux_integration_test_run(ctx, setup, bundle):
                 ctx.file._linux_xvfb,
                 ctx.file._linux_xkbcomp,
                 ctx.file._linux_fontconfig,
-                library_tags,
                 # lint-allow: depset-flatten a runtime repository's own files, not a Dart closure
-            ] + ctx.attr._linux_runtime_all_files[DefaultInfo].files.to_list(),
+            ] + tag_files + ctx.attr._linux_runtime_all_files[DefaultInfo].files.to_list(),
         ),
     )
 
