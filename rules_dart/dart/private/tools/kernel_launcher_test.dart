@@ -514,6 +514,10 @@ void main() {
             ? 'needs util-linux `script`'
             : null,
         () async {
+          if (!await _hasWorkingPty()) {
+            markTestSkipped('needs a working PTY (`/dev/ptmx`)');
+            return;
+          }
           final _Run run = await start([
             'script',
             '-qfec',
@@ -639,6 +643,28 @@ void _windowsLauncherTests() {
 }
 
 bool _scriptMissing() => Process.runSync('which', ['script']).exitCode != 0;
+
+Future<bool> _hasWorkingPty() async {
+  if (!File('/dev/ptmx').existsSync()) return false;
+  final Process probe;
+  try {
+    probe = await Process.start('script', ['-qec', 'true', '/dev/null']);
+  } on ProcessException {
+    return false;
+  }
+  unawaited(probe.stdout.drain<void>());
+  unawaited(probe.stderr.drain<void>());
+  try {
+    return await probe.exitCode.timeout(const Duration(seconds: 5)) == 0;
+  } on TimeoutException {
+    probe.kill();
+    await probe.exitCode.timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => -1,
+    );
+    return false;
+  }
+}
 
 /// One launcher run: collects its output and reads the VM's pid and port.
 class _Run {
