@@ -277,6 +277,33 @@ def make_windows_registrant_content(plugins):
     lines.append("")
     return "\n".join(lines)
 
+def desktop_registrar_functions(plugins, target_platform):
+    """The registration function a desktop registrant calls for each native plugin.
+
+    The names `make_linux_registrant_content` and
+    `make_windows_registrant_content` call, as `flutter pub get` writes them
+    too: Linux `<snake_case pluginClass>_register_with_registrar`, Windows
+    `<pluginClass>RegisterWithRegistrar`.
+
+    Args:
+        plugins: List of plugin structs (`FlutterApplicationInfo.plugins`).
+        target_platform: "linux" or "windows".
+
+    Returns:
+        A list of `struct(name, function)`, one per native plugin, in the
+        order the generated registrant calls them.
+    """
+    result = []
+    for p in _collect_native_plugins(plugins, target_platform):
+        if target_platform == "linux":
+            function = _to_snake_case(p.plugin_class) + "_register_with_registrar"
+        elif target_platform == "windows":
+            function = p.plugin_class + "RegisterWithRegistrar"
+        else:
+            fail("desktop_registrar_functions: %r is not linux or windows" % target_platform)
+        result.append(struct(name = p.name, function = function))
+    return result
+
 def make_macos_registrant_content(plugins):
     """Generate Swift source for macOS native plugin registration.
 

@@ -1,0 +1,28 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
+
+# An app whose committed `linux/flutter/generated_plugin_registrant.cc` was
+# written before the native plugin `native_greeter` was added. The runner
+# compiles the plugin but the file never registers it, so the app would build
+# and throw MissingPluginException; the registrant check fails the build
+# instead. e2e.yaml builds it, with the check off, and with the file
+# written again. Manual: `bazel test //...` must not build a red target.
+
+flutter_application(
+    name = "app_flutter",
+    package_name = "stale_registrant",
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    tags = ["manual"],
+    deps = [
+        "//stale_registrant/native_greeter",
+        "@deps//:flutter",
+    ],
+)
+
+flutter_linux_app(
+    name = "app",
+    application = ":app_flutter",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)

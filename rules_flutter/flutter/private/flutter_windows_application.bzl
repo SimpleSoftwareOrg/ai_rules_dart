@@ -20,9 +20,11 @@ output directory:
         icudtl.dat
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
 load("//flutter/private:common.bzl", "compute_desktop_bundle_copies", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_exec_dart_vm", "resolve_flutter_sdk_info")
+load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
 load("//flutter/private:engine_helpers.bzl", "find_engine_header_dir")
 
 visibility(["//flutter/..."])
@@ -87,10 +89,13 @@ def _flutter_windows_runner_lib_impl(ctx):
         plugins = windows_plugin_inputs(plugin_srcs, plugin_hdrs, plugin_include_dirs),
     )
 
-    return [DefaultInfo(
-        files = depset([runner_binary]),
-        executable = runner_binary,
-    )]
+    return [
+        DefaultInfo(
+            files = depset([runner_binary]),
+            executable = runner_binary,
+        ),
+        OutputGroupInfo(_validation = depset(registrant_check(ctx, registrant_srcs, "windows"))),
+    ]
 
 def _split_windows_engine_files(engine_files):
     """Separates the engine DLL, import lib, headers and wrapper sources."""
@@ -361,13 +366,16 @@ flutter_windows_runner_lib = rule(
             default = "@bazel_tools//tools/cpp:current_cc_toolchain",
             doc = "C++ toolchain used to compile and link the runner.",
         ),
-    },
+    } | REGISTRANT_CHECK_ATTRS,
     fragments = ["cpp"],
     toolchains = [
         "@bazel_tools//tools/cpp:toolchain_type",
         "@rules_flutter//flutter:toolchain_type",
+        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
-    doc = "Compiles a Win32 runner binary from C++ sources with engine and registrant.",
+    doc = "Compiles a Win32 runner binary from C++ sources with engine and registrant. " +
+          "A registrant that is a source file (from `flutter pub get`) must register every native " +
+          "plugin of `application`, or the build fails; `--features=-flutter_registrant_check` turns this off.",
 )
 
 # =============================================================================
@@ -498,6 +506,10 @@ def _flutter_windows_bundle_impl(ctx):
         toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
     )
 
+    if ctx.attr._desktop_beta_notice[BuildSettingInfo].value:
+        # buildifier: disable=print
+        print(desktop_beta_notice(shown_label(ctx.label), "windows", app_name, app_info.plugins))
+
     return [DefaultInfo(files = depset([bundle_dir]))]
 
 flutter_windows_bundle_rule = rule(
@@ -520,6 +532,11 @@ flutter_windows_bundle_rule = rule(
             executable = True,
             cfg = "exec",
             doc = "Bundler binary assembling the Windows application directory.",
+        ),
+        "_desktop_beta_notice": attr.label(
+            default = Label("//flutter:desktop_beta_notice"),
+            providers = [BuildSettingInfo],
+            doc = "Whether to print the notice that Windows apps are beta.",
         ),
     },
     toolchains = [

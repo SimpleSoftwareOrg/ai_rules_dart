@@ -73,6 +73,17 @@ string_flag(
     visibility = ["//visibility:public"],
 )
 
+# Windows and Linux apps are beta: `flutter_windows_bundle` and
+# `flutter_linux_bundle` (and the `_app` macros) print a notice with their
+# known limits when Bazel analyses them. False prints nothing:
+#
+#   common --@rules_flutter//flutter:desktop_beta_notice=false
+bool_flag(
+    name = "desktop_beta_notice",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
 # Release mode: `-c opt` without the profile flag. Used by select() in macros.
 config_setting(
     name = "release",
