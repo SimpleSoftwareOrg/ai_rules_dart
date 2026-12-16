@@ -74,20 +74,21 @@ def compile_wrapper_test_suite(name):
       name: Aggregating `test_suite` target name.
     """
     tests = []
-    for label, mode, use_wrapper, aot, mnemonics in [
-        ("exe", "exe", True, True, ["DartKernel", "DartCompile"]),
-        ("aot_snapshot", "aot-snapshot", True, True, ["DartKernel", "DartCompile"]),
-        ("jit_snapshot", "jit-snapshot", True, True, ["DartKernel", "DartJitSnapshot"]),
-        ("jit_snapshot_source", "jit-snapshot", False, False, ["DartKernel", "DartJitSnapshot"]),
-        ("aot_snapshot_source", "aot-snapshot", False, False, ["DartKernel", "DartCompile"]),
+    for label, mode, modular, use_wrapper, aot, mnemonics in [
+        ("exe", "exe", False, True, True, ["DartKernel", "DartCompile"]),
+        ("aot_snapshot", "aot-snapshot", False, True, True, ["DartKernel", "DartCompile"]),
+        ("jit_snapshot", "jit-snapshot", False, True, True, ["DartKernel", "DartJitSnapshot"]),
+        ("jit_snapshot_linked", "jit-snapshot", True, True, True, ["DartJitSnapshot"]),
+        ("jit_snapshot_source", "jit-snapshot", False, False, False, ["DartKernel", "DartJitSnapshot"]),
+        ("jit_snapshot_linked_source", "jit-snapshot", True, False, False, ["DartJitSnapshot"]),
+        ("aot_snapshot_source", "aot-snapshot", False, False, False, ["DartKernel", "DartCompile"]),
     ]:
         fixture = "compile_wrapper_%s_fixture" % label
         dart_binary(
             name = fixture,
             compile_mode = mode,
             main = "//dart/private/tools:noop.dart",
-            # The wrapper runs the source path's front end; a modular build links kernels instead.
-            modular_kernel = False,
+            modular_kernel = modular,
             use_compile_wrapper = use_wrapper,
             tags = ["manual"],
         )

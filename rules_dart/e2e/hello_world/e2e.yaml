@@ -105,3 +105,15 @@ commands:
     expect:
       non_zero: true
       output_contains: imports dart:mirrors
+  - name: jit-snapshot links modules by default on POSIX
+    os: [linux, macos]
+    run: bazel aquery --output=text //:hello_jit
+    expect:
+      output_contains:
+        - Linking Dart kernel
+        - Compiling Dart jit-snapshot
+  - name: jit-snapshot compiles from sources with link_modules off
+    run: bazel aquery --output=text --@rules_dart//dart:link_modules=false //:hello_jit
+    expect:
+      output_contains: Compiling Dart jit-snapshot
+      output_not_contains: Linking Dart kernel

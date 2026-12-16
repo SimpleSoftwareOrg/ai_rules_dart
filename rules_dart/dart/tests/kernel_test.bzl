@@ -1192,6 +1192,19 @@ _test_modular_product_test = analysistest.make(
     config_settings = pruned_inputs_settings(),
 )
 
+def _jit_modular_product_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
+    asserts.equals(env, 1, len(kernel_actions), "linked jit-snapshot registers one DartKernel entry action")
+    _assert_vm_product(env, kernel_actions[0], False, "linked jit-snapshot entry action")
+    return analysistest.end(env)
+
+_jit_modular_product_test = analysistest.make(
+    _jit_modular_product_test_impl,
+    config_settings = pruned_inputs_settings(),
+)
+
 def _binary_whole_program_product_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_actions(env)
@@ -1650,6 +1663,22 @@ def kernel_test_suite(name):
         target_under_test = ":" + name + "_dart_test_fixture",
         size = "small",
     )
+    dart_binary(
+        name = name + "_jit_binary_fixture",
+        compile_mode = "jit-snapshot",
+        main = ":" + name + "_binary_main",
+        deps = ["//dart/tests/shape_fixture:shape_fixture_lib"],
+        tags = ["manual"],
+    )
+    _jit_modular_product_test(
+        name = name + "_jit_modular_product_test",
+        target_compatible_with = select({
+            "@platforms//os:windows": ["@platforms//:incompatible"],
+            "//conditions:default": [],
+        }),
+        target_under_test = ":" + name + "_jit_binary_fixture",
+        size = "small",
+    )
     _binary_whole_program_product_test(
         name = name + "_binary_whole_program_product_test",
         target_under_test = ":" + name + "_non_modular_binary_fixture",
@@ -1787,6 +1816,7 @@ def kernel_test_suite(name):
             ":" + name + "_library_in_test_product_test",
             ":" + name + "_binary_whole_program_product_test",
             ":" + name + "_test_modular_product_test",
+            ":" + name + "_jit_modular_product_test",
             ":" + name + "_user_test_runner_embeds_sources_test",
             ":" + name + "_generated_test_runner_omits_sources_test",
             ":" + name + "_user_kernel_module_modular_test",

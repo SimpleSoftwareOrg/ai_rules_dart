@@ -5,6 +5,43 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### Unreleased: `jit-snapshot` `dart_binary` links per-library modules by default (rules_dart)
+
+**Who is affected:** `dart_binary(compile_mode = "jit-snapshot")` targets on POSIX hosts whose builds
+expect byte-identical `.jit` outputs against whole-program source compilation, or inspect the
+binary's action graph or dependency `vm_product` configuration (#804).
+
+**Before / after:** previously, `jit-snapshot` always compiled its transitive closure from sources
+with `gen_kernel` (`dart.vm.product = false`). Now, when `link_modules` resolves true (the default)
+and the target is eligible (POSIX host, not `-c dbg`, no `dart_compile_flags` or code assets,
+modular closure), `dart_binary` transitions its `deps` to `//dart/private:vm_product = false`
+(sharing modules with `dart_test`), links the modules into `<name>.linked.dill`, and trains
+`DartJitSnapshot` on it. Because the linked kernel differs from a whole-program kernel, the trained
+`.jit` bytes differ. On Windows, in `-c dbg`, and with `dart_compile_flags` or code assets,
+`jit-snapshot` stays on the source path.
+
+**What to do:** opt out per target with `link_modules = False`, or for every binary in `.bazelrc`
+with `--@rules_dart//dart:link_modules=false`.
+
+```starlark
+# before (compiled whole-program from sources by default)
+dart_binary(
+    name = "app",
+    compile_mode = "jit-snapshot",
+    main = "bin/main.dart",
+    deps = [":lib"],
+)
+
+# after (opt out to keep whole-program source compilation)
+dart_binary(
+    name = "app",
+    compile_mode = "jit-snapshot",
+    link_modules = False,
+    main = "bin/main.dart",
+    deps = [":lib"],
+)
+```
+
 ### Unreleased: `flutter_engine_artifacts` requires `engine_revision` and `*_sha256` when called directly (rules_flutter)
 
 **Who is affected:** direct callers of `flutter_engine_artifacts` (from

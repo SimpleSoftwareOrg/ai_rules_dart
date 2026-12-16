@@ -1,17 +1,22 @@
 """The `link_modules` attribute of `dart_binary`: its attributes and its validation.
 
-`exe` and `aot-snapshot` binaries take the linked per-library kernel path
-(see `binary_compile.bzl`) unless `link_modules` is false (on the target, or
-`--@rules_dart//dart:link_modules=false`) and compile from sources then. Per-library modules compile against the JIT platform,
-and a module compile has no AOT target at SDK 3.13.5, so the two paths agree
-only for a closure that never asks the one `dart.library.*` key that differs
-(`dart.library.mirrors`: true on the JIT VM, false in AOT).
+`exe`, `aot-snapshot` and `jit-snapshot` binaries take the linked per-library
+kernel path (see `binary_compile.bzl`) unless `link_modules` is false (on the
+target, or `--@rules_dart//dart:link_modules=false`) and compile from sources
+then. `jit-snapshot` links non-product (`dart.vm.product` false) modules on
+POSIX hosts and trains on the linked kernel, matching the JIT VM it runs on.
+For `exe` and `aot-snapshot`, per-library modules compile against the JIT
+platform, and a module compile has no AOT target at SDK 3.13.5, so the two paths
+agree only for a closure that never asks the one `dart.library.*` key that
+differs (`dart.library.mirrors`: true on the JIT VM, false in AOT).
 
-This validation refuses such a closure: one action reads every `.dart` file of
-the dependency closure, other repositories' packages included, and fails the
-build when one imports `dart:mirrors`, names `dart.library.mirrors` as an
-`if` configuration key, or passes it to `bool.fromEnvironment`. It sits in the
-`_validation` output group and is no input of any compile action.
+This validation refuses such a closure for `exe` and `aot-snapshot`: one action
+reads every `.dart` file of the dependency closure, other repositories' packages
+included, and fails the build when one imports `dart:mirrors`, names
+`dart.library.mirrors` as an `if` configuration key, or passes it to
+`bool.fromEnvironment`. It sits in the `_validation` output group and is no
+input of any compile action. `jit-snapshot` runs on the JIT VM, so `dart:mirrors`
+is valid there and needs no check.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
@@ -23,7 +28,8 @@ visibility(["//dart/..."])
 
 LINK_CHECK_TOOL = Label("//dart/private/tools:link_check")
 
-_LINKED_MODES = ("exe", "aot-snapshot")
+_AOT_LINKED_MODES = ("exe", "aot-snapshot")
+_LINKED_MODES = ("exe", "aot-snapshot", "jit-snapshot")
 
 def _links_for_binary(compile_mode, link_modules, modular_kernel):
     """Whether a binary may link modules, as far as its attributes tell.
@@ -41,8 +47,25 @@ def _links_for_binary(compile_mode, link_modules, modular_kernel):
     """
     return link_modules and modular_kernel and (compile_mode in _LINKED_MODES or compile_mode == "auto")
 
+def _aot_links_for_binary(compile_mode, link_modules, modular_kernel):
+    """Whether a binary may link modules in an AOT mode (`exe` or `aot-snapshot`, or `auto`).
+
+    Only AOT modes need the `dart:mirrors` check and the `//dart/private:vm_product`
+    guard: `jit-snapshot` runs on the JIT VM and sets `vm_product` to `False` on
+    its `deps`.
+
+    Args:
+      compile_mode: The `dart_binary`'s `compile_mode`.
+      link_modules: The `dart_binary`'s `link_modules`.
+      modular_kernel: The `dart_binary`'s `modular_kernel`.
+
+    Returns:
+      True when the binary needs AOT link attributes.
+    """
+    return link_modules and modular_kernel and (compile_mode in _AOT_LINKED_MODES or compile_mode == "auto")
+
 def _link_check_for_binary(compile_mode, link_modules, modular_kernel):
-    """The computed default of `_link_check`: the tool, only for a binary that may link.
+    """The computed default of `_link_check`: the tool, only for an AOT binary that may link.
 
     Args:
       compile_mode: The `dart_binary`'s `compile_mode`.
@@ -52,7 +75,7 @@ def _link_check_for_binary(compile_mode, link_modules, modular_kernel):
     Returns:
       The tool's label, or `None`.
     """
-    return LINK_CHECK_TOOL if _links_for_binary(compile_mode, link_modules, modular_kernel) else None
+    return LINK_CHECK_TOOL if _aot_links_for_binary(compile_mode, link_modules, modular_kernel) else None
 
 def _link_modules_setting_for_binary(compile_mode, link_modules, modular_kernel):
     """The computed default of `_link_modules_setting`: the build setting, only for a binary that may link.
@@ -71,7 +94,7 @@ def _link_modules_setting_for_binary(compile_mode, link_modules, modular_kernel)
     return Label("//dart:link_modules") if _links_for_binary(compile_mode, link_modules, modular_kernel) else None
 
 def _vm_product_for_binary(compile_mode, link_modules, modular_kernel):
-    """The computed default of `_vm_product`: the build setting, only for a binary that may link.
+    """The computed default of `_vm_product`: the build setting, only for an AOT binary that may link.
 
     Args:
       compile_mode: The `dart_binary`'s `compile_mode`.
@@ -81,31 +104,35 @@ def _vm_product_for_binary(compile_mode, link_modules, modular_kernel):
     Returns:
       The setting's label, or `None`.
     """
-    return Label("//dart/private:vm_product") if _links_for_binary(compile_mode, link_modules, modular_kernel) else None
+    return Label("//dart/private:vm_product") if _aot_links_for_binary(compile_mode, link_modules, modular_kernel) else None
 
 LINK_MODULES_ATTRS = {
     "link_modules": attr.bool(
         default = True,
-        doc = """Whether `compile_mode` `exe` and `aot-snapshot` link per-library kernel modules instead of compiling from sources. On by default; `--@rules_dart//dart:link_modules=false` turns it off for every binary.
+        doc = """Whether `compile_mode` `exe`, `aot-snapshot` and `jit-snapshot` link per-library kernel modules instead of compiling from sources. On by default; `--@rules_dart//dart:link_modules=false` turns it off for every binary.
 
 On, an eligible target (the rules of `modular_kernel`: no `dart_compile_flags` or \
-`code_assets`, no package split, not the `dbg` compilation mode, `dart.vm.product` true) \
-compiles each library to a module, links them, and runs the whole-program steps over the \
-linked kernel with no `.dart` source as an input: a body edit recompiles one module. An \
-ineligible target silently takes the source path, as `kernel` mode does.
+`code_assets`, no package split, not the `dbg` compilation mode; `dart.vm.product` true for \
+`exe` and `aot-snapshot`, and a POSIX host for `jit-snapshot`) compiles each library to a \
+module, links them, and either runs the AOT whole-program steps (`exe`, `aot-snapshot`) or \
+trains the app-JIT snapshot (`jit-snapshot`) over the linked kernel with no `.dart` source as \
+an input: a body edit recompiles one module. `jit-snapshot` links non-product modules \
+(`dart.vm.product` false), sharing them with `dart_test`. An ineligible target silently takes \
+the source path, as `kernel` mode does.
 
-Modules compile against the JIT platform and a module compile has no AOT target at SDK \
-3.13.5. Of every `dart.library.*` key, only `dart.library.mirrors` differs (true on the JIT \
-VM, false in AOT), so a linked binary would answer it wrongly. Building a linking `exe` or \
-`aot-snapshot` target therefore runs one validation action over every `.dart` file of the \
-dependency closure, other repositories' packages included. It fails with one \
-`<path>:<line>: <what>` line per `import` or `export` of `dart:mirrors`, per \
+For `exe` and `aot-snapshot`, modules compile against the JIT platform and a module compile \
+has no AOT target at SDK 3.13.5. Of every `dart.library.*` key, only `dart.library.mirrors` \
+differs (true on the JIT VM, false in AOT), so a linked AOT binary would answer it wrongly. \
+Building a linking `exe` or `aot-snapshot` target therefore runs one validation action over \
+every `.dart` file of the dependency closure, other repositories' packages included. It fails \
+with one `<path>:<line>: <what>` line per `import` or `export` of `dart:mirrors`, per \
 `dart.library.mirrors` key of an `if (...)` configuration, and per `bool.fromEnvironment` call \
 naming it; comments are skipped. A name built at run time is out of reach. Set \
-`link_modules = False` on the target to compile such a closure from sources.""",
+`link_modules = False` on the target to compile such a closure from sources. `jit-snapshot` \
+runs on the JIT VM, where `dart:mirrors` matches the modules, so it runs no check.""",
     ),
     "_link_check": attr.label(
-        doc = "The tool that refuses a `dart:mirrors` use in an opted-in binary's closure. See `link_check.dart`. Resolved only when `link_modules` is set.",
+        doc = "The tool that refuses a `dart:mirrors` use in an opted-in AOT binary's closure. See `link_check.dart`. Resolved only for `exe`, `aot-snapshot` and `auto` when `link_modules` is set.",
         default = _link_check_for_binary,
         executable = True,
         cfg = "exec",
@@ -116,7 +143,7 @@ naming it; comments are skipped. A name built at run time is out of reach. Set \
         providers = [BuildSettingInfo],
     ),
     "_vm_product": attr.label(
-        doc = "The `//dart/private:vm_product` build setting: an opted-in binary links modules only while it is `True`, the `dart.vm.product` value the modules compiled with. Resolved only when `link_modules` is set.",
+        doc = "The `//dart/private:vm_product` build setting: an opted-in `exe` or `aot-snapshot` binary links modules only while it is `True`, the `dart.vm.product` value the modules compiled with. Resolved only for `exe`, `aot-snapshot` and `auto` when `link_modules` is set.",
         default = _vm_product_for_binary,
         providers = [BuildSettingInfo],
     ),
@@ -154,7 +181,7 @@ def link_modules_check(ctx, compile_mode):
       A depset of the stamp for the `_validation` output group; empty unless
       the binary links modules and `compile_mode` is `exe` or `aot-snapshot`.
     """
-    if not ctx.attr.modular_kernel or not binary_link_modules(ctx) or compile_mode not in _LINKED_MODES:
+    if not ctx.attr.modular_kernel or not binary_link_modules(ctx) or compile_mode not in _AOT_LINKED_MODES:
         return depset()
     tools = kernel_tools_for(ctx)
     if tools == None:

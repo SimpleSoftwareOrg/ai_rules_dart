@@ -1,0 +1,8 @@
+load("//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "jit_runtime_lib",
+    package_name = "jit_runtime_lib",
+    srcs = ["lib/jit_runtime_lib.dart"],
+    visibility = ["//dart/tests/link_modules:__pkg__"],
+)

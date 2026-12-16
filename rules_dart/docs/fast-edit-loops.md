@@ -117,15 +117,17 @@ configurations, you pay it at every switch.
 ### Linked modules are the default (0.42.0)
 
 Since 0.42.0, `exe` and `aot-snapshot` binaries link per-library kernel modules
-by default (`link_modules = True`). A leaf body edit recompiles one module,
-links, and runs the whole-program steps over the linked kernel. On T1,
+by default (`link_modules = True`); `jit-snapshot` binaries also link
+non-product modules (shared with `dart_test`) and train on the linked kernel on
+POSIX hosts. A leaf body edit recompiles one module, links, and runs the
+whole-program steps (or app-JIT training) over the linked kernel. On T1,
 `dart.bin_auto.body.rules`, 7 paired runs: **14.1 s to 7.55 s** (0.534x,
 0.516-0.553). ([#101](https://github.com/SimpleSoftwareOrg/ai_rules_dart/pull/101))
 
-The build fails, naming the files, when the closure uses `dart:mirrors` or the
-`dart.library.mirrors` key: a module compiles against the JIT platform and
-answers that key differently from an AOT build, and analysis cannot fall back
-to sources. The message says how to opt out:
+For `exe` and `aot-snapshot`, the build fails, naming the files, when the
+closure uses `dart:mirrors` or the `dart.library.mirrors` key: a module compiles
+against the JIT platform and answers that key differently from an AOT build, and
+analysis cannot fall back to sources. The message says how to opt out:
 
 - per target: `link_modules = False`;
 - for every binary: `build --@rules_dart//dart:link_modules=false` in

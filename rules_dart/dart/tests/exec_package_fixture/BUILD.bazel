@@ -160,6 +160,16 @@ dart_binary(
 )
 
 dart_binary(
+    name = "member_jit_source_bin",
+    compile_mode = "jit-snapshot",
+    link_modules = False,
+    main = "tool/exec_main.dart",
+    package = ":meta",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+dart_binary(
     name = "member_auto_bin",
     compile_mode = "auto",
     main = "tool/exec_main.dart",
@@ -225,12 +235,17 @@ dart_test(
         expected_dep_records = ["exec_pkg|dart/tests/exec_package_fixture|3.8"],
         expected_language_version = "3.8",
         expected_package_name = "exec_pkg",
+        target_compatible_with = select({
+            "@platforms//os:windows": ["@platforms//:incompatible"],
+            "//conditions:default": [],
+        }) if target == "member_jit_bin" else [],
         target_under_test = ":" + target,
     )
     for target, is_test in [
         ("member_kernel_bin", False),
         ("member_exe_bin", False),
         ("member_aot_bin", False),
+        ("member_jit_bin", False),
         ("member_auto_bin", False),
         ("member_test", True),
         ("member_runner_mid_test", True),
@@ -249,7 +264,7 @@ dart_test(
     )
     for target, config_entry in [
         ("member_exe_source_bin", '"name": "exec_pkg", "rootUri": "org-dartlang-root:///dart/tests/exec_package_fixture", "packageUri": "lib/", "languageVersion": "3.8"'),
-        ("member_jit_bin", '"name": "exec_pkg", "rootUri": "org-dartlang-root:///dart/tests/exec_package_fixture", "packageUri": "lib/", "languageVersion": "3.8"'),
+        ("member_jit_source_bin", '"name": "exec_pkg", "rootUri": "org-dartlang-root:///dart/tests/exec_package_fixture", "packageUri": "lib/", "languageVersion": "3.8"'),
         ("member_js_bin", '"name": "exec_pkg", "rootUri": "../src/dart/tests/exec_package_fixture", "packageUri": "lib/", "languageVersion": "3.8"'),
         ("member_wasm_bin", '"name": "exec_pkg", "rootUri": "../src/dart/tests/exec_package_fixture", "packageUri": "lib/", "languageVersion": "3.8"'),
     ]

@@ -1,4 +1,4 @@
-"""`link_modules`: the linked path of `exe` / `aot-snapshot`, its default, and its validation."""
+"""`link_modules`: the linked path of `exe` / `aot-snapshot` / `jit-snapshot`, its default, and its validation."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("//dart:defs.bzl", "DartCodeAssetInfo", "dart_binary")
@@ -93,6 +93,93 @@ def _validation_impl(ctx):
         asserts.true(env, [p for p in paths if p.endswith("noop.dart")] != [], "reads the binary's main: %s" % paths)
     return analysistest.end(env)
 
+_DepKernelActionsInfo = provider(
+    doc = "Collects `DartKernel` actions from a binary's `deps` closure.",
+    fields = {"actions": "depset[Action]: `DartKernel` actions in `deps`."},
+)
+
+def _dep_kernel_actions_aspect_impl(target, ctx):
+    deps = getattr(ctx.rule.attr, "deps", [])
+    own = [a for a in target.actions if a.mnemonic == "DartKernel"] if DartInfo in target else []
+    return [_DepKernelActionsInfo(
+        actions = depset(own, transitive = [d[_DepKernelActionsInfo].actions for d in deps if _DepKernelActionsInfo in d]),
+    )]
+
+_dep_kernel_actions_aspect = aspect(
+    implementation = _dep_kernel_actions_aspect_impl,
+    attr_aspects = ["deps"],
+    doc = "Collects dependency `DartKernel` actions to assert `-Ddart.vm.product=false` on `jit-snapshot` modules.",
+)
+
+def _jit_linked_impl(ctx):
+    """For `jit-snapshot`, links non-product modules on POSIX and falls back to sources on Windows."""
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    mnemonics = [a.mnemonic for a in actions]
+    is_windows = ctx.target_platform_has_constraint(
+        ctx.attr._windows[platform_common.ConstraintValueInfo],
+    )
+    if is_windows:
+        asserts.equals(env, 0, _count(mnemonics, "DartKernelLink"), "Windows jit-snapshot stays on sources: %s" % mnemonics)
+        asserts.equals(env, 0, _count(mnemonics, "DartJitSnapshot"), "Windows jit-snapshot trains via dart compile: %s" % mnemonics)
+        asserts.equals(env, 0, _count(mnemonics, "DartLinkCheck"), "no validation in jit-snapshot: %s" % mnemonics)
+        asserts.equals(env, 1, _count(mnemonics, "DartKernel"), "one source front end on Windows: %s" % mnemonics)
+        asserts.equals(env, 1, _count(mnemonics, "DartCompile"), "one dart compile step on Windows: %s" % mnemonics)
+        return analysistest.end(env)
+
+    target = analysistest.target_under_test(env)
+    links = [a for a in actions if a.mnemonic == "DartKernelLink"]
+    asserts.equals(env, 1, len(links), "the modules are linked: %s" % mnemonics)
+    modules = [a for a in actions if a.mnemonic == "DartKernel" and [x for x in a.argv if x.endswith("vm_platform_strong.dill")]]
+    asserts.equals(env, 1, len(modules), "one entry module compiles against the strong platform: %s" % mnemonics)
+    if modules:
+        asserts.true(env, "-Ddart.vm.product=false" in modules[0].argv, "entry module sets dart.vm.product=false: %s" % modules[0].argv)
+        asserts.false(env, "-Ddart.vm.product=true" in modules[0].argv, "entry module must not set dart.vm.product=true: %s" % modules[0].argv)
+    asserts.equals(env, [], _from_dill(actions), "no --from-dill AOT front end for jit-snapshot")
+    jits = [a for a in actions if a.mnemonic == "DartJitSnapshot"]
+    asserts.equals(env, 1, len(jits), "one DartJitSnapshot action: %s" % mnemonics)
+    if jits and links:
+        linked_dill = links[0].outputs.to_list()[0]
+        asserts.equals(env, target.label.name + ".linked.dill", linked_dill.basename, "link produces <name>.linked.dill")
+        asserts.true(env, linked_dill in jits[0].inputs.to_list(), "DartJitSnapshot takes the linked dill")
+        asserts.true(env, ("--copy=input.dill=" + linked_dill.path) in jits[0].argv, "DartJitSnapshot copies the linked dill as input.dill")
+        asserts.equals(env, [], _dart_inputs(jits[0]), "no .dart source is an input of DartJitSnapshot")
+    asserts.equals(env, 0, _count(mnemonics, "DartLinkCheck"), "no DartLinkCheck for jit-snapshot: %s" % mnemonics)
+    asserts.equals(env, [], [f for f in _stamps(env) if f.basename.endswith(".link_check")], "no link_check stamp")
+    dep_kernels = target[_DepKernelActionsInfo].actions.to_list() if _DepKernelActionsInfo in target else []
+    asserts.true(env, len(dep_kernels) >= 3, "expected dep module actions, got %s" % len(dep_kernels))
+    for dep_action in dep_kernels:
+        asserts.true(env, "-Ddart.vm.product=false" in dep_action.argv, "dep module must set dart.vm.product=false: %s" % dep_action.argv)
+        asserts.false(env, "-Ddart.vm.product=true" in dep_action.argv, "dep module must not set dart.vm.product=true: %s" % dep_action.argv)
+    return analysistest.end(env)
+
+_WINDOWS_ATTR = {
+    "_windows": attr.label(default = Label("@platforms//os:windows")),
+}
+
+_jit_linked_test = analysistest.make(
+    _jit_linked_impl,
+    attrs = _WINDOWS_ATTR,
+    extra_target_under_test_aspects = [_dep_kernel_actions_aspect],
+    config_settings = pruned_inputs_settings(),
+)
+_jit_dbg_test = analysistest.make(
+    _source_impl,
+    config_settings = pruned_inputs_settings({"//command_line_option:compilation_mode": "dbg"}),
+)
+_jit_opt_test = analysistest.make(
+    _jit_linked_impl,
+    attrs = _WINDOWS_ATTR,
+    extra_target_under_test_aspects = [_dep_kernel_actions_aspect],
+    config_settings = pruned_inputs_settings({"//command_line_option:compilation_mode": "opt"}),
+)
+_jit_product_off_test = analysistest.make(
+    _jit_linked_impl,
+    attrs = _WINDOWS_ATTR,
+    extra_target_under_test_aspects = [_dep_kernel_actions_aspect],
+    config_settings = pruned_inputs_settings({str(Label("//dart/private:vm_product")): False}),
+)
+
 _linked_test = analysistest.make(_linked_impl, config_settings = pruned_inputs_settings())
 _source_test = analysistest.make(_source_impl, config_settings = pruned_inputs_settings())
 _checked_test = analysistest.make(_source_checked_impl, config_settings = pruned_inputs_settings())
@@ -126,6 +213,23 @@ def _dummy_asset_impl(ctx):
 
 _dummy_asset = rule(implementation = _dummy_asset_impl, doc = "A code asset with a placeholder library.")
 
+def _real_asset_impl(ctx):
+    """A code asset carrying `files` so `executable_native_assets` sees a non-empty asset depset."""
+    out = ctx.actions.declare_file(ctx.label.name + ".so")
+    ctx.actions.write(output = out, content = "fake-so\n")
+    return [
+        DefaultInfo(files = depset([out])),
+        DartCodeAssetInfo(
+            asset_id = "package:link_modules_fixture/ffi.dart",
+            link_mode = "dynamic_loading_bundle",
+            dynamic_library = out,
+            system_uri = "",
+            files = (out,),
+        ),
+    ]
+
+_real_asset = rule(implementation = _real_asset_impl, doc = "A code asset declaring `files` for fallback tests.")
+
 def _fixture(name, mode, **attrs):
     """Declares a manual `dart_binary` over the chain and returns its label."""
     dart_binary(
@@ -138,6 +242,32 @@ def _fixture(name, mode, **attrs):
     )
     return ":" + name
 
+def _jit_launcher_bundle_impl(ctx):
+    """Exposes a `dart_binary`'s run launcher and runfiles so a `dart_test` can execute it."""
+    target = ctx.attr.target[DefaultInfo]
+    launcher = target.files_to_run.executable
+    snapshot = ctx.attr.target[OutputGroupInfo].snapshot
+    runfiles = target.default_runfiles.merge(
+        ctx.runfiles(files = [launcher] + snapshot.to_list()),
+    )
+    return [DefaultInfo(
+        files = depset([launcher]),
+        runfiles = runfiles,
+    )]
+
+jit_launcher_bundle = rule(
+    implementation = _jit_launcher_bundle_impl,
+    attrs = {
+        "target": attr.label(
+            doc = "The `dart_binary` whose launcher to expose.",
+            executable = True,
+            mandatory = True,
+            cfg = "target",
+        ),
+    },
+    doc = "Exposes a `dart_binary`'s `DefaultInfo.executable` to a runtime test.",
+)
+
 def link_modules_test_suite(name):
     """Declares the `link_modules` analysis tests as one suite.
 
@@ -145,6 +275,7 @@ def link_modules_test_suite(name):
       name: Name of the generated `test_suite`.
     """
     _dummy_asset(name = name + "_asset", tags = ["manual"])
+    _real_asset(name = name + "_real_asset", tags = ["manual"])
     tests = []
     for mode in ["exe", "aot-snapshot"]:
         sfx = mode.replace("-", "_")
@@ -171,6 +302,26 @@ def link_modules_test_suite(name):
             fixture = _fixture(base + case + "_fixture", mode, **attrs)
             rule_fn(name = base + case + "_test", target_under_test = fixture, size = "small")
             tests.append(":" + base + case + "_test")
+    jit_base = "%s_jit_snapshot_" % name
+    jit_cases = [
+        (_jit_linked_test, "linked", {}),
+        (_jit_linked_test, "linked_explicit", {"link_modules": True}),
+        (_source_test, "opt_out", {"link_modules": False}),
+        (_source_test, "default_modular_off", {"modular_kernel": False}),
+        (_off_setting_test, "setting_off", {}),
+        (_jit_linked_test, "defines", {"link_modules": True, "defines": ["LINKED=1"]}),
+        (_source_test, "flags", {"link_modules": True, "dart_compile_flags": ["--enable-asserts"]}),
+        (_source_test, "assets", {"link_modules": True, "code_assets": [":" + name + "_real_asset"]}),
+        (_source_test, "not_modular", {"link_modules": True, "modular_kernel": False}),
+        (_jit_dbg_test, "dbg", {"link_modules": True}),
+        (_jit_opt_test, "opt", {"link_modules": True}),
+        (_jit_product_off_test, "product_off", {"link_modules": True}),
+        (_jit_linked_test, "mirrors", {"link_modules": True, "deps": _MIRRORS + _CHAIN}),
+    ]
+    for rule_fn, case, attrs in jit_cases:
+        fixture = _fixture(jit_base + case + "_fixture", "jit-snapshot", **attrs)
+        rule_fn(name = jit_base + case + "_test", target_under_test = fixture, size = "small")
+        tests.append(":" + jit_base + case + "_test")
     kernel = _fixture(name + "_kernel_fixture", "kernel", link_modules = True)
     _source_kernel_test(name = name + "_kernel_test", target_under_test = kernel, size = "small")
     tests.append(":" + name + "_kernel_test")

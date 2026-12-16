@@ -28,15 +28,18 @@ on where it was built.
   code assets ride the modules, and a shape they cannot take fails at
   analysis (amended by T27; `dart_binary.modular_kernel = False` remains for
   the rule set's own tools, and `//dart:modular_kernel` is gone). Modules are compiled against the JIT platform, so
-  `exe` and `aot-snapshot` use them unless a target sets `link_modules =
-False` (default `True`, changed from `False` by DEV-11b, which cut a linked exe edit from
+  `exe`, `aot-snapshot` and `jit-snapshot` use them unless a target sets
+  `link_modules = False` (default `True`, changed from `False` by DEV-11b, which cut a linked exe edit from
   14.5 s to 7.5 s) or the build sets `--@rules_dart//dart:link_modules=false`;
-  then they take the source path whatever `modular_kernel` says. At SDK 3.13.5 a module compile has no AOT target, so
-  conditional imports and `dart.library.*` constants keep the JIT answers.
-  Probed at that SDK, over every `dart.library.*` key: only
-  `dart.library.mirrors` differs (true on the JIT VM, false in AOT), and
-  `dart.vm.product` differs only for a module compiled with it false, which
-  only `dart_test` does. A linking target is linked when eligible (and
+  then they take the source path whatever `modular_kernel` says. `jit-snapshot`
+  links non-product modules (`dart.vm.product` false, shared with `dart_test`)
+  on POSIX hosts when eligible and not `dbg`, and stays on sources on Windows.
+  At SDK 3.13.5 a module compile has no AOT target, so conditional imports and
+  `dart.library.*` constants keep the JIT answers. Probed at that SDK, over
+  every `dart.library.*` key: only `dart.library.mirrors` differs (true on the
+  JIT VM, false in AOT), and `dart.vm.product` differs only for a module
+  compiled with it false, which `dart_test` and linked `jit-snapshot` binaries
+  use. A linking `exe` or `aot-snapshot` target is linked when eligible (and
   `dart.vm.product` is true, not `dbg`), and runs one validation action that
   refuses a closure importing `dart:mirrors` or naming `dart.library.mirrors`
   as an `if` key or a `bool.fromEnvironment` name, with `path:line`. The
