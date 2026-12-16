@@ -487,9 +487,9 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:link_modules` (bool_flag)
 - `@rules_dart//dart:hook_android_api` (int_flag)
 - `@rules_dart//dart:jit_snapshot_lock_timeout` (int_flag)
-- `@rules_dart//dart:analyzer_summaries` (bool_flag)
-- `@rules_dart//dart:analyzer_split_summaries` (bool_flag)
-- `@rules_dart//dart:analyzer_summary_tool` (label_flag)
+- `@rules_dart//dart:analyzer_summaries` (bool_flag) **experimental**
+- `@rules_dart//dart:analyzer_split_summaries` (bool_flag) **experimental**
+- `@rules_dart//dart:analyzer_summary_tool` (label_flag) **experimental**
 - `@rules_dart//dart:toolchain_type` (toolchain_type)
 - `@rules_dart//dart:exec_tools_toolchain_type` (toolchain_type)
 - `@rules_dart//dart:copy_toolchain_type` (toolchain_type)
@@ -518,7 +518,6 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart/ext/webcrypto:code_asset` (dart_code_asset)
 - `@rules_dart//dart/guard:directive_guard` (dart_library)
 - `@rules_dart//dart/guard:lib/directive_guard.dart` (file)
-- `@rules_dart//dart/lints:rules_dart_project_lints` (dart_library)
 - `@rules_dart//dart/pub:defs` (bzl_library)
 - `@rules_dart//dart/pub:extensions` (bzl_library)
 - `@rules_dart//dart/pub:defs.bzl` (file)

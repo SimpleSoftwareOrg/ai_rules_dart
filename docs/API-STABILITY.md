@@ -44,6 +44,7 @@ that test until the list says the same. The rule it applies:
   | `rules_flutter` | `test_kernel`, `test_assets` | `flutter_test` |
 
 - **Pin files**: `android_model.json`, `apple_model.json` and `swiftpm_model.json` (see below).
+- **Tags**: `no-dart-analyze` and `no-dart-format` on Dart targets (skip analysis or format checking under `dart_analyze` and `dart_analysis_test`).
 
 The files per module, today (public-api.md has every name in them):
 
@@ -57,8 +58,8 @@ The test checks that this table names exactly the public files and module extens
 ### Not promised
 
 - Anything in a `private` or `internal` folder, and every name, attribute or field that starts with `_`.
-- Action mnemonics and progress messages, the names and layout of files that are in no output group and no provider
-  field, and the bytes of any output (a new Flutter or Dart release changes them anyway).
+- Action mnemonics (`DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`, `DartFormat`, `DartFormatOptions`, `DartFix`, `DartBaselineValidate`, `DartBaselineSlice`, `DartKernel`, `DartKernelBig`, `DartKernelLink`), `--worker_extra_flag` worker options (`--analysis-*`, `--verify-analysis-cache`, `--worker-timing`, etc.) and progress messages, internal output groups not listed above (`dart_analyzer_summaries`, `dart_format_config`), the names and layout of files that are in no output group and no provider field, and the bytes of any output (a new Flutter or Dart release changes them anyway).
+- Custom lints and analyzer plugins (`plugins:` in `analysis_options.yaml`) are unsupported; `//dart/lints:rules_dart_project_lints` is private to `rules_dart`.
 - The text of messages and errors, beyond what [Messages](#messages) says.
 - The e2e workspaces, the tests and the development tools of the modules.
 
@@ -125,6 +126,23 @@ Neither model is recommended over the other: an app picks by whether SwiftPM is 
 both uses both. `apple_model` is iOS only (macOS hybrid is unsupported; see
 [CocoaPods model limits](../rules_flutter/docs/ios-pods-from-model.md#limits)).
 
+## Static analysis and linting
+
+Classification of the `rules_dart` analysis, formatting, and lint surface (#1151):
+
+| Surface | Item | In 1.x |
+|---|---|---|
+| Rules (`@rules_dart//dart:defs.bzl`) | `dart_analysis_options` (`src`, `deps`), `dart_analysis_config` (`options`, `baseline`, `ignore_plugins`, `fatal_plugins`, `fatal_infos`, `fatal_warnings`), `dart_analysis_test` (`targets`), `dart_fix` (`target`), `dart_format` | stable |
+| Aspect (`@rules_dart//dart:analyze.bzl`) | `dart_analyze` | stable |
+| Config flag (`@rules_dart//dart:BUILD.bazel`) | `@rules_dart//dart:analysis_config` | stable |
+| Provider (`@rules_dart//dart:providers.bzl`) | `DartAnalysisOptionsInfo` (`file`, `packages`, `transitive_srcs`, `transitive_resources`) | stable |
+| Output groups | `dart_analyze`, `dart_format` (visited targets); `dart_fix_manifest`, `dart_fix_fixes` (`dart_fix` targets only) | stable |
+| Tags | `no-dart-analyze`, `no-dart-format` | stable |
+| Performance & worker flags (`@rules_dart//dart:BUILD.bazel`) | `@rules_dart//dart:analyzer_summaries`, `@rules_dart//dart:analyzer_split_summaries`, `@rules_dart//dart:analyzer_summary_tool` | experimental: may change or go away in any minor release |
+| Mnemonics & `--worker_extra_flag` options | `DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`, `DartFormat`, `DartFormatOptions`, `DartFix`, `DartBaselineValidate`, `DartBaselineSlice`, `DartKernel`, `DartKernelBig`, `DartKernelLink`, and `--worker_extra_flag` worker options in `rules_dart/README.md` | experimental / not promised: upcoming optimization issues will change them |
+| Internal output groups & providers | `dart_analyzer_summaries`, `dart_format_config`, `DartAnalysisModeInfo`, `DartFixOutputsInfo`, `DartAnalysisConfigInfo` | not promised (internal) |
+| Custom lints & project lint library | Custom lints (e.g. `custom_lint`, analyzer `plugins:`) and `//dart/lints:rules_dart_project_lints` | custom lints unsupported; `rules_dart_project_lints` is private to `rules_dart` |
+
 ## Experimental and beta
 
 - **Experimental**: the doc text starts with "Experimental." (a flag: its comment). It may change or go away in a
@@ -144,6 +162,9 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | `flutter_dev` on iOS and macOS | `@rules_flutter//tools/flutter_dev` | its tests run in CI (planned for 1.2.0) |
 | `flutter_dev` with Windows and Linux targets | `@rules_flutter//tools/flutter_dev` | the desktop platforms are stable |
 | Add-to-app: `flutter_ios_xcframeworks`, `flutter_android_aar` | `ios.bzl`, `android.bzl` | planned for 1.6.0 |
+| `analyzer_summaries`, `analyzer_split_summaries` | `@rules_dart//dart:analyzer_summaries`, `@rules_dart//dart:analyzer_split_summaries` | analysis summary optimizations settle (upcoming issues may change or remove them) |
+| `analyzer_summary_tool` | `@rules_dart//dart:analyzer_summary_tool` | worker CLI and protocol settle (custom lints remain unsupported) |
+| Worker mnemonics and `--worker_extra_flag` tuning options | `rules_dart/README.md`, `dart/consumer_big_module.bazelrc` | not planned: worker pools and flags change as optimization work lands |
 
 Beta in 1.0.0:
 

@@ -50,6 +50,32 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: `//dart/lints:rules_dart_project_lints` is private and custom lints are unsupported (rules_dart)
+
+**Who is affected:** targets or custom analyzer workers that depend on
+`@rules_dart//dart/lints:rules_dart_project_lints` (`#1151`). Normal `BUILD` and `MODULE.bazel`
+users are unaffected.
+
+**Before / after:** `@rules_dart//dart/lints:rules_dart_project_lints` previously had
+`//visibility:public`, which implied downstream targets or extended analyzer workers could reuse
+or depend on custom lints. It is now restricted to `rules_dart`'s internal analyzer tools
+(`//dart/private/tools:__pkg__`), and custom lints are documented as unsupported (only the pinned
+SDK lint rules and `analysis_options.yaml` settings are supported).
+
+**What to do:** remove any dependency on `@rules_dart//dart/lints:rules_dart_project_lints` from
+your `BUILD` files and stop relying on custom lints or analyzer `plugins:` in `dart_analyze` (see
+`docs/API-STABILITY.md` and `rules_dart/README.md#analyzer-limits`).
+
+```starlark
+# before
+deps = [
+    "@rules_dart//dart/lints:rules_dart_project_lints",
+]
+
+# after: remove the internal dependency (custom lints are unsupported)
+deps = []
+```
+
 ### Unreleased: App macro internal targets are private, and Android `<name>_symbols` replaces `_debug_info` / `_obfuscation_map` (rules_flutter)
 
 **Who is affected:**

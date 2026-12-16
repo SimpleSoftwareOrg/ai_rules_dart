@@ -1083,6 +1083,28 @@ class PublicApiListTest(unittest.TestCase):
             sorted(settings),
         )
 
+    def test_analysis_api_classification(self):
+        api, _, _ = generate()
+        found = statuses(api)
+        self.assertNotIn("@rules_dart//dart/lints:rules_dart_project_lints", found)
+        for flag in (
+            "@rules_dart//dart:analyzer_summaries",
+            "@rules_dart//dart:analyzer_split_summaries",
+            "@rules_dart//dart:analyzer_summary_tool",
+        ):
+            self.assertEqual("experimental", found.get(flag), flag)
+        for stable in (
+            "@rules_dart//dart:analysis_config",
+            "@rules_dart//dart:analyze.bzl%dart_analyze",
+            "@rules_dart//dart:providers.bzl%DartAnalysisOptionsInfo",
+            "@rules_dart//dart:defs.bzl%dart_analysis_options",
+            "@rules_dart//dart:defs.bzl%dart_analysis_config",
+            "@rules_dart//dart:defs.bzl%dart_analysis_test",
+            "@rules_dart//dart:defs.bzl%dart_fix",
+            "@rules_dart//dart:defs.bzl%dart_format",
+        ):
+            self.assertEqual("", found.get(stable), stable)
+
     def test_no_internal_public_rule_attributes(self):
         api, notes, _ = generate()
         removed = {n["id"] for n in notes if n["kind"] == "remove"}

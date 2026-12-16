@@ -155,11 +155,12 @@ int_flag(
     visibility = ["//visibility:public"],
 )
 
-# Whether `dart_analyze` checks each target against per-package summaries of its
-# dependencies, rather than analyzing from full transitive source staging.
-# Summary mode is faster, and a body edit in a library stops re-analyzing the
-# libraries above it, since a summary holds no function bodies. On by default.
-# Turn it off in `.bazelrc` to analyze from staged transitive sources:
+# Experimental. Whether `dart_analyze` checks each target against per-package
+# summaries of its dependencies, rather than analyzing from full transitive
+# source staging. Summary mode is faster, and a body edit in a library stops
+# re-analyzing the libraries above it, since a summary holds no function bodies.
+# On by default. Turn it off in `.bazelrc` to analyze from staged transitive
+# sources:
 #   common --@rules_dart//dart:analyzer_summaries=false
 #
 # In both modes, `analyzer_summary` is the sole analysis engine on every supported
@@ -180,16 +181,16 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# Opt-in: with summaries on, a `dart_library` that only adds libraries to a
-# package its dependency already summarizes (one package split over several
-# targets) gets a summary of its own files, so its dependents stay in summary
-# mode instead of falling back to source. The target itself is analyzed against
-# the summaries of the package's other targets, not from the source of its
-# closure, with the same findings. Off by default because a `part` listed in a
-# different target than its library cannot be told from such a library in
-# Starlark: it is in neither summary, so its own target, its library's target
-# and a dependent that uses what it declares get errors that source analysis
-# would not give.
+# Experimental. Opt-in: with summaries on, a `dart_library` that only adds
+# libraries to a package its dependency already summarizes (one package split
+# over several targets) gets a summary of its own files, so its dependents stay
+# in summary mode instead of falling back to source. The target itself is
+# analyzed against the summaries of the package's other targets, not from the
+# source of its closure, with the same findings. Off by default because a `part`
+# listed in a different target than its library cannot be told from such a
+# library in Starlark: it is in neither summary, so its own target, its
+# library's target and a dependent that uses what it declares get errors that
+# source analysis would not give.
 #   common --@rules_dart//dart:analyzer_split_summaries=true
 bool_flag(
     name = "analyzer_split_summaries",
@@ -197,12 +198,12 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# The worker `dart_analyze` runs on supported SDKs (3.13 to 3.14, bounded by
-# `ANALYZER_MIN_LANGUAGE_VERSION` and `ANALYZER_MAX_LANGUAGE_VERSION`) in both
-# summary and full-source modes. A `label_flag` (rather than a direct label)
-# so downstream rulesets can swap in an extended worker with the hosted
-# project rules they need:
+# Experimental. The worker `dart_analyze` runs on supported SDKs (3.13 to 3.14,
+# bounded by `ANALYZER_MIN_LANGUAGE_VERSION` and
+# `ANALYZER_MAX_LANGUAGE_VERSION`) in both summary and full-source modes:
 #   bazel test //... --@rules_dart//dart:analyzer_summary_tool=//my:worker
+# Custom lints and analyzer plugins are unsupported, and the worker protocol and
+# CLI flags are internal and may change in any minor release.
 label_flag(
     name = "analyzer_summary_tool",
     build_setting_default = "@rules_dart_tools//:analyzer_summary",

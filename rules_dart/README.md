@@ -1199,6 +1199,15 @@ bazel test //app/... --config=lint  # before you push, and on CI
 
 ### Diagnosing slow incremental builds
 
+Experimental: the action mnemonics (`DartKernel`, `DartKernelBig`,
+`DartKernelLink`, `DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`,
+`DartAnalyzerSummaryBig`) and `--worker_extra_flag` worker options documented
+here are experimental and not promised as stable API: upcoming optimization work
+may rename, split, or remove them in any minor release (see the
+[API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
+The `dart/consumer_big_module.bazelrc` file is the supported entry point to
+import when opting into the big-module worker settings.
+
 An executable's debug kernel is compiled one library at a time (`DartKernel`
 actions, the module compiler) and then linked (`DartKernelLink`, `kernel_link`).
 Both run as persistent workers that keep state between requests:
@@ -1572,6 +1581,12 @@ ceilings.
 
 #### Analyzer summaries
 
+Experimental: `@rules_dart//dart:analyzer_summaries`,
+`@rules_dart//dart:analyzer_split_summaries`, and
+`@rules_dart//dart:analyzer_summary_tool` are experimental flags and may change or
+be removed in a minor release as analysis optimization work settles (see the
+[API stability policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md)).
+
 `dart_analyze` checks each target against summaries of its dependencies, on by
 default. Each dependency is summarized once, as its declarations without
 function bodies, and the target is checked against those summaries rather than
@@ -1614,12 +1629,17 @@ different `lib/` files, and no `part` apart from its library,
 their dependents on summaries.
 
 The diagnostics come from rules_dart's pinned `package:analyzer` (14.5.0) and
-`rules_dart_project_lints` hosted in the `analyzer_summary` worker, with lint rules
-from `third_party/dart_linter`. `dart fix` still runs on the SDK, and the format check
-is unchanged.
+rules_dart's internal `rules_dart_project_lints` hosted in the `analyzer_summary`
+worker, with lint rules from `third_party/dart_linter`. `dart fix` still runs on
+the SDK, and the format check is unchanged.
 
 #### Analyzer limits
 
+- **Custom lints are unsupported.** `dart_analyze` runs only the pinned SDK
+  linter rules (`linter: rules:`), not user-defined or third-party custom lints
+  (such as `custom_lint` or analyzer plugins).
+  `//dart/lints:rules_dart_project_lints` is private to `rules_dart` for its own
+  internal build-tool checks.
 - **Analyzer plugins (`plugins:` in `analysis_options.yaml`) are not supported.**
   When a governing `analysis_options.yaml` (or an included file) lists top-level
   `plugins:`, `dart_analyze` skips them, prints a warning on stderr, and writes
