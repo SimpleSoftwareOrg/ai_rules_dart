@@ -1,0 +1,268 @@
+{
+  "notes": [
+    {
+      "id": "@rules_flutter//flutter/settings:ios_xtool_backend",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter/settings:is_rules_apple_explicit",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter/settings:is_xtool_explicit",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter/settings:macos_xtool_backend",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter/settings:use_xtool_backend",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:extensions.bzl%flutter.darwin_sdk",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_darwin_xcframework_import",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_engine.framework_name",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_engine.is_dynamic",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_engine.xcframework_imports",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_runner_lib_gen.deps",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_runner_lib_gen.includes",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_runner_lib_gen.platform",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_runner_lib_gen.plugin_defines",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_runner_lib_gen.sdk_dylibs",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_runner_lib_gen.sdk_frameworks",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_runner_lib_gen.srcs",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_ios_runner_lib_gen.weak_sdk_frameworks",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_xtool_bundle_version",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:ios.bzl%flutter_xtool_ios_bundle",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_darwin_xcframework_import",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_engine.framework_name",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_engine.is_dynamic",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_engine.xcframework_imports",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_runner_lib_gen.deps",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_runner_lib_gen.includes",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_runner_lib_gen.platform",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_runner_lib_gen.plugin_defines",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_runner_lib_gen.sdk_dylibs",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_runner_lib_gen.sdk_frameworks",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_runner_lib_gen.srcs",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_macos_runner_lib_gen.weak_sdk_frameworks",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_xtool_bundle_version",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:macos.bzl%flutter_xtool_macos_bundle",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:providers.bzl%FlutterApplePluginInfo.framework_infos",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:providers.bzl%FlutterDarwinFrameworkInfo",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:repositories.bzl%flutter_register_toolchains.darwin_sdk_llvm_tool_repos",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:repositories.bzl%flutter_register_toolchains.darwin_sdk_path",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:repositories.bzl%flutter_register_toolchains.darwin_sdk_sha256",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:repositories.bzl%flutter_register_toolchains.darwin_sdk_swift_toolchain_path",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:repositories.bzl%flutter_register_toolchains.darwin_sdk_url",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:toolchain.bzl%xtool_darwin_cc_toolchain_config",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:toolchain.bzl%xtool_darwin_sdk_status",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    },
+    {
+      "id": "@rules_flutter//flutter:toolchain.bzl%xtool_darwin_sdk_target",
+      "kind": "remove",
+      "by": "#961",
+      "note": "removes the xtool backend (#884)"
+    }
+  ]
+}

@@ -15,6 +15,10 @@ commit.
 The GitHub workflows of both modules live in `.github/workflows/`, named `dart-*.yaml` and `flutter-*.yaml`.
 Each module's `AGENTS.md` and `CONTRIBUTING.md` describe how to work in it.
 
+[docs/API-STABILITY.md](docs/API-STABILITY.md) says what is public in both modules, how a name is deprecated and
+removed, and which parts are experimental or beta; [docs/public-api.md](docs/public-api.md) lists every public name,
+made from the code.
+
 Each module is released on its own tag line (`rules_dart-v<version>`, `rules_flutter-v<version>`) from this
 repository, with its own archive, notes and registry entry; [RELEASING.md](RELEASING.md) has the steps and what is
 switched off until the owner turns it on.
