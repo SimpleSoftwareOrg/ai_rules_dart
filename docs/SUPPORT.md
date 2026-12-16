@@ -53,7 +53,6 @@ What you build for, and how much it may change. The same words are used for the 
 | macOS apps with large native packages | beta |
 | Linux apps | beta |
 | Windows apps | beta |
-| `xtool` Darwin backend | beta |
 | Apple-OS build hooks | beta |
 | `flutter_dev` on iOS and macOS | experimental |
 | Add-to-app (Android AARs, iOS xcframeworks) | experimental |
