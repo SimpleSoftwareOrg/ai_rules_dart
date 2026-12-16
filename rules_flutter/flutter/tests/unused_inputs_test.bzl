@@ -63,6 +63,7 @@ def _fake_file(path):
     short_path = path
     return struct(
         basename = short_path.split("/")[-1],
+        dirname = "/".join(short_path.split("/")[:-1]),
         is_directory = False,
         is_source = True,
         path = short_path,
@@ -70,11 +71,16 @@ def _fake_file(path):
     )
 
 def _record_add_all(added, *a, **kw):
-    """Records an `add_all` call; a `before_each` call also leaves a `struct` with its flag and values."""
+    """Records an `add_all` call; `before_each` records `struct(before_each, values)`, else flattened values."""
+    items = a[0].to_list() if type(a[0]) == "depset" else list(a[0])
+    map_each = kw.get("map_each")
+    mapped = [map_each(x) for x in items] if map_each != None else items
     added.append(a[0])
     if "before_each" in kw:
-        values = a[0].to_list() if type(a[0]) == "depset" else list(a[0])
-        added.append(struct(before_each = kw["before_each"], values = values))
+        added.append(struct(before_each = kw["before_each"], values = mapped))
+    else:
+        for v in mapped:
+            added.append(v.path if hasattr(v, "path") else v)
 
 def _fake_args(added):
     # Records single-argument adds as strings and `--flag value` adds as
@@ -332,12 +338,13 @@ def _digest_wiring_test_impl(ctx):
         for f in own.files:
             asserts.true(env, f.path in outputs, "the module's digest %s is an output" % f.path)
         pairs = [a for a in added if type(a) == "tuple"]
-        asserts.true(env, ("--output-library-digests", own.root) in pairs, "names where its digests go: %s" % pairs)
+        flat = [a for a in added if type(a) == "string"]
+        out_idx = flat.index("--output-library-digests") if "--output-library-digests" in flat else -1
+        asserts.true(env, out_idx >= 0 and flat[out_idx + 1] == own.root, "names where its digests go: %s" % flat)
         batches = [a.values for a in added if type(a) == "struct" and a.before_each == "--library-digest"]
         asserts.equals(env, [own.keys], batches, "names the key of each digest it writes")
         asserts.true(env, ("--name-shards", "16") in pairs, "names how many name shards it writes: %s" % pairs)
         inputs = [f.path for f in runs[0]["inputs"].to_list()]
-        flat = [a for a in added if type(a) == "string"]
         reads = "--input-library-digests" in flat
         if unused_inputs:
             i = flat.index("--input-library-digests") if reads else 0
