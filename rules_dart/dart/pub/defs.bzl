@@ -1,7 +1,8 @@
-"""Pub.dev package management.
+"""Pub.dev package management and lockfile verification.
 
-This file is reserved for future pub-related build rules. To declare pub
-dependencies, use the module extension in your MODULE.bazel instead:
+Provides `pub_lock_test` for checking `pubspec.yaml` against `pubspec.lock`
+offline, and `pub_package` for individual repository rules. To declare pub
+dependencies in your MODULE.bazel, use the module extension instead:
 
     pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")
 
@@ -14,6 +15,7 @@ dependencies, use the module extension in your MODULE.bazel instead:
     use_repo(pub, "my_deps")
 """
 
+load("//dart/pub/private:pub_lock_test.bzl", _pub_lock_test = "pub_lock_test")
 load("//dart/pub/private:pub_repository.bzl", _pub_package = "pub_package")
 load("//dart/pub/private:version.bzl", _parse_semver = "parse_semver", _semver_gt = "semver_gt")
 
@@ -28,3 +30,7 @@ semver_gt = _semver_gt
 # The `pub_package` repository rule, re-exported so a module extension in another
 # repository instantiates it without loading `//dart/pub/private`.
 pub_package = _pub_package
+
+# The `pub_lock_test` rule, re-exported as the public entry point for checking
+# `pubspec.yaml` against `pubspec.lock` offline.
+pub_lock_test = _pub_lock_test

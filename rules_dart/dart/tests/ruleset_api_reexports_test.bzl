@@ -25,7 +25,7 @@ load(
     "pinned_download",
     "pinned_download_and_extract",
 )
-load("//dart/pub:defs.bzl", "parse_semver", "pub_package", "semver_gt")
+load("//dart/pub:defs.bzl", "parse_semver", "pub_lock_test", "pub_package", "semver_gt")
 load(":small_suite.bzl", "small_unittest_suite")
 
 visibility(["//dart/..."])
@@ -48,6 +48,7 @@ def _utils_test_impl(ctx):
 
 def _pub_defs_test_impl(ctx):
     env = unittest.begin(ctx)
+    asserts.true(env, pub_lock_test != None, "pub_lock_test is exported by //dart/pub:defs.bzl")
     asserts.true(env, pub_package != None, "pub_package is exported by //dart/pub:defs.bzl")
     asserts.true(env, parse_semver("1.2.3") < parse_semver("1.10.0"), "parse_semver orders numerically")
     asserts.true(env, semver_gt("2.0.0", "1.9.9"), "semver_gt is exported by //dart/pub:defs.bzl")

@@ -1,9 +1,19 @@
 # dart/ext: the lock of the pub packages rules_dart's own builders use.
 
+load("//dart/pub:defs.bzl", "pub_lock_test")
+
 exports_files(
     [
         "pub_plan.json",
         "pubspec.lock",
+        "pubspec.yaml",
     ],
     visibility = ["//visibility:public"],
+)
+
+pub_lock_test(
+    name = "pubspec_lock_test",
+    lock = "pubspec.lock",
+    pubspec = "pubspec.yaml",
+    tags = ["block-network"],
 )

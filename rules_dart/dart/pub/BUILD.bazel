@@ -6,6 +6,7 @@ bzl_library(
     srcs = ["defs.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//dart/pub/private:pub_lock_test",
         "//dart/pub/private:pub_repository",
         "//dart/pub/private:version",
     ],
@@ -162,6 +163,30 @@ dart_test(
     srcs = ["//dart/pub/private:pub_scan.dart"],
     main = "//dart/pub/private:pub_scan_test.dart",
     deps = [
+        "@ext_pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "pub_lock_check_test",
+    size = "small",
+    srcs = [
+        "//dart/pub/private:pub_lock_check.dart",
+        "//dart/pub/private:pub_lock_runner.dart",
+        "//dart/pub/private:pub_lock_spec.dart",
+        "//dart/pub/private:pub_semver_constraint.dart",
+    ],
+    args = [
+        "$(rlocationpath @dart_yaml2json//:bin)",
+        "$(rlocationpath //dart/pub/private:pub_lock_check)",
+    ],
+    data = [
+        "//dart/pub/private:pub_lock_check",
+        "@dart_yaml2json//:bin",
+    ],
+    main = "//dart/pub/private:pub_lock_check_test.dart",
+    deps = [
+        "//dart/runfiles",
         "@ext_pub_deps//:test",
     ],
 )

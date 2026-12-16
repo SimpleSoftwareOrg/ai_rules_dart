@@ -533,3 +533,49 @@ the package, with those deps. One lock is one hub: adding a dependency to one
 member (and running `dart pub get`) fetches that package's repository and
 regenerates the hub, and nothing else. See `e2e/pub_workspace`, three members
 and a root package.
+
+# Checking `pubspec.lock` against `pubspec.yaml`
+
+Bazel reads `pubspec.lock`, not `pubspec.yaml`, so editing a dependency constraint
+without running `pub get` leaves the build green on old versions. With network
+access you can check it with:
+
+```sh
+bazel run @rules_dart//dart -- pub get --enforce-lockfile
+```
+
+`pub_lock_test` from `@rules_dart//dart/pub:defs.bzl` is the offline Bazel form
+of `dart pub get --enforce-lockfile`:
+
+```starlark
+load("@rules_dart//dart/pub:defs.bzl", "pub_lock_test")
+
+pub_lock_test(
+    name = "pubspec_lock_test",
+    lock = "pubspec.lock",
+    pubspec = "pubspec.yaml",
+    workspace_members = [],
+)
+```
+
+It decodes the YAML files with the pinned `yaml2json` tool and fails, listing
+every difference and ending with `bazel run @rules_dart//dart -- pub get`, when:
+
+- any package in `dependencies`, `dev_dependencies`, or `dependency_overrides`
+  is missing from `pubspec.lock` or has a different source (`hosted` URL, `git`
+  `url`/`ref`/`path`, `path`, or `sdk`), or when a `direct *` entry in the lock
+  is no longer declared;
+- a locked version fails the constraint (`any`, exact versions, `^`, or
+  comparisons `>=`, `>`, `<`, `<=`, following Dart `pub_semver` pre-release and
+  build-metadata rules);
+- a locked `dependency:` role disagrees with `direct main`, `direct dev`, or
+  `direct overridden` (or `transitive` for workspace-member-only packages);
+- the resolved Dart SDK toolchain version does not satisfy `sdks.dart` in
+  `pubspec.lock`; or
+- any `workspace_members` `pubspec.yaml` (or `pubspec_overrides.yaml` passed via
+  `overrides` or `data`) disagrees with the root `pubspec.lock` or lacks
+  `resolution: workspace`.
+
+Indirect/transitive package constraints and archive hashes are not re-solved
+here: `pub` resolves transitive packages and Bazel verifies archive hashes at
+fetch time.
