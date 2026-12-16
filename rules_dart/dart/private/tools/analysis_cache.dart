@@ -95,6 +95,15 @@ const String analysisSessionMinFilesFlag = '--analysis-session-min-files';
 /// anew costs about 0.1 s more than answering from it.
 const int defaultAnalysisSessionMinFiles = 1024;
 
+/// The startup flag naming the fewest non-summary inputs (entries of the
+/// request's inputs that do not end with `.sum`) for which a request uses the
+/// store; `0` uses it for every request.
+const String analysisStoreMinInputsFlag = '--analysis-store-min-inputs';
+
+/// The default of [analysisStoreMinInputsFlag]: small targets pay more to
+/// hash dependency summaries for store keys than to run without the store.
+const int defaultAnalysisStoreMinInputs = 16;
+
 /// What one session costs in [AnalysisSessions.maxFiles] beyond its files:
 /// its fixed share of memory, as the files of 25 KB that take as much.
 const int defaultSessionOverheadFiles = 1600;
@@ -1008,6 +1017,7 @@ final class AnalysisCache {
     this.fineDependencies = false,
     int sessionFiles = defaultAnalysisSessionFiles,
     int sessionMinFiles = defaultAnalysisSessionMinFiles,
+    this.storeMinInputs = defaultAnalysisStoreMinInputs,
     String? sessionTempDir,
     Duration sessionStaleAge = defaultSessionStaleAge,
     DiskTier? disk,
@@ -1047,6 +1057,10 @@ final class AnalysisCache {
   /// Whether analyze requests track fine-grained dependencies (see
   /// [analysisFineDependenciesFlag]).
   final bool fineDependencies;
+
+  /// The fewest non-summary inputs for which a request uses the store; `0`
+  /// disables gating.
+  final int storeMinInputs;
 
   /// Drops everything kept.
   Future<void> clear() async {
@@ -1146,6 +1160,7 @@ AnalysisCache? takeAnalysisCacheFlags(
   int mb = defaultAnalysisCacheMb;
   int sessionFiles = defaultAnalysisSessionFiles;
   int sessionMinFiles = defaultAnalysisSessionMinFiles;
+  int storeMinInputs = defaultAnalysisStoreMinInputs;
   int dirMb = defaultAnalysisCacheDirMb;
   String? dir;
   var verify = false;
@@ -1180,6 +1195,14 @@ AnalysisCache? takeAnalysisCacheFlags(
         throw FormatException('bad $arg: expected a non-negative integer');
       }
       sessionMinFiles = value;
+    } else if (arg.startsWith('$analysisStoreMinInputsFlag=')) {
+      final int? value = int.tryParse(
+        arg.substring(analysisStoreMinInputsFlag.length + 1),
+      );
+      if (value == null || value < 0) {
+        throw FormatException('bad $arg: expected a non-negative integer');
+      }
+      storeMinInputs = value;
     } else if (arg.startsWith('$analysisCacheDirFlag=')) {
       dir = resolveAnalysisCacheDir(
         arg.substring(analysisCacheDirFlag.length + 1),
@@ -1208,6 +1231,7 @@ AnalysisCache? takeAnalysisCacheFlags(
     fineDependencies: fineDependencies,
     sessionFiles: sessionFiles,
     sessionMinFiles: sessionMinFiles,
+    storeMinInputs: storeMinInputs,
     sessionTempDir: sessionTempDir,
     disk: dir == null ? null : DiskTier(dir, maxBytes: dirMb * 1024 * 1024),
   );

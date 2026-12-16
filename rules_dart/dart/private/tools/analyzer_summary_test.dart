@@ -1557,7 +1557,11 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
         );
       final String project = p.join(base.path, 'out', 'app.stage', 'app.proj');
       final stamp = File(p.join(base.path, 'out', 'app.analyzed'));
-      final cache = AnalysisCache(maxBytes: 256 << 20, sessionMinFiles: 1);
+      final cache = AnalysisCache(
+        maxBytes: 256 << 20,
+        sessionMinFiles: 1,
+        storeMinInputs: 0,
+      );
 
       Map<String, Uint8List> readDigests() => {
         for (final String path in [
