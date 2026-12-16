@@ -20,6 +20,7 @@ load(":analyzer_summary_tool_test.bzl", "analyzer_summary_tool_test_suite")
 load(":aot_tools_test.bzl", "aot_tools_test_suite")
 load(":architecture_invariants_test.bzl", "architecture_invariants_test_suite")
 load(":build_hooks_test.bzl", "build_hooks_test_suite")
+load(":build_runner_checked_in_test.bzl", "build_runner_checked_in_test_suite")
 load(":build_runner_config_test.bzl", "build_runner_config_test_suite")
 load(":closure_facts_test.bzl", "closure_facts_test_suite")
 load(":code_asset_test.bzl", "code_asset_test_suite")
@@ -106,6 +107,8 @@ defines_test_suite(name = "defines_test")
 executable_defines_test_suite(name = "executable_defines_test")
 
 build_runner_config_test_suite(name = "build_runner_config_test")
+
+build_runner_checked_in_test_suite(name = "build_runner_checked_in_test")
 
 foreign_tool_config_test_suite(name = "foreign_tool_config_test")
 

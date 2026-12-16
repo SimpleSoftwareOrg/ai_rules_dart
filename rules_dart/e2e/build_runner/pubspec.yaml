@@ -9,6 +9,7 @@ dev_dependencies:
   json_serializable: ^6.15.2
 workspace:
   - pkgs/built_value_pkg
+  - pkgs/checked_in
   - pkgs/combined
   - pkgs/drift_pkg
   - pkgs/envied_pkg
