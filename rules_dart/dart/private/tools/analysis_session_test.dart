@@ -5,6 +5,7 @@
 // It sets a hook of the analyzer meant for tests, which the analyzer knows by
 // their directory.
 // ignore_for_file: invalid_use_of_visible_for_testing_member
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -21,6 +22,7 @@ import 'package:analyzer/src/fine/manifest_id.dart'
     show ManifestIdTableBuilder, ManifestItemId;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
+import 'package:rules_dart_worker/worker_protocol.dart';
 import 'package:test/test.dart';
 
 import 'analysis_cache.dart';
@@ -1153,6 +1155,227 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('eviction, self-eviction, and close delete slot folders and release lock FDs', () async {
+      final Directory sessionTmp = tmp.createTempSync('sessions_evict');
+      final sessions = AnalysisSessions(
+        maxFiles: 10,
+        overheadFiles: 0,
+        tempDir: sessionTmp.path,
+      );
+      addTearDown(sessions.close);
+      final String analyzeRoot = p.join(sessionTmp.path, 'rules_dart_analyze');
+      final String holder = _writeLockHolder(tmp);
+
+      final String dirA = sessions.projectDir('proj_a');
+      final String slotA = p.dirname(dirA);
+      final String lockA = p.join(slotA, '.lock');
+      expect(Directory(slotA).existsSync(), isTrue);
+      expect(File(lockA).existsSync(), isTrue);
+      expect(await _tryLockInChild(holder, lockA), isFalse);
+
+      final a = _Fake(6);
+      await sessions.put('proj_a', a);
+      final String dirB = sessions.projectDir('proj_b');
+      final String slotB = p.dirname(dirB);
+      final b = _Fake(6);
+      await sessions.put('proj_b', b);
+
+      // 'proj_a' was evicted: its folder, _dirs entry, and lock FD are gone.
+      expect(a.disposed, isTrue);
+      expect(sessions.dirsForTesting.containsKey('proj_a'), isFalse);
+      expect(Directory(slotA).existsSync(), isFalse);
+      expect(
+        _openLockFds(analyzeRoot).any((t) => t.startsWith(slotA)),
+        isFalse,
+      );
+      expect(await _tryLockInChild(holder, lockA), isTrue);
+
+      // Self-eviction (> maxFiles on its own) cleans up immediately too.
+      final String dirBig = sessions.projectDir('proj_big');
+      final String slotBig = p.dirname(dirBig);
+      final big = _Fake(11);
+      await sessions.put('proj_big', big);
+      expect(big.disposed, isTrue);
+      expect(sessions.dirsForTesting.containsKey('proj_big'), isFalse);
+      expect(Directory(slotBig).existsSync(), isFalse);
+      expect(await _tryLockInChild(holder, p.join(slotBig, '.lock')), isTrue);
+
+      // Closing removes the remaining session's folder and lock FD.
+      await sessions.close();
+      expect(b.disposed, isTrue);
+      expect(sessions.dirsForTesting, isEmpty);
+      expect(Directory(slotB).existsSync(), isFalse);
+      expect(_openLockFds(analyzeRoot), isEmpty);
+      expect(await _tryLockInChild(holder, p.join(slotB, '.lock')), isTrue);
+    });
+
+    test('warm reopen keeps path stability while failure releases slot folders and locks', () async {
+      final Directory sessionTmp = tmp.createTempSync('sessions_reopen');
+      final cache = AnalysisCache(
+        maxBytes: 256 << 20,
+        sessionMinFiles: 1,
+        sessionTempDir: sessionTmp.path,
+      );
+      addTearDown(cache.clear);
+      final String analyzeRoot = p.join(sessionTmp.path, 'rules_dart_analyze');
+      final _Target t = target('stable')..files.addAll(chain('s', 4));
+      expect((await runBoth(t, cache)).code, 0);
+      expect(cache.sessions!.length, 1);
+      final String firstSlot = p.dirname(
+        cache.sessions!.dirsForTesting.values.single,
+      );
+      expect(
+        p.basename(firstSlot),
+        matches(RegExp(r'^[0-9a-f]{16}\.0(?:\.\d+)?$')),
+      );
+
+      // Reopening keeps the exact same slot directory path.
+      t.options = 'linter:\n  rules: []\n';
+      final _Run reopened = await runBoth(t, cache);
+      expect(reopened.timing, contains('session=new'));
+      expect(
+        p.dirname(cache.sessions!.dirsForTesting.values.single),
+        firstSlot,
+      );
+
+      // Failing a session (missing baseline) leaves zero sessions, zero slot dirs, zero lock FDs.
+      final ({List<String> args, Map<String, Uint8List> digests}) badReq = t
+          .write();
+      final outErr = StringBuffer();
+      final int failCode = await runCachedRequest(
+        [
+          ...badReq.args,
+          '--baseline',
+          p.join(tmp.path, 'missing_baseline.json'),
+        ],
+        outSink: outErr,
+        errSink: outErr,
+        resourceProvider: PhysicalResourceProvider.INSTANCE,
+        analysisCache: cache,
+        inputDigests: badReq.digests,
+      );
+      expect(failCode, isNot(0));
+      expect(cache.sessions!.length, 0);
+      expect(cache.sessions!.dirsForTesting, isEmpty);
+      expect(Directory(firstSlot).existsSync(), isFalse);
+      expect(_openLockFds(analyzeRoot), isEmpty);
+    });
+
+    test('persistent worker stdin EOF disposes sessions and cleans up temp folders', () async {
+      final Directory sessionTmp = tmp.createTempSync('worker_eof_tmp');
+      final String analyzeRoot = p.join(sessionTmp.path, 'rules_dart_analyze');
+      final _Target t = target('eof_worker')..files.addAll(chain('w', 4));
+      final ({List<String> args, Map<String, Uint8List> digests}) req = t
+          .write();
+
+      final input = StreamController<List<int>>();
+      final outputBytes = StreamController<List<int>>();
+      addTearDown(() async {
+        await input.close();
+        await outputBytes.close();
+      });
+      final Future<Uint8List> firstResponse = WorkerFrames(outputBytes.stream)
+          .first;
+      final outSink = IOSink(outputBytes.sink);
+      final Future<void> workerDone = runPersistentWorker(
+        ['--persistent_worker', '--analysis-session-min-files=1'],
+        input: input.stream,
+        output: outSink,
+        sessionTempDir: sessionTmp.path,
+      );
+
+      input.add(_encodeWorkRequest(1, req.args, req.digests));
+      await firstResponse.timeout(const Duration(seconds: 60));
+
+      // While the worker is alive, the session slot directory exists.
+      expect(Directory(analyzeRoot).listSync(), isNotEmpty);
+
+      // Closing stdin (EOF) triggers worker shutdown cleanup.
+      await input.close();
+      await workerDone.timeout(const Duration(seconds: 30));
+      await outSink.close();
+
+      expect(Directory(analyzeRoot).listSync(), isEmpty);
+      expect(_openLockFds(analyzeRoot), isEmpty);
+    });
+
+    test('two live workers: startup cleans dead stale folders but never live locked or fresh folders', () async {
+      final Directory sharedTmp = tmp.createTempSync('two_workers');
+      final String analyzeRoot = p.join(sharedTmp.path, 'rules_dart_analyze');
+      Directory(analyzeRoot).createSync(recursive: true);
+      final String holder = _writeLockHolder(tmp);
+
+      String hashOf(String project) => sha256
+          .convert(utf8.encode('${Directory.current.path}\u0000$project'))
+          .toString()
+          .substring(0, 16);
+
+      final String proj1 = p.join(tmp.path, 'w1_proj');
+      final String proj2 = p.join(tmp.path, 'w2_proj');
+      final String proj3 = p.join(tmp.path, 'w3_proj');
+      final String slot1 = p.join(analyzeRoot, '${hashOf(proj1)}.0');
+      final String slot2 = p.join(analyzeRoot, '${hashOf(proj2)}.0');
+      final String slot3 = p.join(analyzeRoot, '${hashOf(proj3)}.0');
+      Directory(slot1).createSync(recursive: true);
+      Directory(slot2).createSync(recursive: true);
+      Directory(slot3).createSync(recursive: true);
+      final DateTime oldTime = DateTime.now().subtract(
+        const Duration(hours: 1),
+      );
+      final lock1 = File(p.join(slot1, '.lock'))
+        ..createSync()
+        ..setLastModifiedSync(oldTime);
+      final lock2 = File(p.join(slot2, '.lock'))
+        ..createSync()
+        ..setLastModifiedSync(oldTime);
+      // Fresh unlocked folder (must not be deleted by startup scan).
+      File(p.join(slot3, '.lock')).createSync();
+
+      // Spawn two real helper worker processes locking slot1 and slot2.
+      final Process worker1 = await _startLockHolder(holder, lock1.path);
+      addTearDown(() async {
+        worker1.kill();
+        await worker1.exitCode;
+      });
+      final Process worker2 = await _startLockHolder(holder, lock2.path);
+      addTearDown(worker2.kill);
+
+      // Kill worker2 to simulate a crashed worker leaving stale slot2 behind.
+      worker2.kill();
+      await worker2.exitCode;
+
+      // A starting worker opens its first directory in the shared temp root.
+      final starter = AnalysisSessions(maxFiles: 100, tempDir: sharedTmp.path);
+      addTearDown(starter.close);
+
+      // Requesting proj1 must NOT touch worker1's locked aged slot1.
+      final String starterDir = starter.projectDir(proj1);
+      final String starterSlot = p.dirname(starterDir);
+      expect(Directory(slot1).existsSync(), isTrue);
+      expect(starterSlot, isNot(slot1));
+      // Worker2's dead + aged slot2 WAS deleted.
+      expect(Directory(slot2).existsSync(), isFalse);
+      // Fresh unlocked slot3 was NOT deleted.
+      expect(Directory(slot3).existsSync(), isTrue);
+
+      // Parameterized staleAge=0 cleans unlocked slot3 while keeping live locked slot1 and starterSlot.
+      final starterZero = AnalysisSessions(
+        maxFiles: 100,
+        tempDir: sharedTmp.path,
+        staleAge: Duration.zero,
+      );
+      addTearDown(starterZero.close);
+      starterZero.projectDir(p.join(tmp.path, 'w4_proj'));
+      expect(Directory(slot1).existsSync(), isTrue);
+      expect(Directory(starterSlot).existsSync(), isTrue);
+      expect(Directory(slot3).existsSync(), isFalse);
+
+      await starterZero.close();
+      await starter.close();
+      worker1.kill();
+      await worker1.exitCode;
+    });
   });
 }
 
@@ -1298,6 +1521,119 @@ void _expectSameManifests(
     ],
     ids: ids,
   );
+}
+
+Uint8List _encodeWorkRequest(
+  int requestId,
+  List<String> arguments,
+  Map<String, Uint8List> inputs,
+) {
+  final body = WorkerWriter();
+  for (final arg in arguments) {
+    final Uint8List bytes = utf8.encode(arg);
+    body
+      ..varint((1 << 3) | 2)
+      ..varint(bytes.length)
+      ..raw(bytes);
+  }
+  for (final MapEntry<String, Uint8List> e in inputs.entries) {
+    final Uint8List pathBytes = utf8.encode(e.key);
+    final nested = WorkerWriter()
+      ..varint((1 << 3) | 2)
+      ..varint(pathBytes.length)
+      ..raw(pathBytes)
+      ..varint((2 << 3) | 2)
+      ..varint(e.value.length)
+      ..raw(e.value);
+    final Uint8List nestedBytes = nested.takeBytes();
+    body
+      ..varint((2 << 3) | 2)
+      ..varint(nestedBytes.length)
+      ..raw(nestedBytes);
+  }
+  body
+    ..varint((3 << 3) | 0)
+    ..varint(requestId);
+  final Uint8List payload = body.takeBytes();
+  return (WorkerWriter()
+        ..varint(payload.length)
+        ..raw(payload))
+      .takeBytes();
+}
+
+Set<String> _openLockFds(String baseDir) {
+  if (!Platform.isLinux) return const {};
+  final fdDir = Directory('/proc/self/fd');
+  if (!fdDir.existsSync()) return const {};
+  final String prefix = p.normalize(p.absolute(baseDir));
+  final found = <String>{};
+  for (final FileSystemEntity e in fdDir.listSync(followLinks: false)) {
+    if (e is! Link) continue;
+    try {
+      final String target = e.targetSync();
+      if (target.startsWith(prefix) && target.endsWith('.lock')) {
+        found.add(target);
+      }
+    } on FileSystemException {
+      // Closed concurrently.
+    }
+  }
+  return found;
+}
+
+String _writeLockHolder(Directory dir) {
+  final script = File(p.join(dir.path, 'lock_holder.dart'));
+  if (script.existsSync()) return script.path;
+  script.writeAsStringSync(
+    "import 'dart:io';\n"
+    'Future<void> main(List<String> args) async {\n'
+    '  final mode = args[0];\n'
+    '  final lock = File(args[1]).openSync(mode: FileMode.append);\n'
+    '  try {\n'
+    '    lock.lockSync(FileLock.exclusive);\n'
+    '  } on FileSystemException {\n'
+    "    if (mode == 'try') exit(2);\n"
+    '    rethrow;\n'
+    '  }\n'
+    "  if (mode == 'try') {\n"
+    '    lock.unlockSync();\n'
+    '    lock.closeSync();\n'
+    '    exit(0);\n'
+    '  }\n'
+    "  stdout.writeln('held');\n"
+    '  await stdout.flush();\n'
+    '  await stdin.drain<void>();\n'
+    '}\n',
+  );
+  return script.path;
+}
+
+Future<bool> _tryLockInChild(String holderScript, String lockPath) async {
+  // Create parent dir only if lock file already exists; if lock was deleted,
+  // caller expects lock path to be free (not held by any process).
+  final file = File(lockPath);
+  if (!file.existsSync()) return true;
+  final ProcessResult res = await Process.run(Platform.resolvedExecutable, [
+    holderScript,
+    'try',
+    lockPath,
+  ]);
+  return res.exitCode == 0;
+}
+
+Future<Process> _startLockHolder(String holderScript, String lockPath) async {
+  final Process proc = await Process.start(Platform.resolvedExecutable, [
+    holderScript,
+    'hold',
+    lockPath,
+  ]);
+  final String line = await proc.stdout
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .first
+      .timeout(const Duration(seconds: 60));
+  expect(line, 'held');
+  return proc;
 }
 
 /// A library of package `dep` with a getter `o` of [type], from the library

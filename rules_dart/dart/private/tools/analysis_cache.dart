@@ -590,6 +590,10 @@ abstract interface class AnalysisSession {
   Future<void> dispose();
 }
 
+/// The default age after which an unlocked leftover session folder is deleted on
+/// worker startup.
+const Duration defaultSessionStaleAge = Duration(minutes: 5);
+
 /// The open sessions of a worker, one per project path, least recently used
 /// closed first once their files exceed [maxFiles].
 final class AnalysisSessions {
@@ -597,6 +601,9 @@ final class AnalysisSessions {
     required this.maxFiles,
     this.minFiles = defaultAnalysisSessionMinFiles,
     this.overheadFiles = defaultSessionOverheadFiles,
+    this.tempDir,
+    this.staleAge = defaultSessionStaleAge,
+    this.now,
   });
 
   /// The bound on the summed [AnalysisSession.files], each with
@@ -611,6 +618,19 @@ final class AnalysisSessions {
   /// [defaultSessionOverheadFiles]).
   final int overheadFiles;
 
+  /// Overrides the parent directory of `rules_dart_analyze` (defaults to
+  /// `Directory.systemTemp`).
+  final String? tempDir;
+
+  /// How old an unlocked slot folder's lock must be before startup deletes it.
+  final Duration staleAge;
+
+  /// Clock used to check [staleAge] (defaults to `DateTime.now`).
+  final DateTime Function()? now;
+
+  /// The active slot project directories, keyed by request project path.
+  Map<String, String> get dirsForTesting => {..._dirs};
+
   // A LinkedHashMap: insertion order is use order.
   final Map<String, AnalysisSession> _byProject = <String, AnalysisSession>{};
 
@@ -622,13 +642,15 @@ final class AnalysisSessions {
   /// first slot of its own whose lock file this worker can lock; the lock
   /// goes with the process, so two live workers never share one, and a
   /// dead worker's slot is taken again, not left behind.
-  String projectDir(String project) => _dirs[project] ??= () {
+  String projectDir(String project) {
+    if (!_cleaned) {
+      _cleaned = true;
+      _cleanStale();
+    }
+    final String? existing = _dirs[project];
+    if (existing != null) return existing;
     final String base = p.join(
-      // Worker state, not action output: no output names this directory,
-      // and printed paths are mapped back to the request's project.
-      // ignore: no_wall_clock_in_actions
-      Directory.systemTemp.path,
-      'rules_dart_analyze',
+      _rootDir,
       sha256
           .convert(utf8.encode('${Directory.current.path}\u0000$project'))
           .toString()
@@ -643,19 +665,163 @@ final class AnalysisSessions {
       try {
         lock.lockSync();
       } on FileSystemException {
-        lock.closeSync();
+        _closeLock(lock, unlock: false);
         continue;
       }
-      _locks.add(lock);
-      for (final FileSystemEntity e in dir.listSync()) {
-        if (p.basename(e.path) != '.lock') e.deleteSync(recursive: true);
+      final String canonicalSlot = _canonicalPath(dir.path);
+      final String projectPath;
+      try {
+        for (final FileSystemEntity e in dir.listSync()) {
+          if (p.basename(e.path) != '.lock') e.deleteSync(recursive: true);
+        }
+        projectPath = p.join(
+          dir.resolveSymbolicLinksSync(),
+          p.basename(project),
+        );
+      } catch (_) {
+        _closeLock(lock);
+        rethrow;
       }
-      return p.join(dir.resolveSymbolicLinksSync(), p.basename(project));
+      _activeSlotDirs.add(canonicalSlot);
+      _slots[project] = (
+        slotDir: dir,
+        canonicalSlot: canonicalSlot,
+        lock: lock,
+      );
+      return _dirs[project] = projectPath;
     }
-  }();
+  }
+
+  String get _rootDir => p.join(
+    // Worker state, not action output: no output names this directory,
+    // and printed paths are mapped back to the request's project.
+    // ignore: no_wall_clock_in_actions
+    tempDir ?? Directory.systemTemp.path,
+    'rules_dart_analyze',
+  );
+
+  DateTime _currentTime() {
+    if (now case final DateTime Function() clock) return clock();
+    // Safety age threshold for cleaning abandoned worker temp directories.
+    // ignore: no_wall_clock_in_actions
+    return DateTime.now();
+  }
+
+  void _cleanStale() {
+    final root = Directory(_rootDir);
+    if (!root.existsSync()) return;
+    final List<FileSystemEntity> entries;
+    try {
+      entries = root.listSync(followLinks: false);
+    } on FileSystemException {
+      return;
+    }
+    final DateTime current = _currentTime();
+    for (final entity in entries) {
+      if (entity is! Directory) continue;
+      if (!_slotDirPattern.hasMatch(p.basename(entity.path))) continue;
+      if (_activeSlotDirs.contains(_canonicalPath(entity.path))) continue;
+      final lockFile = File(p.join(entity.path, '.lock'));
+      final FileStat lockStat;
+      try {
+        lockStat = lockFile.statSync();
+      } on FileSystemException {
+        continue;
+      }
+      if (lockStat.type != FileSystemEntityType.file) continue;
+      if (staleAge > Duration.zero &&
+          current.difference(lockStat.modified) < staleAge) {
+        continue;
+      }
+      final RandomAccessFile probe;
+      try {
+        probe = lockFile.openSync(mode: FileMode.append);
+      } on FileSystemException {
+        continue;
+      }
+      var locked = false;
+      try {
+        try {
+          probe.lockSync();
+          locked = true;
+        } on FileSystemException {
+          continue;
+        }
+        if (Platform.isWindows) {
+          _closeLock(probe);
+          _deleteDirBestEffort(entity);
+        } else {
+          _deleteDirBestEffort(entity);
+        }
+      } finally {
+        if (!Platform.isWindows || !locked) {
+          _closeLock(probe, unlock: locked);
+        }
+      }
+    }
+  }
+
+  void _releaseSlot(String project) {
+    _dirs.remove(project);
+    final ({Directory slotDir, String canonicalSlot, RandomAccessFile lock})?
+    slot = _slots.remove(project);
+    if (slot == null) return;
+    try {
+      if (Platform.isWindows) {
+        _closeLock(slot.lock);
+        _deleteDirBestEffort(slot.slotDir);
+      } else {
+        _deleteDirBestEffort(slot.slotDir);
+      }
+    } finally {
+      if (!Platform.isWindows) _closeLock(slot.lock);
+      _activeSlotDirs.remove(slot.canonicalSlot);
+    }
+  }
+
+  static String _canonicalPath(String path) {
+    try {
+      return Directory(path).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return p.normalize(p.absolute(path));
+    }
+  }
+
+  static void _closeLock(RandomAccessFile lock, {bool unlock = true}) {
+    if (unlock) {
+      try {
+        lock.unlockSync();
+      } on FileSystemException {
+        // Best-effort unlock during teardown or stale probe.
+      }
+    }
+    try {
+      lock.closeSync();
+    } on FileSystemException {
+      // Best-effort close during teardown or stale probe.
+    }
+  }
+
+  static void _deleteDirBestEffort(Directory dir) {
+    try {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Transient file lock (especially on Windows); leave for next startup.
+    }
+  }
 
   final Map<String, String> _dirs = {};
-  final List<RandomAccessFile> _locks = [];
+  final Map<
+    String,
+    ({Directory slotDir, String canonicalSlot, RandomAccessFile lock})
+  >
+  _slots = {};
+  bool _cleaned = false;
+
+  static final Set<String> _activeSlotDirs = {};
+  static final RegExp _slotDirPattern = RegExp(
+    r'^[0-9a-f]{16}\.\d+(?:\.\d+)?$',
+  );
 
   // Tells apart the registries of one process (tests make several).
   static int _instances = 0;
@@ -663,6 +829,9 @@ final class AnalysisSessions {
 
   /// The number of open sessions.
   int get length => _byProject.length;
+
+  /// Whether an open session is currently held for [project].
+  bool contains(String project) => _byProject.containsKey(project);
 
   /// Removes and returns the session of [project]: the caller owns it until
   /// it [put]s it back or disposes it.
@@ -683,26 +852,41 @@ final class AnalysisSessions {
       final String oldest = _byProject.keys.first;
       final AnalysisSession s = _byProject.remove(oldest)!;
       files -= s.files + overheadFiles;
-      await s.dispose();
+      try {
+        await s.dispose();
+      } finally {
+        _releaseSlot(oldest);
+      }
+    }
+  }
+
+  /// Disposes any open session for [project] and releases its slot directory
+  /// and lock handle.
+  Future<void> release(String project) async {
+    final AnalysisSession? session = _byProject.remove(project);
+    try {
+      if (session != null) await session.dispose();
+    } finally {
+      _releaseSlot(project);
     }
   }
 
   /// Closes every session, removes the projects they laid out, and gives
   /// up their slots.
   Future<void> close() async {
-    for (final AnalysisSession s in _byProject.values) {
-      await s.dispose();
+    try {
+      for (final AnalysisSession s in _byProject.values) {
+        try {
+          await s.dispose();
+        } on Object {
+          // Best-effort so every slot lock and directory is still released.
+        }
+      }
+    } finally {
+      _byProject.clear();
+      _slots.keys.toList().forEach(_releaseSlot);
+      _dirs.clear();
     }
-    _byProject.clear();
-    for (final String dir in _dirs.values) {
-      final laid = Directory(dir);
-      if (laid.existsSync()) laid.deleteSync(recursive: true);
-    }
-    _dirs.clear();
-    for (final RandomAccessFile lock in _locks) {
-      lock.closeSync();
-    }
-    _locks.clear();
   }
 }
 
@@ -772,11 +956,18 @@ final class AnalysisCache {
     this.fineDependencies = false,
     int sessionFiles = defaultAnalysisSessionFiles,
     int sessionMinFiles = defaultAnalysisSessionMinFiles,
+    String? sessionTempDir,
+    Duration sessionStaleAge = defaultSessionStaleAge,
     DiskTier? disk,
   }) : store = AnalysisByteCache(maxBytes: maxBytes, disk: disk),
        summaryRecords = SummaryRecords(maxBytes: maxBytes ~/ 4),
        sessions = sessionFiles > 0
-           ? AnalysisSessions(maxFiles: sessionFiles, minFiles: sessionMinFiles)
+           ? AnalysisSessions(
+               maxFiles: sessionFiles,
+               minFiles: sessionMinFiles,
+               tempDir: sessionTempDir,
+               staleAge: sessionStaleAge,
+             )
            : null;
 
   /// What summarize requests wrote, for one whose API did not change.
@@ -809,7 +1000,10 @@ final class AnalysisCache {
 
 /// The settings a worker's startup flags give the cache, with those flags
 /// removed from [args]: `null` when the store is off.
-AnalysisCache? takeAnalysisCacheFlags(List<String> args) {
+AnalysisCache? takeAnalysisCacheFlags(
+  List<String> args, {
+  String? sessionTempDir,
+}) {
   int mb = defaultAnalysisCacheMb;
   int sessionFiles = defaultAnalysisSessionFiles;
   int sessionMinFiles = defaultAnalysisSessionMinFiles;
@@ -874,6 +1068,7 @@ AnalysisCache? takeAnalysisCacheFlags(List<String> args) {
     fineDependencies: fineDependencies,
     sessionFiles: sessionFiles,
     sessionMinFiles: sessionMinFiles,
+    sessionTempDir: sessionTempDir,
     disk: dir == null ? null : DiskTier(dir, maxBytes: dirMb * 1024 * 1024),
   );
 }

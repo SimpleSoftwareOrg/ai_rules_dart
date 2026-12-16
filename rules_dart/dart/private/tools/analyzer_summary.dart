@@ -148,7 +148,7 @@ Future<void> main(List<String> rawArgs) async {
     keepMissingArg: true,
   );
   if (args.contains('--persistent_worker')) {
-    await _runPersistentWorker(args);
+    await runPersistentWorker(args);
     exit(0);
   }
   final int code = await runSingleRequest(
@@ -168,14 +168,23 @@ Future<void> main(List<String> rawArgs) async {
 /// [analysisCacheMbFlag], [analysisSessionFilesFlag] and
 /// [verifyAnalysisCacheFlag]. Any other startup flag fails every request,
 /// naming it: a flag that is ignored would measure or check nothing.
-Future<void> _runPersistentWorker(List<String> startupArgs) async {
+Future<void> runPersistentWorker(
+  List<String> startupArgs, {
+  Stream<List<int>>? input,
+  IOSink? output,
+  String? sessionTempDir,
+}) async {
   _ensureLintRulesRegistered();
+  final Stream<List<int>> inStream = input ?? stdin;
   final flags = [...startupArgs]..remove('--persistent_worker');
   final bool timing = takeWorkerTiming(flags);
   AnalysisCache? analysisCache;
   String? startupError;
   try {
-    analysisCache = takeAnalysisCacheFlags(flags);
+    analysisCache = takeAnalysisCacheFlags(
+      flags,
+      sessionTempDir: sessionTempDir,
+    );
   } on FormatException catch (e) {
     startupError = 'analyzer_summary: ${e.message}';
   }
@@ -199,83 +208,86 @@ Future<void> _runPersistentWorker(List<String> startupArgs) async {
         : SummaryByteCache.defaultWorkerInstances,
   );
 
-  await for (final bytes in WorkerFrames(stdin)) {
-    final request = WorkerRequest.read(bytes);
-    if (request.cancel) {
-      continue;
-    }
-    final output = StringBuffer();
-    int exitCode = _failed;
-    if (startupError != null) {
-      stdout.add(
+  try {
+    await for (final bytes in WorkerFrames(inStream)) {
+      final request = WorkerRequest.read(bytes);
+      if (request.cancel) {
+        continue;
+      }
+      final outputBuf = StringBuffer();
+      int exitCode = _failed;
+      if (startupError != null) {
+        (output ?? stdout).add(
+          WorkerResponse(
+            exitCode: _usage,
+            output: '$startupError\n',
+            requestId: request.requestId,
+          ).write(),
+        );
+        await (output ?? stdout).flush();
+        continue;
+      }
+      final WorkerTiming? requestTiming = timing
+          ? WorkerTiming('analyzer_summary')
+          : null;
+      try {
+        final List<String> expandedArgs = expandParamFiles(
+          request.arguments,
+          skipEmptyLines: true,
+          keepMissingArg: true,
+        );
+        final fs.ResourceProvider provider;
+        if (disableCache) {
+          provider = PhysicalResourceProvider.INSTANCE;
+        } else {
+          summaryCache.beginRequest(request.inputs);
+          provider = SummaryCachingResourceProvider(
+            PhysicalResourceProvider.INSTANCE,
+            summaryCache,
+          );
+        }
+        final String cwd = p.current;
+        final inputDigests = <String, Uint8List>{
+          for (final MapEntry<String, Uint8List> e in request.inputs.entries)
+            absoluteInputPath(e.key, cwd): e.value,
+        };
+        exitCode = await runCachedRequest(
+          expandedArgs,
+          outSink: outputBuf,
+          errSink: outputBuf,
+          resourceProvider: provider,
+          requestInputPaths: inputDigests.keys.toSet(),
+          analysisCache: disableCache ? null : analysisCache,
+          inputDigests: inputDigests,
+          timing: requestTiming,
+        );
+      } on Object catch (e, st) {
+        outputBuf
+          ..writeln('analyzer_summary: unhandled exception: $e')
+          ..writeln(st);
+        exitCode = _failed;
+      }
+      if (requestTiming != null) {
+        if (analysisCache != null) {
+          requestTiming
+            ..fact('storeMb', analysisCache.store.bytes ~/ (1024 * 1024))
+            ..fact('storeEntries', analysisCache.store.length);
+        }
+        stderr.writeln(requestTiming.line());
+      }
+      (output ?? stdout).add(
         WorkerResponse(
-          exitCode: _usage,
-          output: '$startupError\n',
+          exitCode: exitCode,
+          output: outputBuf.toString(),
           requestId: request.requestId,
         ).write(),
       );
-      await stdout.flush();
-      continue;
+      await (output ?? stdout).flush();
     }
-    final WorkerTiming? requestTiming = timing
-        ? WorkerTiming('analyzer_summary')
-        : null;
-    try {
-      final List<String> expandedArgs = expandParamFiles(
-        request.arguments,
-        skipEmptyLines: true,
-        keepMissingArg: true,
-      );
-      final fs.ResourceProvider provider;
-      if (disableCache) {
-        provider = PhysicalResourceProvider.INSTANCE;
-      } else {
-        summaryCache.beginRequest(request.inputs);
-        provider = SummaryCachingResourceProvider(
-          PhysicalResourceProvider.INSTANCE,
-          summaryCache,
-        );
-      }
-      final String cwd = p.current;
-      final inputDigests = <String, Uint8List>{
-        for (final MapEntry<String, Uint8List> e in request.inputs.entries)
-          absoluteInputPath(e.key, cwd): e.value,
-      };
-      exitCode = await runCachedRequest(
-        expandedArgs,
-        outSink: output,
-        errSink: output,
-        resourceProvider: provider,
-        requestInputPaths: inputDigests.keys.toSet(),
-        analysisCache: disableCache ? null : analysisCache,
-        inputDigests: inputDigests,
-        timing: requestTiming,
-      );
-    } on Object catch (e, st) {
-      output
-        ..writeln('analyzer_summary: unhandled exception: $e')
-        ..writeln(st);
-      exitCode = _failed;
-    }
-    if (requestTiming != null) {
-      if (analysisCache != null) {
-        requestTiming
-          ..fact('storeMb', analysisCache.store.bytes ~/ (1024 * 1024))
-          ..fact('storeEntries', analysisCache.store.length);
-      }
-      stderr.writeln(requestTiming.line());
-    }
-    stdout.add(
-      WorkerResponse(
-        exitCode: exitCode,
-        output: output.toString(),
-        requestId: request.requestId,
-      ).write(),
-    );
-    await stdout.flush();
+  } finally {
+    await analysisCache?.store.disk?.flush();
+    await analysisCache?.clear();
   }
-  await analysisCache?.store.disk?.flush();
-  await analysisCache?.clear();
 }
 
 /// The flags naming files a request writes, compared by
@@ -750,7 +762,9 @@ Future<int> _summarize(
     cache.timing?.fact('replay', replayed ? 'hit' : 'miss');
     if (replayed) return 0;
     final AnalysisSessions? sessions = cache.cache?.sessions;
-    if (sessions != null) {
+    if (sessions != null &&
+        args.all('source').length + args.all('dep-source').length >=
+            sessions.minFiles) {
       final int? code = await _summarizeInSession(
         rawArgs,
         identity.key,
@@ -889,6 +903,7 @@ Future<int?> _summarizeInSession(
       cache: cache,
     );
   } finally {
+    if (!sessions.contains(stageAbs)) await sessions.release(stageAbs);
     errSink.write(err.toString().replaceAll(dir, stageAbs));
   }
 }
@@ -2471,36 +2486,36 @@ Future<int?> _analyzeInSession(
   }
   final String project = _absNorm(args[projectAt + 1]);
   final String sessionProject = sessions.projectDir(project);
-  final sessionArgs = <String>[
-    for (var i = 0; i < args.length; i++)
-      if (i == projectAt + 1)
-        sessionProject
-      else if (i != layoutAt && i != layoutAt + 1)
-        args[i],
-  ];
-  final AnalyzerArgs parsed;
-  try {
-    parsed = AnalyzerArgs.parse(sessionArgs.sublist(1));
-  } on AnalyzerUsageException {
-    return null;
-  }
-  final key = _AnalyzeKey(Directory.current.path, [
-    for (var i = 0; i < sessionArgs.length; i++)
-      if (!(i > 0 && sessionArgs[i - 1] == '--stamp') &&
-          sessionArgs[i] != '--stamp' &&
-          !sessionArgs[i].startsWith('--stamp='))
-        sessionArgs[i],
-  ], manifestText);
-  final String? baseline = switch (parsed.optional('baseline')) {
-    final String path => _absNorm(path),
-    null => null,
-  };
   // Printed paths name the request's project, not the session's.
   final String from = p.dirname(sessionProject);
   final String to = p.dirname(project);
   final out = StringBuffer();
   final err = StringBuffer();
   try {
+    final sessionArgs = <String>[
+      for (var i = 0; i < args.length; i++)
+        if (i == projectAt + 1)
+          sessionProject
+        else if (i != layoutAt && i != layoutAt + 1)
+          args[i],
+    ];
+    final AnalyzerArgs parsed;
+    try {
+      parsed = AnalyzerArgs.parse(sessionArgs.sublist(1));
+    } on AnalyzerUsageException {
+      return null;
+    }
+    final key = _AnalyzeKey(Directory.current.path, [
+      for (var i = 0; i < sessionArgs.length; i++)
+        if (!(i > 0 && sessionArgs[i - 1] == '--stamp') &&
+            sessionArgs[i] != '--stamp' &&
+            !sessionArgs[i].startsWith('--stamp='))
+          sessionArgs[i],
+    ], manifestText);
+    final String? baseline = switch (parsed.optional('baseline')) {
+      final String path => _absNorm(path),
+      null => null,
+    };
     final session = sessions.take(project) as _AnalyzeSession?;
     if (session != null) {
       final ({List<String>? changed, bool relink, String? why}) check =
@@ -2615,6 +2630,7 @@ Future<int?> _analyzeInSession(
       cache: cache,
     );
   } finally {
+    if (!sessions.contains(project)) await sessions.release(project);
     // Guard findings spell paths with `/` on every platform.
     String requestPaths(String text) => text
         .replaceAll(from, to)

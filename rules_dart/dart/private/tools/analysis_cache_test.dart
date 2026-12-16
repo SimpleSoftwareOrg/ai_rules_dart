@@ -740,6 +740,7 @@ void main() {
         files['f1.dart'] = "import 'file:///etc/hosts';\n${files['f1.dart']!}";
         await both('guard', files, cache, code: 1);
         expect(cache.sessions!.length, 0);
+        expect(cache.sessions!.dirsForTesting, isEmpty);
         files['f1.dart'] = files['f1.dart']!.replaceFirst(
           "import 'file:///etc/hosts';\n",
           'int more() => 2;\n',
@@ -765,6 +766,28 @@ void main() {
         expect(line, isNot(contains('session=')));
         expect(cache.sessions!.length, 0);
       });
+
+      test(
+        'a small package summarize leaves zero temp dirs and lock FDs',
+        () async {
+          final Directory sessionTmp = tmp.createTempSync('small_session_tmp');
+          final cache = AnalysisCache(
+            maxBytes: 256 << 20,
+            sessionTempDir: sessionTmp.path,
+          );
+          addTearDown(cache.clear);
+          final Set<String> fdsBefore = _openLockFds(sessionTmp.path);
+          final String line = await both('small_clean', chain('m', 4), cache);
+          expect(line, isNot(contains('session=')));
+          expect(cache.sessions!.length, 0);
+          expect(cache.sessions!.dirsForTesting, isEmpty);
+          final analyzeRoot = Directory(
+            p.join(sessionTmp.path, 'rules_dart_analyze'),
+          );
+          expect(analyzeRoot.existsSync(), isFalse);
+          expect(_openLockFds(sessionTmp.path), equals(fdsBefore));
+        },
+      );
     }, testOn: '!windows');
 
     group('disk tier', () {
@@ -853,4 +876,25 @@ void main() {
       });
     });
   }
+}
+
+/// On Linux, returns open `/proc/self/fd` targets under [baseDir] ending with `.lock`.
+Set<String> _openLockFds(String baseDir) {
+  if (!Platform.isLinux) return const {};
+  final fdDir = Directory('/proc/self/fd');
+  if (!fdDir.existsSync()) return const {};
+  final String prefix = p.normalize(p.absolute(baseDir));
+  final found = <String>{};
+  for (final FileSystemEntity e in fdDir.listSync(followLinks: false)) {
+    if (e is! Link) continue;
+    try {
+      final String target = e.targetSync();
+      if (target.startsWith(prefix) && target.endsWith('.lock')) {
+        found.add(target);
+      }
+    } on FileSystemException {
+      // Closed concurrently.
+    }
+  }
+  return found;
 }
