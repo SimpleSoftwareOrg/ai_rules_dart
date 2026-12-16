@@ -159,6 +159,16 @@ dart_test(
     deps = ["@ext_pub_deps//:test"],
 )
 
+# The file operations of a flavour's fix-up: an idempotent copy of the shared
+# outputs, and paths past Windows' MAX_PATH.
+dart_test(
+    name = "module_env_test",
+    size = "small",
+    srcs = ["module_env.dart"],
+    main = "module_env_test.dart",
+    deps = ["@ext_pub_deps//:test"],
+)
+
 # The cache of kept modules: least recently used out first, within a budget.
 dart_test(
     name = "module_lru_test",
