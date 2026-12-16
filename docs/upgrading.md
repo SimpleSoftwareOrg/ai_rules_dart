@@ -5,6 +5,12 @@ How to change your `MODULE.bazel` and `BUILD` files after a breaking change of `
 
 ## Breaking changes
 
+### `dart_test` `bazel coverage` excludes `package:test` runner isolates (rules_dart)
+
+**Who is affected:** targets or scripts running `bazel coverage` on a `package:test` `dart_test` with `--instrumentation_filter=//` (or filters matching `package:test` and its analyzer dependencies such as `_fe_analyzer_shared`, or runner-caused hits in `args` and `async`). Default workspace-scoped coverage (`--instrumentation_filter=^//`) is byte-identical (#837).
+
+**What to do:** update any coverage assertions or thresholds under `//`-style filters that previously expected runner-only files or runner-caused hits.
+
 ### Unreleased: `flutter_engine_artifacts` requires `engine_revision` and `*_sha256` when called directly (rules_flutter)
 
 **Who is affected:** direct callers of `flutter_engine_artifacts` (from

@@ -23,6 +23,7 @@ void main(List<String> args) {
   final String launcher = Runfiles.create().rlocation(args[0]);
   _seedTests(launcher, args);
   _plainSelectionTests(launcher, args);
+  _coverageIsolationTests(launcher, args);
   _tagArgvTests();
   _packageConfigTests();
 
@@ -505,6 +506,138 @@ void _plainSelectionTests(String launcher, List<String> args) {
       ),
     );
   });
+}
+
+/// Temporary runfiles and coverage paths for [_coverageIsolationTests].
+typedef _CoverageEnv = ({
+  Directory tmp,
+  File lcov,
+  File mapFile,
+  File manifestFile,
+  String runfilesDir,
+});
+
+/// Real-VM coverage tests driving the launcher with `COVERAGE_OUTPUT_FILE`
+/// set on both the `package:test` runner path and the direct `main()` path.
+void _coverageIsolationTests(String launcher, List<String> args) {
+  const fixtureExec = 'dart/private/tools/test_runner_fixture.dart';
+  const runnerExec =
+      'external/+pub+ext_pub_deps__test_core/lib/src/executable.dart';
+  const argsExec = 'external/+pub+ext_pub_deps__args/lib/args.dart';
+
+  Future<_CoverageEnv> prepareCoverageEnv({
+    required bool includeRunnerLibs,
+  }) async {
+    final Directory tmp = await Directory.systemTemp.createTemp(
+      'test_runner_cov_',
+    );
+    addTearDown(() => tmp.deleteSync(recursive: true));
+
+    final r = Runfiles.create();
+    final runfilesDir = Directory('${tmp.path}/runfiles')..createSync();
+    final uriMap = <String, String>{
+      'org-dartlang-root:///$fixtureExec': fixtureExec,
+      if (includeRunnerLibs) ...{
+        'package:test_core/src/executable.dart': runnerExec,
+        'package:args/args.dart': argsExec,
+      },
+    };
+    final mapFile = File('${tmp.path}/coverage_map.json')
+      ..writeAsStringSync(jsonEncode(uriMap));
+    final manifestFile = File('${tmp.path}/manifest')
+      ..writeAsStringSync(
+        '${<String>[
+          fixtureExec,
+          if (includeRunnerLibs) ...[runnerExec, argsExec],
+        ].join('\n')}\n',
+      );
+    File('${runfilesDir.path}/MANIFEST').writeAsStringSync(
+      <String>[
+        for (final key in <String>[args[1], args[2], args[3], args[4], args[5]])
+          '$key ${r.rlocation(key)}',
+        '_main/coverage_map.json ${mapFile.path}',
+      ].join('\n'),
+    );
+    return (
+      tmp: tmp,
+      lcov: File('${tmp.path}/out.lcov'),
+      mapFile: mapFile,
+      manifestFile: manifestFile,
+      runfilesDir: runfilesDir.path,
+    );
+  }
+
+  test(
+    'package:test suite collects suite and Isolate.run without runner hits',
+    () async {
+      final _CoverageEnv envFiles = await prepareCoverageEnv(
+        includeRunnerLibs: true,
+      );
+      final report = File('${envFiles.tmp.path}/test.xml');
+      final _Run run = await _launch(
+        launcher,
+        ['suite'],
+        {
+          'RUNFILES_DIR': envFiles.runfilesDir,
+          'RUNFILES_MANIFEST_FILE': '',
+          'TEST_TMPDIR': envFiles.tmp.path,
+          'TEST_WORKSPACE': '_main',
+          'RULES_DART_DART': args[2],
+          'RULES_DART_DILL': args[3],
+          'RULES_DART_TEST_RUNNER': args[4],
+          'RULES_DART_TEST_MAIN': args[5],
+          'RULES_DART_TEST_PATH': 'dart/private/tools/test_runner_fixture.dart',
+          'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+          'RULES_DART_COVERAGE_GENERATED': '',
+          'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+          'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+          'XML_OUTPUT_FILE': report.path,
+        },
+      );
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+      final String lcov = envFiles.lcov.readAsStringSync();
+      expect(lcov, contains('SF:$fixtureExec\n'));
+      expect(
+        lcov,
+        matches(RegExp(r'^FNDA:[1-9]\d*,_isolatedValue$', multiLine: true)),
+      );
+      expect(lcov, isNot(contains(runnerExec)));
+      expect(lcov, isNot(contains(argsExec)));
+    },
+  );
+
+  test(
+    'standalone dart_test without package:test still collects main isolate',
+    () async {
+      final _CoverageEnv envFiles = await prepareCoverageEnv(
+        includeRunnerLibs: false,
+      );
+      final _Run run = await _launch(
+        launcher,
+        ['isolate-run'],
+        {
+          'RUNFILES_DIR': envFiles.runfilesDir,
+          'RUNFILES_MANIFEST_FILE': '',
+          'TEST_TMPDIR': envFiles.tmp.path,
+          'TEST_WORKSPACE': '_main',
+          'RULES_DART_DART': args[2],
+          'RULES_DART_DILL': args[1],
+          'RULES_DART_TEST_RUNNER': '',
+          'RULES_DART_COVERAGE_MAP': '_main/coverage_map.json',
+          'RULES_DART_COVERAGE_GENERATED': '',
+          'COVERAGE_OUTPUT_FILE': envFiles.lcov.path,
+          'COVERAGE_MANIFEST': envFiles.manifestFile.path,
+        },
+      );
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+      final String lcov = envFiles.lcov.readAsStringSync();
+      expect(lcov, contains('SF:$fixtureExec\n'));
+      expect(
+        lcov,
+        matches(RegExp(r'^FNDA:[1-9]\d*,_isolatedValue$', multiLine: true)),
+      );
+    },
+  );
 }
 
 /// Runs `suiteCommand` with the given [env] and standard test parameters.

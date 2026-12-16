@@ -367,7 +367,7 @@ Future<int> _runUnderRunner({
   );
   final CoverageSession? session = coverage == null
       ? null
-      : CoverageSession.attach(coverage, vmProcess);
+      : CoverageSession.attach(coverage, vmProcess, runnerIsRoot: true);
   final int suiteCode = await _waitForSuite(vmProcess, combined: pre.combined);
   // The suite's code is mapped onto Bazel's first, so a coverage failure is
   // never hidden by the "no test ran" tolerance.
