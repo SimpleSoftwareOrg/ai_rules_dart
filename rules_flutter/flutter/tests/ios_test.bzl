@@ -416,7 +416,8 @@ def _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name
         "__%s_privacy_manifests" % app_name: "flutter_ios_privacy_manifests",
         "__%s_apple_plugins" % app_name: "flutter_apple_plugins_aggregator",
         "__%s_runner" % app_name: "swift_library",
-        "__%s_version" % app_name: "apple_bundle_version",
+        app_name + "_version": "flutter_apple_bundle_version",
+        "__%s_info_plist_version" % app_name: "flutter_apple_info_plist_version",
         "__%s_device_capabilities" % app_name: "_write_file",
         "__%s_info_plist_device" % app_name: "flutter_plist_merge",
         "__%s_info_plist_base" % app_name: "alias",
@@ -1764,6 +1765,86 @@ def _registrant_seam_tests(name):
         name + "_seam_apple_surface",
     ]
 
+def _version_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, ctx.attr.expected, ctx.attr.actual)
+    return unittest.end(env)
+
+_version_wiring_test = unittest.make(
+    _version_wiring_test_impl,
+    attrs = {
+        "actual": attr.string_dict(mandatory = True),
+        "expected": attr.string_dict(mandatory = True),
+    },
+)
+
+def _version_wiring(app_name, targets):
+    """Which version the app, its Info.plist and the extra targets got."""
+    rules = native.existing_rules()
+    wiring = {
+        "app": str(rules[app_name]["version"]),
+        "info_plist": str(rules["__%s_info_plist_version" % app_name]["version"]),
+    }
+    for t in targets:
+        wiring[t] = rules[t]["kind"] if t in rules else "none"
+    return wiring
+
+def _version_tests(name):
+    """An explicit `version` wins; a taken `<app>_version` falls back."""
+    apple_bundle_version(
+        name = name + "_explicit_ios_version",
+        build_version = "42",
+        short_version_string = "2.5.0",
+        tags = ["manual"],
+    )
+    explicit_app = name + "_explicit_version_ios_app"
+    flutter_ios_app(
+        name = explicit_app,
+        application = ":" + name + "_fake_release_app",
+        bundle_id = "com.example.explicit.version",
+        version = ":" + name + "_explicit_ios_version",
+        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
+        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        app_icons = [],
+        entitlements = False,
+        tags = ["manual"],
+    )
+    _version_wiring_test(
+        name = name + "_explicit_version_wins",
+        actual = _version_wiring(explicit_app, [explicit_app + "_version"]),
+        expected = {
+            "app": ":" + name + "_explicit_ios_version",
+            "info_plist": ":" + name + "_explicit_ios_version",
+            explicit_app + "_version": "none",
+        },
+    )
+
+    # The package already has `<app>_version`: the app's own is
+    # `__<app>_version`, and a warning names both.
+    taken_app = name + "_taken_version_ios_app"
+    native.filegroup(name = taken_app + "_version", srcs = [], tags = ["manual"])
+    flutter_ios_app(
+        name = taken_app,
+        application = ":" + name + "_fake_release_app",
+        bundle_id = "com.example.taken.version",
+        srcs = ["@rules_flutter//flutter/private/runners/ios:AppDelegate.swift"],
+        info_plist = "@rules_flutter//flutter/private/runners/ios:Info.plist",
+        app_icons = [],
+        entitlements = False,
+        tags = ["manual"],
+    )
+    _version_wiring_test(
+        name = name + "_taken_version_falls_back",
+        actual = _version_wiring(taken_app, [taken_app + "_version", "__%s_version" % taken_app]),
+        expected = {
+            "app": ":__%s_version" % taken_app,
+            "info_plist": ":__%s_version" % taken_app,
+            taken_app + "_version": "filegroup",
+            "__%s_version" % taken_app: "flutter_apple_bundle_version",
+        },
+    )
+    return [name + "_explicit_version_wins", name + "_taken_version_falls_back"]
+
 def ios_test_suite(name):
     """Declares the iOS entitlement and bundling tests.
 
@@ -1771,7 +1852,7 @@ def ios_test_suite(name):
         name: The test_suite name.
     """
     _resolve_test(name = name + "_resolve")
-    tests = [name + "_resolve"] + _bundling_tests(name) + _registrant_tests(name) + _signing_tests(name) + _registrant_seam_tests(name)
+    tests = [name + "_resolve"] + _bundling_tests(name) + _version_tests(name) + _registrant_tests(name) + _signing_tests(name) + _registrant_seam_tests(name)
     native.test_suite(
         name = name,
         tests = [":" + t for t in tests],

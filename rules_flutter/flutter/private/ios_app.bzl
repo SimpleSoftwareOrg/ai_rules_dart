@@ -12,8 +12,8 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_apple//apple:apple.bzl", "apple_dynamic_framework_import", "apple_dynamic_xcframework_import")
 load("@rules_apple//apple:ios.bzl", "ios_application")
 load("@rules_apple//apple:resources.bzl", "apple_resource_group")
-load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_swift//swift:swift.bzl", "swift_library")
+load("//flutter/private:apple_bundle_version.bzl", "apple_app_version", "apple_info_plist_version")
 load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
 load("//flutter/private:constants.bzl", _IOS_MINIMUM_OS_VERSION = "IOS_MINIMUM_OS_VERSION")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator")
@@ -306,10 +306,18 @@ def _ios_discover_runner_srcs(srcs):
              "Run 'flutter create --platforms=ios .' to generate runner files.")
     return runner_srcs
 
-def _ios_resolve_info_plist(name, info_plist, module_name, internal_tags):
-    """Preprocesses the Info.plist to resolve Xcode variables rules_apple misses."""
+def _ios_resolve_info_plist(name, info_plist, module_name, backend, internal_tags):
+    """Preprocesses the Info.plist to resolve Xcode variables rules_apple misses.
+
+    On rules_apple the Flutter build variables stay for
+    `apple_info_plist_version`, which sets them from the app's version.
+    """
     if info_plist:
         return info_plist
+    flutter_build = {} if backend == "rules_apple" else {
+        "$(FLUTTER_BUILD_NAME)": "1.0",
+        "$(FLUTTER_BUILD_NUMBER)": "1",
+    }
     expand_template(
         name = "__%s_info_plist" % name,
         template = "ios/Runner/Info.plist",
@@ -320,29 +328,26 @@ def _ios_resolve_info_plist(name, info_plist, module_name, internal_tags):
             # flutter create SceneDelegate carries no @objc, so its
             # runtime name is module-qualified and must track module_name.
             "$(PRODUCT_MODULE_NAME)": module_name,
-            "$(FLUTTER_BUILD_NAME)": "1.0",
-            "$(FLUTTER_BUILD_NUMBER)": "1",
-        },
+        } | flutter_build,
         tags = internal_tags,
     )
     return "__%s_info_plist" % name
 
-def _ios_resolve_version(name, backend, version, internal_tags, kwargs):
-    """Creates the default apple_bundle_version (rules_apple) or resolves it (xtool).
+def _ios_resolve_version(name, application, backend, version, internal_tags, kwargs, minimum_os_version = ""):
+    """Makes the default version from the application (rules_apple) or resolves it (xtool).
 
     Returns:
       A `(version, invalid_version_error)` tuple.
     """
     if backend == "rules_apple":
-        if not version:
-            apple_bundle_version(
-                name = "__%s_version" % name,
-                build_version = "1.0",
-                short_version_string = "1.0",
-                tags = internal_tags,
-            )
-            return ":%s" % ("__%s_version" % name), ""
-        return version, ""
+        return apple_app_version(
+            name,
+            application,
+            version,
+            internal_tags,
+            platform_type = "ios",
+            minimum_os_version = minimum_os_version,
+        ), ""
     version, version_bv, version_sv, invalid_version_error = _resolve_xtool_version(
         name,
         "flutter_ios_app",
@@ -894,7 +899,15 @@ def flutter_ios_app(
             variable, or write `<name>.SceneDelegate`. A device build adds
             `UIRequiredDeviceCapabilities = [arm64]`, as Xcode does, unless
             the plist declares that key; a declared value is kept as it is.
-        version: An apple_bundle_version target. Defaults to "1.0".
+        version: The bundle's version target (`AppleBundleVersionInfo`, such
+            as an `apple_bundle_version`). Defaults to `<name>_version`, a
+            `flutter_apple_bundle_version` of `application`: the pubspec's
+            `version: 1.2.3+4` gives `CFBundleShortVersionString` 1.2.3 and
+            `CFBundleVersion` 4, as `flutter build` does, and the
+            `--@rules_flutter//flutter:build_name` and `build_number` flags
+            and the application's `build_name` and `build_number` win. Pass
+            the same target to the app's extensions. `$(FLUTTER_BUILD_NAME)`
+            and `$(FLUTTER_BUILD_NUMBER)` in the Info.plist get its values.
         launch_storyboard: Override launch storyboard. Defaults to
             ios/Runner/Base.lproj/LaunchScreen.storyboard.
         entitlements: Override entitlements wiring. By default the macro
@@ -1155,11 +1168,13 @@ def flutter_ios_app(
 
     # 8. Info.plist — preprocess to resolve Xcode variables that rules_apple
     #    doesn't handle.
-    actual_info_plist = _ios_resolve_info_plist(name, info_plist, module_name, meta.internal_tags)
+    actual_info_plist = _ios_resolve_info_plist(name, info_plist, module_name, backend, meta.internal_tags)
 
     # 9. Version — create default apple_bundle_version if not provided (rules_apple),
     #    or resolve/convert apple_bundle_version on xtool without Apple toolchains.
-    version, invalid_version_error = _ios_resolve_version(name, backend, version, meta.internal_tags, kwargs)
+    version, invalid_version_error = _ios_resolve_version(name, application, backend, version, meta.internal_tags, kwargs, minimum_os_version = minimum_os_version)
+    if backend == "rules_apple":
+        actual_info_plist = apple_info_plist_version(name, actual_info_plist, version, meta.internal_tags)
 
     # 10. Resolve launch storyboard. On xtool, storyboards discovered in the
     #     conventional `flutter create` layout are forwarded so the rule

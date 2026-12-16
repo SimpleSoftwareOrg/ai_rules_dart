@@ -645,7 +645,7 @@ flutter_macos_app(
 | `app_name` | Display name for the menu bar and window title. Defaults to the target name. |
 | `minimum_os_version` | Defaults to `"12.0"`, which is what the prebuilt engine is built for. A lower value is refused rather than warned about. |
 | `info_plist` | Replaces the discovered `macos/Runner/Info.plist`. |
-| `version` | An `apple_bundle_version` target. Defaults to `"1.0"`. |
+| `version` | The bundle's version target (`AppleBundleVersionInfo`, such as an `apple_bundle_version`). Defaults to `<name>_version`, which takes the application's version as `flutter build` does: `version: 1.2.3+4` gives `CFBundleShortVersionString` 1.2.3 and `CFBundleVersion` 4. Pass it to the app's extensions too. See [App version](#app-version). |
 | `entitlements` | Replaces the entitlements wiring. By default the macro finds `macos/Runner/DebugProfile.entitlements` and `Release.entitlements` and picks one by compilation mode. |
 | `additional_entitlements` | Entitlement plist files merged into the selected base in every compilation mode. See [Release builds and permissions](#release-builds-and-permissions). |
 | `app_icons` | Defaults to the `AppIcon.appiconset` in `macos/Runner/Assets.xcassets`. The other sets of the catalog are compiled whatever it says. See [App icons](#app-icons). |
@@ -761,7 +761,7 @@ flutter_ios_app(
 | `app_name` | Display name. Defaults to the target name. |
 | `minimum_os_version` | Defaults to `"15.0"`, which is what the prebuilt engine is built for. A lower value is refused rather than warned about. |
 | `info_plist` | Replaces the discovered `ios/Runner/Info.plist`. |
-| `version` | An `apple_bundle_version` target. Defaults to `"1.0"`. |
+| `version` | The bundle's version target (`AppleBundleVersionInfo`, such as an `apple_bundle_version`). Defaults to `<name>_version`, which takes the application's version as `flutter build` does: `version: 1.2.3+4` gives `CFBundleShortVersionString` 1.2.3 and `CFBundleVersion` 4. Pass it to the app's extensions too. See [App version](#app-version). |
 | `launch_storyboard` | Replaces the launch storyboard. |
 | `entitlements` | Replaces the entitlements wiring. By default the macro uses `ios/Runner/Runner.entitlements` if it exists. An app with no entitlements file is fine. |
 | `additional_entitlements` | Entitlement plist files merged into the base in every compilation mode. Works even when the app has no entitlements file. See [Release builds and permissions](#release-builds-and-permissions). |
@@ -1192,14 +1192,7 @@ Widgets, Control Center controls, share extensions and other app extensions are 
 
 ```starlark
 load("@rules_apple//apple:ios.bzl", "ios_extension")
-load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_swift//swift:swift.bzl", "swift_library")
-
-apple_bundle_version(
-    name = "version",
-    build_version = "1.0",
-    short_version_string = "1.0",
-)
 
 swift_library(
     name = "widgets_lib",
@@ -1216,7 +1209,8 @@ ios_extension(
     families = ["iphone"],
     infoplists = ["extensions/Widgets-Info.plist"],
     minimum_os_version = "17.0",
-    version = ":version",
+    # The app's version target, which flutter_ios_app makes as <name>_version.
+    version = ":my_app_ios_version",
     deps = [":widgets_lib"],
 )
 
@@ -1231,7 +1225,7 @@ flutter_ios_app(
 
 What the extension needs:
 
-- **A version equal to the app's.** rules_apple gives an extension no version unless you pass one, and the system expects an extension's version to match its app's. `flutter_ios_app` and `flutter_macos_app` default to 1.0, so pass an `apple_bundle_version` of 1.0, or the same one you give the app.
+- **A version equal to the app's.** rules_apple gives an extension no version unless you pass one, and the system expects an extension's version to match its app's. `flutter_ios_app` and `flutter_macos_app` make the app's version target as `<name>_version` (public), from the pubspec and the build flags. Pass it as the extension's `version`, so a CI build number reaches both. If you give the app your own `version`, give the extension the same one.
 - **A bundle id under the app's**, such as `com.example.myapp.widgets`.
 - **An Info.plist with the bundle keys.** Besides `NSExtension` and its `NSExtensionPointIdentifier`, give `CFBundleName` (`$(PRODUCT_NAME)`), `CFBundleExecutable` (`$(EXECUTABLE_NAME)`), `CFBundleIdentifier` (`$(PRODUCT_BUNDLE_IDENTIFIER)`) and `CFBundlePackageType` `XPC!`. Without them the simulator refuses to install the app.
 - **Its App Intents.** A control's button, an interactive widget or a configurable widget runs an App Intent in the extension, so give the library to the extension's `app_intents` as well as its `deps`. rules_apple 5.2.0's `macos_extension` has no `app_intents` attribute. `e2e/macos_example/patches/` has a patch that adds it; apply it with `single_version_override(module_name = "rules_apple", version = "5.2.0", patch_strip = 1, patches = [...])`. Overrides only apply in the root module, so an app needs the override in its own `MODULE.bazel`; it does not come with rules_flutter.
@@ -2397,10 +2391,16 @@ What follows this today:
 | `FlutterApplicationInfo.version_file` (`bazel build //:app --output_groups=version`) | Yes: the resolved version, an empty text where none says. |
 | `version.json` of Linux and web bundles | Yes, as `flutter build` writes it. |
 | Android APKs, app bundle, `BuildConfig` (`flutter_android_app`) | Yes: versionCode is the build number (`1000 * n` more in the APK of one ABI with `split_per_abi`), versionName the build name, wherever the app's Gradle file takes `flutter.versionCode` and `flutter.versionName`. A literal there wins, as in a stock build, and the build prints one line when a flag is ignored for it. |
-| iOS and macOS `Info.plist` | Not yet: `1.0` (#404). |
+| iOS and macOS `Info.plist` | Yes, as `flutter build ios` and `flutter build macos` set it (below). |
 | Windows runner | Not yet: no version (#404). |
 
-So a CI build number set with the flag reaches an APK and an app bundle, not yet an IPA. `FlutterApplicationInfo.build_name_override` and `build_number_override` say only what the flag or attribute set; read `version_file` for the version.
+So a CI build number set with the flag reaches an APK, an app bundle, an IPA and a macOS app. `FlutterApplicationInfo.build_name_override` and `build_number_override` say only what the flag or attribute set; read `version_file` for the version.
+
+On iOS and macOS, `flutter_ios_app` and `flutter_macos_app` make a public `<name>_version` target from the application, unless you pass `version`. As the Flutter tool does for Apple platforms, it keeps only digits and dots, gives the name three parts (`1.2` is `1.2.0`, `1.2.3-beta+4` is 1.2.3 and 4), and uses the name, without the padding, as the number when there is none (`--build-name=5` alone gives 5.0.0 and 5). The build prints one line when it changes a value. A name or number that is not one to three period-separated integers after that, such as `1.2.3.4`, fails the build, because the App Store refuses it. An app whose pubspec says no version stays at 1.0. If the package already has a target named `<name>_version`, the app's own is `__<name>_version` and the build prints a warning; pass `version` to use yours. `$(FLUTTER_BUILD_NAME)` and `$(FLUTTER_BUILD_NUMBER)` in any key of the app's `Info.plist` get the same values. Give the version target to the app's extensions (see [App extensions](#app-extensions)):
+
+```sh
+bazel build //:app_ios --@rules_flutter//flutter:build_number=128   # the app and its extensions get 128
+```
 
 Only the application rules (`flutter_application`, `flutter_web_bundle`) read the flags: a test's bundle does not change with them, so a new CI build number runs no `flutter_test` again.
 

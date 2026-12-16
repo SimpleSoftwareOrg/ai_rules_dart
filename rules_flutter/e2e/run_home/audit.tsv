@@ -13,6 +13,7 @@
 #   touches only the given paths, so there is no caller-HOME telemetry to
 #   suppress and no launcher env to scrub.
 @rules_flutter//flutter/private/tools:android_bundle	exec build tool (AOT); outputs only, no CLI spawn
+@rules_flutter//flutter/private/tools:apple_bundle_version	exec build tool (AOT); turns the app version file into the bundle version JSON and writes the versioned Info.plist, outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:bundle_app	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:compile_shader	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:const_finder	exec build tool (AOT); outputs only, no CLI spawn
@@ -46,6 +47,7 @@
 @rules_flutter//flutter/private/dartdev_patch:patch_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:android_bundle_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:apk_overlay_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:apple_bundle_version_test	Dart unit test over a temporary directory; no CLI spawn
 @rules_flutter//flutter/private/tools:bazel_test_protocol_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:bundle_app_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:chmod_test	Dart unit test; no CLI spawn

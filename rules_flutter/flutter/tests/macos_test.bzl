@@ -1485,7 +1485,8 @@ def _apple_surface_tests(name):
         "__" + app_name + "_apple_plugins": "flutter_apple_plugins_aggregator",
         "__" + app_name + "_menu_xib": "expand_template",
         "__" + app_name + "_runner": "swift_library",
-        "__" + app_name + "_version": "apple_bundle_version",
+        app_name + "_version": "flutter_apple_bundle_version",
+        "__" + app_name + "_info_plist_version": "flutter_apple_info_plist_version",
         app_name: "macos_application",
     }
 
@@ -1677,6 +1678,92 @@ def _split_kernel_tests(name):
         name + "_release_kernel_blob_test",
     ]
 
+def _version_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, ctx.attr.expected, ctx.attr.actual)
+    return unittest.end(env)
+
+_version_wiring_test = unittest.make(
+    _version_wiring_test_impl,
+    attrs = {
+        "actual": attr.string_dict(mandatory = True),
+        "expected": attr.string_dict(mandatory = True),
+    },
+)
+
+def _version_wiring(app_name, targets):
+    """Which version the app, its Info.plist and the extra targets got."""
+    rules = native.existing_rules()
+    wiring = {
+        "app": str(rules[app_name]["version"]),
+        "info_plist": str(rules["__%s_info_plist_version" % app_name]["version"]),
+    }
+    for t in targets:
+        wiring[t] = rules[t]["kind"] if t in rules else "none"
+    return wiring
+
+def _version_tests(name):
+    """An explicit `version` wins; a taken `<app>_version` falls back."""
+    apple_bundle_version(
+        name = name + "_explicit_macos_version",
+        build_version = "42",
+        short_version_string = "2.5.0",
+        tags = ["manual"],
+    )
+    explicit_app = name + "_explicit_version_macos_app"
+    flutter_macos_app(
+        name = explicit_app,
+        application = ":" + name + "_fake_release_macho_app",
+        bundle_id = "com.example.explicit.version",
+        version = ":" + name + "_explicit_macos_version",
+        srcs = [
+            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
+        ],
+        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
+        menu_xib = "@rules_flutter//flutter/private/runners/macos:MainMenu.xib",
+        entitlements = ":" + name + "_sample_macos_entitlements",
+        tags = ["manual"],
+    )
+    _version_wiring_test(
+        name = name + "_explicit_version_wins",
+        actual = _version_wiring(explicit_app, [explicit_app + "_version"]),
+        expected = {
+            "app": ":" + name + "_explicit_macos_version",
+            "info_plist": ":" + name + "_explicit_macos_version",
+            explicit_app + "_version": "none",
+        },
+    )
+
+    # The package already has `<app>_version`: the app's own is
+    # `__<app>_version`, and a warning names both.
+    taken_app = name + "_taken_version_macos_app"
+    native.filegroup(name = taken_app + "_version", srcs = [], tags = ["manual"])
+    flutter_macos_app(
+        name = taken_app,
+        application = ":" + name + "_fake_release_macho_app",
+        bundle_id = "com.example.taken.version",
+        srcs = [
+            "@rules_flutter//flutter/private/runners/macos:AppDelegate.swift",
+            "@rules_flutter//flutter/private/runners/macos:MainFlutterWindow.swift",
+        ],
+        info_plist = "@rules_flutter//flutter/private/runners/macos:Info.plist",
+        menu_xib = "@rules_flutter//flutter/private/runners/macos:MainMenu.xib",
+        entitlements = ":" + name + "_sample_macos_entitlements",
+        tags = ["manual"],
+    )
+    _version_wiring_test(
+        name = name + "_taken_version_falls_back",
+        actual = _version_wiring(taken_app, [taken_app + "_version", "__%s_version" % taken_app]),
+        expected = {
+            "app": ":__%s_version" % taken_app,
+            "info_plist": ":__%s_version" % taken_app,
+            taken_app + "_version": "filegroup",
+            "__%s_version" % taken_app: "flutter_apple_bundle_version",
+        },
+    )
+    return [name + "_explicit_version_wins", name + "_taken_version_falls_back"]
+
 def macos_test_suite(name):
     small_unittest_suite(name + "_bundle_id", _t0_test, _t1_test, _t2_test)
     small_unittest_suite(name + "_minimum_os_version", _t3_test)
@@ -1687,6 +1774,7 @@ def macos_test_suite(name):
             for t in [name + "_bundle_id", name + "_minimum_os_version"] +
                      _bundling_tests(name) +
                      _code_asset_tests(name) +
+                     _version_tests(name) +
                      _split_kernel_tests(name)
         ],
     )

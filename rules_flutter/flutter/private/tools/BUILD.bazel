@@ -271,6 +271,14 @@ dart_binary(
 )
 
 dart_binary(
+    name = "apple_bundle_version",
+    compile_mode = "exe",
+    main = "apple_bundle_version.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    visibility = ["//flutter:__subpackages__"],
+)
+
+dart_binary(
     name = "merge_plists",
     compile_mode = "exe",
     main = "merge_plists.dart",
@@ -366,6 +374,7 @@ _UNIT_TESTS = {
     "sha256_test": ("sha256.dart", []),
     "merge_plists_test": ("merge_plists.dart", []),
     "ipad_app_icon_test": ("ipad_app_icon.dart", []),
+    "apple_bundle_version_test": ("apple_bundle_version.dart", []),
     "chmod_test": ("chmod.dart", []),
     "web_guard_test": (
         "web_guard.dart",
