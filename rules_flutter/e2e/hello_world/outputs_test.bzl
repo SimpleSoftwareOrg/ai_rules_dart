@@ -6,7 +6,7 @@ made is internal: private, so that another package cannot name it, and `manual`,
 `bazel build //pkg:all` builds it only as a dependency.
 """
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 
 def _app_outputs_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -57,11 +57,11 @@ def app_outputs_test(name, target, **kwargs):
     _app_outputs_test(name = name, target_under_test = target, size = "small", **kwargs)
 
 def _app_internals_test_impl(ctx):
-    env = analysistest.begin(ctx)
+    env = unittest.begin(ctx)
     asserts.equals(env, [], ctx.attr.problems, "targets of the app macro that are not internal")
-    return analysistest.end(env)
+    return unittest.end(env)
 
-_app_internals_test = analysistest.make(
+_app_internals_test = unittest.make(
     _app_internals_test_impl,
     attrs = {"problems": attr.string_list()},
 )
@@ -69,21 +69,22 @@ _app_internals_test = analysistest.make(
 def app_internals_test(name, app, public, **kwargs):
     """Checks that the targets `app` made, other than `public`, are private and `manual`.
 
-    Call it after the app macro, in the same package. A target belongs to the app when its name
-    starts with the app's name (`<app>_...`) or with `__<app>_`.
+    Call it after the app macro, in the same package. A target belongs to the app when
+    `generator_name` is `app` or its name starts with `__<app>_`.
 
     Args:
         name: Test name.
         app: The name of the app macro's main target.
         public: The suffixes of the public targets (`""` for the app itself).
-        **kwargs: Test attributes such as `target_compatible_with`.
+        **kwargs: Additional test attributes.
     """
     public_names = [app + suffix for suffix in public]
     problems = []
     found = 0
     for rule in native.existing_rules().values():
         n = rule["name"]
-        if not (n.startswith(app + "_") or n.startswith("__" + app + "_")) or n in public_names:
+        belongs = rule.get("generator_name") == app or n.startswith("__" + app + "_")
+        if not belongs or n in public_names:
             continue
         found += 1
         visibility = [str(v) for v in rule.get("visibility") or []]
@@ -92,13 +93,17 @@ def app_internals_test(name, app, public, **kwargs):
         if "manual" not in (rule.get("tags") or []):
             problems.append("%s is not tagged manual" % n)
     for n in public_names:
-        if not native.existing_rule(n):
+        rule = native.existing_rule(n)
+        if not rule:
             problems.append("%s is missing" % n)
+        else:
+            visibility = [str(v) for v in rule.get("visibility") or []]
+            if [v for v in visibility if v.endswith("//visibility:private")]:
+                problems.append("%s is marked private (visibility %s)" % (n, visibility))
     if not found:
         problems.append("%s made no internal target: is `app` the macro's name?" % app)
     _app_internals_test(
         name = name,
-        target_under_test = ":" + app,
         problems = problems,
         size = "small",
         **kwargs

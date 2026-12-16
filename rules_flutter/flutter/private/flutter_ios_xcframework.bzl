@@ -510,22 +510,26 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_
             minimum_os_version = minimum_os_version,
             allow_simulator_aot = platform == "simulator",
             tags = internal_tags,
+            visibility = ["//visibility:private"],
         )
 
     _flutter_ios_registrant_rule(
         name = "__%s_registrant" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     _flutter_ios_engine(
         name = "__%s_engine" % name,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     _flutter_apple_plugins_aggregator(
         name = "__%s_plugins" % name,
         application = application,
         platform = "ios",
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     swift_library(
         name = "__%s_registrant_lib" % name,
@@ -536,12 +540,14 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = IOS_
             ":__%s_plugins" % name,
         ],
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     cc_binary(
         name = "__%s_registrant_binary" % name,
         deps = [":__%s_registrant_lib" % name],
         linkshared = True,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     flutter_ios_xcframework(

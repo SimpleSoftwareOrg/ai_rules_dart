@@ -895,6 +895,7 @@ def _macos_macro_surface_test_impl(ctx):
     asserts.equals(env, ctx.attr.expected_rules, ctx.attr.observed_rules)
     asserts.equals(env, ctx.attr.expected_app_deps, ctx.attr.observed_app_deps)
     asserts.equals(env, ctx.attr.expected_app_contents, ctx.attr.observed_app_contents)
+    asserts.equals(env, [], ctx.attr.visibility_problems, "internal targets must be private and manual")
     return unittest.end(env)
 
 _macos_macro_surface_test = unittest.make(
@@ -906,6 +907,7 @@ _macos_macro_surface_test = unittest.make(
         "observed_app_contents": attr.string_dict(),
         "observed_app_deps": attr.string_list(mandatory = True),
         "observed_rules": attr.string_dict(mandatory = True),
+        "visibility_problems": attr.string_list(mandatory = True),
     },
 )
 
@@ -1010,6 +1012,20 @@ def _apple_surface_tests(name):
         "__" + app_name + "_privacy_manifests": "Resources",
     }
 
+    public_names = [fg_name, eng_name, reg_name, runner_name, plugin_name, app_name, app_name + "_version"]
+    visibility_problems = []
+    for k in new_names:
+        rule = all_rules[k]
+        visibility = [str(v) for v in rule.get("visibility") or []]
+        if k in public_names:
+            if k == app_name + "_version" and not [v for v in visibility if v.endswith("//visibility:public")]:
+                visibility_problems.append("%s is not public (visibility %s)" % (k, visibility))
+        else:
+            if not [v for v in visibility if v.endswith("//visibility:private")]:
+                visibility_problems.append("%s is not private (visibility %s)" % (k, visibility))
+            if "manual" not in (rule.get("tags") or []):
+                visibility_problems.append("%s is not tagged manual" % k)
+
     surface_test_name = name + "_macos_macro_surface_test"
     _macos_macro_surface_test(
         name = surface_test_name,
@@ -1019,6 +1035,7 @@ def _apple_surface_tests(name):
         observed_app_deps = observed_app_deps,
         expected_app_contents = expected_app_contents,
         observed_app_contents = observed_app_contents,
+        visibility_problems = visibility_problems,
     )
 
     fg_bundle_info_test_name = name + "_default_fg_bundle_info_test"
@@ -1197,6 +1214,8 @@ def _version_wiring(app_name, targets):
     }
     for t in targets:
         wiring[t] = rules[t]["kind"] if t in rules else "none"
+        if t.startswith("__") and t in rules:
+            wiring[t + "_private"] = "true" if any([str(v).endswith("//visibility:private") for v in rules[t].get("visibility") or []]) else "false"
     return wiring
 
 def _version_tests(name):
@@ -1257,6 +1276,7 @@ def _version_tests(name):
             "info_plist": ":__%s_version" % taken_app,
             taken_app + "_version": "filegroup",
             "__%s_version" % taken_app: "flutter_apple_bundle_version",
+            "__%s_version_private" % taken_app: "true",
         },
     )
     return [name + "_explicit_version_wins", name + "_taken_version_falls_back"]
@@ -1278,22 +1298,7 @@ def _discovered_menu_xib_test_impl(ctx):
     )
     return analysistest.end(env)
 
-_discovered_menu_xib_test = analysistest.make(_discovered_menu_xib_test_impl)
-
-def _discovered_menu_xib_tests(name):
-    """Declares the test that `flutter_macos_app` discovers the conventional menu XIB.
-
-    Args:
-        name: The suite name; tests derive from it.
-
-    Returns:
-        The test names.
-    """
-    _discovered_menu_xib_test(
-        name = name + "_discovered_menu_xib",
-        target_under_test = "//flutter/tests/macos_xib_fixture:__discovered_menu_xib_app_menu_xib",
-    )
-    return [name + "_discovered_menu_xib"]
+discovered_menu_xib_test = analysistest.make(_discovered_menu_xib_test_impl)
 
 def _macos_framework_analyzes_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -1372,9 +1377,8 @@ def macos_test_suite(name):
                      _code_asset_tests(name) +
                      _version_tests(name) +
                      _split_kernel_tests(name) +
-                     _discovered_menu_xib_tests(name) +
                      _macos_min_os_comparison_tests(name)
-        ],
+        ] + ["//flutter/tests/macos_xib_fixture:discovered_menu_xib_test"],
     )
 
 def macos_apple_plugin_test_suite(name):

@@ -328,6 +328,7 @@ def flutter_ios_framework_gen(name, application, minimum_os_version = None, **kw
         name = "__%s_intermediates" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     _flutter_ios_framework_rule(
@@ -335,6 +336,7 @@ def flutter_ios_framework_gen(name, application, minimum_os_version = None, **kw
         application = "__%s_intermediates" % name,
         minimum_os_version = minimum_os_version or "",
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     apple_dynamic_framework_import(
@@ -530,6 +532,7 @@ def flutter_ios_simulator_build_test(name, targets, **kwargs):
         targets = targets,
         tags = ["manual"],
         testonly = True,
+        visibility = ["//visibility:private"],
     )
     build_test(
         name = name,

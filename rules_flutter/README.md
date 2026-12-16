@@ -714,19 +714,21 @@ The macros take `flutter create` output as it is. You do not need to edit the ge
 
 ### Outputs
 
-These tables are the public API of the app macros: the targets each one makes, what `bazel build` gives for each, and their output groups. Any other target a macro makes is internal. Linux, Windows and Android apps make theirs private and `manual`, so another package cannot name them and `bazel build //pkg:all` builds them only as a dependency. The Apple macros' internal targets are `manual`, named `__<name>_...`, and will be made private after #961. The mode is the one of [Build modes](#build-modes): `-c dbg` is debug (the kernel, run by the JIT), a plain build and `-c opt` are release (AOT), and the `profile` flag is profile. An Android app's mode is its `variant`, whatever `-c` is.
+These tables are the public API of the app macros: the targets each one makes, what `bazel build` gives for each, and their output groups. Any other target a macro makes is internal: private and `manual`, so another package cannot name them and `bazel build //pkg:all` builds them only as a dependency. The mode is the one of [Build modes](#build-modes): `-c dbg` is debug (the kernel, run by the JIT), a plain build and `-c opt` are release (AOT), and the `profile` flag is profile. An Android app's mode is its `variant`, whatever `-c` is.
 
 **`flutter_macos_app(name = "app")`**
 
 | Target | What `bazel build` gives | Output groups |
 |---|---|---|
 | `:app` | `<app_name>.zip`, holding the `<app_name>.app` bundle. Debug: `App.framework` carries the kernel; profile and release: the AOT library. | Those of rules_apple's `macos_application`. |
+| `:app_version` | The app's `AppleBundleVersionInfo` JSON (`app_version.apple_version.json`) for its extensions, when `version` is unset. | |
 
 **`flutter_ios_app(name = "app")`**
 
 | Target | What `bazel build` gives | Output groups |
 |---|---|---|
 | `:app` | `<app_name>.ipa` for a device; with the simulator's CPU, the simulator app (debug only). Debug: the kernel; profile and release: the AOT library. | Those of rules_apple's `ios_application`. |
+| `:app_version` | The app's `AppleBundleVersionInfo` JSON (`app_version.apple_version.json`) for its extensions, when `version` is unset. | |
 
 **`flutter_android_app(name = "app")`** (from the pin's `defs.bzl`)
 

@@ -269,6 +269,7 @@ def _ios_macro_surface_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, ctx.attr.expected_kinds, ctx.attr.actual_kinds)
     asserts.equals(env, ctx.attr.expected_app_deps, ctx.attr.actual_app_deps)
+    asserts.equals(env, [], ctx.attr.visibility_problems, "internal targets must be private and manual")
     return unittest.end(env)
 
 _ios_macro_surface_test = unittest.make(
@@ -278,6 +279,7 @@ _ios_macro_surface_test = unittest.make(
         "actual_kinds": attr.string_dict(mandatory = True),
         "expected_app_deps": attr.string_list(mandatory = True),
         "expected_kinds": attr.string_dict(mandatory = True),
+        "visibility_problems": attr.string_list(mandatory = True),
     },
 )
 
@@ -285,6 +287,7 @@ def _ios_xcframework_surface_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, ctx.attr.expected_kinds, ctx.attr.actual_kinds)
     asserts.equals(env, ctx.attr.expected_application, ctx.attr.actual_application)
+    asserts.equals(env, [], ctx.attr.visibility_problems, "internal targets must be private and manual")
     return unittest.end(env)
 
 _ios_xcframework_surface_test = unittest.make(
@@ -294,6 +297,7 @@ _ios_xcframework_surface_test = unittest.make(
         "actual_kinds": attr.string_dict(mandatory = True),
         "expected_application": attr.string(mandatory = True),
         "expected_kinds": attr.string_dict(mandatory = True),
+        "visibility_problems": attr.string_list(mandatory = True),
     },
 )
 
@@ -533,6 +537,16 @@ def _bundling_tests(name):
         for k in after_xcframework
         if k not in before_xcframework
     }
+    xcframework_visibility_problems = []
+    for k in created_xcframework:
+        if k == xcframework_name:
+            continue
+        rule = after_xcframework[k]
+        visibility = [str(v) for v in rule.get("visibility") or []]
+        if not [v for v in visibility if v.endswith("//visibility:private")]:
+            xcframework_visibility_problems.append("%s is not private (visibility %s)" % (k, visibility))
+        if "manual" not in (rule.get("tags") or []):
+            xcframework_visibility_problems.append("%s is not tagged manual" % k)
     _ios_xcframework_surface_test(
         name = name + "_ios_xcframeworks_surface",
         actual_application = str(after_xcframework[xcframework_name]["application"]),
@@ -549,6 +563,7 @@ def _bundling_tests(name):
             "__%s_registrant_lib" % xcframework_name: "swift_library",
             "__%s_registrant_binary" % xcframework_name: "cc_binary",
         },
+        visibility_problems = xcframework_visibility_problems,
     )
     _xcframework_application_probe(
         name = name + "_xcframework_application_probe",
@@ -618,6 +633,19 @@ def _bundling_tests(name):
         if k not in before_default
     }
     expected_default_kinds = _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name)
+    public_names = [fg_name, eng_name, reg_name, rl_name, pl_name, app_name, app_name + "_version"]
+    default_visibility_problems = []
+    for k in created_default:
+        rule = after_default[k]
+        visibility = [str(v) for v in rule.get("visibility") or []]
+        if k in public_names:
+            if k == app_name + "_version" and not [v for v in visibility if v.endswith("//visibility:public")]:
+                default_visibility_problems.append("%s is not public (visibility %s)" % (k, visibility))
+        else:
+            if not [v for v in visibility if v.endswith("//visibility:private")]:
+                default_visibility_problems.append("%s is not private (visibility %s)" % (k, visibility))
+            if "manual" not in (rule.get("tags") or []):
+                default_visibility_problems.append("%s is not tagged manual" % k)
     _ios_macro_surface_test(
         name = name + "_default_macro_surface",
         actual_kinds = created_default,
@@ -628,6 +656,7 @@ def _bundling_tests(name):
             ":__%s_app_bundle" % app_name,
             ":__%s_native_frameworks" % app_name,
         ],
+        visibility_problems = default_visibility_problems,
     )
 
     _ios_framework_import_release_test(
@@ -1357,6 +1386,8 @@ def _version_wiring(app_name, targets):
     }
     for t in targets:
         wiring[t] = rules[t]["kind"] if t in rules else "none"
+        if t.startswith("__") and t in rules:
+            wiring[t + "_private"] = "true" if any([str(v).endswith("//visibility:private") for v in rules[t].get("visibility") or []]) else "false"
     return wiring
 
 def _version_tests(name):
@@ -1411,6 +1442,7 @@ def _version_tests(name):
             "info_plist": ":__%s_version" % taken_app,
             taken_app + "_version": "filegroup",
             "__%s_version" % taken_app: "flutter_apple_bundle_version",
+            "__%s_version_private" % taken_app: "true",
         },
     )
     return [name + "_explicit_version_wins", name + "_taken_version_falls_back"]

@@ -1257,7 +1257,6 @@ app_internals_test(
     name = "linux_internals_test",
     app = "hello_world_linux",
     public = [""],
-    target_compatible_with = ["@platforms//os:linux"],
 )
 
 app_outputs_test(
@@ -1272,7 +1271,6 @@ app_internals_test(
     name = "windows_internals_test",
     app = "hello_world_windows",
     public = [""],
-    target_compatible_with = ["@platforms//os:windows"],
 )
 
 app_outputs_test(
@@ -1288,4 +1286,32 @@ app_outputs_test(
     files_end_with = [".zip"],
     target = ":hello_world_macos",
     target_compatible_with = ["@platforms//os:macos"],
+)
+
+app_outputs_test(
+    name = "macos_version_outputs_test",
+    files_count = 1,
+    files_end_with = [".apple_version.json"],
+    target = ":hello_world_macos_version",
+)
+
+app_internals_test(
+    name = "macos_internals_test",
+    app = "hello_world_macos",
+    public = [
+        "",
+        "_version",
+    ],
+)
+
+app_internals_test(
+    name = "ios_internals_test",
+    app = "hello_world_ios",
+    public = [""],
+)
+
+app_internals_test(
+    name = "ios_framework_internals_test",
+    app = "hello_world_ios_framework",
+    public = [""],
 )

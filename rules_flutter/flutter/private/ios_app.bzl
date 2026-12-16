@@ -120,6 +120,7 @@ def _ios_resolve_entitlements(name, entitlements, additional_entitlements, inter
             base = resolved,
             additions = additional_entitlements,
             tags = internal_tags,
+            visibility = ["//visibility:private"],
         )
         resolved = "__%s_entitlements" % name
     return resolved
@@ -174,6 +175,7 @@ def _ios_build_frameworks(name, application, patching, engine, registrant, inter
             application = application,
             exclude_plugins = registrant.exclude_plugins,
             tags = internal_tags,
+            visibility = ["//visibility:private"],
         )
 
     # 2. Extract intermediates (AOT dylib + flutter_assets + native_libs).
@@ -181,6 +183,7 @@ def _ios_build_frameworks(name, application, patching, engine, registrant, inter
         name = "__%s_intermediates" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 3. Assemble App.framework from the AOT dylib (or debug stub + kernel).
@@ -193,6 +196,7 @@ def _ios_build_frameworks(name, application, patching, engine, registrant, inter
         allow_non_macho = patching.allow_non_macho,
         split_debug_assets = True,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 4. Wrap App.framework for rules_apple.
@@ -209,6 +213,7 @@ def _ios_build_frameworks(name, application, patching, engine, registrant, inter
         srcs = [":__%s_app_framework" % name],
         output_group = "flutter_assets",
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     apple_resource_group(
         name = "__%s_split_debug_assets_group" % name,
@@ -218,12 +223,14 @@ def _ios_build_frameworks(name, application, patching, engine, registrant, inter
             "__%s_app_framework/kernel" % name,
         ],
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     apple_dynamic_framework_import(
         name = "__%s_app_bundle" % name,
         framework_imports = ["__%s_app_framework" % name],
         bundle_only = select({Label("@rules_flutter//flutter/private:dbg"): True, "//conditions:default": False}),
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 5. Import Flutter.xcframework engine — auto-selects debug/release.
@@ -232,6 +239,7 @@ def _ios_build_frameworks(name, application, patching, engine, registrant, inter
     flutter_ios_engine(
         name = "__%s_engine" % name,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     return "__%s_engine" % name
 
@@ -253,6 +261,7 @@ def _ios_build_native_frameworks(name, application, patching, internal_tags):
         allow_non_macho = patching.allow_non_macho,
         hook_frameworks_embedded = True,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 6a. The frameworks of the libraries build hooks built: one tree, the
@@ -266,6 +275,7 @@ def _ios_build_native_frameworks(name, application, patching, internal_tags):
         srcs = [":__%s_native_frameworks" % name],
         output_group = "hook_frameworks",
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     apple_resource_group(
         name = "__%s_hook_frameworks_group" % name,
@@ -274,6 +284,7 @@ def _ios_build_native_frameworks(name, application, patching, internal_tags):
             "__%s_native_frameworks/%s" % (name, _HOOK_FRAMEWORKS_DIR),
         ],
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 6b. Expose plugin PrivacyInfo.xcprivacy files for bundling.
@@ -281,6 +292,7 @@ def _ios_build_native_frameworks(name, application, patching, internal_tags):
         name = "__%s_privacy_manifests" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
 def _ios_discover_runner_srcs(srcs):
@@ -311,10 +323,11 @@ def _ios_resolve_info_plist(name, info_plist, module_name, internal_tags):
             "$(PRODUCT_MODULE_NAME)": module_name,
         },
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     return "__%s_info_plist" % name
 
-def _ios_resolve_version(name, application, version, internal_tags, minimum_os_version = ""):
+def _ios_resolve_version(name, application, version, internal_tags, minimum_os_version = "", visibility = None):
     """Returns the app's version, making the default one from the application."""
     return apple_app_version(
         name,
@@ -323,6 +336,7 @@ def _ios_resolve_version(name, application, version, internal_tags, minimum_os_v
         internal_tags,
         platform_type = "ios",
         minimum_os_version = minimum_os_version,
+        visibility = visibility,
     )
 
 def _ios_resolve_launch_storyboard(launch_storyboard):
@@ -358,6 +372,7 @@ def _ios_dev_infoplists(name, actual_info_plist, internal_tags):
         out = "__%s_DeviceCapabilities.plist" % name,
         content = _DEVICE_CAPABILITIES,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     _flutter_plist_merge(
         name = "__%s_info_plist_device" % name,
@@ -366,6 +381,7 @@ def _ios_dev_infoplists(name, actual_info_plist, internal_tags):
         mode = "add-absent",
         output_basename = "Info.plist",
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     native.alias(
         name = "__%s_info_plist_base" % name,
@@ -374,6 +390,7 @@ def _ios_dev_infoplists(name, actual_info_plist, internal_tags):
             "//conditions:default": actual_info_plist,
         }),
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     _flutter_plist_merge(
         name = "__%s_info_plist_dev" % name,
@@ -382,6 +399,7 @@ def _ios_dev_infoplists(name, actual_info_plist, internal_tags):
         mode = "supplement",
         output_basename = "Info.plist",
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     return select({
         "@rules_flutter//flutter:release": [":__%s_info_plist_base" % name],
@@ -410,6 +428,7 @@ def _ios_build_runner(name, runner):
         exclude_plugins = runner.exclude_plugins,
         runner_provided_plugins = runner.runner_provided_plugins,
         tags = runner.internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     swift_library(
@@ -422,6 +441,7 @@ def _ios_build_runner(name, runner):
         # Only a caller's flags add the attribute.
         copts = runner.copts if runner.copts else None,
         tags = runner.internal_tags,
+        visibility = ["//visibility:private"],
         deps = [
             runner.engine_target,
             "__%s_apple_plugins" % name,
@@ -616,6 +636,7 @@ def _ios_model_application(name, application, apple_model, exclude_plugins, inte
         plugins = apple_model.plugins,
         plugins_without_pod = apple_model.plugins_without_pod,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     return ":__%s_model_application" % name
 
@@ -1096,12 +1117,14 @@ def flutter_ios_app_for_model(
             srcs = app_icons,
             resources = catalog_resources,
             tags = meta.internal_tags,
+            visibility = ["//visibility:private"],
         )
         native.filegroup(
             name = "__%s_ipad_catalog" % name,
             srcs = [":__%s_ipad_app_icons" % name],
             output_group = "resources",
             tags = meta.internal_tags,
+            visibility = ["//visibility:private"],
         )
         app_icons = [":__%s_ipad_app_icons" % name]
         catalog = struct(caller_resources = caller_resources, resources = [":__%s_ipad_catalog" % name])
@@ -1137,7 +1160,7 @@ def flutter_ios_app_for_model(
     actual_info_plist = _ios_resolve_info_plist(name, info_plist, module_name, meta.internal_tags)
 
     # 9. Version — make the default version from the application if not provided.
-    version = _ios_resolve_version(name, application, version, meta.internal_tags, minimum_os_version = minimum_os_version)
+    version = _ios_resolve_version(name, application, version, meta.internal_tags, minimum_os_version = minimum_os_version, visibility = meta.visibility)
     actual_info_plist = apple_info_plist_version(name, actual_info_plist, version, meta.internal_tags)
 
     # 10. Dart VM service keys for debug/profile builds — required for the

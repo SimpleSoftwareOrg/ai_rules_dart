@@ -124,6 +124,7 @@ def _macos_resolve_entitlements(name, entitlements, additional_entitlements, int
             base = resolved,
             additions = additional_entitlements,
             tags = internal_tags,
+            visibility = ["//visibility:private"],
         )
         resolved = "__%s_entitlements" % name
     return resolved
@@ -147,6 +148,7 @@ def _macos_build_frameworks(name, application, patching, engine, internal_tags):
         name = "__%s_registrant" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 2. Assemble App.framework (versioned layout with AOT dylib + flutter_assets).
@@ -159,6 +161,7 @@ def _macos_build_frameworks(name, application, patching, engine, internal_tags):
         allow_non_macho = patching.allow_non_macho,
         split_debug_kernel = True,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 2b. The debug kernel the framework above leaves out; empty in a release
@@ -167,6 +170,7 @@ def _macos_build_frameworks(name, application, patching, engine, internal_tags):
         name = "__%s_kernel_blob" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 3. Expose native plugin .dylib files for bundling.
@@ -176,6 +180,7 @@ def _macos_build_frameworks(name, application, patching, engine, internal_tags):
         minimum_os_version = patching.minimum_os_version,
         allow_non_macho = patching.allow_non_macho,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 3b. Expose plugin PrivacyInfo.xcprivacy files for bundling.
@@ -183,6 +188,7 @@ def _macos_build_frameworks(name, application, patching, engine, internal_tags):
         name = "__%s_privacy_manifests" % name,
         application = application,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     # 4. Import FlutterMacOS.framework engine — auto-select debug/release.
@@ -191,6 +197,7 @@ def _macos_build_frameworks(name, application, patching, engine, internal_tags):
     flutter_macos_engine(
         name = "__%s_engine" % name,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     return "__%s_engine" % name
 
@@ -224,6 +231,7 @@ def _macos_build_runner(name, menu_xib, display_name, module_name, runner, engin
             "customModule=\"Runner\"": "customModule=\"%s\"" % module_name,
         },
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
     swift_library(
         name = "__%s_runner" % name,
@@ -231,6 +239,7 @@ def _macos_build_runner(name, menu_xib, display_name, module_name, runner, engin
         data = ["__%s_menu_xib" % name],
         module_name = module_name,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
         deps = [
             engine_target,
             "__%s_apple_plugins" % name,
@@ -270,6 +279,7 @@ def _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags):
                 "$(PRODUCT_COPYRIGHT)": "",
             },
             tags = internal_tags,
+            visibility = ["//visibility:private"],
         )
         actual_info_plist = "__%s_info_plist" % name
     if app_icons:
@@ -281,11 +291,12 @@ def _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags):
             mode = "supplement",
             output_basename = "Info.plist",
             tags = internal_tags,
+            visibility = ["//visibility:private"],
         )
         actual_info_plist = "__%s_info_plist_icon" % name
     return actual_info_plist
 
-def _macos_resolve_version(name, application, version, internal_tags, minimum_os_version = ""):
+def _macos_resolve_version(name, application, version, internal_tags, minimum_os_version = "", visibility = None):
     """Returns the app's version, making the default one from the application."""
     return apple_app_version(
         name,
@@ -294,6 +305,7 @@ def _macos_resolve_version(name, application, version, internal_tags, minimum_os
         internal_tags,
         platform_type = "macos",
         minimum_os_version = minimum_os_version,
+        visibility = visibility,
     )
 
 def _macos_emit_rules_apple_bundle(name, bundle):
@@ -544,6 +556,7 @@ def flutter_macos_app(
         platform = "macos",
         runner_provided_plugins = runner_provided_plugins,
         tags = internal_tags,
+        visibility = ["//visibility:private"],
     )
 
     runner = struct(srcs = runner_srcs, deps = runner_deps)
@@ -575,7 +588,7 @@ def flutter_macos_app(
     actual_info_plist = _macos_resolve_info_plist(name, info_plist, app_icons, internal_tags)
 
     # 8. Version — make the default version from the application if not provided.
-    version = _macos_resolve_version(name, application, version, internal_tags, minimum_os_version = minimum_os_version)
+    version = _macos_resolve_version(name, application, version, internal_tags, minimum_os_version = minimum_os_version, visibility = visibility)
     actual_info_plist = apple_info_plist_version(name, actual_info_plist, version, internal_tags)
 
     # 9. Assemble Flutter additional_contents. The debug kernel travels

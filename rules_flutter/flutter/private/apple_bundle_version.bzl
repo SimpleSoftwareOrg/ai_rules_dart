@@ -149,7 +149,7 @@ flutter_apple_info_plist_version = rule(
     },
 )
 
-def apple_app_version(name, application, version, tags, platform_type = "", minimum_os_version = ""):
+def apple_app_version(name, application, version, tags, platform_type = "", minimum_os_version = "", visibility = None):
     """The `version` of a `flutter_ios_app` or `flutter_macos_app` on rules_apple.
 
     Args:
@@ -160,16 +160,20 @@ def apple_app_version(name, application, version, tags, platform_type = "", mini
         platform_type: `ios` or `macos`.
         minimum_os_version: The app's minimum OS (see
             `flutter_apple_bundle_version`).
+        visibility: Visibility of the public `<name>_version` target; defaults
+            to `["//visibility:public"]`. A collision fallback `__<name>_version`
+            is always private.
 
     Returns:
         The caller's `version`, or the label of `<name>_version`, a public
         `flutter_apple_bundle_version` of `application` that extensions in
         any package can name. If the package already has a target of that name, the version
-        target is `__<name>_version` and the build says so.
+        target is `__<name>_version` (private) and the build says so.
     """
     if version:
         return version
     target = name + "_version"
+    target_visibility = visibility if visibility != None else ["//visibility:public"]
     if native.existing_rule(target):
         fallback = "__" + target
 
@@ -185,12 +189,13 @@ def apple_app_version(name, application, version, tags, platform_type = "", mini
             name,
         ))
         target = fallback
+        target_visibility = ["//visibility:private"]
     flutter_apple_bundle_version(
         name = target,
         application = application,
         minimum_os_version = minimum_os_version,
         platform_type = platform_type,
-        visibility = ["//visibility:public"],
+        visibility = target_visibility,
         tags = tags,
     )
     return ":" + target
@@ -213,5 +218,6 @@ def apple_info_plist_version(name, info_plist, version, tags):
         src = info_plist,
         version = version,
         tags = tags,
+        visibility = ["//visibility:private"],
     )
     return ":" + target

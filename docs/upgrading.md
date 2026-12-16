@@ -50,6 +50,35 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: App macro internal targets are private, and Android `<name>_symbols` replaces `_debug_info` / `_obfuscation_map` (rules_flutter)
+
+**Who is affected:**
+
+- Any target or script outside the app's own `BUILD` package that referenced internal helper targets created by `flutter_android_app`, `flutter_linux_app`, `flutter_windows_app`, `flutter_ios_app`, `flutter_macos_app`, `flutter_ios_framework_gen`, `flutter_ios_xcframeworks`, or `flutter_ios_simulator_build_test` (`#436`).
+- Android builds that referenced an app's removed `<name>_debug_info` or `<name>_obfuscation_map` targets (`#436`).
+
+**What to do:**
+
+- Depend only on the public targets documented in `rules_flutter/README.md` (**Outputs**): `<name>` (and `<name>_version` on iOS/macOS when `version` is unset, plus `<name>_apk`, `<name>_bundle`, `<name>_symbols`, `<name>_install`, `<name>_mapping`, `<name>_sign`, and `<name>_bundle_sign` on Android). Every other target an app macro declares is now `visibility = ["//visibility:private"]` and `manual`; for custom Apple assembly, use the composable Tier-2 rules (`flutter_ios_framework_gen`, `flutter_ios_registrant_gen`, `flutter_macos_framework_gen`, etc.) instead of an app macro's `__<name>_*` internals.
+- On Android, replace `<name>_debug_info` and `<name>_obfuscation_map` with `<name>_symbols` (or its `debug_info` and `obfuscation_map` output groups):
+
+```starlark
+# before
+filegroup(
+    name = "symbols",
+    srcs = [
+        ":app_debug_info",
+        ":app_obfuscation_map",
+    ],
+)
+
+# after
+filegroup(
+    name = "symbols",
+    srcs = [":app_symbols"],
+)
+```
+
 ### Unreleased: Internal attributes, settings, and plumbing files moved out of the public API (rules_flutter)
 
 **Who is affected:** targets that passed internal attributes (`module_deps` on
