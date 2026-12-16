@@ -13,7 +13,113 @@
 
 # Bazel rules for Dart
 
-Bazel rule set for building Dart applications and libraries.
+Bazel rules (`ai_rules_dart`, `@rules_dart`) for Dart libraries, binaries, tests, pub packages, analysis, formatting, codegen, and web builds. Core Dart rules, pub locks, and testing are **stable**; Apple-OS build hooks and Gazelle package-split modes are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)). **Requirements:** Bazel `9.3.0`+ (`.bazelversion` below); `dart.toolchain` fetches Dart `3.14.2`; Linux C build hooks or `dart_code_asset` also need a C/C++ toolchain.
+
+## Quick start
+
+<!-- block: start-bazelversion -->
+
+```text
+9.3.0
+```
+
+<!-- block: start-module -->
+
+```starlark
+# MODULE.bazel
+bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
+archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-0.45.1", integrity = "sha256-mklt3aW9FhVt3Phz+ZS+9JLw8k8mAFqmC+v2Dfn6Qoo=", urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.45.1/rules_dart-v0.45.1.tar.gz"])
+dart = use_extension("@rules_dart//dart:extensions.bzl", "dart")
+dart.toolchain(dart_version = "3.14.2")
+use_repo(dart, "dart_toolchains")
+register_toolchains("@dart_toolchains//:all")
+```
+
+Create `pubspec.yaml`, generate `pubspec.lock`, and wire `@pub_deps`:
+
+<!-- block: start-pubspec -->
+
+```yaml
+# pubspec.yaml
+name: my_app
+environment: { sdk: ^3.14.0 }
+dev_dependencies: { test: ^1.25.0 }
+```
+
+<!-- block: start-pub -->
+
+```sh
+touch BUILD.bazel && bazel run @rules_dart//dart -- pub get
+```
+
+<!-- block: start-module-pub -->
+
+```sh
+printf 'pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")\npub.from_lock(name = "pub_deps", lock = "//:pubspec.lock")\nuse_repo(pub, "pub_deps")\n' >> MODULE.bazel
+```
+
+Add a library, a test, and `BUILD.bazel`, then run `bazel test //...`:
+
+<!-- block: start-lib -->
+
+```dart
+// lib/greeting.dart
+String greet(String name) => 'Hello, $name!';
+```
+
+<!-- block: start-test-src -->
+
+```dart
+// test/greeting_test.dart
+import 'package:my_app/greeting.dart'; import 'package:test/test.dart';
+void main() => test('greet', () => expect(greet('Bazel'), 'Hello, Bazel!'));
+```
+
+<!-- block: start-build -->
+
+```starlark
+# BUILD.bazel
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
+dart_library(name = "my_app", srcs = glob(["lib/**/*.dart"]))
+dart_test(name = "greeting_test", main = "test/greeting_test.dart", deps = [":my_app", "@pub_deps//:test"])
+```
+
+<!-- block: start-test -->
+
+```sh
+bazel test //...
+```
+
+## Next step
+
+| Topic                            | Where to go                                                                                                                                     |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pub dependencies                 | [Using pub.dev packages](#using-pubdev-packages), [`docs/pub.md`](docs/pub.md)                                                                  |
+| Code generation (`build_runner`) | [Code generation](#code-generation), [`docs/build_runner.md`](docs/build_runner.md)                                                             |
+| Web / JS / WASM                  | [Web compilation](#web-compilation)                                                                                                             |
+| Native / FFI assets              | [Build hooks](docs/pub.md#build-hooks), [Recorded uses and link hooks](#recorded-uses-and-link-hooks), [`e2e/ext_exemplar/`](e2e/ext_exemplar/) |
+| Gazelle                          | [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)                                                                       |
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Next step](#next-step)
+- [Installation](#installation)
+- [Usage](#usage)
+  - [Running the Dart SDK](#running-the-dart-sdk)
+  - [Rules](#rules)
+  - [Tests](#tests)
+  - [Running snapshots and split debug info](#running-snapshots-and-split-debug-info)
+  - [Using pub.dev packages](#using-pubdev-packages)
+  - [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)
+  - [Code generation](#code-generation)
+  - [Recommended Bazel settings](#recommended-bazel-settings)
+  - [Diagnosing slow incremental builds](#diagnosing-slow-incremental-builds)
+  - [Static analysis and formatting](#static-analysis-and-formatting)
+  - [Web compilation](#web-compilation)
+  - [Recorded uses and link hooks](#recorded-uses-and-link-hooks)
+- [Examples](#examples)
+- [History and thanks](#history-and-thanks)
 
 ## Installation
 

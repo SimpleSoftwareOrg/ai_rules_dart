@@ -13,13 +13,92 @@
 
 # rules_flutter
 
-Bazel rules for building Flutter apps.
+Bazel rules (`ai_rules_flutter`, `@rules_flutter`) for building Flutter apps on Android, iOS, macOS, Linux, Windows, and web (built on `ai_rules_dart`). Core compilation, widget tests, and Linux/macOS/Android/web builds are **stable**; Apple-OS build hooks, iOS SwiftPM/`xtool`, and Windows desktop are **beta** ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)).
+**Requirements:** Bazel `9.3.0`+ (`.bazelversion`); `flutter.toolchain` fetches Flutter `3.47.7`. Platform builds need Xcode (macOS/iOS), Android SDK (Android), or C++/MSVC (Linux/Windows).
 
-> **Status: alpha.** It works today, but the public API may still change. Feedback and contributions are welcome.
+## Quick start
+Create `.bazelversion`:
+<!-- block: start-bazelversion -->
+```text
+9.3.0
+```
+<!-- block: start-bazelrc -->
+```bazelrc
+# .bazelrc (Android tool JDK until #474)
+common --tool_java_language_version=25
+common --tool_java_runtime_version=remotejdk_25
+```
+<!-- block: start-module -->
+```starlark
+# MODULE.bazel
+bazel_dep(name = "ai_rules_flutter", version = "0.51.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
+archive_override(module_name = "ai_rules_flutter", strip_prefix = "rules_flutter-0.51.0",
+    integrity = "sha256-CM4gorTx7dYHx0g04kfFA7Sn+6mGyto9hD1EmgJo8Xk=",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v0.51.0/rules_flutter-v0.51.0.tar.gz"])
+archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-0.45.1",
+    integrity = "sha256-mklt3aW9FhVt3Phz+ZS+9JLw8k8mAFqmC+v2Dfn6Qoo=",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.45.1/rules_dart-v0.45.1.tar.gz"])
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.toolchain(flutter_version = "3.47.7")
+use_repo(flutter, "flutter_toolchains")
+register_toolchains("@flutter_toolchains//:all")
+```
+Create `pubspec.yaml`, generate `pubspec.lock`, and wire `@deps`:
+<!-- block: start-pubspec -->
+```yaml
+# pubspec.yaml
+name: my_app
+publish_to: none
+environment: {sdk: ^3.13.0}
+dependencies: {flutter: {sdk: flutter}}
+dev_dependencies: {flutter_test: {sdk: flutter}}
+```
+<!-- block: start-pub -->
+```sh
+touch BUILD.bazel && bazel run @rules_flutter//flutter:pub -- get
+```
+<!-- block: start-module-pub -->
+```sh
+cat <<'EOF' >> MODULE.bazel
+flutter.pub(name = "deps", lock = "//:pubspec.lock")
+use_repo(flutter, "deps")
+EOF
+```
+Add `lib/main.dart`, `test/widget_test.dart`, and `BUILD.bazel`, then run `bazel test //...`:
+<!-- block: start-lib -->
+```dart
+// lib/main.dart
+import 'package:flutter/material.dart';
+class HelloApp extends StatelessWidget { const HelloApp({super.key}); @override Widget build(BuildContext c) => const MaterialApp(home: Scaffold(body: Text('Hello, Bazel!'))); }
+```
+<!-- block: start-test-src -->
+```dart
+// test/widget_test.dart
+import 'package:flutter_test/flutter_test.dart'; import 'package:my_app/main.dart';
+void main() => testWidgets('renders', (t) async { await t.pumpWidget(const HelloApp()); expect(find.text('Hello, Bazel!'), findsOneWidget); });
+```
+<!-- block: start-build -->
+```starlark
+# BUILD.bazel
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+flutter_library(name = "my_app", package_name = "my_app", srcs = glob(["lib/**/*.dart"]), deps = ["@deps//:flutter"])
+flutter_test(name = "widget_test", package_name = "my_app", main = "test/widget_test.dart", deps = [":my_app", "@deps//:flutter", "@deps//:flutter_test"])
+```
+<!-- block: start-test -->
+```sh
+bazel test //...
+```
 
-rules_flutter compiles Dart to kernel or AOT native code, bundles assets, and packages the result for macOS, iOS, Android, Linux, Windows, and the web. It builds on [ai_rules_dart](https://github.com/SimpleSoftwareOrg/ai_rules_dart) for Dart compilation and hands platform packaging to the rulesets that already do it well: `rules_apple`, `rules_android`, and friends. For development, `flutter_dev` builds the app with Bazel and hands it to the stock `flutter` tool, which gives you hot reload, hot restart, DevTools, the IDE debuggers and its `--machine` protocol; a debug agent package lets a script drive the running app through that protocol.
+## Next step
 
-Moving an existing Flutter app? Start with the [migration guide](docs/migrating.md) and [side-by-side file ownership](docs/side-by-side.md).
+| Topic | Where to go |
+|---|---|
+| Android | [Android](#android), [`docs/android-model.md`](docs/android-model.md) |
+| iOS | [iOS](#ios), [`docs/swiftpm-user-guide.md`](docs/swiftpm-user-guide.md) |
+| Web | [Web](#web) |
+| Desktop | [macOS](#macos), [Linux](#linux), [Windows](#windows) |
+| Migration guide | [Migration guide](docs/migrating.md), [Side-by-side file ownership](docs/side-by-side.md) |
 
 ## Why build Flutter with Bazel
 
@@ -34,6 +113,8 @@ If `flutter build` works for you, here is what Bazel adds:
 
 ## Contents
 
+- [Quick start](#quick-start)
+- [Next step](#next-step)
 - [Getting started](#getting-started)
 - [Migrating an existing app](docs/migrating.md) and [running side by side](docs/side-by-side.md)
 - [Flutter SDK versions](docs/flutter-sdk-versions.md): pins, custom releases, offline SDKs, mirrors
