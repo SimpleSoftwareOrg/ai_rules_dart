@@ -46,6 +46,7 @@ load(":dart_wasm_binary_direct_test.bzl", "dart_wasm_binary_direct_test_suite")
 load(":defines_test.bzl", "defines_test_suite")
 load(":executable_defines_test.bzl", "executable_defines_test_suite")
 load(":executable_package_test.bzl", "executable_package_test_suite")
+load(":fatal_severity_test.bzl", "fatal_severity_test_suite")
 load(":foreign_tool_config_test.bzl", "foreign_tool_config_test_suite")
 load(":git_host_config_test.bzl", "git_host_config_test_suite")
 load(":instrumented_files_test.bzl", "instrumented_files_test")
@@ -263,6 +264,8 @@ analyze_mode_parity_test_suite(name = "analyze_mode_parity_test")
 analyze_summary_group_test_suite(name = "analyze_summary_group_test")
 
 analyzer_plugins_test_suite(name = "analyzer_plugins_test")
+
+fatal_severity_test_suite(name = "fatal_severity_test")
 
 aot_tools_test_suite(name = "aot_tools_test")
 

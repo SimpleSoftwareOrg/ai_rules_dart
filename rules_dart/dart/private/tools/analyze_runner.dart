@@ -121,11 +121,16 @@ int _analyzeWithoutBaseline(
   // Bazel echoes any action output, so a clean run stays silent rather than
   // printing the analyzer's "No issues found!" on every build.
   stderr.write(unstage(result.stderr as String, effective));
+  final String unstagedOut = unstage(result.stdout as String, effective);
   if (result.exitCode != 0) {
-    stdout.write(unstage(result.stdout as String, effective));
+    stdout.write(unstagedOut);
     return result.exitCode;
   }
-  _writeStamp(parsed.stamp, pluginWarning);
+  final String? report = _nonFailingDiagnosticsReport(unstagedOut);
+  if (report != null) {
+    stdout.write(report);
+  }
+  _writeStamp(parsed.stamp, pluginWarning, diagnosticsReport: report);
   return 0;
 }
 
@@ -195,6 +200,7 @@ ProcessResult _runDartAnalyze(
     'analyze',
     if (machine) '--format=machine',
     if (parsed.fatalInfos) '--fatal-infos',
+    if (!parsed.fatalWarnings) '--no-fatal-warnings',
     project,
   ], environment: env),
 );
@@ -223,15 +229,47 @@ int _analyzeWithBaseline(
   }
   final BaselineReport report = _writeBaselineReport(diagnostics, baseline);
   if (!report.passes) return 1;
-  _writeStamp(parsed.stamp, pluginWarning);
+  final String? diagnosticsReport = diagnostics.isEmpty
+      ? null
+      : '${_formatBaselineLines(diagnostics, report).join('\n')}\n';
+  _writeStamp(
+    parsed.stamp,
+    pluginWarning,
+    diagnosticsReport: diagnosticsReport,
+  );
   return 0;
 }
 
-void _writeStamp(String stampPath, String? pluginWarning) {
-  final body = pluginWarning == null || pluginWarning.isEmpty
-      ? 'analyzed\n'
-      : 'analyzed\n$pluginWarning';
-  File(stampPath).writeAsStringSync(body);
+void _writeStamp(
+  String stampPath,
+  String? pluginWarning, {
+  String? diagnosticsReport,
+}) {
+  final buf = StringBuffer('analyzed\n');
+  if (pluginWarning != null && pluginWarning.isNotEmpty) {
+    buf.write(pluginWarning);
+  }
+  if (diagnosticsReport != null && diagnosticsReport.isNotEmpty) {
+    buf.write(diagnosticsReport);
+  }
+  File(stampPath).writeAsStringSync(buf.toString());
+}
+
+String? _nonFailingDiagnosticsReport(String unstagedOut) {
+  final List<String> lines = const LineSplitter().convert(unstagedOut);
+  final List<String> nonEmpty = [
+    for (final line in lines)
+      if (line.trim().isNotEmpty) line.trim(),
+  ];
+  if (nonEmpty.isEmpty || nonEmpty.last == 'No issues found!') {
+    return null;
+  }
+  final start =
+      lines.isNotEmpty && lines.first.trimLeft().startsWith('Analyzing ')
+      ? 1
+      : 0;
+  final String body = lines.sublist(start).join('\n').trimRight();
+  return body.isEmpty ? null : '$body\n';
 }
 
 String _trimTrailingSlash(String path) {
@@ -349,7 +387,11 @@ bool _reconcileExitCode(
   if (exitCode == 0) return true;
   if (exitCode < 0 || exitCode > 3) return false;
   if (exitCode <=
-      maxDiagnosticRank(diagnostics, fatalInfos: parsed.fatalInfos)) {
+      maxDiagnosticRank(
+        diagnostics,
+        fatalInfos: parsed.fatalInfos,
+        fatalWarnings: parsed.fatalWarnings,
+      )) {
     return true;
   }
   final ProcessResult fallback = _runDartAnalyze(
@@ -360,7 +402,11 @@ bool _reconcileExitCode(
   final fallbackOut = fallback.stdout as String;
   diagnostics.addAll(parseContextDiagnostics(fallbackOut, project));
   if (exitCode <=
-      maxDiagnosticRank(diagnostics, fatalInfos: parsed.fatalInfos)) {
+      maxDiagnosticRank(
+        diagnostics,
+        fatalInfos: parsed.fatalInfos,
+        fatalWarnings: parsed.fatalWarnings,
+      )) {
     return true;
   }
   stderr.write(unstage(fallback.stderr as String, project));
@@ -368,20 +414,28 @@ bool _reconcileExitCode(
   return false;
 }
 
+List<String> _formatBaselineLines(
+  List<BaselineDiagnostic> diagnostics,
+  BaselineReport report,
+) => [
+  for (final diagnostic in diagnostics)
+    () {
+      final BaselineGroup? group = diagnostic.keyed
+          ? report.groupFor(diagnostic.path, diagnostic.code)
+          : null;
+      final marker = group != null && group.withinCeiling
+          ? ' - ${baselinedMarker(group)}'
+          : '';
+      return '${diagnostic.text}$marker';
+    }(),
+];
+
 BaselineReport _writeBaselineReport(
   List<BaselineDiagnostic> diagnostics,
   AnalysisBaseline baseline,
 ) {
   final report = BaselineReport.of(diagnostics, baseline);
-  for (final diagnostic in diagnostics) {
-    final BaselineGroup? group = diagnostic.keyed
-        ? report.groupFor(diagnostic.path, diagnostic.code)
-        : null;
-    final marker = group != null && group.withinCeiling
-        ? ' - ${baselinedMarker(group)}'
-        : '';
-    stdout.writeln('${diagnostic.text}$marker');
-  }
+  _formatBaselineLines(diagnostics, report).forEach(stdout.writeln);
   for (final BaselineGroup group in report.groups) {
     if (!group.withinCeiling) stdout.writeln(baselineFailureLine(group));
   }
@@ -394,6 +448,7 @@ typedef _AnalyzeArgs = ({
   String project,
   String stamp,
   bool fatalInfos,
+  bool fatalWarnings,
   bool ignorePlugins,
   bool fatalPlugins,
   List<String> sources,
@@ -408,13 +463,15 @@ _AnalyzeArgs _parseAnalyzeArgs(List<String> args) {
     args,
     valueFlags: {'--dart', '--project', '--stamp', '--baseline'},
     listFlags: {'--source'},
-    boolFlags: {'--fatal-infos', '--ignore-plugins', '--fatal-plugins'},
+    boolFlags: {'--ignore-plugins', '--fatal-plugins'},
+    negatableFlags: {'--fatal-infos': false, '--fatal-warnings': true},
   );
   return (
     dart: flags.require('--dart', requiredSummary),
     project: flags.require('--project', requiredSummary),
     stamp: flags.require('--stamp', requiredSummary),
     fatalInfos: flags.flag('--fatal-infos'),
+    fatalWarnings: flags.flag('--fatal-warnings'),
     ignorePlugins: flags.flag('--ignore-plugins'),
     fatalPlugins: flags.flag('--fatal-plugins'),
     sources: flags.values('--source'),

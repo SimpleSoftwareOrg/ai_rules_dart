@@ -1386,7 +1386,15 @@ the other check in place. `rules_dart` does not run analyzer plugins: when a
 governing `analysis_options.yaml` (or an included file) lists top-level
 `plugins:`, `dart_analyze` warns and writes the warning to its output file; set
 `ignore_plugins = True` on `dart_analysis_config` to hide it, or
-`fatal_plugins = True` to fail analysis instead.
+`fatal_plugins = True` to fail analysis instead. By default `dart_analyze` fails
+on any diagnostic, including warnings and infos (`fatal_infos = True`,
+`fatal_warnings = True` on `dart_analysis_config`). Set `fatal_infos = False`
+to print info diagnostics and write them to its output file without failing the
+build, or set both `fatal_infos = False` and `fatal_warnings = False` to allow
+warnings as well while still failing on errors (`fatal_infos = True` with
+`fatal_warnings = False` is rejected). A `baseline` on `dart_analysis_config`
+and `dart_fix` still count all diagnostics regardless of `fatal_infos` and
+`fatal_warnings`.
 
 A `dart_binary`, `dart_test`, `dart_js_binary` or `dart_wasm_binary` has its
 entrypoint checked, which is how you lint a `main.dart`: it sits outside any

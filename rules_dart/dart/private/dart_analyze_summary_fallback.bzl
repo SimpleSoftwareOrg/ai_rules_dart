@@ -32,7 +32,7 @@ visibility(["//dart/..."])
 # loads this file: one string, two spellings, no import cycle.
 _TOOLCHAIN = "//dart:exec_tools_toolchain_type"
 
-def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_paths, baseline, ignore_plugins = False, fatal_plugins = False):
+def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_paths, baseline, ignore_plugins = False, fatal_plugins = False, fatal_infos = True, fatal_warnings = True):
     """Declares the summary-mode `dart analyze`; returns the stamp it writes on success.
 
     `layout` holds the target's own files and the options alone, and
@@ -52,6 +52,8 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
       baseline: The sliced per-target baseline, or None.
       ignore_plugins: Whether to suppress warnings about top-level `plugins:`.
       fatal_plugins: Whether to fail analysis on top-level `plugins:`.
+      fatal_infos: Whether to fail analysis on info-level diagnostics.
+      fatal_warnings: Whether to fail analysis on warning-level diagnostics.
 
     Returns:
       The stamp the analyze action writes on success.
@@ -67,7 +69,9 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
     args.add("--sdk", sdk_root_path(dart_sdk_info))
     add_layout_args(args, staged)
     args.add("--stamp", stamp)
-    args.add("--fatal-infos")
+    args.add("--fatal-infos" if fatal_infos else "--no-fatal-infos")
+    if not fatal_warnings:
+        args.add("--no-fatal-warnings")
     if ignore_plugins:
         args.add("--ignore-plugins")
     if fatal_plugins:

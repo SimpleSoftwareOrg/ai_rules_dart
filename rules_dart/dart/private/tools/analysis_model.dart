@@ -27,9 +27,31 @@ final class AnalyzerArgs {
         throw AnalyzerUsageException('unexpected argument `$arg`');
       }
       final String name = arg.substring(2);
-      if (name == 'fatal-infos' ||
-          name == 'ignore-plugins' ||
-          name == 'fatal-plugins') {
+      if (name == 'fatal-infos') {
+        flags
+          ..add('fatal-infos')
+          ..remove('no-fatal-infos');
+        continue;
+      }
+      if (name == 'no-fatal-infos') {
+        flags
+          ..remove('fatal-infos')
+          ..add('no-fatal-infos');
+        continue;
+      }
+      if (name == 'fatal-warnings') {
+        flags
+          ..add('fatal-warnings')
+          ..remove('no-fatal-warnings');
+        continue;
+      }
+      if (name == 'no-fatal-warnings') {
+        flags
+          ..remove('fatal-warnings')
+          ..add('no-fatal-warnings');
+        continue;
+      }
+      if (name == 'ignore-plugins' || name == 'fatal-plugins') {
         flags.add(name);
         continue;
       }

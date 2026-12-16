@@ -12,6 +12,7 @@ import 'analysis_baseline.dart'
         BaselineReport,
         baselineFailureLine;
 import 'analyze_runner.dart' as analyze_runner;
+import 'analyze_runner_machine.dart' show maxDiagnosticRank;
 import 'analyze_runner_test_support.dart'
     show defineRunnerSubprocessBaselineTests;
 
@@ -72,6 +73,7 @@ void main(List<String> args) {
   _definePruneTests(() => tmp);
   _defineStrippedCopyTests(args, () => tmp);
   _defineRunnerVerdictUnitTests();
+  _defineRunnerFatalSeverityTests(args, () => tmp);
   defineRunnerSubprocessBaselineTests(args, () => tmp);
 }
 
@@ -378,4 +380,188 @@ void _defineStrippedSubprocessTest(
       expect(Directory('${keyed.project.path}.stripped').existsSync(), isFalse);
     },
   );
+}
+
+void _defineRunnerFatalSeverityTests(
+  List<String> args,
+  Directory Function() currentTmp,
+) {
+  group('analyze_runner fatal_infos and fatal_warnings', () {
+    test('maxDiagnosticRank respects fatalInfos and fatalWarnings', () {
+      const info = BaselineDiagnostic(
+        path: 'lib/a.dart',
+        code: 'avoid_print',
+        level: 'info',
+        text: 'info',
+      );
+      const warning = BaselineDiagnostic(
+        path: 'lib/a.dart',
+        code: 'dead_code',
+        level: 'warning',
+        text: 'warning',
+      );
+      const error = BaselineDiagnostic(
+        path: 'lib/a.dart',
+        code: 'undefined_identifier',
+        level: 'error',
+        text: 'error',
+      );
+      expect(maxDiagnosticRank([info], fatalInfos: false), 0);
+      expect(maxDiagnosticRank([info], fatalInfos: true), 1);
+      expect(
+        maxDiagnosticRank(
+          [warning, info],
+          fatalInfos: false,
+          fatalWarnings: false,
+        ),
+        0,
+      );
+      expect(maxDiagnosticRank([warning, info], fatalInfos: false), 2);
+      expect(
+        maxDiagnosticRank(
+          [error, warning, info],
+          fatalInfos: false,
+          fatalWarnings: false,
+        ),
+        3,
+      );
+    });
+
+    test(
+      'handles --no-fatal-infos, --no-fatal-warnings, overrides, reports, and baseline',
+      skip: args.length < 2
+          ? 'needs analyze_runner and dart runfiles paths'
+          : null,
+      () {
+        final rf = Runfiles.create();
+        final String runner = rf.rlocation(args[0]);
+        final String dartBin = rf.rlocation(args[1]);
+        final Directory base = currentTmp();
+        final project = Directory('${base.path}/sev.proj')
+          ..createSync(recursive: true);
+        Directory('${project.path}/src/lib').createSync(recursive: true);
+        Directory('${project.path}/.dart_tool').createSync(recursive: true);
+        File('${project.path}/pubspec.yaml')
+            .writeAsStringSync('name: demo\nenvironment:\n  sdk: "^3.11.0"\n');
+        File('${project.path}/.dart_tool/package_config.json')
+            .writeAsStringSync(
+              '{"configVersion": 2, "packages": '
+              '[{"name": "demo", "rootUri": "../src", "packageUri": "lib/", "languageVersion": "3.11"}]}',
+            );
+        final optionsFile = File('${project.path}/src/analysis_options.yaml')
+          ..writeAsStringSync('linter:\n  rules:\n    - avoid_print\n');
+        final srcFile = File('${project.path}/src/lib/a.dart')
+          ..writeAsStringSync('const ok = 1;\n');
+
+        var runId = 0;
+        ({int exitCode, String stdout, String stderr, File stamp}) runRunner(
+          List<String> extraFlags,
+        ) {
+          final stamp = File('${base.path}/sev_${runId++}.analyzed');
+          final ProcessResult res = Process.runSync(
+            Platform.resolvedExecutable,
+            [
+              runner,
+              '--dart',
+              dartBin,
+              '--project',
+              project.path,
+              '--stamp',
+              stamp.path,
+              ...extraFlags,
+              '--source',
+              'src/lib/a.dart',
+            ],
+          );
+          return (
+            exitCode: res.exitCode,
+            stdout: res.stdout as String,
+            stderr: res.stderr as String,
+            stamp: stamp,
+          );
+        }
+
+        // Clean project: silent stdout and clean stamp.
+        final ({int exitCode, String stdout, String stderr, File stamp}) clean =
+            runRunner(['--no-fatal-infos']);
+        expect(clean.exitCode, 0, reason: '${clean.stdout}\n${clean.stderr}');
+        expect(clean.stdout, isEmpty);
+        expect(clean.stamp.readAsStringSync(), 'analyzed\n');
+
+        // Info-only: fails with --fatal-infos, passes with --no-fatal-infos and writes report.
+        srcFile.writeAsStringSync("void f() {\n  print('hi');\n}\n");
+        final ({int exitCode, String stdout, String stderr, File stamp})
+        infoFail = runRunner(['--fatal-infos']);
+        expect(infoFail.exitCode, isNonZero);
+        expect(infoFail.stamp.existsSync(), isFalse);
+
+        final ({int exitCode, String stdout, String stderr, File stamp})
+        infoPass = runRunner(['--no-fatal-infos']);
+        expect(
+          infoPass.exitCode,
+          0,
+          reason: '${infoPass.stdout}\n${infoPass.stderr}',
+        );
+        expect(infoPass.stdout, contains('avoid_print'));
+        expect(infoPass.stdout.replaceAll(r'\', '/'), contains('lib/a.dart'));
+        expect(infoPass.stamp.readAsStringSync(), startsWith('analyzed\n'));
+        expect(infoPass.stamp.readAsStringSync(), contains('avoid_print'));
+
+        // Warning + info: fails under --no-fatal-infos, passes under --no-fatal-warnings.
+        srcFile.writeAsStringSync(
+          "int f() {\n  return 1;\n  print('dead');\n  return 0;\n}\n",
+        );
+        final ({int exitCode, String stdout, String stderr, File stamp})
+        warnFail = runRunner(['--no-fatal-infos']);
+        expect(warnFail.exitCode, isNonZero);
+        expect(warnFail.stamp.existsSync(), isFalse);
+
+        final ({int exitCode, String stdout, String stderr, File stamp})
+        warnPass = runRunner(['--no-fatal-infos', '--no-fatal-warnings']);
+        expect(
+          warnPass.exitCode,
+          0,
+          reason: '${warnPass.stdout}\n${warnPass.stderr}',
+        );
+        expect(warnPass.stdout, contains('dead_code'));
+        expect(warnPass.stdout, contains('avoid_print'));
+        expect(warnPass.stamp.readAsStringSync(), contains('dead_code'));
+        expect(warnPass.stamp.readAsStringSync(), contains('avoid_print'));
+
+        // Compile error always fails even with --no-fatal-infos --no-fatal-warnings.
+        srcFile.writeAsStringSync('void f() { unknownSymbol(); }\n');
+        final ({int exitCode, String stdout, String stderr, File stamp})
+        errFail = runRunner(['--no-fatal-infos', '--no-fatal-warnings']);
+        expect(errFail.exitCode, isNonZero);
+        expect(errFail.stamp.existsSync(), isFalse);
+
+        // Overridden severity in analysis_options.yaml: promote avoid_print to warning.
+        optionsFile.writeAsStringSync(
+          'analyzer:\n  errors:\n    avoid_print: warning\nlinter:\n  rules:\n    - avoid_print\n',
+        );
+        srcFile.writeAsStringSync("void f() {\n  print('hi');\n}\n");
+        final ({int exitCode, String stdout, String stderr, File stamp})
+        overrideFail = runRunner(['--no-fatal-infos']);
+        expect(overrideFail.exitCode, isNonZero);
+        final ({int exitCode, String stdout, String stderr, File stamp})
+        overridePass = runRunner(['--no-fatal-infos', '--no-fatal-warnings']);
+        expect(overridePass.exitCode, 0);
+        expect(overridePass.stamp.readAsStringSync(), contains('avoid_print'));
+
+        // Baseline still counts all diagnostics even with --no-fatal-infos --no-fatal-warnings.
+        final baselineFile = File('${base.path}/sev_baseline.json')
+          ..writeAsStringSync('{"lib/a.dart":{"avoid_print":0}}\n');
+        final ({int exitCode, String stdout, String stderr, File stamp})
+        baselineFail = runRunner([
+          '--no-fatal-infos',
+          '--no-fatal-warnings',
+          '--baseline',
+          baselineFile.path,
+        ]);
+        expect(baselineFail.exitCode, isNonZero);
+        expect(baselineFail.stamp.existsSync(), isFalse);
+        expect(baselineFail.stdout, contains('observed 1, ceiling 0'));
+      },
+    );
+  });
 }

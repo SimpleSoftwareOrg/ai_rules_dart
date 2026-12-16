@@ -2190,6 +2190,7 @@ Future<int> _analyze(
   final String project = prepared.project;
   final String stamp = prepared.stamp;
   final bool fatalInfos = prepared.fatalInfos;
+  final bool fatalWarnings = prepared.fatalWarnings;
   final List<String> explicitSources = prepared.explicitSources;
   final Set<String>? allowedSrcPaths = prepared.allowedSrcPaths;
   final String sdkPath = p.normalize(p.absolute(args.single('sdk')));
@@ -2355,6 +2356,7 @@ Future<int> _analyze(
       findings: findings.all,
       complete: findings.complete,
       fatalInfos: fatalInfos,
+      fatalWarnings: fatalWarnings,
       baseline: prepared.baseline,
       outSink: outSink,
       pluginWarning: pluginWarning,
@@ -2824,6 +2826,7 @@ Future<int> _relinkSession(
         project: was.project,
         stamp: parsed.single('stamp'),
         fatalInfos: parsed.flag('fatal-infos'),
+        fatalWarnings: !parsed.flag('no-fatal-warnings'),
         ignorePlugins: parsed.flag('ignore-plugins'),
         fatalPlugins: parsed.flag('fatal-plugins'),
         explicitSources: was.explicitSources,
@@ -3268,6 +3271,7 @@ Future<int?> _answerFromSession(
       stamp: parsed.single('stamp'),
       findings: findings.all,
       fatalInfos: parsed.flag('fatal-infos'),
+      fatalWarnings: !parsed.flag('no-fatal-warnings'),
       baseline: baseline.value,
       outSink: outSink,
       pluginWarning: pluginWarning,
@@ -3447,6 +3451,7 @@ typedef _Prepared = ({
   String project,
   String stamp,
   bool fatalInfos,
+  bool fatalWarnings,
   bool ignorePlugins,
   bool fatalPlugins,
   List<String> explicitSources,
@@ -3520,6 +3525,7 @@ _Prepared? _prepareProject(AnalyzerArgs args, {required StringSink errSink}) {
     project: project,
     stamp: args.single('stamp'),
     fatalInfos: args.flag('fatal-infos'),
+    fatalWarnings: !args.flag('no-fatal-warnings'),
     ignorePlugins: args.flag('ignore-plugins'),
     fatalPlugins: args.flag('fatal-plugins'),
     explicitSources: explicitSources,
@@ -3863,6 +3869,7 @@ int reportAnalyzeFindings({
   required List<AnalysisFinding> findings,
   required bool fatalInfos,
   required StringSink outSink,
+  bool fatalWarnings = true,
   AnalysisBaseline? baseline,
   bool complete = true,
   String? pluginWarning,
@@ -3873,13 +3880,18 @@ int reportAnalyzeFindings({
   ];
   final BaselineReport? report = _baselineReport(shown, baseline);
   if (shown.isNotEmpty) _writeAnalyzeFindings(outSink, shown, report);
-  if (!complete || _findingsFail(shown, fatalInfos, report)) {
+  if (!complete ||
+      _findingsFail(shown, fatalInfos, report, fatalWarnings: fatalWarnings)) {
     return _failed;
   }
-  final stampBody = pluginWarning == null || pluginWarning.isEmpty
-      ? 'analyzed\n'
-      : 'analyzed\n$pluginWarning';
-  File(stamp).writeAsStringSync(stampBody);
+  final stampBuf = StringBuffer('analyzed\n');
+  if (pluginWarning != null && pluginWarning.isNotEmpty) {
+    stampBuf.write(pluginWarning);
+  }
+  if (shown.isNotEmpty) {
+    _writeAnalyzeFindings(stampBuf, shown, report);
+  }
+  File(stamp).writeAsStringSync(stampBuf.toString());
   return 0;
 }
 
@@ -3929,12 +3941,14 @@ void _writeAnalyzeFindings(
 bool _findingsFail(
   List<AnalysisFinding> shown,
   bool fatalInfos,
-  BaselineReport? report,
-) {
+  BaselineReport? report, {
+  bool fatalWarnings = true,
+}) {
   if (report != null) return !report.passes;
-  if (shown.any(
-    (f) => f.level == Severity.error || f.level == Severity.warning,
-  )) {
+  if (shown.any((f) => f.level == Severity.error)) {
+    return true;
+  }
+  if (fatalWarnings && shown.any((f) => f.level == Severity.warning)) {
     return true;
   }
   return fatalInfos && shown.any((f) => f.level == Severity.info);

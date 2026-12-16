@@ -145,6 +145,8 @@ DartAnalysisConfigInfo = provider(
         ),
         "ignore_plugins": "bool: True to suppress warnings when a governing `analysis_options.yaml` configures top-level `plugins:`.",
         "fatal_plugins": "bool: True to fail analysis when a governing `analysis_options.yaml` configures top-level `plugins:`.",
+        "fatal_infos": "bool: True to fail analysis on info-level diagnostics; False to print them and write them to the analysis report without failing.",
+        "fatal_warnings": "bool: True to fail analysis on warning-level diagnostics; False to print warnings and infos and write them to the analysis report without failing.",
     },
 )
 
@@ -211,6 +213,8 @@ def _dart_analysis_config_impl(ctx):
     """Validates and collects a repository's options files and optional baseline."""
     if ctx.attr.ignore_plugins and ctx.attr.fatal_plugins:
         fail("%s: `ignore_plugins` and `fatal_plugins` cannot both be True." % ctx.label)
+    if ctx.attr.fatal_infos and not ctx.attr.fatal_warnings:
+        fail("%s: `fatal_infos` cannot be True when `fatal_warnings` is False." % ctx.label)
     options_files = []
     packages = []
     files = []
@@ -252,6 +256,8 @@ def _dart_analysis_config_impl(ctx):
         baseline = ctx.file.baseline,
         ignore_plugins = ctx.attr.ignore_plugins,
         fatal_plugins = ctx.attr.fatal_plugins,
+        fatal_infos = ctx.attr.fatal_infos,
+        fatal_warnings = ctx.attr.fatal_warnings,
     )
     if validated != None:
         return [DefaultInfo(files = depset([validated])), info]
@@ -296,6 +302,24 @@ dart_analysis_config = rule(
             ),
             default = False,
         ),
+        "fatal_infos": attr.bool(
+            doc = (
+                "Fail analysis on info-level diagnostics. When `False`, infos " +
+                "are printed and written to the analysis report without failing " +
+                "the build. Cannot be `True` when `fatal_warnings` is `False`. " +
+                "Defaults to `True`."
+            ),
+            default = True,
+        ),
+        "fatal_warnings": attr.bool(
+            doc = (
+                "Fail analysis on warning-level diagnostics. When `False`, " +
+                "warnings and infos are printed and written to the analysis " +
+                "report without failing the build (`fatal_infos` must also be " +
+                "`False`). Errors always fail. Defaults to `True`."
+            ),
+            default = True,
+        ),
         "_baseline_tool": attr.label(
             doc = (
                 "Executable validating the analysis baseline file. Defaults " +
@@ -326,7 +350,7 @@ dart_analysis_config = rule(
     ),
 )
 
-def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline, ignore_plugins = False, fatal_plugins = False):
+def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline, ignore_plugins = False, fatal_plugins = False, fatal_infos = True, fatal_warnings = True):
     """Declares the `dart analyze` action; returns the stamp it writes on success."""
     dart_sdk_info = ctx.toolchains[_TOOLCHAIN].dart_sdk_info
     mismatch = kernel_sdk_mismatch_error(ctx.label, "_analyze_tool", ctx.attr._analyze_tool, dart_sdk_info.version)
@@ -338,7 +362,9 @@ def _analyze(ctx, name, layout, sdk_inputs, own_paths, baseline, ignore_plugins 
     args.add("--dart", dart_sdk_info.dart)
     add_layout_args(args, staged)
     args.add("--stamp", stamp)
-    args.add("--fatal-infos")
+    args.add("--fatal-infos" if fatal_infos else "--no-fatal-infos")
+    if not fatal_warnings:
+        args.add("--no-fatal-warnings")
     if ignore_plugins:
         args.add("--ignore-plugins")
     if fatal_plugins:
@@ -716,6 +742,8 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
     sdk_summary = _embedder_sdk_summary(ctx) or ctx.file._sdk_summary
     ignore_plugins = getattr(opts.config, "ignore_plugins", False)
     fatal_plugins = getattr(opts.config, "fatal_plugins", False)
+    fatal_infos = getattr(opts.config, "fatal_infos", True)
+    fatal_warnings = getattr(opts.config, "fatal_warnings", True)
     if not summary_mode:
         if fallback_summary_ready(info, opts.sdk_version, _embedder_sdk_summary(ctx)):
             return depset([analyze_summaries(
@@ -729,6 +757,8 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
                 baseline,
                 ignore_plugins = ignore_plugins,
                 fatal_plugins = fatal_plugins,
+                fatal_infos = fatal_infos,
+                fatal_warnings = fatal_warnings,
             )]), False
         return depset([_analyze(
             ctx,
@@ -739,6 +769,8 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
             baseline,
             ignore_plugins = ignore_plugins,
             fatal_plugins = fatal_plugins,
+            fatal_infos = fatal_infos,
+            fatal_warnings = fatal_warnings,
         )]), False
 
     # Only the target's own files are staged: its dependencies come from
@@ -770,6 +802,8 @@ def _analyze_summary_or_source(ctx, info, srcs, opts):
         baseline,
         ignore_plugins = ignore_plugins,
         fatal_plugins = fatal_plugins,
+        fatal_infos = fatal_infos,
+        fatal_warnings = fatal_warnings,
     )]), True
 
 def _analyze_format_checks(ctx, info, srcs, opts):
