@@ -70,13 +70,13 @@ which requires a non-zero exit and rejects a Bazel `ERROR:` analysis refusal.
 An expected failure is `{"error": "<substring>", "issue": <number>}`: the build must fail with that
 diagnostic until the issue is fixed, and its line in the report names the issue; once it builds, the
 step fails until the entry is `ok` again.
-Nine entries map to `ok` and require exit 0: `image_picker_ios` (POD-1 builds its
+All twelve entries map to `ok` and require exit 0: `image_picker_ios` (POD-1 builds its
 `image_picker_ios_objc` target alongside its Swift target), `firebase_core`,
-`firebase_auth`, `webview_flutter_wkwebview`, `url_launcher_ios`,
-`permission_handler_apple`, `google_sign_in_ios` (second app), `sentry_flutter` and `stripe_ios`.
-`firebase_messaging` and `cloud_firestore` are expected failures of #929: their Objective-C uses
-`LIBRARY_NAME` and `LIBRARY_VERSION`, which their `Package.swift` defines in `cSettings`, and the
-model does not carry those settings yet.
+`firebase_auth`, `firebase_messaging`, `webview_flutter_wkwebview`, `url_launcher_ios`,
+`permission_handler_apple`, `google_sign_in_ios` (second app), `cloud_firestore`, `sentry_flutter`
+and `stripe_ios`. The Objective-C of `firebase_messaging` and `cloud_firestore` uses `LIBRARY_NAME`
+and `LIBRARY_VERSION`, which their `Package.swift` defines in `cSettings`; the spoke gives a plugin's
+own target its `cSettings` (#929).
 `sqflite_darwin` maps to `ok` too (#892): its private `SqfliteCursor.h` names `NSObject` without importing
 Foundation, and it compiles, as in stock, because the plugin's sources are compiled with `-include` of its
 target's resource accessor header, which imports Foundation.
