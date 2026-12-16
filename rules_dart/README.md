@@ -862,6 +862,12 @@ rules_flutter's [A cache for the iOS build](https://github.com/SimpleSoftwareOrg
 Not measured: macOS (APFS clones may change the costs), a large workspace
 (the cost of writing to the cache grows with the outputs), and a remote cache.
 
+For packages whose build hooks compile C with `hermetic_cc_toolchain` (zig),
+also give zig a cache outside Bazel's sandbox
+(`HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX` and `--sandbox_writable_path`): see
+[Build hooks](docs/pub.md#build-hooks) (measured on Linux: saves ~18 s per
+small C-hook edit and ~47 s on a first build of three hooks).
+
 #### The edit-loop preset
 
 For the whole edit loop (this preset, a long-lived server, linked binaries, tests,
