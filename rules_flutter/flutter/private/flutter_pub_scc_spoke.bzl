@@ -432,6 +432,9 @@ def _flutter_pub_scc_package_impl(ctx):
     member_names = sorted(parsed.keys())
     apple_aliases = _emit_scc_member_builds(ctx, member_names, parsed)
     _emit_scc_root_build(ctx, member_names, apple_aliases)
+    return ctx.repo_metadata(reproducible = not any([m.get("source", "hosted") == "path" for m in members]))
+
+flutter_pub_scc_package_impl = _flutter_pub_scc_package_impl
 
 flutter_pub_scc_package = repository_rule(
     implementation = _flutter_pub_scc_package_impl,
