@@ -29,3 +29,15 @@ common --nobuild_runfile_links
 # for other rule sets' tools, such as a `genrule`'s, in a closure with
 # `defines`.
 common --incompatible_exclude_starlark_flags_from_exec_config
+
+# Opt-in: strip the configuration segment (`k8-fastbuild`, `k8-opt`, etc.) from
+# output paths of actions that declare `supports-path-mapping` (`DartKernel`,
+# `DartKernelBig`, `DartKernelLink`, `DartImportCheck`). With a disk or remote
+# cache, switching between `-c fastbuild`, `-c dbg` and `-c opt` (or building
+# debug and release in CI) then reuses cached modules, links and import checks
+# instead of compiling every module again. Left commented because Bazel runs
+# mapped workers sandboxed (measured ~5% slower on a clean single-mode build)
+# and the flag is experimental in Bazel 9. Uncomment in your `.bazelrc` to opt
+# in:
+#
+# build --experimental_output_paths=strip

@@ -916,29 +916,55 @@ def _worker_execution_requirements_test_impl(ctx):
         ),
         compile = kernel_compile_settings(),
     )
+    kernel_module_action(
+        ctx = fake_ctx,
+        tools = fake_tools,
+        inputs = kernel_module_inputs(
+            sources = [
+                struct(uri = "package:a/f_%d.dart" % i, file = _declare_file("f_%d.dart" % i))
+                for i in range(BIG_MODULE_MIN_SOURCES)
+            ],
+            packages = [_pkg("a", "pkg/a", "3.9")],
+            dep_kmods = depset(),
+        ),
+        outputs = kernel_module_outputs(output = _declare_file("big_target.kmod")),
+        options = kernel_module_options(
+            defines = [],
+            droppable = False,
+        ),
+        compile = kernel_compile_settings(),
+    )
     kernel_link_action(
         ctx = fake_ctx,
         dep_kmods = depset(),
         entry = kmod,
         output = _declare_file("manual_target.dill"),
     )
-    asserts.equals(env, 2, len(runs), "registers DartKernel and DartKernelLink actions")
+    asserts.equals(env, 3, len(runs), "registers DartKernel, DartKernelBig, and DartKernelLink actions")
     expected_reqs = {
         "supports-workers": "1",
         "requires-worker-protocol": "proto",
+        "supports-path-mapping": "1",
     }
     asserts.equals(
         env,
         # Not multiplexed: the front end compiles one module at a time.
         expected_reqs,
         runs[0]["execution_requirements"],
-        "DartKernel sets worker execution_requirements even for manual target in flutter/tests",
+        "DartKernel sets worker and path-mapping execution_requirements even for manual target in flutter/tests",
     )
+    asserts.equals(env, "DartKernelBig", runs[1]["mnemonic"], "big module uses DartKernelBig mnemonic")
     asserts.equals(
         env,
         expected_reqs,
         runs[1]["execution_requirements"],
-        "DartKernelLink sets worker execution_requirements even for manual target in flutter/tests",
+        "DartKernelBig sets worker and path-mapping execution_requirements",
+    )
+    asserts.equals(
+        env,
+        expected_reqs,
+        runs[2]["execution_requirements"],
+        "DartKernelLink sets worker and path-mapping execution_requirements even for manual target in flutter/tests",
     )
     _assert_remote_executable_reqs(env, runs[0], "DartKernel")
     _assert_remote_executable_reqs(env, runs[1], "DartKernelLink")
@@ -1797,10 +1823,12 @@ def _add_module_source_args_test_impl(ctx):
         def _add_all(items, **kw):
             seq = items.to_list() if type(items) == "depset" else list(items)
             before = kw.get("before_each")
+            map_each = kw.get("map_each")
             for item in seq:
+                val = map_each(item) if map_each != None else item
                 if before != None:
                     argv.append(before)
-                argv.append(item)
+                argv.append(val)
 
         args = struct(add = _add, add_all = _add_all)
         add_module_source_args(args, sources, own_files)
@@ -1863,6 +1891,9 @@ def _add_module_source_args_test_impl(ctx):
             "--source-dir",
             "package:ext/",
             "external/ext/lib",
+            "--source-dir",
+            "package:gen/",
+            "bazel-out/k8-fastbuild/bin/gen/lib",
             "--source",
             "package:a/a.dart",
             "--input-source",
@@ -1874,6 +1905,7 @@ def _add_module_source_args_test_impl(ctx):
             [
                 struct(uri = "package:a/a.dart", file = fa),
                 struct(uri = "package:ext/", file = None, dir = "external/ext/lib"),
+                struct(uri = "package:gen/", file = struct(path = "bazel-out/k8-fastbuild/bin/gen"), dir = "bazel-out/k8-fastbuild/bin/gen/lib"),
             ],
             own_files = True,
         ),
