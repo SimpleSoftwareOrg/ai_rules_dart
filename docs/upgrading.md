@@ -134,6 +134,14 @@ use_repo(android_ndk, "androidndk")
 
 **What to do:** balance or remove stray `// coverage:ignore-start` / `// coverage:ignore-end` comments in covered files, and update any coverage assertions or thresholds that previously included ignored lines.
 
+### Unreleased: Removed internal `identity_from_pubspec` attribute from `dart_binary` and `dart_test` (rules_dart)
+
+**Who is affected:** `dart_binary` and `dart_test` targets that set `identity_from_pubspec` in a
+`BUILD` file (`#435`).
+
+**What to do:** delete `identity_from_pubspec` from `BUILD` files; the `dart_binary` and
+`dart_test` macros infer package identity from `pubspec.yaml` automatically.
+
 ### Unreleased: `flutter_engine_artifacts` requires `engine_revision` and `*_sha256` when called directly (rules_flutter)
 
 **Who is affected:** direct callers of `flutter_engine_artifacts` (from

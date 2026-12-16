@@ -51,11 +51,17 @@ EXECUTABLE_PACKAGE_ATTRS = PACKAGE_IDENTITY_ATTRS | {
     "package_name": attr.string(
         doc = "The Dart package this executable is part of. Optional: set it (or `language_version`, or `package`) only to make this target a member of a package rooted at its Bazel package directory, as a `dart_library` there would be; left unset, the target contributes no package and its entrypoint takes the version of the package whose root contains it. Defaults to the last component of the Bazel package path when only `language_version` is set. Must agree with every package in `deps` that shares its name or root. Set this or `package`, not both.",
     ),
-    "identity_from_pubspec": attr.bool(
-        doc = "Whether `package_name` and `language_version` are the `name` and language version of the `pubspec.yaml` in this target's directory, as the `dart_binary` and `dart_test` macros state them for a target of a project's directory. An error about the identity then names the pubspec and what to change. Defaults to `False`; not set by hand.",
-    ),
     "language_version": attr.string(
         doc = "Dart language version of the package this executable is part of, in `<major>.<minor>` form. Emitted as the package's `languageVersion` in the generated `package_config.json`, so the entrypoint compiles, analyzes and is format-checked at it. For an executable whose Bazel package has no `dart_library` to state it. Must equal the version a `dart_library` of the same package states. Set this or `package`, not both.",
+    ),
+}
+
+# Added only to the private `*_from_pubspec` rules that the `dart_binary` and
+# `dart_test` macros select when defaulting a target's identity from `pubspec.yaml`.
+PUBSPEC_IDENTITY_ATTRS = {
+    "_identity_from_pubspec": attr.bool(
+        default = True,
+        doc = "Whether `package_name` and `language_version` came from the project's `pubspec.yaml`.",
     ),
 }
 
@@ -340,9 +346,10 @@ def executable_package(ctx, own_srcs):
     identity = resolve_package_identity(ctx)
     name = derive_package_name(identity.package_name, ctx.label.package, ctx.label.name)
     root = derive_lib_root(ctx.label.workspace_root, ctx.label.package)
+    from_pubspec = getattr(ctx.attr, "_identity_from_pubspec", False)
     if ctx.attr.package:
         stated_by = "`package = %s`" % ctx.attr.package.label
-    elif ctx.attr.identity_from_pubspec:
+    elif from_pubspec:
         stated_by = "the macro's default from pubspec.yaml"
     elif identity.package_name:
         stated_by = "`package_name = \"%s\"`" % identity.package_name
@@ -388,7 +395,7 @@ def executable_package(ctx, own_srcs):
         [f.short_path for f in own_srcs],
         dep_packages,
         _reached_through(ctx.attr.deps),
-        from_pubspec = ctx.attr.identity_from_pubspec,
+        from_pubspec = from_pubspec,
     )
     if err != None:
         fail(err)

@@ -40,7 +40,7 @@ load(
 )
 load("//dart/private:dart_link_check.bzl", "LINK_MODULES_ATTRS", "link_modules_check")
 load("//dart/private:dart_test_runner.bzl", "DartTestRunnerMainInfo")
-load("//dart/private:executable_package.bzl", "EXECUTABLE_PACKAGE_ATTRS", "executable_hook_error", "executable_native_assets", "executable_package")
+load("//dart/private:executable_package.bzl", "EXECUTABLE_PACKAGE_ATTRS", "PUBSPEC_IDENTITY_ATTRS", "executable_hook_error", "executable_native_assets", "executable_package")
 load("//dart/private:package_files.bzl", "collect_transitive_package_files")
 load(
     "//dart/private/tools:compile_wrapper.bzl",
@@ -548,48 +548,42 @@ _SHARED_BINARY_ATTRS = dict(
     )
 )
 
-dart_binary = rule(
-    implementation = _dart_binary_impl,
-    # A binary in the exec configuration is a build tool: one for every
-    # flavour and test configuration that runs it, not one per set of the
-    # Dart settings the exec configuration inherits from the closure above.
-    cfg = exec_tool_reset,
-    attrs = dict({
-        "main": attr.label(
-            doc = "The Dart entrypoint file containing a top-level `main()` function.",
-            mandatory = True,
-            allow_single_file = [".dart"],
-        ),
-        "srcs": attr.label_list(
-            doc = "Additional Dart source files that are part of this binary's package but not reachable via `deps`.",
-            allow_files = [".dart"],
-        ),
-        "deps": attr.label_list(
-            doc = "`dart_library` targets this binary depends on. When the binary links modules, its `defines` are the environment every module of this closure compiles with, so binaries with equal `defines` share every module.",
-            providers = [DartInfo],
-            aspects = [dart_kernel_module_aspect, dart_import_check_aspect],
-            cfg = _binary_defines_transition,
-        ),
-        "_import_check": attr.label(
-            doc = "The tool that checks this binary's imports against its direct `deps` (see the `dart_layering_check` feature). `None` for the tool itself, which cannot name itself.",
-            default = import_check_unless_wrapper,
-            executable = True,
-            cfg = "exec",
-        ),
-        "data": attr.label_list(
-            doc = "Additional files needed at runtime. These are added to runfiles so they can be found via the runfiles tree when using `bazel run`.",
-            allow_files = True,
-        ),
-        "code_assets": attr.label_list(
-            doc = """`dart_code_asset` targets the binary's `@Native` FFI bindings resolve against, \
+_DART_BINARY_ATTRS = dict({
+    "main": attr.label(
+        doc = "The Dart entrypoint file containing a top-level `main()` function.",
+        mandatory = True,
+        allow_single_file = [".dart"],
+    ),
+    "srcs": attr.label_list(
+        doc = "Additional Dart source files that are part of this binary's package but not reachable via `deps`.",
+        allow_files = [".dart"],
+    ),
+    "deps": attr.label_list(
+        doc = "`dart_library` targets this binary depends on. When the binary links modules, its `defines` are the environment every module of this closure compiles with, so binaries with equal `defines` share every module.",
+        providers = [DartInfo],
+        aspects = [dart_kernel_module_aspect, dart_import_check_aspect],
+        cfg = _binary_defines_transition,
+    ),
+    "_import_check": attr.label(
+        doc = "The tool that checks this binary's imports against its direct `deps` (see the `dart_layering_check` feature). `None` for the tool itself, which cannot name itself.",
+        default = import_check_unless_wrapper,
+        executable = True,
+        cfg = "exec",
+    ),
+    "data": attr.label_list(
+        doc = "Additional files needed at runtime. These are added to runfiles so they can be found via the runfiles tree when using `bazel run`.",
+        allow_files = True,
+    ),
+    "code_assets": attr.label_list(
+        doc = """`dart_code_asset` targets the binary's `@Native` FFI bindings resolve against, \
 besides the code assets its `deps` bring (their packages' build hooks, and their own \
 `code_assets`). The program embeds the mapping, and the libraries ship in runfiles, in one \
 directory resolved relative to the executable.""",
-            providers = [DartCodeAssetInfo],
-        ),
-        "code_assets_from_deps": attr.bool(
-            default = True,
-            doc = """Whether to take the native code assets of `deps`: the outputs of their packages' \
+        providers = [DartCodeAssetInfo],
+    ),
+    "code_assets_from_deps": attr.bool(
+        default = True,
+        doc = """Whether to take the native code assets of `deps`: the outputs of their packages' \
 build hooks, and their `code_assets`. Defaults to `True`.
 
 Leave this on for a program that runs the packages it depends on. Turn it off for a `dart_binary` \
@@ -597,9 +591,9 @@ used purely as a *build tool* — a code generator, a linter — which imports p
 Dart API but never loads their native libraries: no build hook then runs for it (`drift_dev` \
 depends on `package:sqlite3`, but generating code never calls into libsqlite3). The rule set's \
 own tools set it to `False`.""",
-        ),
-        "compile_mode": attr.string(
-            doc = """\
+    ),
+    "compile_mode": attr.string(
+        doc = """\
 The `dart compile` mode. Determines the output format:
 
 - `exe` (default): Self-contained native machine code. No Dart SDK needed at runtime. Best for deployment.
@@ -610,11 +604,11 @@ The `dart compile` mode. Determines the output format:
 
 `exe` and `aot-snapshot` compile from sources with `link_modules = False`: the whole-program front end reads every transitive `.dart` file, then `dart compile` runs, whatever `modular_kernel` says. Per-library modules are compiled against the JIT platform, so the source path keeps the AOT answers to `dart.library.*`. By default (`link_modules = True`; `link_modules = False`, or `--@rules_dart//dart:link_modules=false` for every binary, compiles from sources) they take the per-library kernel modules joined into one kernel instead, when the target is eligible for modular compilation (the `kernel` mode's rules, plus `dart.vm.product` true and not the `dbg` compilation mode): a body edit in one library recompiles that module only, then the whole-program steps (tree shaking, `gen_snapshot`) run over the joined kernel and no `.dart` source is an input of them. An ineligible target takes the source path silently. A linking binary also runs a validation that refuses a closure using `dart:mirrors` or `dart.library.mirrors` (see `link_modules`). `jit-snapshot` always compiles from sources.
 """,
-            default = "exe",
-            values = ["exe", "aot-snapshot", "kernel", "jit-snapshot", "auto"],
-        ),
-        "dart_compile_flags": attr.string_list(
-            doc = """\
+        default = "exe",
+        values = ["exe", "aot-snapshot", "kernel", "jit-snapshot", "auto"],
+    ),
+    "dart_compile_flags": attr.string_list(
+        doc = """\
 Extra compiler flags, appended after the compilation-mode defaults so they can override them (e.g., `--extra-gen-snapshot-options=--optimization_level=3`).
 
 Each flag goes to the stage that consumes it. A source entrypoint is first compiled to a kernel by `gen_kernel`, the Dart front end, and then by `dart compile`. The front end takes these flags, so they go to `gen_kernel`:
@@ -624,80 +618,99 @@ Each flag goes to the stage that consumes it. A source entrypoint is first compi
 - `--enable-asserts`
 
 Every other flag goes to `dart compile`. In the `kernel` mode a `-D` entry is a define of the closure's modules, and any other entry fails the build: a module compile takes no other front-end flag (set `modular_kernel = False` to pass them to `gen_kernel`). For a pre-built kernel, all flags go to `dart compile`. The `jit-snapshot` mode takes no `dart compile` flags, so any other flag there is an error. A comma-containing `-D`/`--define` value takes the same comma-safe path as `defines`: the compile runs the toolchain's patched `gen_kernel` snapshot.""",
-        ),
-        "_jit_snapshot_fallback": attr.label(
-            doc = "Whether `--fallback-allowed` is passed when the keyed training path is unavailable.",
-            default = "//dart:jit_snapshot_fallback",
-            providers = [BuildSettingInfo],
-        ),
-        "_jit_lock_timeout": attr.label(
-            doc = "Seconds a `jit-snapshot` training waits for the keyed training lock. Passed as `--lock-timeout=` only when it differs from the default.",
-            default = "//dart:jit_snapshot_lock_timeout",
-            providers = [BuildSettingInfo],
-        ),
-        "launcher": attr.bool(
-            default = False,
-            doc = """Whether `compile_mode = "kernel"` (an `auto` binary that resolves to `kernel` always does) also emits a native launcher executable as \
+    ),
+    "_jit_snapshot_fallback": attr.label(
+        doc = "Whether `--fallback-allowed` is passed when the keyed training path is unavailable.",
+        default = "//dart:jit_snapshot_fallback",
+        providers = [BuildSettingInfo],
+    ),
+    "_jit_lock_timeout": attr.label(
+        doc = "Seconds a `jit-snapshot` training waits for the keyed training lock. Passed as `--lock-timeout=` only when it differs from the default.",
+        default = "//dart:jit_snapshot_lock_timeout",
+        providers = [BuildSettingInfo],
+    ),
+    "launcher": attr.bool(
+        default = False,
+        doc = """Whether `compile_mode = "kernel"` (an `auto` binary that resolves to `kernel` always does) also emits a native launcher executable as \
 `DefaultInfo.executable` so the target can be invoked directly with `bazel run` or `ctx.executable`, \
 while `DartCompileInfo.executable` continues to carry the compiled `.dill` kernel for \
 rules that run it on their own VM.""",
-        ),
-        "_auto_binary_mode": attr.label(
-            default = auto_binary_setting_for_mode,
-            providers = [BuildSettingInfo],
-            doc = "The `//dart:auto_binary_mode` setting, resolved only when `compile_mode` is `auto`.",
-        ),
-        "_kernel_launcher": attr.label(
-            default = _kernel_launcher_for_mode,
-            executable = True,
-            cfg = "target",
-            doc = "The native launcher binary symlinked as `DefaultInfo.executable` when `compile_mode = \"kernel\"` and `launcher = True`.",
-        ),
-        "snapshot_launcher": attr.bool(
-            default = True,
-            doc = """Whether `aot-snapshot` and `jit-snapshot` also emit a run \
+    ),
+    "_auto_binary_mode": attr.label(
+        default = auto_binary_setting_for_mode,
+        providers = [BuildSettingInfo],
+        doc = "The `//dart:auto_binary_mode` setting, resolved only when `compile_mode` is `auto`.",
+    ),
+    "_kernel_launcher": attr.label(
+        default = _kernel_launcher_for_mode,
+        executable = True,
+        cfg = "target",
+        doc = "The native launcher binary symlinked as `DefaultInfo.executable` when `compile_mode = \"kernel\"` and `launcher = True`.",
+    ),
+    "snapshot_launcher": attr.bool(
+        default = True,
+        doc = """Whether `aot-snapshot` and `jit-snapshot` also emit a run \
 launcher as `DefaultInfo.executable`.
 
 On by default. Turn it off only for a build-time tool that executes its raw snapshot \
 directly through `dartaotruntime` or `dart` (for example rules_dart's own `kernel_link` \
 worker), where the raw file must stay the executable.""",
-        ),
-        "split_debug_info": attr.bool(
-            default = False,
-            doc = """Whether to compile with `--save-debugging-info` and \
+    ),
+    "split_debug_info": attr.bool(
+        default = False,
+        doc = """Whether to compile with `--save-debugging-info` and \
 `--dwarf-stack-traces` and declare a separate DWARF symbols file.
 
 Only `compile_mode = "exe"` and `compile_mode = "aot-snapshot"` support it; setting it on \
 `kernel` or `jit-snapshot` fails analysis naming `compile_mode`. The symbols file is \
 `<name>.debug` and is exposed through the `debug_info` output group (and `DefaultInfo.files`). \
 Off by default, so no extra file is produced.""",
-        ),
-        "_snapshot_launcher_sh": attr.label(
-            default = "//dart/private/tools:snapshot_launcher.sh.tpl",
-            allow_single_file = True,
-            doc = "The POSIX shell launcher template for `aot-snapshot` and `jit-snapshot` targets.",
-        ),
-        "_snapshot_launcher_bat": attr.label(
-            default = "//dart/private/tools:snapshot_launcher.bat.tpl",
-            allow_single_file = True,
-            doc = "The Windows batch launcher template for `aot-snapshot` and `jit-snapshot` targets.",
-        ),
-        "defines": attr.string_list(
-            doc = "Dart environment declarations (`key=value`). Each entry becomes a `-Dkey=value` flag.",
-        ),
-        "record_use": attr.bool(
-            doc = """Record the uses of `@RecordUse` definitions (`package:meta`) as \
+    ),
+    "_snapshot_launcher_sh": attr.label(
+        default = "//dart/private/tools:snapshot_launcher.sh.tpl",
+        allow_single_file = True,
+        doc = "The POSIX shell launcher template for `aot-snapshot` and `jit-snapshot` targets.",
+    ),
+    "_snapshot_launcher_bat": attr.label(
+        default = "//dart/private/tools:snapshot_launcher.bat.tpl",
+        allow_single_file = True,
+        doc = "The Windows batch launcher template for `aot-snapshot` and `jit-snapshot` targets.",
+    ),
+    "defines": attr.string_list(
+        doc = "Dart environment declarations (`key=value`). Each entry becomes a `-Dkey=value` flag.",
+    ),
+    "record_use": attr.bool(
+        doc = """Record the uses of `@RecordUse` definitions (`package:meta`) as \
 `<name>.recorded_uses.json`, provided as `DartRecordedUsesInfo` for `dart_link_hook`. \
 In the `exe` and `aot-snapshot` modes the compiler records them as it tree-shakes. The \
 `kernel` and `jit-snapshot` modes do not tree-shake, so nothing is recorded and the file is \
 the empty JSON object `{}` (`kind = "empty"`).""",
-        ),
-        "_allowlist_function_transition": attr.label(
-            doc = "Allowlist target permitting the Starlark function transition this rule applies. Defaults to `@bazel_tools//tools/allowlists/function_transition_allowlist`.",
-            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
-        ),
-    }, **_SHARED_BINARY_ATTRS),
+    ),
+    "_allowlist_function_transition": attr.label(
+        doc = "Allowlist target permitting the Starlark function transition this rule applies. Defaults to `@bazel_tools//tools/allowlists/function_transition_allowlist`.",
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
+}, **_SHARED_BINARY_ATTRS)
+
+_DART_BINARY_DOC = "Compiles a Dart application using `dart compile`."
+
+dart_binary = rule(
+    implementation = _dart_binary_impl,
+    # A binary in the exec configuration is a build tool: one for every
+    # flavour and test configuration that runs it, not one per set of the
+    # Dart settings the exec configuration inherits from the closure above.
+    cfg = exec_tool_reset,
+    attrs = _DART_BINARY_ATTRS,
     executable = True,
     toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS,
-    doc = "Compiles a Dart application using `dart compile`.",
+    doc = _DART_BINARY_DOC,
+)
+
+dart_binary_from_pubspec = rule(
+    implementation = _dart_binary_impl,
+    cfg = exec_tool_reset,
+    attrs = _DART_BINARY_ATTRS | PUBSPEC_IDENTITY_ATTRS,
+    executable = True,
+    toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS,
+    doc = _DART_BINARY_DOC,
 )
