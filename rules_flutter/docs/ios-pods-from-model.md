@@ -10,7 +10,9 @@ This is opt-in. An app that declares no model builds its plugins' Apple code as 
 `flutter.pub` packages.
 
 This page is the build side. How the model is written (the pin step, a `flutter_apple_pin` target
-beside the app), checked and what it holds is in [apple-model.md](apple-model.md).
+beside the app), checked and what it holds is in [apple-model.md](apple-model.md). To choose between
+`apple_model.pin` (CocoaPods), `swiftpm_model` (SwiftPM), or both in mixed mode, see
+[the iOS table in the README](../README.md#ios).
 
 ## Declaring the model
 
@@ -198,21 +200,57 @@ a tag `rdf-differs=...` marks a flag known to differ from Xcode's without stoppi
 
 ## Limits
 
-- Hosted plugins only. A plugin from a path or from git, and a pod inside the app's own directory,
-  stop the extension with a message.
-- The `rules_apple` backend only.
-- Debug builds are proven on the simulator. For profile and release device builds, what is
-  proven and what is not is at the end of "Release and profile builds".
-- Configurations other than Debug, Profile and Release (flavors) are mapped only when the Podfile
-  gives every configuration the same pods.
-- Podspec script phases, on-demand resources, a prefix header file, vendored dynamic libraries and
-  compiler flags that differ per file are not built; a pod with one of them is refused by name.
-- The `Info.plist` of a pod's framework and of each resource bundle is written from the pod's
-  `version` with CocoaPods' fixed keys; the text the pin records (`generated_info_plist`) is not read
-  yet. For every pod of the e2e apps the two give the same keys and values, and on a Mac the 18
-  framework plists of `e2e/ios_pods` have the keys and values of Xcode's. What the recorded text could
-  add is a podspec's own `info_plist` entries, which CocoaPods merges into the framework's plist; such
-  a pod (`features.info_plist`) builds without them.
+`apple_model` is **iOS only** — **macOS hybrid is unsupported** (`macos/Podfile` is not supported), and only
+the `rules_apple` backend is supported (`xtool` is refused). See [the iOS table in the README](../README.md#ios)
+to choose between `apple_model.pin`, `swiftpm_model`, or both in mixed mode.
+
+The CocoaPods Specs Registry takes no new versions since 2026-12-02: existing versions still resolve, and a
+new version of a pod may come only from git.
+
+**Which plugin and pod sources build:**
+
+- **Hosted plugins** (`pub.dev` or another pub server): **yes**.
+- **`path:` plugins inside the app's directory** (with `flutter_ios_plugin_pods()` in their `BUILD.bazel`;
+  [setup](apple-model.md#a-plugin-of-the-workspace-path)): **yes**. (`path:` plugins outside the app's
+  directory are refused.)
+- **Flutter SDK plugins** (`sdk: flutter`, such as `integration_test`, unless their podspec has a
+  `prepare_command`; [details](apple-model.md#a-plugin-of-the-flutter-sdk-integration_test)): **yes**.
+- **Git plugins** (`git:` in `pubspec.lock`): **no** (refused; see `#676`). Workaround: check out the plugin
+  inside the app's directory and depend on it by `path:`.
+- **Pods of the app's own directory** (local pods in `ios/Podfile` that are not a plugin of
+  `pubspec.lock`): **no** (refused).
+
+**Refused pod and Podfile features** (refused at extension load or pod-target analysis, naming the pod or
+reason; pod-target refusals carry the tag `rdf-unsupported` and
+`bazel query 'attr(tags, "rdf-unsupported", @apple_model//...)'` lists them):
+
+- **Podspec features:** `script_phases`, `on_demand_resources`, `prefix_header_file`, podspec `info_plist`
+  entries (framework `Info.plist` is generated from `version` with CocoaPods' fixed keys, so pods with
+  `features.info_plist` are refused), `prepare_command` on workspace `path:` or Flutter SDK pods, and
+  non-Swift/non-C-family source files.
+- **Vendored binaries:** vendored dynamic libraries (`vendored_libraries` / `.dylib`) and XCFrameworks that
+  mix static and dynamic slices. (Vendored static libraries, static/dynamic frameworks, and single-linkage
+  XCFrameworks are built.)
+- **Settings and compiler flags:** `compiler_flags` that differ per file (per subspec), unmapped
+  `pod_target_xcconfig` or `user_target_xcconfig` settings, unknown search-path variables, and unsupported
+  Swift versions.
+- **Targets and configurations:** multiple deployment targets across aggregate targets, and configurations
+  other than Debug, Profile, and Release (flavors) when the Podfile gives configurations different pods.
+
+**Unsupported / not-tried Podfile and extension-target features** (not implemented or not tested by
+`apple_model`):
+
+- App-extension pods (`app_specs`; app extensions built with `ios_extension` do not use `apple_model`),
+  private spec repositories (no credentials in the pin container), `use_modular_headers!`, and CocoaPods
+  plugins (`plugin 'cocoapods-…'`).
+
+**Verification scope:**
+
+- Debug builds are proven on the simulator. For profile and release device builds, what is proven and what
+  is not is at the end of [Release and profile builds](#release-and-profile-builds).
+- For pods without `features.info_plist`, the framework and resource-bundle `Info.plist` files are
+  generated from `version` rather than reading `generated_info_plist` (matching Xcode's keys and values
+  across `e2e/ios_pods`).
 
 ## Linux
 

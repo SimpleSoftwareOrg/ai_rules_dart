@@ -9,7 +9,13 @@ rules, and nothing of CocoaPods runs in a build.
 
 This page is about writing the model (the pin step) and about the file itself. The targets built from it
 are the `apple_model` extension's: [ios-pods-from-model.md](ios-pods-from-model.md) says how an app declares
-the model and what the build makes of it.
+the model and what the build makes of it. To choose between `apple_model.pin` (CocoaPods), `swiftpm_model`
+(SwiftPM), or both in mixed mode, see [the iOS table in the README](../README.md#ios). `apple_model` is
+iOS only (macOS hybrid is unsupported); for supported plugin sources and the full list of refused Podfile
+and pod features, see [Limits in `ios-pods-from-model.md`](ios-pods-from-model.md#limits).
+
+The CocoaPods Specs Registry takes no new versions since 2026-12-02: existing versions still resolve, and a
+new version of a pod may come only from git.
 
 ## What you run and what you check in
 
@@ -299,5 +305,7 @@ Dart dependencies, so a plugin that only the integration tests import is not reg
 - CocoaPods writes what `pod install` writes: `ios/Pods/`, `ios/.symlinks/`, `ios/Podfile.lock` (the
   generated text, above),
   `ios/Flutter/Flutter.podspec`, and on the first run its build phases into `Runner.xcodeproj`.
-- Not tried: CocoaPods plugins named in a Podfile (`plugin 'cocoapods-…'`), private spec repositories
-  (they need credentials in the container), `use_modular_headers!`, macOS desktop (`macos/Podfile`).
+- **iOS only and refused features:** `apple_model` is iOS only (macOS hybrid is unsupported). For which
+  plugin and pod sources build (hosted, `app:` `path:`, and Flutter SDK plugins yes; git plugins and pods
+  of the app's own directory no) and the full list of refused Podfile and pod features, see
+  [Limits in `ios-pods-from-model.md`](ios-pods-from-model.md#limits).

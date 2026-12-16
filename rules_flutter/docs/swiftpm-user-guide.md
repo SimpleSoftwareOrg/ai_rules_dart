@@ -4,7 +4,9 @@ Stock Flutter builds an iOS app's plugins with Swift Package Manager (SwiftPM) b
 build the same plugins without running SwiftPM at build time: `bazel run //:swiftpm_pin` lets SwiftPM
 evaluate the packages once and writes the result to `swiftpm_model.json`, which you check in, and a build
 reads that file. The design is [swiftpm-model.md](swiftpm-model.md) and
-[ADR 0008](adr/0008-swiftpm-model-from-pin.md). This page is the way through, for an app that has plugins.
+[ADR 0008](adr/0008-swiftpm-model-from-pin.md). This page is the way through, for an app that has plugins. See [the iOS table in the README](../README.md#ios)
+to choose between `swiftpm_model`, `apple_model.pin` (CocoaPods), or both in mixed mode; both models are
+stable and supported on iOS for all of 1.x.
 Every command below was run, on macOS with Xcode 27.2 and Flutter 3.47.7, on `e2e/ios_spm_model`
 (`firebase_core` and `firebase_messaging`); the outputs quoted are what it printed.
 
@@ -136,6 +138,9 @@ A plugin is refused, where an iOS build reaches it, when:
   example. The plugin's own code is not in the model: the rules read it from the plugin's manifest.
 
 ## Limits
+
+- Tested on Flutter 3.47 and 3.50; for Flutter 3.44 (`3.44.8`), iOS builds are supported with the CocoaPods
+  model (`apple_model`) only for now ([support policy](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/SUPPORT.md)).
 
 - The app of `e2e/ios_spm_model` builds two of the six plugins of `e2e/ios_spm`
   ([the list](swiftpm-model.md#the-app-has-two-of-the-six-plugins)).

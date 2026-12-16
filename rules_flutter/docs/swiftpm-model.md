@@ -8,8 +8,10 @@ Status: design, with the measurements it rests on. Decision record:
 
 An app in stock Flutter's default SwiftPM mode cannot build most real iOS plugins with the Starlark
 `Package.swift` reader (`flutter/private/swiftpm_*.bzl`, 5,209 lines). The reader is fail-closed. It
-needs a sha256 per pin written by hand (`flutter.pub(swift_package_sha256 = ...)`). CocoaPods trunk is
-closing, so the pods path (`apple_model.json`, [apple-model.md](apple-model.md)) can only age.
+needs a sha256 per pin written by hand (`flutter.pub(swift_package_sha256 = ...)`). The CocoaPods Specs Registry takes no new versions since 2026-12-02 (existing versions still resolve; new pod
+versions come only from git), while `apple_model.json` ([apple-model.md](apple-model.md)) stays stable
+and fully supported on iOS for all of 1.x alongside `swiftpm_model` (see
+[ADR 0008](adr/0008-swiftpm-model-from-pin.md#addendum-the-apple-dependency-modes-for-100-756)).
 Before the model, `e2e/ios_plugin_matrix/expected.json` recorded 8 of 14 real plugins as `refused` in SwiftPM
 mode; with the model only `flutter_inappwebview_ios` (no `Package.swift`, podspec resources) is.
 
