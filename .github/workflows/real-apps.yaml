@@ -146,6 +146,14 @@ jobs:
             host: linux
             runner: ubuntu-latest
             android: false
+          - app: zulip
+            host: linux
+            runner: ubuntu-latest
+            android: true
+          - app: zulip
+            host: macos
+            runner: macos-latest
+            android: false
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -164,6 +172,20 @@ jobs:
           disk-cache: false
           repository-cache: false
           cache-save: false
+      # The runner's Android SDK and the NDK the step above installed, for the repository rules
+      # (`--repo_env`; they never see the client environment otherwise): android_model reads the SDK,
+      # rules_android_ndk the NDK (Zulip's `--config=android`).
+      - name: Point Bazel at the Android SDK and NDK
+        if: matrix.android
+        run: |
+          test -n "$ANDROID_HOME" || { echo "ANDROID_HOME is not set"; exit 1; }
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          test -d "$ndk" || { echo "no NDK at $ndk"; exit 1; }
+          {
+            echo
+            echo "common --repo_env=ANDROID_HOME=$ANDROID_HOME"
+            echo "common --repo_env=ANDROID_NDK_HOME=$ndk"
+          } >> ~/.bazelrc
       - name: Build ${{ matrix.app }} on ${{ matrix.host }}
         working-directory: rules_flutter
         run: >-

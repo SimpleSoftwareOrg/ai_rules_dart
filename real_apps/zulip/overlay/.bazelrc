@@ -1,0 +1,10 @@
+# The Android tools the pin names (R8, the manifest merger, bundletool) are compiled for Java 21+.
+common --java_runtime_version=remotejdk_25
+common --tool_java_language_version=25
+common --tool_java_runtime_version=remotejdk_25
+
+# The NDK's C toolchains (MODULE.bazel), for the Android builds only: ANDROID_NDK_HOME names the
+# NDK (`$ANDROID_HOME/ndk/<version>`).
+common:android --extra_toolchains=@androidndk//:all
+
+try-import %workspace%/.bazelrc.user
