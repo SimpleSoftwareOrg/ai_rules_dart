@@ -48,10 +48,10 @@ jobs:
     # A fork has no macOS minutes to spend on a nightly.
     if: ${{ github.event_name != 'schedule' || github.repository == 'SimpleSoftwareOrg/ai_rules_dart' }}
     runs-on: macos-latest
-    concurrency:
-      # A slot of its own: a benchmark never holds the macOS jobs of a release's proof runs (runner_slots.py, outside_problems).
-      group: rb-mac-perf${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
-      queue: max
+#u|    concurrency:
+#u|      # A slot of its own: a benchmark never holds the macOS jobs of a release's proof runs (runner_slots.py, outside_problems).
+#u|      group: rb-mac-perf${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 45
     steps:
       - name: Checkout bench tooling
