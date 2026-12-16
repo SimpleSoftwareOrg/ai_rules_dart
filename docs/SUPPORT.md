@@ -105,16 +105,19 @@ Checked on 2026-12-15; written again at each release.
 
 ### Android
 
-The Android Gradle plugin is the one an app's pinned Gradle model names. The tested range of each Flutter line runs
-from the oldest to the newest that the pins of its e2e apps name. Below the range, down to stock Flutter's own
-floor, it is listed, not tested; below that floor the Flutter Gradle plugin itself refuses the build.
+The Android Gradle plugin (AGP) is the one an app's pinned Gradle model names. The tested versions of each Flutter
+line are those that the pins of its e2e apps name, one range per AGP major: plugin 8 and plugin 9 are separate
+(the build tools are compiled against the libraries of the plugin the pin names, so a major is not interchangeable).
+Between the stock floor and the tested versions, a release is listed, not tested; below the floor the Flutter Gradle
+plugin itself refuses the build, and a pin outside the tested versions makes Bazel print a warning.
 
 | Flutter line | Android Gradle plugin | State | Note |
 |---|---|---|---|
-| 3.50 | 9.1.1 to 9.3.1 | tested | stock floor: AGP 9.1.1, Kotlin 2.4.10 |
-| 3.47 | 8.11.1 to 9.1.1 | tested | the apps build with 9.1.1; 8.11.1 is the build tools against its libraries (`rules_flutter/e2e/android_agp8`). Stock floor: AGP 8.11.1, Kotlin 2.2.20 |
-| 3.44 | 9.0.1 | tested | stock floor: AGP 8.6.0, Kotlin 2.0.0 |
-| Any line, between the stock floor and the tested range | other releases | listed, not tested | |
+| 3.50 | 9.1.1 to 9.3.1 | tested | plugin 9 only; stock floor: AGP 9.1.1, Kotlin 2.4.10. 9.3.1 is its template's (`rules_flutter/e2e/android_template`) |
+| 3.47 | 8.11.1 and 9.1.1 | tested | plugin 8 at 8.11.1 alone, the stock floor (`rules_flutter/e2e/android_agp8`: Gradle 8.14, Kotlin 2.2.20, debug and release APKs and the emulator); plugin 9 at 9.1.1, where most e2e apps build. Stock floor: AGP 8.11.1, Kotlin 2.2.20 |
+| 3.44 | 9.0.1 | tested | its template's (`rules_flutter/e2e/oldest_line`). Stock floor: AGP 8.6.0, Kotlin 2.0.0 |
+| 3.50, plugin 8 | 8.12.0 | not supported | experimental: `rules_flutter/e2e/android_agp812` builds it as an early warning only. It needs `-PskipDependencyChecks=true` and the internal `-Pflutter.internal.agpVersion`, which a later Flutter release can drop |
+| Any line, between the stock floor and the tested versions | other releases | listed, not tested | plugin 8 other than 8.11.1 included; a pin warns |
 
 ### Tool JDK
 
