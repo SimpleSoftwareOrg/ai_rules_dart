@@ -265,6 +265,8 @@ _RESERVED_TEST_ENV_KEYS = [
     "FLUTTER_TEST_TAGS_ATTR",
     "FLUTTER_TEST_EXCLUDE_TAGS_ATTR",
     "FLUTTER_TEST_LIBRARY_TAGS",
+    "FLUTTER_TEST_BASE_DILL",
+    "FLUTTER_TEST_SNAPSHOT",
 ]
 
 def _declare_test_executable(ctx):
@@ -282,7 +284,7 @@ def _declare_test_executable(ctx):
     )
     return executable, tool
 
-def make_test_artifacts(dill, base_dill = None, assets_dir = None, library_tags = None):
+def make_test_artifacts(dill, base_dill = None, assets_dir = None, library_tags = None, snapshot_dir = None):
     """The files one `flutter_tester` run executes.
 
     Args:
@@ -292,13 +294,17 @@ def make_test_artifacts(dill, base_dill = None, assets_dir = None, library_tags 
         assets_dir: The `flutter_assets/` tree artifact directory File.
         library_tags: Optional `{"tags": [...]}` JSON File with the suite
             entrypoint's `@Tags`, or None for no library tags.
+        snapshot_dir: Optional app-jit framework snapshot directory File
+            (`FLUTTER_TEST_SNAPSHOT`), or None.
 
     Returns:
-        A struct with `dill`, `base_dill`, `assets_dir` and `library_tags`.
+        A struct with `dill`, `base_dill`, `snapshot_dir`, `assets_dir` and
+        `library_tags`.
     """
     return struct(
         dill = dill,
         base_dill = base_dill,
+        snapshot_dir = snapshot_dir,
         assets_dir = assets_dir,
         library_tags = library_tags,
     )
@@ -360,6 +366,8 @@ def _base_runner_env(ctx, flutter_sdk_info, artifacts, selection):
         env["FLUTTER_TEST_ASSETS"] = runfiles_path(artifacts.assets_dir, workspace_name)
     if artifacts.base_dill != None:
         env["FLUTTER_TEST_BASE_DILL"] = runfiles_path(artifacts.base_dill, workspace_name)
+    if artifacts.snapshot_dir != None:
+        env["FLUTTER_TEST_SNAPSHOT"] = runfiles_path(artifacts.snapshot_dir, workspace_name)
 
     # Tag selection, as `flutter test --tags` / `--exclude-tags` resolve it.
     # Forwarded under `_ATTR` keys: a `--test_env=FLUTTER_TEST_TAGS=...` (or
@@ -478,6 +486,8 @@ def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], ext
         runtime_files.append(artifacts.library_tags)
     if artifacts.base_dill != None:
         runtime_files.append(artifacts.base_dill)
+    if artifacts.snapshot_dir != None:
+        runtime_files.append(artifacts.snapshot_dir)
     runfiles = _assemble_test_runfiles(ctx, tool, runtime_files, data, extra_files)
 
     return struct(

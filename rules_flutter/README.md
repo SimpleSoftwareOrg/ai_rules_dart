@@ -1927,7 +1927,9 @@ Two limits come from Flutter rather than from these rules:
 
 Each library in a `flutter_test` closure is compiled once into its own outline kernel (a separate, action-cached build action), and the test action links the entry module against those outlines and runs the resulting kernel under `flutter_tester`. Editing one library therefore recompiles only that library's outline plus the link — other libraries' outlines are reused.
 
-A test action re-runs only when its cache key changes. The key is the test kernel plus the `flutter_assets/` tree plus the runner binary plus the test env: editing a library that no test links, touching an asset no test bundles, or changing an unrelated target leaves a passing test cached.
+On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.dill` + `flutter_test.flutter_base.dill`) is also compiled once per configuration into a deterministic app-jit snapshot via `gen_snapshot`, so `flutter_tester` loads the framework code pre-compiled without re-concatenating or JIT-compiling the framework on every test run. Pass `--@rules_flutter//flutter:test_snapshot=false` to disable snapshotting and fall back to concatenating the base `.dill` at test time (Windows always uses the base `.dill` fallback).
+
+A test action re-runs only when its cache key changes. The key is the test kernel plus the `flutter_base_snapshot` directory (or base `.dill` fallback) plus the `flutter_assets/` tree plus the runner binary plus the test env: editing a library that no test links, touching an asset no test bundles, or changing an unrelated target leaves a passing test cached.
 
 #### flutter_test_assets
 
@@ -2355,6 +2357,7 @@ sdk = resolve_flutter_sdk_info(ctx)
 | `dart` | `File` | Deprecated. The `dart` executable from the bundled Dart SDK; prefer `@rules_dart//dart:exec_tools_toolchain_type`. |
 | `dartaotruntime` | `File` | The runtime for AOT snapshots. |
 | `gen_snapshot` | `File` or `None` | The AOT compiler (resolved via `@rules_flutter//flutter:aot_toolchain_type`). |
+| `host_gen_snapshot` | `File` or `None` | Host `gen_snapshot` binary matching `flutter_tester`, used for `flutter_test` base snapshots. |
 | `frontend_server` | `File` | `frontend_server_aot.dart.snapshot`, for kernel compilation. |
 | `platform_kernel_dill` | `File` | `platform_strong.dill`, the debug platform kernel. |
 | `platform_kernel_dill_product` | `File` or `None` | `platform_strong_product.dill`, the release platform kernel (resolved via `@rules_flutter//flutter:product_tools_toolchain_type`). |
