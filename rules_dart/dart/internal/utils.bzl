@@ -41,6 +41,14 @@ load(
     _stable_path = "stable_path",
 )
 load(
+    "//dart/private:coverage_map.bzl",
+    _COVERAGE_MAP_TOOLCHAINS = "COVERAGE_MAP_TOOLCHAINS",
+    _CoverageOriginInfo = "CoverageOriginInfo",
+    _forward_origins = "forward_origins",
+    _write_coverage_map = "write_coverage_map",
+    _write_generated_list = "write_generated_list",
+)
+load(
     "//dart/private:dart_info.bzl",
     _dart_analyzable_info_with_package = "dart_analyzable_info_with_package",
     _dart_info_multi = "dart_info_multi",
@@ -241,3 +249,9 @@ native_assets_manifest = _native_assets_manifest
 
 collect_native_assets = _collect_native_assets
 hook_errors = _hook_errors
+
+COVERAGE_MAP_TOOLCHAINS = _COVERAGE_MAP_TOOLCHAINS
+CoverageOriginInfo = _CoverageOriginInfo
+forward_origins = _forward_origins
+write_coverage_map = _write_coverage_map
+write_generated_list = _write_generated_list

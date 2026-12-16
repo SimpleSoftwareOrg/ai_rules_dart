@@ -79,6 +79,8 @@ load(
 )
 load(
     "//dart/internal:utils.bzl",
+    _int_COVERAGE_MAP_TOOLCHAINS = "COVERAGE_MAP_TOOLCHAINS",
+    _int_CoverageOriginInfo = "CoverageOriginInfo",
     _int_DartDefinesInfo = "DartDefinesInfo",
     _int_dart_kernel_module_aspect = "dart_kernel_module_aspect",
     _int_dart_test_kernel = "dart_test_kernel",
@@ -86,9 +88,20 @@ load(
     _int_dart_test_runner_main = "dart_test_runner_main",
     _int_dart_test_runner_snapshot = "dart_test_runner_snapshot",
     _int_executable_defines_transition = "executable_defines_transition",
+    _int_forward_origins = "forward_origins",
     _int_native_defines_reset = "native_defines_reset",
     _int_pinned_download = "pinned_download",
     _int_pinned_download_and_extract = "pinned_download_and_extract",
+    _int_write_coverage_map = "write_coverage_map",
+    _int_write_generated_list = "write_generated_list",
+)
+load(
+    "//dart/private:coverage_map.bzl",
+    _priv_COVERAGE_MAP_TOOLCHAINS = "COVERAGE_MAP_TOOLCHAINS",
+    _priv_CoverageOriginInfo = "CoverageOriginInfo",
+    _priv_forward_origins = "forward_origins",
+    _priv_write_coverage_map = "write_coverage_map",
+    _priv_write_generated_list = "write_generated_list",
 )
 load("//dart/pub:defs.bzl", "parse_semver", "pub_lock_test", "pub_package", "semver_gt")
 load(
@@ -215,6 +228,11 @@ def _utils_test_impl(ctx):
     asserts.equals(env, _int_dart_kernel_module_aspect, _shim_dart_kernel_module_aspect)
     asserts.equals(env, _int_executable_defines_transition, _shim_executable_defines_transition)
     asserts.equals(env, _int_native_defines_reset, _shim_native_defines_reset)
+    asserts.equals(env, _int_COVERAGE_MAP_TOOLCHAINS, _priv_COVERAGE_MAP_TOOLCHAINS)
+    asserts.equals(env, _int_CoverageOriginInfo, _priv_CoverageOriginInfo)
+    asserts.equals(env, _int_forward_origins, _priv_forward_origins)
+    asserts.equals(env, _int_write_coverage_map, _priv_write_coverage_map)
+    asserts.equals(env, _int_write_generated_list, _priv_write_generated_list)
     return unittest.end(env)
 
 def _dart_shims_test_impl(ctx):

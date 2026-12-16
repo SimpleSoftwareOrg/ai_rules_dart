@@ -31,6 +31,7 @@ void main() {
   _testUnusedInputsOut();
   _testPlainEntries();
   _testPathNormalization();
+  _testScheme();
 }
 
 void _testExpandDirectories() {
@@ -416,4 +417,98 @@ void _testPathNormalization() {
       });
     },
   );
+}
+
+void _testScheme() {
+  test('plainEntries and expandDirectories support custom scheme', () {
+    expect(
+      plainEntries(
+        packages: [
+          const PackageRoot(name: 'app', libPrefix: 'lib/', libRoot: ''),
+        ],
+        files: [
+          const MemberFile(path: 'lib/a.dart', shortPath: 'lib/a.dart'),
+          const MemberFile(
+            path: 'test/a_test.dart',
+            shortPath: 'test/a_test.dart',
+          ),
+        ],
+        scheme: 'org-dartlang-app',
+      ),
+      {
+        'org-dartlang-app:///lib/a.dart': 'lib/a.dart',
+        'package:app/a.dart': 'lib/a.dart',
+        'org-dartlang-app:///test/a_test.dart': 'test/a_test.dart',
+      },
+    );
+    expect(
+      expandDirectories(
+        dirs: [_dir],
+        files: [
+          const MemberFile(
+            path: 'bazel-out/k8/bin/p/set/lib/a.dart',
+            shortPath: 'p/set/lib/a.dart',
+          ),
+        ],
+        origins: {'bazel-out/k8/bin/p/set/lib/a.dart': 'p/lib/a.dart'},
+        scheme: 'org-dartlang-app:',
+      ),
+      {
+        'org-dartlang-app:///p/set/lib/a.dart': 'p/lib/a.dart',
+        'package:pkg/a.dart': 'p/lib/a.dart',
+        'bazel-out/k8/bin/p/set/lib/a.dart': 'p/lib/a.dart',
+      },
+    );
+  });
+
+  test('writeCoverageMap honours --scheme with or without trailing colon', () {
+    for (final flag in ['org-dartlang-app', 'org-dartlang-app:']) {
+      final out = '${tmp.path}/app_${flag.length}.json';
+      writeCoverageMap([
+        out,
+        '--scheme',
+        flag,
+        '--package',
+        'app',
+        'app/lib/',
+        'app',
+        '--package',
+        'pkg',
+        'p/set/lib/',
+        _dir.shortPath,
+        '--dir',
+        _dir.path,
+        _dir.shortPath,
+        '--file',
+        'app/lib/a.dart',
+        'app/lib/a.dart',
+        '--file',
+        'app/test/a_test.dart',
+        'app/test/a_test.dart',
+        '--file',
+        'bazel-out/k8/bin/p/set/lib/c.dart',
+        'p/set/lib/c.dart',
+      ]);
+      final map =
+          jsonDecode(File(out).readAsStringSync()) as Map<String, dynamic>;
+      expect(map, {
+        'org-dartlang-app:///app/lib/a.dart': 'app/lib/a.dart',
+        'package:app/a.dart': 'app/lib/a.dart',
+        'org-dartlang-app:///app/test/a_test.dart': 'app/test/a_test.dart',
+        'org-dartlang-app:///p/set/lib/c.dart':
+            'bazel-out/k8/bin/p/set/lib/c.dart',
+        'package:pkg/c.dart': 'bazel-out/k8/bin/p/set/lib/c.dart',
+      });
+    }
+  });
+
+  test('rejects invalid --scheme values', () {
+    for (final bad in ['', ':', 'a/b', 'org-dartlang-app://']) {
+      expect(
+        () => parseCoverageMapRequest(['out', '--scheme', bad]),
+        throwsA(isA<CoverageMapError>()),
+        reason: bad,
+      );
+    }
+  });
 }

@@ -148,9 +148,53 @@ def _coverage_map_unused_inputs_wiring_test_impl(ctx):
         expand_flags,
         "dep_srcs and own_files each emit --dir (expand_directories=False) and --file (expand_directories=True)",
     )
+    asserts.false(
+        env,
+        any([a[0] == "--scheme" for a in added]),
+        "default scheme must not emit --scheme",
+    )
+    return unittest.end(env)
+
+def _coverage_map_scheme_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    added = []
+
+    def _declare_file(name):
+        return struct(basename = name, path = "out/" + name, short_path = name)
+
+    def _args():
+        return struct(
+            use_param_file = lambda *_a, **_kw: None,
+            set_param_file_format = lambda *_a, **_kw: None,
+            add = lambda *a: added.append(a),
+            add_all = lambda *_a, **_kw: None,
+        )
+
+    copy_tc = struct(
+        dart = _declare_file("dart"),
+        copy_tree = _declare_file("copy_tree.dill"),
+        runtime_files = depset(),
+    )
+    fake_ctx = struct(
+        label = struct(name = "sample_test"),
+        attr = struct(deps = []),
+        actions = struct(
+            declare_file = _declare_file,
+            args = _args,
+            run = lambda **_kw: None,
+        ),
+        toolchains = {COVERAGE_MAP_TOOLCHAINS[0]: copy_tc},
+    )
+    write_coverage_map(fake_ctx, depset(), [_declare_file("sample_test.dart")], [], scheme = "org-dartlang-app")
+    asserts.true(
+        env,
+        ("--scheme", "org-dartlang-app") in added,
+        "write_coverage_map with custom scheme must pass --scheme <scheme>, got %s" % added,
+    )
     return unittest.end(env)
 
 coverage_map_unused_inputs_wiring_test = unittest.make(_coverage_map_unused_inputs_wiring_test_impl)
+coverage_map_scheme_wiring_test = unittest.make(_coverage_map_scheme_wiring_test_impl)
 
 def _coverage_transition_impl(settings, attr):
     _ = settings, attr

@@ -29,7 +29,7 @@ load(":common_test.bzl", "common_test_suite")
 load(":compile_action_direct_test.bzl", "compile_action_direct_test_suite")
 load(":compile_flags_test.bzl", "compile_flags_test_suite")
 load(":compile_wrapper_test.bzl", "compile_wrapper_test_suite")
-load(":coverage_map_analysis_test.bzl", "coverage_map_unused_inputs_wiring_test", "coverage_off_test", "coverage_on_test")
+load(":coverage_map_analysis_test.bzl", "coverage_map_scheme_wiring_test", "coverage_map_unused_inputs_wiring_test", "coverage_off_test", "coverage_on_test")
 load(":dart_analysis_config_direct_test.bzl", "dart_analysis_config_direct_test_suite")
 load(":dart_analysis_options_direct_test.bzl", "dart_analysis_options_direct_test_suite")
 load(":dart_analysis_test_direct_test.bzl", "dart_analysis_test_direct_test_suite")
@@ -343,6 +343,11 @@ coverage_on_test(
 
 coverage_map_unused_inputs_wiring_test(
     name = "coverage_map_unused_inputs_wiring_test",
+    size = "small",
+)
+
+coverage_map_scheme_wiring_test(
+    name = "coverage_map_scheme_wiring_test",
     size = "small",
 )
 
