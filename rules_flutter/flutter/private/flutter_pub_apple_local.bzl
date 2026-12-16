@@ -767,6 +767,59 @@ def _apple_without(apple, refused):
         fields[platform + "_srcs"] = []
     return struct(**fields)
 
+def _has_ios_swiftpm_manifest(ctx, plugin):
+    """Whether the spoke ships an iOS or shared Darwin `Package.swift`."""
+    for manifest_dir in ("ios/" + plugin, "darwin/" + plugin):
+        if ctx.path(manifest_dir + "/Package.swift").exists:
+            return True
+    return False
+
+def _pods_only_swiftpm_error(plugin, pod_deps):
+    """The refusal when a `swiftpm_model` hub reaches a pods-only plugin with pod dependencies."""
+    return (
+        "it has no `Package.swift` and its podspec depends on {what} {pods}: " +
+        "pin its pods with `apple_model.pin(swiftpm_model = ...)` and `bazel run //:apple_pin`, " +
+        "and load `flutter_ios_app` from `@apple_model//:defs.bzl` (or map it with " +
+        "`flutter.pub(ios_plugin_deps = {{{plugin}: \"<label>\"}})`)."
+    ).format(
+        what = "pod" if len(pod_deps) == 1 else "pods",
+        pods = ", ".join(pod_deps),
+        plugin = repr(plugin),
+    )
+
+def _with_ios_swiftpm_notice(content, plugin, hub_name):
+    """Wire a `flutter_ios_swiftpm_notice` target into the spoke's `flutter_plugin` `ios_libs`."""
+    for target_name in (plugin, "_flutter_info"):
+        marker = 'flutter_plugin(\n    name = "{name}",\n'.format(name = target_name)
+        head, sep, tail = content.partition(marker)
+        if not sep:
+            continue
+        attr = """    ios_libs = select({{
+        "@rules_flutter//flutter/settings:ios_xtool_backend": [":_{name}__ios_swiftpm_notice"],
+        "@platforms//os:ios": [":_{name}__ios_swiftpm_notice"],
+        "@rules_flutter//flutter/settings:plugins_from_model_on": [],
+        "//conditions:default": [],
+    }}),
+""".format(name = plugin)
+        target = """
+flutter_ios_swiftpm_notice(
+    name = "_{name}__ios_swiftpm_notice",
+    hub_name = {hub_name},
+    plugin = {plugin},
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+)
+""".format(
+            name = plugin,
+            hub_name = starlark_string_literal(hub_name),
+            plugin = starlark_string_literal(plugin),
+        )
+        return (
+            'load("@rules_flutter//flutter/private:flutter_ios_swiftpm_notice.bzl", "flutter_ios_swiftpm_notice")\n' +
+            head + sep + attr + tail + target
+        )
+    return content
+
 def apply_apple_native_deps(ctx, plugin, apple, content):
     """Wire a plugin's podspec link settings, SwiftPM products and local targets into its BUILD.
 
@@ -791,6 +844,20 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
         refusal = getattr(apple, platform + "_podspec_error", None)
         if refusal:
             apple_refused(errors, platform, refusal)
+    has_swiftpm_model = getattr(ctx.attr, "has_swiftpm_model", False)
+    has_plugin_native_deps = bool(getattr(ctx.attr, "plugin_native_deps", None))
+    has_ios_manifest = _has_ios_swiftpm_manifest(ctx, plugin) if apple.ios_srcs else False
+    if (
+        "ios" not in errors and
+        has_swiftpm_model and
+        not has_plugin_native_deps and
+        apple.ios_srcs and
+        not has_ios_manifest
+    ):
+        ios_podspec = getattr(apple, "ios_podspec", None)
+        pod_deps = getattr(ios_podspec, "dependencies", []) if ios_podspec else []
+        if pod_deps:
+            apple_refused(errors, "ios", _pods_only_swiftpm_error(plugin, pod_deps))
     content = splice_apple_podspec_link_settings(content, plugin, apple)
     reachable = _apple_without(apple, list(errors))
     swiftpm = detect_apple_swiftpm_deps(ctx, plugin, reachable, errors)
@@ -806,7 +873,16 @@ def apply_apple_native_deps(ctx, plugin, apple, content):
     content = with_apple_local_targets(content, plugin, "ios", empty if "ios" in errors else local.ios)
     if errors:
         ctx.file("apple_unbuildable.bzl", unbuildable_apple_bzl(tool_configuration_public(getattr(native, "bazel_version", ""))))
-    return unbuildable_apple_content(content, plugin, errors)
+    content = unbuildable_apple_content(content, plugin, errors)
+    if (
+        "ios" not in errors and
+        not has_swiftpm_model and
+        not has_plugin_native_deps and
+        apple.ios_srcs and
+        has_ios_manifest
+    ):
+        content = _with_ios_swiftpm_notice(content, plugin, getattr(ctx.attr, "hub_name", ""))
+    return content
 
 def with_apple_local_targets(content, plugin, platform, rendered):
     """Splice one platform's local libraries into the rendered spoke BUILD.

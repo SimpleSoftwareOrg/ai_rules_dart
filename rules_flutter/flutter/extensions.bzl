@@ -943,6 +943,7 @@ def _flutter_spoke_attrs(hub, name, graph, hook_settings, swiftpm_own = {}):
         package_sha256 = swiftpm_attrs.package_sha256,
         ios_native_deps = swiftpm_attrs.ios_native_deps,
         plugin_native_deps = swiftpm_attrs.plugin_deps,
+        has_swiftpm_model = swiftpm_attrs.has_swiftpm_model,
         swiftpm_own = swiftpm_own.get(name, ""),
         pubspec_lock = pub_tag.lock,
         **hook_repo_attrs(hook_settings.get(name))
@@ -1013,6 +1014,7 @@ def _emit_scc_spokes(hub, plans, graph, labels, swiftpm_own):
             package_resolved = swiftpm_attrs.package_resolved,
             package_sha256 = swiftpm_attrs.package_sha256,
             ios_native_deps = swiftpm_attrs.ios_native_deps,
+            has_swiftpm_model = swiftpm_attrs.has_swiftpm_model,
             pubspec_lock = pub_tag.lock,
         )
 

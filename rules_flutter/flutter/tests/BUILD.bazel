@@ -60,6 +60,7 @@ load(":flutter_sdk_package_test.bzl", "flutter_sdk_package_test_suite")
 load(":flutter_test_bootstrap_test.bzl", "flutter_test_bootstrap_test_suite")
 load(":flutter_test_coverage_test.bzl", "flutter_test_coverage_test_suite")
 load(":ios_integration_test_test.bzl", "ios_integration_test_test_suite")
+load(":ios_model_diagnostics_test.bzl", "ios_model_diagnostics_test_suite")
 load(":ios_plugin_deps_test.bzl", "ios_plugin_deps_test_suite")
 load(":ios_split_debug_assets_test.bzl", "ios_split_debug_assets_test_suite")
 load(":ios_test.bzl", "ios_apple_plugin_test_suite", "ios_test_suite")
@@ -451,6 +452,8 @@ swiftpm_manifest_test_suite(name = "swiftpm_manifest_test")
 swiftpm_resolved_test_suite(name = "swiftpm_resolved_test")
 
 podspec_read_test_suite(name = "podspec_read_test")
+
+ios_model_diagnostics_test_suite(name = "ios_model_diagnostics_test")
 
 podspec_xcconfig_defines_test_suite(name = "podspec_xcconfig_defines_test")
 

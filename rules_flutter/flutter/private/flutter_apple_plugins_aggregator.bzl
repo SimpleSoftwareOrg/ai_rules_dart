@@ -84,6 +84,34 @@ def _runner_provided_entries(entries, target_platform, provided, label):
     left_out = {name: True for name in provided}
     return [entry for entry in entries if getattr(entry, "package", None) not in left_out]
 
+def ios_no_swiftpm_model_notice(notices):
+    """The one warning an iOS build prints when a `Package.swift` plugin's hub has no `swiftpm_model`.
+
+    Deduplicates across every plugin in the app so the build prints one message
+    instead of one per plugin or per target.
+
+    Args:
+        notices: List of `FlutterIosSwiftpmNoticeInfo` values from the app's iOS plugins.
+
+    Returns:
+        The formatted message string, or None when `notices` is empty.
+    """
+    if not notices:
+        return None
+    by_hub = {}
+    for n in notices:
+        by_hub.setdefault(n.hub_name, {})[n.plugin] = True
+    hubs = sorted(by_hub.keys())
+    plugins = sorted({p: True for hub in hubs for p in by_hub[hub]}.keys())
+    hub_text = (
+        "flutter.pub hub %r" % hubs[0] if len(hubs) == 1 else "flutter.pub hubs %s" % ", ".join([repr(h) for h in hubs])
+    )
+    return (
+        "WARNING: iOS plugins with Package.swift (%s) from %s are building without `swiftpm_model` " +
+        "(using the deprecated Starlark reader). Pin the app's Swift packages with `flutter_swiftpm_pin` " +
+        "(`bazel run //:swiftpm_pin`) and set `flutter.pub(swiftpm_model = \"//:swiftpm_model.json\")`."
+    ) % (", ".join(plugins), hub_text)
+
 def _flutter_apple_plugins_aggregator_impl(ctx):
     flutter_info = ctx.attr.application[FlutterApplicationInfo]
     target_platform = ctx.attr.platform
@@ -91,6 +119,12 @@ def _flutter_apple_plugins_aggregator_impl(ctx):
     # lint-allow: depset-flatten terminal: the application's Apple plugin libraries, bounded by its plugins
     entries = flutter_info.apple_plugin_libraries.to_list()
     entries = _runner_provided_entries(entries, target_platform, ctx.attr.runner_provided_plugins, ctx.label)
+    if target_platform == "ios":
+        notices = [entry.swiftpm_notice for entry in entries if getattr(entry, "swiftpm_notice", None) != None]
+        notice = ios_no_swiftpm_model_notice(notices)
+        if notice:
+            # buildifier: disable=print
+            print(notice)
     collected = _collect_apple_plugin_inputs(entries, target_platform)
 
     # The resource bundles of the plugin libraries (a SwiftPM model target's `<Package>_<Target>.bundle`):

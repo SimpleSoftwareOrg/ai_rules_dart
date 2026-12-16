@@ -1,0 +1,529 @@
+"""Unit and analysis tests for iOS model diagnostics (#1147 and #940)."""
+
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+load("//flutter:defs.bzl", "flutter_plugin")
+load("//flutter:ios.bzl", "flutter_apple_plugin_library")
+load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterInfo")
+load("//flutter/private:flutter_apple_plugins_aggregator.bzl", "flutter_apple_plugins_aggregator", "ios_no_swiftpm_model_notice")
+load("//flutter/private:flutter_ios_swiftpm_notice.bzl", "flutter_ios_swiftpm_notice")
+load("//flutter/private:flutter_pub_apple.bzl", "apple_plugin_targets", "plugin_apple_libs_arg")
+load("//flutter/private:flutter_pub_apple_local.bzl", "apply_apple_native_deps")
+load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
+
+visibility(["//flutter/tests/..."])
+
+_MINIMAL_MANIFEST = """// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "plain_spm",
+    platforms: [.iOS("12.0")],
+    products: [.library(name: "plain_spm", targets: ["plain_spm"])],
+    targets: [.target(name: "plain_spm")]
+)
+"""
+
+_UNREADABLE_MANIFEST = """// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "bad_spm",
+    dependencies: [.package(
+"""
+
+_PODS_ONLY_PODSPEC = """\
+Pod::Spec.new do |s|
+  s.name = 'google_maps_flutter_ios'
+  s.dependency 'Flutter'
+  s.dependency 'GoogleMaps', '>= 8.4', '< 11.0'
+  s.dependency 'Google-Maps-iOS-Utils', '>= 5.0', '< 7.0'
+end
+"""
+
+_FLUTTER_ONLY_PODSPEC = """\
+Pod::Spec.new do |s|
+  s.name = 'plain_objc'
+  s.dependency 'Flutter'
+end
+"""
+
+def _fake_spoke(
+        files,
+        dirs = None,
+        has_swiftpm_model = False,
+        plugin_native_deps = None,
+        hub_name = "deps",
+        written = None):
+    """Build a fake spoke repository context for `apply_apple_native_deps`."""
+    dirs_map = dirs if dirs != None else {}
+
+    def _path(rel):
+        p = str(rel)
+        is_dir = p in dirs_map
+        base = p.rpartition("/")[2] if "/" in p else p
+        return struct(
+            exists = (p in files) or is_dir,
+            is_dir = is_dir,
+            basename = base,
+            readdir = lambda: [
+                struct(basename = name, is_dir = is_d)
+                for name, is_d in dirs_map.get(p, [])
+            ],
+        )
+
+    def _file(rel, content):
+        if written != None:
+            written[rel] = content
+
+    return struct(
+        attr = struct(
+            has_swiftpm_model = has_swiftpm_model,
+            hub_name = hub_name,
+            ios_native_deps = None,
+            lock_packages = [],
+            package_resolved = None,
+            package_sha256 = None,
+            plugin_defines = [],
+            plugin_native_deps = plugin_native_deps,
+            pubspec_lock = None,
+            scc_targets = {},
+        ),
+        path = _path,
+        read = lambda rel: files[str(rel)],
+        file = _file,
+    )
+
+def _spoke_plugin_content(plugin, srcs, target_name = None):
+    """Render a minimal spoke BUILD containing both `flutter_plugin` and Apple library targets."""
+    rule_name = target_name or plugin
+    return (
+        'flutter_plugin(\n    name = "{rule_name}",\n'.format(rule_name = rule_name) +
+        plugin_apple_libs_arg(plugin, [], srcs) +
+        '    visibility = ["//visibility:public"],\n)\n' +
+        apple_plugin_targets(plugin, srcs, [], "ios")
+    )
+
+def _notice_formatting_test_impl(ctx):
+    """#1147: `ios_no_swiftpm_model_notice` deduplicates, sorts, and names the pin command."""
+    env = unittest.begin(ctx)
+    asserts.equals(env, None, ios_no_swiftpm_model_notice([]))
+
+    single = ios_no_swiftpm_model_notice([struct(hub_name = "deps", plugin = "url_launcher_ios")])
+    asserts.true(env, single != None)
+    for part in (
+        "url_launcher_ios",
+        'flutter.pub hub "deps"',
+        "swiftpm_model",
+        "flutter_swiftpm_pin",
+        "bazel run //:swiftpm_pin",
+        'flutter.pub(swiftpm_model = "//:swiftpm_model.json")',
+    ):
+        asserts.true(env, part in single, "%r missing from %r" % (part, single))
+
+    multi = ios_no_swiftpm_model_notice([
+        struct(hub_name = "zeta_hub", plugin = "url_launcher_ios"),
+        struct(hub_name = "alpha_hub", plugin = "firebase_core"),
+        struct(hub_name = "alpha_hub", plugin = "firebase_core"),
+        struct(hub_name = "zeta_hub", plugin = "image_picker_ios"),
+    ])
+    asserts.true(env, "firebase_core, image_picker_ios, url_launcher_ios" in multi, multi)
+    asserts.true(env, 'flutter.pub hubs "alpha_hub", "zeta_hub"' in multi, multi)
+    return unittest.end(env)
+
+_notice_formatting_test = unittest.make(_notice_formatting_test_impl)
+
+def _spoke_emits_notice_without_model_test_impl(ctx):
+    """#1147: a `Package.swift` spoke emits `flutter_ios_swiftpm_notice` iff `swiftpm_model` is absent."""
+    env = unittest.begin(ctx)
+    srcs = ["ios/plain_spm/Sources/plain_spm"]
+    files = {
+        "ios/plain_spm/Package.swift": _MINIMAL_MANIFEST,
+    }
+    apple = struct(macos_srcs = [], ios_srcs = srcs, macos_podspec = None, ios_podspec = None)
+
+    for target_name in (None, "_flutter_info"):
+        base = _spoke_plugin_content("plain_spm", srcs, target_name = target_name)
+        without_model = apply_apple_native_deps(_fake_spoke(files, has_swiftpm_model = False), "plain_spm", apple, base)
+        asserts.true(env, "flutter_ios_swiftpm_notice(" in without_model, without_model)
+        asserts.true(env, '":_plain_spm__ios_swiftpm_notice"' in without_model, without_model)
+        asserts.true(env, '"@rules_flutter//flutter/settings:plugins_from_model_on": [],' in without_model, without_model)
+
+        with_model = apply_apple_native_deps(_fake_spoke(files, has_swiftpm_model = True), "plain_spm", apple, base)
+        asserts.false(env, "flutter_ios_swiftpm_notice" in with_model, with_model)
+
+        with_native_deps = apply_apple_native_deps(
+            _fake_spoke(files, has_swiftpm_model = False, plugin_native_deps = ["@//:custom_dep"]),
+            "plain_spm",
+            apple,
+            base,
+        )
+        asserts.false(env, "flutter_ios_swiftpm_notice" in with_native_deps, with_native_deps)
+
+    # No Package.swift: no SwiftPM notice.
+    pods_only = apply_apple_native_deps(
+        _fake_spoke({}, has_swiftpm_model = False),
+        "plain_spm",
+        struct(macos_srcs = [], ios_srcs = ["ios/Classes"], macos_podspec = None, ios_podspec = None),
+        _spoke_plugin_content("plain_spm", ["ios/Classes"]),
+    )
+    asserts.false(env, "flutter_ios_swiftpm_notice" in pods_only, pods_only)
+
+    # Refused Package.swift: fails analysis via unbuildable, no extra notice.
+    refused = apply_apple_native_deps(
+        _fake_spoke({"ios/bad_spm/Package.swift": _UNREADABLE_MANIFEST}, has_swiftpm_model = False),
+        "bad_spm",
+        struct(macos_srcs = [], ios_srcs = ["ios/bad_spm/Sources/bad_spm"], macos_podspec = None, ios_podspec = None),
+        _spoke_plugin_content("bad_spm", ["ios/bad_spm/Sources/bad_spm"]),
+    )
+    asserts.false(env, "flutter_ios_swiftpm_notice" in refused, refused)
+    asserts.true(env, "bad_spm_apple_ios_unbuildable" in refused, refused)
+    return unittest.end(env)
+
+_spoke_emits_notice_without_model_test = unittest.make(_spoke_emits_notice_without_model_test_impl)
+
+def _pods_only_swiftpm_spoke_test_impl(ctx):
+    """#940: `swiftpm_model` refuses a pods-only plugin only when its podspec has external pod deps."""
+    env = unittest.begin(ctx)
+    srcs = ["ios/Classes"]
+    apple = struct(macos_srcs = [], ios_srcs = srcs)
+    base = _spoke_plugin_content("google_maps_flutter_ios", srcs)
+
+    # 1. Pods-only plugin with external s.dependency under swiftpm_model -> unbuildable on iOS,
+    # keeping plugins_from_model_on: [] so hybrid apple_model builds still bypass it.
+    written = {}
+    refused = apply_apple_native_deps(
+        _fake_spoke(
+            {"ios/google_maps_flutter_ios.podspec": _PODS_ONLY_PODSPEC},
+            has_swiftpm_model = True,
+            written = written,
+        ),
+        "google_maps_flutter_ios",
+        apple,
+        base,
+    )
+    asserts.equals(env, ["apple_unbuildable.bzl"], written.keys())
+    asserts.true(env, 'name = "google_maps_flutter_ios_apple_ios_unbuildable"' in refused, refused)
+    for part in (
+        "google_maps_flutter_ios",
+        "Package.swift",
+        "GoogleMaps, Google-Maps-iOS-Utils",
+        "apple_model.pin(swiftpm_model = ...)",
+        "bazel run //:apple_pin",
+        "@apple_model//:defs.bzl",
+        '"@rules_flutter//flutter/settings:plugins_from_model_on": [],',
+    ):
+        asserts.true(env, part in refused, "%r missing from:\n%s" % (part, refused))
+
+    # 2. Pods-only plugin with only `s.dependency 'Flutter'` -> still builds cleanly.
+    plain_written = {}
+    plain = apply_apple_native_deps(
+        _fake_spoke(
+            {"ios/plain_objc.podspec": _FLUTTER_ONLY_PODSPEC},
+            has_swiftpm_model = True,
+            written = plain_written,
+        ),
+        "plain_objc",
+        struct(macos_srcs = [], ios_srcs = ["ios/Classes"]),
+        _spoke_plugin_content("plain_objc", ["ios/Classes"]),
+    )
+    asserts.equals(env, {}, plain_written)
+    asserts.false(env, "unbuildable" in plain, plain)
+
+    # 3. Plugin with BOTH Package.swift AND podspec with s.dependency -> uses Package.swift, not refused.
+    both_written = {}
+    both = apply_apple_native_deps(
+        _fake_spoke(
+            {
+                "ios/google_maps_flutter_ios.podspec": _PODS_ONLY_PODSPEC,
+                "ios/google_maps_flutter_ios/Package.swift": _MINIMAL_MANIFEST.replace("plain_spm", "google_maps_flutter_ios"),
+            },
+            has_swiftpm_model = True,
+            written = both_written,
+        ),
+        "google_maps_flutter_ios",
+        struct(macos_srcs = [], ios_srcs = ["ios/google_maps_flutter_ios/Sources/google_maps_flutter_ios"]),
+        _spoke_plugin_content("google_maps_flutter_ios", ["ios/google_maps_flutter_ios/Sources/google_maps_flutter_ios"]),
+    )
+    asserts.equals(env, {}, both_written)
+    asserts.false(env, "unbuildable" in both, both)
+
+    # 4. Pods-only plugin with ios_plugin_deps override -> not refused.
+    mapped_written = {}
+    mapped = apply_apple_native_deps(
+        _fake_spoke(
+            {"ios/google_maps_flutter_ios.podspec": _PODS_ONLY_PODSPEC},
+            has_swiftpm_model = True,
+            plugin_native_deps = "//:maps_pods",
+            written = mapped_written,
+        ),
+        "google_maps_flutter_ios",
+        apple,
+        base,
+    )
+    asserts.equals(env, {}, mapped_written)
+    asserts.false(env, "unbuildable" in mapped, mapped)
+
+    # 5. Without swiftpm_model (e.g., apple_model-only hub) -> unchanged, not refused.
+    no_model_written = {}
+    no_model = apply_apple_native_deps(
+        _fake_spoke(
+            {"ios/google_maps_flutter_ios.podspec": _PODS_ONLY_PODSPEC},
+            has_swiftpm_model = False,
+            written = no_model_written,
+        ),
+        "google_maps_flutter_ios",
+        apple,
+        base,
+    )
+    asserts.equals(env, {}, no_model_written)
+    asserts.false(env, "unbuildable" in no_model, no_model)
+    return unittest.end(env)
+
+_pods_only_swiftpm_spoke_test = unittest.make(_pods_only_swiftpm_spoke_test_impl)
+
+# -- Analysis tests: configuration behavior across iOS, hybrid apple_model, and Linux --------
+
+def _unbuildable_standin_impl(ctx):
+    if ctx.configuration.is_tool_configuration():
+        return [CcInfo()]
+    fail(ctx.attr.message)
+
+_unbuildable_standin = rule(
+    implementation = _unbuildable_standin_impl,
+    attrs = {"message": attr.string(mandatory = True)},
+)
+
+def _fake_app_impl(ctx):
+    info = ctx.attr.plugin[FlutterInfo]
+    return [
+        FlutterApplicationInfo(
+            aot_strip = False,
+            apple_plugin_libraries = info.apple_plugin_libraries,
+        ),
+    ]
+
+_fake_app = rule(
+    implementation = _fake_app_impl,
+    attrs = {"plugin": attr.label(mandatory = True, providers = [FlutterInfo])},
+)
+
+def _ios_failure_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "google_maps_flutter_ios")
+    asserts.expect_failure(env, "GoogleMaps")
+    asserts.expect_failure(env, "apple_model")
+    return analysistest.end(env)
+
+_ios_pods_only_fails_analysis_test = analysistest.make(
+    _ios_failure_test_impl,
+    expect_failure = True,
+    config_settings = {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        str(Label("//flutter/settings:apple_backend")): "xtool",
+        str(Label("//flutter/settings:plugins_from_model")): False,
+    },
+)
+
+def _passes_without_error_impl(ctx):
+    env = analysistest.begin(ctx)
+    return analysistest.end(env)
+
+_hybrid_model_passes_analysis_test = analysistest.make(
+    _passes_without_error_impl,
+    config_settings = {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        str(Label("//flutter/settings:apple_backend")): "rules_apple",
+        str(Label("//flutter/settings:plugins_from_model")): True,
+    },
+)
+
+_linux_passes_analysis_test = analysistest.make(
+    _passes_without_error_impl,
+    config_settings = {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        str(Label("//flutter/settings:plugins_from_model")): False,
+    },
+)
+
+def _notice_present_on_ios_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    info = analysistest.target_under_test(env)[FlutterInfo]
+    notices = [
+        entry.swiftpm_notice
+        for entry in info.apple_plugin_libraries.to_list()
+        if getattr(entry, "swiftpm_notice", None) != None
+    ]
+    asserts.equals(env, 1, len(notices), notices)
+    asserts.equals(env, "deps", notices[0].hub_name)
+    asserts.equals(env, "plain_spm", notices[0].plugin)
+    return analysistest.end(env)
+
+_notice_present_on_ios_test = analysistest.make(
+    _notice_present_on_ios_test_impl,
+    config_settings = {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        str(Label("//flutter/settings:apple_backend")): "xtool",
+        str(Label("//flutter/settings:plugins_from_model")): False,
+    },
+)
+
+def _notice_absent_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    info = analysistest.target_under_test(env)[FlutterInfo]
+    notices = [
+        entry.swiftpm_notice
+        for entry in info.apple_plugin_libraries.to_list()
+        if getattr(entry, "swiftpm_notice", None) != None
+    ]
+    asserts.equals(env, [], notices)
+    return analysistest.end(env)
+
+_notice_absent_on_linux_test = analysistest.make(
+    _notice_absent_test_impl,
+    config_settings = {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        str(Label("//flutter/settings:plugins_from_model")): False,
+    },
+)
+
+_notice_absent_on_apple_model_test = analysistest.make(
+    _notice_absent_test_impl,
+    config_settings = {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        str(Label("//flutter/settings:apple_backend")): "rules_apple",
+        str(Label("//flutter/settings:plugins_from_model")): True,
+    },
+)
+
+_aggregator_on_ios_analyzes_test = analysistest.make(
+    _passes_without_error_impl,
+    config_settings = {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
+        str(Label("//flutter/settings:apple_backend")): "xtool",
+        str(Label("//flutter/settings:plugins_from_model")): False,
+    },
+)
+
+def ios_model_diagnostics_test_suite(name):
+    """Registers the #1147 and #940 unit and analysis tests.
+
+    Args:
+      name: Name prefix for the generated test targets and suite.
+    """
+    small_unittest_suite(
+        name + "_unit",
+        _notice_formatting_test,
+        _spoke_emits_notice_without_model_test,
+        _pods_only_swiftpm_spoke_test,
+    )
+
+    # #940 analysis fixtures: pods-only plugin with external pod dep under swiftpm_model.
+    _unbuildable_standin(
+        name = name + "_maps_unbuildable",
+        message = (
+            "Flutter plugin 'google_maps_flutter_ios': its ios side cannot be built: " +
+            "it has no `Package.swift` and its podspec depends on pods GoogleMaps, Google-Maps-iOS-Utils: " +
+            "pin its pods with `apple_model.pin(swiftpm_model = ...)` and `bazel run //:apple_pin`."
+        ),
+        tags = ["manual"],
+    )
+    flutter_apple_plugin_library(
+        name = name + "_maps_apple_ios_xtool",
+        srcs = [],
+        backend = "xtool",
+        module_name = "google_maps_flutter_ios",
+        platform = "ios",
+        tags = ["manual"],
+        deps = [":" + name + "_maps_unbuildable"],
+    )
+    flutter_plugin(
+        name = name + "_maps_plugin",
+        apple_libs = select({
+            "//flutter/settings:ios_xtool_backend": [":" + name + "_maps_apple_ios_xtool"],
+            "//flutter/settings:plugins_from_model_on": [],
+            "//conditions:default": [],
+        }),
+        package_name = "google_maps_flutter_ios",
+        platforms = ["ios", "linux"],
+        tags = ["manual"],
+    )
+    _ios_pods_only_fails_analysis_test(
+        name = name + "_pods_only_ios_fails_test",
+        size = "small",
+        target_under_test = ":" + name + "_maps_plugin",
+    )
+    _hybrid_model_passes_analysis_test(
+        name = name + "_pods_only_hybrid_passes_test",
+        size = "small",
+        target_under_test = ":" + name + "_maps_plugin",
+    )
+    _linux_passes_analysis_test(
+        name = name + "_pods_only_linux_passes_test",
+        size = "small",
+        target_under_test = ":" + name + "_maps_plugin",
+    )
+
+    # #1147 analysis fixtures: Package.swift plugin without swiftpm_model.
+    flutter_ios_swiftpm_notice(
+        name = name + "_plain_spm_notice",
+        hub_name = "deps",
+        plugin = "plain_spm",
+        tags = ["manual"],
+    )
+    flutter_plugin(
+        name = name + "_plain_spm_plugin",
+        ios_libs = select({
+            "//flutter/settings:ios_xtool_backend": [":" + name + "_plain_spm_notice"],
+            "//flutter/settings:plugins_from_model_on": [],
+            "//conditions:default": [],
+        }),
+        package_name = "plain_spm",
+        platforms = ["ios", "linux"],
+        tags = ["manual"],
+    )
+    _fake_app(
+        name = name + "_plain_spm_app",
+        plugin = ":" + name + "_plain_spm_plugin",
+        tags = ["manual"],
+    )
+    flutter_apple_plugins_aggregator(
+        name = name + "_plain_spm_aggregator",
+        application = ":" + name + "_plain_spm_app",
+        platform = "ios",
+        tags = ["manual"],
+    )
+    _notice_present_on_ios_test(
+        name = name + "_notice_present_on_ios_test",
+        size = "small",
+        target_under_test = ":" + name + "_plain_spm_plugin",
+    )
+    _notice_absent_on_linux_test(
+        name = name + "_notice_absent_on_linux_test",
+        size = "small",
+        target_under_test = ":" + name + "_plain_spm_plugin",
+    )
+    _notice_absent_on_apple_model_test(
+        name = name + "_notice_absent_on_apple_model_test",
+        size = "small",
+        target_under_test = ":" + name + "_plain_spm_plugin",
+    )
+    _aggregator_on_ios_analyzes_test(
+        name = name + "_aggregator_on_ios_analyzes_test",
+        size = "small",
+        target_under_test = ":" + name + "_plain_spm_aggregator",
+    )
+
+    native.test_suite(
+        name = name,
+        tests = [
+            ":" + name + "_unit",
+            ":" + name + "_pods_only_ios_fails_test",
+            ":" + name + "_pods_only_hybrid_passes_test",
+            ":" + name + "_pods_only_linux_passes_test",
+            ":" + name + "_notice_present_on_ios_test",
+            ":" + name + "_notice_absent_on_linux_test",
+            ":" + name + "_notice_absent_on_apple_model_test",
+            ":" + name + "_aggregator_on_ios_analyzes_test",
+        ],
+    )

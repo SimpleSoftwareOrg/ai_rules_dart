@@ -193,6 +193,7 @@ def _member_spoke_ctx(ctx, name):
             package_resolved = ctx.attr.package_resolved,
             package_sha256 = ctx.attr.package_sha256,
             ios_native_deps = ctx.attr.ios_native_deps,
+            has_swiftpm_model = ctx.attr.has_swiftpm_model,
             pubspec_lock = ctx.attr.pubspec_lock,
         ),
     )
@@ -453,6 +454,10 @@ flutter_pub_scc_package = repository_rule(
             allow_single_file = True,
             default = None,
             doc = "SwiftPM native deps mapping label.",
+        ),
+        "has_swiftpm_model": attr.bool(
+            default = False,
+            doc = "Whether the `flutter.pub` hub sets `swiftpm_model`.",
         ),
         "pubspec_lock": attr.label(
             allow_single_file = True,

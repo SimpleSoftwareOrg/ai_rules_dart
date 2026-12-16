@@ -332,6 +332,15 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_ios_swiftpm_notice",
+    srcs = ["flutter_ios_swiftpm_notice.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rules_cc//cc/common",
+    ],
+)
+
+bzl_library(
     name = "flutter_apple_plugins_aggregator",
     srcs = ["flutter_apple_plugins_aggregator.bzl"],
     visibility = ["//visibility:public"],
@@ -989,6 +998,7 @@ bzl_library(
         ":common",
         ":flutter_desktop_plugin_info",
         ":flutter_info",
+        ":flutter_ios_swiftpm_notice",
         ":flutter_library",
         "//flutter:providers",
         "@rules_apple//apple:providers",
