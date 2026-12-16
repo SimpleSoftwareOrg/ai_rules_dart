@@ -1,0 +1,4 @@
+name: ui_kit
+dependencies:
+  flutter:
+    sdk: flutter

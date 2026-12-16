@@ -1,0 +1,9 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+flutter_library(
+    name = "ui_kit",
+    package_name = "ui_kit",
+    srcs = ["lib/ui_kit.dart"],
+    data = ["assets/logo.png"],
+    visibility = ["//visibility:public"],
+)

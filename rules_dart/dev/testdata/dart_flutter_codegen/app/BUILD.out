@@ -1,0 +1,27 @@
+load("@rules_dart//dart:defs.bzl", "build_runner_sdk_summary", "dart_build_runner")
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+flutter_library(
+    name = "app",
+    package_name = "app",
+    srcs = [
+        "lib/routes.dart",
+        ":lib/routes.g.dart",
+    ],
+    visibility = ["//visibility:public"],
+    deps = ["@deps//:flutter"],
+)
+
+dart_build_runner(
+    name = "gen",
+    outs = ["lib/routes.g.dart"],
+    runner = "@build_deps//build_runner",
+    sdk_summary = ":flutter_sdk_summary",
+    deps = ["@deps//:flutter"],
+)
+
+build_runner_sdk_summary(
+    name = "flutter_sdk_summary",
+    embedder = "@flutter_sky_engine//:sky_engine",
+    runner = "@build_deps//build_runner:runner",
+)

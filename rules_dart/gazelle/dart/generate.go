@@ -204,6 +204,9 @@ type importSet struct {
 	// local holds labels of the package's own modules that the rule depends
 	// on (split mode, split.go); they are added to the resolved deps as is.
 	local []string
+	// preferFlutterHub prefers the workspace's flutter.pub hub when
+	// `# gazelle:dart_pub_deps_repo` is not set.
+	preferFlutterHub bool
 }
 
 func newImportSet(self string) *importSet {

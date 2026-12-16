@@ -90,6 +90,21 @@ func (d *dartLang) pubLabel(c *config.Config, pkg string) label.Label {
 	return label.New(hc.hub, "", pkg)
 }
 
+// pubLabelFor returns the label of pub package pkg for an import set,
+// preferring the workspace's single `flutter.pub` hub for Flutter packages and
+// Flutter SDK packages when `# gazelle:dart_pub_deps_repo` is unset.
+func (d *dartLang) pubLabelFor(c *config.Config, is *importSet, pkg string) label.Label {
+	if _, set := pubHubDirective(c); !set && (is.preferFlutterHub || flutterSDKPackages[pkg]) {
+		if d.module == nil {
+			d.module = readModuleHubs(c.RepoRoot)
+		}
+		if len(d.module.flutterHubs) == 1 {
+			return label.New(d.module.flutterHubs[0], "", pkg)
+		}
+	}
+	return d.pubLabel(c, pkg)
+}
+
 func chooseHub(name string, set bool, m *moduleHubs) *hubChoice {
 	switch {
 	case set && name == "":
@@ -114,6 +129,8 @@ func chooseHub(name string, set bool, m *moduleHubs) *hubChoice {
 type moduleHubs struct {
 	// hubs are the names `use_repo` gives the hubs, sorted.
 	hubs []string
+	// flutterHubs are the names `use_repo` gives `flutter.pub` hubs, sorted.
+	flutterHubs []string
 }
 
 func (m *moduleHubs) has(hub string) bool {
@@ -127,9 +144,12 @@ func (m *moduleHubs) has(hub string) bool {
 
 // The extensions that make pub hubs, by the end of their .bzl label and
 // their name, and the tag that names a hub.
-var hubExtensions = []struct{ bzlSuffix, name, tag string }{
-	{"dart/pub:extensions.bzl", "pub", "from_lock"},
-	{"flutter:extensions.bzl", "flutter", "pub"},
+var hubExtensions = []struct {
+	bzlSuffix, name, tag string
+	flutter              bool
+}{
+	{"dart/pub:extensions.bzl", "pub", "from_lock", false},
+	{"flutter:extensions.bzl", "flutter", "pub", true},
 }
 
 // readModuleHubs reads the root MODULE.bazel and the files it includes. A
@@ -142,6 +162,7 @@ func readModuleHubs(repoRoot string) *moduleHubs {
 	seen := map[string]bool{}
 	todo := []string{"MODULE.bazel"}
 	hubs := map[string]bool{}
+	flutterHubs := map[string]bool{}
 	for len(todo) > 0 {
 		rel := todo[0]
 		todo = todo[1:]
@@ -153,9 +174,12 @@ func readModuleHubs(repoRoot string) *moduleHubs {
 		if err != nil {
 			continue
 		}
-		names, includes := moduleSegmentHubs(string(data))
+		names, flutterNames, includes := moduleSegmentHubDetails(string(data))
 		for _, n := range names {
 			hubs[n] = true
+		}
+		for _, n := range flutterNames {
+			flutterHubs[n] = true
 		}
 		for _, inc := range includes {
 			// include("//pkg:file.MODULE.bazel") of the main repository.
@@ -168,6 +192,10 @@ func readModuleHubs(repoRoot string) *moduleHubs {
 		m.hubs = append(m.hubs, h)
 	}
 	sort.Strings(m.hubs)
+	for h := range flutterHubs {
+		m.flutterHubs = append(m.flutterHubs, h)
+	}
+	sort.Strings(m.flutterHubs)
 	return m
 }
 
@@ -176,6 +204,11 @@ func readModuleHubs(repoRoot string) *moduleHubs {
 // repository a hub tag of the same extension in the file names, through any
 // proxy of it; each file has its own proxies.
 func moduleSegmentHubs(src string) (hubs, includes []string) {
+	hubs, _, includes = moduleSegmentHubDetails(src)
+	return hubs, includes
+}
+
+func moduleSegmentHubDetails(src string) (hubs, flutterHubs, includes []string) {
 	toks := starlarkTokens(src)
 	proxies := map[string]int{} // proxy -> index in hubExtensions
 	tagged := map[string]bool{} // extension index + "\x00" + repository
@@ -241,9 +274,12 @@ func moduleSegmentHubs(src string) (hubs, includes []string) {
 	for _, r := range repos {
 		if tagged[fmt.Sprint(r.ext)+"\x00"+r.name] {
 			hubs = append(hubs, r.apparent)
+			if hubExtensions[r.ext].flutter {
+				flutterHubs = append(flutterHubs, r.apparent)
+			}
 		}
 	}
-	return hubs, includes
+	return hubs, flutterHubs, includes
 }
 
 type tokKind int
