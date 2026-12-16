@@ -9,7 +9,6 @@ library;
 /// `Mnemonic count` lines.
 const String shapeBudget = '''
 Action 1
-AppleBundleVersion 1
 AssetCatalogCompile 1
 BundleApp 1
 CompileRootInfoPlist 1
@@ -24,6 +23,8 @@ DartOutlineStable 8
 DartPatchSnapshot 2
 FileWrite 69
 FlutterAppVersion 1
+FlutterAppleBundleVersion 1
+FlutterAppleInfoPlistVersion 1
 FlutterAssets 1
 FlutterIOSDebugAssets 1
 FlutterIOSStubDylib 1
