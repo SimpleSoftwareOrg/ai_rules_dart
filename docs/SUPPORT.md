@@ -61,8 +61,10 @@ What you build for, and how much it may change. The same words are used for the 
 
 | Line | Release | Its Dart | State | Note |
 |---|---|---|---|---|
-| 3.50 | 3.50.1 | 3.14.0 | tested | the newest stable line; `rules_flutter/e2e/other_line` |
-| 3.47 | 3.47.7 | 3.13.5 | tested | the default |
+| 3.50 | 3.50.3 | 3.14.3 | tested | the newest stable line; `rules_flutter/e2e/other_line` |
+| 3.50 | 3.50.1 | 3.14.0 | tested | `rules_flutter/e2e/pubspec_assets` and the iOS jobs of Flutter Full |
+| 3.47 | 3.47.9 | 3.13.7 | tested | the default |
+| 3.47 | 3.47.7 | 3.13.5 | tested | `rules_flutter/e2e/android_agp8` |
 | 3.44 | 3.44.8 | 3.12.2 | tested | held at 3.44.8; `rules_flutter/e2e/oldest_line` |
 | 3.41 and older | | | not supported | |
 | beta, main | | | not supported | possible as a custom release (`flutter.version`) |
@@ -74,9 +76,12 @@ A workspace that names no version gets the default. Pick another listed release 
 
 | Version | State | Note |
 |---|---|---|
-| 3.14.2 | tested | the default of `rules_dart`; every `rules_dart` test |
+| 3.14.4 | tested | the default of `rules_dart`; every `rules_dart` test |
+| 3.14.3 | tested | the Dart of Flutter 3.50.3, through `rules_flutter/e2e/other_line` |
+| 3.14.2 | listed, not tested | |
 | 3.14.1 | listed, not tested | |
-| 3.14.0 | tested | the Dart of Flutter 3.50.1, through `rules_flutter/e2e/other_line` |
+| 3.14.0 | tested | the Dart of Flutter 3.50.1, through `rules_flutter/e2e/pubspec_assets` |
+| 3.13.7 | tested | the Dart of Flutter 3.47.9, through every Flutter e2e app that names no version |
 | 3.13.5 | tested | the Dart of Flutter 3.47.7; `rules_dart/e2e/other_sdk` |
 | 3.12.2 | tested | the Dart of Flutter 3.44.8; `rules_dart/e2e/oldest_sdk` |
 | 3.11 and older | not supported | |
