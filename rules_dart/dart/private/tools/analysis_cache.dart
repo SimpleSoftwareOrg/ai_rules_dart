@@ -84,8 +84,8 @@ const String analysisSessionFilesFlag = '--analysis-session-files';
 /// The default of [analysisSessionFilesFlag].
 const int defaultAnalysisSessionFiles = 30000;
 
-/// The startup flag naming the fewest inputs (analyze) or staged sources
-/// (summarize) a request keeps a session for.
+/// The startup flag naming the fewest own staged `.dart` files (analyze) or
+/// staged sources (summarize) a request keeps a session for.
 const String analysisSessionMinFilesFlag = '--analysis-session-min-files';
 
 /// The default of [analysisSessionMinFilesFlag]: a session holds the SDK's
@@ -645,187 +645,33 @@ final class AnalysisSessions {
   String projectDir(String project) {
     if (!_cleaned) {
       _cleaned = true;
-      _cleanStale();
+      _cleanStaleSlots(_rootDir, staleAge: staleAge, now: now);
     }
     final String? existing = _dirs[project];
     if (existing != null) return existing;
-    final String base = p.join(
-      _rootDir,
-      sha256
-          .convert(utf8.encode('${Directory.current.path}\u0000$project'))
-          .toString()
-          .substring(0, 16),
-    );
-    for (var slot = 0; ; slot++) {
-      // Registries of one process (tests make several) share its locks.
-      final dir = Directory('$base.$slot${_instance == 0 ? '' : '.$_instance'}')
-        ..createSync(recursive: true);
-      final RandomAccessFile lock = File(p.join(dir.path, '.lock'))
-          .openSync(mode: FileMode.append);
-      try {
-        lock.lockSync();
-      } on FileSystemException {
-        _closeLock(lock, unlock: false);
-        continue;
-      }
-      final String canonicalSlot = _canonicalPath(dir.path);
-      final String projectPath;
-      try {
-        for (final FileSystemEntity e in dir.listSync()) {
-          if (p.basename(e.path) != '.lock') e.deleteSync(recursive: true);
-        }
-        projectPath = p.join(
-          dir.resolveSymbolicLinksSync(),
-          p.basename(project),
-        );
-      } catch (_) {
-        _closeLock(lock);
-        rethrow;
-      }
-      _activeSlotDirs.add(canonicalSlot);
-      _slots[project] = (
-        slotDir: dir,
-        canonicalSlot: canonicalSlot,
-        lock: lock,
-      );
-      return _dirs[project] = projectPath;
-    }
+    final String prefix = sha256
+        .convert(utf8.encode('${Directory.current.path}\u0000$project'))
+        .toString()
+        .substring(0, 16);
+    final _LockedSlot slot = _acquireLockedSlot(_rootDir, prefix, _instance);
+    _slots[project] = slot;
+    return _dirs[project] = p.join(slot.resolvedPath, p.basename(project));
   }
 
-  String get _rootDir => p.join(
-    // Worker state, not action output: no output names this directory,
-    // and printed paths are mapped back to the request's project.
-    // ignore: no_wall_clock_in_actions
-    tempDir ?? Directory.systemTemp.path,
-    'rules_dart_analyze',
-  );
-
-  DateTime _currentTime() {
-    if (now case final DateTime Function() clock) return clock();
-    // Safety age threshold for cleaning abandoned worker temp directories.
-    // ignore: no_wall_clock_in_actions
-    return DateTime.now();
-  }
-
-  void _cleanStale() {
-    final root = Directory(_rootDir);
-    if (!root.existsSync()) return;
-    final List<FileSystemEntity> entries;
-    try {
-      entries = root.listSync(followLinks: false);
-    } on FileSystemException {
-      return;
-    }
-    final DateTime current = _currentTime();
-    for (final entity in entries) {
-      if (entity is! Directory) continue;
-      if (!_slotDirPattern.hasMatch(p.basename(entity.path))) continue;
-      if (_activeSlotDirs.contains(_canonicalPath(entity.path))) continue;
-      final lockFile = File(p.join(entity.path, '.lock'));
-      final FileStat lockStat;
-      try {
-        lockStat = lockFile.statSync();
-      } on FileSystemException {
-        continue;
-      }
-      if (lockStat.type != FileSystemEntityType.file) continue;
-      if (staleAge > Duration.zero &&
-          current.difference(lockStat.modified) < staleAge) {
-        continue;
-      }
-      final RandomAccessFile probe;
-      try {
-        probe = lockFile.openSync(mode: FileMode.append);
-      } on FileSystemException {
-        continue;
-      }
-      var locked = false;
-      try {
-        try {
-          probe.lockSync();
-          locked = true;
-        } on FileSystemException {
-          continue;
-        }
-        if (Platform.isWindows) {
-          _closeLock(probe);
-          _deleteDirBestEffort(entity);
-        } else {
-          _deleteDirBestEffort(entity);
-        }
-      } finally {
-        if (!Platform.isWindows || !locked) {
-          _closeLock(probe, unlock: locked);
-        }
-      }
-    }
-  }
+  String get _rootDir => _analyzeRootDir(tempDir);
 
   void _releaseSlot(String project) {
     _dirs.remove(project);
-    final ({Directory slotDir, String canonicalSlot, RandomAccessFile lock})?
-    slot = _slots.remove(project);
-    if (slot == null) return;
-    try {
-      if (Platform.isWindows) {
-        _closeLock(slot.lock);
-        _deleteDirBestEffort(slot.slotDir);
-      } else {
-        _deleteDirBestEffort(slot.slotDir);
-      }
-    } finally {
-      if (!Platform.isWindows) _closeLock(slot.lock);
-      _activeSlotDirs.remove(slot.canonicalSlot);
-    }
-  }
-
-  static String _canonicalPath(String path) {
-    try {
-      return Directory(path).resolveSymbolicLinksSync();
-    } on FileSystemException {
-      return p.normalize(p.absolute(path));
-    }
-  }
-
-  static void _closeLock(RandomAccessFile lock, {bool unlock = true}) {
-    if (unlock) {
-      try {
-        lock.unlockSync();
-      } on FileSystemException {
-        // Best-effort unlock during teardown or stale probe.
-      }
-    }
-    try {
-      lock.closeSync();
-    } on FileSystemException {
-      // Best-effort close during teardown or stale probe.
-    }
-  }
-
-  static void _deleteDirBestEffort(Directory dir) {
-    try {
-      if (dir.existsSync()) dir.deleteSync(recursive: true);
-    } on FileSystemException {
-      // Transient file lock (especially on Windows); leave for next startup.
-    }
+    final _LockedSlot? slot = _slots.remove(project);
+    if (slot != null) _releaseLockedSlot(slot);
   }
 
   final Map<String, String> _dirs = {};
-  final Map<
-    String,
-    ({Directory slotDir, String canonicalSlot, RandomAccessFile lock})
-  >
-  _slots = {};
+  final Map<String, _LockedSlot> _slots = {};
   bool _cleaned = false;
 
-  static final Set<String> _activeSlotDirs = {};
-  static final RegExp _slotDirPattern = RegExp(
-    r'^[0-9a-f]{16}\.\d+(?:\.\d+)?$',
-  );
-
   // Tells apart the registries of one process (tests make several).
-  static int _instances = 0;
-  final int _instance = _instances++;
+  final int _instance = _slotInstances++;
 
   /// The number of open sessions.
   int get length => _byProject.length;
@@ -887,6 +733,211 @@ final class AnalysisSessions {
       _slots.keys.toList().forEach(_releaseSlot);
       _dirs.clear();
     }
+  }
+}
+
+/// A worker-owned short directory under `rules_dart_analyze` for sessionless
+/// `analyze` requests, locked against concurrent workers and removed on
+/// worker shutdown.
+final class AnalyzeShortDir {
+  AnalyzeShortDir({
+    this.tempDir,
+    this.staleAge = defaultSessionStaleAge,
+    this.now,
+  });
+
+  /// Overrides the parent directory of `rules_dart_analyze` (defaults to
+  /// `Directory.systemTemp`).
+  final String? tempDir;
+
+  /// How old an unlocked leftover folder's lock must be before startup deletes
+  /// it.
+  final Duration staleAge;
+
+  /// Clock used to check [staleAge] (defaults to `DateTime.now`).
+  final DateTime Function()? now;
+
+  _LockedSlot? _slot;
+  bool _cleaned = false;
+  final int _instance = _slotInstances++;
+
+  /// The resolved path of this worker's scratch directory, acquiring and
+  /// locking it on first call.
+  String dir() {
+    final String rootDir = _analyzeRootDir(tempDir);
+    if (!_cleaned) {
+      _cleaned = true;
+      _cleanStaleSlots(rootDir, staleAge: staleAge, now: now);
+    }
+    return (_slot ??= _acquireLockedSlot(rootDir, 's', _instance)).resolvedPath;
+  }
+
+  /// Releases the lock and deletes the scratch directory, if acquired.
+  Future<void> close() async {
+    final _LockedSlot? held = _slot;
+    _slot = null;
+    if (held != null) _releaseLockedSlot(held);
+  }
+}
+
+typedef _LockedSlot = ({
+  Directory slotDir,
+  String canonicalSlot,
+  RandomAccessFile lock,
+  String resolvedPath,
+});
+
+final Set<String> _activeSlotDirs = {};
+final RegExp _slotDirPattern = RegExp(r'^(?:[0-9a-f]{16}|s)\.\d+(?:\.\d+)?$');
+int _slotInstances = 0;
+
+String _analyzeRootDir(String? tempDir) => p.join(
+  // Worker state, not action output: no output names this directory,
+  // and printed paths are mapped back to the request's project.
+  // ignore: no_wall_clock_in_actions
+  tempDir ?? Directory.systemTemp.path,
+  'rules_dart_analyze',
+);
+
+_LockedSlot _acquireLockedSlot(String rootDir, String prefix, int instance) {
+  final String base = p.join(rootDir, prefix);
+  for (var slot = 0; ; slot++) {
+    // Registries of one process (tests make several) share its locks.
+    final dir = Directory('$base.$slot${instance == 0 ? '' : '.$instance'}')
+      ..createSync(recursive: true);
+    final RandomAccessFile lock = File(p.join(dir.path, '.lock'))
+        .openSync(mode: FileMode.append);
+    try {
+      lock.lockSync();
+    } on FileSystemException {
+      _closeSlotLock(lock, unlock: false);
+      continue;
+    }
+    final String canonicalSlot = _canonicalSlotPath(dir.path);
+    final String resolvedPath;
+    try {
+      for (final FileSystemEntity e in dir.listSync()) {
+        if (p.basename(e.path) != '.lock') e.deleteSync(recursive: true);
+      }
+      resolvedPath = dir.resolveSymbolicLinksSync();
+    } catch (_) {
+      _closeSlotLock(lock);
+      rethrow;
+    }
+    _activeSlotDirs.add(canonicalSlot);
+    return (
+      slotDir: dir,
+      canonicalSlot: canonicalSlot,
+      lock: lock,
+      resolvedPath: resolvedPath,
+    );
+  }
+}
+
+void _cleanStaleSlots(
+  String rootDir, {
+  required Duration staleAge,
+  DateTime Function()? now,
+}) {
+  final root = Directory(rootDir);
+  if (!root.existsSync()) return;
+  final List<FileSystemEntity> entries;
+  try {
+    entries = root.listSync(followLinks: false);
+  } on FileSystemException {
+    return;
+  }
+  final DateTime current = now != null
+      ? now()
+      // Safety age threshold for cleaning abandoned worker temp directories.
+      // ignore: no_wall_clock_in_actions
+      : DateTime.now();
+  for (final entity in entries) {
+    if (entity is! Directory) continue;
+    if (!_slotDirPattern.hasMatch(p.basename(entity.path))) continue;
+    if (_activeSlotDirs.contains(_canonicalSlotPath(entity.path))) continue;
+    final lockFile = File(p.join(entity.path, '.lock'));
+    final FileStat lockStat;
+    try {
+      lockStat = lockFile.statSync();
+    } on FileSystemException {
+      continue;
+    }
+    if (lockStat.type != FileSystemEntityType.file) continue;
+    if (staleAge > Duration.zero &&
+        current.difference(lockStat.modified) < staleAge) {
+      continue;
+    }
+    final RandomAccessFile probe;
+    try {
+      probe = lockFile.openSync(mode: FileMode.append);
+    } on FileSystemException {
+      continue;
+    }
+    var locked = false;
+    try {
+      try {
+        probe.lockSync();
+        locked = true;
+      } on FileSystemException {
+        continue;
+      }
+      if (Platform.isWindows) {
+        _closeSlotLock(probe);
+        _deleteSlotDirBestEffort(entity);
+      } else {
+        _deleteSlotDirBestEffort(entity);
+      }
+    } finally {
+      if (!Platform.isWindows || !locked) {
+        _closeSlotLock(probe, unlock: locked);
+      }
+    }
+  }
+}
+
+void _releaseLockedSlot(_LockedSlot slot) {
+  try {
+    if (Platform.isWindows) {
+      _closeSlotLock(slot.lock);
+      _deleteSlotDirBestEffort(slot.slotDir);
+    } else {
+      _deleteSlotDirBestEffort(slot.slotDir);
+    }
+  } finally {
+    if (!Platform.isWindows) _closeSlotLock(slot.lock);
+    _activeSlotDirs.remove(slot.canonicalSlot);
+  }
+}
+
+String _canonicalSlotPath(String path) {
+  try {
+    return Directory(path).resolveSymbolicLinksSync();
+  } on FileSystemException {
+    return p.normalize(p.absolute(path));
+  }
+}
+
+void _closeSlotLock(RandomAccessFile lock, {bool unlock = true}) {
+  if (unlock) {
+    try {
+      lock.unlockSync();
+    } on FileSystemException {
+      // Best-effort unlock during teardown or stale probe.
+    }
+  }
+  try {
+    lock.closeSync();
+  } on FileSystemException {
+    // Best-effort close during teardown or stale probe.
+  }
+}
+
+void _deleteSlotDirBestEffort(Directory dir) {
+  try {
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  } on FileSystemException {
+    // Transient file lock (especially on Windows); leave for next startup.
   }
 }
 
@@ -961,6 +1012,10 @@ final class AnalysisCache {
     DiskTier? disk,
   }) : store = AnalysisByteCache(maxBytes: maxBytes, disk: disk),
        summaryRecords = SummaryRecords(maxBytes: maxBytes ~/ 4),
+       shortDir = AnalyzeShortDir(
+         tempDir: sessionTempDir,
+         staleAge: sessionStaleAge,
+       ),
        sessions = sessionFiles > 0
            ? AnalysisSessions(
                maxFiles: sessionFiles,
@@ -975,6 +1030,9 @@ final class AnalysisCache {
 
   /// The open analyze sessions, or null when they are off.
   final AnalysisSessions? sessions;
+
+  /// This worker's short scratch directory for sessionless `analyze` requests.
+  final AnalyzeShortDir shortDir;
 
   /// The analyzer's entries.
   final AnalysisByteCache store;
@@ -995,6 +1053,7 @@ final class AnalysisCache {
     summarizeMemo.clear();
     summaryRecords.clear();
     await sessions?.close();
+    await shortDir.close();
   }
 }
 
