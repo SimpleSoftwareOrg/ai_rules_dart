@@ -112,18 +112,40 @@
 @rules_flutter//flutter:defs.bzl flutter_application param name mandatory
 @rules_flutter//flutter:defs.bzl flutter_application param package_name default=""
 @rules_flutter//flutter:defs.bzl flutter_integration_test function
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg app_srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg asset_transformers LABEL_STRING_DICT default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg build_number STRING default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg enable_experiments STRING_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg env STRING_DICT default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg exclude_tags STRING_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg flavor STRING default=""
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg frequency_based_minification BOOLEAN default=True
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg gtk_app_id STRING default="com.example.flutter_integration_test"
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg include_tags STRING_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg language_version STRING default=(none)
-@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg main LABEL mandatory
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg main LABEL default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg minify_js STRING default="false"
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg minify_wasm STRING default="false"
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg native_deps LABEL_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg native_null_assertions BOOLEAN default=True
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg optimization_level_js STRING default="1"
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg optimization_level_wasm STRING default="0"
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg profile BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg pub_packages LABEL default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg pubspec LABEL default=(none)
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg pubspec_srcs LABEL_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg renderer STRING default=""
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg source_maps BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg srcs LABEL_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg strip_wasm BOOLEAN default=False
 @rules_flutter//flutter:defs.bzl flutter_integration_test kwarg track_widget_creation BOOLEAN default=True
-@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg tree_shake_icons BOOLEAN default=True
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg tree_shake_icons BOOLEAN default=(none)
+@rules_flutter//flutter:defs.bzl flutter_integration_test kwarg window_title STRING default="Flutter Integration Test"
 @rules_flutter//flutter:defs.bzl flutter_integration_test param **kwargs
 @rules_flutter//flutter:defs.bzl flutter_integration_test param android_app default=None
 @rules_flutter//flutter:defs.bzl flutter_integration_test param android_variant default="debug"
@@ -213,8 +235,13 @@
 @rules_flutter//flutter:defs.bzl flutter_test kwarg asset_transformers LABEL_STRING_DICT default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg build_number STRING default=(none)
+@rules_flutter//flutter:defs.bzl flutter_test kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg deps LABEL_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_test kwarg enable_impeller BOOLEAN default=False
+@rules_flutter//flutter:defs.bzl flutter_test kwarg env STRING_DICT default=(none)
+@rules_flutter//flutter:defs.bzl flutter_test kwarg exclude_tags STRING_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_test kwarg include_tags STRING_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg language_version STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg main LABEL mandatory
 @rules_flutter//flutter:defs.bzl flutter_test kwarg package_name STRING mandatory
@@ -222,6 +249,7 @@
 @rules_flutter//flutter:defs.bzl flutter_test kwarg pubspec LABEL default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg pubspec_srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg srcs LABEL_LIST default=(none)
+@rules_flutter//flutter:defs.bzl flutter_test kwarg test_assets LABEL default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test param **kwargs
 @rules_flutter//flutter:defs.bzl flutter_test param name mandatory
 @rules_flutter//flutter:defs.bzl flutter_test_assets attr asset_transformers LABEL_STRING_DICT default={}
@@ -460,18 +488,40 @@
 @rules_flutter//flutter:ios.bzl ios_sim_debug_app attr app LABEL mandatory [deprecated]
 @rules_flutter//flutter:ios.bzl ios_sim_debug_app rule [deprecated]
 @rules_flutter//flutter:linux.bzl flutter_integration_test function
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg app_srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg asset_transformers LABEL_STRING_DICT default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg build_number STRING default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg enable_experiments STRING_LIST default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg env STRING_DICT default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg exclude_tags STRING_LIST default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg flavor STRING default=""
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg frequency_based_minification BOOLEAN default=True
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg gtk_app_id STRING default="com.example.flutter_integration_test"
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg include_tags STRING_LIST default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg language_version STRING default=(none)
-@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg main LABEL mandatory
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg main LABEL default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg minify_js STRING default="false"
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg minify_wasm STRING default="false"
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg native_deps LABEL_LIST default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg native_null_assertions BOOLEAN default=True
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg optimization_level_js STRING default="1"
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg optimization_level_wasm STRING default="0"
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg profile BOOLEAN default=False
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg pub_packages LABEL default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg pubspec LABEL default=(none)
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg pubspec_srcs LABEL_LIST default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg renderer STRING default=""
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg source_maps BOOLEAN default=False
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg srcs LABEL_LIST default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg strip_wasm BOOLEAN default=False
 @rules_flutter//flutter:linux.bzl flutter_integration_test kwarg track_widget_creation BOOLEAN default=True
-@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg tree_shake_icons BOOLEAN default=True
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg tree_shake_icons BOOLEAN default=(none)
+@rules_flutter//flutter:linux.bzl flutter_integration_test kwarg window_title STRING default="Flutter Integration Test"
 @rules_flutter//flutter:linux.bzl flutter_integration_test param **kwargs
 @rules_flutter//flutter:linux.bzl flutter_integration_test param android_app default=None
 @rules_flutter//flutter:linux.bzl flutter_integration_test param android_variant default="debug"
@@ -869,18 +919,40 @@
 @rules_flutter//flutter:utils.bzl flutter_test_bootstrap param output mandatory
 @rules_flutter//flutter:utils.bzl flutter_test_bootstrap param test_main_uri mandatory
 @rules_flutter//flutter:web.bzl flutter_integration_test function
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg app_srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg asset_transformers LABEL_STRING_DICT default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg build_number STRING default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg compiler STRING default="dart2js"
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg defines STRING_LIST default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg defines_files LABEL_LIST default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg enable_experiments STRING_LIST default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg env STRING_DICT default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg exclude_tags STRING_LIST default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg flavor STRING default=""
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg frequency_based_minification BOOLEAN default=True
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg gtk_app_id STRING default="com.example.flutter_integration_test"
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg include_tags STRING_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg language_version STRING default=(none)
-@rules_flutter//flutter:web.bzl flutter_integration_test kwarg main LABEL mandatory
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg main LABEL default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg minify_js STRING default="false"
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg minify_wasm STRING default="false"
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg native_deps LABEL_LIST default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg native_null_assertions BOOLEAN default=True
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg optimization_level_js STRING default="1"
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg optimization_level_wasm STRING default="0"
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg profile BOOLEAN default=False
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg pub_packages LABEL default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg pubspec LABEL default=(none)
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg pubspec_srcs LABEL_LIST default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg renderer STRING default=""
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg source_maps BOOLEAN default=False
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg srcs LABEL_LIST default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg strip_wasm BOOLEAN default=False
 @rules_flutter//flutter:web.bzl flutter_integration_test kwarg track_widget_creation BOOLEAN default=True
-@rules_flutter//flutter:web.bzl flutter_integration_test kwarg tree_shake_icons BOOLEAN default=True
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg tree_shake_icons BOOLEAN default=(none)
+@rules_flutter//flutter:web.bzl flutter_integration_test kwarg window_title STRING default="Flutter Integration Test"
 @rules_flutter//flutter:web.bzl flutter_integration_test param **kwargs
 @rules_flutter//flutter:web.bzl flutter_integration_test param android_app default=None
 @rules_flutter//flutter:web.bzl flutter_integration_test param android_variant default="debug"
@@ -894,7 +966,11 @@
 @rules_flutter//flutter:web.bzl flutter_integration_test param package_name default=""
 @rules_flutter//flutter:web.bzl flutter_integration_test param platform default="web"
 @rules_flutter//flutter:web.bzl flutter_web_app function
+@rules_flutter//flutter:web.bzl flutter_web_app kwarg asset_transformers LABEL_STRING_DICT default=(none)
+@rules_flutter//flutter:web.bzl flutter_web_app kwarg build_name STRING default=(none)
+@rules_flutter//flutter:web.bzl flutter_web_app kwarg build_number STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg compiler STRING default="dart2wasm"
+@rules_flutter//flutter:web.bzl flutter_web_app kwarg default_flavor STRING default=""
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg dump_info BOOLEAN default=False
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg enable_experiments STRING_LIST default=(none)
@@ -908,6 +984,9 @@
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg optimization_level_js STRING default="auto"
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg optimization_level_wasm STRING default="auto"
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg profile BOOLEAN default=False
+@rules_flutter//flutter:web.bzl flutter_web_app kwarg pub_packages LABEL default=(none)
+@rules_flutter//flutter:web.bzl flutter_web_app kwarg pubspec LABEL default=(none)
+@rules_flutter//flutter:web.bzl flutter_web_app kwarg pubspec_srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg pwa BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg renderer STRING default=""
 @rules_flutter//flutter:web.bzl flutter_web_app kwarg source_maps BOOLEAN default=False
@@ -926,8 +1005,12 @@
 @rules_flutter//flutter:web.bzl flutter_web_app param static_assets_url default="/"
 @rules_flutter//flutter:web.bzl flutter_web_app param web_sdk default=None
 @rules_flutter//flutter:web.bzl flutter_web_bundle function
+@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg asset_transformers LABEL_STRING_DICT default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg base_href STRING default="/"
+@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg build_name STRING default=(none)
+@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg build_number STRING default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg compiler STRING default="dart2wasm"
+@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg default_flavor STRING default=""
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg deps LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg dump_info BOOLEAN default=False
@@ -944,6 +1027,9 @@
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg optimization_level_wasm STRING default="auto"
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg package_name STRING mandatory
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg profile BOOLEAN default=False
+@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg pub_packages LABEL default=(none)
+@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg pubspec LABEL default=(none)
+@rules_flutter//flutter:web.bzl flutter_web_bundle kwarg pubspec_srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg pwa BOOLEAN default=True
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg renderer STRING default=""
 @rules_flutter//flutter:web.bzl flutter_web_bundle kwarg source_maps BOOLEAN default=False
@@ -997,7 +1083,10 @@ flag @rules_flutter//flutter:swiftpm_swift_version_check string_flag default="wa
 flag @rules_flutter//flutter:test_assets label_flag default="//flutter/private:no_test_assets"
 
 # Output groups (by hand): output_group <rule or macro> <group>
+output_group flutter_android_aar engine_maven
+output_group flutter_application debug_info
 output_group flutter_application obfuscation_map
+output_group flutter_application version
 output_group flutter_ios_framework flutter_assets
 output_group flutter_ios_registrant_gen hdrs
 output_group flutter_ios_registrant_gen srcs

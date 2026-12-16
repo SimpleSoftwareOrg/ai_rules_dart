@@ -551,7 +551,7 @@ plugins) build an app that starts on the simulator. Found by building it, and fi
   products the primary links (the reader resolves products for the primary target only), and the plugin's
   Objective-C libraries get the module maps of those packages (`dep_modules`). The `cSettings` of the
   primary target were not read, so `e2e/ios_spm_model` gave `firebase_messaging`'s defines as
-  `ios_plugin_defines`; the spoke now reads them from the plugin's `Package.swift` (#929), as it does for
+  `apple_plugin_defines`; the spoke now reads them from the plugin's `Package.swift` (#929), as it does for
   the siblings, and the plugin's library gets them (`objc_copts`, `private_includes`).
 - **Resource bundles did not reach the app.** The plugin aggregator hands the runner `CcInfo` and `SwiftInfo`,
   and the plugin libraries are not its `deps`, so rules_apple's resource aspect never saw the
