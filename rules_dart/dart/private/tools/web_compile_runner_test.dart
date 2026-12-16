@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import 'web_compile_runner.dart';
 
-void main() {
+void main(List<String> args) {
+  final String dartExe = Runfiles.create().rlocation(args.single);
   late Directory tmp;
 
   setUp(() {
@@ -74,7 +76,7 @@ void main() {
 
     int code = runWebCompileRequest(
       [
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$dartExe',
         '--project=app.proj',
         'compile',
         'js',
@@ -116,7 +118,7 @@ void main() {
     errBuf.clear();
     code = runWebCompileRequest(
       [
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$dartExe',
         '--project=app.proj',
         'compile',
         'js',
@@ -163,7 +165,7 @@ void main() {
     errBuf.clear();
     code = runWebCompileRequest(
       [
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$dartExe',
         '--project=app.proj',
         'compile',
         'js',
@@ -227,7 +229,7 @@ void main() {
     final errBuf = StringBuffer();
     final int code = runWebCompileRequest(
       [
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$dartExe',
         '--project=sidecar.proj',
         stub.path,
         '-o',
@@ -289,7 +291,7 @@ void main() {
     final errBuf = StringBuffer();
     final int code = runWebCompileRequest(
       [
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$dartExe',
         '--project=stuck.proj',
         stub.path,
         '-o',
@@ -371,7 +373,7 @@ void main() {
     final errBuf = StringBuffer();
     final int code = runWebCompileRequest(
       [
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$dartExe',
         '--project=wasm_app.proj',
         'compile',
         'wasm',
@@ -413,7 +415,7 @@ void main() {
     final errBuf = StringBuffer();
     final int code = runWebCompileRequest(
       [
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$dartExe',
         '--project=file_app.proj',
         'compile',
         'js',
@@ -460,7 +462,7 @@ void main() {
     final errBuf = StringBuffer();
     final int code = runWebCompileRequest(
       [
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$dartExe',
         '--project=tq_app.proj',
         'compile',
         'js',
@@ -622,7 +624,7 @@ void main() {
       final errBuf = StringBuffer();
       final int code = runWebCompileRequest(
         [
-          '--dart=${Platform.resolvedExecutable}',
+          '--dart=$dartExe',
           '--project=clean_dir.proj',
           '--output-dir=app.web',
           stub.path,
@@ -665,7 +667,7 @@ void main() {
       final errBuf = StringBuffer();
       final int code = runWebCompileRequest(
         [
-          '--dart=${Platform.resolvedExecutable}',
+          '--dart=$dartExe',
           '--project=js_def.proj',
           '--output-dir=js_def.web',
           stub.path,
@@ -725,7 +727,7 @@ void main() {
       final errBuf = StringBuffer();
       final int code = runWebCompileRequest(
         [
-          '--dart=${Platform.resolvedExecutable}',
+          '--dart=$dartExe',
           '--project=wasm_def.proj',
           '--output-dir=wasm_def.web',
           stub.path,
@@ -789,7 +791,7 @@ void main() {
         final errBuf = StringBuffer();
         final int code = runWebCompileRequest(
           [
-            '--dart=${Platform.resolvedExecutable}',
+            '--dart=$dartExe',
             '--project=wasm_nodef.proj',
             '--output-dir=wasm_nodef.web',
             stub.path,
@@ -829,7 +831,7 @@ void main() {
       final errBuf = StringBuffer();
       final int code = runWebCompileRequest(
         [
-          '--dart=${Platform.resolvedExecutable}',
+          '--dart=$dartExe',
           '--project=stuck_dir.proj',
           '--output-dir=stuck_dir.web',
           stub.path,
@@ -945,7 +947,7 @@ void main() {
         final errBuf = StringBuffer();
         final int code = runWebCompileRequest(
           [
-            '--dart=${Platform.resolvedExecutable}',
+            '--dart=$dartExe',
             '--project=real_def.proj',
             '--output-dir=real_def.web',
             'compile',
@@ -985,7 +987,7 @@ void main() {
         errBuf.clear();
         final int code2 = runWebCompileRequest(
           [
-            '--dart=${Platform.resolvedExecutable}',
+            '--dart=$dartExe',
             '--project=real_def.proj',
             '--output-dir=real_def.web',
             'compile',

@@ -126,6 +126,7 @@ class _Request {
   String? pubspec;
   String? binDir;
   String? packageGraph;
+  String? sdk;
   String? sdkSummary;
   String? emitSdkSummary;
   String? embedder;
@@ -187,6 +188,8 @@ class _Request {
           r.binDir = abs(value);
         case '--package-graph':
           r.packageGraph = abs(value);
+        case '--sdk':
+          r.sdk = abs(value);
         case '--sdk-summary':
           r.sdkSummary = abs(value);
         case '--emit-sdk-summary':
@@ -375,7 +378,15 @@ class _Runner {
       );
       return false;
     }
-    final sdk = p.dirname(p.dirname(Platform.resolvedExecutable));
+    final sdk =
+        request.sdk ?? p.dirname(p.dirname(Platform.resolvedExecutable));
+    if (!File(p.join(sdk, 'lib', 'core', 'core.dart')).existsSync()) {
+      stderr.writeln(
+        '`--emit-sdk-summary` needs a full Dart SDK root with '
+        '`lib/core/core.dart` (pass `--sdk <sdk-root>`; got `$sdk`).',
+      );
+      return false;
+    }
     final bytes = await buildSdkSummary(
       sdkPath: sdk,
       resourceProvider: PhysicalResourceProvider.INSTANCE,

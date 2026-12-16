@@ -1534,8 +1534,11 @@ Future<void> main() async {
         final Process refProc = await Process.start(
           Platform.resolvedExecutable,
           [
+            '--ignore-unrecognized-flags',
             '--pause-isolates-on-exit',
             '--enable-vm-service=0',
+            '--disable-experimental-vm-service',
+            '--no-dds',
             '--branch-coverage',
             '--write-service-info=${refInfo.path}',
             mainFile.path,
@@ -1653,8 +1656,11 @@ void main() {
       // 1. Reference run via package:coverage with checkIgnoredLines: true.
       final refInfo = File('${tmp.path}/ref_service.json');
       final Process refProc = await Process.start(Platform.resolvedExecutable, [
+        '--ignore-unrecognized-flags',
         '--pause-isolates-on-exit',
         '--enable-vm-service=0',
+        '--disable-experimental-vm-service',
+        '--no-dds',
         '--branch-coverage',
         '--write-service-info=${refInfo.path}',
         mainFile.path,

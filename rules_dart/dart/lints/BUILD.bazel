@@ -28,10 +28,15 @@ dart_test(
     name = "project_lints_test",
     size = "small",
     srcs = ["test/project_lints_test.dart"],
-    data = ["//dart/private:dart_sdk_analyze_files"],
+    args = ["$(rlocationpath @dart_toolchains//sdk/default:dart)"],
+    data = [
+        "@dart_toolchains//sdk/default:analyze_files",
+        "@dart_toolchains//sdk/default:dart",
+    ],
     main = "test/project_lints_test.dart",
     deps = [
         ":rules_dart_project_lints",
+        "//dart/runfiles",
         "@ext_pub_deps//:analyzer",
         "@ext_pub_deps//:test",
     ],

@@ -23,6 +23,7 @@ load(
     "//dart/private:common.bzl",
     "DART_ABI_CONSTRAINT_ATTRS",
     "collect_transitive_resources",
+    "quiet_vm_runner",
     "runfiles_path",
 )
 load("//dart/private:dart_compile.bzl", "recorded_uses_kind")
@@ -257,23 +258,24 @@ def _binary_declared_files(result):
     return depset(files)
 
 def _snapshot_runner(result):
-    """The pinned-SDK VM that runs a snapshot output.
+    """The pinned-SDK VM and extra runfiles for a snapshot output.
 
     Args:
       result: The struct describing the compiled binary.
 
     Returns:
-      The `dart` File for `jit-snapshot`, or the `dartaotruntime` File for
-      `aot-snapshot` (including a cross target's own runtime).
+      A tuple `(runner_executable File, extra_runfiles depset[File])`:
+      the quiet `dartvm` (or `dart` fallback) for `jit-snapshot`, or
+      `dartaotruntime` for `aot-snapshot` (including a cross target's own runtime).
     """
     if result.compile_mode == "jit-snapshot":
-        return result.dart_sdk_info.dart
+        return quiet_vm_runner(result.dart_sdk_info)
     cross_runtime = getattr(result.dart_sdk_info, "cross_dartaotruntime", None)
     if cross_runtime != None:
-        return cross_runtime
+        return cross_runtime, depset()
     for f in result.dart_sdk_info.compile_files.to_list():
         if f.basename in ("dartaotruntime", "dartaotruntime.exe"):
-            return f
+            return f, depset()
     fail(("dart_binary: `compile_mode = \"aot-snapshot\"` needs a " +
           "`dartaotruntime` in the pinned SDK %s, but the toolchain names none.") %
          result.dart_sdk_info.version)
@@ -293,7 +295,7 @@ def _binary_snapshot_outputs(ctx, result):
     Returns:
       The providers for a snapshot-mode `dart_binary`.
     """
-    runner = _snapshot_runner(result)
+    runner, extra_runner_files = _snapshot_runner(result)
     launcher = ctx.actions.declare_file(
         ctx.label.name + (".bat" if result.is_windows else ".sh"),
     )
@@ -313,7 +315,7 @@ def _binary_snapshot_outputs(ctx, result):
             transitive = [
                 collect_transitive_resources(ctx.attr.deps),
                 _runtime_package_files(ctx),
-                result.dart_sdk_info.runtime_files,
+                extra_runner_files,
             ],
         ),
     ).merge_all(
@@ -352,25 +354,26 @@ def _binary_launcher_outputs(ctx, result):
         target_file = ctx.executable._kernel_launcher,
         is_executable = True,
     )
+    vm_exe, quiet_vm_files = quiet_vm_runner(result.dart_sdk_info)
     config_file = ctx.actions.declare_file(
         ctx.label.name + ".kernel_launcher.json",
     )
     ctx.actions.write(
         output = config_file,
         content = json.encode({
-            "dart": runfiles_path(result.dart_sdk_info.dart, ctx.workspace_name),
+            "dart": runfiles_path(vm_exe, ctx.workspace_name),
             "dill": runfiles_path(result.output, ctx.workspace_name),
-            "dart_exec": result.dart_sdk_info.dart.path,
+            "dart_exec": vm_exe.path,
             "dill_exec": result.output.path,
         }),
     )
     runfiles = ctx.runfiles(
-        files = ctx.files.data + result.code_asset_libs + [result.output, config_file, result.dart_sdk_info.dart],
+        files = ctx.files.data + result.code_asset_libs + [result.output, config_file, vm_exe],
         transitive_files = depset(
             transitive = [
                 collect_transitive_resources(ctx.attr.deps),
                 _runtime_package_files(ctx),
-                result.dart_sdk_info.runtime_files,
+                quiet_vm_files,
             ],
         ),
     ).merge_all(

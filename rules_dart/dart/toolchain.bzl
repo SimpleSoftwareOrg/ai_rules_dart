@@ -32,6 +32,7 @@ DartSdkInfo = provider(
         "cross_dartaotruntime": "File or None: Pinned target `dartaotruntime` binary for cross-compilation (`target_os`/`target_arch`), or `None` for native.",
         "patched_gen_kernel": "File or None: The `gen_kernel` AOT snapshot with comma-splitting disabled, or `None` when the SDK names no `gen_kernel` snapshot. One action per SDK, like `patched_kernel_worker`.",
         "kernel_module_files": "struct or None: The `compile_files` a modular kernel compile and link run from, found once per toolchain: `dartvm`, `dartaotruntime` and `platform_dill` (`vm_platform_strong.dill`). The last two are `None` when the SDK lacks either. Optional: a `DartSdkInfo` without it has the files searched for in `compile_files` instead.",
+        "quiet_vm": "struct or None: The quiet-VM runner and its layout files (`dartvm`: File, `files`: depset[File]), built once per toolchain by copying `dartvm` beside symlinks to the SDK files a JIT run reads without `dart_runtime_service_vm.dart.snapshot`. `None` when the SDK names no `dartvm` (an older layout where `bin/dart` is the VM itself). Optional: a `DartSdkInfo` without it falls back to `dart` and `runtime_files`.",
         "module_compiler": "File or None: the module compiler of this SDK (`//dart/private/tools:module_compiler.dart`), an AOT snapshot built from the SDK tag's own front end and run by this SDK's `dartaotruntime`. `None` when the toolchain names no `module_compiler`: the SDK version has no pinned source closure, and no kernel module can be compiled with it.",
         "prebuilt_tools": "dict[str, Target]: A release's prebuilt AOT snapshots of rules_dart's tools, built by this SDK, by tool name (see `//dart/private:prebuilt_tools.bzl`). Empty when the release has none for this SDK's version and host. Optional: a `DartSdkInfo` without it builds every tool from source.",
     },
@@ -189,6 +190,93 @@ def _patched_snapshot(ctx, sdk_files, dart, snapshot_suffix, out_name, kind):
     )
     return patched
 
+def _sdk_root_prefix(dart, dartvm):
+    """Returns the SDK root prefix ending in `/` (or `""`), or `None`."""
+    for f, suffixes in (
+        (dartvm, ("bin/dartvm", "bin/dartvm.exe")),
+        (dart, ("bin/dart", "bin/dart.exe")),
+    ):
+        if f == None:
+            continue
+        for suffix in suffixes:
+            if f.path == suffix:
+                return ""
+            if f.path.endswith("/" + suffix):
+                return f.path[:-len(suffix)]
+    return None
+
+def _is_quiet_vm_dll(rel):
+    return rel.startswith("bin/") and "/" not in rel[4:] and rel.endswith(".dll")
+
+def _is_quiet_vm_runtime_file(rel):
+    if rel.startswith("bin/snapshots/kernel-service"):
+        return True
+    if rel.startswith("lib/_internal/vm_platform") and rel.endswith(".dill"):
+        return True
+    return rel in (
+        "lib/_internal/allowed_experiments.json",
+        "lib/libraries.json",
+        "version",
+        "revision",
+    )
+
+def _quiet_vm(ctx, tool_files, dart, dartvm):
+    """Builds the quiet-VM directory for JIT runs, or `None` when the SDK has no `dartvm`.
+
+    Copies `bin/dartvm` as a real regular file (the VM resolves its own
+    executable path, so a symlink would lead back into the full SDK and load
+    `bin/snapshots/dart_runtime_service_vm.dart.snapshot`) and symlinks only
+    the SDK files a JIT run reads alongside it, omitting the service and
+    `dartdev` snapshots so JIT VMs start without a VM service isolate unless
+    asked.
+    """
+    if dartvm == None:
+        return None
+    prefix = _sdk_root_prefix(dart, dartvm)
+    if prefix == None:
+        return None
+
+    quiet_dir = ctx.label.name + "_quiet_vm"
+    quiet_dartvm = ctx.actions.declare_file(quiet_dir + "/bin/" + dartvm.basename)
+    links = []
+    dll_files = []
+
+    # lint-allow: depset-flatten one per SDK toolchain to symlink quiet-VM runtime files
+    for f in tool_files.to_list():
+        if prefix and not f.path.startswith(prefix):
+            continue
+        rel = f.path[len(prefix):]
+        if _is_quiet_vm_dll(rel):
+            dll_files.append(f)
+        elif not _is_quiet_vm_runtime_file(rel):
+            continue
+        link = ctx.actions.declare_file(quiet_dir + "/" + rel)
+        ctx.actions.symlink(
+            output = link,
+            target_file = f,
+        )
+        links.append(link)
+
+    copy_tool = ctx.file._copy_executable
+    args = ctx.actions.args()
+    args.add(copy_tool)
+    args.add(dartvm)
+    args.add(quiet_dartvm)
+    ctx.actions.run(
+        executable = dartvm,
+        arguments = [args],
+        inputs = depset(direct = [copy_tool, dartvm] + dll_files),
+        outputs = [quiet_dartvm],
+        mnemonic = "DartQuietVm",
+        progress_message = "Creating quiet Dart VM %s" % ctx.attr.version,
+        # The runner is a file of this rule's own `sdk_root`, not a toolchain's.
+        toolchain = None,
+    )
+    return struct(
+        dartvm = quiet_dartvm,
+        files = depset(direct = [quiet_dartvm] + links),
+    )
+
 def _dart_toolchain_impl(ctx):
     if bool(ctx.attr.target_os) != bool(ctx.attr.target_arch):
         fail("dart_toolchain requires both target_os and target_arch to be set together or both omitted (got target_os=%r, target_arch=%r)" % (
@@ -256,6 +344,7 @@ def _dart_toolchain_impl(ctx):
             "gen_kernel",
         ),
         kernel_module_files = kernel_module_files,
+        quiet_vm = _quiet_vm(ctx, tool_files, ctx.file.dart, dartvm),
         module_compiler = ctx.file.module_compiler,
         prebuilt_tools = dict(ctx.attr.prebuilt_tools),
     )
@@ -340,6 +429,11 @@ dart_toolchain = rule(
         "_comma_patch": attr.label(
             doc = "The `comma_patch.dart` tool that disables comma-splitting in the SDK snapshots.",
             default = Label("//dart/private/tools:comma_patch.dart"),
+            allow_single_file = True,
+        ),
+        "_copy_executable": attr.label(
+            doc = "The `copy_executable.dart` tool that copies `dartvm` as a real file for the quiet-VM directory.",
+            default = Label("//dart/private/tools:copy_executable.dart"),
             allow_single_file = True,
         ),
     },

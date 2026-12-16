@@ -13,6 +13,7 @@ import 'package:analyzer/src/source/package_map_resolver.dart'
     show PackageMapUriResolver;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import 'analysis_baseline.dart' show AnalysisBaseline, BaselineException;
@@ -46,7 +47,10 @@ import 'analyzer_summary_test_support.dart'
         defineSummaryTripleQuotedImportGuardTest,
         defineSummaryUnusedInputsTests;
 
-void main() {
+late final Directory _sdkDir;
+
+void main(List<String> args) {
+  _sdkDir = File(Runfiles.create().rlocation(args.single)).parent.parent;
   group('packageRootUri', () {
     final windows = p.Context(
       style: p.Style.windows,
@@ -327,19 +331,18 @@ void main() {
   });
 
   defineSummaryByteCacheTests(() => tempDir);
-  defineSummaryDigestTests(() => tempDir);
-  defineSummaryUnusedInputsTests(() => tempDir);
+  defineSummaryDigestTests(() => tempDir, () => _sdkDir);
+  defineSummaryUnusedInputsTests(() => tempDir, () => _sdkDir);
 
   group('AnalysisContextCollectionImpl disposal and worker cache eviction', () {
     test('drives several summarize and analyze requests through the same worker cache instance, exercising eviction and context disposal', () async {
-      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
       final sdkSummary = File(p.join(tempDir.path, 'sdk.sum'));
       final outSink = StringBuffer();
       final errSink = StringBuffer();
 
       expect(
         await runSingleRequest(
-          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          ['sdk', '--sdk', _sdkDir.path, '--out', sdkSummary.path],
           outSink: outSink,
           errSink: errSink,
           resourceProvider: PhysicalResourceProvider.INSTANCE,
@@ -393,7 +396,7 @@ void main() {
               [
                 'summarize',
                 '--sdk',
-                sdkDir.path,
+                _sdkDir.path,
                 '--sdk-summary',
                 sdkSummary.path,
                 '--packages',
@@ -476,7 +479,7 @@ void main() {
               [
                 'analyze',
                 '--sdk',
-                sdkDir.path,
+                _sdkDir.path,
                 '--sdk-summary',
                 sdkSummary.path,
                 for (final sum in sumFiles) ...['--summary', sum.path],
@@ -532,7 +535,6 @@ void main() {
     });
 
     test('handles symlinked staging roots for nested lib/ sources and fails closed with result type on NotPathOfUriResult', () async {
-      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
       final realBase = Directory(p.join(tempDir.path, 'real_execroot'))
         ..createSync(recursive: true);
       final symlinkBase = Link(p.join(tempDir.path, 'symlink_execroot'))
@@ -544,7 +546,7 @@ void main() {
 
       expect(
         await runSingleRequest(
-          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          ['sdk', '--sdk', _sdkDir.path, '--out', sdkSummary.path],
           outSink: outSink,
           errSink: errSink,
           resourceProvider: PhysicalResourceProvider.INSTANCE,
@@ -589,7 +591,7 @@ void main() {
           [
             'summarize',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--packages',
@@ -618,7 +620,7 @@ void main() {
           [
             'analyze',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--project',
@@ -650,7 +652,7 @@ void main() {
           [
             'analyze',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--summary',
@@ -713,7 +715,7 @@ int checkLoud() => loudValue();
           [
             'analyze',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--summary',
@@ -747,7 +749,7 @@ int checkLoud() => loudValue();
           [
             'analyze',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--summary',
@@ -1035,7 +1037,6 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
     );
 
     test('deduplicates within summarize/analyze requests, preserves outputs, and resets across requests when symlinks change', () async {
-      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
       final base = Directory(p.join(currentTemp().path, 'req_lifecycle'))
         ..createSync(recursive: true);
       final sdkSummary = File(p.join(base.path, 'sdk.sum'));
@@ -1043,7 +1044,7 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
       final errSink = StringBuffer();
       expect(
         await runSingleRequest(
-          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          ['sdk', '--sdk', _sdkDir.path, '--out', sdkSummary.path],
           outSink: outSink,
           errSink: errSink,
           resourceProvider: PhysicalResourceProvider.INSTANCE,
@@ -1133,7 +1134,7 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
             [
               'summarize',
               '--sdk',
-              sdkDir.path,
+              _sdkDir.path,
               '--sdk-summary',
               sdkSummary.path,
               '--packages',
@@ -1172,7 +1173,7 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
             [
               'analyze',
               '--sdk',
-              sdkDir.path,
+              _sdkDir.path,
               '--sdk-summary',
               sdkSummary.path,
               '--project',
@@ -1210,7 +1211,7 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
             [
               'analyze',
               '--sdk',
-              sdkDir.path,
+              _sdkDir.path,
               '--sdk-summary',
               sdkSummary.path,
               '--project',
@@ -1281,12 +1282,11 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
       );
 
       // Also drive a real kept AnalysisSession across two requests.
-      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
       final sdkSummary = File(p.join(base.path, 'sdk.sum'));
       final err = StringBuffer();
       expect(
         await runSingleRequest(
-          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          ['sdk', '--sdk', _sdkDir.path, '--out', sdkSummary.path],
           outSink: err,
           errSink: err,
           resourceProvider: PhysicalResourceProvider.INSTANCE,
@@ -1331,7 +1331,7 @@ void _defineSymlinkCacheTests(Directory Function() currentTemp) {
       final args = <String>[
         'analyze',
         '--sdk',
-        sdkDir.path,
+        _sdkDir.path,
         '--layout',
         manifest.path,
         '--project',
@@ -1731,9 +1731,6 @@ void _defineProjectLintTests(Directory Function() currentTemp) {
       'reports the hosted wave-1 rules enabled in analysis_options.yaml',
       () async {
         registerAllLintRules();
-        final Directory sdkDir = File(Platform.resolvedExecutable)
-            .parent
-            .parent;
         final base = Directory(p.join(currentTemp().path, 'project_lints'))
           ..createSync(recursive: true);
         final sdkSummary = File(p.join(base.path, 'sdk.sum'));
@@ -1741,7 +1738,7 @@ void _defineProjectLintTests(Directory Function() currentTemp) {
         final errSink = StringBuffer();
         expect(
           await runSingleRequest(
-            ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+            ['sdk', '--sdk', _sdkDir.path, '--out', sdkSummary.path],
             outSink: outSink,
             errSink: errSink,
             resourceProvider: PhysicalResourceProvider.INSTANCE,
@@ -1803,7 +1800,7 @@ void _defineProjectLintTests(Directory Function() currentTemp) {
           [
             'analyze',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--project',
@@ -2064,7 +2061,6 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
     test('summarize produces byte-identical .sum without summarized config entries, '
         'fallback _deps still resolves, and depend_on_referenced_packages checks pubspec', () async {
       registerAllLintRules();
-      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
       final base = Directory(p.join(currentTemp().path, 'e2e_summary_cfg'))
         ..createSync(recursive: true);
       final sdkSummary = File(p.join(base.path, 'sdk.sum'));
@@ -2072,7 +2068,7 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
       final errSink = StringBuffer();
       expect(
         await runSingleRequest(
-          ['sdk', '--sdk', sdkDir.path, '--out', sdkSummary.path],
+          ['sdk', '--sdk', _sdkDir.path, '--out', sdkSummary.path],
           outSink: outSink,
           errSink: errSink,
           resourceProvider: PhysicalResourceProvider.INSTANCE,
@@ -2114,7 +2110,7 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
           [
             'summarize',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--stage-dir',
@@ -2160,7 +2156,7 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
           [
             'summarize',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--stage-dir',
@@ -2254,7 +2250,7 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
           [
             'summarize',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--packages',
@@ -2292,7 +2288,7 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
           [
             'summarize',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--stage-dir',
@@ -2393,7 +2389,7 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
           [
             'analyze',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--project',
@@ -2432,7 +2428,7 @@ void _defineSummaryPackageConfigTests(Directory Function() currentTemp) {
           [
             'analyze',
             '--sdk',
-            sdkDir.path,
+            _sdkDir.path,
             '--sdk-summary',
             sdkSummary.path,
             '--project',

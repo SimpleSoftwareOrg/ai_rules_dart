@@ -61,6 +61,7 @@ const _windowsSkip =
     'POSIX-only: relies on POSIX scratch-directory and executable layouts';
 
 void main(List<String> args) {
+  final String sdkDart = Runfiles.create().rlocation(args[7]);
   late Directory tmp;
   late int Function(String, int) realMkdir;
   late bool Function(String) realRemoveStale;
@@ -165,10 +166,13 @@ void main(List<String> args) {
   String compileDill(String source, String name) {
     File('${tmp.path}/$name.dart').writeAsStringSync(source);
     final dill = File('${tmp.path}/$name.dill');
-    final ProcessResult compileRes = Process.runSync(
-      Platform.resolvedExecutable,
-      ['compile', 'kernel', '${tmp.path}/$name.dart', '-o', dill.path],
-    );
+    final ProcessResult compileRes = Process.runSync(sdkDart, [
+      'compile',
+      'kernel',
+      '${tmp.path}/$name.dart',
+      '-o',
+      dill.path,
+    ]);
     expect(compileRes.exitCode, 0, reason: '${compileRes.stderr}');
     return dill.path;
   }
@@ -224,7 +228,7 @@ void main(List<String> args) {
     String lockPath,
     String seconds,
   ) async {
-    final Process holder = await Process.start(Platform.resolvedExecutable, [
+    final Process holder = await Process.start(sdkDart, [
       holderScript,
       lockPath,
       seconds,
@@ -253,7 +257,7 @@ void main(List<String> args) {
   List<int> trainAtConstant({required String dill, required String out}) {
     final outJit = File(out);
     snapshot.main([
-      '--dart=${Platform.resolvedExecutable}',
+      '--dart=$sdkDart',
       '--snapshot=${outJit.path}',
       '--env=TMPDIR=.',
       '--env=HOME=.',
@@ -403,7 +407,7 @@ void main(List<String> args) {
   });
 
   test('--gen-kernel preserves comma-containing defines in compiled dill', () {
-    final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+    final Directory sdkDir = File(sdkDart).parent.parent;
     final exeSuffix = Platform.isWindows ? '.exe' : '';
     final dartaotruntime = '${sdkDir.path}/bin/dartaotruntime$exeSuffix';
     final String genKernel = patchSnapshot(
@@ -439,9 +443,7 @@ void main(List<String> args) {
     ]);
 
     expect(outDill.existsSync(), isTrue);
-    final ProcessResult runRes = Process.runSync(Platform.resolvedExecutable, [
-      outDill.path,
-    ]);
+    final ProcessResult runRes = Process.runSync(sdkDart, [outDill.path]);
     expect(runRes.exitCode, 0, reason: '${runRes.stdout}\n${runRes.stderr}');
     expect((runRes.stdout as String).trim(), 'a,b');
   });
@@ -449,7 +451,7 @@ void main(List<String> args) {
   test(
     '--gen-kernel accepts the manifest-synthesized native-assets library',
     () {
-      final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+      final Directory sdkDir = File(sdkDart).parent.parent;
       final exeSuffix = Platform.isWindows ? '.exe' : '';
       final dartaotruntime = '${sdkDir.path}/bin/dartaotruntime$exeSuffix';
       final String genKernel = patchSnapshot(
@@ -507,7 +509,7 @@ void main(List<String> args) {
   );
 
   test('--aot preserves --enable-asserts in exe and aot-snapshot modes with and without --recorded-uses', () {
-    final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+    final Directory sdkDir = File(sdkDart).parent.parent;
     final dartBin = '${sdkDir.path}/bin/dart';
     final dartaotruntime = '${sdkDir.path}/bin/dartaotruntime';
     final genKernel =
@@ -631,7 +633,7 @@ void main(List<String> args) {
   }, skip: Platform.isWindows ? _windowsSkip : false);
 
   test('--gen-kernel preserves comma-containing defines during constant evaluation and isolates --filesystem-root to declared inputs', () {
-    final String dartBin = Platform.resolvedExecutable;
+    final dartBin = sdkDart;
     final String sdkDir = File(dartBin).parent.parent.path;
     final exeSuffix = Platform.isWindows ? '.exe' : '';
     final dartaotruntime = '$sdkDir/bin/dartaotruntime$exeSuffix';
@@ -720,7 +722,7 @@ void main(List<String> args) {
   });
 
   test('app-jit training takes no --packages and ignores ancestor .dart_tool', () {
-    final String dartBin = Platform.resolvedExecutable;
+    final dartBin = sdkDart;
     final workDir = Directory('${tmp.path}/nested/work')
       ..createSync(recursive: true);
     final trainScript = File('${workDir.path}/train.dart')
@@ -918,7 +920,7 @@ void main(List<String> args) {
       'inputs train different bytes by design';
 
   test('app-jit training matches across working-directory layouts', () {
-    final String dartBin = Platform.resolvedExecutable;
+    final dartBin = sdkDart;
     // A JIT-heavy program: hot loops that optimize, several small classes,
     // string-keyed maps, closures. Training this in varying directories
     // trains different bytes from the same inputs (systematically, not
@@ -1032,17 +1034,20 @@ void main(List<String> args) {
         'void main(List<String> args) {\n  throw "nope";\n}\n',
       );
     final failDill = File('${tmp.path}/fail_train.dill');
-    final ProcessResult compileRes = Process.runSync(
-      Platform.resolvedExecutable,
-      ['compile', 'kernel', failScript.path, '-o', failDill.path],
-    );
+    final ProcessResult compileRes = Process.runSync(sdkDart, [
+      'compile',
+      'kernel',
+      failScript.path,
+      '-o',
+      failDill.path,
+    ]);
     expect(compileRes.exitCode, 0, reason: '${compileRes.stderr}');
     final outJit = File('${tmp.path}/fail/app.jit');
     final ProcessResult res = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       [
         tool,
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$sdkDart',
         '--snapshot=${outJit.path}',
         '--copy=input.dill=${failDill.path}',
         '--',
@@ -1079,7 +1084,7 @@ void main(List<String> args) {
         'boom_train',
       );
       final outJit = File('${tmp.path}/boom_out/app.jit');
-      final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+      final ProcessResult res = Process.runSync(sdkDart, [
         tool,
         '--dart=${tmp.path}/no-such-dart',
         '--snapshot=${outJit.path}',
@@ -1256,7 +1261,7 @@ void main(List<String> args) {
     };
     List<String> toolArgs(String snapshotOut, {bool fallback = false}) => [
       tool,
-      '--dart=${Platform.resolvedExecutable}',
+      '--dart=$sdkDart',
       '--snapshot=$snapshotOut',
       if (fallback) '--fallback-allowed',
       '--copy=input.dill=$dill',
@@ -1265,7 +1270,7 @@ void main(List<String> args) {
     ];
     final outJit = '${tmp.path}/lockblocked_out/app.jit';
     final ProcessResult denied = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       toolArgs(outJit),
       environment: trainEnv,
     );
@@ -1290,7 +1295,7 @@ void main(List<String> args) {
 
     final allowedOut = '${tmp.path}/lockblocked_allowed/app.jit';
     final ProcessResult allowed = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       toolArgs(allowedOut, fallback: true),
       environment: trainEnv,
     );
@@ -1313,10 +1318,10 @@ void main(List<String> args) {
       ..writeAsStringSync('not ours to open');
     snapshot.chmodFile(lock.path, 0x124); // 0444.
     final ProcessResult res = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       [
         tool,
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$sdkDart',
         '--snapshot=${tmp.path}/cleannotice_out/app.jit',
         '--fallback-allowed',
         '--copy=input.dill=$dill',
@@ -1353,10 +1358,10 @@ void main(List<String> args) {
       );
       final trainDir = '${tmp.path}/pubfail_jit';
       final ProcessResult denied = Process.runSync(
-        Platform.resolvedExecutable,
+        sdkDart,
         [
           tool,
-          '--dart=${Platform.resolvedExecutable}',
+          '--dart=$sdkDart',
           '--snapshot=${tmp.path}/pubfail_out/app.jit',
           '--copy=input.dill=$dill',
           '--',
@@ -1438,10 +1443,10 @@ void main(List<String> args) {
         isTrue,
         reason: 'first takes the lock',
       );
-      final ProcessResult contender = Process.runSync(
-        Platform.resolvedExecutable,
-        [script.path, lock],
-      );
+      final ProcessResult contender = Process.runSync(sdkDart, [
+        script.path,
+        lock,
+      ]);
       expect(contender.exitCode, 0, reason: '${contender.stderr}');
       expect(
         (contender.stdout as String).trim(),
@@ -1451,10 +1456,7 @@ void main(List<String> args) {
     } finally {
       locks.jitUnlockAndClose(opened.fd);
     }
-    final ProcessResult after = Process.runSync(Platform.resolvedExecutable, [
-      script.path,
-      lock,
-    ]);
+    final ProcessResult after = Process.runSync(sdkDart, [script.path, lock]);
     expect(after.exitCode, 0, reason: '${after.stderr}');
     expect(
       (after.stdout as String).trim(),
@@ -1506,19 +1508,15 @@ void main(List<String> args) {
       };
       final outJit = '${tmp.path}/held_out/app.jit';
       final stopwatch = Stopwatch()..start();
-      final ProcessResult denied = Process.runSync(
-        Platform.resolvedExecutable,
-        [
-          tool,
-          '--dart=${Platform.resolvedExecutable}',
-          '--snapshot=$outJit',
-          '--lock-timeout=2',
-          '--copy=input.dill=$dill',
-          '--',
-          'input.dill',
-        ],
-        environment: trainEnv,
-      );
+      final ProcessResult denied = Process.runSync(sdkDart, [
+        tool,
+        '--dart=$sdkDart',
+        '--snapshot=$outJit',
+        '--lock-timeout=2',
+        '--copy=input.dill=$dill',
+        '--',
+        'input.dill',
+      ], environment: trainEnv);
       stopwatch.stop();
       expect(denied.exitCode, isNot(0), reason: 'held lock must fail');
       expect(File(outJit).existsSync(), isFalse);
@@ -1561,20 +1559,16 @@ void main(List<String> args) {
         'RULES_DART_JIT_TRAIN_LOCK': lock,
       };
       final outJit = '${tmp.path}/held_fb_out/app.jit';
-      final ProcessResult allowed = Process.runSync(
-        Platform.resolvedExecutable,
-        [
-          tool,
-          '--dart=${Platform.resolvedExecutable}',
-          '--snapshot=$outJit',
-          '--lock-timeout=2',
-          '--fallback-allowed',
-          '--copy=input.dill=$dill',
-          '--',
-          'input.dill',
-        ],
-        environment: trainEnv,
-      );
+      final ProcessResult allowed = Process.runSync(sdkDart, [
+        tool,
+        '--dart=$sdkDart',
+        '--snapshot=$outJit',
+        '--lock-timeout=2',
+        '--fallback-allowed',
+        '--copy=input.dill=$dill',
+        '--',
+        'input.dill',
+      ], environment: trainEnv);
       expect(allowed.exitCode, 0, reason: '${allowed.stderr}');
       expect(File(outJit).existsSync(), isTrue);
     } finally {
@@ -1600,7 +1594,7 @@ void main(List<String> args) {
       );
       final outJit = File('${tmp.path}/release_out/app.jit');
       snapshot.main([
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$sdkDart',
         '--snapshot=${outJit.path}',
         '--lock-timeout=5',
         '--env=TMPDIR=.',
@@ -1634,9 +1628,9 @@ void main(List<String> args) {
       'quiet_train',
     );
     final outJit = '${tmp.path}/quiet_out/app.jit';
-    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+    final ProcessResult res = Process.runSync(sdkDart, [
       tool,
-      '--dart=${Platform.resolvedExecutable}',
+      '--dart=$sdkDart',
       '--snapshot=$outJit',
       '--lock-timeout=2',
       '--copy=input.dill=$dill',
@@ -1694,7 +1688,7 @@ void main(List<String> args) {
       );
       final outJit = File('${tmp.path}/other_out/app.jit');
       snapshot.main([
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$sdkDart',
         '--snapshot=${outJit.path}',
         '--env=TMPDIR=.',
         '--env=HOME=.',
@@ -1757,7 +1751,7 @@ void main(List<String> args) {
     snapshot.chmodFile(parent.path, 0x155); // 0555.
     List<String> toolArgs(String snapshotOut, {bool fallback = false}) => [
       tool,
-      '--dart=${Platform.resolvedExecutable}',
+      '--dart=$sdkDart',
       '--snapshot=$snapshotOut',
       if (fallback) '--fallback-allowed',
       '--copy=input.dill=$dill',
@@ -1771,7 +1765,7 @@ void main(List<String> args) {
     try {
       final outJit = '${tmp.path}/blocked_out/app.jit';
       final ProcessResult denied = Process.runSync(
-        Platform.resolvedExecutable,
+        sdkDart,
         toolArgs(outJit),
         environment: trainEnv,
       );
@@ -1797,7 +1791,7 @@ void main(List<String> args) {
 
       final allowedOut = '${tmp.path}/blocked_allowed/app.jit';
       final ProcessResult allowed = Process.runSync(
-        Platform.resolvedExecutable,
+        sdkDart,
         toolArgs(allowedOut, fallback: true),
         environment: trainEnv,
       );
@@ -1833,7 +1827,7 @@ void main(List<String> args) {
     };
     List<String> toolArgs(String snapshotOut, {bool fallback = false}) => [
       tool,
-      '--dart=${Platform.resolvedExecutable}',
+      '--dart=$sdkDart',
       '--snapshot=$snapshotOut',
       if (fallback) '--fallback-allowed',
       '--copy=input.dill=$dill',
@@ -1843,7 +1837,7 @@ void main(List<String> args) {
     try {
       final outJit = '${tmp.path}/foreigndir_out/app.jit';
       final ProcessResult denied = Process.runSync(
-        Platform.resolvedExecutable,
+        sdkDart,
         toolArgs(outJit),
         environment: trainEnv,
       );
@@ -1865,7 +1859,7 @@ void main(List<String> args) {
 
       final allowedOut = '${tmp.path}/foreigndir_allowed/app.jit';
       final ProcessResult allowed = Process.runSync(
-        Platform.resolvedExecutable,
+        sdkDart,
         toolArgs(allowedOut, fallback: true),
         environment: trainEnv,
       );
@@ -1896,7 +1890,7 @@ void main(List<String> args) {
     };
     List<String> toolArgs(String snapshotOut, {bool fallback = false}) => [
       tool,
-      '--dart=${Platform.resolvedExecutable}',
+      '--dart=$sdkDart',
       '--snapshot=$snapshotOut',
       if (fallback) '--fallback-allowed',
       '--copy=input.dill=$dill',
@@ -1905,7 +1899,7 @@ void main(List<String> args) {
     ];
     final outJit = '${tmp.path}/unclaimable_out/app.jit';
     final ProcessResult denied = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       toolArgs(outJit),
       environment: trainEnv,
     );
@@ -1915,7 +1909,7 @@ void main(List<String> args) {
 
     final allowedOut = '${tmp.path}/unclaimable_allowed/app.jit';
     final ProcessResult allowed = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       toolArgs(allowedOut, fallback: true),
       environment: trainEnv,
     );
@@ -1934,23 +1928,20 @@ void main(List<String> args) {
       '${tmp.path}/lock_train.dart',
     ).writeAsStringSync('void main(List<String> args) {\n  print(10000);\n}\n');
     final trivialDill = File('${tmp.path}/lock_train.dill');
-    final ProcessResult compileRes = Process.runSync(
-      Platform.resolvedExecutable,
-      [
-        'compile',
-        'kernel',
-        '${tmp.path}/lock_train.dart',
-        '-o',
-        trivialDill.path,
-      ],
-    );
+    final ProcessResult compileRes = Process.runSync(sdkDart, [
+      'compile',
+      'kernel',
+      '${tmp.path}/lock_train.dart',
+      '-o',
+      trivialDill.path,
+    ]);
     expect(compileRes.exitCode, 0, reason: '${compileRes.stderr}');
     File(lock).writeAsStringSync('not-ours');
     snapshot.chmodFile(lock, 0x180); // 0600.
     final int modeBefore = File(lock).statSync().mode & 0x1ff;
     final outJit = File('${tmp.path}/lock_content/app.jit');
     snapshot.main([
-      '--dart=${Platform.resolvedExecutable}',
+      '--dart=$sdkDart',
       '--snapshot=${outJit.path}',
       '--env=TMPDIR=.',
       '--env=HOME=.',
@@ -2248,9 +2239,9 @@ void main(List<String> args) {
         in cases.entries) {
       entry.value.plant();
       final outJit = '${tmp.path}/lockentry_${entry.key}_out/app.jit';
-      final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+      final ProcessResult res = Process.runSync(sdkDart, [
         tool,
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$sdkDart',
         '--snapshot=$outJit',
         '--copy=input.dill=$dill',
         '--',
@@ -2294,9 +2285,9 @@ void main(List<String> args) {
     ]);
     expect(ln.exitCode, 0, reason: '${ln.stderr}');
     final outJit = '${tmp.path}/plantedlink_out/app.jit';
-    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+    final ProcessResult res = Process.runSync(sdkDart, [
       tool,
-      '--dart=${Platform.resolvedExecutable}',
+      '--dart=$sdkDart',
       '--snapshot=$outJit',
       '--copy=input.dill=$dill',
       '--',
@@ -2795,7 +2786,7 @@ void main(List<String> args) {
     );
     List<String> toolArgs(String snapshotOut, {bool fallback = false}) => [
       tool,
-      '--dart=${Platform.resolvedExecutable}',
+      '--dart=$sdkDart',
       '--snapshot=$snapshotOut',
       if (fallback) '--fallback-allowed',
       '--copy=input.dill=$dill',
@@ -2804,7 +2795,7 @@ void main(List<String> args) {
     ];
     final outJit = '${tmp.path}/rematch_out/app.jit';
     final ProcessResult denied = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       toolArgs(outJit),
       environment: constantTrainEnv(),
     );
@@ -2815,7 +2806,7 @@ void main(List<String> args) {
     expect(err, contains(snapshot.constantTrainLock));
     final allowedOut = '${tmp.path}/rematch_allowed/app.jit';
     final ProcessResult allowed = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       toolArgs(allowedOut, fallback: true),
       environment: constantTrainEnv(),
     );
@@ -2848,7 +2839,7 @@ void main(List<String> args) {
     ];
     final outJit = '${tmp.path}/throw_out/app.jit';
     final ProcessResult denied = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       toolArgs(outJit),
       environment: constantTrainEnv(),
     );
@@ -2862,7 +2853,7 @@ void main(List<String> args) {
     expect(deniedErr, isNot(contains('may not be reproducible')));
     final allowedOut = '${tmp.path}/throw_allowed/app.jit';
     final ProcessResult allowed = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       toolArgs(allowedOut, fallback: true),
       environment: constantTrainEnv(),
     );
@@ -2906,7 +2897,7 @@ void main(List<String> args) {
     };
     List<String> toolArgs(String snapshotOut, {bool fallback = false}) => [
       tool,
-      '--dart=${Platform.resolvedExecutable}',
+      '--dart=$sdkDart',
       '--snapshot=$snapshotOut',
       if (fallback) '--fallback-allowed',
       '--copy=input.dill=$dill',
@@ -2915,7 +2906,7 @@ void main(List<String> args) {
     ];
     final outJit = '${tmp.path}/race_claim/app.jit';
     final ProcessResult denied = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       toolArgs(outJit),
       environment: trainEnv,
     );
@@ -2940,7 +2931,7 @@ void main(List<String> args) {
 
     final allowedOut = '${tmp.path}/race_allowed/app.jit';
     final ProcessResult allowed = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       toolArgs(allowedOut, fallback: true),
       environment: trainEnv,
     );
@@ -3049,7 +3040,7 @@ void main(List<String> args) {
       // End to end: the wrapper fails before running gen_kernel (which is never
       // reached, so no SDK snapshot is needed).
       final String toolPath = stageTool();
-      final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+      final ProcessResult res = Process.runSync(sdkDart, [
         toolPath,
         '--gen-kernel',
         'never-reached-runtime',
@@ -3094,7 +3085,7 @@ void main(List<String> args) {
       // End to end: the wrapper fails before running gen_kernel (which is
       // never reached, so no SDK snapshot is needed).
       final String toolPath = stageTool();
-      final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+      final ProcessResult res = Process.runSync(sdkDart, [
         toolPath,
         '--gen-kernel',
         'never-reached-runtime',
@@ -3125,7 +3116,7 @@ void main(List<String> args) {
     final String toolPath = args.isNotEmpty
         ? Runfiles.create().rlocation(args[0])
         : File.fromUri(Platform.script.resolve('app_jit_snapshot.dart')).path;
-    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+    final ProcessResult res = Process.runSync(sdkDart, [
       toolPath,
       '--gen-kernel',
       'never-reached-runtime',
@@ -3165,7 +3156,7 @@ void main(List<String> args) {
       paths.add(file.path);
     }
     final String toolPath = stageTool();
-    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+    final ProcessResult res = Process.runSync(sdkDart, [
       toolPath,
       '--gen-kernel',
       'never-reached-runtime',
@@ -3195,7 +3186,7 @@ void main(List<String> args) {
         paths.add(file.path);
       }
       final String toolPath = stageTool();
-      final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+      final ProcessResult res = Process.runSync(sdkDart, [
         toolPath,
         '--gen-kernel',
         'never-reached-runtime',
@@ -3237,7 +3228,7 @@ void main(List<String> args) {
     final String toolPath = args.isNotEmpty
         ? Runfiles.create().rlocation(args[0])
         : File.fromUri(Platform.script.resolve('app_jit_snapshot.dart')).path;
-    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+    final ProcessResult res = Process.runSync(sdkDart, [
       toolPath,
       '--gen-kernel',
       'never-reached-runtime',
@@ -3282,7 +3273,7 @@ void main(List<String> args) {
       final String toolPath = args.isNotEmpty
           ? Runfiles.create().rlocation(args[0])
           : File.fromUri(Platform.script.resolve('app_jit_snapshot.dart')).path;
-      final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+      final ProcessResult res = Process.runSync(sdkDart, [
         toolPath,
         '--gen-kernel',
         'never-reached-runtime',
@@ -3309,7 +3300,7 @@ void main(List<String> args) {
       final String toolPath = args.isNotEmpty
           ? Runfiles.create().rlocation(args[0])
           : File.fromUri(Platform.script.resolve('app_jit_snapshot.dart')).path;
-      final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+      final ProcessResult res = Process.runSync(sdkDart, [
         toolPath,
         '--gen-kernel',
         'never-reached-runtime',
@@ -3334,7 +3325,7 @@ void main(List<String> args) {
     final String toolPath = args.isNotEmpty
         ? Runfiles.create().rlocation(args[0])
         : File.fromUri(Platform.script.resolve('app_jit_snapshot.dart')).path;
-    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+    final ProcessResult res = Process.runSync(sdkDart, [
       toolPath,
       '--gen-kernel',
       'never-reached-runtime',
@@ -3361,7 +3352,7 @@ void main(List<String> args) {
     final String toolPath = args.isNotEmpty
         ? Runfiles.create().rlocation(args[0])
         : File.fromUri(Platform.script.resolve('app_jit_snapshot.dart')).path;
-    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+    final ProcessResult res = Process.runSync(sdkDart, [
       toolPath,
       '--gen-kernel',
       'never-reached-runtime',
@@ -3372,7 +3363,7 @@ void main(List<String> args) {
   });
 
   test('--gen-kernel with comma define and pristine snapshot fails loudly', () {
-    final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+    final Directory sdkDir = File(sdkDart).parent.parent;
     final exeSuffix = Platform.isWindows ? '.exe' : '';
     final dartaotruntime = '${sdkDir.path}/bin/dartaotruntime$exeSuffix';
     final genKernel =
@@ -3392,7 +3383,7 @@ void main(List<String> args) {
     // The wrapper fails before running gen_kernel (which is never reached),
     // so the pristine snapshot is enough to prove the fail-closed check.
     final String toolPath = stageTool();
-    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+    final ProcessResult res = Process.runSync(sdkDart, [
       toolPath,
       '--gen-kernel',
       dartaotruntime,
@@ -3420,7 +3411,7 @@ void main(List<String> args) {
   Set<String> genKernelLeftovers({
     void Function(Directory runTmp)? whileRunning,
   }) {
-    final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+    final Directory sdkDir = File(sdkDart).parent.parent;
     final exe = Platform.isWindows ? '.exe' : '';
     final String genKernel = patchSnapshot(
       '${sdkDir.path}/bin/snapshots/gen_kernel_aot.dart.snapshot',
@@ -3450,7 +3441,7 @@ void main(List<String> args) {
     final outDill = File('${tmp.path}/plant_out.dill');
     whileRunning?.call(runTmp);
     final ProcessResult res = Process.runSync(
-      Platform.resolvedExecutable,
+      sdkDart,
       [
         stageTool(),
         '--gen-kernel',
@@ -3522,7 +3513,7 @@ void main(List<String> args) {
   });
 
   test('--aot leaves scratch TMPDIR empty', () {
-    final Directory sdkDir = File(Platform.resolvedExecutable).parent.parent;
+    final Directory sdkDir = File(sdkDart).parent.parent;
     final dartBin = '${sdkDir.path}/bin/dart';
     final dartaotruntime = '${sdkDir.path}/bin/dartaotruntime';
     final genKernel =
@@ -3551,7 +3542,7 @@ void main(List<String> args) {
     final home = Directory('${tmp.path}/aot-home')..createSync();
     final outExe = File('${tmp.path}/aot-scratch-out/tool');
     final String toolPath = stageTool();
-    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+    final ProcessResult res = Process.runSync(sdkDart, [
       toolPath,
       '--aot',
       '--dart=$dartBin',
@@ -3585,7 +3576,7 @@ void main(List<String> args) {
     // End to end: the wrapper fails before running gen_kernel (which is never
     // reached, so no SDK snapshot is needed).
     final String toolPath = stageTool();
-    final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+    final ProcessResult res = Process.runSync(sdkDart, [
       toolPath,
       '--gen-kernel',
       'never-reached-runtime',
@@ -3623,7 +3614,7 @@ void main(List<String> args) {
       // End to end: the wrapper fails before running gen_kernel (which is
       // never reached, so no SDK snapshot is needed).
       final String toolPath = stageTool();
-      final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+      final ProcessResult res = Process.runSync(sdkDart, [
         toolPath,
         '--gen-kernel',
         'never-reached-runtime',
@@ -4105,7 +4096,7 @@ void main(List<String> args) {
       final outDill = File('${ws.path}/out.dill');
 
       final String toolPath = stageTool();
-      final ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
+      final ProcessResult res = Process.runSync(sdkDart, [
         toolPath,
         '--gen-kernel',
         runtime.path,

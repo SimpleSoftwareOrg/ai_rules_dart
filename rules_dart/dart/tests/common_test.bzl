@@ -10,6 +10,7 @@ load(
     "hook_errors",
     "jit_train_key",
     "kernel_sdk_mismatch_error",
+    "quiet_vm_runner",
     "relative_path",
     "resolve_package_roots",
     "writable_home_env",
@@ -428,6 +429,36 @@ def _jit_train_key_sensitive_test_impl(ctx):
     asserts.true(env, jit_train_key("") != jit_train_key("pkg/app.jit"))
     return unittest.end(env)
 
+def _quiet_vm_runner_uses_quiet_vm_test_impl(ctx):
+    env = unittest.begin(ctx)
+    quiet_files = depset(["quiet_file"])
+    runner, files = quiet_vm_runner(struct(
+        dart = "sdk_dart",
+        quiet_vm = struct(dartvm = "quiet_dartvm", files = quiet_files),
+    ))
+    asserts.equals(env, "quiet_dartvm", runner)
+    asserts.equals(env, ["quiet_file"], files.to_list())
+    return unittest.end(env)
+
+def _quiet_vm_runner_none_falls_back_test_impl(ctx):
+    env = unittest.begin(ctx)
+    runtime_files = depset(["runtime_file"])
+    runner, files = quiet_vm_runner(struct(
+        dart = "sdk_dart",
+        runtime_files = runtime_files,
+        quiet_vm = None,
+    ))
+    asserts.equals(env, "sdk_dart", runner)
+    asserts.equals(env, ["runtime_file"], files.to_list())
+    return unittest.end(env)
+
+def _quiet_vm_runner_omitted_field_falls_back_test_impl(ctx):
+    env = unittest.begin(ctx)
+    runner, files = quiet_vm_runner(struct(dart = "sdk_dart"))
+    asserts.equals(env, "sdk_dart", runner)
+    asserts.equals(env, [], files.to_list())
+    return unittest.end(env)
+
 _t0_test = unittest.make(_empty_packages_test_impl)
 _t1_test = unittest.make(_single_package_test_impl)
 _t2_test = unittest.make(_multiple_packages_test_impl)
@@ -459,6 +490,9 @@ _t42_test = unittest.make(_cross_target_error_test_impl)
 _t44_test = unittest.make(_jit_train_key_shape_test_impl)
 _t45_test = unittest.make(_jit_train_key_deterministic_test_impl)
 _t46_test = unittest.make(_jit_train_key_sensitive_test_impl)
+_t47_test = unittest.make(_quiet_vm_runner_uses_quiet_vm_test_impl)
+_t48_test = unittest.make(_quiet_vm_runner_none_falls_back_test_impl)
+_t49_test = unittest.make(_quiet_vm_runner_omitted_field_falls_back_test_impl)
 
 def common_test_suite(name):
     small_unittest_suite(
@@ -494,4 +528,7 @@ def common_test_suite(name):
         _t44_test,
         _t45_test,
         _t46_test,
+        _t47_test,
+        _t48_test,
+        _t49_test,
     )

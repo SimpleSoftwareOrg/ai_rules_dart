@@ -102,8 +102,10 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
     File('${embedder.path}/ui.dart').writeAsStringSync(text);
     final yaml = File('${embedder.path}/_embedder.yaml')
       ..writeAsStringSync('embedded_libs:\n  "dart:ui": "ui.dart"\n');
+    final sdkDir = File(_runfile('DART_SDK_DART')).parent.parent.path;
     final result = Process.runSync(_runner, [
       ...['--emit-sdk-summary', to.path],
+      ...['--sdk', sdkDir],
       ...['--embedder', 'ui', '--embedder-yaml', yaml.path],
     ], workingDirectory: root.path);
     if (result.exitCode != 0) throw StateError('${result.stderr}');
@@ -120,6 +122,9 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
   String _runfile(String variable) => _runfilesOf(variable).single;
 
   String get _runner => _runfile(runnerEnv);
+
+  /// The path to the runner launcher executable under runfiles.
+  String get runnerExecutable => _runner;
 
   late final List<String> _extraInputFiles = [
     for (final envVar in inputPackages) ..._runfilesOf(envVar),

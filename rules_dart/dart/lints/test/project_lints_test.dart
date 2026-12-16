@@ -11,12 +11,8 @@ import 'package:analyzer/dart/analysis/session.dart';
 import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/src/lint/registry.dart';
 import 'package:rules_dart_project_lints/rules_dart_project_lints.dart';
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
-
-/// The executing SDK's root, normalized for `AnalysisContextCollection`.
-final String _sdkPath = _normAbs(
-  File(Platform.resolvedExecutable).parent.parent.path,
-);
 
 /// Normalizes [rawPath] as an absolute host path.
 String _normAbs(String rawPath) => PhysicalResourceProvider.INSTANCE.pathContext
@@ -198,7 +194,10 @@ String _stageFixtures(Directory tempRoot) {
 
 typedef _CodesLookup = Future<List<String>> Function(String relative);
 
-void main() {
+void main(List<String> args) {
+  final String sdkPath = _normAbs(
+    File(Runfiles.create().rlocation(args.single)).parent.parent.path,
+  );
   late Directory tempRoot;
   late String rootPath;
   late AnalysisContextCollection collection;
@@ -210,7 +209,7 @@ void main() {
     collection = AnalysisContextCollection(
       includedPaths: [rootPath],
       resourceProvider: PhysicalResourceProvider.INSTANCE,
-      sdkPath: _sdkPath,
+      sdkPath: sdkPath,
     );
   });
 

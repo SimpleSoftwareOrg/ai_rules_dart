@@ -22,7 +22,7 @@ void main(List<String> args) {
   final rf = Runfiles.create();
   final String runner = rf.rlocation(args[0]);
   final String dartBin = rf.rlocation(args[1]);
-  final String sdkDir = File(Platform.resolvedExecutable).parent.parent.path;
+  final String sdkDir = File(dartBin).parent.parent.path;
   late Directory tmp;
   late String sdkSummary;
 

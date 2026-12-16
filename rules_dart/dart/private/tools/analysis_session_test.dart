@@ -23,6 +23,7 @@ import 'package:analyzer/src/fine/manifest_id.dart'
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 import 'package:rules_dart_worker/worker_protocol.dart';
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import 'analysis_cache.dart';
@@ -32,7 +33,7 @@ import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
 import 'summary_offsets.dart';
 
-final Directory _sdkDir = File(Platform.resolvedExecutable).parent.parent;
+late final Directory _sdkDir;
 
 /// One request's result.
 typedef _Run = ({int code, String printed, Uint8List? stamp, String timing});
@@ -48,7 +49,8 @@ typedef _Ask = Future<_Run> Function({
   Map<String, String> files,
 });
 
-void main() {
+void main(List<String> args) {
+  _sdkDir = File(Runfiles.create().rlocation(args.single)).parent.parent;
   late Directory tmp;
   late File sdkSummary;
 

@@ -123,6 +123,26 @@ def _kernel_launcher_binary_test_impl(ctx):
         target[RunEnvironmentInfo].environment.get("RULES_DART_KERNEL_CONFIG", "").endswith("/%s.kernel_launcher.json" % target.label.name),
         "RunEnvironmentInfo sets RULES_DART_KERNEL_CONFIG",
     )
+    runfiles = target[DefaultInfo].default_runfiles.files.to_list()
+    basenames = [f.basename for f in runfiles]
+    asserts.true(
+        env,
+        any([
+            f.short_path.endswith("_quiet_vm/bin/dartvm") or f.short_path.endswith("_quiet_vm/bin/dartvm.exe")
+            for f in runfiles
+        ]),
+        "kernel launcher runfiles stage quiet_vm dartvm",
+    )
+    asserts.false(
+        env,
+        "dart_runtime_service_vm.dart.snapshot" in basenames,
+        "kernel launcher runfiles omit dart_runtime_service_vm.dart.snapshot",
+    )
+    asserts.false(
+        env,
+        "dart" in basenames or "dart.exe" in basenames,
+        "kernel launcher runfiles omit full SDK dart wrapper",
+    )
     return analysistest.end(env)
 
 _kernel_launcher_binary_test = analysistest.make(_kernel_launcher_binary_test_impl)
@@ -150,6 +170,27 @@ def _snapshot_launcher_binary_test_impl(ctx):
         "the snapshot output group exposes the raw snapshot",
     )
     asserts.equals(env, ctx.attr.expected_mode, target[DartCompileInfo].compile_mode)
+    if ctx.attr.expected_mode == "jit-snapshot":
+        runfiles = target[DefaultInfo].default_runfiles.files.to_list()
+        basenames = [f.basename for f in runfiles]
+        asserts.true(
+            env,
+            any([
+                f.short_path.endswith("_quiet_vm/bin/dartvm") or f.short_path.endswith("_quiet_vm/bin/dartvm.exe")
+                for f in runfiles
+            ]),
+            "jit-snapshot launcher runfiles stage quiet_vm dartvm",
+        )
+        asserts.false(
+            env,
+            "dart_runtime_service_vm.dart.snapshot" in basenames,
+            "jit-snapshot launcher runfiles omit dart_runtime_service_vm.dart.snapshot",
+        )
+        asserts.false(
+            env,
+            "dart" in basenames or "dart.exe" in basenames,
+            "jit-snapshot launcher runfiles omit full SDK dart wrapper",
+        )
     return analysistest.end(env)
 
 _snapshot_launcher_binary_test = analysistest.make(
@@ -159,6 +200,39 @@ _snapshot_launcher_binary_test = analysistest.make(
         "expected_mode": attr.string(mandatory = True),
     },
 )
+
+def _dart_test_quiet_vm_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    dart_env = target[RunEnvironmentInfo].environment.get("RULES_DART_DART", "")
+    asserts.true(
+        env,
+        dart_env.endswith("_quiet_vm/bin/dartvm") or dart_env.endswith("_quiet_vm/bin/dartvm.exe"),
+        "RULES_DART_DART points to quiet_vm dartvm, got %s" % dart_env,
+    )
+    runfiles = target[DefaultInfo].default_runfiles.files.to_list()
+    basenames = [f.basename for f in runfiles]
+    asserts.true(
+        env,
+        any([
+            f.short_path.endswith("_quiet_vm/bin/dartvm") or f.short_path.endswith("_quiet_vm/bin/dartvm.exe")
+            for f in runfiles
+        ]),
+        "dart_test runfiles stage quiet_vm dartvm",
+    )
+    asserts.false(
+        env,
+        "dart_runtime_service_vm.dart.snapshot" in basenames,
+        "dart_test runfiles omit dart_runtime_service_vm.dart.snapshot",
+    )
+    asserts.false(
+        env,
+        "dart" in basenames or "dart.exe" in basenames,
+        "dart_test runfiles omit full SDK dart wrapper",
+    )
+    return analysistest.end(env)
+
+_dart_test_quiet_vm_test = analysistest.make(_dart_test_quiet_vm_test_impl)
 
 def _split_debug_info_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -424,6 +498,11 @@ def dart_binary_test_suite(name):
         expected_kind = "dart_test",
         target_under_test = "//dart/tests/legacy_mixin_fixture:legacy_mixin_test",
     )
+    _dart_test_quiet_vm_test(
+        name = "dart_test_quiet_vm_test",
+        size = "small",
+        target_under_test = "//dart/tests/legacy_mixin_fixture:legacy_mixin_test",
+    )
     dart_binary(
         name = "kernel_launcher_fixture",
         compile_mode = "kernel",
@@ -553,6 +632,7 @@ def dart_binary_test_suite(name):
             ":dart_binary_modular_kernel_rule_kind_test",
             ":dart_binary_whole_kernel_rule_kind_test",
             ":dart_test_rule_kind_test",
+            ":dart_test_quiet_vm_test",
             ":dart_binary_kernel_launcher_test",
             ":dart_binary_aot_launcher_test",
             ":dart_binary_jit_launcher_test",

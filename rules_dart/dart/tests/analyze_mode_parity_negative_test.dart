@@ -219,12 +219,12 @@ final class _Tool {
     final runfiles = Runfiles.create();
     tool = runfiles.rlocation(args[0]);
     sdkSummary = runfiles.rlocation(args[1]);
+    sdkRoot = p.dirname(p.dirname(runfiles.rlocation(args[2])));
   }
 
   late final String tool;
   late final String sdkSummary;
-
-  final String sdkRoot = p.dirname(p.dirname(Platform.resolvedExecutable));
+  late final String sdkRoot;
 
   ProcessResult _run(List<String> args) => Process.runSync(
     // `analyzer_summary` is an AOT snapshot: `dart` refuses to run it.

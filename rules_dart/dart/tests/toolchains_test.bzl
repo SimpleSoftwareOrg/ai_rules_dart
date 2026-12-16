@@ -285,6 +285,14 @@ _EXPECTED_RUNTIME_FILES = [
     "vm_platform_strong.dill",
 ]
 
+_EXPECTED_QUIET_VM_FILES = [
+    "dartvm",
+    "kernel-service.dart.snapshot",
+    "libraries.json",
+    "version",
+    "vm_platform_strong.dill",
+]
+
 _EXPECTED_ANALYZE_FILES = [
     "analysis_server.dart.snapshot",
     "core.dart",
@@ -307,6 +315,13 @@ def _assert_sdk_subsets(env, sdk_info):
     asserts.equals(env, _EXPECTED_COMPILE_FILES, _basenames(sdk_info.compile_files))
     asserts.equals(env, _EXPECTED_RUNTIME_FILES, _basenames(sdk_info.runtime_files))
     asserts.equals(env, _EXPECTED_ANALYZE_FILES, _basenames(sdk_info.analyze_files))
+    asserts.true(env, sdk_info.quiet_vm != None, "expected quiet_vm when dartvm is present")
+    asserts.true(
+        env,
+        sdk_info.quiet_vm.dartvm.short_path.endswith("_quiet_vm/bin/dartvm"),
+        "unexpected quiet_vm.dartvm path: %s" % sdk_info.quiet_vm.dartvm.short_path,
+    )
+    asserts.equals(env, _EXPECTED_QUIET_VM_FILES, _basenames(sdk_info.quiet_vm.files))
 
 def _sdk_toolchain_macro_native_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -317,6 +332,10 @@ def _sdk_toolchain_macro_native_test_impl(ctx):
     asserts.equals(env, "", sdk_info.target_arch)
     asserts.equals(env, None, sdk_info.cross_gen_snapshot)
     asserts.equals(env, None, sdk_info.cross_dartaotruntime)
+    quiet_vm_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartQuietVm"]
+    asserts.equals(env, 1, len(quiet_vm_actions), "expected one DartQuietVm action")
+    quiet_vm_out_names = sorted([f.basename for f in quiet_vm_actions[0].outputs.to_list()])
+    asserts.equals(env, ["dartvm"], quiet_vm_out_names)
     return analysistest.end(env)
 
 def _sdk_toolchain_macro_cross_test_impl(ctx):
@@ -342,6 +361,7 @@ def _sdk_toolchain_macro_dict_cross_test_impl(ctx):
     asserts.equals(env, "riscv64", sdk_info.target_arch)
     asserts.equals(env, ["dart", "extra.txt", "version"], _basenames(sdk_info.tool_files))
     asserts.equals(env, ["dart", "version"], _basenames(sdk_info.compile_files))
+    asserts.equals(env, None, sdk_info.quiet_vm)
     return analysistest.end(env)
 
 sdk_toolchain_macro_native_test = analysistest.make(_sdk_toolchain_macro_native_test_impl)

@@ -103,25 +103,26 @@ def _embedder_yaml(f):
     return None
 
 def _summary_impl(ctx):
+    sdk_info = ctx.toolchains["//dart:exec_tools_toolchain_type"].dart_sdk_info
     out = ctx.actions.declare_file(ctx.label.name + ".sum")
     args = ctx.actions.args()
     args.add("--emit-sdk-summary", out)
-    inputs = []
+    args.add("--sdk", paths.dirname(paths.dirname(sdk_info.dart.path)))
+    input_sets = [sdk_info.analyze_files]
     flutter = False
     if ctx.attr.embedder:
         info = ctx.attr.embedder[DartInfo]
         args.add("--embedder", str(ctx.attr.embedder.label))
         args.add_all(info.transitive_resources, map_each = _embedder_yaml, before_each = "--embedder-yaml")
-        inputs = depset(transitive = [info.transitive_srcs, info.transitive_resources])
+        input_sets.extend([info.transitive_srcs, info.transitive_resources])
         flutter = True
     ctx.actions.run(
         executable = ctx.executable.runner,
         arguments = [args],
-        inputs = inputs,
+        inputs = depset(transitive = input_sets),
         outputs = [out],
         mnemonic = "DartBuildRunnerSdkSummary",
-        # The executable is an exec-configured attribute, not a toolchain.
-        toolchain = None,
+        toolchain = "//dart:exec_tools_toolchain_type",
         progress_message = "Summarising the SDK for build_runner %{label}",
     )
     return [
@@ -138,6 +139,7 @@ def _summary_impl(ctx):
 build_runner_sdk_summary = rule(
     implementation = _summary_impl,
     cfg = tool_reset,
+    toolchains = ["//dart:exec_tools_toolchain_type"],
     doc = """The SDK summary `build_runner`'s analyzer reads, made once with the runner's own analyzer.
 
 The hub makes the plain Dart one (`@<hub>//build_runner:sdk_summary`). A package that

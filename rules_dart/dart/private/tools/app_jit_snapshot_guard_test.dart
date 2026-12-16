@@ -125,9 +125,11 @@ void main(List<String> args) {
   test(
     'the AOT wrapper compiles the same bytes as the tool run from source',
     () {
-      final Directory sdk = File(Platform.resolvedExecutable).parent.parent;
+      final runfiles = Runfiles.create();
+      final String dartBin = runfiles.rlocation(args[1]);
+      final Directory sdk = File(dartBin).parent.parent;
       final dartaotruntime = '${sdk.path}/bin/dartaotruntime';
-      final String wrapper = Runfiles.create().rlocation(args.first);
+      final String wrapper = runfiles.rlocation(args.first);
       final File main = write('main.dart', 'void main() => print(1 + 2);\n');
       write('package_config.json', '{"configVersion": 2, "packages": []}\n');
       List<String> genKernel(String out) => [
@@ -160,7 +162,7 @@ void main(List<String> args) {
       // the same path: the first is kept aside before the second runs.
       final compile = [
         '--aot',
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$dartBin',
         '--mode=aot-snapshot',
         '--verbosity=error',
         '-o',

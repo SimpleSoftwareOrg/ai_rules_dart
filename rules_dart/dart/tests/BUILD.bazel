@@ -448,6 +448,7 @@ dart_test(
         "$(rlocationpath //dart/private/tools:kernel_link_reference)",
         "$(rlocationpath //dart/private:analyzer_sdk_summary)",
         "$(rlocationpath //dart/private/tools:module_compiler_tools)",
+        "$(rlocationpath @dart_toolchains//sdk/default:dart)",
     ],
     data = [
         "//dart/private:analyzer_sdk_summary",
@@ -457,6 +458,7 @@ dart_test(
         "//dart/private/tools:kernel_link_reference",
         "//dart/private/tools:module_compiler_tools",
         "@dart_toolchains//sdk/default:compile_files",
+        "@dart_toolchains//sdk/default:dart",
     ],
     main = "aot_tools_parity_test.dart",
     deps = [
@@ -528,4 +530,38 @@ layering_refused_bad_test(
 test_suite(
     name = "import_check_export_test",
     tests = ["//dart/tests/import_check_export:import_check_export_test"],
+)
+
+dart_binary(
+    name = "quiet_vm_kernel_probe",
+    compile_mode = "kernel",
+    launcher = True,
+    main = "quiet_vm_probe.dart",
+    tags = ["manual"],
+)
+
+dart_binary(
+    name = "quiet_vm_jit_probe",
+    compile_mode = "jit-snapshot",
+    main = "quiet_vm_probe.dart",
+    tags = ["manual"],
+)
+
+dart_test(
+    name = "quiet_vm_runtime_test",
+    size = "small",
+    args = [
+        "$(rlocationpath :quiet_vm_kernel_probe)",
+        "$(rlocationpath :quiet_vm_jit_probe)",
+    ],
+    data = [
+        ":quiet_vm_jit_probe",
+        ":quiet_vm_kernel_probe",
+    ],
+    main = "quiet_vm_runtime_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:test",
+    ],
 )

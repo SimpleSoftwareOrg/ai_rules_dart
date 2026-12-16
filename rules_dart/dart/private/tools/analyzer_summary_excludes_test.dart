@@ -18,7 +18,7 @@ import 'project_layout.dart' show LayoutManifest, layOutProject;
 /// that changes the rule (see `analyzed_files.dart`) fails these tests.
 void main(List<String> args) {
   final String dart = Runfiles.create().rlocation(args.single);
-  final String sdk = File(Platform.resolvedExecutable).parent.parent.path;
+  final String sdk = File(dart).parent.parent.path;
   late Directory tmp;
   late String sdkSummary;
   late String depSummary;

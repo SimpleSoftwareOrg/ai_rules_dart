@@ -34,7 +34,9 @@ void _verifyAotTarget({
 void main() {
   if (Platform.isWindows) return;
   final runfiles = Runfiles.create();
-  final String sdkBin = File(Platform.resolvedExecutable).parent.path;
+  final String sdkBin = File(
+    runfiles.rlocation(Platform.environment['DART_SDK_DART']!),
+  ).parent.path;
   final dartaotruntime = '$sdkBin/dartaotruntime';
 
   for (final envKey in [

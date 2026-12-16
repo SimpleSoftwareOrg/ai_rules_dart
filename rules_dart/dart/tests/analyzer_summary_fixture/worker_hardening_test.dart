@@ -133,7 +133,8 @@ void main(List<String> args) {
   final String analyzeRunnerDill = r.rlocation(args[3]);
   final String fixRunnerDill = r.rlocation(args[4]);
   final String webCompileRunnerDill = r.rlocation(args[5]);
-  final String sdkRoot = File(Platform.resolvedExecutable).parent.parent.path;
+  final String dartBin = r.rlocation(args[6]);
+  final String sdkRoot = File(dartBin).parent.parent.path;
   // `analyzer_summary` is an AOT snapshot: `dart` refuses to run it.
   final aotRuntime =
       '$sdkRoot/bin/dartaotruntime${Platform.isWindows ? '.exe' : ''}';
@@ -527,7 +528,7 @@ void main(List<String> args) {
     res = Process.runSync(Platform.resolvedExecutable, [
       analyzeRunnerDill,
       '--dart',
-      Platform.resolvedExecutable,
+      dartBin,
       '--project',
       projDir.path,
       '--stamp',
@@ -775,7 +776,7 @@ void main(List<String> args) {
     ProcessResult res = Process.runSync(Platform.resolvedExecutable, [
       analyzeRunnerDill,
       '--dart',
-      Platform.resolvedExecutable,
+      dartBin,
       '--project',
       projDir.path,
       '--stamp',
@@ -797,7 +798,7 @@ void main(List<String> args) {
     res = Process.runSync(Platform.resolvedExecutable, [
       analyzeRunnerDill,
       '--dart',
-      Platform.resolvedExecutable,
+      dartBin,
       '--project',
       projDir.path,
       '--stamp',
@@ -846,7 +847,7 @@ void main(List<String> args) {
     res = Process.runSync(Platform.resolvedExecutable, [
       formatRunnerDill,
       '--dart',
-      Platform.resolvedExecutable,
+      dartBin,
       '--project',
       projDir.path,
       '--manifest',
@@ -872,7 +873,7 @@ void main(List<String> args) {
     res = Process.runSync(Platform.resolvedExecutable, [
       fixRunnerDill,
       '--dart',
-      Platform.resolvedExecutable,
+      dartBin,
       '--project',
       projDir.path,
       '--scratch',
@@ -983,7 +984,7 @@ void main(List<String> args) {
       [
         analyzeRunnerDill,
         '--dart',
-        Platform.resolvedExecutable,
+        dartBin,
         '--project',
         localLProj.path,
         '--stamp',
@@ -1003,7 +1004,7 @@ void main(List<String> args) {
       [
         analyzeRunnerDill,
         '--dart',
-        Platform.resolvedExecutable,
+        dartBin,
         '--project',
         sandboxLProj.path,
         '--stamp',
@@ -1084,7 +1085,7 @@ void main(List<String> args) {
       [
         analyzeRunnerDill,
         '--dart',
-        Platform.resolvedExecutable,
+        dartBin,
         '--project',
         localTProj.path,
         '--stamp',
@@ -1104,7 +1105,7 @@ void main(List<String> args) {
       [
         analyzeRunnerDill,
         '--dart',
-        Platform.resolvedExecutable,
+        dartBin,
         '--project',
         sandboxTProj.path,
         '--stamp',
@@ -1228,7 +1229,7 @@ void main(List<String> args) {
       Platform.resolvedExecutable,
       [
         webCompileRunnerDill,
-        '--dart=${Platform.resolvedExecutable}',
+        '--dart=$dartBin',
         '--project=web_app.proj',
         'compile',
         'js',
