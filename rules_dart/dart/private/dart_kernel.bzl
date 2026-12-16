@@ -159,6 +159,19 @@ MODULAR_KERNEL_TOOLCHAINS = [
     config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
 ]
 
+_COPY_TOOLCHAIN_TYPE = Label("//dart:copy_toolchain_type")
+
+# The toolchain `publish_outline` copies with: the `copy_tree` tool, run by the
+# exec SDK's VM, so the copy needs no shell and runs in any sandbox, the strict
+# hermetic Linux one with no /bin included. `dart_library` and
+# `dart_kernel_module_aspect` declare it; `dart_binary` cannot, because
+# `copy_tree` is itself a `dart_binary` and resolving it would be a cycle (it
+# names no `dart_library`, so neither of those two is in its build). Optional,
+# like `MODULAR_KERNEL_TOOLCHAINS`.
+OUTLINE_PUBLISH_TOOLCHAINS = [
+    config_common.toolchain_type(_COPY_TOOLCHAIN_TYPE, mandatory = False),
+]
+
 def multi_root_uri(short_path, scheme = STABLE_SCHEME):
     """The multi-root URI for a path, or for a package root.
 
@@ -947,25 +960,73 @@ def publish_outline(ctx, raw, published):
     bytes are equal, so the published directory keeps its value and the
     dependants are not evaluated. The closure stays declared in full.
 
+    The copy runs sandboxed. `copy_tree` (`OUTLINE_PUBLISH_TOOLCHAINS`) writes
+    each file of the raw directory at the same relative path, reading through
+    the symlinks a sandbox stages inputs as, so the published outline holds
+    regular files with the raw outline's bytes, as `cp -RL raw/. published/`
+    gives. It needs no shell, so the strict hermetic Linux sandbox, which mounts
+    no /bin, runs it too. A context that does not declare the toolchain (a rule
+    set's own rule calling `library_kernel_info` with only
+    `MODULAR_KERNEL_TOOLCHAINS`) copies with that `cp -RL` in a shell instead.
+    No remote execution either way; the remote cache still serves the result.
+
     Args:
-      ctx: The rule context.
+      ctx: The rule or aspect context.
       raw: The directory File the module compile writes its outline to.
       published: The directory File to copy it to, which dependants name as
         `--input-kmod` and `DartKernelInfo.koutline` reports.
     """
-    ctx.actions.run_shell(
-        inputs = [raw],
+    progress_message = "Publishing Dart outline %s" % published.short_path
+    copy_tc = ctx.toolchains[_COPY_TOOLCHAIN_TYPE] if _COPY_TOOLCHAIN_TYPE in ctx.toolchains else None
+    if copy_tc == None:
+        ctx.actions.run_shell(
+            inputs = [raw],
+            outputs = [published],
+            command = 'cp -RL "$1"/. "$2"/',
+            arguments = [raw.path, published.path],
+            mnemonic = "DartOutlineStable",
+            toolchain = None,
+            progress_message = progress_message,
+            execution_requirements = {"no-remote-exec": "1"},
+        )
+        return
+
+    # `copy_tree`'s request: the output directory, then one `--file` record per
+    # file of the raw directory, staged at its path inside that directory.
+    args = ctx.actions.args()
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    args.add(published.path)
+    args.add_all([raw], map_each = outline_copy_record, expand_directories = True)
+    ctx.actions.run(
+        executable = copy_tc.dart,
+        arguments = [copy_tc.copy_tree.path, args],
+        inputs = depset(direct = [copy_tc.copy_tree, raw], transitive = [copy_tc.runtime_files]),
         outputs = [published],
-        command = 'cp -RL "$1"/. "$2"/',
-        arguments = [raw.path, published.path],
         mnemonic = "DartOutlineStable",
-        toolchain = None,
-        progress_message = "Publishing Dart outline %s" % published.short_path,
-        # -L dereferences sandbox input symlinks so published outlines hold
-        # regular files; no remote execution, and the remote cache still serves
-        # the result.
+        progress_message = progress_message,
+        toolchain = _COPY_TOOLCHAIN_TYPE,
         execution_requirements = {"no-remote-exec": "1"},
     )
+
+def outline_copy_record(f):
+    """The `copy_tree` `--file` record that stages one file of a raw outline.
+
+    The record's repository is the main one (`""`), which `copy_tree` always
+    includes, and its repository path is the file's path inside the outline
+    directory, so the file lands at that path in the published one.
+
+    Args:
+      f: A file of the raw outline directory, as `expand_directories` gives it.
+        Analysis-time inspection (`Action.argv`, `aquery`) expands no directory
+        and passes the directory itself, which yields no record.
+
+    Returns:
+      The record's values, which Args flattens into the params file.
+    """
+    if f.is_directory:
+        return []
+    return ["--file", f.path, f.short_path, "", f.tree_relative_path]
 
 def dep_library_digests(dep_kernels):
     """The `DartKernelInfo.library_digests` of each of `dep_kernels` that has them.
@@ -2149,6 +2210,6 @@ dart_kernel_module_aspect = aspect(
         ),
         "link_modules": attr.bool(default = True, doc = "The `dart_binary`'s `link_modules`; `True` only because Bazel refuses a `False` default for a parameter the rule lacks."),
     },
-    toolchains = MODULAR_KERNEL_TOOLCHAINS,
+    toolchains = MODULAR_KERNEL_TOOLCHAINS + OUTLINE_PUBLISH_TOOLCHAINS,
     doc = "Compiles each `dart_library` in a modular executable's or test's closure to a `.kmod` directory.",
 )
