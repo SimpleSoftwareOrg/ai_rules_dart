@@ -162,6 +162,9 @@ cd e2e/windows_example && bazel test //...  # Windows-only (target_compatible_wi
 # A slow or loaded machine may need longer than the default 300 s to boot the emulator; each boot
 # prints its time ("Android emulator booted in N s") and a timeout names the stage it stopped in:
 #   bazel test //... --test_env=FLUTTER_INTEGRATION_TEST_ANDROID_BOOT_TIMEOUT=300
+# Multi-test runs can opt into a host-local AVD snapshot (built once per host without caching,
+# automatically falling back to cold boot if the snapshot refuses to load):
+#   bazel test //... --@rules_flutter//flutter:android_emulator_snapshot
 ```
 
 **Platform notes:**

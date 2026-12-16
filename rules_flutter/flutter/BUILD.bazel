@@ -53,6 +53,26 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Saves a booted AVD snapshot once per host build and boots Android
+# `flutter_integration_test` and `flutter_drive_test` emulators from a private
+# writable copy of it instead of cold-booting every test. The snapshot action
+# runs unsandboxed and uncached (`no-cache`, `no-remote`, `no-sandbox`,
+# `local`) because a saved VM snapshot is tied to the host CPU and `/dev/kvm`.
+# If a restored snapshot fails to boot, the launcher falls back to cold boot:
+#
+#   bazel test //... --@rules_flutter//flutter:android_emulator_snapshot
+bool_flag(
+    name = "android_emulator_snapshot",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "android_emulator_snapshot_on",
+    flag_values = {":android_emulator_snapshot": "true"},
+    visibility = ["//visibility:public"],
+)
+
 # The version of the app: `flutter build --build-name` and `--build-number`.
 # Set, each wins over the application's `build_name` and `build_number` and
 # over the pubspec's `version`. Today they reach `FlutterApplicationInfo.version_file`,

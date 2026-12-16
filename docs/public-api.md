@@ -1710,6 +1710,8 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:material_icons_toolchain_type` (alias)
 - `@rules_flutter//flutter:font_subset_toolchain_type` (alias)
 - `@rules_flutter//flutter:profile` (bool_flag)
+- `@rules_flutter//flutter:android_emulator_snapshot` (bool_flag)
+- `@rules_flutter//flutter:android_emulator_snapshot_on` (config_setting)
 - `@rules_flutter//flutter:build_name` (string_flag)
 - `@rules_flutter//flutter:build_number` (string_flag)
 - `@rules_flutter//flutter:desktop_beta_notice` (bool_flag)
