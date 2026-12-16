@@ -11,7 +11,7 @@ import 'dart:io';
 Future<void> main(List<String> args) async {
   try {
     if (args.isNotEmpty && args.first == 'compile') {
-      _runWebCompile(args.sublist(1));
+      _runWebCompile(expandDefineFiles(args.sublist(1)));
     } else {
       stderr.writeln('Usage: web_template compile wasm|js <args>');
       exitCode = 64;
@@ -24,6 +24,31 @@ Future<void> main(List<String> args) async {
   // lets the VM drain them first.
   await stdout.flush();
   await stderr.flush();
+}
+
+/// [args] with each `--define-file=<path>` replaced, in place, by the `-D`
+/// arguments of the file's `-DKEY=VALUE` lines (the app's version defines),
+/// so a later `-D` of the same key wins, as with the kernel compiles.
+List<String> expandDefineFiles(List<String> args) {
+  const flag = '--define-file=';
+  final expanded = <String>[];
+  for (final arg in args) {
+    if (!arg.startsWith(flag)) {
+      expanded.add(arg);
+      continue;
+    }
+    final String path = arg.substring(flag.length);
+    for (final String line in File(path).readAsLinesSync()) {
+      if (line.isEmpty) continue;
+      if (!line.startsWith('-D') || line.indexOf('=') < 3) {
+        throw FormatException(
+          "$path: expected a '-DKEY=VALUE' line, got '$line'.",
+        );
+      }
+      expanded.add(line);
+    }
+  }
+  return expanded;
 }
 
 /// Ends the compile with [code] once `main` has flushed stdout and stderr.

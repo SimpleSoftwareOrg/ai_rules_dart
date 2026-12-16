@@ -333,9 +333,8 @@ def _kernel_module_base_args(ctx, package_config, roots, records, platform, opti
 
     # The defines file first: a `-D` of the same key (the target's own defines, the global flag) wins, as in the
     # whole-program compile. The module compiler takes the defines as a map, so a value keeps its commas.
-    define_file = getattr(options, "define_file", None)
-    if define_file != None:
-        args.add("--define-file", define_file)
+    # Several files are read in order, and a later file's key wins.
+    args.add_all(_define_files(options), before_each = "--define-file")
     args.add_all(options.defines, format_each = "-D%s")
     args.add_all(options.extra_frontend_flags)
     return args
@@ -531,7 +530,8 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         the list names the digest of each library of theirs it did not use).
       options: struct with the compile options: `defines` (the `-D`
         declarations of the compile), `define_file` (optional File of `-D`
-        lines read before `defines`), `droppable` (whether the module may
+        lines read before `defines`), `define_files` (optional list of more
+        such Files, read after `define_file`), `droppable` (whether the module may
         leave out the libraries that do not compile for the target; an entry
         may not), `target` (the front end's target, `"flutter"` by default),
         `platform_dill` (platform kernel override; defaults to the
@@ -595,9 +595,9 @@ def flutter_kernel_module_action(ctx, tools, module, options):
 
     # The compile reads each source where it is, and the module compiler reads
     # only the files the request declares (`--input-source`).
-    direct_inputs = [platform] + [s.file for s in sources if s.file != None] + [
+    direct_inputs = [platform] + [s.file for s in sources if s.file != None] + _define_files(options) + [
         f
-        for f in [getattr(options, "define_file", None), getattr(options, "native_assets", None)]
+        for f in [getattr(options, "native_assets", None)]
         if f != None
     ]
 
@@ -844,6 +844,23 @@ def _toolchain_sdk_defines(ctx):
     toolchain = ctx.toolchains[_FLUTTER_TOOLCHAIN_TYPE] if _FLUTTER_TOOLCHAIN_TYPE in ctx.toolchains else None
     return sdk_dart_defines(toolchain.flutter_sdk_info if toolchain else None)
 
+def _define_files(options):
+    """The defines Files of a module compile's `options`, in the order the compile reads them."""
+    first = getattr(options, "define_file", None)
+    return ([first] if first != None else []) + list(getattr(options, "define_files", []))
+
+def _with_version_defines(env, version_defines):
+    """`env` (`entry_dart_env`) with the app's version defines File (`app_version_outputs`) after its own.
+
+    Args:
+        env: struct(defines, flagfile).
+        version_defines: The File, or None.
+
+    Returns:
+        struct(defines, flagfile, more_flagfiles).
+    """
+    return struct(defines = env.defines, flagfile = env.flagfile, more_flagfiles = [version_defines] if version_defines != None else [])
+
 def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra_defines = [], native_assets = None, sdk_defines = []):
     """The `flutter_kernel_module_action` options of a Flutter-target module compile.
 
@@ -863,6 +880,7 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
     return struct(
         defines = env.defines + extra_defines + sdk_defines,
         define_file = env.flagfile,
+        define_files = getattr(env, "more_flagfiles", []),
         exclude_non_sources = True,
         droppable = droppable,
         target = "flutter",
@@ -1282,7 +1300,8 @@ def _compile_flutter_entry_module(
         entry_name,
         platform_dill,
         frontend_flags = [],
-        native_assets = None):
+        native_assets = None,
+        version_defines = None):
     """Compiles one Flutter entry module against dependency outlines.
 
     Shared by the built-in test/app compiles below and the public custom-kernel
@@ -1294,8 +1313,9 @@ def _compile_flutter_entry_module(
     The entry compiles with the environment its `deps` were configured with (`entry_dart_env`), so it and every
     dependency module see the same defines. A value may hold a comma. `native_assets` is the program's
     native-assets mapping, which the entry embeds as `frontend_server --native-assets` embeds it in a whole program.
+    `version_defines` is an application's version defines File (`app_version_outputs`), read after its own.
     """
-    env = entry_dart_env(ctx)
+    env = _with_version_defines(entry_dart_env(ctx), version_defines)
     dep_outline_closure = depset(
         order = "postorder",
         transitive = [k.transitive_koutlines for k in dep_kernels],
@@ -1487,7 +1507,8 @@ def compile_flutter_modular_test_kernel(
         lib_root,
         packages,
         output,
-        native_assets = None):
+        native_assets = None,
+        version_defines = None):
     """Compiles a `flutter_test`'s entry module and links it with dependency modules.
 
     Compiles against the debug `platform_kernel_dill` without product defines so
@@ -1506,6 +1527,8 @@ def compile_flutter_modular_test_kernel(
       packages: The synthesized `DartPackageInfo` list for the test.
       output: The linked `.dill` File to produce.
       native_assets: The test's native-assets mapping (`native_assets.json`), embedded in the entry, or None.
+      version_defines: The test's `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` defines file
+        (`app_version_outputs`), read by the entry module only, or None.
 
     Returns:
       The `base_dill` File from the transitive SDK packages if present, or `None`.
@@ -1544,6 +1567,7 @@ def compile_flutter_modular_test_kernel(
         ctx.label.name + ".flutter_entry.kmod",
         flutter_sdk_info.platform_kernel_dill,
         native_assets = native_assets,
+        version_defines = version_defines,
     )
     return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output)
 
@@ -1611,7 +1635,7 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
     _publish_outline(ctx, koutline_raw, koutline)
     return struct(kmod = kmod, koutline = koutline, excluded = excluded, marker = marker, library_digests = library_digests)
 
-def flavour_module_kernels(ctx, infos):
+def flavour_module_kernels(ctx, infos, version_defines = None):
     """An application's debug modules for its flavour, fixed up from the shared ones.
 
     An application's debug modules compile once, without its environment (its defines, flavor and `dart_defines`),
@@ -1621,14 +1645,19 @@ def flavour_module_kernels(ctx, infos):
     compiles to in the flavour); any other compiles again with the flavour's environment, exactly as without
     sharing. `package:flutter`, whose `appFlavor` reads `FLUTTER_APP_FLAVOR`, compiles again for every flavor.
 
+    The app's version defines (`FLUTTER_BUILD_NAME`, `FLUTTER_BUILD_NUMBER`) are part of its environment: the
+    modules compile without them, and `package:flutter`'s `appBuildName` reads them, so with a version
+    `package:flutter` compiles again too.
+
     Args:
         ctx: The application's rule context.
         infos: The `FlutterKernelModuleInfo` of each module dependency.
+        version_defines: The app's version defines File (`app_version_outputs`), or None.
 
     Returns:
         A struct per entry of `infos`: `transitive_koutlines`, `transitive_kmods` and `twins` of the flavour.
     """
-    env = entry_dart_env(ctx)
+    env = _with_version_defines(entry_dart_env(ctx), version_defines)
 
     # lint-allow: depset-flatten terminal: an application fixes up each module of its closure for its flavour, once
     nodes = depset(order = "postorder", transitive = [i.recipes for i in infos]).to_list()
@@ -1680,7 +1709,8 @@ def compile_flutter_modular_app_kernel(
         platform_dill,
         debug = None,
         native_assets = None,
-        fixes_up_flavour = False):
+        fixes_up_flavour = False,
+        version_defines = None):
     """Compiles a Flutter kernel target's entry module and links it with dependency modules and `platform_dill`.
 
     Args:
@@ -1697,6 +1727,8 @@ def compile_flutter_modular_app_kernel(
       native_assets: The program's native-assets mapping (`native_assets.json`), embedded in the entry, or None.
       fixes_up_flavour: Whether the modules are an application's shared ones, which its flavour fixes up
         (`flavour_module_kernels`) before the entry compiles against them and the link links them.
+      version_defines: The application's version defines File (`app_version_outputs`), or None. The entry and
+        the fix-ups read it; give it with `fixes_up_flavour`.
     """
     own = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
     sources = [struct(uri = app_main_location(ctx.attr.package_name, lib_root, f).uri, file = f) for f in own]
@@ -1710,7 +1742,7 @@ def compile_flutter_modular_app_kernel(
     infos = [dep[FlutterKernelModuleInfo] for dep in module_deps_of(ctx) if FlutterKernelModuleInfo in dep]
     dep_kernels = [info.kernel_info for info in infos]
     if fixes_up_flavour:
-        flavour = flavour_module_kernels(ctx, infos)
+        flavour = flavour_module_kernels(ctx, infos, version_defines)
         dep_kernels = [
             struct(
                 transitive_koutlines = f.transitive_koutlines,
@@ -1732,6 +1764,7 @@ def compile_flutter_modular_app_kernel(
         platform_dill,
         debug.flags if debug else [],
         native_assets = native_assets,
+        version_defines = version_defines,
     )
     dep_closure = swap_flutter_registrant_twin(
         depset(order = "postorder", transitive = [k.transitive_kmods for k in dep_kernels]),

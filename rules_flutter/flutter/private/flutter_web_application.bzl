@@ -42,7 +42,7 @@ load(
     "resolve_flutter_sdk_info",
     "sdk_dart_defines",
 )
-load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", write_web_bundle = "flutter_web_bundle")
+load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_outputs", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
 load("//flutter/private:flutter_kernel_module.bzl", "MODULAR_KERNEL_ATTRS", "flutter_kernel_module_aspect")
 load(
@@ -591,6 +591,10 @@ def _flutter_web_bundle_impl(ctx):
     user_defines = user_defines + web_canvaskit_url_defines(user_defines, flutter_sdk_info.engine_revision, ctx.attr.use_local_canvaskit)
     user_defines = user_defines + sdk_dart_defines(flutter_sdk_info)
 
+    # The app's `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER`, as `flutter build web` passes them: the
+    # flags, else the attributes, else (in an action) the pubspec.
+    version_defines = app_version_outputs(ctx, flutter_sdk_info, app_version(ctx), defines = True).defines
+
     # The build mode drives the mode defines of every compile action below,
     # the same way the native kernel path switches on COMPILATION_MODE.
     mode = web_build_mode(ctx)
@@ -631,6 +635,7 @@ def _flutter_web_bundle_impl(ctx):
         package_config = config_file,
         mode = mode,
         defines = user_defines,
+        define_files = [version_defines] if version_defines != None else [],
         renderer = renderer,
         web_compile_tool = ctx.executable._web_template_tool,
         web_compile_inputs = web_compile_tool_inputs(flutter_sdk_info.dart_vm_files),

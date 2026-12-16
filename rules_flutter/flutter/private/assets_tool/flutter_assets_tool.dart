@@ -142,7 +142,10 @@ ArgParser get _versionParser => ArgParser()
   ..addOption('pubspec')
   ..addOption('build-name')
   ..addOption('build-number')
-  ..addOption('out', mandatory: true);
+  ..addOption('out', mandatory: true)
+  // The same values as Dart defines, one `-DKEY=VALUE` line each, as
+  // `FlutterCommand.getBuildInfo` adds them: a value nothing gives has none.
+  ..addOption('defines-out');
 
 Future<void> main(List<String> argv) async {
   if (argv.isEmpty ||
@@ -177,7 +180,9 @@ Future<void> main(List<String> argv) async {
 /// Writes the app's version, `{"build_name": ..., "build_number": ...}`:
 /// `--build-name` and `--build-number` when given, else what `flutter build`
 /// takes from the pubspec's `version` (`FlutterManifest.buildName` and
-/// `buildNumber`). A value none of them gives is an empty text.
+/// `buildNumber`). A value none of them gives is an empty text. With
+/// `--defines-out`, also the `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER`
+/// defines of the values there are.
 int _version(ArgResults args) {
   String? buildName = args.option('build-name');
   String? buildNumber = args.option('build-number');
@@ -206,6 +211,17 @@ int _version(ArgResults args) {
       'build_number': buildNumber ?? '',
     }),
   );
+  final String? definesOut = args.option('defines-out');
+  if (definesOut != null) {
+    io.File(definesOut).writeAsStringSync(
+      <String>[
+        if (buildName != null && buildName.isNotEmpty)
+          '-DFLUTTER_BUILD_NAME=$buildName\n',
+        if (buildNumber != null && buildNumber.isNotEmpty)
+          '-DFLUTTER_BUILD_NUMBER=$buildNumber\n',
+      ].join(),
+    );
+  }
   return 0;
 }
 

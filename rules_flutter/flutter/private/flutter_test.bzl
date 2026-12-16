@@ -76,6 +76,8 @@ load(
 load(
     "//flutter/private:flutter_bundle.bzl",
     "BUNDLE_ATTRS",
+    "app_version",
+    "app_version_outputs",
     "flutter_bundle",
 )
 load("//flutter/private:flutter_defines_files.bzl", "defines_transition")
@@ -209,6 +211,12 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
     own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
     modular_tools = flutter_module_tools(ctx, flutter_sdk_info, own_files, sources.packages, closure = sources.closure)
+
+    # `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER`, as `flutter test` passes them on 3.47 and later:
+    # the test's `build_name` and `build_number`, else its pubspec's `version` (not the flags, which
+    # `flutter test` does not take either). Only the entry module reads them; the closure's modules
+    # stay the ones every test and app shares.
+    version_defines = app_version_outputs(ctx, flutter_sdk_info, app_version(ctx), defines = True).defines
     base_dill = compile_flutter_modular_test_kernel(
         ctx,
         flutter_sdk_info,
@@ -219,6 +227,7 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
         sources.packages,
         kernel_dill,
         native_assets = native_assets.manifest if native_assets.any else None,
+        version_defines = version_defines,
     )
     return struct(
         kernel_dill = kernel_dill,

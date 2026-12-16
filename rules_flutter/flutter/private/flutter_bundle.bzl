@@ -216,10 +216,7 @@ def app_version(ctx):
 def app_version_file(ctx, flutter_sdk_info, version):
     """Writes the app's version as JSON: `{"build_name": ..., "build_number": ...}`.
 
-    A value `version` leaves empty is the pubspec's `version`, read as
-    `flutter build` reads it (`FlutterManifest.buildName`, `buildNumber`) by
-    the asset tool; `""` when the pubspec says none either. When `version`
-    has both, or the rule names no pubspec, no action reads one.
+    See `app_version_outputs`, whose `json` this is.
 
     Args:
       ctx: The rule context; its rule has `BUNDLE_ATTRS`.
@@ -229,10 +226,53 @@ def app_version_file(ctx, flutter_sdk_info, version):
     Returns:
       The JSON File, `<name>.version.json`.
     """
+    return app_version_outputs(ctx, flutter_sdk_info, version).json
+
+def _version_defines_lines(version):
+    return "".join([
+        "-D%s=%s\n" % (key, value)
+        for key, value in [("FLUTTER_BUILD_NAME", version.build_name), ("FLUTTER_BUILD_NUMBER", version.build_number)]
+        if value
+    ])
+
+def app_version_outputs(ctx, flutter_sdk_info, version, defines = False):
+    """The app's version as JSON and, with `defines`, as Dart defines.
+
+    A value `version` leaves empty is the pubspec's `version`, read as
+    `flutter build` reads it (`FlutterManifest.buildName`, `buildNumber`) by
+    the asset tool; `""` when the pubspec says none either. When `version`
+    has both, or the rule names no pubspec, no action reads one.
+
+    The defines are what `flutter build`, `run` and `test` add on a line with
+    `app_build_defines` (`FlutterCommand.getBuildInfo`): `-DFLUTTER_BUILD_NAME=`
+    and `-DFLUTTER_BUILD_NUMBER=` lines, one for each value there is. The
+    compiles read them from the file, so the pubspec is read in an action and
+    never at analysis.
+
+    Args:
+      ctx: The rule context; its rule has `BUNDLE_ATTRS`.
+      flutter_sdk_info: The resolved `FlutterSdkInfo`.
+      version: `app_version(ctx)`.
+      defines: Whether to write the defines file too. It is None, whatever
+        this says, on a line without `app_build_defines`.
+
+    Returns:
+      `struct(json, defines)`: `<name>.version.json`, and the defines File
+      `<name>.version.defines`, or None when there is none to read (no
+      `defines`, a line without them, or no value known without a pubspec).
+    """
     out = ctx.actions.declare_file(ctx.label.name + ".version.json")
+    defines = defines and flutter_sdk_info.line.app_build_defines
     if (version.build_name and version.build_number) or not ctx.file.pubspec:
         ctx.actions.write(out, json.encode({"build_name": version.build_name, "build_number": version.build_number}))
-        return out
+
+        # Known here: no file when there is no value, so the compiles read no version.
+        lines = _version_defines_lines(version) if defines else ""
+        defines_out = ctx.actions.declare_file(ctx.label.name + ".version.defines") if lines else None
+        if defines_out:
+            ctx.actions.write(defines_out, lines)
+        return struct(json = out, defines = defines_out)
+    defines_out = ctx.actions.declare_file(ctx.label.name + ".version.defines") if defines else None
     tool = flutter_assets_tool_of(flutter_sdk_info, ctx.label)
     args = ctx.actions.args()
     args.add("--pubspec", ctx.file.pubspec)
@@ -241,6 +281,8 @@ def app_version_file(ctx, flutter_sdk_info, version):
     if version.build_number:
         args.add("--build-number", version.build_number)
     args.add("--out", out)
+    if defines_out:
+        args.add("--defines-out", defines_out)
     _run_tool(
         ctx,
         tool,
@@ -249,11 +291,11 @@ def app_version_file(ctx, flutter_sdk_info, version):
         [ctx.file.pubspec],
         [],
         [],
-        [out],
+        [out] + ([defines_out] if defines_out else []),
         "FlutterAppVersion",
         "Reading the version of %{label}",
     )
-    return out
+    return struct(json = out, defines = defines_out)
 
 def _exec_root(short_path):
     """The exec-root-relative path of a source directory, from its short path."""
